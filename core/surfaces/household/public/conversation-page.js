@@ -1028,13 +1028,13 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     hasCapture: drafts.hasCapture, removeCapture: drafts.removeCapture });
   const visit = family ? null : window.NestorGuidedVisit.mount({ host: app.querySelector('.conversation-toolbar'),
     onExpire: () => { if (document.hidden && !textBusy) { conversation.stop(true); void releaseOpen(); } } });
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) return;
-    stopPreview();
-    if (visit?.active() || textBusy) return;
-    if (!family || conversation.session || conversation.state !== 'idle') conversation.stop(true);
-    void releaseOpen();
-  }, { signal: voiceEvents.signal });
+  ConversationSettings.watchVisibility({ conversation, eligible: family && autoStart, wanted: () => microphoneWanted,
+    currentHost: () => voiceHost.isConnected, start: startVoice, signal: voiceEvents.signal, hide: () => {
+      stopPreview();
+      if (visit?.active() || textBusy && !(family && conversation.audio)) return;
+      if (!family || conversation.session || conversation.state !== 'idle') conversation.stop(true);
+      void releaseOpen();
+    } });
   window.addEventListener('pagehide', () => { disposeVoiceListeners(); captureRequests?.dispose(); drafts.clear(); progress?.dispose(); visit?.dispose(); pagePicker?.dispose(); work?.dispose(); stopPreview(); conversation.stop(); void openHold.release({ watch: false }); });
   el('runtimePill').textContent = 'ready';
   conversation.show('idle');

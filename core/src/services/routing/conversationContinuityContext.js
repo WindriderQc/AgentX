@@ -52,7 +52,7 @@ function decorate(result, { notice, continuity }) {
     ...(result.stream && { conversationNotice: notice }) };
 }
 
-function statusResult(request, status, reason, primaryRefusal = null) {
+function statusResult(request, status, reason, primaryRefusal = null, preparedReply = null) {
   const explanations = {
     routing_unavailable: 'Petit souci technique : la connexion à Nestor ne peut pas être vérifiée pour le moment.',
     occupation_unknown: 'Petit contretemps : Nestor est indisponible et il manque des informations pour passer le relais au gardien.',
@@ -62,7 +62,7 @@ function statusResult(request, status, reason, primaryRefusal = null) {
     occupation_changed: 'La situation de Nestor a changé pendant le relais.',
     family_primary_required: 'Nestor n’est pas disponible pour créer ce dessin. Aucun dessin n’a été lancé.'
   };
-  const content = 'Message automatique d’AgentX — '
+  const content = preparedReply || 'Message automatique d’AgentX — '
     + (explanations[reason] || 'Petit contretemps : Nestor est indisponible et le gardien n’a pas pu prendre le relais cette fois.')
     + ' Tu peux réessayer dans un moment. Aucun échange n’est envoyé vers le cloud.';
   return { ok: true, status: 200, body: { model: 'agentx-status', created_at: new Date().toISOString(), response: content,

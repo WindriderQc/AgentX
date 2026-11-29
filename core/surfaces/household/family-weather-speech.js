@@ -58,4 +58,12 @@ function projectionFor(weather, language) {
   return text => speaksMeasurement(text, weather) ? text : observationSpeech(weather, language);
 }
 
-module.exports = { projectionFor };
+function busyReply(prepared, coveredWeather, language) {
+  const weather = prepared?.observation || coveredWeather;
+  if (weather) return observationSpeech(weather, language);
+  if (!prepared) return null;
+  return language === 'en' ? 'I cannot confirm the current local weather right now.'
+    : 'Je ne peux pas confirmer la météo locale pour le moment.';
+}
+
+module.exports = { projectionFor, busyReply };
