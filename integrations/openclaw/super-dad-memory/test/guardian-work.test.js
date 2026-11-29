@@ -89,7 +89,8 @@ test('a foreground decision applies only to its local isolated consultation call
     id: 'openclaw:core:sessions_spawn', args: { agentId: 'reader', context: 'isolated', task: 'Synthetic question', ...args }
   } });
   assert.equal(await guard(native, spawn()), undefined);
-  for (const args of [{context:'fork'},{agentId:'remote'},{model:'other/model'},{runtime:'acp'},{attachments:[{}]}]) {
+  assert.equal(await guard(native, spawn({ cleanup: 'keep' })), undefined);
+  for (const args of [{cleanup:'delete'},{cleanup:'unknown'},{context:'fork'},{agentId:'remote'},{model:'other/model'},{runtime:'acp'},{attachments:[{}]}]) {
     assert.equal((await guard(native, spawn(args))).block, true);
   }
   assert.equal((await guard(native,{toolName:'personal_memory'})).block, true);
@@ -117,4 +118,21 @@ test('a wrapped private spawn accepts an explicit false visibility only with Cor
   }
   available = false;
   assert.equal((await guard(native, spawn({}))).block, true);
+});
+
+test('a refused foreground source tool can still point Main to isolated consultation', async () => {
+  let delegated = false;
+  const refusal = { statusCode: 409, code: 'HOUSEHOLD_NATIVE_SOURCE_TRANSFER_BLOCKED' };
+  const guard = createGuardianWorkGuard(async () => {
+    if (delegated) return { delegated: true };
+    throw Object.assign(new Error('refused'), refusal);
+  }, undefined, () => true);
+  const source = { toolName: 'team_brief' };
+  const result = await guard(native, source);
+  assert.equal(result.block, true);
+  assert.match(result.blockReason, /sessions_spawn/);
+  delegated = true;
+  await guard(native, source);
+  delegated = false;
+  assert.doesNotMatch((await guard(native, source)).blockReason, /sessions_spawn/);
 });
