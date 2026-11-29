@@ -47,5 +47,30 @@
     }
     return checkPermission();
   }
-  window.ConversationSettings = { mount, startVoiceOnArrival };
+  // Only a visibility suspension can authorize reopening the same voice session.
+  function watchVisibility({ conversation, eligible, wanted, currentHost, start, hide, signal }) {
+    let suspended = null, generation = 0;
+    document.addEventListener('visibilitychange', async () => {
+      const visibility = ++generation;
+      if (document.hidden) {
+        if (suspended && suspended.epoch === conversation.epoch) return;
+        const session = eligible && wanted() && conversation.session
+          && (conversation.audio || conversation.state === 'starting') ? conversation.session : null;
+        hide();
+        suspended = session && conversation.state === 'paused' ? { session, epoch: conversation.epoch } : null;
+        return;
+      }
+      const ticket = suspended;
+      if (!ticket) return;
+      let permission;
+      try { permission = await navigator.permissions?.query({ name: 'microphone' }); } catch {}
+      if (visibility !== generation || ticket !== suspended || document.hidden) return;
+      suspended = null;
+      if (permission?.state === 'granted' && !signal.aborted && currentHost() && wanted()
+          && conversation.epoch === ticket.epoch && conversation.session === ticket.session && conversation.state === 'paused') {
+        await start({ automatic: true });
+      }
+    }, { signal });
+  }
+  window.ConversationSettings = { mount, startVoiceOnArrival, watchVisibility };
 }());

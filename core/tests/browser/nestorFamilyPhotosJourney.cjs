@@ -16,11 +16,14 @@ fs.mkdirSync(output, { recursive: true });
 
 // A fake microphone: `say()` delivers one finished utterance to the conversation loop.
 const fakeAudio = `window.NestorConversation.openAudio = async () => {
-  window.playbackCount = 0;
+  window.playbackCount ??= 0;
+  window.opens = (window.opens || 0) + 1;
+  if (document.hidden) throw Error('Capture attempted on hidden page');
   const audio = { canInterrupt: false,
-    listen(callback) { audio.utterance = callback; }, quiet() {}, close() {}, holdPlayback() {}, resumePlayback() {},
+    listen(callback) { audio.utterance = callback; }, quiet() {}, close() { audio.closed = true; }, holdPlayback() {}, resumePlayback() {},
     async play() { window.playbackCount++; }, async settle() {} };
-  window.say = () => audio.utterance(new Blob(['speech']), {});
+  window.say = () => { if (audio.closed) throw Error('Capture closed'); return audio.utterance(new Blob(['speech']), {}); };
+  window.captureActive = () => !audio.closed;
   return audio;
 };`;
 
@@ -42,7 +45,7 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
         window.AvatarDock = undefined;
         ${fakeAudio}
         const api = async (url, options={}) => { const response=await fetch(url,{...options,headers:{'Content-Type':'application/json',...options.headers}}); const body=await response.json(); if(!response.ok)throw Error(body.message||'fixture request failed'); return body.data; };
-        try { await mountConversation({app:document.getElementById('app'),api,esc:value=>String(value??''),space:"family",autoStart:false});window.fixtureReady=true; }
+        try { await mountConversation({app:document.getElementById('app'),api,esc:value=>String(value??''),space:"family",autoStart:true});window.fixtureReady=true; }
         catch(error){window.fixtureError=error.stack;}
       });</script></body>`);
     res.type('html').send(html);
@@ -76,6 +79,7 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
   browser = await chromium.launch({ headless: true, ...(process.env.AGENTX_BROWSER_EXECUTABLE && { executablePath: process.env.AGENTX_BROWSER_EXECUTABLE }) });
   const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
   await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+  await context.grantPermissions(['microphone'], { origin });
   const page = await context.newPage(); page.setDefaultTimeout(10000); page.on('pageerror', error => errors.push(error.message));
   await page.goto(origin + '/fixture');
   await page.waitForFunction(() => window.fixtureReady || window.fixtureError);
@@ -89,7 +93,11 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
   assert.equal(await page.locator('.page-presentation').count(), 0);
   assert.equal(await page.locator('#conversationBackend').inputValue(), 'openclaw');
   assert.equal(await page.locator('#conversationBackend option[value=hermes]').count(), 0);
-  await page.locator('#conversationStart').click();
+  const visibility = hidden => page.evaluate(value => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value });
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: value ? 'hidden' : 'visible' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
   const listening = () => page.waitForFunction(() => document.getElementById('conversationPresence').dataset.state === 'listening');
   await listening();
   assert.equal([...sessions.values()].at(-1).agentId, 'family');
@@ -140,6 +148,12 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
   assert.match(await page.locator('#conversationStatus').textContent(), /En veille|Standby/);
   await enter();
   const playbackBeforeWake = await page.evaluate(() => window.playbackCount);
+  await visibility(true); await visibility(true);
+  assert.equal(await page.evaluate(() => captureActive()), false);
+  await visibility(false); await visibility(false); await listening();
+  assert.equal(await page.evaluate(() => opens), 2);
+  assert.equal(await page.evaluate(() => playbackCount), playbackBeforeWake, 'no greeting replay');
+  assert.equal(sessions.size, 1);
   heard = 'Hey Nestor';
   await page.evaluate(() => say());
   await frame.waitFor({ state: 'hidden' });
@@ -149,10 +163,10 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
   await listening();
   assert.equal(await page.evaluate(() => window.playbackCount), playbackBeforeWake + 1, 'one wake phrase plays one acknowledgement');
   assert.equal(submissions.length, 0, 'wake return creates no model request');
-  heard = 'recule';
+  heard = 'Quelle est la météo dehors ?';
   await page.evaluate(() => say());
   await listening();
-  assert.deepEqual(submissions, ['recule'], 'the first follow-up needs no repeated wake phrase and uses the normal request path');
+  assert.deepEqual(submissions, [heard], 'weather follows wake without a click');
 
   for(const label of ['Settings','Flow','Diagnostic micro']) {
     await enter();
@@ -165,7 +179,24 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
   await enter(); await frame.locator('img').click({position:{x:20,y:20}}); await frame.waitFor({state:'hidden'});
   heard='avance le rendez-vous'; await enter(); await page.evaluate(() => say()); await listening();
   assert.equal(await frame.isVisible(),false,'a real request leaves photos for Nestor');
-  assert.deepEqual(submissions,['recule','avance le rendez-vous']);
+  assert.deepEqual(submissions,['Quelle est la météo dehors ?', 'avance le rendez-vous']);
+  await page.locator('#conversationStart').click();
+  await visibility(true); await visibility(false); await page.clock.runFor(100);
+  assert.equal(await page.evaluate(() => captureActive()), false, 'explicit pause survives visibility changes');
+  assert.equal(await page.evaluate(() => opens), 2);
+  // A fresh permission decision can be delayed or revoked while returning.
+  await page.locator('#conversationStart').click(); await listening();
+  await visibility(true);
+  await page.evaluate(() => {
+    window.permissionChecks = [];
+    navigator.permissions.query = () => new Promise(resolve => permissionChecks.push(resolve));
+  });
+  await visibility(false); await visibility(true); await visibility(false);
+  await page.evaluate(() => permissionChecks.shift()({ state: 'granted' }));
+  assert.equal(await page.evaluate(() => captureActive()), false, 'a late grant cannot reopen on a newer visibility cycle');
+  await page.evaluate(() => permissionChecks.shift()({ state: 'denied' }));
+  await visibility(false); await page.clock.runFor(100);
+  assert.equal(await page.evaluate(() => opens), 3, 'revoked permission consumes the visibility resume');
   assert.deepEqual(errors,[]);
   console.log(JSON.stringify({ok:true,scope:'family',backend:'openclaw',liveModelCalls:0,submissions:submissions.length,errors}));
 })().catch(error => { console.error(error.stack); process.exitCode=1; })
