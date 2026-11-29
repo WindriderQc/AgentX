@@ -49,7 +49,8 @@ describe('Core MCP owner memory tools with real Mongo', () => {
     expect(id).toMatch(/^[a-f0-9]{24}$/);
     expect((await call('memory_search', { query: 'shared MCP preference' })).structuredContent.notes)
       .toEqual([expect.objectContaining({ id })]);
-    await rpc({ name: 'create_todo', arguments: { title: 'Forbidden synthetic task' }, profile: 'default' }).expect(500);
+    const refused = await rpc({ name: 'create_todo', arguments: { title: 'Forbidden synthetic task' }, profile: 'default' }).expect(200);
+    expect(refused.body).toEqual({ jsonrpc: '2.0', id: 1, error: { code: -32602, message: 'unknown tool: create_todo' } });
     expect(await MemoryNote.countDocuments()).toBe(1);
   });
 
