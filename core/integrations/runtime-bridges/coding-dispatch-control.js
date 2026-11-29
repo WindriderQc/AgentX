@@ -94,6 +94,7 @@ class CodingDispatchControl {
     this.inferenceStatus = options.inferenceStatus || (() => null);
   }
   configured() { return this.executors.some(item => item.enabled); }
+  registeredExecutors() { return this.executors.map(registry.publicExecutor); }
   executor(id) {
     const executor = this.executors.find(item => item.enabled && item.id === id);
     if (!executor) throw new CodingDispatchControlError('The selected coding executor is unavailable.', { code: 'CODING_EXECUTOR_UNAVAILABLE', statusCode: 503 });
