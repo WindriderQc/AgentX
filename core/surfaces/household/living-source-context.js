@@ -45,7 +45,12 @@ async function prepareLivingSourceContext({ pack, session, familyPackId, isLlmX 
     // The offered source_read schema already names the sources and sections.
     if (env.HOUSEHOLD_FAMILY_PREPARED_WEATHER_CONTEXT !== 'true') return { text: '', preparedRelayContext: '', coveredWeather: null };
     const prepared = await require('./prepared-weather-context').forTurn(ambient, { timeZone, requestAt });
-    return { text: prepared.text, preparedRelayContext: prepared.relay, coveredWeather: null };
+    const question = channel === 'voice' && weatherQuestionWords(userText);
+    // Preserve the normal model/tool path. Only an explicit current-weather turn
+    // can use this same reading if its own primary admission is refused.
+    const busyWeather = question && requestsWeather(question)
+      ? { observation: familyWeatherReading(prepared.observation, { now: requestAt, currentQuestion: question }).coveredWeather } : null;
+    return { text: prepared.text, preparedRelayContext: prepared.relay, coveredWeather: null, busyWeather };
   }
   const service = sources || require('../../src/services/livingSourceService');
   const fullCatalogue = service.forAudience(audience, { ambient }).catalogue();

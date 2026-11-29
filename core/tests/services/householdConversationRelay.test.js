@@ -106,6 +106,7 @@ async function fixture(backend = 'hermes', enabled = true, { richFamilyPresentat
     ...(guardianTools && { ambient: { weather: async () => ({ temperatureC: 4, fetchedAt: new Date().toISOString() }) } }),
     brain: { cancel() {}, schedule() { state.reviews = (state.reviews || 0) + 1; }, contextFor: () => '' }, memberWork, activePersonaTurns,
     ...(richFamilyPresentation && { ambient: {
+      preparedWeather: async () => state.prepared,
       weather: async () => { state.ambientReads.current++; return { condition: 'Nuageux', temperatureC: 4.5, fetchedAt: new Date().toISOString() }; },
       forecastTomorrow: async (options) => { state.ambientReads.tomorrow++; return state.forecastView?.(options); }
     }, screenPages: require('../../surfaces/household/screen-services').createScreenServices({ env }),
@@ -158,6 +159,58 @@ test.each(['voice', 'text'])('Family %s relays on a real admission conflict, ret
   expect(JSON.stringify(resumed.messages)).not.toContain('"hostKey"');
   expect(resumed.messages[0].content).toContain('explicitly identify any necessary correction');
   expect(world.state.runs).toHaveLength(0);
+});
+
+test('a refused Family voice primary finishes current weather from the prepared observation before any guardian call', async () => {
+  world = await fixture('agentx', true, { richFamilyPresentation: true });
+  world.env.HOUSEHOLD_FAMILY_TOOLS = 'source_read';
+  world.env.HOUSEHOLD_FAMILY_PREPARED_WEATHER_CONTEXT = 'true';
+  const observedAt = new Date().toISOString();
+  world.state.prepared = { current: { status: 'available', freshness: { observationAgeMs: 0 },
+    data: { temperatureC: -4, condition: 'Nuageux', fetchedAt: observedAt, observedAt } } };
+  const weather = () => world.send('Quel temps fait-il dehors ?', randomUUID(), 'voice', true).timeout(3000).expect(200);
+  const { Conversation } = require('../../public/js/voice/browser-conversation');
+  const played = [];
+  let response, speak;
+  const voice = new Conversation({
+    openAudio: async () => ({ listen(callback) { speak = callback; }, quiet() {}, close() {}, async play(segment) { played.push(segment); } }),
+    createSession: async () => world.session, transcribe: async () => 'Quel temps fait-il dehors ?',
+    async turn(_session, text, _signal, delta, { turnId, onSayEnd }) {
+      response = await world.send(text, turnId, 'voice', true).timeout(3000).expect(200);
+      for (const frame of events(response)) {
+        if (frame.type === 'delta') delta(frame.delta, frame.language);
+        if (frame.type === 'say_end') onSayEnd();
+      }
+      return done(response).reply;
+    },
+    synthesize: async segment => segment.text, message() {}
+  });
+  try {
+    await voice.start({ language: 'fr' });
+    await speak(new Blob(['synthetic']));
+    expect(voice.state).toBe('listening');
+    expect(played.join(' ')).toMatch(/moins 4 degrés Celsius/);
+  } finally { voice.stop(); }
+  expect(world.state.inference.map(call => call.model)).toEqual(['synthetic-main']);
+  const speech = events(response).filter(frame => frame.type === 'delta').map(frame => frame.delta).join('');
+  expect(speech).toMatch(/moins 4 degrés Celsius/);
+  expect(speech).toContain('Nuageux');
+  expect(done(response).reply.text).toBe(speech);
+  expect(events(response).map(frame => frame.type)).toContain('say_end');
+  expect(done(response).tools.conversationContinuity.primaryRefusal.cause).toBe('inference_active');
+  expect(done(response).tools.receipts).toEqual([]);
+  world.state.prepared.current.data.observedAt = '2020-01-01T12:00:00Z';
+  const unavailable = await weather();
+  expect(done(unavailable).reply.text).toMatch(/confirmer/);
+  expect(events(unavailable).filter(frame => frame.type === 'delta').map(frame => frame.delta).join('')).toBe(done(unavailable).reply.text);
+  expect(world.state.inference).toHaveLength(2);
+  await world.send('Explique les nuages.', randomUUID(), 'voice', true).expect(200);
+  expect(world.state.inference.at(-1).model).toBe('synthetic-guardian');
+  world.state.busy = false;
+  world.state.prepared.current.data.observedAt = observedAt;
+  const healthy = await weather();
+  expect(world.state.inference.at(-1).model).toBe('synthetic-main');
+  expect(done(healthy).reply.text).toBe('Réponse du principal.');
 });
 
 test.each(['inference_recovery_required', 'workload_recovery_required', 'admission_conflict_unclassified'])('Family relays a pre-dispatch %s without claiming occupation', async cause => {

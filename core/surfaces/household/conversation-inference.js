@@ -27,6 +27,9 @@ function relayOptions(request, env, body, taskRequiresPrimary, usePrincipal = fa
   ].filter(Boolean).join('\n\n');
   return {
     speechLanguage: request.speechLanguage,
+    ...(request.busyWeatherReply && request.channel === 'voice' && request.backend === 'agentx'
+      && request.session.packId === 'kidx_nestor' && request.session.scopeId === 'family'
+      && !taskRequiresPrimary && { busyWeatherReply: request.busyWeatherReply }),
     relayPresentation: [!request.pack.childSafe && require('./packs').PERSONAL_STYLE,
       require('./persona-prompt').replyLanguageDirective(request.text, request.speechLanguage, request.automaticLanguage)].filter(Boolean).join(' '),
     relayGreeting: env[request.speechLanguage === 'en' ? 'HOUSEHOLD_RELAY_GREETING_EN' : 'HOUSEHOLD_RELAY_GREETING_FR'],

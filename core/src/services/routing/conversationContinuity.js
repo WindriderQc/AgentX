@@ -130,6 +130,11 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
     if (options.requireOccupied && !occupied && !unavailableRelay) {
       return statusResult(request, 'Le cerveau principal est indisponible; aucune occupation active n’est prouvée.', 'occupation_unknown', primaryRefusal);
     }
+    if (occupied && primaryRefusal?.code === 'RUNTIME_INFERENCE_ADMISSION_DENIED' && primaryRefusal.cause === 'inference_active'
+        && options.familyInstructions && options.busyWeatherReply) {
+      signal?.throwIfAborted();
+      return statusResult(request, '', 'family_weather', primaryRefusal, options.busyWeatherReply);
+    }
     const reason = occupation ? 'hermes_active' : reasonOf(failure);
     if (options.requiresFamilyPrimary === true && options.taskRoute === true && options.requireOccupied === true
         && options.allowUnavailable === true && !options.observeOccupation) {
