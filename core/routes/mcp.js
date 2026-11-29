@@ -18,6 +18,9 @@ router.post(['/', '/memory'], async (req, res) => {
     if (!response) return res.status(202).end();
     return res.type('application/json').json(response);
   } catch (err) {
+    if (err.code === 'UNKNOWN_TOOL') {
+      return res.json({ jsonrpc: '2.0', id: req.body.id, error: { code: -32602, message: err.message } });
+    }
     return res.status(500).json({
       jsonrpc: '2.0',
       id: req.body?.id ?? null,

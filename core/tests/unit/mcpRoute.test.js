@@ -93,4 +93,24 @@ describe('mcp route', () => {
     expect(res.body.error.code).toBe(-32600);
     expect(handleMcpMessage).not.toHaveBeenCalled();
   });
+
+  test.each([
+    ['/mcp', 'missing_tool', 'unknown tool: missing_tool'],
+    ['/mcp', 'pipeline_executors', 'unknown tool: pipeline_executors'],
+    ['/mcp/memory', 'check_health', 'unknown tool: check_health'],
+    ['/mcp', { toString: null }, 'tool name must be a string'],
+  ])('%s returns a protocol refusal for an unavailable or invalid tool name', async (path, name, message) => {
+    handleMcpMessage.mockImplementationOnce(jest.requireActual('../../src/services/mcpSkillBus').handleMcpMessage);
+    const res = await request(makeApp()).post(path)
+      .send({ jsonrpc: '2.0', id: 'read-42', method: 'tools/call', params: { name, arguments: {} } })
+      .expect(200);
+    expect(res.body).toEqual({ jsonrpc: '2.0', id: 'read-42', error: { code: -32602, message } });
+  });
+
+  test('unexpected handler failures still return an internal error', async () => {
+    handleMcpMessage.mockRejectedValueOnce(new Error('unexpected failure'));
+    const res = await request(makeApp()).post('/mcp')
+      .send({ jsonrpc: '2.0', id: 0, method: 'tools/list' }).expect(500);
+    expect(res.body).toMatchObject({ id: 0, error: { code: -32603 } });
+  });
 });
