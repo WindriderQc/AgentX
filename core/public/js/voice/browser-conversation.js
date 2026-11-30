@@ -262,7 +262,7 @@
     show(state, detail = '') { this.state = state; this.changed(state, detail); }
     current(epoch) { return epoch === this.epoch && !this.abort.signal.aborted; }
     owns(turn) { return this.current(turn.epoch) && this.activeTurn === turn && !turn.interrupted; }
-    async start(selection, { automatic = false } = {}) {
+    async start(selection, { automatic = false, inputDeviceId } = {}) {
       if (this.state === 'reviewing') {
         if (!automatic) this.io.microphoneIntent?.(true);
         if (this.recovery) { this.recovery.cancelRecognition(); this.recovery.failures = 0; }
@@ -277,10 +277,10 @@
       this.repairs?.reset(); this.recovery?.reset(); this.startSelection = selection;
       const epoch = ++this.epoch;
       this.abort = new AbortController();
-      this.show('starting');
+      this.show(inputDeviceId ? 'resuming' : 'starting');
       const timeout = setTimeout(() => this.fail(Object.assign(new Error('Microphone start timed out. Check browser permission and try again.'), { code: 'VOICE_START_TIMEOUT' }), epoch), 30000);
       try {
-        const audio = await this.io.openAudio(this.abort.signal, error => this.fail(error, epoch), { automatic,
+        const audio = await this.io.openAudio(this.abort.signal, error => this.fail(error, epoch), { automatic, inputDeviceId,
           ...(this.io.recoverCapture && this.recovery ? { onCaptureRecovery: event => this.recovery.capture(event, epoch) } : {}) });
         if (!this.current(epoch)) { audio.close(); return; }
         this.audio = audio;
@@ -931,8 +931,9 @@
     fail(error, epoch) {
       if (!this.current(epoch)) return;
       this.activeTurn?.timeline?.finish('playback_error', error.code === 'VOICE_DEVICE_DISCONNECTED' ? 'device_disconnected' : 'request_error');
+      if (this.io.recoverCapture && this.recovery) return this.recovery.fail(error);
       this.stop(false, '', { forget: false });
-      this.show('error', this.io.recoverCapture && this.recovery ? this.recovery.failureMessage(error) : error.message || 'Voice connection failed. Start again when ready.');
+      this.show('error', error.message || 'Voice connection failed. Start again when ready.');
     }
   }
 
@@ -1107,7 +1108,8 @@
       };
       const freeze = (kind, maxSamples = context.sampleRate * 20) => history.freeze(kind, () => replayAbort?.abort(), maxSamples);
       return {
-        close, quiet, captureSettings: { ...capture }, canInterrupt: [true, 'all'].includes(stream.getAudioTracks()[0]?.getSettings?.().echoCancellation), deviceLabel: stream.getAudioTracks()[0]?.label || 'This device microphone',
+        close, quiet, deviceId: stream.getAudioTracks()[0]?.getSettings?.().deviceId || inputDeviceId,
+        captureSettings: { ...capture }, canInterrupt: [true, 'all'].includes(stream.getAudioTracks()[0]?.getSettings?.().echoCancellation), deviceLabel: stream.getAudioTracks()[0]?.label || 'This device microphone',
         reviewStatus() {
           const last = history.last();
           return { id: last?.id, recentSeconds: Math.min(20, history.length / context.sampleRate), seconds: (last?.samples.length || 0) / context.sampleRate,

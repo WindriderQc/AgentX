@@ -72,5 +72,10 @@
       }
     }, { signal });
   }
-  window.ConversationSettings = { mount, startVoiceOnArrival, watchVisibility };
+  async function canReopenFamilyDevice(deviceId) {
+    const grant = await navigator.permissions?.query({ name: 'microphone' });
+    const selected = window.AgentXVoiceSettings?.inputDevice('family');
+    return grant?.state === 'granted' && !document.hidden && (!selected || selected === deviceId);
+  }
+  window.ConversationSettings = { mount, startVoiceOnArrival, watchVisibility, canReopenFamilyDevice };
 }());
