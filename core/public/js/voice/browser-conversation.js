@@ -698,9 +698,9 @@
       let spokenLanguage = speechLanguage.turnSpeechLanguage(text, detectedLanguage, preferredLanguage, this.session?.defaultLanguage);
       const readAloud = spokenPresentation.readingRequested(text);
       let replyLanguageChosen = false;
-      // `notice` marks words that are not the reply (a waiting notice): the
-      // timeline's first audio is the reply's own first clause.
+      // Waiting notices have their own audio; only reply clauses contribute first-audio marks.
       const speakSegment = (text, notice = false) => {
+        const optionalNotice = notice && this.io.naturalFamilySpeech;
         text = (this.io.speechText || speechLanguage.speechText)(text, { readAloud });
         if (!text.trim() || !this.owns(turn)) return false;
         // In automatic mode the reply's own words choose its voice once. A
@@ -727,13 +727,14 @@
         const prepared = synthesis.then(() => availableSlot).then(() => {
           if (!this.owns(turn) || speechError) return;
           return synthesize();
-        }).catch(error => { if (!turn.interrupted) speechError = error; });
+        }).catch(error => { if (!turn.interrupted && !optionalNotice) speechError = error; });
         synthesis = prepared;
         playback = previousPlayback.then(async () => {
           await this.awaitCandidate(turn);
           if (!this.owns(turn) || speechError) return;
           this.show('preparing');
           let bytes = await prepared;
+          if (optionalNotice && !bytes) return;
           await this.awaitCandidate(turn);
           if (!this.owns(turn) || speechError) return;
           // Prepared with the voice that has since failed: prepare it again, unheard.
@@ -774,13 +775,11 @@
             this.show('speaking');
             await this.audio.play(bytes, turn.speech.signal, false, null, callbacks);
           }
-        }).catch(error => { if (!turn.interrupted) { speechError = error; speechFailure = 'playback_error'; } });
+        }).catch(error => { if (!turn.interrupted && !optionalNotice) { speechError = error; speechFailure = 'playback_error'; } });
         prefetchSlot = previousPlayback;
         return true;
       };
-      // Adapters can explicitly request a timed holding phrase. Ordinary
-      // conversation waits visually; elapsed time alone is not a work status.
-      // Its words join turn.spoken, so hearing them back is echo, not an interruption.
+      // Only adapters with an explicit delay speak a holding phrase. Track its words for echo rejection.
       // The phrase never delays the answer: it is dropped when reply text arrives
       // before it plays, and it does not hold the synthesis of the first clause.
       let holdingSpeech = null;

@@ -14,6 +14,7 @@ const mode=process.env.FAMILY_REPAIR_BROWSER||'chromium',output=process.env.FAMI
 if(!output||path.resolve(output).startsWith(path.resolve(core,'..')+path.sep))throw Error('Output must be outside checkout');
 fs.mkdirSync(output,{recursive:true});
 const personas=generatedPersonas().map(row=>snapshot({...row,_id:'synthetic-fixture',version:1})),sessions=new Map(),queue=[],errors=[],synthesis=[];
+const relay = process.env.FAMILY_REPAIR_BROWSER_SCENARIO === 'relay-audio' && require('./fixtures/familyRelayAudio.cjs');
 let server,browser,audioOpens=0,checkpoint=null,deliver;
 const completed=new Promise(resolve=>{deliver=resolve;});
 
@@ -101,7 +102,7 @@ window.NestorConversation.openAudio=async()=>{
 (async()=>{
  const app=express();
  app.post('/api/voix/transcribe',(_req,res)=>{const text=queue.shift();if(text===undefined)return res.status(500).json({message:'Synthetic recognition queue empty'});res.json({data:{text,recognitionId:randomUUID(),sttMs:1}});});
- app.use(express.json());
+ app.use(express.json()); if(relay)relay.install(app);
  app.use('/assets/household',express.static(publicDir));
  app.use('/js',express.static(path.join(core,'public/js')));
  app.use('/css',express.static(path.join(core,'public/css')));
@@ -125,7 +126,7 @@ window.NestorConversation.openAudio=async()=>{
        if(text.includes('AnnonceHoraireSynthétique'))return 'Il est 22h33, le 2 novembre 2026.';
        if(text.includes('altitude'))return 'Son altitude varie. <show kind="page" title="Garage">ecosystem</show>';
        return 'La réponse synthétique répond à la question sans autre action.';
-     }});
+     }, ...(relay && relay.options()) });
    const accepted=new Set();
    h.conversations.acceptTurn=async ({clientTurnId})=>{
      const duplicate=accepted.has(clientTurnId);accepted.add(clientTurnId);return {duplicate};
@@ -148,7 +149,7 @@ window.NestorConversation.openAudio=async()=>{
    .replace('</body>',`<script>document.addEventListener('DOMContentLoaded',async()=>{window.AvatarDock=undefined;${fakeAudio}
  const ActualConversation=NestorConversation.Conversation;NestorConversation.Conversation=class extends ActualConversation{constructor(...args){super(...args);window.fixtureConversation=this;}};
     const api=async(url,options={})=>{const response=await fetch(url,{...options,headers:{'Content-Type':'application/json',...options.headers}});const body=await response.json();if(!response.ok)throw Error(body.message||'Synthetic API failed');return body.data;};
-    try{await mountConversation({app:document.getElementById('app'),api,esc:value=>String(value??''),space:'family',autoStart:true});const result=await (${journey.toString()})();if(result)await fetch('/fixture/result',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(result)});}catch(error){await fetch('/fixture/result',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ok:false,error:error.stack,clientState:window.fixtureConversation?.state,repairs:!!window.fixtureConversation?.repairs,pendingRepair:!!window.fixtureConversation?.repairs?.pending,lastInput:window.lastSyntheticText})});}
+    try{await mountConversation({app:document.getElementById('app'),api,esc:value=>String(value??''),space:'family',autoStart:true});const result=await (${(relay ? relay.journey : journey).toString()})();if(result)await fetch('/fixture/result',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(result)});}catch(error){await fetch('/fixture/result',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ok:false,error:error.stack,clientState:window.fixtureConversation?.state,repairs:!!window.fixtureConversation?.repairs,pendingRepair:!!window.fixtureConversation?.repairs?.pending,lastInput:window.lastSyntheticText})});}
    });</script></body>`);fs.writeFileSync(path.join(output,'fixture.html'),html);res.type('html').send(html);
  });
  require('../../surfaces/household/kids-tasks-page').registerKidsTasksPage(app);
@@ -158,7 +159,7 @@ window.NestorConversation.openAudio=async()=>{
  app.use('/api',(_req,res)=>res.json({data:{destinations:[],sessions:[],works:[],notes:[],active:'primary',review:null}}));
  server=app.listen(0,'127.0.0.1');await new Promise(resolve=>server.once('listening',resolve));const origin='http://127.0.0.1:'+server.address().port;
  if(mode==='chromium'){
-  const {chromium}=require(process.env.AGENTX_PLAYWRIGHT_MODULE||'playwright');browser=await chromium.launch({headless:true});const context=await browser.newContext();await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());const page=await context.newPage();page.on('pageerror',error=>errors.push(error.message));await page.goto(origin+'/fixture');
+  const {chromium}=require(process.env.AGENTX_PLAYWRIGHT_MODULE||'playwright');browser=await chromium.launch({headless:true,executablePath:process.env.AGENTX_BROWSER_EXECUTABLE});const context=await browser.newContext();await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());const page=await context.newPage();page.on('pageerror',error=>errors.push(error.message));await page.goto(origin+'/fixture');
  }else if(mode==='firefox'){
   const profile=fs.mkdtempSync('/tmp/agentx-family-fixture-');assert.match(profile,/^\/tmp\/agentx-family-fixture-[A-Za-z0-9]+$/);
   fs.writeFileSync(path.join(profile,'user.js'),['user_pref("network.proxy.type",1);','user_pref("network.proxy.http","127.0.0.1");','user_pref("network.proxy.http_port",9);','user_pref("network.proxy.ssl","127.0.0.1");','user_pref("network.proxy.ssl_port",9);','user_pref("network.proxy.no_proxies_on","127.0.0.1,localhost");','user_pref("toolkit.telemetry.enabled",false);'].join('\n'));

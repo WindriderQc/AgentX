@@ -139,6 +139,32 @@ test('the holding phrase and a waiting notice are not the reply’s first audio'
   h.conversation.stop();
 });
 
+for (const fault of ['synthesis', 'partial-playback']) {
+  test('a Family waiting notice with failed ' + fault + ' still permits the final answer once', async t => {
+    const notice = 'Je vérifie la disponibilité.', final = 'Voici la réponse finale.', played = [];
+    const h = loop({ naturalFamilySpeech: true,
+      async turn(_session, _text, _signal, delta, { onNotice, onSayEnd }) {
+        onNotice(notice); await tick(); delta(final); onSayEnd(); return { text: final };
+      },
+      async synthesize({ text }) {
+        if (text === notice && fault === 'synthesis') throw Error('Synthetic notice synthesis failed');
+        return text;
+      }
+    });
+    h.audio.play = async (text, _signal, _flag, _gain, callbacks) => {
+      assert.ok(text); played.push(text);
+      if (text === notice) throw Object.assign(Error('Synthetic truncated notice'), { playbackStarted: true });
+      callbacks.onSignalScheduled({});
+    };
+    t.after(() => h.conversation.stop());
+    await h.conversation.start({ language: 'fr' }); await h.say();
+    assert.deepEqual(played, fault === 'synthesis' ? [final] : [notice, final]);
+    assert.equal(h.conversation.state, 'listening');
+    assert.equal(h.sent.at(-1).timings.playbackOutcome, 'completed');
+    assert.ok(h.sent.at(-1).timings.firstSignalScheduled !== undefined);
+  });
+}
+
 test('a turn interrupted before any reply audio still reports, marked interrupted and without first audio', async () => {
   let turns = 0;
   const h = loop({
