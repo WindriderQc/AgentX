@@ -39,6 +39,43 @@ const { ageInYears, instanceToday } = require('../../src/domains/household/famil
 const KNOWN_UNKNOWN = 'dis simplement ce que tu ne sais pas; ne devine jamais un âge exact';
 
 describe('built-in Household surface on Core', () => {
+  test('Family Forge auto-selection sends the scene only to local inference and scopes the receipt', async () => {
+    const env = { HOUSEHOLD_PROTECTED_SOURCES_LOCAL_ONLY: 'false', HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY: 'true',
+      HOUSEHOLD_FAMILY_CONVERSATION_BACKEND: 'agentx', HOUSEHOLD_CONVERSATION_BACKEND: 'auto',
+      OPENCLAW_GATEWAY_URL: 'http://127.0.0.1:1', OPENCLAW_GATEWAY_TOKEN: 'fixture' };
+    const saved = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+    Object.assign(process.env, env);
+    try {
+      const family = '/api/consumers/nestor/v1/llmx/family/sessions';
+      const created = await request(app).post(family).send({ language: 'fr' }).expect(201);
+      const session = created.body.data.session;
+      expect(session).toMatchObject({ backend: 'agentx', packId: 'kidx_nestor', scopeId: 'family' });
+      const turnId = 'synthetic-family-forge-box';
+      const sceneContext = { schemaVersion: 1, environment: { id: 'fixture-room', name: 'Test room' }, revision: '1',
+        capabilities: { commandsVersion: 2 }, buildZone: { center: [0, 0, 0], radius: 4 } };
+      const scene = { schemaVersion: 1, intent: 'One box', commands: [{ op: 'spawn', entity: { id: 'test-box', type: 'box' } }] };
+      executeForTest.mockResolvedValueOnce({ ok: true, body: { response: JSON.stringify({ reply: 'One box.', scene }) } });
+      const body = { channel: 'text', text: 'Create one box.', turnId, sceneContext };
+      const url = family + '/' + session.sessionId;
+      const calls = agentForTest.mock.calls.length;
+      const result = await request(app).post(url + '/turns/text').send(body).expect(200);
+      expect(result.body.data.sceneProposal).toMatchObject({ commands: scene.commands, environmentId: 'fixture-room' });
+      const receipt = { turnId, status: 'applied', entityIds: ['test-box'] };
+      expect((await request(app).post(url + '/scene-receipts').send(receipt).expect(200)).body.data.receipt).toMatchObject(receipt);
+      const privateUrl = url.replace('/llmx/family/', '/llmx/');
+      const count = executeForTest.mock.calls.length;
+      await request(app).post(privateUrl + '/turns/text').send(body).expect(404);
+      await request(app).post(privateUrl + '/scene-receipts').send(receipt).expect(404);
+      expect(executeForTest).toHaveBeenCalledTimes(count);
+      expect(agentForTest).toHaveBeenCalledTimes(calls);
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  });
+
   test('a household with local-only sources admits ordinary Personal locally before preparing native data', async () => {
     const policy = process.env.HOUSEHOLD_PROTECTED_SOURCES_LOCAL_ONLY, engine = process.env.HOUSEHOLD_PERSONAL_CONVERSATION_BACKEND;
     const workToken = process.env.PERSONAL_CONVERSATION_WORK_TOKEN;

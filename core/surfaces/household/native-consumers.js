@@ -5,9 +5,11 @@
 
 const crypto = require('crypto');
 const llmx = require('./llmx-conversation');
+const { familyConversationBackend } = require('./conversation-executor');
+const { nativeInputOnly } = require('../../src/services/conversations/protectedSources');
 
 function registerNativeConsumers(app, {
-  express, standardJsonParser, conversations, conversationEnv, activePersonaTurns,
+  express, standardJsonParser, conversations, conversationEnv = process.env, activePersonaTurns,
   createPersonaSession, handlePersonaTurn, registerBrowserSessionControls, openingPayload,
   envelope, fail, cleanText
 }) {
@@ -20,6 +22,12 @@ function registerNativeConsumers(app, {
     llmxConsumer.get(`${prefix}/config`, (_req, res) => envelope(res, { ...llmx.config, profile }));
     llmxConsumer.post(`${prefix}/sessions`, (req, res) => {
       req.body = { ...req.body, ...scope, ...(profile === 'family' ? { agentId: 'family', personaId: req.body?.personaId || 'nestor' } : {}) };
+      // A scene includes a world observation. An explicit-input-only native session cannot accept it.
+      if (profile === 'family' && req.body.backend === undefined
+          && (conversationEnv.HOUSEHOLD_CONVERSATION_BACKEND || 'auto') === 'auto'
+          && nativeInputOnly('openclaw', conversationEnv) && familyConversationBackend(conversationEnv) === 'agentx') {
+        req.body.backend = 'agentx';
+      }
       return createPersonaSession(access, 'llmx')(req, res);
     });
     registerBrowserSessionControls(prefix, scope.packId, scope.scopeId, llmxConsumer, 'llmx');

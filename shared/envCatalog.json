@@ -1873,7 +1873,7 @@
       "default": null,
       "category": "household",
       "secret": false,
-      "description": "Conversation engine of new Family conversations (Famille, Kids Room, Lecture, native Family voice): agentx or openclaw. It wins over the page's request; existing conversations keep their engine and LLMx scenes are unaffected. Unset or any other value: HOUSEHOLD_CONVERSATION_BACKEND applies.",
+      "description": "Conversation engine of new Family conversations (Famille, Kids Room, Lecture, native Family voice): agentx or openclaw. It wins over the page's request. Family Forge also uses the agentx choice for a new session with no requested engine when the general engine is auto and native engines accept explicit human input only. Existing sessions keep their engine. Unset or any other value: HOUSEHOLD_CONVERSATION_BACKEND applies.",
       "fallback": "HOUSEHOLD_CONVERSATION_BACKEND"
     },
     "HOUSEHOLD_IMAGE_FAMILY_SOURCES": {

@@ -1041,8 +1041,11 @@ conversation (Famille, Kids Room, Lecture and native Family voice) uses it,
 whatever the page requested; unset, or any other value, leaves
 `HOUSEHOLD_CONVERSATION_BACKEND` in charge. It is read when a conversation is
 created: an existing conversation keeps its engine, so changing the setting
-never replays a turn on the other one. Super Dad and LLMx scene conversations
-are unaffected. On `agentx` a family turn has no native agent tools; routines,
+never replays a turn on the other one. A new Family Forge with no requested
+engine also uses the configured `agentx` family engine when the general engine is
+`auto` and native engines accept explicit human input only. A scene turn includes
+a world observation. All other Forge selections and Super Dad retain their own
+engine selection. On `agentx` a family turn has no native agent tools; routines,
 idea and reminder capture, the math picture and animal sounds come from Core
 and work on both engines.
 
