@@ -66,6 +66,23 @@ for (const scope of ['personal', 'family', 'reading']) {
   }
 }
 
+test('an aborted exact-device open stops every late media track before wiring capture', async () => {
+  const h = browser(), controller = new AbortController(), stopped = [];
+  let finishOpen;
+  h.window.navigator.mediaDevices.getUserMedia = constraints => {
+    assert.equal(constraints.audio.deviceId.exact, 'retained-input');
+    return new Promise(resolve => { finishOpen = resolve; });
+  };
+  const opened = h.api.openAudio(controller.signal, () => assert.fail('stale fault'), {
+    captureScope: 'family', automatic: true, inputDeviceId: 'retained-input'
+  });
+  controller.abort();
+  assert.equal(h.contexts[0].state, 'closed');
+  finishOpen({ getTracks: () => [0, 1].map(id => ({ stop: () => stopped.push(id) })) });
+  await assert.rejects(opened, /cancelled/);
+  assert.deepEqual(stopped, [0, 1]);
+});
+
 for (const fault of ['track ended', 'context suspended']) {
   test('Family resumes the same microphone and session after ' + fault, async t => {
     t.mock.timers.enable({ apis: ['setTimeout'] });

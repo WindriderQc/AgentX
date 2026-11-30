@@ -663,7 +663,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   const voiceHost = el('conversationPresence');
   const conversation = new NestorConversation.Conversation({
     recoverCapture: true, repairConversation: family, naturalFamilySpeech: family, microphoneIntent: rememberVoiceIntent,
-    canReopenDevice: family && ConversationSettings.canReopenFamilyDevice,
+    canReopenDevice: family && ConversationSettings.canReopenFamilyDevice, selectedInputDevice: () => window.AgentXVoiceSettings?.inputDevice('family'),
     canResumeRecognition: () => !voiceHost.isConnected || !microphoneWanted ? null : !document.hidden && navigator.onLine !== false,
     requestPolicy: requestPrivacy, prepareTurnSession: preparePrivacy,
     readyToSpeak: () => avatar?.ready,
@@ -1032,8 +1032,8 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   ConversationSettings.watchVisibility({ conversation, eligible: family && autoStart, wanted: () => microphoneWanted,
     currentHost: () => voiceHost.isConnected, start: startVoice, signal: voiceEvents.signal, hide: () => {
       stopPreview();
-      if (visit?.active() || textBusy && !(family && conversation.audio)) return;
-      if (!family || conversation.session || conversation.state !== 'idle') conversation.stop(true);
+      if (visit?.active() || textBusy && !(family && (conversation.audio || conversation.recovery?.device))) return;
+      if (!family || !['idle', 'error'].includes(conversation.state) || conversation.audio) conversation.stop(true);
       void releaseOpen();
     } });
   window.addEventListener('pagehide', () => { disposeVoiceListeners(); captureRequests?.dispose(); drafts.clear(); progress?.dispose(); visit?.dispose(); pagePicker?.dispose(); work?.dispose(); stopPreview(); conversation.stop(); void openHold.release({ watch: false }); });

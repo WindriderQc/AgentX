@@ -262,7 +262,7 @@
     show(state, detail = '') { this.state = state; this.changed(state, detail); }
     current(epoch) { return epoch === this.epoch && !this.abort.signal.aborted; }
     owns(turn) { return this.current(turn.epoch) && this.activeTurn === turn && !turn.interrupted; }
-    async start(selection, { automatic = false, inputDeviceId } = {}) {
+    async start(selection, { automatic = false, inputDeviceId, deviceRecovery } = {}) {
       if (this.state === 'reviewing') {
         if (!automatic) this.io.microphoneIntent?.(true);
         if (this.recovery) { this.recovery.cancelRecognition(); this.recovery.failures = 0; }
@@ -274,7 +274,7 @@
       }
       if (!['idle', 'paused', 'error'].includes(this.state)) return;
       if (!automatic) this.io.microphoneIntent?.(true);
-      this.repairs?.reset(); this.recovery?.reset(); this.startSelection = selection;
+      this.repairs?.reset(); this.recovery?.reset(deviceRecovery); this.startSelection = selection;
       const epoch = ++this.epoch;
       this.abort = new AbortController();
       this.show(inputDeviceId ? 'resuming' : 'starting');
@@ -284,6 +284,8 @@
           ...(this.io.recoverCapture && this.recovery ? { onCaptureRecovery: event => this.recovery.capture(event, epoch) } : {}) });
         if (!this.current(epoch)) { audio.close(); return; }
         this.audio = audio;
+        if (deviceRecovery && !await this.recovery.allowed(deviceRecovery)) throw this.recovery.deviceCheckError();
+        if (!this.current(epoch)) return;
         const fresh = !this.session;
         const session = this.session || await this.io.createSession(selection, this.abort.signal);
         if (!this.current(epoch)) return;
@@ -329,9 +331,7 @@
         discardSpeech(speech);
       }
     }
-    // The language of recognition and of the spoken reply, and whether speech may
-    // interrupt a reply, are read at each turn: they can change while the
-    // conversation runs, and take effect at the next sentence.
+    // Language and interruption settings take effect on the next sentence.
     setLanguage(language) {
       if (!['auto', 'fr', 'en'].includes(language)) return false;
       if (this.selection?.language !== language) { this.dropEarly(); if (this.state !== 'transcribing') this.speculative.reset(); }

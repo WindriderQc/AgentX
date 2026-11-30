@@ -54,20 +54,27 @@
       const visibility = ++generation;
       if (document.hidden) {
         if (suspended && suspended.epoch === conversation.epoch) return;
+        const device = conversation.recovery?.device;
         const session = eligible && wanted() && conversation.session
-          && (conversation.audio || conversation.state === 'starting') ? conversation.session : null;
+          && (device || conversation.audio || conversation.state === 'starting') ? conversation.session : null;
         hide();
-        suspended = session && conversation.state === 'paused' ? { session, epoch: conversation.epoch } : null;
+        suspended = session && conversation.state === 'paused' ? { session, device, epoch: conversation.epoch } : null;
         return;
       }
       const ticket = suspended;
       if (!ticket) return;
+      const canReturn = () => !signal.aborted && currentHost() && wanted() && conversation.epoch === ticket.epoch
+        && conversation.session === ticket.session && conversation.state === 'paused';
+      if (ticket.device) {
+        suspended = null;
+        if (canReturn()) conversation.recovery.resumeDevice(ticket.device);
+        return;
+      }
       let permission;
       try { permission = await navigator.permissions?.query({ name: 'microphone' }); } catch {}
       if (visibility !== generation || ticket !== suspended || document.hidden) return;
       suspended = null;
-      if (permission?.state === 'granted' && !signal.aborted && currentHost() && wanted()
-          && conversation.epoch === ticket.epoch && conversation.session === ticket.session && conversation.state === 'paused') {
+      if (permission?.state === 'granted' && canReturn()) {
         await start({ automatic: true });
       }
     }, { signal });
