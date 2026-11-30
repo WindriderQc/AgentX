@@ -136,6 +136,35 @@ test('a Family web block selects an exact reviewed label and keeps the visible c
   assert.deepEqual(calls, []);
 });
 
+test('a reviewed Family web photo can carry a separate caption after its selected label', async () => {
+  const entry = { names: ['Comète', 'Comet'], url: 'https://images.example.test/comet.png',
+    origin: 'https://science.example.test/comet', credit: 'Synthetic Observatory' };
+  const env = { HOUSEHOLD_IMAGE_FAMILY_SOURCES: 'web', SEARXNG_URL: 'https://search.example.test',
+    HOUSEHOLD_FAMILY_PUBLIC_PICTURES_JSON: JSON.stringify([entry]) };
+  const calls = [], visuals = createVisuals({ env, fetchImpl: webFetch([], calls) });
+  const show = async (title, body) => {
+    const channels = createReplyChannels();
+    channels.push(`<show kind="image" source="web" title="${title}">${body}</show>`);
+    return visuals.present(channels.end().display[0], { family: true, language: 'fr' });
+  };
+  const found = await show('La Comète', 'Comète, photo de la surface');
+  assert.equal(found.status, 'found');
+  assert.equal(found.image.url, entry.url);
+  assert.equal(found.image.originTitle, entry.credit);
+  assert.equal((await show('The Comet', 'Comet, photograph of its tail')).status, 'found');
+  for (const [title, body] of [
+    ['Comet', 'An unrelated description'], ['Other', 'Comet, photo de la surface'],
+    ['Comet', 'Comet; another request'], ['Comet', 'Unreviewed, photo de la surface'],
+    ['Private', 'Private, photo de la surface'], ['Comet', 'Comet, Other']
+  ]) assert.equal((await show(title, body)).status, 'missing');
+  const duplicate = { ...entry, names: ['Comet, photo de la surface'], url: 'https://images.example.test/other.png' };
+  env.HOUSEHOLD_FAMILY_PUBLIC_PICTURES_JSON = JSON.stringify([entry, duplicate, duplicate]);
+  assert.equal((await show('The Comet', 'Comet, photo de la surface')).status, 'missing');
+  env.HOUSEHOLD_FAMILY_PUBLIC_PICTURES_JSON = JSON.stringify([entry, { ...duplicate, names: ['The Comet'] }]);
+  assert.equal((await show('The Comet', 'Comet, photo de la surface')).status, 'missing');
+  assert.deepEqual(calls, []);
+});
+
 test('unusable or ambiguous catalogue entries cannot supply a reviewed picture', () => {
   const entry = { names: ['Lune'], url: 'https://images.example.test/moon.png',
     origin: 'https://science.example.test/moon', credit: 'Observatoire' };

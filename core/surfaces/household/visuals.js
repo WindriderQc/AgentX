@@ -109,7 +109,6 @@ function familyPublicPictures(value) {
       pictures.set(name, pictures.has(name) ? null : image);
     }
   }
-  for (const [name, image] of pictures) if (!image) pictures.delete(name);
   return pictures;
 }
 
@@ -151,16 +150,27 @@ function createVisuals({ env = process.env, fetchImpl = (...args) => globalThis.
   function sources({ family = false } = {}) {
     const { searxng, familySources } = settings();
     const available = [];
-    if (searxng || (family && reviewedPictures().size)) available.push('web');
+    if (searxng || (family && [...reviewedPictures().values()].some(Boolean))) available.push('web');
     for (const source of FILE_SOURCES) if (mounted(source)) available.push(source);
     return family ? available.filter(source => familySources.has(source)) : available;
   }
 
-  async function fromWeb(query, { family, language }) {
+  async function fromWeb(query, { family, language, title }) {
     if (family && reviewedFamilyPicturesEnabled()) {
       const label = pictureName(query);
-      const reviewed = reviewedPictures().get(label);
+      const pictures = reviewedPictures();
+      const reviewed = pictures.get(label);
       if (reviewed) return reviewed;
+      // Some Family replies repeat the selected subject in the title and add a
+      // photo caption after a comma. Only the reviewed URL can satisfy this form.
+      const caption = /^([^,;:<>]+),\s+(?:photo(?:graph(?:ie)?)?|picture)\s+(?:de\b|du\b|des\b|d'|of\b)/.exec(label);
+      if (caption && !pictures.has(label)) {
+        const subject = caption[1].trim();
+        const heading = pictureName(title);
+        const selected = pictures.get(subject);
+        if (selected && (heading === subject || (!pictures.has(heading)
+            && heading.replace(/^(?:(?:la|le|les|the) |l')/, '') === subject))) return selected;
+      }
       query = animalSearchQuery(label, language);
       if (!query) return null;
     }
@@ -224,7 +234,7 @@ function createVisuals({ env = process.env, fetchImpl = (...args) => globalThis.
     block.source = source;
     let found = null;
     try {
-      if (source === 'web') found = await fromWeb(block.body, { family, language });
+      if (source === 'web') found = await fromWeb(block.body, { family, language, title: block.title });
       else if (FILE_SOURCES.includes(source)) found = await fromFiles(source, block.body, { family });
     } catch (error) {
       logger?.warn?.('Household image lookup failed', ephemeral ? { source, code: 'EPHEMERAL_LOOKUP_FAILED' } : { source, error: error.message });
