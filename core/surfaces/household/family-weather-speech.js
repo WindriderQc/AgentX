@@ -12,6 +12,13 @@ function spokenMeasurement(value, language) {
   return value < 0 ? (language === 'en' ? 'minus ' : 'moins ') + number : number;
 }
 
+function windSpeech(speed, language) {
+  const wind = spokenMeasurement(speed, language);
+  const en = language === 'en', singular = new Intl.PluralRules(language).select(Math.abs(speed)) === 'one';
+  const unit = en ? (singular ? 'kilometre' : 'kilometres') : (singular ? 'kilomètre' : 'kilomètres');
+  return en ? 'The wind speed is ' + wind + ' ' + unit + ' per hour' : 'Le vent souffle à ' + wind + ' ' + unit + ' à l’heure';
+}
+
 function observationSpeech(weather, language) {
   const en = language === 'en';
   const temperature = spokenMeasurement(weather.temperatureC, language);
@@ -20,12 +27,7 @@ function observationSpeech(weather, language) {
   const condition = speechText(weather.condition).trim().replace(/[.!?]+$/, '');
   const sky = en ? englishConditions[weatherKind({ condition })] || (condition && 'The station reports “' + condition + '”') : condition;
   const sentences = [(en ? 'It is ' : 'Il fait ') + temperature + ' ' + degrees, sky].filter(Boolean);
-  if (Number.isFinite(weather.windKmh)) {
-    const wind = spokenMeasurement(weather.windKmh, language);
-    const unit = new Intl.PluralRules(language).select(Math.abs(weather.windKmh)) === 'one'
-      ? (en ? 'kilometre' : 'kilomètre') : (en ? 'kilometres' : 'kilomètres');
-    sentences.push(en ? 'The wind speed is ' + wind + ' ' + unit + ' per hour' : 'Le vent souffle à ' + wind + ' ' + unit + ' à l’heure');
-  }
+  if (Number.isFinite(weather.windKmh)) sentences.push(windSpeech(weather.windKmh, language));
   return sentences.join('. ') + '.';
 }
 
@@ -59,6 +61,10 @@ function projectionFor(weather, language) {
 }
 
 function busyReply(prepared, coveredWeather, language) {
+  if (prepared && Object.hasOwn(prepared, 'windKmh')) {
+    if (Number.isFinite(prepared.windKmh) && prepared.windKmh >= 0) return windSpeech(prepared.windKmh, language) + '.';
+    return language === 'en' ? 'I cannot confirm the current local wind speed.' : 'Je ne peux pas confirmer la vitesse du vent pour le moment.';
+  }
   const weather = prepared?.observation || coveredWeather;
   if (weather) return observationSpeech(weather, language);
   if (!prepared) return null;

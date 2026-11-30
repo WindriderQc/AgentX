@@ -2,7 +2,7 @@
 
 // Core chooses the audience from the accepted server-side persona/session.
 // A catalogue describes read contracts; it never grants a runtime a tool.
-const { readFamilyWeather, familyWeatherReading } = require('./family-weather');
+const { readFamilyWeather, familyWeatherReading, freshWindSpeed } = require('./family-weather');
 const { isExplicitTomorrowWeather, compactRelayForecast } = require('./family-forecast');
 const { weatherQuestionWords } = require('./family-weather-question');
 const MAX_CONTEXT_CHARS = 16000;
@@ -48,8 +48,13 @@ async function prepareLivingSourceContext({ pack, session, familyPackId, isLlmX 
     const question = channel === 'voice' && weatherQuestionWords(userText);
     // Preserve the normal model/tool path. Only an explicit current-weather turn
     // can use this same reading if its own primary admission is refused.
-    const busyWeather = question && requestsWeather(question)
-      ? { observation: familyWeatherReading(prepared.observation, { now: requestAt, currentQuestion: question }).coveredWeather } : null;
+    let busyWeather = null;
+    if (question && requestsWeather(question)) {
+      busyWeather = { observation: familyWeatherReading(prepared.observation, { now: requestAt, currentQuestion: question }).coveredWeather };
+    } else if (/^(?:et le vent|and the wind|what about the wind)$/.test(question)
+        && requestsWeather(weatherQuestionWords(history?.findLast(message => message.role === 'user')?.content))) {
+      busyWeather = { windKmh: freshWindSpeed(prepared.observation, requestAt) };
+    }
     return { text: prepared.text, preparedRelayContext: prepared.relay, coveredWeather: null, busyWeather };
   }
   const service = sources || require('../../src/services/livingSourceService');
