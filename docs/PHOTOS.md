@@ -168,6 +168,15 @@ or an unknown source mode refuses configuration. Omitting `source` preserves
 the directory plus optional album behavior. These settings neither move nor
 delete any original or old album member.
 
+A pinned Family device can search this selection by filename in an active local
+conversation when the same private configuration contains
+`"conversationLookupEnabled": true`. The default is off. Core rereads the flag
+for searches and preview delivery. Each preview needs a two-minute receipt from
+the issuing device and an active issuing session. Core rechecks frame membership,
+applies orientation to JPEG, PNG or WebP pixels, and encodes a fresh PNG with a
+maximum edge of 1280 pixels. Unsupported or unreadable previews are unavailable.
+The slideshow keeps its own preview transport and activation.
+
 | Route | Answer |
 |---|---|
 | `GET /api/photos/frame/status` | Enabled state and intervals; no directory or credential. |

@@ -168,3 +168,34 @@ test('empty pool stays empty and changed membership can introduce new unseen ima
  rows.length=0;
  expect(await frame.next(undefined,[a,b].join(','))).toBeNull();
 });
+
+test.each([
+  ['directory', { prefix: source }, { originalPath: { startsWith: source + '/' } }],
+  ['album', { prefix: source, source: 'album', albumId: ID }, { albumIds: { any: [ID] } }],
+  ['combined', { prefix: source, albumId: ID }, { or: [{ originalPath: { startsWith: source + '/' } }, { albumIds: { any: [ID] } }] }],
+])('filename lookup uses the configured %s selection and current filename', async (_, config, scope) => {
+  const row = { ...asset(), originalFileName: 'triangle.png' };
+  const current = { ...row };
+  const json = jest.fn(async (path, options) => {
+    if (path === '/assets/' + ID) return current;
+    expect(path).toBe('/search/metadata');
+    const filter = options.body.filter;
+    if (filter.id) expect(filter.albumIds).toEqual({ any: [ID] });
+    else expect(filter).toEqual({ ...scope, originalFileName: { like: 'triangle' }, type: { eq: 'IMAGE' },
+      visibility: { eq: 'timeline' }, isOffline: { eq: false }, trashedAt: { eq: null } });
+    return { assets: { items: [row] } };
+  });
+  const frame = createPhotoFrameService({ client: { settings: () => ({ enabled: true }), json }, config: () => ({ ...config, conversationLookupEnabled: true }) });
+  expect(await frame.lookup('triangle')).toEqual({ id: ID });
+  current.originalFileName = 'other.png';
+  expect(await frame.lookup('triangle')).toBeNull();
+});
+
+test.each([undefined, false, 'true', { enabled: true }])('conversation reads require a literal opt-in (%p)', async setting => {
+  const client = { settings: () => ({ enabled: true }), json: jest.fn(), image: jest.fn() };
+  const frame = createPhotoFrameService({ client, config: () => ({ prefix: source, conversationLookupEnabled: setting }) });
+  await expect(frame.lookup('triangle')).rejects.toMatchObject({ code: 'PHOTO_FRAME_NOT_CONFIGURED' });
+  await expect(frame.conversationImage(ID)).rejects.toMatchObject({ code: 'PHOTO_FRAME_NOT_CONFIGURED' });
+  expect(client.json).not.toHaveBeenCalled();
+  expect(client.image).not.toHaveBeenCalled();
+});
