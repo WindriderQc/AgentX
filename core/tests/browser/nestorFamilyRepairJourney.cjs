@@ -14,7 +14,9 @@ const mode=process.env.FAMILY_REPAIR_BROWSER||'chromium',output=process.env.FAMI
 if(!output||path.resolve(output).startsWith(path.resolve(core,'..')+path.sep))throw Error('Output must be outside checkout');
 fs.mkdirSync(output,{recursive:true});
 const personas=generatedPersonas().map(row=>snapshot({...row,_id:'synthetic-fixture',version:1})),sessions=new Map(),queue=[],errors=[],synthesis=[];
-const relay = process.env.FAMILY_REPAIR_BROWSER_SCENARIO === 'relay-audio' && require('./fixtures/familyRelayAudio.cjs');
+const scenario = process.env.FAMILY_REPAIR_BROWSER_SCENARIO;
+const relay = scenario === 'relay-audio' ? require('./fixtures/familyRelayAudio.cjs')
+ : scenario === 'weather-wake' && require('./fixtures/familyWeatherWake.cjs');
 let server,browser,audioOpens=0,checkpoint=null,deliver;
 const completed=new Promise(resolve=>{deliver=resolve;});
 
@@ -159,7 +161,10 @@ window.NestorConversation.openAudio=async()=>{
  app.use('/api',(_req,res)=>res.json({data:{destinations:[],sessions:[],works:[],notes:[],active:'primary',review:null}}));
  server=app.listen(0,'127.0.0.1');await new Promise(resolve=>server.once('listening',resolve));const origin='http://127.0.0.1:'+server.address().port;
  if(mode==='chromium'){
-  const {chromium}=require(process.env.AGENTX_PLAYWRIGHT_MODULE||'playwright');browser=await chromium.launch({headless:true,executablePath:process.env.AGENTX_BROWSER_EXECUTABLE});const context=await browser.newContext();await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());const page=await context.newPage();page.on('pageerror',error=>errors.push(error.message));await page.goto(origin+'/fixture');
+  const {chromium}=require(process.env.AGENTX_PLAYWRIGHT_MODULE||'playwright');browser=await chromium.launch({headless:true,executablePath:process.env.AGENTX_BROWSER_EXECUTABLE});const context=await browser.newContext();await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());const page=await context.newPage();page.on('pageerror',error=>errors.push(error.message));
+  if(scenario==='weather-wake') await page.clock.install();
+  await page.goto(origin+'/fixture');
+  if(scenario==='weather-wake') { await page.waitForFunction(()=>window.weatherFixtureReady); await page.clock.fastForward(121000); }
  }else if(mode==='firefox'){
   const profile=fs.mkdtempSync('/tmp/agentx-family-fixture-');assert.match(profile,/^\/tmp\/agentx-family-fixture-[A-Za-z0-9]+$/);
   fs.writeFileSync(path.join(profile,'user.js'),['user_pref("network.proxy.type",1);','user_pref("network.proxy.http","127.0.0.1");','user_pref("network.proxy.http_port",9);','user_pref("network.proxy.ssl","127.0.0.1");','user_pref("network.proxy.ssl_port",9);','user_pref("network.proxy.no_proxies_on","127.0.0.1,localhost");','user_pref("toolkit.telemetry.enabled",false);'].join('\n'));
