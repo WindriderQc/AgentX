@@ -26,6 +26,10 @@ const fakeAudio = `window.NestorConversation.openAudio = async (_signal, onError
     async play() { window.playbackCount++; }, async settle() {} };
   window.say = () => { if (audio.closed) throw Error('Capture closed'); return audio.utterance(new Blob(['speech']), {}); };
   window.captureActive = () => !audio.closed;
+  if (options.inputDeviceId && window.delayDeviceOpen) {
+    await new Promise(resolve => { window.releaseDevice = resolve; });
+    window.lateAudio = audio;
+  }
   return audio;
 };`;
 
@@ -237,6 +241,8 @@ const fakeAudio = `window.NestorConversation.openAudio = async (_signal, onError
     assert.equal(sessions.size, before);
     await fixture.close();
   }
+  await require('./fixtures/familyDeviceVisibility.cjs')({ context, origin, sessions, submissions,
+    ask: (fixture, text) => { heard = text; return fixture.evaluate(() => say()); } });
   assert.deepEqual(errors,[]);
   console.log(JSON.stringify({ok:true,scope:'family',backend:'openclaw',liveModelCalls:0,submissions:submissions.length,errors}));
 })().catch(error => { console.error(error.stack); process.exitCode=1; })

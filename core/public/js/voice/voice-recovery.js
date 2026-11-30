@@ -18,37 +18,62 @@
       return this.english() ? (this.c.selection?.wakeWord ? 'Mic ready — say “Hey Nestor”.' : 'Mic ready. You can speak.')
         : this.c.selection?.wakeWord ? 'Micro prêt — dites « Hey Nestor ».' : 'Micro prêt. Vous pouvez parler.';
     }
-    reset() { clearTimeout(this.deviceTimer); this.cancelRecognition(); this.captureWaiting = false; this.failures = 0; }
+    reset(device = null) { clearTimeout(this.deviceTimer); this.device = device; this.cancelRecognition(); this.captureWaiting = false; this.failures = 0; }
     fail(error) {
       const deviceId = this.c.audio?.deviceId;
       this.c.stop(false, '', { forget: false });
       if (!this.reopen(error, deviceId)) this.c.show('error', this.failureMessage(error));
     }
     reopen(error, deviceId) {
-      const c = this.c, session = c.session, epoch = c.epoch;
+      const c = this.c, session = c.session;
       if (!['VOICE_DEVICE_DISCONNECTED', 'VOICE_CONTEXT_PAUSED'].includes(error?.code)
           || !session || !deviceId || ['default', 'communications'].includes(deviceId)
           || !c.io.canReopenDevice || c.io.canResumeRecognition?.() !== true
           || this.lastDeviceRetry && this.lastDeviceRetry.sessionId === session.sessionId && Date.now() - this.lastDeviceRetry.at < 60000) return false;
-      const current = () => c.epoch === epoch && c.session === session && c.state === 'recovering';
-      const failed = () => { if (current()) c.show('error', this.failureMessage(error)); };
+      this.resumeDevice({ session, deviceId, error, selection: c.io.selectedInputDevice?.(), attempts: 0 });
+      return true;
+    }
+    deviceCheckError() {
+      return Object.assign(new Error('Check microphone permission and the selected input, then press Resume.'), { code: 'VOICE_REOPEN_INELIGIBLE' });
+    }
+    async allowed(device) {
+      const c = this.c;
+      return await c.io.canReopenDevice(device.deviceId) && c.io.canResumeRecognition() === true
+        && device.selection === c.io.selectedInputDevice?.();
+    }
+    resumeDevice(device) {
+      const c = this.c, epoch = c.epoch, { error, session, deviceId } = device;
+      this.device = device;
+      const current = () => this.device === device && c.epoch === epoch && c.session === session && c.state === 'recovering';
+      const failed = (cause = error) => {
+        if (!current()) return;
+        this.device = null;
+        c.show('error', this.failureMessage(cause));
+      };
       const reason = error.code === 'VOICE_DEVICE_DISCONNECTED'
         ? (this.english() ? 'Microphone disconnected.' : 'Micro déconnecté.')
         : (this.english() ? 'Browser audio suspended.' : 'Audio suspendu par le navigateur.');
       c.show('recovering', reason + (this.english() ? ' Trying the same microphone once.' : ' Une tentative de reprise sur le même micro.'));
+      // Only a visibility cancellation can carry a retry here. Allow one replacement opening.
+      if (device.attempts >= 2 || c.io.canResumeRecognition() !== true) return failed();
       this.deviceTimer = setTimeout(async () => {
         if (!current()) return;
-        this.deviceTimer = setTimeout(failed, 3000);
+        this.deviceTimer = setTimeout(() => failed(this.deviceCheckError()), 3000);
         let allowed = false;
-        try { allowed = await c.io.canReopenDevice(deviceId); } catch {}
+        try {
+          await device.opening; // An obsolete stream must finish closing before a new request.
+          if (current()) allowed = await this.allowed(device);
+        } catch {}
         if (!current()) return;
         clearTimeout(this.deviceTimer);
-        if (!allowed || c.io.canResumeRecognition() !== true) return failed();
+        if (!allowed || c.io.canResumeRecognition() !== true) return failed(this.deviceCheckError());
         this.lastDeviceRetry = { sessionId: session.sessionId, at: Date.now() };
+        device.attempts++;
         c.show('paused');
-        await c.start(c.selection, { automatic: true, inputDeviceId: deviceId });
+        device.opening = c.start(c.selection, { automatic: true, inputDeviceId: deviceId, deviceRecovery: device });
+        await device.opening;
+        if (this.device === device && c.state === 'listening') this.device = null;
       }, RETRY_DELAY_MS);
-      return true;
     }
     userInput() { this.cancelRecognition(); }
     cancelRecognition() { clearTimeout(this.pending?.timer); this.pending = null; }
@@ -104,6 +129,7 @@
     }
     failureMessage(error) {
       if (this.english()) return error?.message || 'Voice stopped. Press Resume when ready.';
+      if (error?.code === 'VOICE_REOPEN_INELIGIBLE') return 'Vérifiez l’autorisation et le micro choisi, puis appuyez sur Reprendre.';
       if (error?.code === 'VOICE_SELECTED_DEVICE_UNAVAILABLE') return 'Le micro choisi est indisponible. Rebranchez-le, ou choisissez et enregistrez un autre micro dans les réglages de l’Atelier vocal, puis appuyez sur Reprendre.';
       if (error?.name === 'NotAllowedError') return 'Le navigateur refuse l’accès au micro ou au son. Vérifiez son autorisation, puis appuyez sur Reprendre.';
       if (error?.name === 'NotFoundError' || error?.code === 'VOICE_DEVICE_DISCONNECTED') return 'Micro introuvable ou déconnecté. Rebranchez-le, puis appuyez sur Reprendre.';
