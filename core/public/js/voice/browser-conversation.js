@@ -280,7 +280,7 @@
       this.show(inputDeviceId ? 'resuming' : 'starting');
       const timeout = setTimeout(() => this.fail(Object.assign(new Error('Microphone start timed out. Check browser permission and try again.'), { code: 'VOICE_START_TIMEOUT' }), epoch), 30000);
       try {
-        const audio = await this.io.openAudio(this.abort.signal, error => this.fail(error, epoch), { automatic, inputDeviceId,
+        const audio = await this.io.openAudio(this.abort.signal, error => this.fail(error, epoch), { automatic, ...(inputDeviceId && { inputDeviceId }),
           ...(this.io.recoverCapture && this.recovery ? { onCaptureRecovery: event => this.recovery.capture(event, epoch) } : {}) });
         if (!this.current(epoch)) { audio.close(); return; }
         this.audio = audio;
