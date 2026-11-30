@@ -408,7 +408,7 @@ function createPersonaTurnHandler({
           + (entry.workId ? '\n\n' + conversationWorks.guardianInstructions : '');
         const agentxInstructions = picture ? [systemPromptFor(pack, { modeId: session.modeId }),
           conversationImages?.contract(session, backend, { scenes: false }), familyPictureIntent.qualifierInstruction].filter(Boolean).join('\n\n')
-          : [pack.childSafe ? familyIdentity(session.persona) : '',
+          : [pack.childSafe ? familyIdentity(session.persona) : '', !isLlmX && pack.childSafe && visuals.publicWebHint?.(userText),
           entry.ephemeral ? 'This is an ephemeral conversation. Use only its supplied active dialogue and attachments. Persistent personal memory and RAG are unavailable; no memory save or later recollection is confirmed.' : '',
           systemPromptFor(pack, { modeId: session.modeId }), pack.childSafe ? '' : session.persona?.identity,
           familyTools ? familyTools.instructions : 'This turn uses AgentX/Ollama inference with the supplied context. No native agent tools, skills or Dreaming run here. Do not claim to access OpenClaw memory or execute actions. A note is saved only when the supplied context explicitly confirms it.',
@@ -432,7 +432,7 @@ function createPersonaTurnHandler({
           onConsult: request => { if (!member) consultRequest ||= teamAddress.consultedMember(request, team, agentIdFor(session)); }, onShow: block => {
             entry.companion?.explicit();
             if (block.kind === 'image' && (block.source === 'draw' || block.source === 'scene') && conversationImages) return;
-            visualsWork.push(visuals.present(block, { family: pack.childSafe, language: replyLanguage, ephemeral: entry.ephemeral })
+            visualsWork.push(visuals.present(block, { family: pack.childSafe, language: replyLanguage, ephemeral: entry.ephemeral, requestText: block.source === 'web' && pack.childSafe ? userText : undefined })
               .then(shown => { if (!res.writableEnded) event('show', { block: shown }); }));
           } });
         if (!member) {

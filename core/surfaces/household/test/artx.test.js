@@ -381,6 +381,27 @@ test('Family leaves ordinary and combined photo requests to the model and resolv
   }
 });
 
+test('a public catalogue photo selected in a Family turn stays bound to the requested subject', async () => {
+  const { createVisuals } = require('../visuals');
+  const url = 'https://public.example.test/comet.jpg';
+  const visuals = createVisuals({ env: { HOUSEHOLD_IMAGE_FAMILY_SOURCES: 'web',
+    HOUSEHOLD_FAMILY_PUBLIC_PICTURES_JSON: JSON.stringify([{ names: ['Comète', 'other fixture alias'],
+      url, origin: 'https://public.example.test/source', credit: 'Synthetic survey' }]) } });
+  for (const channel of ['text', 'voice']) {
+    const h = harness({ packId: 'kidx_nestor', backend: 'agentx', visuals, artx: fixture().service,
+      response: body => {
+        assert.match(body.messages[0].content, /source="web" title="comete">comete<\/show>/);
+        assert.doesNotMatch(body.messages[0].content, /public\.example|other fixture alias|Synthetic survey/);
+        return 'Voici ma sélection. <show kind="image" source="web" title="La Comète">Comète lumineuse dans le ciel</show>';
+      } });
+    const result = await h.turn('Montre-moi la photo Web de la Comète.', channel, { language: 'fr' });
+    assert.equal(h.sent.length, 1);
+    assert.equal(result.display.length, 1);
+    assert.equal(result.display[0].status, 'found');
+    assert.equal(result.display[0].image.url, url);
+  }
+});
+
 test('a failed ArtX selection at night is not retried and a tool-only terminal reply gets a real voiced fallback', async () => {
   const f = fixture(), s = await f.service.snapshot(displayId);
   f.service.observe(f.observation(s));
