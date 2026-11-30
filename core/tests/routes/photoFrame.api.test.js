@@ -185,8 +185,17 @@ test.each([
       visibility: { eq: 'timeline' }, isOffline: { eq: false }, trashedAt: { eq: null } });
     return { assets: { items: [row] } };
   });
-  const frame = createPhotoFrameService({ client: { settings: () => ({ enabled: true }), json }, config: () => config });
+  const frame = createPhotoFrameService({ client: { settings: () => ({ enabled: true }), json }, config: () => ({ ...config, conversationLookupEnabled: true }) });
   expect(await frame.lookup('triangle')).toEqual({ id: ID });
   current.originalFileName = 'other.png';
   expect(await frame.lookup('triangle')).toBeNull();
+});
+
+test.each([undefined, false, 'true', { enabled: true }])('conversation reads require a literal opt-in (%p)', async setting => {
+  const client = { settings: () => ({ enabled: true }), json: jest.fn(), image: jest.fn() };
+  const frame = createPhotoFrameService({ client, config: () => ({ prefix: source, conversationLookupEnabled: setting }) });
+  await expect(frame.lookup('triangle')).rejects.toMatchObject({ code: 'PHOTO_FRAME_NOT_CONFIGURED' });
+  await expect(frame.conversationImage(ID)).rejects.toMatchObject({ code: 'PHOTO_FRAME_NOT_CONFIGURED' });
+  expect(client.json).not.toHaveBeenCalled();
+  expect(client.image).not.toHaveBeenCalled();
 });

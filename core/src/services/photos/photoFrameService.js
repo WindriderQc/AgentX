@@ -30,7 +30,8 @@ function loadFrameConfig(env = process.env) {
   if (raw.albumId !== undefined && !UUID.test(raw.albumId)) throw fail();
   if (raw.source !== undefined && !['directory-and-album', 'album'].includes(raw.source)) throw fail();
   if (raw.source === 'album' && !raw.albumId) throw fail();
-  return { prefix, ...(raw.albumId ? { albumId: raw.albumId } : {}),
+  return { prefix, ...(raw.conversationLookupEnabled === true && { conversationLookupEnabled: true }),
+    ...(raw.albumId ? { albumId: raw.albumId } : {}),
     ...(raw.source ? { source: raw.source } : {}),
     idleSeconds: seconds(raw.idleSeconds, 120, 30), intervalSeconds: seconds(raw.intervalSeconds, 30, 5) };
 }
@@ -39,6 +40,11 @@ function createPhotoFrameService({ client = createImmichClient(), config = () =>
   function settings() {
     const value = config();
     if (!value || !client.settings().enabled) throw fail();
+    return value;
+  }
+  function conversationSettings() {
+    const value = settings();
+    if (value.conversationLookupEnabled !== true) throw fail();
     return value;
   }
   // Also verify upstream results: a prefix without its slash must not match a sibling.
@@ -56,6 +62,14 @@ function createPhotoFrameService({ client = createImmichClient(), config = () =>
         type: { eq: 'IMAGE' }, visibility: { eq: 'timeline' }, isOffline: { eq: false }, trashedAt: { eq: null } } } });
     const items = result?.assets?.items;
     return Array.isArray(items) && items.length === 1 && items[0].id === asset.id && eligible(items[0]);
+  }
+  async function readImage(id, value) {
+    if (!UUID.test(String(id))) throw photoError(400, 'PHOTOS_BAD_REQUEST', 'Invalid image');
+    const asset = await client.json('/assets/' + id);
+    if (String(asset?.id).toLowerCase() !== String(id).toLowerCase() || !await allowed(asset, value)) {
+      throw photoError(404, 'PHOTOS_NOT_FOUND', 'Photo frame has no such image');
+    }
+    return client.image('/assets/' + id + '/thumbnail?size=preview');
   }
   function frameFilter(value) {
     const scope = value.source === 'album' ? { albumIds: { any: [value.albumId] } }
@@ -100,7 +114,7 @@ function createPhotoFrameService({ client = createImmichClient(), config = () =>
       return asset ? { id: asset.id, src: '/api/photos/frame/' + asset.id + '/image' } : null;
     },
     async lookup(fileName, signal) {
-      const value = settings();
+      const value = conversationSettings();
       if (typeof fileName !== 'string' || !/^[\p{L}\p{N}][\p{L}\p{N} '\-]{0,79}$/u.test(fileName)) {
         throw photoError(400, 'PHOTOS_BAD_REQUEST', 'Invalid photo search');
       }
@@ -119,14 +133,14 @@ function createPhotoFrameService({ client = createImmichClient(), config = () =>
         || !await allowed(current, value)) return null;
       return { id: current.id };
     },
-    async image(id) {
-      const value = settings();
-      if (!UUID.test(String(id))) throw photoError(400, 'PHOTOS_BAD_REQUEST', 'Invalid image');
-      const asset = await client.json('/assets/' + id);
-      if (String(asset?.id).toLowerCase() !== String(id).toLowerCase() || !await allowed(asset, value)) {
-        throw photoError(404, 'PHOTOS_NOT_FOUND', 'Photo frame has no such image');
-      }
-      return client.image('/assets/' + id + '/thumbnail?size=preview');
+    image(id) {
+      return readImage(id, settings());
+    },
+    async conversationImage(id) {
+      const preview = await readImage(id, conversationSettings());
+      const clean = await require('./conversationPreview').encode(preview);
+      conversationSettings();
+      return clean;
     },
   };
 }

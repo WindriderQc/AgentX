@@ -56,8 +56,7 @@ function createPhotoRoutes({ service = createPhotoService(), frame = createPhoto
   router.get('/status', handle(() => service.status()));
   router.get('/frame/status', handle(() => frame.status()));
   router.get('/frame/next', handle((req) => frame.next(req.query.exclude, req.query.recent)));
-  const preview = async (res, id) => {
-    const image = await frame.image(id);
+  const sendPreview = (res, image) => {
     res.set({ 'Content-Type': image.contentType, 'Content-Length': String(image.bytes.length),
       'X-Content-Type-Options': 'nosniff', 'Content-Disposition': 'inline' });
     return res.end(image.bytes);
@@ -70,11 +69,11 @@ function createPhotoRoutes({ service = createPhotoService(), frame = createPhoto
         || session.packId !== 'kidx_nestor' || session.scopeId !== 'family') {
         return sendError(res, Object.assign(new Error('No such approved photo'), { status: 404, code: 'PHOTOS_NOT_FOUND' }));
       }
-      return await preview(res, receipt.assetId);
+      return sendPreview(res, await frame.conversationImage(receipt.assetId));
     } catch (error) { return sendError(res, error); }
   });
   router.get('/frame/:id/image', async (req, res) => {
-    try { return await preview(res, req.params.id); } catch (error) { return sendError(res, error); }
+    try { return sendPreview(res, await frame.image(req.params.id)); } catch (error) { return sendError(res, error); }
   });
   router.get('/search/smart', handle((req) => service.smartSearch(req.query)));
   router.get('/search', handle((req) => service.metadataSearch(req.query)));

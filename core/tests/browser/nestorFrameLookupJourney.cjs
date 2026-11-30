@@ -8,6 +8,12 @@ const { once } = require('node:events');
 const { randomUUID } = require('node:crypto');
 const express = require('express');
 const { PNG } = require('pngjs');
+const sharp = require('sharp');
+const { crc32 } = require('node:zlib');
+// Use the production receipt store with a deterministic clock before loading its clients.
+const receipts = require('../../surfaces/household/family-frame-receipts');
+let receiptTime = 1000;
+receipts.familyFrameReceipts = receipts.createFamilyFrameReceipts({ now: () => receiptTime });
 const { chromium } = require(process.env.AGENTX_PLAYWRIGHT_MODULE || 'playwright');
 const familyDevice = require('../../surfaces/household/family-device');
 const { harness } = require('../../surfaces/household/test/fixtures/persona-journey.cjs');
@@ -45,8 +51,25 @@ async function journey() {
   for (let y = 0; y < png.height; y++) for (let x = 0; x < png.width; x++) {
     png.data.set(x < 40 ? [20, 80, 140, 255] : [200, 60, 30, 255], (y * png.width + x) * 4);
   }
+  const marker = 'synthetic-panorama-marker';
+  const original = PNG.sync.write(png);
+  const textChunk = Buffer.from('tEXtComment\0' + marker);
+  const length = Buffer.alloc(4), crc = Buffer.alloc(4);
+  length.writeUInt32BE(textChunk.length - 4);
+  crc.writeUInt32BE(crc32(textChunk));
+  const taggedPng = Buffer.concat([original.subarray(0, -12), length, textChunk, crc, original.subarray(-12)]);
+  const xmp = '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'
+    + '<rdf:Description xmlns:GPano="http://ns.google.com/photos/1.0/panorama/" GPano:ProjectionType="equirectangular" '
+    + 'GPano:CaptureSoftware="' + marker + '"/></rdf:RDF></x:xmpmeta>';
+  const panorama = await sharp(original).withMetadata({ orientation: 6 }).withXmp(xmp).jpeg({ quality: 98 }).toBuffer();
+  const metadata = await sharp(panorama).metadata();
+  assert.equal(metadata.orientation, 6);
+  assert.ok(metadata.exif && metadata.xmp.includes(marker));
+  assert.ok(taggedPng.includes(marker));
+  let upstreamCalls = 0, broken = false;
   const upstream = express();
   upstream.use(express.json(), (req, res, next) => {
+    upstreamCalls++;
     assert.equal(req.get('x-api-key'), 'synthetic-key');
     next();
   });
@@ -72,7 +95,9 @@ async function journey() {
   upstream.get('/api/assets/:id/thumbnail', (req, res) => {
     assert.equal(req.query.size, 'preview');
     thumbnails.push(req.params.id);
-    res.type('png').send(PNG.sync.write(png));
+    if (broken) return res.type('image/png').send(taggedPng.subarray(0, 25));
+    if (req.params.id === assets[1].id) return res.type('image/jpeg').send(panorama);
+    res.type('image/png').send(taggedPng);
   });
   upstream.use((req, res) => { errors.push(req.path); res.sendStatus(404); });
   upstream.use((error, req, res, next) => { errors.push(error.message); res.sendStatus(500); });
@@ -81,7 +106,10 @@ async function journey() {
   try {
     const configFile = path.join(root, 'config/photo-frame.json');
     fs.mkdirSync(path.dirname(configFile));
-    fs.writeFileSync(configFile, JSON.stringify({ version: 1, originalPathPrefix: prefix, albumId, source: 'directory-and-album' }));
+    const setConfig = extra => fs.writeFileSync(configFile, JSON.stringify({
+      version: 1, originalPathPrefix: prefix, albumId, source: 'directory-and-album', ...extra
+    }));
+    setConfig({});
     const key = path.join(root, 'fixture-key');
     fs.writeFileSync(key, 'synthetic-key');
     Object.assign(process.env, { AGENTX_INSTANCE_ROOT: root, IMMICH_URL: provider.url, IMMICH_API_KEY_FILE: key });
@@ -159,10 +187,24 @@ async function journey() {
       assert.equal(events.at(-1).type, 'done', JSON.stringify(events.at(-1)));
       return events.at(-1).data;
     };
+    for (const setting of [{}, { conversationLookupEnabled: 'true' }]) {
+      setConfig(setting);
+      assert.match((await ask('Montre-moi nos photos de triangle.')).reply.text, /pas accessible/);
+      assert.equal(upstreamCalls, 0);
+    }
+    setConfig({ conversationLookupEnabled: true });
+    const hideImages = () => page.addStyleTag({ content: '.display-block-figure img {position:fixed !important;top:30000px !important;}' });
+    let hidden = await hideImages();
     const found = await ask('Montre-moi nos photos de triangle.');
     const receipt = found.display[0].image.url;
     assert.match(receipt, /^\/api\/photos\/frame\/lookup\/[A-Za-z0-9_-]{43}\/image$/);
     const img = page.locator('.display-block-figure img').first();
+    await img.waitFor({ state: 'attached' });
+    assert.equal(await img.getAttribute('loading'), 'lazy');
+    assert.ok(await img.evaluate(el => !el.complete && el.getBoundingClientRect().y > 20000));
+    assert.equal(thumbnails.length, 0);
+    receiptTime += 119999;
+    await hidden.evaluate(el => el.remove());
     await img.waitFor({ state: 'visible' });
     await img.evaluate(el => el.decode());
     const shot = PNG.sync.read(await img.screenshot());
@@ -171,6 +213,37 @@ async function journey() {
       assert.deepEqual([...shot.data.subarray(offset, offset + 3)], expected);
     }
     const get = (client, url) => client.request.get(site.url + url);
+    async function inspectPreview(url, width, height) {
+      const response = await get(context, url);
+      assert.equal(response.status(), 200);
+      assert.equal(response.headers()['content-type'], 'image/png');
+      assert.equal(response.headers()['cache-control'], 'private, no-store');
+      const bytes = await response.body();
+      assert.equal(bytes.includes(marker), false);
+      const decoded = PNG.sync.read(bytes);
+      assert.deepEqual([decoded.width, decoded.height], [width, height]);
+      // Inspect all chunks, including text, EXIF and profiles; reject any trailer.
+      let offset = 8;
+      const kinds = [];
+      while (offset < bytes.length) {
+        const kind = bytes.toString('ascii', offset + 4, offset + 8);
+        assert.ok(['IHDR', 'pHYs', 'IDAT', 'IEND'].includes(kind), kind);
+        kinds.push(kind);
+        offset += 12 + bytes.readUInt32BE(offset);
+        if (kind === 'IEND') break;
+      }
+      assert.equal(kinds.at(-1), 'IEND');
+      assert.equal(offset, bytes.length);
+      return decoded;
+    }
+    await inspectPreview(receipt, 80, 60);
+    setConfig({ conversationLookupEnabled: false });
+    const beforeDisabled = upstreamCalls;
+    assert.equal((await get(context, receipt)).status(), 503);
+    assert.equal(upstreamCalls, beforeDisabled);
+    const slideshow = await get(context, '/api/photos/frame/' + assets[0].id + '/image');
+    assert.deepEqual(await slideshow.body(), taggedPng);
+    setConfig({ conversationLookupEnabled: true });
     const second = await browser.newContext();
     await second.addCookies([{ name: familyDevice.COOKIE, value: tokens[1], url: site.url }]);
     assert.equal((await get(second, receipt)).status(), 404);
@@ -181,9 +254,34 @@ async function journey() {
     sessionAtLoad = h.session;
     assets[0].originalPath = '/fixture/removed/triangle.png';
     assert.equal((await get(context, receipt)).status(), 404);
+    hidden = await hideImages();
+    const delayed = await ask('Retrouve une photo de cube dans nos photos.');
+    const expiredURL = delayed.display[0].image.url;
+    const delayedImage = page.locator('img[src="' + expiredURL + '"]');
+    await delayedImage.waitFor({ state: 'attached' });
+    assert.ok(await delayedImage.evaluate(el => !el.complete && el.getBoundingClientRect().y > 20000));
+    const beforeExpiry = thumbnails.length;
+    receiptTime += 120000;
+    const refused = page.waitForResponse(r => r.url() === site.url + expiredURL);
+    await hidden.evaluate(el => el.remove());
+    assert.equal((await refused).status(), 404);
+    await page.getByText(/Cette photo n’est plus disponible|This photo is no longer available/).first().waitFor();
+    assert.equal(thumbnails.length, beforeExpiry);
     const cube = await ask('Retrouve une photo de cube dans nos photos.');
     const cubeURL = cube.display[0].image.url;
     await page.locator('img[src="' + cubeURL + '"]').evaluate(el => el.decode());
+    assert.notEqual(cubeURL, expiredURL);
+    const turned = await inspectPreview(cubeURL, 60, 80);
+    // EXIF orientation 6 rotates the blue left half to the top.
+    for (const [y, expected] of [[15, [20, 80, 140]], [65, [200, 60, 30]]]) {
+      const i = (y * turned.width + 30) * 4;
+      expected.forEach((value, c) => assert.ok(Math.abs(turned.data[i+c] - value) <= 5));
+    }
+    broken = true;
+    const rejected = await get(context, cubeURL);
+    assert.equal(rejected.status(), 502);
+    assert.equal((await rejected.json()).code, 'PHOTO_PREVIEW_UNAVAILABLE');
+    broken = false;
     members.clear();
     assert.equal((await get(context, cubeURL)).status(), 404);
     for (const name of ['disque', 'absente']) {
@@ -194,9 +292,9 @@ async function journey() {
     fs.unlinkSync(configFile);
     assert.match((await ask('Montre-moi nos photos de cube.')).reply.text, /pas accessible/);
     assert.deepEqual(h.sent, []);
-    assert.deepEqual(thumbnails, [assets[0].id, assets[1].id]);
+    assert.deepEqual(thumbnails, [assets[0].id, assets[0].id, assets[0].id, assets[1].id, assets[1].id, assets[1].id]);
     assert.deepEqual(errors, []);
-    console.log('PASS Family voice turn, rendered pixels, directory and album, other device/session, revoked, empty and unavailable');
+    console.log('PASS default off, Family voice, metadata-free PNG/JPEG previews, panorama orientation, lazy expiry, revocation and slideshow isolation');
   } finally {
     await browser?.close();
     await site?.close();
