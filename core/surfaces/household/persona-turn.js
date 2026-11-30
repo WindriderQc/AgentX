@@ -243,10 +243,10 @@ function createPersonaTurnHandler({
         backend = conversationBackend(session.backend, conversationEnv);
         await require('./persona-relay-turn').prepare({ entry, session, backend, conversationEnv, clientTurnId, streaming, memberWork, activePersonaTurns, res, conversations, userText, channel: req.body?.channel, speechLanguage: preferredSpeechLanguage });
         if (entry.relayDuplicate) return envelope(res, { accepted: true, turnId: clientTurnId, recovery: 'explicit_listen', replayed: false }, 202);
-        if (pack.id === VOIX_FAMILY_PACK_ID && session.scopeId === 'family' && backend === 'agentx' && !isLlmX && !consult && !entry.ephemeral
+        if (pack.id === VOIX_FAMILY_PACK_ID && session.scopeId === 'family' && backend === 'agentx' && !isLlmX && !consult && (!entry.ephemeral || familyPictureLookup.requestsFamilyPhotos(userText))
             && !entry.workId && !safety.flagIds?.length && !entry.attachments.length) {
           picture = pictureRequest && entry.relayIntake === true;
-          const lookup = picture ? null : await familyPictureLookup.reply({ text: userText, language: preferredSpeechLanguage, visuals, signal: abort.signal, turnId: clientTurnId || entry.imageTurnId });
+          const lookup = picture ? null : await familyPictureLookup.replyForTurn(req.familyDevice, pack.id, session, { conversations, text: userText, language: preferredSpeechLanguage, visuals, signal: abort.signal, turnId: clientTurnId || entry.imageTurnId });
           if (lookup) { replyText = lookup.text; display = lookup.display; knowledge.status = 'not-required-picture-lookup'; display.forEach(block => event('show', { block })); }
         }
       }

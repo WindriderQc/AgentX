@@ -57,6 +57,13 @@ function createPhotoFrameService({ client = createImmichClient(), config = () =>
     const items = result?.assets?.items;
     return Array.isArray(items) && items.length === 1 && items[0].id === asset.id && eligible(items[0]);
   }
+  function frameFilter(value) {
+    const scope = value.source === 'album' ? { albumIds: { any: [value.albumId] } }
+      : value.albumId ? { or: [{ originalPath: { startsWith: value.prefix + '/' } }, { albumIds: { any: [value.albumId] } }] }
+      : { originalPath: { startsWith: value.prefix + '/' } };
+    return { ...scope, type: { eq: 'IMAGE' },
+      visibility: { eq: 'timeline' }, isOffline: { eq: false }, trashedAt: { eq: null } };
+  }
   return {
     status() {
       try {
@@ -76,11 +83,7 @@ function createPhotoFrameService({ client = createImmichClient(), config = () =>
       // A native random sample larger than the recent set contains an unseen
       // candidate when one exists. Exhausted small pools use least-recently seen.
       const size = ordered.length + 1;
-      const scope = value.source === 'album' ? { albumIds: { any: [value.albumId] } }
-        : value.albumId ? { or: [{ originalPath: { startsWith: value.prefix + '/' } }, { albumIds: { any: [value.albumId] } }] }
-        : { originalPath: { startsWith: value.prefix + '/' } };
-      const filter = { ...scope, type: { eq: 'IMAGE' },
-        visibility: { eq: 'timeline' }, isOffline: { eq: false }, trashedAt: { eq: null } };
+      const filter = frameFilter(value);
       if (exclude) filter.id = { ne: exclude };
       const rows = await client.json('/search/random', { method: 'POST', body: { size, filter } });
       if (!Array.isArray(rows) || rows.length > size || rows.some(row => !eligible(row))
@@ -95,6 +98,26 @@ function createPhotoFrameService({ client = createImmichClient(), config = () =>
         throw photoError(502, 'PHOTO_FRAME_INVALID_RESULT', 'Photo frame received an invalid image');
       }
       return asset ? { id: asset.id, src: '/api/photos/frame/' + asset.id + '/image' } : null;
+    },
+    async lookup(fileName, signal) {
+      const value = settings();
+      if (typeof fileName !== 'string' || !/^[\p{L}\p{N}][\p{L}\p{N} '\-]{0,79}$/u.test(fileName)) {
+        throw photoError(400, 'PHOTOS_BAD_REQUEST', 'Invalid photo search');
+      }
+      signal?.throwIfAborted();
+      const filter = { ...frameFilter(value), originalFileName: { like: fileName } };
+      const result = await client.json('/search/metadata', { method: 'POST', body: { size: 1, filter } });
+      const rows = result?.assets?.items;
+      if (!Array.isArray(rows) || rows.length > 1) {
+        throw photoError(502, 'PHOTO_FRAME_INVALID_RESULT', 'Photo frame received an invalid result');
+      }
+      if (!rows.length || !eligible(rows[0])) return null;
+      signal?.throwIfAborted();
+      const current = await client.json('/assets/' + rows[0].id);
+      if (current?.id !== rows[0].id || typeof current.originalFileName !== 'string'
+        || !current.originalFileName.toLowerCase().includes(fileName.toLowerCase())
+        || !await allowed(current, value)) return null;
+      return { id: current.id };
     },
     async image(id) {
       const value = settings();
