@@ -15,11 +15,13 @@ const output = process.env.SCREEN_COMMANDS_BROWSER_OUTPUT_DIR || '/tmp/agentx-ne
 fs.mkdirSync(output, { recursive: true });
 
 // A fake microphone: `say()` delivers one finished utterance to the conversation loop.
-const fakeAudio = `window.NestorConversation.openAudio = async () => {
+const fakeAudio = `window.NestorConversation.openAudio = async (_signal, onError, options) => {
   window.playbackCount ??= 0;
   window.opens = (window.opens || 0) + 1;
   if (document.hidden) throw Error('Capture attempted on hidden page');
-  const audio = { canInterrupt: false,
+  window.deviceFault = code => onError(Object.assign(Error(code), { code }));
+  window.lastInput = options.inputDeviceId;
+  const audio = { deviceId: 'synthetic-headset', canInterrupt: false,
     listen(callback) { audio.utterance = callback; }, quiet() {}, close() { audio.closed = true; }, holdPlayback() {}, resumePlayback() {},
     async play() { window.playbackCount++; }, async settle() {} };
   window.say = () => { if (audio.closed) throw Error('Capture closed'); return audio.utterance(new Blob(['speech']), {}); };
@@ -197,6 +199,44 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
   await page.evaluate(() => permissionChecks.shift()({ state: 'denied' }));
   await visibility(false); await page.clock.runFor(100);
   assert.equal(await page.evaluate(() => opens), 3, 'revoked permission consumes the visibility resume');
+  // Exercise the mounted Family controls separately from the visibility suspension.
+  for (const scenario of ['ended', 'suspended', 'pause', 'hidden', 'permission', 'selection', 'timeout']) {
+    const fixture = await context.newPage();
+    // The explicit pause check above persisted its intent. Isolate the new device scenarios.
+    await fixture.addInitScript(() => localStorage.removeItem('household.space.family.microphoneWanted'));
+    await fixture.goto(origin + '/fixture');
+    const state = () => fixture.locator('#conversationPresence').getAttribute('data-state');
+    await fixture.waitForFunction(() => document.getElementById('conversationPresence')?.dataset.state === 'listening');
+    const before = sessions.size, plays = await fixture.evaluate(() => playbackCount);
+    await fixture.clock.install();
+    await fixture.evaluate(code => deviceFault(code), scenario === 'suspended' ? 'VOICE_CONTEXT_PAUSED' : 'VOICE_DEVICE_DISCONNECTED');
+    assert.equal(await state(), 'recovering'); assert.equal(await fixture.evaluate(() => captureActive()), false);
+    if (scenario === 'pause') await fixture.locator('#conversationStart').click();
+    if (scenario === 'hidden') await fixture.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    if (scenario === 'permission') await fixture.evaluate(() => { navigator.permissions.query = async () => ({ state: 'denied' }); });
+    if (scenario === 'selection') await fixture.evaluate(() => { AgentXVoiceSettings.inputDevice = () => 'other-synthetic-headset'; });
+    if (scenario === 'timeout') await fixture.evaluate(() => { navigator.permissions.query = () => new Promise(resolve => { window.lateGrant = resolve; }); });
+    await fixture.clock.runFor(2100);
+    if (scenario === 'ended' || scenario === 'suspended') {
+      await fixture.waitForFunction(() => document.getElementById('conversationPresence').dataset.state === 'listening');
+      assert.equal(await fixture.evaluate(() => lastInput), 'synthetic-headset');
+      assert.equal(await fixture.evaluate(() => playbackCount), plays, 'no second greeting');
+      heard = 'Hey Nestor, explique la pluie'; await fixture.evaluate(() => say());
+      assert.match(submissions.at(-1), /explique la pluie/i);
+      assert.equal(await state(), 'listening');
+    } else {
+      if (scenario === 'timeout') {
+        await fixture.clock.runFor(3100); await fixture.evaluate(() => lateGrant({ state: 'granted' }));
+      }
+      assert.equal(await state(), ['pause', 'hidden'].includes(scenario) ? 'paused' : 'error');
+      assert.equal(await fixture.evaluate(() => opens), 1);
+    }
+    assert.equal(sessions.size, before);
+    await fixture.close();
+  }
   assert.deepEqual(errors,[]);
   console.log(JSON.stringify({ok:true,scope:'family',backend:'openclaw',liveModelCalls:0,submissions:submissions.length,errors}));
 })().catch(error => { console.error(error.stack); process.exitCode=1; })

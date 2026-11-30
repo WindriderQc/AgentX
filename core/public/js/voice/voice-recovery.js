@@ -1,4 +1,4 @@
-/* Local recovery only. Never opens a device, transcribes, or replays a request. */
+/* Local capture recovery. A Family device retry retains the session and requests its exact input. */
 (function (root) {
   'use strict';
   const RETRY_DELAY_MS = 2000, MAX_RECOGNITION_RECOVERIES = 2;
@@ -18,7 +18,38 @@
       return this.english() ? (this.c.selection?.wakeWord ? 'Mic ready — say “Hey Nestor”.' : 'Mic ready. You can speak.')
         : this.c.selection?.wakeWord ? 'Micro prêt — dites « Hey Nestor ».' : 'Micro prêt. Vous pouvez parler.';
     }
-    reset() { this.cancelRecognition(); this.captureWaiting = false; this.failures = 0; }
+    reset() { clearTimeout(this.deviceTimer); this.cancelRecognition(); this.captureWaiting = false; this.failures = 0; }
+    fail(error) {
+      const deviceId = this.c.audio?.deviceId;
+      this.c.stop(false, '', { forget: false });
+      if (!this.reopen(error, deviceId)) this.c.show('error', this.failureMessage(error));
+    }
+    reopen(error, deviceId) {
+      const c = this.c, session = c.session, epoch = c.epoch;
+      if (!['VOICE_DEVICE_DISCONNECTED', 'VOICE_CONTEXT_PAUSED'].includes(error?.code)
+          || !session || !deviceId || ['default', 'communications'].includes(deviceId)
+          || !c.io.canReopenDevice || c.io.canResumeRecognition?.() !== true
+          || this.lastDeviceRetry && this.lastDeviceRetry.sessionId === session.sessionId && Date.now() - this.lastDeviceRetry.at < 60000) return false;
+      const current = () => c.epoch === epoch && c.session === session && c.state === 'recovering';
+      const failed = () => { if (current()) c.show('error', this.failureMessage(error)); };
+      const reason = error.code === 'VOICE_DEVICE_DISCONNECTED'
+        ? (this.english() ? 'Microphone disconnected.' : 'Micro déconnecté.')
+        : (this.english() ? 'Browser audio suspended.' : 'Audio suspendu par le navigateur.');
+      c.show('recovering', reason + (this.english() ? ' Trying the same microphone once.' : ' Une tentative de reprise sur le même micro.'));
+      this.deviceTimer = setTimeout(async () => {
+        if (!current()) return;
+        this.deviceTimer = setTimeout(failed, 3000);
+        let allowed = false;
+        try { allowed = await c.io.canReopenDevice(deviceId); } catch {}
+        if (!current()) return;
+        clearTimeout(this.deviceTimer);
+        if (!allowed || c.io.canResumeRecognition() !== true) return failed();
+        this.lastDeviceRetry = { sessionId: session.sessionId, at: Date.now() };
+        c.show('paused');
+        await c.start(c.selection, { automatic: true, inputDeviceId: deviceId });
+      }, RETRY_DELAY_MS);
+      return true;
+    }
     userInput() { this.cancelRecognition(); }
     cancelRecognition() { clearTimeout(this.pending?.timer); this.pending = null; }
     capture(event, epoch) {
