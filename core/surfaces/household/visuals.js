@@ -92,6 +92,19 @@ function pictureName(value) {
     .replace(/[‐‑]/g, '-').trim().replace(/\s+/g, ' ');
 }
 
+// Only confirm an explicitly named public catalogue item after the model has
+// selected a web image. This value is never sent to a search provider.
+function publicPhotoSelection(text) {
+  const value = pictureName(text).replace(/[.!?]+$/, '');
+  if (!/\b(?:web|public|publique|catalogue|catalog)\b/.test(value)) return '';
+  const parts = value.split(/[.!?]+/).map(s => s.trim());
+  if (parts.length > 2 || (parts.length === 2
+      && !/^(?:utilise (?:uniquement|seulement) la source web|use only the web source)$/.test(parts[1]))) return '';
+  const fr = /^(?:montre-moi|affiche(?:-moi)?) (?:la |une |l')(?:photo(?:graphie)?|image)(?: publique| web)? (?:de |d'|du )(?:(?:la|le) |l')?(.+?)(?: du catalogue(?: web)?(?: public)?| sur le web)?$/;
+  const en = /^(?:show me|display) (?:a|an|the) (?:public )?(?:web )?(?:photo(?:graph)?|picture|image) of (?:the )?(.+?)(?: from the (?:public )?(?:web )?catalog(?:ue)?)?$/;
+  return (fr.exec(parts[0]) || en.exec(parts[0]))?.[1] || '';
+}
+
 function familyPublicPictures(value) {
   const pictures = new Map();
   if (!value) return pictures;
@@ -155,7 +168,15 @@ function createVisuals({ env = process.env, fetchImpl = (...args) => globalThis.
     return family ? available.filter(source => familySources.has(source)) : available;
   }
 
-  async function fromWeb(query, { family, language, title }) {
+  function publicWebHint(requestText) {
+    const subject = publicPhotoSelection(requestText);
+    if (!/^[\p{L}\p{N}][\p{L}\p{N} '-]{0,63}$/u.test(subject) || !settings().familySources.has('web')
+        || !reviewedPictures().get(subject)) return '';
+    return 'The user explicitly selected an existing reviewed public photo. Include this exact image block: '
+      + '<show kind="image" source="web" title="' + subject + '">' + subject + '</show>. Only the browser can confirm display.';
+  }
+
+  async function fromWeb(query, { family, language, title, requestText }) {
     if (family && reviewedFamilyPicturesEnabled()) {
       const label = pictureName(query);
       const pictures = reviewedPictures();
@@ -170,6 +191,13 @@ function createVisuals({ env = process.env, fetchImpl = (...args) => globalThis.
         const selected = pictures.get(subject);
         if (selected && (heading === subject || (!pictures.has(heading)
             && heading.replace(/^(?:(?:la|le|les|the) |l')/, '') === subject))) return selected;
+      }
+      const requested = publicPhotoSelection(requestText);
+      if (requested && !pictures.has(label) && label.startsWith(requested + ' ')) {
+        const heading = pictureName(title), selected = pictures.get(requested);
+        const titled = pictures.has(heading) ? pictures.get(heading)
+          : pictures.get(heading.replace(/^(?:(?:la|le|les|the) |l')/, ''));
+        if (selected && titled === selected) return selected;
       }
       query = animalSearchQuery(label, language);
       if (!query) return null;
@@ -219,7 +247,7 @@ function createVisuals({ env = process.env, fetchImpl = (...args) => globalThis.
   }
 
   // Resolves an image block in place, so the turn's display keeps the result.
-  async function present(block, { family = false, language = 'fr', ephemeral = false } = {}) {
+  async function present(block, { family = false, language = 'fr', ephemeral = false, requestText } = {}) {
     if (block?.kind !== 'image') return block;
     if (block.source === 'generated') {
       const ref = generatedAllowed(family) ? generatedRef(block.ref) : '';
@@ -234,7 +262,7 @@ function createVisuals({ env = process.env, fetchImpl = (...args) => globalThis.
     block.source = source;
     let found = null;
     try {
-      if (source === 'web') found = await fromWeb(block.body, { family, language, title: block.title });
+      if (source === 'web') found = await fromWeb(block.body, { family, language, title: block.title, requestText });
       else if (FILE_SOURCES.includes(source)) found = await fromFiles(source, block.body, { family });
     } catch (error) {
       logger?.warn?.('Household image lookup failed', ephemeral ? { source, code: 'EPHEMERAL_LOOKUP_FAILED' } : { source, error: error.message });
@@ -337,7 +365,7 @@ function createVisuals({ env = process.env, fetchImpl = (...args) => globalThis.
     router.get('/family/visuals/generated', (req, res) => sendGenerated(req, res, { family: true }));
   }
 
-  return { sources, present, reviewedFamilyPicturesEnabled, register, sendFile, sendGenerated, bytesFor };
+  return { sources, present, reviewedFamilyPicturesEnabled, publicWebHint, register, sendFile, sendGenerated, bytesFor };
 }
 
 module.exports = { createVisuals, searchTerms, parseRoots, publicAddress, IMAGE_TYPES, SOURCE_LABELS };
