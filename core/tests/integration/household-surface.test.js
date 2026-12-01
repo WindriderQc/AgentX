@@ -1374,18 +1374,21 @@ describe('built-in Household surface on Core', () => {
     const recognition = { schema: 1, recognitionId: '19b98eab-7a12-4a31-8d40-8802ec82da11', mode: 'early',
       submittedBytes: 64044, captureBytes: 96044, requestedLanguage: 'fr', decodedLanguage: 'fr',
       languageSource: 'requested', queueMs: 0, decodeMs: 400, audioSeconds: 2, speechSeconds: 1.6 };
-    const timings = { sttDone: 640, requestSent: 655.4, firstDelta: 4200, firstAudio: 5100, interrupted: false, note: 'never stored',
+    const wake = { mode: 'separate', onsetToRecognitionMs: 1500, onsetToAckSignalScheduledMs: 2000, onsetToEndpointMs: 4500 };
+    const timings = { sttDone: 640, requestSent: 655.4, firstDelta: 4200, firstAudio: 5100, firstSignalOutput: 5500, wake: { ...wake, text: 'never stored' }, interrupted: false, note: 'never stored',
       recognition: { ...recognition, text: 'never stored', audio: 'never stored', model: '/private/model', confidence: 1 } };
     const stored = (await request(app).post(`${base}/${id}/voice-timings`).send({ turnId, timings }).expect(200)).body.data;
-    expect(stored.voiceTimings).toEqual({ sttDone: 640, requestSent: 655, firstDelta: 4200, firstAudio: 5100, interrupted: false, recognition });
+    expect(stored.voiceTimings).toEqual({ sttDone: 640, requestSent: 655, firstDelta: 4200, firstAudio: 5100, firstSignalOutput: 5500, wake, interrupted: false, recognition });
     // Another space, another turn and unbounded values never reach the record.
     expect((await request(app).post(`/api/voice-personas/private/sessions/${id}/voice-timings`).send({ turnId, timings }).expect(404)).body.code).toBe('VOICE_TIMINGS_TURN_NOT_RECORDED');
     expect((await request(app).post(`${base}/${id}/voice-timings`).send({ turnId: other, timings }).expect(404)).body.code).toBe('VOICE_TIMINGS_TURN_NOT_RECORDED');
     expect((await request(app).post(`${base}/${id}/voice-timings`).send({ turnId, timings: { firstAudio: 1e12 } }).expect(400)).body.code).toBe('VOICE_TIMINGS_INVALID');
     const journal = (await request(app).get('/api/voice-personas/audit/recent?childSafe=true&limit=10').expect(200)).body.data.audit;
-    expect(journal.find(row => row.clientTurnId === turnId).voiceTimings).toEqual(stored.voiceTimings);
+    const projected = { ...stored.voiceTimings, wakeReply: {
+      origin: 'browser_vad_onset', end: 'browser_first_signal_output_estimate', status: 'estimated', ms: 10000 } };
+    expect(journal.find(row => row.clientTurnId === turnId).voiceTimings).toEqual(projected);
     const resumed = (await request(app).get(`${base}/${id}/history`).expect(200)).body.data;
-    expect(resumed.turns[0].voiceTimings).toEqual(stored.voiceTimings);
+    expect(resumed.turns[0].voiceTimings).toEqual(projected);
     expect((await Conversation.findOne({ 'messages.turn.clientTurnId': turnId }).lean()).messages.at(-1).turn.voiceTimings).toEqual(stored.voiceTimings);
   });
 

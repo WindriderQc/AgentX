@@ -544,6 +544,37 @@ limits, VAD settings, wake/open mode, fallback consent and camera behavior are
 unchanged. Synthetic contracts do not establish acoustic accuracy or real-device
 recovery; those remain part of device acceptance.
 
+### Wake to the first conversation reply
+
+On the normal Family and Personal voice pages, an addressed wake and question
+in one utterance produces `voiceTimings.wake.mode=joined`. A wake on its own,
+including a wake from the photo frame, binds to the next spoken question with
+`mode=separate`. This duration includes the user's pause and question. Ordinary
+follow-ups keep their existing turn timings. Pause, sleep, a new wake or device
+recovery clears the old association. A wake without a question creates no turn.
+
+The origin is the browser's detection of sustained speech in the utterance
+later recognized as the wake. It follows the microphone's onset threshold.
+`onsetToRecognitionMs` measures when the browser accepted that transcript.
+`onsetToEndpointMs` ends at the question's capture decision. For a separate
+wake, `onsetToAckSignalScheduledMs` records the first nonzero acknowledgement
+frame if the player reports it. Each offset uses the same page clock.
+
+The history and journal expose `voiceTimings.wakeReply.ms` for an ordinary
+conversation reply with both observations: `onsetToEndpointMs + firstSignalOutput`.
+The player estimates the first nonzero output of the answer on the device.
+Greetings, wake acknowledgements, wait notices, separate work acknowledgements
+and guardian relays cannot supply this estimate. A client waiting for an
+original request may read a receipt aloud. That receipt preserves the original
+turn’s playback evidence. Missing onset or output, and
+unclassified turns, retain a status without a duration. A listener is needed
+to establish the first word heard and whether it answered the question.
+
+`boundary.reason` reports `silence` or `soft_tail_limit`; `sinceFullLevelMs`
+counts samples since speech last crossed the onset threshold. `silenceMs`
+counts consecutive samples since the last detected speech, including softer
+syllables. With pulsing noise those two durations can diverge.
+
 ## Recognition while the person speaks
 
 After speech starts, the browser also listens for quieter syllables above the

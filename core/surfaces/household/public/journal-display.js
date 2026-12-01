@@ -79,6 +79,10 @@
     // The marks start once the end of speech is decided: the silence waited before comes on top.
     if (parts.length && seconds(timings.silenceMs)) parts.unshift(`after ${seconds(timings.silenceMs)} of silence`);
     if (seconds(timings.holdingPhrase)) parts.push(`holding phrase ${seconds(timings.holdingPhrase)}`);
+    if (timings.wakeReply?.status === 'estimated' && seconds(timings.wakeReply.ms))
+      parts.push(`wake to reply ${seconds(timings.wakeReply.ms)} (browser output estimate, ${timings.wake.mode} wake)`);
+    else if (['onset_unobserved', 'output_unobserved'].includes(timings.wakeReply?.status))
+      parts.push(`wake to reply unavailable (${timings.wakeReply.status === 'onset_unobserved' ? 'wake onset' : 'reply output'} unobserved)`);
     if (timings.interrupted === true) parts.push('interrupted');
     return parts.length ? ` · voice: ${parts.join(', ')}` : '';
   }

@@ -3,6 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { VoiceTimeline } = require('../../../public/js/voice/voice-timeline');
 const { Conversation } = require('../../../public/js/voice/browser-conversation');
+const { publicAudit } = require('../persona-records');
 const { normalizeVoiceTimings, MAX_OFFSET_MS } = require('../../../src/services/voice/timeline');
 const { createBrowserSessionControls } = require('../browser-session-controls');
 
@@ -23,7 +24,7 @@ function loop(overrides = {}) {
     async timings(session, turnId, timings) { sent.push({ sessionId: session.sessionId, turnId, timings }); return { turnId }; },
     ...overrides };
   const conversation = new Conversation(io, () => {});
-  return { conversation, audio, clock, sent, say: () => utterance(new Blob(['sample'])), beginSpeech: () => speech() };
+  return { conversation, audio, clock, sent, say: capture => utterance(new Blob(['sample']), capture), beginSpeech: () => speech() };
 }
 
 test('a mark keeps its first offset from the end of speech; unknown marks are ignored', () => {
@@ -360,4 +361,107 @@ test('new latency marks and output estimates survive Core validation without arb
   assert.equal(timeline.values().firstSignalOutput, 290);
   assert.deepEqual(normalizeVoiceTimings(timeline.values()), timeline.values());
   timeline.mark('firstSignalOutput', 900); assert.equal(timeline.values().firstSignalOutput, 290);
+});
+
+
+for (const mode of ['joined', 'separate', 'photo']) {
+  test(`an accepted ${mode} wake reaches the scoped timing route and recorded reply exactly once`, async t => {
+    let text, answerSignalAt;
+    const h = loop({ async transcribe() { h.clock.at += 100; return text; },
+      localControl: mode === 'photo' ? words => words === 'Hey Nestor' && { action: 'wake', addressed: true } : undefined });
+    t.after(() => h.conversation.stop());
+    const ack = deferred();
+    h.audio.play = async (bytes, _signal, _review, _gain, callbacks) => {
+      if (bytes === "Je t'écoute.") { callbacks.onSignalScheduled({ aheadMs: 20 }); ack.resolve(); }
+      else { answerSignalAt = h.clock.at + 90; callbacks.onSignalScheduled({ aheadMs: 90 }); }
+    };
+    await h.conversation.start({ wakeWord: true, language: 'fr' });
+    h.clock.at = 2200;
+    text = mode === 'joined' ? 'Hey Nestor, combien font deux et deux ?' : 'Hey Nestor';
+    await h.say({ speechOnsetAt: 1000 });
+    if (mode !== 'joined') {
+      await ack.promise; await tick();
+      assert.equal(h.sent.length, 0, 'wake recognition and its audible acknowledgement create no business turn');
+      h.clock.at = 4300; text = 'Combien font deux et deux ?';
+      await h.say({ speechOnsetAt: 3000 });
+    }
+    await tick();
+    const row = h.sent.at(-1).timings, api = controls();
+    assert.deepEqual(row.wake, { mode: mode === 'joined' ? mode : 'separate', onsetToEndpointMs: mode === 'joined' ? 1200 : 3300,
+      onsetToRecognitionMs: 1300, ...(mode !== 'joined' && { onsetToAckSignalScheduledMs: 1800 }) });
+    const stored = await api.post({ turnId: api.recorded, timings: { ...row, wakeReply: { ms: 1 } } });
+    assert.equal(stored.status, 200);
+    const saved = api.updates[0].update.$set.voiceTimings;
+    assert.deepEqual(stored.data.voiceTimings, saved);
+    assert.deepEqual(saved.wake, row.wake);
+    const project = responseKind => publicAudit({ voiceTimings: saved, phaseEvidence: { responseKind } }).voiceTimings.wakeReply;
+    assert.deepEqual(project('conversation_reply'), { origin: 'browser_vad_onset', end: 'browser_first_signal_output_estimate',
+      status: 'estimated', ms: answerSignalAt - 1000 });
+    for (const kind of ['work_acknowledgment', 'guardian_relay']) assert.equal(project(kind).status, 'other_response');
+    assert.equal(project(undefined).status, 'unclassified');
+    text = 'Et ensuite ?'; await h.say({ speechOnsetAt: h.clock.at }); await tick();
+    assert.equal(h.sent.at(-1).timings.wake, undefined);
+  });
+}
+
+test('reading a pending receipt never writes playback evidence for the original request', async t => {
+  const h = loop({ async transcribe() { return 'Hey Nestor, combien font deux et deux ?'; },
+    async turn() { return { text: 'Ta demande est enregistrée.', awaitingOriginalReply: true }; } });
+  t.after(() => h.conversation.stop());
+  const heard = [];
+  h.audio.play = async (bytes, _signal, _review, _gain, callbacks) => {
+    heard.push(bytes); callbacks.onSignalScheduled({ aheadMs: 10 });
+  };
+  await h.conversation.start({ wakeWord: true, language: 'fr' });
+  await h.say({ speechOnsetAt: 900 }); await tick();
+  assert.deepEqual(heard, ['Ta demande est enregistrée.']);
+  assert.deepEqual(h.sent, []);
+});
+
+test('a paused wake never applies to a later activation, and missing output stays unknown', async t => {
+  let text = 'Hey Nestor';
+  const h = loop({ async transcribe() { return text; } });
+  t.after(() => h.conversation.stop());
+  await h.conversation.start({ wakeWord: true, language: 'fr' });
+  await h.say({ speechOnsetAt: 100 });
+  h.conversation.pause();
+  await h.conversation.start({ wakeWord: true, language: 'fr' });
+  text = 'Hey Nestor, bonjour.';
+  h.audio.play = async (_bytes, _signal, _review, _gain, callbacks) => callbacks.onSignalScheduled({});
+  await h.say({ speechOnsetAt: 900 }); await tick();
+  const saved = h.sent.at(-1).timings;
+  assert.equal(saved.wake.onsetToEndpointMs, 100);
+  const classify = timings => publicAudit({ voiceTimings: timings, phaseEvidence: { responseKind: 'conversation_reply' } }).voiceTimings.wakeReply;
+  assert.ok(Number.isFinite(saved.firstSignalScheduled));
+  assert.equal(classify(saved).status, 'output_unobserved');
+  await h.say(); await tick(); assert.equal(classify(h.sent.at(-1).timings).status, 'onset_unobserved');
+});
+
+test('an interrupted unanswered wake belongs to the original turn', async t => {
+  let turnCount = 0;
+  const h = loop({
+    async transcribe() { return turnCount ? 'Parle-moi des girafes' : 'Hey Nestor, une autre histoire'; },
+    turn(_session, _text, signal) {
+      if (++turnCount > 1) return { text: 'Une girafe.' };
+      return new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('cancelled'))));
+    },
+    async interrupt() {}
+  });
+  t.after(() => h.conversation.stop());
+  h.audio.canInterrupt = true;
+  await h.conversation.start({ language: 'fr', wakeWord: true, interruption: true });
+  const first = h.say({ speechOnsetAt: 800 }); await tick(); await tick();
+  h.beginSpeech(); await h.say({ speechOnsetAt: h.clock.at }); await first; await tick();
+  const old = h.sent.find(row => row.timings.interrupted).timings;
+  assert.equal(old.wake.mode, 'joined');
+  assert.equal(old.firstSignalOutput, undefined);
+  assert.equal(h.sent.find(row => !row.timings.interrupted).timings.wake, undefined);
+});
+
+test('the boundary accepts only known bounded evidence without storing page clocks or speech', () => {
+  const timings = normalizeVoiceTimings({ requestSent: 5, boundary: { reason: 'soft_tail_limit', sinceFullLevelMs: 2000, text: 'private' },
+    wake: { mode: 'separate', onsetToEndpointMs: 1000.5, onsetToAckSignalScheduledMs: 7000, onsetAt: 12, text: 'private' } });
+  assert.deepEqual(timings.boundary, { reason: 'soft_tail_limit', sinceFullLevelMs: 2000 });
+  assert.deepEqual(timings.wake, { mode: 'separate', onsetToEndpointMs: 1001 });
+  assert.equal(normalizeVoiceTimings({ requestSent: 1, wake: { mode: 'other' } }).wake, undefined);
 });

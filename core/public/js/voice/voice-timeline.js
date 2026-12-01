@@ -6,6 +6,24 @@
     'firstFrameScheduled', 'firstSignalScheduled', 'firstClause', 'ttsRequested', 'ttsReady', 'firstAudioBytes', 'firstSignalOutput', 'clipRequested', 'clipStarted', 'clipEnded']);
   const OUTCOMES = Object.freeze(['completed', 'user_paused', 'interrupted', 'playback_error']);
   const STOP_REASONS = Object.freeze(['user_pause', 'barge_in', 'spoken_stop', 'suspended', 'session_ended', 'request_error', 'synthesis_error', 'playback_error', 'clip_error', 'device_disconnected']);
+  const MAX_OFFSET_MS = 10 * 60 * 1000;
+  const duration = ms => Number.isFinite(ms) && ms >= 0 && ms <= MAX_OFFSET_MS;
+  function captureEvidence(input) {
+    const evidence = {}, wake = input.wake, boundary = input.boundary;
+    if (['silence', 'soft_tail_limit'].includes(boundary?.reason) && duration(boundary.sinceFullLevelMs)) {
+      evidence.boundary = { reason: boundary.reason, sinceFullLevelMs: Math.round(boundary.sinceFullLevelMs) };
+    }
+    if (['separate', 'joined'].includes(wake?.mode)) {
+      evidence.wake = { mode: wake.mode };
+      if (duration(wake.onsetToEndpointMs)) {
+        evidence.wake.onsetToEndpointMs = Math.round(wake.onsetToEndpointMs);
+        if (duration(wake.onsetToRecognitionMs)) evidence.wake.onsetToRecognitionMs = Math.round(wake.onsetToRecognitionMs);
+        if (wake.mode === 'separate' && duration(wake.onsetToAckSignalScheduledMs) && wake.onsetToAckSignalScheduledMs <= wake.onsetToEndpointMs)
+          evidence.wake.onsetToAckSignalScheduledMs = Math.round(wake.onsetToAckSignalScheduledMs);
+      }
+    }
+    return evidence;
+  }
   const clipId = value => typeof value === 'string' && /^[a-z0-9-]{1,64}$/.test(value);
   function playbackEvidence(input = {}) {
     return { ...([...OUTCOMES, 'failed'].includes(input.playbackOutcome) && { playbackOutcome: input.playbackOutcome }),
@@ -78,6 +96,15 @@
     measure(name, value) {
       if (MEASURES.includes(name) && typeof value === 'number' && Number.isFinite(value) && value >= 0) this.measures[name] = Math.round(value);
     }
+    // Absolute times stay on this page. The turn stores offsets on the same browser clock.
+    bindWake({ mode, onsetAt, recognizedAt, ackSignalAt }) {
+      this.wake = { mode };
+      if (Number.isFinite(onsetAt)) {
+        this.wake.onsetToEndpointMs = this.origin - onsetAt;
+        this.wake.onsetToRecognitionMs = recognizedAt - onsetAt;
+        if (Number.isFinite(ackSignalAt)) this.wake.onsetToAckSignalScheduledMs = ackSignalAt - onsetAt;
+      }
+    }
     transcription(result, capture) {
       this.recognition = normalizeRecognition({ ...result?.recognition, recognitionId: result?.recognitionId, ...capture });
     }
@@ -90,7 +117,7 @@
     }
     values(interrupted = false) { return { ...this.marks, ...this.measures, interrupted: interrupted === true,
       ...(this.recognition && { recognition: { ...this.recognition } }),
-      ...playbackEvidence(this) }; }
+      ...captureEvidence(this), ...playbackEvidence(this) }; }
     // Serialize changed snapshots: late completion/interruption must not be
     // lost after first scheduling, and an earlier response cannot overwrite it.
     async report(send, interrupted = () => false, ended = Promise.resolve()) {
@@ -114,7 +141,7 @@
     }
   }
 
-  const api = { VoiceTimeline, OUTCOMES, STOP_REASONS, playbackEvidence, MARKS, MEASURES, normalizeRecognition, summarizeTimings };
+  const api = { VoiceTimeline, MAX_OFFSET_MS, captureEvidence, OUTCOMES, STOP_REASONS, playbackEvidence, MARKS, MEASURES, normalizeRecognition, summarizeTimings };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.AgentXVoiceTimeline = api;
 })(typeof window === 'undefined' ? globalThis : window);

@@ -3,6 +3,7 @@
 // Household persona session and audit records: their Mongo models, the public
 // projections returned to clients, and session history rebuilt from audits.
 
+const { publicVoiceTimings } = require('../../src/services/voice/timeline');
 const { agentIdFor } = require('./conversation-agent');
 const { ACTION_CATEGORIES } = require('./email-action');
 const llmx = require('./llmx-conversation');
@@ -115,7 +116,7 @@ function publicAudit(doc) {
     replyText: fullReply,
     ...(doc?.written?.version === 1 ? { written: doc.written, speechProjection: doc.speechProjection } : {}),
     interrupted: doc?.interrupted === true,
-    ...(doc?.voiceTimings ? { voiceTimings: doc.voiceTimings } : {}),
+    ...(doc?.voiceTimings ? { voiceTimings: publicVoiceTimings(doc.voiceTimings, doc.phaseEvidence?.responseKind) } : {}),
     ...(doc?.serverTimings ? { serverTimings: doc.serverTimings } : {}),
     ...(doc?.phaseEvidence ? { phaseEvidence: doc.phaseEvidence } : {}),
     ...(doc?.adviceRefs?.length ? { adviceRefs: doc.adviceRefs.map(ref => ({ source: ref.source,
