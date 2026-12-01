@@ -11,12 +11,12 @@ const config = {
 const context = { modelProviderId: 'fixture', modelId: 'agentx-primary', agentId: 'main', sessionKey: 'agent:main:household:direct:11111111-1111-4111-8111-111111111111', runId: 'r1' };
 const history = { toolName: 'tool_call', params: { args: { id: 'openclaw:core:sessions_history' } }, runId: 'r1' };
 
-function setup(settings = config, agentxUrl = 'http://127.0.0.1:3180', runtime) {
+function setup(settings = config, agentxUrl = 'http://127.0.0.1:3180', runtime, onInternalDiagnosticEvent) {
   const hooks = {};
   const requests = [];
   let data;
   const localForeground = registerOwnerMemoryTurn({ runtime, pluginConfig: { agentxUrl }, config: settings, on(name, handler) { hooks[name] = handler; } }, {
-    resolveAgentConfig: (cfg, id) => configuredAgents(cfg)[id],
+    onInternalDiagnosticEvent, resolveAgentConfig: (cfg, id) => configuredAgents(cfg)[id],
     fetchImpl: async (url, options) => {
       requests.push({ url: String(url), body: JSON.parse(options.body) });
       if (!data) return { ok: false };
@@ -198,5 +198,22 @@ test('the actual continuation model enables only local delegation controls', asy
   assert.equal(await localForeground(ctx), false);
   row.provider = 'fixture';
   row.__openclaw.runId = 'another';
+  assert.equal(await localForeground(ctx), false);
+});
+
+test('native model lifecycle can verify a resumed call before transcript persistence', async () => {
+  let listener;
+  const { hooks, localForeground } = setup(config, undefined, undefined, cb => { listener = cb; return () => {}; });
+  const ctx = { ...context, runId: 'announce:requester-settle:main:' + context.sessionKey + ':33333333-3333-4333-8333-333333333333:yield-1',
+    toolCallId: 'call_a', foregroundTool: 'sessions_yield' };
+  const event = { type: 'model.call.started', observationUnit: 'request', sessionKey: ctx.sessionKey, runId: ctx.runId,
+    api: 'ollama', provider: 'fixture', model: 'agentx-primary' };
+  listener(event, { trusted: false });
+  assert.equal(await localForeground(ctx), false);
+  listener(event, { trusted: true });
+  assert.equal(await localForeground(ctx), true);
+  listener({ ...event, provider: 'other' }, { trusted: true });
+  assert.equal(await localForeground(ctx), false);
+  hooks.agent_end({}, ctx);
   assert.equal(await localForeground(ctx), false);
 });

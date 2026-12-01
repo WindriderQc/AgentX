@@ -1,3 +1,4 @@
+import { onInternalDiagnosticEvent } from "openclaw/plugin-sdk/diagnostic-runtime";
 import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
 import { privateOwnerContext, updateState, nowIso } from "./store.js";
 import { agentxRead, readMorningBriefing, contextFor, recordTool, recordRun } from "./harness.js";
@@ -35,7 +36,7 @@ export default definePluginEntry({
     registerWorkQueue(api);
     registerMailRecall(api);
     registerLifeAtlas(api);
-    const localForeground = registerOwnerMemoryTurn(api, { resolveAgentConfig });
+    const localForeground = registerOwnerMemoryTurn(api, { resolveAgentConfig, onInternalDiagnosticEvent });
     registerConversationWork(api, { localForeground });
     registerFinanceHandoff(api);
     const quotedTranslationV1 = registerNativeReadBudget(api) === true;

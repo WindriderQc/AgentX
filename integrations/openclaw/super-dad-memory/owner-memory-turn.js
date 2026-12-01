@@ -72,17 +72,34 @@ function isLocalPrincipal(context, config, gateway, resolveAgentConfig) {
     && provider.baseUrl.replace(/\/+$/, '') === gateway;
 }
 
-export function registerOwnerMemoryTurn(api, { resolveAgentConfig, fetchImpl = fetch, now = Date.now } = {}) {
+export function registerOwnerMemoryTurn(api, { resolveAgentConfig, onInternalDiagnosticEvent, fetchImpl = fetch, now = Date.now } = {}) {
   if (!api.on) return;
   const origin = localOwnerOrigin(api.pluginConfig?.agentxUrl);
   const url = origin && new URL('/api/consumers/nestor/v1/memory/notes', origin);
   const gateway = origin && new URL('/api/openclaw-ollama', origin).href;
   const active = new Map();
-  // The SDK suppresses model hooks on settled-tool finalization. Check the model
-  // that produced this exact tool call in the native transcript instead.
+  // Settled-tool finalization suppresses ambient plugin hooks. The native request
+  // lifecycle still identifies the actual model, without its prompt or response.
+  const resumedModels = new Map();
+  const stopObserving = onInternalDiagnosticEvent?.((event, metadata) => {
+    if (event.type !== 'model.call.started' || metadata?.trusted !== true
+        || event.observationUnit !== 'request' || !requesterSettleChild(event.sessionKey, event.runId)
+        || !/^agent:main:household:direct:[a-f0-9-]{36}$/.test(event.sessionKey)) return;
+    const instant = now();
+    for (const [id, route] of resumedModels) if (route.until <= instant) resumedModels.delete(id);
+    const provider = gateway && event.api === 'ollama' && isLocalPrincipal({
+      agentId: 'main', modelId: event.model, modelProviderId: event.provider
+    }, api.config, gateway, resolveAgentConfig) ? event.provider : null;
+    resumedModels.set(event.runId, { provider, session: event.sessionKey, until: instant + 900_000 });
+  }, { include: ['model.call.started'] });
+  if (stopObserving) api.on('gateway_stop', () => { stopObserving(); resumedModels.clear(); });
   async function resumedForeground(context, childId) {
     const id = context.toolCallId;
     if (typeof id !== 'string' || !isDelegationTool(context.foregroundTool)) return false;
+    const observed = resumedModels.get(context.runId);
+    if (observed && observed.until > now() && observed.session === context.sessionKey) {
+      return Boolean(observed.provider && childAllowed(observed.provider, childId));
+    }
     const nested = /^tool_search_code:([^:]+):([^:]+):[0-9]+$/.exec(id);
     if (nested && nested[2] !== context.foregroundTool) return false;
     try {
@@ -148,6 +165,7 @@ export function registerOwnerMemoryTurn(api, { resolveAgentConfig, fetchImpl = f
   api.on('agent_end', (event, context) => {
     const key = event.runId || context.runId;
     if (active.get(key)?.session === context.sessionKey) active.delete(key);
+    if (resumedModels.get(key)?.session === context.sessionKey) resumedModels.delete(key);
   });
   function localForeground(context, childId) {
     if (!gateway || context.agentId !== 'main' || context.sandboxed || !isOwner(context, api.config)) return false;
