@@ -15,7 +15,7 @@ import { registerLocalImages } from "./local-images.js";
 import { registerDataTools } from "./data-tools.js";
 import { registerWorkQueue } from "./work-queue.js";
 import { registerConversationWork } from './conversation-work.js';
-import { registerFinanceHandoff } from './finance-handoff.js';
+import { registerFinanceHandoff, registerSecretaryHandoff } from './finance-handoff.js';
 import { registerNativeReadBudget } from './native-read-budget.js';
 import { registerMailRecall } from './core-recall.js';
 import { registerLifeAtlas } from './core-atlas.js';
@@ -39,6 +39,7 @@ export default definePluginEntry({
     const localForeground = registerOwnerMemoryTurn(api, { resolveAgentConfig, onInternalDiagnosticEvent });
     registerConversationWork(api, { localForeground });
     registerFinanceHandoff(api);
+    registerSecretaryHandoff(api);
     const quotedTranslationV1 = registerNativeReadBudget(api) === true;
     registerPhotos(api);
     registerPresentation(api);
