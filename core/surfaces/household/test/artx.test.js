@@ -177,8 +177,8 @@ for (const [backend, channel] of [['agentx', 'voice'], ['agentx', 'text'], ['ope
     const planet = h.turns[0].presentationContext.artx.current.planets[0];
     assert.deepEqual([planet.rendered, planet.direction, planet.aboveHorizon, planet.altitudeDeg], [false, 'sud-est', true, 30]);
     if (deferred) {
-      assert.match(h.sent[0].request, /Use artx_read/);
-      assert.match(h.sent[0].request, /"altitudeDeg":30/);
+      assert.match(h.sent[0].messages[1].content, /Use artx_read/);
+      assert.match(h.sent[0].messages[1].content, /"Saturne",null,30,"sud-est",true,false,null,"display_hidden"/);
       assert.doesNotMatch(h.sent[0].request, /"occlusionZones"|"snapshotId"|"paintings"/);
       assert.ok(h.sent[0].tools.some(tool => tool.function.name === 'artx_read'));
       assert.equal(h.sent.length, 2);
@@ -193,17 +193,73 @@ for (const [backend, channel] of [['agentx', 'voice'], ['agentx', 'text'], ['ope
   });
 }
 
+function skyEvidence(request) {
+  const line = request.split('\n').find(part => part.startsWith('{"skyColumns":'));
+  assert.ok(line);
+  return JSON.parse(line);
+}
+
+test('different previous sky facts stay attributed to their own observation', async () => {
+  const f = fixture(), snapshot = await f.service.snapshot(displayId);
+  const previous = f.observation(snapshot, { visible: false }).current;
+  f.advance(1000);
+  const h = harness({ packId: 'kidx_nestor', backend: 'agentx', artx: f.service });
+  await h.turn('Et où est-il maintenant ?', 'voice', { artx: { ...f.observation(snapshot), previous } });
+  const { current, previous: earlier } = skyEvidence(h.sent[0].messages[1].content);
+  const times = JSON.parse(h.sent[0].request.split('ArtX observation times: ')[1].split('\n')[0]);
+  assert.notEqual(times.current, times.previous);
+  assert.deepEqual(current.sky.find(row => row[0] === 'Saturne'), ['Saturne', null, 30, 'sud-est', true, true, 'gauche', null]);
+  assert.deepEqual(earlier.sky.find(row => row[0] === 'Saturne'), ['Saturne', null, 30, 'sud-est', true, false, null, 'display_hidden']);
+});
+
 test('one ordinary voice turn includes compact truth about the sky now and the drawing before', async () => {
   const f = fixture(), snapshot = await f.service.snapshot(displayId);
   const previous = f.observation(snapshot, { moment: { kind: 'paint', id: 'synthetic-picture' } }).current;
   const h = harness({ packId: 'kidx_nestor', backend: 'agentx', artx: f.service });
   await h.turn('Bonjour !', 'voice', { artx: { ...f.observation(snapshot), previous } });
-  const facts = h.sent[0].request;
-  assert.match(facts, /"altitudeDeg":30,"direction":"sud-est","aboveHorizon":true,"rendered":true,"side":"gauche"/);
+  const facts = h.sent[0].messages[1].content;
+  const evidence = skyEvidence(facts);
+  assert.deepEqual(evidence.skyColumns, ['body', 'phase', 'altitudeDeg', 'direction', 'aboveHorizon', 'rendered', 'screenSide', 'reason']);
+  assert.deepEqual(evidence.current.sky.find(row => row[0] === 'Saturne'), ['Saturne', null, 30, 'sud-est', true, true, 'gauche', null]);
+  assert.equal(evidence.previous.sky, 'same as current');
   assert.match(facts, /"previous":\{[^\n]+?"moment":\{"kind":"paint","source":"family"\}/);
   assert.match(facts, /receipt contains no image subject or theme/);
   assert.doesNotMatch(facts, /"paintings"|"occlusionZones"|synthetic-picture|dessin de la famille/);
   assert.equal(h.sent.length, 1);
+});
+
+test('an ordinary follow-up reuses the observed sky and gets the current time, language and corrected note', async () => {
+  const f = fixture(), snapshot = await f.service.snapshot(displayId);
+  const h = harness({ packId: 'kidx_nestor', backend: 'agentx', artx: f.service, kitchenTimer: {},
+    conversationEnv: { HOUSEHOLD_FAMILY_TOOLS: 'iss_passes,web_search,network_devices,source_read,family_cards_read,get_sound' } });
+  const question = 'Pourquoi est-elle brillante ?';
+  const previous = f.observation(snapshot).current;
+  const voice = language => ({ language, soundPlayback: true, artx: { ...f.observation(snapshot), previous } });
+  h.state.notes = [{ text: 'The old synthetic name was Silver.' }];
+  await h.turn(question, 'voice', voice('fr'));
+  f.advance(1000);
+  h.state.notes = [{ text: 'The corrected synthetic name is Amber.' }];
+  await h.turn('What about its color?', 'voice', voice('en'));
+  const [first, next] = h.sent;
+  assert.equal(first.messages[1].role, 'user');
+  assert.deepEqual(next.messages.slice(0, 2), first.messages.slice(0, 2));
+  assert.deepEqual(next.messages.slice(2, -1), [{ role: 'user', content: question }, { role: 'assistant', content: 'Réponse synthétique.' }]);
+  assert.match(first.request, /Réponds en français/);
+  assert.match(next.request, /Reply in English/);
+  assert.doesNotMatch(next.request, /explicit language requests/);
+  assert.ok(next.request.includes(new Date(f.now()).toISOString()));
+  assert.match(next.request, /corrected synthetic name is Amber/);
+  assert.doesNotMatch(JSON.stringify(next.messages), /Silver/);
+  assert.doesNotMatch(next.request, /skyColumns|No family page opens on this turn/);
+  assert.match(next.prefix, /Only present a family page resolved for this request/);
+  assert.deepEqual(next.tools, first.tools);
+  assert.equal(new Set(next.tools.map(def => def.function.name)).size, 9);
+  f.advance(1000);
+  await h.turn('Et si l’écran est masqué ?', 'voice', { ...voice('fr'), artx: f.observation(snapshot, { visible: false }) });
+  const updated = skyEvidence(h.sent[2].messages[1].content);
+  assert.equal(updated.current.visibility, 'hidden');
+  assert.equal(updated.previous, null);
+  assert.doesNotMatch(h.sent[2].messages[1].content, /"reported_visible"/);
 });
 
 test('the reader can request one observation and reports that view’s own availability', async () => {

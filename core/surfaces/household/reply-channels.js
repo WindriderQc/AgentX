@@ -439,8 +439,8 @@ const FAMILY_MATH_CONTRACT = 'Counting and additions up to 20 get Core\'s cube p
 // resolved. Ordinary spoken turns still have the full drawing and math grammar.
 function familyVoiceContract({ math, imageSources }) {
   return [
-    'Give the spoken answer in plain prose. Use <show kind="text|list|table|code|link" title="short title">…</show> for written detail, lists, code or links. Summarize those aloud. Read the full text or story when asked. Keep safety instructions and emergency contacts in the spoken answer. Never display private information.',
-    'A proposed card can fail. Use the current screen receipt to say what appeared. Describe image pixels only if you received the actual image.',
+    'Speak in plain prose. Give the answer in a short first sentence, then develop it as needed. Use the conversation to resolve follow-ups. Use <show kind="text|list|table|code|link" title="short title">…</show> for written detail, lists, code or links. Summarize those aloud. Read the full text or story when asked. Keep safety instructions and emergency contacts in the spoken answer. Never display private information.',
+    'Only present a family page resolved for this request. Otherwise no page opens; never offer or claim to open one unasked. A proposed card can fail. Use the current screen receipt to say what appeared. Describe image pixels only if you received the actual image.',
     math ? FAMILY_MATH_CONTRACT : '',
     imageSources.length ? 'For an existing picture use <show kind="image" source="' + imageSources.join('|') + '" title="short caption">subject label</show>. Select one offered source. Use a public subject for web and a name for a household picture. The resolver can return no match.' : '',
   ].filter(Boolean).join(' ');

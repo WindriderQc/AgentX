@@ -69,9 +69,10 @@ async function forTurn(text,catalog,conversations,session){
 // The family model cannot open a page itself (Core drops its page blocks), so it
 // must never promise one. A probable missed request gets a phrase that works.
 const PAGE_MENTION=/\b(?:ecosysteme|ecosystem|iss|station spatiale|station internationale|terre|earth|page|ecran)\b/;
-function directive(intent,text=''){
+function directive(intent,text='',{defaultInPolicy=false}={}){
  if(!intent){
   const value=fold(text),missed=NAV.test(value)&&PAGE_MENTION.test(value)&&!/\b(?:pas|jamais|not|never)\b/.test(value);
+  if(defaultInPolicy&&!missed)return '';
   return 'No family page opens on this turn. Do not open an unsolicited page, and never say that you open, are opening or will open a page.'
    +(missed?' If the person asked to see a page, say in one short sentence that it did not open this time and that a short request such as "Montre-moi l’écosystème" or "Montre-moi l’ISS" opens it.':'');
  }
