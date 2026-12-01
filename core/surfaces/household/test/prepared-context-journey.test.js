@@ -36,9 +36,12 @@ test('Family turns can use a single prepared bulletin without synchronous collec
     assert.equal(turn.inputText, text);
     assert.ok(turn.replyText.length > 0);
     assert.ok(h.sent.at(-1).tools.some(tool => tool.function.name === 'source_read'));
-    assert.doesNotMatch(h.sent.at(-1).request, /Core living-source catalogue/);
-    assert.match(h.sent.at(-1).request, /Fixture-observation/);
-    assert.match(h.sent.at(-1).request, /Fixture-prévision/);
+    const sent = h.sent.at(-1).messages;
+    assert.doesNotMatch(JSON.stringify(sent), /Core living-source catalogue/);
+    assert.equal(sent[1].role, 'user');
+    assert.match(sent[1].content, /Fixture-observation/);
+    assert.match(sent[1].content, /Fixture-prévision/);
+    assert.doesNotMatch(sent.at(-1).content, /Fixture-observation|Fixture-prévision/);
     assert.equal(h.state.recordedNotes.length, 0);
     t.diagnostic(JSON.stringify({ id, simulatedHandlerMs: Math.round(duration),
       localReadsSoFar: localReads.length, modelToolReceipts: turn.toolEvidence?.receipts?.length ?? null }));

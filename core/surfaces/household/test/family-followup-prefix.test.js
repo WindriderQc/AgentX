@@ -1,0 +1,83 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const test = require('node:test');
+const { harness } = require('./fixtures/persona-journey.cjs');
+const { CLOCK_GUIDANCE } = require('../family-clock');
+
+function family(preparedWeather, options = {}) {
+  return harness({ packId: 'kidx_nestor', backend: 'agentx', kitchenTimer: {},
+    conversationEnv: { HOUSEHOLD_FAMILY_TOOLS: 'iss_passes,source_read,family_cards_read,get_sound',
+      HOUSEHOLD_FAMILY_PREPARED_WEATHER_CONTEXT: 'true' }, ambient: { preparedWeather }, ...options });
+}
+
+const bulletin = short => ({ forecast: { status: 'available', data: {
+  issueDate: '2026-01-01', forecastIssuedAt: '2026-01-01T11:00:00Z', timeZone: 'America/Toronto',
+  periods: [{ period: 'Ce soir', short, temperatures: [{ value: -2 }] }]
+} } });
+
+for (const available of [false, true]) {
+  test('two full Family voice turns keep reusable policy and current source facts, bulletin ' + available, async () => {
+    const scope = family(async () => available ? bulletin('Synthetic forecast A') : null);
+    scope.state.notes = [{ source: 'memory-review', text: 'First scoped synthetic note.' }];
+    const voice = { soundPlayback: true };
+    const question = 'Pourquoi les feuilles changent-elles de couleur ?';
+    await scope.turn(question, 'voice', voice);
+    scope.state.notes = [{ source: 'memory-review', text: 'Corrected scoped synthetic note.' }];
+    scope.state.advice = 'A current synthetic correction.';
+    const followup = 'Et pourquoi deviennent-elles rouges ?';
+    await scope.turn(followup, 'voice', voice);
+    const [first, next] = scope.sent;
+    const core = available ? 2 : 1;
+    assert.deepEqual(first.messages.slice(0, core), next.messages.slice(0, core));
+    assert.equal(first.messages[0].role, 'system');
+    assert.ok(first.prefix.includes(CLOCK_GUIDANCE));
+    assert.doesNotMatch(first.prefix, /Synthetic forecast|scoped synthetic note|Household clock observed/);
+    if (available) {
+      assert.equal(next.messages[1].role, 'user');
+      assert.match(next.messages[1].content, /reference for the latest request only/);
+      assert.match(next.messages[1].content, /Environnement Canada.*reference data/);
+      assert.match(next.messages[1].content, /"forecastIssuedAt":"2026-01-01T11:00:00Z"/);
+    }
+    assert.deepEqual(next.messages.slice(core, -1), [
+      { role: 'user', content: question }, { role: 'assistant', content: 'Réponse synthétique.' }]);
+    assert.equal(next.messages.at(-1).role, 'user');
+    assert.ok(next.request.endsWith(followup));
+    assert.match(next.request, /Household clock observed[^\n]*"timeZone"/);
+    assert.match(next.request, /\[from memory review\] Corrected scoped synthetic note/);
+    assert.match(next.request, /current synthetic correction/);
+    assert.match(next.request, /preceding exchange did not use the kitchen timer/);
+    const full = JSON.stringify(next.messages);
+    assert.doesNotMatch(full, /First scoped synthetic note/);
+    assert.equal(full.split('Synthetic forecast A').length - 1, Number(available));
+    assert.deepEqual(next.tools, first.tools);
+    assert.ok(next.tools.some(t => t.function.name === 'family_kitchen_timer'));
+    assert.ok(next.tools.some(t => t.function.name === 'source_read'));
+    assert.ok(!next.tools.some(t => t.function.name === 'personal_calendar'));
+  });
+}
+
+test('only the current Family bulletin survives an update or an unavailable producer', async () => {
+  let current = bulletin('Old source data');
+  const h = family(async () => current);
+  await h.turn('Raconte une histoire.', 'voice');
+  current = bulletin('Changed source data');
+  await h.turn('Parlons des saisons.', 'voice');
+  assert.match(h.sent[1].messages[1].content, /Changed source data/);
+  assert.doesNotMatch(JSON.stringify(h.sent[1].messages), /Old source data/);
+  current = { current: { status: 'available', data: { condition: 'Expired condition' }, freshness: { observationAgeMs: 86400000 } } };
+  await h.turn('Quel temps fait-il ?', 'voice');
+  assert.doesNotMatch(JSON.stringify(h.sent[2].messages), /source data|Expired condition|Core reference for the latest request only/);
+  for (const row of h.turns) assert.doesNotMatch(JSON.stringify(row), /Old source data|Changed source data/);
+});
+
+test('source-specific photo instructions follow the reusable Family policy and expire on a new topic', async () => {
+  const hint = 'Synthetic instruction for the selected reviewed public image.';
+  const photo = 'Montre une photo du renard.';
+  const h = family(async () => null, { visuals: { sources: () => ['web'], publicWebHint: text => text === photo ? hint : '' } });
+  await h.turn(photo, 'voice');
+  await h.turn('Pourquoi la neige est-elle blanche ?', 'voice');
+  assert.ok(h.sent[0].prefix.endsWith(hint));
+  assert.ok(h.sent[0].prefix.startsWith(h.sent[1].prefix));
+  assert.doesNotMatch(h.sent[1].request, /Synthetic instruction/);
+});
