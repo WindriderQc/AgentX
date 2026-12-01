@@ -1,4 +1,4 @@
-import { requesterSettleChild } from '../../../shared/nativeDelegation.cjs';
+import { requesterSettleChild, requesterSettleChildren } from '../../../shared/nativeDelegation.cjs';
 import { createHash } from 'node:crypto';
 import { isNativeToolCallId } from '../../../shared/nativeToolCallId.cjs';
 
@@ -26,11 +26,11 @@ function successful(result, tool) {
   return result.content.length > 0;
 }
 
-// OpenClaw's requester-settle identity names the accepted child run(s), followed
-// by optional yield/retry counters. Attribute only a single, identified child.
-function settledChild(calls, results, sessionKey, deliveredBy) {
-  const childId = requesterSettleChild(sessionKey, deliveredBy);
-  if (!childId) return null;
+// Every child named by the delivery must have its own accepted spawn in this parent run.
+function settledChildren(calls, results, sessionKey, deliveredBy) {
+  const ids = requesterSettleChildren(sessionKey, deliveredBy);
+  if (!ids) return null;
+  const acceptedChildren = new Map();
   for (const call of calls) {
     if (call.identity !== 'sessions_spawn' && !(call.wrapped && call.identity === 'openclaw:core:sessions_spawn')) continue;
     const result = results.get(call.id);
@@ -38,13 +38,14 @@ function settledChild(calls, results, sessionKey, deliveredBy) {
     const native = call.wrapped ? result.details?.result : result;
     if (call.wrapped && (result.details?.tool?.id !== 'openclaw:core:sessions_spawn' || native?.isError)) continue;
     const accepted = native?.details;
-    if (accepted?.status !== 'accepted' || accepted.runId !== childId) continue;
+    if (accepted?.status !== 'accepted' || !ids.includes(accepted.runId)) continue;
     const agent = /^agent:([a-z0-9][a-z0-9_-]{0,63}):subagent:[a-f0-9-]+$/.exec(accepted.childSessionKey || '');
     if (agent && (!call.args?.agentId || call.args.agentId === agent[1])) {
-      return { agentId: agent[1], runId: accepted.runId };
+      if (acceptedChildren.has(accepted.runId)) return null;
+      acceptedChildren.set(accepted.runId, { agentId: agent[1], runId: accepted.runId });
     }
   }
-  return null;
+  return acceptedChildren.size === ids.length ? ids.map(id => acceptedChildren.get(id)) : null;
 }
 
 export function nativeToolChecks(history, sessionKey, runId, deliveredBy) {
@@ -79,8 +80,13 @@ export function nativeToolChecks(history, sessionKey, runId, deliveredBy) {
     previous = key;
     if (!WAIT_TOOLS.has(call.tool) && repeats >= 4 && !loop) loop = { tool: call.tool, repetitions: repeats };
   }
-  return { status: 'observed', runId, completedTools: [...completedTools], loop,
-    ...(deliveredBy?.startsWith('announce:requester-settle:') && { settledChild: settledChild(calls, results, sessionKey, deliveredBy) }) };
+  const checks = { status: 'observed', runId, completedTools: [...completedTools], loop };
+  if (deliveredBy?.startsWith('announce:requester-settle:')) {
+    const children = settledChildren(calls, results, sessionKey, deliveredBy);
+    checks.settledChild = children?.length === 1 ? children[0] : null;
+    if (children?.length > 1) checks.settledChildren = children;
+  }
+  return checks;
 }
 
 // Follow only accepted spawns made by a parent that yielded in this turn.

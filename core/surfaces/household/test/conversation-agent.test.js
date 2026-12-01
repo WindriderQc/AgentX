@@ -193,6 +193,14 @@ test('direct private Main selects its own tools and reports an unverified mailbo
   assert.equal((await send(inbox, 'text')).text, proof.answer.text);
   proof.toolChecks.settledPath[1].parentRunId = runId;
   assert.equal((await send(inbox, 'text')).text, missing.text);
+  delete proof.toolChecks.settledPath;
+  proof.toolChecks.settledChild = null;
+  const sibling = '44444444-4444-4444-8444-444444444444';
+  proof.answer.deliveredBy = `announce:requester-settle:main:${sessionKey}:${childId},${sibling}:yield-1`;
+  proof.toolChecks.settledChildren = [{ agentId: 'secretary', runId: childId }, { agentId: 'comptable', runId: sibling }];
+  assert.equal((await send(inbox, 'text')).text, proof.answer.text);
+  proof.toolChecks.settledChildren.pop();
+  assert.equal((await send(inbox, 'text')).text, missing.text);
 });
 
 test('selected turn context stays reference data beside the current request and attachments, without changing native history', async () => {
