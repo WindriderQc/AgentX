@@ -208,14 +208,27 @@ test('selecting a prepared Family weather excerpt supplies facts for a paraphras
         privateFixture: 'excluded-from-bulletin'
       } } };
     });
-    const grantNames = () => executeForTest.mock.calls.at(-1)[0].tools.map(tool => tool.function.name);
+    const history = [];
     for (const question of ['Je prends mon imperméable pour la sortie ?', 'Et demain ?', 'Explique-moi les marées.']) {
       const prompt = await voiceTurn(sessionId, question);
+      const { messages, tools } = executeForTest.mock.calls.at(-1)[0];
+      const [instructions, bulletin] = messages;
+      expect(instructions.role).toBe('system');
+      expect(bulletin.role).toBe('user');
+      expect(bulletin.content).toContain('Core reference for the latest request only');
+      expect(bulletin.content).toContain('"temperatureC":0');
+      expect(bulletin.content).toContain('"short":"Pluie intermittente"');
+      expect(messages.slice(2, -1)).toEqual(history);
+      expect(messages.at(-1)).toEqual({ role: 'user', content: prompt });
       expect(prompt).toContain(question);
-      expect(prompt).toContain('"temperatureC":0');
-      expect(prompt).toContain('"short":"Pluie intermittente"');
-      expect(prompt).not.toMatch(/excluded-from-bulletin|Answer this request directly|did not look up weather/);
-      expect(grantNames()).toEqual(expect.arrayContaining(['source_read', 'web_search']));
+      for (const message of [instructions, ...messages.slice(2)]) {
+        expect(message.content).not.toMatch(/"temperatureC":0|Pluie intermittente/);
+      }
+      for (const message of messages) {
+        expect(message.content).not.toMatch(/excluded-from-bulletin|Answer this request directly|did not look up weather/);
+      }
+      expect(tools.map(tool => tool.function.name)).toEqual(expect.arrayContaining(['source_read', 'web_search']));
+      history.push({ role: 'user', content: question }, { role: 'assistant', content: 'Réponse synthétique.' });
     }
     expect(fetchData.mock.calls.slice(dataReads).filter(([path]) => path === '/api/v1/livedata/ec-weather')).toHaveLength(1);
     expect(liveRead).not.toHaveBeenCalled();
