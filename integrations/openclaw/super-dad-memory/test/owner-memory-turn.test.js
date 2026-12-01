@@ -217,3 +217,27 @@ test('native model lifecycle can verify a resumed call before transcript persist
   hooks.agent_end({}, ctx);
   assert.equal(await localForeground(ctx), false);
 });
+
+test('a system-generated requester borrows only its active parent’s verified delegation control', async () => {
+  const hooks = {};
+  let listener, foreground = false;
+  const requests = [];
+  const local = registerOwnerMemoryTurn({ config, pluginConfig: { agentxUrl: 'http://127.0.0.1:3180', conversationWorkToken: 'test' },
+    on(name, fn) { hooks[name] = fn; } }, { resolveAgentConfig: (cfg, id) => configuredAgents(cfg)[id],
+    onInternalDiagnosticEvent(fn) { listener = fn; }, fetchImpl: async (_url, opts) => {
+      requests.push(JSON.parse(opts.body));
+      return { ok: true, json: async () => ({ ok: true, data: { authority: 'core.conversation-works', foreground, delegated: false } }) };
+    } });
+  const runId = 'announce:requester-settle:main:' + context.sessionKey + ':33333333-3333-4333-8333-333333333333:yield-1';
+  const ctx = { ...context, requester: { senderIsOwner: false }, runId, toolCallId: 'call_verify', foregroundTool: 'sessions_yield' };
+  listener({ type: 'model.call.started', observationUnit: 'request', sessionKey: ctx.sessionKey, runId,
+    api: 'ollama', provider: 'fixture', model: 'agentx-primary' }, { trusted: true });
+  assert.equal(await local(ctx), false);
+  foreground = true;
+  assert.equal(await local(ctx), true);
+  assert.equal(requests.at(-1).callId, 'call_verify');
+  assert.deepEqual(requests.at(-1).input, { tool: 'sessions_yield' });
+  assert.equal(await local({ ...ctx, foregroundTool: 'source_read' }), false);
+  assert.equal(hooks.before_tool_call({ toolName: 'mail_recall', runId }, ctx).block, true);
+  assert.equal(await local({ ...ctx, runId: 'resp_33333333-3333-4333-8333-333333333333' }), false);
+});
