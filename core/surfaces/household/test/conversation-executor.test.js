@@ -41,7 +41,7 @@ const request = () => ({ backend: 'agentx', session: { sessionId: 'conversation'
   instructions: 'Native scoped context', agentxInstructions: 'Family base identity and approved context',
   signal: new AbortController().signal, streaming: false, onDelta: () => {} });
 
-test('the full Family principal counts a separately framed bulletin in the selected-context budget on return', async () => {
+test('the full Family principal counts the bulletin and screen observation in the selected-context budget on return', async () => {
   const input = request();
   const session = { ...input.session, packId: input.pack.id, scopeId: 'family' };
   const { fingerprint, relayContext } = require('../../../src/services/conversations/relayContext');
@@ -57,8 +57,9 @@ test('the full Family principal counts a separately framed bulletin in the selec
     inference: { execute: async () => ({ ok: true, body: { message: { content: 'Ok.' } } }) } });
   const turn = { ...input, session, pack: { ...input.pack, childSafe: true }, channel: 'voice', turnContext };
   assert.equal((await execute(turn)).text, 'Ok.');
-  await assert.rejects(execute({ ...turn, bulletin: 'Dated forecast' }),
-    { code: 'CONVERSATION_CONTEXT_REQUIRED', maxChars: 96000 });
+  for (const reference of [{ bulletin: 'Dated forecast' }, { artxReference: 'Observed sky' }]) {
+    await assert.rejects(execute({ ...turn, ...reference }), { code: 'CONVERSATION_CONTEXT_REQUIRED', maxChars: 96000 });
+  }
 });
 
 test('all conversations resolve an optional backend once, without depending on native configuration', () => {

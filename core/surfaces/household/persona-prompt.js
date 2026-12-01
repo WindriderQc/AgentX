@@ -121,10 +121,18 @@ function soundBlock(sound, language = 'fr') {
 // turn's reference data travels in a block labelled "not instructions", and a
 // directive placed there was ignored: Nestor answered that it cannot make
 // sounds while the recording played. Directives are sent in their own block.
-function turnDirective(context = {}) {
+function turnDirective(context = {}, { compactLanguage = false } = {}) {
   const language = context.speechLanguage || scoreSpeechLanguage(context.latestUserText).language;
-  return [context.speechLanguage ? replyLanguageDirective(context.latestUserText, language, context.automaticLanguage).trim() : '',
-    soundBlock(context.sound, language).trim()].filter(Boolean).join('\n\n');
+  let instruction = '';
+  if (context.speechLanguage) {
+    if (compactLanguage) {
+      instruction = language === 'en' ? 'Reply in English.' : 'Réponds en français.';
+      if (context.automaticLanguage) instruction += language === 'en' ? ' Honor explicit language requests.' : ' Sauf demande explicite contraire.';
+    } else {
+      instruction = replyLanguageDirective(context.latestUserText, language, context.automaticLanguage).trim();
+    }
+  }
+  return [instruction, soundBlock(context.sound, language).trim()].filter(Boolean).join('\n\n');
 }
 
 // The household's clock for this turn. Without it Nestor told a parent he could not
