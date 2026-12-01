@@ -525,7 +525,11 @@ function createPersonaTurnHandler({
       if (holdState?.active) {
         try { holdState = await openHold.touch({ warm: false }); } catch { /* keep the pre-turn status */ }
       }
-      if (!picture && entry.familyPage?.target && !childBoundary && !safety.deterministicEscalation) display = await familyPages.ensure(entry.familyPage, display, visuals, event, preferredSpeechLanguage);
+      if (!picture && !childBoundary && !safety.deterministicEscalation) {
+        const familyPage = entry.familyPage || (pack.id === VOIX_FAMILY_PACK_ID && !isLlmX
+          ? familyPages.issToolDisplay(userText, pagesFor(pack), toolEvidence) : null);
+        if (familyPage?.target) display = await familyPages.ensure(familyPage, display, visuals, event, preferredSpeechLanguage);
+      }
       if (!replyText) replyText = sound?.label[preferredSpeechLanguage] || (preferredSpeechLanguage === 'en' ? 'I couldn’t prepare an answer.' : 'Je n’ai pas réussi à préparer une réponse utile.');
       const traceId = entry.workId || entry.relayIntake ? clientTurnId : entry.traceId || crypto.randomUUID(), relayStopped = toolEvidence?.conversationRelay?.reason === 'occupation_changed';
       const speechLanguage = spokenReplyLanguage(replyText, userText, preferredSpeechLanguage);
