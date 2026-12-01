@@ -79,6 +79,15 @@ test('a requester-settle return identifies the accepted child of this exact pare
   direct[0].content[0] = { type: 'toolCall', id: 'call-1', name: 'sessions_spawn', arguments: { agentId: 'secretary' } };
   direct[1].details = accepted;
   assert.deepEqual(project(direct).settledChild, expected);
+  const siblingId = '66666666-6666-4666-8666-666666666666';
+  const sibling = structuredClone(direct);
+  sibling[0].content[0].id = sibling[1].toolCallId = 'call-sibling';
+  sibling[0].content[0].arguments.agentId = 'books';
+  sibling[1].details = { ...accepted, runId: siblingId, childSessionKey: childSessionKey.replace('secretary', 'books') };
+  const grouped = deliveredBy.replace(childRunId, siblingId + ',' + childRunId);
+  assert.deepEqual(project([...direct, ...sibling], grouped).settledChildren, [{ agentId: 'books', runId: siblingId }, expected]);
+  assert.equal(project(direct, grouped).settledChildren, undefined);
+  assert.equal(project([...direct, ...sibling], grouped.replace(siblingId, childRunId)).settledChildren, undefined);
 
   const wrapped = turn(1, { tool: 'sessions_spawn', args: { agentId: 'secretary' } });
   wrapped[0].content[0].arguments.id = 'openclaw:core:sessions_spawn';

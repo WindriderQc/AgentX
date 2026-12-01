@@ -2,7 +2,7 @@
 // Complete Main, text turns and legacy work keep their installed tool scopes.
 import { isDelegationTool, requesterSettleChild } from '../../../shared/nativeDelegation.cjs';
 
-function foregroundTool(event, native, localForeground) {
+async function foregroundTool(event, native, localForeground) {
   const wrapped = event.toolName === 'tool_call';
   const id = wrapped ? event.params?.id : event.toolName;
   const tool = typeof id === 'string' ? id.replace(/^openclaw:core:/, '') : '';
@@ -15,8 +15,8 @@ function foregroundTool(event, native, localForeground) {
         || args.runtime && args.runtime !== 'subagent'
         || args.mode && args.mode !== 'run' || Object.keys(args).some(k =>
           !['agentId', 'task', 'context', 'visible', 'cleanup', 'mode', 'runtime', 'label', 'runTimeoutSeconds', 'timeoutSeconds'].includes(k))) return;
-    if (localForeground?.(native, args.agentId)) return tool;
-  } else if (localForeground?.(native)) return tool;
+    if (await localForeground?.({ ...native, foregroundTool: tool }, args.agentId)) return tool;
+  } else if (await localForeground?.({ ...native, foregroundTool: tool })) return tool;
 }
 
 export function createGuardianWorkGuard(call, guardianAgentId, localForeground) {
@@ -45,8 +45,8 @@ export function createGuardianWorkGuard(call, guardianAgentId, localForeground) 
     const key = `${native.sessionKey}:${native.runId}`;
     if (runs.get(key) === 'ordinary') return;
     try {
-      const tool = foregroundTool(event, native, localForeground);
       const callId = event.toolCallId || native.toolCallId;
+      const tool = await foregroundTool(event, { ...native, toolCallId: callId }, localForeground);
       const work = await call('guardian_tool', native, tool && { tool }, callId);
       if (tool && work.foreground === true && work.delegated === false && runs.get(key) !== 'guardian') {
         remember(key, 'foreground');
@@ -61,7 +61,7 @@ export function createGuardianWorkGuard(call, guardianAgentId, localForeground) 
         remember(key, 'ordinary'); return;
       }
       if (cause.statusCode === 409 && cause.code === 'HOUSEHOLD_NATIVE_SOURCE_TRANSFER_BLOCKED'
-          && runs.get(key) !== 'guardian' && localForeground?.(native)) {
+          && runs.get(key) !== 'guardian' && await localForeground?.(native)) {
         return { block: true, blockReason: 'Core declined this tool call on the private foreground turn. For a specialist consultation, choose an allowed agent, use sessions_spawn with agentId, task and isolated context, then sessions_yield to receive the result.' };
       }
       return { block: true, blockReason: 'Core could not verify the already delegated guardian work. No tool was executed. Continue the conversation without a replacement dispatch or an invented result.' };
