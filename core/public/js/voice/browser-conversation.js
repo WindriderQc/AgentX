@@ -581,7 +581,10 @@
         if (!early) this.dropEarly();
         this.early = null;
         const offered = early && (await early.result)?.value;
-        const result = offered || await this.io.transcribe(blob, recognitionLanguage, this.abort.signal);
+        // An early decode can settle after Pause and a new listening epoch.
+        // Do not send the old capture to recognition using the new signal.
+        if (!this.current(epoch)) return;
+        const result = offered || await this.io.transcribe(blob, recognitionLanguage, lifetimeSignal);
         let text = typeof result === 'string' ? result : String(result?.text || '');
         const stopControl = result?.control === 'stop' || isStopControl(text);
         if (!this.current(epoch)) return;
@@ -664,7 +667,7 @@
         // Playback can already be queued while a stream is being cancelled.
         if (turn.interrupted) { turn.speech.abort(); await turn.interruption?.catch(() => {}); }
         lifetimeSignal.removeEventListener('abort', cancel);
-        if (!overReply) this.io.transcriptionEnded?.(turn.id, { outcome: this.abort?.signal.aborted ? 'cancelled' : captureOutcome });
+        if (!overReply) this.io.transcriptionEnded?.(turn.id, { outcome: lifetimeSignal.aborted ? 'cancelled' : captureOutcome });
         this.reportTimeline(turn); // a turn that ended before any reply audio
       }
     }
