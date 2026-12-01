@@ -118,7 +118,7 @@ for (const [event, expected, text, rejected] of [
     const reads = [];
     const holder = create(block(ready), { space: 'family', language: 'fr', fetcher: async (url, options) => {
       reads.push({ url, options }); return receipt;
-    } });
+    }, displayRetryMs: [] });
     try {
       const img = holder.find('img');
       assert.ok(img);
@@ -143,3 +143,45 @@ for (const [event, expected, text, rejected] of [
     }
   });
 }
+
+test('an artifact that briefly fails stays pending, retries the same URL, and is visible only after load', async () => {
+  let reads = 0;
+  const holder = create(block(pending), { space: 'family', language: 'fr', delay: 1, displayRetryMs: [5, 5],
+    fetcher: async () => response(++reads === 1 ? { ...pending, state: 'generating' } : ready) });
+  try {
+    await until(() => holder.find('img'));
+    const first = holder.find('img');
+    assert.equal(first.hidden, true);
+    assert.equal(holder.find('a'), undefined);
+    first.listeners.error();
+    assert.equal(holder._presentationState(), 'loading');
+    assert.doesNotMatch(holder.text(), /indisponible|est prête/);
+    await until(() => holder.find('img'));
+    const second = holder.find('img');
+    assert.notEqual(second, first);
+    assert.equal(second.src, first.src);
+    assert.equal(second.hidden, true);
+    second.listeners.load();
+    assert.equal(second.hidden, false);
+    assert.equal(holder._presentationState(), 'visible');
+    assert.match(holder.text(), /Ton image est prête/);
+    assert.equal(holder.find('a').href, first.src);
+    assert.equal(reads, 2);
+  } finally { holder._dispose(); }
+});
+
+test('persistent artifact failure is reported after the finite retry and never offers download', async () => {
+  const holder = create(block(ready), { space: 'family', language: 'fr', displayRetryMs: [5],
+    fetcher: async () => response(ready) });
+  try {
+    holder.find('img').listeners.error();
+    assert.equal(holder._presentationState(), 'loading');
+    await until(() => holder.find('img'));
+    holder.find('img').listeners.error();
+    assert.equal(holder._presentationState(), 'unavailable');
+    assert.match(holder.text(), /Cette image est indisponible/);
+    assert.equal(holder.find('a'), undefined);
+    await new Promise(resolve => setTimeout(resolve, 15));
+    assert.equal(holder.find('img'), undefined);
+  } finally { holder._dispose(); }
+});

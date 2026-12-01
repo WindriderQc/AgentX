@@ -3,6 +3,7 @@
   const UUID = '[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}';
   const ROUTE = new RegExp('^/api/voice-personas/(family|private)/sessions/[a-zA-Z0-9_-]{1,80}/images/(' + UUID + ')$');
   const ACTIVE = new Set(['queued', 'accepted', 'reserving', 'generating', 'archiving', 'restoring']);
+  const DISPLAY_RETRY_MS = [1000, 2500, 5000, 10000];
   const EN = {
     states: { queued: 'Your drawing is waiting its turn.', accepted: 'Your drawing has been requested.', reserving: 'Preparing the drawing…', generating: 'Your drawing is taking shape…',
     archiving: 'Saving the drawing…', restoring: 'Final checks…', completed: 'Your image is ready.',
@@ -47,15 +48,16 @@
     const match = ROUTE.exec(operation?.statusUrl || '');
     return Boolean(match && match[1] === (space === 'family' ? 'family' : 'private') && match[2] === operation.id);
   }
-  function create(block, { space = 'personal', language = 'en', fetcher = root.fetch?.bind(root), delay = 1500 } = {}) {
+  function create(block, { space = 'personal', language = 'en', fetcher = root.fetch?.bind(root), delay = 1500, displayRetryMs = DISPLAY_RETRY_MS } = {}) {
     const labels = language === 'fr' ? FR : EN;
     const holder = node('div'); holder.className = 'conversation-image';
     const status = node('p'); status.className = 'display-block-note'; status.setAttribute?.('role', 'status');
     holder.append(status);
     let presentationState = 'unavailable';
     holder._presentationState = () => presentationState;
-    let operation = block.operation, timer, controller, disposed = false;
-    holder._dispose = () => { disposed = true; clearTimeout(timer); controller?.abort(); };
+    const operation = block.operation;
+    let timer, displayTimer, controller, disposed = false;
+    holder._dispose = () => { disposed = true; clearTimeout(timer); clearTimeout(displayTimer); controller?.abort(); };
     if (!valid(operation, space)) { status.textContent = block.body || labels.unavailable; return holder; }
     const statusUrl = operation.statusUrl, id = operation.id;
     // The workshop is the adult Atelier: a family drawing stays in its conversation.
@@ -72,38 +74,51 @@
     }
     let figure, artifactKey;
     function clearFigure() {
+      clearTimeout(displayTimer);
       figure?.remove();
       figure = null; artifactKey = null;
     }
+    function loadArtifact(current, url, attempt = 0) {
+      if (disposed || figure !== current) return;
+      const img = node('img');
+      img.alt = block.title || block.body || labels.creation;
+      img.hidden = true; img.decoding = 'async';
+      img.addEventListener('load', () => {
+        if (disposed || figure !== current) return;
+        const download = node('a', labels.download); download.href = url; download.download = 'image-' + id + '.png';
+        img.hidden = false; current.hidden = false; current.append(download);
+        presentationState = 'visible';
+        status.textContent = labels.states.completed;
+      }, { once: true });
+      img.addEventListener('error', () => {
+        if (disposed || figure !== current) return;
+        img.remove();
+        if (attempt < displayRetryMs.length) {
+          // The browser cannot see the status of an image request. A temporary
+          // transport failure is not a failed render. Retry this exact scoped
+          // artifact only, never the creation or an alternate URL.
+          displayTimer = setTimeout(() => loadArtifact(current, url, attempt + 1), displayRetryMs[attempt]);
+        } else {
+          presentationState = 'unavailable';
+          status.textContent = labels.missing;
+        }
+      }, { once: true });
+      img.src = url; current.append(img);
+    }
     function show(op) {
-      operation = op;
       const ready = op.state === 'completed' && op.runtimeRestored === true
         && /^[a-f0-9]{64}$/.test(op.artifact?.sha256 || '') && op.artifact.url === statusUrl + '/image';
       if (ready) {
         const key = op.artifact.sha256;
         // A receipt proves the worker finished, not that the browser loaded the bytes.
-        // In particular, a receipt poll must not reset a load or error already observed.
+        // In particular, a receipt poll must not reset a load or retry already observed.
         if (figure && artifactKey === key) return false;
         clearFigure();
         artifactKey = key;
         presentationState = 'loading';
         status.textContent = labels.pendingProof;
-        const current = figure = node('figure'); current.className = 'display-block-figure';
-        const img = node('img'); img.alt = block.title || block.body || labels.creation; img.loading = 'lazy'; img.decoding = 'async';
-        img.addEventListener('load', () => {
-          if (disposed || figure !== current) return;
-          presentationState = 'visible';
-          status.textContent = labels.states.completed;
-        }, { once: true });
-        img.addEventListener('error', () => {
-          if (disposed || figure !== current) return;
-          presentationState = 'unavailable';
-          status.textContent = labels.missing;
-          current.replaceChildren();
-        }, { once: true });
-        const download = node('a', labels.download); download.href = op.artifact.url; download.download = `image-${id}.png`;
-        img.src = op.artifact.url;
-        current.append(img, download); holder.append(current);
+        const current = figure = node('figure'); current.className = 'display-block-figure'; current.hidden = true;
+        holder.append(current); loadArtifact(current, op.artifact.url);
         return false;
       }
       clearFigure();
@@ -124,10 +139,13 @@
         if (!disposed && show(data.operation)) timer = setTimeout(poll, delay);
       } catch (error) {
         if (disposed) return;
-        presentationState = 'unavailable';
-        status.textContent = error.terminal ? labels.gone
-          : labels.retry;
-        if (!error.terminal) timer = setTimeout(poll, 5000);
+        if (error.terminal) {
+          clearFigure(); presentationState = 'unavailable'; status.textContent = labels.gone;
+        } else {
+          // A failed status read cannot retract a verified receipt or a displayed image.
+          if (!figure && presentationState === 'loading') status.textContent = labels.retry;
+          timer = setTimeout(poll, 5000);
+        }
       } finally { clearTimeout(timeout); }
     }
     show(operation);
