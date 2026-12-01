@@ -107,6 +107,28 @@ body[data-avatar-view=montre] .display-board-list { max-height: none; overflow: 
 body[data-avatar-view=montre] .display-block-figure img { max-height: 72dvh; }
 @media (min-width: 701px) and (max-width: 1000px) { .avatar-dock[data-view=menu] { top: 170px; } }
 @media (min-width: 701px) { body[data-avatar-view=menu] #app { width: calc(100vw - min(40vw, 600px) - 32px); margin: 0; } }
+/* In Famille's desktop menu, a visual is the workspace, not a chat thumbnail.
+   Preserve the composer and reserve only a compact column for the avatar. */
+@media (min-width: 1200px) {
+  body[data-avatar-view=menu]:has([data-family-conversation] #conversationVisual:not([hidden])) {
+    --family-visual-avatar-width: clamp(180px, 16vw, 320px);
+  }
+  body[data-avatar-view=menu]:has([data-family-conversation] #conversationVisual:not([hidden])) #app {
+    width: calc(100% - var(--family-visual-avatar-width) - 32px);
+    max-width: none;
+  }
+  body[data-avatar-view=menu] [data-family-conversation]:has(#conversationVisual:not([hidden])),
+  body[data-avatar-view=menu] [data-family-conversation]:has(#conversationVisual:not([hidden])) .conversation-layout {
+    max-width: none;
+  }
+  body[data-avatar-view=menu] [data-family-conversation] #conversationVisual .display-board-list {
+    max-height: 72dvh;
+  }
+  body[data-avatar-view=menu]:has([data-family-conversation] #conversationVisual:not([hidden])) .avatar-dock[data-view=menu] {
+    width: var(--family-visual-avatar-width);
+    height: var(--family-visual-avatar-width);
+  }
+}
 @media (max-width: 700px) {
   .avatar-dock[data-mode=scene] { --avatar-corner: 84px; }
   .avatar-dock[data-view=menu] { top: calc(100dvh - 88px); right: 12px; width: 76px; height: 76px; border-radius: 50%; }

@@ -41,7 +41,7 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
       .replace('<!-- product-navigation -->', '<span id="runtimePill"></span>')
       .replace(/  <script src="\/assets\/household\/app.js[^\n]+/, '')
       .replace('</body>', `<script>document.addEventListener('DOMContentLoaded', async () => {
-        window.AvatarDock = undefined;
+        if (!location.search.includes('avatar=1')) window.AvatarDock = undefined;
         ${fakeAudio}
         const api = async (url, options={}) => { const response=await fetch(url,{...options,headers:{'Content-Type':'application/json',...options.headers}}); const body=await response.json(); if(!response.ok)throw Error(body.message||'fixture request failed'); return body.data; };
         try { await mountConversation({app:document.getElementById('app'),api,esc:value=>String(value??''),space:"family",autoStart:false});window.fixtureReady=true; }
@@ -183,6 +183,35 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
   assert.equal(await page.evaluate(() => sessionStorage.getItem('fixture-closed-before-unload')), 'yes', 'voice capture was released before navigation');
   assert.equal(submissions.length, beforeForge, 'the explicit local command must not send a model turn');
   assert.equal(context.pages().length, 1, 'the Family Forge replaces the active conversation page');
+  const wide = await context.newPage();
+  wide.on('pageerror', error => errors.push(error.message));
+  await wide.setViewportSize({width:2560,height:1080});
+  await wide.goto(origin + '/fixture?avatar=1');
+  await wide.waitForFunction(() => window.fixtureReady && AvatarDock.current?.mode === 'scene');
+  await wide.locator('.avatar-dock-stage').click();
+  await wide.waitForFunction(() => typeof window.say === 'function');
+  await wide.locator('.avatar-dock-stage').click();
+  await wide.waitForFunction(() => document.body.dataset.avatarView === 'menu');
+  const wideInput = wide.locator('#conversationMessage');
+  await wideInput.fill('iss');
+  await wide.locator('#conversationText').getByRole('button',{name:'Send',exact:true}).click();
+  const wideFrame = wide.locator('#conversationVisual iframe');
+  await wideFrame.contentFrame().getByRole('heading',{name:'Fixture scene'}).waitFor();
+  await wide.waitForFunction(() => document.querySelector('.avatar-dock').getBoundingClientRect().width <= 320.5);
+  const [scene, dock] = await Promise.all([wideFrame.boundingBox(), wide.locator('.avatar-dock').boundingBox()]);
+  assert.ok(scene.width >= 2560 * .75, `wide Family menu uses the monitor (got ${scene.width}px)`);
+  assert.ok(scene.x + scene.width < dock.x, 'scene and avatar do not overlap');
+  assert.equal(await wideInput.isVisible(), true, 'wide Family menu retains the reply input');
+  await wide.screenshot({path:path.join(output,'family-wide-iss-menu.png')});
+  await wide.setViewportSize({width:390,height:844});
+  assert.ok(await wide.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'narrow menu does not overflow');
+  assert.ok((await wideFrame.boundingBox()).width <= 390, 'narrow ISS fits the viewport');
+  await wide.getByRole('button',{name:'Fermer la page',exact:true}).click();
+  assert.equal(await wideFrame.count(),0);
+  await wide.locator('.avatar-return-full').click();
+  await wide.waitForFunction(() => document.body.dataset.avatarView === 'plein');
+  assert.equal(await wide.locator('#avatarSceneMessage').isVisible(),true);
+  console.log(JSON.stringify({familyWideIssWidth:scene.width,viewport:2560,dockLeft:dock.x}));
   assert.deepEqual(errors,[]);
   console.log(JSON.stringify({ok:true,scope:'family',views:['ecosystem','earth','iss','forge-3d'],liveModelCalls:0,errors}));
 })().catch(error=>{console.error(error.stack);process.exitCode=1;})
