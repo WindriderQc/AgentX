@@ -472,7 +472,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       const recovered = await recoverReply();
       if (recovered) return recovered;
       return { text: turnLanguage === 'en' ? 'Your request is saved. I’m checking its result without running it again.'
-        : 'Ta demande est enregistrée. Je vérifie son résultat sans la relancer.', language: turnLanguage };
+        : 'Ta demande est enregistrée. Je vérifie son résultat sans la relancer.', language: turnLanguage, awaitingOriginalReply: true };
     }
     const reader = response.body.getReader(), decoder = new TextDecoder();
     let pending = '', answer = '', result, noticed = false, workAccepted = false;

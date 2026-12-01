@@ -564,7 +564,9 @@ The history and journal expose `voiceTimings.wakeReply.ms` for an ordinary
 conversation reply with both observations: `onsetToEndpointMs + firstSignalOutput`.
 The player estimates the first nonzero output of the answer on the device.
 Greetings, wake acknowledgements, wait notices, separate work acknowledgements
-and guardian relays cannot supply this estimate. Missing onset or output, and
+and guardian relays cannot supply this estimate. A client waiting for an
+original request may read a receipt aloud. That receipt preserves the original
+turn’s playback evidence. Missing onset or output, and
 unclassified turns, retain a status without a duration. A listener is needed
 to establish the first word heard and whether it answered the question.
 

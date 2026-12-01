@@ -404,6 +404,20 @@ for (const mode of ['joined', 'separate', 'photo']) {
   });
 }
 
+test('reading a pending receipt never writes playback evidence for the original request', async t => {
+  const h = loop({ async transcribe() { return 'Hey Nestor, combien font deux et deux ?'; },
+    async turn() { return { text: 'Ta demande est enregistrée.', awaitingOriginalReply: true }; } });
+  t.after(() => h.conversation.stop());
+  const heard = [];
+  h.audio.play = async (bytes, _signal, _review, _gain, callbacks) => {
+    heard.push(bytes); callbacks.onSignalScheduled({ aheadMs: 10 });
+  };
+  await h.conversation.start({ wakeWord: true, language: 'fr' });
+  await h.say({ speechOnsetAt: 900 }); await tick();
+  assert.deepEqual(heard, ['Ta demande est enregistrée.']);
+  assert.deepEqual(h.sent, []);
+});
+
 test('a paused wake never applies to a later activation, and missing output stays unknown', async t => {
   let text = 'Hey Nestor';
   const h = loop({ async transcribe() { return text; } });

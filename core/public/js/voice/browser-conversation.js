@@ -823,6 +823,7 @@
       // Playback still stops immediately when the user speaks over Nestor.
       this.monitor(turn);
       const reply = await response;
+      if (reply.awaitingOriginalReply) turn.timeline = null; // A receipt must not overwrite the original turn’s playback evidence.
       turn.timeline?.mark('firstDelta'); // an unstreamed reply: its text arrives with the completed turn
       await this.awaitCandidate(turn);
       if (!this.owns(turn)) return;
