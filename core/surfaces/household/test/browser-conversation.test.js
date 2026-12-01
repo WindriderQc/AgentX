@@ -1969,6 +1969,38 @@ test('recognition started during the pause that ends the turn is the turn\'s tra
   h.conversation.stop();
 });
 
+test('an expired wake capture cannot reach recognition after Pause and resume', async () => {
+  const early = deferred(), requests = [], outcomes = [], replies = [];
+  const h = harness({
+    transcribeEarly: () => early.promise,
+    transcribe: async (_clip, _lang, signal) => { requests.push(signal); return 'Hey Nestor'; },
+    wakeReply: () => ({ text: 'Oui ?', language: 'fr' }),
+    synthesize: async (reply) => { replies.push(reply.text); return new ArrayBuffer(4); },
+    transcriptionEnded: (_id, receipt) => outcomes.push(receipt.outcome)
+  });
+  try {
+    await h.conversation.start({ language: 'fr', wakeWord: true });
+    h.beginSpeech(); h.pause(9);
+    const pending = h.say({ earlyId: 9 }); await tick();
+    h.conversation.stop(true);
+    await h.conversation.start({ language: 'fr', wakeWord: true });
+    early.resolve(null);
+    await pending;
+    assert.equal(requests.length, 0, 'old audio must not reach STT with the resumed session signal');
+    assert.equal(h.conversation.wake.active(), false);
+    assert.deepEqual(outcomes, ['cancelled']);
+    assert.deepEqual(replies, []);
+
+    h.beginSpeech();
+    await h.say();
+    await nextTimer();
+    assert.equal(requests.length, 1, 'fresh wake still reaches the same recognizer once');
+    assert.deepEqual(outcomes, ['cancelled', 'activation']);
+    assert.deepEqual(replies, ['Oui ?']);
+    assert.equal(h.conversation.wake.active(), true);
+  } finally { h.conversation.stop(); }
+});
+
 test('changing the chosen STT language discards an earlier decode in the previous language', async () => {
   let signal;
   const heard = [], languages = [];
