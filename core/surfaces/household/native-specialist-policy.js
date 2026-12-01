@@ -1,5 +1,7 @@
 'use strict';
 
+const { requesterSettleChild } = require('../../../shared/nativeDelegation.cjs');
+
 // Only explicit personal mailbox work/Secretary consultations select this path.
 // It retains Main's installed native policy and grants no additional tools.
 function requestsSecretary(text) {
@@ -57,6 +59,19 @@ function secretaryReturnObserved(evidence, sessionKey, runId, { isolated = false
       || !Array.isArray(checks.completedTools) || !checks.completedTools.includes('sessions_spawn') || !checks.completedTools.includes('sessions_yield')) return false;
   if (Object.hasOwn(checks, 'settledChild')) {
     const child = checks.settledChild;
+    if (Array.isArray(checks.settledPath)) {
+      let parent = runId;
+      const seen = new Set();
+      for (const step of checks.settledPath) {
+        if (!step?.runId || step.parentRunId !== parent || seen.has(step.runId)
+            || requesterSettleChild(sessionKey, step.deliveryRunId) !== step.runId) return false;
+        seen.add(step.runId);
+        parent = step.deliveryRunId;
+      }
+      const last = checks.settledPath.at(-1);
+      return parent === delivery && last?.runId === child?.runId && last?.agentId === child?.agentId
+        && checks.settledPath.some(step => step.agentId === 'secretary');
+    }
     return child?.agentId === 'secretary' && Boolean(child.runId) && child.runId === delivery.slice(prefix.length).split(':', 1)[0];
   }
   // Older adapters provide session-level delivery only. Core creates a fresh

@@ -177,3 +177,22 @@ test('foreground delegation requires the live owner route and an explicitly allo
   hooks.agent_end({}, context);
   assert.equal(localForeground(context, 'reader'), false);
 });
+
+test('the actual continuation model enables only local delegation controls', () => {
+  const settings = structuredClone(config);
+  settings.agents.entries.main.subagents = { allowAgents: ['reader'] };
+  settings.agents.entries.reader = structuredClone(config.agents.entries.main);
+  const { hooks, localForeground } = setup(settings);
+  const runId = 'announce:requester-settle:main:' + context.sessionKey + ':33333333-3333-4333-8333-333333333333:yield-1';
+  const ctx = { ...context, runId };
+  const model = { runId, provider: 'fixture', model: 'agentx-primary' };
+  hooks.model_call_started(model, ctx);
+  assert.equal(localForeground(ctx, 'reader'), true);
+  assert.equal(localForeground(ctx, 'unlisted'), false);
+  assert.equal(hooks.before_tool_call({ toolName: 'mail_recall', runId },ctx).block, true);
+  hooks.model_call_started({ ...model, provider: 'other' }, ctx);
+  assert.equal(localForeground(ctx, 'reader'), false);
+  hooks.model_call_started(model, ctx);
+  hooks.agent_end({ runId }, ctx);
+  assert.equal(localForeground(ctx), false);
+});
