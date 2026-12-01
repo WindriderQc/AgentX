@@ -17,6 +17,32 @@
   // Match the transcription upload ceiling (32 MiB), leaving room for WAV
   // and multipart headers. Reaching it is an explicit error, never a partial turn.
   const MAX_CAPTURE_BYTES = 32 * 1024 * 1024 - 64 * 1024;
+  function controlWords(text) {
+    return String(text).normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase().replace(/[\p{P}\p{S}]/gu, ' ').replace(/\s+/g, ' ').trim();
+  }
+
+  // Same transcript-prefix approach as native VoiX and the KidX voice prototype.
+  // Recognition stays on local STT; only addressed speech enters the agent session.
+  class WakeWindow {
+    constructor(now = () => root.performance?.now?.() ?? Date.now()) { this.now = now; this.arm(); }
+    active() { return this.now() < this.until; }
+    arm() { this.until = 0; this.pending = null; }
+    extend() { this.until = Infinity; }
+    record(mode, onsetAt) { this.pending = { mode, onsetAt, recognizedAt: this.now() }; }
+    take() { const wake = this.pending; this.pending = null; return wake; }
+    accept(text, followup = this.active()) {
+      const value = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+      if (/^(?:dors nestor|bonne nuit nestor)$/.test(controlWords(text))) {
+        this.arm(); return { text: '', activated: false };
+      }
+      // Local STT can hear « Eille Nestor » as « Hey, Nesta » or similar variants.
+      const prefix = /^(?:(?:eille|heille|hey|hei|he|eh|ey|oh|ah|yo)(?:\s+|\s*[,!:.–—-]+\s*)nest(?:or|er|ore|a|o|ar)s?|einestor|heynestor)\b[\s,!?.:–—-]*/i.exec(value);
+      if (prefix) { this.extend(); return { text: text.trim().slice(prefix[0].length).trim(), activated: true }; }
+      return { text: followup ? text.trim() : '', activated: false };
+    }
+  }
+
   class Endpoint {
     constructor(rate, minimumVoiceMs = MINIMUM_VOICE_MS, endSilenceMs = TURN_END_SILENCE_MS, threshold = .015) { this.threshold = threshold; this.rate = rate; this.minimumVoiceMs = minimumVoiceMs; this.endSilenceMs = endSilenceMs; this.maxSamples = MAX_CAPTURE_BYTES / 2; this.reset(); }
     reset() {
@@ -101,7 +127,10 @@
       const result = join(), completedSilenceMs = this.silenceSamples / this.rate * 1000;
       // The pause that started recognition ran to the end of the turn: that text is the turn's.
       const completedEarlyId = this.offeredSpeechSample === this.lastSpeechSample ? this.earlyId : null, pending = this.events, sequence = this.earlySeq;
+      const boundary = { reason: this.silenceSamples >= silenceLimit ? 'silence' : 'soft_tail_limit',
+        sinceFullLevelMs: this.belowOnsetSamples / this.rate * 1000 };
       this.reset();
+      this.completedBoundary = boundary;
       this.completedSilenceMs = completedSilenceMs; this.completedEarlyId = completedEarlyId; this.events = pending; this.earlySeq = sequence;
       return result;
     }
@@ -153,7 +182,7 @@
       this.active?.cancel();
     }
   }
-  const api = { Endpoint, SilenceGate, SpeculativeRecognition, TURN_END_SILENCE_MS, INTERRUPTION_END_SILENCE_MS,
+  const api = { WakeWindow, controlWords, Endpoint, SilenceGate, SpeculativeRecognition, TURN_END_SILENCE_MS, INTERRUPTION_END_SILENCE_MS,
     MINIMUM_VOICE_MS, EARLY_RECOGNITION_SILENCE_MS, RECOGNITION_WARM_INTERVAL_MS, MAX_CAPTURE_BYTES };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.AgentXVoiceCapture = api;

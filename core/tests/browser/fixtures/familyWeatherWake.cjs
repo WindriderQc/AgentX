@@ -69,6 +69,10 @@ async function journey() {
     const x=await snapshot(), row=x.sessions[0].turns[i], t=row.voiceTimings, audio=x.synthesis.slice(before.synthesis.length).join(' ');
     check(x.sessions.length===1 && x.sessions[0].id===before.sessions[0].id && x.sessions[0].turns.length===i+1,'Expected same session, one new turn');
     check(window.playEvents.length>prior && t.firstSignalScheduled!=null,'Missing scheduled reply signal');
+    if (i === 0) {
+      check(t.wake?.mode === 'separate' && Number.isFinite(t.wake.onsetToEndpointMs) && Number.isFinite(t.firstSignalOutput),
+        'Photo-frame wake must bind the detected onset to the first answer signal on its saved turn');
+    } else check(!t.wake, 'A follow-up must not inherit the preceding wake');
     const value=i?/17 kilomètres/:/4 degrés/;
     check(value.test(row.replyText) && value.test(audio),'Verified weather missing in final or speech: '+JSON.stringify({reply:row.replyText,audio}));
     const route = await (await fetch('/fixture/weather-route')).json(), receipt = await outcomes[i];

@@ -7,7 +7,7 @@
   const spokenPresentation = typeof module !== 'undefined' && module.exports ? require('./spoken-presentation') : root.AgentXSpokenPresentation;
   const PlaybackHold = (typeof module !== 'undefined' && module.exports ? require('./playback-hold') : root.NestorPlaybackHold)?.PlaybackHold;
   const VoiceTimeline = (typeof module !== 'undefined' && module.exports ? require('./voice-timeline') : root.AgentXVoiceTimeline)?.VoiceTimeline;
-  const { Endpoint, SilenceGate, SpeculativeRecognition, TURN_END_SILENCE_MS, INTERRUPTION_END_SILENCE_MS, MINIMUM_VOICE_MS,
+  const { WakeWindow, controlWords, Endpoint, SilenceGate, SpeculativeRecognition, TURN_END_SILENCE_MS, INTERRUPTION_END_SILENCE_MS, MINIMUM_VOICE_MS,
     EARLY_RECOGNITION_SILENCE_MS, RECOGNITION_WARM_INTERVAL_MS, MAX_CAPTURE_BYTES } =
     typeof module !== 'undefined' && module.exports ? require('./voice-capture') : root.AgentXVoiceCapture;
   // Capture while this script is evaluating; currentScript is null once the user opens the microphone.
@@ -15,11 +15,6 @@
   const captureWorkletUrl = scriptUrl
     ? new URL('./voice-capture-worklet.js?v=1.46.0', scriptUrl).href
     : '/js/voice/voice-capture-worklet.js?v=1.46.0';
-
-  function controlWords(text) {
-    return String(text).normalize('NFD').replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase().replace(/[\p{P}\p{S}]/gu, ' ').replace(/\s+/g, ' ').trim();
-  }
 
   function isStopControl(text) {
     const command = '(?:stop(?: talking)?|arrete(?: de parler| toi)?|tais toi|silence)';
@@ -65,25 +60,6 @@
       if (end > 0) return end + 1;
     }
     return 0;
-  }
-
-  // Same transcript-prefix approach as native VoiX and the KidX voice prototype.
-  // Recognition stays on local STT; only addressed speech enters the agent session.
-  class WakeWindow {
-    constructor(now = () => Date.now()) { this.now = now; this.until = 0; }
-    active() { return this.now() < this.until; }
-    arm() { this.until = 0; }
-    extend() { this.until = Infinity; }
-    accept(text, followup = this.active()) {
-      const value = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
-      if (/^(?:dors nestor|bonne nuit nestor)$/.test(controlWords(text))) {
-        this.arm(); return { text: '', activated: false };
-      }
-      // Local STT can hear « Eille Nestor » as « Hey, Nesta » or similar variants.
-      const prefix = /^(?:(?:eille|heille|hey|hei|he|eh|ey|oh|ah|yo)(?:\s+|\s*[,!:.–—-]+\s*)nest(?:or|er|ore|a|o|ar)s?|einestor|heynestor)\b[\s,!?.:–—-]*/i.exec(value);
-      if (prefix) { this.extend(); return { text: text.trim().slice(prefix[0].length).trim(), activated: true }; }
-      return { text: followup ? text.trim() : '', activated: false };
-    }
   }
 
   const HOLDING = Object.freeze({
@@ -382,7 +358,7 @@
     }
     acknowledgeWake(epoch) {
       const session = this.session;
-      const ack = { speech: new AbortController(), timer: null };
+      const ack = { speech: new AbortController(), timer: null }, wake = this.wake.pending;
       this.wakeAck = ack;
       const current = () => this.current(epoch) && this.session === session;
       const owns = () => this.wakeAck === ack && current();
@@ -405,7 +381,9 @@
           ack.response = response;
           this.show('speaking');
           if (!owns() || this.state !== 'speaking') return;
-          await this.audio.play(response, ack.speech.signal);
+          await this.audio.play(response, ack.speech.signal, false, null, { onSignalScheduled: () => {
+            if (owns() && wake && this.wake.pending === wake && wake.ackSignalAt === undefined) wake.ackSignalAt = this.wake.now();
+          } });
           if (!owns() || this.state !== 'speaking') return;
           await this.audio.settle?.(ack.speech.signal);
           if (owns() && this.state === 'speaking') this.wake.extend();
@@ -586,6 +564,7 @@
       // The end of the person's speech has just been decided: a surface that keeps
       // voice timings gets this turn's timeline from that moment.
       if (this.io.timings && VoiceTimeline) turn.timeline = new VoiceTimeline(this.io.now);
+      if (turn.timeline) turn.timeline.boundary = capture.boundary;
       turn.timeline?.measure('silenceMs', capture.silenceMs); turn.timeline?.measure('audioMs', capture.audioMs);
       if (!overReply) this.io.transcriptionStarted?.(turn.id);
       const lifetimeSignal = this.abort.signal;
@@ -642,13 +621,17 @@
           // speech has stopped. A correction/question still runs below.
           this.activeTurn = null; this.turnPending = false;
           this.listen(epoch);
-          if (local?.action === 'wake') this.acknowledgeWake(epoch);
+          if (local?.action === 'wake') {
+            this.wake.record('separate', capture.speechOnsetAt);
+            this.acknowledgeWake(epoch);
+          } else this.wake.take();
           return;
         }
         if (this.selection.wakeWord && text.trim()) {
           const accepted = this.wake.accept(text, wakeFollowup);
           captureOutcome = accepted.activated ? 'activation' : accepted.text ? 'recognized' : 'not_addressed';
           text = accepted.text;
+          if (accepted.activated) this.wake.record(text ? 'joined' : 'separate', capture.speechOnsetAt);
           if (accepted.activated && !text) {
             this.activeTurn = null; this.turnPending = false;
             this.listen(epoch);
@@ -658,6 +641,8 @@
         }
         if (!text.trim()) { this.activeTurn = null; this.turnPending = false; this.listen(epoch); return; }
         if (this.repairs) { text = await this.repairs.collect(text, turn, epoch, previous?.spoken); if (!text || !this.current(epoch)) return; }
+        const wake = this.wake.take();
+        if (wake) turn.timeline?.bindWake(wake);
         await this.respond(turn, text, epoch, result?.detectedLanguage, { preferredLanguage: recognitionLanguage });
       } catch (error) {
         if (!turn.interrupted && turn.timeline?.marks.firstAudio !== undefined) turn.timeline.finish('playback_error', 'request_error');
@@ -754,7 +739,7 @@
             onFirstBytes: () => turn.timeline?.mark('firstAudioBytes'),
             onSignalScheduled: estimate => {
               turn.timeline?.mark('firstSignalScheduled');
-              if (estimate) {
+              if (Number.isFinite(estimate?.aheadMs)) {
                 turn.timeline?.mark('firstSignalOutput', estimate.aheadMs);
                 turn.timeline?.measure('outputLatencyMs', estimate.outputLatencyMs);
                 turn.timeline?.measure('playbackQueueMs', estimate.queueMs);
@@ -876,7 +861,7 @@
       const epoch = this.epoch;
       text = String(text || '').trim();
       if (!text || !this.canType() || !this.current(epoch)) return false;
-      this.cancelWakeAck(); this.repairs?.reset(); this.recovery?.userInput();
+      this.wake.take(); this.cancelWakeAck(); this.repairs?.reset(); this.recovery?.userInput();
       this.audio.quiet();
       const turn = { epoch, id: root.crypto.randomUUID(), request: new AbortController(), speech: new AbortController(), interrupted: false };
       const lifetimeSignal = this.abort.signal;
@@ -896,6 +881,7 @@
     review(source = 'microphone') {
       if (!['listening', 'hearing', 'reviewing'].includes(this.state) || this.activeTurn || this.turnPending) return false;
       if (!this.audio?.freezeReview(source)) return false;
+      this.wake.take();
       this.dropEarly(); this.speculative.reset(); this.repairs?.reset(); this.recovery?.userInput();
       this.reviewSpeech?.abort(); this.audio.quiet();
       this.show('reviewing');
@@ -1142,6 +1128,7 @@
           endpoint.progressive = !interruptible && progressive;
           endpoint.probeMs = interruptible && onProbe ? INTERRUPTION_PROBE_MS : 0;
           const expected = ++captureEpoch;
+          let speechOnsetAt;
           node.port.onmessage = ({ data }) => {
             if (closed || data.epoch !== expected || expected !== captureEpoch) return;
             if (silenceGate) {
@@ -1162,6 +1149,7 @@
               return;
             }
             if (!prior && endpoint.speaking) {
+              speechOnsetAt = root.performance?.now?.() ?? Date.now();
               // Words spoken while the model is thinking get the normal sentence pause.
               // Sample at onset so playback starting later cannot split that utterance.
               if (interruptible && replyStarted) endpoint.endSilenceMs = replyStarted() ? capture.interruptionSilenceMs : capture.endSilenceMs;
@@ -1175,7 +1163,7 @@
             if (utterance) {
               freeze('utterance', Math.min(utterance.length, context.sampleRate * 20)); quiet();
               onUtterance(wav(utterance, context.sampleRate), { audioMs: utterance.length / context.sampleRate * 1000, silenceMs: endpoint.completedSilenceMs ?? endpoint.endSilenceMs,
-                earlyId: endpoint.completedEarlyId ?? null });
+                earlyId: endpoint.completedEarlyId ?? null, speechOnsetAt, boundary: endpoint.completedBoundary });
             }
           };
           node.port.postMessage({ epoch: expected });

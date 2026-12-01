@@ -98,7 +98,7 @@ window.NestorConversation.openAudio=async()=>{
   if(window.holdNext===kind){window.holdNext=null;return new Promise((resolve,reject)=>{window.held={kind,resolve};signal.addEventListener('abort',()=>{window.held=null;reject(Object.assign(Error('Synthetic cancellation'),{name:'AbortError'}));},{once:true});});}
  }};
  window.playEvents=[];window.beginSpeech=()=>audio.speech?.();window.releasePlayback=()=>{const held=window.held;window.held=null;held?.resolve();};
- window.say=async text=>{window.lastSyntheticText=text;await fetch('/fixture/recognition',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text})});audio.speech?.();return audio.utterance(new Blob(['synthetic PCM']),{audioMs:800,silenceMs:1000});};return audio;
+ window.say=async text=>{window.lastSyntheticText=text;await fetch('/fixture/recognition',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text})});audio.speech?.();return audio.utterance(new Blob(['synthetic PCM']),{speechOnsetAt:performance.now(),audioMs:800,silenceMs:1000});};return audio;
 };`;
 
 (async()=>{
