@@ -552,6 +552,9 @@ including a wake from the photo frame, binds to the next spoken question with
 `mode=separate`. This duration includes the user's pause and question. Ordinary
 follow-ups keep their existing turn timings. Pause, sleep, a new wake or device
 recovery clears the old association. A wake without a question creates no turn.
+The conversation pages also answer an isolated “Hey Nestor” with their short
+spoken acknowledgement in open listening mode. The next question continues in
+the same session. Open listening forwards other utterances as spoken.
 
 The origin is the browser's detection of sustained speech in the utterance
 later recognized as the wake. It follows the microphone's onset threshold.

@@ -89,7 +89,7 @@
   function isSpokenEcho(text, spoken) {
     const transcript = controlWords(text || ''), playback = controlWords(spoken || '');
     const heard = transcript.split(' ');
-    if (heard.length < 3 || !playback) return false;
+    if (!playback || (heard.length < 3 && !WakeWindow.standalone(transcript))) return false;
     const excerpt = ' ' + playback + ' ';
     if (excerpt.includes(' ' + transcript + ' ')) return true;
     // Compare a contiguous phrase. Shared vocabulary alone can discard a
@@ -627,7 +627,7 @@
           } else this.wake.take();
           return;
         }
-        if (this.selection.wakeWord && text.trim()) {
+        if (text.trim() && (this.selection.wakeWord || (this.io.wakeReply && WakeWindow.standalone(text)))) {
           const accepted = this.wake.accept(text, wakeFollowup);
           captureOutcome = accepted.activated ? 'activation' : accepted.text ? 'recognized' : 'not_addressed';
           text = accepted.text;
