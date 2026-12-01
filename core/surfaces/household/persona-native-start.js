@@ -1,5 +1,6 @@
 'use strict';
 
+const { requesterSettleChild } = require('../../../shared/nativeDelegation.cjs');
 const { agentIdFor } = require('./conversation-agent');
 
 // Persist the exact foreground native identity without moving another role's
@@ -26,13 +27,22 @@ function nativeTurnStarted({ entry, session, turnSession, member, guardianSessio
   };
 }
 
-function isForegroundRun(activeTurns, context) {
-  if (context?.agentId !== 'main' || typeof context.sessionKey !== 'string'
-      || !/^resp_[a-f0-9-]{36}$/.test(context.runId || '')) return false;
+async function isForegroundRun(activeTurns, context, continuity) {
+  if (context?.agentId !== 'main' || typeof context.sessionKey !== 'string') return false;
   const session = /^agent:main:household:direct:([a-f0-9-]{36})$/.exec(context.sessionKey);
   const entry = session && activeTurns?.get(session[1]);
-  return Boolean(entry && entry.foregroundRunId === context.runId && !entry.executionSettled
-    && !entry.interrupted && !entry.abort.signal.aborted);
+  const root = entry?.foregroundRunId;
+  const active = () => activeTurns.get(session[1]) === entry && entry.foregroundRunId === root
+    && !entry.executionSettled && !entry.interrupted && !entry.abort.signal.aborted;
+  if (!/^resp_[a-f0-9-]{36}$/.test(root || '') || !active()) return false;
+  if (context.runId === root) return true;
+  if (!continuity || !requesterSettleChild(context.sessionKey, context.runId)) return false;
+  try {
+    const proof = await continuity({ operation: 'foreground_continuation', sessionKey: context.sessionKey,
+      runId: root, continuationId: context.runId }, entry.abort.signal);
+    return proof?.verified === true && proof.runId === root && proof.sessionKey === context.sessionKey
+      && proof.continuationId === context.runId && active();
+  } catch { return false; }
 }
 
 module.exports = { nativeTurnStarted, isForegroundRun };

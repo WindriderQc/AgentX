@@ -1,6 +1,6 @@
 import { isTranslationSession } from '../../../shared/quotedTranslation.cjs';
 import { readState } from "./store.js";
-import { nativeToolChecks } from './tool-evidence.js';
+import { nativeSettlementPath, nativeToolChecks } from './tool-evidence.js';
 import { isNativeToolCallId } from '../../../shared/nativeToolCallId.cjs';
 import { openclawTurnUsage } from '../../../shared/openclawTurnUsage.cjs';
 
@@ -140,6 +140,11 @@ export function continuityOperations({ workspace, config, resolveWorkspace, mode
       result = { sessionKey: request.sessionKey, runId, run: capsule?.status === 'failed' ? capsule : failure || capsule,
         status: runId ? 'observed' : 'unknown', source: 'openclaw/sessions.get' };
       // No history or capsule absence is a proof that a request was not sent.
+    } else if (operation === 'foreground_continuation') {
+      const { sessionKey, runId, continuationId } = request;
+      if (householdAgent(sessionKey) !== 'main' || !/^resp_[a-f0-9-]{36}$/.test(runId || '')) throw invalid('A Main turn is required');
+      const path = nativeSettlementPath(await readHistory(sessionKey), sessionKey, runId, continuationId);
+      result = { sessionKey, runId, continuationId, verified: Boolean(path) };
     } else if (operation === "turn") {
       const agent = householdAgent(request.sessionKey);
       if (!/^resp_[a-f0-9-]{36}$/.test(request.runId || "") || !agent) {
@@ -170,6 +175,10 @@ export function continuityOperations({ workspace, config, resolveWorkspace, mode
       }
       result.progress = nativeTurnProgress(history, request.sessionKey, request.runId);
       result.toolChecks = nativeToolChecks(history, request.sessionKey, request.runId, result.answer.deliveredBy);
+      if (result.answer.deliveredBy && result.toolChecks.settledChild === null) {
+        const path = nativeSettlementPath(history, request.sessionKey, request.runId, result.answer.deliveredBy);
+        if (path?.length > 1) Object.assign(result.toolChecks, { settledPath: path, settledChild: path.at(-1) });
+      }
     } else throw invalid("Choose agents or turn; notes belong to AgentX Core");
     return { ok: true, authority: "openclaw.nestor", operation, ...result };
   };

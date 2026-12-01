@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { nativeToolChecks } from '../tool-evidence.js';
+import { nativeSettlementPath, nativeToolChecks } from '../tool-evidence.js';
 
 const sessionKey = 'agent:main:household:direct:11111111-1111-4111-8111-111111111111';
 const runId = 'resp_22222222-2222-4222-8222-222222222222';
@@ -103,4 +103,29 @@ test('a requester-settle return identifies the accepted child of this exact pare
   }
   assert.equal(project([direct[0], { ...direct[1], details: { ...accepted, childSessionKey: childSessionKey.replace('secretary', 'other') } }]).settledChild, null);
   assert.equal(project([direct[0], { ...direct[1], details: { ...accepted, status: 'denied' } }]).settledChild, null);
+});
+
+test('serial requester settlements are rooted in the accepted and yielded parent chain', () => {
+  const child = '33333333-3333-4333-8333-333333333333';
+  const next = '44444444-4444-4444-8444-444444444444';
+  const settle = id => `announce:requester-settle:main:${sessionKey}:${id}:yield-1`;
+  const records = (parent, agent, id) => {
+    const spawn = turn(id, { tool: 'sessions_spawn', args: { agentId: agent } });
+    spawn[0].__openclaw.runId = parent;
+    spawn[0].content[0].arguments.id = 'sessions_spawn';
+    spawn[1].details = { tool: { id: 'openclaw:core:sessions_spawn' },
+      result: { details: { status: 'accepted', childSessionKey: 'agent:' + agent + ':subagent:' + id, runId: id } } };
+    const wait = turn('yield-' + id, { tool: 'sessions_yield' });
+    wait[0].__openclaw.runId = parent;
+    wait[0].content[0].name = 'sessions_yield';
+    return [...spawn, ...wait];
+  };
+  const first = records(runId, 'reader', child);
+  const second = records(settle(child), 'books', next);
+  const path = (messages, target) => nativeSettlementPath({ sessionKey, messages }, sessionKey, runId, settle(target));
+  assert.deepEqual(path(first, child), [{ agentId: 'reader', runId: child, parentRunId: runId, deliveryRunId: settle(child) }]);
+  assert.deepEqual(path([...first, ...second], next).map(x => x.agentId), ['reader', 'books']);
+  assert.equal(path(first, next), null);
+  assert.equal(path([...first.slice(0,2), ...second], next), null);
+  assert.equal(path([...first, { role: 'assistant', __openclaw: { runId: 'resp_' + child } }, ...second], next), null);
 });

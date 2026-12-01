@@ -1,6 +1,6 @@
 // Only the exact Core-bound guardian loses execution of already delegated work.
 // Complete Main, text turns and legacy work keep their installed tool scopes.
-import { isDelegationTool } from '../../../shared/nativeDelegation.cjs';
+import { isDelegationTool, requesterSettleChild } from '../../../shared/nativeDelegation.cjs';
 
 function foregroundTool(event, native, localForeground) {
   const wrapped = event.toolName === 'tool_call';
@@ -40,7 +40,8 @@ export function createGuardianWorkGuard(call, guardianAgentId, localForeground) 
       }
       return { block: true, blockReason: 'The dedicated guardian can only use Core conversation_work guardian_tools and guardian_read under the server read allowlist. Core retains complete Main work. No other tool or replacement dispatch was executed.' };
     }
-    if (native.agentId !== 'main' || !/^resp_[a-f0-9-]{36}$/.test(native.runId || '')) return;
+    if (native.agentId !== 'main' || (!/^resp_[a-f0-9-]{36}$/.test(native.runId || '')
+        && !requesterSettleChild(native.sessionKey, native.runId))) return;
     const key = `${native.sessionKey}:${native.runId}`;
     if (runs.get(key) === 'ordinary') return;
     try {

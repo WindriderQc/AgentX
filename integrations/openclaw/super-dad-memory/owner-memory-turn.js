@@ -1,3 +1,4 @@
+import { isDelegationTool, requesterSettleChild } from '../../../shared/nativeDelegation.cjs';
 import { BlockList, isIP } from 'node:net';
 import { createRequire } from 'node:module';
 import { privateOwnerContext } from '../action-provenance.mjs';
@@ -77,6 +78,19 @@ export function registerOwnerMemoryTurn(api, { resolveAgentConfig, fetchImpl = f
   const url = origin && new URL('/api/consumers/nestor/v1/memory/notes', origin);
   const gateway = origin && new URL('/api/openclaw-ollama', origin).href;
   const active = new Map();
+  // A requester-settle run can skip the owner's prompt hook. Its actual model
+  // request establishes the local route for delegation controls only.
+  const continuations = new Map();
+  api.on('model_call_started', (event, context) => {
+    continuations.delete(event.runId);
+    if (!/^agent:main:household:direct:[a-f0-9-]{36}$/.test(context.sessionKey || '')
+        || !requesterSettleChild(context.sessionKey, event.runId)) return;
+    const instant = now();
+    for (const [id, route] of continuations) if (route.until <= instant) continuations.delete(id);
+    if (!gateway || !isLocalPrincipal({ agentId: 'main', modelId: event.model, modelProviderId: event.provider },
+      api.config, gateway, resolveAgentConfig)) return;
+    continuations.set(event.runId, { session: context.sessionKey, agent: 'main', provider: event.provider, until: instant + 900_000 });
+  });
   api.on('before_prompt_build', async ({ prompt }, context) => {
     const key = context.runId;
     const instant = now();
@@ -111,7 +125,9 @@ export function registerOwnerMemoryTurn(api, { resolveAgentConfig, fetchImpl = f
     const { name, params, coreTool } = toolCall(event);
     const ownerSession = privateOwnerContext(context, api.config);
     if (!harnessTools.has(name) && !coreTool && name !== 'tool_call' && !(ownerSession && privateNativeTools.has(name))) return;
-    const state = active.get(event.runId || context.runId);
+    const runId = event.runId || context.runId;
+    const state = isDelegationTool(name) && requesterSettleChild(context.sessionKey, runId)
+      ? continuations.get(runId) : active.get(runId);
     if (!state || state.agent !== context.agentId || state.session !== context.sessionKey || now() >= state.until ||
         (ownerSession && context.requester?.senderIsOwner === false)) {
       return { block: true, blockReason: LOCAL_ONLY };
@@ -123,9 +139,11 @@ export function registerOwnerMemoryTurn(api, { resolveAgentConfig, fetchImpl = f
   api.on('agent_end', (event, context) => {
     const key = event.runId || context.runId;
     if (active.get(key)?.session === context.sessionKey) active.delete(key);
+    if (continuations.get(key)?.session === context.sessionKey) continuations.delete(key);
   });
   return (context, childId) => {
-    const route = active.get(context.runId);
+    const route = requesterSettleChild(context.sessionKey, context.runId)
+      ? continuations.get(context.runId) : active.get(context.runId);
     if (!route || route.agent !== 'main' || route.session !== context.sessionKey || now() >= route.until
         || !isOwner(context, api.config)) return false;
     if (!childId) return true;
