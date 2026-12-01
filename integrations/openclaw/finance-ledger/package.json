@@ -6,6 +6,7 @@
   "files": [
     "index.js",
     "core-finance.js",
+    "purchase-selection.js",
     "openclaw.plugin.json",
     "README.md"
   ],
