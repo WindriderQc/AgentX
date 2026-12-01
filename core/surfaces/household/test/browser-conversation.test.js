@@ -1428,6 +1428,23 @@ for (const phrase of ['Hey Nestor', 'Yo Nestor']) test(`"${phrase}" is answered 
   h.conversation.stop();
 });
 
+test('a standalone address in open listening acknowledges locally and keeps the next question in the same conversation', async t => {
+  let heard = 'Hé, Nestor !';
+  const spoken = [], submitted = [];
+  const h = harness({ transcribe: async () => heard, wakeReply: () => ({ text: 'Oui ?', language: 'fr' }),
+    synthesize: async reply => { spoken.push(reply.text); return new ArrayBuffer(10); },
+    turn: async (session, text) => { submitted.push([session.sessionId, text]); return { text: 'Compris.' }; } });
+  t.after(() => h.conversation.stop());
+  await h.conversation.start({ wakeWord: false, language: 'fr' });
+  h.beginSpeech(); await h.say(); await nextTimer();
+  assert.deepEqual(spoken, ['Oui ?']); assert.deepEqual(submitted, []); assert.deepEqual(h.messages, []);
+  for (const words of ['Comment ça marche ?', 'Hey Nestor, explique.', 'On parle de Nestor.', 'Nestor']) {
+    heard = words; h.beginSpeech(); await h.say();
+  }
+  assert.deepEqual(submitted, ['Comment ça marche ?', 'Hey Nestor, explique.', 'On parle de Nestor.', 'Nestor']
+    .map(text => [h.conversation.session.sessionId, text]));
+});
+
 test('the brain speaks one remark only at a pause, then listens again (#169)', async () => {
   const h = harness();
   await h.conversation.start({ wakeWord: false, language: 'fr' });
@@ -1550,6 +1567,8 @@ test('a transcript made of the words the reply just spoke is echo; other words a
   assert.equal(isSpokenEcho('Attends, peux-tu répéter la météo?', spoken), false);
   assert.equal(isSpokenEcho('', spoken), false);
   assert.equal(isSpokenEcho('le build a passé', ''), false);
+  assert.equal(isSpokenEcho('Hey, Nestor !', 'Dis « Hey Nestor » pour commencer.'), true);
+  assert.equal(isSpokenEcho('Hey, Nestor !', 'Voici le résumé.'), false);
 });
 
 test('short choices and a changed negation keep their meaning during playback', () => {
