@@ -19,7 +19,8 @@ async function choreRows(familyTasks) {
       waitingForParent: room.waiting.length, approvedToday: room.completedToday });
     for (const [status, chores] of [['available', room.available], ['waiting_for_parent', room.waiting]]) {
       for (const chore of chores) {
-        rows.push({ kind: 'chore', child, title: chore.title, status, dueDay: chore.dueDay, overdue: chore.overdue, dueToday: chore.dueToday });
+        rows.push({ kind: 'chore', child, profileId: profile.id, ref: chore.id, title: chore.title,
+          hasReferencePhoto: Boolean(chore.referencePhotoId), status, dueDay: chore.dueDay, overdue: chore.overdue, dueToday: chore.dueToday });
       }
     }
   }

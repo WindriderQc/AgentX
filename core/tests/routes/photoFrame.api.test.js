@@ -86,6 +86,12 @@ test('image proxy rechecks membership and serves only the preview', async () => 
   expect(client.json).toHaveBeenCalledWith('/assets/' + ID);
   expect(client.image).toHaveBeenCalledWith('/assets/' + ID + '/thumbnail?size=preview');
 });
+
+test('a different eligible asset in the upstream response cannot stand in for the requested task photo', async () => {
+  const { app, client } = fixture({ row: { ...asset(), id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' } });
+  expect((await request(app).get('/api/photos/frame/' + ID + '/image')).status).toBe(404);
+  expect(client.image).not.toHaveBeenCalled();
+});
 test('invalid ids are refused before any upstream operation', async () => {
   const { app, client } = fixture();
   expect((await request(app).get('/api/photos/frame/next?exclude=invalid')).status).toBe(400);

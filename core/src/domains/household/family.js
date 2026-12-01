@@ -1,6 +1,7 @@
 'use strict';
 
 const { publicTask } = require('../../services/personalTaskView');
+const { FRAME_PHOTO_ID } = require('../../services/photos/photoFrameService');
 
 const AGE_BANDS = Object.freeze(['little', 'school', 'teen']);
 const CADENCES = Object.freeze(['once', 'daily', 'weekly', 'interval']);
@@ -152,6 +153,10 @@ function familyRoutineInput(input = {}, defaultProfileId = '') {
     throw new FamilyInputError('profileId is required', 'FAMILY_PROFILE_ID_REQUIRED');
   }
   const title = boundedText(input.title, 160);
+  const photo = input.referencePhotoId;
+  if (photo != null && photo !== '' && (typeof photo !== 'string' || !FRAME_PHOTO_ID.test(photo))) {
+    throw new FamilyInputError('Choose a valid family frame photo ID', 'FAMILY_CHORE_BAD_PHOTO');
+  }
   if (!title) throw new FamilyInputError('title is required', 'FAMILY_CHORE_TITLE_REQUIRED');
   let dueAt = null;
   if (input.dueAt) {
@@ -177,6 +182,7 @@ function familyRoutineInput(input = {}, defaultProfileId = '') {
     profileId,
     title,
     note: boundedText(input.note, 1000),
+    ...(photo !== undefined && { referencePhotoId: photo ? photo.toLowerCase() : null }),
     cadence,
     intervalDays: interval,
     winterIntervalDays: cadence === 'interval' ? intervalDays(input.winterIntervalDays, 'winterIntervalDays') : null,
@@ -251,6 +257,7 @@ function familyChore(task = {}, now = new Date(), timeZone = familyTimeZone()) {
     winterIntervalDays: cadence === 'interval' && Number.isInteger(task.winterIntervalDays) ? task.winterIntervalDays : null,
     currentIntervalDays: routineIntervalDays({ ...task, cadence }, todayKey),
     subjectRef: task.subjectRef || null,
+    ...(task.referencePhotoId && { referencePhotoId: task.referencePhotoId }),
     stars,
     completionCount: Math.max(0, Math.floor(Number(task.completionCount) || 0)),
     checkedInAt: task.checkedInAt || null,
@@ -261,15 +268,16 @@ function familyChore(task = {}, now = new Date(), timeZone = familyTimeZone()) {
   };
 }
 
+function availableChore(task) {
+  return task?.status === 'in_progress' || (task?.status === 'queued' && (!task.dueAt || task.overdue || task.dueToday));
+}
+
 function familyRoom(tasks = [], now = new Date(), timeZone = familyTimeZone()) {
   const resolvedTimeZone = familyTimeZone(timeZone);
   const todayKey = calendarDayKey(now, resolvedTimeZone);
   const chores = tasks.map((task) => familyChore(task, now, resolvedTimeZone)).filter((task) => task.status !== 'cancelled');
   const waiting = chores.filter((task) => task.status === 'review');
-  const available = chores.filter((task) => task.status === 'in_progress' || (
-    task.status === 'queued'
-    && (!task.dueAt || task.overdue || task.dueToday)
-  )).sort((left, right) => {
+  const available = chores.filter(availableChore).sort((left, right) => {
     if (left.overdue !== right.overdue) return left.overdue ? -1 : 1;
     if (left.dueToday !== right.dueToday) return left.dueToday ? -1 : 1;
     if (left.dueAt && right.dueAt) return new Date(left.dueAt) - new Date(right.dueAt);
@@ -335,6 +343,7 @@ module.exports = {
   familyLaunchInput,
   familyProfile,
   familyProfileInput,
+  availableChore,
   familyRoom,
   familyRoutineInput,
   familyTimeZone,

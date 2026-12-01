@@ -1,6 +1,7 @@
 'use strict';
 
 const { randomUUID } = require('node:crypto');
+const { remainingTimeText } = require('../domains/household/remainingTime');
 const KEY = 'family';
 const ALERT_WINDOW_MS = 60_000;
 const RECENT_MUTATIONS = 1024;
@@ -26,12 +27,8 @@ function createFamilyKitchenTimer({ mongoose, now = Date.now, makeId = randomUUI
       : { none: 'Il n’y a pas de minuterie en cours.', done: 'La minuterie est terminée.', started: 'C’est parti.', running: 'Une minuterie est déjà en cours.', cancelled: 'Minuterie annulée.', invalid: 'Choisis une durée entre une seconde et 24 heures.', unavailable: 'La minuterie est indisponible.' };
   }
   function remaining(timer, language) {
-    const en = language === 'en';
-    const plural = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
     const total = Math.max(1, Math.ceil((timer.endsAt - timer.serverNow) / 1000));
-    const hours = Math.floor(total / 3600), minutes = Math.floor(total % 3600 / 60), seconds = total % 60;
-    const parts = [hours && plural(hours, en ? 'hour' : 'heure'), minutes && plural(minutes, 'minute'), seconds && plural(seconds, en ? 'second' : 'seconde')].filter(Boolean);
-    return (en ? 'Time left: ' : 'Il reste ') + parts.join(en ? ' and ' : ' et ') + '.';
+    return remainingTimeText(total, language);
   }
   async function perform({ action, seconds } = {}, { language = 'fr', requestId, signal } = {}) {
     const words = labels(language);

@@ -503,7 +503,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       if (event.type === 'tools') { showTools(event.evidence); activity('tools', { count: event.evidence?.receipts?.length || 1 }); }
       if (event.type === 'scene' && !interruptedTurns.has(turnId)) activity('scene', { scene: event.scene });
       // An illustration goes to its corner frame (#1304), never to the board.
-      if (event.type === 'show' && !interruptedTurns.has(turnId)) {
+      if (event.type === 'show' && (family ? current() : !interruptedTurns.has(turnId))) {
         if (event.block?.presentation === 'illustration') { if (framed) window.IllustratedFrame?.show(event.block); }
         else {
           if (event.block?.kind === 'page') presentedPages.add(event.block.body);
@@ -1107,7 +1107,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
         earlier.textContent = `The ${data.turns.length} most recent messages are shown; older ones remain saved.`;
         transcript.prepend(earlier);
       }
-      void ConversationImages.resume(`${sessionBase}/${encodeURIComponent(data.session.sessionId)}`, block => { if (!board.has(`image:${block.operation.id}`)) board.add(block); },
+      void ConversationImages.resume(`${sessionBase}/${encodeURIComponent(data.session.sessionId)}`, block => { if (!board.has(`image:${block.operation.id}`)) board.add(block, { recovered: true }); },
         { current: () => conversation.session?.sessionId === data.session.sessionId }); // starting voice moves the epoch
       personalNotes.show(data.turns?.at(-1)?.personalContinuity);
       showTools(data.turns?.at(-1)?.toolEvidence);

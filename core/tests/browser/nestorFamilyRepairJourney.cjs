@@ -16,6 +16,7 @@ fs.mkdirSync(output,{recursive:true});
 const personas=generatedPersonas().map(row=>snapshot({...row,_id:'synthetic-fixture',version:1})),sessions=new Map(),queue=[],errors=[],synthesis=[];
 const scenario = process.env.FAMILY_REPAIR_BROWSER_SCENARIO;
 const relay = scenario === 'relay-audio' ? require('./fixtures/familyRelayAudio.cjs')
+ : scenario === 'tidy-session' ? require('./fixtures/familyTidySession.cjs')
  : scenario === 'weather-wake' && require('./fixtures/familyWeatherWake.cjs');
 let server,browser,audioOpens=0,checkpoint=null,deliver;
 const completed=new Promise(resolve=>{deliver=resolve;});
@@ -104,7 +105,7 @@ window.NestorConversation.openAudio=async()=>{
 (async()=>{
  const app=express();
  app.post('/api/voix/transcribe',(_req,res)=>{const text=queue.shift();if(text===undefined)return res.status(500).json({message:'Synthetic recognition queue empty'});res.json({data:{text,recognitionId:randomUUID(),sttMs:1}});});
- app.use(express.json()); if(relay)relay.install(app);
+ app.use(express.json()); if(relay)relay.install(app, sessions);
  app.use('/assets/household',express.static(publicDir));
  app.use('/js',express.static(path.join(core,'public/js')));
  app.use('/css',express.static(path.join(core,'public/css')));

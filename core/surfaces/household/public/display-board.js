@@ -112,15 +112,27 @@
 
   // A picture Core found; the model never supplied its address. Web images load
   // directly over https without a referrer, household files through Core.
+  function pictureUrl(block, space) {
+    const url = block.status === 'found' && block.image?.url;
+    if (!url) return '';
+    if (block.source === 'family-task') {
+      const frame = /^\/api\/photos\/frame\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\/image$/i;
+      return space === 'family' && frame.test(url) ? url : '';
+    }
+    return /^\/api\/voice-personas\/(?:family|private)\/visuals\/(?:file|generated)\?/.test(url) ? url : safeUrl(url);
+  }
   function imageBody(block, space, language) {
     if (block.source === 'local' && root.ConversationImages) return root.ConversationImages.create(block, { space, language });
-    const image = block.status === 'found' ? block.image : null;
-    const href = image && (/^\/api\/voice-personas\/(?:family|private)\/visuals\/(?:file|generated)\?/.test(image.url) ? image.url : safeUrl(image.url));
+    const image = block.image;
+    const taskPhoto = block.source === 'family-task';
+    const href = pictureUrl(block, space);
+    if (taskPhoto && !href) return node('p', 'display-block-note', block.body);
     if (!href) return node('p', 'display-block-note', 'No image found for “' + block.body + '”.');
     const figure = node('figure', 'display-block-figure');
     const img = node('img');
     img.src = href; img.alt = block.title || block.body; img.loading = 'lazy'; img.decoding = 'async'; img.referrerPolicy = 'no-referrer';
-    img.addEventListener('error', () => figure.replaceChildren(node('p', 'display-block-note', 'This image is no longer available.')), { once: true });
+    img.addEventListener('error', () => figure.replaceChildren(node('p', 'display-block-note', taskPhoto && language !== 'en'
+      ? 'La photo de cette tâche est indisponible.' : 'This image is no longer available.')), { once: true });
     const caption = node('figcaption', 'display-block-caption');
     caption.append(node('span', '', image.sourceLabel || block.source || ''));
     const origin = safeUrl(image.origin);
@@ -311,7 +323,7 @@
     container.replaceChildren(node('h2', 'display-board-heading', heading), list);
     const update = () => { container.hidden = !list.childElementCount; onChange?.(Array.from(list.children)); };
     const board = {
-      add(block, { restoring = false, turn = {}, requestedAt = null } = {}) {
+      add(block, { restoring = false, recovered = false, turn = {}, requestedAt = null } = {}) {
         if (kinds && !kinds.includes(block?.kind)) return false;
         if (!restoring && !requestedAt && space === 'personal' && block?.kind === 'page') {
           const existing = Array.from(list.children).find(card => card.dataset.selected === 'true' && root.AgentXScreenPageFocus?.present(card, block));
@@ -338,7 +350,10 @@
           card.dataset.key = key;
           Array.from(list.children).filter(child => child.dataset?.key === key).forEach(child => { child._dispose?.(); child.remove(); });
         }
-        list.prepend(card);
+        // A drawing rediscovered on reconnect may predate the visible resumed task.
+        if (recovered && space === 'family' && list.children[0]?.dataset.key === 'family-tidy-photo') {
+          list.insertBefore(card, list.children[1] || null);
+        } else list.prepend(card);
         while (list.childElementCount > MAX_BLOCKS) { list.lastElementChild._dispose?.(); list.lastElementChild.remove(); }
         update();
         return true;
@@ -400,15 +415,15 @@
     // The zone that drew last holds what is "shown" now, so Nestor reads a math card's
     // sliders even when an older note is still in the text zone.
     let latest = null;
-    const add = block => {
-      const drawn = boards.filter(board => board.add(block));
+    const add = (block, options) => {
+      const drawn = boards.filter(board => board.add(block, options));
       if (drawn.length) latest = drawn[0];
       return drawn.length > 0;
     };
     return {
       // True when one of the zones drew the block.
       add,
-      restore: blocks => (Array.isArray(blocks) ? blocks : []).forEach(add),
+      restore: blocks => (Array.isArray(blocks) ? blocks : []).forEach(block => add(block)),
       has: key => boards.some(board => board.has(key)),
       context: () => (latest ? [latest, ...boards.filter(board => board !== latest)] : boards).flatMap(board => board.context()).slice(0, 3),
       clear: () => { latest = null; boards.forEach(board => board.clear()); }
