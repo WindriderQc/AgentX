@@ -122,7 +122,9 @@ function createConversationExecutor({ agentClient, inference, consumerContract, 
         const context = await relay.relayContext(conversations, request.session);
         if (context) {
           const selected = [request.turnContext, context].filter(Boolean).join('\n\n');
-          require('../../src/services/conversations/turnContext').assertContextSize(selected, 96000);
+          // The dated bulletin still consumes selected-context space when sent in a separate message.
+          const completeSelection = request.bulletin ? request.bulletin + '\n\n' + selected : selected;
+          require('../../src/services/conversations/turnContext').assertContextSize(completeSelection, 96000);
           request = { ...request, turnContext: selected,
             ...(request.spoken && relay.isFamily(request.session) && {
               spoken: { ...request.spoken, context: [request.spoken.context, context].filter(Boolean).join('\n\n') }
