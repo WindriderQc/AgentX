@@ -629,7 +629,8 @@
         }
         if (text.trim() && (this.selection.wakeWord || (this.io.wakeReply && WakeWindow.standalone(text)))) {
           const accepted = this.wake.accept(text, wakeFollowup);
-          captureOutcome = accepted.activated ? 'activation' : accepted.text ? 'recognized' : 'not_addressed';
+          captureOutcome = accepted.standby ? 'local' : accepted.activated ? 'activation' : accepted.text ? 'recognized' : 'not_addressed';
+          if (accepted.standby) this.io.enteredStandby?.();
           text = accepted.text;
           if (accepted.activated) this.wake.record(text ? 'joined' : 'separate', capture.speechOnsetAt);
           if (accepted.activated && !text) {

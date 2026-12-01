@@ -70,7 +70,7 @@ function functionDefinition(tool) {
       parameters: { ...schema, properties: { ...schema.properties, play: { type: 'boolean',
         description: 'Attach the clip for playback after the spoken answer.' } }, required: ['query', 'play'] } } };
   }
-  const note = tool.name === 'iss_passes' ? ' In this conversation it always uses the household location.'
+  const note = tool.name === 'iss_passes' ? ' In Family it always uses the household location. Core presents the registered ISS scene when available; do not print view.url as a card or claim the scene loaded.'
     : omitted.includes('displayId') ? ' Core binds this tool to the current display.' : '';
   return { type: 'function', function: { name: tool.name, description: tool.description + note, parameters: familyParameters(tool) } };
 }

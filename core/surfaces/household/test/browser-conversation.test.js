@@ -364,7 +364,8 @@ test('wake requires an interjection and stays active until explicitly paused or 
 for (const sleep of ['Dors, Nestor !', '« Bonne nuit, Nestor. »']) {
   test(`punctuated sleep control requires a fresh wake without another reply: ${sleep}`, async () => {
     let phrase = 'Hey Nestor, bonjour', turns = 0;
-    const h = harness({ transcribe: async () => phrase,
+    const standbys = [];
+    const h = harness({ transcribe: async () => phrase, enteredStandby: (...args) => standbys.push(args),
       turn: async () => { turns++; return { text: 'Bonjour.' }; } });
     await h.conversation.start({ wakeWord: true, language: 'fr' });
     await h.say();
@@ -372,8 +373,10 @@ for (const sleep of ['Dors, Nestor !', '« Bonne nuit, Nestor. »']) {
     phrase = sleep; await h.say();
     assert.equal(h.conversation.wake.active(), false);
     assert.equal(turns, 1, 'sleep is local, without a model acknowledgement');
+    assert.deepEqual(standbys, [[]], 'a local standby event carries no speech or transcript');
     phrase = 'Combien font trois plus trois ?'; await h.say();
     assert.equal(turns, 1, 'unaddressed speech stays out of the conversation');
+    assert.equal(standbys.length, 1);
     phrase = 'Hey Nestor, combien font trois plus trois ?'; await h.say();
     assert.equal(turns, 2);
     assert.equal(h.conversation.session.sessionId, 'private-1');

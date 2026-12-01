@@ -15,6 +15,19 @@ for(const request of ['Est-ce que tu me ferais le bruit du T-Rex?','Est-ce que v
 for(const request of ['ouvre la page ISS','montre-moi la station internationale autour de la Terre','affiche la page ISS','Montre-moi où passe la Station spatiale','Est-ce que tu peux me montrer où passe l’ISS?'])test('requested ISS opens directly: '+request,async()=>{
  const h=family();const result=await h.turn(request,'voice');assert.equal(h.sent.length,0);assert.equal(result.display[0].body,'iss');assert.equal(result.display[0].title,'ISS canonique');
 });
+for(const request of ['Je veux voir l’ISS','Est-ce qu’on peut voir l’ISS en 3D?', 'Quand passe l’ISS?', 'Est-ce qu’on peut voir l’ISS ce soir?', 'Pourquoi la station spatiale ne tombe-t-elle pas?', 'How fast is the International Space Station?'])test('ISS conversation shows the same scene and still answers: '+request,async()=>{
+ const h=family({response:'Voici ma réponse.'});const result=await h.turn(request,'voice');assert.equal(h.sent.length,1);assert.match(result.reply.text,/Voici/);assert.deepEqual(result.display.map(b=>[b.kind,b.body]),[['page','iss']]);
+});
+for(const request of ['Je ne veux pas voir l’ISS en 3D','Ne montre pas l’ISS','Don’t show the ISS','Quelle est la météo demain?'])test('explicit refusal or unrelated topic stays off screen: '+request,async()=>{
+ assert.equal(requests.resolve(request,catalog),null);
+});
+test('verified ISS tool follow-up resolves the very same registered scene',()=>{
+ const evidence={authority:'agentx/core',status:'observed',receipts:[{tool:'iss_passes',status:'completed'}]};
+ assert.deepEqual(requests.issToolDisplay('À quelle heure?',catalog,evidence),requests.resolve('Quand passe l’ISS?',catalog));
+ assert.equal(requests.issToolDisplay('Sans afficher la page',catalog,evidence),null);
+ assert.equal(requests.issToolDisplay('À quelle heure?',catalog,{...evidence,receipts:[{tool:'iss_passes',status:'failed'}]}),null);
+ assert.equal(requests.issToolDisplay('À quelle heure?',pages.createCatalog([]),evidence),null);
+});
 test('ISS pass viewing keeps the timing follow-up conversational',async()=>{
  const h=family({conversationEnv:{HOUSEHOLD_FAMILY_TOOLS:'iss_passes'}});
  await h.turn('Montre-moi où passe la Station spatiale','voice');

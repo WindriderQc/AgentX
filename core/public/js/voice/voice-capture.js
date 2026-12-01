@@ -41,7 +41,7 @@
     static standalone(text) { return addressedText(text) === ''; }
     accept(text, followup = this.active()) {
       if (/^(?:dors nestor|bonne nuit nestor)$/.test(controlWords(text))) {
-        this.arm(); return { text: '', activated: false };
+        this.arm(); return { text: '', activated: false, standby: true };
       }
       const remainder = addressedText(text);
       if (remainder !== null) { this.extend(); return { text: remainder, activated: true }; }
