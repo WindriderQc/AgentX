@@ -11,11 +11,11 @@ const config = {
 const context = { modelProviderId: 'fixture', modelId: 'agentx-primary', agentId: 'main', sessionKey: 'agent:main:household:direct:11111111-1111-4111-8111-111111111111', runId: 'r1' };
 const history = { toolName: 'tool_call', params: { args: { id: 'openclaw:core:sessions_history' } }, runId: 'r1' };
 
-function setup(settings = config, agentxUrl = 'http://127.0.0.1:3180') {
+function setup(settings = config, agentxUrl = 'http://127.0.0.1:3180', runtime) {
   const hooks = {};
   const requests = [];
   let data;
-  const localForeground = registerOwnerMemoryTurn({ pluginConfig: { agentxUrl }, config: settings, on(name, handler) { hooks[name] = handler; } }, {
+  const localForeground = registerOwnerMemoryTurn({ runtime, pluginConfig: { agentxUrl }, config: settings, on(name, handler) { hooks[name] = handler; } }, {
     resolveAgentConfig: (cfg, id) => configuredAgents(cfg)[id],
     fetchImpl: async (url, options) => {
       requests.push({ url: String(url), body: JSON.parse(options.body) });
@@ -178,21 +178,25 @@ test('foreground delegation requires the live owner route and an explicitly allo
   assert.equal(localForeground(context, 'reader'), false);
 });
 
-test('the actual continuation model enables only local delegation controls', () => {
+test('the actual continuation model enables only local delegation controls', async () => {
   const settings = structuredClone(config);
   settings.agents.entries.main.subagents = { allowAgents: ['reader'] };
   settings.agents.entries.reader = structuredClone(config.agents.entries.main);
-  const { hooks, localForeground } = setup(settings);
   const runId = 'announce:requester-settle:main:' + context.sessionKey + ':33333333-3333-4333-8333-333333333333:yield-1';
-  const ctx = { ...context, runId };
-  const model = { runId, provider: 'fixture', model: 'agentx-primary' };
-  hooks.model_call_started(model, ctx);
-  assert.equal(localForeground(ctx, 'reader'), true);
-  assert.equal(localForeground(ctx, 'unlisted'), false);
-  assert.equal(hooks.before_tool_call({ toolName: 'mail_recall', runId },ctx).block, true);
-  hooks.model_call_started({ ...model, provider: 'other' }, ctx);
-  assert.equal(localForeground(ctx, 'reader'), false);
-  hooks.model_call_started(model, ctx);
-  hooks.agent_end({ runId }, ctx);
-  assert.equal(localForeground(ctx), false);
+  const row = { role: 'assistant', __openclaw: { runId }, api: 'ollama', model: 'agentx-primary', provider: 'fixture',
+    content: [{ type: 'toolCall', id: 'call_1', name: 'tool_call', arguments: { id: 'openclaw:core:sessions_spawn' } }] };
+  const runtime = { subagent: { getSessionMessages: async () => ({ messages: [row] }) } };
+  const { hooks, localForeground } = setup(settings, undefined, runtime);
+  const ctx = { ...context, runId, toolCallId: 'call_1', foregroundTool: 'sessions_spawn' };
+  assert.equal(await localForeground(ctx, 'reader'), true);
+  assert.equal(await localForeground({ ...ctx, toolCallId: 'tool_search_code:call_1:sessions_spawn:1' }, 'reader'), true);
+  assert.equal(await localForeground(ctx, 'unlisted'), false);
+  assert.equal(await localForeground({ ...ctx, toolCallId: 'another' }), false);
+  assert.equal(await localForeground({ ...ctx, foregroundTool: 'sessions_yield' }), false);
+  assert.equal(hooks.before_tool_call({ toolName: 'mail_recall', runId }, ctx).block, true);
+  row.provider = 'other';
+  assert.equal(await localForeground(ctx), false);
+  row.provider = 'fixture';
+  row.__openclaw.runId = 'another';
+  assert.equal(await localForeground(ctx), false);
 });
