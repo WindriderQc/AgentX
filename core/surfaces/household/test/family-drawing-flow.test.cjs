@@ -22,7 +22,7 @@ const pngSha = createHash('sha256').update(png).digest('hex');
 const opId = '12345678-1234-4123-8123-123456789abc';
 const id = number => 'c2345678-1234-4123-8123-' + String(number).padStart(12, '0');
 
-function fixture({ releaseAfter = 1246, grace = 1500, recovery = 'primary', refusal = 'active', acceptError = false, holdOrdinary = false, pictureOutput = drawing, busy = true, visuals = null, illustrated = false, beforeSettle, onFrame, failContext, configured = true, terminalAdmission, legacy = false, continuityAvailable = true, graceEnabled = true } = {}) {
+function fixture({ releaseAfter = 1246, grace = 1500, recovery = 'primary', refusal = 'active', acceptError = false, holdOrdinary = false, pictureOutput = drawing, busy = true, visuals = null, illustrated = false, beforeSettle, beforeAdmission, onFrame, failContext, configured = true, terminalAdmission, legacy = false, continuityAvailable = true, graceEnabled = true } = {}) {
   const images = {}, admitted = [], routes = new Map(), scopeReads = [], accepted = new Set();
   const ordinaryStarted=Promise.withResolvers(), ordinaryRelease=Promise.withResolvers();
   const policy = journey({ root:routingRoot, weather, create, drawing:pictureOutput, ordinary, ordinaryReply, releaseAfter, recovery, refusal, busy,
@@ -43,6 +43,7 @@ function fixture({ releaseAfter = 1246, grace = 1500, recovery = 'primary', refu
     accept:async(request, options)=>{
       admitted.push({request,options});
       assert.deepEqual(options.conversation,scoped);
+      await beforeAdmission?.();
       if(acceptError==='unknown') throw Error('Synthetic transport error without acknowledgement');
       if(acceptError==='refused') throw Object.assign(Error('Synthetic workshop refusal'),{statusCode:503,code:'IMAGE_WORKER_INELIGIBLE'});
       operation={id:opId,state:terminalAdmission || 'queued',runtimeRestored:false};
@@ -401,4 +402,34 @@ test('ordinary Family draws read the scoped receipt instead of pointing at a mis
     const next = await h.turn(ordinary, id(897));
     assert.ok(next.result?.reply.text);
   }
+});
+
+test('browser speech chunker can synthesize the first sentence while drawing admission is pending', { timeout: 3000 }, async () => {
+  const { nextSpeechChunkLength } = require(core + '/core/public/js/voice/browser-conversation.js');
+  const waiting = Promise.withResolvers(), release = Promise.withResolvers();
+  const opening = 'Les bateaux flottent parce que leur coque déplace assez d’eau.';
+  let pending = '';
+  const ready = [];
+  const h = fixture({ legacy: true, pictureOutput: opening + drawing, acceptError: 'refused',
+    beforeAdmission: async () => { waiting.resolve(); await release.promise; },
+    onFrame(frame) {
+      if (frame.type === 'delta') {
+        pending += frame.delta;
+        let length;
+        while ((length = nextSpeechChunkLength(pending, !ready.length))) {
+          ready.push(pending.slice(0, length).trim());
+          pending = pending.slice(length);
+        }
+      }
+      if (frame.type === 'say_end' && pending.trim()) { ready.push(pending.trim()); pending = ''; }
+    }
+  });
+  const turn = h.turn('Explique pourquoi ça flotte, puis fais-moi un dessin du bateau.', id(898));
+  await waiting.promise;
+  try { assert.deepEqual(ready, [opening]); } finally { release.resolve(); }
+  const done = await turn;
+  assert.match(ready[1], /pas réussi à lancer/);
+  assert.equal(ready.length, 2);
+  assert.equal(done.frames.filter(frame => frame.type === 'say_end').length, 1);
+  assert.ok((await h.turn(ordinary, id(899))).result?.reply.text);
 });

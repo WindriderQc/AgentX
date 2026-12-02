@@ -342,6 +342,18 @@ function createReplyChannels({ allowSecrets = false, allowMath = false, allowPag
       projectCompletedSpeech = null;
       if (spoken) onSay(spoken);
     },
+    releaseSpeechPrefix() {
+      if (!ended || speechSettled) return;
+      if (projectCompletedSpeech) {
+        spoken = projectCompletedSpeech(spoken.trim());
+        projectCompletedSpeech = null;
+        if (spoken) onSay(spoken);
+      }
+      // The model's text has ended, but Core may append a later receipt. A
+      // delimiter lets the browser speak the completed sentence now instead
+      // of waiting to see whether its last period belongs to another token.
+      if (spoken && !/\s$/.test(spoken)) emit(' ', false);
+    },
     end({ fallbackPage, completed = false, deferSpeech = false, finalNotice = '' } = {}) {
       if (!ended) {
         ended = true;

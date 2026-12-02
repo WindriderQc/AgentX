@@ -512,6 +512,7 @@ function createPersonaTurnHandler({
             drawingNotice = display.filter(block => block.kind === 'image' && block.source === 'draw');
           }
           if (!drawingNotice.length) { if (familyVoice) channels.end({ completed: true }); finishSpeech(); }
+          else if (!abort.signal.aborted) channels.releaseSpeechPrefix();
           await Promise.all(visualsWork);
         }
         if (channels && !abort.signal.aborted && toolEvidence?.conversationRelay?.reason !== 'occupation_changed') await conversationImages?.complete({ session, pack, backend, display,
