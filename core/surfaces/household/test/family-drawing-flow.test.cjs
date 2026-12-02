@@ -44,6 +44,7 @@ function fixture({ releaseAfter = 1246, grace = 1500, recovery = 'primary', refu
       admitted.push({request,options});
       assert.deepEqual(options.conversation,scoped);
       if(acceptError==='unknown') throw Error('Synthetic transport error without acknowledgement');
+      if(acceptError==='refused') throw Object.assign(Error('Synthetic workshop refusal'),{statusCode:503});
       operation={id:opId,state:terminalAdmission || 'queued',runtimeRestored:false};
       if(acceptError==='after_insert') {
         operation.state='unknown';
@@ -343,4 +344,29 @@ test('optional near-release grace off makes no busy retry but does not disable v
   assert.match((await held.turn(create,id(1))).result?.reply.text,/Aucune image n’a été lancée/);
   assert.deepEqual(held.requests.map(row=>row.role),['primary']);
   assert.equal(held.admitted.length,0);
+});
+
+test('a conversational Family drawing refusal is spoken and retained before say_end', async () => {
+  const h = fixture({ legacy: true, acceptError: 'unknown' });
+  const turn = await h.turn('Peux-tu imaginer un petit bateau et me faire un joli dessin?', id(892));
+  const spoken = turn.frames.filter(frame => frame.type === 'delta').map(frame => frame.delta).join('');
+  assert.match(spoken, /pas pu confirmer le lancement/);
+  assert.match(turn.result.reply.text, /pas pu confirmer le lancement/);
+  assert.match(turn.result.written.segments.at(-1).text, /pas pu confirmer le lancement/);
+  const correction = turn.frames.findIndex(frame => frame.type === 'delta' && frame.delta.includes('pas pu confirmer'));
+  assert.ok(correction < turn.frames.findIndex(frame => frame.type === 'say_end'));
+  assert.equal(h.admitted.length, 1);
+});
+
+test('a refused conversational Family drawing is not presented as available and the next turn works', async () => {
+  const h = fixture({ legacy: true, acceptError: 'refused' });
+  const turn = await h.turn('Peux-tu imaginer un petit bateau et me faire un joli dessin?', id(893));
+  assert.equal(turn.result.display[0].status, 'failed');
+  assert.equal(turn.result.display[0].operation, undefined);
+  assert.match(turn.result.reply.text, /pas réussi à lancer le dessin/);
+  assert.doesNotMatch(turn.result.reply.text, /à l’écran/);
+  assert.equal(h.admitted.length, 1);
+  const next = await h.turn(ordinary, id(894));
+  assert.ok(next.result?.reply.text);
+  assert.equal(next.frames.filter(frame => frame.type === 'say_end').length, 1);
 });

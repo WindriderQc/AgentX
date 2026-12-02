@@ -88,14 +88,16 @@ function createConversationImages({ conversations, service = images, visuals = n
     }
     let requested = false;
     for (const block of display.filter(block => block.kind === 'image' && block.source === 'draw')) {
-      const description = block.body; let submitting = false;
+      const description = block.body; let submitting = false, stage = 'availability';
       try {
         signal.throwIfAborted();
         const config = configuration(), quick = config.conversationProfile;
         if (!space || (native && !block.from) || requested || !config.configured || !quick) throw Object.assign(new Error('Drawing unavailable in this turn.'), { statusCode: 409 });
         requested = true;
+        stage = 'suitability';
         if (space === 'family' && unsuitable(pack, description)) throw Object.assign(new Error('Choose another drawing idea.'), { statusCode: 400 });
         // A change names a picture on screen; Core reads it back as the only reference (#1026).
+        stage = 'reference';
         const edit = block.from ? await editReference(block.from, session, space, quick) : null;
         delete block.from;
         signal.throwIfAborted();
@@ -106,6 +108,7 @@ function createConversationImages({ conversations, service = images, visuals = n
           ...(edit && { ...edit.size, references: [edit.reference] }) };
         const options = { conversation: scopeFor(session), signal };
         // A profile that only qualifies its square preset still edits, in that preset.
+        stage = 'admission';
         submitting = true;
         const operation = await service.accept(request, options).catch(error => {
           if (qualified || !edit || !/Resolution not qualified/.test(error.message)) throw error;
@@ -114,6 +117,10 @@ function createConversationImages({ conversations, service = images, visuals = n
         Object.assign(block, card(operation, session, block.title || 'Your drawing', description));
       } catch (error) {
         if (signal.aborted) return;
+        if (space === 'family') {
+          try { logger.info('Family drawing unconfirmed', { stage, qualified, status: Number(error.statusCode) || 0 }); }
+          catch { /* observations must not affect the turn */ }
+        }
         if (qualified) {
           // The call may have committed its action before rejecting, regardless of HTTP status.
           Object.assign(block, { source: 'local', status: submitting ? 'unknown' : 'not_submitted',

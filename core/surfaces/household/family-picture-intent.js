@@ -75,4 +75,18 @@ function qualificationFailure(error, isPicture, signal) {
   return { text: '', metadata: { model: 'agentx-status', routingSource: 'family-drawing-qualification' } };
 }
 
-module.exports = { qualificationFailure, explicitCreation, qualifierInstruction, completeQualified, publish };
+function admissionNotice(drawings, language) {
+  // If one request was admitted, don't contradict its receipt because the
+  // model also emitted an extra draw block that Core refused.
+  if (drawings.some(block => block.operation)) return '';
+  const en = language === 'en';
+  if (drawings.some(block => block.status === 'unknown')) return en
+    ? "I couldn't confirm that the drawing started."
+    : "Je n'ai pas pu confirmer le lancement du dessin.";
+  if (drawings.some(block => block.status === 'failed')) return en
+    ? "I couldn't get the drawing started."
+    : "Je n'ai pas réussi à lancer le dessin.";
+  return '';
+}
+
+module.exports = { qualificationFailure, explicitCreation, qualifierInstruction, completeQualified, publish, admissionNotice };
