@@ -44,6 +44,12 @@ async function completeQualified({ result, session, pack, backend, language, ima
   signal.throwIfAborted();
   await images.complete({ session, pack, backend, display, turnId, signal, qualified: true, onShow() {} });
   const operation = display[0].operation;
+  const reply = operation ? operationNotice(operation, language)
+    : localFailure(language, { primary, uncertain: display[0].status !== 'not_submitted' });
+  return { reply, display };
+}
+
+function operationNotice(operation, language) {
   const en = language === 'en';
   let reply;
   if (operation?.state === 'queued') reply = en ? 'Your drawing is waiting in the queue.' : 'Ton dessin est dans la file d’attente.';
@@ -54,11 +60,8 @@ async function completeQualified({ result, session, pack, backend, language, ima
   else if (operation?.state === 'archive_failed') reply = en ? 'The drawing could not be saved. I cannot confirm an available picture.' : 'Le dessin n’a pas pu être enregistré. Je ne peux pas confirmer qu’une image est disponible.';
   else if (['accepted', 'reserving', 'generating', 'archiving', 'restoring'].includes(operation?.state)) {
     reply = en ? 'Your drawing request was accepted.' : 'Ta demande de dessin a été acceptée.';
-  } else {
-    const uncertain = display[0].status !== 'not_submitted';
-    reply = localFailure(language, { primary, uncertain });
-  }
-  return { reply, display };
+  } else reply = localFailure(language, { primary: true, uncertain: true });
+  return reply;
 }
 
 // The phrase is derived from the native receipt, never from model output.
@@ -78,7 +81,8 @@ function qualificationFailure(error, isPicture, signal) {
 function admissionNotice(drawings, language) {
   // If one request was admitted, don't contradict its receipt because the
   // model also emitted an extra draw block that Core refused.
-  if (drawings.some(block => block.operation)) return '';
+  const operation = drawings.find(block => block.operation)?.operation;
+  if (operation) return operationNotice(operation, language);
   const en = language === 'en';
   if (drawings.some(block => block.status === 'unknown')) return en
     ? "I couldn't confirm that the drawing started."

@@ -383,3 +383,22 @@ test('a 503 after durable insertion stays uncertain in the normal Family stream'
   assert.ok(first >= 0 && first < refusal);
   assert.equal(turn.frames.filter(f => f.type === 'say_end').length, 1);
 });
+
+test('ordinary Family draws read the scoped receipt instead of pointing at a missing picture', async () => {
+  for (const [receipt, expected] of [
+    ['cancelled', /annul/], ['queued', /file d['’]attente/], ['unknown', /pas pu vérifier/],
+    ['failed', /échoué/], ['archive_failed', /enregistré/]
+  ]) {
+    const h = fixture({ legacy: true, terminalAdmission: receipt, pictureOutput: drawing + drawing });
+    const turn = await h.turn('Peux-tu imaginer un petit bateau et me faire un joli dessin?', id(896));
+    assert.equal(turn.result.display[0].operation.state, receipt);
+    assert.equal(h.admitted.length, 1, 'redundant draw is not submitted');
+    assert.match(turn.result.reply.text, expected);
+    assert.doesNotMatch(turn.result.reply.text, /à l’écran|pas réussi à lancer/);
+    const delta = turn.frames.filter(frame => frame.type === 'delta');
+    assert.equal(delta.length, 1);
+    assert.match(delta[0].delta, expected);
+    const next = await h.turn(ordinary, id(897));
+    assert.ok(next.result?.reply.text);
+  }
+});
