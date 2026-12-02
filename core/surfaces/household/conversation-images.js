@@ -121,14 +121,15 @@ function createConversationImages({ conversations, service = images, visuals = n
           try { logger.info('Family drawing unconfirmed', { stage, qualified, status: Number(error.statusCode) || 0 }); }
           catch { /* observations must not affect the turn */ }
         }
+        const knownRefusal = !submitting || error?.code === 'IMAGE_WORKER_INELIGIBLE';
         if (qualified) {
           // The call may have committed its action before rejecting, regardless of HTTP status.
-          Object.assign(block, { source: 'local', status: submitting ? 'unknown' : 'not_submitted',
-            body: submitting ? 'The drawing admission could not be confirmed.' : 'No drawing was submitted on this turn.' });
+          Object.assign(block, { source: 'local', status: knownRefusal ? 'not_submitted' : 'unknown',
+            body: knownRefusal ? 'No drawing was submitted on this turn.' : 'The drawing admission could not be confirmed.' });
           continue;
         }
-        Object.assign(block, { source: 'local', status: error.statusCode ? 'failed' : 'unknown', body: error.code === 'IMAGE_REFERENCE'
-          ? 'This picture cannot be used for a change. Choose another picture, or ask for a new drawing.' : error.statusCode
+        Object.assign(block, { source: 'local', status: (space === 'family' ? knownRefusal : error.statusCode) ? 'failed' : 'unknown', body: error.code === 'IMAGE_REFERENCE'
+          ? 'This picture cannot be used for a change. Choose another picture, or ask for a new drawing.' : (space === 'family' ? knownRefusal : error.statusCode)
           ? 'The drawing was not accepted. Try again when the workshop is available, or choose another idea.'
           : 'The request could not be confirmed. Check this conversation’s images before asking for another drawing.' });
       }

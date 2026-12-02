@@ -31,7 +31,7 @@ function fixture({ releaseAfter = 1246, grace = 1500, recovery = 'primary', refu
     packId:'kidx_nestor', backend:'agentx', conversationImages:images, visuals,
     validClientTurnId:x=>typeof x==='string' && x.length===36, continuityExecute:continuityAvailable ? policy.runContinuity : undefined, failContext,
     conversationEnv:{ HOUSEHOLD_CONVERSATION_RELAY_ENABLED:legacy ? 'false' : 'true', HOUSEHOLD_PRIMARY_RELEASE_GRACE_ENABLED:graceEnabled ? 'true' : 'false',
-      HOUSEHOLD_PRIMARY_RELEASE_GRACE_MS:String(grace) }, response:legacy || !continuityAvailable ? drawing : 'UNEXPECTED BASE EXECUTION'
+      HOUSEHOLD_PRIMARY_RELEASE_GRACE_MS:String(grace) }, response:legacy || !continuityAvailable ? pictureOutput : 'UNEXPECTED BASE EXECUTION'
   });
   // Keep router config process-global only for the real run (production reads config via call options, not trust of user input).
   const scoped = { surface:'household', sessionId:world.session.sessionId, packId:'kidx_nestor', scopeId:'family' };
@@ -44,7 +44,7 @@ function fixture({ releaseAfter = 1246, grace = 1500, recovery = 'primary', refu
       admitted.push({request,options});
       assert.deepEqual(options.conversation,scoped);
       if(acceptError==='unknown') throw Error('Synthetic transport error without acknowledgement');
-      if(acceptError==='refused') throw Object.assign(Error('Synthetic workshop refusal'),{statusCode:503});
+      if(acceptError==='refused') throw Object.assign(Error('Synthetic workshop refusal'),{statusCode:503,code:'IMAGE_WORKER_INELIGIBLE'});
       operation={id:opId,state:terminalAdmission || 'queued',runtimeRestored:false};
       if(acceptError==='after_insert') {
         operation.state='unknown';
@@ -369,4 +369,17 @@ test('a refused conversational Family drawing is not presented as available and 
   const next = await h.turn(ordinary, id(894));
   assert.ok(next.result?.reply.text);
   assert.equal(next.frames.filter(frame => frame.type === 'say_end').length, 1);
+});
+
+test('a 503 after durable insertion stays uncertain in the normal Family stream', async () => {
+  const h = fixture({ legacy: true, acceptError: 'after_insert', pictureOutput: 'Bonne idée! ' + drawing });
+  const turn = await h.turn('Peux-tu imaginer un petit bateau et me faire un joli dessin?', id(895));
+  assert.equal(turn.result.display[0].status, 'unknown');
+  assert.match(turn.result.reply.text, /pas pu confirmer le lancement/);
+  assert.equal(h.admitted.length, 1);
+  assert.equal((await h.route()).body.operation.state, 'unknown');
+  const first = turn.frames.findIndex(f => f.type === 'delta' && f.delta.includes('Bonne'));
+  const refusal = turn.frames.findIndex(f => f.type === 'delta' && f.delta.includes('pas pu confirmer'));
+  assert.ok(first >= 0 && first < refusal);
+  assert.equal(turn.frames.filter(f => f.type === 'say_end').length, 1);
 });
