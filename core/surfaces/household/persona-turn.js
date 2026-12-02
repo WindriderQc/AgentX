@@ -503,10 +503,26 @@ function createPersonaTurnHandler({
           parentAttention: safety.requiresParentAttention, soundId: sound?.id || '' };
         if (channels && !channels.received) channels.push(result.text);
         if (abort.signal.aborted) return;
-        if (channels) { ({ display } = channels.end({ fallbackPage: !member && target?.page, completed: true })); entry.companion?.finish(); event('say_end'); await Promise.all(visualsWork); }
+        let drawingNotice = [];
+        const finishSpeech = () => { entry.companion?.finish(); event('say_end'); };
+        if (channels) {
+          const familyVoice = pack.id === VOIX_FAMILY_PACK_ID && req.body?.channel === 'voice';
+          ({ display } = channels.end({ fallbackPage: !member && target?.page, completed: true, deferSpeech: familyVoice }));
+          if (familyVoice && conversationImages && toolEvidence?.conversationRelay?.reason !== 'occupation_changed') {
+            drawingNotice = display.filter(block => block.kind === 'image' && block.source === 'draw');
+          }
+          if (!drawingNotice.length) { if (familyVoice) channels.end({ completed: true }); finishSpeech(); }
+          else if (!abort.signal.aborted) channels.releaseSpeechPrefix();
+          await Promise.all(visualsWork);
+        }
         if (channels && !abort.signal.aborted && toolEvidence?.conversationRelay?.reason !== 'occupation_changed') await conversationImages?.complete({ session, pack, backend, display,
           evidence: toolEvidence, turnId: clientTurnId || entry.imageTurnId, signal: abort.signal, member: Boolean(member),
           onShow: block => event('show', { block }) });
+        if (drawingNotice.length && !abort.signal.aborted) {
+          const finalNotice = familyPictureIntent.admissionNotice(drawingNotice, replyLanguage);
+          channels.end({ completed: true, finalNotice });
+          finishSpeech();
+        }
         const qualified = picture && await familyPictureIntent.completeQualified({ result, session, pack, backend, language: replyLanguage, images: conversationImages, turnId: clientTurnId, signal: abort.signal });
         if (qualified) { display = qualified.display; knowledge.status = 'not-required-explicit-drawing'; }
         const parsed = sceneEnabled ? llmx.sceneReply(result.text, req.llmx.sceneContext) : { text: qualified ? qualified.reply : channels ? channels.end().say : result.text, sceneProposal: null };

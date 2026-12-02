@@ -154,7 +154,7 @@ async function accept(body, { conversation, signal, opportunisticWorkerId = null
     const error = fail(noInventory ? 'No eligible image worker could be selected. Ollama resident inventory is unavailable.'
       : 'The image PC is unavailable or the required model is missing.', 503);
     await workQueue.refuseBeforeAccept(body, config, input.requestHash, error.message);
-    throw error;
+    throw Object.assign(error, { code: 'IMAGE_WORKER_INELIGIBLE' });
   }
   const worker = choice.worker;
   const client = createComfyClient(worker.workerUrl);

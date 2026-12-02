@@ -113,7 +113,7 @@ function createReplyChannels({ allowSecrets = false, allowMath = false, allowPag
   let writtenSequence = 0;
   const writtenEvent = (segment, block) => onWritten({ version: 1, revision: 1, sequence: ++writtenSequence, segment,
     ...(block ? { block: storedDisplay([block])[0] } : {}) });
-  let pending = '', inShow = false, showAttributes = null, received = false, ended = false;
+  let pending = '', inShow = false, showAttributes = null, received = false, ended = false, speechSettled = false;
   let line = '', prose = false, group = null, spoken = '';
 
   const retainText = text => {
@@ -342,7 +342,19 @@ function createReplyChannels({ allowSecrets = false, allowMath = false, allowPag
       projectCompletedSpeech = null;
       if (spoken) onSay(spoken);
     },
-    end({ fallbackPage, completed = false } = {}) {
+    releaseSpeechPrefix() {
+      if (!ended || speechSettled) return;
+      if (projectCompletedSpeech) {
+        spoken = projectCompletedSpeech(spoken.trim());
+        projectCompletedSpeech = null;
+        if (spoken) onSay(spoken);
+      }
+      // The model's text has ended, but Core may append a later receipt. A
+      // delimiter lets the browser speak the completed sentence now instead
+      // of waiting to see whether its last period belongs to another token.
+      if (spoken && !/\s$/.test(spoken)) emit(' ', false);
+    },
+    end({ fallbackPage, completed = false, deferSpeech = false, finalNotice = '' } = {}) {
       if (!ended) {
         ended = true;
         process();
@@ -356,7 +368,11 @@ function createReplyChannels({ allowSecrets = false, allowMath = false, allowPag
         const page = answerForPage && !/\d/.test(spoken) ? display.find(block => block.kind === 'page') : null;
         const answer = page ? String(answerForPage(page) || '').trim() : '';
         if (answer) emit((spoken.trim() ? ' ' : '') + answer);
-        if (!spoken.trim() && display.length) emit(ONLY_SHOWN[lang], false);
+      }
+      if (!deferSpeech && !speechSettled) {
+        speechSettled = true;
+        if (finalNotice) emit((spoken.trim() ? ' ' : '') + finalNotice);
+        else if (!spoken.trim() && display.length) emit(ONLY_SHOWN[lang], false);
         // Only a settled turn selects and publishes deferred speech. Closing a
         // partial turn for its written audit must not speak a completed answer.
         if (projectCompletedSpeech && completed) {
