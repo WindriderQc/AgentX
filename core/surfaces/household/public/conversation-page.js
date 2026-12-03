@@ -687,6 +687,18 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       partial = null;
     },
     transcribe: (blob, lang, signal) => speechFallback.transcribe(blob, lang, signal),
+    enteredStandby() {
+      transcript.querySelector('.empty')?.remove();
+      if (transcript.lastElementChild?.dataset.localControl === 'standby') return;
+      const row = document.createElement('p');
+      row.className = 'muted';
+      row.dataset.localControl = 'standby';
+      const lang = NestorSpeech.explicitSpeechLanguage(language.value) || conversation.session?.defaultLanguage;
+      row.textContent = lang === 'en' ? 'Nestor is on standby. Say “Hey Nestor” to resume.'
+        : 'Nestor est en veille. Dis « Hey Nestor » pour reprendre.';
+      transcript.append(row);
+      transcript.scrollTop = transcript.scrollHeight;
+    },
     localControl: (text, options) => openFamilyForge(text, options) || (framed && window.IllustratedFrame?.localControl(text, options)) || idlePhotos?.localControl(text, options) || screenCommand?.(text, options) || null,
     transcriptionStarted: turnId => workflow?.capture(conversation.session?.sessionId, turnId),
     transcriptionDone: (turnId, values) => { latestVoiceTimings = values || {}; workflow?.timings(turnId, values); },

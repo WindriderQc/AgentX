@@ -22,7 +22,7 @@ const pngSha = createHash('sha256').update(png).digest('hex');
 const opId = '12345678-1234-4123-8123-123456789abc';
 const id = number => 'c2345678-1234-4123-8123-' + String(number).padStart(12, '0');
 
-function fixture({ releaseAfter = 1246, grace = 1500, recovery = 'primary', refusal = 'active', acceptError = false, holdOrdinary = false, pictureOutput = drawing, busy = true, visuals = null, illustrated = false, beforeSettle, onFrame, failContext, configured = true, terminalAdmission, legacy = false, continuityAvailable = true, graceEnabled = true } = {}) {
+function fixture({ releaseAfter = 1246, grace = 1500, recovery = 'primary', refusal = 'active', acceptError = false, holdOrdinary = false, pictureOutput = drawing, busy = true, visuals = null, illustrated = false, beforeSettle, beforeAdmission, onFrame, failContext, configured = true, terminalAdmission, legacy = false, continuityAvailable = true, graceEnabled = true } = {}) {
   const images = {}, admitted = [], routes = new Map(), scopeReads = [], accepted = new Set();
   const ordinaryStarted=Promise.withResolvers(), ordinaryRelease=Promise.withResolvers();
   const policy = journey({ root:routingRoot, weather, create, drawing:pictureOutput, ordinary, ordinaryReply, releaseAfter, recovery, refusal, busy,
@@ -31,7 +31,7 @@ function fixture({ releaseAfter = 1246, grace = 1500, recovery = 'primary', refu
     packId:'kidx_nestor', backend:'agentx', conversationImages:images, visuals,
     validClientTurnId:x=>typeof x==='string' && x.length===36, continuityExecute:continuityAvailable ? policy.runContinuity : undefined, failContext,
     conversationEnv:{ HOUSEHOLD_CONVERSATION_RELAY_ENABLED:legacy ? 'false' : 'true', HOUSEHOLD_PRIMARY_RELEASE_GRACE_ENABLED:graceEnabled ? 'true' : 'false',
-      HOUSEHOLD_PRIMARY_RELEASE_GRACE_MS:String(grace) }, response:legacy || !continuityAvailable ? drawing : 'UNEXPECTED BASE EXECUTION'
+      HOUSEHOLD_PRIMARY_RELEASE_GRACE_MS:String(grace) }, response:legacy || !continuityAvailable ? pictureOutput : 'UNEXPECTED BASE EXECUTION'
   });
   // Keep router config process-global only for the real run (production reads config via call options, not trust of user input).
   const scoped = { surface:'household', sessionId:world.session.sessionId, packId:'kidx_nestor', scopeId:'family' };
@@ -43,7 +43,9 @@ function fixture({ releaseAfter = 1246, grace = 1500, recovery = 'primary', refu
     accept:async(request, options)=>{
       admitted.push({request,options});
       assert.deepEqual(options.conversation,scoped);
+      await beforeAdmission?.();
       if(acceptError==='unknown') throw Error('Synthetic transport error without acknowledgement');
+      if(acceptError==='refused') throw Object.assign(Error('Synthetic workshop refusal'),{statusCode:503,code:'IMAGE_WORKER_INELIGIBLE'});
       operation={id:opId,state:terminalAdmission || 'queued',runtimeRestored:false};
       if(acceptError==='after_insert') {
         operation.state='unknown';
@@ -343,4 +345,91 @@ test('optional near-release grace off makes no busy retry but does not disable v
   assert.match((await held.turn(create,id(1))).result?.reply.text,/Aucune image n’a été lancée/);
   assert.deepEqual(held.requests.map(row=>row.role),['primary']);
   assert.equal(held.admitted.length,0);
+});
+
+test('a conversational Family drawing refusal is spoken and retained before say_end', async () => {
+  const h = fixture({ legacy: true, acceptError: 'unknown' });
+  const turn = await h.turn('Peux-tu imaginer un petit bateau et me faire un joli dessin?', id(892));
+  const spoken = turn.frames.filter(frame => frame.type === 'delta').map(frame => frame.delta).join('');
+  assert.match(spoken, /pas pu confirmer le lancement/);
+  assert.match(turn.result.reply.text, /pas pu confirmer le lancement/);
+  assert.match(turn.result.written.segments.at(-1).text, /pas pu confirmer le lancement/);
+  const correction = turn.frames.findIndex(frame => frame.type === 'delta' && frame.delta.includes('pas pu confirmer'));
+  assert.ok(correction < turn.frames.findIndex(frame => frame.type === 'say_end'));
+  assert.equal(h.admitted.length, 1);
+});
+
+test('a refused conversational Family drawing is not presented as available and the next turn works', async () => {
+  const h = fixture({ legacy: true, acceptError: 'refused' });
+  const turn = await h.turn('Peux-tu imaginer un petit bateau et me faire un joli dessin?', id(893));
+  assert.equal(turn.result.display[0].status, 'failed');
+  assert.equal(turn.result.display[0].operation, undefined);
+  assert.match(turn.result.reply.text, /pas réussi à lancer le dessin/);
+  assert.doesNotMatch(turn.result.reply.text, /à l’écran/);
+  assert.equal(h.admitted.length, 1);
+  const next = await h.turn(ordinary, id(894));
+  assert.ok(next.result?.reply.text);
+  assert.equal(next.frames.filter(frame => frame.type === 'say_end').length, 1);
+});
+
+test('a 503 after durable insertion stays uncertain in the normal Family stream', async () => {
+  const h = fixture({ legacy: true, acceptError: 'after_insert', pictureOutput: 'Bonne idée! ' + drawing });
+  const turn = await h.turn('Peux-tu imaginer un petit bateau et me faire un joli dessin?', id(895));
+  assert.equal(turn.result.display[0].status, 'unknown');
+  assert.match(turn.result.reply.text, /pas pu confirmer le lancement/);
+  assert.equal(h.admitted.length, 1);
+  assert.equal((await h.route()).body.operation.state, 'unknown');
+  const first = turn.frames.findIndex(f => f.type === 'delta' && f.delta.includes('Bonne'));
+  const refusal = turn.frames.findIndex(f => f.type === 'delta' && f.delta.includes('pas pu confirmer'));
+  assert.ok(first >= 0 && first < refusal);
+  assert.equal(turn.frames.filter(f => f.type === 'say_end').length, 1);
+});
+
+test('ordinary Family draws read the scoped receipt instead of pointing at a missing picture', async () => {
+  for (const [receipt, expected] of [
+    ['cancelled', /annul/], ['queued', /file d['’]attente/], ['unknown', /pas pu vérifier/],
+    ['failed', /échoué/], ['archive_failed', /enregistré/]
+  ]) {
+    const h = fixture({ legacy: true, terminalAdmission: receipt, pictureOutput: drawing + drawing });
+    const turn = await h.turn('Peux-tu imaginer un petit bateau et me faire un joli dessin?', id(896));
+    assert.equal(turn.result.display[0].operation.state, receipt);
+    assert.equal(h.admitted.length, 1, 'redundant draw is not submitted');
+    assert.match(turn.result.reply.text, expected);
+    assert.doesNotMatch(turn.result.reply.text, /à l’écran|pas réussi à lancer/);
+    const delta = turn.frames.filter(frame => frame.type === 'delta');
+    assert.equal(delta.length, 1);
+    assert.match(delta[0].delta, expected);
+    const next = await h.turn(ordinary, id(897));
+    assert.ok(next.result?.reply.text);
+  }
+});
+
+test('browser speech chunker can synthesize the first sentence while drawing admission is pending', { timeout: 3000 }, async () => {
+  const { nextSpeechChunkLength } = require(core + '/core/public/js/voice/browser-conversation.js');
+  const waiting = Promise.withResolvers(), release = Promise.withResolvers();
+  const opening = 'Les bateaux flottent parce que leur coque déplace assez d’eau.';
+  let pending = '';
+  const ready = [];
+  const h = fixture({ legacy: true, pictureOutput: opening + drawing, acceptError: 'refused',
+    beforeAdmission: async () => { waiting.resolve(); await release.promise; },
+    onFrame(frame) {
+      if (frame.type === 'delta') {
+        pending += frame.delta;
+        let length;
+        while ((length = nextSpeechChunkLength(pending, !ready.length))) {
+          ready.push(pending.slice(0, length).trim());
+          pending = pending.slice(length);
+        }
+      }
+      if (frame.type === 'say_end' && pending.trim()) { ready.push(pending.trim()); pending = ''; }
+    }
+  });
+  const turn = h.turn('Explique pourquoi ça flotte, puis fais-moi un dessin du bateau.', id(898));
+  await waiting.promise;
+  try { assert.deepEqual(ready, [opening]); } finally { release.resolve(); }
+  const done = await turn;
+  assert.match(ready[1], /pas réussi à lancer/);
+  assert.equal(ready.length, 2);
+  assert.equal(done.frames.filter(frame => frame.type === 'say_end').length, 1);
+  assert.ok((await h.turn(ordinary, id(899))).result?.reply.text);
 });

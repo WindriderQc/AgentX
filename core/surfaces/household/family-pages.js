@@ -2,6 +2,8 @@
 // Human page intent is authoritative. Model titles/history never choose a destination.
 const fold=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[’'_-]/g,' ').replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();
 const NAV=/\b(?:ouvr(?:e|es|ir|ez)|montr(?:e|es|er|ez)|affich(?:e|es|er|ez)|visite|visiter|open|show|display)\b/;
+const ISS_TOPIC=/\b(?:iss|station (?:spatiale(?: internationale)?|internationale)|international space station)\b/;
+const NO_ISS_DISPLAY=/\b(?:ne (?:me |nous )?(?:veux|veut|montre|affiche|ouvre) pas|(?:montre|affiche|ouvre)(?: moi| nous)? pas|sans (?:montrer|afficher|ouvrir)|(?:don t|do not) (?:show|open|display))\b/;
 const PHYSICAL=/\b(?:allume|allumer|eteins|eteindre|deverrouille|deverrouiller|unlock|porte|door|turn on|turn off)\b/;
 const CONTEXTUAL=/^(?:oui(?: s il te plait)?|yes(?: please)?|ok(?: vas y)?|d accord|vas y|pourquoi pas(?: tu peux me montrer ca)?|(?:montre|affiche|ouvre)(?: moi)? (?:ca|la|le)|show (?:it|that))(?: merci)?$/;
 // Words allowed before the opening verb: politeness, "que tu m'…" and "faire
@@ -20,8 +22,9 @@ function requestTail(text){
  return segments.slice(index).join(' ');
 }
 function direct(text){
- const value=fold(text).replace(/^(?:(?:non|stop)\s+)+/,''),tail=requestTail(text);if(!tail)return null;
- let id=/\b(?:iss|station (?:spatiale )?internationale|station spatiale)\b/.test(tail)?'iss':null;
+ const value=fold(text).replace(/^(?:(?:non|stop)\s+)+/,'');
+ const tail=requestTail(text);if(!tail)return null;
+ let id=ISS_TOPIC.test(tail)?'iss':null;
  const kids=/\b(?:taches?|routines?|missions?|corvees?)\b/.test(tail)&&/\b(?:enfants?|kids)\b/.test(tail)||/\b(?:salle des enfants|kids room)\b/.test(tail);
  const eco=/\b(?:ecosysteme|ecosystem|visite de la maison connectee)\b/.test(tail);
  const earth=!id&&/\b(?:terre|earth)\b/.test(tail);
@@ -43,6 +46,11 @@ function direct(text){
 }
 function resolve(text,catalog,rows=[],now=Date.now(),sessionId=null){
  let intent=direct(text),contextual=false;
+ const value=fold(text);
+ if(intent?.id==='iss'&&NO_ISS_DISPLAY.test(value))return null;
+ // Narrating a page opening that failed the direct-intent check is not about the station.
+ const narratedOpening=!intent&&NAV.test(value)&&/\b(?:page|site)\b/.test(value);
+ if(!intent&&!narratedOpening&&ISS_TOPIC.test(value)&&!NO_ISS_DISPLAY.test(value))return issDisplay(catalog);
  if(!intent&&CONTEXTUAL.test(fold(text))){
   for(const row of rows.slice(0,2)){
    if(row.packId!=='kidx_nestor'||row.scopeId!=='family'||sessionId&&row.sessionId!==sessionId)break;
@@ -57,6 +65,15 @@ function resolve(text,catalog,rows=[],now=Date.now(),sessionId=null){
  const target=intent.id&&catalog.parse(body);
  return {...intent,contextual,target:target?catalog.canonical(target):null,title:target?catalog.label(target):'',unavailable:!target};
 }
+// One default scene for ISS conversation; spoken answers still go through inference.
+function issDisplay(catalog){
+ const target=catalog.parse('iss');
+ return target?{id:'iss',standalone:false,target:catalog.canonical(target),title:catalog.label(target)}:null;
+}
+function issToolDisplay(text,catalog,evidence){
+ if(NO_ISS_DISPLAY.test(fold(text))||evidence?.authority!=='agentx/core'||evidence.status!=='observed')return null;
+ return evidence.receipts?.some(row=>row.tool==='iss_passes'&&row.status==='completed')?issDisplay(catalog):null;
+}
 // Remove only an opening verb whose own object is a screen/page. All other
 // words still pass through the existing home-action safety classifier.
 function safetyText(text){
@@ -69,9 +86,10 @@ async function forTurn(text,catalog,conversations,session){
 // The family model cannot open a page itself (Core drops its page blocks), so it
 // must never promise one. A probable missed request gets a phrase that works.
 const PAGE_MENTION=/\b(?:ecosysteme|ecosystem|iss|station spatiale|station internationale|terre|earth|page|ecran)\b/;
-function directive(intent,text=''){
+function directive(intent,text='',{defaultInPolicy=false}={}){
  if(!intent){
   const value=fold(text),missed=NAV.test(value)&&PAGE_MENTION.test(value)&&!/\b(?:pas|jamais|not|never)\b/.test(value);
+  if(defaultInPolicy&&!missed)return '';
   return 'No family page opens on this turn. Do not open an unsolicited page, and never say that you open, are opening or will open a page.'
    +(missed?' If the person asked to see a page, say in one short sentence that it did not open this time and that a short request such as "Montre-moi l’écosystème" or "Montre-moi l’ISS" opens it.':'');
  }
@@ -92,4 +110,4 @@ function navigationSafety(text,safety,assess){
  if(!hasScreenOpening(text)||assess(safetyText(text)).flagIds.includes('home_action_requested'))return safety;
  return {...safety,flags:safety.flags.filter(flag=>flag.id!=='home_action_requested'),flagIds:safety.flagIds.filter(flag=>flag!=='home_action_requested')};
 }
-module.exports={resolve,forTurn,directive,ensure,reply,safetyText,hasScreenOpening,navigationSafety};
+module.exports={resolve,forTurn,directive,ensure,reply,safetyText,hasScreenOpening,navigationSafety,issToolDisplay};

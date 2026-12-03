@@ -1,3 +1,4 @@
+import { onInternalDiagnosticEvent } from "openclaw/plugin-sdk/diagnostic-runtime";
 import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
 import { privateOwnerContext, updateState, nowIso } from "./store.js";
 import { agentxRead, readMorningBriefing, contextFor, recordTool, recordRun } from "./harness.js";
@@ -14,7 +15,7 @@ import { registerLocalImages } from "./local-images.js";
 import { registerDataTools } from "./data-tools.js";
 import { registerWorkQueue } from "./work-queue.js";
 import { registerConversationWork } from './conversation-work.js';
-import { registerFinanceHandoff } from './finance-handoff.js';
+import { registerFinanceHandoff, registerSecretaryHandoff } from './finance-handoff.js';
 import { registerNativeReadBudget } from './native-read-budget.js';
 import { registerMailRecall } from './core-recall.js';
 import { registerLifeAtlas } from './core-atlas.js';
@@ -35,9 +36,10 @@ export default definePluginEntry({
     registerWorkQueue(api);
     registerMailRecall(api);
     registerLifeAtlas(api);
-    const localForeground = registerOwnerMemoryTurn(api, { resolveAgentConfig });
+    const localForeground = registerOwnerMemoryTurn(api, { resolveAgentConfig, onInternalDiagnosticEvent });
     registerConversationWork(api, { localForeground });
     registerFinanceHandoff(api);
+    registerSecretaryHandoff(api);
     const quotedTranslationV1 = registerNativeReadBudget(api) === true;
     registerPhotos(api);
     registerPresentation(api);

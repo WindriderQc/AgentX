@@ -89,7 +89,7 @@
   function isSpokenEcho(text, spoken) {
     const transcript = controlWords(text || ''), playback = controlWords(spoken || '');
     const heard = transcript.split(' ');
-    if (heard.length < 3 || !playback) return false;
+    if (!playback || (heard.length < 3 && !WakeWindow.standalone(transcript))) return false;
     const excerpt = ' ' + playback + ' ';
     if (excerpt.includes(' ' + transcript + ' ')) return true;
     // Compare a contiguous phrase. Shared vocabulary alone can discard a
@@ -581,7 +581,10 @@
         if (!early) this.dropEarly();
         this.early = null;
         const offered = early && (await early.result)?.value;
-        const result = offered || await this.io.transcribe(blob, recognitionLanguage, this.abort.signal);
+        // An early decode can settle after Pause and a new listening epoch.
+        // Do not send the old capture to recognition using the new signal.
+        if (!this.current(epoch)) return;
+        const result = offered || await this.io.transcribe(blob, recognitionLanguage, lifetimeSignal);
         let text = typeof result === 'string' ? result : String(result?.text || '');
         const stopControl = result?.control === 'stop' || isStopControl(text);
         if (!this.current(epoch)) return;
@@ -627,9 +630,10 @@
           } else this.wake.take();
           return;
         }
-        if (this.selection.wakeWord && text.trim()) {
+        if (text.trim() && (this.selection.wakeWord || (this.io.wakeReply && WakeWindow.standalone(text)))) {
           const accepted = this.wake.accept(text, wakeFollowup);
-          captureOutcome = accepted.activated ? 'activation' : accepted.text ? 'recognized' : 'not_addressed';
+          captureOutcome = accepted.standby ? 'local' : accepted.activated ? 'activation' : accepted.text ? 'recognized' : 'not_addressed';
+          if (accepted.standby) this.io.enteredStandby?.();
           text = accepted.text;
           if (accepted.activated) this.wake.record(text ? 'joined' : 'separate', capture.speechOnsetAt);
           if (accepted.activated && !text) {
@@ -663,7 +667,7 @@
         // Playback can already be queued while a stream is being cancelled.
         if (turn.interrupted) { turn.speech.abort(); await turn.interruption?.catch(() => {}); }
         lifetimeSignal.removeEventListener('abort', cancel);
-        if (!overReply) this.io.transcriptionEnded?.(turn.id, { outcome: this.abort?.signal.aborted ? 'cancelled' : captureOutcome });
+        if (!overReply) this.io.transcriptionEnded?.(turn.id, { outcome: lifetimeSignal.aborted ? 'cancelled' : captureOutcome });
         this.reportTimeline(turn); // a turn that ended before any reply audio
       }
     }

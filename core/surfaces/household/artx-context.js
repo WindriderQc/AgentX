@@ -7,30 +7,44 @@ function observe(service, observation) {
   } catch { return { status: 'unavailable' }; }
 }
 
-// A display can be hidden while its outdoor position is still known. Keep
-// those facts together and omit renderer geometry and the unused picture list.
-function skyPosition(body) {
-  if (!body) return undefined;
-  return { name: body.name, phase: body.phase, altitudeDeg: body.altitudeDeg, direction: body.direction,
-    aboveHorizon: body.aboveHorizon, rendered: body.rendered, side: body.rendered ? body.screen?.side : undefined, reason: body.reason };
+// Keep the selected facts for each body in one labelled table. The previous
+// observation can share the current sky, even when its timestamp or art differs.
+const SKY_COLUMNS = ['body', 'phase', 'altitudeDeg', 'direction', 'aboveHorizon', 'rendered', 'screenSide', 'reason'];
+
+function skyRow(name, body) {
+  return [name, body.phase ?? null, body.altitudeDeg ?? null, body.direction ?? null,
+    body.aboveHorizon ?? null, body.rendered ?? null, body.rendered ? body.screen?.side ?? null : null, body.reason ?? null];
 }
 
-function sceneFacts(scene) {
+function sceneFacts(scene, current) {
   if (!scene) return null;
-  const { observedAt, visibility, background, moment } = scene;
-  return { observedAt, visibility, background, moment: moment && { kind: moment.kind, source: moment.source },
-    sun: skyPosition(scene.sun), moon: skyPosition(scene.moon), planets: scene.planets?.map(skyPosition) };
+  const { visibility, background, moment } = scene;
+  const sky = [];
+  if (scene.sun) sky.push(skyRow('Sun', scene.sun));
+  if (scene.moon) sky.push(skyRow('Moon', scene.moon));
+  for (const planet of scene.planets || []) sky.push(skyRow(planet.name, planet));
+  return { visibility, background, moment: moment && { kind: moment.kind, source: moment.source },
+    sky: current && JSON.stringify(sky) === JSON.stringify(current.sky) ? 'same as current' : sky };
 }
 
-function describe(read, { toolAvailable = false } = {}) {
+// Put the reusable scene before dialogue history. Per-observation times stay
+// with the current request so a browser heartbeat doesn't invalidate the scene.
+function voiceReference(read) {
+  if (read?.status !== 'available') return null;
+  const current = sceneFacts(read.current);
+  const previous = sceneFacts(read.previous, current);
+  return {
+    reference: 'ArtX browser observations. A painting source identifies its collection; the receipt contains no image subject or theme. '
+      + 'Screen side is for a rendered body; direction and altitude locate it outside. Below-horizon bodies are not visible outside. '
+      + 'Use artx_read for more detail. Observation times accompany the current request.\n'
+      + JSON.stringify({ skyColumns: SKY_COLUMNS, current, previous }),
+    times: '\n\nArtX observation times: ' + JSON.stringify({ current: read.current?.observedAt ?? null, previous: read.previous?.observedAt ?? null })
+  };
+}
+
+function describe(read) {
   if (!read) return '';
   if (read.status === 'unavailable') return '\n\nArtX display state is unavailable; do not guess what the screen currently shows.';
-  if (read.status === 'available' && toolAvailable) {
-    return '\n\nArtX observed scenes (reference data). Current and previous are distinct browser observations. '
-      + 'A moment records what was shown over the background. For a painting, source identifies its collection. The receipt contains no image subject or theme. Screen side describes a rendered body. Direction and altitude describe the outdoor position even when hidden. '
-      + 'Below-horizon objects cannot be seen outside. Use artx_read for additional display details.\n'
-      + JSON.stringify({ current: sceneFacts(read.current), previous: sceneFacts(read.previous) });
-  }
   return '\n\nArtX is Nestor’s animated background and painting capability, not a fixed image. '
     + 'Core computes the sky; the browser reports display visibility. A selected task is not a display receipt. '
     + 'Use rendered and screen coordinates for on-screen positions; direction and altitude describe the real sky. '
@@ -55,4 +69,4 @@ function artxContext(service, observation, onRead = () => {}) {
   return describe(read);
 }
 
-module.exports = { observe, describe, artxContext };
+module.exports = { observe, describe, voiceReference, artxContext };

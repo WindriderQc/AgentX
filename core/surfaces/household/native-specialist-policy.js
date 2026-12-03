@@ -1,6 +1,6 @@
 'use strict';
 
-const { requesterSettleChild } = require('../../../shared/nativeDelegation.cjs');
+const { requesterSettleChild, requesterSettleChildren } = require('../../../shared/nativeDelegation.cjs');
 
 // Only explicit personal mailbox work/Secretary consultations select this path.
 // It retains Main's installed native policy and grants no additional tools.
@@ -59,6 +59,12 @@ function secretaryReturnObserved(evidence, sessionKey, runId, { isolated = false
       || !Array.isArray(checks.completedTools) || !checks.completedTools.includes('sessions_spawn') || !checks.completedTools.includes('sessions_yield')) return false;
   if (Object.hasOwn(checks, 'settledChild')) {
     const child = checks.settledChild;
+    if (Array.isArray(checks.settledChildren)) {
+      const ids = requesterSettleChildren(sessionKey, delivery);
+      return ids?.length > 1 && checks.settledChildren.length === ids.length
+        && checks.settledChildren.every((item, index) => item?.runId === ids[index])
+        && checks.settledChildren.some(item => item.agentId === 'secretary');
+    }
     if (Array.isArray(checks.settledPath)) {
       let parent = runId;
       const seen = new Set();

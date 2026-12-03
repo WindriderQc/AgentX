@@ -22,6 +22,13 @@
       .toLowerCase().replace(/[\p{P}\p{S}]/gu, ' ').replace(/\s+/g, ' ').trim();
   }
 
+  function addressedText(text) {
+    const value = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+    // Local STT can hear « Eille Nestor » as « Hey, Nesta » or similar variants.
+    const prefix = /^(?:(?:eille|heille|hey|hei|he|eh|ey|oh|ah|yo)(?:\s+|\s*[,!:.–—-]+\s*)nest(?:or|er|ore|a|o|ar)s?|einestor|heynestor)\b[\s,!?.:–—-]*/i.exec(value);
+    return prefix ? text.trim().slice(prefix[0].length).trim() : null;
+  }
+
   // Same transcript-prefix approach as native VoiX and the KidX voice prototype.
   // Recognition stays on local STT; only addressed speech enters the agent session.
   class WakeWindow {
@@ -31,14 +38,13 @@
     extend() { this.until = Infinity; }
     record(mode, onsetAt) { this.pending = { mode, onsetAt, recognizedAt: this.now() }; }
     take() { const wake = this.pending; this.pending = null; return wake; }
+    static standalone(text) { return addressedText(text) === ''; }
     accept(text, followup = this.active()) {
-      const value = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
       if (/^(?:dors nestor|bonne nuit nestor)$/.test(controlWords(text))) {
-        this.arm(); return { text: '', activated: false };
+        this.arm(); return { text: '', activated: false, standby: true };
       }
-      // Local STT can hear « Eille Nestor » as « Hey, Nesta » or similar variants.
-      const prefix = /^(?:(?:eille|heille|hey|hei|he|eh|ey|oh|ah|yo)(?:\s+|\s*[,!:.–—-]+\s*)nest(?:or|er|ore|a|o|ar)s?|einestor|heynestor)\b[\s,!?.:–—-]*/i.exec(value);
-      if (prefix) { this.extend(); return { text: text.trim().slice(prefix[0].length).trim(), activated: true }; }
+      const remainder = addressedText(text);
+      if (remainder !== null) { this.extend(); return { text: remainder, activated: true }; }
       return { text: followup ? text.trim() : '', activated: false };
     }
   }

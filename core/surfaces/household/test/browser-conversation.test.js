@@ -364,7 +364,8 @@ test('wake requires an interjection and stays active until explicitly paused or 
 for (const sleep of ['Dors, Nestor !', '« Bonne nuit, Nestor. »']) {
   test(`punctuated sleep control requires a fresh wake without another reply: ${sleep}`, async () => {
     let phrase = 'Hey Nestor, bonjour', turns = 0;
-    const h = harness({ transcribe: async () => phrase,
+    const standbys = [];
+    const h = harness({ transcribe: async () => phrase, enteredStandby: (...args) => standbys.push(args),
       turn: async () => { turns++; return { text: 'Bonjour.' }; } });
     await h.conversation.start({ wakeWord: true, language: 'fr' });
     await h.say();
@@ -372,8 +373,10 @@ for (const sleep of ['Dors, Nestor !', '« Bonne nuit, Nestor. »']) {
     phrase = sleep; await h.say();
     assert.equal(h.conversation.wake.active(), false);
     assert.equal(turns, 1, 'sleep is local, without a model acknowledgement');
+    assert.deepEqual(standbys, [[]], 'a local standby event carries no speech or transcript');
     phrase = 'Combien font trois plus trois ?'; await h.say();
     assert.equal(turns, 1, 'unaddressed speech stays out of the conversation');
+    assert.equal(standbys.length, 1);
     phrase = 'Hey Nestor, combien font trois plus trois ?'; await h.say();
     assert.equal(turns, 2);
     assert.equal(h.conversation.session.sessionId, 'private-1');
@@ -1428,6 +1431,23 @@ for (const phrase of ['Hey Nestor', 'Yo Nestor']) test(`"${phrase}" is answered 
   h.conversation.stop();
 });
 
+test('a standalone address in open listening acknowledges locally and keeps the next question in the same conversation', async t => {
+  let heard = 'Hé, Nestor !';
+  const spoken = [], submitted = [];
+  const h = harness({ transcribe: async () => heard, wakeReply: () => ({ text: 'Oui ?', language: 'fr' }),
+    synthesize: async reply => { spoken.push(reply.text); return new ArrayBuffer(10); },
+    turn: async (session, text) => { submitted.push([session.sessionId, text]); return { text: 'Compris.' }; } });
+  t.after(() => h.conversation.stop());
+  await h.conversation.start({ wakeWord: false, language: 'fr' });
+  h.beginSpeech(); await h.say(); await nextTimer();
+  assert.deepEqual(spoken, ['Oui ?']); assert.deepEqual(submitted, []); assert.deepEqual(h.messages, []);
+  for (const words of ['Comment ça marche ?', 'Hey Nestor, explique.', 'On parle de Nestor.', 'Nestor']) {
+    heard = words; h.beginSpeech(); await h.say();
+  }
+  assert.deepEqual(submitted, ['Comment ça marche ?', 'Hey Nestor, explique.', 'On parle de Nestor.', 'Nestor']
+    .map(text => [h.conversation.session.sessionId, text]));
+});
+
 test('the brain speaks one remark only at a pause, then listens again (#169)', async () => {
   const h = harness();
   await h.conversation.start({ wakeWord: false, language: 'fr' });
@@ -1550,6 +1570,8 @@ test('a transcript made of the words the reply just spoke is echo; other words a
   assert.equal(isSpokenEcho('Attends, peux-tu répéter la météo?', spoken), false);
   assert.equal(isSpokenEcho('', spoken), false);
   assert.equal(isSpokenEcho('le build a passé', ''), false);
+  assert.equal(isSpokenEcho('Hey, Nestor !', 'Dis « Hey Nestor » pour commencer.'), true);
+  assert.equal(isSpokenEcho('Hey, Nestor !', 'Voici le résumé.'), false);
 });
 
 test('short choices and a changed negation keep their meaning during playback', () => {
@@ -1945,6 +1967,38 @@ test('recognition started during the pause that ends the turn is the turn\'s tra
   assert.deepEqual(heard, ['Quel temps fait-il ?']);
   assert.equal(whole, 0, 'the whole clip is not transcribed a second time');
   h.conversation.stop();
+});
+
+test('an expired wake capture cannot reach recognition after Pause and resume', async () => {
+  const early = deferred(), requests = [], outcomes = [], replies = [];
+  const h = harness({
+    transcribeEarly: () => early.promise,
+    transcribe: async (_clip, _lang, signal) => { requests.push(signal); return 'Hey Nestor'; },
+    wakeReply: () => ({ text: 'Oui ?', language: 'fr' }),
+    synthesize: async (reply) => { replies.push(reply.text); return new ArrayBuffer(4); },
+    transcriptionEnded: (_id, receipt) => outcomes.push(receipt.outcome)
+  });
+  try {
+    await h.conversation.start({ language: 'fr', wakeWord: true });
+    h.beginSpeech(); h.pause(9);
+    const pending = h.say({ earlyId: 9 }); await tick();
+    h.conversation.stop(true);
+    await h.conversation.start({ language: 'fr', wakeWord: true });
+    early.resolve(null);
+    await pending;
+    assert.equal(requests.length, 0, 'old audio must not reach STT with the resumed session signal');
+    assert.equal(h.conversation.wake.active(), false);
+    assert.deepEqual(outcomes, ['cancelled']);
+    assert.deepEqual(replies, []);
+
+    h.beginSpeech();
+    await h.say();
+    await nextTimer();
+    assert.equal(requests.length, 1, 'fresh wake still reaches the same recognizer once');
+    assert.deepEqual(outcomes, ['cancelled', 'activation']);
+    assert.deepEqual(replies, ['Oui ?']);
+    assert.equal(h.conversation.wake.active(), true);
+  } finally { h.conversation.stop(); }
 });
 
 test('changing the chosen STT language discards an earlier decode in the previous language', async () => {
