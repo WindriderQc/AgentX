@@ -3,12 +3,13 @@
 // Each consultation keeps its original turn and execution owner after detaching.
 async function prepare({ entry, session, backend, conversationEnv, clientTurnId, streaming, memberWork, activePersonaTurns, res, conversations, userText, channel, speechLanguage }) {
   const localFamily = backend === 'agentx' && session.scopeId === 'family';
-  const soundTurn = localFamily && ['kidx_nestor', 'kidx_reader'].includes(session.packId)
-    && require('./family-tools').familyToolNames(conversationEnv).includes('get_sound');
+  const grants = localFamily ? require('./family-tools').familyToolNames(conversationEnv) : [];
+  const soundTurn = ['kidx_nestor', 'kidx_reader'].includes(session.packId) && grants.includes('get_sound');
+  const tidyTurn = session.packId === 'kidx_nestor' && grants.includes('family_tidy_session') && grants.includes('family_cards_read');
   const relay = conversationEnv.HOUSEHOLD_CONVERSATION_RELAY_ENABLED === 'true'
     && (localFamily && session.packId === 'kidx_nestor' || backend === 'hermes' && session.packId === 'personal_operator' && session.scopeId === 'personal');
   const localSpoken = backend === 'agentx' && require('./spoken-consultation').enabled(session, channel, conversationEnv);
-  if (session.llmx || session.ephemeral || !clientTurnId || !(relay || soundTurn || localSpoken)) return;
+  if (session.llmx || session.ephemeral || !clientTurnId || !(relay || soundTurn || tidyTurn || localSpoken)) return;
   const accepted = await conversations.acceptTurn({ sessionId: session.sessionId, packId: session.packId, scopeId: session.scopeId,
     modeId: session.modeId, traceId: clientTurnId, clientTurnId, inputText: userText, attachments: entry.attachments,
     channel: channel === 'voice' ? 'voice' : 'text', speechLanguage });

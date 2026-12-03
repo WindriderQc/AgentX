@@ -241,6 +241,7 @@ const PipelineTaskSchema = new mongoose.Schema({
   winterIntervalDays: Number,
   // What a family chore is about, e.g. plant:<id> (#869).
   subjectRef: { type: String, index: true },
+  referencePhotoId: String,
   stars: Number,
   completionCount: Number,
   checkedInAt: Date,

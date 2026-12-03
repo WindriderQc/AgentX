@@ -39,6 +39,12 @@ current card, revision and due date before describing a task as assigned or
 complete. Use the shared shopping UI or the scoped `shopping_list` where
 advertised. A voice reply is separate from the retained written turn.
 
+When the instance grants `family_cards_read` and `family_tidy_session`, Nestor
+can start a timed activity on an available chore. Resume the same conversation
+to read the selected task, its approved reference photo and the time left from
+Core. Parent approval uses the usual Kids Room workflow. See
+`docs/FAMILY_TIDY_SESSION.md`.
+
 For producer reads, use the [family Living Sources](sources.md#choose-the-scoped-reader).
 Weather, AgentX reachability, ISS passes and ArtX are available through their
 installed family grants. Use the family-approved copies of documents and

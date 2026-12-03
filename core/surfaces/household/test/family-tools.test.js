@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { FAMILY_ELIGIBLE_TOOLS, familyToolNames, familyToolset, parseArguments } = require('../family-tools');
 
 test('Famille is offered only family-eligible Core tools the instance turned on', () => {
-  assert.deepEqual(FAMILY_ELIGIBLE_TOOLS, ['iss_passes', 'source_catalogue', 'source_read', 'family_cards_read', 'family_inbox_capture', 'get_sound', 'web_search', 'network_devices', 'family_kitchen_timer', 'artx_read', 'artx_present']);
+  assert.deepEqual(FAMILY_ELIGIBLE_TOOLS, ['iss_passes', 'source_catalogue', 'source_read', 'family_cards_read', 'family_inbox_capture', 'get_sound', 'web_search', 'network_devices', 'family_kitchen_timer', 'family_tidy_session', 'artx_read', 'artx_present']);
   assert.equal(familyToolset({}), null);
   assert.equal(familyToolset({ HOUSEHOLD_FAMILY_TOOLS: 'photo_search, create_todo' }), null);
   assert.deepEqual(familyToolNames({ HOUSEHOLD_FAMILY_TOOLS: ' iss_passes ,create_todo,iss_passes' }), ['iss_passes']);
@@ -29,6 +29,18 @@ test('family reads dispatch the existing web and network handlers, without owner
   const bad = await toolset.execute({ function: { name: 'web_search', arguments: { query: 'ISS', url: 'file:///private' } } });
   assert.equal(bad.receipt.status, 'failed'); assert.equal(calls.length, 2);
   assert.equal((await toolset.execute({ function: { name: 'personal_memory', arguments: {} } })).receipt.status, 'refused');
+});
+
+test('a resumed task only accepts a participant, never a drawing, guessed deadline or different conversation', async () => {
+  const name = 'family_tidy_session', grant = { HOUSEHOLD_FAMILY_TOOLS: name };
+  assert.equal(familyToolset(grant), null);
+  const service = { perform: async () => assert.fail('Invalid arguments reached the session') };
+  const set = familyToolset(grant, { toolDeps: { tidy: { service } } });
+  for (const supplied of [{ photoId: 'drawing' }, { ref: '0002' }, { remainingSeconds: 99 }, { minutes: 10 }, { sessionId: 'another' }]) {
+    const result = await set.execute({ function: { name, arguments: { action: 'resume', ...supplied } } });
+    assert.equal(result.receipt.status, 'failed');
+    assert.equal(JSON.parse(result.message.content).error, 'INVALID_ARGUMENTS');
+  }
 });
 
 test('Famille cannot choose coordinates for the ISS: the household location is always used', async () => {

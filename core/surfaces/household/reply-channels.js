@@ -393,7 +393,7 @@ function storedDisplay(display = []) {
     ? { id: block.id, kind: 'secret', title: block.title, body: '', redacted: true }
     : { id: block.id, kind: block.kind, title: block.title, body: block.body,
       ...(block.partial ? { partial: true } : {}),
-      ...(block.kind === 'text' && block.key ? { key: block.key } : {}),
+      ...(block.key && (block.kind === 'text' || block.source === 'family-task') ? { key: block.key } : {}),
       ...(block.kind === 'image' ? { source: block.source || '', status: block.status || 'missing', image: block.image || null,
         ...(block.operation && { operation: block.operation, key: block.key }) } : {}) });
 }

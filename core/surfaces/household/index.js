@@ -480,9 +480,11 @@ function register(api) {
     agentIdFor, logger, instructions: (...args) => handlePersonaTurn.openingInstructions(...args) });
   warmup.register(personas);
   const kitchenTimer = require('../../src/services/familyKitchenTimer').createFamilyKitchenTimer({ mongoose });
+  const tidySession = require('../../src/services/familyTidySession').createFamilyTidySession({ conversations, familyTasks,
+    frame: require('../../src/services/photos/photoFrameService').createPhotoFrameService() });
   const handlePersonaTurn = createPersonaTurnHandler({
     logger, runtimeServices, conversations, conversationEnv, executeConversation, requireNativeAgent, preferencesFor, conversationWorks, artx, ambient,
-    familyTasks, ownerMemory, familyMemory, notesFor, personalAttachments, knowledgeState, openHold, openingPayload, kitchenTimer,
+    familyTasks, ownerMemory, familyMemory, notesFor, personalAttachments, knowledgeState, openHold, openingPayload, kitchenTimer, tidySession,
     sounds, visuals, brain, memberWork, conversationImages, screenPages, warmup, presentationCompanion, activePersonaTurns, validClientTurnId,
     envelope, fail, cleanText, assessSafety, childBoundaryReply, escalationReply, detectMemoryRequest,
     packById, packSummary, modeSummary, publicSession, systemPromptFor, spokenReplyLanguage,

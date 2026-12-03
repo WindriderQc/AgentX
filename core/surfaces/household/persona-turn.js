@@ -10,7 +10,7 @@ const { conversationBackend } = require('./conversation-executor');
 const { workshopContext, workshopPrompt } = require('./kidx-workshop');
 const llmx = require('./llmx-conversation');
 const { FAMILY_SURFACE_CONTRACT, familyTurn, householdMembers } = require('./family-context');
-const { bindFamilyServices, familyToolNames, familyToolset } = require('./family-tools');
+const { bindFamilyServices, familyToolNames, familyToolset, turnActivityTools } = require('./family-tools');
 const familyPictureLookup = require('./family-picture-lookup');
 const { familyRepairContext, familyRepairDirective, LOOKBACK_TURNS } = require('./family-repair-context');
 const familyPages = require('./family-pages');
@@ -32,7 +32,7 @@ const { profileUnavailable } = require('../../src/services/conversationWorks/per
 const { turnUsage } = require('../../src/services/conversations/turnAccounting');
 function createPersonaTurnHandler({
   logger, runtimeServices, conversations, conversationEnv, executeConversation, requireNativeAgent, preferencesFor = null, conversationWorks = null, artx = null, ambient = null,
-  familyTasks, ownerMemory, familyMemory, notesFor, personalAttachments, knowledgeState, openHold, openingPayload, kitchenTimer = null,
+  familyTasks, ownerMemory, familyMemory, notesFor, personalAttachments, knowledgeState, openHold, openingPayload, kitchenTimer, tidySession,
   sounds, visuals, brain, memberWork, conversationImages, screenPages = require('../../public/js/screen-pages'), warmup = null, presentationCompanion = null, activePersonaTurns, validClientTurnId,
   envelope, fail, cleanText, assessSafety, childBoundaryReply, escalationReply, detectMemoryRequest,
   packById, packSummary, modeSummary, publicSession, systemPromptFor, spokenReplyLanguage,
@@ -373,8 +373,8 @@ function createPersonaTurnHandler({
           soundOnly: readerSound, soundTurnId: clipPlayer ? soundTurnId : null,
           artxDisplayId: req.body?.artx?.displayId, artxRequestId: clientTurnId || entry.imageTurnId, onTimer: timer => event('timer', { timer }),
           toolDeps: { sounds, artx, ambient, familyCards, familyInbox: !savedNow && !family.captured && familyInbox,
-            kitchenTimer: !inputOnly && !entry.ephemeral && !consult && !guardianSession && !entry.attachments.length && !safety.flagIds?.length && kitchenTimer
-              ? { service: kitchenTimer, language: preferredSpeechLanguage, requestId: session.sessionId + ':' + (clientTurnId || entry.imageTurnId), signal: abort.signal } : null } }) : null;
+            ...turnActivityTools({ session, entry, kitchenTimer, tidySession, familyCards, language: preferredSpeechLanguage,
+              eligible: !inputOnly && !entry.ephemeral && !consult && !guardianSession && !entry.attachments.length && !safety.flagIds?.length }) } }) : null;
         const artxReference = familyVoice && !guardianSession && !consult && familyTools?.names.includes('artx_read') ? artxContext.voiceReference(entry.artxEvidence) : null;
         const contextTail = inputOnly || picture ? '' : [isLlmX || member ? '' : await conversationImages?.contextFor?.(session), safety.advisoryNote || '',
           artxReference?.times || artxContext.describe(entry.artxEvidence),
@@ -442,7 +442,7 @@ function createPersonaTurnHandler({
 
         serverPhases.prepared = Date.now() - startedAt;
         const spoken = require('./spoken-consultation').forTurn({ entry, session, backend, channel: req.body?.channel, env: conversationEnv, event,
-          blocked: familyTools?.names.includes('family_kitchen_timer') || picture || consult || member || entry.familyPage?.target || target || safety.flagIds?.length || savedNow || family.captured || sound || workshop,
+          blocked: familyTools?.names.some(name => name === 'family_kitchen_timer' || name === 'family_tidy_session') || picture || consult || member || entry.familyPage?.target || target || safety.flagIds?.length || savedNow || family.captured || sound || workshop,
           identity: pack.childSafe ? familyIdentity(session.persona) : session.persona?.name, context: [preparedRelayContext, repairContext, memberWork?.contextFor(session.sessionId), require('./spoken-consultation').screenReference(entry.presentationContext)].filter(Boolean).join('\n'), personalTasks: runtimeServices?.tasks?.personal });
         const run = executeConversation({ backend, spoken, session: turnSession, ...(inputOnly && { [householdUserText]: userText }), ...(guardianSession ? { canonicalSession: session,
           ...(entry.performance?.guardian?.model && { model: entry.performance.guardian.model }),
@@ -537,7 +537,7 @@ function createPersonaTurnHandler({
         if (streaming) event('tools', { evidence: toolEvidence });
       }
       if (abort.signal.aborted) return;
-      // Restart the idle window from the end of the reply, not its start.
+      if (entry.tidyDisplay) { display.push(entry.tidyDisplay); event('show', { block: entry.tidyDisplay }); }
       if (holdState?.active) {
         try { holdState = await openHold.touch({ warm: false }); } catch { /* keep the pre-turn status */ }
       }

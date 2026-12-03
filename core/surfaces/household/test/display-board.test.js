@@ -14,6 +14,7 @@ class Element {
   setAttribute(name, value) { this[name] = value; }
   append(...nodes) { nodes.forEach(node => { node.parent = this; }); this.children.push(...nodes); }
   prepend(node) { node.parent = this; this.children.unshift(node); }
+  insertBefore(node, before) { node.parent = this; this.children.splice(before ? this.children.indexOf(before) : this.children.length, 0, node); }
   remove() { if (this.parent) this.parent.children = this.parent.children.filter(child => child !== this); }
   replaceChildren(...nodes) { this.children = nodes; }
   addEventListener(type, handler) { this.listeners[type] = handler; }
@@ -89,6 +90,26 @@ test('a restored secret says it was not retained', () => {
   const container = new Element('section');
   create(container, { secrets: true }).restore([{ id: 'b1', kind: 'secret', title: 'Clé', body: '', redacted: true }]);
   assert.match(container.text(), /not kept/);
+});
+
+test('a rediscovered drawing stays behind the resumed Famille photo and new explicit requests can take focus', () => {
+  const visual = new Element('section'), text = new Element('section');
+  const screen = globalThis.DisplayBoard.createScreen({ visual, text }, { space: 'family' });
+  const photoUrl = '/api/photos/frame/12345678-1234-4123-8123-123456789abc/image';
+  const photo = { kind: 'image', source: 'family-task', key: 'family-tidy-photo', title: 'Jouets', body: 'Le bac bleu',
+    status: 'found', image: { url: photoUrl } };
+  const drawing = { kind: 'image', source: 'local', title: 'Dessin', body: 'Dinosaure', key: 'image:earlier', status: 'queued' };
+  screen.restore([photo]);
+  screen.add(drawing, { recovered: true });
+  const cards = visual.children[1].children;
+  assert.deepEqual(cards.map(card => card.dataset.key), [photo.key, drawing.key]);
+  assert.equal(cards[0].find(element => element.tagName === 'IMG').src, photoUrl);
+  screen.add({ ...drawing, key: 'image:new' });
+  assert.equal(cards[0].dataset.key, 'image:new');
+  for (const url of ['https://example.test/photo', photoUrl + '?other=1', '/api/photos/assets/other/thumbnail']) {
+    screen.add({ ...photo, image: { url } });
+    assert.equal(visual.children[1].children[0].find(element => element.tagName === 'IMG'), null);
+  }
 });
 
 test('links open http(s) targets and exact same-origin Core image operations', () => {
