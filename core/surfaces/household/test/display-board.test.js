@@ -20,6 +20,7 @@ class Element {
   addEventListener(type, handler) { this.listeners[type] = handler; }
   get childElementCount() { return this.children.length; }
   get lastElementChild() { const last = this.children.at(-1); return { remove: () => this.children.pop(), ...last }; }
+  querySelector(selector) { return this.find(node => String(node.className || '').split(/\s+/).includes(selector.slice(1))); }
   find(predicate) {
     for (const child of this.children) {
       if (predicate(child)) return child;
@@ -316,4 +317,24 @@ test('service cards preserve the conversation with a user-opened link and keep b
     board.clear(); assert.equal(frame.src, 'about:blank');
     assert.deepEqual(board.context(), []);
   } finally { delete globalThis.AgentXScreenPages; }
+});
+
+test('Family renders the curated Math Lab numbers frame but not an owner-only page', () => {
+  const pages = require('../../../public/js/screen-pages');
+  globalThis.AgentXScreenPages = pages;
+  const numbers = 'https://workshop.example/math-lab.html?level=numbers';
+  pages.configure([{ id: 'math-lab', label: 'Math Lab', href: numbers, mode: 'frame' },
+    { id: 'private-system', label: 'Private', href: 'https://admin.example', mode: 'frame' }]);
+  try {
+    const visual = new Element('section'), text = new Element('section');
+    const screen = globalThis.DisplayBoard.createScreen({ visual, text }, { space: 'family' });
+    assert.equal(screen.add({ kind: 'page', body: 'private-system' }), false);
+    assert.equal(screen.add({ kind: 'page', body: 'math-lab url=https://wrong.example' }), true);
+    const frame = visual.find(node => node.tagName === 'IFRAME');
+    assert.equal(frame?.src, numbers);
+    assert.equal(frame.referrerPolicy, 'no-referrer');
+  } finally {
+    pages.configure();
+    delete globalThis.AgentXScreenPages;
+  }
 });

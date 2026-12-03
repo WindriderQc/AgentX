@@ -847,7 +847,7 @@
       if (turn.timeline?.marks.firstAudio !== undefined) turn.timeline.finish('completed');
       if (this.selection.wakeWord) this.wake.extend();
       this.activeTurn = null;
-      this.listen(epoch);
+      if (!this.io.afterReply?.(reply)) this.listen(epoch);
     }
     async playClip(turn, sound) {
       try {

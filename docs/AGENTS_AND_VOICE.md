@@ -199,16 +199,24 @@ runtime. New personal microphone sessions use the local route by default
 when both hosts are configured.
 
 Family's `/api/voice-personas/family/screen-pages` catalogue exposes the existing
-ecosystem tour and instance-selected `earth` and `iss` views. Add the latter to
-`config/screen-services.json` with `family: true`; only these two service IDs
-enter Family's catalogue. HTTPS frames retain Nestor, Settings and the mic, with
-an explicit return button. The ecosystem accepts the existing `play=network`
-tour grammar. Its selected-component context comes from the current, versioned
-GraphysX display observation, a dated presentation rather than live inventory.
-ISS passes and network devices retain their native source dates. External
-frame loading does not prove its scene or data rendered. Private pages and
-DiskX file reports remain blocked on family-pinned browsers. These foreground
-views do not enable the Hermes-only presentation companion.
+ecosystem tour and instance-selected `earth`, `iss` and `math-lab` views. Add
+these to `config/screen-services.json` with `family: true`. For Math Lab use an
+HTTPS frame ending in `/math-lab.html` with `"level": "numbers"`. Core adds the
+fixed level query; configured URLs still may not include queries. On local
+Family turns, the model receives the scoped `family_open_view` tool with the
+registered Math Lab, Earth and ecosystem view IDs. Browser turns can also
+choose Forge. There is no URL argument. Core records the selection, not a
+claim that it loaded. A Forge handoff comes from the current completed turn
+only; the browser stops its capture after the spoken reply and switches to
+the existing Family editor. Forge opens the editor without moving a project
+or creating one. A simple calculation can still use the inline math scene.
+HTTPS frames retain Nestor, Settings and the mic, with an explicit return
+button. The ecosystem accepts the existing play itinerary for named scenes.
+The selected-component context comes from the current, versioned GraphysX
+display observation, not live inventory. ISS passes and network devices keep
+their native source dates. Loading a frame does not prove its scene or data
+rendered. Private pages and DiskX file reports remain blocked in Family.
+These foreground views do not enable the Hermes-only companion.
 
 Family follow-ups receive the most recent deterministic math picture in the
 existing bounded Core history, on both conversation backends. Core recomputes

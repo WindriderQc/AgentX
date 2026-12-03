@@ -191,7 +191,7 @@
   function pageTarget(block, space) {
     const pages = root.AgentXScreenPages;
     const target = pages?.parse(block.body);
-    return target && (space === 'personal' || ['ecosystem', 'earth', 'iss'].includes(target.page)) ? target : null;
+    return target && (space === 'personal' || pages.FAMILY_FRAME_IDS.includes(target.page)) ? target : null;
   }
 
   function pageBody(block, target, actions, presentationId) {

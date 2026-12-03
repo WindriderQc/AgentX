@@ -53,6 +53,7 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
   const pages = require('../../public/js/screen-pages').createCatalog([
     {id:'ecosystem',label:'Ecosystem',href:'/diskx?app=ecosystem',mode:'frame'},
     {id:'earth',label:'Earth',href:'/scene/earth',mode:'frame'},
+    {id:'math-lab',label:'Math Lab',href:'/scene/workshop?level=numbers',mode:'frame'},
     {id:'iss',label:'ISS',href:'/scene/iss',mode:'frame'}
   ]);
   const { createReplyChannels } = require('../../surfaces/household/reply-channels');
@@ -65,19 +66,40 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
     return new Response('document.querySelector("[data-llmx-root]").textContent="Forge audio was not started";',
       { headers: { 'content-type': 'text/javascript' } });
   } });
-  app.get(['/diskx','/scene/earth','/scene/iss'],(req,res)=>res.type('html').send('<!doctype html><title>Synthetic source fixture</title><h1>Fixture scene</h1><p>Render fixture only; no live telemetry.</p>'));
+  app.get(['/diskx','/scene/earth','/scene/iss','/scene/workshop'],(req,res)=>res.type('html').send('<!doctype html><title>Synthetic source fixture</title><h1>Fixture scene</h1><p>Render fixture only; no live telemetry.</p>'));
   app.get('/api/voice-personas/catalog', (_req, res) => res.json({ data: { personas, runtime: { defaultBackend: 'agentx', hermesConfigured: true } } }));
   app.use('/api/voice-personas/private', (_req, res) => { errors.push('Private API requested by family'); res.sendStatus(403); });
   app.post('/api/voice-personas/family/sessions', (req, res) => {
     const session = { ...req.body, sessionId: randomUUID(), status: 'active', turnCount: 0 };
     sessions.set(session.sessionId, session); res.status(201).json({ data: { session } });
   });
-  // The only model stand-in: every request that reaches it is counted.
-  app.post('/api/voice-personas/family/sessions/:id/turns/text', (req, res) => {
+  // These turns cross the real Household handler, with only the model output
+  // and mic replaced. Other fixture turns exercise existing workspace controls.
+  const {harness} = require('../../surfaces/household/test/fixtures/persona-journey.cjs');
+  const modeledViews = new Map([
+    ["J'aimerais faire des maths en 3D.", 'math-lab'],
+    ['Je veux voir la Terre en 3D.', 'earth'],
+    ["Je veux voir l'ecosysteme.", 'ecosystem'],
+    ['Peux-tu ouvrir la Forge 3D?', 'forge-3d']
+  ]);
+  app.post('/api/voice-personas/family/sessions/:id/turns/text', async (req, res) => {
     submissions.push(req.body.text);
     screens.push(req.body.screen);
     const session = sessions.get(req.params.id); session.turnCount++;
 
+    if (modeledViews.has(req.body.text)) {
+      const h = harness({packId:'kidx_nestor',backend:'agentx',screenPages:{...pages,family:pages},
+        validClientTurnId:()=>true,response: body => {
+          if (body.messages.at(-1).role === 'tool') return 'Fixture view selected.';
+          assert.ok(body.tools.some(tool=>tool.function.name==='family_open_view'));
+          return {message:{tool_calls:[{function:{name:'family_open_view',arguments:{view:modeledViews.get(req.body.text)}}}]}};
+        }});
+      h.session.sessionId=session.sessionId;
+      req.params.sessionId=session.sessionId;
+      await h.handle(req,res,'child',{packId:h.session.packId,modeId:h.session.modeId,scopeId:h.session.scopeId,browser:true});
+      if(res.failure) throw Error(JSON.stringify(res.failure));
+      return;
+    }
     const channels=createReplyChannels({allowPages:true,pageCatalog:pages});
     const intent=familyPages.resolve(req.body.text,pages);
     const timingFollowUp=req.body.text==='À quelle heure on peut la voir?';
@@ -170,18 +192,30 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
   await page.waitForFunction(()=>!document.getElementById('conversationMessage').disabled);
   assert.equal(await frame.count(),0,'owner page proposal is discarded by native parser');
   await listening();
+  for (const [phrase, target] of [...modeledViews].slice(0,3)) {
+    heard = phrase;
+    await page.evaluate(() => { void window.say(); });
+    await frame.contentFrame().getByRole('heading',{name:'Fixture scene'}).waitFor();
+    assert.match(await frame.getAttribute('src'), {
+      'math-lab': /^\/scene\/workshop\?level=numbers&view=screen&from=nestor/,
+      earth: /^\/scene\/earth\?/,
+      ecosystem: /^\/diskx\?app=ecosystem/
+    }[target]);
+    await listening();
+    await page.getByRole('button',{name:'Fermer la page',exact:true}).click();
+  }
   const beforeForge = submissions.length;
   await page.evaluate(() => {
     sessionStorage.removeItem('fixture-mic-closed');
     window.addEventListener('beforeunload', () => sessionStorage.setItem('fixture-closed-before-unload',
       sessionStorage.getItem('fixture-mic-closed') || 'no'), { once: true });
   });
-  heard = 'Hey Nestor, ouvre la Forge 3D';
+  heard = 'Peux-tu ouvrir la Forge 3D?';
   await Promise.all([page.waitForURL(origin + '/llmx?profile=family'),
     page.evaluate(() => { void window.say(); })]);
   await page.getByText('Forge audio was not started', { exact: true }).waitFor();
   assert.equal(await page.evaluate(() => sessionStorage.getItem('fixture-closed-before-unload')), 'yes', 'voice capture was released before navigation');
-  assert.equal(submissions.length, beforeForge, 'the explicit local command must not send a model turn');
+  assert.deepEqual(submissions.slice(beforeForge), [heard], 'Forge uses the same single conversational turn');
   assert.equal(context.pages().length, 1, 'the Family Forge replaces the active conversation page');
   const wide = await context.newPage();
   wide.on('pageerror', error => errors.push(error.message));
@@ -213,6 +247,6 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
   assert.equal(await wide.locator('#avatarSceneMessage').isVisible(),true);
   console.log(JSON.stringify({familyWideIssWidth:scene.width,viewport:2560,dockLeft:dock.x}));
   assert.deepEqual(errors,[]);
-  console.log(JSON.stringify({ok:true,scope:'family',views:['ecosystem','earth','iss','forge-3d'],liveModelCalls:0,errors}));
+  console.log(JSON.stringify({ok:true,scope:'family',views:['ecosystem','earth','iss','math-lab','forge-3d'],liveModelCalls:0,errors}));
 })().catch(error=>{console.error(error.stack);process.exitCode=1;})
 .finally(async()=>{await browser?.close();await new Promise(resolve=>server?server.close(resolve):resolve());});

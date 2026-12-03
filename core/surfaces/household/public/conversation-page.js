@@ -549,7 +549,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       showExecution(result);
       // The agent consulted a team member (#41): its answer is collected and said like a member's late reply.
       if (result.consult) void followMember(session, result.consult.turnId, result.consult.speaker);
-      return { ...result.reply, sound: result.sound };
+      return { ...result.reply, sound: result.sound, ...(family && current() && result.handoff === 'forge-3d' && { handoff: result.handoff }) };
     } catch (error) {
       await reader.cancel().catch(() => {});
       const saved = await recoverReply();
@@ -620,20 +620,13 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   // The docked avatar (avatar-dock.js) follows these and the persona-presence samplers.
   function activity(kind, detail = {}) { window.dispatchEvent(new CustomEvent('persona-activity', { detail: { space, kind, ...detail } })); }
   let lastGreeting = '', lastWakeReply = '';
-  function openFamilyForge(text, options) {
-    if (!family || textBusy || document.hidden) return null;
+  function openFamilyForge(reply) {
+    if (!family || reply?.handoff !== 'forge-3d' || !voiceHost.isConnected || document.hidden) return false;
     const href = window.HouseholdNavigation?.familyForgeHref;
-    const command = window.NestorScreenCommands?.familyForge(text, options);
-    const audio = conversation.audio;
-    if (!command || !href || !audio) return null;
-    // Finish recognition bookkeeping before stopping the old capture. The
-    // exact same-origin menu destination then owns the only voice controller.
-    queueMicrotask(() => {
-      if (!voiceHost.isConnected || document.hidden || conversation.audio !== audio) return;
-      conversation.stop(true);
-      window.location.assign(href);
-    });
-    return command;
+    if (!href) return false;
+    conversation.stop(true);
+    window.location.assign(href);
+    return true;
   }
   const avatar = window.AvatarDock?.mount({ space: family ? 'family' : 'personal', status: el('conversationStatus'),
     // The same button pauses an active conversation: a tap only ever starts or resumes one.
@@ -699,7 +692,8 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       transcript.append(row);
       transcript.scrollTop = transcript.scrollHeight;
     },
-    localControl: (text, options) => openFamilyForge(text, options) || (framed && window.IllustratedFrame?.localControl(text, options)) || idlePhotos?.localControl(text, options) || screenCommand?.(text, options) || null,
+    afterReply: openFamilyForge,
+    localControl: (text, options) => (framed && window.IllustratedFrame?.localControl(text, options)) || idlePhotos?.localControl(text, options) || screenCommand?.(text, options) || null,
     transcriptionStarted: turnId => workflow?.capture(conversation.session?.sessionId, turnId),
     transcriptionDone: (turnId, values) => { latestVoiceTimings = values || {}; workflow?.timings(turnId, values); },
     transcriptionEnded: (turnId, receipt) => workflow?.captureEnd(turnId, receipt),
@@ -1010,7 +1004,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       shown = true; if (input.value.trim() === text) input.value = '';
       drafts.clear();
       const reply = await streamedTurn(conversation.session, text, conversation.abort.signal, undefined, { attachmentIds: attachments.map(item => item.id), requestPolicy: submittedPrivacy });
-      if (conversation.current(epoch)) { message('assistant', reply.text, false, reply.sound); conversation.show('paused'); }
+      if (conversation.current(epoch)) { message('assistant', reply.text, false, reply.sound); if (!openFamilyForge(reply)) conversation.show('paused'); }
     } catch (error) {
       // A failed send gives the text back so it can be sent again.
       if (shown && !input.value.trim()) input.value = text;

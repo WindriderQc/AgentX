@@ -465,7 +465,7 @@ function familyVoiceContract({ math, imageSources }) {
 function contract({ family = false, math = !family, imageSources = [], pages = false, pageCatalog = screenPages, compact = false } = {}) {
   if (family && compact) return familyVoiceContract({ math, imageSources });
   if (family) {
-    pageCatalog = screenPages.createCatalog(pageCatalog.entries.filter(row => ['ecosystem', 'earth', 'iss', 'kids-tasks'].includes(row.id)));
+    pageCatalog = screenPages.createCatalog(pageCatalog.entries.filter(row => screenPages.FAMILY_PAGE_IDS.includes(row.id)));
     pages = pages && pageCatalog.entries.length > 0;
   }
   return [

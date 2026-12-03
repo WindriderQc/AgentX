@@ -9,6 +9,7 @@
 // observed display, with its identities bound by Core rather than the model.
 
 const { TOOLS, callTool } = require('./family-tool-registry');
+const displayTool = require('./family-display-tool');
 
 // Each eligible tool with the arguments Famille may not set: iss_passes always
 // answers for the household location, never for coordinates a model supplies.
@@ -119,6 +120,8 @@ function familyToolset(env = process.env, deps = {}) {
     for (const name of ['artx_read', 'artx_present']) if (names.includes(name)) names.splice(names.indexOf(name), 1);
   }
   if (!deps.soundOnly && deps.toolDeps?.kitchenTimer && !names.includes('family_kitchen_timer')) names.push('family_kitchen_timer');
+  const navigation = !deps.soundOnly && deps.navigation;
+  if (navigation) names.push(displayTool.NAME);
   if (!names.length) return null;
   const tools = TOOLS.filter(tool => names.includes(tool.name));
   const run = deps.callTool || callTool;
@@ -128,10 +131,11 @@ function familyToolset(env = process.env, deps = {}) {
     names,
     maxRounds: MAX_TOOL_ROUNDS,
     maxCallsPerRound: MAX_CALLS_PER_ROUND,
-    definitions: tools.map(functionDefinition),
+    definitions: [...tools.map(functionDefinition), ...(navigation ? [navigation.definition] : [])],
     instructions: [
       'Answer naturally from the conversation and relevant prepared context. Choose an available tool when you need more information or the speaker requests its action.',
       'Report what its receipt confirms. If it fails or covers only part of the question, say what is missing; never invent a tool result.',
+      ...(navigation ? ['For a request to open a digital view, use family_open_view rather than producing a page block, URL, image, or promise. If the desired view is not offered, explain that it is unavailable without substituting a different view.'] : []),
       'When a tool result carries a view address, you may offer it in a link show block.',
       ...(names.includes('family_tidy_session') ? ['For “on reprend le rangement” or a question about the tidying time, call family_tidy_session with action resume. Speak the current task, its next instruction and time left from the result. Core presents its reference photo. An interruption or drawing leaves the tidying session running.'] : []),
       ...(names.includes('family_kitchen_timer') ? ['The family_kitchen_timer tool is available on this turn. For a clearly requested kitchen timer action or status, call it before answering, even after a different subject or a clarification. For a short follow-up about time remaining, use the preceding timer receipt or clarify the current subject. Never say the tool is unavailable unless an actual attempt reports an error. Do not report that the timer changed without a Core receipt.'] : []),
@@ -150,6 +154,10 @@ function familyToolset(env = process.env, deps = {}) {
       if (args === null) {
         return { message: message(JSON.stringify({ error: 'INVALID_ARGUMENTS', message: 'arguments must be a JSON object' })),
           receipt: { tool: name, status: 'refused', at } };
+      }
+      if (name === displayTool.NAME) {
+        const value = navigation.execute(args);
+        return { message: message(resultContent(value)), receipt: { tool: name, ...value, status: value.error ? 'refused' : 'completed', at } };
       }
       const omit = FAMILY_TOOL_VIEWS[name]?.omit || [];
       const allowed = Object.fromEntries(Object.entries(args).filter(([key]) => !omit.includes(key)));

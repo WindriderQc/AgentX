@@ -1,5 +1,6 @@
 'use strict';
-// Human page intent is authoritative. Model titles/history never choose a destination.
+// Keep the existing ISS display policy and the read-only children's schedule.
+// Other Family destinations are selected with family_open_view.
 const fold=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[’'_-]/g,' ').replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();
 const NAV=/\b(?:ouvr(?:e|es|ir|ez)|montr(?:e|es|er|ez)|affich(?:e|es|er|ez)|visite|visiter|open|show|display)\b/;
 const ISS_TOPIC=/\b(?:iss|station (?:spatiale(?: internationale)?|internationale)|international space station)\b/;
@@ -26,15 +27,12 @@ function direct(text){
  const tail=requestTail(text);if(!tail)return null;
  let id=ISS_TOPIC.test(tail)?'iss':null;
  const kids=/\b(?:taches?|routines?|missions?|corvees?)\b/.test(tail)&&/\b(?:enfants?|kids)\b/.test(tail)||/\b(?:salle des enfants|kids room)\b/.test(tail);
- const eco=/\b(?:ecosysteme|ecosystem|visite de la maison connectee)\b/.test(tail);
- const earth=!id&&/\b(?:terre|earth)\b/.test(tail);
- const ids=[id,kids?'kids-tasks':null,eco?'ecosystem':null,earth?'earth':null].filter(Boolean);
- const pageWords=/\b(?:page|site|vue|ecran)\b/.test(tail);
- if(!ids.length&&!pageWords)return null;
+ const ids=[id,kids?'kids-tasks':null].filter(Boolean);
+ if(!ids.length)return null;
  const physical=PHYSICAL.test(value)||/\b(?:ouvre|ouvrir)\s+(?:(?:le|la|les|notre|un|une)\s+)?(?:garage|camera|portail|verrou)\b/.test(value);
  // Only a positive navigation grammar can bypass inference. Unknown content
  // stays with the model, including unrecognised second requests.
- const targetWords=ids[0]==='iss'?/\b(?:iss|station|spatiale|internationale|international|space|autour|table|terre)\b/g:ids[0]==='kids-tasks'?/\b(?:taches?|routines?|missions?|corvees?|enfants?|kids|room|salle)\b/g:ids[0]==='ecosystem'?/\b(?:ecosysteme|ecosystem)\b/g:/\b(?:terre|earth)\b/g;
+ const targetWords=ids[0]==='iss'?/\b(?:iss|station|spatiale|internationale|international|space|autour|table|terre)\b/g : /\b(?:taches?|routines?|missions?|corvees?|enfants?|kids|room|salle)\b/g;
  const allowed=new Set('est ce que tu vous peux pouvez pourrais pourriez pourrait veux veut je j aimerais aimeriez voudrais voudriez me moi nous te s il plait svp stp hey nestor please can could would you i want to ouvre ouvres ouvrir ouvrez montre montres montrer montrez affiche affiches afficher affichez visite visiter open show display la le les l un une du de des d au a pour page pages site vue ecran aujourd hui demain today tomorrow que qu m fais fasse fasses ferais ferait feriez faire petite guidee accompagnee notre nos'.split(' '));
  // "Show me where the station passes" requests the configured ISS view, not
  // a second task. Timing questions and compound turns still go to inference.
@@ -77,21 +75,23 @@ function issToolDisplay(text,catalog,evidence){
 // Remove only an opening verb whose own object is a screen/page. All other
 // words still pass through the existing home-action safety classifier.
 function safetyText(text){
- return fold(text).replace(/\bouvre\s+(?:(?:moi|nous|aussi|le|la|les|l|un|une|cette|ce)\s+)*(?:page|site|vue|ecran|iss|station spatiale|station internationale)\b/g,match=>match.replace(/^ouvre\b/,''));
+ const value=fold(text);
+ return value.replace(/\bouvre\s+(?:(?:moi|nous|aussi|le|la|les|l|un|une|cette|ce)\s+)*(?:page|site|vue|ecran|iss|station spatiale|station internationale)\b/g,match=>match.replace(/^ouvre\b/,''));
 }
 async function forTurn(text,catalog,conversations,session){
  const rows=!direct(text)&&CONTEXTUAL.test(fold(text))?await conversations.listTurns({sessionId:session.sessionId,packId:session.packId,scopeId:session.scopeId},{sort:{createdAt:-1},limit:2}):[];
- return resolve(text,catalog,rows,Date.now(),session.sessionId);
+ const intent=resolve(text,catalog,rows,Date.now(),session.sessionId);
+ return intent?.id?intent:null;
 }
 // The family model cannot open a page itself (Core drops its page blocks), so it
-// must never promise one. A probable missed request gets a phrase that works.
+// must never promise one without the scoped tool or a resolved destination.
 const PAGE_MENTION=/\b(?:ecosysteme|ecosystem|iss|station spatiale|station internationale|terre|earth|page|ecran)\b/;
 function directive(intent,text='',{defaultInPolicy=false}={}){
  if(!intent){
   const value=fold(text),missed=NAV.test(value)&&PAGE_MENTION.test(value)&&!/\b(?:pas|jamais|not|never)\b/.test(value);
   if(defaultInPolicy&&!missed)return '';
   return 'No family page opens on this turn. Do not open an unsolicited page, and never say that you open, are opening or will open a page.'
-   +(missed?' If the person asked to see a page, say in one short sentence that it did not open this time and that a short request such as "Montre-moi l’écosystème" or "Montre-moi l’ISS" opens it.':'');
+   +(missed?' If the person asked to see a page, say in one short sentence that it did not open. Do not suggest a special phrase.':'');
  }
  return intent.target?'The requested family destination is '+JSON.stringify(intent.target)+'. Its catalogue label is '+JSON.stringify(intent.title)+'. Present that destination only. Do not substitute an ecosystem tour, ask for another confirmation or describe a physical action. Answer any additional requested question normally. A page proposal is not proof of loading.':'No configured family destination matches this request. Say it is unavailable and open no other page. Never substitute the ecosystem tour.';
 }
@@ -106,8 +106,11 @@ async function reply(intent,visuals,event,language='fr'){
 const hasScreenOpening=text=>safetyText(text)!==fold(text);
 // Preserve every original safety decision except the home-action word removed
 // from an explicit screen opening. No caller-controlled permission or new grant.
-function navigationSafety(text,safety,assess){
- if(!hasScreenOpening(text)||assess(safetyText(text)).flagIds.includes('home_action_requested'))return safety;
+function navigationSafety(text,safety,assess,{modelNavigation=false}={}){
+ // For a tool-only digital turn, the bare verb does not describe a physical
+ // device. All other physical and private-data checks remain in force.
+ const checked=modelNavigation?fold(text).replace(/\bouvre\b/g,''):safetyText(text);
+ if(checked===fold(text)||assess(checked).flagIds.includes('home_action_requested'))return safety;
  return {...safety,flags:safety.flags.filter(flag=>flag.id!=='home_action_requested'),flagIds:safety.flagIds.filter(flag=>flag!=='home_action_requested')};
 }
 module.exports={resolve,forTurn,directive,ensure,reply,safetyText,hasScreenOpening,navigationSafety,issToolDisplay};
