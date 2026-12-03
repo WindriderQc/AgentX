@@ -103,3 +103,34 @@ test('page visits require complete Main work even when the guardian can acknowle
   for (const text of ['Montre-moi Home Assistant', 'Ouvre Grafana', 'Guide-moi dans les pages AgentX', 'Show my services', 'open the pipeline']) assert.equal(requestsScreenVisit(text, catalog), true, text);
   for (const text of ['Bonjour', 'Raconte une histoire', 'Que signifie le mot page ?']) assert.equal(requestsScreenVisit(text, catalog), false, text);
 });
+
+test('the configured Math Lab numbers frame is opt-in and keeps Earth and ISS available',()=>{
+ const dir=fs.mkdtempSync(path.join(os.tmpdir(),'math-lab-screen-'));
+ try {
+  fs.mkdirSync(path.join(dir,'config'));
+  const valid=[{id:'earth',label:'Earth',href:'https://orbit.example/earth',mode:'frame',family:true},
+    {id:'iss',label:'ISS',href:'https://orbit.example/iss',mode:'frame',family:true},
+    {id:'math-lab',label:'Math Lab',href:'https://workshop.example/math-lab.html',mode:'frame',family:true,level:'numbers'}];
+  const write=services=>fs.writeFileSync(path.join(dir,'config/screen-services.json'),JSON.stringify({version:1,services}));
+  const env={AGENTX_INSTANCE_ROOT:dir};write(valid);
+  const catalog=createScreenServices({app,env});
+  assert.deepEqual(catalog.family.entries.map(x=>x.id),['ecosystem','kids-tasks','earth','iss','math-lab']);
+  assert.equal(catalog.family.url(catalog.family.parse('math-lab url=https://example.org')),'https://workshop.example/math-lab.html?level=numbers');
+  assert.match(contract({family:true,pages:true,pageCatalog:catalog.family}),/math-lab/);
+  const res=response();
+  screenPolicy(catalog)({method:'GET',path:'/panel',query:{}},res,()=>{});
+  assert.match(res.headers.get('Content-Security-Policy'),/frame-src 'self' https:\/\/orbit\.example https:\/\/workshop\.example/);
+  assert.equal(createScreenServices({app,env:{}}).family.parse('math-lab'),null);
+  for(const patch of [
+    {href:'http://workshop.example/math-lab.html?level=numbers'},
+    {href:'https://workshop.example/other?level=numbers'},
+    {href:'https://workshop.example/math-lab.html?level=numbers&secret=redacted'},
+    {href:'https://workshop.example/math-lab.html?level=numbers&level=advanced'},
+    {href:'https://workshop.example/math-lab.html?level=advanced'},
+    {href:'https://workshop.example/math-lab.html?level=numbers#other'},
+    {href:'https://workshop.example/math-lab.html?level=numbers'}, {level:'advanced'}, {level:undefined}, {family:false}, {mode:'link'}, {href:'javascript:void(0)'}]){
+   write([...valid.slice(0,2),{...valid[2],...patch}]); assert.deepEqual(loadServices(env).map(row=>row.id),['earth','iss'],JSON.stringify(patch));
+  }
+  write([...valid.slice(0,2),{...valid[2],id:'other',href:'https://workshop.example/math-lab.html?level=numbers'}]); assert.deepEqual(loadServices(env),[],'query exception belongs only to Math Lab');
+ } finally {fs.rmSync(dir,{recursive:true,force:true});}
+});

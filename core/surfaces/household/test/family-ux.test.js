@@ -121,3 +121,38 @@ test('without a page the family model is told never to promise one',()=>{
  assert.match(requests.directive(null,'Tu pourrais peut-être montrer l’écosystème?'),/did not open this time.*Montre-moi l’écosystème/);
  assert.doesNotMatch(requests.directive(null,'Ne montre pas la page ISS.'),/Montre-moi/);
 });
+
+const mathCatalog=pages.createCatalog([...catalog.entries,{id:'math-lab',label:'Math Lab - Nombres',href:'https://workshop.example/math-lab.html?level=numbers',mode:'frame'}]);
+function mathFamily(extra={}){return family({screenPages:{...mathCatalog,family:mathCatalog},...extra});}
+for(const [request,channel] of [
+ ['On fait des maths en 3D?','voice'],
+ ["Hey, on n\u2019a pas un atelier 3D de math\u00e9matiques?",'voice'],
+ ["Ouvre l\u2019atelier de maths en 3D",'voice'],
+ ['Ouvre Math Lab','text'],
+ ['Montre-moi le Math Lab','voice']
+])test('opens curated Math Lab without inference: '+request,async()=>{
+ const h=mathFamily();const result=await h.turn(request,channel);
+ assert.equal(h.sent.length,0);
+ assert.deepEqual(result.display.map(row=>[row.kind,row.body]),[['page','math-lab']]);
+ assert.equal(mathCatalog.url(mathCatalog.parse(result.display[0].body)),'https://workshop.example/math-lab.html?level=numbers');
+});
+for(const request of ['On fait des maths ?','Raconte une histoire sur le Math Lab','Je ne veux pas que tu ouvres le Math Lab','Ne montre pas le Math Lab','Dessine-moi un dinosaure','Combien font huit plus cinq?']) test('does not turn other intents into workshop navigation: '+request,()=>{
+ assert.equal(requests.resolve(request,mathCatalog),null);
+});
+test('a workshop request leaves other page intents and math/drawing paths in place',async()=>{
+ for(const [text,id] of [['Montre la page ISS','iss'],['Ouvre la page de la Terre','earth'],["Montre l'ecosysteme",'ecosystem'],["Montre les taches des enfants",'kids-tasks']])assert.equal(requests.resolve(text,mathCatalog)?.id,id);
+ const h=mathFamily();const result=await h.turn('Combien font huit plus cinq?', 'voice');
+ assert.match(result.reply.text,/13/);assert.equal(h.sent.length,0);assert.deepEqual(result.display||[],[]);
+ const {explicitCreation}=require('../family-picture-intent');
+ const options={session:{packId:'kidx_nestor',scopeId:'family'},backend:'agentx',channel:'voice',available:true,turnId:'synthetic',safety:{flagIds:[]}};
+ assert.equal(explicitCreation({...options,text:'Dessine-moi un dinosaure'}),true);
+ assert.equal(explicitCreation({...options,text:'On fait des maths en 3D?'}),false);
+});
+test('missing workshop configuration does not open another page or generate an image',async()=>{
+ const h=family();const result=await h.turn('Ouvre le Math Lab','voice');
+ assert.match(result.reply.text,/pas disponible/);assert.deepEqual(result.display||[],[]);assert.equal(h.sent.length,0);
+});
+test('a mixed physical request remains refused even when it includes Math Lab',async()=>{
+ const h=mathFamily();const result=await h.turn('Ouvre le Math Lab et ouvre le garage','voice');
+ assert.equal(h.sent.length,0);assert.deepEqual(result.display||[],[]);
+});

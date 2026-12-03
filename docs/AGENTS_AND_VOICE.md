@@ -199,9 +199,12 @@ runtime. New personal microphone sessions use the local route by default
 when both hosts are configured.
 
 Family's `/api/voice-personas/family/screen-pages` catalogue exposes the existing
-ecosystem tour and instance-selected `earth` and `iss` views. Add the latter to
-`config/screen-services.json` with `family: true`; only these two service IDs
-enter Family's catalogue. HTTPS frames retain Nestor, Settings and the mic, with
+ecosystem tour and instance-selected `earth`, `iss` and `math-lab` views. Add
+these to `config/screen-services.json` with `family: true`. For Math Lab use an
+HTTPS frame ending in `/math-lab.html` with `"level": "numbers"`. Core adds the
+fixed level query; configured URLs still may not include queries. A request for
+the workshop opens this destination; a simple calculation still displays the
+inline math scene. HTTPS frames retain Nestor, Settings and the mic, with
 an explicit return button. The ecosystem accepts the existing `play=network`
 tour grammar. Its selected-component context comes from the current, versioned
 GraphysX display observation, a dated presentation rather than live inventory.

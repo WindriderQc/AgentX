@@ -20,11 +20,23 @@ function loadServices(env, logger) {
     if (fs.statSync(file).size > 32768) throw new Error('Screen services file is too large');
     const data = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (data.version !== 1 || !Array.isArray(data.services) || data.services.length > 32) throw new Error('Invalid screen services schema');
-    return data.services.map(value => {
+    return data.services.flatMap(value => {
       const row = pages.destination(value);
-      if (!row || !/^https?:\/\//.test(row.href) || new URL(row.href).search) throw new Error('Invalid service destination');
+      if (!row || !/^https?:\/\//.test(row.href)) {
+        if (value?.id === 'math-lab') return [];
+        throw new Error('Invalid service destination');
+      }
+      const url = new URL(row.href);
+      // Store a plain URL so older Core can read the same catalogue. Only Core
+      // builds the fixed query for the configured Math Lab numbers level.
+      const numbersEntry = row.id === 'math-lab' && value.family === true && row.mode === 'frame'
+        && url.protocol === 'https:' && /\/math-lab\.html$/.test(url.pathname)
+        && value.level === 'numbers' && !url.search && !url.hash;
+      if (row.id === 'math-lab' && !numbersEntry) return [];
+      if (url.search) throw new Error('Invalid service destination');
       // Mixed-content HTTP cannot be framed from the private HTTPS entry.
-      return { ...row, ...(value.family === true && { family: true }), mode: row.mode === 'frame' && row.href.startsWith('https://') ? 'frame' : 'link' };
+      if (numbersEntry) url.searchParams.set('level', 'numbers');
+      return [{ ...row, ...(numbersEntry && { href: url.href }), ...(value.family === true && { family: true }), mode: row.mode === 'frame' && row.href.startsWith('https://') ? 'frame' : 'link' }];
     });
   } catch (error) {
     if (error.code !== 'ENOENT') logger?.warn?.('Screen services unavailable: invalid instance configuration');
@@ -61,7 +73,7 @@ function createScreenServices({ app, env = process.env, logger, services = loadS
   }
   return Object.freeze({
     get family() { return pages.createCatalog([...current().entries.filter(row => ['ecosystem', 'kids-tasks'].includes(row.id)),
-      ...services.filter(row => row.family === true && ['earth', 'iss'].includes(row.id))]); },
+      ...services.filter(row => row.family === true && row.id !== 'ecosystem' && pages.FAMILY_FRAME_IDS.includes(row.id))]); },
     get entries() { return current().entries; }, get PAGES() { return current().PAGES; },
     parse: value => current().parse(value), canonical: pages.canonical,
     automaticPage: text => automaticPage(text, current(), home),

@@ -2,6 +2,11 @@
 // Human page intent is authoritative. Model titles/history never choose a destination.
 const fold=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[’'_-]/g,' ').replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();
 const NAV=/\b(?:ouvr(?:e|es|ir|ez)|montr(?:e|es|er|ez)|affich(?:e|es|er|ez)|visite|visiter|open|show|display)\b/;
+const MATH_LAB_WORDS = /\b(?:math ?lab|atelier (?:de |des )?(?:maths?|mathematiques)(?: en)?(?: 3 ?d)?|atelier (?:en )?3 ?d (?:de |des )?(?:maths?|mathematiques))\b/;
+// Natural invitations and the affirmative « on n’a pas un atelier ? » are
+// requests for the visual activity, not any mention of maths or a drawing.
+const MATH_LAB_INVITATION = /^(?:(?:hey|he|nestor|dis)(?: |$))*(?:on (?:fait|peut faire|joue (?:a|avec)) (?:des |les )?(?:maths?|mathematiques) (?:en )?3 ?d|(?:est ce qu )?on (?:n )?a pas (?:un|l) (?:atelier (?:3 ?d )?(?:de |des )?(?:maths?|mathematiques)(?: en)?(?: 3 ?d)?|math ?lab))(?: (?:s il te plait|svp|stp))?$/;
+const MATH_LAB_NEGATION = /\b(?:ne|n) (?:veux|veut|voulons) pas\b|\b(?:sans (?:ouvrir|afficher|montrer)|(?:don t|do not) (?:open|show|display))\b/;
 const ISS_TOPIC=/\b(?:iss|station (?:spatiale(?: internationale)?|internationale)|international space station)\b/;
 const NO_ISS_DISPLAY=/\b(?:ne (?:me |nous )?(?:veux|veut|montre|affiche|ouvre) pas|(?:montre|affiche|ouvre)(?: moi| nous)? pas|sans (?:montrer|afficher|ouvrir)|(?:don t|do not) (?:show|open|display))\b/;
 const PHYSICAL=/\b(?:allume|allumer|eteins|eteindre|deverrouille|deverrouiller|unlock|porte|door|turn on|turn off)\b/;
@@ -23,18 +28,20 @@ function requestTail(text){
 }
 function direct(text){
  const value=fold(text).replace(/^(?:(?:non|stop)\s+)+/,'');
+ if (MATH_LAB_INVITATION.test(value)) return {id:'math-lab',standalone:true};
  const tail=requestTail(text);if(!tail)return null;
  let id=ISS_TOPIC.test(tail)?'iss':null;
  const kids=/\b(?:taches?|routines?|missions?|corvees?)\b/.test(tail)&&/\b(?:enfants?|kids)\b/.test(tail)||/\b(?:salle des enfants|kids room)\b/.test(tail);
  const eco=/\b(?:ecosysteme|ecosystem|visite de la maison connectee)\b/.test(tail);
  const earth=!id&&/\b(?:terre|earth)\b/.test(tail);
- const ids=[id,kids?'kids-tasks':null,eco?'ecosystem':null,earth?'earth':null].filter(Boolean);
+ const math=MATH_LAB_WORDS.test(tail)&&!MATH_LAB_NEGATION.test(value);
+ const ids=[id,kids?'kids-tasks':null,eco?'ecosystem':null,earth?'earth':null,math?'math-lab':null].filter(Boolean);
  const pageWords=/\b(?:page|site|vue|ecran)\b/.test(tail);
  if(!ids.length&&!pageWords)return null;
  const physical=PHYSICAL.test(value)||/\b(?:ouvre|ouvrir)\s+(?:(?:le|la|les|notre|un|une)\s+)?(?:garage|camera|portail|verrou)\b/.test(value);
  // Only a positive navigation grammar can bypass inference. Unknown content
  // stays with the model, including unrecognised second requests.
- const targetWords=ids[0]==='iss'?/\b(?:iss|station|spatiale|internationale|international|space|autour|table|terre)\b/g:ids[0]==='kids-tasks'?/\b(?:taches?|routines?|missions?|corvees?|enfants?|kids|room|salle)\b/g:ids[0]==='ecosystem'?/\b(?:ecosysteme|ecosystem)\b/g:/\b(?:terre|earth)\b/g;
+ const targetWords=ids[0]==='iss'?/\b(?:iss|station|spatiale|internationale|international|space|autour|table|terre)\b/g:ids[0]==='kids-tasks'?/\b(?:taches?|routines?|missions?|corvees?|enfants?|kids|room|salle)\b/g:ids[0]==='ecosystem'?/\b(?:ecosysteme|ecosystem)\b/g:ids[0]==='math-lab'?MATH_LAB_WORDS:/\b(?:terre|earth)\b/g;
  const allowed=new Set('est ce que tu vous peux pouvez pourrais pourriez pourrait veux veut je j aimerais aimeriez voudrais voudriez me moi nous te s il plait svp stp hey nestor please can could would you i want to ouvre ouvres ouvrir ouvrez montre montres montrer montrez affiche affiches afficher affichez visite visiter open show display la le les l un une du de des d au a pour page pages site vue ecran aujourd hui demain today tomorrow que qu m fais fasse fasses ferais ferait feriez faire petite guidee accompagnee notre nos'.split(' '));
  // "Show me where the station passes" requests the configured ISS view, not
  // a second task. Timing questions and compound turns still go to inference.
@@ -77,7 +84,8 @@ function issToolDisplay(text,catalog,evidence){
 // Remove only an opening verb whose own object is a screen/page. All other
 // words still pass through the existing home-action safety classifier.
 function safetyText(text){
- return fold(text).replace(/\bouvre\s+(?:(?:moi|nous|aussi|le|la|les|l|un|une|cette|ce)\s+)*(?:page|site|vue|ecran|iss|station spatiale|station internationale)\b/g,match=>match.replace(/^ouvre\b/,''));
+ const value=fold(text);
+ return value.replace(/\bouvre\s+(?:(?:moi|nous|aussi|le|la|les|l|un|une|cette|ce)\s+)*(?:page|site|vue|ecran|iss|station spatiale|station internationale)\b/g,match=>match.replace(/^ouvre\b/,'')).replace(/\bouvre\s+(?:(?:moi|nous|aussi|le|la|l|un|une|cet|cette|ce)\s+)*(?=(?:math ?lab|atelier (?:de |des )?(?:maths?|mathematiques)|atelier (?:en )?3 ?d (?:de |des )?(?:maths?|mathematiques))\b)/g,'');
 }
 async function forTurn(text,catalog,conversations,session){
  const rows=!direct(text)&&CONTEXTUAL.test(fold(text))?await conversations.listTurns({sessionId:session.sessionId,packId:session.packId,scopeId:session.scopeId},{sort:{createdAt:-1},limit:2}):[];
@@ -88,7 +96,7 @@ async function forTurn(text,catalog,conversations,session){
 const PAGE_MENTION=/\b(?:ecosysteme|ecosystem|iss|station spatiale|station internationale|terre|earth|page|ecran)\b/;
 function directive(intent,text='',{defaultInPolicy=false}={}){
  if(!intent){
-  const value=fold(text),missed=NAV.test(value)&&PAGE_MENTION.test(value)&&!/\b(?:pas|jamais|not|never)\b/.test(value);
+  const value=fold(text),missed=NAV.test(value)&&(PAGE_MENTION.test(value)||MATH_LAB_WORDS.test(value))&&!/\b(?:pas|jamais|not|never)\b/.test(value);
   if(defaultInPolicy&&!missed)return '';
   return 'No family page opens on this turn. Do not open an unsolicited page, and never say that you open, are opening or will open a page.'
    +(missed?' If the person asked to see a page, say in one short sentence that it did not open this time and that a short request such as "Montre-moi l’écosystème" or "Montre-moi l’ISS" opens it.':'');
