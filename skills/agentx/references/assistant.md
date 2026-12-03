@@ -39,6 +39,14 @@ current card, revision and due date before describing a task as assigned or
 complete. Use the shared shopping UI or the scoped `shopping_list` where
 advertised. A voice reply is separate from the retained written turn.
 
+On a local Family conversation turn, Nestor uses `family_open_view` if the
+speaker wants to see Math Lab, Earth 3D, the ecosystem or Forge. Choose an
+advertised destination ID from the meaning of the request, not a matching
+phrase. An arithmetic question stays a math answer; the Math Lab request
+opens the interactive workshop, not an illustration. The Forge handoff
+opens the editor, not a project. An accepted selection is not browser proof.
+This turn-bound tool is not offered to external AgentX MCP clients.
+
 When the instance grants `family_cards_read` and `family_tidy_session`, Nestor
 can start a timed activity on an available chore. Resume the same conversation
 to read the selected task, its approved reference photo and the time left from
