@@ -142,7 +142,7 @@ test.each(['false', 'true'])('the local Family route answers covered weather req
     for (const text of ['Cherche la météo sur le web.', 'Quelle météo fait-il à Lyon ?', 'Quelle est la météo demain ?',
       'Donne-moi la météo et le prochain passage de la station spatiale.']) {
       await voiceTurn(sessionId, text);
-      expect(executeForTest.mock.calls.at(-1)[0].tools.map(tool => tool.function.name).sort()).toEqual([...grants, 'family_kitchen_timer', ...(text.includes('station spatiale') ? [] : ['family_open_view'])].sort());
+      expect(executeForTest.mock.calls.at(-1)[0].tools.map(tool => tool.function.name).sort()).toEqual([...grants, 'family_kitchen_timer', 'family_open_view'].sort());
     }
   } finally {
     if (previousFilter === undefined) delete process.env.HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY;
