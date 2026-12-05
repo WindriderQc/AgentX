@@ -297,7 +297,7 @@ router.get('/profile/:profileId/progress', async (req, res) => {
  * tracker the per-model UI watches so existing frontend reattach logic works.
  * Returns the profile result (resolves on success, throws on failure).
  */
-async function _queueRunSingleProfile(modelName, hostId, hostUrl, depth, lease, siblingHosts, driverPreparationId) {
+async function _queueRunSingleProfile(modelName, hostId, hostUrl, depth, lease, siblingHosts, driverPreparationId, shouldPause) {
   const profileId = crypto.randomBytes(8).toString('hex');
   const steps = STEPS_BY_DEPTH[depth] || STEPS_BY_DEPTH.standard;
   lease.assertActive();
@@ -327,6 +327,9 @@ async function _queueRunSingleProfile(modelName, hostId, hostUrl, depth, lease, 
       signal: runSignal ? AbortSignal.any([lease.signal, runSignal]) : lease.signal,
       siblingEndpoints: siblingHosts.map(host => host.hostUrl),
       runOnSibling: siblingRunner(lease, siblingHosts),
+      afterCheckpoint: () => {
+        if (shouldPause()) throw Object.assign(new Error('Full profile paused at a saved checkpoint'), { code: 'PROFILE_PAUSED_AT_CHECKPOINT' });
+      },
       onProgress: (step, data) => {
         const idx = steps.indexOf(step);
         if (idx >= 0) tracker.stepsCompleted = idx;
@@ -344,7 +347,7 @@ async function _queueRunSingleProfile(modelName, hostId, hostUrl, depth, lease, 
     tracker.result = result;
     return { profileId, result };
   } catch (err) {
-    tracker.status = 'failed';
+    tracker.status = err.code === 'PROFILE_PAUSED_AT_CHECKPOINT' ? 'cancelled' : 'failed';
     tracker.error = err.message;
     throw err;
   }
@@ -525,10 +528,11 @@ async function startProfileHostQueue(body = {}) {
       slot.startedAt = Date.now();
       try {
         lease.assertActive();
-        await _queueRunSingleProfile(slot.name, hostId, host.hostUrl, chosenDepth, lease, siblingHosts, driverPreparationId);
+        await _queueRunSingleProfile(slot.name, hostId, host.hostUrl, chosenDepth, lease, siblingHosts, driverPreparationId,
+          () => tracker.pauseAtCheckpoint === true);
         slot.status = 'completed';
       } catch (err) {
-        slot.status = 'failed';
+        slot.status = err.code === 'PROFILE_PAUSED_AT_CHECKPOINT' ? 'cancelled' : 'failed';
         slot.error = err.message;
         if (err.authorityInvalidationFailed === true || err.retainAdmission === true) {
           await lease.abandon(err);
@@ -554,7 +558,7 @@ async function startProfileHostQueue(body = {}) {
     tracker.finishedAt = Date.now();
     const completed = tracker.models.filter(m => m.status === 'completed').length;
     const failed = tracker.models.filter(m => m.status === 'failed').length;
-    const skipped = tracker.models.filter(m => m.status === 'pending').length;
+    const skipped = tracker.models.filter(m => ['pending', 'cancelled'].includes(m.status)).length;
     tracker.summary = { total: tracker.models.length, completed, failed, skipped };
     tracker.status = tracker.cancelled ? 'cancelled' : (failed && !completed ? 'failed' : 'completed');
     await saveQueueReceipt(tracker);
@@ -623,7 +627,7 @@ router.get('/profile-host/:queueId/progress', async (req, res) => {
   }
 });
 
-/** POST /pipeline/profile-host/:queueId/cancel — flag cancellation; current model finishes */
+/** POST /pipeline/profile-host/:queueId/cancel — stop after the model or an explicitly requested Full checkpoint. */
 router.post('/profile-host/:queueId/cancel', (req, res) => {
   const tracker = activeProfileQueues.get(req.params.queueId);
   if (!tracker) return res.status(404).json({ status: 'error', error: 'Queue not found or expired' });
@@ -631,6 +635,7 @@ router.post('/profile-host/:queueId/cancel', (req, res) => {
     return res.json({ status: 'success', data: { queueStatus: tracker.status, cancelled: tracker.cancelled } });
   }
   tracker.cancelled = true;
+  if (tracker.depth === 'full' && req.body?.afterCheckpoint === true) tracker.pauseAtCheckpoint = true;
   res.json({ status: 'success', data: { queueStatus: 'running', cancelled: true } });
 });
 

@@ -252,6 +252,11 @@ in `stageHistory`. While a run is incomplete, the failure panel and
 `GET /api/profiler/evidence/checkpoint/:modelName/:hostId` expose its saved
 progress. Reading progress never dispatches work.
 
+For a running host queue on Full, send `{"afterCheckpoint":true}` to
+`POST /api/profiler/pipeline/profile-host/:queueId/cancel` to stop after
+the next newly saved stage or cell. Ollama's current request settles
+before the checkpoint and Core restores the pins through native release.
+
 The host queue keeps its progress receipt in MongoDB. A receipt left running
 without a live tracker reports interrupted progress. Core checks runtime
 ownership and release independently. Quick and Standard measurements keep

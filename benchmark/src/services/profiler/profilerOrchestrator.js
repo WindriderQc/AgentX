@@ -63,6 +63,7 @@ async function profile(modelName, hostId, hostUrl, depth = 'standard', {
   claimIdentity,
   driverPreparationId,
   signal,
+  afterCheckpoint,
   // Other endpoints of this machine that the Core reservation covers.
   siblingEndpoints = [],
   runOnSibling
@@ -89,7 +90,7 @@ async function profile(modelName, hostId, hostUrl, depth = 'standard', {
   }
   const artifact = await resolveArtifactIdentity(modelName, hostId, hostUrl, { refresh: true, ...(driverPreparationId && { driverPreparationId }) });
   const settings = await settingsService.getAll();
-  const stages = await openStageCheckpoint({ depth, artifact, settings, residents, siblingEndpoints, notify });
+  const stages = await openStageCheckpoint({ depth, artifact, settings, residents, siblingEndpoints, notify, afterCheckpoint });
   function result(profileData, evidence) {
     if (evidence?.retainedEvidenceId) {
       notify('saved', { message: `Measurement complete — existing ${evidence.retainedProfileDepth} profile retained` });

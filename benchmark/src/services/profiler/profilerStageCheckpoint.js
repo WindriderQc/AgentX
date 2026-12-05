@@ -32,7 +32,7 @@ function checkpointId(hostId, modelName, driverPreparationId) {
   return digest([hostId, normalizeModelTag(modelName), driverPreparationId || null]);
 }
 
-async function openStageCheckpoint({ depth, artifact, settings, residents, siblingEndpoints, notify }, deps = {}) {
+async function openStageCheckpoint({ depth, artifact, settings, residents, siblingEndpoints, notify, afterCheckpoint }, deps = {}) {
   if (depth !== 'full') return direct;
   const authority = (deps.getAuthority || currentStageAuthority)();
   if (!authority || !artifact.registryQualified || !artifact.runtime?.ollamaVersion || !residents) return direct;
@@ -99,6 +99,7 @@ async function openStageCheckpoint({ depth, artifact, settings, residents, sibli
       const compactCells = name === 'prefill_decode_matrix' ? { cells: history(cells) } : {};
       await update({ $set: { ['stages.' + name]: entry, ...compactCells } });
       stages[name] = entry;
+      afterCheckpoint?.();
       return value;
     },
     readCell(key) {
@@ -108,6 +109,7 @@ async function openStageCheckpoint({ depth, artifact, settings, residents, sibli
       const entry = record(cell);
       await update({ $set: { ['cells.' + key]: entry } });
       cells[key] = entry;
+      afterCheckpoint?.();
     },
     summary: () => ({ seriesId, stages: history(stages), cells: history(cells), reusedStages: [...reused] }),
     async finish() {
