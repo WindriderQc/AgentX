@@ -9,8 +9,7 @@ document.addEventListener('DOMContentLoaded', () => {
     return payload.data;
   };
   const editor = ConversationPreferences.mount({ button, api, endpoint: '/api/conversation-preferences',
-    integrations: [{ title: 'RAG, web search, reasoning and model parameters', href: '#', action: () => document.getElementById('toggleConfigBtn').click() },
-      { title: 'Host routing and performance', href: '/nerve-center' }]
+    integrations: [{ title: 'Host routing and performance', href: '/nerve-center' }]
   });
   window.addEventListener('pagehide', () => editor.clear());
 });

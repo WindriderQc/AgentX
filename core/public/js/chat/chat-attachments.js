@@ -66,12 +66,13 @@ export function initScreenCapture(state, doc = document) {
       draft.append(row);
     }
   }
-  function reset() {
+  function reset({ keepDraft = false } = {}) {
     operation?.abort();
     operation = null;
     uploadController?.abort();
     uploadController = null;
-    items = [];
+    if (keepDraft) { for (const item of items) delete item.reference; }
+    else items = [];
     status.textContent = '';
     render();
   }

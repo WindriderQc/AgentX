@@ -47,3 +47,14 @@ test('the existing local chat path receives the exact original request', async (
     const input = { model: 'qwen:8b', message: 'hello' }; const local = jest.fn(async () => 'local'); const client = { execute: jest.fn() };
     expect(await withOpenClawChat(local, client)(input)).toBe('local'); expect(local).toHaveBeenCalledWith(input); expect(client.execute).not.toHaveBeenCalled();
 });
+
+test('a Playground native profile receives no system instructions or generation overrides', async () => {
+  const client = { execute: jest.fn(async () => ({ text: 'Native answer', receipt: {}, partial: false })) };
+  await handleOpenClawChat({ ...request(), model: 'openclaw:agent:lab', options: {}, conversationFeatures: {
+    omitPlaygroundPersona: true, profileContext: false
+  } }, client);
+  const turn = client.execute.mock.calls[0][0];
+  expect(turn.messages.some(message => message.role === 'system')).toBe(false);
+  expect(turn.parameters).toEqual({});
+  expect(require('../../src/helpers/userHelpers').getOrCreateProfile).not.toHaveBeenCalled();
+});

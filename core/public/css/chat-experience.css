@@ -469,3 +469,18 @@ body[data-agentx-profile="demo"] .chat-command-bar { padding-left: 186px; }
   .bench-comparison__table { font-size: .73rem; }
   .bench-latest { margin-inline-start: 0; }
 }
+
+/* Keep destination, history and new chat reachable as the workspace narrows. */
+.chat-command-bar:has(#chatBench) { display: flex; flex-wrap: wrap; height: auto; }
+.chat-command-bar:has(#chatBench) .chat-command-actions,
+.chat-command-actions .chat-bench { display: flex; align-items: center; flex-wrap: wrap; width: auto; max-width: 100%; gap: 6px; }
+.chat-command-actions .chat-bench__field { min-width: 0; max-width: 100%; }
+.chat-command-actions .chat-bench select { width: auto; max-width: min(19rem, 64vw); }
+.chat-command-actions .chat-bench [hidden] { display: none; }
+.chat-command-actions .chat-bench__field > span { font-size: 10px; }
+.chat-layout > .chat-bench__actions { align-self: center; flex: none; }
+
+.chat-command-bar:has(#chatBench) .chat-command-actions { flex: 1 1 auto; }
+.chat-command-bar:has(#chatBench) .chat-command-secondary,
+.chat-command-bar:has(#chatBench) .take-controls-button { width: auto; padding-inline: 9px; }
+.chat-command-bar:has(#chatBench) .chat-command-actions button span { display: inline; }

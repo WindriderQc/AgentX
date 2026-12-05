@@ -40,7 +40,7 @@ function resolveAllowlistedTarget(target) {
 
 function sendChatInputError(res, error) {
   const isContractError = error instanceof TurnActionProvenanceError
-    || ['CHAT_REQUEST_INVALID', 'EXECUTION_SOURCE_INVALID', 'CONVERSATION_NOT_FOUND', 'CONVERSATION_ATTACHMENT_INVALID'].includes(error.code);
+    || ['CHAT_REQUEST_INVALID', 'EXECUTION_SOURCE_INVALID', 'CONVERSATION_NOT_FOUND', 'CONVERSATION_ATTACHMENT_INVALID', 'NATIVE_THREAD_CHANGE'].includes(error.code);
   const statusCode = isContractError ? error.statusCode : 500;
   if (!isContractError) {
     logger.error('Turn action provenance validation failed', {
@@ -128,8 +128,20 @@ async function resolveChatRequest(payload, userId) {
   const allowlistedTarget = selection?.source === 'openclaw' ? { ok: true, target: undefined } : resolveAllowlistedTarget(target);
   if (!allowlistedTarget.ok) invalid(allowlistedTarget.message);
   // Refuse an unknown or archived conversation before inference: its save would be refused.
-  if (conversationId && !(await findConversationForUpdate({ conversationId, userId }))) {
-    throw conversationNotFound();
+  if (conversationId) {
+    const conversation = await findConversationForUpdate({ conversationId, userId });
+    if (!conversation) throw conversationNotFound();
+    const turns = conversation.messages || [];
+    const native = selection?.mode === 'agent' ? 'openclaw:agent:' + selection.agentId : '';
+    if (turns.length) {
+      const replies = turns.filter(turn => turn.role === 'assistant');
+      const owners = replies.length ? replies.map(turn => turn.metadata?.model || conversation.model || 'unknown')
+        : [conversation.model || 'unknown'];
+      if (owners.some(owner => (owner.startsWith('openclaw:agent:') ? owner : '') !== native)) {
+        throw Object.assign(new Error('Start a new thread when changing native agent profiles.'),
+          { statusCode: 409, code: 'NATIVE_THREAD_CHANGE' });
+      }
+    }
   }
 
   const attachmentIds = require('../src/services/conversationAttachmentService').ids(payload.attachmentIds);
@@ -144,7 +156,12 @@ async function resolveChatRequest(payload, userId) {
     target: allowlistedTarget.target,
     thinkingMode: thinkingMode ?? thinking_mode,
     turnAction,
-    conversationFeatures: (await conversationPreferences.forOwner({ ownerId: userId, surface: 'playground' }).read()).values
+    conversationFeatures: {
+      ...(await conversationPreferences.forOwner({ ownerId: userId, surface: 'playground' }).read()).values,
+      ...((payload.playgroundPersona === 'native' && selection?.mode === 'agent') ||
+        (payload.playgroundPersona === 'none' && !selection && target && model && model !== 'auto' && !autoRoute)
+        ? { omitPlaygroundPersona: true, profileContext: false } : {})
+    }
   };
 }
 

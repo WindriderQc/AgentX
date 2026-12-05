@@ -1,3 +1,4 @@
+import { reviewThreadChange } from './chat-selection.js';
 /**
  * Chat main — Init, state, event wiring, DOMContentLoaded
  * Entry point for the chat page module system.
@@ -152,6 +153,7 @@ document.addEventListener('DOMContentLoaded', () => {
     updateConversationStats: (conv) => updateConversationStats(conv),
     clearChat: (options) => clearChat(options),
     applyChatAvailability: (options) => applyChatAvailability(options),
+    runtimeChange: () => describePendingRuntimeChange(elements, state, defaults),
     persistSettings: () => _persistSettings(elements, state, defaults, refreshMessages, (msg, tone) => _setFeedback(elements, msg, tone)),
   };
 
@@ -172,8 +174,10 @@ document.addEventListener('DOMContentLoaded', () => {
     return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
   }
 
-  function clearChat({ showToast = true } = {}) {
-    detachActiveReply(state, elements);
+  function clearChat({ showToast = true, keepDraft = false } = {}) {
+    detachActiveReply(state, elements, { keepDraft });
+    state.threadSelection = null;
+    if (document.getElementById('chatNotice')?.dataset.threadReview) helpers.setFeedback('', 'muted');
     state.history = [];
     state.conversationId = null;
     state.stats = { messages: 0, replies: 0 };
@@ -265,7 +269,7 @@ document.addEventListener('DOMContentLoaded', () => {
     elements.configDrawer.inert = !isOpen;
     elements.configDrawer.setAttribute('aria-hidden', isOpen ? 'false' : 'true');
     elements.toggleConfigBtn?.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
-    elements.toggleConfigBtn?.setAttribute('aria-label', isOpen ? 'Close precision controls' : 'Open precision controls');
+    elements.toggleConfigBtn?.setAttribute('aria-label', isOpen ? 'Close advanced settings' : 'Open advanced settings');
     elements.configDrawerBackdrop?.classList.toggle('visible', isOpen);
     elements.configDrawerBackdrop?.setAttribute('aria-hidden', isOpen ? 'false' : 'true');
     document.body.classList.toggle('chat-controls-open', isOpen);
@@ -458,6 +462,8 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function announcePendingRuntimeChange() {
     const change = describePendingRuntimeChange(elements, state, defaults);
+    if (reviewThreadChange(elements, state, helpers)) return change;
+    if (document.getElementById('chatNotice')?.dataset.threadReview) helpers.setFeedback('', 'muted');
     if (change.pending) {
       state.pendingRuntimeNoticeKey = null;
       helpers.setStatus('Runtime change pending', 'muted');
@@ -642,10 +648,6 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Config drawer
     if (elements.toggleConfigBtn) elements.toggleConfigBtn.addEventListener('click', toggleConfigDrawer);
-    document.getElementById('composerModeBtn')?.addEventListener('click', () => {
-      setConfigDrawerState(true);
-      elements.routingModeSelect?.focus({ preventScroll: true });
-    });
     document.getElementById('workspaceNewChatBtn')?.addEventListener('click', () => {
       clearChat();
       elements.messageInput.focus({ preventScroll: true });
@@ -703,6 +705,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     // Global keyboard shortcuts (chat page)
     document.addEventListener('keydown', (e) => {
+      if (e.target?.closest?.('dialog[open]')) return;
       if (e.key === 'Escape' && elements.configDrawer?.classList.contains('open')) {
         e.preventDefault();
         closeConfigDrawer();
@@ -732,6 +735,7 @@ document.addEventListener('DOMContentLoaded', () => {
       elements[key].addEventListener('input', updateRangeDisplays.bind(null, elements));
     });
 
+    elements.promptSelect?.addEventListener('change', announcePendingRuntimeChange);
     elements.modelSelect.addEventListener('change', () => {
       updateRoutingModeUi(elements, state, defaults);
       state.requestedRuntime = null;
@@ -781,14 +785,19 @@ document.addEventListener('DOMContentLoaded', () => {
     if (elements.ragRerankResults) elements.ragRerankResults.addEventListener('change', () => helpers.persistSettings());
     if (elements.ragCompress) elements.ragCompress.addEventListener('change', () => helpers.persistSettings());
 
-    elements.hostInput.addEventListener('change', async () => {
+    elements.hostInput.addEventListener('change', async event => {
       if (elements.hostInput.value === 'openclaw') elements.routingModeSelect.value = 'manual';
       updateRoutingModeUi(elements, state, defaults);
-      state.requestedRuntime = null;
-      helpers.persistSettings();
+      state.requestedRuntime = event.detail?.requestedModel ? { model: event.detail.requestedModel, host: elements.hostInput.value } : null;
+      const selectedHost = elements.hostInput.value;
+      elements.modelSelect.replaceChildren();
+      applyChatAvailability();
       await loadHostPreferences(state);
+      if (elements.hostInput.value !== selectedHost) return;
       applyChatAvailability();
       await _fetchModels({ elements, state, defaults, helpers }, false);
+      if (elements.hostInput.value !== selectedHost) return;
+      helpers.persistSettings();
       applyChatAvailability({ announce: true });
       announcePendingRuntimeChange();
     });

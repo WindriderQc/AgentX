@@ -96,6 +96,8 @@ window.AgentXModalAccessibility = window.AgentXModalAccessibility || (() => {
 
     state.keydown = event => {
       if (stack[stack.length - 1] !== dialog) return;
+      const nativeDialog = event.target?.closest?.('dialog[open]');
+      if (nativeDialog && nativeDialog !== dialog) return;
       if (event.key === 'Escape') {
         event.preventDefault();
         if (typeof event.stopPropagation === 'function') event.stopPropagation();

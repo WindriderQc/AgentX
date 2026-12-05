@@ -174,6 +174,7 @@ export function setFeedback(elements, text, tone = 'muted') {
   const notice = document.getElementById('chatNotice');
   if (!notice) return;
   const show = Boolean(text) && ['error', 'warning', 'info'].includes(tone);
+  delete notice.dataset.threadReview;
   notice.textContent = show ? text : '';
   notice.dataset.tone = tone;
   notice.hidden = !show;

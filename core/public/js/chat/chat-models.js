@@ -10,6 +10,8 @@ import { fetchWithDeadline } from './chat-network.js';
 
 export async function fetchModels(ctx, showStatus = true) {
   const { elements, state, defaults, helpers } = ctx;
+  const request = Symbol();
+  state.modelInventoryRequest = request;
   if (showStatus) helpers.setStatus('Connecting\u2026');
   try {
     const routerMode = isRouterMode(elements, state);
@@ -31,6 +33,7 @@ export async function fetchModels(ctx, showStatus = true) {
     const res = await fetchWithDeadline(`/api/models/all?host=${encodeURIComponent(host)}&status=available&scope=runtime`);
     if (!res.ok) throw new Error(`Server returned ${res.status}`);
     const data = await res.json();
+    if (state.modelInventoryRequest !== request || host !== targetHost(elements, defaults, { includeRouter: true })) return;
     const requireProfiledModels = res.headers.get('x-require-profiled-models') === 'true';
     const modelEvidence = res.headers.get('x-model-evidence') || 'available';
     elements.modelSelect.dataset.requireProfiledModels = requireProfiledModels ? 'true' : 'false';
@@ -78,7 +81,9 @@ export async function fetchModels(ctx, showStatus = true) {
         }
         elements.modelSelect.appendChild(opt);
       });
-      const requestedModel = !routerMode ? state.requestedRuntime?.model : null;
+      const savedNative = host === 'openclaw' && state.settings?.hostUrl === host &&
+        state.settings?.model?.startsWith('openclaw:agent:') ? state.settings.model : null;
+      const requestedModel = !routerMode ? state.requestedRuntime?.model || savedNative : null;
       const selectableOptions = Array.from(elements.modelSelect.options)
         .filter((option) => option.value && !option.disabled);
       if (requestedModel) {
@@ -86,10 +91,11 @@ export async function fetchModels(ctx, showStatus = true) {
           .find((option) => modelsEquivalent(option.value, requestedModel));
         if (requestedOption) {
           elements.modelSelect.value = requestedOption.value;
-          state.requestedRuntime.error = null;
+          if (state.requestedRuntime) state.requestedRuntime.error = null;
         } else {
           elements.modelSelect.value = '';
-          const requestedHost = state.requestedRuntime.host || host;
+          const requestedHost = state.requestedRuntime?.host || host;
+          state.requestedRuntime ??= { model: requestedModel, host: requestedHost };
           state.requestedRuntime.error = `Requested model ${requestedModel} is unavailable on ${requestedHost}. Choose another model or host to continue.`;
           helpers.setStatus('Requested route unavailable', 'error');
           helpers.setFeedback(state.requestedRuntime.error, 'error');
@@ -130,6 +136,7 @@ export async function fetchModels(ctx, showStatus = true) {
     );
     updateConfigSummary(elements);
   } catch (err) {
+    if (state.modelInventoryRequest !== request) return;
     console.warn('Failed to fetch models:', err.message);
     helpers.setStatus('Connection failed', 'error');
     let userMessage = 'Unable to connect to the selected execution source.';

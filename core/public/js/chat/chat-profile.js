@@ -117,11 +117,17 @@ export async function loadActivePrompt(personaName = null) {
     || promptSelect?.value
     || new URLSearchParams(window.location.search).get('persona')
     || 'default_chat';
+  if (selectedName === '__playground_none__') {
+    const badge = document.getElementById('activePromptName');
+    if (badge) { badge.textContent = 'None'; badge.removeAttribute('data-tooltip'); }
+    return;
+  }
   const exactVersion = Number(promptSelect?.dataset.promptVersion || 0) || null;
   try {
     const res = await fetchWithDeadline(`/api/prompts/${encodeURIComponent(selectedName)}`, { credentials: 'include' });
     if (res.ok) {
       const result = await res.json();
+      if (promptSelect && (promptSelect.disabled || promptSelect.value !== selectedName)) return;
       const activePromptNameEl = document.getElementById('activePromptName');
       if (result.status === 'success' && result.data.length > 0) {
         const selectedPrompt = exactVersion
