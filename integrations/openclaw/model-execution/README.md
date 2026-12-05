@@ -14,32 +14,21 @@ Both execution routes require native gateway authentication. The gateway stays
 private. AgentX's existing gateway URL/token identify the service. The native
 agent Responses endpoint retains its existing agent mode and continuity path.
 
-Run `npm test` here. The installed-SDK test is skipped when the native package is
-unavailable. It uses the actual SDK registry, payload policy and streaming parser
-with an injected native fetch port; it opens no provider socket. Model mode is
-open only for the runtime version and APIs admitted by `qualifiedModelApi`
-(`native.mjs`). Google also requires the pinned executable SDK/dependency digest
-computed by `sdk-fingerprint.mjs`; a dependency patch closes that transport even
-if its version string stays unchanged. The digest is published on native Google
-targets and included in their fingerprints. Native module resolution from both
-the SDK and `@openclaw/ai` must select the shared hashed dependencies; a shadow
-copy closes Google qualification. Unvisited symlinks inside `dist` also refuse.
-Qualify each runtime update or new API with the same transport
-tests before adding it there or refreshing benchmark pins.
+Run `npm test` here. The installed-SDK tests use the actual registry, payload
+policy and streaming parser with an intercepted network port. Model mode admits
+supported APIs by transport capability. AgentX records the OpenClaw version
+in catalogues and receipts. Version metadata does not affect admission or the
+target fingerprint.
 
-Vertex (`google-vertex`) qualifies only the native API-key/Express client on the
-same pinned SDK code. Native configuration must explicitly select `auth: "api-key"`;
-its bounded `nativeAuthMode` is published and included in target identity. The
-prepared public SDK auth result is checked again before transport. ADC/OAuth,
-absent keys, ADC markers and placeholders cannot inherit this qualification.
-No provider, credentials or runtime configuration are installed by these tests.
-
-The same runtime version also qualifies `azure-openai-responses` and non-reasoning
-`mistral-conversations` targets on separately pinned client/dependency fingerprints.
-`client-sdk-fingerprint.mjs` extends the SDK digest with the actual client package,
-installed runtime/peer dependencies and missing-peer state. It verifies resolution
-from SDK/AI contexts, including Mistral's HTTP/chat subpaths. A changed or shadowed
-dependency closes admission. These are native SDK clients, not AgentX clients.
+Google, Vertex API-key, Azure Responses and non-reasoning Mistral transports
+also require an executable dependency fingerprint. The hashes bind code,
+package resolution metadata and dependency layout while ignoring the
+top-level `version` of each manifest. A change to those transport bytes or
+their resolution needs the corresponding installed-SDK tests and a matching
+fingerprint. Google's SDK and AI transport must resolve the same dependencies.
+The client digest extends that evidence to Azure's and Mistral's actual
+clients and their runtime/peer dependencies, including Mistral's HTTP and
+chat subpaths. Shadow dependencies and unvisited code symlinks close admission.
 
 Azure uses the model's configured route; `AZURE_OPENAI_BASE_URL`,
 `AZURE_OPENAI_RESOURCE_NAME`, `AZURE_OPENAI_API_VERSION` and
@@ -56,14 +45,15 @@ intercepted network use no real credential or provider socket; a skipped suite
 is not qualification or installed-instance acceptance. This required suite covers
 both Google Generative AI and the bounded Vertex API-key path.
 
-Reproduce from the official npm package in a fresh worktree (Node.js 24 or
-newer). A temporary prefix keeps the package and its dependencies separate from
-installed runtimes. Its manifest pins `@openclaw/ai` 2026.9.4 and `@google/genai`
-2.19.0. Installation scripts stay disabled; do not run the OpenClaw CLI.
+Run the suite against the official npm package in a fresh worktree with a
+compatible Node.js runtime. A temporary prefix keeps the package and
+dependencies separate from installed runtimes. Set `openclaw_version` to
+the release under test. Keep package installation scripts disabled.
 
 ```bash
+openclaw_version=2026.9.4
 qualification_dir="$(mktemp -d)"
-npm install --global --prefix "$qualification_dir" --ignore-scripts --no-audit --no-fund openclaw@2026.9.4
+npm install --global --prefix "$qualification_dir" --ignore-scripts --no-audit --no-fund "openclaw@$openclaw_version"
 mkdir -p integrations/openclaw/model-execution/node_modules
 ln -s "$qualification_dir/lib/node_modules/openclaw" integrations/openclaw/model-execution/node_modules/openclaw
 unshare --user --map-root-user --net sh -c 'ip link set lo up && AGENTX_REQUIRE_OPENCLAW_SDK=1 npm test --prefix integrations/openclaw/model-execution'
@@ -76,13 +66,9 @@ port (replacing global `fetch` alone is insufficient), block sockets and verify
 that only synthetic credentials reach the mock. Loopback supports the existing
 local HTTP observation fixtures; the namespace has no external network.
 
-Run these commands from the repository root. The official distribution's
-Google SDK fingerprint is
-`cfad322578d04c51596f5745c29aec4686b98fa42caf75bfedce1b616747d65a`.
-The other admitted digest identifies separately tested SDK code; it is not an
-instruction to patch the official package. No runtime configuration, credentials
-or SDK copy belongs in Git. CI without this isolated SDK may skip native tests;
-its green status does not replace the required-SDK qualification above.
+Run these commands from the repository root. Keep runtime configuration,
+credentials and SDK copies outside Git. CI without an installed SDK may skip
+native tests. Use the isolated command to obtain transport evidence for a package.
 
 See [execution sources](../../../docs/EXECUTION_SOURCES.md) for the API,
 ownership, budgets, benchmark isolation and observable limitations.

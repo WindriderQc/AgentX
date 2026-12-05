@@ -96,26 +96,22 @@ The first model API accepts text context. Image content and replayed tool messag
 require an explicit contract extension; the existing local and Household paths retain
 their attachment contracts.
 
-Model-only admission checks runtime version and native API. On OpenClaw
-2026.9.4 it qualifies `openai-completions`, `anthropic-messages` and
-`openai-responses`. A different runtime version is unavailable in model mode
-until its transports are qualified and the table is updated. For each qualified
-API an installed-SDK test proves one HTTP attempt on success, 429, 503, a refused
-connection, a broken stream and a cancellation, with the partial answer kept.
-The plugin compares the final payload with the submitted context on each call,
-and refuses provider-held state, server-side model fallback and any prompt the
-SDK adds, such as the agent identity sent with an Anthropic subscription token.
+Model-only admission uses the native API and its transport contract. OpenClaw's
+package version is available in the catalogue and receipts as provenance.
+Changing version metadata alone leaves admission and target identity intact.
+Installed-SDK tests intercept the HTTP boundary and check one attempt on
+success, 429, 503, connection failure, a broken stream and cancellation. The
+plugin compares the final payload with the submitted context on each call and
+refuses provider-held state, server-side model fallback and SDK-added prompts.
 
-`google-generative-ai` and the API-key path of `google-vertex` additionally
-require the exact executable SDK/dependency fingerprint in `native.mjs`. It covers the OpenClaw distribution, `@openclaw/ai`
-2026.9.4 and `@google/genai` 2.19.0. The native Google client makes one attempt
-when its retry options are absent; the intercepted transport tests prove this
-on the pinned code. Missing or changed code closes this API, including changes
-that keep the same version strings. The native catalogue publishes that digest
-as `nativeTransportFingerprint` and includes it in the target fingerprint.
-Resolution from the SDK and AI transport code must select those same hashed
-packages. A nested dependency shadow or an unvisited `dist` symlink closes
-qualification instead of inheriting the shared package's digest.
+`google-generative-ai` and the API-key path of `google-vertex` also require an
+approved executable SDK and dependency fingerprint in `native.mjs`. It binds
+the OpenClaw distribution, `@openclaw/ai` and `@google/genai`. Manifest version
+metadata is excluded. Package exports, dependency resolution and executable
+code remain part of the fingerprint. The native catalogue publishes the
+digest as `nativeTransportFingerprint` and binds it into the target identity.
+A shadow dependency or unvisited code symlink closes admission. Changes to
+the effective SDK or dependency code require the installed-SDK transport tests.
 
 Vertex qualifies only its native API-key (Express) client. The native provider
 must explicitly declare `auth: "api-key"`; the catalogue publishes the bounded
@@ -156,10 +152,11 @@ it does not install a provider, enable instance targets or make a live call.
 Configured native agents on these APIs remain accessible. This is a runtime capability gate, with
 no AgentX provider client.
 
-The SDK parameter wrapper is currently an internal generic OpenClaw function.
-The loader checks its named export and records its file fingerprint. Missing
-or changed runtime/catalogue pins require qualification; no provider-specific
-AgentX fallback replaces the native SDK.
+The SDK parameter wrapper is an internal generic OpenClaw function. The
+loader checks its named export and records its file fingerprint. Existing
+benchmark targets continue to verify their fingerprint against the native
+catalogue. A change to the target code or configuration requires a fresh target
+snapshot. The native SDK still owns provider transport.
 
 ## Receipts and benchmark meaning
 
