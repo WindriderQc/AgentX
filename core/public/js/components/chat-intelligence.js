@@ -66,11 +66,11 @@ const ChatIntelligence = (() => {
   function updateStatusBar(data) {
     if (!_statusBarEl || !data) return;
 
-    if (data.model && _fields.model) {
-      _fields.model.textContent = data.model;
+    if ((data.model || data.model === null) && _fields.model) {
+      _fields.model.textContent = data.model ?? 'Inconnu';
     }
-    if (data.host && _fields.host) {
-      _fields.host.textContent = data.host;
+    if ((data.host || data.host === null) && _fields.host) {
+      _fields.host.textContent = data.host ?? 'Inconnu';
     }
     if (_fields.hostDot) {
       _fields.hostDot.className = 'ci-health-dot ' + (data.hostHealth || '');

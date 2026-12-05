@@ -1,3 +1,4 @@
+import { openClawServedRoute } from './chat-routing-info.js';
 import { renderAttachments } from './chat-attachments.js';
 
 /**
@@ -135,6 +136,8 @@ function buildMessageRuntimeInfo(message) {
     || message.meta?.routingInfo
     || message.stats?.meta?.routingInfo
     || null;
+  const native = routingInfo?.source === 'openclaw' ? routingInfo : openClawServedRoute(message.metadata);
+  if (native) return { model: native.model ?? 'Inconnu', host: native.host ?? 'Inconnu' };
   const model = routingInfo?.model
     || routingInfo?.routedModel
     || message.metadata?.model

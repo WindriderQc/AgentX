@@ -1,3 +1,5 @@
+import { openClawServedRoute } from './chat-routing-info.js';
+
 /** Measurements for one Playground request. Each request owns its clock and id. */
 export function publishTurnReceipt(detail) {
   globalThis.document?.dispatchEvent(new CustomEvent('agentx:playground-receipt', { detail }));
@@ -12,7 +14,8 @@ export function trackPlaygroundRequest({ payload, voice, streaming }, now = () =
     ...payload.options, ...voice?.requestedVoice, ...(voice && { voiceProfile: 'Playground' }), routingMode: payload.model !== 'auto' ? 'Manual' : payload.taskType || 'Auto',
     ...(payload.useRag && { ragTopK: payload.ragTopK }), systemChars: payload.system?.length || 0, historyMessages: payload.messages?.length || 0,
     useRag: payload.useRag === true, webSearch: payload.enableWebSearch === true, streaming,
-    thinkingMode: payload.thinkingMode, requestedModel: payload.model
+    thinkingMode: payload.thinkingMode,
+    ...(payload.model?.startsWith('openclaw:agent:') ? { requestedTarget: payload.model } : { requestedModel: payload.model })
   };
   let firstTextMs, route, finished = false;
   return {
@@ -31,8 +34,9 @@ export function trackPlaygroundRequest({ payload, voice, streaming }, now = () =
         tokensIn: usage.promptTokens, tokensOut: usage.completionTokens, tokensPerSecond: perf.tokensPerSecond
       };
       const metrics = Object.fromEntries(Object.entries(timings).filter(([,value]) => measured(value)));
+      const served = openClawServedRoute(data, payload.model) || route;
       publish({ turnId, channel: voice ? 'voice' : 'text', status: data?.partial ? 'interrupted' : status, settings, metrics,
-        model: route?.model, host: route?.host, ...(data?.numCtx && { effectiveContext: data.numCtx }),
+        model: served?.model, host: served?.host, ...(data?.numCtx && { effectiveContext: data.numCtx }),
         ...(perf.promptCacheVerdict && { cache: perf.promptCacheVerdict }),
         ...(typeof data?.ragUsed === 'boolean' && { ragUsed: data.ragUsed }),
         ...(data?.execution?.mode === 'agent' && { toolsStatus: 'Managed by agent (individual calls unavailable)' }) });

@@ -2,8 +2,11 @@ const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 
-const source = fs.readFileSync(path.join(__dirname, '../../public/js/chat/playground-turn-receipt.js'), 'utf8');
-const track = vm.runInNewContext(source.replace(/export function /g, 'function ') + '\ntrackPlaygroundRequest');
+const { comparisonRows } = require('../../public/js/chat/playground-comparison');
+const read = file => fs.readFileSync(path.join(__dirname, '../../public/js/chat', file), 'utf8')
+  .replace(/^import [^\n]+\n/gm, '').replace(/export function /g, 'function ');
+const { track, buildRoutingInfo } = vm.runInNewContext(
+  [read('chat-routing-info.js'), read('playground-turn-receipt.js'), '({ track: trackPlaygroundRequest, buildRoutingInfo })'].join('\n'), { URL });
 
 test('keeps first visible text, native output and prompt evaluation on their own clocks', () => {
   let t = 100;
@@ -29,4 +32,40 @@ test('a non-streamed or interrupted turn never invents a first token or an audio
   receipt.end('interrupted');
   expect(publish.mock.calls[0][0]).toMatchObject({turnId:'abc',status:'interrupted',channel:'text', metrics:{totalMs:0}});
   expect(Object.keys(publish.mock.calls[0][0].metrics)).toEqual(['totalMs']);
+});
+
+const target = 'openclaw:agent:fixture';
+
+test.each([
+  ['text', false, null],
+  ['voice', true, null],
+  ['text', true, { model: 'served-fixture', provider: 'provider-fixture' }],
+  ['voice', false, { host: 'host-fixture' }],
+  ['text', false, { model: 'served-fixture', host: 'host-fixture' }]
+])('%s receipt and comparison use native observations (streaming %s, %j)', (channel, streaming, observed) => {
+  const data = { model: target, target: 'openclaw', execution: { source: 'openclaw', mode: 'agent', agentId: 'fixture' },
+    routing: { routedModel: 'route-label', routedHostUrl: 'gateway', routedHost: 'gateway' },
+    executionReceipt: { source: 'openclaw', mode: 'agent', observed } };
+  const expected = { model: observed?.model ?? null, host: observed?.host ?? null };
+  expect(buildRoutingInfo(data)).toMatchObject({ ...expected, routedHost: null });
+  const publish = jest.fn();
+  const receipt = track({ payload: { clientTurnId: 'typed', model: target },
+    voice: channel === 'voice' ? { id: 'spoken' } : undefined, streaming }, () => 1, publish);
+  receipt.route({ model: 'preliminary-choice', host: 'gateway' });
+  receipt.end('completed', data);
+  const [published] = publish.mock.calls[0];
+  expect(published).toMatchObject({ ...expected, channel, settings: { requestedTarget: target } });
+  expect(published.settings).not.toHaveProperty('requestedModel');
+  const rows = comparisonRows(published);
+  for (const [title, value] of [['Requested target', target], ['Served model', expected.model ?? 'Inconnu'], ['Served host', expected.host ?? 'Inconnu']]) {
+    expect(rows.find(row => row.title === title)).toMatchObject({ a: value, b: '—' });
+  }
+});
+
+test('a lost native completion leaves both served fields unknown', () => {
+  const publish = jest.fn();
+  const receipt = track({ payload: { clientTurnId: 'lost', model: target }, streaming: true }, () => 1, publish);
+  receipt.route({ model: target, host: 'openclaw' });
+  receipt.end('interrupted');
+  expect(publish.mock.calls[0][0]).toMatchObject({ status: 'interrupted', model: null, host: null });
 });
