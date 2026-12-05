@@ -22,6 +22,7 @@ import {
   loadHistoryList as _loadHistoryList, loadConversation as _loadConversation, detachActiveReply, initHistorySearch
 } from './chat-history.js';
 import { initAgentSystem, reapplyAgentModel, updateHeaderBar } from './chat-agents.js';
+import { createVoiceTurn } from './chat-voice-turn.js';
 import {
   loadProfile as _loadProfile, saveProfile as _saveProfile,
   openProfileModal as _openProfileModal, closeProfileModal as _closeProfileModal,
@@ -981,4 +982,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Agent system init (parallel, non-blocking)
   initAgentSystem(elements, state, helpers);
+
+  // Hands-free voice over this same chat turn; hidden where voice cannot run.
+  const voiceTurn = createVoiceTurn({ elements, state, helpers });
+  window.AgentXPlaygroundVoice?.mount({
+    button: document.getElementById('voiceBtn'),
+    flowButton: document.getElementById('voiceFlowBtn'),
+    status: document.getElementById('voiceStatus'),
+    sendTurn: voiceTurn.send,
+    stopTurn: voiceTurn.stop,
+    personaId: () => elements.promptSelect?.value || 'default_chat',
+    onError: (text) => helpers.setFeedback(text, 'error')
+  });
 });

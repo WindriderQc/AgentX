@@ -331,3 +331,8 @@ body[data-agentx-profile="demo"] .chat-command-bar { padding-left: 186px; }
 .chat-notice[data-tone="error"] { border-left-color: #ff6b7a; }
 .chat-notice[data-tone="warning"] { border-left-color: #ffd166; }
 .chat-notice[data-tone="info"] { border-left-color: #7cf0ff; }
+
+/* Playground voice: the mic shows the loop's phase; the flow opens the voice workshop beside the chat. */
+.composer-voice { display:inline-flex; align-items:center; gap:6px; }
+.composer-voice[aria-pressed="true"] { color:var(--accent, #77e2d6); border-color:currentColor; }
+.composer-voice[data-state="error"] { color:#ffb3b8; }
