@@ -93,4 +93,27 @@ describe('Benchmark long-running HTTP transport', () => {
         await response.text();
         expect(redirected).toBe(false);
     });
+
+    test('consumes complete chunked generations when the agent has queued requests', async () => {
+        const agent = new http.Agent({ keepAlive: true, maxSockets: 2 });
+        const terminal = { done: true, response: 'answer '.repeat(1200) };
+        const body = JSON.stringify(terminal);
+        let dispatched = 0;
+        try {
+            await start((req, res) => {
+                dispatched += 1;
+                req.resume();
+                req.on('end', () => {
+                    res.writeHead(200, { 'Content-Type': 'application/json' });
+                    res.write(body.slice(0, 4096));
+                    setImmediate(() => res.end(body.slice(4096)));
+                });
+            });
+            const read = () => benchmarkFetch(origin, { agent, method: 'POST', body: '{}' }).then(res => res.json());
+            expect(await Promise.all(Array.from({ length: 12 }, read))).toEqual(Array(12).fill(terminal));
+            expect(dispatched).toBe(12);
+        } finally {
+            agent.destroy();
+        }
+    });
 });
