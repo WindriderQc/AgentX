@@ -101,7 +101,7 @@ async function profile(modelName, hostId, hostUrl, depth = 'standard', {
     return { modelName, hostId, artifact, evidenceId: evidence?._id || null, profile: profileData,
       ...(evidence?.retainedEvidenceId && { retainedEvidenceId: evidence.retainedEvidenceId, retainedProfileDepth: evidence.retainedProfileDepth }) };
   }
-  const { profileData, previousCtx, hardwareSnapshots } = await stages.measure('throughput', () => measureInitialProfile({
+  let { profileData, previousCtx, hardwareSnapshots } = await stages.measure('throughput', () => measureInitialProfile({
     modelName, hostId, hostUrl, depth, residentCtx, settings, checkpoint, notify, claimIdentity, signal
   }));
 
@@ -158,6 +158,37 @@ async function profile(modelName, hostId, hostUrl, depth = 'standard', {
     }
   }));
   checkpoint();
+  // A first profile measures its baseline at the context the runtime picked
+  // by itself. When that load is not placed as the host declares and the
+  // probe verified a smaller context, the baseline is measured again there:
+  // the placement check is repeated at that context and decides alone.
+  const firstLoadCtx = Number(profileData.spill?.spillNumCtx) || 0;
+  const verifiedCtx = Number(probeResult.testedNumCtx) || 0;
+  if (profileData.spill?.spillDetected === true && verifiedCtx > 0 && verifiedCtx < firstLoadCtx) {
+    notify('throughput', {
+      message: `First load at ${_formatCtx(firstLoadCtx)} ctx was not placed as the host declares — measuring the baseline again at the verified ${_formatCtx(verifiedCtx)} ctx…`
+    });
+    const firstLoad = profileData;
+    const again = await stages.measure('throughput_at_verified_context', () => measureInitialProfile({
+      modelName, hostId, hostUrl, depth, settings, checkpoint, notify, claimIdentity, signal,
+      residentCtx: { num_ctx: verifiedCtx, source: 'verified_context' },
+      knownThinking: firstLoad.thinking,
+      priorHardwareSnapshots: hardwareSnapshots
+    }));
+    profileData = {
+      ...again.profileData,
+      // The first observation stays in the evidence beside the baseline that replaced it.
+      firstLoadPlacement: {
+        numCtx: firstLoadCtx,
+        spillDetected: true,
+        sizeTotal: firstLoad.spill.sizeTotal ?? null,
+        sizeVram: firstLoad.spill.sizeVram ?? null,
+        tokensPerSec: firstLoad.tokensPerSec ?? null
+      }
+    };
+    hardwareSnapshots = again.hardwareSnapshots;
+    checkpoint();
+  }
   // `optimalNumCtx` is retained as a persisted compatibility field. Its value
   // is the largest verified context, not a synthetic performance tier.
   profileData.optimalNumCtx = probeResult.testedNumCtx || null;

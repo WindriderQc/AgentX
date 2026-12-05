@@ -348,6 +348,122 @@ describe('profile', () => {
     );
   });
 
+  it('times the first token on larger samples when the throughput samples streamed no text', async () => {
+    contextProbeService.probeModelContext.mockResolvedValue({
+      status: 'completed', testedNumCtx: 8192, recommendedInteractiveContext: 8192, recommendedDocumentContext: 8192,
+      degradationPct: 0, steps: [{ numCtx: 8192, passed: true, tokensPerSec: 42 }]
+    });
+    hostTestService.testModelOnHost.mockImplementation(async (_model, _host, options) => ({
+      status: 'pass',
+      tokensPerSec: 42,
+      promptTokens: 100,
+      requestedPromptTokens: 100,
+      promptWorkloadMode: 'fixed',
+      numCtx: 8192,
+      latencyMs: 850,
+      // The runtime withholds the reasoning: 32 tokens decoded, none streamed.
+      ...(options.numPredict > 32
+        ? { completionTokens: 300, timeToFirstTokenMs: 3000, ttftMeasurement: 'streamed_wall_clock' }
+        : { completionTokens: 32, timeToFirstTokenMs: null })
+    }));
+
+    const result = await orchestrator.profile(MODEL, HOST_ID, HOST_URL, 'standard', PROFILE_OPTIONS);
+
+    const calls = hostTestService.testModelOnHost.mock.calls.map(call => call[2]);
+    const firstToken = calls.filter(options => options.persistSnapshot === false);
+    expect(calls.filter(options => options.persistSnapshot !== false)).toHaveLength(6);
+    expect(firstToken).toHaveLength(5);
+    expect(firstToken.every(options => options.numPredict === 1024 && options.warmup === false)).toBe(true);
+    expect(result.profile).toEqual(expect.objectContaining({
+      tokensPerSec: 42,
+      ttftMs: 3000,
+      ttftMeasurement: 'streamed_wall_clock',
+      ttftNumPredict: 1024,
+      measurementQuality: expect.objectContaining({ passingSampleCount: 5, ttftSampleCount: 5, ttftSource: 'first_token_samples' })
+    }));
+    expect(result.profile.firstTokenSamples).toHaveLength(5);
+    expect(result.profile.throughputSamples.every(sample => sample.ttftMs === null)).toBe(true);
+    expect(modelProfileService.updateReadiness).toHaveBeenCalledWith(
+      MODEL, HOST_ID, 'profiled',
+      expect.objectContaining({ [`readiness.${HOST_ID}.benchmarkQualified`]: true }),
+      expect.anything()
+    );
+  });
+
+  describe('first load not placed as the host declares', () => {
+    let loadedCtx;
+    function arrange({ verifiedPlacement }) {
+      loadedCtx = null;
+      contextProbeService.probeModelContext.mockResolvedValue({
+        status: 'completed', testedNumCtx: 30720, recommendedInteractiveContext: 16384, recommendedDocumentContext: 30720,
+        degradationPct: 10,
+        steps: [{ numCtx: 30720, passed: true, tokensPerSec: 40 }, { numCtx: 32768, requestSucceeded: true, passed: false, tokensPerSec: 40 }]
+      });
+      // No context is known before the first load: the runtime picks 32768 by itself.
+      hostTestService.testModelOnHost.mockImplementation(async (_model, _host, options) => {
+        loadedCtx = options.numCtx || 32768;
+        return {
+          status: 'pass', tokensPerSec: loadedCtx === 32768 ? 41 : 44, timeToFirstTokenMs: 50, ttftMeasurement: 'streamed_wall_clock',
+          promptTokens: 100, requestedPromptTokens: 100, promptWorkloadMode: 'fixed', numCtx: loadedCtx, latencyMs: 850
+        };
+      });
+      ollamaClient.listRunning.mockImplementation(async () => ({
+        models: loadedCtx === null ? [] : [{
+          name: MODEL, context_length: loadedCtx, size: 1000,
+          size_vram: loadedCtx === 32768 ? 864 : verifiedPlacement
+        }]
+      }));
+    }
+
+    it('measures the baseline again at the verified context and keeps the first observation', async () => {
+      arrange({ verifiedPlacement: 1000 });
+
+      const result = await orchestrator.profile(MODEL, HOST_ID, HOST_URL, 'standard', PROFILE_OPTIONS);
+
+      const contexts = hostTestService.testModelOnHost.mock.calls.map(call => call[2].numCtx);
+      expect(contexts).toEqual([...Array(6).fill(undefined), ...Array(6).fill(30720)]);
+      expect(result.profile).toEqual(expect.objectContaining({
+        tokensPerSec: 44,
+        comparisonNumCtx: 30720,
+        maxVerifiedContext: 30720,
+        spill: expect.objectContaining({ verified: true, spillDetected: false, spillNumCtx: null, lastSafeNumCtx: 30720 }),
+        firstLoadPlacement: { numCtx: 32768, spillDetected: true, sizeTotal: 1000, sizeVram: 864, tokensPerSec: 41 }
+      }));
+      expect(modelProfileService.updateReadiness).toHaveBeenCalledWith(
+        MODEL, HOST_ID, 'profiled',
+        expect.objectContaining({ [`readiness.${HOST_ID}.benchmarkQualified`]: true }),
+        expect.anything()
+      );
+    });
+
+    it('stays unqualified when the verified context is not placed as declared either', async () => {
+      arrange({ verifiedPlacement: 900 });
+
+      const result = await orchestrator.profile(MODEL, HOST_ID, HOST_URL, 'standard', PROFILE_OPTIONS);
+
+      expect(result.profile.spill).toEqual(expect.objectContaining({ verified: true, spillDetected: true, spillNumCtx: 30720 }));
+      expect(modelProfileService.updateReadiness).toHaveBeenCalledWith(
+        MODEL, HOST_ID, 'profiled',
+        expect.objectContaining({ [`readiness.${HOST_ID}.benchmarkQualified`]: false }),
+        expect.anything()
+      );
+    });
+
+    it('keeps the first baseline when the probe verified no smaller context', async () => {
+      arrange({ verifiedPlacement: 1000 });
+      contextProbeService.probeModelContext.mockResolvedValue({
+        status: 'completed', testedNumCtx: 32768, recommendedInteractiveContext: 16384, recommendedDocumentContext: 32768,
+        degradationPct: 10, steps: [{ numCtx: 32768, passed: true, tokensPerSec: 40 }]
+      });
+
+      const result = await orchestrator.profile(MODEL, HOST_ID, HOST_URL, 'standard', PROFILE_OPTIONS);
+
+      expect(hostTestService.testModelOnHost).toHaveBeenCalledTimes(6);
+      expect(result.profile.firstLoadPlacement).toBeUndefined();
+      expect(result.profile.spill).toEqual(expect.objectContaining({ spillDetected: true, spillNumCtx: 32768 }));
+    });
+  });
+
   it('probes thinking at the already-loaded throughput context', async () => {
     settingsService.getAll.mockResolvedValue({
       maxPromptTokens: 512,

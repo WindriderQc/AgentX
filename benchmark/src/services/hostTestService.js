@@ -63,6 +63,7 @@ const { PROFILE_DEADLINE_BACKSTOP_MS } = require('./profiler/profileCancellation
  * @param {string} hostUrl
  * @param {object} [options]
  * @param {string} [options.hostId] - 'primary' | 'secondary' | 'tertiary'
+ * @param {boolean} [options.persistSnapshot] - false returns the result without publishing a host snapshot
  * @returns {Promise<object>} HostPerformanceSnapshot-compatible snapshot
  */
 async function testModelOnHost(modelName, hostUrl, options = {}) {
@@ -71,6 +72,11 @@ async function testModelOnHost(modelName, hostUrl, options = {}) {
   const checkpoint = typeof options.assertClaimActive === 'function' ? options.assertClaimActive : () => {};
   const signal = options.signal || null;
   const workloadId = options.benchmarkClaim?.claimBatchId || null;
+  // A caller taking a second reading of a model it has just tested (a
+  // first-token sample) keeps the result for itself: the published host
+  // snapshot stays the one of the comparison workload.
+  const saveSnapshot = options.persistSnapshot === false ? async () => null : persistHostSnapshot;
+  const saveFailure = options.persistSnapshot === false ? async () => null : persistFailureSnapshot;
   const normalizedModelName = normalizeModelName(modelName);
   checkpoint();
   throwIfAborted(signal);
@@ -86,7 +92,7 @@ async function testModelOnHost(modelName, hostUrl, options = {}) {
       };
       checkpoint();
       throwIfAborted(signal);
-      await persistFailureSnapshot(normalizedModelName, snapshot, { signal, checkpoint, workloadId });
+      await saveFailure(normalizedModelName, snapshot, { signal, checkpoint, workloadId });
       return snapshot;
     }
   }
@@ -150,7 +156,7 @@ async function testModelOnHost(modelName, hostUrl, options = {}) {
       };
       checkpoint();
       throwIfAborted(signal);
-      await persistFailureSnapshot(normalizedModelName, snapshot, { signal, checkpoint, workloadId });
+      await saveFailure(normalizedModelName, snapshot, { signal, checkpoint, workloadId });
       return snapshot;
     }
   }
@@ -209,7 +215,7 @@ async function testModelOnHost(modelName, hostUrl, options = {}) {
       };
       checkpoint();
       throwIfAborted(signal);
-      await persistFailureSnapshot(normalizedModelName, snapshot, { signal, checkpoint, workloadId });
+      await saveFailure(normalizedModelName, snapshot, { signal, checkpoint, workloadId });
       return snapshot;
     }
 
@@ -249,7 +255,7 @@ async function testModelOnHost(modelName, hostUrl, options = {}) {
     };
     checkpoint();
     throwIfAborted(signal);
-    await persistFailureSnapshot(normalizedModelName, snapshot, { signal, checkpoint, workloadId });
+    await saveFailure(normalizedModelName, snapshot, { signal, checkpoint, workloadId });
     return snapshot;
   } finally {
     probeDeadline.dispose();
@@ -310,7 +316,7 @@ async function testModelOnHost(modelName, hostUrl, options = {}) {
 
   checkpoint();
   throwIfAborted(signal);
-  await persistHostSnapshot(normalizedModelName, snapshot, { signal, checkpoint, workloadId });
+  await saveSnapshot(normalizedModelName, snapshot, { signal, checkpoint, workloadId });
   circuitBreaker.recordSuccess(hostUrl);
 
   logger.info('Host test completed', {
