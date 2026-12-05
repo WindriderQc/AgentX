@@ -7,7 +7,7 @@
  */
 
 import { renderLaneCard, renderLaneSummary, buildMeasureRequest, campaignTargets, campaignText,
-  renderCampaignPlan, campaignResultText, clock, setCoreBase } from './components/lane-capability.js?v=pinned-fit-1130';
+  renderCampaignPlan, campaignResultText, clock, setCoreBase, MAX_PREVIEW_TASKS } from './components/lane-capability.js?v=compact-lane-badges';
 
 const LANES_API = '/benchmark/api/profiler/evidence/lanes';
 const MEASURE_API = '/benchmark/api/profiler/evidence/lanes/measure';
@@ -15,6 +15,40 @@ const CAMPAIGN_API = '/benchmark/api/profiler/evidence/lanes/campaign';
 
 let current = [];
 const fitRequests = new Map();
+
+function fitBadgePreview(toggle) {
+  const row = toggle.parentElement;
+  const tasks = [...row.querySelectorAll('.lc-chip--task')];
+  let visible = Math.min(MAX_PREVIEW_TASKS, tasks.length);
+  tasks.forEach((chip, index) => { chip.hidden = index >= visible; });
+  toggle.hidden = visible === tasks.length;
+  toggle.textContent = `+${tasks.length - visible}`;
+  while (visible > 0 && row.scrollWidth > row.clientWidth) {
+    tasks[--visible].hidden = true;
+    toggle.hidden = false;
+    toggle.textContent = `+${tasks.length - visible}`;
+  }
+  const remaining = tasks.length - visible;
+  toggle.setAttribute('aria-label', `Show ${remaining} more task ${remaining === 1 ? 'badge' : 'badges'}`);
+}
+
+function fitBadgePreviews(grid) {
+  grid.querySelectorAll('.lc-chip-toggle[aria-expanded="false"]').forEach(fitBadgePreview);
+}
+
+function toggleBadges(button) {
+  const row = button.parentElement;
+  const expanded = button.getAttribute('aria-expanded') === 'false';
+  button.setAttribute('aria-expanded', String(expanded));
+  row.classList.toggle('is-expanded', expanded);
+  if (expanded) {
+    row.querySelectorAll('.lc-chip--task[hidden]').forEach(chip => { chip.hidden = false; });
+    button.textContent = 'Show less';
+    button.removeAttribute('aria-label');
+  } else {
+    fitBadgePreview(button);
+  }
+}
 
 async function requestFit(lane, button, status, root) {
   const key = `${lane.capability.hostId}:${lane.pinIndex}`;
@@ -130,6 +164,8 @@ export async function renderLanes(root) {
     grid.innerHTML = current.length
       ? current.map((lane, index) => renderLaneCard(lane, index)).join('')
       : '<p class="lc-empty">No pinned or routed model was found. Pin a model or route a task to a host first.</p>';
+    fitBadgePreviews(grid);
+    document.fonts?.ready.then(() => fitBadgePreviews(grid));
   } catch (error) {
     if (summary) summary.innerHTML = '';
     grid.innerHTML = `<p class="lc-empty lc-empty--error">Lane capabilities are unavailable: ${String(error.message || error).replace(/[<>&]/g, '')}</p>`;
@@ -203,8 +239,22 @@ function initCampaign(root) {
 export function initLanes() {
   const root = document.getElementById('profiler-lanes');
   if (!root) return;
+  const grid = root.querySelector('#profiler-lanes-grid');
+  if (grid && typeof ResizeObserver !== 'undefined') {
+    let width;
+    new ResizeObserver(([entry]) => {
+      if (width === entry.contentRect.width) return;
+      width = entry.contentRect.width;
+      fitBadgePreviews(grid);
+    }).observe(grid);
+  }
   setCoreBase(root.dataset.corePublicUrl);
   root.addEventListener('click', event => {
+    const toggle = event.target.closest('.lc-chip-toggle');
+    if (toggle) {
+      toggleBadges(toggle);
+      return;
+    }
     const fitButton = event.target.closest('[data-lane-action="fit"]');
     if (fitButton) {
       const lane = current[Number(fitButton.dataset.laneIndex)];

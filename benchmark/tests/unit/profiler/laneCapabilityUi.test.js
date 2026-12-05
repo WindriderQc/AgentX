@@ -56,6 +56,15 @@ describe('lane capability card', () => {
     expect(ui.renderLaneCard(lane())).toContain('size work steps below the knee');
   });
 
+  it('previews the first three task badges after Pinned and counts the rest', () => {
+    const tasks = ['code_generation', 'master_brain', 'summarization', 'code_review', 'translation'];
+    const row = ui.renderLaneCard(lane({ tasks })).match(/<div class="lc-chips">(.+?)<\/div>/)[1];
+    expect(row).toMatch(/>Pinned<.*>Coding<.*>Master brain<.*>Summaries<.*aria-expanded="false">\+2<\/button>/);
+    expect(row.match(/class="lc-chip lc-chip--task" hidden/g)).toHaveLength(2);
+    expect(row).toContain('hidden>code review</span>');
+    expect(row).toContain('hidden>translation</span>');
+  });
+
   it('draws no gauge markers it has no measurement for', () => {
     const empty = buildLaneCapability({ model: 'x', hostUrl: 'http://h:1', now: NOW });
     expect(ui.renderContextGauge(empty, null)).toContain('No context measurement');

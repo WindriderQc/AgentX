@@ -43,19 +43,26 @@
   padding: 18px; border-radius: 14px; border: 1px solid var(--r-border, rgba(148, 163, 184, 0.14));
   background: rgba(5, 11, 22, 0.62);
 }
-.lc-card-head { display: grid; gap: 8px; }
+.lc-card-head { display: grid; gap: 8px; min-width: 0; }
 .lc-card-title { min-width: 0; }
 .lc-model {
   margin: 0; color: var(--r-text, #edf3fb); font-size: 1rem; font-weight: 700;
   font-family: ui-monospace, 'SFMono-Regular', Menlo, monospace; overflow-wrap: anywhere;
 }
 .lc-host { margin: 2px 0 0; color: var(--r-text-muted, #a3adbd); font-size: 0.85rem; }
-.lc-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.lc-chips { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.lc-chips.is-expanded { flex-wrap: wrap; }
 .lc-chip {
-  padding: 2px 9px; border-radius: 999px; font-size: 0.74rem; font-weight: 600;
+  flex: none; white-space: nowrap; padding: 2px 9px; border-radius: 999px; font-size: 0.74rem; font-weight: 600;
   color: var(--lc-cyan); background: rgba(89, 224, 239, 0.09); border: 1px solid rgba(89, 224, 239, 0.2);
 }
 .lc-chip--pin { color: var(--lc-violet); background: rgba(182, 156, 255, 0.1); border-color: rgba(182, 156, 255, 0.28); }
+.lc-chips.is-expanded .lc-chip--task { box-sizing: border-box; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.lc-chip-toggle {
+  min-height: 24px; font-family: inherit; line-height: inherit; font-variant-numeric: tabular-nums; cursor: pointer;
+  color: var(--r-text, #edf3fb); background: rgba(148, 163, 184, 0.1); border-color: rgba(148, 163, 184, 0.3);
+}
+.lc-chip-toggle:hover { background: rgba(148, 163, 184, 0.2); }
 
 .lc-readiness { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .lc-ready {
