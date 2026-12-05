@@ -2,12 +2,26 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
+const { loadBrowserModule } = require('../../helpers/browserModule');
 
 function publicSource(file) {
   return fs.readFileSync(path.resolve(__dirname, '..', '..', '..', 'public', 'js', 'model-profiler', file), 'utf8');
 }
 
 describe('profiler UI evidence semantics', () => {
+  test('labels a bounded pass in both model views and preserves the wording of older receipts', () => {
+    const helpers = loadBrowserModule('model-profiler/models-helpers.js',
+      'getHighestStage, getHostStages, countAtStage, totalHosts, buildMeta, _fmtCtx, _formatProfileDate, _getStalenessInfo, escAttr, runtimeDriftByHost');
+    const renderers = loadBrowserModule('model-profiler/models-render.js', 'renderMetrics, renderModelRow',
+      { ...helpers, renderBadge: () => '', renderHostDot: () => '' });
+    for (const render of Object.values(renderers)) {
+      const model = { name: 'example', profile: { maxVerifiedContext: 65536 } };
+      expect(render(model, {})).toContain('max verified');
+      model.profile.contextSearch = { upperBound: 65536, source: 'configured', limitReached: true };
+      expect(render(model, {})).toContain('test limit reached');
+    }
+  });
+
   test('renders capacity and workload recommendations as distinct fields', () => {
     const render = publicSource('models-render.js');
     expect(render).toContain('p.maxVerifiedContext');

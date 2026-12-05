@@ -78,6 +78,10 @@ export function renderHardwareTelemetry(p) {
  * Render quick metrics row if the model has profile data.
  * Falls back to a "Not profiled" prompt with a Scout action.
  */
+function contextLimitLabel(profile) {
+  return profile.contextSearch?.limitReached === true ? 'test limit reached' : 'max verified';
+}
+
 export function renderMetrics(model, api) {
   const p = model.profile || model.metrics;
 
@@ -126,7 +130,7 @@ export function renderMetrics(model, api) {
   if (maxVerifiedContext != null || spill || p.vramUsedMiB != null) {
     const bits = [];
     if (maxVerifiedContext != null) {
-      bits.push(`<span class="mp-strip-num">${_fmtCtx(maxVerifiedContext)}</span><span class="mp-strip-unit">max verified</span>`);
+      bits.push(`<span class="mp-strip-num">${_fmtCtx(maxVerifiedContext)}</span><span class="mp-strip-unit">${contextLimitLabel(p)}</span>`);
     }
     if (recommendationsAuthoritative && p.recommendedInteractiveContext != null) {
       bits.push(`<span class="mp-strip-num">${_fmtCtx(p.recommendedInteractiveContext)}</span><span class="mp-strip-unit">interactive</span>`);
@@ -476,7 +480,7 @@ export function renderModelRow(model, api) {
     const title = capped ? 'This run reached its search limit. The model declares a larger window.' : 'Maximum verified context';
     ctxCell = `<span class="mp-list-context" title="${title}${recommendations ? ` · ${recommendations}` : ''}">
       <span class="mp-list-context__value">${_fmtCtx(maxVerifiedContext)}</span>
-      <span class="mp-list-context__label">${capped ? 'test limit reached' : 'max verified'}</span>
+      <span class="mp-list-context__label">${contextLimitLabel(p)}</span>
     </span>`;
   }
 
