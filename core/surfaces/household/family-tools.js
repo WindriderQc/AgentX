@@ -10,6 +10,7 @@
 
 const { TOOLS, callTool } = require('./family-tool-registry');
 const displayTool = require('./family-display-tool');
+const screenRead = require('./family-screen-read');
 
 // Each eligible tool with the arguments Famille may not set: iss_passes always
 // answers for the household location, never for coordinates a model supplies.
@@ -122,6 +123,8 @@ function familyToolset(env = process.env, deps = {}) {
   if (!deps.soundOnly && deps.toolDeps?.kitchenTimer && !names.includes('family_kitchen_timer')) names.push('family_kitchen_timer');
   const navigation = !deps.soundOnly && deps.navigation;
   if (navigation) names.push(displayTool.NAME);
+  const screen = !deps.soundOnly && deps.screenRead;
+  if (screen) names.push(screenRead.NAME);
   if (!names.length) return null;
   const tools = TOOLS.filter(tool => names.includes(tool.name));
   const run = deps.callTool || callTool;
@@ -131,7 +134,7 @@ function familyToolset(env = process.env, deps = {}) {
     names,
     maxRounds: MAX_TOOL_ROUNDS,
     maxCallsPerRound: MAX_CALLS_PER_ROUND,
-    definitions: [...tools.map(functionDefinition), ...(navigation ? [navigation.definition] : [])],
+    definitions: [...tools.map(functionDefinition), ...(navigation ? [navigation.definition] : []), ...(screen ? [screen.definition] : [])],
     instructions: [
       'Answer naturally from the conversation and relevant prepared context. Choose an available tool when you need more information or the speaker requests its action.',
       'Report what its receipt confirms. If it fails or covers only part of the question, say what is missing; never invent a tool result.',
@@ -154,6 +157,11 @@ function familyToolset(env = process.env, deps = {}) {
       if (args === null) {
         return { message: message(JSON.stringify({ error: 'INVALID_ARGUMENTS', message: 'arguments must be a JSON object' })),
           receipt: { tool: name, status: 'refused', at } };
+      }
+      if (name === screenRead.NAME) {
+        const value = screen.execute(args);
+        return { message: message(resultContent(value)), receipt: { tool: name, at,
+          status: value.error ? 'refused' : value.status === 'unavailable' ? 'unavailable' : 'completed' } };
       }
       if (name === displayTool.NAME) {
         const value = navigation.execute(args);
