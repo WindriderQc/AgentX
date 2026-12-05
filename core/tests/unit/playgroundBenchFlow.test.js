@@ -1,0 +1,98 @@
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+const ejs = require('ejs');
+
+const bench = require('../../public/js/chat/playground-bench.js');
+const flow = require('../../public/js/chat/playground-flow.js');
+const root = path.resolve(__dirname, '../..');
+const read = file => fs.readFileSync(path.join(root, file), 'utf8');
+const render = profile => ejs.renderFile(path.join(root, 'views/pages/chat.ejs'), { agentxProfile: profile });
+
+describe('Playground test bench', () => {
+  test('one route choice covers the routed modes and the explicit hosts', () => {
+    const groups = bench.routeGroups([
+      { value: '', label: 'Loading hosts…' },
+      { value: 'http://10.0.0.5:11434', label: '✓ Alpha (http://10.0.0.5:11434) [7 models]' },
+      { value: 'openclaw', label: 'OpenClaw agents' }
+    ]);
+    expect(groups[0].options.map(option => option.value)).toEqual(['mode:quick', 'mode:standard', 'mode:deep']);
+    expect(groups[1].options).toEqual([
+      expect.objectContaining({ value: 'host:http://10.0.0.5:11434', label: '✓ Alpha [7 models]' }),
+      expect.objectContaining({ value: 'host:openclaw', label: 'OpenClaw agents' })
+    ]);
+    expect(bench.routeGroups([{ value: '', label: 'Loading hosts…' }])).toHaveLength(1);
+  });
+
+  test('a route choice maps onto the canonical routing mode and host', () => {
+    expect(bench.routeValue('manual', 'http://10.0.0.5:11434')).toBe('host:http://10.0.0.5:11434');
+    expect(bench.routeValue('deep', 'http://10.0.0.5:11434')).toBe('mode:deep');
+    expect(bench.routeValue('unknown', '')).toBe('mode:standard');
+    expect(bench.routeChange('host:http://10.0.0.5:11434')).toEqual({ mode: 'manual', host: 'http://10.0.0.5:11434' });
+    expect(bench.routeChange('mode:quick')).toEqual({ mode: 'quick', host: null });
+    expect(bench.routeChange('mode:manual')).toEqual({ mode: 'standard', host: null });
+    expect(bench.routeChange('')).toEqual({ mode: 'standard', host: null });
+  });
+
+  test('the bench mirrors the drawer controls instead of owning a second selection', () => {
+    const source = read('public/js/chat/playground-bench.js');
+    for (const id of ['routingModeSelect', 'hostInput', 'modelSelect', 'promptSelect']) expect(source).toContain(`getElementById('${id}')`);
+    expect(source).toContain("new root.Event('change', { bubbles: true })");
+    expect(source).not.toMatch(/fetch\(|localStorage/);
+  });
+});
+
+describe('Playground turn pipeline', () => {
+  const tones = view => flow.STEPS.map(id => view[id].tone);
+
+  test('a typed turn lights the Reply step alone', () => {
+    expect(tones(flow.describe())).toEqual(['off', 'off', 'idle', 'off']);
+    expect(tones(flow.describe({ turn: { state: 'running' } }))).toEqual(['off', 'off', 'active', 'off']);
+    const done = flow.describe({ turn: { state: 'done', elapsedMs: 4000, stats: { performance: { totalDuration: 1.05e9, tokensPerSecond: 96.3 } } } });
+    expect(tones(done)).toEqual(['off', 'off', 'complete', 'off']);
+    expect(done.response.text).toBe('1.1 s · 96.3 t/s');
+    expect(flow.describe({ turn: { state: 'done', elapsedMs: 2400 } }).response.text).toBe('2.4 s');
+    expect(flow.describe({ turn: { state: 'failed' } }).response).toEqual({ tone: 'caution', text: 'No reply' });
+  });
+
+  test('the voice loop lights each step as it runs', () => {
+    expect(tones(flow.describe({ phase: 'listening' }))).toEqual(['active', 'idle', 'idle', 'idle']);
+    expect(flow.describe({ phase: 'hearing' }).capture.text).toBe('Hearing you');
+    expect(tones(flow.describe({ phase: 'transcribing' }))).toEqual(['complete', 'active', 'idle', 'idle']);
+    const thinking = flow.describe({ phase: 'thinking', measurements: { sttServer: 231 } });
+    expect(tones(thinking)).toEqual(['complete', 'complete', 'active', 'idle']);
+    expect(thinking.recognition.text).toBe('231 ms');
+    expect(tones(flow.describe({ phase: 'speaking', turn: { state: 'done' } }))).toEqual(['complete', 'complete', 'complete', 'active']);
+    expect(tones(flow.describe({ phase: 'paused' }))).toEqual(['off', 'off', 'idle', 'off']);
+    expect(flow.describe({ phase: 'error' }).capture).toEqual({ tone: 'caution', text: 'Unavailable' });
+  });
+
+  test('the send path and the voice loop report to the strip', () => {
+    const messaging = read('public/js/chat/chat-messaging.js');
+    expect(messaging.match(/announceTurn\(state, 'start'\)/g)).toHaveLength(1);
+    expect(messaging.match(/announceTurn\(state, 'end'\)/g)).toHaveLength(2);
+    expect(messaging.match(/state\.turnOutcome = \{ stats: assistantMessage\.stats \}/g)).toHaveLength(2);
+    expect(read('public/js/chat/playground-voice.js')).toContain("new root.CustomEvent('agentx:playground-voice'");
+  });
+});
+
+describe('Playground page carries the bench and the pipeline', () => {
+  test('the full profile shows both, wired to their scripts', async () => {
+    const html = await render('full');
+    for (const id of ['chatBench', 'benchRoute', 'benchModel', 'benchPersona', 'chatFlow', 'voiceFlowBtn']) expect(html).toContain(`id="${id}"`);
+    expect(html.match(/data-flow-step="/g)).toHaveLength(4);
+    expect(html.indexOf('id="chatBench"')).toBeLessThan(html.indexOf('id="chatWindow"'));
+    expect(html.indexOf('id="chatFlow"')).toBeLessThan(html.indexOf('class="composer"'));
+    expect(html.indexOf('id="chatWindow"')).toBeLessThan(html.indexOf('id="chatFlow"'));
+    const app = read('src/app.js');
+    expect(app).toContain('/js/chat/playground-bench.js');
+    expect(app).toContain('/js/chat/playground-flow.js');
+  });
+
+  test('the demo profile keeps its plain conversation', async () => {
+    const html = await render('demo');
+    expect(html).not.toContain('id="chatBench"');
+    expect(html).not.toContain('id="chatFlow"');
+  });
+});

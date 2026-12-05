@@ -224,6 +224,18 @@
           </div>
         </div>
 
+        <% if (fullPlayground) { %>
+        <!-- Test bench: mirrors of the drawer's canonical controls (see playground-bench.js) -->
+        <div class="chat-bench" id="chatBench" role="group" aria-label="Test bench: host, model and persona">
+          <label class="chat-bench__field"><span><i class="fas fa-server" aria-hidden="true"></i> Host</span>
+            <select id="benchRoute" title="Let Core route the turn, or pick the host yourself"><option value="mode:standard">Auto · Balanced</option></select></label>
+          <label class="chat-bench__field"><span><i class="fas fa-microchip" aria-hidden="true"></i> Model</span>
+            <select id="benchModel" title="Pick a host to choose its model" disabled><option value="">Chosen by Core</option></select></label>
+          <label class="chat-bench__field"><span><i class="fas fa-masks-theater" aria-hidden="true"></i> Persona</span>
+            <select id="benchPersona" title="The system prompt this conversation runs with"><option value="default_chat">Default</option></select></label>
+        </div>
+        <% } %>
+
         <div class="chat-command-status">
           <span class="chat-command-status__icon" aria-hidden="true"><i class="fas fa-circle-notch"></i></span>
           <span class="chat-command-status__copy">
@@ -249,6 +261,19 @@
           </div>
           <button class="chat-route-recovery__action" id="chatRouteRecoveryAction" type="button" aria-describedby="chatRouteRecoveryStatus">Review manual controls</button>
         </section>
+
+        <% if (fullPlayground) { %>
+        <!-- Turn pipeline: the voice workshop's four steps; a typed turn lights Reply alone -->
+        <div class="chat-flow" id="chatFlow" data-voice="false">
+          <ol class="chat-flow__steps" aria-label="Turn pipeline">
+            <li data-flow-step="capture" data-state="off"><i class="fas fa-microphone" aria-hidden="true"></i><strong>Capture</strong><small>Mic off</small></li>
+            <li data-flow-step="recognition" data-state="off"><i class="fas fa-right-left" aria-hidden="true"></i><strong>Transcription</strong><small>Typed text</small></li>
+            <li data-flow-step="response" data-state="idle"><i class="fas fa-comment-dots" aria-hidden="true"></i><strong>Reply</strong><small>Ready</small></li>
+            <li data-flow-step="voice" data-state="off"><i class="fas fa-volume-high" aria-hidden="true"></i><strong>Voice</strong><small>Muted</small></li>
+          </ol>
+          <button class="chat-flow__more" id="voiceFlowBtn" type="button" title="Show or hide the voice diagnostic (STT, reply, TTS timings)" aria-label="Show or hide the voice diagnostic" hidden><i class="fas fa-wave-square" aria-hidden="true"></i><span>Diagnostic</span></button>
+        </div>
+        <% } %>
 
         <!-- Composer -->
         <div class="composer">
@@ -282,7 +307,6 @@
             <span class="char-count" id="charCount"></span>
             <button class="ghost small" id="captureScreenBtn" type="button" aria-describedby="captureScreenStatus">Capture screen</button>
             <button class="ghost small composer-voice" id="voiceBtn" type="button" aria-pressed="false" aria-describedby="voiceStatus" hidden><i class="fas fa-microphone" aria-hidden="true"></i><span>Voice</span></button>
-            <button class="icon-btn" id="voiceFlowBtn" type="button" title="Show or hide the voice flow (STT, reply, TTS timings)" aria-label="Show or hide the voice flow" hidden><i class="fas fa-wave-square" aria-hidden="true"></i></button>
             <span class="chat-announcements" id="voiceStatus" role="status" aria-live="polite"></span>
             <button class="primary" id="sendBtn" disabled title="Checking chat readiness">Send</button>
           </div>
