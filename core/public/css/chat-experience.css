@@ -377,10 +377,9 @@ body[data-agentx-profile="demo"] .chat-command-bar { padding-left: 186px; }
   .chat-command-mode small { display: none; }
   .composer-tools__menu { left: auto; right: -58px; }
   .chat-layout .composer .primary { min-width: 56px; padding: 8px 12px; }
-  .composer-hint { justify-content: center; margin-top: 8px; margin-bottom: 8px; font-size: 10px; text-align: center; }
+  .composer-hint { display: none; }
   .chat-layout .composer-actions > .composer-voice span { display: none; }
   .chat-layout .composer-actions > .composer-voice { width: 36px; padding: 0; }
-  .composer-hint > span:first-child { display: none; }
   .chat-layout .chat-window { padding: 18px 0; scrollbar-gutter: auto; }
   .chat-layout .bubble { font-size: 14px; }
   .chat-route-recovery { grid-template-columns: auto minmax(0, 1fr); margin-right: 0; margin-left: 0; }

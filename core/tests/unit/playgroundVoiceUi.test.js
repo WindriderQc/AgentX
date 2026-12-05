@@ -86,6 +86,36 @@ describe('Playground voice loop', () => {
   });
 });
 
+describe('Playground voice keeps one pipeline on the page', () => {
+  test('the voice button starts the loop alone; Diagnostic opens the workshop', async () => {
+    const env = fakeEnv(), opened = [];
+    const control = () => {
+      const handlers = {};
+      return { dataset: {}, hidden: true, setAttribute() {}, querySelector: () => ({}),
+        addEventListener: (type, handler) => { handlers[type] = handler; }, click: () => handlers.click() };
+    };
+    const page = { ...env, isSecureContext: true, addEventListener() {},
+      fetch: async () => ({ ok: true, json: async () => ({ personas: [] }) }),
+      document: { hidden: false, addEventListener() {}, dispatchEvent() {} },
+      CustomEvent: class { constructor(type, init) { Object.assign(this, { type }, init); } },
+      AgentXVoiceWorkshop: { open: async (options) => { opened.push(options); return { dialog: { open: true, addEventListener() {} }, refresh() {} }; } } };
+    page.window = page;
+    vm.createContext(page);
+    vm.runInContext(fs.readFileSync(voicePath, 'utf8'), page);
+    const button = control(), flowButton = control();
+    page.AgentXPlaygroundVoice.mount({ button, flowButton, status: {}, sendTurn: async () => ({}), stopTurn() {}, personaId: () => 'default_chat' });
+
+    await button.click();
+    expect(env.conversations[0].state).toBe('listening');
+    expect(opened).toHaveLength(0);
+
+    flowButton.click();
+    await new Promise(resolve => setImmediate(resolve));
+    expect(opened).toHaveLength(1);
+    expect(opened[0]).toMatchObject({ scope: 'playground', docked: true });
+  });
+});
+
 describe('Playground voice turn bridge', () => {
   function harness() {
     const elements = { messageInput: { value: 'typed draft' }, feedback: { textContent: '' } };
