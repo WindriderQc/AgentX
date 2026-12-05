@@ -28,10 +28,16 @@ function repeatCount(config = {}) {
     return Math.max(1, Math.min(5, Number(config.repeats) || 1));
 }
 
-function pairKey(model, prompt, repeatIndex, host = null) {
+function pairKey(model, prompt, repeatIndex, host = null, usePromptIds = false) {
+    if (usePromptIds) return JSON.stringify([normalizeHost(host), model, String(prompt._id || prompt.id), repeatIndex]);
     if (host) return JSON.stringify([normalizeHost(host), model, prompt.name, repeatIndex]);
     const base = `${model}::${prompt.name}`;
     return repeatIndex === 0 ? base : `${base}::r${repeatIndex}`;
+}
+
+function harnessPairKey(targetId, prompt, repeatIndex, usePromptIds = false) {
+    return usePromptIds ? JSON.stringify([targetId, String(prompt._id || prompt.id), repeatIndex])
+        : `${targetId}::${prompt.name}::r${repeatIndex}`;
 }
 
 function modelsOnMultipleHosts(hostGroups) {
@@ -45,10 +51,10 @@ function modelsOnMultipleHosts(hostGroups) {
     return new Set([...hostsByModel].filter(([, hosts]) => hosts.size > 1).map(([model]) => model));
 }
 
-function hasPendingPairs(model, prompts, completedPairs, config, host = null) {
+function hasPendingPairs(model, prompts, completedPairs, config, host = null, usePromptIds = false) {
     for (const prompt of prompts) {
         for (let repeatIndex = 0; repeatIndex < repeatCount(config); repeatIndex += 1) {
-            if (!completedPairs.has(pairKey(model, prompt, repeatIndex, host))) return true;
+            if (!completedPairs.has(pairKey(model, prompt, repeatIndex, host, usePromptIds))) return true;
         }
     }
     return false;
@@ -70,7 +76,8 @@ function createResumeRevalidation({
     batchId,
     completedPairs,
     lastCheckpointModel,
-    recordBatchTimelineEvent
+    recordBatchTimelineEvent,
+    usePromptIds
 }, deps = {}) {
     const BatchModel = deps.BatchModel || BenchmarkBatch;
     const getClaims = deps.getBenchmarkClaims || getBenchmarkClaims;
@@ -157,7 +164,7 @@ function createResumeRevalidation({
                     RESUME_CODES.FROZEN_MODEL_CONTRACT_INVALID,
                     { model, host }
                 );
-                if (hasPendingPairs(model, prompts, completed, config, sharedModels.has(model) ? host : null)) pendingModels.push(model);
+                if (hasPendingPairs(model, prompts, completed, config, sharedModels.has(model) ? host : null, usePromptIds)) pendingModels.push(model);
             }
             if (pendingModels.length > 0) pendingGroups.push([host, pendingModels]);
         }
@@ -253,6 +260,7 @@ module.exports = {
     asResumeBlocked,
     createResumeRevalidation,
     pairKey,
+    harnessPairKey,
     modelsOnMultipleHosts,
     hasPendingPairs
 };

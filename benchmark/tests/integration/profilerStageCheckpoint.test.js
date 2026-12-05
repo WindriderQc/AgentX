@@ -3,6 +3,8 @@ const mongoose = require('mongoose');
 const { MongoMemoryServer } = require('mongodb-memory-server');
 const Checkpoint = require('../../models/ProfilerStageCheckpoint');
 const { openStageCheckpoint, readStageCheckpoint, listUnfinishedFullModels } = require('../../src/services/profiler/profilerStageCheckpoint');
+const { createQueueReceipt, saveQueueReceipt, findQueueReceipt, readQueueProgress } =
+  require('../../src/services/profiler/profilerQueueReceipt');
 
 let mongo;
 beforeAll(async () => {
@@ -11,6 +13,31 @@ beforeAll(async () => {
 }, 120000);
 afterAll(async () => { await mongoose.disconnect(); await mongo?.stop(); }, 120000);
 beforeEach(() => Checkpoint.deleteMany({}));
+
+test('durable queue progress preserves the exact identity and distinguishes lost live progress from completion', async () => {
+  const tracker = { queueId: 'fixture-operation', queueRequestId: 'fixture-request', hostId: 'lane', depth: 'full',
+    status: 'running', launchConfirmed: true, models: [{ name: 'candidate', status: 'pending' }] };
+  await createQueueReceipt(tracker);
+  expect(await findQueueReceipt(tracker.queueRequestId)).toEqual({
+    queueId: tracker.queueId, queueRequestId: tracker.queueRequestId, hostId: tracker.hostId
+  });
+  expect(await readQueueProgress(tracker.queueId)).toMatchObject({ queueStatus: 'interrupted', launchConfirmed: true });
+  tracker.status = 'completed';
+  tracker.models[0].status = 'completed';
+  await saveQueueReceipt(tracker);
+  expect(await readQueueProgress(tracker.queueId)).toMatchObject({
+    queueStatus: 'completed', models: [{ name: 'candidate', status: 'completed' }]
+  });
+});
+
+test('a checkpoint stop happens after the new stage is visible to a fresh admission', async () => {
+  const first = await open('pause', { afterCheckpoint: () => { throw new Error('pause requested'); } });
+  await expect(first.measure('throughput', () => ({ measured: true }))).rejects.toThrow('pause requested');
+  const second = await open('continue');
+  const repeat = jest.fn();
+  expect(await second.measure('throughput', repeat)).toEqual({ measured: true });
+  expect(repeat).not.toHaveBeenCalled();
+});
 
 const artifact = { model: 'candidate', hostId: 'lane', hostUrl: 'http://lane.test', digest: 'd'.repeat(64),
   runtimeFingerprint: 'r'.repeat(64), registryQualified: true, runtime: { ollamaVersion: 'test-version' } };

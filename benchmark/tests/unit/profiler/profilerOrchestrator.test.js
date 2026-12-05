@@ -24,6 +24,10 @@ jest.mock('../../../src/services/profiler/settingsService', () => ({ getAll: jes
 jest.mock('../../../src/services/profiler/liveProbeService', () => ({ getLiveProbeStatus: jest.fn() }));
 jest.mock('../../../src/services/profiler/thinkingProfileService', () => ({ profileThinkingBehavior: jest.fn() }));
 jest.mock('../../../src/services/profiler/prefillDecodeMatrix', () => ({ runPrefillDecodeMatrix: jest.fn() }));
+jest.mock('../../../src/services/profiler/profilerStageCheckpoint', () => {
+  const actual = jest.requireActual('../../../src/services/profiler/profilerStageCheckpoint');
+  return { ...actual, openStageCheckpoint: jest.fn(actual.openStageCheckpoint) };
+});
 jest.mock('../../../src/clients/ollamaClient', () => ({
   listRunning: jest.fn(),
   generate: jest.fn(),
@@ -54,6 +58,7 @@ const ModelPerformanceProfile = require('../../../models/ModelPerformanceProfile
 const { createProfilerAuthorityReceipt, verifyProfilerAuthorityReceipt } = require('../../../src/services/profiler/profilerAuthorityReceipt');
 const { BSON } = require('mongoose').mongo;
 const orchestrator = require('../../../src/services/profiler/profilerOrchestrator');
+const { openStageCheckpoint } = require('../../../src/services/profiler/profilerStageCheckpoint');
 
 const MODEL = 'owner/model:8b-q4';
 const HOST_ID = 'host-alpha';
@@ -155,6 +160,42 @@ beforeEach(() => {
 });
 
 describe('profile', () => {
+  it('keeps a settled incomplete matrix resumable after running the subsequent stages', async () => {
+    const preference = jest.spyOn(require('../../../src/services/profiler/contextProposalService'), 'loadHostPreference');
+    preference.mockResolvedValueOnce(null);
+    const values = {
+      throughput: { profileData: { profileDepth: 'full', spill: {} }, hardwareSnapshots: [] },
+      context_probe: { testedNumCtx: 8192 },
+      prefill_decode_matrix: { cells: [{ status: 'pass' }, { status: 'error' }] },
+      long_context_quality: { qualityVerifiedContext: 8192 },
+      load_timing: {}
+    };
+    const stages = { measure: jest.fn(async name => values[name]), summary: () => ({ seriesId: 'fixture' }), finish: jest.fn() };
+    openStageCheckpoint.mockResolvedValueOnce(stages);
+    try {
+      await expect(orchestrator.profile(MODEL, HOST_ID, HOST_URL, 'full', PROFILE_OPTIONS))
+        .rejects.toMatchObject({ code: 'PROFILER_MATRIX_INCOMPLETE' });
+      expect(stages.measure).toHaveBeenCalledWith('long_context_quality', expect.any(Function));
+      expect(stages.finish).not.toHaveBeenCalled();
+      expect(performanceProfiles.saveProfile).not.toHaveBeenCalled();
+    } finally {
+      preference.mockRestore();
+    }
+  });
+  it('keeps a current Full receipt published when a Quick diagnostic completes', async () => {
+    const prior = { _id: 'full-evidence', modelName: MODEL, hostId: HOST_ID, artifact: ARTIFACT, active: true,
+      profile: { profileDepth: 'full', qualityVerifiedContext: 8192, prefillDecodeMatrix: { cells: [{ status: 'pass' }] } } };
+    const authorityReceipt = createProfilerAuthorityReceipt({ modelName: MODEL, hostId: HOST_ID,
+      artifact: ARTIFACT, profile: prior.profile, evidenceId: prior._id });
+    ModelProfile.findOne.mockReturnValue({ select: jest.fn().mockReturnThis(),
+      lean: jest.fn().mockResolvedValue({ readiness: { [HOST_ID]: { artifact: ARTIFACT, evidenceId: prior._id, authorityReceipt } } }) });
+    ModelPerformanceProfile.findOne.mockReturnValue({ lean: jest.fn().mockResolvedValue(prior) });
+    await expect(orchestrator.profile(MODEL, HOST_ID, HOST_URL, 'quick', PROFILE_OPTIONS)).resolves.toMatchObject({
+      evidenceId: null, retainedEvidenceId: prior._id, retainedProfileDepth: 'full', profile: { profileDepth: 'quick' }
+    });
+    expect(performanceProfiles.saveProfile).not.toHaveBeenCalled();
+    expect(modelProfileService.updateReadiness).not.toHaveBeenCalled();
+  });
   it('keeps saved receipts valid after BSON persists absent probe measurements', async () => {
     contextProbeService.probeModelContext.mockResolvedValue({
       testedNumCtx: 8192,

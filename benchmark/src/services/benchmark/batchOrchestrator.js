@@ -38,9 +38,11 @@ const { createPromptExecutor } = require('./batchPromptExecutor');
 const { cohortFingerprintForBatch } = require('./qualityCohort');
 const { createHarnessTargetRunner } = require('./batchHarnessTargetRunner');
 const { createHostBatchRunner } = require('./batchHostExecution');
+const { readCompletedCells } = require('./batchResumeEvidence');
 
 async function runBatchOrchestrator({
     batchId,
+    resume = false,
     defaultHost,
     models,
     targets = null,
@@ -105,9 +107,11 @@ async function runBatchOrchestrator({
     } = judge;
 
     // Load checkpoint for resume support — skip completed model+prompt pairs
-    const batchDoc = await BenchmarkBatch.findById(batchId).select('checkpoint').lean();
-    const completedPairs = new Set(batchDoc?.checkpoint?.completed_pairs || []);
-    const isResuming = completedPairs.size > 0;
+    const batchDoc = await BenchmarkBatch.findById(batchId).select('checkpoint inference_contract_campaign prompt_manifest').lean();
+    const usePromptIds = resume || Boolean(batchDoc?.prompt_manifest?.length);
+    const settled = resume ? await readCompletedCells({ batchId, prompts, localTargets, harnessTargets, executionConfig }) : null;
+    const completedPairs = new Set(settled?.completedPairs || batchDoc?.checkpoint?.completed_pairs || []);
+    const isResuming = completedPairs.size > 0 || (resume && Boolean(batchDoc?.inference_contract_campaign));
     const lastCheckpointModel = batchDoc?.checkpoint?.last_model || null;
     // Preserve the legacy host/model grouping contract exactly when callers
     // have not opted into BenchmarkTarget v1. Explicit targets are grouped by
@@ -120,7 +124,7 @@ async function runBatchOrchestrator({
         : groupModelsByHost(defaultHost, models);
     const requestedHostGroups = Object.entries(localHostMap);
     const sharedModels = modelsOnMultipleHosts(requestedHostGroups);
-    if (isResuming && [...completedPairs].some(key => [...sharedModels].some(model => key.startsWith(`${model}::`)))) {
+    if (!resume && isResuming && [...completedPairs].some(key => [...sharedModels].some(model => key.startsWith(`${model}::`)))) {
         // Old checkpoints omitted the host. Recover their scope from persisted
         // result identity, never credit one host with another host's work.
         const priorResults = await BenchmarkResult.find({ batch_id: batchId, model: { $in: [...sharedModels] } })
@@ -136,7 +140,7 @@ async function runBatchOrchestrator({
     let executionHostGroups = requestedHostGroups;
     let inferenceContractCampaign = null;
     const resumeRevalidation = isResuming ? createResumeRevalidation({
-        batchId, completedPairs, lastCheckpointModel, recordBatchTimelineEvent
+        batchId, completedPairs, lastCheckpointModel, recordBatchTimelineEvent, usePromptIds
     }) : null;
 
     const executionState = { testsStarted: false, stopped: false, stopCheckCounter: 0, lastStopCheckAt: 0, stopCheckEvery: 5, stopCheckMinIntervalMs: 2000 };
@@ -219,6 +223,7 @@ async function runBatchOrchestrator({
         enqueueJudgeTask,
         deferJudgeTask,
         completedPairs,
+        usePromptIds,
         isResuming,
         sharedModels,
         resumeRevalidation,
@@ -401,6 +406,11 @@ async function runBatchOrchestrator({
 
     try {
         assertClaimActive();
+        if (settled) {
+            await BenchmarkBatch.updateOne({ _id: batchId, status: 'running' }, { $set: {
+                completed: completedPairs.size, failed: settled.failed, 'checkpoint.completed_pairs': [...completedPairs]
+            } });
+        }
         // Claimed model/judge warmup owns unloading competing residents and
         // reloading a mismatched context. Do not issue duplicate empty-prompt
         // requests through Core's text-generation endpoint before that step.
@@ -479,6 +489,10 @@ async function runBatchOrchestrator({
         buddySurface.beginJudgePhase();
         buddySurface.emitLifecycle('judge_start', 'Judging responses…');
         try {
+            for (const row of settled?.pendingJudge || []) {
+                const judgeHostUrl = await resolveJudgeTargetForHost(row.host, { warmup: false });
+                deferJudgeTask({ hostUrl: row.host, judgeHostUrl, model: row.model, prompt: row.prompt, resultId: row._id });
+            }
             await enqueueDeferredJudgeTasks();
             await drainJudgeQueue();
         } catch (error) {

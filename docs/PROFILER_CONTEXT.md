@@ -252,16 +252,31 @@ in `stageHistory`. While a run is incomplete, the failure panel and
 `GET /api/profiler/evidence/checkpoint/:modelName/:hostId` expose its saved
 progress. Reading progress never dispatches work.
 
+For a running host queue on Full, send `{"afterCheckpoint":true}` to
+`POST /api/profiler/pipeline/profile-host/:queueId/cancel` to stop after
+the next newly saved stage or cell. Ollama's current request settles
+before the checkpoint and Core restores the pins through native release.
+
+The host queue keeps its progress receipt in MongoDB. A receipt left running
+without a live tracker reports interrupted progress. Core checks runtime
+ownership and release independently. Quick and Standard measurements keep
+the deeper published receipt for an unchanged artifact and runtime. The
+recent-profile filter checks the requested depth.
+
 A matrix cell has one retry after an HTTP 429 before work or a deadline with
 a verified stop receipt. A lost terminal response ends dispatch until native
 recovery settles the original request. Completed stages survive that recovery.
+If a cell still has a settled execution error, the Full run keeps its working
+data and the published profile stays available. A later Full can retry the
+missing cells and reuse the stages that settled.
 
 ## HTTP deadlines
 
 Long non-streaming probes can spend several minutes before response headers.
 The Benchmark Ollama client uses the existing `node-fetch` dependency and HTTP
 agents, with its AbortSignal deadline covering headers and the response body.
-Each mutation closes its HTTP connection after the response. This keeps a
+Ollama mutations and Benchmark generation requests to Core close their HTTP
+connection after the response. This keeps a
 queued poll from inheriting the socket while the client validates the previous
 chunked body. The connection pool still bounds concurrency. An incomplete
 generation remains subject to the Profiler's normal recovery procedure.

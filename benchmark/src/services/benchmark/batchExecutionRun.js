@@ -393,6 +393,7 @@ async function executeBatch(batchId, defaultHost, models, prompts, options = {})
 
         const orchestrationOutcome = await runBatchOrchestrator({
             batchId,
+            resume: options.resume === true,
             defaultHost,
             models,
             targets: options.targets || batch.targets || [],

@@ -4,7 +4,7 @@ const { showModel } = require('../../clients/ollamaClient');
 const { resolveModelNumCtxDetails } = require('../modelContextResolver');
 const { profileThinkingBehavior } = require('./thinkingProfileService');
 const { _captureHardwareSnapshot, _buildHardwareTelemetry } = require('./profilerHardwareSnapshots');
-const { _buildProfilerCapabilities } = require('./profilerQualification');
+const { _buildProfilerCapabilities, fullPhaseRepeatCount } = require('./profilerQualification');
 const { _detectSpill } = require('./profilerMeasurementPhases');
 const { _median, summarizeThroughputSamples, _sampleFromResult } = require('./profilerStatistics');
 const logger = require('../../../config/logger');
@@ -225,7 +225,7 @@ async function measureInitialProfile({ modelName, hostId, hostUrl, depth, reside
     requiredRetainedSamples: minimumRetainedSamples,
     requiredTtftSamples: minimumRetainedSamples,
     requiredFullPhaseSamples: depth === 'full'
-      ? Math.max(5, Number(settings.fullPhaseRepeats) || 5)
+      ? fullPhaseRepeatCount(settings)
       : null,
     fullMaxCoefficientOfVariation: Number(settings.fullMaxCoefficientOfVariation) || 0.12,
     fullMaxRelativeCi95Width: Number(settings.fullMaxRelativeCi95Width) || 0.30,

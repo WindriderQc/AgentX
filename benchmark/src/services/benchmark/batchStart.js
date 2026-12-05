@@ -174,6 +174,7 @@ async function startBatch({
         campaign_kind,
         levels: persistedLevels,
         prompt_ids: explicitPromptIds,
+        prompt_manifest: require('./batchResumeEvidence').promptManifest(selectedPrompts),
         judge_config,
         execution_config: normalizedExecutionConfig,
         depth_config: (depth_config && typeof depth_config === 'object') ? depth_config : null,

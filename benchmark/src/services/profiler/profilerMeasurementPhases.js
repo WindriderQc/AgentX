@@ -1,4 +1,5 @@
 'use strict';
+const { fullPhaseRepeatCount } = require('./profilerQualification');
 
 const hostTestService = require('../hostTestService');
 const { jsonMutationDuration } = require('./profilerMutationObservation');
@@ -95,7 +96,7 @@ function _curveContext(maxVerifiedCtx, pinnedCtx) {
  */
 async function _runThroughputCurve(hostUrl, modelName, maxCtx, settings, notify, { checkpoint = () => {}, claimIdentity = null, signal = null } = {}) {
   const percentages = [10, 25, 50, 75, 90];
-  const minimumSamples = Math.max(5, Number(settings.fullPhaseRepeats) || 5);
+  const minimumSamples = fullPhaseRepeatCount(settings);
   const floorMs = (Number(settings.testTimeoutSec) || 60) * 1000;
   const promptEvalRates = [];
   const results = [];
@@ -176,7 +177,7 @@ async function _runThroughputCurve(hostUrl, modelName, maxCtx, settings, notify,
  */
 async function _runGenerationStability(hostUrl, modelName, numCtx, settings, notify, { checkpoint = () => {}, claimIdentity = null, signal = null } = {}) {
   const targets = [64, 256, 512];
-  const minimumSamples = Math.max(5, Number(settings.fullPhaseRepeats) || 5);
+  const minimumSamples = fullPhaseRepeatCount(settings);
   const results = [];
 
   for (const target of targets) {

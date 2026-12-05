@@ -34,10 +34,10 @@ async function createRunJournal(lease, { hostId, hostUrl, modelName }) {
     'reconciliation.admissionGeneration': proof.generation,
     'reconciliation.ownerId': ownerId, 'reconciliation.ownerEpoch': ownerEpoch,
     'reconciliation.state': { $ne: 'resolved' } };
-  let pending = 0;
   let uncertain = false;
   let sequence = 0;
-  const tickets = new Set();
+  const tickets = new Map();
+  let tail = Promise.resolve();
   let cancellation = null;
   let deadlineUnproven = null;
   // The first UNKNOWN outcome stops the run: every later request would be
@@ -55,14 +55,27 @@ async function createRunJournal(lease, { hostId, hostUrl, modelName }) {
     if (result.matchedCount !== 1) throw journalError('Profiler journal writer epoch was replaced');
     if (requireLease) lease.assertActive();
   }
+  function ordered(operation) {
+    const result = tail.then(operation);
+    tail = result.catch(() => {});
+    return result;
+  }
+  async function settleTicket(ticket, fields = {}, requireLease = true) {
+    const remaining = tickets.size - 1;
+    const terminal = remaining === 0 && !uncertain;
+    await update({ pendingRequests: remaining, serverTerminalObserved: terminal,
+      serverTerminalAt: terminal ? new Date() : null, ownerClaimedAt: new Date(),
+      ...(!uncertain && { reason: terminal ? null : 'Runtime request dispatched; terminal receipt pending' }),
+      ...fields }, requireLease);
+    tickets.delete(ticket);
+    cancellation?.settle(ticket);
+  }
   // An operator cancel aborted the pending request: it becomes terminal only
   // with the runtime's stop proof, otherwise it stays UNKNOWN as before.
-  async function settleCancelAbort(error) {
-    const result = await cancellation.resolveAbort();
+  async function settleCancelAbort(ticket, error) {
+    const result = await cancellation.resolveAbort(ticket);
     if (result.proven) {
-      await update({ pendingRequests: 0, serverTerminalObserved: true, serverTerminalAt: new Date(),
-        cancelAbort: { proven: true, receipt: result.receipt }, ownerClaimedAt: new Date(), reason: null }, false);
-      tickets.clear(); pending = 0;
+      await settleTicket(ticket, { cancelAbort: { proven: true, receipt: result.receipt } }, false);
       error.cancelAbortReceipt = result.receipt;
       return;
     }
@@ -75,11 +88,9 @@ async function createRunJournal(lease, { hostId, hostUrl, modelName }) {
   // measured timeout) only with the same stop proof, otherwise UNKNOWN.
   async function settleDeadlineAbort(ticket, error) {
     await update({ reason: 'Request deadline expired; aborted, awaiting runtime stop proof' }, false);
-    const result = await cancellation.resolveAbort();
+    const result = await cancellation.resolveAbort(ticket);
     if (result.proven) {
-      await update({ pendingRequests: 0, serverTerminalObserved: true, serverTerminalAt: new Date(),
-        deadlineAbort: { proven: true, receipt: result.receipt }, ownerClaimedAt: new Date(), reason: null }, false);
-      tickets.delete(ticket); pending = 0;
+      await settleTicket(ticket, { deadlineAbort: { proven: true, receipt: result.receipt } }, false);
       error.stopProof = result.receipt;
       error.message = `${error.message}; Ollama confirmed the request stopped (${result.receipt.outcome})`;
       return;
@@ -99,7 +110,7 @@ async function createRunJournal(lease, { hostId, hostUrl, modelName }) {
       async assertSettled() {
         lease.assertActive();
         cancellation?.assertNotCancelled();
-        if (uncertain || pending) throw journalError('A Full stage still has an outstanding request');
+        if (uncertain || tickets.size) throw journalError('A Full stage still has an outstanding request');
         const current = await HostProfile.exists({ ...filter, 'reconciliation.pendingRequests': 0,
           'reconciliation.serverTerminalObserved': true }).setOptions({ signal: lease.signal });
         if (!current) throw journalError('Full stage writer or terminal receipt changed');
@@ -109,38 +120,47 @@ async function createRunJournal(lease, { hostId, hostUrl, modelName }) {
     hostId,
     heartbeat: () => update({ ownerClaimedAt: new Date() }),
     async beforeMutation(request = null) {
-      cancellation?.assertNotCancelled();
-      if (uncertain || pending) throw journalError('Prior profiler request has no terminal receipt', 'PROFILER_MUTATION_OUTCOME_UNKNOWN');
       await lease.assertDispatchActive();
-      const ticket = ++sequence;
-      await update({ state: 'mutating', pendingRequests: 1, serverTerminalObserved: false,
-        serverTerminalAt: null, ownerClaimedAt: new Date(), reason: 'Runtime request dispatched; terminal receipt pending' });
-      pending = 1; tickets.add(ticket);
-      cancellation?.track(ticket, request);
-      return ticket;
+      return ordered(async () => {
+        cancellation?.assertNotCancelled();
+        const peer = tickets.values().next().value;
+        const explicitPair = tickets.size === 1 && request?.pair && request.pair === peer?.pair
+          && (request.hostUrl !== peer.hostUrl || request.model !== peer.model);
+        if (uncertain || (tickets.size && !explicitPair)) {
+          throw journalError('Prior profiler request has no terminal receipt', 'PROFILER_MUTATION_OUTCOME_UNKNOWN');
+        }
+        const ticket = ++sequence;
+        await update({ state: 'mutating', pendingRequests: tickets.size + 1, serverTerminalObserved: false,
+          serverTerminalAt: null, ownerClaimedAt: new Date(), reason: 'Runtime request dispatched; terminal receipt pending' });
+        tickets.set(ticket, request);
+        cancellation?.track(ticket, request);
+        return ticket;
+      });
     },
     requestControl: ticket => cancellation?.requestControl(ticket) ?? null,
-    async completeMutation(ticket) {
-      if (!tickets.has(ticket) || uncertain) throw journalError('Profiler terminal receipt does not match the pending request');
-      await update({ pendingRequests: 0, serverTerminalObserved: true, serverTerminalAt: new Date(),
-        ownerClaimedAt: new Date(), reason: null });
-      tickets.delete(ticket); pending = 0;
-      cancellation?.settle(ticket);
+    completeMutation(ticket) {
+      return ordered(async () => {
+        if (!tickets.has(ticket)) throw journalError('Profiler terminal receipt does not match the pending request');
+        await settleTicket(ticket);
+      });
     },
-    async unknownMutation(ticket, error) {
-      cancellation?.disarm(ticket);
-      if (!uncertain && error?.deadlineAbort === true && tickets.has(ticket) && cancellation?.isExpiredTicket(ticket)) {
-        await settleDeadlineAbort(ticket, error);
-        return;
-      }
-      if (!uncertain && error?.code === 'PROFILE_CANCELLED' && cancellation?.isAbortedTicket(ticket)) {
-        await update({ reason: 'Profile cancel aborted the request; awaiting runtime stop proof' }, false);
-        return;
-      }
-      uncertain = true;
-      stopRun(error);
-      await update({ state: 'unknown', serverTerminalObserved: false,
-        reason: error?.code || 'Profiler request terminality unknown' }, false);
+    unknownMutation(ticket, error) {
+      return ordered(async () => {
+        cancellation?.disarm(ticket);
+        if (!uncertain && error?.deadlineAbort === true && tickets.has(ticket) && cancellation?.isExpiredTicket(ticket)) {
+          await settleDeadlineAbort(ticket, error);
+          return;
+        }
+        if (!uncertain && error?.code === 'PROFILE_CANCELLED' && cancellation?.isAbortedTicket(ticket)) {
+          await update({ reason: 'Profile cancel aborted the request; awaiting runtime stop proof' }, false);
+          await settleCancelAbort(ticket, error);
+          return;
+        }
+        uncertain = true;
+        stopRun(error);
+        await update({ state: 'unknown', serverTerminalObserved: false,
+          reason: error?.code || 'Profiler request terminality unknown' }, false);
+      });
     },
     async run(operation, modelName, { cancellation: runCancellation = null } = {}) {
       // Without an operator cancel the run still owns its request deadlines.
@@ -149,7 +169,7 @@ async function createRunJournal(lease, { hostId, hostUrl, modelName }) {
         await update({ model: modelName, ownerClaimedAt: new Date() });
         // The operation may combine this signal with its own to stop at the first UNKNOWN.
         const result = await withMutationJournal(journal, () => operation(cancellation.signal));
-        if (pending || uncertain) throw journalError('Profiler request terminality remains unknown', 'PROFILER_MUTATION_OUTCOME_UNKNOWN');
+        if (tickets.size || uncertain) throw journalError('Profiler request terminality remains unknown', 'PROFILER_MUTATION_OUTCOME_UNKNOWN');
         await update({ state: 'pending_reconciliation', reason: 'Profile requests settled; exact host restoration pending' });
         return result;
       } catch (cause) {
@@ -161,10 +181,7 @@ async function createRunJournal(lease, { hostId, hostUrl, modelName }) {
           error.deadlineStopUnproven = true;
           error.message = `${error.message}: a request deadline expired and Ollama did not confirm the aborted request stopped (${deadlineUnproven}). It stays UNKNOWN until a runtime restart attestation`;
         }
-        if (pending && !uncertain && [...tickets].some(ticket => cancellation?.isAbortedTicket(ticket))) {
-          await settleCancelAbort(error).catch(() => { uncertain = true; });
-        }
-        if (pending || uncertain || error.retainAdmission || lease.signal.aborted) {
+        if (tickets.size || uncertain || error.retainAdmission || lease.signal.aborted) {
           uncertain = true;
           await update({ state: 'unknown', serverTerminalObserved: false,
             reason: error.cancelStopUnproven ? 'PROFILE_CANCEL_STOP_UNPROVEN'
@@ -178,7 +195,7 @@ async function createRunJournal(lease, { hostId, hostUrl, modelName }) {
       }
     },
     async beforeWorkloadRelease(result) {
-      if (pending || uncertain || result.failed) throw journalError('Profiler cannot release before exact restoration');
+      if (tickets.size || uncertain || result.failed) throw journalError('Profiler cannot release before exact restoration');
       await update({ state: 'verified', reason: null, releaseReceipt: result, lastObservedAt: new Date() });
     },
     afterWorkloadRelease: releaseReceipt => update({ state: 'resolved', reason: null, resolvedAt: new Date(),

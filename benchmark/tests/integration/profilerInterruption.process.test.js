@@ -32,6 +32,7 @@ const mongoose = require('mongoose');
 const { MongoMemoryServer } = require('mongodb-memory-server');
 const HostProfile = require('../../models/HostProfile');
 const recovery = require('../../src/services/profiler/profilerProjectionRecovery');
+const StageCheckpoint = require('../../models/ProfilerStageCheckpoint');
 
 const fixture = path.join(__dirname, '../fixtures/profilerJournal.child.js');
 const OLLAMA_PORT = Number(process.env.PROFILER_INTERRUPTION_OLLAMA_PORT || 3243);
@@ -136,6 +137,20 @@ test('death after the journal but before dispatch restores once without inventin
   expect(peers.generate).toBe(0);
   expect(mockCore.calls.filter(call => call === 'release')).toHaveLength(1);
 }, 30000);
+
+test('after a writer is killed mid-matrix, a fresh admission dispatches only the unfinished cell', async () => {
+  await StageCheckpoint.deleteMany({});
+  expect((await runWriterUntilKilled('between-matrix-cells')).signal).toBe('SIGKILL');
+  expect(peers.generate).toBe(1);
+  expect((await read()).reconciliation).toMatchObject({ pendingRequests: 0, serverTerminalObserved: true });
+  await ageDeadOwner();
+  expect(await sweep()).toMatchObject({ recovered: 1 });
+  expect((await runWriterUntilKilled('resume-matrix')).signal).toBe('SIGKILL');
+  expect(peers.generate).toBe(2);
+  expect((await StageCheckpoint.findOne({ hostId: 'fixture' }).lean()).cells).toMatchObject({
+    p512d64: { workloadId: 'profile-v8' }, p512d256: { workloadId: 'profile-v9' }
+  });
+}, 60000);
 
 test('death after dispatch with the response lost keeps the operator quarantine and never replays', async () => {
   await runWriterUntilKilled('after-dispatch');

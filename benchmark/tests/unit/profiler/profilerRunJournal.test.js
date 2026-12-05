@@ -21,6 +21,7 @@ beforeAll(async () => {
 afterAll(async () => { await mongoose.disconnect(); await mongo?.stop(); });
 const { createRunJournal } = require('../../../src/services/profiler/profilerRunJournal');
 const { observeJsonMutation, beginResponseMutation, completeResponseMutation } = require('../../../src/services/profiler/profilerMutationObservation');
+const { withConcurrentMutations } = require('../../../src/services/profiler/profilerMutationObservation');
 const core = require('../../../src/clients/coreApiClient');
 const recovery = require('../../../src/services/profiler/profilerProjectionRecovery');
 const host = { hostId: 'fixture', hostUrl: 'http://fixture:11434', modelName: 'fixture:1' };
@@ -63,6 +64,30 @@ test('stream response headers do not settle a mutation; only its decoded termina
     await completeResponseMutation(response);
     expect((await read()).reconciliation.serverTerminalObserved).toBe(true);
   });
+});
+test('both requests of a concurrency pair keep their own pending receipt until settled', async () => {
+  const journal = await createRunJournal(lease(), host);
+  await journal.run(() => withConcurrentMutations(async () => {
+    const ready = [Promise.withResolvers(), Promise.withResolvers()];
+    const gates = [Promise.withResolvers(), Promise.withResolvers()];
+    const replies = ready.map((entry, index) => observeJsonMutation(async control => {
+      entry.resolve(control);
+      await gates[index].promise;
+      return { done: true };
+    }, { model: `fixture:${index}`, timeoutMs: 60000 }));
+    try {
+      const controls = await Promise.all(ready.map(entry => entry.promise));
+      expect(controls[0].signal).not.toBe(controls[1].signal);
+      expect((await read()).reconciliation).toMatchObject({ pendingRequests: 2, serverTerminalObserved: false });
+      gates[0].resolve();
+      await replies[0];
+      expect((await read()).reconciliation).toMatchObject({ pendingRequests: 1, serverTerminalObserved: false });
+    } finally {
+      gates.forEach(gate => gate.resolve());
+      await Promise.all(replies);
+    }
+    expect((await read()).reconciliation).toMatchObject({ pendingRequests: 0, serverTerminalObserved: true });
+  }));
 });
 test('process death after dispatch leaves an operator-required journal, never a TTL completion', async () => {
   const journal = await createRunJournal(lease(), host); await journal.beforeMutation();

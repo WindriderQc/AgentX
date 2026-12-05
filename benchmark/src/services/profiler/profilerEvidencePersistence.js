@@ -5,12 +5,13 @@ const crypto = require('crypto');
 const {
   canonicalValue,
   createProfilerAuthorityReceipt,
-  qualifiesForBenchmark
+  qualifiesForBenchmark,
+  verifyProfilerAuthorityReceipt
 } = require('./profilerAuthorityReceipt');
 const modelProfileService = require('./modelProfileService');
 const modelPerformanceProfileService = require('./modelPerformanceProfileService');
 const { identitiesMatch, resolveArtifactIdentity } = require('./artifactIdentityService');
-const { profileQualificationFailures } = require('./profilerQualification');
+const { profileQualificationFailures, profileDepthRank } = require('./profilerQualification');
 const ModelProfile = require('../../../models/ModelProfile');
 const ModelPerformanceProfile = require('../../../models/ModelPerformanceProfile');
 const authorityReconciliation = require('../benchmark/benchmarkAuthorityReconciliation');
@@ -73,6 +74,14 @@ async function persistProfileEvidence({
     const priorReadinessMap = priorProfile?.[paths.readiness] instanceof Map
       ? Object.fromEntries(priorProfile[paths.readiness])
       : (priorProfile?.[paths.readiness] || {});
+    const priorReadiness = priorReadinessMap[hostId];
+    if (priorReadiness?.stale !== true && priorEvidence?.stale !== true
+        && (priorEvidence?.active === true || driverPreparationId)
+        && identitiesMatch(priorReadiness?.artifact, currentArtifact)
+        && profileDepthRank(priorEvidence?.profile?.profileDepth) > profileDepthRank(profileData.profileDepth)
+        && verifyProfilerAuthorityReceipt(priorReadiness, priorEvidence, { modelName, hostId })) {
+      return { retainedEvidenceId: priorEvidence._id, retainedProfileDepth: priorEvidence.profile.profileDepth };
+    }
     const priorThinkingMap = priorProfile?.[paths.thinking] instanceof Map
       ? Object.fromEntries(priorProfile[paths.thinking])
       : (priorProfile?.[paths.thinking] || {});

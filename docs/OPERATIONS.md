@@ -323,6 +323,11 @@ each plan is one file under its `benchmark-batch/` directory.
 
 ### Benchmark batch launch contract
 
+A batch freezes the selected prompt IDs, order and execution/scoring inputs
+at launch. Resume verifies this plan before taking admission and derives
+settled cells from saved results, even if a crash left the progress counter or
+checkpoint behind. It queues pending judging again for saved answers.
+
 `POST /api/benchmark/batch` (route `benchmark/routes/benchmark/coreBatchLaunch.js`)
 starts a batch. The Benchmark page and the batch action both use it.
 

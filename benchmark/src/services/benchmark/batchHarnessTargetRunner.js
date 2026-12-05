@@ -8,6 +8,7 @@ const { buildPromptHints, seedForRepeat } = require('./config');
 const { persistSuccessfulResult, persistFailedResult } = require('./batchResultPersistence');
 const { loadRepoTasks } = require('../qualification/repoTaskFixtures');
 const { executionHost } = require('../../../../shared/benchmarkTargetContract');
+const { harnessPairKey } = require('./resumeRevalidation');
 const { executeHarnessTarget, resolveHarnessTarget } = require('./harnessBrokerClient');
 const { registerActiveBatchController, wasControllerStoppedByUser } = require('./batchRequestRegistry');
 
@@ -29,6 +30,7 @@ function createHarnessTargetRunner(context) {
             claimIdentityFor,
             hasLocalHarness,
             completedPairs,
+            usePromptIds,
             executionState,
             resolveJudgeTargetForHost,
             enqueueJudgeTask,
@@ -51,7 +53,7 @@ function createHarnessTargetRunner(context) {
             for (const prompt of prompts) {
                 const repeatGroupId = `${batchId}:${target.id}:${prompt.name || prompt._id}`;
                 for (let repeatIndex = 0; repeatIndex < repeats; repeatIndex++) {
-                    const pairKey = `${target.id}::${prompt.name}::r${repeatIndex}`;
+                    const pairKey = harnessPairKey(target.id, prompt, repeatIndex, usePromptIds);
                     if (completedPairs.has(pairKey)) continue;
                     if (await shouldStopBatch(target.model, { force: true })) {
                         return { stopped: true, cancelled: batchCancellationController.signal.aborted };

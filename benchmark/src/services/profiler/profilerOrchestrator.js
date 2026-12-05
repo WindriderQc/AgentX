@@ -63,8 +63,10 @@ async function profile(modelName, hostId, hostUrl, depth = 'standard', {
   claimIdentity,
   driverPreparationId,
   signal,
+  afterCheckpoint,
   // Other endpoints of this machine that the Core reservation covers.
-  siblingEndpoints = []
+  siblingEndpoints = [],
+  runOnSibling
 } = {}) {
   const notify = typeof onProgress === 'function' ? onProgress : () => {};
   const checkpoint = typeof assertClaimActive === 'function' ? assertClaimActive : () => {};
@@ -88,7 +90,14 @@ async function profile(modelName, hostId, hostUrl, depth = 'standard', {
   }
   const artifact = await resolveArtifactIdentity(modelName, hostId, hostUrl, { refresh: true, ...(driverPreparationId && { driverPreparationId }) });
   const settings = await settingsService.getAll();
-  const stages = await openStageCheckpoint({ depth, artifact, settings, residents, siblingEndpoints, notify });
+  const stages = await openStageCheckpoint({ depth, artifact, settings, residents, siblingEndpoints, notify, afterCheckpoint });
+  function result(profileData, evidence) {
+    if (evidence?.retainedEvidenceId) {
+      notify('saved', { message: `Measurement complete — existing ${evidence.retainedProfileDepth} profile retained` });
+    }
+    return { modelName, hostId, artifact, evidenceId: evidence?._id || null, profile: profileData,
+      ...(evidence?.retainedEvidenceId && { retainedEvidenceId: evidence.retainedEvidenceId, retainedProfileDepth: evidence.retainedProfileDepth }) };
+  }
   const { profileData, previousCtx, hardwareSnapshots } = await stages.measure('throughput', () => measureInitialProfile({
     modelName, hostId, hostUrl, depth, residentCtx, settings, checkpoint, notify, claimIdentity, signal
   }));
@@ -100,7 +109,7 @@ async function profile(modelName, hostId, hostUrl, depth = 'standard', {
     const evidence = await persistProfileEvidence({
       modelName, hostId, hostUrl, artifact, profileData, claimIdentity, assertClaimActive: checkpoint, signal
     });
-    return { modelName, hostId, artifact, evidenceId: evidence?._id || null, profile: profileData };
+    return result(profileData, evidence);
   }
 
   // --- standard: add context probe ---
@@ -203,7 +212,7 @@ async function profile(modelName, hostId, hostUrl, depth = 'standard', {
       modelName, hostId, hostUrl, artifact, profileData, claimIdentity, assertClaimActive: checkpoint, signal
     });
     notify('saved', { message: `Profile saved for exact artifact ${modelName}` });
-    return { modelName, hostId, artifact, evidenceId: evidence?._id || null, profile: profileData };
+    return result(profileData, evidence);
   }
 
   // --- full: add throughputCurve + generationStability + loadTiming ---
@@ -228,7 +237,7 @@ async function profile(modelName, hostId, hostUrl, depth = 'standard', {
     timeoutMs: require('../probePlacement').residencyTimeoutMs(hostUrl, Math.max(120000, (Number(settings.testTimeoutSec) || 60) * 1000)),
     assertClaimActive: checkpoint,
     signal,
-    repeats: Math.max(5, Number(settings.fullPhaseRepeats) || 5),
+    repeats: profileData.requiredFullPhaseSamples,
     captureTelemetry: ({ prefillTokens, decodeTokens, repeat }) => _captureHardwareSnapshot(
       hostId,
       `matrix_${prefillTokens}p_${decodeTokens}d_r${repeat}`,
@@ -284,13 +293,14 @@ async function profile(modelName, hostId, hostUrl, depth = 'standard', {
       timeoutMs: timeoutFor(hostUrl),
       timeoutFor,
       siblingEndpoints,
+      runOnSibling,
       signal,
       checkpoint,
       onProgress: ({ index, total, pair }) => notify('concurrency', {
         message: `Concurrency ${index}/${total} with ${pair.model}${pair.endpoint === 'sibling' ? ' (other endpoint)' : ''}: ${pair.status === 'measured'
           ? `${pair.selfSlowdownPct}% slower together` : pair.status}`,
       }),
-    }));
+    }), () => siblingEndpoints.length === 0);
   }
   notify('load_timing', { message: 'Measuring cold and hot load timing…' });
   profileData.loadTiming = await stages.measure('load_timing', () => _runLoadTiming(hostUrl, modelName, {
@@ -307,6 +317,10 @@ async function profile(modelName, hostId, hostUrl, depth = 'standard', {
   }
 
   const history = stages.summary();
+  if (history && profileData.prefillDecodeMatrix?.cells?.some(cell => cell.status === 'error')) {
+    throw Object.assign(new Error('Full profile has unfinished matrix cells. Saved measurements can resume after runtime release.'),
+      { code: 'PROFILER_MATRIX_INCOMPLETE' });
+  }
   if (history) profileData.stageHistory = history;
   notify('saving', { message: 'Saving profile to database…' });
   checkpoint();
@@ -315,7 +329,7 @@ async function profile(modelName, hostId, hostUrl, depth = 'standard', {
   });
   await stages.finish();
   notify('saved', { message: `Profile saved for exact artifact ${modelName}` });
-  return { modelName, hostId, artifact, evidenceId: evidence?._id || null, profile: profileData };
+  return result(profileData, evidence);
 }
 
 async function preflight(batchConfig) {
