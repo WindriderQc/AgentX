@@ -80,7 +80,7 @@
       role('owner').textContent = prefs.owner;
       const space = ['personal','family'].includes(scope);
       // Opened from a conversation, listening and interruption live in its Settings panel.
-      role('wake').hidden = !space || embedded; role('links').hidden = scope !== 'family'; role('interrupt').hidden = !space || embedded; role('spaceSettings').hidden = !space || !embedded;
+      role('wake').hidden = !space || embedded; role('links').hidden = scope !== 'family'; role('interrupt').hidden = scope === 'playground' ? false : !space || embedded; role('spaceSettings').hidden = !space || !embedded;
     }
     function showTab(value) {
       const selected = Object.hasOwn(tabs, value) ? value : 'microphone'; state.tab = selected;
@@ -257,14 +257,15 @@
     }, refresh };
   }
   async function open(options) {
-    const dialog = document.createElement('dialog'); dialog.className = 'voice-workshop-dialog'; dialog.setAttribute('aria-label', 'Atelier vocal');
+    // Docked: a non-modal sheet, so the page beside it (Playground's chat) stays usable.
+    const dialog = document.createElement('dialog'); dialog.className = 'voice-workshop-dialog' + (options.docked ? ' is-docked' : ''); dialog.setAttribute('aria-label', 'Atelier vocal');
     document.body.append(dialog); const host = document.createElement('div'); dialog.append(host);
     let mounted; const life = new AbortController();
     const close = () => dialog.close();
     dialog.addEventListener('close', () => { life.abort(); mounted?.destroy(); options.conversation?.reviewSpeech?.abort(); dialog.remove(); }, { once:true });
-    dialog.showModal(); mounted = await mount({ ...options, host, signal:life.signal, onClose:close });
+    if (options.docked) dialog.show(); else dialog.showModal(); mounted = await mount({ ...options, host, signal:life.signal, onClose:close });
     if (!dialog.open) mounted.destroy();
-    return mounted;
+    return mounted && Object.assign(mounted, { dialog, close });
   }
   root.AgentXVoiceWorkshop = { mount, open };
 })(window);

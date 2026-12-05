@@ -430,8 +430,11 @@ Instance configuration, data and deployment receipts remain outside Git.
   [agents and voice](AGENTS_AND_VOICE.md). Workshop → Voice workshop centralizes
   explicit STT/TTS tests, bounded replay, advanced listening preferences and device
   acceptance. Conversation pages keep daily controls and open the same diagnostic
-  component on their current loop. Test results and physical acceptance remain
-  distinct.
+  component on their current loop. Playground's Voice button speaks over the
+  ordinary Playground turn with its selected model, host and persona, keeps no
+  audio and docks the workshop's live flow beside the chat
+  ([Playground voice](AGENTS_AND_VOICE.md#playground-voice)). Test results and
+  physical acceptance remain distinct.
 - **Personalities.** Household versions personalities separately from modes and
   binds them to agents on the server. An adult-authorized session can switch its
   personality between turns while keeping its agent and permissions. Turns

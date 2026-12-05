@@ -159,6 +159,12 @@
 .voice-workshop #conversationWorkflow { position:static; max-height:none; overflow:visible; margin-top:20px; }
 .voice-workshop-dialog { width:min(1240px,97vw); max-height:94dvh; padding:0; border:1px solid #3c626a; border-radius:22px; background:#091a24; color:#e5f3f2; box-shadow:0 35px 120px #0008; }
 .voice-workshop-dialog::backdrop { background:#020b12bd; backdrop-filter:blur(7px); }
+.voice-workshop-dialog.is-docked { position:fixed; inset:72px 12px auto auto; z-index:1000; margin:0; width:min(820px,calc(100vw - 24px)); max-height:calc(100dvh - 210px); overflow:auto; border-radius:18px; }
+/* Docked beside a conversation: the live flow first, the page identity compact. */
+.is-docked .voice-workshop { padding:16px 18px; }
+.is-docked .vw-heading { margin-bottom:10px; }
+.is-docked .vw-heading h1 { font-size:1.35rem; }
+.is-docked :is(.vw-brandmark,.vw-lede,.vw-context) { display:none; }
 @media(max-width:900px) {
   .vw-context { grid-template-columns:minmax(160px,220px) minmax(0,1fr); gap:12px 22px; }
   .vw-context a { grid-column:1 / -1; margin:0; justify-self:end; }

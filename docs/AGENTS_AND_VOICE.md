@@ -289,7 +289,7 @@ excerpt and retains it for another listen; resuming capture is explicit. Stop
 reading cancels the current TTS preparation or playback. In attached diagnostics,
 the voice control interrupts the conversation's speech while Main work continues.
 Nestor opens that same component on its current conversation; Reading
-opens it on its learning loop. Attached diagnostics keep that loop and its scope,
+opens it on its learning loop; Playground docks it, non-modal, beside its chat. Attached diagnostics keep that loop and its scope,
 so opening them does not request another microphone. Their resume action resumes
 the real conversation. Standalone tests create no business conversation, call no
 brain or tools and perform no warmup on page load. Listening starts explicitly
@@ -303,7 +303,7 @@ request IDs, declared processing times and actual playback receipts remain
 separate from acoustic acceptance; missing phases stay absent.
 
 Capture thresholds and timing preferences live per browser and per personal,
-family or reading scope. Reference values remain unchanged until saved;
+family, reading or Playground scope. Reference values remain unchanged until saved;
 new microphone openings read them. Existing language/voice preference keys keep
 their owners. Nestor presentation preferences are shared by personal and family
 Nestor on that browser, which the workshop discloses. A separate personality
@@ -318,6 +318,23 @@ finds it. The workshop marks it unavailable; saving other settings preserves
 that choice. Capture explains how to reconnect it or deliberately choose and
 save another microphone (including the system default), then Resume. It never
 retries a failed selection with a different microphone automatically.
+
+## Playground voice
+
+Playground's Voice button runs the same browser loop over the ordinary
+Playground turn: the selected routing mode, host, exact model, persona and
+growing history apply unchanged, and the transcribed text and the reply persist
+like typed turns. It is hands-free: the loop detects the end of each sentence
+and listens again after each reply until Pause. Spoken turns are a plain
+model conversation: RAG and web search are off and OpenClaw agents are refused.
+Audio is never kept. Streamed tokens are spoken clause by
+clause; speaking over a reply stops its stream, recorded as a stopped turn.
+Wake words do not apply. The persona's catalog voice speaks unless a
+Playground voice is chosen in the workshop; Playground language, voice,
+interruption and capture choices use their own browser keys and never change
+Nestor's. The button opens the workshop's live flow docked beside the chat, so
+capture, recognition, reply and speech timings are read next to the context
+counter. Voice stays hidden without a secure context or Core's voice scripts.
 
 ## Configuration owners and consumers
 

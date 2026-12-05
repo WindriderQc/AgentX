@@ -5,7 +5,9 @@
   else root.AgentXVoiceSettings = api;
 })(typeof window === 'undefined' ? globalThis : window, function (root) {
   'use strict';
-  const SCOPES = ['personal', 'family', 'reading'];
+  const SCOPES = ['personal', 'family', 'reading', 'playground'];
+  // Playground voice tests own their browser choices; they never change Nestor's.
+  const PLAYGROUND_KEY = 'agentx.playground.voice.v1';
   const DEFAULTS = Object.freeze({ threshold: .015, minimumVoiceMs: 100, endSilenceMs: 1000, interruptionSilenceMs: 250 });
   const LIMITS = Object.freeze({ threshold: [.002, .15], minimumVoiceMs: [40, 400], endSilenceMs: [400, 2000], interruptionSilenceMs: [100, 700] });
   const scope = value => SCOPES.includes(value) ? value : 'personal';
@@ -41,6 +43,11 @@
       return { language, voice: validVoice(voices[language]) ? voices[language] : '', inputDeviceId: inputDevice(context, store), wakeWord: true, interruption: true,
         owner: 'Kids Room et Lecture · ce navigateur', capture: capture(context, store) };
     }
+    if (context === 'playground') {
+      const saved = json(store, PLAYGROUND_KEY), language = preference(saved.language), voices = saved.voices && typeof saved.voices === 'object' ? saved.voices : {};
+      return { language, voice: validVoice(voices[language]) ? voices[language] : '', inputDeviceId: inputDevice(context, store), wakeWord: false,
+        interruption: saved.interruption === true, owner: 'Playground · ce navigateur · essais séparés de Nestor', capture: capture(context, store) };
+    }
     const P = root.PersonaPresentation;
     const prefs = P?.read(store, personas) || json(store, 'household.conversation.preferences.v2');
     const personaId = context === 'family' ? 'nestor' : prefs.personaId || 'nestor';
@@ -65,6 +72,10 @@
       if (patch.voice) voices[language] = patch.voice; else delete voices[language];
       store.setItem('household.reading.voices.v1', JSON.stringify(voices));
       store.setItem('household.reading.language.v1', language);
+    } else if (context === 'playground') {
+      const saved = json(store, PLAYGROUND_KEY), voices = saved.voices && typeof saved.voices === 'object' ? { ...saved.voices } : {};
+      if (patch.voice) voices[language] = patch.voice; else delete voices[language];
+      store.setItem(PLAYGROUND_KEY, JSON.stringify({ language, voices, interruption: patch.interruption === true }));
     } else {
       const P = root.PersonaPresentation;
       if (!P) throw new Error('Nestor preferences are unavailable.');

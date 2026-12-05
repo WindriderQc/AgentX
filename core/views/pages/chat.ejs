@@ -287,6 +287,9 @@
             </details>
             <span class="char-count" id="charCount"></span>
             <button class="ghost small" id="captureScreenBtn" type="button" aria-describedby="captureScreenStatus">Capture screen</button>
+            <button class="ghost small composer-voice" id="voiceBtn" type="button" aria-pressed="false" aria-describedby="voiceStatus" hidden><i class="fas fa-microphone" aria-hidden="true"></i><span>Voice</span></button>
+            <button class="icon-btn" id="voiceFlowBtn" type="button" title="Show or hide the voice flow (STT, reply, TTS timings)" aria-label="Show or hide the voice flow" hidden><i class="fas fa-wave-square" aria-hidden="true"></i></button>
+            <span class="chat-announcements" id="voiceStatus" role="status" aria-live="polite"></span>
             <div class="flex-spacer"></div>
             <button class="primary" id="sendBtn" disabled title="Checking chat readiness">Send</button>
           </div>

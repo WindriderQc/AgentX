@@ -512,6 +512,18 @@ app.get('/api/portal/health', async (_req, res) => {
 // ============================================
 // EJS PAGE ROUTES
 // ============================================
+// Core's browser voice loop and its workshop, for the Playground's spoken turns.
+// The VoiX player relay loads asynchronously so a stopped speech service never
+// delays the chat; it is needed only when a reply is spoken.
+const PLAYGROUND_VOICE_SCRIPTS = [
+  '/js/voice/spoken-time.js', '/js/voice/speech-language.js', '/js/voice/spoken-presentation.js',
+  '/assets/household/persona-presentation.js', '/js/voice/playback-hold.js', '/js/voice/voice-timeline.js',
+  '/js/voice/voice-settings.js', '/js/voice/voice-workshop-session.js', '/js/voice/voice-workshop-view.js',
+  '/js/voice/voice-workshop.js', '/js/voice/voice-capture.js', '/js/voice/voice-recovery.js',
+  '/js/voice/voice-repair.js', '/js/voice/browser-conversation.js', '/js/voice/speech-ladder.js',
+  '/js/chat/playground-voice.js'
+].map(src => `<script src="${src}" defer></script>`).concat('<script src="/api/voix/player.js" async></script>').join('\n');
+
 app.get('/playground', (req, res) => {
   const demo = isDemoProfile(agentxProfile);
   res.render('layouts/main', {
@@ -529,7 +541,8 @@ app.get('/playground', (req, res) => {
       '<link rel="stylesheet" href="/css/playground-cockpit.css">',
       '<link rel="stylesheet" href="/css/cockpit-help.css">',
       demo ? '<link rel="stylesheet" href="/css/demo-profile.css">' : '',
-      '<link rel="stylesheet" href="/css/chat-experience.css">'
+      '<link rel="stylesheet" href="/css/chat-experience.css">',
+      demo ? '' : '<link rel="stylesheet" href="/css/voice-workshop.css?v=2">'
     ].join('\n'),
     footerJs: [
       '<script src="/vendor/marked/18.0.11/marked.umd.js"></script>',
@@ -540,6 +553,7 @@ app.get('/playground', (req, res) => {
       '<script src="/js/chat/chat-model-readiness.js"></script>',
       '<script src="/js/cockpit-help.js"></script>',
       '<script src="/js/playground-cockpit.js"></script>',
+      demo ? '' : PLAYGROUND_VOICE_SCRIPTS,
       '<script type="module" src="/js/chat/chat-main.js"></script>'
     ].join('\n')
   });

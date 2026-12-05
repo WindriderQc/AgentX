@@ -12,6 +12,7 @@ import {
 import {
   isUserRequestedStreamStop, messageIdOf, renderMessage, sanitizeHTML, turnActionForRequest
 } from './chat-message-render.js';
+import { voiceTurnDelta, voiceTurnDone } from './chat-voice-turn.js';
 
 // Rendering and model helpers live in their own modules; importers keep using this one.
 export {
@@ -114,7 +115,9 @@ function buildPayload(
     messages: historyBeforeCurrentTurn(state.history, currentUserMessageId),
     conversationId: state.conversationId,
     attachmentIds: state.history.find(turn => messageIdOf(turn) === currentUserMessageId)?.attachments?.map(file => file.id) || [],
-    ...(turnAction ? { turnAction } : {})
+    ...(turnAction ? { turnAction } : {}),
+    // A spoken Playground turn is a plain model conversation: no RAG or web search.
+    ...(state.voiceTurn ? { useRag: false, enableWebSearch: false } : {})
   };
 }
 
@@ -254,6 +257,7 @@ export async function sendMessageStreamFetch(
     if (eventName === 'token') {
       const data = typeof rawData === 'string' ? safeParseJson(rawData, {}) : rawData;
       fullContent += data.content || '';
+      voiceTurnDelta(state, data.content);
       try {
         contentDiv.innerHTML = sanitizeHTML(marked.parse(fullContent));
       } catch (e) {
@@ -285,6 +289,7 @@ export async function sendMessageStreamFetch(
     }
     if (eventName === 'done') {
       const finalData = typeof rawData === 'string' ? safeParseJson(rawData, {}) : rawData;
+      voiceTurnDone(state, fullContent);
       if (viewChanged()) { doneReceived = true; helpers.loadHistoryList(); return; }
       state.conversationId = finalData.conversationId || state.conversationId;
       const routingInfo = buildRoutingInfo(finalData);
@@ -606,6 +611,7 @@ export async function sendMessage(ctx, turnAction = null) {
     state.conversationId = data.data?.conversationId || state.conversationId;
 
     const responseText = data.data?.message?.content || data.data?.response || data.data?.output || 'No response from Ollama.';
+    voiceTurnDone(state, responseText);
     const routingInfo = buildRoutingInfo(data.data);
     if (routingInfo?.model) state.lastRoutedModel = routingInfo.model;
     const assistantMessage = {
