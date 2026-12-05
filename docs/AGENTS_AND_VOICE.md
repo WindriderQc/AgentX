@@ -212,6 +212,13 @@ the existing Family editor. Forge opens the editor without moving a project
 or creating one. A simple calculation can still use the inline math scene.
 HTTPS frames retain Nestor, Settings and the mic, with an explicit return
 button. The ecosystem accepts the existing play itinerary for named scenes.
+On local Family voice turns, a visible selected card supplies a short screen
+summary. The model can call `family_read_screen` for the selected item, a field
+of the displayed content, or changes since the preceding turn in the same
+conversation. Core binds the card and checks its read receipt. Disabling
+history also disables the comparison. Screen reads are read-only and carry no
+authority to open a page or run an action.
+
 The selected-component context comes from the current, versioned GraphysX
 display observation, not live inventory. ISS passes and network devices keep
 their native source dates. Loading a frame does not prove its scene or data
