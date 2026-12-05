@@ -12,11 +12,12 @@
   'use strict';
   const LIMIT = 32;
   const observations = [
-    ['firstSignalMs', 'End of speech → first sound', 'voice'],
+    ['firstSignalMs', 'End of speech → first estimated reply sound', 'voice'],
     ['firstTextMs', 'Request → first visible text'],
+    ['firstVoiceTextMs', 'Voice request → first reply text delta', 'voice'],
     ['firstNativeMs', 'Model dispatch → first output'],
     ['promptEvalMs', 'Model reads input'],
-    ['sttMs', 'Transcription', 'voice'],
+    ['sttMs', 'Transcription time reported by service', 'voice'],
     ['silenceMs', 'Wait for silence', 'voice'],
     ['sentenceMs', 'First text → first speakable phrase', 'voice'],
     ['ttsMs', 'Synthesis request → audio headers', 'voice'],
@@ -33,7 +34,7 @@
     num_ctx: 'Context window', num_predict: 'Output token limit', seed: 'Seed', stop: 'Stop sequences',
     repeat_penalty: 'Repeat penalty', presence_penalty: 'Presence penalty',
     frequency_penalty: 'Frequency penalty', keep_alive: 'Keep alive',
-    voiceLanguage: 'Voice language', voiceChoice: 'Selected voice', interruption: 'Allow interruption',
+    voiceProfile: 'Voice profile', engine: 'Conversation engine', voiceLanguage: 'Voice language', voiceChoice: 'Selected voice', interruption: 'Allow interruption',
     threshold: 'Microphone threshold', minimumVoiceMs: 'Minimum speech (ms)',
     endSilenceMs: 'End of speech silence (ms)', interruptionSilenceMs: 'Interruption silence (ms)'
   };
@@ -54,7 +55,7 @@
   }
   function optionLabel(row) {
     const channel = row.channel === 'voice' ? 'Voice' : row.channel === 'text' ? 'Text' : 'Turn';
-    return [String(row.sequence) + ' · ' + channel, row.model, row.status === 'failed' || row.status === 'interrupted' ? row.status : null].filter(Boolean).join(' · ');
+    return [String(row.sequence) + ' · ' + channel, row.settings?.voiceProfile, row.model, row.status === 'failed' || row.status === 'interrupted' ? row.status : null].filter(Boolean).join(' · ');
   }
   function valueText(value) {
     if (typeof value === 'boolean') return value ? 'On' : 'Off';
@@ -67,9 +68,11 @@
     const detail = (title, a, b) => ({ title, a: valueText(a), b: valueText(b), difference: missing });
     rows.push(detail('Served model', base?.model, next?.model), detail('Served host', base?.host, next?.host),
       detail('Turn outcome', base?.status, next?.status));
+    const kinds = { conversation_reply: 'Conversation reply', work_acknowledgment: 'Work acknowledgment', guardian_relay: 'Relay reply', automatic_service_notice: 'Automatic service notice' };
+    if (base?.responseKind || next?.responseKind) rows.push(detail('Response type', kinds[base?.responseKind], kinds[next?.responseKind]));
     const optional = {
-      playbackOutcome: 'Playback outcome', effectiveContext: 'Effective context window',
-      cache: 'Prompt cache', ragUsed: 'RAG used', toolsUsed: 'Tools used', toolsStatus: 'Tool evidence'
+      playbackOutcome: 'Playback outcome', sttModel: 'Observed transcription model', ttsProvider: 'Observed speech provider', ttsVoice: 'Observed synthesis voice', recognitionMode: 'Observed recognition mode', effectiveContext: 'Effective context window',
+      cache: 'Prompt cache', toolsOfferedCount: 'Tools offered (count)', toolReceiptsCount: 'Tool receipts (count)', ragUsed: 'RAG used', toolsUsed: 'Tools used', toolsStatus: 'Tool evidence'
     };
     for (const [key, label] of Object.entries(optional)) {
       if ([base, next].some(row => row?.[key] != null)) rows.push(detail(label, base?.[key], next?.[key]));
@@ -139,7 +142,7 @@
       candidate.disabled = single;
       if (last) {
         const voice = last.channel === 'voice', ms = last.metrics[voice ? 'firstSignalMs' : 'firstTextMs'];
-        latest.textContent = finite(ms) ? (voice ? 'First sound ' : 'First text ') + duration(ms) : '';
+        latest.textContent = finite(ms) ? (voice ? 'Est. first sound ' : 'First text ') + duration(ms) : '';
       }
       renderTable();
     }

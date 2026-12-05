@@ -325,8 +325,9 @@ Playground's Voice button runs the same browser loop over the ordinary
 Playground turn: the selected routing mode, host, exact model, persona and
 growing history apply unchanged, and the transcribed text and the reply persist
 like typed turns. It is hands-free: the loop detects the end of each sentence
-and listens again after each reply until Pause. Spoken turns are a plain
-model conversation: RAG and web search are off and OpenClaw agents are refused.
+and listens again after each reply until Pause. Spoken turns use the chat model. RAG and web search default to off. The
+explicit source switch applies the chat controls to speech. A spoken Playground
+turn cannot use an OpenClaw agent.
 Audio is never kept. Streamed tokens are spoken clause by
 clause; speaking over a reply stops its stream, recorded as a stopped turn.
 Wake words do not apply. The persona's catalog voice speaks unless a
@@ -335,6 +336,39 @@ interruption and capture choices use their own browser keys and never change
 Nestor's. The button opens the workshop's live flow docked beside the chat, so
 capture, recognition, reply and speech timings are read next to the context
 counter. Voice stays hidden without a secure context or Core's voice scripts.
+
+### Comparing a spoken follow-up
+
+Open the comparison bench at `/playground#chatBench`. Use Playground to test
+the selected model, instructions and chat sources. To test Family, open
+**Voice profiles**, select **Family conversation** and open the conversation from the bench. Family then handles
+the microphone, session history, context and allowed tools through its own
+routes. Family's normal journal and tool actions apply. Voice settings refer
+to the selected profile on this browser.
+
+Playground, Household conversations and the standalone voice workshop send
+their local STT and streaming TTS requests through the same browser transport.
+The turn keeps the recognition mode and the speech provider or voice when the
+service supplies that evidence. Opening a profile from the bench leaves the
+microphone off. The bench pauses an active Playground microphone before the
+transfer. The two tabs exchange bounded timing, equipment and execution
+metadata for the linked test. Transcripts and tool results stay with their
+conversation. The reply kind identifies acknowledgments and service notices
+so that a short acknowledgment need not count as an answer.
+
+For a repeatable comparison, introduce a fictional name, ask an unrelated
+question, then refer back to the name without repeating it. Check the words
+recognized and the answer along with the delay. Compare equivalent routes,
+model settings, history and tools. A fast reply that loses the reference
+does not pass the conversation check.
+
+The voice loop marks when the speech endpoint was detected and how much
+silence it waited. Its end-of-speech to first reply signal includes that
+silence and the player's estimated output latency. Timings require the
+corresponding browser callbacks. A microphone recording of the speaker is
+needed to verify when the reply was audible in the room. The request-to-text
+measurement helps isolate conversation latency. The STT processing time and
+the wait for TTS response headers identify different parts of the same turn.
 
 ## Configuration owners and consumers
 

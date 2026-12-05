@@ -106,6 +106,11 @@ window.NestorConversation.openAudio = async (_signal,_onError,options={}) => {
   const origin = `http://127.0.0.1:${server.address().port}`;
   browser = await chromium.launch({ headless: true, ...(process.env.AGENTX_BROWSER_EXECUTABLE && { executablePath: process.env.AGENTX_BROWSER_EXECUTABLE }) });
   const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
+  await context.addInitScript(() => {
+    if (!localStorage.getItem('household.conversation.preferences.v2')) {
+      localStorage.setItem('household.conversation.preferences.v2', JSON.stringify({ profiles: { nestor: { language: 'fr' } } }));
+    }
+  });
   await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
   const page = await context.newPage(); page.setDefaultTimeout(10000); page.on('pageerror', error => errors.push(error.message));
   await page.goto(origin + '/fixture');
@@ -224,8 +229,11 @@ window.NestorConversation.openAudio = async (_signal,_onError,options={}) => {
   for (const response of pendingPermissions.splice(0)) response.json({ state: 'granted' });
   await ready(); assert.equal(audioOpens, 6);
   await visible(true); await listening(); assert.equal(audioOpens, 7);
-  await visible(false); await visible(true);
-  assert.equal(await state(), 'paused', 'leaving an active conversation still stops capture');
+  await visible(false);
+  assert.equal(await state(), 'paused', 'a hidden Family conversation releases capture');
+  assert.equal(audioOpens, 7);
+  await visible(true); await listening();
+  assert.equal(audioOpens, 8, 'returning to the armed Family conversation reopens capture once');
   assert.deepEqual(errors,[]);
   const result={ok:true,scope:'family',audioOpens,recognitionRequests,liveModelCalls:0,realDevicePermissions:0,submissions:submissions.length,errors};
   fs.writeFileSync(path.join(output,'result.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));

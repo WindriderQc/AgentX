@@ -235,11 +235,15 @@
             <select id="benchPersona" title="The system prompt this conversation runs with"><option value="default_chat">Default</option></select></label>
           <div class="chat-bench__actions">
             <button class="bench-action" id="benchTune" type="button" aria-haspopup="dialog" aria-controls="configDrawer"><i class="fas fa-sliders" aria-hidden="true"></i> Model settings</button>
+            <button class="bench-action" id="benchProfiles" type="button" aria-haspopup="dialog" aria-controls="benchVoiceProfiles"><i class="fas fa-microphone" aria-hidden="true"></i> Voice profiles</button>
             <button class="bench-action" id="benchCompare" type="button" aria-haspopup="dialog" aria-controls="benchComparison"><i class="fas fa-chart-column" aria-hidden="true"></i> Compare turns</button>
             <output id="benchLatestTiming" class="bench-latest" aria-live="off"></output>
           </div>
         </div>
         <%- include('../partials/playground-comparison') %>
+        <%- include('../partials/playground-voice-profiles') %>
+        <script src="/js/chat/playground-profile-receipt.js" defer></script>
+        <script src="/js/chat/playground-voice-profiles.js" defer></script>
         <% } %>
 
         <div class="chat-command-status">

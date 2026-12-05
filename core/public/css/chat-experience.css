@@ -469,3 +469,12 @@ body[data-agentx-profile="demo"] .chat-command-bar { padding-left: 186px; }
   .bench-comparison__table { font-size: .73rem; }
   .bench-latest { margin-inline-start: 0; }
 }
+
+.bench-profiles { max-width: min(34rem, 92vw); }
+.bench-profiles > label { display: block; margin-bottom: .4rem; font-weight: 600; }
+.bench-profiles > select { width: 100%; }
+.bench-profiles dl { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: .45rem 1rem; }
+.bench-profiles dd { margin: 0; overflow-wrap: anywhere; }
+.bench-profile-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; }
+.bench-profile-actions a, .bench-profile-actions button { min-height: 2.5rem; display: inline-flex; align-items: center; }
+.bench-profile-actions [hidden] { display: none; }

@@ -5,23 +5,13 @@
     fetchImpl = root.fetch.bind(root), openAudio = root.AgentXVoice.openAudio }) {
     let latest = null, lastSpeech = null, stopped = false;
     const aborts = new Set();
-    async function transcribe(blob, lang, signal) {
-      const body = new FormData(); body.append('file', blob, 'voice-test.wav'); body.append('language', root.NestorSpeech.transcriptionLanguage(lang));
-      const response = await fetchImpl('/api/voix/transcribe',
-        { method: 'POST', credentials: 'same-origin', body, signal });
-      const payload = await response.json().catch(() => ({}));
-      if (signal.aborted) throw new DOMException('Cancelled', 'AbortError');
-      if (!response.ok || payload.ok === false) throw Object.assign(new Error(payload.message || payload.error || `Recognition failed (${response.status}).`),
-        { status: response.status, retryAfter: response.headers.get('Retry-After') });
-      const value = payload.data || payload, upstream = response.headers.get('X-Voix-Upstream');
-      return { ...value, ...(['primary','fallback'].includes(upstream) ? { usedUpstream:upstream } : {}) };
-    }
+    const transport = root.AgentXVoiceTransport.create({ env: root, fetchImpl });
     const session = new root.AgentXVoice.Conversation({
       holdingDelayMs: null,
       openAudio: (signal, failed, options) => openAudio(signal, failed, { ...options, captureScope: scope, capture: capture(), inputDeviceId: preferences().inputDeviceId || '' }),
       createSession: async () => ({ surface: 'voice-workshop', testOnly: true }),
       async transcribe(blob, lang, signal) {
-        const response = await transcribe(blob, lang, signal); latest = response;
+        const response = await transport.transcribe(blob, lang, signal); latest = response;
         result(response); return response;
       },
       // Diagnostic turns never dispatch a business request or write a conversation.
@@ -29,15 +19,11 @@
       timings: async (_session, _turn, values) => timing(values),
     }, changed);
     const ladder = root.AgentXSpeechLadder.createSpeechLadder({
-      async request({ text, language, choice }, signal) {
-        return fetchImpl('/api/voix/synthesize/stream', {
-          method: 'POST', credentials: 'same-origin', signal, headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text, language, tts_provider: choice.provider, voice: choice.voice || '' }) });
-      },
+      request: transport.requestSpeech,
       deviceVoice: () => Boolean(root.speechSynthesis),
       unavailable: 'Speech is unavailable for this choice. The complete text remains visible.'
     });
-    const speech = root.VoixAudio?.Speech ? new root.VoixAudio.Speech({ retryUnplayed: true, playBrowser: root.AgentXVoice.speakWithBrowser, onReceipt: receipt, onMetrics: timing, onScheduled: scheduled }) : { cancel() {}, async speak() { throw new Error('The speech player is unavailable. Reload the workshop after restoring the voice service.'); } };
+    const speech = root.VoixAudio?.Speech ? new root.VoixAudio.Speech({ retryUnplayed: true, playBrowser: root.AgentXVoice.speakWithBrowser, onReceipt: value => { lastSpeech = value; receipt(value); }, onMetrics: timing, onScheduled: scheduled }) : { cancel() {}, async speak() { throw new Error('The speech player is unavailable. Reload the workshop after restoring the voice service.'); } };
     function clip() {
       const info = session.audio?.reviewStatus();
       return info?.id && info.expiresAt > Date.now() ? info : null;
@@ -65,7 +51,7 @@
           const rows = [];
           for (const lang of [language(), otherLanguage]) {
             if (stopped || abort.signal.aborted || clip()?.id !== info.id) throw new DOMException('Excerpt expired or replaced', 'AbortError');
-            const start = root.performance.now(), value = await transcribe(blob, lang, abort.signal);
+            const start = root.performance.now(), value = await transport.transcribe(blob, lang, abort.signal);
             rows.push({ language: lang, result: value, elapsedMs: Math.round(root.performance.now() - start) });
           }
           return { excerptId: info.id, seconds: info.seconds, rawCapture: true, rows };
@@ -76,8 +62,9 @@
         if (!segments.some(segment => segment.trim())) throw new Error('Ajoutez du texte à lire avant de lancer cet essai.');
         session.stop(true); // One microphone owner; the TTS test does not hear itself.
         lastSpeech = null;
-        const profile = preferences(), choices = choice ? [choice]
-          : root.PersonaPresentation.speechChoices(persona(), speechLanguage, { selections: speechLanguage === language() && profile.voice ? { [speechLanguage]: profile.voice } : {} });
+        const profile = preferences(), selections = { ...profile.selections };
+        if (speechLanguage === language()) selections[speechLanguage] = profile.voice;
+        const choices = choice ? [choice] : root.PersonaPresentation.speechChoices(persona(), speechLanguage, { selections });
         await speech.speak((signal, segment, after) => ladder.speak({ text: segment, language: speechLanguage, choices, after }, signal),
           { segments });
         return lastSpeech;

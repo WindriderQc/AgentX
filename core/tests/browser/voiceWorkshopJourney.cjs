@@ -84,7 +84,7 @@ assert.equal(await page.locator('[data-action="stopReplay"]').isDisabled(), true
 await page.locator('[data-action="stopReplay"]').dispatchEvent('click');
 assert.equal(await page.evaluate(() => attachedControl.interruptions.length), 0, 'replay Stop cannot interrupt the conversation');
 await page.locator('[data-action="stopSpeech"]').click();
-assert.deepEqual(await page.evaluate(() => attachedControl.interruptions), [{stop:true}]);
+assert.deepEqual(await page.evaluate(() => attachedControl.interruptions), [{stop:true,source:'button'}]);
 assert.equal(await page.evaluate(() => attachedControl.stops), 0, 'cutting speech never pauses the session');
 assert.equal(await page.locator('[data-action="stopSpeech"]').isDisabled(), true);
 await page.evaluate(() => { attachedControl.state = 'thinking'; attachedControl.activeTurn = { speech: new AbortController() }; attachedWorkshop.refresh(); });

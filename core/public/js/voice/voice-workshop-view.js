@@ -21,12 +21,12 @@
     pause: '<path d="M8 5v14M16 5v14"/>',
   };
   const icon = id => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${shapes[id] || shapes.microphone}</svg>`;
-  function template(scope, embedded) {
+  function template(scope, embedded, closable = embedded) {
     const section = (index, title, caption, symbol) => `<div class="vw-section-heading"><span class="vw-section-icon">${icon(symbol)}</span><div><p class="vw-eyebrow">${index}</p><h2>${title}</h2><p class="muted">${caption}</p></div></div>`;
     return `<section class="voice-workshop" lang="fr" aria-label="Atelier vocal">
       <header class="vw-heading">
         <div class="vw-identity"><span class="vw-brandmark">${icon('microphone')}</span><div><p class="vw-eyebrow">Atelier / Voix</p><h1>${embedded ? 'Diagnostic vocal' : 'Atelier vocal'}</h1><p class="vw-lede">Écouter. Comprendre. Ajuster.</p></div></div>
-        <div class="vw-heading-actions"><span class="vw-live-badge" data-role="liveBadge">Micro éteint</span>${embedded ? '<button type="button" data-action="close" class="vw-close">Fermer</button>' : ''}</div>
+        <div class="vw-heading-actions"><span class="vw-live-badge" data-role="liveBadge">Micro éteint</span>${closable ? '<button type="button" data-action="close" class="vw-close">Fermer</button>' : ''}</div>
       </header>
       <div class="vw-context">
         <label><span class="vw-eyebrow">Parcours</span><select data-field="scope" ${embedded ? 'disabled' : ''}>${Object.entries(names).map(([id, name]) => `<option value="${id}" ${id === scope ? 'selected' : ''}>${name}</option>`).join('')}</select></label>
@@ -65,7 +65,7 @@
           <div class="vw-presets" aria-label="Textes d’essai"><button type="button" data-preset="natural">Phrase naturelle</button><button type="button" data-preset="numbers">Nombres et pauses</button><button type="button" data-preset="english">English</button></div>
           <div class="vw-form-pair"><label>Langue<select data-field="testLanguage"><option value="fr">Français</option><option value="en">English</option></select></label><label>Voix pour cet essai<select data-field="testVoice"><option value="">Voix effective du parcours</option></select></label></div>
           <label>Texte à lire<textarea rows="5" maxlength="12000" data-field="speechText" lang="fr-CA">Bonjour ! Prenons le temps de vérifier les mots, les nombres et les pauses.</textarea></label><p class="vw-footnote">Texte d’essai : jusqu’à 12 000 caractères. Un brouillon par langue, conservé tant que l’atelier est ouvert.</p>
-          <div class="vw-actions"><button type="button" class="vw-speak" data-action="speak" ${embedded ? 'disabled' : ''}>${icon('play')}<span>Lire le texte complet</span></button><button type="button" class="vw-stop" data-action="stopSpeech" disabled>${icon('stop')}<span>${embedded ? 'Couper la voix' : 'Arrêter la lecture'}</span></button></div>
+          <div class="vw-actions"><button type="button" class="vw-speak" data-action="speak" ${embedded ? 'disabled' : ''}>${icon('play')}<span>Lire le texte complet</span></button><button type="button" class="vw-stop" data-action="stopSpeech" disabled>${icon('stop')}<span>${embedded ? 'Arrêter la réponse' : 'Arrêter la lecture'}</span></button></div>
           ${embedded ? '<p class="vw-mode-note">Ouvrez l’atelier complet pour un essai de synthèse avec le micro de conversation fermé.</p>' : ''}
         </div>
         <div class="vw-card vw-voice-result"><span class="vw-speaker-emblem">${icon('speech')}</span><p class="vw-eyebrow">Le retour du lecteur</p><h2 data-role="speechState">À vous d’écouter.</h2><p class="muted" data-role="speechDetail">La voix reçue et ses mesures apparaîtront ici.</p><details class="vw-inspector"><summary>Reçu et mesures de lecture</summary><dl data-role="speechReceipt"></dl><p class="vw-footnote">Une programmation audio ne prouve pas le premier son entendu. Voix demandée, voix reçue et secours restent distincts.</p></details></div>

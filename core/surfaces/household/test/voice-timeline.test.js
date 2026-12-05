@@ -465,3 +465,21 @@ test('the boundary accepts only known bounded evidence without storing page cloc
   assert.deepEqual(timings.wake, { mode: 'separate', onsetToEndpointMs: 1001 });
   assert.equal(normalizeVoiceTimings({ requestSent: 1, wake: { mode: 'other' } }).wake, undefined);
 });
+
+test('a browser turn filters equipment before reporting or posting and keeps valid installed voice names', () => {
+  const { equipmentReceipt, comparisonReceipt } = require('../../../public/js/voice/voice-timeline');
+  for (const path of ['/home/private/decoder', './decoder', '../decoder', 'private/sub/decoder', 'C:\\private\\voice',
+    'file:///path/model', 'https://host/private', 'data:secret', 'urn:voice', 'urn:123', 'C:1', '\\\\server\\voice']) {
+    const timeline = new VoiceTimeline(() => 0);
+    timeline.transcription({ effectiveModel: path, model: 'unused alias' }, {});
+    timeline.scheduledVoice({ provider: path, voice: path, language: 'fr' });
+    for (const row of [timeline.values(), comparisonReceipt(timeline.values()), equipmentReceipt({ sttModel: path, ttsVoice: path, ttsProvider: path })]) {
+      assert.equal(row.sttModel, undefined); assert.equal(row.ttsProvider, undefined); assert.equal(row.ttsVoice, undefined);
+    }
+  }
+  for (const ttsVoice of ['Microsoft Julie Desktop - Français (Canada)', 'am_michael:0.50+ff_siwis:0.50']) {
+    assert.deepEqual(equipmentReceipt({ sttModel: 'synthetic/decoder-v2', ttsVoice, ttsProvider: 'windows_sapi', recognitionMode: 'early' }),
+      { sttModel: 'decoder-v2', ttsVoice, ttsProvider: 'windows_sapi', recognitionMode: 'early' });
+  }
+  assert.equal(equipmentReceipt({ recognition: { mode: 'progressive' } }).recognitionMode, 'progressive');
+});

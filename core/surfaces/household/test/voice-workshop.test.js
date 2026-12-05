@@ -67,7 +67,8 @@ function sessionHarness(scope='personal') {
     stop() { this.state='paused'; }
     review() { this.state='reviewing'; }
   }
-  const window = { AgentXVoice:{ Conversation,openAudio:async(_s,_e,options)=>options,speakWithBrowser(){} },
+  const window = { FormData, AgentXVoiceTransport:require('../../../public/js/voice/voice-transport'),
+    AgentXVoice:{ Conversation,openAudio:async(_s,_e,options)=>options,speakWithBrowser(){} },
     AgentXSpeechLadder:{ createSpeechLadder:options=>({ speak:async value=>{ speech.push({options,value});return {}; } }) },
     VoixAudio:{ Speech:class { cancel(){} async speak(fn,{segments}) { for (const text of segments) await fn(new AbortController().signal,text); } } },
     PersonaPresentation:{ speechChoices:()=>[{provider:'voxcpm',voice:'gazz'}] },

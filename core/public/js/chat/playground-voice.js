@@ -22,8 +22,8 @@
     env = root, fetchImpl = (...args) => env.fetch(...args)
   }) {
     const shared = env.AgentXVoice, speech = env.NestorSpeech, settings = env.AgentXVoiceSettings;
-    if (!shared?.Conversation || !speech || !settings || !env.AgentXSpeechLadder) throw new Error('Voice is unavailable on this page.');
-    let personas = null, pending = null, latestTimings = {}, playbackMetrics = {};
+    if (!shared?.Conversation || !speech || !settings || !env.AgentXSpeechLadder || !env.AgentXVoiceTransport) throw new Error('Voice is unavailable on this page.');
+    let startEpoch = 0, personas = null, pending = null, latestTimings = {}, playbackMetrics = {};
     const prefs = () => settings.read(SCOPE);
     const selection = () => { const p = prefs(); return { language: p.language, wakeWord: false, interruption: p.interruption === true }; };
 
@@ -37,22 +37,9 @@
       return personas;
     }
 
-    async function transcribe(blob, language, signal) {
-      const body = new env.FormData();
-      body.append('file', blob, 'playground.wav');
-      body.append('language', speech.transcriptionLanguage(language));
-      const response = await fetchImpl('/api/voix/transcribe', { method: 'POST', credentials: 'same-origin', body, signal });
-      const payload = await response.json().catch(() => ({}));
-      if (!response.ok || payload.ok === false) throw new Error(payload.message || `Transcription failed (${response.status}).`);
-      const value = payload.data || payload;
-      return typeof value === 'object' ? value : { text: String(value || '') };
-    }
-
+    const transport = env.AgentXVoiceTransport.create({ env, fetchImpl });
     const ladder = env.AgentXSpeechLadder.createSpeechLadder({
-      request: ({ text, language, choice }, signal) => fetchImpl('/api/voix/synthesize/stream', {
-        method: 'POST', signal, credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text, language, tts_provider: choice.provider, voice: choice.voice || '', native_defaults: choice.native_defaults === true })
-      }),
+      request: transport.requestSpeech,
       deviceVoice: () => Boolean(env.speechSynthesis),
       unavailable: 'Speech is unavailable. The complete answer stays in the chat.'
     });
@@ -65,7 +52,8 @@
       }),
       // The Playground conversation is the session; this handle only names the loop.
       createSession: async () => ({ surface: SCOPE, ephemeral: true }),
-      transcribe,
+      transcribe: transport.transcribe,
+      transcribeEarly: transport.transcribe,
       // The chat renders the user and assistant turns itself.
       message() {},
       async turn(_session, text, signal, onDelta, { turnId } = {}) {
@@ -79,19 +67,16 @@
       async interrupt() { stopTurn(); await pending?.catch(() => {}); return { stopped: true }; },
       async synthesize(reply, signal) {
         const p = prefs(), language = speech.normalizeSpeechLanguage(reply.language) || 'fr';
-        const choices = speechChoices({ personas: await loadPersonas(), personaId: personaId(), language, voice: language === p.language ? p.voice : '' }, env.PersonaPresentation);
+        const choices = speechChoices({ personas: await loadPersonas(), personaId: personaId(), language, voice: p.selections?.[language] || (language === p.language ? p.voice : '') }, env.PersonaPresentation);
         return ladder.speak({ text: reply.text, language, choices, after: reply.after }, signal);
       },
-      warm: () => fetchImpl('/api/voix/warm', { method: 'POST', credentials: 'same-origin' }),
+      warm: transport.warm,
       transcriptionDone: (_turnId, values) => { latestTimings = values || {}; },
       timings: async (_session, turnId, values) => {
         latestTimings = values || {};
-        const spans = env.AgentXVoiceTimeline?.summarizeTimings(latestTimings) || {};
-        const timings = { firstSignalMs: spans.replyEstimateMs, sttMs: latestTimings.sttServer,
-          ttsMs: spans.synthesisHeadersMs, silenceMs: spans.endpointMs, sentenceMs: spans.sentenceMs };
-        const metrics = Object.fromEntries(Object.entries(timings).filter(([,v]) => Number.isFinite(v) && v >= 0));
-        if (turnId && env.document) env.document.dispatchEvent(new env.CustomEvent('agentx:playground-receipt', {
-          detail: { turnId, channel: 'voice', metrics, playbackOutcome: latestTimings.playbackOutcome }
+        const receipt = env.AgentXVoiceTimeline?.comparisonReceipt(latestTimings);
+        if (receipt && turnId && env.document) env.document.dispatchEvent(new env.CustomEvent('agentx:playground-receipt', {
+          detail: { turnId, channel: 'voice', ...receipt }
         }));
       },
     }, changed);
@@ -102,8 +87,12 @@
       personas: loadPersonas,
       measurements: () => ({ ...latestTimings, ...playbackMetrics }),
       active: () => !RESTING.includes(conversation.state),
-      async start() { await loadPersonas(); return conversation.start(selection()); },
-      pause: () => conversation.stop(true),
+      async start() {
+        const attempt = ++startEpoch;
+        await loadPersonas();
+        if (attempt === startEpoch) return conversation.start(selection());
+      },
+      pause() { ++startEpoch; conversation.stop(true); },
       applyPreferences() { const s = selection(); conversation.setLanguage(s.language); conversation.setInterruption(s.interruption); },
     };
   }
@@ -117,7 +106,7 @@
 
   function mount({ button, flowButton, status, sendTurn, stopTurn, personaId, onError = () => {} }) {
     if (!button || !root.AgentXVoice?.Conversation || !root.isSecureContext) return null;
-    let workshop = null, controller;
+    let workshop = null, controller, workshopEpoch = 0;
     const render = (phase, detail) => {
       const resting = RESTING.includes(phase);
       button.dataset.state = phase;
@@ -134,12 +123,16 @@
     catch { return null; }
     async function showFlow() {
       if (workshop?.dialog?.open || !root.AgentXVoiceWorkshop) return;
-      workshop = await root.AgentXVoiceWorkshop.open({
+      const attempt = ++workshopEpoch, personas = await controller.personas();
+      if (attempt !== workshopEpoch) return;
+      const opened = await root.AgentXVoiceWorkshop.open({
         scope: SCOPE, docked: true, conversation: controller.conversation, selection: controller.selection,
-        personas: await controller.personas(), measurements: controller.measurements,
+        personas, measurements: controller.measurements,
         onSaved: () => controller.applyPreferences()
       });
-      workshop?.dialog?.addEventListener('close', () => { workshop = null; }, { once: true });
+      if (attempt !== workshopEpoch) { opened?.close?.(); return; }
+      workshop = opened;
+      workshop?.dialog?.addEventListener('close', () => { if (workshop === opened) workshop = null; }, { once: true });
     }
     button.addEventListener('click', async () => {
       if (controller.active()) { controller.pause(); return; }
@@ -147,6 +140,11 @@
       await controller.start();
     });
     flowButton?.addEventListener('click', () => { if (workshop?.dialog?.open) workshop.close(); else void showFlow(); });
+    root.document.addEventListener('agentx:playground-audio-handoff', () => {
+      ++workshopEpoch;
+      workshop?.close?.();
+      controller.pause();
+    });
     root.document.addEventListener('visibilitychange', () => { if (root.document.hidden) controller.pause(); });
     root.addEventListener('pagehide', controller.pause);
     root.AgentXPlaygroundAvatar?.mount(button, () => controller.conversation.audio?.readSpeechSample?.());

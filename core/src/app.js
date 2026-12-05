@@ -518,7 +518,7 @@ app.get('/api/portal/health', async (_req, res) => {
 const PLAYGROUND_VOICE_SCRIPTS = [
   '/js/voice/spoken-time.js', '/js/voice/speech-language.js', '/js/voice/spoken-presentation.js',
   '/assets/household/persona-presentation.js', '/js/voice/playback-hold.js', '/js/voice/voice-timeline.js',
-  '/js/voice/voice-settings.js', '/js/voice/voice-workshop-session.js', '/js/voice/voice-workshop-view.js',
+  '/js/voice/voice-settings.js', '/js/voice/voice-transport.js', '/js/voice/voice-workshop-session.js', '/js/voice/voice-workshop-view.js',
   '/js/voice/voice-workshop.js', '/js/voice/voice-capture.js', '/js/voice/voice-recovery.js',
   '/js/voice/voice-repair.js', '/js/voice/browser-conversation.js', '/js/voice/speech-ladder.js',
   '/js/chat/playground-avatar.js', '/js/chat/playground-voice.js'
