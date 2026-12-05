@@ -27,10 +27,12 @@ function harness(loadEnhancement) {
     navigator: { clipboard }, setTimeout() {} });
   const attachmentSource = fs.readFileSync(path.resolve(__dirname, '../../public/js/chat/chat-attachments.js'), 'utf8')
     .replace(/^import[^\n]+\n/gm, '').replace(/export function /g, 'function ');
+  const routingSource = fs.readFileSync(path.resolve(__dirname, '../../public/js/chat/chat-routing-info.js'), 'utf8')
+    .replace(/export function /g, 'function ');
   const source = fs.readFileSync(path.resolve(__dirname, '../../public/js/chat/chat-message-render.js'), 'utf8')
     .replace(/^import[^\n]+\n/gm, '').replace(/^export \{[^\n]+\n/gm, '').replace(/export function /g, 'function ')
     .replace("import('./answer-blocks-render.js')", 'loadEnhancement()');
-  vm.runInContext(`${attachmentSource}\n${source}\nthis.render = renderMessage;`, context);
+  vm.runInContext(`${routingSource}\n${attachmentSource}\n${source}\nthis.render = renderMessage;`, context);
   const chatWindow = document.createElement('div');
   return { marked, DOMPurify, htmlWrites, clipboard, chatWindow,
     render(message, conversationId) { context.render(message, { history: [], showStats: false, conversationId }, { chatWindow }); return chatWindow.children.at(-1); } };
@@ -91,4 +93,14 @@ test('snapshot references render literal names through scoped same-origin links'
   expect(image.alt).toBe(name);
   expect(link.textContent).toBe(name);
   expect(ui.htmlWrites.some(write => write.value.includes('invalid.example'))).toBe(false);
+});
+
+test('a reopened OpenClaw reply renders unknown served fields even with its requested model saved', () => {
+  const ui = harness(() => Promise.resolve());
+  const bubble = ui.render({ role: 'assistant', content: 'Example reply', metadata: {
+    model: 'openclaw:agent:fixture', executionReceipt: { source: 'openclaw', mode: 'agent', observed: null }
+  } });
+  const badge = bubble.children.flatMap(node => node.children).find(node => node.className === 'message-model-badge');
+  expect(badge.textContent).toBe('Inconnu');
+  expect(badge.title).toBe('model: Inconnu\nhost: Inconnu');
 });

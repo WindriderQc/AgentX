@@ -27,7 +27,7 @@
     ['tokensPerSecond', 'Output tokens / second', 'rate']
   ];
   const settings = {
-    requestedModel: 'Requested model', persona: 'Persona', routingMode: 'Routing mode', useRag: 'RAG', webSearch: 'Web search',
+    requestedTarget: 'Requested target', requestedModel: 'Requested model', persona: 'Persona', routingMode: 'Routing mode', useRag: 'RAG', webSearch: 'Web search',
     ragTopK: 'RAG result limit', ragExpand: 'RAG query expansion', ragHybrid: 'Hybrid retrieval',
     ragRerank: 'RAG reranking', ragCompress: 'RAG compression', streaming: 'Streaming', thinkingMode: 'Thinking', systemChars: 'System instruction characters',
     historyMessages: 'History messages', temperature: 'Temperature', top_p: 'Top P', top_k: 'Top K',
@@ -66,7 +66,9 @@
   function comparisonRows(base, next) {
     const rows = [];
     const detail = (title, a, b) => ({ title, a: valueText(a), b: valueText(b), difference: missing });
-    rows.push(detail('Served model', base?.model, next?.model), detail('Served host', base?.host, next?.host),
+    // An explicitly unknown observation differs from an empty comparison slot.
+    const served = (row, key) => row?.[key] === null ? 'Inconnu' : row?.[key];
+    rows.push(detail('Served model', served(base, 'model'), served(next, 'model')), detail('Served host', served(base, 'host'), served(next, 'host')),
       detail('Turn outcome', base?.status, next?.status));
     const kinds = { conversation_reply: 'Conversation reply', work_acknowledgment: 'Work acknowledgment', guardian_relay: 'Relay reply', automatic_service_notice: 'Automatic service notice' };
     if (base?.responseKind || next?.responseKind) rows.push(detail('Response type', kinds[base?.responseKind], kinds[next?.responseKind]));

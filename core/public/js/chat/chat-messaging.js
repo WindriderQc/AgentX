@@ -28,6 +28,7 @@ function announceTurn(state, phase) {
 
 // Who serves the turn: the model, and the host by the name the bench uses.
 function turnRoute(state, routingInfo) {
+  if (routingInfo?.source === 'openclaw') return { model: routingInfo.model, host: routingInfo.hostName };
   if (!routingInfo?.model) return null;
   const host = hostDisplayName(state, routingInfo.routedHost) || hostDisplayName(state, routingInfo.host) || routingInfo.hostName || '';
   return { model: routingInfo.model, host };
