@@ -499,7 +499,7 @@ function _renderHostQueueBanner(container, state, api) {
   const failed = queue.models.filter(m => m.status === 'failed').length;
   const remaining = queue.models.filter(m => m.status === 'pending').length;
   const pct = queue.total > 0 ? Math.round(((completed + failed) / queue.total) * 100) : 0;
-  const isDone = ['completed', 'failed', 'cancelled'].includes(queue.status);
+  const isDone = ['completed', 'failed', 'cancelled', 'interrupted'].includes(queue.status);
   const statusColor = isDone
     ? (queue.status === 'completed' ? '#2ecc71' : queue.status === 'cancelled' ? '#f39c12' : '#ef5350')
     : '#58a6ff';
@@ -605,7 +605,7 @@ async function _pollHostQueue(container, state, api) {
       state._attachedQueueModel = null;
     }
 
-    if (['completed', 'failed', 'cancelled'].includes(state._hostQueue.status)) {
+    if (['completed', 'failed', 'cancelled', 'interrupted'].includes(state._hostQueue.status)) {
       _clearHostQueueTimer(state);
       state._attachedQueueModel = null;
       // Re-render the model grid so freshly-profiled models pick up new readiness
@@ -614,7 +614,11 @@ async function _pollHostQueue(container, state, api) {
     }
     _scheduleHostQueuePoll(container, state, api);
   } catch (err) {
-    state._hostQueue = { ...queue, status: 'failed', error: err.message };
+    if (err.status !== 404) {
+      _scheduleHostQueuePoll(container, state, api);
+      return;
+    }
+    state._hostQueue = { ...queue, status: 'interrupted', error: err.message };
     _clearHostQueueTimer(state);
     _renderHostQueueBanner(container, state, api);
   }

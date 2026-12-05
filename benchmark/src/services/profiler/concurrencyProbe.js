@@ -17,6 +17,7 @@
 const { generate, listRunning } = require('../../clients/ollamaClient');
 const { isSameOllamaModel } = require('../../helpers/ollamaModelIdentity');
 const { isEmbeddingModelName } = require('../../../../shared/embeddingModels');
+const { withConcurrentMutations } = require('./profilerMutationObservation');
 
 const PROBE_VERSION = 2;
 const REPEATS = 3;
@@ -59,21 +60,29 @@ async function call(hostUrl, model, numCtx, { timeoutMs, signal }) {
 }
 
 /** `other.hostUrl` is the endpoint the other model is resident on (this one or a sibling). */
-async function measurePair(hostUrl, modelName, selfCtx, other, { timeoutFor, signal, checkpoint }) {
+async function measurePair(hostUrl, modelName, selfCtx, other, { timeoutFor, signal, checkpoint, runOnSibling }) {
   const otherUrl = other.hostUrl || hostUrl;
   const selfOpts = { timeoutMs: timeoutFor(hostUrl), signal };
   const otherOpts = { timeoutMs: timeoutFor(otherUrl), signal };
+  const callOther = () => otherUrl === hostUrl || !runOnSibling
+    ? call(otherUrl, other.model, other.contextLength, otherOpts)
+    : runOnSibling(otherUrl, other.model, runSignal => call(otherUrl, other.model, other.contextLength, {
+      ...otherOpts, signal: signal ? AbortSignal.any([signal, runSignal]) : runSignal
+    }));
   const selfSolo = []; const otherSolo = []; const selfTogether = []; const otherTogether = [];
   let reload = false;
   for (let repeat = 0; repeat < REPEATS; repeat += 1) {
     checkpoint();
     const a = await call(hostUrl, modelName, selfCtx, selfOpts);
-    const b = await call(otherUrl, other.model, other.contextLength, otherOpts);
+    const b = await callOther();
     checkpoint();
-    const [c, d] = await Promise.all([
+    const together = await withConcurrentMutations(() => Promise.allSettled([
       call(hostUrl, modelName, selfCtx, selfOpts),
-      call(otherUrl, other.model, other.contextLength, otherOpts)
-    ]);
+      callOther()
+    ]));
+    const failure = together.find(reply => reply.status === 'rejected');
+    if (failure) throw failure.reason;
+    const [c, d] = together.map(reply => reply.value);
     reload = reload || [a, b, c, d].some(reloaded);
     selfSolo.push(rate(a)); otherSolo.push(rate(b)); selfTogether.push(rate(c)); otherTogether.push(rate(d));
   }
@@ -111,7 +120,7 @@ function rethrowAbort(signal, error) {
  * @returns {Promise<object>} evidence stored as profile.concurrency
  */
 async function runConcurrencyProbe(hostUrl, modelName, {
-  timeoutMs = 420000, timeoutFor = () => timeoutMs, siblingEndpoints = [], signal,
+  timeoutMs = 420000, timeoutFor = () => timeoutMs, siblingEndpoints = [], signal, runOnSibling,
   checkpoint = () => {}, onProgress = () => {}
 } = {}) {
   const siblings = [...new Set(siblingEndpoints.filter(url => url && url !== hostUrl))];
@@ -148,7 +157,7 @@ async function runConcurrencyProbe(hostUrl, modelName, {
   for (const [index, other] of candidates.entries()) {
     let pair;
     try {
-      pair = await measurePair(hostUrl, modelName, selfCtx, other, { timeoutFor, signal, checkpoint });
+      pair = await measurePair(hostUrl, modelName, selfCtx, other, { timeoutFor, signal, checkpoint, runOnSibling });
     } catch (error) {
       rethrowAbort(signal, error);
       pair = { model: other.model, endpoint: other.hostUrl === hostUrl ? 'same' : 'sibling', hostUrl: other.hostUrl,

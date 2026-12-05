@@ -2,6 +2,13 @@
 
 const express = require('express');
 const request = require('supertest');
+jest.mock('../../../src/services/profiler/profilerQueueReceipt', () => ({
+  ...jest.requireActual('../../../src/services/profiler/profilerQueueReceipt'),
+  createQueueReceipt: jest.fn().mockResolvedValue(undefined),
+  saveQueueReceipt: jest.fn().mockResolvedValue(undefined),
+  findQueueReceipt: jest.fn().mockResolvedValue(null),
+  readQueueProgress: jest.fn().mockResolvedValue(null)
+}));
 jest.mock('../../../src/services/profiler/profilerRunJournal', () => ({
   runJournaledProfile: jest.fn(async (_lease, _host, operation) => operation())
 }));

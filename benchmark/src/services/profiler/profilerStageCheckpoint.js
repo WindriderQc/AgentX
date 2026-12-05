@@ -22,8 +22,8 @@ function inventory(models) {
 function planDigest({ artifact, settings, pins, residents, siblingEndpoints, env = process.env }) {
   const controls = Object.fromEntries(Object.entries(env).filter(([key]) =>
     /^(PROFILER_|CONTEXT_PROBE_|HOST_TEST_|AGENTX_BUILD_REVISION$)/.test(key)));
-  // Version 2 discovers the GPU model window even on builds without a revision stamp.
-  return digest({ version: 2, artifact: canonicalArtifact(artifact), driverPreparationId: artifact.driverPreparationId,
+  // Increment for changes to the Full measurement and journal contracts.
+  return digest({ version: 3, artifact: canonicalArtifact(artifact), driverPreparationId: artifact.driverPreparationId,
     runtime: { ollamaVersion: artifact.runtime?.ollamaVersion, gpuDriver: artifact.runtime?.gpuDriver },
     settings, controls, pins, residents, siblingEndpoints });
 }

@@ -638,7 +638,10 @@ export async function _runProfiling(container, btn, modelName, hostId, depth, ap
     // Poll for real progress
     let completionProposal = null;
     const result = await new Promise((resolve, reject) => {
+      let readingProgress = false;
       const poll = setInterval(async () => {
+        if (readingProgress) return;
+        readingProgress = true;
         try {
           const progress = await api.getProfileProgress(profileId);
           const stepIdx = progress.stepsCompleted || 0;
@@ -699,7 +702,13 @@ export async function _runProfiling(container, btn, modelName, hostId, depth, ap
             reject(new Error(progress.profileStatus === 'cancelled' ? (progress.statusMessage || 'Profile cancelled') : (progress.error || 'Profile failed')));
           }
         } catch (pollErr) {
-          // Tolerate transient poll errors
+          if (pollErr.status === 404) {
+            clearInterval(poll);
+            reject(Object.assign(new Error('Live progress is unavailable. Check runtime recovery before starting another profile.'),
+              { progressLost: true }));
+          }
+        } finally {
+          readingProgress = false;
         }
       }, 1500);
     });
@@ -750,7 +759,9 @@ export async function _runProfiling(container, btn, modelName, hostId, depth, ap
     const qualification = benchmarkQualified
       ? '<div class="mp-prof-qualification mp-prof-qualification--ok">Benchmark qualified</div>'
       : `<div class="mp-prof-qualification mp-prof-qualification--warn">Not benchmark qualified${p?.qualificationFailures?.length ? `: ${p.qualificationFailures.join(', ')}` : ''}</div>`;
-    const finalMetrics = qualification + renderMetricsRow()
+    const retained = result?.retainedProfileDepth
+      ? `<div class="mp-prof-busy-hint">Existing ${escAttr(result.retainedProfileDepth)} evidence remains published.</div>` : '';
+    const finalMetrics = qualification + retained + renderMetricsRow()
       + (spillBadge ? `<div class="mp-prof-spill-row">${spillBadge}</div>` : '')
       + fullExtras;
 
@@ -806,7 +817,7 @@ export async function _runProfiling(container, btn, modelName, hostId, depth, ap
       showPanel(lastStepIdx, null, {
         statuses: steps.map((_, i) => i < lastStepIdx ? 'done' : i === lastStepIdx ? 'error' : 'pending'),
         panelCls: ' mp-prof-panel--err',
-        title: 'Profile Failed',
+        title: err.progressLost ? 'Profile Progress Lost' : 'Profile Failed',
         metrics: renderMetricsRow() + `<div class="mp-prof-err">${err.message}</div>` + savedHint
       });
     }

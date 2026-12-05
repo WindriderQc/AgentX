@@ -1,5 +1,6 @@
 'use strict';
 const { jsonMutationDuration } = require('./profilerMutationObservation');
+const { MAX_FULL_PHASE_REPEATS } = require('./profilerQualification');
 
 /**
  * Fixed prefill/decode profiler matrix.
@@ -353,7 +354,7 @@ async function runPrefillDecodeMatrix(hostUrl, modelName, options = {}) {
     ? Number(options.timeoutMs)
     : 120000;
   const notify = typeof options.onProgress === 'function' ? options.onProgress : () => {};
-  const repeats = Math.max(1, Math.min(10, Number.parseInt(options.repeats, 10) || DEFAULT_REPEATS));
+  const repeats = Math.max(1, Math.min(MAX_FULL_PHASE_REPEATS, Number.parseInt(options.repeats, 10) || DEFAULT_REPEATS));
 
   const { cells: plannedCells, numCtx } = planMatrix(prefillTokens, decodeTokens, options.safeNumCtx);
   const cells = [];

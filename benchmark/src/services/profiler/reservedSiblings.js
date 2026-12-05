@@ -11,6 +11,8 @@
 const { normalizeHostUrl } = require('../../helpers/ollamaHostConfig');
 const { machineOf } = require('./laneCampaignPlan');
 const logger = require('../../../config/logger');
+const { getByUrl } = require('./hostProfileService');
+const { runJournaledProfile } = require('./profilerRunJournal');
 
 const EXECUTING = new Set(['dispatching', 'running']);
 
@@ -31,4 +33,23 @@ async function reservedSiblingEndpoints(queueRequestId, hostUrl, {
   }
 }
 
-module.exports = { reservedSiblingEndpoints };
+async function reservedSiblingProfiles(queueRequestId, hostUrl) {
+  const urls = await reservedSiblingEndpoints(queueRequestId, hostUrl);
+  const hosts = await Promise.all(urls.map(async url => {
+    const profile = await getByUrl(url);
+    return profile?.hostId ? { hostUrl: url, hostId: profile.hostId } : null;
+  }));
+  return hosts.filter(Boolean);
+}
+
+function siblingRunner(lease, hosts) {
+  const byUrl = new Map(hosts.map(host => [host.hostUrl, host]));
+  return (hostUrl, modelName, operation) => {
+    const host = byUrl.get(hostUrl);
+    if (!host) throw new Error('Missing native admission for the profiler sibling endpoint');
+    lease.identityFor(hostUrl);
+    return runJournaledProfile(lease, { ...host, modelName }, operation);
+  };
+}
+
+module.exports = { reservedSiblingEndpoints, reservedSiblingProfiles, siblingRunner };

@@ -52,6 +52,15 @@ const contextProfiles = require('../../../src/services/modelContextProfileServic
 const toolQualifications = require('../../../src/services/qualification/toolCapabilityQualificationService');
 const evidenceRouter = require('../../../routes/profiler/evidence');
 
+test('a current receipt can agree with an unqualified measurement', async () => {
+  const entry = await evidenceRouter.projectReadinessEntry('model-a', 'host-a', {
+    evidenceId: 'evidence-a', benchmarkQualified: false, artifact: { hostUrl: 'http://host-a:11434' }
+  }, new Map([['evidence-a', {
+    artifact: { digest: 'sha256:live' }, profile: { benchmarkQualified: false }
+  }]]), { verifyReceipt: () => true, resolveIdentity: async () => ({}), matchIdentities: () => true });
+  expect(entry).toMatchObject({ stale: false, staleReason: null, authorityVerified: true, benchmarkQualified: false });
+});
+
 function queryResult(value) {
   const query = {
     select: jest.fn(() => query),

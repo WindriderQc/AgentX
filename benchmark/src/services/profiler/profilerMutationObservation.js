@@ -1,6 +1,7 @@
 'use strict';
 const { AsyncLocalStorage } = require('node:async_hooks');
 const context = new AsyncLocalStorage();
+const parallel = new AsyncLocalStorage();
 const responses = new WeakMap();
 const jsonTimings = new WeakMap();
 
@@ -54,7 +55,7 @@ function rejectedBeforeWork(error) {
 async function observeJsonMutation(operation, request = null) {
   const journal = context.getStore();
   if (!journal) return operation(null);
-  const ticket = await journal.beforeMutation(request && { ...request, abortable: true });
+  const ticket = await journal.beforeMutation(request && { ...request, abortable: true, pair: parallel.getStore() });
   try {
     const dispatchedAt = Date.now();
     const result = await operation(journal.requestControl?.(ticket) ?? null);
@@ -69,6 +70,7 @@ async function observeJsonMutation(operation, request = null) {
   }
 }
 module.exports = { rejectedBeforeWork, withMutationJournal: (journal, operation) => context.run(journal, operation),
+  withConcurrentMutations: operation => parallel.run(Symbol('concurrency pair'), operation),
   currentStageAuthority: () => context.getStore()?.stageAuthority || null,
   mutationDispatchAt: response => responses.get(response)?.dispatchedAt,
   jsonMutationDuration: (result, fallback) => jsonTimings.get(result) ?? fallback,

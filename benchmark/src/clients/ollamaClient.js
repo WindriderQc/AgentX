@@ -196,8 +196,8 @@ const showModel = (host, model, opts) =>
     ollamaFetch(host, '/api/show', { method: 'POST', body: { name: model }, timeoutMs: 15_000, ...opts });
 
 // Identifies a request that a profile cancel or its deadline may abort and prove stopped.
-const abortableRequest = (body, opts) => ({
-    model: body?.model, numCtx: body?.options?.num_ctx, timeoutMs: opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS
+const abortableRequest = (host, body, opts) => ({
+    hostUrl: host, model: body?.model, numCtx: body?.options?.num_ctx, timeoutMs: opts?.timeoutMs ?? DEFAULT_TIMEOUT_MS
 });
 
 // A journaled profile run owns the request deadline: its signal aborts at the
@@ -212,13 +212,13 @@ function withRequestControl(opts = {}, control) {
 const generate = async (host, body, opts) => observeJsonMutation(async control => requireExactTerminal(
     await ollamaFetch(host, '/api/generate', { method: 'POST', body: withPinThreads(host, body), ...withRequestControl(opts, control) }),
     'generate'
-), abortableRequest(body, opts));
+), abortableRequest(host, body, opts));
 
 /** POST /api/chat — chat completion */
 const chat = async (host, body, opts) => observeJsonMutation(async control => requireExactTerminal(
     await ollamaFetch(host, '/api/chat', { method: 'POST', body: withPinThreads(host, body), ...withRequestControl(opts, control) }),
     'chat'
-), abortableRequest(body, opts));
+), abortableRequest(host, body, opts));
 
 /** Custom model deployment remains an explicit fail-closed tombstone. */
 const createModel = (host, body, opts) =>

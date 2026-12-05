@@ -242,3 +242,13 @@ it('restores running observation from the same native receipt after an attached 
   await queue.record(job.id, { state: 'uncertain', dispatchId: job.dispatchId, reason: 'Another outage' }, 'observer');
   expect((await queue.get(job.id)).uncertaintyId).not.toBe(incident);
 });
+
+it('keeps a persisted but interrupted Profiler operation uncertain until native recovery', async () => {
+  const job = await dispatch({ key: 'interrupted-profiler', title: 'Synthetic interrupted profiler', kind: 'profiler', hosts: [A],
+    estimatedMinutes: 30, executor: { hostId: 'primary' } });
+  await queue.record(job.id, { state: 'running', dispatchId: job.dispatchId, operationId: 'original-profile' }, 'test');
+  requestJson.mockResolvedValue({ data: { queueRequestId: job.id, hostId: 'primary', queueStatus: 'interrupted',
+    launchConfirmed: true, error: 'Live progress was lost.' } });
+  expect(await evidence.reconcile(job.id, 'observer')).toMatchObject({ state: 'uncertain', operation: { id: 'original-profile' } });
+  expect(requestJson).toHaveBeenCalledTimes(1);
+});
