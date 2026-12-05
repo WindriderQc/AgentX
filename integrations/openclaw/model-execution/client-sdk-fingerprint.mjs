@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFile, readdir, realpath } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { isAbsolute, join, relative, sep } from 'node:path';
+import { executableFileDigest } from './sdk-fingerprint.mjs';
 
 const inside = (base, path) => {
   const rel = relative(base, path);
@@ -72,7 +73,7 @@ export async function clientSdkFingerprint(root, sdkFingerprint, client) {
     }
     await visit('');
     for (const file of files) digest.update(JSON.stringify([relative(root, base).split(sep).join('/'), file,
-      createHash('sha256').update(await readFile(join(base, file))).digest('hex')]) + '\n');
+      await executableFileDigest(join(base, file))]) + '\n');
   }
   for (const name of [...missing].sort()) digest.update(name + '\n');
   return digest.digest('hex');

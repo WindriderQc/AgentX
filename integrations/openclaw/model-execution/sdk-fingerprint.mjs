@@ -1,9 +1,17 @@
 import { createHash } from 'node:crypto';
 import { readFile, readdir, realpath } from 'node:fs/promises';
-import { isAbsolute, join, relative, sep } from 'node:path';
+import { basename, isAbsolute, join, relative, sep } from 'node:path';
 import { createRequire } from 'node:module';
 
-// Pin the executable SDK distribution and both native Google transport packages.
+export async function executableFileDigest(path) {
+  const bytes = await readFile(path);
+  if (basename(path) !== 'package.json') return createHash('sha256').update(bytes).digest('hex');
+  const manifest = JSON.parse(bytes.toString('utf8'));
+  delete manifest.version;
+  return createHash('sha256').update(JSON.stringify(manifest)).digest('hex');
+}
+
+// Bind the executable SDK distribution and both native Google transport packages.
 // Version strings alone do not identify patched dependencies. Ignore source maps,
 // declarations and assets; never read runtime configuration or credential stores.
 export async function googleSdkFingerprint(root) {
@@ -37,7 +45,7 @@ export async function googleSdkFingerprint(root) {
     }
     await visit('dist');
     for (const file of files) {
-      const hash = createHash('sha256').update(await readFile(join(base, file))).digest('hex');
+      const hash = await executableFileDigest(join(base, file));
       digest.update(JSON.stringify([relative, file, hash]) + '\n');
     }
   }

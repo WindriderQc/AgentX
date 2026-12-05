@@ -87,19 +87,22 @@ async function harness(spec) {
 }
 
 for (const spec of specs) {
-test(`native ${spec.api} qualification requires the exact SDK version, API and executable dependency fingerprint`, { skip, timeout: 30000 }, async () => {
+test(`native ${spec.api} qualification follows executable dependency identity independently of the reported version`, { skip, timeout: 30000 }, async () => {
   const h = await harness(spec);
   try {
     const catalogue = await h.service.catalogue(), descriptor = catalogue.models.find(value => value.model === h.ref);
-    assert.equal(h.sdk.version, '2026.9.4');
     if (spec.api === 'google-vertex') assert.equal(descriptor.nativeAuthMode, 'api-key');
     assert.equal(descriptor.nativeTransportFingerprint, h.sdk.googleTransportFingerprint);
     assert.equal(descriptor.isolation.singleCallQualified, true, `unqualified native SDK bytes: ${h.sdk.googleTransportFingerprint}`);
     assert.deepEqual(descriptor.parameterSupport, { jsonResponseFormat: false, thinking: true, temperature: true, seed: false, topP: false });
-    assert.equal(qualifiedModelApi('2026.9.4', spec.api), null);
-    assert.equal(qualifiedModelApi('2026.9.4', spec.api, 'changed'), null);
-    assert.equal(qualifiedModelApi('2026.11.1', spec.api, h.sdk.googleTransportFingerprint), null);
-    assert.equal(qualifiedModelApi('2026.9.4', 'google-gemini-cli', h.sdk.googleTransportFingerprint), null);
+    assert.equal(qualifiedModelApi(spec.api), null);
+    assert.equal(qualifiedModelApi(spec.api, 'changed'), null);
+    assert.equal(qualifiedModelApi('google-gemini-cli', h.sdk.googleTransportFingerprint), null);
+    const versionOnly = await h.backendWith({ version: '2099.1.1' }).catalogue();
+    const target = versionOnly.models.find(value => value.model === h.ref);
+    assert.equal(versionOnly.runtimeVersion, '2099.1.1');
+    assert.equal(target.isolation.singleCallQualified, true);
+    assert.equal(target.fingerprint, descriptor.fingerprint);
     const changed = h.backendWith({ googleTransportFingerprint: 'changed' });
     const changedCatalogue = await changed.catalogue();
     assert.equal(changedCatalogue.models[0].isolation.singleCallQualified, false);
