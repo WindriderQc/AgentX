@@ -341,6 +341,7 @@ function aggregateCellSamples(samples, plan, numCtx, minimumSamples) {
  * @param {number} [options.timeoutMs]     - per-cell timeout (default 120000)
  * @param {number[]} [options.prefillTokens]
  * @param {number[]} [options.decodeTokens]
+ * @param {boolean} [options.warmup] - record one unscored request at the grid context before fresh samples
  * @param {function} [options.onProgress]  - ({ index, total, cell }) per completed cell
  * @param {object|false} [options.longPrefill] - options of the agent-sized prefill
  *   series (longPrefillSeries.js), or false to skip it
@@ -359,6 +360,7 @@ async function runPrefillDecodeMatrix(hostUrl, modelName, options = {}) {
   const total = plannedCells.length;
   let index = 0;
   let fillScale = 1;
+  let needsWarmup = options.warmup === true;
 
   for (const plan of plannedCells) {
     options.assertClaimActive?.();
@@ -393,6 +395,14 @@ async function runPrefillDecodeMatrix(hostUrl, modelName, options = {}) {
       fillScale = saved.nextFillScale;
       notify({ index, total, cell: saved.cell, resumed: true });
       continue;
+    }
+    let warmup;
+    if (needsWarmup) {
+      // Changing num_ctx can reload the runner. Preserve that first request
+      // separately, even when its timing looks like the steady-state samples.
+      warmup = await _runCell(hostUrl, modelName, plan, numCtx, timeoutMs, options.signal, fillScale);
+      options.assertClaimActive?.();
+      needsWarmup = false;
     }
     const samples = [];
     let calibrationRetries = 0;
@@ -434,6 +444,7 @@ async function runPrefillDecodeMatrix(hostUrl, modelName, options = {}) {
       if (sample.status !== 'pass') break;
     }
     const result = aggregateCellSamples(samples, plan, numCtx, repeats);
+    if (warmup) result.warmup = warmup;
     if (retried) result.retry = retried;
     cells.push(result);
     if (result.status !== 'error') {

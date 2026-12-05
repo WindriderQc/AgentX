@@ -104,6 +104,44 @@ describe('planMatrix', () => {
 });
 
 describe('runPrefillDecodeMatrix', () => {
+  test('retains the first request separately from all five steady-state samples', async () => {
+    const data = { promptTokens: 512, completionTokens: 64 };
+    generate.mockResolvedValueOnce(ollamaResponse({ ...data, prefillTps: 400 }))
+      .mockResolvedValue(ollamaResponse({ ...data, prefillTps: 1000 }));
+    const matrix = await runPrefillDecodeMatrix('http://example.test', 'm', {
+      prefillTokens: [512], decodeTokens: [64], warmup: true, longPrefill: false
+    });
+    const [cell] = matrix.cells;
+    expect(cell.warmup).toMatchObject({ status: 'pass', promptTokens: 512, completionTokens: 64,
+      runtimeContextLength: matrix.numCtx, prefillTokensPerSec: 400, promptEvalDurationMs: 1280 });
+    expect(cell.prefillStatistics).toMatchObject({ sampleCount: 5, mean: 1000, coefficientOfVariation: 0 });
+    expect(cell.samples).toHaveLength(5);
+    const requests = generate.mock.calls.map(([, body]) => body);
+    expect(requests).toHaveLength(6);
+    expect(requests.every(body => body.options.num_ctx === matrix.numCtx)).toBe(true);
+    expect(new Set(requests.map(body => body.prompt.split('\n')[0])).size).toBe(6);
+  });
+
+  test('warms only at the first fresh cell of each run and retains the earlier warmup', async () => {
+    const cells = new Map();
+    const stageCheckpoint = { readCell: key => cells.get(key), saveCell: (key, value) => cells.set(key, value) };
+    const input = { prefillTokens: [512], decodeTokens: [64, 128], repeats: 1, warmup: true,
+      longPrefill: false, stageCheckpoint };
+    const first = ollamaResponse({ promptTokens: 512, completionTokens: 64 });
+    generate.mockResolvedValueOnce(first).mockResolvedValueOnce(first)
+      .mockRejectedValueOnce(Object.assign(Error('unknown request outcome'), { retainAdmission: true }));
+    await expect(runPrefillDecodeMatrix('http://example.test', 'm', input)).rejects.toThrow('unknown request outcome');
+    expect([...cells.keys()]).toEqual(['p512d64']);
+    generate.mockResolvedValue(ollamaResponse({ promptTokens: 512, completionTokens: 128 }));
+    const resumed = await runPrefillDecodeMatrix('http://example.test', 'm', input);
+    expect(resumed.cells.map(cell => cell.warmup.completionTokens)).toEqual([64, 128]);
+    expect(generate.mock.calls.map(([, body]) => body.options.num_predict)).toEqual([64, 64, 128, 128, 128]);
+    generate.mockClear();
+    const reused = await runPrefillDecodeMatrix('http://example.test', 'm', input);
+    expect(generate).not.toHaveBeenCalled();
+    expect(reused.cells).toEqual(resumed.cells);
+  });
+
   test('resumes completed cells with their calibration and measures the interrupted cell', async () => {
     const cells = new Map();
     const stageCheckpoint = { readCell: key => cells.get(key), saveCell: (key, value) => cells.set(key, value) };
