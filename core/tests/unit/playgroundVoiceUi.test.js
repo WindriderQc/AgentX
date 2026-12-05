@@ -177,6 +177,7 @@ describe('Playground voice wiring', () => {
     const app = fs.readFileSync(appPath, 'utf8');
     const page = fs.readFileSync(pagePath, 'utf8');
     expect(app).toContain("'/js/chat/playground-voice.js'");
+    expect(app).toContain("'/js/chat/playground-avatar.js', '/js/chat/playground-voice.js'");
     expect(app).toContain('<script src="/api/voix/player.js" async></script>');
     expect(page).toContain('id="voiceBtn"');
     expect(page).toContain('id="voiceFlowBtn"');

@@ -149,6 +149,7 @@
     flowButton?.addEventListener('click', () => { if (workshop?.dialog?.open) workshop.close(); else void showFlow(); });
     root.document.addEventListener('visibilitychange', () => { if (root.document.hidden) controller.pause(); });
     root.addEventListener('pagehide', controller.pause);
+    root.AgentXPlaygroundAvatar?.mount(button, () => controller.conversation.audio?.readSpeechSample?.());
     button.hidden = false;
     if (flowButton) flowButton.hidden = false;
     render('idle');
