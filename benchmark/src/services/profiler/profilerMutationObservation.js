@@ -69,6 +69,7 @@ async function observeJsonMutation(operation, request = null) {
   }
 }
 module.exports = { rejectedBeforeWork, withMutationJournal: (journal, operation) => context.run(journal, operation),
+  currentStageAuthority: () => context.getStore()?.stageAuthority || null,
   mutationDispatchAt: response => responses.get(response)?.dispatchedAt,
   jsonMutationDuration: (result, fallback) => jsonTimings.get(result) ?? fallback,
   // True inside a journaled run, which owns the deadline of an abortable request.

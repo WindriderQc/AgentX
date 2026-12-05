@@ -104,6 +104,35 @@ describe('planMatrix', () => {
 });
 
 describe('runPrefillDecodeMatrix', () => {
+  test('resumes completed cells with their calibration and measures the interrupted cell', async () => {
+    const cells = new Map();
+    const stageCheckpoint = { readCell: key => cells.get(key), saveCell: (key, value) => cells.set(key, value) };
+    const input = { prefillTokens: [512], decodeTokens: [64, 128], repeats: 1, safeNumCtx: 4096,
+      longPrefill: false, stageCheckpoint };
+    generate.mockResolvedValueOnce(ollamaResponse({ promptTokens: 512, completionTokens: 64 }))
+      .mockRejectedValueOnce(Object.assign(Error('lost terminal receipt'), { retainAdmission: true }));
+    await expect(runPrefillDecodeMatrix('http://example.test', 'm', input)).rejects.toThrow('lost terminal receipt');
+    expect([...cells.keys()]).toEqual(['p512d64']);
+    generate.mockResolvedValue(ollamaResponse({ promptTokens: 512, completionTokens: 128 }));
+    const matrix = await runPrefillDecodeMatrix('http://example.test', 'm', input);
+    expect(matrix.passCount).toBe(2);
+    expect(generate.mock.calls.map(([, body]) => body.options.num_predict)).toEqual([64, 128, 128]);
+  });
+
+  test.each([
+    ['before-work rejection', { status: 429 }, 2],
+    ['attested timeout', { deadlineAbort: true, stopProof: { outcome: 'stopped' } }, 2],
+    ['unattested close', { code: 'ERR_STREAM_PREMATURE_CLOSE' }, 1]
+  ])('bounds a cell retry after %s', async (_reason, error, expectedCalls) => {
+    generate.mockRejectedValue(Object.assign(Error('request failed'), error));
+    const matrix = await runPrefillDecodeMatrix('http://example.test', 'm', {
+      prefillTokens: [512], decodeTokens: [64], repeats: 1, safeNumCtx: 4096, longPrefill: false
+    });
+    expect(generate).toHaveBeenCalledTimes(expectedCalls);
+    expect(matrix.passCount).toBe(0);
+    expect(Boolean(matrix.cells[0].retry)).toBe(expectedCalls === 2);
+  });
+
   test('runs every fitting cell and computes separate prefill/decode throughput', async () => {
     const captureTelemetry = jest.fn(async ({ prefillTokens, decodeTokens, repeat }) => ({
       ok: true, prefillTokens, decodeTokens, repeat

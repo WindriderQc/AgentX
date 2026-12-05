@@ -5,6 +5,7 @@ const router = express.Router();
 const HostProfile = require('../../models/HostProfile');
 const modelProfiles = require('../../src/services/profiler/modelProfileService');
 const performanceProfiles = require('../../src/services/profiler/modelPerformanceProfileService');
+const { readStageCheckpoint } = require('../../src/services/profiler/profilerStageCheckpoint');
 const contextProfiles = require('../../src/services/modelContextProfileService');
 const { resolveRuntimeArtifactReceipt } = require('../../src/services/profiler/artifactIdentityService');
 const laneCapabilities = require('../../src/services/profiler/laneCapabilityService');
@@ -256,6 +257,15 @@ router.get('/runtime/:modelName', async (req, res) => {
       code: err.code || 'RUNTIME_ARTIFACT_IDENTITY_UNAVAILABLE',
       error: err.message
     });
+  }
+});
+
+router.get('/checkpoint/:modelName/:hostId', async (req, res) => {
+  try {
+    const data = await readStageCheckpoint(req.params.hostId, normalizeModelTag(req.params.modelName), req.query.driverPreparationId);
+    res.json({ status: 'success', data });
+  } catch (err) {
+    res.status(500).json({ status: 'error', error: err.message });
   }
 });
 

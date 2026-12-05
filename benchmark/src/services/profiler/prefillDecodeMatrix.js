@@ -217,10 +217,13 @@ async function _runCell(hostUrl, modelName, cellPlan, numCtx, timeoutMs, signal 
     };
   } catch (err) {
     if (signal?.aborted) throw (signal.reason instanceof Error ? signal.reason : err);
+    if (err.retainAdmission || err.code === 'BENCHMARK_CLAIM_LOST' || err.code === 'BENCHMARK_CLAIM_STOPPED') throw err;
     return {
       prefillTokens,
       decodeTokens,
       status: 'error',
+      retryReason: err.status === 429 ? 'throttled_before_work'
+        : err.deadlineAbort && err.stopProof ? 'deadline_stop_verified' : null,
       requestedPromptTokens: prefillTokens,
       promptTokens: null,
       promptCoveragePct: null,
@@ -383,13 +386,26 @@ async function runPrefillDecodeMatrix(hostUrl, modelName, options = {}) {
       continue;
     }
 
+    const cellKey = 'p' + plan.prefillTokens + 'd' + plan.decodeTokens;
+    const saved = options.stageCheckpoint?.readCell?.(cellKey);
+    if (saved) {
+      cells.push(saved.cell);
+      fillScale = saved.nextFillScale;
+      notify({ index, total, cell: saved.cell, resumed: true });
+      continue;
+    }
     const samples = [];
     let calibrationRetries = 0;
+    let retried = null;
     while (samples.length < repeats) {
       const repeat = samples.length + 1;
       options.assertClaimActive?.();
       const sample = await _runCell(hostUrl, modelName, plan, numCtx, timeoutMs, options.signal, fillScale);
       options.assertClaimActive?.();
+      if (sample.retryReason && !retried) {
+        retried = { repeat, reason: sample.retryReason };
+        continue;
+      }
       fillScale = nextFillScale(fillScale, plan.prefillTokens, sample.promptTokens);
       if (sample.status === 'prompt_underfill' && calibrationRetries < MAX_CALIBRATION_RETRIES_PER_CELL) {
         calibrationRetries += 1;
@@ -418,7 +434,11 @@ async function runPrefillDecodeMatrix(hostUrl, modelName, options = {}) {
       if (sample.status !== 'pass') break;
     }
     const result = aggregateCellSamples(samples, plan, numCtx, repeats);
+    if (retried) result.retry = retried;
     cells.push(result);
+    if (result.status !== 'error') {
+      await options.stageCheckpoint?.saveCell?.(cellKey, { cell: result, nextFillScale: fillScale });
+    }
     notify({ index, total, cell: result });
 
     if (result.status === 'error') {

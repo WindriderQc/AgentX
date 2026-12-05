@@ -317,11 +317,11 @@ async function _queueRunSingleProfile(modelName, hostId, hostUrl, depth, lease, 
   activeProfiles.set(profileId, tracker);
 
   try {
-    const result = await runJournaledProfile(lease, { hostId, hostUrl, modelName }, () => orchestrator.profile(modelName, hostId, hostUrl, depth, {
+    const result = await runJournaledProfile(lease, { hostId, hostUrl, modelName }, runSignal => orchestrator.profile(modelName, hostId, hostUrl, depth, {
       assertClaimActive: lease.assertActive,
       claimIdentity: lease.identityFor(hostUrl),
       driverPreparationId,
-      signal: lease.signal,
+      signal: runSignal ? AbortSignal.any([lease.signal, runSignal]) : lease.signal,
       siblingEndpoints,
       onProgress: (step, data) => {
         const idx = steps.indexOf(step);
@@ -452,7 +452,11 @@ async function startProfileHostQueue(body = {}) {
     if (cutoffMs) {
       const profiles = await modelProfileService.getAll();
       const profileMap = new Map(profiles.map(p => [p.name, p]));
+      const unfinished = chosenDepth === 'full'
+        ? await require('../../src/services/profiler/profilerStageCheckpoint').listUnfinishedFullModels(hostId, candidates)
+        : new Set();
       candidates = candidates.filter(name => {
+        if (unfinished.has(name)) return true;
         const p = profileMap.get(name);
         const readiness = p?.readiness instanceof Map ? Object.fromEntries(p.readiness) : (p?.readiness || {});
         const profiledAt = readiness?.[hostId]?.profiledAt;

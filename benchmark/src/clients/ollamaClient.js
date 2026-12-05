@@ -126,7 +126,11 @@ async function ollamaFetch(hostUrl, path, opts = {}) {
 
     const fetchOpts = getFetchOptions(url, {
         method,
-        headers: { 'Content-Type': 'application/json' },
+        // node-fetch 2 can report a complete chunked reply as truncated if the
+        // agent hands its socket to a waiting request before the close listener
+        // runs. A runtime mutation needs the terminal body as its receipt.
+        // Keep the agent's concurrency limit, but retire that socket on reply.
+        headers: { 'Content-Type': 'application/json', ...(method !== 'GET' && { Connection: 'close' }) },
         signal: controller.signal,
         redirect: 'manual',
         ...(opts.body ? { body: JSON.stringify(opts.body) } : {})

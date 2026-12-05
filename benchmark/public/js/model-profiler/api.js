@@ -69,6 +69,8 @@ export const upsertModel = (name, data) => fetchJson(`${BASE}/models/${encodeURI
 
 // Pin context proposals (Apply is forwarded to Core's guarded pin route)
 export const getContextProposals = (hostId) => fetchJson(`${BASE}/context-proposals?hostId=${encodeURIComponent(hostId)}`);
+export const getStageCheckpoint = (model, hostId) =>
+  fetchJson(`${BASE}/evidence/checkpoint/${encodeURIComponent(model)}/${encodeURIComponent(hostId)}`);
 export const getContextProposal = (modelName, hostId) =>
   fetchJson(`${BASE}/context-proposals/${encodeURIComponent(modelName)}?hostId=${encodeURIComponent(hostId)}`);
 export const decideContextProposal = (modelName, body) =>
