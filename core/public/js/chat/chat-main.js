@@ -876,6 +876,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     clearChat({ showToast: false });
+    const initialView = state.viewEpoch;
     const optionalEvidence = [
       Promise.resolve(_loadProfile(elements)),
       loadPromptSelector(),
@@ -951,13 +952,17 @@ document.addEventListener('DOMContentLoaded', () => {
       }
     }
 
-    initHistorySearch(elements, state); const history = await _loadHistoryList(elements, state);
+    initHistorySearch(elements, state);
+    const history = await _loadHistoryList(elements, state);
+    if (state.viewEpoch !== initialView || state.sending || state.history.length || elements.messageInput.value) return;
     if (history && history.length > 0) {
       let loaded = false;
       const candidates = history.slice(0, 5);
       for (const item of candidates) {
-        loaded = await _loadConversation(item.id, state, elements, helpers);
-        if (loaded) break;
+        const restore = _loadConversation(item.id, state, elements, helpers);
+        const restoringView = state.viewEpoch;
+        loaded = await restore;
+        if (state.viewEpoch !== restoringView || loaded) break;
       }
       if (!loaded) {
         applyChatAvailability({ announce: true });
