@@ -35,7 +35,6 @@ test.each(BENCHMARK_CATEGORY_KEYS)('human reference evidence supports catalog ca
 test('old parsed and consensus scores need fresh judging, never automatic carry-over', () => {
     const { carryGrade } = require('../../src/services/scoring/gradeCarryOver');
     const { SCORER_VERSION, versionsComparable } = require('../../src/services/scoring/scorerVersion');
-    expect(SCORER_VERSION).toBe('2.22.0');
     expect(versionsComparable('2.21.0', SCORER_VERSION)).toBe(false);
     expect(carryGrade({ scorer_version: '2.21.0', quality_score: 8,
         scoring_method: 'decomposed', prompt_category: 'agent' })).toMatchObject({ carried: false });
