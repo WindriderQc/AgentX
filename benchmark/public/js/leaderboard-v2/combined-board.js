@@ -10,6 +10,7 @@
 import { getReadinessMap, getBadgeHtml } from '../model-profiler/components/readiness-cache.js';
 import { speedometer, formatMs, valColor, shortHost } from './unified-board.js';
 import { scoreColor } from '../components/score-color.js';
+import { voiceTimingItem } from './voice-badge.js';
 import {
   authorityReasons, collectReasonCodes, coverageGaps, describeHeadline, graderSummary, humanizeReason,
   isAuthoritative, isComparable, isPartialCoverage, reasonLabel, reasonLegendHtml, verdictReasons
@@ -219,7 +220,8 @@ function categoryBars(dims, categoryEvidence = {}) {
 
 function timingColumn(entry) {
   const { avgLatency: avgLat, p95Latency: p95Lat, benchmarkTtft: ttft, hostTtft } = entry;
-  const hasAny = avgLat != null || p95Lat != null || ttft != null || hostTtft != null;
+  const voice = voiceTimingItem(entry);
+  const hasAny = avgLat != null || p95Lat != null || ttft != null || hostTtft != null || voice;
   if (!hasAny) return '<div class="cb-no-data cb-timing-empty">No timing data</div>';
 
   const item = (label, val, good, warn, title) => `<div class="cb-time-item" title="${title}">
@@ -232,6 +234,7 @@ function timingColumn(entry) {
     ${item('latency p95', p95Lat, 4000, 8000, '95th-percentile request latency')}
     ${item('TTFT measured', ttft, 500, 2000, 'Measured streamed time to first token')}
     ${item('TTFT host baseline', hostTtft, 500, 2000, 'Warmed host baseline time to first token')}
+    ${voice}
   </div>`;
 }
 

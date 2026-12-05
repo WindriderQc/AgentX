@@ -116,6 +116,25 @@ two samples of 32 decoded tokens. It reports the prefill rate
 (prompt evaluation plus one generated token, from Ollama's timings) and, apart,
 the model load that a new window usually costs.
 
+## Voice responsiveness
+
+A spoken conversation needs the first word within about a second, while an
+assistant turn carries a large standing prompt (instructions, tools, memory).
+The Full profile's `voiceProbe` measures 4k, 8k, 16k and 24k prompts
+(`PROFILER_VOICE_PROMPT_TOKENS`) on one window, the pinned one when it holds
+the largest size, skipped above the verified safe context. Each size runs two
+pairs of turns: a cold turn with a unique first line, evaluated in full, then a
+warm turn repeating that prompt with a short new question, so the prompt cache
+serves the shared prefix. Times come from Ollama's phases as for agent-sized
+prefill; a warm turn evaluating in under half the cold time is a cache hit.
+
+A size is fluent when the warm first word arrives within 1,000 ms and
+generation reaches 15 tok/s. `voiceProbe.summary.fluentPromptTokens` is the
+largest size, counted from the smallest, at which every size is fluent; the
+leaderboard shows it as the voice badge with the per-size cold and warm times.
+The cold time is the first turn after the standing prompt changes. Skip the
+probe with `PROFILER_VOICE_PROBE_ENABLED=false`.
+
 ## Prompt cache
 
 Ollama serves a repeated identical prompt from its prompt cache: it still

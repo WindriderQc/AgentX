@@ -47,6 +47,7 @@ describe('settingsService', () => {
         performanceKneeDegradationThreshold: 15,
         thinkingProbeEnabled: true,
         longContextQualityEnabled: true,
+        voiceProbeEnabled: true,
         warmup: true,
         testTimeoutSec: 60,
         baselineModel: 'qwen2.5:3b',

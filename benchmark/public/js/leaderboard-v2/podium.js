@@ -5,6 +5,7 @@
 
 import { scoreColor } from '../components/score-color.js';
 import { esc, isComparable } from './verdict.js';
+import { voiceChip } from './voice-badge.js';
 import { CATEGORY_KEYS, CATEGORY_META } from '../benchmark-categories.js';
 
 function _shortHost(url) {
@@ -218,6 +219,8 @@ function laneChips(entry) {
             <strong>${watch.score.toFixed(1)}</strong>
         </span>`);
     }
+    const voice = voiceChip(entry);
+    if (voice) chips.push(voice);
     if (success != null && success < 100) {
         chips.push(`<span class="pod-chip pod-chip-fail" title="Some benchmark runs failed or returned empty">
             <span class="pod-chip-tag">⚠</span>

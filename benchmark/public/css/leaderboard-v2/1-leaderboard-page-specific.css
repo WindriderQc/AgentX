@@ -831,6 +831,18 @@
   color: var(--r-error);
 }
 
+.pod-chip-voice {
+  border-color: rgba(79, 195, 247, 0.3);
+  background: rgba(79, 195, 247, 0.1);
+  color: #4fc3f7;
+}
+
+.pod-chip-voice-slow {
+  border-color: rgba(158, 158, 158, 0.3);
+  background: rgba(158, 158, 158, 0.08);
+  color: var(--r-text-dim);
+}
+
 /* ─── Meta row: confidence + counts ─── */
 .pod-meta {
   position: relative;
