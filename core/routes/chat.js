@@ -158,7 +158,8 @@ async function resolveChatRequest(payload, userId) {
     turnAction,
     conversationFeatures: {
       ...(await conversationPreferences.forOwner({ ownerId: userId, surface: 'playground' }).read()).values,
-      ...((payload.playgroundPersona === 'native' && selection?.mode === 'agent') ||
+      ...(selection?.mode === 'agent' ? { nativeChatSources: payload.nativeChatSources === true } : {}),
+      ...((selection?.mode === 'agent') ||
         (payload.playgroundPersona === 'none' && !selection && target && model && model !== 'auto' && !autoRoute)
         ? { omitPlaygroundPersona: true, profileContext: false } : {})
     }

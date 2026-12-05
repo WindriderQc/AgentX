@@ -86,7 +86,14 @@
       const agents = source?.dataset.available === 'true' ? JSON.parse(source.dataset.agents || '[]') : [];
       const current = routeValue(routing.value, host.value, model.value);
       fill(route, routeGroups(optionList(host), agents, current), current);
+      const sources = doc.getElementById('nativeChatSources');
+      if (sources && sources.dataset.profile !== current) {
+        sources.checked = false;
+        sources.dataset.profile = current;
+      }
       const native = current.startsWith('openclaw:agent:');
+      const sourceField = doc.getElementById('nativeSourcesField');
+      if (sourceField) sourceField.hidden = !native;
       const local = manual && Boolean(host.value) && host.value !== 'openclaw';
       if (local) {
         if (!wasLocal) standardPersona = prompt.value;

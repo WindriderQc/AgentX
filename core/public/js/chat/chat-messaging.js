@@ -99,6 +99,8 @@ function buildPayload(
   // sends the explicit model+host.
   const taskType = routerMode ? sessionTaskType(elements, state) : null;
   const native = !routerMode && elements.modelSelect.value.startsWith('openclaw:agent:');
+  const shareSources = native && (state.voiceTurn ? state.voiceTurn.useChatSources === true
+    : globalThis.document?.getElementById('nativeChatSources')?.checked === true);
   const omitPersona = native || (!routerMode && elements.promptSelect?.value === '__playground_none__');
   const rawOptions = {
     ...readOptions(elements),
@@ -122,9 +124,10 @@ function buildPayload(
       ? Number(elements.promptSelect.dataset.promptVersion)
       : undefined,
     options,
-    useRag: ragOpts.useRag,
+    ...(native ? { nativeChatSources: shareSources } : {}),
+    useRag: (!native || shareSources) && ragOpts.useRag,
     ragTopK: ragOpts.ragTopK,
-    enableWebSearch: elements.webSearchToggle?.checked || false,
+    enableWebSearch: (!native || shareSources) && elements.webSearchToggle?.checked === true,
     thinkingMode: forceThinking ? 'on' : 'auto',
     ...(forceThinking ? { think: true } : {}),
     threadId: state.threadId,

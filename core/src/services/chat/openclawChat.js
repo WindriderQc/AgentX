@@ -19,19 +19,22 @@ async function handleOpenClawChat(request, client = createOpenClawExecutionClien
     preferSystem: request.authoritativeSystem === true, ...(promptVersion != null ? { promptVersion } : {})
   });
   const profile = request.loadUserProfile === false || request.conversationFeatures?.profileContext === false ? {} : await getOrCreateProfile(request.userId);
-  const ragRequested = request.allowRag !== false && (request.ragEnabled === true || request.useRag === true || process.env.RAG_ENABLED === 'true');
+  const nativeProfile = selection.mode === 'agent' && request.conversationFeatures?.omitPlaygroundPersona === true;
+  const sources = request.conversationFeatures?.nativeChatSources === true;
+  const ragRequested = request.allowRag !== false && (nativeProfile ? sources && request.useRag === true
+    : request.ragEnabled === true || request.useRag === true || process.env.RAG_ENABLED === 'true');
+  const webRequested = request.enableWebSearch === true && (!nativeProfile || sources);
   // Core assembles context. The explicit OpenClaw source bypasses local routing.
   const context = await prepareChatOrchestration({ message: request.message, caller: 'chat-openclaw',
     ragRequested, ragStore: request.ragStore, ragTopK: request.ragTopK, ragFilters: request.ragFilters,
-    ragOptions: request.options, enableWebSearch: request.enableWebSearch,
+    ragOptions: request.options, enableWebSearch: webRequested,
     onWebSearchStart: request.onWebSearchStart, onWebSearchDone: request.onWebSearchDone });
-  const nativeProfile = selection.mode === 'agent' && request.conversationFeatures?.omitPlaygroundPersona;
   const effectiveSystemPrompt = nativeProfile ? '' : buildSystemPrompt(activePrompt.systemPrompt, profile, context.ragContext);
   const contextMessages = await require('./conversationHistory').resolveContextMessages({ ...request,
     historyContext: request.conversationFeatures?.historyContext });
-  let messages = [...(effectiveSystemPrompt ? [{ role: 'system', content: effectiveSystemPrompt }] : []), ...contextMessages];
-  if (nativeProfile && context.ragContext) messages.push({ role: 'user', content: buildSystemPrompt('', {}, context.ragContext) });
-  if (context.webSearchContext) messages.push({ role: 'user', content: `Reference web results:\n\n${context.webSearchContext}` });
+  let messages = [...(effectiveSystemPrompt ? [{ role: 'system', content: effectiveSystemPrompt }] : []), ...(nativeProfile ? contextMessages.filter(turn => ['user', 'assistant'].includes(turn.role)) : contextMessages)];
+  if (nativeProfile && ragRequested && context.ragContext) messages.push({ role: 'user', content: buildSystemPrompt('', {}, context.ragContext) });
+  if ((!nativeProfile || webRequested) && context.webSearchContext) messages.push({ role: 'user', content: `Reference web results:\n\n${context.webSearchContext}` });
   const attachments = await require('./playgroundAttachments').references(request);
   messages.push({ role: 'user', content: request.message, ...(attachments.length ? { attachments } : {}) });
   messages = await require('./playgroundAttachments').prepare(messages, request, 'openclaw');

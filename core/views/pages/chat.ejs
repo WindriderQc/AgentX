@@ -623,6 +623,9 @@
       </div>
 
       <% if (fullPlayground) { %>
+      <div class="field" id="nativeSourcesField" hidden>
+        <label><input type="checkbox" id="nativeChatSources"> Share selected RAG and web sources with this agent for typed turns</label>
+      </div>
       <div class="field">
         <label class="bench-voice-sources" for="benchVoiceUseChatSources"><input type="checkbox" id="benchVoiceUseChatSources" aria-describedby="benchVoiceSourcesHint"> Use chat sources in voice tests</label>
         <div class="hint" id="benchVoiceSourcesHint">Voice can use the selected RAG, web search and agent tools for this test.</div>

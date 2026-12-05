@@ -58,3 +58,25 @@ test('a Playground native profile receives no system instructions or generation 
   expect(turn.parameters).toEqual({});
   expect(require('../../src/helpers/userHelpers').getOrCreateProfile).not.toHaveBeenCalled();
 });
+
+test.each([false, true])('native sources require an explicit scoped opt-in (%s)', async optIn => {
+  const previous = process.env.RAG_ENABLED;
+  process.env.RAG_ENABLED = 'true';
+  try {
+    const client = { execute: jest.fn(async () => ({ text: 'Answer', receipt: {} })) };
+    prepareChatOrchestration.mockResolvedValueOnce({ ragContext: 'Retrieval', webSearchContext: 'Web', ragSources: [], webSearchResults: [] });
+    await handleOpenClawChat({ ...request(), model: 'openclaw:agent:lab', system: 'Drawer persona', options: {},
+      messages: [{ role: 'system', content: 'Old persona' }, { role: 'assistant', content: 'Native earlier turn' }],
+      useRag: true, enableWebSearch: true, conversationFeatures: {
+        omitPlaygroundPersona: true, profileContext: false, nativeChatSources: optIn
+      } }, client);
+    expect(prepareChatOrchestration).toHaveBeenCalledWith(expect.objectContaining({ ragRequested: optIn, enableWebSearch: optIn }));
+    const messages = client.execute.mock.calls[0][0].messages;
+    expect(messages.filter(turn => turn.role === 'system')).toEqual([]);
+    expect(messages.map(turn => turn.content)).toEqual(['Native earlier turn',
+      ...(optIn ? ['Core persona and RAG', 'Reference web results:\n\nWeb'] : []), 'Current turn']);
+  } finally {
+    if (previous === undefined) delete process.env.RAG_ENABLED;
+    else process.env.RAG_ENABLED = previous;
+  }
+});
