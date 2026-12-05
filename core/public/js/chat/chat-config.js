@@ -696,6 +696,7 @@ export async function loadOllamaHosts(elements, state) {
     opt.textContent = '\u26a0\ufe0f Failed to load hosts';
     hostSelect.appendChild(opt);
   } finally {
+    publishPlaygroundRouting(state);
     await appendOpenClawSource(elements, state);
   }
 }
@@ -821,6 +822,27 @@ function applyDevMode(enabled) {
   precisionFields.forEach((element) => { element.style.display = enabled ? '' : 'none'; });
 }
 
+// The Playground names a host as the operator knows it, from its routing key or its address.
+export function hostDisplayName(state, ref) {
+  const key = String(ref || '').trim().replace(/\/+$/, '').toLowerCase();
+  if (!key) return '';
+  const host = (state?.ollamaHosts || []).find((entry) => String(entry.id || '').toLowerCase() === key
+    || String(entry.url || '').replace(/\/+$/, '').toLowerCase() === key);
+  return host?.name || '';
+}
+
+// What Core's routing gives each routed mode, for the Playground bench to read.
+export function publishPlaygroundRouting(state) {
+  const status = state.routingStatus;
+  globalThis.AgentXPlaygroundRouting = status ? {
+    modeTasks: SESSION_MODE_TASK,
+    taskModels: status.taskModels || {},
+    taskTypes: status.classification?.taskTypes || [],
+    hostNames: Object.fromEntries((state.ollamaHosts || []).filter((host) => host.id && host.name).map((host) => [host.id, host.name]))
+  } : null;
+  globalThis.document?.dispatchEvent(new CustomEvent('agentx:playground-routing'));
+}
+
 export async function loadRoutingStatus(state) {
   try {
     const res = await fetchWithDeadline('/api/models/routing', { credentials: 'include' });
@@ -832,5 +854,6 @@ export async function loadRoutingStatus(state) {
     state.routingStatus = null;
   } finally {
     state.routingStatusLoaded = true;
+    publishPlaygroundRouting(state);
   }
 }

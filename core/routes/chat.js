@@ -329,6 +329,9 @@ const handleChatStreamRequest = async (req, res, payload) => {
       onWebSearchDone: (resultCount) => {
         sendEvent('web-search-done', { resultCount });
       },
+      onRoute: (route) => {
+        sendEvent('route', route);
+      },
       onToken: (token) => {
         sendEvent('token', { content: token });
       },

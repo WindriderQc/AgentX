@@ -300,6 +300,39 @@ describe('chatServiceStream', () => {
     }));
   });
 
+  it('names the settled route before the first token', async () => {
+    routeRequest.mockResolvedValue({
+      routed: true, autoRouted: false, model: 'fixture-deep', target: 'http://192.0.2.66:11434', host: 'primary', taskType: 'deep_reasoning'
+    });
+    mockFetch.mockResolvedValue({
+      ok: true,
+      body: (async function* stream() {
+        yield Buffer.from(JSON.stringify({ message: { content: 'Hello' }, done: false }) + '\n');
+        yield Buffer.from(JSON.stringify({ done: true, eval_count: 1, prompt_eval_count: 1 }) + '\n');
+      })()
+    });
+    const order = [];
+    const onRoute = jest.fn(() => order.push('route'));
+    const onComplete = jest.fn(() => order.push('done'));
+
+    await handleChatRequestStream({
+      userId: 'user-1', model: 'auto', message: 'Think it through', taskType: 'deep_reasoning',
+      onRoute, onToken: () => order.push('token'), onComplete, onError: jest.fn()
+    });
+
+    expect(order).toEqual(['route', 'token', 'done']);
+    expect(onRoute).toHaveBeenCalledWith({
+      model: 'fixture-deep',
+      target: 'http://192.0.2.66:11434',
+      routing: expect.objectContaining({
+        taskType: 'deep_reasoning', routed: true, autoRouted: false,
+        routedModel: 'fixture-deep', routedHost: 'primary', routedHostUrl: 'http://192.0.2.66:11434'
+      })
+    });
+    // The terminal receipt carries the same route.
+    expect(onComplete.mock.calls[0][0].routing).toEqual(onRoute.mock.calls[0][0].routing);
+  });
+
   // RouteDecision attribution: the stream path used to drop the
   // decision routeRequest built. Assert presence on the recorded row itself.
   it('threads the routeRequest decision onto the streaming telemetry row', async () => {

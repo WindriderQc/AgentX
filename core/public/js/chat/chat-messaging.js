@@ -2,7 +2,7 @@
  * Chat messaging — appendMessage, sendMessage and streaming
  */
 import {
-  describePendingRuntimeChange, getHostChatState, getRagOptions, isAutoRoutingMode, isRouterMode,
+  describePendingRuntimeChange, getHostChatState, getRagOptions, hostDisplayName, isAutoRoutingMode, isRouterMode,
   readOptions, readProfileInputs, selectedHostPreference, sessionTaskType, targetHost
 } from './chat-config.js';
 import { buildRoutingInfo } from './chat-routing-info.js';
@@ -16,11 +16,19 @@ import { voiceTurnDelta, voiceTurnDone } from './chat-voice-turn.js';
 
 // Rendering and model helpers live in their own modules; importers keep using this one.
 // The Playground's pipeline strip follows a turn through these two signals.
+// 'route' arrives once Core has settled who answers, before the first token.
 function announceTurn(state, phase) {
-  if (phase === 'start') state.turnOutcome = null;
+  if (phase === 'start') { state.turnOutcome = null; state.turnRoute = null; }
   globalThis.document?.dispatchEvent(new CustomEvent('agentx:playground-turn', {
-    detail: { phase, ok: Boolean(state.turnOutcome), stats: state.turnOutcome?.stats || null }
+    detail: { phase, ok: Boolean(state.turnOutcome), stats: state.turnOutcome?.stats || null, route: state.turnRoute || null }
   }));
+}
+
+// Who serves the turn: the model, and the host by the name the bench uses.
+function turnRoute(state, routingInfo) {
+  if (!routingInfo?.model) return null;
+  const host = hostDisplayName(state, routingInfo.routedHost) || hostDisplayName(state, routingInfo.host) || routingInfo.hostName || '';
+  return { model: routingInfo.model, host };
 }
 
 export {
@@ -283,6 +291,12 @@ export async function sendMessageStreamFetch(
       elements.chatWindow.scrollTop = elements.chatWindow.scrollHeight;
       return;
     }
+    if (eventName === 'route') {
+      const data = typeof rawData === 'string' ? safeParseJson(rawData, {}) : rawData;
+      state.turnRoute = turnRoute(state, buildRoutingInfo(data));
+      announceTurn(state, 'route');
+      return;
+    }
     if (eventName === 'web-search-start') {
       contentDiv.innerHTML = '<span style="color:var(--accent);font-size:0.9em;"><i class="fas fa-globe" style="margin-right:4px"></i> Searching web\u2026</span>';
       elements.chatWindow.scrollTop = elements.chatWindow.scrollHeight;
@@ -315,6 +329,7 @@ export async function sendMessageStreamFetch(
       };
       if (elements.chatWindow.contains(assistantMessageDiv)) elements.chatWindow.removeChild(assistantMessageDiv);
       helpers.appendMessage(assistantMessage, { announcement: 'Assistant response complete.' });
+      state.turnRoute = turnRoute(state, routingInfo) || state.turnRoute;
       state.turnOutcome = { stats: assistantMessage.stats };
       helpers.speakText(fullContent);
       helpers.setFeedback('Response received.', 'success');
@@ -636,6 +651,7 @@ export async function sendMessage(ctx, turnAction = null) {
       routingInfo
     };
     helpers.appendMessage(assistantMessage, { announcement: 'Assistant response complete.' });
+    state.turnRoute = turnRoute(state, routingInfo) || state.turnRoute;
     state.turnOutcome = { stats: assistantMessage.stats };
     helpers.speakText(responseText);
 

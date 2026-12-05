@@ -162,6 +162,13 @@ describe.each([
     expect(mockDescribe).not.toHaveBeenCalled();
     await expect(config.resolvePrincipalTopology()).resolves.toBeNull();
   });
+
+  it('lists the lanes a classified turn can land on', async () => {
+    const config = await loaded();
+    const payload = await config.buildRouterConfigPayload();
+    expect(payload.classification.taskTypes).toEqual(Object.keys(config.CLASSIFIABLE_TASKS));
+    expect(payload.classification.taskTypes).toEqual(expect.arrayContaining(['quick_chat', 'general_chat', 'deep_reasoning']));
+  });
 });
 
 describe('role routes', () => {

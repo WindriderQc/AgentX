@@ -163,6 +163,32 @@ describe('POST /api/chat/stream - Streaming SSE Endpoint', () => {
                 });
         }, 10000);
 
+        it('should relay the settled route before the tokens', (done) => {
+            const route = { model: 'fixture-deep', target: 'http://192.0.2.66:11434', routing: { routedModel: 'fixture-deep', routedHost: 'primary', taskType: 'deep_reasoning' } };
+            chatService.handleChatRequestStream = jest.fn(async ({ onRoute, onToken, onComplete }) => {
+                onRoute(route);
+                onToken('Hello');
+                onComplete({ response: 'Hello', conversationId: 'conv123' });
+            });
+
+            request(app)
+                .post('/api/chat/stream')
+                .send({ model: 'auto', taskType: 'deep_reasoning', message: 'Test' })
+                .buffer(true)
+                .parse((res, callback) => {
+                    let text = '';
+                    res.on('data', (chunk) => { text += chunk.toString(); });
+                    res.on('end', () => callback(null, text));
+                })
+                .end((err, res) => {
+                    if (err) return done(err);
+                    const frames = res.body.split('\n\n').filter(frame => frame.startsWith('event: '));
+                    expect(frames.map(frame => frame.match(/event: ([\w-]+)/)[1])).toEqual(['route', 'token', 'done']);
+                    expect(JSON.parse(frames[0].match(/data: (.*)/)[1])).toEqual(route);
+                    done();
+                });
+        }, 10000);
+
         it('should emit done event with conversationId and messageId', (done) => {
             chatService.handleChatRequestStream = jest.fn(async ({ onToken, onComplete }) => {
                 onToken('Response');

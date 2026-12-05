@@ -35,6 +35,35 @@ describe('Playground test bench', () => {
     expect(bench.routeChange('')).toEqual({ mode: 'standard', host: null });
   });
 
+  test('a routed mode shows what the routing gives it', () => {
+    const routing = {
+      modeTasks: { quick: 'quick_chat', deep: 'deep_reasoning' },
+      taskTypes: ['quick_chat', 'general_chat', 'deep_reasoning'],
+      taskModels: {
+        quick_chat: { model: 'model-small', host: 'secondary' },
+        general_chat: { model: 'model-large', host: 'primary' },
+        deep_reasoning: { model: 'model-large', host: 'primary' },
+        side_lane: { model: null, host: null, role: 'conversation' }
+      },
+      hostNames: { primary: 'Alpha' }
+    };
+    // Fast and Deep ride one fixed lane; an unnamed host keeps its routing key.
+    expect(bench.expectedRoute('deep', routing)).toEqual({ model: 'model-large', host: 'Alpha' });
+    expect(bench.expectedRoute('quick', routing)).toEqual({ model: 'model-small', host: 'secondary' });
+    expect(bench.expectedLabel(bench.expectedRoute('deep', routing))).toBe('model-large · Alpha');
+    // Balanced classifies each turn: one answer only when every lane agrees.
+    expect(bench.expectedRoute('standard', routing)).toEqual({ varies: 2 });
+    expect(bench.expectedLabel({ varies: 2 })).toBe('Varies per message · 2 routes');
+    const single = { ...routing, taskModels: { ...routing.taskModels, quick_chat: { model: 'model-large', host: 'primary' } } };
+    expect(bench.expectedRoute('standard', single)).toEqual({ model: 'model-large', host: 'Alpha' });
+    // Nothing is claimed without the evidence.
+    expect(bench.expectedRoute('standard', { ...routing, taskTypes: [] })).toBeNull();
+    expect(bench.expectedRoute('standard', { ...routing, taskTypes: ['quick_chat', 'side_lane'] })).toBeNull();
+    expect(bench.expectedRoute('manual', routing)).toBeNull();
+    expect(bench.expectedRoute('deep', null)).toBeNull();
+    expect(bench.expectedLabel(null)).toBe('Chosen by Core');
+  });
+
   test('the bench mirrors the drawer controls instead of owning a second selection', () => {
     const source = read('public/js/chat/playground-bench.js');
     for (const id of ['routingModeSelect', 'hostInput', 'modelSelect', 'promptSelect']) expect(source).toContain(`getElementById('${id}')`);
@@ -53,7 +82,17 @@ describe('Playground turn pipeline', () => {
     expect(tones(done)).toEqual(['off', 'off', 'complete', 'off']);
     expect(done.response.text).toBe('1.1 s · 96.3 t/s');
     expect(flow.describe({ turn: { state: 'done', elapsedMs: 2400 } }).response.text).toBe('2.4 s');
-    expect(flow.describe({ turn: { state: 'failed' } }).response).toEqual({ tone: 'caution', text: 'No reply' });
+    expect(flow.describe({ turn: { state: 'failed' } }).response).toEqual({ tone: 'caution', text: 'No reply', model: '' });
+  });
+
+  test('the Reply step names the model and host serving the turn', () => {
+    const route = { model: 'model-large', host: 'Alpha' };
+    expect(flow.describe({ turn: { state: 'running' } }).response).toEqual({ tone: 'active', text: 'Generating…', model: '' });
+    expect(flow.describe({ turn: { state: 'running', route } }).response).toEqual({ tone: 'active', text: 'Alpha · Generating…', model: 'model-large' });
+    expect(flow.describe({ turn: { state: 'done', elapsedMs: 2400, route } }).response).toEqual({ tone: 'complete', text: 'Alpha · 2.4 s', model: 'model-large' });
+    expect(flow.describe({ turn: { state: 'failed', route: { model: 'model-large', host: '' } } }).response).toEqual({ tone: 'caution', text: 'No reply', model: 'model-large' });
+    // A spoken turn names it too.
+    expect(flow.describe({ phase: 'speaking', turn: { state: 'done', elapsedMs: 900, route } }).response.model).toBe('model-large');
   });
 
   test('the voice loop lights each step as it runs', () => {
@@ -73,6 +112,12 @@ describe('Playground turn pipeline', () => {
     expect(messaging.match(/announceTurn\(state, 'start'\)/g)).toHaveLength(1);
     expect(messaging.match(/announceTurn\(state, 'end'\)/g)).toHaveLength(2);
     expect(messaging.match(/state\.turnOutcome = \{ stats: assistantMessage\.stats \}/g)).toHaveLength(2);
+    // The route is announced when Core settles it, and confirmed by each terminal receipt.
+    expect(messaging).toContain("if (eventName === 'route')");
+    expect(messaging.match(/announceTurn\(state, 'route'\)/g)).toHaveLength(1);
+    expect(messaging.match(/state\.turnRoute = turnRoute\(state, routingInfo\) \|\| state\.turnRoute/g)).toHaveLength(2);
+    expect(read('routes/chat.js')).toContain("sendEvent('route', route)");
+    expect(read('public/js/chat/chat-config.js')).toContain("new CustomEvent('agentx:playground-routing')");
     expect(read('public/js/chat/playground-voice.js')).toContain("new root.CustomEvent('agentx:playground-voice'");
   });
 });
@@ -82,6 +127,7 @@ describe('Playground page carries the bench and the pipeline', () => {
     const html = await render('full');
     for (const id of ['chatBench', 'benchRoute', 'benchModel', 'benchPersona', 'chatFlow', 'voiceFlowBtn']) expect(html).toContain(`id="${id}"`);
     expect(html.match(/data-flow-step="/g)).toHaveLength(4);
+    expect(html).toMatch(/data-flow-step="response"[^>]*>.*<em data-flow-model><\/em>/);
     expect(html.indexOf('id="chatBench"')).toBeLessThan(html.indexOf('id="chatWindow"'));
     expect(html.indexOf('id="chatFlow"')).toBeLessThan(html.indexOf('class="composer"'));
     expect(html.indexOf('id="chatWindow"')).toBeLessThan(html.indexOf('id="chatFlow"'));
