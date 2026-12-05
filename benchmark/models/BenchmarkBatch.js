@@ -75,6 +75,10 @@ const BenchmarkBatchSchema = new mongoose.Schema({
         type: [String],
         default: []
     },
+    prompt_manifest: {
+        type: [{ _id: false, id: String, fingerprint: String }],
+        default: undefined
+    },
     judge_config: {
         type: Object,
         default: {}
