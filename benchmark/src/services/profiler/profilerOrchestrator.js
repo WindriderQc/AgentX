@@ -209,6 +209,7 @@ async function profile(modelName, hostId, hostUrl, depth = 'standard', {
   notify('prefill_decode_matrix', { message: 'Running fixed prefill/decode matrix…' });
   profileData.prefillDecodeMatrix = await stages.measure('prefill_decode_matrix', () => runPrefillDecodeMatrix(hostUrl, modelName, {
     stageCheckpoint: stages,
+    warmup: true,
     safeNumCtx: profileData.spill?.lastSafeNumCtx || maxCtx,
     timeoutMs: require('../probePlacement').residencyTimeoutMs(hostUrl, Math.max(120000, (Number(settings.testTimeoutSec) || 60) * 1000)),
     assertClaimActive: checkpoint,

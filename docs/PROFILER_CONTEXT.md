@@ -108,6 +108,12 @@ inference step on synthetic text, not the reasoning of a real agent task.
 
 ## Agent-sized prefill
 
+Full issues one unscored request at the fixed grid's context before the
+first cell it needs to measure. That cell's `warmup` records the status,
+latency, token counts and timing of the request. The five steady-state
+repetitions then use fresh prompts. Resuming a partially measured grid
+warms the runner at the first unfinished cell and preserves saved cells.
+
 The Full matrix's fixed cells stop at a 16k prompt. Its `longPrefill` series
 measures 32k, 64k and 128k windows (`PROFILER_MATRIX_LONG_PREFILL_TOKENS`), each
 on its own and filled to 90 %, skipped above the verified safe context, with
