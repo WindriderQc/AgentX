@@ -182,6 +182,29 @@ describe('hostTestService config helpers', () => {
     );
   });
 
+  it('returns a second reading without publishing a host snapshot when the caller asks', async () => {
+    require('../../src/services/modelContextResolver').resolveModelNumCtxDetails.mockResolvedValue({ num_ctx: 8192, source: 'test' });
+    require('../../src/helpers/ollamaModelIdentity').isSameOllamaModel.mockReturnValue(true);
+    require('../../src/services/ollamaVramService').getHostVram.mockResolvedValue({ ok: true, memoryUsedMiBTotal: 5000, memoryTotalMiBTotal: 16000 });
+    const sent = [];
+    mockHostRequest.mockImplementation(async ({ url }, init) => {
+      if (url.endsWith('/api/ps')) return { ok: true, data: { models: [{ name: 'model-a', context_length: 8192 }] } };
+      sent.push(JSON.parse(init.body));
+      return { ok: true, stream: async function* () {
+        yield Buffer.from(JSON.stringify({ response: 'Answer', done: false }) + '\n');
+        yield Buffer.from(JSON.stringify({ done: true, eval_count: 300, eval_duration: 3e9, prompt_eval_count: 2048 }) + '\n');
+      } };
+    });
+    const result = await testModelOnHost('model-a', 'http://192.0.2.12:11434', {
+      _skipHostCheck: true, warmup: false, numPredict: 1024, persistSnapshot: false,
+      benchmarkClaim: { claimBatchId: 'test-first-token-sample' }
+    });
+    expect(result).toMatchObject({ status: 'pass', completionTokens: 300, ttftMeasurement: 'streamed_wall_clock' });
+    expect(sent[0].options.num_predict).toBe(1024);
+    expect(mockPrepareProfilerAuthorityWrite).not.toHaveBeenCalled();
+    expect(HostPerformanceSnapshot.create).not.toHaveBeenCalled();
+  });
+
   it('starts every throughput prompt with its own line, so a repeat is not served from the prompt cache (#367)', async () => {
     require('../../src/services/modelContextResolver').resolveModelNumCtxDetails.mockResolvedValue({ num_ctx: 8192, source: 'test' });
     require('../../src/helpers/ollamaModelIdentity').isSameOllamaModel.mockReturnValue(true);

@@ -7,12 +7,23 @@ const { _captureHardwareSnapshot, _buildHardwareTelemetry } = require('./profile
 const { _buildProfilerCapabilities, fullPhaseRepeatCount } = require('./profilerQualification');
 const { _detectSpill } = require('./profilerMeasurementPhases');
 const { _median, summarizeThroughputSamples, _sampleFromResult } = require('./profilerStatistics');
+const { measureFirstTokenAfterSilence } = require('./firstTokenSamples');
 const logger = require('../../../config/logger');
 
-async function measureInitialProfile({ modelName, hostId, hostUrl, depth, residentCtx, settings, checkpoint, notify, claimIdentity, signal }) {
-  const hardwareSnapshots = [];
-  const initialHardware = await _captureHardwareSnapshot(hostId, 'before_profile', settings);
-  if (initialHardware) hardwareSnapshots.push(initialHardware);
+/**
+ * `knownThinking` and `priorHardwareSnapshots` come from an earlier pass of the
+ * same run: the baseline measured again at the verified context keeps the
+ * thinking profile and the telemetry already taken.
+ */
+async function measureInitialProfile({
+  modelName, hostId, hostUrl, depth, residentCtx, settings, checkpoint, notify, claimIdentity, signal,
+  knownThinking = null, priorHardwareSnapshots = null
+}) {
+  const hardwareSnapshots = Array.isArray(priorHardwareSnapshots) ? [...priorHardwareSnapshots] : [];
+  if (!priorHardwareSnapshots) {
+    const initialHardware = await _captureHardwareSnapshot(hostId, 'before_profile', settings);
+    if (initialHardware) hardwareSnapshots.push(initialHardware);
+  }
 
   // Preserve the context of an already-loaded model. Falling back to model
   // metadata is appropriate only when there is no resident runtime to retain.
@@ -103,7 +114,16 @@ async function measureInitialProfile({ modelName, hostId, hostUrl, depth, reside
       logger.warn(`Throughput repeat sample failed for ${modelName} on ${hostId}`, { sample: i, error: repeat.error || repeat.status });
     }
   }
-  const measurementQuality = summarizeThroughputSamples(throughputSamples, { minimumRetainedSamples });
+  let measurementQuality = summarizeThroughputSamples(throughputSamples, { minimumRetainedSamples });
+  // A model that generated tokens without streaming any has an unmeasured
+  // first token; time it on samples that leave room for its first text.
+  const firstToken = await measureFirstTokenAfterSilence({
+    modelName, hostUrl, throughputSamples, testOptions: baseTestOptions,
+    sampleCount: minimumRetainedSamples, checkpoint, notify
+  });
+  if (firstToken) {
+    measurementQuality = { ...measurementQuality, ...firstToken.summary, ttftSource: 'first_token_samples' };
+  }
   const throughputHardware = await _captureHardwareSnapshot(hostId, 'after_throughput', settings);
   if (throughputHardware) {
     hardwareSnapshots.push(throughputHardware);
@@ -155,8 +175,8 @@ async function measureInitialProfile({ modelName, hostId, hostUrl, depth, reside
   const spillHardware = await _captureHardwareSnapshot(hostId, 'after_spill_detection', settings);
   if (spillHardware) hardwareSnapshots.push(spillHardware);
 
-  let thinkingProfile = null;
-  if (settings.thinkingProbeEnabled !== false) {
+  let thinkingProfile = knownThinking || null;
+  if (!thinkingProfile && settings.thinkingProbeEnabled !== false) {
     checkpoint();
     notify('thinking_behavior', { message: 'Checking think=true behavior and visible-answer safety…' });
     try {
@@ -202,6 +222,9 @@ async function measureInitialProfile({ modelName, hostId, hostUrl, depth, reside
     ttftP50Ms: measurementQuality.ttftP50Ms ?? null,
     ttftP95Ms: measurementQuality.ttftP95Ms ?? null,
     ttftMeasurement: measurementQuality.ttftP50Ms != null ? 'streamed_wall_clock' : null,
+    // Present only when the throughput samples streamed no text: the first
+    // token then comes from samples with this larger decode budget.
+    ...(firstToken && { firstTokenSamples: firstToken.samples, ttftNumPredict: firstToken.numPredict }),
     // Prompt eval speed and TTFT from samples that each evaluated their whole
     // prompt; profiles without it may report prefill served from Ollama's cache.
     promptIsolation: 'unique_first_line',

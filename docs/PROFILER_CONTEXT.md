@@ -144,6 +144,34 @@ agent-sized prefill sample therefore starts with a line of its own, and the
 evidence says so (`promptIsolation: "unique_first_line"`). Prompt-eval speeds
 and TTFT in profiles without that field may have been served from the cache.
 
+## First token after silent reasoning
+
+The throughput samples send `think: false` and decode a fixed budget
+(`HOST_TEST_NUM_PREDICT`, 64 by default). Some runtimes withhold what a model
+still reasons before it answers: the samples then report generated tokens and
+no streamed text, so they cannot time a first token.
+
+In that case the Profiler takes one first-token sample per required TTFT
+sample. Each repeats the throughput request with a larger decode budget
+(`HOST_TEST_FIRST_TOKEN_NUM_PREDICT`, 1,024 by default) and times the first
+streamed text, the delay a caller waits with thinking off. The evidence keeps
+them apart: `firstTokenSamples`, `ttftNumPredict` and
+`measurementQuality.ttftSource: "first_token_samples"`. Tokens per second, the
+comparison latency and the published host snapshot still come from the
+throughput samples. A model that stays silent through the larger budget has
+no measured first token and is not Benchmark-qualified.
+
+## Baseline after a first load placed elsewhere
+
+A first profile has no context to request, so the runtime picks one, and the
+baseline is measured there. When that load is not placed as the host declares
+and the context search verifies a smaller window, the Profiler measures the
+baseline again at the verified window and repeats the placement check there.
+That second check alone decides `spill`; nothing is tolerated at either size.
+`firstLoadPlacement` keeps the first observation (context, reported sizes,
+speed) beside the baseline that replaced it. Full saves this pass as its own
+resumable stage.
+
 ## Pin context proposals
 
 A completed profile compares its evidence with the host's Core pins
