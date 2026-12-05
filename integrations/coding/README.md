@@ -82,7 +82,10 @@ fragments and mixed representations refuse before tools execute.
 `coding_process_identity.installation_processes` checks executable and path
 arguments under an isolated installation. Embedded shell/Python source is not
 process ownership. Poll after native shutdown and verify listeners separately;
-an unreadable owned process cannot prove termination.
+an unreadable owned process cannot prove termination. A user's session manager
+and login daemons are never readable, so record `process_cgroup` of the launch
+and pass it as `launch_cgroups`: unreadable processes outside that control
+group are then judged by their arguments alone, those inside stay uncertain.
 
 Keep the same budget object across resumed sessions. Combine it with the
 runner's process deadline, isolated workspace and native workload/host ownership.
