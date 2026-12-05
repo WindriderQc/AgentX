@@ -29,7 +29,7 @@ const boardStubs = {
     scoreColor: () => '#4fc3f7'
 };
 const board = loadBrowserModule('leaderboard-v2/combined-board.js', 'renderCombinedBoard, renderRow, sortRankings, rankedGroups', boardStubs);
-const podium = loadBrowserModule('leaderboard-v2/podium.js', 'renderPodium', { scoreColor: () => '#4fc3f7', isComparable: text.isComparable, esc: text.esc });
+const podium = loadBrowserModule('leaderboard-v2/podium.js', 'renderPodium', { scoreColor: () => '#4fc3f7', isComparable: text.isComparable, esc: text.esc, voiceChip: text.voiceChip });
 const hero = loadBrowserModule('leaderboard-v2/hero.js', 'renderHero', { fetchHosts: async () => ({ hosts: [] }) });
 
 const hostNameMap = Object.fromEntries(fixture.hostsRes.hosts.map(host => [host.url, host.name]));
