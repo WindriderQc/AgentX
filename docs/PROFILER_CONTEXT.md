@@ -206,6 +206,10 @@ a recovered release never turns an incomplete observation into a pass.
 Long non-streaming probes can spend several minutes before response headers.
 The Benchmark Ollama client uses the existing `node-fetch` dependency and HTTP
 agents, with its AbortSignal deadline covering headers and the response body.
+Each mutation closes its HTTP connection after the response. This keeps a
+queued poll from inheriting the socket while the client validates the previous
+chunked body. The connection pool still bounds concurrency. An incomplete
+generation remains subject to the Profiler's normal recovery procedure.
 Native Node fetch uses a different transport and can impose a separate headers
 deadline before the configured probe budget expires. Do not silently replace
 the client transport or treat a generic `fetch failed` as a model capacity result.
