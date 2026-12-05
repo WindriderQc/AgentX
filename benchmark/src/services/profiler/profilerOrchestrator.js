@@ -130,6 +130,11 @@ async function profile(modelName, hostId, hostUrl, depth = 'standard', {
         notify('context_probe', { message: msg });
       } else if (info.type === 'sample') {
         notify('context_probe', { message: `Measuring ${_formatCtx(info.numCtx)} ctx — sample ${info.sample}/${info.sampleCount}…` });
+      } else if (info.type === 'step' && info.placementOnly) {
+        const placement = info.requestSucceeded
+          ? `${info.gpuSizeVram} of ${info.gpuSizeTotal} bytes in VRAM`
+          : 'Placement request failed';
+        notify('context_probe', { message: `Placement check at ${_formatCtx(info.numCtx)} ctx — ${placement}` });
       } else if (info.type === 'step') {
         const dropStr = info.degradationPct != null ? ` (${info.degradationPct}% drop)` : '';
         const verdict = info.passed ? '✓' : '✗';

@@ -9,6 +9,19 @@ function publicSource(file) {
 }
 
 describe('profiler UI evidence semantics', () => {
+  test('the live chart distinguishes short placement checks from measured speeds in new and older profiles', () => {
+    const { _renderContextChart } = loadBrowserModule('model-profiler/models-profiling.js', '_renderContextChart');
+    const chart = _renderContextChart([
+      { numCtx: 4096, tokPerSec: 27.5 }, { numCtx: 8192, tokPerSec: 0 },
+      { numCtx: 524288, tokPerSec: 0, samples: [{ placementOnly: true }] },
+      { numCtx: 1048576, tokPerSec: null, placementOnly: true }
+    ]);
+    expect(chart).toContain('4096 ctx → 27.5 tok/s');
+    expect(chart).toContain('8192 ctx → 0.0 tok/s');
+    expect(chart).toContain('524288 ctx → Placement check only');
+    expect(chart).toContain('1048576 ctx → Placement check only');
+  });
+
   test('labels a bounded pass in both model views and preserves the wording of older receipts', () => {
     const helpers = loadBrowserModule('model-profiler/models-helpers.js',
       'getHighestStage, getHostStages, countAtStage, totalHosts, buildMeta, _fmtCtx, _formatProfileDate, _getStalenessInfo, escAttr, runtimeDriftByHost');
