@@ -40,9 +40,19 @@ async function persistProfileEvidence({
   let authorityJournal = null;
   try {
     checkpoint();
-    const currentArtifact = await resolveArtifactIdentity(modelName, hostId, hostUrl, { refresh: true, ...(driverPreparationId && { driverPreparationId }) });
+    const full = profileData.profileDepth === 'full';
+    const currentArtifact = await resolveArtifactIdentity(modelName, hostId, hostUrl, {
+      refresh: true, ...(full && { refreshRuntimeSettings: true }), ...(driverPreparationId && { driverPreparationId })
+    });
     checkpoint();
-    if (!identitiesMatch(artifact, currentArtifact)) {
+    const measured = artifact.runtime;
+    const current = currentArtifact.runtime;
+    if (full && measured?.gpuDriver && !current?.gpuDriver) {
+      throw Object.assign(new Error('Full profile publication is waiting for a fresh GPU driver observation. Saved measurements remain resumable.'),
+        { code: 'PROFILER_RESUME_IDENTITY_UNAVAILABLE' });
+    }
+    if (!identitiesMatch(artifact, currentArtifact)
+        || (full && measured?.gpuDriver && current?.gpuDriver !== measured.gpuDriver)) {
       throw new Error(`Artifact or runtime changed while profiling ${modelName} on ${hostUrl}; discard this run and retry`);
     }
     const required = Number(profileData.requiredRetainedSamples) || 0;

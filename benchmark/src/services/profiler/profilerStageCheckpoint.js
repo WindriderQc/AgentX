@@ -35,15 +35,20 @@ function checkpointId(hostId, modelName, driverPreparationId) {
 async function openStageCheckpoint({ depth, artifact, settings, residents, siblingEndpoints, notify, afterCheckpoint }, deps = {}) {
   if (depth !== 'full') return direct;
   const authority = (deps.getAuthority || currentStageAuthority)();
-  if (!authority || !artifact.registryQualified || !artifact.runtime?.ollamaVersion || !residents) return direct;
-  const pref = await (deps.getPreference || loadHostPreference)(artifact.hostUrl);
-  if (pref === undefined) return direct;
-  const pins = { residencyMode: pref?.residencyMode || null, pinnedModels: pref?.pinnedModels || [] };
-  const key = planDigest({ artifact, settings, pins, residents, siblingEndpoints });
+  if (!authority || !artifact.registryQualified) return direct;
   const id = checkpointId(artifact.hostId, artifact.model, artifact.driverPreparationId);
   const model = deps.model || Checkpoint;
   await authority.assertSettled();
   const old = await model.findById(id).lean();
+  const pref = await (deps.getPreference || loadHostPreference)(artifact.hostUrl);
+  const gpuDriver = artifact.runtime?.gpuDriver || null;
+  if (!artifact.runtime?.ollamaVersion || !residents || pref === undefined || (old?.measuredGpuDriver && !gpuDriver)) {
+    if (!old) return direct;
+    throw Object.assign(new Error('Cannot revalidate the saved Full plan while runtime identity is unavailable. Saved measurements were kept.'),
+      { code: 'PROFILER_RESUME_IDENTITY_UNAVAILABLE' });
+  }
+  const pins = { residencyMode: pref?.residencyMode || null, pinnedModels: pref?.pinnedModels || [] };
+  const key = planDigest({ artifact, settings, pins, residents, siblingEndpoints });
   const published = deps.published || (seriesId => Performance.exists({
     modelName: artifact.model, hostId: artifact.hostId, 'profile.stageHistory.seriesId': seriesId,
     authorityState: 'authoritative', active: true, stale: { $ne: true }
@@ -58,7 +63,7 @@ async function openStageCheckpoint({ depth, artifact, settings, residents, sibli
     && (!priorContext || (priorContext._id && await contextCurrent(priorContext._id)));
   const seriesId = resume ? old.seriesId : crypto.randomUUID();
   const owner = { ownerEpoch: authority.ownerEpoch, workloadId: authority.workloadId };
-  const init = { ...owner, planDigest: key, seriesId, modelName: artifact.model, hostId: artifact.hostId };
+  const init = { ...owner, planDigest: key, measuredGpuDriver: gpuDriver, seriesId, modelName: artifact.model, hostId: artifact.hostId };
   if (!resume) Object.assign(init, { stages: {}, cells: {} });
   await authority.assertSettled();
   const head = await model.findOneAndUpdate({ _id: id, ownerEpoch: old ? old.ownerEpoch : { $exists: false } },
