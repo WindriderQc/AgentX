@@ -173,8 +173,10 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
         const resident = (await probe.json()).models?.find(row => deps.modelsMatch(row.name || row.model, pin.model));
         if (!resident || Number(resident.context_length) !== Number(pin.contextSize)) continue;
       } catch { if (signal?.aborted) signal.throwIfAborted(); continue; }
-      const notice = options.requireOccupied
-        ? [options.relayGreeting, familyCategory
+      const sameFamilyRelay = options.familyHandoffOnly && options.previousFamilyRelay?.hostKey === hostKey
+        && options.previousFamilyRelay.model === pin.model;
+      const notice = sameFamilyRelay ? '' : options.requireOccupied
+        ? [options.familyHandoffOnly ? '' : options.relayGreeting, familyCategory
           ? [options.speechLanguage === 'en' ? 'The guardian is taking over.' : 'Le gardien prend le relais.', status].join(' ')
           : options.speechLanguage === 'en' ? `The guardian is answering while Nestor is ${occupied ? 'busy' : 'unavailable'}.`
             : `Le gardien prend le relais. Nestor est ${occupied ? 'occupé' : 'indisponible'}.`].filter(Boolean).join(' ')

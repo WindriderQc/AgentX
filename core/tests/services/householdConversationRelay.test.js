@@ -462,7 +462,7 @@ test('Family remains usable with a valid family-only route and no personal daily
   const primary = await world.send('Explique les nuages.').expect(200);
   expect(done(primary).reply.text).toBe('Réponse du principal.');
   world.state.busy = true;
-  const backup = await world.send('Et la pluie ?').expect(200);
+  const backup = await world.send('Pourquoi les nuages changent-ils de forme ?').expect(200);
   expect(done(backup).tools.conversationRelay).toMatchObject({ role: 'relay', completed: true });
   expect(world.state.inference.map(input => input.model)).toEqual(['synthetic-main', 'synthetic-main', 'synthetic-guardian']);
 });
@@ -519,7 +519,7 @@ test.each([
   expect(backup.messages.reduce((size, row) => size + row.content.length, 0)).toBeLessThanOrEqual(12000);
   expect(backup.options.num_ctx).toBe(8192);
   expect(backup.options.num_predict).toBe(384);
-  expect(backup.tools).toBeUndefined();
+  expect(backup.tools.map(tool => tool.function.name)).toEqual(['web_search']);
 });
 
 test('interrupted guardian fragments keep provenance and unknown playback without claiming a complete reply', async () => {
@@ -696,4 +696,21 @@ test('over-budget compact handoff falls back to one full-context call without cl
     }
     expect(last.endsWith(question)).toBe(true);
   } finally { pin.mockRestore(); }
+});
+
+test('Family voice announces only when entering a verified relay episode', async () => {
+  world = await fixture('agentx');
+  world.env.HOUSEHOLD_RELAY_GREETING_FR = 'Old greeting must not be spoken.';
+  world.state.backupStream = true;
+  const text = response => events(response).filter(event => event.type === 'delta').map(event => event.delta).join('');
+  const turns = [];
+  turns.push(text(await world.send('Explique les nuages.').expect(200)));
+  turns.push(text(await world.send('Pourquoi les nuages changent-ils de forme ?').expect(200)));
+  world.state.busy = false;
+  turns.push(text(await world.send('On continue avec les nuages.').expect(200)));
+  world.state.busy = true;
+  turns.push(text(await world.send('Encore une explication ?').expect(200)));
+  expect(turns.map(value => (value.match(/Le gardien prend le relais/g) || []).length)).toEqual([1, 0, 0, 1]);
+  expect(turns.join(' ')).not.toContain('Old greeting must not be spoken.');
+  expect(turns[1]).toContain('Je peux continuer la discussion.');
 });

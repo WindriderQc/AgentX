@@ -32,6 +32,8 @@ function relayOptions(request, env, body, taskRequiresPrimary, usePrincipal = fa
       && !taskRequiresPrimary && { busyWeatherReply: request.busyWeatherReply }),
     relayPresentation: [!request.pack.childSafe && require('./packs').PERSONAL_STYLE,
       require('./persona-prompt').replyLanguageDirective(request.text, request.speechLanguage, request.automaticLanguage)].filter(Boolean).join(' '),
+    familyHandoffOnly: request.session.packId === 'kidx_nestor' && request.session.scopeId === 'family',
+    previousFamilyRelay: request.previousFamilyRelay,
     relayGreeting: env[request.speechLanguage === 'en' ? 'HOUSEHOLD_RELAY_GREETING_EN' : 'HOUSEHOLD_RELAY_GREETING_FR'],
     taskRoute: !usePrincipal && !request.relayOccupation, requireOccupied: true, relayTools: request.guardianTools,
     allowUnavailable: !request.relayOccupation && request.pack.childSafe, requiresFamilyPrimary: taskRequiresPrimary,

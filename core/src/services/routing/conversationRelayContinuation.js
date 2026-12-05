@@ -47,7 +47,7 @@ function createRelayContinuation({ reduced, target, execute, options, hostUrl, r
         retry: { enabled: false }
       });
       return announce ? require('./conversationContinuityContext').decorate(result, {
-        notice: (notice || 'Nestor assure temporairement le relais.').replace('avec quelques outils de consultation', 'sans outils'), continuity }) : result;
+        notice: (notice ?? 'Nestor assure temporairement le relais.').replace('avec quelques outils de consultation', 'sans outils'), continuity }) : result;
     }
   };
 }
