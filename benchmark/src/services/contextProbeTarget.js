@@ -28,19 +28,17 @@ async function fetchModelMetadata(hostUrl, modelName, options = {}) {
   try {
     const data = await showModel(hostUrl, modelName, { signal: options.signal });
     const info = data.model_info || {};
-    let theoreticalMax = null;
-    for (const key of Object.keys(info)) {
-      if (key.includes('context_length') && typeof info[key] === 'number') {
-        theoreticalMax = info[key];
-        break;
-      }
-    }
+    const architecture = info['general.architecture'] || data.details?.family;
+    const validWindow = value => Number.isSafeInteger(value) && value > 0;
+    const namedWindow = [info[architecture + '.context_length'], info['general.context_length']].find(validWindow);
+    const theoreticalMax = namedWindow ?? Object.entries(info).find(([key, value]) =>
+      (key === 'context_length' || key.endsWith('.context_length')) && validWindow(value))?.[1] ?? null;
     return {
       theoreticalMax,
       modelInfo: info,
       family: data.details?.family || null,
       families: Array.isArray(data.details?.families) ? data.details.families : [],
-      architecture: info['general.architecture'] || data.details?.family || null
+      architecture: architecture || null
     };
   } catch (err) {
     if (options.signal?.aborted) throw (options.signal.reason instanceof Error ? options.signal.reason : err);

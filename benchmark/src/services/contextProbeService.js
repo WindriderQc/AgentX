@@ -25,7 +25,7 @@ const {
   summarizeCandidateThroughput,
   assessProbeStep
 } = require('./contextProbeAssessment');
-const { buildCoarseCandidates, buildRefinementStages, refinePassingBracket } = require('./contextProbeLadder');
+const { resolveSearchBound, buildCoarseCandidates, buildRefinementStages, refinePassingBracket } = require('./contextProbeLadder');
 const { resolveHostUrl, fetchModelMetadata, fetchModelTheoreticalMax } = require('./contextProbeTarget');
 const { persistProbeSnapshot, getProbeStatus } = require('./contextProbeSnapshot');
 const { residencyOf } = require('./probePlacement');
@@ -66,7 +66,6 @@ async function probeModelContext(modelName, options = {}) {
   const cfg = getConfig();
   const timeoutMs = options.timeoutMs ?? cfg.timeoutMs;
   const minCtx = options.minCtx ?? cfg.minCtx;
-  const maxCtx = options.maxCtx ?? cfg.maxCtx;
   const promptFillPct = Math.min(100, Math.max(5, Number(options.contextProbeFillPct ?? options.promptFillPct ?? 80) || 80));
   const candidateRepeats = Math.max(2, Math.min(20, Number(options.candidateRepeats) || 2));
   const profileDepth = ['quick', 'standard', 'full'].includes(options.profileDepth)
@@ -114,12 +113,26 @@ async function probeModelContext(modelName, options = {}) {
     const metadata = await fetchModelMetadata(hostUrl, normalizedModel, { signal: options.signal });
     const theoreticalMax = metadata.theoreticalMax;
     const modelContext = { modelName: normalizedModel, hostUrl, ...metadata };
-    const upperBound = Math.max(minCtx, Math.min(theoreticalMax || maxCtx, maxCtx));
+    const fullGpu = profileDepth === 'full' && residencyOf(hostUrl) === 'gpu';
+    const { upperBound, source: searchLimitSource } = resolveSearchBound({
+      minCtx, modelMax: theoreticalMax, configuredMax: options.maxCtx ?? parseInt(process.env.CONTEXT_PROBE_MAX_CTX, 10),
+      defaultMax: DEFAULT_MAX_CTX, fullGpu
+    });
+    const needsPlacementCheck = numCtx => fullGpu && numCtx > DEFAULT_MAX_CTX;
     const coarseCandidates = buildCoarseCandidates(minCtx, upperBound);
     const stepCache = new Map();
 
     async function measureCandidate(numCtx, baselineSpeed = null, seedSteps = []) {
       const repetitions = [...seedSteps];
+      if (!repetitions.length && needsPlacementCheck(numCtx)) {
+        checkpoint();
+        const screen = await runStep(hostUrl, normalizedModel, numCtx, timeoutMs, promptFillPct, modelContext,
+          { ...probeOptions, placementOnly: true });
+        // A small prompt can rule out placement. Only the full workload can verify capacity.
+        const spilled = Number(screen.ollamaContextLength) === numCtx && screen.gpuSizeTotal > 0
+          && screen.gpuSizeVram != null && screen.gpuSizeVram < screen.gpuSizeTotal;
+        if (!screen.requestSucceeded || spilled) repetitions.push(screen);
+      }
       while (repetitions.length < candidateRepeats) {
         checkpoint();
         // One failed sample already rejects this candidate. Repeating a
@@ -155,6 +168,7 @@ async function probeModelContext(modelName, options = {}) {
           : Number((throughputStatistics.coefficientOfVariation * 100).toFixed(2)),
         throughputStatistics,
         samples: assessed.map(step => ({
+          ...(step.placementOnly && { placementOnly: true }),
           requestSucceeded: step.requestSucceeded,
           tokensPerSec: step.tokensPerSec,
           promptTokens: step.promptTokens,
@@ -199,6 +213,7 @@ async function probeModelContext(modelName, options = {}) {
         Number.isFinite(residentNumCtx)
         && residencyOf(hostUrl) !== 'cpu'
         && residentNumCtx > coarseCandidates[0]
+        && !needsPlacementCheck(residentNumCtx)
         && coarseCandidates.includes(residentNumCtx)
       ) {
         probeNotify({ type: 'resident', numCtx: residentNumCtx, tokensPerSec: null });
@@ -227,6 +242,7 @@ async function probeModelContext(modelName, options = {}) {
       }
     } catch (err) {
       if (options.signal?.aborted) throw (options.signal.reason instanceof Error ? options.signal.reason : err);
+      if (err.retainAdmission || err.code === 'BENCHMARK_CLAIM_LOST' || err.code === 'BENCHMARK_CLAIM_STOPPED') throw err;
       if (err.requestStopProven) throw err;
       logger.debug(`Could not pretest resident context for ${normalizedModel}: ${err.message}`);
     }
@@ -350,6 +366,8 @@ async function probeModelContext(modelName, options = {}) {
       candidateRepeats,
       testedNumCtx,
       ceilingFailureKind,
+      searchUpperBound: upperBound,
+      searchLimitSource,
       baselineTokensPerSec: baselineSpeed,
       atLimitTokensPerSec: bestStep.tokensPerSec,
       degradationPct: degradation,

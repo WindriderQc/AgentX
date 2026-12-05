@@ -69,7 +69,7 @@ function inFlightPlacement(observed, stopProof) {
 
 async function runStep(hostUrl, modelName, numCtx, timeoutMs, promptFillPct = 80, modelContext = {}, options = {}) {
   const fillRatio = Math.min(100, Math.max(5, Number(promptFillPct) || 80)) / 100;
-  const { prompt, estimatedTokens } = generateFillPrompt(Math.floor(numCtx * fillRatio));
+  const { prompt, estimatedTokens } = generateFillPrompt(options.placementOnly ? 64 : Math.floor(numCtx * fillRatio));
   const probeResult = await sendProbeRequest(hostUrl, modelName, prompt, numCtx, timeoutMs, options.signal);
   options.assertClaimActive?.();
   const shortCompletion = probeResult.ok && probeResult.completionTokens < MIN_PROBE_COMPLETION_TOKENS;
@@ -107,7 +107,8 @@ async function runStep(hostUrl, modelName, numCtx, timeoutMs, promptFillPct = 80
     // Timed out and proven stopped: a terminal, measured outcome at this context.
     requestStopProven: Boolean(probeResult.stopProof),
     latencyMs: probeResult.latencyMs,
-    promptFillPct: Math.round(fillRatio * 100),
+    ...(options.placementOnly && { placementOnly: true }),
+    promptFillPct: options.placementOnly ? null : Math.round(fillRatio * 100),
     requestedCompletionTokens: PROBE_NUM_PREDICT,
     minCompletionTokens: MIN_PROBE_COMPLETION_TOKENS,
     passed: probeResult.ok && !shortCompletion && !invalidThroughput && !zeroThroughputBoundary,

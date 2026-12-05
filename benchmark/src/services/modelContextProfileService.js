@@ -270,6 +270,8 @@ async function updateFromProbeSnapshot(snapshot, options = {}) {
           profileDepth: snapshot.profileDepth || 'standard',
           candidateRepeats: positiveInteger(snapshot.candidateRepeats),
           testedNumCtx: tested,
+          searchUpperBound: positiveInteger(snapshot.searchUpperBound),
+          searchLimitSource: snapshot.searchLimitSource,
           ceilingFailureKind: snapshot.ceilingFailureKind || null,
           ceilingRetained,
           promptFillPct: positiveInteger(snapshot.promptFillPct),
