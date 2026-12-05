@@ -20,12 +20,12 @@ app.use('/vendor/dompurify/3.4.17', express.static(root + '/node_modules/dompuri
 app.use(express.static(root + '/public'));
 let pageHandler;
 vm.runInNewContext(fs.readFileSync(root + '/src/app.js', 'utf8').match(/app.get\('\/playground',[\s\S]*?\n\}\);/)[0], {
-  app: { get: (_route, handler) => { pageHandler = handler; } }, isDemoProfile: () => false, agentxProfile: 'full'
+  app: { get: (_route, handler) => { pageHandler = handler; } }, isDemoProfile: () => false, agentxProfile: 'full', PLAYGROUND_VOICE_SCRIPTS: ''
 });
 app.get('/playground', (req, res) => {
   const render = res.render.bind(res);
   res.render = (view, options) => render(view, { ...options,
-    footerJs: '<script type="module" src="/fixture-entry.js"></script>' });
+    footerJs: '<script src="/js/chat/playground-flow.js" defer></script><script type="module" src="/fixture-entry.js"></script>' });
   pageHandler(req, res);
 });
 app.get('/fixture-entry.js', (_req, res) => res.type('application/javascript').send(`
@@ -139,8 +139,12 @@ let browser, server;
   await capture();
   assert.equal(uploads.length, 0);
   assert.deepEqual(await page.evaluate(() => captureCalls[0]), { video: true, audio: false });
+  const flowSteps = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('[data-flow-step]')].map(node => [node.dataset.flowStep, node.dataset.state])));
+  assert.deepEqual(await flowSteps(), { capture: 'off', recognition: 'off', response: 'idle', voice: 'off' });
   await send('Explain this synthetic screen');
   assert.equal(uploads.length, 1); assert.equal(turns.length, 1);
+  // A typed turn lights the Reply step alone.
+  assert.deepEqual(await flowSteps(), { capture: 'off', recognition: 'off', response: 'complete', voice: 'off' });
   assert.equal(turns[0].attachmentIds.length, 1);
   assert.equal(await draftImages.count(), 0);
   const conversationId = turns[0].conversationId;

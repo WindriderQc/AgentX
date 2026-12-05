@@ -423,10 +423,6 @@ document.addEventListener('DOMContentLoaded', () => {
         ? (hostState.reason || 'Chat unavailable for the selected host/config.')
         : '';
     }
-    document.querySelectorAll('[data-chat-starter]').forEach((button) => {
-      button.disabled = blocked;
-      button.title = blocked ? (hostState.reason || 'Chat setup is required first.') : '';
-    });
 
     if (typeof ChatIntelligence !== 'undefined') {
       const routerActive = hostState.mode === 'router';
@@ -672,15 +668,6 @@ document.addEventListener('DOMContentLoaded', () => {
       composerTools.open = false;
       composerTools.querySelector('summary')?.focus({ preventScroll: true });
       event.stopPropagation();
-    });
-
-    document.querySelector('.chat-layout')?.addEventListener('click', (event) => {
-      const starter = event.target.closest('[data-chat-starter]');
-      if (!starter) return;
-      elements.messageInput.value = starter.dataset.chatStarter || '';
-      autoResizeTextarea();
-      updateCharCount();
-      elements.messageInput.focus();
     });
 
     // Info bar quick toggles

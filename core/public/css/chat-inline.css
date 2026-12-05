@@ -894,17 +894,9 @@ body:has(.chat-page-content) .page {
 }
 #headerDevToggle.active { opacity: 1; color: var(--accent, #7c3aed); }
 
-.exchange-recovery {
-  flex: 0 0 auto;
-  padding: 8px 16px;
-  color: var(--muted, #aaa);
-  font-size: 0.8rem;
-  border-top: 1px solid var(--border, #2a2a3e);
-}
-.exchange-recovery summary { cursor: pointer; }
 .exchange-recovery p { margin: 8px 0; }
 .exchange-recovery ul {
-  max-height: 20vh;
+  max-height: 40vh;
   overflow: auto;
   padding: 0;
   list-style: none;

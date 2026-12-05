@@ -97,7 +97,9 @@ describe('simple-to-expert UX contract', () => {
     const source = fs.readFileSync(chatMainPath, 'utf8');
 
     expect(html).toContain('What are we working on?');
-    expect(html).toContain('data-chat-starter="Help me brainstorm a few fresh approaches to: "');
+    // The empty state is the question and the composer; no canned starter buttons.
+    expect(html).not.toContain('data-chat-starter');
+    expect(html).not.toContain('chat-welcome__starters');
     expect(html).toContain('id="composerModeBtn"');
     expect(html).toContain('id="chatRouteRecoveryStatus"');
     expect(html).not.toMatch(/Pick a model/i);
@@ -143,7 +145,7 @@ describe('simple-to-expert UX contract', () => {
     expect(mainSource).toContain("? 'Chat route needs attention'");
     expect(mainSource).toContain(": 'Model setup needed'");
     expect(mainSource).toContain("recoverable ? 'warning' : 'error'");
-    expect(mainSource).toContain("document.querySelectorAll('[data-chat-starter]')");
+    expect(mainSource).not.toContain('data-chat-starter');
     expect(configSource).toContain("fetchWithDeadline('/api/models/routing'");
     expect(configSource).toContain('but that model is not installed. Take the controls');
     expect(demoSource).toContain("'Chat route needs attention'");

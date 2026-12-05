@@ -15,6 +15,14 @@ import {
 import { voiceTurnDelta, voiceTurnDone } from './chat-voice-turn.js';
 
 // Rendering and model helpers live in their own modules; importers keep using this one.
+// The Playground's pipeline strip follows a turn through these two signals.
+function announceTurn(state, phase) {
+  if (phase === 'start') state.turnOutcome = null;
+  globalThis.document?.dispatchEvent(new CustomEvent('agentx:playground-turn', {
+    detail: { phase, ok: Boolean(state.turnOutcome), stats: state.turnOutcome?.stats || null }
+  }));
+}
+
 export {
   formatTime, handleSendButtonAction, isUserRequestedStreamStop, renderMessage, sanitizeHTML, setFeedback,
   setStatus, showModal, turnActionForRequest, userTurnForAssistant
@@ -307,6 +315,7 @@ export async function sendMessageStreamFetch(
       };
       if (elements.chatWindow.contains(assistantMessageDiv)) elements.chatWindow.removeChild(assistantMessageDiv);
       helpers.appendMessage(assistantMessage, { announcement: 'Assistant response complete.' });
+      state.turnOutcome = { stats: assistantMessage.stats };
       helpers.speakText(fullContent);
       helpers.setFeedback('Response received.', 'success');
       helpers.loadHistoryList();
@@ -466,6 +475,7 @@ export async function sendMessageStreamFetch(
       elements.sendBtn.textContent = 'Send';
       helpers.applyChatAvailability?.();
     }
+    announceTurn(state, 'end');
   }
 }
 
@@ -569,6 +579,7 @@ export async function sendMessage(ctx, turnAction = null) {
   }
   state.sending = true;
   elements.sendBtn.textContent = 'Sending\u2026';
+  announceTurn(state, 'start');
 
   if (elements.streamToggle && elements.streamToggle.checked) {
     await sendMessageStreamFetch(ctx, message, model, currentUserMessageId, requestTurnAction, terminalAttemptId);
@@ -625,6 +636,7 @@ export async function sendMessage(ctx, turnAction = null) {
       routingInfo
     };
     helpers.appendMessage(assistantMessage, { announcement: 'Assistant response complete.' });
+    state.turnOutcome = { stats: assistantMessage.stats };
     helpers.speakText(responseText);
 
     // Update Chat Intelligence status bar
@@ -677,6 +689,7 @@ export async function sendMessage(ctx, turnAction = null) {
       state.sending = false;
       elements.sendBtn.textContent = 'Send';
     }
+    announceTurn(state, 'end');
   }
 }
 

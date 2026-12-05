@@ -553,6 +553,7 @@ app.get('/playground', (req, res) => {
       '<script src="/js/chat/chat-model-readiness.js"></script>',
       '<script src="/js/cockpit-help.js"></script>',
       '<script src="/js/playground-cockpit.js"></script>',
+      demo ? '' : '<script src="/js/chat/playground-bench.js" defer></script><script src="/js/chat/playground-flow.js" defer></script>',
       demo ? '' : PLAYGROUND_VOICE_SCRIPTS,
       '<script type="module" src="/js/chat/chat-main.js"></script>'
     ].join('\n')

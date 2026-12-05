@@ -114,6 +114,8 @@
       button.title = resting ? 'Talk with the selected model and persona' : 'Pause voice (the chat keeps every turn)';
       if (status) status.textContent = phase === 'error' ? detail || 'Voice unavailable' : detail || '';
       if (phase === 'error' && detail) onError(detail);
+      // The page's pipeline strip follows the same phases as the workshop.
+      root.document.dispatchEvent(new root.CustomEvent('agentx:playground-voice', { detail: { phase, measurements: controller?.measurements() || {} } }));
       workshop?.refresh?.();
     };
     try { controller = create({ sendTurn, stopTurn, personaId, changed: render }); }
