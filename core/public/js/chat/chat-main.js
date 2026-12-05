@@ -984,7 +984,8 @@ document.addEventListener('DOMContentLoaded', () => {
   initAgentSystem(elements, state, helpers);
 
   // Hands-free voice over this same chat turn; hidden where voice cannot run.
-  const voiceTurn = createVoiceTurn({ elements, state, helpers });
+  const voiceTurn = createVoiceTurn({ elements, state, helpers,
+    usesAgent: () => !isRouterMode(elements, state) && String(elements.modelSelect?.value || '').startsWith('openclaw:agent:') });
   window.AgentXPlaygroundVoice?.mount({
     button: document.getElementById('voiceBtn'),
     flowButton: document.getElementById('voiceFlowBtn'),

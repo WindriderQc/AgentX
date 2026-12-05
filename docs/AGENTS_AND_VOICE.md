@@ -324,7 +324,10 @@ retries a failed selection with a different microphone automatically.
 Playground's Voice button runs the same browser loop over the ordinary
 Playground turn: the selected routing mode, host, exact model, persona and
 growing history apply unchanged, and the transcribed text and the reply persist
-like typed turns. Audio is never kept. Streamed tokens are spoken clause by
+like typed turns. It is hands-free: the loop detects the end of each sentence
+and listens again after each reply until Pause. Spoken turns are a plain
+model conversation: RAG and web search are off and OpenClaw agents are refused.
+Audio is never kept. Streamed tokens are spoken clause by
 clause; speaking over a reply stops its stream, recorded as a stopped turn.
 Wake words do not apply. The persona's catalog voice speaks unless a
 Playground voice is chosen in the workshop; Playground language, voice,

@@ -115,7 +115,9 @@ function buildPayload(
     messages: historyBeforeCurrentTurn(state.history, currentUserMessageId),
     conversationId: state.conversationId,
     attachmentIds: state.history.find(turn => messageIdOf(turn) === currentUserMessageId)?.attachments?.map(file => file.id) || [],
-    ...(turnAction ? { turnAction } : {})
+    ...(turnAction ? { turnAction } : {}),
+    // A spoken Playground turn is a plain model conversation: no RAG or web search.
+    ...(state.voiceTurn ? { useRag: false, enableWebSearch: false } : {})
   };
 }
 

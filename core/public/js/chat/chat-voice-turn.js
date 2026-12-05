@@ -1,9 +1,10 @@
 /**
  * One spoken Playground turn through the ordinary send path: same model, host,
- * persona, history and persistence as a typed message. Streamed tokens are
- * forwarded to the voice loop so speech starts before the reply ends.
+ * persona, history and persistence as a typed message, without RAG, web search
+ * or agent tools. Streamed tokens are forwarded to the voice loop so speech
+ * starts before the reply ends.
  */
-export function createVoiceTurn({ elements, state, helpers }) {
+export function createVoiceTurn({ elements, state, helpers, usesAgent = () => false }) {
   function stop() {
     const controller = state.streamAbortController;
     if (!controller) return;
@@ -15,6 +16,10 @@ export function createVoiceTurn({ elements, state, helpers }) {
     const message = String(text || '').trim();
     if (!message) return { text: '' };
     if (state.sending || state.streamAbortController) throw new Error('A reply is already running in the Playground.');
+    // Agents bring their own tools; voice tests talk to a model and a persona only.
+    if (usesAgent()) {
+      throw new Error('Voice tests talk to a model, not an agent. Choose a model in Manual or a routed mode.');
+    }
     signal?.throwIfAborted();
     const turn = { onDelta, done: false, text: '' };
     const draft = elements.messageInput.value;

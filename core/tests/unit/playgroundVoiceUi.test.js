@@ -152,3 +152,19 @@ describe('Playground voice wiring', () => {
     expect(page).toContain('id="voiceFlowBtn"');
   });
 });
+
+describe('Playground voice stays a plain model conversation', () => {
+  test('spoken turns disable RAG and web search in the request', () => {
+    const source = fs.readFileSync(messagingPath, 'utf8');
+    expect(source).toContain('...(state.voiceTurn ? { useRag: false, enableWebSearch: false } : {})');
+  });
+
+  test('an agent selection is refused before anything is sent', async () => {
+    const api = loadTurnModule();
+    let sent = 0;
+    const elements = { messageInput: { value: '' }, feedback: { textContent: '' } };
+    const turn = api.createVoiceTurn({ elements, state: {}, helpers: { sendMessage: async () => { sent += 1; } }, usesAgent: () => true });
+    await expect(turn.send('Bonjour')).rejects.toThrow('not an agent');
+    expect(sent).toBe(0);
+  });
+});
