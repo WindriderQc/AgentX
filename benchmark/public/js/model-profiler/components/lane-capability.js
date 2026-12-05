@@ -87,7 +87,7 @@ export function renderContextGauge(capability, pinContext) {
 
 /**
  * Session growth sparkline: call time against session size, one dot per turn,
- * red where the answer was wrong. Drawn to one scale from the data.
+ * red where a reply failed the response contract. Drawn to one scale from the data.
  */
 export function renderSessionCurve(curve) {
   const rows = (Array.isArray(curve) ? curve : []).filter(row => row.contextTokens > 0 && row.latencyMs > 0);
@@ -99,6 +99,8 @@ export function renderSessionCurve(curve) {
   const y = v => T + (H - T - B) * (1 - v / maxY);
   const path = rows.map((row, i) => `${i ? 'L' : 'M'}${x(row.contextTokens).toFixed(1)} ${y(row.latencyMs).toFixed(1)}`).join(' ');
   const dots = rows.map(row => `<circle cx="${x(row.contextTokens).toFixed(1)}" cy="${y(row.latencyMs).toFixed(1)}" r="2.6" class="${row.correct ? 'lc-dot' : 'lc-dot lc-dot--wrong'}"></circle>`).join('');
+  const formatErrors = rows.filter(row => row.failure === 'format').length;
+  const contractNote = rows.some(row => !row.correct) ? ' Red dots mark replies outside the response contract.' : '';
   const sec = v => `${Math.round(v / 1000)} s`;
   return `<figure class="lc-curve">
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Call time as the session grows, up to ${fmtCtx(maxX)} and ${sec(maxY)}">
@@ -110,7 +112,7 @@ export function renderSessionCurve(curve) {
       <text x="${L}" y="${H - 4}">session size</text>
       <path d="${path}" class="lc-line"></path>${dots}
     </svg>
-    <figcaption>Call time as one agent session grows${rows.some(row => !row.correct) ? '; red dots are wrong answers' : ''}.</figcaption>
+    <figcaption>Call time as one agent session grows.${contractNote}${formatErrors ? ` The parser flagged ${formatErrors} for format.` : ''}</figcaption>
   </figure>`;
 }
 

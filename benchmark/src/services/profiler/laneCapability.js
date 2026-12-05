@@ -115,7 +115,10 @@ function agentCapability(profile, rejected) {
     sessionCurve: (profile.agentWorkload.session?.turns || [])
       .filter(row => row?.status === 'pass')
       .slice(0, 60)
-      .map(row => ({ contextTokens: finite(row.contextTokens), latencyMs: finite(row.latencyMs), correct: row.correct === true })),
+      .map(row => ({
+        contextTokens: finite(row.contextTokens), latencyMs: finite(row.latencyMs), correct: row.correct === true,
+        ...(row.failure ? { failure: row.failure } : {})
+      })),
     measuredAt: profile.agentWorkload.measuredAt || null
   };
   // The step a worker can give this model: the smallest of the measured

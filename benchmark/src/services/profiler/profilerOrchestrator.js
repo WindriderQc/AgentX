@@ -9,7 +9,7 @@ const settingsService = require('./settingsService');
 const { _captureHardwareSnapshot, _buildHardwareTelemetry } = require('./profilerHardwareSnapshots');
 const { runPrefillDecodeMatrix } = require('./prefillDecodeMatrix');
 const { runLongContextQualityProbe } = require('./longContextQualityProbe');
-const { runAgentWorkloadProbe } = require('./agentWorkloadProbe');
+const { runAgentWorkloadProbe, PROBE_VERSION: agentWorkloadVersion } = require('./agentWorkloadProbe');
 const { runConcurrencyProbe } = require('./concurrencyProbe');
 const { openStageCheckpoint, inventory } = require('./profilerStageCheckpoint');
 const { measureInitialProfile } = require('./profilerInitialMeasurement');
@@ -49,7 +49,8 @@ async function _pinnedContext(hostUrl, modelName) {
 
 function agentWorkloadMessage(phase, row) {
   if (phase === 'session') {
-    return `Session turn ${row.turn} at ${_formatCtx(row.contextTokens)}: ${(row.latencyMs / 1000).toFixed(1)} s, ${row.correct ? 'exact' : 'wrong'}`;
+    const answer = row.failure === 'format' ? 'format mismatch' : row.correct ? 'exact' : 'incorrect source check';
+    return `Session turn ${row.turn} at ${_formatCtx(row.contextTokens)} · ${(row.latencyMs / 1000).toFixed(1)} s · ${answer}`;
   }
   if (phase === 'output') return `Structured output ${row.items} items: ${row.status} (${row.exact ?? 0}/${row.total ?? row.items} exact)`;
   if (phase === 'verification') return `Verification at ${_formatCtx(row.numCtx)}: ${row.status} (${row.found ?? 0}/${row.expected ?? '?'} found)`;
@@ -273,7 +274,7 @@ async function profile(modelName, hostId, hostUrl, depth = 'standard', {
       signal,
       checkpoint,
       onProgress: ({ phase, row }) => notify('agent_workload', { message: agentWorkloadMessage(phase, row) }),
-    }));
+    }), saved => saved?.version === agentWorkloadVersion);
   }
   if (settings.concurrencyEnabled !== false) {
     notify('concurrency', { message: 'Measuring speed with each co-resident model answering at the same time…' });

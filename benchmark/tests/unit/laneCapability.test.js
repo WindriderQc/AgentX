@@ -225,6 +225,11 @@ describe('agent workload in the lane profile', () => {
     expect(codes(capability)).toEqual(expect.arrayContaining(['agent_session_short', 'agent_tools_unreliable', 'agent_output_short']));
   });
 
+  it('keeps a measured format failure on the session curve', () => {
+    const capability = build(agentWorkload({}, [{ status: 'pass', contextTokens: 3000, latencyMs: 9000, correct: false, failure: 'format' }]));
+    expect(capability.agent.sessionCurve[0]).toMatchObject({ correct: false, failure: 'format' });
+  });
+
   it('does not call a model ready when its tool verdicts are mostly wrong', () => {
     const capability = build(agentWorkload({ toolChecksCorrect: 5 }));
     expect(capability.readiness.codingAgent).toBe('limited');

@@ -75,13 +75,30 @@ describe('agent workload payload', () => {
 
   it('scores answers exactly', () => {
     const claim = { id: 'C03', verdict: 'mismatch', actual: 750 };
-    expect(payload.scoreSessionAnswer('CHECK C03 mismatch 750', claim)).toEqual({ correct: true, reason: null });
+    expect(payload.scoreSessionAnswer('CHECK C03 mismatch 750', claim)).toEqual({ correct: true, reason: null, sourceCorrect: true });
     expect(payload.scoreSessionAnswer('CHECK C03 ok 750', claim).correct).toBe(false);
     expect(payload.scoreSessionAnswer('The value is 750.', claim).reason).toBe('format');
     const built = payload.structuredOutputPrompt(1, 10);
     expect(payload.scoreStructuredOutput(perfectGenerate(built.prompt), built.facts).passed).toBe(true);
     expect(payload.scoreStructuredOutput('```json\n[]\n```', built.facts)).toMatchObject({ passed: false, parsed: true, exact: 0 });
     expect(payload.scoreStructuredOutput('not json', built.facts).parsed).toBe(false);
+  });
+
+  it.each([
+    ['CHECK C03 mismatch TIMEOUT_MS = 750', 'format', true],
+    ['CHECK C03 mismatch OTHER_KEY = 750', 'format', false],
+    ['CHECK C03 mismatch TIMEOUT_MS = 700', 'format', false],
+    ['CHECK C03 mismatch actual value is 750', 'format', true],
+    ['CHECK C03 mismatch actual value is 500', 'format', false],
+    ['CHECK C02 mismatch 750', 'wrong_answer', false],
+    ['CHECK C03 ok 750', 'wrong_answer', false],
+    ['CHECK C03 mismatch 7500', 'wrong_answer', false],
+    ['CHECK C03 mismatch 750.5', 'format', null],
+    ['First guess: CHECK C03 mismatch 750 or 500', 'format', null],
+    ['CHECK C03 mismatch 750\nCHECK C03 ok 700', 'format', null]
+  ])('distinguishes source evidence from output format for %s', (answer, reason, sourceCorrect) => {
+    const claim = { id: 'C03', verdict: 'mismatch', actual: 750, key: 'TIMEOUT_MS' };
+    expect(payload.scoreSessionAnswer(answer, claim)).toEqual({ correct: false, reason, sourceCorrect });
   });
 
   it('builds a verification context close to the requested size with four mismatches', () => {
@@ -101,6 +118,9 @@ describe('agent workload probe', () => {
     expect(result.session.status).toBe('measured');
     expect(result.session.stopReason).toBe('context_full');
     expect(result.session.correctTurns).toBe(result.session.turns.length);
+    const first = result.session.turns[0];
+    expect(first).toMatchObject({ sourceCorrect: true, correct: true, answerTruncated: false, expected: first.answerPreview });
+    expect(first.sourceKey).toBe(payload.sessionTurn(833, 0, 12000).claim.key);
     expect(result.summary.sessionAccuracyContext).toBe(result.session.turns[result.session.turns.length - 1].contextTokens);
     expect(result.summary.reliableOutputItems).toBe(200);
     expect(result.summary.verificationVerifiedContext).toBe(65536);

@@ -18,7 +18,7 @@
 const { chat, generate } = require('../../clients/ollamaClient');
 const payload = require('./agentWorkloadPayload');
 
-const PROBE_VERSION = 2;
+const PROBE_VERSION = 3;
 const SEED = 833;
 const SESSION = Object.freeze({ maxContext: 131072, fillLimit: 0.85, turnChars: 12000, maxTurns: 40,
   slowCallMs: 300000, numPredict: 48 });
@@ -80,7 +80,9 @@ async function runSessionGrowth(hostUrl, modelName, { maxVerifiedContext, timeou
     const contextTokens = Math.round(sentChars / (charsPerToken || CHARS_PER_TOKEN)) + (Number(data?.eval_count) || 0);
     const row = { turn: index + 1, status: 'pass', contextTokens, newPromptTokens: promptTokens,
       latencyMs: clock() - startedAt, promptEvalMs: ms(data?.prompt_eval_duration), evalMs: ms(data?.eval_duration),
-      correct: score.correct, failure: score.reason };
+      correct: score.correct, failure: score.reason, sourceCorrect: score.sourceCorrect,
+      expected: `CHECK ${turn.claim.id} ${turn.claim.verdict} ${turn.claim.actual}`, sourceKey: turn.claim.key,
+      answerPreview: answer.slice(0, 512), answerTruncated: answer.length > 512, doneReason: data?.done_reason || null };
     turns.push(row);
     onProgress({ phase: 'session', row });
     messages.push({ role: 'assistant', content: answer });
