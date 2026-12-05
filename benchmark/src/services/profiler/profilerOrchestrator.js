@@ -88,7 +88,10 @@ async function profile(modelName, hostId, hostUrl, depth = 'standard', {
     if (signal?.aborted) throw (signal.reason instanceof Error ? signal.reason : err);
     logger.debug(`Could not snapshot resident context for ${modelName}: ${err.message}`);
   }
-  const artifact = await resolveArtifactIdentity(modelName, hostId, hostUrl, { refresh: true, ...(driverPreparationId && { driverPreparationId }) });
+  const artifact = await resolveArtifactIdentity(modelName, hostId, hostUrl, {
+    refresh: true, ...(depth === 'full' && { refreshRuntimeSettings: true }),
+    ...(driverPreparationId && { driverPreparationId })
+  });
   const settings = await settingsService.getAll();
   const stages = await openStageCheckpoint({ depth, artifact, settings, residents, siblingEndpoints, notify, afterCheckpoint });
   function result(profileData, evidence) {

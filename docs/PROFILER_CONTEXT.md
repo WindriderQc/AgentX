@@ -252,6 +252,10 @@ in `stageHistory`. While a run is incomplete, the failure panel and
 `GET /api/profiler/evidence/checkpoint/:modelName/:hostId` expose its saved
 progress. Reading progress never dispatches work.
 
+Full refreshes the Data driver observation at admission and publication. If a
+previously observed driver cannot be revalidated, the saved work stays in
+place until the runtime identity can be checked again.
+
 For a running host queue on Full, send `{"afterCheckpoint":true}` to
 `POST /api/profiler/pipeline/profile-host/:queueId/cancel` to stop after
 the next newly saved stage or cell. Ollama's current request settles

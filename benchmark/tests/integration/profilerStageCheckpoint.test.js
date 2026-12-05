@@ -39,6 +39,16 @@ test('a checkpoint stop happens after the new stage is visible to a fresh admiss
   expect(repeat).not.toHaveBeenCalled();
 });
 
+test('an expired driver observation refuses resume without replacing a measured GPU checkpoint', async () => {
+  const measured = { ...artifact, runtime: { ...artifact.runtime, gpuDriver: '999.1.2' } };
+  const first = await open('before-expiry', { artifact: measured });
+  await first.measure('throughput', () => ({ measured: true }));
+  await expect(open('after-expiry', { artifact })).rejects.toMatchObject({ code: 'PROFILER_RESUME_IDENTITY_UNAVAILABLE' });
+  const resumed = await open('fresh-observation', { artifact: measured });
+  expect(resumed.summary().seriesId).toBe(first.summary().seriesId);
+  expect(await resumed.measure('throughput', () => { throw new Error('rerun'); })).toEqual({ measured: true });
+});
+
 const artifact = { model: 'candidate', hostId: 'lane', hostUrl: 'http://lane.test', digest: 'd'.repeat(64),
   runtimeFingerprint: 'r'.repeat(64), registryQualified: true, runtime: { ollamaVersion: 'test-version' } };
 function open(epoch, input = {}, overrides = {}) {

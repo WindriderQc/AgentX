@@ -8,6 +8,7 @@ const schema = new mongoose.Schema({
   modelName: { type: String, required: true },
   hostId: { type: String, required: true },
   planDigest: { type: String, required: true },
+  measuredGpuDriver: { type: String, default: null },
   seriesId: { type: String, required: true },
   ownerEpoch: { type: String, required: true },
   workloadId: { type: String, required: true },
