@@ -217,7 +217,7 @@ app.get('/profiler', require('./routes/profiler-screen-page'), (req, res) => {
     headCss: [
       '<link rel="stylesheet" href="/benchmark/css/redesign-tokens.css">',
       '<link rel="stylesheet" href="/benchmark/css/redesign-components.css">',
-      '<link rel="stylesheet" href="/benchmark/css/model-profiler.css?v=host-telemetry-20260622b">',
+      '<link rel="stylesheet" href="/benchmark/css/model-profiler.css?v=model-list-columns">',
       '<link rel="stylesheet" href="/benchmark/css/profiler-experience.css">', '<link rel="stylesheet" href="/benchmark/css/profiler-coverage.css">',
       '<link rel="stylesheet" href="/benchmark/css/context-proposal.css">',
       '<link rel="stylesheet" href="/benchmark/css/profiler-lanes.css?v=compact-lane-badges">'
