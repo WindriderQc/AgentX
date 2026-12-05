@@ -1901,6 +1901,36 @@ test('an accepted voice stream that fails while it plays is retried once, for th
   h.conversation.stop();
 });
 
+test('the turn identifies the adopted recognizer and first scheduled reply voice even if a stream failed before playback', async () => {
+  const snapshots = [];
+  const h = harness({
+    transcribe: async () => ({ text: 'Bonjour', effectiveModel: 'decoder-a', model: 'alias', requestedModel: 'requested',
+      recognitionId: 'fdf7897b-36ae-4651-9188-84b65fcc66a5' }),
+    synthesize: async ({ after }) => ({ retry: Boolean(after) }),
+    timings: async (_session, _id, values) => { snapshots.push(values); }
+  });
+  h.audio.play = async (stream, _signal, _review, _gain, callbacks) => {
+    callbacks.onReceipt({ voice: stream.retry ? 'backup' : 'failed', language: 'fr', provider: 'voxcpm', text: 'private' });
+    if (!stream.retry) throw new Error('Connection ended before the first frame');
+    callbacks.onScheduled();
+    callbacks.onSignalScheduled();
+  };
+  await h.conversation.start({ language: 'fr' });
+  try {
+    await h.say();
+    await tick();
+    assert.ok(snapshots.length);
+    for (const values of snapshots) {
+      assert.equal(values.sttModel, 'decoder-a');
+      assert.equal(values.recognition.mode, 'complete');
+      assert.equal(values.ttsProvider, 'voxcpm');
+      assert.equal(values.ttsVoice, 'backup');
+      assert.equal(values.ttsLanguage, 'fr');
+      assert.doesNotMatch(JSON.stringify(values), /private|requestedModel|failed/);
+    }
+  } finally { h.conversation.stop(); }
+});
+
 test('a clause prepared ahead with the voice that then failed is prepared again before it is heard', async () => {
   const requests = [], played = [], first = 'Voici la première phrase de la réponse.', second = 'Voici la deuxième phrase de la réponse.';
   let breakStream;

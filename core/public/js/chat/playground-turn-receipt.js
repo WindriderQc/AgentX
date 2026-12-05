@@ -9,7 +9,7 @@ export function trackPlaygroundRequest({ payload, voice, streaming }, now = () =
   const started = now();
   const turnId = voice?.id || payload.clientTurnId;
   const settings = {
-    ...payload.options, ...voice?.requestedVoice, routingMode: payload.model !== 'auto' ? 'Manual' : payload.taskType || 'Auto',
+    ...payload.options, ...voice?.requestedVoice, ...(voice && { voiceProfile: 'Playground' }), routingMode: payload.model !== 'auto' ? 'Manual' : payload.taskType || 'Auto',
     ...(payload.useRag && { ragTopK: payload.ragTopK }), systemChars: payload.system?.length || 0, historyMessages: payload.messages?.length || 0,
     useRag: payload.useRag === true, webSearch: payload.enableWebSearch === true, streaming,
     thinkingMode: payload.thinkingMode, requestedModel: payload.model

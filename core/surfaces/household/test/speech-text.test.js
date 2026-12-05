@@ -52,7 +52,8 @@ test('the advertised automatic French/English mode requests bounded bilingual re
   assert.equal(transcriptionLanguage('fr-en'), 'fr-en');
   assert.equal(transcriptionLanguage('en'), 'en');
   const source = require('node:fs').readFileSync(require('node:path').join(__dirname, '../public/conversation-page.js'), 'utf8');
-  assert.match(source, /body.append\('language', NestorSpeech.transcriptionLanguage\(lang\)\)/);
+  // voice-transport.test.js inspects the bilingual multipart body of this adapter.
+  assert.match(source, /transcribeLocal: transport\.transcribe/);
 });
 
 test('the reported French answer loses owl icons and escaped Markdown, not its facts', () => {

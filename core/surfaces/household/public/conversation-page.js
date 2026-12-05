@@ -35,8 +35,8 @@ window.ConversationEngines = {
 /* One browser conversation: shared persona, existing household session, local mic. */
 window.mountConversation = async function ({ app, api, esc, space = 'personal', autoStart = true }) {
   const P = PersonaPresentation, engines = window.ConversationEngines;
-  const family = space === 'family';
-  // The corner frame (#1304) follows Family and the personal Nestor; Core's manifest decides which one gets pictures.
+  const family = space === 'family', profileTest = window.AgentXPlaygroundProfileReceipt;
+  if (profileTest?.scope === space) autoStart = false;
   const framed = family || space === 'personal';
   const defaultListening = family ? 'wake' : 'open';
   const listeningKey = 'household.space.' + space + '.listening';
@@ -531,7 +531,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       }
       // Core has sent every spoken word; pictures, tools and the record follow before `done`.
       if (event.type === 'say_end' && !interruptedTurns.has(turnId)) onSayEnd?.();
-      if (event.type === 'done') { result = event.data; showPageBlocks(result.display); if (result.familyDrawing && current()) (result.display || []).forEach(showExplicitImage); if (ConversationWritten.valid(result.written)) showWritten({ written: result.written, display: result.display }); activity('done', { sessionId: session.sessionId, traceId: event.data?.traceId }); if (!workAccepted && !session.ephemeral && !result.familyDrawing) void brain.follow(session.sessionId, event.data?.traceId).then(review => workflow?.review(turnId, review, session.sessionId)); if (!session.ephemeral) void work?.poll(); }
+      if (event.type === 'done') { result = event.data; if (!textBusy) profileTest?.turn(space, turnId, result); showPageBlocks(result.display); if (result.familyDrawing && current()) (result.display || []).forEach(showExplicitImage); if (ConversationWritten.valid(result.written)) showWritten({ written: result.written, display: result.display }); activity('done', { sessionId: session.sessionId, traceId: event.data?.traceId }); if (!workAccepted && !session.ephemeral && !result.familyDrawing) void brain.follow(session.sessionId, event.data?.traceId).then(review => workflow?.review(turnId, review, session.sessionId)); if (!session.ephemeral) void work?.poll(); }
     };
     try {
       while (true) {
@@ -571,17 +571,11 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   const renderVoiceNotice = () => { const text = [NestorVoixUpstream.composeNotice(ladderNotice, voixUpstream), voiceHealth.notice()].filter(Boolean).join(' '), node = el('conversationVoiceNotice'); node.hidden = !text; node.textContent = text; };
   const voiceNotice = text => { ladderNotice = text || ''; renderVoiceNotice(); };
   const noteUpstream = state => { const active = typeof state === 'string' ? state : state?.active; if (active) { voixUpstream = active; renderVoiceNotice(); } };
-  const refreshUpstream = () => api('/api/voix/upstream').then(noteUpstream, () => {});
-  refreshUpstream();
+  void api('/api/voix/upstream').then(state => { if (!voixUpstream) noteUpstream(state); }, () => {});
+  const transport = AgentXVoiceTransport.create({ onUpstream: noteUpstream });
   // Fallback ladder: chosen voice, persona voice, catalog voice, then the browser's own voice.
   const voiceLadder = AgentXSpeechLadder.createSpeechLadder({
-    async request({ text, language: lang, choice }, signal) {
-      const response = await fetch('/api/voix/synthesize/stream', { method: 'POST', signal, headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ text, language: lang, voice: choice.voice, tts_provider: choice.provider }) });
-      noteUpstream(response.headers.get('X-Voix-Upstream'));
-      return response;
-    },
-    deviceVoice: () => 'speechSynthesis' in window,
+    request: transport.requestSpeech, deviceVoice: () => Boolean(window.speechSynthesis),
     unavailable: 'Voice is unavailable right now. Your conversation continues in text.' });
   // `after` is speech that failed while it played: the clause restarts on the voice below it.
   async function synthesize(text, lang, persona, voicePrefs, signal, source = 'Conversation', after = null) {
@@ -640,18 +634,11 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   const frames = family ? null : window.NestorFrames?.mount({ space });
   // Browser speech recognition only with the instance gate and this browser's consent (per space).
   let renderSpeechFallback = () => {};
-  async function transcribeLocal(blob, lang, signal) {
-    const body = new FormData(); body.append('file', blob, 'speech.wav');
-    body.append('language', NestorSpeech.transcriptionLanguage(lang));
-    const result = await api('/api/voix/transcribe', { method: 'POST', body, signal });
-    refreshUpstream();
-    return result;
-  }
   const speechFallback = NestorSpeechFallback.createSpeechFallback({ space, storage, allowed: runtime?.browserSpeechFallback?.[family ? 'family' : 'personal'] === true,
     Recognition: window.SpeechRecognition || window.webkitSpeechRecognition, onChange: state => renderSpeechFallback(state),
     listening: () => ['listening', 'hearing', 'transcribing', 'waiting', 'thinking', 'preparing', 'speaking'].includes(conversation.state),
     language: () => conversation.selection?.language || language.value,
-    transcribeLocal });
+    transcribeLocal: transport.transcribe });
   const followMember = window.followConversationMember({ api, sessionBase, transcript, status: el('conversationStatus'), language, getConversation: () => conversation, show });
   const voiceHost = el('conversationPresence');
   const conversation = new NestorConversation.Conversation({
@@ -699,11 +686,11 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     transcriptionEnded: (turnId, receipt) => workflow?.captureEnd(turnId, receipt),
     // Recognition started during a pause uses the local transcriber only: the browser's own
     // recognizer hands its text over once, and an early failure must not switch engines.
-    transcribeEarly: (blob, lang, signal) => (speechFallback.state().active ? null : transcribeLocal(blob, lang, signal)),
+    transcribeEarly: (blob, lang, signal) => (speechFallback.state().active ? null : transport.transcribe(blob, lang, signal)),
     // The person starts speaking: wake speech recognition while they talk (best effort).
-    warm: () => fetch('/api/voix/warm', { method: 'POST' }),
+    warm: transport.warm,
     // The voice loop's timeline of a spoken turn, kept by Core on that recorded turn.
-    timings: (session, turnId, timings) => { latestVoiceTimings = timings; voiceHealth.turn(turnId, timings); workflow?.timings(turnId, timings); renderVoiceNotice(); return api(`${sessionBase}/${encodeURIComponent(session.sessionId)}/voice-timings`,
+    timings: (session, turnId, timings) => { latestVoiceTimings = timings; profileTest?.timings(space, turnId, timings); voiceHealth.turn(turnId, timings); workflow?.timings(turnId, timings); renderVoiceNotice(); return api(`${sessionBase}/${encodeURIComponent(session.sessionId)}/voice-timings`,
       { method: 'POST', keepalive: true, body: JSON.stringify({ turnId, timings }) }).then(receipt => {
         if (!receipt?.pending) void replyReplay?.refresh(session, turnId, timings);
         return receipt;
@@ -1194,7 +1181,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       card.hidden = false;
     } catch { card.hidden = true; }
   }
-  if (!family) void offerResume();
+  if (!family && !profileTest) void offerResume();
   if (autoStart && microphoneWanted) {
     const epoch = conversation.epoch;
     await ConversationSettings.startVoiceOnArrival({ waitForVisible: family, signal: voiceEvents.signal,

@@ -5,7 +5,7 @@
   const MARKS = Object.freeze(['sttDone', 'requestSent', 'firstDelta', 'holdingPhrase', 'firstAudio',
     'firstFrameScheduled', 'firstSignalScheduled', 'firstClause', 'ttsRequested', 'ttsReady', 'firstAudioBytes', 'firstSignalOutput', 'clipRequested', 'clipStarted', 'clipEnded']);
   const OUTCOMES = Object.freeze(['completed', 'user_paused', 'interrupted', 'playback_error']);
-  const STOP_REASONS = Object.freeze(['user_pause', 'barge_in', 'spoken_stop', 'suspended', 'session_ended', 'request_error', 'synthesis_error', 'playback_error', 'clip_error', 'device_disconnected']);
+  const STOP_REASONS = Object.freeze(['user_pause', 'barge_in', 'spoken_stop', 'button_stop', 'suspended', 'session_ended', 'request_error', 'synthesis_error', 'playback_error', 'clip_error', 'device_disconnected']);
   const MAX_OFFSET_MS = 10 * 60 * 1000;
   const duration = ms => Number.isFinite(ms) && ms >= 0 && ms <= MAX_OFFSET_MS;
   function captureEvidence(input) {
@@ -84,6 +84,35 @@
     return Object.fromEntries(Object.entries(values).filter(([, value]) => Number.isFinite(value) && value >= 0));
   }
 
+  // A decoder can return a filesystem path. A single repository namespace can
+  // also be a relative directory, so expose only the model component in that case.
+  function modelLabel(value) {
+    if (typeof value !== 'string' || value.length > 160 || !/^[a-z0-9][\w.-]*(?:\/[a-z0-9][\w.-]*)?$/i.test(value)) return;
+    return value.split('/').pop();
+  }
+  function equipmentReceipt(input = {}) {
+    const result = {}, model = modelLabel(input.sttModel), mode = input.recognitionMode || input.recognition?.mode;
+    if (model) result.sttModel = model;
+    if (['complete','early','progressive'].includes(mode)) result.recognitionMode = mode;
+    const provider = input.ttsProvider, voice = input.ttsVoice;
+    if (typeof provider === 'string' && /^[a-z0-9][\w.-]{0,39}$/i.test(provider)) result.ttsProvider = provider;
+    // Display names and weighted blends are both valid VoiX voice identifiers.
+    if (typeof voice === 'string' && voice.length <= 120 && (/^[\p{L}\d][\p{L}\p{M}\d .,'’()_-]*$/u.test(voice)
+      || (!/^[a-z][a-z\d+.-]*:/i.test(voice) && /^[a-z0-9_]+(?::\d+(?:\.\d+)?)?(?:\+[a-z0-9_]+(?::\d+(?:\.\d+)?)?)*$/i.test(voice)))) result.ttsVoice = voice;
+    if (['fr','en'].includes(input.ttsLanguage)) result.ttsLanguage = input.ttsLanguage;
+    return result;
+  }
+
+  // Both the launching chat and a profile test compare the same observed browser spans.
+  function comparisonReceipt(input = {}) {
+    const spans = summarizeTimings(input);
+    const values = { ...spans, firstSignalMs: spans.replyEstimateMs, firstVoiceTextMs: spans.replyTextMs,
+      silenceMs: spans.endpointMs, sttMs: input.sttServer, ttsMs: spans.synthesisHeadersMs };
+    const metrics = Object.fromEntries(Object.entries(values).filter(([,value]) => duration(value)));
+    const { playbackOutcome } = playbackEvidence(input);
+    return { metrics, ...equipmentReceipt(input), ...(playbackOutcome && { playbackOutcome }) };
+  }
+
   class VoiceTimeline {
     constructor(now = () => root.performance?.now?.() ?? Date.now()) { this.now = now; this.origin = now(); this.marks = {}; this.measures = {}; this.sent = false; this.lastSent = null; this.queued = null; this.reporting = Promise.resolve(); this.playbackOutcome = null; }
     // Only the first occurrence of a mark counts.
@@ -106,7 +135,12 @@
       }
     }
     transcription(result, capture) {
+      this.sttModel = modelLabel(result?.effectiveModel || result?.model);
       this.recognition = normalizeRecognition({ ...result?.recognition, recognitionId: result?.recognitionId, ...capture });
+    }
+    scheduledVoice(meta) {
+      if (this.speech) return;
+      this.speech = equipmentReceipt({ ttsProvider: meta?.provider, ttsVoice: meta?.voice, ttsLanguage: meta?.language });
     }
     planClip(id) { if (this.playbackOutcome) return; if (clipId(id) && !this.clipId) { this.clipId = id; this.mark('clipRequested'); } }
     completeClip() { if (this.clipId && !this.clipOutcome) { this.mark('clipEnded'); this.clipOutcome = 'completed'; } }
@@ -116,6 +150,7 @@
       if (this.clipId && !this.clipOutcome) { this.clipOutcome = outcome; if (this.marks.clipStarted !== undefined) this.mark('clipEnded'); }
     }
     values(interrupted = false) { return { ...this.marks, ...this.measures, interrupted: interrupted === true,
+      ...(this.sttModel && { sttModel: this.sttModel }), ...this.speech,
       ...(this.recognition && { recognition: { ...this.recognition } }),
       ...captureEvidence(this), ...playbackEvidence(this) }; }
     // Serialize changed snapshots: late completion/interruption must not be
@@ -141,7 +176,7 @@
     }
   }
 
-  const api = { VoiceTimeline, MAX_OFFSET_MS, captureEvidence, OUTCOMES, STOP_REASONS, playbackEvidence, MARKS, MEASURES, normalizeRecognition, summarizeTimings };
+  const api = { VoiceTimeline, MAX_OFFSET_MS, captureEvidence, OUTCOMES, STOP_REASONS, playbackEvidence, MARKS, MEASURES, normalizeRecognition, summarizeTimings, equipmentReceipt, comparisonReceipt };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.AgentXVoiceTimeline = api;
 })(typeof window === 'undefined' ? globalThis : window);

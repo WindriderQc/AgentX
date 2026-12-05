@@ -21,6 +21,7 @@
       createSession: async () => ({ surface: 'household-learning' }),
       transcribe,
       message() {},
+      timings: (_session, turnId, timings) => root.AgentXPlaygroundProfileReceipt?.timings('reading', turnId, timings),
       speechText: (text, options) => muted() ? '' : speech.speechText(text, options),
       async turn(_handle, text, signal) {
         const current = pending = Promise.resolve().then(() => turn(text, signal));
