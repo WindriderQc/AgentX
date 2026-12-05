@@ -18,7 +18,7 @@
 const { chat, generate } = require('../../clients/ollamaClient');
 const payload = require('./agentWorkloadPayload');
 
-const PROBE_VERSION = 1;
+const PROBE_VERSION = 2;
 const SEED = 833;
 const SESSION = Object.freeze({ maxContext: 131072, fillLimit: 0.85, turnChars: 12000, maxTurns: 40,
   slowCallMs: 300000, numPredict: 48 });
@@ -163,6 +163,9 @@ async function runToolTurns(hostUrl, modelName, { numCtx, timeoutMs, signal, che
   const messages = [{ role: 'system', content: task.system }, { role: 'user', content: task.user }];
   const byId = new Map(task.claims.map(claim => [claim.id, claim]));
   const recorded = new Map();
+  // One assistant message can contain a call for every claim, including its JSON arguments.
+  const maxOutputTokensPerTurn = Math.min(TOOL_CLAIMS * 128, Math.max(256, Math.floor(numCtx / 4)));
+  let outputLimitedTurns = 0;
   let validTurns = 0;
   let stopReason = 'max_turns';
   const maxTurns = TOOL_CLAIMS * 2 + 6;
@@ -171,14 +174,19 @@ async function runToolTurns(hostUrl, modelName, { numCtx, timeoutMs, signal, che
     let data;
     try {
       data = await chat(hostUrl, { model: modelName, messages, tools: payload.TOOLS, stream: false, think: false,
-        options: { num_ctx: numCtx, num_predict: 256, temperature: 0, seed: 7 } }, { timeoutMs, signal });
+        options: { num_ctx: numCtx, num_predict: maxOutputTokensPerTurn, temperature: 0, seed: 7 } }, { timeoutMs, signal });
     } catch (error) {
       rethrowAbort(error, signal);
       stopReason = /tool/i.test(error.message) ? 'tools_unsupported' : 'error';
       break;
     }
     const calls = Array.isArray(data?.message?.tool_calls) ? data.message.tool_calls : [];
-    if (!calls.length) { stopReason = recorded.size === TOOL_CLAIMS ? 'finished' : 'stopped_calling'; break; }
+    if (data?.done_reason === 'length') outputLimitedTurns += 1;
+    if (!calls.length) {
+      if (recorded.size === TOOL_CLAIMS) stopReason = 'finished';
+      else stopReason = data?.done_reason === 'length' ? 'output_limit' : 'stopped_calling';
+      break;
+    }
     messages.push({ role: 'assistant', content: data.message.content || '', tool_calls: calls });
     let valid = true;
     for (const call of calls) {
@@ -195,7 +203,7 @@ async function runToolTurns(hostUrl, modelName, { numCtx, timeoutMs, signal, che
         valid = false;
         result = 'error: unknown tool or argument';
       }
-      messages.push({ role: 'tool', content: result });
+      messages.push({ role: 'tool', tool_name: name, content: result });
     }
     if (!valid) { stopReason = 'invalid_call'; break; }
     validTurns += 1;
@@ -205,7 +213,8 @@ async function runToolTurns(hostUrl, modelName, { numCtx, timeoutMs, signal, che
     const claim = byId.get(args.id);
     return claim && args.verdict === claim.verdict && Number(args.value) === claim.actual;
   }).length;
-  return { reliableToolTurns: validTurns, recordedChecks: recorded.size, correctChecks, totalChecks: TOOL_CLAIMS, stopReason };
+  return { reliableToolTurns: validTurns, recordedChecks: recorded.size, correctChecks, totalChecks: TOOL_CLAIMS,
+    maxOutputTokensPerTurn, outputLimitedTurns, stopReason };
 }
 
 /**

@@ -145,6 +145,22 @@ describe('agent workload probe', () => {
     expect(tools).toMatchObject({ reliableToolTurns: 0, recordedChecks: 0, stopReason: 'stopped_calling' });
   });
 
+  it('gives a parallel tool turn room for all claims and distinguishes generation cutoff from a voluntary stop', async () => {
+    const task = payload.toolTask(833, 12);
+    const path = task.claims[0].path;
+    chat.mockImplementationOnce(async () => ({ done: true, message: {
+      tool_calls: [{ function: { name: 'read_file', arguments: { path } } }] } }));
+    chat.mockImplementationOnce(async (_host, request) => {
+      expect(request.messages.at(-1)).toEqual({ role: 'tool', tool_name: 'read_file', content: task.files.get(path) });
+      expect(request.options.num_predict).toBe(1536);
+      return { done: true, done_reason: 'length', message: { content: '' } };
+    });
+    const tools = await _internal.runToolTurns('http://gpu:11434', 'coder', {
+      numCtx: 32768, timeoutMs: 1000, checkpoint: () => {}, onProgress: () => {} });
+    expect(tools).toMatchObject({ reliableToolTurns: 1, recordedChecks: 0, stopReason: 'output_limit',
+      maxOutputTokensPerTurn: 1536, outputLimitedTurns: 1 });
+  });
+
   it('stops tool turns at the first invalid call', async () => {
     simulatedModel();
     chat.mockImplementation(async () => ({ done: true, message: { content: '', tool_calls: [{ function: { name: 'delete_repo', arguments: {} } }] } }));

@@ -201,6 +201,12 @@ principal, recoveryId } }` for read-back of the original Core release receipt.
 This action restores/releases nothing. Missing proof keeps replacements fenced;
 a recovered release never turns an incomplete observation into a pass.
 
+Agent workload probe version 2 gives each tool turn up to 1,536 output tokens
+for the twelve-claim fixture. Tool results carry the name of the function that
+produced them. The evidence records the output budget, how many turns reached
+it, and an `output_limit` stop reason when the runtime cuts off a turn before
+returning a complete call.
+
 ## Resuming a Full profile
 
 Full saves each completed measurement stage and each measured fixed matrix
