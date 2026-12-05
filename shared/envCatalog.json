@@ -1633,6 +1633,16 @@
       "secret": false,
       "description": "Baseline model for Benchmark host tests."
     },
+    "HOST_TEST_FIRST_TOKEN_NUM_PREDICT": {
+      "services": [
+        "benchmark"
+      ],
+      "forwarded": false,
+      "default": null,
+      "category": "inference",
+      "secret": true,
+      "description": "Maximum generated tokens for the Profiler first-output timing probe, including reasoning before visible text. Defaults to 1024."
+    },
     "HOST_TEST_CONTEXT_FILL_PCT": {
       "services": [
         "benchmark"

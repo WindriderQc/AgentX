@@ -521,7 +521,7 @@ const PLAYGROUND_VOICE_SCRIPTS = [
   '/js/voice/voice-settings.js', '/js/voice/voice-workshop-session.js', '/js/voice/voice-workshop-view.js',
   '/js/voice/voice-workshop.js', '/js/voice/voice-capture.js', '/js/voice/voice-recovery.js',
   '/js/voice/voice-repair.js', '/js/voice/browser-conversation.js', '/js/voice/speech-ladder.js',
-  '/js/chat/playground-voice.js'
+  '/js/chat/playground-avatar.js', '/js/chat/playground-voice.js'
 ].map(src => `<script src="${src}" defer></script>`).concat('<script src="/api/voix/player.js" async></script>').join('\n');
 
 app.get('/playground', (req, res) => {
