@@ -131,7 +131,7 @@
     }
     button.addEventListener('click', async () => {
       if (controller.active()) { controller.pause(); return; }
-      void showFlow();
+      // The page's pipeline strip shows the turn; the workshop opens from Diagnostic only.
       await controller.start();
     });
     flowButton?.addEventListener('click', () => { if (workshop?.dialog?.open) workshop.close(); else void showFlow(); });
