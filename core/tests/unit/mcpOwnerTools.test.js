@@ -15,6 +15,26 @@ test('services preserve structured results and validate fields before effects', 
   expect((await call('team_brief', { member: 'arbitrary-agent' }, { team_brief })).result.isError).toBe(true);
   expect(team_brief).toHaveBeenCalledTimes(1);
 });
+test('the Home Assistant device tool validates each action before any effect', async () => {
+  const service = require('../../src/services/homeAssistantDevices');
+  const spies = ['list', 'read', 'command'].map(name => jest.spyOn(service, name).mockResolvedValue({ status: 'available' }));
+  try {
+    expect(TOOLS.find(tool => tool.name === 'home_assistant').annotations.readOnlyHint).toBe(false);
+    for (const accepted of [{ action: 'list' }, { action: 'read' }, { action: 'read', room: 'Office' }, { action: 'read', device: 'desk-lamp' },
+      { action: 'command', device: 'desk-lamp', command: 'on', brightness: 40 }]) {
+      expect((await call('home_assistant', accepted)).result.isError).toBe(false);
+    }
+    expect(service.command).toHaveBeenCalledWith({ device: 'desk-lamp', command: 'on', brightness: 40 });
+    for (const refused of [{}, { action: 'list', device: 'desk-lamp' }, { action: 'read', device: 'desk-lamp', room: 'Office' },
+      { action: 'read', command: 'on' }, { action: 'command', command: 'on' }, { action: 'command', device: 'desk-lamp' },
+      { action: 'command', device: 'desk-lamp', command: 'toggle' }, { action: 'command', room: 'Office', device: 'desk-lamp', command: 'off' },
+      { action: 'command', device: 'light.desk_lamp', command: 'on' }, { action: 'command', device: 'desk-lamp', command: 'on', entityId: 'lock.front_door' },
+      { action: 'command', device: 'desk-lamp', command: 'on', brightness: 0 }]) {
+      expect((await call('home_assistant', refused)).result.isError).toBe(true);
+    }
+    expect(spies.map(spy => spy.mock.calls.length)).toEqual([1, 3, 1]);
+  } finally { spies.forEach(spy => spy.mockRestore()); }
+});
 test('the Home Assistant reader takes no device selectors, actions or audience overrides', async () => {
   const service = require('../../src/services/homeAssistantPlug');
   const status = { status: 'partial', state: { value: 'on', reportedAt: '2026-10-12T12:34:56.000Z' }, power: null };

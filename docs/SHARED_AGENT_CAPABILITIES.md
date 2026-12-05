@@ -162,6 +162,7 @@ new model-supplied audience. Do not configure it for a family runtime.
 | --- | --- |
 | Current local collaboration | `collaboration_context`, scoped selected display and sourced research excerpts; no work dispatch or business effect |
 | Home Assistant plug | `home_assistant_plug`, a configured plug’s reported state, watts and optional cumulative kWh. The [Maison page](HOME_ASSISTANT.md) uses the same Core reader. |
+| Home Assistant lights, switches and sensors | `home_assistant`: list, dated reads and on/off commands for the [devices the instance lists](HOME_ASSISTANT.md#lights-switches-and-sensors). A command is reported done only after a matching fresh read. |
 | Owner notes, mail journal and archive | Existing Core note, journal and owner-private recall services; `mail_recall` results add bounded links to records sharing an exact message or thread id |
 | Suggestions on request | `context_suggestions`: bounded proposals with evidence from tasks, souvenirs and Life Atlas; no push, digest, task creation or feedback store |
 | Life history moments | `life_history`: the existing Nestor history contract (search, get, status; propose and add stay proposals the owner decides in Life Atlas) |
