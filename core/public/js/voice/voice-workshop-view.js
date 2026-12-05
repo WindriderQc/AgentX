@@ -5,8 +5,8 @@
   else root.AgentXVoiceWorkshopView = api;
 })(typeof window === 'undefined' ? globalThis : window, function () {
   'use strict';
-  const names = { personal: 'Nestor personnel', family: 'Famille', reading: 'Lecture / Kids' };
-  const paths = { personal: '/dad', family: '/panel', reading: '/lecture' };
+  const names = { personal: 'Nestor personnel', family: 'Famille', reading: 'Lecture / Kids', playground: 'Playground' };
+  const paths = { personal: '/dad', family: '/panel', reading: '/lecture', playground: '/playground' };
   const tabs = { microphone: 'Micro et STT', speech: 'Voix et TTS', conversation: 'Conversation', settings: 'Réglages' };
   const shapes = {
     microphone: '<rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/>',
