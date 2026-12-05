@@ -161,6 +161,96 @@ describe('contextProbeService', () => {
     ]);
   });
 
+  describe('search bounds for large contexts', () => {
+    const normalLimit = 262144;
+    const modelMax = 270336;
+    const { generateFillPrompt } = require('../../src/services/contextProbePayload');
+    let originalLimit;
+    let allocations;
+    beforeEach(() => {
+      originalLimit = process.env.CONTEXT_PROBE_MAX_CTX;
+      delete process.env.CONTEXT_PROBE_MAX_CTX;
+      allocations = [];
+      ollamaClient.showModel.mockResolvedValue({ model_info: {
+        'vision.context_length': 8192, 'general.architecture': 'generator', 'generator.context_length': modelMax
+      } });
+      ollamaClient.generate.mockImplementation(async (_host, body) => {
+        const ctx = body.options.num_ctx;
+        const short = generateFillPrompt.mock.calls.at(-1)[0] === 64;
+        allocations.push({ ctx, short });
+        return { eval_count: 64, eval_duration: 1e9, prompt_eval_count: short ? 80 : Math.floor(ctx * .8) };
+      });
+      ollamaClient.listRunning.mockImplementation(async () => {
+        const ctx = allocations.at(-1)?.ctx;
+        return { models: ctx ? [{ name: ARTIFACT.model, context_length: ctx,
+          size: 100, size_vram: ctx > 266240 ? 99 : 100 }] : [] };
+      });
+    });
+    afterEach(() => {
+      if (originalLimit === undefined) delete process.env.CONTEXT_PROBE_MAX_CTX;
+      else process.env.CONTEXT_PROBE_MAX_CTX = originalLimit;
+    });
+    const probe = (profileDepth, extra = {}) => contextProbeService.probeModelContext(ARTIFACT.model, {
+      hostUrl: ARTIFACT.hostUrl, artifactIdentity: ARTIFACT, acknowledgeMaintenance: true,
+      workloadId: 'context-search-test', profileDepth, candidateRepeats: 5, ...extra
+    });
+
+    it('extends Full to the language model limit, screens spill and retains all five filled samples at a pass', async () => {
+      const result = await probe('full');
+      expect(result).toMatchObject({ testedNumCtx: 266240, searchUpperBound: modelMax,
+        searchLimitSource: 'model', ceilingFailureKind: 'capacity' });
+      expect(allocations.filter(a => a.ctx === modelMax)).toEqual([{ ctx: modelMax, short: true }]);
+      expect(allocations.filter(a => a.ctx === 266240).map(a => a.short)).toEqual([true, false, false, false, false, false]);
+      const pass = result.steps.find(step => step.numCtx === 266240);
+      expect(pass.samples).toHaveLength(5);
+      expect(pass.samples.every(sample => sample.passed && !sample.placementOnly)).toBe(true);
+      expect(result.steps.find(step => step.numCtx === modelMax)).toMatchObject({
+        placementOnly: true, passed: false, degradationPct: null,
+        samples: [expect.objectContaining({ placementOnly: true, gpuSizeTotal: 100, gpuSizeVram: 99 })]
+      });
+    });
+
+    it.each([
+      ['standard', undefined, undefined, normalLimit, 'default'],
+      ['full', 131072, undefined, 131072, 'configured'],
+      ['full', 65536, 32768, 32768, 'configured']
+    ])('keeps the %s budget (environment %s, request %s)', async (depth, env, request, limit, source) => {
+      if (env) process.env.CONTEXT_PROBE_MAX_CTX = String(env);
+      const result = await probe(depth, { maxCtx: request });
+      expect(result).toMatchObject({ searchUpperBound: limit, searchLimitSource: source, testedNumCtx: limit });
+      expect(allocations.every(a => a.ctx <= limit)).toBe(true);
+    });
+
+    it('stops dispatch after an unresolved placement request', async () => {
+      const measure = ollamaClient.generate.getMockImplementation();
+      const lost = Object.assign(Error('terminal receipt lost'), { retainAdmission: true });
+      ollamaClient.generate.mockImplementation((host, body) => {
+        if (body.options.num_ctx > normalLimit) throw lost;
+        return measure(host, body);
+      });
+      await expect(probe('full')).rejects.toBe(lost);
+      const above = ollamaClient.generate.mock.calls.filter(([, body]) => body.options.num_ctx > normalLimit);
+      expect(above).toHaveLength(1);
+      expect(generateFillPrompt.mock.calls.at(-1)[0]).toBe(64);
+      expect(modelContextProfileService.updateFromProbeSnapshot).not.toHaveBeenCalled();
+    });
+
+    it('uses the ordinary budget when Full has no declared window', async () => {
+      ollamaClient.showModel.mockResolvedValue({ model_info: {} });
+      const result = await probe('full');
+      expect(result).toMatchObject({ testedNumCtx: normalLimit, searchLimitSource: 'default' });
+    });
+
+    it('keeps the explicit CPU budget for a Full run', async () => {
+      hostConfig.getHostResidency.mockReturnValue('cpu');
+      ollamaClient.listRunning.mockImplementation(async () => ({ models: [{
+        name: ARTIFACT.model, context_length: allocations.at(-1)?.ctx, size: 100, size_vram: 0
+      }] }));
+      const result = await probe('full', require('../../src/services/probePlacement').cpuProbeLimits(ARTIFACT.hostUrl));
+      expect(result).toMatchObject({ testedNumCtx: 32768, searchUpperBound: 32768, searchLimitSource: 'configured' });
+    });
+  });
+
   it('keeps slower long-context decode as performance evidence and verifies the full window', async () => {
     const callOrder = [];
     ollamaClient.generate.mockImplementation(async (_hostUrl, payload) => {

@@ -96,7 +96,7 @@ function assessProbeStep(step, baselineSpeed) {
   const promptCoverageVerified = Number(step.promptCoveragePct) >= Number(step.minimumPromptCoveragePct || 70);
   // A request that never completed measured no throughput; 0 tok/s there is
   // an absent reading, not a 100% drop.
-  const degradationPct = baselineSpeed > 0 && step.requestSucceeded !== false
+  const degradationPct = baselineSpeed > 0 && step.requestSucceeded !== false && !step.placementOnly
     ? Number(((1 - step.tokensPerSec / baselineSpeed) * 100).toFixed(1))
     : null;
 

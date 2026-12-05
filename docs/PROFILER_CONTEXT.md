@@ -15,6 +15,18 @@ Keep four different observations separate:
 - **Active context** is the instance's selected runtime contract. A profile or
   transport correction does not itself authorize changing this contract.
 
+On GPU hosts, Full searches up to the generation model's declared window.
+It keeps the 262,144-token default when that metadata is missing. Standard
+keeps the same default budget. An explicit `maxCtx`, the configured
+`CONTEXT_PROBE_MAX_CTX`, and the CPU host policy bound the search. The
+receipt records the actual upper bound and its source. The model list marks
+a search that passed its budget while the model declares a larger window.
+
+Above 262,144 on GPU, Full checks placement with a small prompt before
+sending the filled samples at a new allocation. An observed spill at the
+exact requested window rejects that candidate and narrows the search. Every
+passing window still requires all filled repetitions.
+
 For normal routed inference, Core sends the HostPreference pin as `options.num_ctx`
 when the caller omits that option. A verified workload recommendation remains
 separate evidence: it does not override the pin or rewrite a Modelfile. If no

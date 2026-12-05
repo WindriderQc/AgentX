@@ -148,6 +148,14 @@ async function profile(modelName, hostId, hostUrl, depth = 'standard', {
   // client deadline or lost connection with the model fully GPU-resident, not
   // on a capacity limit. The context profile keeps any higher committed ceiling.
   profileData.contextCeilingFailureKind = probeResult.ceilingFailureKind || null;
+  if (probeResult.searchUpperBound) {
+    profileData.contextSearch = {
+      upperBound: probeResult.searchUpperBound,
+      source: probeResult.searchLimitSource,
+      limitReached: probeResult.testedNumCtx === probeResult.searchUpperBound
+        && probeResult.modelTheoreticalMax > probeResult.searchUpperBound
+    };
+  }
   profileData.recommendedInteractiveContext = probeResult.recommendedInteractiveContext || null;
   profileData.recommendedDocumentContext = probeResult.recommendedDocumentContext || null;
   profileData.performanceKneeContext = probeResult.performanceKneeContext || null;

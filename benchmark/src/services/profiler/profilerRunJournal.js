@@ -152,7 +152,11 @@ async function createRunJournal(lease, { hostId, hostUrl, modelName }) {
         if (pending || uncertain) throw journalError('Profiler request terminality remains unknown', 'PROFILER_MUTATION_OUTCOME_UNKNOWN');
         await update({ state: 'pending_reconciliation', reason: 'Profile requests settled; exact host restoration pending' });
         return result;
-      } catch (error) {
+      } catch (cause) {
+        // A fail-fast probe may surface its original deadline error directly.
+        // The journal already stopped the run with the authoritative UNKNOWN.
+        const stopped = cancellation.signal.reason;
+        const error = deadlineUnproven && stopped?.cause === cause ? stopped : cause;
         if (deadlineUnproven && !error.deadlineStopUnproven) {
           error.deadlineStopUnproven = true;
           error.message = `${error.message}: a request deadline expired and Ollama did not confirm the aborted request stopped (${deadlineUnproven}). It stays UNKNOWN until a runtime restart attestation`;

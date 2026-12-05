@@ -5,6 +5,8 @@ const LatestEvidenceSchema = new mongoose.Schema({
   profileDepth: { type: String, enum: ['quick', 'standard', 'full'] },
   candidateRepeats: Number,
   testedNumCtx: Number,
+  searchUpperBound: Number,
+  searchLimitSource: { type: String, enum: ['model', 'configured', 'default'] },
   // 'transport' means this run stopped on a client deadline or lost connection
   // with the model fully GPU-resident, so testedNumCtx is a floor. When
   // ceilingRetained is true, maxVerifiedContext still holds the higher ceiling
