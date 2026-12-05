@@ -4,6 +4,7 @@ const { extractResponse, buildOllamaPayload, ollamaPhaseTimings } = require('../
 const { summarizeOllamaOutcome } = require('./laneObservabilityService');
 const { sanitizeOptions, resolveTarget } = require('../helpers/ollamaUtils');
 const { recordInference } = require('./modelRouter');
+const { nativeChatStats } = require('./chat/nativeChatStats');
 const { prepareInferenceRuntime } = require('./inferenceRuntimePolicy');
 const { assertHostAvailableForConsumer } = require('./benchmarkClaimGuard');
 const logger = require('../../config/logger');
@@ -233,7 +234,10 @@ const handleChatRequest = async ({
             assistantMessageContent = extracted.content;
             thinking = extracted.thinking;
             warning = extracted.warning;
-            stats = extracted.stats;
+            stats = nativeChatStats(extracted.stats, {
+                promptEvalDuration: data?.prompt_eval_duration,
+                phases: phaseTimings, promptCache, numCtx: sanitized.num_ctx
+            });
 
             if (warning) logger.warn('Response extraction warning', { model, warning });
         } catch (err) {

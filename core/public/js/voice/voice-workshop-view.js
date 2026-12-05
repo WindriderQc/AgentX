@@ -73,6 +73,8 @@
       <section data-panel="conversation" hidden><div class="vw-card vw-conversation">${section('03 / LE PARCOURS','Suivre le fil de l’échange.','Les étapes attestées et les reçus au même endroit.','conversation')}
         <p class="vw-mode-note" data-role="flowState"></p><div data-role="flow"></div>
         ${embedded ? '' : `<div class="vw-conversation-entry"><span class="vw-speaker-emblem">${icon('conversation')}</span><h3>Une vraie conversation, dans son parcours.</h3><p>Ouvrez ${names[scope]}, puis son bouton Atelier vocal pour observer l’échange en cours.</p><a class="vw-link-button" href="${paths[scope]}">Ouvrir ${names[scope]}${icon('arrow')}</a></div>`}
+        <a class="vw-link-button" href="/playground#chatBench">Comparer les modèles, les consignes et les outils dans le Playground${icon('arrow')}</a>
+        ${embedded ? '<section><h3>Délais du dernier tour vocal</h3><p class="muted" data-role="turnTimingStatus">En attente des mesures du navigateur.</p><dl data-role="turnTimingRows"></dl></section>' : ''}
         <details class="vw-inspector"><summary>Mesures du navigateur</summary><dl data-role="timings"></dl><p class="vw-footnote">La planification d’un signal ne prouve pas le premier son entendu.</p></details><p class="vw-footnote">Stop coupe la parole. Une tâche Main déjà lancée continue et conserve son résultat dans le même suivi.</p>
       </div></section>
       <section data-panel="settings" hidden><div class="vw-settings-intro"><p class="vw-eyebrow">À votre oreille</p><h2>Le bon réglage, au bon endroit.</h2><p class="muted">Vos choix sur cet appareil, les voix partagées et les informations du service.</p></div>
@@ -101,6 +103,23 @@
   }
   const text = (node, value) => { if (node && node.textContent !== value) node.textContent = value; };
   const ms = value => Number.isFinite(value) ? Math.round(value).toLocaleString('fr-CA') + ' ms' : '—';
+  const durationLabels = [
+    ['replyEstimateMs', 'Dernière parole détectée → premier signal de réponse (estimé)'],
+    ['endpointMs', 'Silence avant la fin du tour'],
+    ['recognitionRemainingMs', 'Transcription après la fin du tour'],
+    ['dispatchMs', 'Transcription → envoi de la demande'],
+    ['replyTextMs', 'Demande → premier texte de réponse'],
+    ['sentenceMs', 'Premier texte → première phrase'],
+    ['synthesisQueueMs', 'Première phrase → demande de synthèse'],
+    ['synthesisHeadersMs', 'Synthèse → réception des en-têtes'],
+    ['audioTransportMs', 'En-têtes → premiers octets audio'],
+    ['audioSchedulingMs', 'Premiers octets → signal programmé'],
+    ['outputEstimateMs', 'Signal programmé → sortie estimée'],
+  ];
+  function turnTimingRows(summary) {
+    return durationLabels.filter(([key]) => Number.isFinite(summary[key]))
+      .map(([key, label]) => [label, ms(summary[key])]);
+  }
   function create(host) {
     const find = selector => host.querySelector(selector), role = name => find(`[data-role="${name}"]`);
     const bars = [], levels = Array(70).fill(0);
@@ -130,5 +149,5 @@
       const result=document.createElement('dd');result.textContent=row.result.control==='stop' ? 'Commande Stop' : row.result.text || 'Aucune parole';card.append(label,result);host.append(card);
     });
   }
-  return { template,create,describe,comparison,names,paths,tabs };
+  return { template,create,describe,comparison,turnTimingRows,names,paths,tabs };
 });

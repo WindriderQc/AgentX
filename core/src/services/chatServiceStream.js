@@ -10,6 +10,7 @@ const { getOrCreateProfile } = require('../helpers/userHelpers');
 const { buildOllamaPayload, buildOllamaStats, ollamaPhaseTimings } = require('../helpers/ollamaResponseHandler');
 const { sanitizeOptions, resolveTarget } = require('../helpers/ollamaUtils');
 const { recordInference } = require('./modelRouter');
+const { nativeChatStats } = require('./chat/nativeChatStats');
 const { prepareInferenceRuntime } = require('./inferenceRuntimePolicy');
 const { assertHostAvailableForConsumer } = require('./benchmarkClaimGuard');
 const logger = require('../../config/logger');
@@ -298,9 +299,6 @@ const handleChatRequestStream = async ({
                 sawDone = true;
                 finishReason = data.done_reason || data.stop_reason || data.finish_reason || null;
                 stats = buildOllamaStats(data, fullContent);
-                if (stats?.performance) {
-                    stats.performance.promptEvalDuration = data.prompt_eval_duration || 0;
-                }
             }
         };
 
@@ -335,6 +333,12 @@ const handleChatRequestStream = async ({
         // response must never overwrite it or count as a delivered answer.
         if (abortSignal?.aborted) return;
 
+        const phaseTimings = ollamaPhaseTimings(completion);
+        stats = nativeChatStats(stats, {
+            promptEvalDuration: completion.prompt_eval_duration,
+            firstTokenMs: completion.firstTokenMs,
+            phases: phaseTimings, promptCache: streamAttempt.promptCache, numCtx: streamSanitized.num_ctx
+        });
         const successDurationMs = stats?.performance?.totalDuration
             ? Math.round(stats.performance.totalDuration / 1e6)
             : Date.now() - inferenceStartedAt;
@@ -374,7 +378,7 @@ const handleChatRequestStream = async ({
             num_ctx_source: streamNumCtxSource,
             tokensIn: stats?.usage?.promptTokens || 0,
             tokensOut: stats?.usage?.completionTokens || 0,
-            ...ollamaPhaseTimings(completion),
+            ...phaseTimings,
             promptCache: streamAttempt.promptCache,
             durationMs: successDurationMs,
             status: 'success'

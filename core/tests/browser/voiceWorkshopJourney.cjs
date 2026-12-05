@@ -67,8 +67,17 @@ await page.evaluate(async () => {
     stop() { this.stops++; },
     interrupt(_turn, options) { this.interruptions.push(options); this.activeTurn.speech.abort(); this.state = 'hearing'; }
   };
-  window.attachedWorkshop = await AgentXVoiceWorkshop.open({ conversation: fixture });
+  window.workshopTurn = { silenceMs: 420, sttDone: 0, requestSent: 2, firstDelta: 202 };
+  window.attachedWorkshop = await AgentXVoiceWorkshop.open({ conversation: fixture, measurements: () => window.workshopTurn });
 });
+await page.locator('[data-tab="conversation"]').click();
+const turnTimings = page.locator('[data-role="turnTimingRows"]');
+assert.equal(await page.getByRole('link', {name:'Comparer les modèles, les consignes et les outils dans le Playground'}).getAttribute('href'), '/playground#chatBench');
+await turnTimings.getByText('200 ms', {exact:true}).waitFor();
+assert.equal(await turnTimings.getByText(/premier signal de réponse/).count(), 0);
+await page.evaluate(() => { window.workshopTurn.firstSignalOutput = 380; });
+await turnTimings.getByText('800 ms', {exact:true}).waitFor();
+assert.ok(await turnTimings.getByText(/premier signal de réponse \(estimé\)/).isVisible());
 await page.locator('[data-tab="speech"]').click();
 assert.equal(await page.locator('[data-action="stopSpeech"]').isDisabled(), false);
 assert.equal(await page.locator('[data-action="stopReplay"]').isDisabled(), true);

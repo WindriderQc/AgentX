@@ -413,6 +413,7 @@ describe('chatServiceStream', () => {
       })()
     });
 
+    const onComplete = jest.fn();
     await handleChatRequestStream({
       userId: 'user-1',
       model: 'auto',
@@ -420,10 +421,20 @@ describe('chatServiceStream', () => {
       autoRoute: true,
       onToken: jest.fn(),
       onThinking: jest.fn(),
-      onComplete: jest.fn(),
+      onComplete,
       onError: jest.fn()
     });
 
+    const recorded = recordInference.mock.calls[0][0];
+    const { promptCacheVerdict } = require('../../src/services/routing/promptCacheAttribution');
+    const comparison = onComplete.mock.calls[0][0].stats.performance;
+    expect(comparison).toMatchObject({
+      firstTokenMs: recorded.firstTokenMs,
+      promptEvalDuration: 250_400_000,
+      promptCacheVerdict: promptCacheVerdict(recorded.promptCache, recorded).verdict
+    });
+    expect(comparison).not.toHaveProperty('promptCache');
+    expect(mockPersistConversation.mock.calls[0][0].stats.performance).toEqual(comparison);
     expect(recordInference).toHaveBeenCalledWith(expect.objectContaining({
       status: 'success',
       tokensIn: 12,
@@ -609,6 +620,9 @@ describe('chatServiceStream', () => {
       options: expect.objectContaining({ num_ctx: 49152, keep_alive: -1 })
     }));
     expect(onComplete).toHaveBeenCalledWith(expect.objectContaining({ numCtx: 49152 }));
+    const stats = onComplete.mock.calls[0][0].stats;
+    expect(stats.meta.numCtx).toBe(49152);
+    expect(stats.performance).not.toHaveProperty('promptEvalDuration');
     expect(recordInference).toHaveBeenCalledWith(expect.objectContaining({
       num_ctx: 49152,
       num_ctx_source: 'host_preference_pin'

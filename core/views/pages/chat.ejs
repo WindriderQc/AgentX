@@ -230,10 +230,16 @@
           <label class="chat-bench__field"><span><i class="fas fa-server" aria-hidden="true"></i> Host</span>
             <select id="benchRoute" title="Let Core route the turn, or pick the host yourself"><option value="mode:standard">Auto · Balanced</option></select></label>
           <label class="chat-bench__field"><span><i class="fas fa-microchip" aria-hidden="true"></i> Model</span>
-            <select id="benchModel" title="Pick a host to choose its model" disabled><option value="">Chosen by Core</option></select></label>
+            <select id="benchModel" title="Choose the model for your next turn" disabled><option value="">Chosen by Core</option></select></label>
           <label class="chat-bench__field"><span><i class="fas fa-masks-theater" aria-hidden="true"></i> Persona</span>
             <select id="benchPersona" title="The system prompt this conversation runs with"><option value="default_chat">Default</option></select></label>
+          <div class="chat-bench__actions">
+            <button class="bench-action" id="benchTune" type="button" aria-haspopup="dialog" aria-controls="configDrawer"><i class="fas fa-sliders" aria-hidden="true"></i> Model settings</button>
+            <button class="bench-action" id="benchCompare" type="button" aria-haspopup="dialog" aria-controls="benchComparison"><i class="fas fa-chart-column" aria-hidden="true"></i> Compare turns</button>
+            <output id="benchLatestTiming" class="bench-latest" aria-live="off"></output>
+          </div>
         </div>
+        <%- include('../partials/playground-comparison') %>
         <% } %>
 
         <div class="chat-command-status">
@@ -271,7 +277,7 @@
             <li data-flow-step="response" data-state="idle"><i class="fas fa-comment-dots" aria-hidden="true"></i><strong><span>Reply</span><em data-flow-model></em></strong><small>Ready</small></li>
             <li data-flow-step="voice" data-state="off"><i class="fas fa-volume-high" aria-hidden="true"></i><strong>Voice</strong><small>Muted</small></li>
           </ol>
-          <button class="chat-flow__more" id="voiceFlowBtn" type="button" title="Show or hide the voice diagnostic (STT, reply, TTS timings)" aria-label="Show or hide the voice diagnostic" hidden><i class="fas fa-wave-square" aria-hidden="true"></i><span>Diagnostic</span></button>
+          <button class="chat-flow__more" id="voiceFlowBtn" type="button" title="Open voice workshop settings and microphone, transcription and playback timings" aria-label="Voice workshop" aria-haspopup="dialog" hidden><i class="fas fa-wave-square" aria-hidden="true"></i><span>Voice workshop</span></button>
         </div>
         <% } %>
 
@@ -612,6 +618,12 @@
         <div class="hint" id="statsToggleHint">Display token usage and timing for each message.</div>
       </div>
 
+      <% if (fullPlayground) { %>
+      <div class="field">
+        <label class="bench-voice-sources" for="benchVoiceUseChatSources"><input type="checkbox" id="benchVoiceUseChatSources" aria-describedby="benchVoiceSourcesHint"> Use chat sources in voice tests</label>
+        <div class="hint" id="benchVoiceSourcesHint">Voice can use the selected RAG, web search and agent tools for this test.</div>
+      </div>
+      <% } %>
       <div class="field">
         <label for="systemPrompt">System prompt override</label>
         <textarea id="systemPrompt" rows="3">You are AgentX, a concise and capable local assistant. Keep answers brief and actionable.</textarea>
