@@ -145,7 +145,8 @@ async function probeModelContext(modelName, options = {}) {
           hostUrl, normalizedModel, numCtx, timeoutMs, promptFillPct, modelContext, probeOptions
         ));
       }
-      const speeds = repetitions.map(step => Number(step.tokensPerSec)).filter(value => value > 0);
+      const speeds = repetitions.filter(step => !step.placementOnly)
+        .map(step => Number(step.tokensPerSec)).filter(value => value > 0);
       const comparisonSpeed = baselineSpeed || (speeds.length
         ? [...speeds].sort((a, b) => a - b)[Math.floor(speeds.length / 2)]
         : 0);
@@ -156,7 +157,7 @@ async function probeModelContext(modelName, options = {}) {
       const mean = Number(throughputStatistics.mean) || 0;
       return {
         ...representative,
-        tokensPerSec: speeds.length ? Number(mean.toFixed(2)) : 0,
+        tokensPerSec: representative.placementOnly ? null : Number(mean.toFixed(2)),
         passed: assessed.every(step => step.passed),
         reason: failed?.reason || representative?.reason || null,
         repetitionCount: assessed.length,
@@ -291,6 +292,8 @@ async function probeModelContext(modelName, options = {}) {
       probeNotify({
         type: 'step',
         numCtx,
+        ...(evaluatedStep.placementOnly && { placementOnly: true, gpuSizeVram: evaluatedStep.gpuSizeVram,
+          gpuSizeTotal: evaluatedStep.gpuSizeTotal, requestSucceeded: evaluatedStep.requestSucceeded }),
         tokensPerSec: evaluatedStep.tokensPerSec,
         degradationPct: evaluatedStep.degradationPct,
         passed: evaluatedStep.passed

@@ -62,6 +62,7 @@ function projectProbeStep(step) {
   return {
     numCtx: step.numCtx,
     tokPerSec: step.tokensPerSec,
+    ...(step.placementOnly && { placementOnly: true }),
     vramMiB: step.vramMiB,
     degradationPct: step.degradationPct,
     passed: step.passed,

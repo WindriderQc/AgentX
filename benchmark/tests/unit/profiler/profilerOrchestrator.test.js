@@ -175,6 +175,20 @@ describe('profile', () => {
     expect(verifyProfilerAuthorityReceipt(readiness, persisted)).toBe(false);
   });
 
+  it('reports a short placement check and persists its type separately from full-context speed', async () => {
+    const step = { numCtx: 524288, placementOnly: true, requestSucceeded: true, gpuSizeVram: 99,
+      gpuSizeTotal: 100, tokensPerSec: null, passed: false, failureKind: 'capacity' };
+    contextProbeService.probeModelContext.mockImplementationOnce(async (_model, options) => {
+      options.onProgress({ ...step, type: 'step' });
+      return { testedNumCtx: 262144, steps: [step] };
+    });
+    const onProgress = jest.fn();
+    await orchestrator.profile(MODEL, HOST_ID, HOST_URL, 'standard', { ...PROFILE_OPTIONS, onProgress });
+    expect(onProgress).toHaveBeenCalledWith('context_probe', { message: 'Placement check at 512k ctx — 99 of 100 bytes in VRAM' });
+    expect(performanceProfiles.saveProfile.mock.calls[0][0].profile.probeSteps[0])
+      .toMatchObject({ placementOnly: true, tokPerSec: null, passed: false });
+  });
+
   it('marks a transport-bounded verified context as a floor in the saved profile', async () => {
     contextProbeService.probeModelContext.mockResolvedValue({
       testedNumCtx: 196608,

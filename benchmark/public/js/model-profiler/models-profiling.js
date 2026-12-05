@@ -209,6 +209,23 @@ function _heroStat(tokPerSec, baseline) {
   </div>`;
 }
 
+function _renderContextChart(steps) {
+  if (!steps.length) return '';
+  const points = steps.map(step => {
+    // Older saved profiles mark only the short request inside samples.
+    const placement = step.placementOnly || step.samples?.some(sample => sample?.placementOnly);
+    const speed = placement ? null : step.tokPerSec;
+    const label = speed == null ? 'Throughput unavailable' : `${Number(speed).toFixed(1)} tok/s`;
+    return { ctx: Number(step.numCtx) || 0, speed, label: placement ? 'Placement check only' : label };
+  });
+  const max = Math.max(1, ...points.map(point => point.speed || 0));
+  const bars = points.map(({ ctx, speed, label }) => `<div class="mp-prof-ctx-bar-wrap" title="${ctx} ctx → ${label}">
+    <div class="mp-prof-ctx-bar" style="height:${Math.round(((speed || 0) / max) * 100)}%"></div>
+    <div class="mp-prof-ctx-label">${ctx >= 1024 ? Math.round(ctx / 1024) + 'k' : ctx}</div>
+  </div>`);
+  return `<div class="mp-prof-ctx-chart">${bars.join('')}</div>`;
+}
+
 function _renderSpillBadge(profile) {
   if (!profile?.spill) return '';
   if (profile.spill.verified !== true) {
@@ -712,17 +729,7 @@ export async function _runProfiling(container, btn, modelName, hostId, depth, ap
       }
     }
 
-    const maxT = Math.max(...probeSteps.map(s => s.tokPerSec || 0), 1);
-    const chart = probeSteps.length ? `<div class="mp-prof-ctx-chart">
-      ${probeSteps.map(s => {
-        const t = s.tokPerSec || 0;
-        const pct = Math.round((t / maxT) * 100);
-        const c = s.numCtx || 0;
-        return `<div class="mp-prof-ctx-bar-wrap" title="${c} ctx → ${Number(t).toFixed(1)} tok/s">
-          <div class="mp-prof-ctx-bar" style="height:${pct}%"></div>
-          <div class="mp-prof-ctx-label">${c >= 1024 ? Math.round(c/1024)+'k' : c}</div>
-        </div>`;
-      }).join('')}</div>` : '';
+    const chart = _renderContextChart(probeSteps);
 
     const spillBadge = _renderSpillBadge(p);
     const fullExtras = depth === 'full' ? _renderFullDepthExtras(p) : '';

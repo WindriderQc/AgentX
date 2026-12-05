@@ -196,7 +196,8 @@ describe('contextProbeService', () => {
     });
 
     it('extends Full to the language model limit, screens spill and retains all five filled samples at a pass', async () => {
-      const result = await probe('full');
+      const onProgress = jest.fn();
+      const result = await probe('full', { onProgress });
       expect(result).toMatchObject({ testedNumCtx: 266240, searchUpperBound: modelMax,
         searchLimitSource: 'model', ceilingFailureKind: 'capacity' });
       expect(allocations.filter(a => a.ctx === modelMax)).toEqual([{ ctx: modelMax, short: true }]);
@@ -205,9 +206,12 @@ describe('contextProbeService', () => {
       expect(pass.samples).toHaveLength(5);
       expect(pass.samples.every(sample => sample.passed && !sample.placementOnly)).toBe(true);
       expect(result.steps.find(step => step.numCtx === modelMax)).toMatchObject({
-        placementOnly: true, passed: false, degradationPct: null,
-        samples: [expect.objectContaining({ placementOnly: true, gpuSizeTotal: 100, gpuSizeVram: 99 })]
+        placementOnly: true, passed: false, degradationPct: null, tokensPerSec: null,
+        tokensPerSecMin: null, tokensPerSecMax: null, reason: 'GPU placement check: 99 of 100 bytes in VRAM',
+        samples: [expect.objectContaining({ placementOnly: true, gpuSizeTotal: 100, gpuSizeVram: 99, tokensPerSec: 64 })]
       });
+      expect(onProgress).toHaveBeenCalledWith(expect.objectContaining({ type: 'step', numCtx: modelMax,
+        placementOnly: true, requestSucceeded: true, gpuSizeVram: 99, gpuSizeTotal: 100, tokensPerSec: null }));
     });
 
     it.each([
