@@ -76,12 +76,15 @@
       // Routed modes resolve the model on the server: the bench shows what the routing
       // gives right now. The list of models belongs to an explicit host.
       const expected = manual ? null : expectedRoute(routing.value, root.AgentXPlaygroundRouting);
-      fill(benchModel, [{ options: manual ? optionList(model) : [{ value: '', label: expectedLabel(expected) }] }], manual ? model.value : '');
-      benchModel.disabled = !manual || model.disabled;
-      benchModel.title = manual ? 'The model this host answers with'
-        : expected?.model ? 'What Core routes this mode to right now. The Reply step shows what served each turn.'
-        : expected?.varies ? 'Core classifies each message and picks the route. The Reply step shows what served each turn.'
-        : 'Core picks the model for each turn. The Reply step shows what served it.';
+      const installed = optionList(model).filter(item => item.value);
+      const hostLabel = host.selectedOptions?.[0]?.textContent?.replace(/\s*\(https?:\/\/[^)]*\)/, '').trim() || 'selected host';
+      const choices = manual ? [{ options: optionList(model) }] : [
+        { options: [{ value: '', label: expectedLabel(expected) }] },
+        { label: 'Select manually on ' + hostLabel, options: installed }
+      ];
+      fill(benchModel, choices.filter(group => group.options.length), manual ? model.value : '');
+      benchModel.disabled = manual ? model.disabled : !installed.some(item => !item.disabled);
+      benchModel.title = manual ? 'Choose a model on this host' : 'Keep automatic routing or select an installed model on this host';
       fill(persona, [{ options: optionList(prompt) }], prompt.value);
       persona.disabled = prompt.disabled;
       bench.dataset.mode = manual ? 'manual' : 'routed';
@@ -95,7 +98,27 @@
       if (modeChanged) fire(routing);
       sync();
     });
-    benchModel.addEventListener('change', () => { if (routing.value === 'manual' && benchModel.value) { model.value = benchModel.value; fire(model); } sync(); });
+    benchModel.addEventListener('change', () => {
+      if (!benchModel.value) return;
+      if (routing.value === 'manual') {
+        model.value = benchModel.value;
+        fire(model);
+      } else {
+        doc.dispatchEvent(new root.CustomEvent('agentx:playground-select-model', {
+          detail: { model: benchModel.value, host: host.value }
+        }));
+      }
+      sync();
+    });
+    doc.getElementById('benchTune')?.addEventListener('click', () => {
+      const drawer = doc.getElementById('toggleConfigBtn');
+      if (drawer?.getAttribute('aria-expanded') !== 'true') drawer?.click();
+      const precision = doc.getElementById('headerDevToggle');
+      if (precision?.getAttribute('aria-pressed') !== 'true') precision?.click();
+      const section = doc.getElementById('tuningHeader');
+      if (section?.getAttribute('aria-expanded') !== 'true') section?.click();
+      section?.focus();
+    });
     persona.addEventListener('change', () => { prompt.value = persona.value; fire(prompt); sync(); });
 
     const observer = new root.MutationObserver(sync);

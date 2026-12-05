@@ -68,8 +68,11 @@
       transcribe,
       // The chat renders the user and assistant turns itself.
       message() {},
-      async turn(_session, text, signal, onDelta) {
-        const current = pending = Promise.resolve().then(() => sendTurn(text, { signal, onDelta }));
+      async turn(_session, text, signal, onDelta, { turnId } = {}) {
+        const { language, voice, interruption, capture } = prefs();
+        const requestedVoice = { voiceLanguage: language, voiceChoice: voice || 'Persona default',
+          interruption, ...capture };
+        const current = pending = Promise.resolve().then(() => sendTurn(text, { signal, onDelta, turnId, requestedVoice }));
         try { return await current; } finally { if (pending === current) pending = null; }
       },
       // Speaking over the reply stops the stream; the chat records it as stopped.
@@ -81,7 +84,16 @@
       },
       warm: () => fetchImpl('/api/voix/warm', { method: 'POST', credentials: 'same-origin' }),
       transcriptionDone: (_turnId, values) => { latestTimings = values || {}; },
-      timings: async (_session, _turnId, values) => { latestTimings = values || {}; },
+      timings: async (_session, turnId, values) => {
+        latestTimings = values || {};
+        const spans = env.AgentXVoiceTimeline?.summarizeTimings(latestTimings) || {};
+        const timings = { firstSignalMs: spans.replyEstimateMs, sttMs: latestTimings.sttServer,
+          ttsMs: spans.synthesisHeadersMs, silenceMs: spans.endpointMs, sentenceMs: spans.sentenceMs };
+        const metrics = Object.fromEntries(Object.entries(timings).filter(([,v]) => Number.isFinite(v) && v >= 0));
+        if (turnId && env.document) env.document.dispatchEvent(new env.CustomEvent('agentx:playground-receipt', {
+          detail: { turnId, channel: 'voice', metrics, playbackOutcome: latestTimings.playbackOutcome }
+        }));
+      },
     }, changed);
 
     return {

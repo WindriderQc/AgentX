@@ -27,6 +27,7 @@
     const find = selector => host.querySelector(selector), role = name => find(`[data-role="${name}"]`), field = name => find(`[data-field="${name}"]`);
     const life = new AbortController(), state = { busy: false, destroyed: false, catalog: null, personas: supplied || [], lastResult: null, tab, speech: 'idle', speechRun: 0, replaying: false, replayRun: 0, receipt: null, sessionDetail: '' };
     let prefs, standalone, interval, textLanguage = 'fr', exampleName = 'initial';
+    let renderedMeasurements;
     const textDrafts = new Map();
     const visual = V.create(host);
     signal?.addEventListener('abort', () => life.abort(), { once:true });
@@ -94,7 +95,20 @@
       if (state.comparisonExcerptId && state.comparisonExcerptId !== info?.id) {
         role('comparison')?.replaceChildren(); state.comparisonExcerptId = null;
       }
-      if (embedded) setRows(role('timings'), Object.entries(measurements()).filter(([,v]) => typeof v === 'number').map(([k,v]) => [k, number(v, ' ms')]));
+      if (embedded) {
+        const values = measurements() || {};
+        const snapshot = JSON.stringify(values);
+        if (snapshot !== renderedMeasurements) {
+          renderedMeasurements = snapshot;
+          const summary = root.AgentXVoiceTimeline?.summarizeTimings(values) || {};
+          const rows = V.turnTimingRows(summary);
+          setRows(role('turnTimingRows'), rows);
+          setText(role('turnTimingStatus'), rows.length
+            ? 'Durées observées dans le navigateur. La sortie audio est estimée par le lecteur.'
+            : 'En attente des mesures du navigateur.');
+          setRows(role('timings'), Object.entries(values).filter(([,v]) => Number.isFinite(v)).map(([k,v]) => [k, number(v, ' ms')]));
+        }
+      }
       const level = active?.audio?.readInputLevel() || 0;
       role('level').value = Math.min(1, level * 5);
       if (active?.audio) role('device').textContent = active.audio.deviceLabel || 'Micro de cet appareil';

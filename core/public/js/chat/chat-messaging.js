@@ -13,6 +13,7 @@ import {
   isUserRequestedStreamStop, messageIdOf, renderMessage, sanitizeHTML, turnActionForRequest
 } from './chat-message-render.js';
 import { voiceTurnDelta, voiceTurnDone } from './chat-voice-turn.js';
+import { trackPlaygroundRequest } from './playground-turn-receipt.js';
 
 // Rendering and model helpers live in their own modules; importers keep using this one.
 // The Playground's pipeline strip follows a turn through these two signals.
@@ -132,8 +133,8 @@ function buildPayload(
     conversationId: state.conversationId,
     attachmentIds: state.history.find(turn => messageIdOf(turn) === currentUserMessageId)?.attachments?.map(file => file.id) || [],
     ...(turnAction ? { turnAction } : {}),
-    // A spoken Playground turn is a plain model conversation: no RAG or web search.
-    ...(state.voiceTurn ? { useRag: false, enableWebSearch: false } : {})
+    // Spoken tests use plain chat unless this turn explicitly opted into the selected sources.
+    ...(state.voiceTurn && !state.voiceTurn.useChatSources ? { useRag: false, enableWebSearch: false } : {})
   };
 }
 
@@ -258,6 +259,7 @@ export async function sendMessageStreamFetch(
 
   elements.sendBtn.textContent = 'Stop';
 
+  let receipt;
   let fullContent = '';
   let thinkingContent = '';
   let doneReceived = false;
@@ -272,6 +274,7 @@ export async function sendMessageStreamFetch(
   const dispatchEvent = (eventName, rawData) => {
     if (eventName === 'token') {
       const data = typeof rawData === 'string' ? safeParseJson(rawData, {}) : rawData;
+      receipt.text(data.content);
       fullContent += data.content || '';
       voiceTurnDelta(state, data.content);
       try {
@@ -294,6 +297,7 @@ export async function sendMessageStreamFetch(
     if (eventName === 'route') {
       const data = typeof rawData === 'string' ? safeParseJson(rawData, {}) : rawData;
       state.turnRoute = turnRoute(state, buildRoutingInfo(data));
+      receipt.route(state.turnRoute);
       announceTurn(state, 'route');
       return;
     }
@@ -311,6 +315,8 @@ export async function sendMessageStreamFetch(
     }
     if (eventName === 'done') {
       const finalData = typeof rawData === 'string' ? safeParseJson(rawData, {}) : rawData;
+      receipt.route(turnRoute(state, buildRoutingInfo(finalData)));
+      receipt.end('completed', finalData);
       voiceTurnDone(state, fullContent);
       if (viewChanged()) { doneReceived = true; helpers.loadHistoryList(); return; }
       state.conversationId = finalData.conversationId || state.conversationId;
@@ -389,6 +395,7 @@ export async function sendMessageStreamFetch(
     requestAbortController = abortController;
     state.streamStopRequestedController = null;
     state.streamAbortController = abortController;
+    receipt = trackPlaygroundRequest({ payload, voice: state.voiceTurn, streaming: true });
     const res = await fetch('/api/chat/stream', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -421,6 +428,7 @@ export async function sendMessageStreamFetch(
       throw new Error('The response stream ended before completion.');
     }
   } catch (err) {
+    receipt?.end(isUserRequestedStreamStop(err, state, requestAbortController) ? 'interrupted' : 'failed');
     if (viewChanged()) { console.error('Detached reply failed:', err); return; }
     if (isUserRequestedStreamStop(err, state, requestAbortController)) {
       if (elements.chatWindow.contains(assistantMessageDiv)) elements.chatWindow.removeChild(assistantMessageDiv);
@@ -602,7 +610,7 @@ export async function sendMessage(ctx, turnAction = null) {
   }
 
   // Declared outside try so the failure path can still report the requested model.
-  let payload = null;
+  let payload = null, receipt;
   const viewAtSend = state.viewEpoch || 0;
   const viewChanged = () => (state.viewEpoch || 0) !== viewAtSend;
   try {
@@ -618,6 +626,7 @@ export async function sendMessage(ctx, turnAction = null) {
       clientTurnId: terminalAttemptId,
       stream: false
     };
+    receipt = trackPlaygroundRequest({ payload, voice: state.voiceTurn, streaming: false });
     const res = await fetch('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -631,6 +640,9 @@ export async function sendMessage(ctx, turnAction = null) {
       error.code = data.code || null;
       throw error;
     }
+    receipt.text(data.data?.message?.content || data.data?.response || data.data?.output);
+    receipt.route(turnRoute(state, buildRoutingInfo(data.data)));
+    receipt.end('completed', data.data);
     if (viewChanged()) { helpers.loadHistoryList(); return; } // saved; another view is open
 
     state.profile = data.data?.profile || state.profile;
@@ -681,6 +693,7 @@ export async function sendMessage(ctx, turnAction = null) {
     if (state.conversationId) helpers.loadConversation(state.conversationId, true);
     if (window.checkSetupProgress) setTimeout(() => window.checkSetupProgress(), 500);
   } catch (err) {
+    receipt?.end('failed');
     console.error(err);
     if (viewChanged()) return;
     const failure = chatFailureDetails(err);

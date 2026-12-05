@@ -293,6 +293,24 @@ describe('chatService', () => {
             });
         });
 
+        it('reports measured JSON prefill and cache attribution without inferring time to first output', async () => {
+            const data = { done: true, message: { content: 'Hello' }, prompt_eval_count: 3, eval_count: 2,
+                prompt_eval_duration: 0, firstTokenMs: 99 };
+            mockFetch.mockResolvedValue({ ok: true, text: async () => JSON.stringify(data), json: async () => data });
+            const actual = jest.requireActual('../../src/helpers/ollamaResponseHandler');
+            buildOllamaPayload.mockImplementationOnce(actual.buildOllamaPayload);
+            extractResponse.mockImplementationOnce(actual.extractResponse);
+            const result = await handleChatRequest({ userId: 'user123', model: 'llama2', message: 'Hello' });
+            const recorded = recordInference.mock.calls[0][0];
+            const { promptCacheVerdict } = require('../../src/services/routing/promptCacheAttribution');
+            expect(result.stats.performance).toMatchObject({
+                promptEvalDuration: 0,
+                promptCacheVerdict: promptCacheVerdict(recorded.promptCache, recorded).verdict
+            });
+            expect(result.stats.performance).not.toHaveProperty('firstTokenMs');
+            expect(result.stats.performance).not.toHaveProperty('promptCache');
+        });
+
         it('uses the matching pin context and keep-alive for non-streaming chat', async () => {
             hostPreferenceService.getByHost.mockResolvedValue({
                 pinnedModels: [{
@@ -315,6 +333,8 @@ describe('chatService', () => {
                 options: expect.objectContaining({ num_ctx: 49152, keep_alive: -1 })
             }));
             expect(result.numCtx).toBe(49152);
+            expect(result.stats.meta.numCtx).toBe(49152);
+            expect(result.stats).not.toHaveProperty('performance.promptEvalDuration');
             expect(recordInference).toHaveBeenCalledWith(expect.objectContaining({
                 num_ctx: 49152,
                 num_ctx_source: 'host_preference_pin',
@@ -699,7 +719,7 @@ describe('chatService', () => {
              const request = { userId: 'user123', message: 'test', model: 'llama2' };
              await handleChatRequest(request);
 
-             expect(calculateMessageCost).toHaveBeenCalledWith('llama2', mockStats);
+             expect(calculateMessageCost).toHaveBeenCalledWith('llama2', expect.objectContaining(mockStats));
              // We can check if logger was called with 'Message cost calculated' to verify internal flow
              expect(logger.debug).toHaveBeenCalledWith('Message cost calculated', expect.any(Object));
         });

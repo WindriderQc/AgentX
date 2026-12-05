@@ -183,10 +183,10 @@ describe('Playground voice wiring', () => {
   });
 });
 
-describe('Playground voice stays a plain model conversation', () => {
-  test('spoken turns disable RAG and web search in the request', () => {
+describe('Playground spoken source selection', () => {
+  test('spoken turns disable RAG and web search unless explicitly enabled', () => {
     const source = fs.readFileSync(messagingPath, 'utf8');
-    expect(source).toContain('...(state.voiceTurn ? { useRag: false, enableWebSearch: false } : {})');
+    expect(source).toContain('...(state.voiceTurn && !state.voiceTurn.useChatSources ? { useRag: false, enableWebSearch: false } : {})');
   });
 
   test('an agent selection is refused before anything is sent', async () => {
@@ -194,7 +194,40 @@ describe('Playground voice stays a plain model conversation', () => {
     let sent = 0;
     const elements = { messageInput: { value: '' }, feedback: { textContent: '' } };
     const turn = api.createVoiceTurn({ elements, state: {}, helpers: { sendMessage: async () => { sent += 1; } }, usesAgent: () => true });
-    await expect(turn.send('Bonjour')).rejects.toThrow('not an agent');
+    await expect(turn.send('Bonjour')).rejects.toThrow('enable chat sources');
     expect(sent).toBe(0);
   });
+});
+
+test('an explicit voice source choice keeps the chat controls and the voice turn identity', async () => {
+  const api = loadTurnModule();
+  const state = {};
+  const elements = { messageInput: { value: '' }, feedback: { textContent: '' } };
+  const turn = api.createVoiceTurn({ elements, state, usesAgent: () => true, useChatSources: () => true, helpers: {
+    sendMessage: async () => {
+      expect(state.voiceTurn).toMatchObject({ id: 'spoken-29', useChatSources: true });
+      api.voiceTurnDone(state, 'Welcome');
+    }
+  } });
+  await expect(turn.send('Hello', { turnId: 'spoken-29' })).resolves.toEqual({text:'Welcome'});
+});
+
+test('attaches late playback observations to the same spoken turn as its request', async () => {
+  const env = fakeEnv();
+  const events = [];
+  env.document = { dispatchEvent: event => events.push(event.detail) };
+  env.CustomEvent = class { constructor(type, init) { this.type = type; this.detail = init.detail; } };
+  env.AgentXVoiceTimeline = require('../../public/js/voice/voice-timeline.js');
+  const sendTurn = jest.fn(async () => ({ text: 'Reply' }));
+  const { create } = require(voicePath);
+  const ui = create({ env, sendTurn });
+  const io = ui.conversation.io;
+  await io.turn({}, 'Hello', new AbortController().signal, () => {}, {turnId:'spoken-A'});
+  await io.turn({}, 'Next', new AbortController().signal, () => {}, {turnId:'spoken-B'});
+  await io.timings({}, 'spoken-A', { silenceMs:600, firstSignalOutput:900, sttServer:20 });
+  expect(sendTurn.mock.calls[0][1]).toMatchObject({turnId:'spoken-A',requestedVoice:{voiceLanguage:'fr'}});
+  expect(events.at(-1)).toMatchObject({turnId:'spoken-A',channel:'voice',metrics:{firstSignalMs:1500,sttMs:20}});
+  await io.timings({}, 'spoken-B', { silenceMs:800, interrupted:true, playbackOutcome:'interrupted' });
+  expect(events.at(-1).metrics.firstSignalMs).toBeUndefined();
+  expect(events.at(-1).playbackOutcome).toBe('interrupted');
 });

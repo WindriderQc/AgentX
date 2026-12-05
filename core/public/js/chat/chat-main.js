@@ -527,11 +527,10 @@ document.addEventListener('DOMContentLoaded', () => {
     return routingModeChangePromise;
   }
 
-  async function activateManualRouteRecovery() {
-    const action = elements.routeRecoveryAction;
-    if (!action) return;
+  async function activateManualRouteRecovery(action = elements.routeRecoveryAction, selection = action?.dataset) {
+    if (!action || state.manualRecoveryPending) return;
 
-    const model = String(action.dataset.model || '').trim();
+    const model = String(selection.model || '').trim();
     if (!model) {
       setConfigDrawerState(true);
       elements.routingModeSelect?.focus({ preventScroll: true });
@@ -539,7 +538,7 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
-    const host = String(action.dataset.host || '').replace(/\/+$/, '');
+    const host = String(selection.host || '').replace(/\/+$/, '');
     const currentHost = String(targetHost(elements, defaults, { includeRouter: true }) || '').replace(/\/+$/, '');
     const optionStillAvailable = Array.from(elements.modelSelect?.options || [])
       .some((option) => option.value === model && option.disabled !== true);
@@ -550,7 +549,7 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
-    const modeLabel = action.dataset.modeLabel || routingModeLabel(routingMode(elements, state));
+    const modeLabel = selection.modeLabel || routingModeLabel(routingMode(elements, state));
     state.manualRecoveryPending = { model, modeLabel };
     syncManualRouteRecovery(getHostChatState(elements, state, defaults));
 
@@ -560,6 +559,8 @@ document.addEventListener('DOMContentLoaded', () => {
       elements.routingModeSelect.value = 'manual';
       elements.modelSelect.value = model;
       elements.modelSelect.dispatchEvent(new Event('change', { bubbles: true }));
+      // Preserve this explicit choice when the refreshed inventory also contains a different warm model.
+      state.requestedRuntime = { model, host };
       elements.routingModeSelect.dispatchEvent(new Event('change', { bubbles: true }));
       await routingModeChangePromise;
 
@@ -652,6 +653,10 @@ document.addEventListener('DOMContentLoaded', () => {
     if (elements.configDrawerClose) elements.configDrawerClose.addEventListener('click', closeConfigDrawer);
     if (elements.configDrawerBackdrop) elements.configDrawerBackdrop.addEventListener('click', closeConfigDrawer);
     if (elements.routeRecoveryAction) elements.routeRecoveryAction.addEventListener('click', () => { void activateManualRouteRecovery(); });
+    document.addEventListener('agentx:playground-select-model', event => {
+      if (!event.detail?.model || !event.detail?.host) return;
+      void activateManualRouteRecovery(document.getElementById('benchModel'), event.detail);
+    });
 
     const composerTools = document.querySelector('.composer-tools');
     composerTools?.addEventListener('click', (event) => {
@@ -972,6 +977,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Hands-free voice over this same chat turn; hidden where voice cannot run.
   const voiceTurn = createVoiceTurn({ elements, state, helpers,
+    useChatSources: () => document.getElementById('benchVoiceUseChatSources')?.checked === true,
     usesAgent: () => !isRouterMode(elements, state) && String(elements.modelSelect?.value || '').startsWith('openclaw:agent:') });
   window.AgentXPlaygroundVoice?.mount({
     button: document.getElementById('voiceBtn'),

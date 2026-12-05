@@ -30,6 +30,15 @@ describe('Conversation Model', () => {
     expect(validationError).toBeUndefined();
   });
 
+  it('retains the reported Playground measurements across message hydration', () => {
+    const stats = { performance: { promptEvalDuration: 0, firstTokenMs: 12, promptCacheVerdict: 'warm' },
+      meta: { numCtx: 8192 } };
+    const conversation = new Conversation({ messages: [{ role: 'assistant', content: 'Hello', stats }] });
+    const reloaded = Conversation.hydrate(conversation.toObject());
+    expect(reloaded.messages[0].stats.performance.toObject()).toEqual(stats.performance);
+    expect(reloaded.messages[0].stats.meta).toEqual(stats.meta);
+  });
+
   it('should set default values', () => {
     const conversation = new Conversation({
       userId: 'test_user',

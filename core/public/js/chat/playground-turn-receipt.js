@@ -1,0 +1,41 @@
+/** Measurements for one Playground request. Each request owns its clock and id. */
+export function publishTurnReceipt(detail) {
+  globalThis.document?.dispatchEvent(new CustomEvent('agentx:playground-receipt', { detail }));
+}
+
+const measured = value => Number.isFinite(value) && value >= 0;
+
+export function trackPlaygroundRequest({ payload, voice, streaming }, now = () => performance.now(), publish = publishTurnReceipt) {
+  const started = now();
+  const turnId = voice?.id || payload.clientTurnId;
+  const settings = {
+    ...payload.options, ...voice?.requestedVoice, routingMode: payload.model !== 'auto' ? 'Manual' : payload.taskType || 'Auto',
+    ...(payload.useRag && { ragTopK: payload.ragTopK }), systemChars: payload.system?.length || 0, historyMessages: payload.messages?.length || 0,
+    useRag: payload.useRag === true, webSearch: payload.enableWebSearch === true, streaming,
+    thinkingMode: payload.thinkingMode, requestedModel: payload.model
+  };
+  let firstTextMs, route, finished = false;
+  return {
+    route(value) { if (value?.model) route = value; },
+    text(content) {
+      if (firstTextMs === undefined && typeof content === 'string' && /\S/.test(content)) firstTextMs = Math.round(now() - started);
+    },
+    end(status, data) {
+      if (finished) return;
+      finished = true;
+      const perf = data?.stats?.performance || {};
+      const usage = data?.stats?.usage || {};
+      const timings = {
+        firstTextMs, totalMs: Math.round(now() - started), firstNativeMs: perf.firstTokenMs,
+        promptEvalMs: measured(perf.promptEvalDuration) ? perf.promptEvalDuration / 1e6 : undefined,
+        tokensIn: usage.promptTokens, tokensOut: usage.completionTokens, tokensPerSecond: perf.tokensPerSecond
+      };
+      const metrics = Object.fromEntries(Object.entries(timings).filter(([,value]) => measured(value)));
+      publish({ turnId, channel: voice ? 'voice' : 'text', status: data?.partial ? 'interrupted' : status, settings, metrics,
+        model: route?.model, host: route?.host, ...(data?.numCtx && { effectiveContext: data.numCtx }),
+        ...(perf.promptCacheVerdict && { cache: perf.promptCacheVerdict }),
+        ...(typeof data?.ragUsed === 'boolean' && { ragUsed: data.ragUsed }),
+        ...(data?.execution?.mode === 'agent' && { toolsStatus: 'Managed by agent (individual calls unavailable)' }) });
+    }
+  };
+}

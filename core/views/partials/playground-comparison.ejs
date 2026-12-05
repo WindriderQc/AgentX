@@ -1,0 +1,21 @@
+<dialog class="bench-comparison" id="benchComparison" aria-labelledby="benchComparisonTitle">
+  <header class="bench-comparison__header">
+    <h2 id="benchComparisonTitle">Compare turns</h2>
+    <form method="dialog"><button class="icon-btn" type="submit" aria-label="Close comparison">&times;</button></form>
+  </header>
+  <p id="benchComparisonEmpty">Send a message or try the microphone to measure a turn.</p>
+  <div id="benchComparisonBody" hidden>
+    <div class="bench-comparison__picks">
+      <label>Baseline<select id="benchBaseline"></select></label>
+      <label>Compare with<select id="benchCandidate"></select></label>
+    </div>
+    <div class="bench-comparison__scroll" tabindex="0" role="region" aria-label="Turn measurements and settings">
+      <table class="bench-comparison__table">
+        <caption class="sr-only">Turn measurements and requested settings from this page</caption>
+        <thead><tr><th scope="col">Measurement</th><th scope="col">Baseline</th><th scope="col">Comparison</th><th scope="col">Change</th></tr></thead>
+        <tbody id="benchComparisonMetrics"></tbody>
+      </table>
+    </div>
+    <p class="bench-comparison__legend">Keeps the latest 32 turns until this page reloads. A dash means unavailable. First sound is the estimated start of audible playback.</p>
+  </div>
+</dialog>

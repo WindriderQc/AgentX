@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { describe } = require('../../../public/js/voice/voice-workshop-view');
+const { describe, template, turnTimingRows } = require('../../../public/js/voice/voice-workshop-view');
 
 test('STT-only diagnostics never present the adapter bookkeeping as brain execution', () => {
   const view = describe({ phase:'thinking',hasAudio:true,recognition:{text:'Bonjour'} });
@@ -44,4 +44,27 @@ test('a failed recognition stays distinct from successful words and leaves captu
   const recovered = describe({phase:'listening',hasAudio:true,recognition:{text:'Bonjour'}});
   assert.equal(recovered.recognition,'Reçue');
   assert.equal(recovered.tones.recognition,'complete');
+});
+
+
+test('the conversation tab links to the model bench without carrying conversation content', () => {
+  for (const scope of ['personal','family','reading','playground']) {
+    for (const embedded of [false,true]) {
+      const panel = template(scope, embedded).split('data-panel="conversation"')[1].split('data-panel="settings"')[0];
+      assert.match(panel, /href="\/playground#chatBench">Comparer les modèles, les consignes et les outils/);
+      assert.equal(panel.includes('data-role="turnTimingRows"'), embedded);
+    }
+  }
+});
+
+test('attached turns show available canonical durations and label the reply signal as estimated', () => {
+  const { summarizeTimings } = require('../../../public/js/voice/voice-timeline');
+  const partial = summarizeTimings({ silenceMs: 920, sttDone: 0, requestSent: 3, firstDelta: 403 });
+  const rows = turnTimingRows(partial);
+  assert.ok(rows.some(([label, value]) => label === 'Demande → premier texte de réponse' && value === '400 ms'));
+  assert.ok(rows.some(([,value]) => value === '0 ms'));
+  assert.ok(!rows.some(([label]) => label.includes('premier signal de réponse')));
+  const full = turnTimingRows(summarizeTimings({silenceMs: 420, firstSignalOutput: 380}));
+  assert.deepEqual(full[0], ['Dernière parole détectée → premier signal de réponse (estimé)', '800 ms']);
+  assert.deepEqual(turnTimingRows({}), []);
 });

@@ -439,3 +439,33 @@ body[data-agentx-profile="demo"] .chat-command-bar { padding-left: 186px; }
 .composer-voice { display:inline-flex; align-items:center; gap:6px; }
 .composer-voice[aria-pressed="true"] { color:var(--accent, #77e2d6); border-color:currentColor; }
 .composer-voice[data-state="error"] { color:#ffb3b8; }
+
+.chat-bench__actions { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 5px 12px; }
+.bench-action { display: inline-flex; align-items: center; gap: 6px; padding: 4px 1px; border: 0; color: var(--chat-text); background: transparent; font: inherit; font-size: .78rem; cursor: pointer; }
+.bench-action i { color: var(--accent); }
+.bench-action:hover { text-decoration: underline; }
+.bench-latest { margin-inline-start: auto; font: 500 .73rem "IBM Plex Mono", monospace; color: var(--chat-muted); }
+.bench-voice-sources { display: flex; align-items: center; gap: .55rem; }
+.bench-voice-sources input { width: auto; }
+.bench-comparison { width: min(710px, calc(100% - 24px)); max-height: 84dvh; overflow: auto; box-sizing: border-box; padding: clamp(14px, 3vw, 24px); border: 1px solid var(--border); border-radius: 12px; color: var(--text); background: var(--chat-canvas, #151a21); }
+.bench-comparison::backdrop { background: rgb(0 0 0 / 65%); }
+.bench-comparison [hidden] { display: none; }
+.bench-comparison__header { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 15px; }
+.bench-comparison__header h2 { margin: 0; font-size: 1.15rem; }
+.bench-comparison__header form { margin: 0; }
+.bench-comparison__picks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-bottom: 14px; }
+.bench-comparison__picks label { display: grid; gap: 4px; min-width: 0; font-size: .78rem; }
+.bench-comparison__picks select { min-width: 0; width: 100%; }
+.bench-comparison__scroll { overflow-x: auto; }
+.bench-comparison__table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: .8rem; }
+.bench-comparison__table :is(th,td) { padding: .45rem .3rem; border-bottom: 1px solid var(--border); vertical-align: top; text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+.bench-comparison__table th:first-child { width: 33%; text-align: left; }
+.bench-comparison__table thead th:nth-child(2), .bench-comparison__table thead th:nth-child(3) { width: 25%; }
+.bench-comparison__table thead th:last-child { width: 17%; }
+.bench-comparison__section th { padding-top: 1rem; }
+.bench-comparison__legend { margin: .85rem 0 0; color: var(--muted); font-size: .75rem; }
+@media (max-width: 480px) {
+  .bench-comparison__picks { grid-template-columns: minmax(0, 1fr); }
+  .bench-comparison__table { font-size: .73rem; }
+  .bench-latest { margin-inline-start: 0; }
+}
