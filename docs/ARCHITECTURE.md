@@ -564,12 +564,16 @@ messages. The guardian consumes the latest completed advice/results with their
 source-turn identities while new work proceeds. Model selection changes the
 execution route, not these role or context contracts.
 
-Execution selection distinguishes local direct inference from OpenClaw, whose
-model and agent modes are separate. Provider credentials and the native cloud
-catalogue belong to OpenClaw. Core keeps conversation/context persistence and
-inference events; isolated model benchmarks use a native SDK invocation without
-an agent loop. [Execution sources](EXECUTION_SOURCES.md) defines receipts,
-parameter observability, billing and migration validation.
+AgentX, AgentX-Home and other consumers share three conversation destinations:
+a Core-routed model, an explicit host/model pair, or a native external agent
+profile. Playground is the reference consumer. Each surface decides which
+destinations its caller may use and which context may leave the surface.
+A shared transport owns dispatch, replay and terminal evidence. The native
+runtime owns its instructions, tools, history and internal routing. AgentX-Home
+supplies private profile configuration. Hardware Profiler and Benchmark
+workflows reuse host/model identity and measurements for the capabilities they
+support. [Execution sources](EXECUTION_SOURCES.md) defines the selection and
+receipt contracts.
 
 The Household conversation executor selects Core inference or the configured
 OpenClaw native agent loop per session and never replays an uncertain turn on

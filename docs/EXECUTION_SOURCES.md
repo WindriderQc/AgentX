@@ -28,6 +28,61 @@ flowchart LR
   Native -->|execution receipt| Core
 ```
 
+## Conversation destinations across consumers
+
+| Destination | Requested identity and owner | Evidence returned |
+| --- | --- | --- |
+| AgentX-routed model | Existing routing mode and optional task lane. Core selects the eligible host and model. | The routing receipt identifies the served host and model when observed, including a fallback. |
+| Explicit model on a host | Existing host inventory identity and model identifier. The consumer checks the catalogue and the runtime enforces admission. | The execution receipt records the actual target and measurements available for that call. |
+| External agent profile | Existing execution descriptor with source, agent mode and native agent ID. The instance supplies allowed profiles. | The requested agent and native run identify the turn. Provider, served model, usage and tools come from native evidence when available. |
+
+These are destination choices, independent of the avatar, voice and optional
+surface persona. The source catalogue, host inventory and routing policy remain
+authoritative for their own entries. AgentX-Home supplies private profile IDs,
+credentials, allowed surfaces and connection configuration. A model subscription
+or agent label alone cannot establish which model answered. An unobserved model
+or cost stays unknown.
+
+Playground is the reference consumer. Other AgentX surfaces can offer a subset.
+Profiler and Benchmark hardware workflows share explicit host/model identities
+and qualified measurements. A native model-only SDK benchmark requires its own
+isolation evidence. A profile with memory, tools and fallback belongs to an
+agent conversation and cannot establish that hardware measurement.
+
+### Hermes surface boundary
+
+The existing Hermes Runs transport owns native submission, idempotency, event
+filtering, status, stop and durable reconciliation. Household retains its
+personal-space access checks, private-source policy and existing session key.
+The server-side trusted-extension capability `hermesProfiles.createSource`
+accepts an instance-supplied catalogue and authorization callback. It journals
+runs and archives receipts through the existing surface conversation store.
+Each enabled profile names a separately configured native endpoint.
+`list(actor)` returns authorized display names and execution descriptors only.
+
+The hosting surface must resolve the actor from its trusted access boundary.
+The source binds a new canonical conversation to the surface, owner, endpoint
+and native profile at creation. Journal reads, conditional writes and
+idempotent archival must use that binding. The native session key also binds the
+endpoint. Switching profile requires another conversation. A native turn sends
+the current typed or dictated text and reads the native terminal receipt. It
+leaves instructions, native history and model selection to Hermes.
+
+The capability runs server-side. A Playground integration needs a trusted
+instance to supply its catalogue, authorize a specific owner and profile,
+and connect both text and transcribed voice to that same owner's bound thread.
+The current shared fallback user ID is rejected. Browser requests may select
+an authorized profile ID. Endpoint URLs and bearer credentials stay server-side.
+
+### Contract checks
+
+| Boundary | Executable coverage |
+| --- | --- |
+| Routed and explicitly selected models | Core's `tests/unit/routeDecision.test.js` checks requested, selected and actual model/host identities, including fallback. |
+| External agents and model-only workloads | The broker's `test/execution-sources.test.js` checks native source isolation and unknown model/cost. Its `test/openclaw-executor.test.js` exercises the hardware/model isolation boundary. |
+| Native profiles across consumers | Core's `tests/integration/hermesProfileSource.test.js` runs two synthetic profiles against loopback Runs and the canonical store. It checks owner, endpoint and profile binding, restart, duplicate turns and unknown or observed model. |
+| Household surface policy | The Household `hermes-transport`, `native-explicit-input` and `protected-native-sources` tests exercise the existing personal-access and source-transfer rules against the extracted transport. |
+
 ## Selection and ownership
 
 `execution: { source: "openclaw", mode: "model", model: "provider/model" }`
