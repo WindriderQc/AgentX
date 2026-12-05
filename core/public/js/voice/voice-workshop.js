@@ -18,12 +18,12 @@
     return payload.data ?? payload;
   }
   async function mount({ host, scope = 'personal', tab = 'microphone', conversation = null, selection = () => ({}), personas: supplied = null,
-    extraSettings = null, flow = null, measurements = () => ({}), onClose = () => {}, onSaved = () => {}, signal = null, api = request } = {}) {
+    extraSettings = null, flow = null, measurements = () => ({}), onClose = () => {}, onSaved = () => {}, closable = false, signal = null, api = request } = {}) {
     const S = root.AgentXVoiceSettings;
     const setText = (node, value) => { if (node.textContent !== value) node.textContent = value; };
     scope = S.SCOPES.includes(scope) ? scope : 'personal';
     const embedded = Boolean(conversation);
-    host.innerHTML = V.template(scope, embedded);
+    host.innerHTML = V.template(scope, embedded, closable || embedded);
     const find = selector => host.querySelector(selector), role = name => find(`[data-role="${name}"]`), field = name => find(`[data-field="${name}"]`);
     const life = new AbortController(), state = { busy: false, destroyed: false, catalog: null, personas: supplied || [], lastResult: null, tab, speech: 'idle', speechRun: 0, replaying: false, replayRun: 0, receipt: null, sessionDetail: '' };
     let prefs, standalone, interval, textLanguage = 'fr', exampleName = 'initial';
@@ -68,7 +68,7 @@
       const selectedId = embedded ? selection().personaId : null;
       if (selectedId && ['personal','family'].includes(scope) && state.personas.some(p => p.id === selectedId)) {
         const profile = root.PersonaPresentation.read((() => { try { return root.localStorage; } catch { return null; } })(), state.personas).profiles[selectedId];
-        prefs.personaId = selectedId; prefs.language = profile?.language || 'auto'; prefs.voice = profile?.selections?.[prefs.language] || '';
+        prefs.personaId = selectedId; prefs.selections = profile?.selections || {}; prefs.language = profile?.language || 'auto'; prefs.voice = profile?.selections?.[prefs.language] || '';
       }
       field('language').value = prefs.language; field('testLanguage').value = sampleLanguage(prefs.language);
       updateExample(sampleLanguage(prefs.language));
@@ -213,7 +213,7 @@
         case 'stopReplay': stopReplay(); return refresh();
         case 'stopSpeech':
           if (!canStopSpeech()) return refresh();
-          if (embedded) { void current().interrupt(undefined, { stop:true }); notice('Voix interrompue. Le travail en cours continue.'); }
+          if (embedded) { void current().interrupt(undefined, { stop:true, source:'button' }); notice('Arrêt de la réponse demandé.'); }
           else { state.speechRun++; state.speech = 'stopped'; standalone.stopSpeech(); }
           return refresh();
         case 'defaults': for (const [k,v] of Object.entries(S.DEFAULTS)) find(`[data-capture="${k}"]`).value = v; return;
@@ -277,7 +277,7 @@
     let mounted; const life = new AbortController();
     const close = () => dialog.close();
     dialog.addEventListener('close', () => { life.abort(); mounted?.destroy(); options.conversation?.reviewSpeech?.abort(); dialog.remove(); }, { once:true });
-    if (options.docked) dialog.show(); else dialog.showModal(); mounted = await mount({ ...options, host, signal:life.signal, onClose:close });
+    if (options.docked) dialog.show(); else dialog.showModal(); mounted = await mount({ ...options, host, closable:true, signal:life.signal, onClose:close });
     if (!dialog.open) mounted.destroy();
     return mounted && Object.assign(mounted, { dialog, close });
   }

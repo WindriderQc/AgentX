@@ -30,6 +30,7 @@ function fakeEnv() {
   const spoken = [];
   const env = {
     conversations, spoken,
+    AgentXVoiceTransport: require('../../public/js/voice/voice-transport'),
     AgentXVoice: { Conversation, openAudio: async () => ({}) },
     NestorSpeech: { transcriptionLanguage: value => value, normalizeSpeechLanguage: value => ['fr', 'en'].includes(value) ? value : null },
     AgentXVoiceSettings: { read: () => ({ language: 'fr', voice: 'kokoro|ff_custom', interruption: false }) },
@@ -69,6 +70,17 @@ describe('Playground voice loop', () => {
 
     await conversation.io.synthesize({ text: 'Bonjour.', language: 'fr' }, new AbortController().signal);
     expect(env.spoken[0].choices).toEqual(['kokoro|ff_custom', 'kokoro|coach_fr']);
+  });
+
+  test('automatic input language uses the saved voice of the actual reply and the common progressive decoder', async () => {
+    const env = fakeEnv();
+    env.AgentXVoiceSettings.read = () => ({ language: 'auto', selections: { fr: 'kokoro|french', en: 'kokoro|english' } });
+    const controller = require(voicePath).create({ env, sendTurn: async () => ({}),
+      fetchImpl: async () => ({ ok: true, json: async () => ({ personas: [] }) }) });
+    const { io } = controller.conversation;
+    expect(io.transcribeEarly).toBe(io.transcribe);
+    await io.synthesize({ text: 'Hello.', language: 'en' }, new AbortController().signal);
+    expect(env.spoken[0].choices).toEqual(['kokoro|english']);
   });
 
   test('speaking over the reply stops the Playground stream', async () => {
@@ -231,4 +243,28 @@ test('attaches late playback observations to the same spoken turn as its request
   await io.timings({}, 'spoken-B', { silenceMs:800, interrupted:true, playbackOutcome:'interrupted' });
   expect(events.at(-1).metrics.firstSignalMs).toBeUndefined();
   expect(events.at(-1).playbackOutcome).toBe('interrupted');
+});
+
+test('a handoff cancels a pending microphone start and releases the current Playground before another profile opens', async () => {
+  const env = fakeEnv(), handlers = {};
+  let unblock;
+  const pending = new Promise(resolve => { unblock = resolve; });
+  const page = { ...env, isSecureContext:true, addEventListener() {}, fetch:()=>pending,
+    CustomEvent: class { constructor(type,init) { Object.assign(this,{type},init); } },
+    document: { hidden:false, addEventListener(type,cb){handlers[type]=cb;}, dispatchEvent(){} } };
+  page.window=page;
+  vm.createContext(page); vm.runInContext(fs.readFileSync(voicePath,'utf8'),page);
+  const button={dataset:{},setAttribute(){},querySelector:()=>({}),addEventListener(){}}, sendTurn=jest.fn();
+  const controller=page.AgentXPlaygroundVoice.mount({button,sendTurn});
+  const handoff=handlers['agentx:playground-audio-handoff'];
+  const starting=controller.start();
+  handoff();
+  unblock({ok:true,json:async()=>({personas:[]})});
+  await starting;
+  expect(controller.conversation.state).toBe('paused');
+  await controller.start();
+  expect(controller.conversation.state).toBe('listening');
+  handoff();
+  expect(controller.conversation.state).toBe('paused');
+  expect(sendTurn).not.toHaveBeenCalled();
 });

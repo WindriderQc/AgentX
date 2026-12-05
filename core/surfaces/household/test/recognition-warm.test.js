@@ -1,6 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
 const { Conversation } = require('../../../public/js/voice/browser-conversation');
 const { warmRecognition, registerRecognitionWarmProxy } = require('../../../src/services/voice/voix-transcription');
 
@@ -88,6 +89,30 @@ test('an older, failing or unreachable speech service is not an error', async ()
   registerRecognitionWarmProxy({ post(path, fn) { assert.equal(path, '/warm'); handler = fn; } },
     { upstream: upstreamOf(async () => { throw new Error('down'); }), fetchWithTimeout });
   let sent;
-  await handler({}, { json(body) { sent = body; } });
+  await handler({}, Object.assign(new EventEmitter(), { json(body) { sent = body; } }));
   assert.deepEqual(sent, { warmed: false });
+});
+
+test('an active warmup follows the microphone lifetime through the proxy', async () => {
+  let signal;
+  const h = loop({ warm: async value => { signal = value; } });
+  await h.conversation.start({ language: 'fr' }); await tick();
+  assert.equal(signal.aborted, false);
+  h.conversation.stop();
+  assert.equal(signal.aborted, true);
+
+  let handler, remoteSignal;
+  registerRecognitionWarmProxy({ post: (_path, fn) => { handler = fn; } }, {
+    upstream: upstreamOf(request => request('http://speech.test/api/stt/warm')),
+    fetchWithTimeout: async (_url, options) => {
+      remoteSignal = options.signal;
+      return new Promise((_resolve, reject) => remoteSignal.addEventListener('abort', () => reject(remoteSignal.reason)));
+    }
+  });
+  const res = Object.assign(new EventEmitter(), { json: () => assert.fail('client disconnected') });
+  const ended = handler({}, res);
+  res.emit('close');
+  await ended;
+  assert.equal(remoteSignal.aborted, true);
+  assert.equal(res.listenerCount('close'), 0);
 });

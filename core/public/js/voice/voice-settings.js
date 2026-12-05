@@ -40,12 +40,12 @@
     if (context === 'reading') {
       let lang; try { lang = store?.getItem('household.reading.language.v1'); } catch {}
       const language = preference(lang), voices = json(store, 'household.reading.voices.v1');
-      return { language, voice: validVoice(voices[language]) ? voices[language] : '', inputDeviceId: inputDevice(context, store), wakeWord: true, interruption: true,
+      return { language, selections: root.PersonaPresentation?.selections?.(voices), voice: validVoice(voices[language]) ? voices[language] : '', inputDeviceId: inputDevice(context, store), wakeWord: true, interruption: true,
         owner: 'Kids Room et Lecture · ce navigateur', capture: capture(context, store) };
     }
     if (context === 'playground') {
       const saved = json(store, PLAYGROUND_KEY), language = preference(saved.language), voices = saved.voices && typeof saved.voices === 'object' ? saved.voices : {};
-      return { language, voice: validVoice(voices[language]) ? voices[language] : '', inputDeviceId: inputDevice(context, store), wakeWord: false,
+      return { language, selections: root.PersonaPresentation?.selections?.(voices), voice: validVoice(voices[language]) ? voices[language] : '', inputDeviceId: inputDevice(context, store), wakeWord: false,
         interruption: saved.interruption === true, owner: 'Playground · ce navigateur · essais séparés de Nestor', capture: capture(context, store) };
     }
     const P = root.PersonaPresentation;
@@ -54,7 +54,7 @@
     const profile = prefs.profiles?.[personaId] || {};
     let listening; try { listening = store?.getItem('household.space.' + context + '.listening'); } catch {}
     const language = preference(profile.language);
-    return { language, personaId, voice: validVoice(profile.selections?.[language]) ? profile.selections[language] : '', inputDeviceId: inputDevice(context, store),
+    return { language, personaId, selections: P?.selections?.(profile.selections), voice: validVoice(profile.selections?.[language]) ? profile.selections[language] : '', inputDeviceId: inputDevice(context, store),
       wakeWord: ['wake', 'open'].includes(listening) ? listening === 'wake' : context === 'family', interruption: prefs.interruption !== false,
       linksClickable: context === 'family' ? familyLinks(store) === 'clickable' : true,
       owner: 'Présentation Nestor · ce navigateur · partagée entre Personnel et Famille', capture: capture(context, store) };

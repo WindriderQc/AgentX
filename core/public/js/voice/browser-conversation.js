@@ -333,7 +333,8 @@
       const now = this.io.now ? this.io.now() : Date.now();
       if (typeof this.io.warm !== 'function' || now - (this.recognitionWarmAt ?? -Infinity) < RECOGNITION_WARM_INTERVAL_MS) return;
       this.recognitionWarmAt = now;
-      Promise.resolve().then(() => this.io.warm()).catch(() => {}); // best effort: never delays or fails a turn
+      const { signal } = this.abort;
+      Promise.resolve().then(() => !signal.aborted && this.io.warm(signal)).catch(() => {});
     }
     listen(epoch, detail = '') {
       if (!this.current(epoch)) return;
@@ -512,9 +513,9 @@
     }
     // `stop` marks the spoken or pressed stop control: only that cancels work a
     // surface lets continue in the background (a team member's turn).
-    interrupt(turn = this.activeTurn, { stop = false } = {}) {
+    interrupt(turn = this.activeTurn, { stop = false, source = 'speech' } = {}) {
       if (!turn || !this.owns(turn)) return;
-      turn.timeline?.finish('interrupted', stop ? 'spoken_stop' : 'barge_in');
+      turn.timeline?.finish('interrupted', stop ? (source === 'button' ? 'button_stop' : 'spoken_stop') : 'barge_in');
       turn.interrupted = true;
       turn.speech.abort(); // Stop sound now; keep the microphone and session.
       this.audio.resumePlayback?.(); // Release the held clock after cancelling its sources.
@@ -738,8 +739,13 @@
           // Preserve firstAudio as the legacy playback-request offset.
           // Actual scheduling comes from the player and can follow silent padding.
           if (!notice) turn.timeline?.mark('firstAudio');
+          let receipt;
           const callbacks = notice ? {} : {
-            onScheduled: () => turn.timeline?.mark('firstFrameScheduled'),
+            onReceipt: value => { receipt = value; },
+            onScheduled: () => {
+              turn.timeline?.scheduledVoice(bytes?.browserSpeech ? { provider: 'browser', language } : receipt);
+              turn.timeline?.mark('firstFrameScheduled');
+            },
             onFirstBytes: () => turn.timeline?.mark('firstAudioBytes'),
             onSignalScheduled: estimate => {
               turn.timeline?.mark('firstSignalScheduled');
@@ -756,7 +762,7 @@
             // An accepted stream can still fail while it plays (its engine stopped).
             // Say that one clause again with the next voice; never twice in a turn.
             if (error.playbackStarted || turn.voiceFailure || turn.speech.signal.aborted || !this.owns(turn)) throw error;
-            turn.voiceFailure = { speech: bytes };
+            receipt = null; turn.voiceFailure = { speech: bytes };
             this.show('preparing');
             bytes = await synthesize();
             await this.awaitCandidate(turn);
@@ -1067,7 +1073,7 @@
         playSignal?.addEventListener('abort', finish, { once: true });
         if (playSignal?.aborted || closed) finish();
       });
-      const play = async (bytes, playSignal, isReview = false, gain = null, { onScheduled, onSignalScheduled, onFirstBytes } = {}) => {
+      const play = async (bytes, playSignal, isReview = false, gain = null, { onScheduled, onSignalScheduled, onFirstBytes, onReceipt } = {}) => {
         if (!root.VoixAudio) throw new Error('The local speech player is unavailable.');
         const abort = new AbortController(); activePlay = abort;
         const cancel = () => abort.abort();
@@ -1087,7 +1093,7 @@
           if (bytes?.browserSpeech) return await speakWithBrowser(bytes.browserSpeech, abort.signal, onScheduled);
           return await new root.VoixAudio.Player(!isReview && playbackHold ? playbackHold.playerContext : context, {
             destinations: output ? [output] : isReview ? [context.destination] : [observed ? analyser : context.destination, { node, input: 1 }],
-            onMetrics: options.onPlaybackMetrics, onScheduled, onSignalScheduled, onFirstBytes,
+            onMetrics: options.onPlaybackMetrics, onScheduled, onSignalScheduled, onFirstBytes, onReceipt,
           }).play(bytes, abort.signal, { rate: gain !== null ? 1 : options.playbackRate?.() || 1 });
         } finally {
           output?.disconnect();

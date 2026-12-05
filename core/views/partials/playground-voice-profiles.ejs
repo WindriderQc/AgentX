@@ -1,0 +1,22 @@
+<dialog id="benchVoiceProfiles" class="bench-comparison bench-profiles" aria-labelledby="benchVoiceProfilesTitle">
+  <header class="bench-comparison__header">
+    <h2 id="benchVoiceProfilesTitle">Voice profiles</h2>
+    <form method="dialog"><button class="icon-btn" type="submit" aria-label="Close voice profiles">&times;</button></form>
+  </header>
+  <label for="benchVoiceScope">Profile to configure or test</label>
+  <select id="benchVoiceScope">
+    <option value="playground">Playground chat</option>
+    <option value="family">Family conversation</option>
+    <option value="personal">Personal conversation</option>
+    <option value="reading">Reading and Kids</option>
+  </select>
+  <dl id="benchVoiceSetup" aria-live="polite"></dl>
+  <p id="benchProfileNotice"></p>
+  <div class="bench-profile-actions">
+    <button type="button" id="benchProfileWorkshop" title="Pause chat audio and open this profile’s voice workshop">Microphone and voice settings</button>
+    <button type="button" id="benchProfileContext">Context and performance</button>
+    <button type="button" id="benchProfileChat">Use this chat</button>
+    <a id="benchProfileLaunch" href="/panel" target="_blank" rel="noopener" hidden>Open conversation in a new tab</a>
+  </div>
+  <p id="benchProfileStatus" role="status"></p>
+</dialog>

@@ -153,3 +153,17 @@ test('Household recognition cancels on disconnect, suppresses fallback and remov
   assert.equal(res.listenerCount('close'), 1); res.emit('close'); await pending;
   assert.equal(signal.aborted, true); assert.equal(retry(), false); assert.equal(res.listenerCount('close'), 0);
 });
+
+test('the Core transcription proxy preserves the busy decoder’s retry delay and upstream', async () => {
+  let handler;
+  registerTranscriptionProxy({ post: (_path, _parser, fn) => { handler = fn; } }, {
+    express: { raw: () => null }, normalizeMultipart: body => body,
+    upstream: { send: async () => ({ response: new Response('{"code":"STT_BUSY"}', {
+      status: 503, headers: { 'Retry-After': '1' }
+    }), upstream: 'fallback' }) }
+  });
+  const res = sink();
+  await handler({ body: Buffer.from('RIFF'), get: () => 'audio/wav' }, res);
+  assert.equal(res.headers['Retry-After'], '1');
+  assert.equal(res.headers['X-Voix-Upstream'], 'fallback');
+});
