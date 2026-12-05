@@ -8,6 +8,8 @@
 
 import { _fmtCtx, escAttr } from '../models-helpers.js';
 
+export const MAX_PREVIEW_TASKS = 3;
+
 export const TASK_LABELS = {
   daily_operator: 'Daily assistant',
   code_generation: 'Coding',
@@ -202,12 +204,22 @@ export function renderPinnedFit(fit) {
     ${escAttr(fit.limit || 'Residency only; other runtime warnings and qualifications remain.')} ${fit.queueRequestId ? calendarLink('Plan or inspect in Calendar') : ''}</p>`;
 }
 
+function renderLaneChips(lane) {
+  const pinned = lane.pinned ? '<span class="lc-chip lc-chip--pin" title="Pinned resident on this host">Pinned</span>' : '';
+  const tasks = (lane.tasks || []).map((task, index) =>
+    `<span class="lc-chip lc-chip--task"${index >= MAX_PREVIEW_TASKS ? ' hidden' : ''}>${escAttr(taskLabel(task))}</span>`);
+  if (!pinned && !tasks.length) return '';
+  const remaining = Math.max(0, tasks.length - MAX_PREVIEW_TASKS);
+  const toggle = tasks.length
+    ? `<button type="button" class="lc-chip lc-chip-toggle" aria-expanded="false"${remaining ? '' : ' hidden'}>+${remaining}</button>`
+    : '';
+  return `<div class="lc-chips">${pinned}${tasks.slice(0, MAX_PREVIEW_TASKS).join('')}${toggle}${tasks.slice(MAX_PREVIEW_TASKS).join('')}</div>`;
+}
+
 export function renderLaneCard(lane, index = 0) {
   const cap = lane?.capability || {};
   const t = cap.throughput || {};
   const gaps = Array.isArray(cap.gaps) ? cap.gaps : [];
-  const tasks = (lane.tasks || []).map(task => `<span class="lc-chip">${escAttr(taskLabel(task))}</span>`).join('');
-  const pinned = lane.pinned ? '<span class="lc-chip lc-chip--pin" title="Pinned resident on this host">Pinned</span>' : '';
   const warnings = laneWarnings(lane).map(text => `<p class="lc-warning" role="note"><i class="fas fa-triangle-exclamation" aria-hidden="true"></i> ${escAttr(text)}</p>`).join('');
   const prefill = (t.longPrefill || []).length
     ? `<table class="lc-prefill"><caption>Reading long prompts</caption><thead><tr><th scope="col">Context</th><th scope="col">Read speed</th><th scope="col">First token</th></tr></thead><tbody>${t.longPrefill.map(row =>
@@ -226,7 +238,7 @@ export function renderLaneCard(lane, index = 0) {
         <h3 class="lc-model" title="${escAttr(cap.model || lane.model)}">${escAttr(cap.model || lane.model || 'Unknown model')}</h3>
         <p class="lc-host">${escAttr(lane.hostName || cap.hostUrl || '')}${lane.residency === 'cpu' ? ' · CPU' : ''}</p>
       </div>
-      <div class="lc-chips">${pinned}${tasks}</div>
+      ${renderLaneChips(lane)}
     </header>
     <div class="lc-readiness" aria-label="Readiness">
       ${readinessPill('Chat', cap.readiness?.chat)}${readinessPill('Documents', cap.readiness?.documents)}${readinessPill('Coding agent', cap.readiness?.codingAgent)}
