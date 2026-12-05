@@ -7,23 +7,29 @@
   else root.AgentXPlaygroundBench = api;
 })(typeof window === 'undefined' ? globalThis : window, function (root) {
   'use strict';
-  const ROUTED = [['quick', 'Auto · Fast'], ['standard', 'Auto · Balanced'], ['deep', 'Auto · Deep reasoning']];
+  const ROUTED = [['quick', 'AgentX Core · Fast'], ['standard', 'AgentX Core · Balanced'], ['deep', 'AgentX Core · Deep reasoning']];
   const optionList = select => Array.from(select?.options || [])
     .map(option => ({ value: option.value, label: option.textContent.trim(), disabled: option.disabled === true }));
 
-  // The route select folds the routed modes and the explicit hosts into one choice.
-  function routeGroups(hosts = []) {
-    return [
-      { label: 'Core chooses host and model', options: ROUTED.map(([mode, label]) => ({ value: 'mode:' + mode, label })) },
-      // The drawer spells out each host address; the bench keeps the name and its model count.
-      { label: 'You choose', options: hosts.filter(host => host.value).map(host => ({ ...host, value: 'host:' + host.value, label: host.label.replace(/\s*\(https?:\/\/[^)]*\)/, '') })) }
-    ].filter(group => group.options.length);
+  function routeGroups(hosts = [], agents = [], current = '') {
+    const local = hosts.filter(host => host.value && host.value !== 'openclaw');
+    const profiles = agents.map(({ agentId, name }) => ({ value: 'openclaw:agent:' + agentId, label: 'OpenClaw · ' + (name || agentId) }));
+    const groups = [
+      { label: 'AgentX Core router', options: ROUTED.map(([mode, label]) => ({ value: 'mode:' + mode, label })) },
+      { label: 'Ollama host', options: local.length ? local.map(host => ({ ...host, value: 'host:' + host.value,
+        label: host.label.replace(/\s*\(https?:\/\/[^)]*\)/, '') })) : [{ value: '', label: 'No Ollama host available', disabled: true }] },
+      { label: 'External agent', options: [...(profiles.length ? profiles : [{ value: '', label: 'OpenClaw · no available profiles', disabled: true }]),
+        { value: '', label: 'Hermes · not connected to Playground', disabled: true }] }
+    ];
+    if (current === 'host:openclaw') groups.push({ label: 'Advanced selection', options: [{ value: current, label: 'OpenClaw · model catalogue' }] });
+    return groups;
   }
-  function routeValue(mode, host) {
+  function routeValue(mode, host, model = '') {
+    if (mode === 'manual' && host === 'openclaw' && model.startsWith('openclaw:agent:')) return model;
     return mode === 'manual' ? 'host:' + (host || '') : 'mode:' + (ROUTED.some(([id]) => id === mode) ? mode : 'standard');
   }
-  // What a route choice means for the canonical controls.
   function routeChange(value) {
+    if (value.startsWith('openclaw:agent:')) return { mode: 'manual', host: 'openclaw', model: value };
     const [kind, ...rest] = String(value || '').split(':'), id = rest.join(':');
     if (kind === 'host' && id) return { mode: 'manual', host: id };
     return { mode: ROUTED.some(([mode]) => mode === id) ? id : 'standard', host: null };
@@ -70,9 +76,48 @@
     if (!bench || !routing || !host || !model || !prompt || !route || !benchModel || !persona) return null;
     const fire = select => select.dispatchEvent(new root.Event('change', { bubbles: true }));
 
+    const none = '__playground_none__';
+    let localPersona = new URLSearchParams(root.location.search).get('persona') || none;
+    let standardPersona = null, wasLocal = false;
+    prompt.addEventListener('change', () => { if (wasLocal) localPersona = prompt.value; });
     function sync() {
       const manual = routing.value === 'manual';
-      fill(route, routeGroups(optionList(host)), routeValue(routing.value, host.value));
+      const source = Array.from(host.options).find(option => option.value === 'openclaw');
+      const agents = source?.dataset.available === 'true' ? JSON.parse(source.dataset.agents || '[]') : [];
+      const current = routeValue(routing.value, host.value, model.value);
+      fill(route, routeGroups(optionList(host), agents, current), current);
+      const sources = doc.getElementById('nativeChatSources');
+      if (sources && sources.dataset.profile !== current) {
+        sources.checked = false;
+        sources.dataset.profile = current;
+      }
+      const native = current.startsWith('openclaw:agent:');
+      const sourceField = doc.getElementById('nativeSourcesField');
+      if (sourceField) sourceField.hidden = !native;
+      const local = manual && Boolean(host.value) && host.value !== 'openclaw';
+      if (local) {
+        if (!wasLocal) standardPersona = prompt.value;
+        if (!Array.from(prompt.options).some(option => option.value === none)) prompt.prepend(new root.Option('None', none));
+        if (Array.from(prompt.options).some(option => option.value === localPersona)) prompt.value = localPersona;
+      } else if (wasLocal) {
+        prompt.querySelector('option[value="' + none + '"]')?.remove();
+        if (standardPersona) prompt.value = standardPersona;
+      }
+      wasLocal = local;
+      if (prompt.disabled !== native) prompt.disabled = native;
+      const promptField = prompt.closest('.field');
+      if (promptField) promptField.hidden = native;
+      const badge = doc.getElementById('activePromptName');
+      if (badge && (native || prompt.value === none)) {
+        badge.textContent = native ? 'Native profile' : 'None';
+        badge.removeAttribute('data-tooltip');
+      } else if (badge && ['None', 'Native profile'].includes(badge.textContent)) {
+        badge.textContent = prompt.selectedOptions[0]?.textContent || 'Default';
+      }
+      const info = doc.getElementById('promptInfoBtn');
+      if (info) info.disabled = native || prompt.value === none;
+      benchModel.closest('label').hidden = !manual || native;
+      persona.closest('label').hidden = !manual || native;
       // Routed modes resolve the model on the server: the bench shows what the routing
       // gives right now. The list of models belongs to an explicit host.
       const expected = manual ? null : expectedRoute(routing.value, root.AgentXPlaygroundRouting);
@@ -87,6 +132,7 @@
       benchModel.title = manual ? 'Choose a model on this host' : 'Keep automatic routing or select an installed model on this host';
       fill(persona, [{ options: optionList(prompt) }], prompt.value);
       persona.disabled = prompt.disabled;
+      persona.title = local ? 'None adds no AgentX persona to this model' : 'Playground persona';
       bench.dataset.mode = manual ? 'manual' : 'routed';
     }
 
@@ -94,8 +140,14 @@
       const next = routeChange(route.value);
       const modeChanged = routing.value !== next.mode;
       routing.value = next.mode;
-      if (next.host && host.value !== next.host) { host.value = next.host; fire(host); }
-      if (modeChanged) fire(routing);
+      if (next.host && host.value !== next.host) {
+        host.value = next.host;
+        model.replaceChildren();
+        host.dispatchEvent(new root.CustomEvent('change', { bubbles: true, detail: { requestedModel: next.model } }));
+      } else if (next.model) {
+        model.value = next.model;
+        fire(model);
+      } else if (modeChanged) fire(routing);
       sync();
     });
     benchModel.addEventListener('change', () => {
@@ -109,15 +161,6 @@
         }));
       }
       sync();
-    });
-    doc.getElementById('benchTune')?.addEventListener('click', () => {
-      const drawer = doc.getElementById('toggleConfigBtn');
-      if (drawer?.getAttribute('aria-expanded') !== 'true') drawer?.click();
-      const precision = doc.getElementById('headerDevToggle');
-      if (precision?.getAttribute('aria-pressed') !== 'true') precision?.click();
-      const section = doc.getElementById('tuningHeader');
-      if (section?.getAttribute('aria-expanded') !== 'true') section?.click();
-      section?.focus();
     });
     persona.addEventListener('change', () => { prompt.value = persona.value; fire(prompt); sync(); });
 

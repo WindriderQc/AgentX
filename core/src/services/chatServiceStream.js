@@ -114,6 +114,7 @@ const handleChatRequestStream = async ({
 
         // Standard Chat Flow with Streaming
         const promptResolutionOptions = { preferSystem: authoritativeSystem === true };
+        if (conversationFeatures.omitPlaygroundPersona) promptResolutionOptions.omitPlaygroundPersona = true;
         if (exactPromptVersion != null) promptResolutionOptions.promptVersion = exactPromptVersion;
         const activePrompt = await getActivePrompt(system, personaName, promptResolutionOptions);
         const userProfile = loadUserProfile === false || conversationFeatures.profileContext === false ? {} : await getOrCreateProfile(userId);
@@ -187,7 +188,7 @@ const handleChatRequestStream = async ({
         });
         const currentAttachments = await require('./chat/playgroundAttachments').references({ attachmentIds, conversationId, userId });
         let formattedMessages = [
-            { role: 'system', content: effectiveSystemPrompt },
+            ...(effectiveSystemPrompt ? [{ role: 'system', content: effectiveSystemPrompt }] : []),
             ...contextMessages,
             { role: 'user', content: message.trim(), ...(currentAttachments.length ? { attachments: currentAttachments } : {}) }
         ];
@@ -197,7 +198,7 @@ const handleChatRequestStream = async ({
             hostUrl: resolvedHost, signal: abortSignal, fetch: require('node-fetch') });
 
         // Inject web search context before the last user message
-        if (webSearchContext && formattedMessages.length > 1) {
+        if (webSearchContext) {
             formattedMessages.splice(formattedMessages.length - 1, 0, {
                 role: 'user',
                 content: require('./webSearch').untrustedSearchMessage(webSearchContext)

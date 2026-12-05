@@ -106,3 +106,9 @@ describe('chatPromptHelpers', () => {
     expect(buildSystemPrompt('Base.', {}, null)).toBe('Base.');
   });
 });
+
+test('the explicit Playground opt-out skips the AgentX prompt, including its default', async () => {
+  const { getActivePrompt } = require('../../src/services/chat/chatPromptHelpers');
+  const prompt = await getActivePrompt('Old drawer default', 'default_chat', { omitPlaygroundPersona: true });
+  expect(prompt).toMatchObject({ name: 'None', systemPrompt: '', version: null });
+});

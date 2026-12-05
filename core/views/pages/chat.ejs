@@ -104,17 +104,25 @@
       <header class="chat-command-bar" aria-label="Conversation status and controls">
         <div class="chat-workspace-title"><span>Workspace /</span> Chat</div>
         <div class="chat-command-actions">
+        <% if (fullPlayground) { %>
+        <!-- Test bench: mirrors of the drawer's canonical controls (see playground-bench.js) -->
+        <div class="chat-bench" id="chatBench" role="group" aria-label="Conversation source">
+          <label class="chat-bench__field"><span><i class="fas fa-server" aria-hidden="true"></i> Source</span>
+            <select id="benchRoute" title="Choose a Core route, an Ollama host or an external agent profile"><option value="mode:standard">AgentX Core · Balanced</option></select></label>
+          <label class="chat-bench__field"><span><i class="fas fa-microchip" aria-hidden="true"></i> Model</span>
+            <select id="benchModel" title="Choose the model for your next turn" disabled><option value="">Chosen by Core</option></select></label>
+          <label class="chat-bench__field"><span><i class="fas fa-masks-theater" aria-hidden="true"></i> Persona</span>
+            <select id="benchPersona" title="The system prompt this conversation runs with"><option value="default_chat">Default</option></select></label>
+        </div>
+        <% } %>
           <button id="toggleHistoryBtn" class="chat-command-secondary" type="button" title="Show conversation history" aria-label="Show conversation history">
-            <i class="fas fa-clock-rotate-left" aria-hidden="true"></i><span>Conversations</span>
+            <i class="fas fa-clock-rotate-left" aria-hidden="true"></i><span>History</span>
           </button>
           <button id="workspaceNewChatBtn" class="chat-command-secondary" type="button" title="Start new chat" aria-label="Start new chat">
             <i class="fas fa-plus" aria-hidden="true"></i><span>New chat</span>
           </button>
-          <button id="conversationPerformance" class="chat-command-secondary" type="button" aria-label="Context and performance">
-            <i class="fas fa-gauge-high" aria-hidden="true"></i><span>Context and performance</span>
-          </button>
-          <button id="toggleConfigBtn" class="take-controls-button" type="button" aria-label="Open precision controls" aria-expanded="false" aria-controls="configDrawer">
-            <i class="fas fa-sliders" aria-hidden="true"></i><span>Take the controls</span>
+          <button id="toggleConfigBtn" class="take-controls-button" type="button" aria-label="Open advanced settings" aria-expanded="false" aria-controls="configDrawer">
+            <i class="fas fa-sliders" aria-hidden="true"></i><span>Advanced settings</span>
           </button>
         </div>
 
@@ -225,21 +233,6 @@
         </div>
 
         <% if (fullPlayground) { %>
-        <!-- Test bench: mirrors of the drawer's canonical controls (see playground-bench.js) -->
-        <div class="chat-bench" id="chatBench" role="group" aria-label="Test bench: host, model and persona">
-          <label class="chat-bench__field"><span><i class="fas fa-server" aria-hidden="true"></i> Host</span>
-            <select id="benchRoute" title="Let Core route the turn, or pick the host yourself"><option value="mode:standard">Auto · Balanced</option></select></label>
-          <label class="chat-bench__field"><span><i class="fas fa-microchip" aria-hidden="true"></i> Model</span>
-            <select id="benchModel" title="Choose the model for your next turn" disabled><option value="">Chosen by Core</option></select></label>
-          <label class="chat-bench__field"><span><i class="fas fa-masks-theater" aria-hidden="true"></i> Persona</span>
-            <select id="benchPersona" title="The system prompt this conversation runs with"><option value="default_chat">Default</option></select></label>
-          <div class="chat-bench__actions">
-            <button class="bench-action" id="benchTune" type="button" aria-haspopup="dialog" aria-controls="configDrawer"><i class="fas fa-sliders" aria-hidden="true"></i> Model settings</button>
-            <button class="bench-action" id="benchProfiles" type="button" aria-haspopup="dialog" aria-controls="benchVoiceProfiles"><i class="fas fa-microphone" aria-hidden="true"></i> Voice profiles</button>
-            <button class="bench-action" id="benchCompare" type="button" aria-haspopup="dialog" aria-controls="benchComparison"><i class="fas fa-chart-column" aria-hidden="true"></i> Compare turns</button>
-            <output id="benchLatestTiming" class="bench-latest" aria-live="off"></output>
-          </div>
-        </div>
         <%- include('../partials/playground-comparison') %>
         <%- include('../partials/playground-voice-profiles') %>
         <script src="/js/chat/playground-profile-receipt.js" defer></script>
@@ -292,12 +285,6 @@
           <div id="captureScreenDraft" aria-label="Snapshot attachments"></div>
           <p id="captureScreenStatus" role="status" aria-live="polite"></p>
           <div class="composer-actions">
-            <button class="chat-command-mode" id="composerModeBtn" type="button" aria-label="Change response strategy" aria-describedby="simpleModeLabel simpleModeAutomation" aria-haspopup="dialog" aria-controls="configDrawer">
-              <i class="fas fa-sliders" aria-hidden="true"></i>
-              <strong id="simpleModeLabel">Balanced</strong>
-              <small id="simpleModeAutomation">Automatic</small>
-              <i class="fas fa-chevron-down" aria-hidden="true"></i>
-            </button>
             <details class="composer-tools">
               <summary aria-label="More conversation tools" title="More conversation tools"><i class="fas fa-ellipsis" aria-hidden="true"></i></summary>
               <div class="composer-tools__menu">
@@ -428,13 +415,30 @@
     <div class="config-drawer-header">
       <div>
         <span class="config-drawer-eyebrow"><i class="fas fa-sliders" aria-hidden="true"></i> Expert depth</span>
-        <h2 id="configDrawerTitle">Take the controls</h2>
+        <h2 id="configDrawerTitle">Advanced settings</h2>
         <p>Shape this conversation without leaving it.</p>
       </div>
+
+
       <button class="icon-btn" id="configDrawerClose" type="button" title="Close controls" aria-label="Close controls">&times;</button>
     </div>
     <div class="config-drawer-body">
 
+      <% if (fullPlayground) { %>
+      <section aria-labelledby="benchObservedTitle">
+        <h3 id="benchObservedTitle">Observed turns</h3>
+        <p class="hint">Review the served model, context and timings recorded for each turn.</p>
+        <div class="chat-bench__actions">
+            <button class="bench-action" id="benchProfiles" type="button" aria-haspopup="dialog" aria-controls="benchVoiceProfiles"><i class="fas fa-microphone" aria-hidden="true"></i> Voice profiles</button>
+            <button class="bench-action" id="benchCompare" type="button" aria-haspopup="dialog" aria-controls="benchComparison"><i class="fas fa-chart-column" aria-hidden="true"></i> Compare turns</button>
+            <output id="benchLatestTiming" class="bench-latest" aria-live="off"></output>
+        </div>
+      </section>
+      <% } %>
+      <h3>Settings for upcoming turns</h3>
+          <button id="conversationPerformance" class="chat-command-secondary" type="button" aria-label="Context and performance">
+            <i class="fas fa-gauge-high" aria-hidden="true"></i><span>Context and performance</span>
+          </button>
       <!-- Quick Access -->
       <div style="display:flex;gap:8px;margin-bottom:14px;">
         <button class="ghost small" id="profileBtn" type="button" aria-haspopup="dialog" aria-controls="profileModal" aria-expanded="false" style="flex:1;">
@@ -623,6 +627,9 @@
       </div>
 
       <% if (fullPlayground) { %>
+      <div class="field" id="nativeSourcesField" hidden>
+        <label><input type="checkbox" id="nativeChatSources"> Share selected RAG and web sources with this agent for typed turns</label>
+      </div>
       <div class="field">
         <label class="bench-voice-sources" for="benchVoiceUseChatSources"><input type="checkbox" id="benchVoiceUseChatSources" aria-describedby="benchVoiceSourcesHint"> Use chat sources in voice tests</label>
         <div class="hint" id="benchVoiceSourcesHint">Voice can use the selected RAG, web search and agent tools for this test.</div>
@@ -735,7 +742,7 @@
           <div class="hint" id="userInstructionsHint">How the agent should behave (e.g., always be concise).</div>
           <textarea id="userInstructions" rows="3" aria-describedby="userInstructionsHint" maxlength="4000" placeholder="Be brief and professional."></textarea>
         </div>
-        <div class="hint" id="profilePersistenceNote">About, custom instructions, language, role and response style are saved in the AgentX database and added to the Playground chat system prompt.</div>
+        <div class="hint" id="profilePersistenceNote">AgentX saves these preferences for personalized chat. A manual model with no persona and a native agent use their own instructions.</div>
         <div class="action-row">
           <button class="ghost" id="resetProfileBtn" type="button">Reset</button>
           <button class="primary" id="saveProfileBtn" type="button">Save Profile</button>

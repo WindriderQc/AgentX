@@ -14,15 +14,17 @@ describe('Playground test bench', () => {
   test('one route choice covers the routed modes and the explicit hosts', () => {
     const groups = bench.routeGroups([
       { value: '', label: 'Loading hosts…' },
-      { value: 'http://10.0.0.5:11434', label: '✓ Alpha (http://10.0.0.5:11434) [7 models]' },
-      { value: 'openclaw', label: 'OpenClaw agents' }
-    ]);
+      { value: 'http://a.invalid', label: '✗ Alpha CPU (http://a.invalid) [1 model]' },
+      { value: 'http://b.invalid', label: '✓ Beta CPU (http://b.invalid) [2 models]' },
+      { value: 'openclaw', label: 'External runtime' }
+    ], [{ name: 'Lab', agentId: 'lab' }]);
+    expect(groups.map(group => group.label)).toEqual(['AgentX Core router', 'Ollama host', 'External agent']);
     expect(groups[0].options.map(option => option.value)).toEqual(['mode:quick', 'mode:standard', 'mode:deep']);
-    expect(groups[1].options).toEqual([
-      expect.objectContaining({ value: 'host:http://10.0.0.5:11434', label: '✓ Alpha [7 models]' }),
-      expect.objectContaining({ value: 'host:openclaw', label: 'OpenClaw agents' })
-    ]);
-    expect(bench.routeGroups([{ value: '', label: 'Loading hosts…' }])).toHaveLength(1);
+    expect(groups[1].options.map(option => option.label)).toEqual(['✗ Alpha CPU [1 model]', '✓ Beta CPU [2 models]']);
+    expect(groups[2].options).toContainEqual({ value: 'openclaw:agent:lab', label: 'OpenClaw · Lab' });
+    expect(groups[2].options.at(-1)).toMatchObject({ disabled: true });
+    expect(bench.routeChange('openclaw:agent:lab')).toEqual({ mode: 'manual', host: 'openclaw', model: 'openclaw:agent:lab' });
+    expect(bench.routeGroups([])[2].options.every(item => item.disabled)).toBe(true);
   });
 
   test('a route choice maps onto the canonical routing mode and host', () => {

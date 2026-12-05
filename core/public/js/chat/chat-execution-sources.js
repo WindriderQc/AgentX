@@ -11,6 +11,8 @@ export async function appendOpenClawSource(elements, state) {
     const option = document.createElement('option');
     option.value = 'openclaw';
     option.textContent = source.available ? 'OpenClaw · models and agents' : 'OpenClaw · unavailable';
+    option.dataset.agents = JSON.stringify((source.agents || []).map(({ agentId, name }) => ({ agentId, name })));
+    option.dataset.available = String(source.available === true);
     elements.hostInput.appendChild(option);
     if (state.settings?.hostUrl === 'openclaw' || !state.ollamaHosts?.some(host => host.available)) {
       elements.hostInput.value = 'openclaw';

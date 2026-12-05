@@ -1,3 +1,4 @@
+import { selectedTurn, reviewThreadChange } from './chat-selection.js';
 /**
  * Chat messaging — appendMessage, sendMessage and streaming
  */
@@ -97,9 +98,13 @@ function buildPayload(
   // Standard classifies each turn. Quick/Deep use fixed task lanes and Manual
   // sends the explicit model+host.
   const taskType = routerMode ? sessionTaskType(elements, state) : null;
+  const native = !routerMode && elements.modelSelect.value.startsWith('openclaw:agent:');
+  const shareSources = native && (state.voiceTurn ? state.voiceTurn.useChatSources === true
+    : globalThis.document?.getElementById('nativeChatSources')?.checked === true);
+  const omitPersona = native || (!routerMode && elements.promptSelect?.value === '__playground_none__');
   const rawOptions = {
     ...readOptions(elements),
-    persona: elements.promptSelect?.value || 'default_chat',
+    persona: omitPersona ? undefined : elements.promptSelect?.value || 'default_chat',
     ragExpand: ragOpts.ragExpand,
     ragHybrid: ragOpts.ragHybrid,
     ragRerank: ragOpts.ragRerank,
@@ -113,19 +118,21 @@ function buildPayload(
     model: routerMode ? 'auto' : elements.modelSelect.value,
     autoRoute: isAutoRoutingMode(elements, state),
     taskType: taskType || undefined,
-    system: elements.systemPrompt.value.trim(),
-    promptVersion: elements.promptSelect?.dataset.promptVersion
+    system: omitPersona ? undefined : elements.systemPrompt.value.trim(),
+    ...(omitPersona ? { playgroundPersona: native ? 'native' : 'none' } : {}),
+    promptVersion: !omitPersona && elements.promptSelect?.dataset.promptVersion
       ? Number(elements.promptSelect.dataset.promptVersion)
       : undefined,
     options,
-    useRag: ragOpts.useRag,
+    ...(native ? { nativeChatSources: shareSources } : {}),
+    useRag: (!native || shareSources) && ragOpts.useRag,
     ragTopK: ragOpts.ragTopK,
-    enableWebSearch: elements.webSearchToggle?.checked || false,
+    enableWebSearch: (!native || shareSources) && elements.webSearchToggle?.checked === true,
     thinkingMode: forceThinking ? 'on' : 'auto',
     ...(forceThinking ? { think: true } : {}),
     threadId: state.threadId,
     message,
-    profile: readProfileInputs(elements),
+    profile: omitPersona ? undefined : readProfileInputs(elements),
     // The visible user turn is persisted before dispatch. The service appends
     // `message` to the inference envelope, so exclude that exact turn by id
     // while preserving intentional earlier prompts with identical text.
@@ -555,6 +562,8 @@ export async function sendMessage(ctx, turnAction = null) {
     helpers.setFeedback('Select a model first.', 'error');
     return;
   }
+  if (reviewThreadChange(elements, state, helpers)) return;
+  const reviewedSelection = selectedTurn(elements);
   const runtimeChange = describePendingRuntimeChange(elements, state, defaults);
   if (runtimeChange.pending && state.pendingRuntimeNoticeKey !== runtimeChange.key) {
     state.pendingRuntimeNoticeKey = runtimeChange.key;
@@ -579,6 +588,11 @@ export async function sendMessage(ctx, turnAction = null) {
       if (state.preparingAttachments === preparation) state.preparingAttachments = null;
     }
     if ((state.viewEpoch || 0) !== epoch) return;
+    const current = selectedTurn(elements);
+    if (Object.keys(current).some(key => current[key] !== reviewedSelection[key])) {
+      helpers.setFeedback('The destination changed during attachment preparation. Review the draft and send again.', 'warning');
+      return;
+    }
   }
 
   // Retry reuses the visible, unpersisted user turn. Ask again intentionally
@@ -594,6 +608,7 @@ export async function sendMessage(ctx, turnAction = null) {
     return;
   }
   const terminalAttemptId = outcomeAttemptId(currentUserMessageId);
+  state.threadSelection = selectedTurn(elements);
   if (!isRetry) helpers.appendMessage(userMessage);
   if (!actionKind) state.screenCapture?.clearDraft();
   if (!actionKind) {

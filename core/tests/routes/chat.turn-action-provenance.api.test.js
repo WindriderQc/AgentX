@@ -49,6 +49,18 @@ describe('chat route turn-action provenance', () => {
     app = buildApp();
   });
 
+  test.each(['/api/chat', '/api/chat/stream'])('%s rejects crossing a native profile boundary before inference', async path => {
+    const conversation = exactConversation();
+    conversation.model = 'openclaw:agent:alpha';
+    Conversation.findOne.mockResolvedValue(conversation);
+    const response = await request(app).post(path).send({ model: 'openclaw:agent:beta',
+      playgroundPersona: 'native', message: 'Synthetic turn', conversationId: CONVERSATION_ID });
+    expect(response.status).toBe(409);
+    expect(response.body.code).toBe('NATIVE_THREAD_CHANGE');
+    expect(chatService.handleChatRequest).not.toHaveBeenCalled();
+    expect(chatService.handleChatRequestStream).not.toHaveBeenCalled();
+  });
+
   test('POST /chat validates and echoes the exact persisted older pair', async () => {
     Conversation.findOne.mockResolvedValue(exactConversation());
     chatService.handleChatRequest.mockResolvedValue({

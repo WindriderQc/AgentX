@@ -633,6 +633,12 @@ export async function loadServerConfig(defaults) {
   return null;
 }
 
+// Sort a display copy; routing and default selection use the original inventory.
+function manualHostOrder(hosts) {
+  return [...hosts].sort((a, b) => String(a.name || '').localeCompare(b.name || '', undefined,
+    { numeric: true, sensitivity: 'base' }));
+}
+
 /**
  * Load Ollama hosts from /api/ollama-hosts (same pattern as benchmark, compare-insights)
  */
@@ -658,7 +664,7 @@ export async function loadOllamaHosts(elements, state) {
       return;
     }
 
-    hosts.forEach(h => {
+    manualHostOrder(hosts).forEach(h => {
       const opt = document.createElement('option');
       opt.value = h.url;
       const status = h.available ? '\u2713' : '\u2717';
@@ -684,7 +690,7 @@ export async function loadOllamaHosts(elements, state) {
       state.requestedRuntime.error = `Requested host ${state.requestedRuntime.host} is not configured. Choose another host to continue.`;
     } else {
       const firstAvailable = hosts.find(h => h.available);
-      if (firstAvailable) hostSelect.value = firstAvailable.url;
+      hostSelect.value = (firstAvailable || hosts[0]).url;
     }
   } catch (err) {
     console.warn('Failed to load Ollama hosts:', err);
