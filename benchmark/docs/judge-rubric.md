@@ -3,7 +3,7 @@
 How the decomposed judge grades one response, and why each rule exists. The
 question bank is `src/services/decomposedJudgeQuestions.js`; the aggregation is
 `src/services/decomposedJudge.js`; per-category weights and the primary
-dimension are `src/services/scoring/scoringConfigs.js`. Scorer version 2.22.0.
+dimension are `src/services/scoring/scoringConfigs.js`. Scorer version 2.23.0.
 
 ## One question per call
 

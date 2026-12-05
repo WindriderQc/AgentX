@@ -36,7 +36,9 @@
 // an old execution failure cannot be corrected from its stored grade alone.
 // 2.22.0: require an unambiguous counted verdict and exclude invalid consensus
 // participants. Stored scores cannot reconstruct either correction; rejudge.
-const SCORER_VERSION = '2.22.0';
+// 2.23.0: separately labeled test examples after a CommonJS module no longer
+// enter the executable fixture. Re-score saved coding answers.
+const SCORER_VERSION = '2.23.0';
 
 // What a stored grade needs to stay valid across each version step (#461).
 // A category a step does not name kept its meaning: its grades carry over
@@ -53,7 +55,8 @@ const SCORER_CARRY_OVER = Object.freeze([
     Object.freeze({ from: '2.19.0', to: '2.20.0', categories: Object.freeze({
         coding: 'secondary_bounds', instruction: 'secondary_bounds', creative: 'secondary_bounds'
     }) }),
-    Object.freeze({ from: '2.20.0', to: '2.21.0', categories: Object.freeze({ coding: 'rescore' }) })
+    Object.freeze({ from: '2.20.0', to: '2.21.0', categories: Object.freeze({ coding: 'rescore' }) }),
+    Object.freeze({ from: '2.22.0', to: '2.23.0', categories: Object.freeze({ coding: 'rescore' }) })
 ]);
 
 const SCORER_COMPONENTS = Object.freeze({
@@ -63,7 +66,7 @@ const SCORER_COMPONENTS = Object.freeze({
     judge_parsing: 10,
     confidence: 6,
     judges: 5,
-    deterministic: 7,
+    deterministic: 8,
     composite: 4
 });
 
