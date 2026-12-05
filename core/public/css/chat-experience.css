@@ -90,14 +90,15 @@ body[data-agentx-profile="demo"] .chat-command-bar { padding-left: 186px; }
 
 /* Test bench: host, model and persona stay one click away. The selects mirror
    the drawer's canonical controls; see playground-bench.js. */
-.chat-bench { display: grid; flex: none; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.35fr) minmax(0, 1fr); gap: 8px; width: min(800px, 100%); margin: 2px auto 0; }
+.chat-bench { display: grid; flex: none; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1.55fr) minmax(0, .95fr); gap: 8px; width: min(800px, 100%); margin: 2px auto 0; }
 .chat-bench__field { display: flex; align-items: center; min-width: 0; height: 38px; padding-left: 11px; border: 1px solid var(--chat-border); border-radius: 6px; background: var(--chat-surface); transition: border-color .16s; }
 .chat-bench__field:hover, .chat-bench__field:focus-within { border-color: var(--accent); }
 .chat-bench__field > span { display: inline-flex; flex: none; align-items: center; gap: 6px; color: var(--chat-muted); font: 500 10px/1 "IBM Plex Mono", monospace; letter-spacing: .08em; text-transform: uppercase; }
 .chat-bench__field > span i { color: var(--accent); font-size: 11px; }
 .chat-bench select { flex: 1; width: 100%; min-width: 0; height: 100%; margin: 0; padding: 0 26px 0 9px; border: 0; border-radius: 6px; background-color: transparent; color: var(--chat-text); font: inherit; font-size: 13px; font-weight: 500; text-overflow: ellipsis; cursor: pointer; box-shadow: none; }
 .chat-bench select:focus { outline: none; box-shadow: none; }
-.chat-bench select:disabled { color: var(--chat-muted); cursor: not-allowed; opacity: 1; }
+/* A field that offers no choice drops the dropdown arrow and keeps the room for its text. */
+.chat-bench select:disabled { padding-right: 9px; color: var(--chat-muted); cursor: default; opacity: 1; appearance: none; }
 .chat-bench__field:has(select:disabled) { border-style: dashed; background: transparent; }
 .chat-bench__field:has(select:disabled):hover { border-color: var(--chat-border); }
 .chat-bench option, .chat-bench optgroup { background: var(--chat-surface); color: var(--chat-text); }
@@ -105,12 +106,15 @@ body[data-agentx-profile="demo"] .chat-command-bar { padding-left: 186px; }
 /* Turn pipeline: the voice workshop's four steps beside the composer. A typed
    turn lights Reply alone; the voice loop lights each step as it runs. */
 .chat-flow { display: flex; flex: none; align-items: stretch; gap: 8px; width: min(800px, 100%); margin: 0 auto 8px; }
-.chat-flow__steps { display: grid; flex: 1; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; min-width: 0; margin: 0; padding: 0; list-style: none; }
+.chat-flow__steps { display: grid; flex: 1; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.8fr) minmax(0, 1fr); gap: 12px; min-width: 0; margin: 0; padding: 0; list-style: none; }
 .chat-flow__steps li { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 9px; align-items: center; min-width: 0; padding: 6px 10px; border: 1px solid var(--chat-border); border-radius: 8px; background: var(--chat-surface); transition: border-color .2s, background .2s, box-shadow .2s, opacity .2s; }
 .chat-flow__steps li:not(:last-child)::after { position: absolute; content: ""; top: 50%; right: -13px; width: 12px; border-top: 1px solid var(--chat-border); }
 .chat-flow__steps li > i { grid-row: 1 / 3; width: 14px; color: var(--chat-muted); font-size: 12px; text-align: center; }
 .chat-flow__steps strong { overflow: hidden; color: var(--chat-text); font-size: 11px; font-weight: 600; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
 .chat-flow__steps small { overflow: hidden; color: var(--chat-muted); font: 400 10px/1.3 "IBM Plex Mono", monospace; text-overflow: ellipsis; white-space: nowrap; }
+.chat-flow__steps em { margin-left: 8px; color: var(--chat-muted); font: 400 10px/1.3 "IBM Plex Mono", monospace; }
+.chat-flow__steps em:empty { display: none; }
+.chat-flow__steps li[data-state="active"] em, .chat-flow__steps li[data-state="complete"] em { color: #77e2d6; }
 .chat-flow__steps li[data-state="off"] { border-style: dashed; background: transparent; opacity: .58; }
 .chat-flow__steps li[data-state="active"] { border-color: #68baaf; background: linear-gradient(135deg, rgba(32, 76, 73, .62), var(--chat-surface)); box-shadow: 0 0 0 1px rgba(119, 226, 214, .16), 0 0 20px rgba(119, 226, 214, .16); }
 .chat-flow__steps li[data-state="active"] > i, .chat-flow__steps li[data-state="active"] small,
@@ -344,12 +348,17 @@ body[data-agentx-profile="demo"] .chat-command-bar { padding-left: 186px; }
   .chat-page-content .chat-layout { padding: 0 16px 12px; }
   .chat-layout:has(.chat-welcome) .chat-window { padding: 20px 0 24px; }
   .chat-welcome h1 { font-size: clamp(28px, 7vw, 38px); }
-  .chat-bench { gap: 6px; }
+  /* Host and persona share a row; the model gets its own so its name stays readable. */
+  .chat-bench { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 6px; }
+  .chat-bench__field:nth-child(2) { grid-row: 2; grid-column: 1 / -1; }
   .chat-bench__field { height: 36px; padding-left: 9px; }
   .chat-bench__field > span { font-size: 0; gap: 0; letter-spacing: 0; }
   .chat-bench select { padding: 0 4px 0 7px; font-size: 12px; }
   .chat-flow { gap: 6px; margin-bottom: 6px; }
-  .chat-flow__steps { gap: 6px; }
+  .chat-flow__steps { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 2fr) minmax(0, 1fr); gap: 6px; }
+  /* Once the step names its model, the name takes the title line. */
+  .chat-flow__steps strong:has(em:not(:empty)) span { display: none; }
+  .chat-flow__steps em { margin-left: 0; font-size: 9px; }
   .chat-flow__steps li { grid-template-columns: minmax(0, 1fr); padding: 5px 7px; }
   .chat-flow__steps li > i { display: none; }
   .chat-flow__steps li:not(:last-child)::after { right: -7px; width: 6px; }

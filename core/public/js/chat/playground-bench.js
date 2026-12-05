@@ -29,6 +29,25 @@
     return { mode: ROUTED.some(([mode]) => mode === id) ? id : 'standard', host: null };
   }
 
+  // What Core's routing gives a routed mode before any turn is sent. Fast and Deep
+  // ride one fixed lane. Balanced classifies each turn, so it has one answer only
+  // when every lane it can land on shares a model and a host.
+  function expectedRoute(mode, routing) {
+    if (!routing?.taskModels) return null;
+    const fixed = routing.modeTasks?.[mode];
+    const tasks = fixed ? [fixed] : mode === 'standard' ? routing.taskTypes || [] : [];
+    const entries = tasks.map(task => routing.taskModels[task]);
+    if (!entries.length || entries.some(entry => !entry?.model)) return null;
+    const targets = new Map(entries.map(entry => [entry.model + '\u0000' + (entry.host || ''), entry]));
+    if (targets.size > 1) return { varies: targets.size };
+    const [entry] = targets.values();
+    return { model: entry.model, host: routing.hostNames?.[entry.host] || entry.host || '' };
+  }
+  function expectedLabel(route) {
+    if (!route) return 'Chosen by Core';
+    return route.varies ? 'Varies per message · ' + route.varies + ' routes' : [route.model, route.host].filter(Boolean).join(' · ');
+  }
+
   function fill(select, groups, value) {
     const signature = JSON.stringify(groups);
     if (select.dataset.signature !== signature) {
@@ -54,9 +73,15 @@
     function sync() {
       const manual = routing.value === 'manual';
       fill(route, routeGroups(optionList(host)), routeValue(routing.value, host.value));
-      // Routed modes resolve the model on the server; the list belongs to an explicit host.
-      fill(benchModel, [{ options: manual ? optionList(model) : [{ value: '', label: 'Chosen by Core' }] }], manual ? model.value : '');
+      // Routed modes resolve the model on the server: the bench shows what the routing
+      // gives right now. The list of models belongs to an explicit host.
+      const expected = manual ? null : expectedRoute(routing.value, root.AgentXPlaygroundRouting);
+      fill(benchModel, [{ options: manual ? optionList(model) : [{ value: '', label: expectedLabel(expected) }] }], manual ? model.value : '');
       benchModel.disabled = !manual || model.disabled;
+      benchModel.title = manual ? 'The model this host answers with'
+        : expected?.model ? 'What Core routes this mode to right now. The Reply step shows what served each turn.'
+        : expected?.varies ? 'Core classifies each message and picks the route. The Reply step shows what served each turn.'
+        : 'Core picks the model for each turn. The Reply step shows what served it.';
       fill(persona, [{ options: optionList(prompt) }], prompt.value);
       persona.disabled = prompt.disabled;
       bench.dataset.mode = manual ? 'manual' : 'routed';
@@ -80,6 +105,7 @@
     bench.addEventListener('pointerdown', sync, true);
     bench.addEventListener('focusin', sync);
     root.addEventListener?.('agentx:playground-cockpit-ready', sync);
+    doc.addEventListener('agentx:playground-routing', sync);
     sync();
     return { sync };
   }
@@ -88,5 +114,5 @@
     if (root.document.readyState === 'loading') root.document.addEventListener('DOMContentLoaded', () => mount(), { once: true });
     else mount();
   }
-  return { mount, routeGroups, routeValue, routeChange };
+  return { mount, routeGroups, routeValue, routeChange, expectedRoute, expectedLabel };
 });

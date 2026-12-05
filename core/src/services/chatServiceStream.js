@@ -84,6 +84,7 @@ const handleChatRequestStream = async ({
     abortSignal,
     onWebSearchStart,
     onWebSearchDone,
+    onRoute,
     onToken,
     onThinking,
     onComplete,
@@ -164,6 +165,16 @@ const handleChatRequestStream = async ({
             model: effectiveModel,
             path: '/api/chat'
         });
+        // The route is settled before the first token; the caller may show
+        // which model and host are about to answer. A fallback rung that
+        // answers instead is reported by the terminal routing block.
+        if (typeof onRoute === 'function' && !abortSignal?.aborted) {
+            onRoute({
+                model: effectiveModel,
+                target: effectiveTarget,
+                routing: buildRoutingPayload(routingInfo, effectiveModel, effectiveTarget, autoRoute)
+            });
+        }
 
         const effectiveSystemPrompt = buildSystemPrompt(activePrompt.systemPrompt, userProfile, ragContext);
 

@@ -100,7 +100,8 @@ app.post(['/api/chat', '/api/chat/stream'], (req, res) => {
     { _id: id(301 + turns.length * 2), role: 'assistant', content: 'Synthetic answer' });
   const data = { conversationId: row._id, messageId: row.messages.at(-1)._id, response: 'Synthetic answer', model: 'fixture' };
   if (req.path.endsWith('/stream')) return res.type('text/event-stream')
-    .end('event: token\ndata: ' + JSON.stringify({ content: 'Synthetic answer' }) + '\n\nevent: done\ndata: ' + JSON.stringify(data) + '\n\n');
+    .end('event: route\ndata: ' + JSON.stringify({ model: 'fixture', target: 'http://192.0.2.66:11434' })
+      + '\n\nevent: token\ndata: ' + JSON.stringify({ content: 'Synthetic answer' }) + '\n\nevent: done\ndata: ' + JSON.stringify(data) + '\n\n');
   res.json({ status: 'success', data });
 });
 app.use('/api', (_req, res) => res.json({ status: 'success', data: [] }));
@@ -145,6 +146,8 @@ let browser, server;
   assert.equal(uploads.length, 1); assert.equal(turns.length, 1);
   // A typed turn lights the Reply step alone.
   assert.deepEqual(await flowSteps(), { capture: 'off', recognition: 'off', response: 'complete', voice: 'off' });
+  // The step names the model that served it.
+  assert.equal(await page.locator('[data-flow-step="response"] [data-flow-model]').textContent(), 'fixture');
   assert.equal(turns[0].attachmentIds.length, 1);
   assert.equal(await draftImages.count(), 0);
   const conversationId = turns[0].conversationId;

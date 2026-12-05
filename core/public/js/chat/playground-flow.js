@@ -1,7 +1,8 @@
 /* Playground turn pipeline: Capture → Transcription → Reply → Voice, the same
    four steps as the voice workshop, shown beside the composer. A typed turn
    lights the Reply step alone; the voice loop lights each step as it runs.
-   The strip reports observed activity; it starts and decides nothing. */
+   The Reply step names the model and host serving the turn as soon as Core
+   has routed it. The strip reports observed activity; it starts and decides nothing. */
 (function (root, factory) {
   const api = factory(root);
   if (typeof module === 'object' && module.exports) module.exports = api;
@@ -21,7 +22,7 @@
     return [finite(duration) ? seconds(duration) : '', performance.tokensPerSecond ? performance.tokensPerSecond + ' t/s' : ''].filter(Boolean).join(' · ') || 'Done';
   }
 
-  // phase: the voice loop's phase. turn: { state: 'idle'|'running'|'done'|'failed', elapsedMs, stats }.
+  // phase: the voice loop's phase. turn: { state: 'idle'|'running'|'done'|'failed', elapsedMs, stats, route: { model, host } }.
   function describe({ phase = 'idle', turn = {}, measurements = {} } = {}) {
     const voiceOn = !RESTING.includes(phase), failed = phase === 'error';
     const step = (tone, text) => ({ tone, text });
@@ -34,9 +35,11 @@
       : phase === 'transcribing' ? step('active', 'Transcribing…')
       : AFTER_RECOGNITION.includes(phase) ? step('complete', finite(measurements.sttServer) ? measurements.sttServer + ' ms' : 'Received')
       : step('idle', 'Waiting');
-    const response = turn.state === 'running' || ['thinking', 'waiting'].includes(phase) ? step('active', 'Generating…')
+    const reply = turn.state === 'running' || ['thinking', 'waiting'].includes(phase) ? step('active', 'Generating…')
       : turn.state === 'failed' ? step('caution', 'No reply')
       : turn.state === 'done' ? step('complete', replySummary(turn)) : step('idle', 'Ready');
+    // The host leads the status line; the model sits beside the step's name.
+    const response = { tone: reply.tone, text: [turn.route?.host, reply.text].filter(Boolean).join(' · '), model: turn.route?.model || '' };
     const voice = !voiceOn ? step('off', 'Muted')
       : phase === 'preparing' ? step('active', 'Preparing…')
       : phase === 'speaking' ? step('active', 'Speaking') : step('idle', 'Waiting');
@@ -57,12 +60,16 @@
         node.dataset.state = view[id].tone;
         if (status && status.textContent !== view[id].text) status.textContent = view[id].text;
       }
+      const model = nodes.response.querySelector('[data-flow-model]'), served = view.response.model;
+      if (model && model.textContent !== served) model.textContent = served;
+      nodes.response.title = served ? 'Served by ' + [served, turn.route?.host].filter(Boolean).join(' on ') : '';
       strip.dataset.voice = String(view.voiceOn);
     }
     doc.addEventListener('agentx:playground-turn', (event) => {
       const detail = event.detail || {};
       if (detail.phase === 'start') { startedAt = now(); turn = { state: 'running' }; }
-      else if (detail.phase === 'end' && turn.state === 'running') turn = { state: detail.ok ? 'done' : 'failed', elapsedMs: now() - startedAt, stats: detail.stats || null };
+      else if (detail.phase === 'route' && turn.state === 'running') turn = { ...turn, route: detail.route || null };
+      else if (detail.phase === 'end' && turn.state === 'running') turn = { state: detail.ok ? 'done' : 'failed', elapsedMs: now() - startedAt, stats: detail.stats || null, route: detail.route || turn.route || null };
       render();
     });
     doc.addEventListener('agentx:playground-voice', (event) => {
