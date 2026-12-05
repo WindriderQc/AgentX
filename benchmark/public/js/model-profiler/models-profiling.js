@@ -777,11 +777,18 @@ export async function _runProfiling(container, btn, modelName, hostId, depth, ap
       });
     } else {
       pushActivity(`Failed: ${err.message}`);
+      let savedHint = '';
+      if (depth === 'full' && api.getStageCheckpoint) {
+        const saved = await api.getStageCheckpoint(modelName, hostId).catch(() => null);
+        if (saved?.stages?.length || saved?.matrixCells) {
+          savedHint = `<div class="mp-prof-busy-hint">${saved.stages.length} stages and ${Number(saved.matrixCells)} matrix cells saved. After runtime release, start Full again to resume compatible measurements.</div>`;
+        }
+      }
       showPanel(lastStepIdx, null, {
         statuses: steps.map((_, i) => i < lastStepIdx ? 'done' : i === lastStepIdx ? 'error' : 'pending'),
         panelCls: ' mp-prof-panel--err',
         title: 'Profile Failed',
-        metrics: renderMetricsRow() + `<div class="mp-prof-err">${err.message}</div>`
+        metrics: renderMetricsRow() + `<div class="mp-prof-err">${err.message}</div>` + savedHint
       });
     }
     if (btn) { btn.textContent = 'Profile'; btn.disabled = false; }

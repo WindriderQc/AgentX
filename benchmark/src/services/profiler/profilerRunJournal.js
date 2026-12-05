@@ -94,6 +94,18 @@ async function createRunJournal(lease, { hostId, hostUrl, modelName }) {
       deadlineAbort: { proven: false, reason: result.reason, evidence: result.evidence } }, false);
   }
   const journal = {
+    stageAuthority: {
+      ownerEpoch, workloadId: lease.operationId,
+      async assertSettled() {
+        lease.assertActive();
+        cancellation?.assertNotCancelled();
+        if (uncertain || pending) throw journalError('A Full stage still has an outstanding request');
+        const current = await HostProfile.exists({ ...filter, 'reconciliation.pendingRequests': 0,
+          'reconciliation.serverTerminalObserved': true }).setOptions({ signal: lease.signal });
+        if (!current) throw journalError('Full stage writer or terminal receipt changed');
+        lease.assertActive();
+      }
+    },
     hostId,
     heartbeat: () => update({ ownerClaimedAt: new Date() }),
     async beforeMutation(request = null) {

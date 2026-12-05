@@ -201,6 +201,27 @@ principal, recoveryId } }` for read-back of the original Core release receipt.
 This action restores/releases nothing. Missing proof keeps replacements fenced;
 a recovered release never turns an incomplete observation into a pass.
 
+## Resuming a Full profile
+
+Full saves each completed measurement stage and each measured fixed matrix
+cell under the active native run journal. The record includes the calibration
+for the next cell and the workload that obtained each measurement. A stopped
+run keeps its working data. Its ordinary performance and qualification
+receipt is published only when the profile reaches its normal save step.
+
+After native restoration and release, start Full again on the same model and
+host, through the usual admission. It resumes compatible stages and cells
+and measures the interrupted one. A fresh complete run, a changed artifact,
+runtime version, residency, pin, settings, or superseded context evidence
+starts a new series. The finished profile carries the contributing workloads
+in `stageHistory`. While a run is incomplete, the failure panel and
+`GET /api/profiler/evidence/checkpoint/:modelName/:hostId` expose its saved
+progress. Reading progress never dispatches work.
+
+A matrix cell has one retry after an HTTP 429 before work or a deadline with
+a verified stop receipt. A lost terminal response ends dispatch until native
+recovery settles the original request. Completed stages survive that recovery.
+
 ## HTTP deadlines
 
 Long non-streaming probes can spend several minutes before response headers.
