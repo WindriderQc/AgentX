@@ -240,14 +240,6 @@
         </div>
         <p class="chat-announcements" id="chatAnnouncements" role="status" aria-live="polite" aria-atomic="true"></p>
         <p class="chat-notice" id="chatNotice" role="status" aria-live="polite" hidden></p>
-        <details id="exchangeRecovery" class="exchange-recovery">
-          <summary>Recover a refused or interrupted exchange</summary>
-          <p>The accepted request and received response stay in Agent X. Erasing a copy keeps the saved conversation; erasing a conversation also erases its copies.</p>
-          <button id="exchangeRecoveryRefresh" type="button" class="ghost">Refresh</button>
-          <p id="exchangeRecoveryStatus" role="status" aria-live="polite"></p>
-          <ul id="exchangeRecoveryList"></ul>
-          <button id="exchangeRecoveryOlder" type="button" class="ghost" hidden>Older exchanges</button>
-        </details>
 
         <section class="chat-route-recovery" id="chatRouteRecovery" aria-labelledby="chatRouteRecoveryTitle" hidden>
           <span class="chat-route-recovery__icon" aria-hidden="true"><i class="fas fa-route"></i></span>
@@ -282,29 +274,26 @@
                   <option value="Brainstorm next steps for my project.">Brainstorm</option>
                 </select>
                 <button class="icon-btn" id="roundtableBtn" title="Open in Council — hands this question to the multi-model deliberation page; you review the panel and convene it there" aria-label="Open in Council"><i class="fas fa-users" aria-hidden="true"></i><span>Open in Council</span></button>
+                <button class="ghost small" id="exchangeRecoveryOpen" type="button" aria-haspopup="dialog" aria-controls="exchangeRecovery" title="Download or erase the saved copy of a refused or interrupted exchange"><i class="fas fa-life-ring" aria-hidden="true"></i><span>Recover an exchange</span></button>
                 <button class="ghost small" id="clearBtn" type="button" title="Start a new conversation; this one stays in History">New conversation</button>
               </div>
             </details>
+            <div class="flex-spacer"></div>
             <span class="char-count" id="charCount"></span>
             <button class="ghost small" id="captureScreenBtn" type="button" aria-describedby="captureScreenStatus">Capture screen</button>
             <button class="ghost small composer-voice" id="voiceBtn" type="button" aria-pressed="false" aria-describedby="voiceStatus" hidden><i class="fas fa-microphone" aria-hidden="true"></i><span>Voice</span></button>
             <button class="icon-btn" id="voiceFlowBtn" type="button" title="Show or hide the voice flow (STT, reply, TTS timings)" aria-label="Show or hide the voice flow" hidden><i class="fas fa-wave-square" aria-hidden="true"></i></button>
             <span class="chat-announcements" id="voiceStatus" role="status" aria-live="polite"></span>
-            <div class="flex-spacer"></div>
             <button class="primary" id="sendBtn" disabled title="Checking chat readiness">Send</button>
           </div>
         </div>
         <p class="composer-hint" id="composerHint"><span>Enter to send <span aria-hidden="true">·</span> Shift + Enter for a new line</span><span>AI can make mistakes. Check what matters.</span></p>
-        <div class="chat-welcome__starters" aria-label="Conversation starters">
-          <button type="button" data-chat-starter="Explain this clearly, with a useful example: "><span>Explain something</span><i class="fas fa-arrow-right" aria-hidden="true"></i></button>
-          <button type="button" data-chat-starter="Help me brainstorm a few fresh approaches to: "><span>Explore an idea</span><i class="fas fa-arrow-right" aria-hidden="true"></i></button>
-          <button type="button" data-chat-starter="Help me break this down into practical next steps: "><span>Plan next steps</span><i class="fas fa-arrow-right" aria-hidden="true"></i></button>
-        </div>
 
         <details class="chat-routing-lab">
           <summary>
             <span><i class="fas fa-route" aria-hidden="true"></i> Routing &amp; models <i class="fas fa-chevron-down chat-routing-chevron" aria-hidden="true"></i></span>
             <small>Inspect how your answer runs</small>
+            <span class="chat-routing-lab__close" aria-hidden="true"><i class="fas fa-xmark"></i> Close</span>
           </summary>
           <div class="chat-routing-lab__surface">
         <section class="playground-cockpit" id="playgroundCockpit" data-state="loading" aria-labelledby="playgroundCockpitTitle">
@@ -388,6 +377,18 @@
   </main>
 
   <!-- Config Drawer (slides from right) -->
+  <dialog id="exchangeRecovery" class="chat-detail-dialog exchange-recovery" aria-labelledby="exchangeRecoveryTitle">
+    <div class="exchange-recovery__head">
+      <h2 id="exchangeRecoveryTitle">Recover a refused or interrupted exchange</h2>
+      <button class="icon-btn" id="exchangeRecoveryClose" type="button" title="Close" aria-label="Close exchange recovery">&times;</button>
+    </div>
+    <p>The accepted request and received response stay in Agent X. Erasing a copy keeps the saved conversation; erasing a conversation also erases its copies.</p>
+    <button id="exchangeRecoveryRefresh" type="button" class="ghost">Refresh</button>
+    <p id="exchangeRecoveryStatus" role="status" aria-live="polite"></p>
+    <ul id="exchangeRecoveryList"></ul>
+    <button id="exchangeRecoveryOlder" type="button" class="ghost" hidden>Older exchanges</button>
+  </dialog>
+
   <div class="config-drawer-backdrop" id="configDrawerBackdrop" aria-hidden="true"></div>
   <div class="config-drawer" id="configDrawer" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="configDrawerTitle" tabindex="-1" inert>
     <div class="config-drawer-header">

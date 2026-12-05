@@ -98,8 +98,13 @@ describe('Playground conversational cockpit', () => {
     expect(chatCss).toContain('flex: 1 1 auto');
     expect(chatCss).toContain('min-width: 0; min-height: 0');
     expect(chatCss).not.toContain('height: calc(100dvh - var(--nav-height');
-    expect(experienceCss).toContain('@media (max-width: 720px), (max-height: 640px)');
-    expect(experienceCss).toContain('max-height: min(40dvh, 300px)');
+    // Closed, the lab is one row under the composer; open, its surface rises over
+    // the conversation instead of shrinking the transcript or falling below the fold.
     expect(experienceCss).toContain('.chat-routing-lab:not([open])');
+    expect(experienceCss).toMatch(/\.chat-routing-lab__surface \{\s*position: absolute;/);
+    expect(experienceCss).toContain('max-height: calc(100% - 70px)');
+    expect(experienceCss).not.toContain('max-height: min(40dvh, 300px)');
+    expect(fs.readFileSync(viewPath, 'utf8')).toContain('class="chat-routing-lab__close"');
+    expect(source).toContain('bindRoutingLabDismissal(routingLab)');
   });
 });

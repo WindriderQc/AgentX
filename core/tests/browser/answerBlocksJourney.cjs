@@ -42,7 +42,7 @@ app.use(express.static(root + '/core/public'));
 const source = fs.readFileSync(root + '/core/src/app.js', 'utf8');
 let pageHandler;
 vm.runInNewContext(source.match(/app.get\('\/playground',[\s\S]*?\n\}\);/)[0], {
-  app: { get: (_route, handler) => { pageHandler = handler; } }, isDemoProfile: () => false, agentxProfile: 'full'
+  app: { get: (_route, handler) => { pageHandler = handler; } }, isDemoProfile: () => false, agentxProfile: 'full', PLAYGROUND_VOICE_SCRIPTS: ''
 });
 app.get('/playground', (request, response) => {
   const render = response.render.bind(response);

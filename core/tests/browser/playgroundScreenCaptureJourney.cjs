@@ -20,7 +20,7 @@ app.use('/vendor/dompurify/3.4.17', express.static(root + '/node_modules/dompuri
 app.use(express.static(root + '/public'));
 let pageHandler;
 vm.runInNewContext(fs.readFileSync(root + '/src/app.js', 'utf8').match(/app.get\('\/playground',[\s\S]*?\n\}\);/)[0], {
-  app: { get: (_route, handler) => { pageHandler = handler; } }, isDemoProfile: () => false, agentxProfile: 'full'
+  app: { get: (_route, handler) => { pageHandler = handler; } }, isDemoProfile: () => false, agentxProfile: 'full', PLAYGROUND_VOICE_SCRIPTS: ''
 });
 app.get('/playground', (req, res) => {
   const render = res.render.bind(res);
