@@ -42,6 +42,22 @@ test('a new admitted writer measures only unfinished stages and matrix cells, th
   await second.finish();
   expect(await readStageCheckpoint('lane', 'candidate')).toBeNull();
 });
+test('resumes compatible measurements when a saved agent session used an older scoring contract', async () => {
+  const first = await open('old');
+  const throughput = jest.fn(() => ({ tokensPerSec: 12 }));
+  await first.measure('throughput', throughput);
+  await first.measure('agent_workload', () => ({ version: 2 }));
+  const second = await open('new');
+  const updated = jest.fn(() => ({ version: 3 }));
+  const current = saved => saved.version === 3;
+  expect(await second.measure('throughput', throughput)).toEqual({ tokensPerSec: 12 });
+  expect(await second.measure('agent_workload', updated, current)).toEqual({ version: 3 });
+  const third = await open('resume');
+  expect(await third.measure('agent_workload', updated, current)).toEqual({ version: 3 });
+  expect(throughput).toHaveBeenCalledTimes(1);
+  expect(updated).toHaveBeenCalledTimes(1);
+});
+
 test.each(['changed settings', 'changed runtime', 'changed pins', 'changed residents', 'replaced context', 'published'])(
   'discards incompatible or completed measurements after %s', async change => {
     const first = await open('one');

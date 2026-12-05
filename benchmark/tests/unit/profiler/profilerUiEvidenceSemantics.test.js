@@ -9,6 +9,26 @@ function publicSource(file) {
 }
 
 describe('profiler UI evidence semantics', () => {
+  test('distinguishes a format failure from incorrect content and preserves unknown historical evidence', () => {
+    const { escAttr } = loadBrowserModule('model-profiler/models-helpers.js', 'escAttr');
+    const { _renderAgentWorkloadEvidence: render } = loadBrowserModule('model-profiler/models-profiling.js', '_renderAgentWorkloadEvidence', { escAttr });
+    const turn = { turn: 1, status: 'pass', correct: false, failure: 'format' };
+    const workload = { version: 2, summary: {}, session: { correctTurns: 0, turns: [turn] } };
+    const historical = render(workload);
+    expect(historical).toContain('Format mismatch');
+    expect(historical).toContain('original parser');
+    expect(historical).not.toContain('Source checks');
+    workload.version = 3;
+    workload.session.turns = [
+      { ...turn, sourceCorrect: true, expected: 'CHECK C01 ok 12', sourceKey: 'LIMIT', answerPreview: 'CHECK C01 ok LIMIT = 12' },
+      { ...turn, turn: 2, sourceCorrect: null, answerPreview: '<sample>', answerTruncated: true }
+    ];
+    const audited = render(workload);
+    expect(audited).toContain('1 correct · 0 incorrect · 1 ungraded');
+    expect(audited).toContain('CHECK C01 ok LIMIT = 12');
+    expect(audited).toContain('&lt;sample&gt;…');
+  });
+
   test('the live chart distinguishes short placement checks from measured speeds in new and older profiles', () => {
     const { _renderContextChart } = loadBrowserModule('model-profiler/models-profiling.js', '_renderContextChart');
     const chart = _renderContextChart([

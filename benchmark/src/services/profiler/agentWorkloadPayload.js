@@ -95,10 +95,14 @@ function sessionTurn(seed, index, chars) {
 }
 
 function scoreSessionAnswer(text, claim) {
-  const match = String(text || '').match(/CHECK\s+(C\d+)\s+(ok|mismatch)\s+([0-9]+)/i);
-  if (!match) return { correct: false, reason: 'format' };
-  const correct = match[1].toUpperCase() === claim.id && match[2].toLowerCase() === claim.verdict && Number(match[3]) === claim.actual;
-  return { correct, reason: correct ? null : 'wrong_answer' };
+  // An explicitly labelled value can establish what the model read even though it
+  // violates the requested output format. Leave other free text ungraded.
+  const match = /^CHECK[ \t]+(C\d+)[ \t]+(ok|mismatch)[ \t]+(([A-Z][A-Z0-9_]*)[ \t]*=[ \t]*|actual value is[ \t]+)?(\d+)$/.exec(String(text || '').trim());
+  if (!match) return { correct: false, reason: 'format', sourceCorrect: null };
+  const [, id, verdict, label, key, value] = match;
+  const sourceCorrect = id === claim.id && verdict === claim.verdict && (!key || key === claim.key) && Number(value) === claim.actual;
+  if (label) return { correct: false, reason: 'format', sourceCorrect };
+  return { correct: sourceCorrect, reason: sourceCorrect ? null : 'wrong_answer', sourceCorrect };
 }
 
 // ── Structured output: one JSON object per fact, all of them ───────────────

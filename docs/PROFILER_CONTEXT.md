@@ -225,6 +225,16 @@ produced them. The evidence records the output budget, how many turns reached
 it, and an `output_limit` stop reason when the runtime cuts off a turn before
 returning a complete call.
 
+Version 3 records the expected line and up to 512 characters of each reply
+in the growing conversation. The response contract requires a single
+`CHECK` line with the requested claim ID, verdict and numeric value. The
+source check also recognizes a value introduced by `actual value is` or a
+single `KEY = value` assignment whose key it verifies against the supplied
+file. Free text with no unambiguous supported reading is ungraded.
+Previous profiles show the original parser
+result and any recorded format failure. Each turn includes earlier replies
+in the conversation history.
+
 ## Resuming a Full profile
 
 Full saves each completed measurement stage and each measured fixed matrix

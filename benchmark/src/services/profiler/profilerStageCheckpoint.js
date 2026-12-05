@@ -79,8 +79,8 @@ async function openStageCheckpoint({ depth, artifact, settings, residents, sibli
   const history = rows => Object.fromEntries(Object.entries(rows).map(([name, row]) =>
     [name, { workloadId: row.workloadId, measuredAt: row.measuredAt }]));
   return {
-    async measure(name, operation) {
-      if (Object.hasOwn(stages, name)) {
+    async measure(name, operation, accepts = () => true) {
+      if (Object.hasOwn(stages, name) && accepts(stages[name].value)) {
         await authority.assertSettled();
         reused.push(name);
         notify(name, { message: 'Resumed the saved ' + name.replaceAll('_', ' ') + ' stage.' });

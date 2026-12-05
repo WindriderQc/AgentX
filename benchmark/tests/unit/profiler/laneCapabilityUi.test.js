@@ -126,7 +126,7 @@ describe('agent work on the lane card', () => {
     return { ...base, readiness: { ...base.readiness, codingAgent: 'limited' }, agent: {
       status: 'measured', recommendedStepContext: 24576, reliableToolTurns: 6, toolChecksCorrect: 5, toolChecksTotal: 12,
       reliableOutputTokens: 4200, verificationVerifiedContext: 32768,
-      sessionCurve: [{ contextTokens: 3000, latencyMs: 9000, correct: true }, { contextTokens: 30000, latencyMs: 60000, correct: false }] } };
+      sessionCurve: [{ contextTokens: 3000, latencyMs: 9000, correct: true }, { contextTokens: 30000, latencyMs: 60000, correct: false, failure: 'format' }] } };
   };
 
   it('shows the recommended step, tool reliability, output and the session curve', () => {
@@ -135,7 +135,8 @@ describe('agent work on the lane card', () => {
     expect(html).toContain('<dt>Recommended step</dt><dd>24k</dd>');
     expect(html).toContain('6 turns · 5/12 right');
     expect(html).toContain('<dt>Finds mismatches up to</dt><dd>32k</dd>');
-    expect(html).toContain('red dots are wrong answers');
+    expect(html).toContain('Red dots mark replies outside the response contract.');
+    expect(html).toContain('The parser flagged 1 for format.');
     expect(html).toContain('lc-dot lc-dot--wrong');
   });
 
