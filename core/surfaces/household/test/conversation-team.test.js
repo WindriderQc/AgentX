@@ -20,6 +20,8 @@ test('only personalities that declare a configured agent become team cards', () 
     { agentId: 'secretary', personaId: 'secretary', name: 'Secrétaire' }
   ]);
   assert.equal(Team.memberName(Team.members(personas, agents), agents, 'leadx'), 'LeadX');
+  assert.equal(Team.memberName([], agents, 'main'), 'Nestor');
+  assert.equal(Team.memberName([], agents, 'family'), 'Nestor');
 });
 
 test('the active member is marked, the others are locked during a conversation, and the reason is said', () => {

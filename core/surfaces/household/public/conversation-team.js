@@ -30,8 +30,10 @@
   }
 
   function memberName(list, agents, agentId) {
-    return list.find((member) => member.agentId === agentId)?.name
-      || agents.find((agent) => agent.id === agentId)?.name || agentId || 'Nestor';
+    const name = list.find((member) => member.agentId === agentId)?.name;
+    if (name) return name;
+    if (agentId === 'main' || agentId === 'family') return 'Nestor';
+    return agents.find((agent) => agent.id === agentId)?.name || agentId || 'Nestor';
   }
 
   // Why the pickers do nothing while a conversation exists.

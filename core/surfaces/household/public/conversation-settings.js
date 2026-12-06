@@ -1,6 +1,37 @@
 /* Keep the conversation settings and engine choice reachable on small screens. */
 (function () {
   'use strict';
+  const english = {
+    idle: 'Ready to listen.', starting: 'Turning on the microphone…', listening: 'Listening…', hearing: 'Listening…',
+    transcribing: 'One moment…', waiting: 'Finishing the previous answer…', paused: 'Mic off.', error: 'Conversation paused.',
+    reviewing: 'Mic off for replay.', resuming: 'Resuming after playback…'
+  };
+  const french = {
+    idle: 'Prêt. Activez le micro pour parler.', starting: 'Activation du micro…', listening: 'À l’écoute…', hearing: 'Je vous écoute…',
+    transcribing: 'Reconnaissance en cours…', waiting: 'Fin de la réponse précédente…', paused: 'Micro coupé.',
+    error: 'La voix est arrêtée. Appuyez sur Reprendre.', reviewing: 'Micro en pause. Réécoutez ou appuyez sur Reprendre.',
+    resuming: 'Reprise après la réécoute…', recovering: 'Reprise de l’écoute en attente…'
+  };
+  function voiceStatus(state, fr, name) {
+    if (state === 'thinking') return fr ? `${name} prépare sa réponse…` : `${name} is thinking…`;
+    if (state === 'preparing') return fr ? `Préparation de la voix de ${name}…` : `Preparing ${name}’s voice…`;
+    if (state === 'speaking') return fr ? `${name} répond…` : `${name} is answering…`;
+    return (fr ? french : english)[state];
+  }
+  function renderMicrophone(button, { state, fr, name, family, hasSession, textBusy, enteringSpace }) {
+    const active = !['idle', 'paused', 'error', 'reviewing'].includes(state);
+    const voice = family ? (fr ? 'la voix' : 'voice') : (fr ? `la voix de ${name}` : `${name}’s voice`);
+    button.disabled = textBusy && !active;
+    button.hidden = enteringSpace && !active;
+    button.textContent = active ? (fr ? `Pause de ${voice}` : `Pause ${voice}`)
+      : hasSession ? (fr ? `Reprendre ${voice}` : `Resume ${voice}`)
+        : (fr ? `Activer ${name}` : `Turn on ${name}`);
+    button.title = active
+      ? fr ? 'Arrête le micro et la lecture audio. Les demandes déjà enregistrées restent suivies ci-dessous.'
+        : 'Stops the microphone and audio playback. Saved requests remain tracked below.'
+      : fr ? 'Active le micro pour continuer la conversation.' : 'Turns on the microphone to continue the conversation.';
+    return active;
+  }
   function mount({ panel, toggle, engine, newButton, startNew }) {
     function setOpen(visible) {
       panel.hidden = !visible;
@@ -22,7 +53,7 @@
     };
     return { setOpen };
   }
-  async function startVoiceOnArrival({ waitForVisible, current, start, status, french, signal }) {
+  async function startVoiceOnArrival({ waitForVisible, current, start, status, french, microphoneLabel, signal }) {
     function defer() {
       if (!waitForVisible) return;
       const onVisible = () => {
@@ -40,9 +71,9 @@
         if (!current()) return;
         if (document.hidden) return defer();
         if (permission?.state === 'granted') await start();
-        else status.textContent = french() ? 'Appuyez sur Activer Nestor pour autoriser le micro et le son.' : 'Turn on Nestor once to allow the mic and sound.';
+        else status.textContent = french() ? `Appuyez sur « ${microphoneLabel()} » pour autoriser le micro et le son.` : `Press “${microphoneLabel()}” to allow the mic and sound.`;
       } catch {
-        if (current() && !document.hidden) status.textContent = french() ? 'Appuyez sur Activer Nestor pour reprendre le micro et le son.' : 'Press Turn on Nestor to set up this device.';
+        if (current() && !document.hidden) status.textContent = french() ? `Appuyez sur « ${microphoneLabel()} » pour reprendre le micro et le son.` : `Press “${microphoneLabel()}” to set up this device.`;
       }
     }
     return checkPermission();
@@ -84,5 +115,5 @@
     const selected = window.AgentXVoiceSettings?.inputDevice('family');
     return grant?.state === 'granted' && !document.hidden && (!selected || selected === deviceId);
   }
-  window.ConversationSettings = { mount, startVoiceOnArrival, watchVisibility, canReopenFamilyDevice };
+  window.ConversationSettings = { mount, voiceStatus, renderMicrophone, startVoiceOnArrival, watchVisibility, canReopenFamilyDevice };
 }());

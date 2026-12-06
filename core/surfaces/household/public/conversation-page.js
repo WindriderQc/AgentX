@@ -64,7 +64,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
           <fieldset id="conversationLanguage" class="ss-segmented"><legend class="sr-only">Language</legend><label><input type="radio" name="conversationLanguage" value="auto" checked><span>Auto</span></label><label><input type="radio" name="conversationLanguage" value="fr"><span>Français</span></label><label><input type="radio" name="conversationLanguage" value="en"><span>English</span></label></fieldset></div>
         <div class="ss-row"><div class="ss-text"><span class="ss-label">Listening</span><span id="conversationWakeHint" class="ss-hint"></span></div>
           <label class="ss-switch ss-two"><span>Open mic</span><input id="conversationWake" type="checkbox" role="switch" aria-label="Wait for Hey Nestor"><i aria-hidden="true"></i><span>“Hey Nestor”</span></label></div>
-        <div class="ss-row"><div class="ss-text"><span class="ss-label">Interrupt by speaking</span><span class="ss-hint">Talking over Nestor stops its answer.</span></div>
+        <div class="ss-row"><div class="ss-text"><span class="ss-label">Interrupt by speaking</span><span class="ss-hint">Talking over a reply stops its playback.</span></div>
           <label class="ss-switch"><input id="conversationInterrupt" type="checkbox" role="switch" aria-label="Interrupt by speaking"><i aria-hidden="true"></i></label></div>
         ${family ? '' : `<div class="ss-row"><div class="ss-text"><label class="ss-label" for="conversationEphemeral">Conversation éphémère</label><span class="ss-hint">Pour les prochains échanges.</span></div>
           <label class="ss-switch"><input id="conversationEphemeral" type="checkbox" role="switch" aria-describedby="conversationPrivacyNotice"><i aria-hidden="true"></i></label></div>
@@ -99,9 +99,9 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     <div class="conversation-layout"><section class="conversation-stage" aria-label="Conversation"><div class="conversation-cockpit${family ? ' conversation-cockpit-family' : ''}">
       <div class="conversation-live"><div id="conversationPresence" class="conversation-presence" data-state="idle" aria-hidden="true"><span id="conversationInitial">N</span></div>
       ${family ? '' : '<div id="nestorProgress" class="nestor-progress-host" hidden></div>'}
-      <p id="conversationStatus" class="conversation-status" role="status" aria-live="polite">Getting Nestor ready…</p><p id="conversationNativeSourceNotice" class="muted" role="status" hidden></p><p id="conversationVoiceNotice" class="muted" role="status" hidden></p>
+      <p id="conversationStatus" class="conversation-status" role="status" aria-live="polite">Getting ready…</p><p id="conversationNativeSourceNotice" class="muted" role="status" hidden></p><p id="conversationVoiceNotice" class="muted" role="status" hidden></p>
       <p id="conversationBrowserSttIndicator" class="conversation-browser-stt" hidden></p><section id="conversationBrowserSttNotice" class="conversation-audio" aria-label="Browser speech recognition" role="alert" hidden></section>
-      <div class="conversation-actions"><button id="conversationStart" type="button" class="button primary" hidden disabled>Turn on Nestor</button></div>
+      <div class="conversation-actions"><button id="conversationStart" type="button" class="button primary" hidden disabled>Turn on the microphone</button></div>
       ${family ? '' : '<p id="conversationWorkflowSignal" class="conversation-workflow-signal" aria-label="Current workflow summary"></p>'}</div><div class="conversation-dialogue">
       <section id="conversationVisual" class="conversation-board conversation-visual" aria-label="Images" hidden></section>
       <div id="conversationResume" class="conversation-resume" role="region" aria-label="Resume" hidden></div>
@@ -249,7 +249,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     if (openHold.active && hold?.phase === 'blocked') {
       el('conversationStatus').textContent = blockedOpenMessage;
     } else if (el('conversationStatus').textContent === blockedOpenMessage) {
-      el('conversationStatus').textContent = labels[conversation.state];
+      el('conversationStatus').textContent = stateLabel(conversation.state);
     }
   });
   let storage;
@@ -271,7 +271,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   try { const savedListening = storage?.getItem(listeningKey); wake.checked = (['wake', 'open'].includes(savedListening) ? savedListening : defaultListening) === 'wake'; } catch {}
   const describeListening = () => {
     el('conversationListeningHint').textContent = wake.checked ? 'Say “Hey/Eille/Oh/Ah/Yo Nestor”, then speak naturally.' : 'Open conversation: speak freely while the mic is on.';
-    el('conversationWakeHint').textContent = wake.checked ? 'Nestor waits for its name, then listens until Pause.' : 'Nestor hears everything while the mic is on.';
+    el('conversationWakeHint').textContent = wake.checked ? 'Say “Hey Nestor” to open listening until Pause.' : 'The microphone listens while it is on.';
     summarize();
   };
   // The closed Settings button still shows the modes in force.
@@ -497,7 +497,10 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       if (event.type === 'error') throw new Error(event.message);
       if (event.type === 'written' && !interruptedTurns.has(turnId) && writing.push(event)) showWritten(writing.snapshot());
       if (event.type === 'execution' && !interruptedTurns.has(turnId)) activity('execution', { data: { execution: event.evidence }, completed: false });
-      if (event.type === 'speaker') { turnSpeaker = event.speaker || null; if (turnSpeaker) el('conversationStatus').textContent = `${turnSpeaker.name} is replying.`; }
+      if (event.type === 'speaker' && current()) {
+        turnSpeaker = event.speaker || null;
+        if (turnSpeaker) el('conversationStatus').textContent = ConversationSettings.voiceStatus('thinking', turnLanguage === 'fr', voiceName(turnSpeaker));
+      }
       if (event.type === 'tools') { showTools(event.evidence); activity('tools', { count: event.evidence?.receipts?.length || 1 }); }
       if (event.type === 'scene' && !interruptedTurns.has(turnId)) activity('scene', { scene: event.scene });
       // An illustration goes to its corner frame (#1304), never to the board.
@@ -508,12 +511,12 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
           if (!showExplicitImage(event.block)) show(mathCard(event.block, session, turnId));
         }
       }
-      if (event.type === 'status' && event.phase === 'consulting') el('conversationStatus').textContent = turnLanguage === 'en' ? 'Nestor is checking. You can keep talking.' : 'Nestor vérifie. Vous pouvez continuer à parler.';
+      if (event.type === 'status' && event.phase === 'consulting') el('conversationStatus').textContent = turnLanguage === 'en' ? `${voiceName()} is checking. You can keep talking.` : `${voiceName()} vérifie. Vous pouvez continuer à parler.`;
       if (event.type === 'status' && event.phase === 'activity') voiceHealth.activity();
       announcements.update(event);
       if (!interruptedTurns.has(turnId) && event.type === 'status' && ['loading', 'pending', 'waiting_host'].includes(event.phase)) {
         el('conversationStatus').textContent = event.phase === 'waiting_host'
-          ? 'Nestor is waiting for available resources. Your message is kept; the wait duration is unknown.'
+          ? `${voiceName(turnSpeaker)} is waiting for available resources. Your message is kept; the wait duration is unknown.`
           : event.phase === 'loading'
           ? 'Loading your Open model… your message is waiting here.'
           : 'Waiting for the current model work on inference-host…';
@@ -556,9 +559,15 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     }
     finally { announcements.end(); await reader.cancel().catch(() => {}); }
   }
-  const labels = { idle: 'Ready to listen.', starting: 'Turning on the microphone…', listening: 'Listening…', hearing: 'Listening…', transcribing: 'One moment…', waiting: 'Finishing the previous answer…', thinking: 'Thinking…', preparing: 'Preparing the answer…', speaking: 'Nestor is answering…', paused: 'Mic off.', error: 'Conversation paused.', reviewing: 'Mic off for replay.', resuming: 'Resuming after playback…' };
-  const frenchLabels = { idle: 'Prêt. Activez le micro pour parler.', starting: 'Activation du micro…', listening: 'À l’écoute…', hearing: 'Je vous écoute…', transcribing: 'Reconnaissance en cours…', waiting: 'Fin de la réponse précédente…', thinking: 'Nestor prépare sa réponse…', preparing: 'Préparation de la voix…', speaking: 'Nestor répond…', paused: 'Micro coupé.', error: 'La voix est arrêtée. Appuyez sur Reprendre.', reviewing: 'Micro en pause. Réécoutez ou appuyez sur Reprendre.', resuming: 'Reprise après la réécoute…', recovering: 'Reprise de l’écoute en attente…' };
-  const stateLabel = state => (language.value === 'fr' ? frenchLabels : labels)[state];
+  const currentMember = () => ConversationTeam.currentSelection({ session: conversation.session, engine: backendPicker.value,
+    nativeAgentId: selectedAgent().id, personaId: selected().id, state: conversation.state });
+  const speakingMember = () => conversation.activeTurn?.speaker || (conversation.activeTurn?.id === activeBrowserTurn ? turnSpeaker : null);
+  const voiceName = speaker => ConversationTeam.memberName(team, agents, family ? 'family' : speaker?.agentId || currentMember().agentId);
+  const stateLabel = state => ConversationSettings.voiceStatus(state, language.value === 'fr', voiceName(speakingMember()));
+  const renderMicrophone = (state = conversation.state) => ConversationSettings.renderMicrophone(el('conversationStart'), {
+    state, fr: language.value === 'fr', name: voiceName(['thinking', 'preparing', 'speaking'].includes(state) ? speakingMember() : null),
+    family, hasSession: Boolean(conversation.session), textBusy, enteringSpace
+  });
   const listeningStatus = () => language.value === 'fr'
     ? conversation.wake.active() ? 'Écoute ouverte · Pause coupe le micro.' : 'En veille · dites « Hey Nestor ».'
     : conversation.wake.active() ? 'Listening · conversation continues until Pause.' : 'Standby · say “Hey/Eille/Oh/Ah/Yo Nestor”.';
@@ -672,8 +681,8 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       row.className = 'muted';
       row.dataset.localControl = 'standby';
       const lang = NestorSpeech.explicitSpeechLanguage(language.value) || conversation.session?.defaultLanguage;
-      row.textContent = lang === 'en' ? 'Nestor is on standby. Say “Hey Nestor” to resume.'
-        : 'Nestor est en veille. Dis « Hey Nestor » pour reprendre.';
+      row.textContent = lang === 'en' ? `${voiceName()} is on standby. Say “Hey Nestor” to resume.`
+        : `${voiceName()} est en veille. Dis « Hey Nestor » pour reprendre.`;
       transcript.append(row);
       transcript.scrollTop = transcript.scrollHeight;
     },
@@ -696,7 +705,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     async synthesize(reply, signal) {
       const lang = NestorSpeech.normalizeSpeechLanguage(reply.language) || 'fr';
       // A member who answers directly speaks with its own personality's voice, not the session's choices.
-      const speaker = reply.speaker?.personaId ? reply.speaker : turnSpeaker;
+      const speaker = reply.speaker?.personaId ? reply.speaker : speakingMember();
       const member = speaker && personas.find(p => p.id === speaker.personaId);
       const persona = member || conversation.session?.persona || selected();
       return synthesize(reply.text, lang, persona, member ? {} : conversation.session?.voice || {}, signal, 'Conversation', reply.after);
@@ -731,16 +740,8 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     el('conversationPresence').dataset.state = state;
     el('conversationPresence').dataset.conversationBusy = String(conversationBusy);
     const reviewing = state === 'reviewing';
-    const active = !['idle', 'paused', 'error', 'reviewing'].includes(state);
+    const active = renderMicrophone(state);
     holdScreen(active || textBusy);
-    el('conversationStart').disabled = textBusy && !active;
-    el('conversationStart').hidden = enteringSpace && !active;
-    el('conversationStart').textContent = active ? (language.value === 'fr' ? 'Pause de la voix' : 'Pause voice')
-      : conversation.session ? (language.value === 'fr' ? 'Reprendre la voix' : 'Resume voice') : language.value === 'fr' ? 'Activer Nestor' : 'Turn on Nestor';
-    el('conversationStart').title = active
-      ? language.value === 'fr' ? 'Arrête le micro et la lecture audio. Les demandes déjà enregistrées restent suivies ci-dessous.'
-        : 'Stops the microphone and audio playback. Saved requests remain tracked below.'
-      : language.value === 'fr' ? 'Active le micro pour continuer la conversation.' : 'Turns on the microphone to continue the conversation.';
     const lockReason = renderTeam(active || textBusy);
     el('conversationWho').dataset.locked = String(!!lockReason);
     // Language and interruption are read at each turn, so they stay changeable while the conversation runs.
@@ -856,7 +857,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   }
   function describe() {
     if (framed) window.IllustratedFrame?.follow(conversation.session);
-    syncStyles(); renderTeam();
+    syncStyles(); renderMicrophone(); renderTeam();
     const agent = agents.find(agent => agent.id === (conversation.session?.agentId || agentPicker.value)) || selectedAgent();
     const backend = conversation.session?.backend || backendPicker.value;
     const native = backend === 'openclaw', hermes = backend === 'hermes';
@@ -912,7 +913,6 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       restoreProfile(); describe();
     }
   };
-  // What a press on Activer Nestor or Reprendre starts; opening a saved conversation starts it too.
   const startVoice = options => {
     if (options?.automatic && !microphoneWanted) return;
     selectVoiceEngine();
@@ -1166,8 +1166,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   if (!family && !profileTest) void offerResume();
   if (!family && engines.available(runtime, false).includes('openclaw')) quickAgents = ConversationTeam.mountSwitcher({
     hosts: [el('conversationAgentQuick'), avatar?.agentSwitcherHost], list: team, signal: voiceEvents.signal,
-    current: () => ConversationTeam.currentSelection({ session: conversation.session, engine: backendPicker.value,
-      nativeAgentId: selectedAgent().id, personaId: selected().id, state: conversation.state }),
+    current: currentMember,
     maySwitch: () => !textBusy && !privacyChoice.snapshot().ephemeral
       && !drafts.hasFiles() && !el('conversationMessage').value.trim() && !avatar?.hasDraft?.()
       && ['idle', 'paused', 'listening', 'error'].includes(conversation.state),
@@ -1186,7 +1185,8 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     const epoch = conversation.epoch;
     await ConversationSettings.startVoiceOnArrival({ waitForVisible: family, signal: voiceEvents.signal,
       current: () => microphoneWanted && voiceHost.isConnected && epoch === conversation.epoch,
-      start: () => startVoice({ automatic: true }), status: el('conversationStatus'), french: () => language.value === 'fr' });
+      start: () => startVoice({ automatic: true }), status: el('conversationStatus'), french: () => language.value === 'fr',
+      microphoneLabel: () => el('conversationStart').textContent });
   } else if (autoStart && !microphoneWanted) conversation.show('paused');
   idlePhotos = window.NestorIdlePhotos?.mount({ host: app.querySelector('.conversation-toolbar'), api, space,
     standby: () => !!conversation.selection?.wakeWord && !conversation.wake.active(),
