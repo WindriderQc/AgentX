@@ -10,7 +10,7 @@ window.ConversationEngines = {
   },
   sourceNotice(runtime, backend) {
     return runtime?.nativeExplicitInputOnly && !runtime?.protectedSourcesLocalOnly && ['hermes', 'openclaw'].includes(backend)
-      ? `Le texte saisi ou la transcription de votre voix est envoyé à ${this.label(backend)}, qui peut utiliser son propre historique. Les sources de Core restent locales.` : '';
+      ? `Pour ses réponses, ${this.label(backend)} reçoit le texte saisi ou la transcription de votre voix et peut utiliser son propre historique. Les sources de Core restent locales.` : '';
   },
   label(backend) { return ({ hermes: 'Hermes', openclaw: 'OpenClaw', agentx: 'AgentX / Ollama' })[backend] || 'Conversation engine'; },
   toolStatus(evidence) {

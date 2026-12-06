@@ -1,6 +1,6 @@
 'use strict';
 
-const { pipelineTurn } = require('./native-pipeline-policy');
+const { pipelineTurn, requestsPipelineStatus } = require('./native-pipeline-policy');
 const spoken = require('../../src/services/pipelineSpokenFacts');
 
 // Read the Pipeline only for a Pipeline turn (#924). A failed read leaves the
@@ -18,4 +18,24 @@ function answerFor(facts, catalog, language) {
   };
 }
 
-module.exports = { factsFor, answerFor };
+async function statusReply(text, language, signal) {
+  if (!requestsPipelineStatus(text)) return null;
+  signal?.throwIfAborted();
+  const counts = await spoken.readCounts().catch(() => null);
+  signal?.throwIfAborted();
+  const reply = counts ? spoken.sentence({ counts }, {}, language)
+    : language === 'en' ? 'I couldn’t read the current Pipeline status from Core.'
+    : 'Je n’ai pas pu lire le statut actuel du Pipeline dans Core.';
+  const authority = 'core.pipeline';
+  return {
+    text: reply,
+    metadata: { model: 'agentx-status', routingSource: 'core/pipeline-status' },
+    continuity: { status: 'not-required', source: authority },
+    tools: { authority, status: 'observed', receipts: [{
+      tool: 'pipeline_status', status: counts ? 'completed' : 'failed',
+      ...(counts && { observedAt: new Date().toISOString() })
+    }] }
+  };
+}
+
+module.exports = { factsFor, answerFor, statusReply };

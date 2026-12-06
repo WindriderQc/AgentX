@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { requestsPipelineRead, pipelineTurn } = require('../native-pipeline-policy');
+const { requestsPipelineRead, requestsPipelineStatus, pipelineTurn } = require('../native-pipeline-policy');
 const spoken = require('../../../src/services/pipelineSpokenFacts');
 const { factsFor, answerFor } = require('../pipeline-turn-facts');
 const { createReplyChannels } = require('../reply-channels');
@@ -22,6 +22,24 @@ test('showing, opening and blocked-task requests are Pipeline turns; a follow-up
   assert.equal(pipelineTurn('Lesquelles sont bloquées ?', { page: 'pipeline', status: 'visible' }), true);
   assert.equal(pipelineTurn('Lesquelles sont bloquées ?', { page: 'analytics', status: 'visible' }), false);
   assert.equal(pipelineTurn('Ne regarde pas mon pipeline.', null), false);
+});
+
+test('a local status reply requires a standalone status request', () => {
+  for (const text of [
+    'Je voulais le statut du pipeline.',
+    'Peux-tu me donner l’état du Pipeline, s’il te plaît ?',
+    'Statut du Pipeline',
+    'What’s the status of the engineering Pipeline right now?',
+    'Pipeline status, please'
+  ]) assert.equal(requestsPipelineStatus(text), true, text);
+  for (const text of [
+    'Pourquoi tu me donnes le statut du pipeline ?',
+    'Ne me donne pas le statut du Pipeline.',
+    'Le statut du Pipeline, et mon agenda ?',
+    'Quel est le statut du pipeline des données ?',
+    'Quel est le statut de la tâche 0918 du Pipeline ?',
+    'Le statut du Pipeline. Et celui de la file de calcul ?'
+  ]) assert.equal(requestsPipelineStatus(text), false, text);
 });
 
 test('the spoken sentence gives the count and key tasks for the shown focus', () => {
