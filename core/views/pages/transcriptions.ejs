@@ -3,7 +3,7 @@
   <section id="transcriptionFlow" class="tr-flow" aria-label="Chemin de la transcription"></section>
   <div class="tr-layout">
     <section class="tr-compose" aria-labelledby="newTitle">
-      <p class="tr-eyebrow">NOUVELLE TRANSCRIPTION</p><h2 id="newTitle">Qu’allez-vous écouter ?</h2>
+      <div class="ax-head ax-head--section tr-panel-head"><h2 class="ax-head__title" id="newTitle">Qu’allez-vous écouter ?</h2><div class="ax-head__meta"><p class="ax-head__eyebrow">Nouvelle transcription</p></div></div>
       <form id="transcriptionForm">
         <label for="sourceUrl">Lien de la vidéo YouTube</label>
         <input id="sourceUrl" name="url" type="url" placeholder="https://www.youtube.com/watch?v=…" required autocomplete="off">
@@ -18,12 +18,12 @@
       </form>
     </section>
     <section class="tr-library" aria-labelledby="libraryTitle">
-      <div class="tr-library-heading"><div><p class="tr-eyebrow">TOUT RESTE ICI</p><h2 id="libraryTitle">Mes transcriptions <span id="transcriptionCount"></span></h2></div><button id="refreshTranscriptions" class="tr-button">Actualiser</button></div>
+      <div class="tr-library-heading"><div class="ax-head ax-head--section"><h2 class="ax-head__title" id="libraryTitle">Mes transcriptions <span id="transcriptionCount"></span></h2><div class="ax-head__meta"><p class="ax-head__eyebrow">Tout reste ici</p></div></div><button id="refreshTranscriptions" class="tr-button">Actualiser</button></div>
       <label class="tr-search" for="transcriptionSearch"><i class="fas fa-search" aria-hidden="true"></i><input id="transcriptionSearch" type="search" placeholder="Rechercher un titre, une source, un passage…"></label>
       <p id="connectionStatus" class="tr-help" role="status" aria-live="polite">Connexion à votre bibliothèque…</p>
       <div id="transcriptionList" aria-busy="true"></div>
       <nav class="tr-pagination" aria-label="Pages de la bibliothèque"><button id="previousPage" class="tr-button" disabled>Précédent</button><span id="pagePosition"></span><button id="nextPage" class="tr-button" disabled>Suivant</button></nav>
     </section>
   </div>
-  <dialog id="transcriptDialog" aria-labelledby="transcriptTitle"><div class="tr-detail-heading"><div><p class="tr-eyebrow">TRANSCRIPTION</p><h2 id="transcriptTitle"></h2></div><button id="closeTranscript" class="tr-button" aria-label="Fermer la transcription">Fermer</button></div><p id="transcriptMetadata" class="tr-help"></p><div id="transcriptLinks" class="tr-actions"></div><div id="transcriptText" class="tr-segments"></div></dialog>
+  <dialog id="transcriptDialog" aria-labelledby="transcriptTitle"><div class="tr-detail-heading"><div class="ax-head ax-head--section"><h2 class="ax-head__title" id="transcriptTitle"></h2><div class="ax-head__meta"><p class="ax-head__eyebrow">Transcription</p></div></div><button id="closeTranscript" class="tr-button" aria-label="Fermer la transcription">Fermer</button></div><p id="transcriptMetadata" class="tr-help"></p><div id="transcriptLinks" class="tr-actions"></div><div id="transcriptText" class="tr-segments"></div></dialog>
 </main>

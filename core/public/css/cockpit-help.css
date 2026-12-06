@@ -106,17 +106,6 @@
   border-bottom: 1px solid rgba(255, 255, 255, 0.07);
 }
 
-.cockpit-guide-eyebrow {
-  color: #7cf0ff;
-  font-size: 0.68rem;
-  font-weight: 900;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-}
-
-.cockpit-guide-head h2 { margin: 6px 0 7px; color: #fcfcfa; font-size: clamp(1.45rem, 3vw, 2rem); letter-spacing: -0.035em; }
-.cockpit-guide-head p { max-width: 620px; margin: 0; color: #b1aa96; font-size: 0.86rem; line-height: 1.55; }
-
 .cockpit-guide-close {
   display: grid;
   flex: 0 0 auto;

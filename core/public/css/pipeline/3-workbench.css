@@ -2,7 +2,6 @@
    own section, leaving the task queue stable while a worker is running. */
 .pipeline-run-options { display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); gap: 16px; padding: 20px; border-bottom: 1px solid rgba(255,255,255,.08); }
 .pipeline-run-options > * { min-width: 0; }
-.pipeline-run-label { display: block; color: #c2baa4; font-size: .72rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; }
 .pipeline-team-launch, .pipeline-run-alternative { padding: 18px; border: 1px solid rgba(180,172,153,.2); border-radius: 12px; background: rgba(30,32,21,.45); }
 .pipeline-team-launch { display: flex; flex-direction: column; gap: 14px; }
 .pipeline-team-launch-copy { display: block; }

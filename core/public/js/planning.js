@@ -260,9 +260,8 @@
       <section class="planning-first-run">
         <div class="planning-first-run-hero">
           <div>
-            <span class="planning-section-kicker">Your planning spine is ready</span>
-            <h3>Give AgentX a visible direction.</h3>
-            <p>Planning sits above the execution pipeline. Workstreams explain where effort goes, outcomes define success, milestones make delivery concrete, and evidence proves the result.</p>
+            <div class="ax-head ax-head--section"><h3 class="ax-head__title">Give AgentX a visible direction.</h3><div class="ax-head__meta"><span class="ax-head__eyebrow">Your planning spine is ready</span>
+            <p class="ax-head__sub">Planning sits above the execution pipeline. Workstreams explain where effort goes, outcomes define success, milestones make delivery concrete, and evidence proves the result.</p></div></div>
             <div class="planning-first-run-actions">
               ${primaryAction}
               <button type="button" class="planning-btn planning-btn-secondary" data-planning-create-type="workstream"><i class="fas fa-plus"></i> Start from scratch</button>
@@ -371,7 +370,7 @@
     return `
       <section class="planning-home-section">
         <header>
-          <div><span class="planning-section-kicker">Strategic map</span><h3>Workstreams</h3></div>
+          <div class="ax-head ax-head--section"><h3 class="ax-head__title">Workstreams</h3><div class="ax-head__meta"><span class="ax-head__eyebrow">Strategic map</span></div></div>
           <button type="button" class="planning-text-btn" data-planning-create-type="workstream"><i class="fas fa-plus"></i> Add workstream</button>
         </header>
         <div class="planning-workstream-grid">${workstreams.map(renderWorkstreamTile).join('')}</div>
@@ -379,7 +378,7 @@
       <div class="planning-home-columns">
         <section class="planning-home-section">
           <header>
-            <div><span class="planning-section-kicker">Historical outcomes</span><h3>Recorded goals</h3></div>
+            <div class="ax-head ax-head--section"><h3 class="ax-head__title">Recorded goals</h3><div class="ax-head__meta"><span class="ax-head__eyebrow">Historical outcomes</span></div></div>
             <button type="button" class="planning-text-btn" data-planning-view-target="goals">See all</button>
           </header>
           <div class="planning-focus-list">
@@ -392,7 +391,7 @@
         </section>
         <section class="planning-home-section">
           <header>
-            <div><span class="planning-section-kicker">Delivery horizon</span><h3>Next milestones</h3></div>
+            <div class="ax-head ax-head--section"><h3 class="ax-head__title">Next milestones</h3><div class="ax-head__meta"><span class="ax-head__eyebrow">Delivery horizon</span></div></div>
             <button type="button" class="planning-text-btn" data-planning-view-target="roadmap">See roadmap</button>
           </header>
           <div class="planning-focus-list">
@@ -448,7 +447,7 @@
       return `
         <section class="planning-goal-group">
           <header>
-            <div><span class="planning-section-kicker">${workstream ? 'Workstream' : 'Needs structure'}</span><h3>${esc(workstream?.title || 'Unassigned goals')}</h3></div>
+            <div class="ax-head ax-head--section"><h3 class="ax-head__title">${esc(workstream?.title || 'Unassigned goals')}</h3><div class="ax-head__meta"><span class="ax-head__eyebrow">${workstream ? 'Workstream' : 'Needs structure'}</span></div></div>
             <button type="button" class="planning-text-btn" data-planning-create-child="outcome" data-workstream-id="${esc(workstream?.id || '')}" data-parent-id="${esc(workstream?.id || '')}"><i class="fas fa-plus"></i> Add goal</button>
           </header>
           <div class="planning-goal-grid">${rows.map(renderGoalCard).join('')}</div>
@@ -602,10 +601,12 @@
     return `
       <section class="planning-delivery-intake">
         <header>
-          <div>
-            <span class="planning-section-kicker">Current Pipeline</span>
-            <h3>Without a historical reference <strong>${allTasks.length}</strong></h3>
-            <p>These open Pipeline tasks do not reference a preserved Planning record. No link is created here; Pipeline remains the current delivery source of truth.</p>
+          <div class="ax-head ax-head--section">
+            <h3 class="ax-head__title">Without a historical reference <strong>${allTasks.length}</strong></h3>
+            <div class="ax-head__meta">
+              <span class="ax-head__eyebrow">Current Pipeline</span>
+              <p class="ax-head__sub">These open Pipeline tasks do not reference a preserved Planning record. No link is created here; Pipeline remains the current delivery source of truth.</p>
+            </div>
           </div>
           <a class="planning-btn planning-btn-secondary" href="/pipeline"><i class="fas fa-list-check"></i> Open pipeline</a>
         </header>
@@ -657,7 +658,7 @@
     }
     return `
       <div class="planning-idea-intro">
-        <div><span class="planning-section-kicker">Idea discipline</span><h3>Explore without committing.</h3><p>Promotion creates a real workstream, outcome, milestone, or decision while preserving the original idea.</p></div>
+        <div class="ax-head ax-head--section"><h3 class="ax-head__title">Explore without committing.</h3><div class="ax-head__meta"><span class="ax-head__eyebrow">Idea discipline</span><p class="ax-head__sub">Promotion creates a real workstream, outcome, milestone, or decision while preserving the original idea.</p></div></div>
         <button type="button" class="planning-btn planning-btn-primary" data-planning-create-type="idea"><i class="fas fa-plus"></i> Capture idea</button>
       </div>
       <div class="planning-idea-board">${lanes.map((lane) => {
@@ -739,7 +740,7 @@
     }, {});
     return `
       <div class="planning-evidence-summary">
-        <div><span class="planning-section-kicker">Evidence</span><h3>${evidence.length} evidence record${evidence.length === 1 ? '' : 's'}</h3></div>
+        <div class="ax-head ax-head--section"><h3 class="ax-head__title">${evidence.length} evidence record${evidence.length === 1 ? '' : 's'}</h3><div class="ax-head__meta"><span class="ax-head__eyebrow">Evidence</span></div></div>
         <div>${Object.entries(counts).slice(0, 6).map(([kind, count]) => `<span><i class="fas ${evidenceIcon(kind)}"></i>${esc(formatStatus(kind))}<strong>${count}</strong></span>`).join('')}</div>
       </div>
       <div class="planning-evidence-grid">${evidence.map((entry) => `

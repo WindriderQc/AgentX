@@ -1,6 +1,5 @@
 /* Autonomy controls and task evidence share the Pipeline's existing chrome. */
 #pipelineCodingAutonomy { margin: 18px 0; color: #efebe0; font-size: .88rem; line-height: 1.5; }
-#pipelineCodingAutonomy .pipeline-panel-header h3 { margin: 6px 0; color: #f8f6f2; font-size: 1.05rem; }
 #pipelineCodingAutonomy a { color: #a5f3fc; text-decoration: underline; text-underline-offset: 3px; }
 .pipeline-autonomy-body { padding: 18px 20px; }
 #codingAutonomyStatus { margin: 0 0 16px; padding: 12px; border-left: 3px solid #83806c; border-radius: 0 8px 8px 0; background: rgba(180,172,153,.07); color: #efebe0; overflow-wrap: anywhere; }

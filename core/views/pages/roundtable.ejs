@@ -20,9 +20,9 @@
         <!-- Live / active roundtable -->
         <section id="liveSection" class="rt-card rt-hidden">
             <div class="rt-card-head">
-                <div>
-                    <div class="rt-eyebrow" id="liveStatus">—</div>
-                    <h2 id="liveQuestion" class="rt-question">—</h2>
+                <div class="ax-head ax-head--section">
+                    <h2 id="liveQuestion" class="ax-head__title rt-question">—</h2>
+                    <div class="ax-head__meta"><span class="ax-head__eyebrow" id="liveStatus">—</span></div>
                 </div>
                 <div class="rt-card-actions">
                     <button id="liveCancelBtn" type="button" class="btn btn-sm rt-danger rt-hidden">Stop council</button>
@@ -86,9 +86,9 @@
         <!-- Start form -->
         <section class="rt-card">
             <div class="rt-card-head">
-                <div>
-                    <div class="rt-eyebrow"><i class="fas fa-play-circle"></i> NEW DISCUSSION</div>
-                    <h2 class="rt-subtitle">Pose a question to the panel</h2>
+                <div class="ax-head ax-head--section">
+                    <h2 class="ax-head__title"><i class="fas fa-play-circle" aria-hidden="true"></i> Pose a question to the panel</h2>
+                    <div class="ax-head__meta"><span class="ax-head__eyebrow">New discussion</span></div>
                 </div>
                 <button id="formResetBtn" class="btn btn-sm">Reset to defaults</button>
             </div>
@@ -167,9 +167,9 @@
         <!-- History -->
         <section class="rt-card">
             <div class="rt-card-head">
-                <div>
-                    <div class="rt-eyebrow"><i class="fas fa-history"></i> HISTORY</div>
-                    <h2 class="rt-subtitle">Past discussions</h2>
+                <div class="ax-head ax-head--section">
+                    <h2 class="ax-head__title"><i class="fas fa-history" aria-hidden="true"></i> Past discussions</h2>
+                    <div class="ax-head__meta"><span class="ax-head__eyebrow">History</span></div>
                 </div>
                 <button id="historyRefreshBtn" class="btn btn-sm" title="Refresh history" aria-label="Refresh history"><i class="fas fa-sync-alt"></i></button>
             </div>
@@ -197,7 +197,6 @@
     .rt-card-actions { display:flex; gap:8px; }
     .rt-eyebrow { font-size:11px; letter-spacing:0.1em; color:#7cf0ff; text-transform:uppercase; margin-bottom:4px; font-weight:600; }
     .rt-question { margin:0; font-size:20px; color:#eeebe4; line-height:1.3; }
-    .rt-subtitle { margin:0; font-size:17px; color:#dedace; }
     .rt-section-head { display:flex; justify-content:space-between; align-items:center; margin: 16px 0 10px; padding-top:12px; border-top:1px solid rgba(55,57,47,0.5); }
 
     .rt-label { display:block; font-size:12px; color:#b4ac99; margin-bottom:4px; font-weight:500; }

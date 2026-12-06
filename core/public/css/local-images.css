@@ -11,13 +11,6 @@
 .studio-header {
   margin-bottom:32px
 }
-.image-eyebrow,.panel-step {
-  font-size:11px;
-  font-weight:600;
-  letter-spacing:.16em;
-  color:var(--studio-accent);
-  margin:0 0 10px
-}
 .studio-host {
   display:flex;
   align-items:flex-start;
@@ -76,11 +69,6 @@
   justify-content:space-between;
   gap:12px;
   margin-bottom:22px
-}
-.panel-heading .panel-step {
-  font-size:10px;
-  letter-spacing:.13em;
-  margin-bottom:8px
 }
 .image-studio h2 {
   font-size:21px;

@@ -17,7 +17,7 @@
     const opened = new Set([...panel.querySelectorAll('details[open][data-recovery-evidence]')].map(node => node.dataset.recoveryEvidence));
     const focused = panel.contains(document.activeElement) ? document.activeElement.closest('[data-recovery-evidence]')?.dataset.recoveryEvidence : null;
     panel.hidden = payload.operations.length === 0 && !payload.truncated;
-    panel.innerHTML = `<header><div><span class="profiler-experience-eyebrow">Runtime continuity</span><h2>${attention.length || payload.truncated ? 'Runtime recovery needs attention' : pending.length ? 'Runtime operation in progress' : 'Recent runtime recovery'}</h2></div><span class="profiler-recovery-count">${pending.length}${payload.truncated ? '+' : ''} pending</span></header>
+    panel.innerHTML = `<header><div class="ax-head ax-head--section"><h2 class="ax-head__title">${attention.length || payload.truncated ? 'Runtime recovery needs attention' : pending.length ? 'Runtime operation in progress' : 'Recent runtime recovery'}</h2><div class="ax-head__meta"><span class="ax-head__eyebrow">Runtime continuity</span></div></div><span class="profiler-recovery-count">${pending.length}${payload.truncated ? '+' : ''} pending</span></header>
       ${payload.truncated ? '<p>Some pending operations are outside this bounded view. Inspect the host records before declaring recovery complete.</p>' : ''}
       <div class="profiler-recovery-grid">${payload.operations.map(item => `<article class="profiler-recovery-card ${item.attention ? 'is-attention' : ''}">
         <strong>${esc(item.hostLabel)}</strong><p class="profiler-recovery-label">${esc(item.label)}</p><p>${esc(item.action)}</p>
