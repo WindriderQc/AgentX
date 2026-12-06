@@ -230,11 +230,11 @@ function createReplyChannels({ allowSecrets = false, allowMath = false, allowPag
   };
 
   // Line structure decides lists, tables and code; everything else is prose.
-  const feedSpoken = text => {
+  const feedSpoken = (text, sealLine = false) => {
     line += text;
     while (line) {
       const newline = line.indexOf('\n');
-      const complete = newline >= 0 || ended;
+      const complete = newline >= 0 || ended || sealLine;
       const head = newline >= 0 ? line.slice(0, newline) : line;
       if (group?.kind === 'code') {
         if (!complete) return;
@@ -269,8 +269,8 @@ function createReplyChannels({ allowSecrets = false, allowMath = false, allowPag
         prose = false;
         continue;
       }
-      let boundary = ended ? line.length : line.search(/\s\S*$/);
-      if (!ended) {
+      let boundary = complete ? line.length : line.search(/\s\S*$/);
+      if (!complete) {
         // A label may contain spaces. Keep the entire link until its closing
         // parenthesis arrives; neither its URL nor Markdown reaches speech.
         const { links, pending } = markdownLinks.scan(line);
@@ -283,7 +283,7 @@ function createReplyChannels({ allowSecrets = false, allowMath = false, allowPag
       // checked. emit() coalesces it when the written stream receives it later.
       if (!ended && line[boundary] === ' ' && spoken.endsWith('.')) emit(' ', false);
       line = line.slice(boundary);
-      if (ended) line = '';
+      if (complete) prose = false;
     }
   };
 
@@ -293,7 +293,8 @@ function createReplyChannels({ allowSecrets = false, allowMath = false, allowPag
         const close = CLOSE.exec(pending);
         if (!close) {
           if (!ended) return;
-          showBlock(pending, true);
+          const tail = heldPrefix(pending, '</show>');
+          showBlock(tail > 1 ? pending.slice(0, -tail) : pending, true);
           pending = '';
           return;
         }
@@ -304,10 +305,8 @@ function createReplyChannels({ allowSecrets = false, allowMath = false, allowPag
       }
       const open = OPEN.exec(pending);
       if (open) {
-        feedSpoken(pending.slice(0, open.index).replace(STRAY_CLOSE, ''));
-        // A show boundary ends the preceding prose token even without a newline.
-        // Flush it before recording the block so presentation order is stable.
-        if (prose && line) { speakProse(line); line = ''; prose = false; }
+        // Even a one-word answer belongs before the screen block.
+        feedSpoken(pending.slice(0, open.index).replace(STRAY_CLOSE, ''), true);
         closeGroup();
         onShowStart?.();
         showAttributes = attributes(open[1]);
@@ -315,15 +314,14 @@ function createReplyChannels({ allowSecrets = false, allowMath = false, allowPag
         inShow = true;
         continue;
       }
-      let hold = 0;
-      if (!ended) {
-        const unfinished = OPEN_UNFINISHED.exec(pending);
-        hold = unfinished && pending.length - unfinished.index <= LIMITS.openTag
-          ? pending.length - unfinished.index
-          : Math.max(heldPrefix(pending, '<show'), heldPrefix(pending, '</show>'));
-      }
+      const unfinished = OPEN_UNFINISHED.exec(pending);
+      let hold = unfinished && pending.length - unfinished.index <= LIMITS.openTag
+        ? pending.length - unfinished.index
+        : Math.max(heldPrefix(pending, '<show'), heldPrefix(pending, '</show>'));
+      // Drop a truncated tag at end-of-stream. A lone comparison sign is prose.
+      if (ended && hold === 1) hold = 0;
       feedSpoken(pending.slice(0, pending.length - hold).replace(STRAY_CLOSE, ''));
-      pending = pending.slice(pending.length - hold);
+      pending = ended ? '' : pending.slice(pending.length - hold);
       return;
     }
   };
@@ -344,10 +342,8 @@ function createReplyChannels({ allowSecrets = false, allowMath = false, allowPag
     // A confirmed public phase ends the last prose token even if the next
     // delta won't arrive until a tool returns. Leave incomplete markup held.
     releaseInterimSpeech() {
-      if (ended || inShow || pending || group || !prose || !line) return;
-      speakProse(line);
-      line = '';
-      prose = false;
+      if (ended || inShow || pending || group) return;
+      feedSpoken('', true);
     },
     releaseSpeechPrefix() {
       if (!ended || speechSettled) return;
