@@ -35,8 +35,11 @@ function nativeUserText(request) {
   return text;
 }
 
-function directHermesBody(text) {
-  return { input: [{ role: 'user', content: text }], instructions: '' };
+// Fixed style only. Never interpolate a persona, request field or private source.
+const HERMES_VOICE_STYLE = 'Voice conversation. Answer simple questions directly. Before substantial work, say your plan in one short sentence in the user’s language. Name one or two concrete steps and their purpose in public text before the first tool call. Continue the authorized work in the same turn. Skip filler and tool narration. Respect requests for silence. Lead with the verified result.';
+
+function directHermesBody(text, channel) {
+  return { input: [{ role: 'user', content: text }], instructions: channel === 'voice' ? HERMES_VOICE_STYLE : '' };
 }
 
-module.exports = { protectedSourcesLocalOnly, requireProtectedBackend, nativeInputOnly, sourceTransferError, householdUserText, nativeUserText, directHermesBody };
+module.exports = { protectedSourcesLocalOnly, requireProtectedBackend, nativeInputOnly, sourceTransferError, householdUserText, nativeUserText, directHermesBody, HERMES_VOICE_STYLE };

@@ -342,6 +342,14 @@ function createReplyChannels({ allowSecrets = false, allowMath = false, allowPag
       projectCompletedSpeech = null;
       if (spoken) onSay(spoken);
     },
+    // A confirmed public phase ends the last prose token even if the next
+    // delta won't arrive until a tool returns. Leave incomplete markup held.
+    releaseInterimSpeech() {
+      if (ended || inShow || pending || group || !prose || !line) return;
+      speakProse(line);
+      line = '';
+      prose = false;
+    },
     releaseSpeechPrefix() {
       if (!ended || speechSettled) return;
       if (projectCompletedSpeech) {

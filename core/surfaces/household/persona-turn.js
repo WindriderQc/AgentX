@@ -462,7 +462,7 @@ function createPersonaTurnHandler({
           ...(!picture && currentDirective ? { turnDirective: currentDirective } : {}),
           ...(nativeBrowserReply ? { browserReply: { context: req.llmx.sceneContext, previousOutput: previousBrowserOutput } } : {}),
           ...(useOpen ? { model: 'ollama/' + holdState.model, openTarget: { hostUrl: holdState.host.url, numCtx: holdState.numCtx } } : {}),
-          signal: abort.signal, onExecution: evidence => { if (evidence.continuity && evidence.continuity.state !== 'primary') channels?.streamSpeech(); event('execution', { evidence }); }, onWaiting: info => event('status', { phase: 'waiting_host', ...(info?.reason === 'primary_active' && { reason: 'primary_active' }) }), onActivity: activity => event('status', { phase: 'activity', activity }),
+          signal: abort.signal, onExecution: evidence => { if (evidence.continuity && evidence.continuity.state !== 'primary') channels?.streamSpeech(); event('execution', { evidence }); }, onWaiting: info => event('status', { phase: 'waiting_host', ...(info?.reason === 'primary_active' && { reason: 'primary_active' }) }), onActivity: require('./persona-native-start').turnActivity(event, channels),
           onStarted: require('./persona-native-start').nativeTurnStarted({ entry, session, turnSession, member, guardianSession, backend, inputOnly, conversations, conversationWorks }),
           onRelayProgress: progress => { entry.auditContext = { ...entry.auditContext, toolEvidence: { status: 'partial', authority: 'agentx/ollama', receipts: [], conversationRelay: progress } }; },
           onSettled: () => { entry.executionSettled = true; },

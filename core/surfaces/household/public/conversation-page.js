@@ -486,7 +486,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
           onNotice?.(line.text);
         }
       }
-    }, { signal, agentName });
+    }, { signal, agentName, onInterim: onSayEnd && (() => { if (current()) onSayEnd(); }) });
     const consume = line => {
       if (signal.aborted) throw new DOMException('Conversation cancelled', 'AbortError');
       if (!line.trim()) return;

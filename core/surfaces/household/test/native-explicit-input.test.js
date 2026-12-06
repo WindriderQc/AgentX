@@ -2,7 +2,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createHermesTransport } = require('../../../src/services/conversations/hermesTransport');
-const { householdUserText } = require('../../../src/services/conversations/protectedSources');
+const { householdUserText, HERMES_VOICE_STYLE } = require('../../../src/services/conversations/protectedSources');
 const { createAgentClient } = require('../conversation-agent');
 const { createConversationExecutor } = require('../conversation-executor');
 const { packById } = require('../packs');
@@ -95,7 +95,7 @@ for (const retained of [false, true]) {
     const submissions = calls.filter(call => call.path === '/v1/runs');
     assert.equal(submissions.length, 1);
     assert.equal(submissions[0].sessionKey, 'agentx:personal:' + j.session.sessionId);
-    assert.deepEqual(submissions[0].body, {input:[{role:'user',content:current}],instructions:''});
+    assert.deepEqual(submissions[0].body, {input:[{role:'user',content:current}],instructions:retained ? HERMES_VOICE_STYLE : ''});
     assert.deepEqual(reads, []);
     assert.equal(j.turns[0].replyText, 'Synthetic reply');
     const res = { on() {},removeListener() {},writableEnded:false,headersSent:false };
@@ -124,6 +124,27 @@ test('a native OpenClaw submission retains its agent and sends no screen, synthe
   }
   await assert.rejects(agent({...request,[householdUserText]:undefined}),{code:blocked});
   assert.equal(calls.length,2);
+});
+
+test('a lost voice admission reuses only the exact fixed instruction or the legacy empty instruction', async () => {
+  for (const instructions of ['', HERMES_VOICE_STYLE, HERMES_VOICE_STYLE + previous]) {
+    const calls = [];
+    const hermes = transport((url, init) => wireResponse(url, init, calls));
+    const body = { input: [{ role: 'user', content: current }], instructions };
+    const session = { sessionId: 'fixture', packId: pack.id, scopeId: 'personal', hermesRuntime: {
+      state: 'dispatching', key: require('node:crypto').createHash('sha256').update('fixture:lost').digest('hex'),
+      startedAt: new Date().toISOString(), channel: 'voice',
+      inputPolicy: 'explicit-user-text', requestText: current, body, sessionKey: 'agentx:personal:fixture' } };
+    const request = { session, pack, turnId: 'lost', text: current, [householdUserText]: current };
+    if (instructions.includes(previous)) {
+      await assert.rejects(hermes(request), { code: blocked });
+      assert.equal(calls.length, 0);
+    } else {
+      await hermes(request);
+      assert.deepEqual(calls[0].body, body);
+      assert.equal(calls.filter(call => call.path === '/v1/runs').length, 1);
+    }
+  }
 });
 
 test('an uncertain old Hermes admission cannot resubmit its previously enriched body', async () => {
