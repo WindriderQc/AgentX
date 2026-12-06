@@ -4,6 +4,7 @@ const Cards = require('../../../models/PhotoProcessingCard');
 const Decisions = require('../../../models/PhotoProcessingDecision');
 const Similarity = require('../../../models/PhotoLibrarySimilarity');
 const suggestions = require('./photoFrameSuggestions');
+const { loadExcludedGalleryContent } = require('./photoLibrarySourceExclusions');
 const { fail } = require('./importFiles');
 const FILTERS = {
   all: {}, suggested: { _suggestion: 'suggested' },
@@ -49,7 +50,7 @@ function similarityFields(index) {
   return { _indexed: { $gte: [position, 0] },
     _group: { $cond: [{ $gte: [position, 0] }, { $arrayElemAt: [{ $literal: groups }, position] }, { $concat: ['single:', '$_id'] }] } };
 }
-function createPhotoLibraryBrowse({ config, control, cards = Cards, decisions = Decisions, similarity = Similarity } = {}) {
+function createPhotoLibraryBrowse({ config, control, cards = Cards, decisions = Decisions, similarity = Similarity, excludedContent = loadExcludedGalleryContent } = {}) {
   return async function browse(input) {
     const q = query(input), fixed = config(), state = await control.status();
     const empty = { total: 0, suggested: 0, frame: 0, review: 0, reviewed: 0, privacy: 0 };
@@ -57,6 +58,11 @@ function createPhotoLibraryBrowse({ config, control, cards = Cards, decisions = 
       results: [], total: 0, offset: q.offset, limit: q.limit };
     const base = { libraryId: fixed.libraryId, 'metadata.type': 'IMAGE', 'analysis.state': 'completed',
       'analysis.card.proposal.description': { $type: 'string' } };
+    const excluded = excludedContent();
+    // Retain explicit frame membership and unfinished choices, but do not
+    // surface these imports in general browsing, review or recommendations.
+    const relevant = excluded.length ? { _id: { $nin: excluded } } : {};
+    const sourceMatch = q.filter === 'frame' ? {} : relevant;
     const index = await similarity.findById(fixed.libraryId).lean();
     const grouped = q.similarity === 'grouped' && !q.group;
     const grouping = grouped ? [{ $group: { _id: '$_group', representative: { $first: '$$ROOT' }, size: { $sum: 1 } } },
@@ -64,15 +70,17 @@ function createPhotoLibraryBrowse({ config, control, cards = Cards, decisions = 
     const [result] = await cards.aggregate([
       { $match: base },
       { $project: { ...fields, createdAt: 1 } },
-      { $addFields: { _suggestion: suggestions.reason, ...similarityFields(index) } },
+      { $addFields: { _suggestion: suggestions.reason, _visible: excluded.length ? { $not: [{ $in: ['$_id', { $literal: excluded }] }] } : true, ...similarityFields(index) } },
       { $facet: {
-        summary: [{ $group: { _id: null, total: { $sum: 1 },
-          suggested: countIf({ $eq: ['$_suggestion', 'suggested'] }), indexed: countIf('$_indexed'),
-          frame: countIf(selected), reviewed: countIf(approved), review: countIf({ $not: [approved] }),
-          privacy: countIf({ $eq: ['$analysis.card.proposal.privacyReview', true] }) } }],
-        count: [{ $match: q.match }, ...(grouped ? [{ $group: { _id: '$_group' } }] : []), { $count: 'total' }],
-        images: [{ $match: q.match }, { $count: 'total' }],
-        results: [{ $match: q.match }, { $addFields: {
+        summary: [{ $group: { _id: null, total: countIf('$_visible'),
+          suggested: countIf({ $and: ['$_visible', { $eq: ['$_suggestion', 'suggested'] }] }),
+          indexed: countIf({ $and: ['$_visible', '$_indexed'] }),
+          frame: countIf(selected), reviewed: countIf({ $and: ['$_visible', approved] }),
+          review: countIf({ $and: ['$_visible', { $not: [approved] }] }),
+          privacy: countIf({ $and: ['$_visible', { $eq: ['$analysis.card.proposal.privacyReview', true] }] }) } }],
+        count: [{ $match: { ...q.match, ...sourceMatch } }, ...(grouped ? [{ $group: { _id: '$_group' } }] : []), { $count: 'total' }],
+        images: [{ $match: { ...q.match, ...sourceMatch } }, { $count: 'total' }],
+        results: [{ $match: { ...q.match, ...sourceMatch } }, { $addFields: {
           _analysisDate: { $ifNull: ['$analysis.card.provenance.createdAt', { $dateToString: { date: '$createdAt', onNull: '' } }] },
           _quality: { $switch: { branches: ['bonne', 'moyenne', 'faible'].map((value, index) =>
             ({ case: { $eq: ['$analysis.card.proposal.quality', value] }, then: index })), default: 3 } },
