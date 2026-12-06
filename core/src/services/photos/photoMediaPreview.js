@@ -13,8 +13,10 @@ const validRelative = value => typeof value === 'string' && value.length <= 2048
 const MAX_BYTES = 24 * 1024 * 1024, LIFE = 30 * 60 * 1000;
 
 function createPhotoMediaPreview({ config, cards, folders, excluded = loadExcludedGalleryContent,
-  settings = () => ({ mountBase:process.env.HOUSEHOLD_IMAGE_MOUNT_BASE || '/mnt/household',
-    root:require('../../../surfaces/household/visuals').parseRoots(process.env.HOUSEHOLD_IMAGE_ROOTS_JSON)?.photos }),
+  settings = () => {
+    const { mountBase, roots } = require('../../../surfaces/household/visuals').householdImageMount();
+    return { mountBase, root:roots.photos };
+  },
   digestKey = randomBytes(32), now = Date.now, resize = defaultResize } = {}) {
   let active = 0;
   function link(relative, root) {
