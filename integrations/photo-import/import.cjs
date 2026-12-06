@@ -12,6 +12,17 @@ const { createRemote, createWpd, lockCache } = require('./transport.cjs');
 const SHA = value => crypto.createHash('sha256').update(value).digest('hex');
 const uuid = value => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value || '');
 
+function eligibleInventory(files, excludedFolders = []) {
+  const key = value => value.replace(/\\/g, '/').normalize('NFC').toLowerCase();
+  if (!Array.isArray(excludedFolders) || excludedFolders.length > 100 ||
+      excludedFolders.some(folder => typeof folder !== 'string' || folder.length > 500 ||
+        key(folder).split('/').some(part => !part || part === '.' || part === '..' || /[\x00-\x1f*?]/.test(part))))
+    throw new Error('Specify relative source exclusion folders without wildcards or traversal');
+  if (!excludedFolders.length) return files;
+  const prefixes = excludedFolders.map(folder => key(folder) + '/');
+  return files.filter(item => typeof item.relativePath !== 'string' || !prefixes.some(prefix => key(item.relativePath).startsWith(prefix)));
+}
+
 async function checkpoint(file, value, { rename = fs.rename, pause = ms => new Promise(resolve => setTimeout(resolve, ms)) } = {}) {
   const temp = file + '.' + crypto.randomUUID() + '.tmp';
   const handle = await fs.open(temp, 'wx', 0o600);
@@ -53,11 +64,12 @@ async function runImport(config, { source, remote, deviceId, resume, initialRunI
     log('Lecture de l’inventaire USB en cours; le téléphone reste en lecture seule.');
     const inventory = await source.inventory(deviceId);
     currentInventory = inventory;
-    const unknown = inventory.files.filter(item => item.size > 0 && !MEDIA.test(item.name));
+    const eligible = eligibleInventory(inventory.files, config.excludedSourceFolders);
+    const unknown = eligible.filter(item => item.size > 0 && !MEDIA.test(item.name));
     const prefixes = unknown.length && source.prefixes ? await source.prefixes(deviceId,
       unknown.map(({ objectId, key, size, modified }) => ({ objectId, key, size, modified })),
       path.join(config.cacheRoot, 'wpd-prefix-' + SHA(deviceId) + '.jsonl')) : { entries: [] };
-    const audit = classifyInventory(inventory.files, prefixes.entries);
+    const audit = classifyInventory(eligible, prefixes.entries);
     const selected = audit.selected;
     if (!selected.length) throw new Error('No readable media exposed by USB. Check phone unlock/file-transfer mode.');
     const runId = initialRunId || crypto.randomUUID();
