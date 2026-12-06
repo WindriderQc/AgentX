@@ -125,6 +125,10 @@ function familyPublicPictures(value) {
   return pictures;
 }
 
+function householdImageMount(env = process.env) {
+  return { roots:parseRoots(env.HOUSEHOLD_IMAGE_ROOTS_JSON), mountBase:path.resolve(String(env.HOUSEHOLD_IMAGE_MOUNT_BASE || '/mnt/household')) };
+}
+
 // Settings are read on each use, like the rest of Household's optional services.
 function createVisuals({ env = process.env, fetchImpl = (...args) => globalThis.fetch(...args), dataFetch = fetchData, logger = null, lookup = (host) => dns.lookup(host, { all: true, verbatim: true }) } = {}) {
   let lastPictureSetting, pictures = new Map();
@@ -140,8 +144,7 @@ function createVisuals({ env = process.env, fetchImpl = (...args) => globalThis.
   }
   const settings = () => ({
     searxng: String(env.SEARXNG_URL || '').trim().replace(/\/+$/, ''),
-    roots: parseRoots(env.HOUSEHOLD_IMAGE_ROOTS_JSON),
-    mountBase: path.resolve(String(env.HOUSEHOLD_IMAGE_MOUNT_BASE || '/mnt/household')),
+    ...householdImageMount(env),
     familySources: listSetting(env.HOUSEHOLD_IMAGE_FAMILY_SOURCES, 'web,photos,media,generated'),
     gateway: env.OPENCLAW_GATEWAY_URL && env.OPENCLAW_GATEWAY_TOKEN
       ? { url: String(env.OPENCLAW_GATEWAY_URL).replace(/^ws/, 'http'), token: String(env.OPENCLAW_GATEWAY_TOKEN) } : null
@@ -368,4 +371,4 @@ function createVisuals({ env = process.env, fetchImpl = (...args) => globalThis.
   return { sources, present, reviewedFamilyPicturesEnabled, publicWebHint, register, sendFile, sendGenerated, bytesFor };
 }
 
-module.exports = { createVisuals, searchTerms, parseRoots, publicAddress, IMAGE_TYPES, SOURCE_LABELS };
+module.exports = { createVisuals, searchTerms, parseRoots, publicAddress, IMAGE_TYPES, SOURCE_LABELS, householdImageMount };

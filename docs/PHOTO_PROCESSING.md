@@ -5,6 +5,24 @@ The copy worker remains independent: it never waits for an inference, Immich
 scan or Core deployment. A phone stays read-only until the owner uses its
 separate selected-cleanup confirmation.
 
+
+### Media inventory and analysis coverage
+
+The Photothèque has a separate **Images sur Media** view. It browses the
+configured Media image root using Data’s existing paginated index, including
+files that lack a processing card. The inventory total counts file paths
+(including copies and active exclusions), not distinct content or USB review
+jobs. A current content fingerprint is necessary to credit the file with a
+saved AgentX analysis. Files without a verified fingerprint are marked
+unconfirmed rather than counted as unanalysed. A preview reads one selected
+file locally; it does not register an analysis, change originals or resume work.
+
+The native processing queue below only accepts verified phone imports. Media
+analysis is a separate workflow: reuse current verified content and existing
+metadata before submitting any remaining inference through the heavy-work
+queue. Do not use the Media file count as its backlog or manufacture USB receipts
+for Media. Keep manual review, frame membership and the analysis pause independent.
+
 ## Flow and ownership
 
 ### Global owner photothèque

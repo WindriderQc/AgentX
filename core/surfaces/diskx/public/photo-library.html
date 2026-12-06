@@ -7,6 +7,7 @@
   <link rel="stylesheet" href="/assets/diskx/photo-library.css">
   <script defer src="/assets/diskx/photo-library-detail.js"></script>
   <script defer src="/assets/diskx/photo-library.js"></script>
+  <script defer src="/assets/diskx/photo-media-browser.js"></script>
 </head>
 <body>
 <a class="skip-link" href="#collection">Aller aux images</a>
@@ -14,7 +15,7 @@
   <nav aria-label="Médias DiskX"><a href="/diskx">← DiskX</a><div class="workspace-nav"><a href="/diskx/photos" aria-current="page">Photothèque</a><a href="/diskx/phone">Imports USB</a></div></nav>
   <header class="library-hero"><div><p class="eyebrow">TES SOUVENIRS / LE TEMPS DE CHOISIR</p>
     <h1>Tes images. Tes choix.</h1>
-    <p class="intro">Toutes tes images analysées, réunies ici. Retrouve un souvenir, compare les prises et compose ton Cadre Photo.</p>
+    <p class="intro">Parcours tes photos sur Media, relis les imports et compose ton Cadre Photo.</p>
   </div><div class="hero-note"><span aria-hidden="true">▧</span><p>Une suggestion ouvre une piste.<br>Le choix reste le tien.</p></div></header>
   <section id="analysis-control" class="control-note" aria-label="État des analyses" role="status"><strong>Vérification de l’état des analyses…</strong><span>La consultation ne lance aucune analyse.</span></section>
   <section class="collection-summary" aria-label="Vue d’ensemble des images analysées">
@@ -23,7 +24,22 @@
     <div><strong id="review-count">—</strong><span>fiches à relire</span></div>
     <div><strong id="frame-count">—</strong><span>dans le Cadre Photo</span></div>
   </section>
-  <p id="media-inventory" class="scope-note" role="status">Cette Photothèque ne montre pas tout le dossier Images sur Media.</p>
+  <p id="media-inventory" class="scope-note" role="status">L’inventaire Media est distinct du tri des imports USB.</p>
+  <nav class="library-tabs media-modes" aria-label="Source des images"><a id="mode-imports" href="#collection" aria-current="true">Imports analysés et Cadre</a><a id="mode-media" href="#media">Images sur Media</a></nav>
+  <section id="media-collection" class="global-library" aria-labelledby="media-title" hidden>
+    <div class="collection-heading"><div><p class="eyebrow">INVENTAIRE EN LECTURE SEULE</p><h2 id="media-title" tabindex="-1">Images sur Media</h2></div><button id="media-refresh" type="button">Actualiser</button></div>
+    <p class="scope-note">Les fichiers indexés apparaissent même sans fiche AgentX. L’inventaire peut inclure plusieurs copies. Une empreinte à confirmer ne veut pas dire que la photo n’a jamais été analysée. Ouvrir cette vue ne lance aucun traitement.</p>
+    <form id="media-search" class="library-search media-search" role="search" aria-label="Rechercher sur Media">
+      <label class="search-box">Nom de fichier ou dossier<input id="media-query" type="search" maxlength="120"></label>
+      <button type="submit" class="primary">Rechercher</button>
+    </form>
+    <p id="media-status" role="status" aria-live="polite"></p>
+    <div id="media-cards" class="global-cards" aria-busy="false"></div>
+    <div class="global-pagination"><button id="media-previous" type="button" disabled>← Précédent</button>
+      <form id="media-jump"><label>Page <input id="media-page-input" type="number" min="1" value="1" aria-label="Numéro de page Media"></label><span id="media-page"></span><button type="submit">Aller</button></form>
+      <button id="media-next" type="button" disabled>Suivant →</button>
+    </div>
+  </section>
   <section id="collection" class="global-library" aria-labelledby="collection-title">
     <div class="collection-heading"><div><p class="eyebrow">LA PHOTOTHÈQUE</p><h2 id="collection-title" tabindex="-1">Tous tes imports, une seule collection.</h2></div><button id="refresh-library">Actualiser</button></div>
     <details id="excluded-folders"><summary>Dossiers exclus</summary>
@@ -63,6 +79,10 @@
   <div class="detail-header"><div><p class="eyebrow" id="detail-mode">RELECTURE</p><h2 id="detail-title">Ton image</h2></div><button id="detail-close" autofocus>Fermer ×</button></div>
   <div id="detail-body"></div>
   <div class="detail-navigation"><button id="detail-previous">← Précédente</button><span id="detail-position"></span><button id="detail-next">Suivante →</button></div>
+</dialog>
+<dialog id="media-viewer" aria-labelledby="media-viewer-title">
+  <div class="detail-header"><h2 id="media-viewer-title">Image sur Media</h2><button id="media-viewer-close" type="button" autofocus>Fermer ×</button></div>
+  <div id="media-viewer-body"></div>
 </dialog>
 </body>
 </html>
