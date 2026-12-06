@@ -148,3 +148,36 @@ test('HTTP replies include writer-created blocks and preserve live metadata with
   assert.equal(displayForReply(secretAudit, parsed.display)[0].body, 'SYNTHETIC_ONE_TIME');
   assert.doesNotMatch(written.text({ written: secretAudit.written, display: displayForReply(secretAudit, parsed.display) }), /SYNTHETIC_ONE_TIME/);
 });
+
+const reportBody = '**Santé globale : dégradée, Core répond.**\n\n**File :** deux lots à revoir.\n\n**Benchmark :** détail complet, indice 448 sur 825.';
+test('Hermes voice keeps a legacy report on screen, with a brief attested fact in speech', () => {
+  const source = 'Voici le bilan. <state>\n' + reportBody + '\n</state> Veux-tu les détails ?';
+  for (const size of [1,2,7,32,source.length]) {
+    const streamed = [], channels = createReplyChannels({allowLegacyReport:true,onSay:value=>streamed.push(value)});
+    for(let i=0;i<source.length;i+=size) channels.push(source.slice(i,i+size));
+    const result = channels.end();
+    assert.deepEqual(result.display,[{id:'b1',kind:'text',title:'Bilan détaillé',body:reportBody}]);
+    assert.match(result.say,/Santé globale : dégradée, Core répond/);
+    assert.doesNotMatch(result.say,/<\/?state>|Benchmark|448|lots à revoir/);
+    assert.doesNotMatch(streamed.join(''),/<\/?state>|Benchmark|448|lots à revoir/);
+    assert.match(historyText(result.say,result.display,result.written),/448 sur 825/);
+    assert.equal(historyText(result.say,result.display,result.written).split(reportBody).length,2);
+  }
+});
+test('legacy report recovery is bounded and unknown internal state is not written or spoken', () => {
+  const options = {allowLegacyReport:true};
+  const blocked = parse('Réponse. <state>Private internal state and arguments</state> Fin.',options);
+  assert.equal(blocked.display.length,0);
+  assert.doesNotMatch(blocked.say,/Private|state/);
+  const nested = parse('<state>'+reportBody+'<analysis>not public</analysis></state>',options);
+  assert.equal(nested.display.length,0);
+  const partial = parse('Bilan <state>'+reportBody+'</stat',options);
+  assert.equal(partial.display[0].partial,true);
+  assert.equal(partial.display[0].body,reportBody);
+  assert.doesNotMatch(partial.say,/448|stat>/);
+  const full = parse('<state>'+reportBody+'</state>',{...options,readAloud:true});
+  assert.match(full.say,/448 sur 825/);
+  assert.doesNotMatch(full.say,/<\/?state>/);
+  const other = parse('<state>'+reportBody+'</state>');
+  assert.equal(other.display.length,0,'compatibility is enabled only on the intended voice path');
+});
