@@ -1,6 +1,7 @@
 'use strict';
 // Keep the existing ISS display policy and the read-only children's schedule.
 // Other Family destinations are selected with family_open_view.
+const { resolveView } = require('./family-display-tool');
 const fold=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[’'_-]/g,' ').replace(/[^a-z0-9 ]/g,' ').replace(/\s+/g,' ').trim();
 const NAV=/\b(?:ouvr(?:e|es|ir|ez)|montr(?:e|es|er|ez)|affich(?:e|es|er|ez)|visite|visiter|open|show|display)\b/;
 const ISS_TOPIC=/\b(?:iss|station (?:spatiale(?: internationale)?|internationale)|international space station)\b/;
@@ -42,6 +43,12 @@ function direct(text){
  const standalone=ids.length===1&&!physical&&String(text).split(/[.!?;\n]/).filter(part=>part.trim()).length<=1&&remaining.trim().split(/\s+/).filter(Boolean).every(word=>allowed.has(word));
  return {id:ids.length===1?ids[0]:null,day:/\b(?:demain|tomorrow)\b/.test(tail)?'tomorrow':'today',standalone,ambiguous:ids.length>1};
 }
+// Reuse the existing display veto at tool execution, including when a model
+// proposes the station after the speaker explicitly declined that view.
+function declinedView(text){
+ const value=fold(text);
+ return ISS_TOPIC.test(value)&&NO_ISS_DISPLAY.test(value)?'iss':null;
+}
 function resolve(text,catalog,rows=[],now=Date.now(),sessionId=null){
  let intent=direct(text),contextual=false;
  const value=fold(text);
@@ -60,13 +67,13 @@ function resolve(text,catalog,rows=[],now=Date.now(),sessionId=null){
  }
  if(!intent)return null;
  const body=intent.id+(intent.id==='kids-tasks'?' day='+intent.day:'');
- const target=intent.id&&catalog.parse(body);
- return {...intent,contextual,target:target?catalog.canonical(target):null,title:target?catalog.label(target):'',unavailable:!target};
+ const target=intent.id&&resolveView(catalog,body);
+ return {...intent,contextual,target:target?.target||null,title:target?.title||'',unavailable:!target};
 }
 // One default scene for ISS conversation; spoken answers still go through inference.
 function issDisplay(catalog){
- const target=catalog.parse('iss');
- return target?{id:'iss',standalone:false,target:catalog.canonical(target),title:catalog.label(target)}:null;
+ const target=resolveView(catalog,'iss');
+ return target?{...target,standalone:false}:null;
 }
 function issToolDisplay(text,catalog,evidence){
  if(NO_ISS_DISPLAY.test(fold(text))||evidence?.authority!=='agentx/core'||evidence.status!=='observed')return null;
@@ -78,8 +85,10 @@ function safetyText(text){
  const value=fold(text);
  return value.replace(/\bouvre\s+(?:(?:moi|nous|aussi|le|la|les|l|un|une|cette|ce)\s+)*(?:page|site|vue|ecran|iss|station spatiale|station internationale)\b/g,match=>match.replace(/^ouvre\b/,''));
 }
-async function forTurn(text,catalog,conversations,session){
- const rows=!direct(text)&&CONTEXTUAL.test(fold(text))?await conversations.listTurns({sessionId:session.sessionId,packId:session.packId,scopeId:session.scopeId},{sort:{createdAt:-1},limit:2}):[];
+async function forTurn(text,catalog,conversations,session,{companion=true,navigation}={}){
+ const directIntent=direct(text);
+ if(!companion&&!(directIntent?.standalone&&navigation?.has(directIntent.id)))return null;
+ const rows=companion&&!directIntent&&CONTEXTUAL.test(fold(text))?await conversations.listTurns({sessionId:session.sessionId,packId:session.packId,scopeId:session.scopeId},{sort:{createdAt:-1},limit:2}):[];
  const intent=resolve(text,catalog,rows,Date.now(),session.sessionId);
  return intent?.id?intent:null;
 }
@@ -95,13 +104,8 @@ function directive(intent,text='',{defaultInPolicy=false}={}){
  }
  return intent.target?'The requested family destination is '+JSON.stringify(intent.target)+'. Its catalogue label is '+JSON.stringify(intent.title)+'. Present that destination only. Do not substitute an ecosystem tour, ask for another confirmation or describe a physical action. Answer any additional requested question normally. A page proposal is not proof of loading.':'No configured family destination matches this request. Say it is unavailable and open no other page. Never substitute the ecosystem tour.';
 }
-async function ensure(intent,display,visuals,event,language='fr'){
- if(!intent?.target||display.some(row=>row.kind==='page'))return display;
- const shown=await visuals.present({id:'b'+(display.length+1),kind:'page',title:intent.title,body:intent.target},{family:true,language});
- event('show',{block:shown});return [...display,shown];
-}
-async function reply(intent,visuals,event,language='fr'){
- return {replyText:intent.target?(language==='en'?'Opening ':'J’ouvre ')+intent.title+'.':language==='en'?'That page is not available in this space.':'Cette page n’est pas disponible dans cet espace.',display:await ensure(intent,[],visuals,event,language)};
+function openingText(intent,language='fr'){
+ return intent.target?(language==='en'?'Opening ':'J’ouvre ')+intent.title+'.':language==='en'?'That page is not available in this space.':'Cette page n’est pas disponible dans cet espace.';
 }
 const hasScreenOpening=text=>safetyText(text)!==fold(text);
 // Preserve every original safety decision except the home-action word removed
@@ -113,4 +117,4 @@ function navigationSafety(text,safety,assess,{modelNavigation=false}={}){
  if(checked===fold(text)||assess(checked).flagIds.includes('home_action_requested'))return safety;
  return {...safety,flags:safety.flags.filter(flag=>flag.id!=='home_action_requested'),flagIds:safety.flagIds.filter(flag=>flag!=='home_action_requested')};
 }
-module.exports={resolve,forTurn,directive,ensure,reply,safetyText,hasScreenOpening,navigationSafety,issToolDisplay};
+module.exports={declinedView,resolve,forTurn,directive,openingText,safetyText,hasScreenOpening,navigationSafety,issToolDisplay};

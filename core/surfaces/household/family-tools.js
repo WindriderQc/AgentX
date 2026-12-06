@@ -73,6 +73,22 @@ function bindFamilyServices({ eligible, env, session, features, familyTasks, pla
   return { familyCards, captureByTool, familyInbox };
 }
 
+// Add one turn-bound display capability to the tools already granted.
+function withNavigation(navigation, tools, now = () => new Date()) {
+  if (!navigation) return tools;
+  return {
+    names: [...(tools?.names || []), displayTool.NAME],
+    definitions: [...(tools?.definitions || []), navigation.definition],
+    instructions: [tools?.instructions, displayTool.guidance].filter(Boolean).join(' '),
+    maxRounds: tools?.maxRounds || MAX_TOOL_ROUNDS,
+    maxCallsPerRound: tools?.maxCallsPerRound || MAX_CALLS_PER_ROUND,
+    execute(call, options) {
+      if (tools && call?.function?.name !== displayTool.NAME) return tools.execute(call, options);
+      return displayTool.answer(navigation, call?.function?.name, parseArguments(call?.function?.arguments), now().toISOString());
+    }
+  };
+}
+
 function familyParameters(tool) {
   const omit = FAMILY_TOOL_VIEWS[tool.name]?.omit || [];
   const schema = tool.inputSchema || { type: 'object', properties: {} };
@@ -139,23 +155,21 @@ function familyToolset(env = process.env, deps = {}) {
   }
   if (!deps.soundOnly && deps.toolDeps?.kitchenTimer && enabled('family_kitchen_timer') && !names.includes('family_kitchen_timer')) names.push('family_kitchen_timer');
   const navigation = !deps.soundOnly && enabled(displayTool.NAME) && deps.navigation;
-  if (navigation) names.push(displayTool.NAME);
   const screen = !deps.soundOnly && enabled(screenRead.NAME) && deps.screenRead;
   if (screen) names.push(screenRead.NAME);
-  if (!names.length) return null;
+  if (!names.length) return withNavigation(navigation, null, deps.now);
   const tools = TOOLS.filter(tool => names.includes(tool.name));
   const run = deps.callTool || callTool;
   const now = deps.now || (() => new Date());
   let artxSelectionAttempted = false, soundResult, timerMutation;
-  return {
+  return withNavigation(navigation, {
     names,
     maxRounds: MAX_TOOL_ROUNDS,
     maxCallsPerRound: MAX_CALLS_PER_ROUND,
-    definitions: [...tools.map(functionDefinition), ...(navigation ? [navigation.definition] : []), ...(screen ? [screen.definition] : [])],
+    definitions: [...tools.map(functionDefinition), ...(screen ? [screen.definition] : [])],
     instructions: [
       'Answer naturally from the conversation and relevant prepared context. Choose an available tool when you need more information or the speaker requests its action.',
       'Report what its receipt confirms. If it fails or covers only part of the question, say what is missing; never invent a tool result.',
-      ...(navigation ? ['For a request to open a digital view, use family_open_view rather than producing a page block, URL, image, or promise. If the desired view is not offered, explain that it is unavailable without substituting a different view.'] : []),
       'When a tool result carries a view address, you may offer it in a link show block.',
       ...(names.includes('family_tidy_session') ? ['For “on reprend le rangement” or a question about the tidying time, call family_tidy_session with action resume. Speak the current task, its next instruction and time left from the result. Core presents its reference photo. An interruption or drawing leaves the tidying session running.'] : []),
       ...(names.includes('family_kitchen_timer') ? ['The family_kitchen_timer tool is available on this turn. For a clearly requested kitchen timer action or status, call it before answering, even after a different subject or a clarification. For a short follow-up about time remaining, use the preceding timer receipt or clarify the current subject. Never say the tool is unavailable unless an actual attempt reports an error. Do not report that the timer changed without a Core receipt.'] : []),
@@ -179,10 +193,6 @@ function familyToolset(env = process.env, deps = {}) {
         const value = screen.execute(args);
         return { message: message(resultContent(value)), receipt: { tool: name, at,
           status: value.error ? 'refused' : value.status === 'unavailable' ? 'unavailable' : 'completed' } };
-      }
-      if (name === displayTool.NAME) {
-        const value = navigation.execute(args);
-        return { message: message(resultContent(value)), receipt: { tool: name, ...value, status: value.error ? 'refused' : 'completed', at } };
       }
       const omit = FAMILY_TOOL_VIEWS[name]?.omit || [];
       const allowed = Object.fromEntries(Object.entries(args).filter(([key]) => !omit.includes(key)));
@@ -230,7 +240,7 @@ function familyToolset(env = process.env, deps = {}) {
       return { message: message(content), receipt: { tool: name, status: result.isError ? 'failed' : 'completed', at,
         ...(result.isError ? { error: String(result.structuredContent?.error || 'TOOL_ERROR') } : {}) } };
     },
-  };
+  }, now);
 }
 
-module.exports = { FAMILY_ELIGIBLE_TOOLS, familyToolFields, toolEnabled, bindFamilyServices, familyToolNames, familyToolset, parseArguments, turnActivityTools };
+module.exports = { withNavigation, FAMILY_ELIGIBLE_TOOLS, familyToolFields, toolEnabled, bindFamilyServices, familyToolNames, familyToolset, parseArguments, turnActivityTools };

@@ -47,7 +47,7 @@ function loadServices(env, logger) {
 function createScreenServices({ app, env = process.env, logger, services = loadServices(env, logger) } = {}) {
   const home = configuration(env);
   const infrastructure = home && readHouseLayout(env) && readHouseEcosystem(env);
-  let signature, catalog;
+  let signature, catalog, familyCatalog;
   function current() {
     // Household registers before optional runtime bridges. Resolve their
     // validated launchers after bootstrap rather than freezing an empty list.
@@ -66,14 +66,19 @@ function createScreenServices({ app, env = process.env, logger, services = loadS
           menu.push({ id: homeDevicePage(plug.id), label: plug.label, href: '/dad/home-assistant?device=' + plug.id, mode: 'frame' });
         }
       }
-      catalog = pages.createCatalog([...menu, ...services]);
+      const registry = [...menu, ...services];
+      catalog = pages.createCatalog(registry);
+      // Project the grants onto the winning records. A duplicate service must
+      // neither substitute another frame nor make a private entry shareable.
+      familyCatalog = pages.createCatalog(catalog.entries.filter(row =>
+        ['ecosystem', 'kids-tasks'].includes(row.id) || pages.FAMILY_FRAME_IDS.includes(row.id)
+          && registry.find(source => source?.id === row.id && pages.destination(source))?.family === true));
       signature = next;
     }
     return catalog;
   }
   return Object.freeze({
-    get family() { return pages.createCatalog([...current().entries.filter(row => ['ecosystem', 'kids-tasks'].includes(row.id)),
-      ...services.filter(row => row.family === true && row.id !== 'ecosystem' && pages.FAMILY_FRAME_IDS.includes(row.id))]); },
+    get family() { current(); return familyCatalog; },
     get entries() { return current().entries; }, get PAGES() { return current().PAGES; },
     parse: value => current().parse(value), canonical: pages.canonical,
     automaticPage: text => automaticPage(text, current(), home),

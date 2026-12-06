@@ -71,14 +71,16 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
       request.spoken.consulting();
     }
   }
-  // Famille may call the Core tools the instance turned on: the model's tool
-  // calls run through Core's handlers, then the model answers from their
-  // results. Without a tool call the first reply streams as before.
-  let toolset = request.familyTools || (thinker && request.spoken.personalReads) || null;
+  // Each surface supplies its own turn-bound tools. A spoken personal
+  // consultation can also use its existing scoped reads.
+  let toolset = request.familyTools || require('./family-tools').withNavigation(request.navigation, thinker && request.spoken.personalReads);
   const receipts = [];
   const taskRequiresPrimary = request.requiresFamilyPrimary === true && backend === 'agentx' && pack.childSafe
     && session.packId === 'kidx_nestor' && session.scopeId === 'family' && request.channel === 'voice';
-  const instructions = thinker && request.spoken.personalReads ? agentxInstructions + '\nOnly the listed Core read tools are available. Base current task and calendar answers on their receipts.' : agentxInstructions;
+  const instructions = [agentxInstructions,
+    thinker && request.spoken.personalReads && 'Only the listed Core tools are available. Base current task and calendar answers on their receipts.',
+    request.navigation && !request.familyTools && toolset.instructions
+  ].filter(Boolean).join('\n');
   const conversationMessages = prepared.map(({ attachments, ...message }) => message);
   // Prepared references belong to this request, outside the system role and saved dialogue.
   const reference = [request.bulletin?.trim(), request.artxReference].filter(Boolean).join('\n\n');
