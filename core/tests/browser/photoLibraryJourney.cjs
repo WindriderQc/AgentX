@@ -54,6 +54,7 @@ const { query } = require('../../src/services/photos/photoLibraryBrowse');
     folderRestore:async input=>{assert.equal(input.group,folder.group);folderHidden=false;return {restored:true};},
     status: () => ({ configured: true }), control: async () => paused,
     library: async input => { calls.push(input); if (unavailable) throw Error('Fixture offline'); return library(input); },
+    scene:async ({sha256})=>{assert.equal(sha256,rows[0].sha256);return {state:'ready',results:structuredClone([rows[1],rows[2],rows[0]]),unavailable:0};},
     frame: async input => {
       calls.push(input); const row = rows.find(r => r.sha256 === input.sha256);
       if (writes.has(input.writeId)) return writes.get(input.writeId);
@@ -111,6 +112,16 @@ const { query } = require('../../src/services/photos/photoLibraryBrowse');
     assert.equal(await page.locator('.global-photo').count(),22);
     await page.locator('.compare-photo').first().click();
     await page.locator('#show-comparison').click(); assert.equal(await page.locator('.library-comparison figure').count(),2);
+    await page.locator('#detail-close').click();
+    await page.locator('#global-previous').click();
+    await page.waitForFunction(()=>document.querySelectorAll('.global-photo').length===60);
+    await page.getByRole('button',{name:'Même scène',exact:true}).first().click();
+    await page.locator('#detail-title').filter({hasText:'Même scène · 3 prises'}).waitFor();
+    assert.equal(await page.locator('.same-scene-comparison figure').count(),3);
+    assert.equal(await page.locator('.same-scene-comparison').evaluate(e=>getComputedStyle(e).gridTemplateColumns.split(' ').length),3);
+    assert.equal(await page.getByText('12:00:00 · Photo de départ',{exact:true}).count(),1);
+    assert.equal(await page.locator('#total-count').textContent(),'82');
+    assert(!calls.some(c=>['frame','review'].includes(c.op)));
     await page.locator('#detail-close').click();
     paused.inFlight = [{ state: 'UNKNOWN' }]; await page.locator('#refresh-library').click();
     await page.locator('#analysis-control').filter({hasText:'attend réconciliation'}).waitFor();

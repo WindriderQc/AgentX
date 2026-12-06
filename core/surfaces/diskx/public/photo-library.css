@@ -103,6 +103,11 @@ main { max-width: 1540px; padding: 28px 44px 50px; }
 .detail-navigation { border-top: 1px solid var(--line); padding-top: 16px; }
 .detail-navigation span { font-size: .8rem; color: var(--muted); }
 .library-comparison { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; }
+@media (min-width: 1050px) {
+  .same-scene-comparison { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .same-scene-comparison .detail-image { min-height: 150px; }
+  .same-scene-comparison img { height: 27dvh; }
+}
 .library-comparison figure { margin: 0; min-width: 0; }
 .library-comparison .detail-image { min-height: 220px; }
 .library-comparison img { height: 37dvh; }

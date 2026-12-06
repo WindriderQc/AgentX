@@ -114,18 +114,26 @@
       if (dialog.open && !discard()) return;
       dirty = false; opener = trigger || opener; render(row); if (!dialog.open) dialog.showModal();
     }
-    function compare(list, trigger) {
+    function compare(list, trigger, {scene = false, anchor = '', unavailable = 0} = {}) {
       if (dialog.open && !discard()) return;
       dirty = false; mode = 'compare'; opener = trigger; selected = null;
-      $('detail-mode').textContent = 'COMPARAISON'; $('detail-title').textContent = 'Prends le temps de choisir.';
-      const grid = el('div', undefined, 'library-comparison');
+      $('detail-mode').textContent = 'COMPARAISON';
+      $('detail-title').textContent = scene ? 'Même scène · '+list.length+' prises' : 'Prends le temps de choisir.';
+      const grid = el('div', undefined, 'library-comparison'+(scene ? ' same-scene-comparison' : ''));
       for (const row of list) {
         const figure = el('figure'), caption = el('figcaption');
+        if (scene) {
+          const time = row.metadata?.exif?.dateTimeOriginal?.slice(11,19);
+          caption.append(el('p',[time,row.sha256 === anchor ? 'Photo de départ' : ''].filter(Boolean).join(' · '),'photo-meta'));
+        }
         caption.append(el('p', describe(row)), el('p', 'Qualité '+row.proposal.quality+' · '+(row.frame?.selected ? 'Dans le cadre' : 'Pas encore dans le cadre')));
         const review = el('button', 'Ouvrir cette fiche'); review.addEventListener('click', () => open(row));
         caption.append(review); figure.append(image(row, 'detail-image'), caption); grid.append(figure);
       }
-      $('detail-body').replaceChildren(grid); navigation(); if (!dialog.open) dialog.showModal();
+      $('detail-body').replaceChildren();
+      if (scene) $('detail-body').append(el('p','Rapprochées par l’heure de prise de vue et la ressemblance. Aucune photo n’est masquée.' +
+        (unavailable ? ' Certains aperçus n’ont pas pu être comparés.' : ''),'scope-note'));
+      $('detail-body').append(grid); navigation(); if (!dialog.open) dialog.showModal();
     }
     return { open, compare, update: value => { configuration = value; if (dialog.open) navigation(); } };
   } };

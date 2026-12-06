@@ -98,7 +98,31 @@
       group.addEventListener('click', () => { query.group = row.similarity.groupId; query.offset = 0; load({ push: true, reset: true }); });
       copy.append(group);
     }
-    actions.append(read, compare); copy.append(frameActions, actions); box.append(copy); return box;
+    actions.append(read, compare);
+    if (row.metadata?.exif?.dateTimeOriginal) {
+      const scene = el('button', 'Même scène', 'photo-same-scene');
+      scene.type = 'button'; scene.addEventListener('click', () => sameScene(row,scene));
+      actions.append(scene);
+    }
+    copy.append(frameActions, actions); box.append(copy); return box;
+  }
+  async function sameScene(row, trigger) {
+    trigger.disabled = true;
+    const feedback = $('library-feedback');
+    feedback.textContent = 'Vérification des prises de la même scène…';
+    try {
+      const result = await call({op:'scene',sha256:row.sha256});
+      if (!trigger.isConnected) return;
+      if (result.state === 'ready' && result.results.length > 1) {
+        feedback.textContent = '';
+        if (!$('photo-detail').open) detail.compare(result.results, trigger, {scene:true, anchor:row.sha256, unavailable:result.unavailable});
+      } else feedback.textContent = result.state === 'ready'
+        ? (result.unavailable ? 'Certains aperçus sont indisponibles. Aucune autre prise n’a pu être confirmée.' : 'Aucune autre prise de la même scène repérée.')
+        : result.state === 'no-capture-time' ? 'L’heure de prise de vue n’est pas assez précise pour repérer cette scène.'
+        : 'La comparaison « Même scène » est temporairement indisponible.';
+    } catch {
+      if (trigger.isConnected) feedback.textContent = 'Impossible de vérifier la scène pour l’instant.';
+    } finally { trigger.disabled = false; }
   }
   async function quickFrame(row, selected) {
     if (saving.has(row.sha256)) return;
