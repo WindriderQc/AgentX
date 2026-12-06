@@ -16,6 +16,12 @@ For a stand-alone engineering Pipeline status request in a personal Hermes
 conversation, Core posts the four active-status counts directly in the local
 conversation. The request and result stay in Core.
 
+For a direct question about the configured model, Core reads the personal
+Hermes profile's model selection and resolves local aliases against the active
+routing snapshot. It reports the configured target or an unavailable reading
+with a local status receipt. This read starts no native run or inference.
+The provider that actually served an earlier turn belongs to that turn's receipt.
+
 This mode allows the native engine to use its own previous history and actual
 provider, including a cloud provider. A person can disclose information in
 the current message. For households that require all current input and native

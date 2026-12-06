@@ -619,6 +619,23 @@ describe('trusted runtime services', () => {
     }
   });
 
+  test('configured targets read fresh pins without probing hosts or polluting inference snapshots', async () => {
+    const pin = { model: 'model-a', contextSize: 2048 };
+    const { deps, counts } = harness({ preferences: async () => [{ hostUrl: HOST, pinnedModels: [pin] }] });
+    const { routing } = createTrustedRuntimeServices({ ...deps, getRoutingConfigVersion: () => 'router-v1' });
+    const read = () => routing.getEffectiveSnapshot({ configuredOnly: true });
+    expect((await read()).tasks.general_chat).toMatchObject({ pinAligned: true, contextSize: 2048 });
+    expect(deps.getContextInfo).not.toHaveBeenCalled();
+    expect(deps.resolveInferenceContract).not.toHaveBeenCalled();
+    expect(deps.ModelRegistry.find).not.toHaveBeenCalled();
+    const inference = await routing.getEffectiveSnapshot(LIGHT);
+    expect(inference.tasks.general_chat.inferenceContract).toBeDefined();
+    pin.contextSize = 4096;
+    expect((await read()).tasks.general_chat.contextSize).toBe(4096);
+    expect(counts.routerConfig).toBe(3);
+    expect(await routing.getEffectiveSnapshot(LIGHT)).toBe(inference);
+  });
+
   test('routing.getEffectiveSnapshot shares the snapshot unless the TTL is 0', async () => {
     const { deps } = harness();
     const services = createTrustedRuntimeServices({ ...deps, getRoutingConfigVersion: () => 'router-v1' });

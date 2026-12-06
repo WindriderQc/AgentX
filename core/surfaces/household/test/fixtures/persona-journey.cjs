@@ -5,7 +5,7 @@ const {createPersonaTurnHandler}=require('../../persona-turn');
 const {createConversationExecutor}=require('../../conversation-executor');
 const packs=require('../../packs'),prompt=require('../../persona-prompt'),records=require('../../persona-records');
 const RUN_ID='resp_33333333-3333-4333-8333-333333333333';
-function harness({ packId, backend, response = 'Réponse synthétique.', conversationImages, settle, sounds, screenPages, validClientTurnId = () => false, conversationEnv = {}, artx = null, ambient = null, hermesClient, continuityExecute, failContext, visuals = null, familyTasks, plants, preferencesFor, kitchenTimer, tidySession, conversationStore }) {
+function harness({ packId, backend, response = 'Réponse synthétique.', conversationImages, settle, sounds, screenPages, validClientTurnId = () => false, conversationEnv = {}, artx = null, ambient = null, hermesClient, routing, continuityExecute, failContext, visuals = null, familyTasks, plants, preferencesFor, kitchenTimer, tidySession, conversationStore }) {
   const pack = packs.packById(packId);
   const session = { sessionId: 'synthetic-session', status: 'active', packId, modeId: pack.defaultMode, scopeId: pack.defaultScopeId,
     backend, agentId: pack.childSafe ? 'family' : 'main', turnCount: 0,
@@ -28,7 +28,7 @@ function harness({ packId, backend, response = 'Réponse synthétique.', convers
     }
   };
   const executeConversation = createConversationExecutor({
-    hermesClient, env: conversationEnv,
+    hermesClient, routing, env: conversationEnv,
     inference: { conversation: continuityExecute, execute: async body => {
       sent.push({ prefix: body.messages[0].content, messages: body.messages, request: body.messages.at(-1).content, taskType: body.taskType, tools: body.tools });
       const reply = typeof response === 'function' ? await response(body) : response;

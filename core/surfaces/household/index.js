@@ -223,7 +223,7 @@ function register(api) {
   const publicRoot = path.join(extensionRoot, 'public');
   const personas = express.Router();
   const screenPages = require('./screen-services').registerScreenServices({ app, router: personas, env: conversationEnv, logger, envelope });
-  const executeConversation = createConversationExecutor({ agentClient, conversations, inference: runtimeServices.inference, consumerContract: HOUSEHOLD_CONSUMER_CONTRACT, env: conversationEnv, personalRecaps, screenPages });
+  const executeConversation = createConversationExecutor({ agentClient, conversations, routing: runtimeServices.routing, inference: runtimeServices.inference, consumerContract: HOUSEHOLD_CONSUMER_CONTRACT, env: conversationEnv, personalRecaps, screenPages });
   const presentationCompanion = require('./presentation-companion').registerPresentationCompanion({ router: personas,
     conversations, memory: ownerMemory, inference: runtimeServices.inference, catalog: screenPages, consumerContract: HOUSEHOLD_CONSUMER_CONTRACT,
     env: conversationEnv, envelope, fail });

@@ -144,7 +144,7 @@ async function buildEffectiveRoutingSnapshot(deps, options = {}) {
       ? buildRoleTaskSnapshot(taskType, task.role, routerConfig.topology?.resolutions?.[taskType],
         routerConfig, preferencesByHost, deps.modelsMatch)
       : buildTaskSnapshot(taskType, task, routerConfig, preferencesByHost, deps.modelsMatch);
-    if (resolved.model) {
+    if (resolved.model && !options.configuredOnly) {
       try {
         await resolveTaskEvidence(deps, resolved, options);
       } catch (error) {
@@ -161,7 +161,7 @@ async function buildEffectiveRoutingSnapshot(deps, options = {}) {
   if (principal) {
     principalTopology = buildRoleTaskSnapshot('daily_operator', principal.role, principal,
       routerConfig, preferencesByHost, deps.modelsMatch);
-    if (principalTopology.model) {
+    if (principalTopology.model && !options.configuredOnly) {
       try {
         await resolveTaskEvidence(deps, principalTopology, options);
       } catch (error) {
@@ -172,7 +172,7 @@ async function buildEffectiveRoutingSnapshot(deps, options = {}) {
   }
 
   let catalog = [];
-  if (options.includeCatalog !== false) {
+  if (!options.configuredOnly && options.includeCatalog !== false) {
     try {
       catalog = await readActiveCatalog(deps);
     } catch (error) {
