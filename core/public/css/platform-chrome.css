@@ -3,15 +3,15 @@
 .agentx-confirm-dialog {
   width: min(560px, calc(100vw - 32px));
   padding: 0;
-  color: #e5edf7;
-  background: #111827;
+  color: #f3f0e9;
+  background: #1d1f16;
   border: 1px solid rgba(248, 113, 113, 0.5);
   border-radius: 14px;
   box-shadow: 0 28px 90px rgba(0, 0, 0, 0.62);
 }
 
 .agentx-confirm-dialog::backdrop {
-  background: rgba(2, 6, 23, 0.78);
+  background: rgba(13, 14, 9, 0.78);
   backdrop-filter: blur(4px);
 }
 
@@ -35,11 +35,11 @@
 
 .agentx-confirm-copy { min-width: 0; }
 .agentx-confirm-copy h2 { margin: 2px 0 8px; font-size: 1.22rem; }
-.agentx-confirm-copy p { margin: 0 0 12px; color: #bac6d6; line-height: 1.5; }
+.agentx-confirm-copy p { margin: 0 0 12px; color: #d3cdbe; line-height: 1.5; }
 .agentx-confirm-copy .agentx-confirm-kicker { margin: 0; color: #fca5a5; font-size: 0.72rem; font-weight: 800; letter-spacing: 0.11em; text-transform: uppercase; }
 .agentx-confirm-copy code { overflow-wrap: anywhere; color: #fff; }
 .agentx-confirm-copy label { display: block; margin-bottom: 6px; font-size: 0.82rem; font-weight: 700; }
-.agentx-confirm-copy input { box-sizing: border-box; width: 100%; padding: 10px 12px; color: #f8fafc; background: #080f1c; border: 1px solid #64748b; border-radius: 8px; font: inherit; }
+.agentx-confirm-copy input { box-sizing: border-box; width: 100%; padding: 10px 12px; color: #fcfbf9; background: #13140e; border: 1px solid #83806c; border-radius: 8px; font: inherit; }
 .agentx-confirm-copy input:focus-visible { outline: 3px solid #7cf0ff; outline-offset: 2px; }
 .agentx-confirm-copy .agentx-confirm-error { min-height: 1.4em; margin: 6px 0 0; color: #fca5a5; font-size: 0.82rem; }
 .agentx-confirm-actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; gap: 10px; margin-top: 4px; }
@@ -60,7 +60,7 @@
   padding: 10px 14px;
   border: 2px solid #7cf0ff;
   border-radius: 8px;
-  background: #07111f;
+  background: #14150e;
   color: #fff;
   font: 750 14px/1.2 system-ui, sans-serif;
   text-decoration: none;
@@ -90,8 +90,8 @@
   position: relative;
   /* Keep the sticky chrome opaque. A translucent backdrop blur forces Chromium
      to re-composite the page behind the nav during full-page capture. */
-  background: linear-gradient(180deg, #161b26, #0a0e16);
-  border-bottom: 1px solid rgba(148, 163, 184, 0.12);
+  background: linear-gradient(180deg, #1e1f19, #10110d);
+  border-bottom: 1px solid rgba(180, 172, 153, 0.12);
   box-shadow: 0 12px 36px rgba(0, 0, 0, 0.22);
   box-sizing: border-box;
   height: 58px;
@@ -157,7 +157,7 @@
   align-items: center;
   gap: 8px;
   padding: 7px 10px;
-  color: #9aa8bb;
+  color: #b7b09e;
   text-decoration: none;
   border-radius: 8px;
   transition: all var(--transition-normal, 0.2s ease);
@@ -173,9 +173,9 @@
 
 .nav-link:hover,
 .nav-item:hover > .nav-link {
-  color: #f7fbff;
+  color: #fcfcfa;
   background: rgba(255,255,255,0.045);
-  border-color: rgba(148, 163, 184, 0.12);
+  border-color: rgba(180, 172, 153, 0.12);
 }
 
 #nav-container :where(a, button):focus-visible {
@@ -214,8 +214,8 @@
   left: 0;
   background:
     linear-gradient(180deg, rgba(255,255,255,0.035), transparent),
-    rgba(15, 20, 31, 0.98);
-  border: 1px solid rgba(148, 163, 184, 0.16);
+    rgba(24, 25, 18, 0.98);
+  border: 1px solid rgba(180, 172, 153, 0.16);
   border-radius: 10px;
   box-shadow: 0 18px 52px rgba(0,0,0,0.48);
   min-width: 214px;
@@ -260,7 +260,7 @@
   align-items: center;
   gap: 10px;
   padding: 9px 10px;
-  color: #cbd5e1;
+  color: #dedace;
   text-decoration: none;
   border-radius: 7px;
   transition: all var(--transition-normal, 0.2s ease);
@@ -294,7 +294,7 @@
   font-weight: 600;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: #585f73;
+  color: #6e6b5d;
   border-top: 1px solid var(--border, rgba(255,255,255,0.06));
   margin-top: 4px;
 }
@@ -309,7 +309,7 @@
   font-weight: 750;
   letter-spacing: 0.05em;
   text-transform: uppercase;
-  color: #c9d4e5;
+  color: #e2dccc;
   margin-left: 12px;
   padding: 3px 8px;
   border: 1px solid rgba(124, 240, 255, 0.2);
@@ -330,7 +330,7 @@
   padding: 7px 11px;
   border: 1px solid rgba(103, 232, 249, 0.28);
   border-radius: 999px;
-  background: rgba(8, 18, 30, 0.92);
+  background: rgba(20, 21, 14, 0.92);
   color: #67e8f9;
   font: 700 0.72rem/1 system-ui, sans-serif;
   letter-spacing: 0.08em;
@@ -499,7 +499,7 @@ body[data-agentx-profile="demo"] #nav-container .nav-brand {
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--muted, #93a0b5);
+  color: var(--muted, #b1aa97);
   border: 1px solid var(--panel-border, rgba(255,255,255,0.14));
   vertical-align: middle;
 }

@@ -1,37 +1,37 @@
 /* Autonomy controls and task evidence share the Pipeline's existing chrome. */
-#pipelineCodingAutonomy { margin: 18px 0; color: #dbe3f4; font-size: .88rem; line-height: 1.5; }
-#pipelineCodingAutonomy .pipeline-panel-header h3 { margin: 6px 0; color: #f1f5f9; font-size: 1.05rem; }
+#pipelineCodingAutonomy { margin: 18px 0; color: #efebe0; font-size: .88rem; line-height: 1.5; }
+#pipelineCodingAutonomy .pipeline-panel-header h3 { margin: 6px 0; color: #f8f6f2; font-size: 1.05rem; }
 #pipelineCodingAutonomy a { color: #a5f3fc; text-decoration: underline; text-underline-offset: 3px; }
 .pipeline-autonomy-body { padding: 18px 20px; }
-#codingAutonomyStatus { margin: 0 0 16px; padding: 12px; border-left: 3px solid #64748b; border-radius: 0 8px 8px 0; background: rgba(148,163,184,.07); color: #dbe3f4; overflow-wrap: anywhere; }
-.pipeline-autonomy-confirm { display: flex; align-items: center; gap: 10px; width: fit-content; max-width: 100%; color: #cbd5e1; cursor: pointer; }
+#codingAutonomyStatus { margin: 0 0 16px; padding: 12px; border-left: 3px solid #83806c; border-radius: 0 8px 8px 0; background: rgba(180,172,153,.07); color: #efebe0; overflow-wrap: anywhere; }
+.pipeline-autonomy-confirm { display: flex; align-items: center; gap: 10px; width: fit-content; max-width: 100%; color: #dedace; cursor: pointer; }
 #pipelineCodingAutonomy input[type="checkbox"], #codingAutonomyArchiveTasks input[type="checkbox"] { flex: 0 0 auto; width: 18px; height: 18px; margin: 0; accent-color: #67e8f9; }
 .pipeline-autonomy-actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0 10px; }
 #pipelineCodingAutonomy [data-autonomy-switch="false"] { border-color: rgba(251,191,36,.35); color: #fde68a; }
 .pipeline-autonomy-body > .pipeline-subtle { max-width: 100ch; line-height: 1.5; }
-:is(#pipelineCodingAutonomy, #codingAutonomyArchiveTasks) details { margin: 14px 0; border: 1px solid rgba(148,163,184,.2); border-radius: 10px; background: rgba(15,23,42,.3); }
-:is(#pipelineCodingAutonomy, #codingAutonomyArchiveTasks) summary { padding: 12px 14px; color: #cbd5e1; font-weight: 600; cursor: pointer; }
-:is(#pipelineCodingAutonomy, #codingAutonomyArchiveTasks) details[open] > summary { border-bottom: 1px solid rgba(148,163,184,.15); }
+:is(#pipelineCodingAutonomy, #codingAutonomyArchiveTasks) details { margin: 14px 0; border: 1px solid rgba(180,172,153,.2); border-radius: 10px; background: rgba(30,32,21,.3); }
+:is(#pipelineCodingAutonomy, #codingAutonomyArchiveTasks) summary { padding: 12px 14px; color: #dedace; font-weight: 600; cursor: pointer; }
+:is(#pipelineCodingAutonomy, #codingAutonomyArchiveTasks) details[open] > summary { border-bottom: 1px solid rgba(180,172,153,.15); }
 :is(#pipelineCodingAutonomy, #codingAutonomyArchiveTasks) details > :not(summary) { margin: 14px; }
-:is(#pipelineCodingAutonomy, #codingAutonomyArchiveTasks) fieldset { min-width: 0; margin: 0 0 20px; padding: 14px; border: 1px solid rgba(148,163,184,.2); border-radius: 9px; }
-:is(#pipelineCodingAutonomy, #codingAutonomyArchiveTasks) legend { padding: 0 6px; color: #e2e8f0; font-weight: 600; }
+:is(#pipelineCodingAutonomy, #codingAutonomyArchiveTasks) fieldset { min-width: 0; margin: 0 0 20px; padding: 14px; border: 1px solid rgba(180,172,153,.2); border-radius: 9px; }
+:is(#pipelineCodingAutonomy, #codingAutonomyArchiveTasks) legend { padding: 0 6px; color: #eeebe4; font-weight: 600; }
 :is(#pipelineCodingAutonomy, #codingAutonomyArchiveTasks) form p { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin: 0 0 12px; }
-:is(#pipelineCodingAutonomy, #codingAutonomyArchiveTasks) form label { display: grid; flex: 1 1 220px; gap: 6px; margin-bottom: 10px; color: #cbd5e1; font-size: .82rem; font-weight: 600; }
+:is(#pipelineCodingAutonomy, #codingAutonomyArchiveTasks) form label { display: grid; flex: 1 1 220px; gap: 6px; margin-bottom: 10px; color: #dedace; font-size: .82rem; font-weight: 600; }
 :is(#pipelineCodingAutonomy, #codingAutonomyArchiveTasks) form label:has(input[type="checkbox"]) { display: flex; flex-direction: row-reverse; justify-content: flex-end; align-items: center; gap: 9px; }
-:is(#pipelineCodingAutonomy, #codingAutonomyArchiveTasks) input:not([type="checkbox"]), :is(#pipelineCodingAutonomy, #codingAutonomyArchiveTasks) select, :is(#pipelineCodingAutonomy, #codingAutonomyArchiveTasks) textarea { box-sizing: border-box; width: 100%; min-height: 44px; padding: 9px 10px; border: 1px solid rgba(148,163,184,.35); border-radius: 8px; background: #111827; color: #eef2ff; font: inherit; font-weight: 400; }
+:is(#pipelineCodingAutonomy, #codingAutonomyArchiveTasks) input:not([type="checkbox"]), :is(#pipelineCodingAutonomy, #codingAutonomyArchiveTasks) select, :is(#pipelineCodingAutonomy, #codingAutonomyArchiveTasks) textarea { box-sizing: border-box; width: 100%; min-height: 44px; padding: 9px 10px; border: 1px solid rgba(180,172,153,.35); border-radius: 8px; background: #1d1f16; color: #f9f8f4; font: inherit; font-weight: 400; }
 :is(#pipelineCodingAutonomy, #codingAutonomyArchiveTasks) textarea { min-height: 100px; resize: vertical; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-.pipeline-autonomy-tasks-title { margin: 20px 0 12px; color: #e2e8f0; font-size: .9rem; }
-.pipeline-autonomy-empty { margin: 0; padding: 12px 0; color: #9fb0c7; }
+.pipeline-autonomy-tasks-title { margin: 20px 0 12px; color: #eeebe4; font-size: .9rem; }
+.pipeline-autonomy-empty { margin: 0; padding: 12px 0; color: #c2baa4; }
 .pipeline-autonomy-history-link { display: inline-block; margin-top: 14px; font-size: .82rem; }
 #codingAutonomyTasks, #codingAutonomyArchiveTasks { display: grid; gap: 12px; }
 #codingAutonomyArchiveTasks { margin-top: 16px; }
-:is(#codingAutonomyTasks, #codingAutonomyArchiveTasks) > article { min-width: 0; padding: 16px; border: 1px solid rgba(148,163,184,.2); border-radius: 10px; background: rgba(15,23,42,.35); }
-:is(#codingAutonomyTasks, #codingAutonomyArchiveTasks) h3 { margin: 0 0 10px; color: #f1f5f9; font-size: .98rem; overflow-wrap: anywhere; }
-:is(#codingAutonomyTasks, #codingAutonomyArchiveTasks) article > p { margin: 0 0 8px; color: #aab8ca; font-size: .83rem; overflow-wrap: anywhere; }
-:is(#codingAutonomyTasks, #codingAutonomyArchiveTasks) article > p:first-of-type { color: #d5ddff; font-weight: 600; }
+:is(#codingAutonomyTasks, #codingAutonomyArchiveTasks) > article { min-width: 0; padding: 16px; border: 1px solid rgba(180,172,153,.2); border-radius: 10px; background: rgba(30,32,21,.35); }
+:is(#codingAutonomyTasks, #codingAutonomyArchiveTasks) h3 { margin: 0 0 10px; color: #f8f6f2; font-size: .98rem; overflow-wrap: anywhere; }
+:is(#codingAutonomyTasks, #codingAutonomyArchiveTasks) article > p { margin: 0 0 8px; color: #c6c0ae; font-size: .83rem; overflow-wrap: anywhere; }
+:is(#codingAutonomyTasks, #codingAutonomyArchiveTasks) article > p:first-of-type { color: #f0ede4; font-weight: 600; }
 :is(#codingAutonomyTasks, #codingAutonomyArchiveTasks) a { color: #a5f3fc; text-decoration: underline; text-underline-offset: 3px; }
 :is(#codingAutonomyTasks, #codingAutonomyArchiveTasks) article > .pipeline-btn, :is(#codingAutonomyTasks, #codingAutonomyArchiveTasks) form .pipeline-btn { margin: 8px 8px 4px 0; min-height: 44px; white-space: normal; }
-:is(#codingAutonomyTasks, #codingAutonomyArchiveTasks) details p { color: #aab8ca; font-size: .78rem; overflow-wrap: anywhere; }
+:is(#codingAutonomyTasks, #codingAutonomyArchiveTasks) details p { color: #c6c0ae; font-size: .78rem; overflow-wrap: anywhere; }
 #codingAutonomyArchiveControls .pipeline-btn { text-align: left; white-space: normal; min-height: 44px; }
 @media (max-width: 640px) {
   .pipeline-autonomy-body { padding: 14px; }
@@ -40,6 +40,6 @@
 }
 
 /* Automatic continuation of private reports (#835) */
-.pipeline-report-continuation { display: grid; gap: 8px; margin: 14px 0; padding: 12px 14px; border: 1px solid var(--border-color, rgba(148, 163, 184, 0.22)); border-radius: 10px; }
+.pipeline-report-continuation { display: grid; gap: 8px; margin: 14px 0; padding: 12px 14px; border: 1px solid var(--border-color, rgba(180, 172, 153, 0.22)); border-radius: 10px; }
 .pipeline-report-continuation h4 { margin: 0; }
 .pipeline-report-continuation p { margin: 0; }

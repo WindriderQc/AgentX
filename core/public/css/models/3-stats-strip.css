@@ -18,7 +18,7 @@
     text-align: left;
     font: inherit;
     color: var(--text);
-    background: linear-gradient(160deg, rgba(255,255,255,0.035), rgba(18,23,38,0.6) 55%);
+    background: linear-gradient(160deg, rgba(255,255,255,0.035), rgba(27, 28, 20,0.6) 55%);
     border: 1px solid rgba(255,255,255,0.08);
     border-radius: 14px;
     transition: border-color 0.2s, transform 0.2s, box-shadow 0.2s;
@@ -57,7 +57,7 @@
     font-size: 13px;
 }
 .icon-box.blue   { background: rgba(124,240,255,0.15); color: var(--accent); }
-.icon-box.purple { background: rgba(238,176,255,0.15); color: var(--accent-2); }
+.icon-box.purple { background: rgba(227, 201, 154,0.15); color: var(--accent-2); }
 .icon-box.orange { background: rgba(251,146,60,0.15);  color: #fb923c; }
 .icon-box.cyan   { background: var(--accent-bg);       color: var(--accent); }
 
@@ -80,7 +80,7 @@
     font-size: 11px; font-weight: 600;
     background: rgba(124,240,255,0.12); color: var(--accent);
 }
-.strip-chip.is-muted { background: rgba(148,163,184,0.12); color: var(--muted); }
+.strip-chip.is-muted { background: rgba(180,172,153,0.12); color: var(--muted); }
 .strip-chip i { font-size: 9px; }
 
 .strip-status {
@@ -117,7 +117,7 @@
     background: rgba(255,255,255,0.04);
     border: 1px solid rgba(255,255,255,0.06);
 }
-.strip-host i { width: 7px; height: 7px; border-radius: 50%; background: #94a3b8; }
+.strip-host i { width: 7px; height: 7px; border-radius: 50%; background: #b4ac99; }
 .strip-host.is-online i  { background: #22c55e; box-shadow: 0 0 6px rgba(34,197,94,0.6); }
 .strip-host.is-offline i { background: #ef4444; }
 .strip-host.is-offline   { opacity: 0.65; }

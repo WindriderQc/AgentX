@@ -1,18 +1,14 @@
 .image-studio {
   --studio-accent:#a8e6d3;
-  --studio-border:#2b3947;
-  --studio-muted:#9babb9;
+  --studio-border:#393b30;
+  --studio-muted:#b5af9f;
   max-width:1400px;
   margin:0 auto;
   padding:44px 32px 80px;
-  color:var(--text-primary,#e7edf4);
+  color:var(--text-primary,#f2f0e9);
   font-family:var(--font-body,inherit)
 }
 .studio-header {
-  display:flex;
-  align-items:center;
-  justify-content:space-between;
-  gap:32px;
   margin-bottom:32px
 }
 .image-eyebrow,.panel-step {
@@ -22,18 +18,6 @@
   color:var(--studio-accent);
   margin:0 0 10px
 }
-.image-studio h1 {
-  font-size:clamp(30px,4vw,48px);
-  line-height:1.12;
-  letter-spacing:-.045em;
-  margin:0 0 12px
-}
-.studio-header>div>p:last-child {
-  color:var(--studio-muted);
-  line-height:1.6;
-  font-size:15px;
-  margin:0
-}
 .studio-host {
   display:flex;
   align-items:flex-start;
@@ -41,7 +25,7 @@
   padding:16px 20px;
   border:1px solid var(--studio-border);
   border-radius:14px;
-  background:#14222c;
+  background:#212319;
   min-width:240px;
   max-width:380px
 }
@@ -80,7 +64,7 @@
   align-items:start
 }
 .image-compose,.image-result {
-  background:#141d27;
+  background:#1e1f18;
   border:1px solid var(--studio-border);
   border-radius:20px;
   padding:26px;
@@ -122,9 +106,9 @@
 .image-compose textarea,.image-compose select,.image-compose input[type=number],.library-search input {
   width:100%;
   box-sizing:border-box;
-  color:#eef5fa;
-  background:#0d151e;
-  border:1px solid #344453;
+  color:#f7f6f1;
+  background:#161811;
+  border:1px solid #434639;
   border-radius:10px;
   padding:12px;
   font:inherit;
@@ -158,7 +142,7 @@
 }
 .recipe-summary {
   border:1px solid #355149;
-  background:linear-gradient(125deg,#1b302e,#17222c);
+  background:linear-gradient(125deg,#1b302e,#22241b);
   border-radius:12px;
   padding:16px;
   margin-bottom:10px
@@ -200,7 +184,7 @@
 .image-studio summary {
   font-size:12px;
   cursor:pointer;
-  color:#b5c8d2;
+  color:#cec9b9;
   line-height:1.5
 }
 .image-studio details[open]>summary {
@@ -214,7 +198,7 @@
   grid-template-columns:minmax(105px,.6fr) minmax(0,1.4fr);
   gap:10px;
   padding:7px 0;
-  border-bottom:1px solid #24323e;
+  border-bottom:1px solid #313329;
   font-size:12px;
   line-height:1.6
 }
@@ -224,7 +208,7 @@
 .image-studio dd {
   margin:0;
   overflow-wrap:anywhere;
-  color:#e0eaf0
+  color:#eeebe2
 }
 .seed-settings {
   padding:12px 0 16px;
@@ -246,9 +230,9 @@
   color:var(--studio-muted)
 }
 .image-compose input[type=file]::file-selector-button {
-  background:#1f2e3b;
-  border:1px solid #405365;
-  color:#dce8ee;
+  background:#2e3025;
+  border:1px solid #5e5b47;
+  color:#ece8de;
   padding:9px 12px;
   border-radius:8px;
   font:inherit;
@@ -261,9 +245,9 @@
   justify-content:center;
   gap:8px;
   text-decoration:none;
-  background:#1b2935;
-  color:#d4e2eb;
-  border:1px solid #3a4f60;
+  background:#292b20;
+  color:#e8e4d7;
+  border:1px solid #585542;
   border-radius:9px;
   padding:10px 12px;
   font:inherit;
@@ -281,15 +265,15 @@
   cursor:not-allowed
 }
 .quiet-button:hover:not(:disabled) {
-  background:#253847;
-  border-color:#688295
+  background:#37392c;
+  border-color:#8c8871
 }
 .draft-source {
   font-size:12px;
-  color:#c8d9e7;
+  color:#e3ddcc;
   line-height:1.65;
   border-left:2px solid #9aaaf0;
-  background:#222c41;
+  background:#323528;
   padding:12px;
   border-radius:0 8px 8px 0;
   margin:0 0 20px
@@ -381,7 +365,7 @@
 }
 #image-status {
   font-size:12px;
-  color:#bfcbd7;
+  color:#d4cfc2;
   line-height:1.65;
   margin:0
 }
@@ -395,8 +379,8 @@
 }
 #image-stages li {
   font-size:10px;
-  color:#8395a5;
-  border-top:3px solid #31414f;
+  color:#a19a87;
+  border-top:3px solid #404236;
   padding-top:8px;
   overflow-wrap:anywhere
 }
@@ -431,9 +415,9 @@
   font-size:9px;
   letter-spacing:.07em;
   white-space:nowrap;
-  color:#c7d4eb;
-  background:#283349;
-  border:1px solid #41516b;
+  color:#e4dece;
+  background:#393c2f;
+  border:1px solid #635f49;
   padding:6px 8px;
   border-radius:6px
 }
@@ -445,9 +429,9 @@
   align-items:center;
   justify-content:center;
   border-radius:12px;
-  border:1px solid #283947;
+  border:1px solid #383a2e;
   overflow:hidden;
-  background:radial-gradient(ellipse at 50% 45%,#20313f,#0d151e);
+  background:radial-gradient(ellipse at 50% 45%,#303327,#161811);
   min-height:300px
 }
 .image-canvas img {
@@ -459,7 +443,7 @@
 }
 #image-placeholder {
   text-align:center;
-  color:#93a6b5;
+  color:#b1aa97;
   padding:60px 20px
 }
 #image-placeholder>span {
@@ -507,12 +491,12 @@
 }
 #image-saved-prompt {
   white-space:pre-wrap;
-  color:#b8c9d3;
+  color:#d0cabb;
   font-size:12px;
   line-height:1.7;
   padding:14px;
-  background:#0d151e;
-  border:1px solid #293846;
+  background:#161811;
+  border:1px solid #383a2e;
   border-radius:9px
 }
 .image-history {
@@ -555,12 +539,12 @@
 }
 #image-gallery button {
   display:block;
-  background:#141d27;
+  background:#1e1f18;
   border:1px solid var(--studio-border);
   border-radius:13px;
   overflow:hidden;
   padding:0;
-  color:#bbc7d3;
+  color:#d0cbbe;
   text-align:left;
   cursor:pointer;
   transition:border-color .15s,transform .15s
@@ -578,7 +562,7 @@
   width:100%;
   aspect-ratio:1;
   object-fit:cover;
-  background:#0d151e
+  background:#161811
 }
 .gallery-caption {
   display:flex;
@@ -588,13 +572,13 @@
 }
 .gallery-caption strong {
   font-size:12px;
-  color:#d9e6ee;
+  color:#ebe7dc;
   font-weight:500;
   line-height:1.4
 }
 .gallery-caption span {
   font-size:10px;
-  color:#9cafbd;
+  color:#b9b2a0;
   line-height:1.5
 }
 .gallery-caption .gallery-open {
@@ -611,9 +595,6 @@
   display:none!important
 }
 @media(max-width:1050px) {
-  .studio-header {
-    align-items:flex-start
-  }
   .studio-host {
     min-width:190px;
     max-width:270px
@@ -637,10 +618,6 @@
   }
 }
 @media(max-width:760px) {
-  .studio-header {
-    flex-direction:column;
-    gap:20px
-  }
   .studio-host {
     box-sizing:border-box;
     max-width:none;
@@ -747,7 +724,6 @@
 .brief-plan-instruction { margin:12px 0; }
 .brief-plan-instruction label { margin-top:12px; }
 .brief-plan-instruction textarea { min-height:80px; margin-bottom:0; }
-.studio-header > div:first-child { min-width:0; max-width:100%; }
 .image-studio .studio-guide-link { white-space:normal; }
 #image-render-prompt { white-space:pre-wrap; overflow-wrap:anywhere; max-height:250px; overflow:auto; font:12px/1.6 ui-monospace,monospace; }
 .recipe-description .studio-host { min-width:0; max-width:none; margin-top:14px; }

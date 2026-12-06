@@ -1,4 +1,4 @@
-.nestor-idle-photos { position: fixed; inset: 0; z-index: 1000; background: #05080c; }
+.nestor-idle-photos { position: fixed; inset: 0; z-index: 1000; background: #090907; }
 .nestor-idle-photos[hidden] { display: none; }
 /* An opaque overlay does not make the face non-intersecting. Removing its layout
    lets GraphysX's existing visibility observer suspend the hidden 3D rendering. */
@@ -12,8 +12,8 @@ body:has(.nestor-idle-photos:not([hidden])) :is(.avatar-scene-brain, .nestor-fra
   background: linear-gradient(to top, rgb(0 0 0 / .8), rgb(0 0 0 / .6) 65%, transparent);
   opacity: 0; visibility: hidden; transition: opacity .3s ease, visibility 0s linear .3s; }
 .nestor-idle-photos[data-controls] > nav { opacity: 1; visibility: visible; transition: opacity .3s ease; }
-.nestor-idle-photos > nav > p { flex-basis: 100%; margin: 0; text-align: center; font-size: .85rem; color: #d3e0e8; }
-.nestor-idle-photos button { min-height: 44px; color: #fff; background: #182a38; border: 1px solid #71838f; }
+.nestor-idle-photos > nav > p { flex-basis: 100%; margin: 0; text-align: center; font-size: .85rem; color: #e5e1d6; }
+.nestor-idle-photos button { min-height: 44px; color: #fff; background: #292c1f; border: 1px solid #8b8575; }
 @media (prefers-reduced-motion: reduce) {
   .nestor-idle-photos { scroll-behavior: auto; }
   .nestor-idle-photos > nav, .nestor-idle-photos[data-controls] > nav { transition: none; }

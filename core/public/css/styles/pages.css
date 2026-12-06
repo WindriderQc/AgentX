@@ -123,7 +123,7 @@
 }
 
 .wf-status.active { background: rgba(34,197,94,0.2); color: #22c55e; }
-.wf-status.inactive { background: rgba(148,163,184,0.2); color: #94a3b8; }
+.wf-status.inactive { background: rgba(180,172,153,0.2); color: #b4ac99; }
 
 .workflow-details {
   background: var(--panel);
@@ -194,7 +194,7 @@
 .form-group textarea {
   width: 100%;
   padding: 10px 12px;
-  background: rgba(15,23,42,0.6);
+  background: rgba(30,32,21,0.6);
   border: 1px solid var(--panel-border);
   border-radius: 6px;
   color: var(--text);
@@ -208,7 +208,7 @@
 }
 
 .event-log {
-  background: rgba(15,23,42,0.6);
+  background: rgba(30,32,21,0.6);
   border: 1px solid var(--panel-border);
   border-radius: 8px;
   padding: 16px;
@@ -228,7 +228,7 @@
   padding: 8px;
   margin-bottom: 6px;
   background: rgba(255,255,255,0.02);
-  border: 1px solid rgba(148,163,184,0.1);
+  border: 1px solid rgba(180,172,153,0.1);
   border-radius: 6px;
   cursor: pointer;
 }
@@ -282,7 +282,7 @@
   margin: 0;
   font-family: 'Monaco', monospace;
   font-size: 11px;
-  color: #94a3b8;
+  color: #b4ac99;
   white-space: pre-wrap;
   word-break: break-all;
   background: rgba(0,0,0,0.3);
@@ -557,7 +557,7 @@
     padding: 0.25rem 0.6rem;
     border-radius: 20px;
     background: rgba(255, 255, 255, 0.05);
-    color: #cbd5e1;
+    color: #dedace;
     border: 1px solid rgba(255, 255, 255, 0.05);
 }
 
@@ -669,7 +669,7 @@
 
 /* --- Unified Model Catalog Styles --- */
 .model-card {
-    background: rgba(18, 23, 38, 0.6);
+    background: rgba(27, 28, 20, 0.6);
     border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: 16px;
     padding: 0;
@@ -696,7 +696,7 @@
 .action-menu {
     position: absolute; top: 100%; right: 0;
     min-width: 140px;
-    background: #1e293b;
+    background: #2d3024;
     border: 1px solid rgba(255,255,255,0.1);
     border-radius: 8px;
     box-shadow: 0 10px 15px rgba(0,0,0,0.3);
@@ -708,7 +708,7 @@
 .menu-item {
     display: flex; align-items: center; gap: 10px;
     width: 100%; padding: 10px 16px;
-    background: none; border: none; color: #cbd5e1;
+    background: none; border: none; color: #dedace;
     font-size: 0.85rem; text-align: left; cursor: pointer;
     transition: background 0.2s;
 }
@@ -733,14 +733,14 @@
     flex: 1;
 }
 .comp-header, .comp-cell {
-    background: #0f172a; /* Darker than modal */
+    background: #1e2015; /* Darker than modal */
     padding: 1rem;
     display: flex; align-items: center; justify-content: center;
     text-align: center;
     min-width: 0;
     overflow-wrap: break-word;
 }
-.comp-header { font-weight: bold; color: var(--muted); background: #1e293b;}
+.comp-header { font-weight: bold; color: var(--muted); background: #2d3024;}
 
 /* Tabs */
 .tab-nav { margin-bottom: 20px; }
@@ -759,9 +759,9 @@
   align-items: center;
   gap: 5px;
   max-width: 100%;
-  border: 1px solid rgba(148, 163, 184, 0.28);
+  border: 1px solid rgba(180, 172, 153, 0.28);
   border-radius: 6px;
-  background: rgba(148, 163, 184, 0.12);
+  background: rgba(180, 172, 153, 0.12);
   color: var(--muted);
   font-size: 0.72rem;
   line-height: 1.2;

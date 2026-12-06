@@ -17,7 +17,7 @@ html {
 body {
   /* One page-sized gradient keeps the visual depth without making full-page
      captures rasterize multiple viewport-scale radial layers. */
-  background: linear-gradient(180deg, #080b12 0%, #090d15 46%, #070a10 100%);
+  background: linear-gradient(180deg, #0d0e0a 0%, #10100c 46%, #0c0d09 100%);
   color:        var(--r-text);
   font-family:  var(--r-font);
   overflow-x:   hidden;
@@ -30,11 +30,11 @@ body {
   position: sticky;
   top: 0;
   z-index: 100;
-  background: linear-gradient(180deg, rgba(12, 18, 29, 0.96), rgba(8, 12, 20, 0.94));
+  background: linear-gradient(180deg, rgba(21, 23, 16, 0.96), rgba(15, 16, 11, 0.94));
   backdrop-filter: blur(18px);
   padding: 0 1.5rem;
   height: 48px;
-  border-bottom: 1px solid rgba(148, 163, 184, 0.14);
+  border-bottom: 1px solid rgba(180, 172, 153, 0.14);
   display: flex;
   align-items: center;
   gap: 1rem;
@@ -54,7 +54,7 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
-  color: #f0f4f8;
+  color: #f7f5f1;
   text-decoration: none;
   font-weight: 700;
   font-size: 0.98rem;
@@ -88,7 +88,7 @@ body {
   border-radius: 6px;
   font-size: 0.98rem;
   font-weight: 600;
-  color: rgba(232, 237, 245, 0.5);
+  color: rgba(243, 241, 234, 0.5);
   text-decoration: none;
   transition: color 0.15s, background 0.15s;
   white-space: nowrap;
@@ -100,7 +100,7 @@ body {
 }
 
 .r-nav-tab:hover {
-  color: rgba(232, 237, 245, 0.85);
+  color: rgba(243, 241, 234, 0.85);
   background: rgba(255, 255, 255, 0.04);
 }
 
@@ -498,8 +498,8 @@ select.bf-select:hover {
 
 .ax-toast {
   pointer-events: auto;
-  background: var(--r-bg-card, #0d0d1a);
-  border: 1px solid var(--r-border, #1a1a2e);
+  background: var(--r-bg-card, #141510);
+  border: 1px solid var(--r-border, #24261e);
   border-radius: 8px;
   padding: 0.65rem 1rem;
   font-size: 1rem;
@@ -550,8 +550,8 @@ body.page-benchmark .ax-toast {
 
 .ax-modal-content {
   position: relative;
-  background: var(--r-bg-card, #0d0d1a);
-  border: 1px solid var(--r-border, #1a1a2e);
+  background: var(--r-bg-card, #141510);
+  border: 1px solid var(--r-border, #24261e);
   border-radius: 12px;
   padding: 1.5rem;
   max-width: 700px;

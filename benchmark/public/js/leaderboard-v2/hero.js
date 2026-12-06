@@ -85,15 +85,13 @@ export async function renderHero(container, dashboard, opts = {}) {
 
     container.innerHTML = `
         <div class="r-hero r-hero-cyan">
-            <div class="r-hero-top">
-                <div class="r-hero-id">
-                    <div class="r-hero-badge" aria-hidden="true"><i class="fas fa-trophy"></i></div>
-                    <div class="r-hero-id-text">
-                        <div class="r-hero-headline">The Trophy Case</div>
-                        <div class="r-hero-sub">${subtitle}</div>
-                    </div>
+            <div class="ax-head r-hero-head">
+                <div class="ax-head__title"><i class="fas fa-trophy" aria-hidden="true"></i> The Trophy Case</div>
+                <div class="ax-head__meta">
+                    <p class="ax-head__eyebrow">Agent X Evaluation · Rankings</p>
+                    <p class="ax-head__sub">${subtitle}</p>
                 </div>
-                <div class="r-hero-stats" id="hero-stats">
+                <div class="ax-head__actions r-hero-stats" id="hero-stats">
                     ${statCard('fa-cubes', 'Models ranked', modelCount, 'Distinct models in the current view', 'var(--r-active)')}
                     ${statCard('fa-flask', 'Benchmark runs', resultCount.toLocaleString(), 'Total prompt executions recorded', 'var(--r-good)')}
                     ${statCard('fa-gavel', 'Judge-scored', scoredCount.toLocaleString(), 'Runs graded by the judge model', 'var(--r-judge)')}

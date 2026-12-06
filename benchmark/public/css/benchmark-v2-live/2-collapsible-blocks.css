@@ -245,7 +245,7 @@
 .ev .em { flex: 1; }
 .ev .es { font-weight: 600; }
 
-.ev.ev-prep .ei { color: #6b7280; }
+.ev.ev-prep .ei { color: #7c7a6f; }
 .ev.ev-warm .ei { color: var(--r-anomaly-alt); }
 .ev.ev-exec .ei { color: var(--r-active-alt); }
 .ev.ev-jdg  .ei { color: var(--r-judge); }

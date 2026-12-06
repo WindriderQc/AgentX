@@ -15,11 +15,11 @@
   .tabs {
     margin: 14px 0 12px; scroll-snap-type: x proximity; overscroll-behavior-x: contain;
     background:
-      linear-gradient(to right, #0c121a 35%, rgba(12,18,26,0)) left center / 36px 100% no-repeat local,
-      linear-gradient(to left, #0c121a 35%, rgba(12,18,26,0)) right center / 36px 100% no-repeat local,
+      linear-gradient(to right, #14150f 35%, rgba(20,21,15,0)) left center / 36px 100% no-repeat local,
+      linear-gradient(to left, #14150f 35%, rgba(20,21,15,0)) right center / 36px 100% no-repeat local,
       linear-gradient(to right, rgba(82,216,233,.55), rgba(82,216,233,0)) left center / 16px 100% no-repeat scroll,
       linear-gradient(to left, rgba(82,216,233,.55), rgba(82,216,233,0)) right center / 16px 100% no-repeat scroll,
-      #0c121a;
+      #14150f;
   }
   .tabs a { flex: none; display: flex; align-items: center; min-height: 44px; scroll-snap-align: center; }
   .section-head { gap: 12px; margin: 22px 0 12px; }
@@ -57,12 +57,12 @@
   /* A table too wide for the screen scrolls inside its own frame, never the page; its edge shows there is more. */
   .table-wrap { -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain;
     background:
-      linear-gradient(to right, #0d141d 35%, rgba(13,20,29,0)) left center / 30px 100% no-repeat local,
-      linear-gradient(to left, #0d141d 35%, rgba(13,20,29,0)) right center / 30px 100% no-repeat local,
+      linear-gradient(to right, #161711 35%, rgba(22,23,17,0)) left center / 30px 100% no-repeat local,
+      linear-gradient(to left, #161711 35%, rgba(22,23,17,0)) right center / 30px 100% no-repeat local,
       linear-gradient(to right, rgba(82,216,233,.4), rgba(82,216,233,0)) left center / 12px 100% no-repeat scroll,
       linear-gradient(to left, rgba(82,216,233,.4), rgba(82,216,233,0)) right center / 12px 100% no-repeat scroll,
-      #0d141d; }
-  .table-wrap th { background: #101923; }
+      #161711; }
+  .table-wrap th { background: #1a1c14; }
   th, td { padding: 10px; }
 }
 @media (max-width: 620px) {
@@ -75,7 +75,7 @@
   /* A short table whose columns do not fit becomes one labelled block per row (roles are kept by app.js). */
   .stack-table thead { position: absolute; left: -9999px; }
   .stack-table table, .stack-table tbody, .stack-table tr { display: block; }
-  .stack-table tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 10px; padding: 12px; border-bottom: 1px solid #202b3a; }
+  .stack-table tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px 10px; padding: 12px; border-bottom: 1px solid #2d2f25; }
   .stack-table tr:last-child { border-bottom: 0; }
   .stack-table td { display: block; padding: 0; border: 0; }
   .stack-table td[data-label]::before { content: attr(data-label); display: block; color: var(--muted); font: 10px/1.6 Inter, ui-sans-serif, system-ui, sans-serif; text-transform: uppercase; letter-spacing: .08em; }
@@ -88,7 +88,7 @@
   /* One MQTT message per block: time, topic, size and flags on a line, the payload across the full width under them. */
   .mqtt-stream thead { position: absolute; left: -9999px; }
   .mqtt-stream table, .mqtt-stream tbody { display: block; }
-  .mqtt-stream tr { display: block; padding: 10px 12px; border-bottom: 1px solid #202b3a; }
+  .mqtt-stream tr { display: block; padding: 10px 12px; border-bottom: 1px solid #2d2f25; }
   .mqtt-stream tr:last-child { border-bottom: 0; }
   .mqtt-stream td { display: inline; padding: 0; border: 0; }
   .mqtt-stream td:nth-child(2) { margin-left: 8px; max-width: none; overflow-wrap: anywhere; font-weight: 600; }

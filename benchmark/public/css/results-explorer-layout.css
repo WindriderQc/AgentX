@@ -282,7 +282,7 @@
 }
 
 .results-table thead {
-    background: rgba(10, 22, 40, 0.98);
+    background: rgba(26, 28, 19, 0.98);
     backdrop-filter: blur(8px);
     position: sticky;
     top: 0;
@@ -305,7 +305,7 @@
 }
 
 .results-table th:hover {
-    background: rgba(10, 22, 40, 1);
+    background: rgba(26, 28, 19, 1);
 }
 
 .results-table th.sortable::after {
@@ -530,9 +530,9 @@
 
 .evidence-era-historical,
 .evidence-era-undated {
-    color: #b1bac4;
-    background: rgba(139, 148, 158, 0.12);
-    border-color: rgba(139, 148, 158, 0.3);
+    color: #c2beb3;
+    background: rgba(156, 152, 141, 0.12);
+    border-color: rgba(156, 152, 141, 0.3);
 }
 
 .evidence-era-legacy {
@@ -543,12 +543,12 @@
 
 .results-table tbody tr.result-era-historical > td:first-child,
 .results-table tbody tr.result-era-undated > td:first-child {
-    box-shadow: inset 3px 0 0 rgba(139, 148, 158, 0.42);
+    box-shadow: inset 3px 0 0 rgba(156, 152, 141, 0.42);
 }
 
 .evidence-count-recent { color: #3fb950 !important; }
 .evidence-count-aging { color: #d29922 !important; }
-.evidence-count-historical { color: #b1bac4 !important; }
+.evidence-count-historical { color: #c2beb3 !important; }
 .evidence-count-legacy { color: #f0883e !important; }
 
 .inspector-evidence-notice {
@@ -559,7 +559,7 @@
     padding: 0.85rem 1rem;
     background: rgba(255, 255, 255, 0.035);
     border: 1px solid rgba(255, 255, 255, 0.1);
-    border-left: 3px solid rgba(139, 148, 158, 0.55);
+    border-left: 3px solid rgba(156, 152, 141, 0.55);
     border-radius: 8px;
 }
 

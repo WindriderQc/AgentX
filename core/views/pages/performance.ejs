@@ -3,14 +3,14 @@
     <main class="performance-page" id="main-content">
 
         <!-- Header -->
-        <header class="performance-header">
-            <div class="header-content">
-                <div class="eyebrow">SERVER PERFORMANCE</div>
-                <h1><i class="fas fa-tachometer-alt"></i>How fast Core answers requests</h1>
-                <p class="lede">Response time, throughput and errors of Core's pages and API, plus load tests and baselines. Model time is on <a href="/analytics">AI activity</a>.</p>
-                <p class="lede" id="modelBoundNote" aria-live="polite"></p>
+        <header class="ax-head performance-header">
+            <h1 class="ax-head__title"><i class="fas fa-tachometer-alt" aria-hidden="true"></i> How fast Core answers requests</h1>
+            <div class="ax-head__meta">
+                <p class="ax-head__eyebrow">Server performance</p>
+                <p class="ax-head__sub">Response time, throughput and errors of Core's pages and API, plus load tests and baselines. Model time is on <a href="/analytics">AI activity</a>.</p>
+                <p class="ax-head__sub" id="modelBoundNote" aria-live="polite"></p>
             </div>
-            <div class="header-controls">
+            <div class="ax-head__actions header-controls">
                 <select id="timeRangeSelect" aria-label="Time range">
                     <option value="1">Last Hour</option>
                     <option value="6">Last 6 Hours</option>

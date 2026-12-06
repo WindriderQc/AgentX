@@ -28,7 +28,7 @@
 .planning-btn-primary {
   border-color: rgba(103, 232, 249, 0.72);
   background: linear-gradient(135deg, #67e8f9, #8be8f5);
-  color: #061018;
+  color: #10110b;
   box-shadow: 0 8px 24px rgba(34, 211, 238, 0.14);
 }
 
@@ -39,7 +39,7 @@
 .planning-btn-secondary {
   border-color: rgba(255, 255, 255, 0.1);
   background: rgba(255, 255, 255, 0.04);
-  color: #dbe7f5;
+  color: #efebe1;
 }
 
 .planning-btn-secondary:hover {
@@ -74,7 +74,7 @@
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.04);
-  color: #c8d5e5;
+  color: #e1dccc;
   cursor: pointer;
 }
 
@@ -100,7 +100,7 @@
   border: 1px solid rgba(255, 255, 255, 0.085);
   border-radius: 999px;
   padding: 2px 7px;
-  color: #adbacb;
+  color: #c7c1b1;
   font-size: 0.59rem;
   font-weight: 900;
   letter-spacing: 0.025em;
@@ -152,15 +152,15 @@
 .planning-status-parked,
 .planning-status-rejected,
 .planning-status-superseded {
-  border-color: rgba(148, 163, 184, 0.16);
-  background: rgba(148, 163, 184, 0.06);
-  color: #aab5c4;
+  border-color: rgba(180, 172, 153, 0.16);
+  background: rgba(180, 172, 153, 0.06);
+  color: #c1bcad;
 }
 
 .planning-status-proposed {
   border-color: rgba(196, 181, 253, 0.22);
   background: rgba(196, 181, 253, 0.075);
-  color: #ddd6fe;
+  color: #f0ede4;
 }
 
 .planning-health-badge,
@@ -171,7 +171,7 @@
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.04);
-  color: #aebed1;
+  color: #cdc6b2;
   font-size: 0.68rem;
   font-weight: 800;
 }
@@ -215,7 +215,7 @@
 .planning-priority-normal,
 .planning-priority-low,
 .planning-priority-someday {
-  color: #8795a9;
+  color: #a59e8b;
 }
 
 .planning-progress-row {
@@ -240,7 +240,7 @@
 }
 
 .planning-progress-row strong {
-  color: #cdd9e8;
+  color: #e5dfd0;
   font-size: 0.68rem;
 }
 
@@ -292,7 +292,7 @@
 
 .planning-card h3 {
   margin: 0;
-  color: #e5edf7;
+  color: #f3f0e9;
   font-size: 0.82rem;
   line-height: 1.35;
 }
@@ -301,7 +301,7 @@
   display: -webkit-box;
   overflow: hidden;
   margin: 0;
-  color: #8f9caf;
+  color: #aba593;
   font-size: 0.68rem;
   line-height: 1.45;
   -webkit-box-orient: vertical;
@@ -310,7 +310,7 @@
 
 .planning-card-footer {
   align-items: center;
-  color: #637187;
+  color: #807d6a;
   font-size: 0.61rem;
 }
 
@@ -318,7 +318,7 @@
   display: flex;
   flex-wrap: wrap;
   gap: 9px;
-  color: #68768a;
+  color: #83806f;
   font-size: 0.62rem;
 }
 
@@ -341,8 +341,8 @@
 .planning-tag {
   border-radius: 5px;
   padding: 3px 6px;
-  background: rgba(148, 163, 184, 0.075);
-  color: #8190a5;
+  background: rgba(180, 172, 153, 0.075);
+  color: #a19985;
   font-size: 0.58rem;
 }
 
@@ -414,7 +414,7 @@
 .planning-side-task strong,
 .planning-side-schedule strong {
   overflow: hidden;
-  color: #d2deec;
+  color: #e9e3d5;
   font-size: 0.69rem;
   line-height: 1.35;
   text-overflow: ellipsis;
@@ -425,7 +425,7 @@
 .planning-side-task small,
 .planning-side-schedule small {
   overflow: hidden;
-  color: #66758a;
+  color: #83806d;
   font-size: 0.59rem;
   line-height: 1.35;
   text-overflow: ellipsis;
@@ -433,7 +433,7 @@
 }
 
 .planning-side-item > i {
-  color: #4d5b70;
+  color: #696654;
   font-size: 0.58rem;
 }
 
@@ -496,7 +496,7 @@
 
 .planning-delivery-intake h3 {
   margin: 4px 0;
-  color: #e5edf7;
+  color: #f3f0e9;
   font-size: 1rem;
 }
 
@@ -515,7 +515,7 @@
 .planning-delivery-intake header p {
   max-width: 720px;
   margin: 0;
-  color: #8290a4;
+  color: #a09986;
   font-size: 0.68rem;
   line-height: 1.45;
 }
@@ -538,7 +538,7 @@
   border: 1px solid rgba(255, 255, 255, 0.065);
   border-radius: 10px;
   padding: 10px;
-  background: rgba(8, 13, 22, 0.38);
+  background: rgba(16, 17, 11, 0.38);
 }
 
 .planning-intake-task-main,
@@ -553,7 +553,7 @@
 .planning-intake-task-main h4 {
   overflow: hidden;
   margin: 0 0 3px;
-  color: #dce6f2;
+  color: #eeeae0;
   font-size: 0.72rem;
   line-height: 1.35;
   text-overflow: ellipsis;
@@ -563,7 +563,7 @@
 .planning-intake-task-main p {
   overflow: hidden;
   margin: 0;
-  color: #718096;
+  color: #918a76;
   font-size: 0.61rem;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -583,7 +583,7 @@
   gap: 10px;
   min-height: 76px;
   padding: 12px;
-  color: #718096;
+  color: #918a76;
 }
 
 .planning-intake-empty span,
@@ -595,20 +595,20 @@
 
 .planning-intake-empty strong,
 .planning-task-context strong {
-  color: #d7e2ef;
+  color: #ebe7db;
   font-size: 0.71rem;
 }
 
 .planning-intake-empty small,
 .planning-task-context small,
 .planning-task-modal-body label > small {
-  color: #718096;
+  color: #918a76;
   font-size: 0.61rem;
   line-height: 1.4;
 }
 
 .planning-side-schedule > i {
-  color: #4e5d72;
+  color: #6b6855;
   font-size: 0.63rem;
 }
 
@@ -653,7 +653,7 @@
 .planning-error {
   min-height: 100px;
   padding: 24px 14px;
-  color: #637187;
+  color: #807d6a;
   font-size: 0.72rem;
   text-align: center;
 }
@@ -667,7 +667,7 @@
   position: fixed;
   inset: 0;
   z-index: 10100;
-  background: rgba(3, 7, 15, 0.62);
+  background: rgba(9, 10, 7, 0.62);
   backdrop-filter: blur(3px);
 }
 
@@ -680,7 +680,7 @@
   height: 100vh;
   overflow-y: auto;
   border-left: 1px solid rgba(255, 255, 255, 0.1);
-  background: #09101c;
+  background: #13150e;
   box-shadow: -34px 0 100px rgba(0, 0, 0, 0.52);
   transform: translateX(102%);
   transition: transform 0.22s ease;
@@ -699,7 +699,7 @@
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
   background:
     radial-gradient(360px 120px at 0% 0%, color-mix(in srgb, var(--planning-accent) 11%, transparent), transparent 78%),
-    rgba(9, 16, 28, 0.97);
+    rgba(19, 21, 14, 0.97);
   backdrop-filter: blur(18px);
 }
 
@@ -725,7 +725,7 @@
 
 .planning-drawer-header h2 {
   margin: 7px 0 0;
-  color: #f1f6fc;
+  color: #f9f8f4;
   font-size: 1.34rem;
   letter-spacing: -0.025em;
   line-height: 1.2;
@@ -753,8 +753,8 @@
   border-radius: 9px;
   padding: 0 9px;
   outline: 0;
-  background: #101827;
-  color: #d9e5f3;
+  background: #1d1e15;
+  color: #edeade;
   font: inherit;
   font-size: 0.7rem;
 }
@@ -780,7 +780,7 @@
   border: 1px solid rgba(125, 211, 252, 0.24);
   border-radius: 10px;
   background: rgba(56, 189, 248, 0.065);
-  color: #b8c8da;
+  color: #d6cfbc;
   font-size: 0.74rem;
   line-height: 1.5;
 }
@@ -791,7 +791,7 @@
 }
 
 .planning-reference-note strong {
-  color: #e0f2fe;
+  color: #f4f1ea;
 }
 
 .planning-detail-section {
@@ -823,7 +823,7 @@
   align-items: center;
   gap: 7px;
   margin: 0 0 10px;
-  color: #e3edf8;
+  color: #f3f0e8;
   font-size: 0.8rem;
 }
 
@@ -832,7 +832,7 @@
 }
 
 .planning-detail-section p {
-  color: #9aa8bb;
+  color: #b7b09e;
   font-size: 0.73rem;
   line-height: 1.55;
   white-space: pre-wrap;
@@ -855,7 +855,7 @@
 }
 
 .planning-detail-kv span {
-  color: #607087;
+  color: #7f7c68;
   font-size: 0.57rem;
   font-weight: 900;
   letter-spacing: 0.04em;
@@ -864,7 +864,7 @@
 
 .planning-detail-kv strong {
   overflow: hidden;
-  color: #d8e4f2;
+  color: #ede9dd;
   font-size: 0.68rem;
   text-overflow: ellipsis;
 }
@@ -908,7 +908,7 @@
 .planning-history-row strong {
   display: block;
   overflow: hidden;
-  color: #d7e5f3;
+  color: #ede9dd;
   font-size: 0.68rem;
   text-overflow: ellipsis;
 }
@@ -920,7 +920,7 @@
 
 .planning-link-row small,
 .planning-history-row small {
-  color: #647388;
+  color: #817e6b;
   font-size: 0.59rem;
   line-height: 1.4;
 }
@@ -949,8 +949,8 @@
   border-radius: 8px;
   padding: 8px 9px;
   outline: none;
-  background: #101827;
-  color: #dbe7f5;
+  background: #1d1e15;
+  color: #efebe1;
   font: inherit;
   font-size: 0.68rem;
 }
@@ -976,7 +976,7 @@
   justify-content: center;
   overflow-y: auto;
   padding: 4vh 18px;
-  background: rgba(3, 7, 15, 0.76);
+  background: rgba(9, 10, 7, 0.76);
   backdrop-filter: blur(5px);
 }
 
@@ -985,7 +985,7 @@
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 16px;
-  background: #0a111e;
+  background: #15170f;
   box-shadow: 0 36px 120px rgba(0, 0, 0, 0.62);
 }
 
@@ -1002,7 +1002,7 @@
 
 .planning-modal-header h2 {
   margin: 4px 0 0;
-  color: #edf4fc;
+  color: #f8f6f1;
   font-size: 1.18rem;
 }
 
@@ -1026,7 +1026,7 @@
 
 .planning-modal-header p {
   margin: 3px 0 0;
-  color: #68778c;
+  color: #85826f;
   font-size: 0.61rem;
 }
 
@@ -1047,7 +1047,7 @@
 }
 
 .planning-form-grid label > span {
-  color: #8c9bb0;
+  color: #aba491;
   font-size: 0.64rem;
   font-weight: 850;
 }
@@ -1061,8 +1061,8 @@
   border-radius: 9px;
   padding: 8px 10px;
   outline: none;
-  background: #101827;
-  color: #dfeaf7;
+  background: #1d1e15;
+  color: #f1eee5;
   font: inherit;
   font-size: 0.74rem;
   resize: vertical;
@@ -1113,7 +1113,7 @@
   overflow: hidden;
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 14px;
-  background: #0a111e;
+  background: #15170f;
   box-shadow: 0 34px 110px rgba(0, 0, 0, 0.62);
 }
 
@@ -1129,14 +1129,14 @@
 
 .planning-task-modal h2 {
   margin: 4px 0 3px;
-  color: #e8eef7;
+  color: #f4f2eb;
   font-size: 0.96rem;
   line-height: 1.3;
 }
 
 .planning-task-modal header p {
   margin: 0;
-  color: #718096;
+  color: #918a76;
   font-size: 0.62rem;
   line-height: 1.4;
 }

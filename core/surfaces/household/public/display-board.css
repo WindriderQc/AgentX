@@ -12,15 +12,15 @@
 .display-block-actions { display: flex; gap: 6px; margin-left: auto; }
 .display-block-action { min-height: 36px; padding: .35rem .7rem; font-size: .85rem; }
 .display-block-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; margin: 0; }
-.display-block-code { margin: 0; padding: 10px; border-radius: 8px; background: #06111a; overflow-x: auto; font-size: .88rem; }
-.display-block-secret { display: block; padding: 8px 10px; border-radius: 8px; background: #06111a; overflow-wrap: anywhere; font-size: .9rem; }
+.display-block-code { margin: 0; padding: 10px; border-radius: 8px; background: #11120c; overflow-x: auto; font-size: .88rem; }
+.display-block-secret { display: block; padding: 8px 10px; border-radius: 8px; background: #11120c; overflow-wrap: anywhere; font-size: .9rem; }
 .display-block-note { margin: 0; color: var(--soft); }
 .display-block-links { display: grid; gap: 6px; overflow-wrap: anywhere; }
 .display-block-links a { color: var(--cyan); }
 .display-block-table { overflow-x: auto; }
 .display-block-table table { border-collapse: collapse; font-size: .9rem; }
 .display-block-table th, .display-block-table td { padding: 6px 10px; border: 1px solid var(--line); text-align: left; vertical-align: top; }
-.display-block-table th { background: #0b1822; }
+.display-block-table th { background: #181911; }
 .conversation-visual .display-board-list { grid-template-columns: repeat(auto-fill, minmax(min(100%, 260px), 1fr)); }
 /* A resolved <show kind="image"> is the picture being presented, not a search-result thumbnail. */
 .conversation-visual .display-block[data-kind="image"] { grid-column: 1 / -1; }
@@ -28,7 +28,7 @@
 :is(.conversation-visual, .page-presentation) .display-block[data-kind="image"] .display-block-figure img { max-height: max(160px, calc(100dvh - 300px)); object-fit: contain; }
 .display-block[data-kind="image"] { border-left-color: var(--green); }
 .display-block-figure { margin: 0; }
-.display-block-figure img { display: block; width: 100%; max-height: 60vh; object-fit: contain; border-radius: 8px; background: #06111a; }
+.display-block-figure img { display: block; width: 100%; max-height: 60vh; object-fit: contain; border-radius: 8px; background: #11120c; }
 .display-block-caption { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 6px; font-size: .82rem; color: var(--soft); overflow-wrap: anywhere; }
 .display-block-caption a { color: var(--cyan); }
 .display-block[data-kind="scene"] { border-left-color: var(--purple); }
@@ -38,7 +38,7 @@
 .display-subtraction-cubes .is-removed { color: #ffad66; border-style: dashed; }
 /* A live Core page beside the conversation (#924). */
 .display-block[data-kind="page"] { border-left-color: var(--cyan); grid-column: 1 / -1; }
-.display-block-page { display: block; width: 100%; height: 60vh; border: 0; border-radius: 8px; background: #06111a; }
+.display-block-page { display: block; width: 100%; height: 60vh; border: 0; border-radius: 8px; background: #11120c; }
 .display-block-page.is-expanded { height: 88vh; }
 .display-block-stage { position: relative; min-height: 64px; }
 .display-block-stage.has-stage { aspect-ratio: 4 / 3; }
@@ -53,11 +53,11 @@
 .math-plot-view { position: relative; min-width: 0; }
 /* The element's own :host style would otherwise beat the hidden attribute. */
 .math-plot [hidden] { display: none !important; }
-.math-plot-stage { display: block; width: 100%; aspect-ratio: 3 / 2; max-height: max(220px, calc(100dvh - 300px)); border-radius: 8px; overflow: hidden; background: #060817; cursor: grab; }
+.math-plot-stage { display: block; width: 100%; aspect-ratio: 3 / 2; max-height: max(220px, calc(100dvh - 300px)); border-radius: 8px; overflow: hidden; background: #0f100b; cursor: grab; }
 .math-plot-stage:active { cursor: grabbing; }
 @media (max-width: 600px) { .math-plot-stage { aspect-ratio: 4 / 3; } }
 .math-plot-values { color: var(--soft); font-size: .92rem; }
-.math-plot-chart { display: block; width: 100%; height: auto; max-height: max(200px, calc(100dvh - 360px)); border-radius: 8px; background: #06111a; }
+.math-plot-chart { display: block; width: 100%; height: auto; max-height: max(200px, calc(100dvh - 360px)); border-radius: 8px; background: #11120c; }
 .math-plot-grid line { stroke: var(--line); stroke-width: 1; }
 .math-plot-axes line { stroke: var(--soft); stroke-width: 1.5; }
 .math-plot-labels text { fill: var(--soft); font-size: 15px; font-family: inherit; }

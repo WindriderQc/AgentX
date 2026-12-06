@@ -1,15 +1,15 @@
 /* Conversation workspace. Existing chat controls remain the source of truth. */
 body:has(.chat-page-content) {
   /* Matrix / Ice: retain the app's cyan controls and blue-black chrome. */
-  --chat-canvas: #0b0f19;
-  --chat-surface: #111827;
-  --chat-border: #263349;
+  --chat-canvas: #13140e;
+  --chat-surface: #1d1f16;
+  --chat-border: #383b2d;
   --chat-text: var(--text);
-  --chat-muted: #9baac0;
+  --chat-muted: #bbb4a0;
   --chat-action: #78ff98;
   --chat-action-hover: #a0ffb6;
   --chat-action-ink: #07130b;
-  --chat-hover: #1a2738;
+  --chat-hover: #2a2c21;
   background: var(--chat-canvas);
   color: var(--chat-text);
 }
@@ -83,9 +83,6 @@ body:has(.chat-page-content) #nav-container .nav-brand i { color: var(--chat-act
 .chat-routing-lab .playground-cockpit::before, .chat-routing-lab .pg-cockpit-ambient { display: none; }
 .chat-routing-lab .pg-cockpit-posture, .chat-routing-lab .pg-cockpit-panel { background: var(--chat-canvas); }
 .chat-routing-lab .pg-cockpit-hero { padding: 18px; }
-.chat-routing-lab .pg-cockpit-eyebrow { color: var(--chat-muted); }
-.chat-routing-lab .pg-cockpit-title-row h2 { font-size: 20px; }
-.chat-routing-lab .pg-cockpit-title-row p { font-size: 12px; }
 body[data-agentx-profile="demo"] .chat-command-bar { padding-left: 186px; }
 
 /* Test bench: host, model and persona stay one click away. The selects mirror
@@ -240,7 +237,7 @@ body[data-agentx-profile="demo"] .chat-command-bar { padding-left: 186px; }
 .chat-expert-strip .ci-inline-field { display: inline-flex; align-items: center; gap: 5px; padding: 5px 7px; border: 1px solid rgba(255, 255, 255, .06); border-radius: 8px; background: rgba(255, 255, 255, .025); }
 .chat-expert-strip .ci-status-label { color: var(--muted); font-size: .61rem; text-transform: uppercase; }
 .chat-expert-strip .ci-status-value { max-width: 150px; overflow: hidden; color: var(--text); font-size: .68rem; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
-.chat-expert-strip .ci-health-dot { width: 7px; height: 7px; margin-right: 1px; border-radius: 50%; background: #64748b; }
+.chat-expert-strip .ci-health-dot { width: 7px; height: 7px; margin-right: 1px; border-radius: 50%; background: #83806c; }
 .chat-expert-strip .ci-health-dot.healthy { background: #4ade80; box-shadow: 0 0 0 3px rgba(74, 222, 128, .08); }
 .chat-expert-strip .ci-health-dot.offline { background: #fb7185; box-shadow: 0 0 0 3px rgba(251, 113, 133, .08); }
 .chat-expert-strip .header-model-badge { max-width: 190px; overflow: hidden; padding: 5px 8px; border-radius: 8px; font-size: .68rem; text-overflow: ellipsis; }
@@ -293,7 +290,7 @@ body[data-agentx-profile="demo"] .chat-command-bar { padding-left: 186px; }
 
 /* Keep sticky navigation behind the open drawer and its backdrop. */
 .chat-controls-open #nav-container { z-index: 900; }
-.config-drawer-backdrop { background: rgba(2, 6, 14, .58); backdrop-filter: blur(2px); }
+.config-drawer-backdrop { background: rgba(8, 9, 6, .58); backdrop-filter: blur(2px); }
 .config-drawer { width: min(480px, 100vw); border-left-color: rgba(124, 240, 255, .15); background: var(--chat-canvas); box-shadow: -24px 0 80px rgba(0, 0, 0, .58); }
 .config-drawer:focus { outline: none; }
 .config-drawer-header { position: sticky; z-index: 2; top: 0; align-items: flex-start; padding: 22px 22px 18px; background: var(--chat-canvas); backdrop-filter: blur(16px); }
@@ -404,7 +401,7 @@ body[data-agentx-profile="demo"] .chat-command-bar { padding-left: 186px; }
   padding: 0;
   border: 1px solid var(--border);
   border-radius: 12px;
-  background: var(--chat-canvas, #151a21);
+  background: var(--chat-canvas, #1b1c17);
   color: var(--text);
   overflow: auto;
 }
@@ -427,10 +424,10 @@ body[data-agentx-profile="demo"] .chat-command-bar { padding-left: 186px; }
 .chat-notice {
   margin: 0 0 8px;
   padding: 8px 12px;
-  border-left: 3px solid var(--muted, #94a3b8);
+  border-left: 3px solid var(--muted, #b4ac99);
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.04);
-  color: var(--text, #e2e8f0);
+  color: var(--text, #eeebe4);
   font-size: 0.85rem;
   line-height: 1.45;
 }
@@ -453,7 +450,7 @@ body[data-agentx-profile="demo"] .chat-command-bar { padding-left: 186px; }
 .bench-latest { margin-inline-start: auto; font: 500 .73rem "IBM Plex Mono", monospace; color: var(--chat-muted); }
 .bench-voice-sources { display: flex; align-items: center; gap: .55rem; }
 .bench-voice-sources input { width: auto; }
-.bench-comparison { width: min(710px, calc(100% - 24px)); max-height: 84dvh; overflow: auto; box-sizing: border-box; padding: clamp(14px, 3vw, 24px); border: 1px solid var(--border); border-radius: 12px; color: var(--text); background: var(--chat-canvas, #151a21); }
+.bench-comparison { width: min(710px, calc(100% - 24px)); max-height: 84dvh; overflow: auto; box-sizing: border-box; padding: clamp(14px, 3vw, 24px); border: 1px solid var(--border); border-radius: 12px; color: var(--text); background: var(--chat-canvas, #1b1c17); }
 .bench-comparison::backdrop { background: rgb(0 0 0 / 65%); }
 .bench-comparison [hidden] { display: none; }
 .bench-comparison__header { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 15px; }

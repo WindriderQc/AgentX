@@ -21,8 +21,8 @@
   right: 0;
   bottom: 0;
   width: min(600px, 95vw);
-  background: var(--r-bg-card, #0d0d1a);
-  border-left: 1px solid var(--r-border, #1a1a2e);
+  background: var(--r-bg-card, #141510);
+  border-left: 1px solid var(--r-border, #24261e);
   z-index: 9501;
   display: flex;
   flex-direction: column;
@@ -46,7 +46,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 1rem 1.25rem;
-  border-bottom: 1px solid var(--r-border, #1a1a2e);
+  border-bottom: 1px solid var(--r-border, #24261e);
   flex-shrink: 0;
   color: var(--r-text, #e0e0e0);
   font-size: 1rem;
@@ -77,7 +77,7 @@
   gap: 0.5rem;
   justify-content: flex-end;
   padding: 0.75rem 1.25rem;
-  border-top: 1px solid var(--r-border, #1a1a2e);
+  border-top: 1px solid var(--r-border, #24261e);
   flex-shrink: 0;
 }
 
@@ -93,7 +93,7 @@
 }
 .sp-btn:hover { opacity: 0.85; }
 .sp-btn-primary   { background: var(--r-active, #4fc3f7); color: #000; }
-.sp-btn-secondary { background: transparent; border: 1px solid var(--r-border, #1a1a2e); color: var(--r-text-muted, #888); }
+.sp-btn-secondary { background: transparent; border: 1px solid var(--r-border, #24261e); color: var(--r-text-muted, #888); }
 .sp-btn-danger    { background: transparent; border: 1px solid rgba(239,83,80,0.4); color: var(--r-error, #ef5350); }
 
 /* ── Section headers (collapsible) ── */
@@ -105,7 +105,7 @@
   cursor: pointer;
   color: var(--r-active, #4fc3f7);
   font-size: 0.9rem;
-  border-bottom: 1px solid var(--r-border, #1a1a2e);
+  border-bottom: 1px solid var(--r-border, #24261e);
   user-select: none;
 }
 .sp-section-header:hover { background: rgba(79, 195, 247, 0.04); }
@@ -120,7 +120,7 @@
 .sp-section-body {
   display: none;
   padding: 0.75rem 1.25rem 1rem;
-  border-bottom: 1px solid var(--r-border, #1a1a2e);
+  border-bottom: 1px solid var(--r-border, #24261e);
 }
 .sp-section-body.open { display: block; }
 
@@ -178,7 +178,7 @@
 /* ── Inputs ── */
 .sp-input {
   background: var(--r-bg-inner, #111);
-  border: 1px solid var(--r-border, #1a1a2e);
+  border: 1px solid var(--r-border, #24261e);
   border-radius: 5px;
   color: var(--r-text, #e0e0e0);
   padding: 0.3rem 0.5rem;
@@ -209,7 +209,7 @@
 
 .sp-tab {
   background: transparent;
-  border: 1px solid var(--r-border, #1a1a2e);
+  border: 1px solid var(--r-border, #24261e);
   border-radius: 5px;
   color: var(--r-text-muted, #888);
   padding: 0.25rem 0.6rem;
@@ -228,7 +228,7 @@
 
 .sp-composite-row {
   background: rgba(255,255,255,0.02);
-  border: 1px solid var(--r-border, #1a1a2e);
+  border: 1px solid var(--r-border, #24261e);
   border-radius: 7px;
   padding: 0.6rem 0.75rem;
 }
@@ -281,8 +281,8 @@
   bottom: 1.5rem;
   right: 1.5rem;
   z-index: 2000;
-  background: var(--r-bg-card, #0d0d1a);
-  border: 1px solid var(--r-border, #1a1a2e);
+  background: var(--r-bg-card, #141510);
+  border: 1px solid var(--r-border, #24261e);
   border-radius: 8px;
   padding: 0.65rem 1rem;
   font-size: 1rem;

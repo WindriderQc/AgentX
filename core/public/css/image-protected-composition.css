@@ -1,4 +1,4 @@
-.image-protected { margin-top: 1rem; padding: 1rem; border: 1px solid var(--border, #344352); border-radius: 12px; }
+.image-protected { margin-top: 1rem; padding: 1rem; border: 1px solid var(--border, #434539); border-radius: 12px; }
 .image-protected summary { cursor: pointer; font-weight: 600; }
 .image-protected p { line-height: 1.5; }
 .image-protected canvas { display: block; width: 100%; height: auto; touch-action: none; cursor: crosshair; }

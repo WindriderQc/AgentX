@@ -2,12 +2,12 @@
    corner beside what Nestor shows, or the open page), bulle, quart (a quarter of the screen),
    moitie (the right half; the conversation keeps the left), cache (a small reopen tab). */
 /* Camera setup belongs to the conversation settings, outside the face and photo surfaces. */
-.avatar-camera { position: static; box-sizing: border-box; padding: 10px 12px; border: 1px solid #647b89;
-  border-radius: 16px; background: #0b1620f5; color: #e5f7fc; font-size: 13px; }
+.avatar-camera { position: static; box-sizing: border-box; padding: 10px 12px; border: 1px solid #827f6b;
+  border-radius: 16px; background: #171810f5; color: #e5f7fc; font-size: 13px; }
 .avatar-camera p { margin: 0 0 6px; }
 .avatar-camera .avatar-camera-help { font-size: 11px; max-width: 28em; margin: 6px 0 0; }
-.avatar-camera button { min-height: 44px; padding: 6px 14px; border: 1px solid #84a4b5; border-radius: 10px;
-  color: #fff; background: #203d4b; font: inherit; cursor: pointer; }
+.avatar-camera button { min-height: 44px; padding: 6px 14px; border: 1px solid #afa58a; border-radius: 10px;
+  color: #fff; background: #373b2a; font: inherit; cursor: pointer; }
 .avatar-camera button:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
 .avatar-camera[data-active=true] { border-color: #76eab3; }
 .avatar-camera[data-active=true] [role=status]::before { content: '● '; color: #76eab3; }
@@ -15,7 +15,7 @@
 /* Below the sticky topbar (z-index 20), so its menus ("Réglages et outils") open over the dock. */
 .avatar-dock { --avatar-tint: #52cfc5; position: fixed; z-index: 15; right: 16px; bottom: 16px; display: grid;
   border: 1px solid var(--line); border-radius: 22px; overflow: hidden; box-shadow: var(--shadow);
-  background: radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--avatar-tint) 14%, #101c27), #060d14 72%);
+  background: radial-gradient(circle at 50% 42%, color-mix(in srgb, var(--avatar-tint) 14%, #1d1e15), #0e0f0a 72%);
   transition: width .25s ease, height .25s ease, border-radius .25s ease; }
 /* Keep the section links below the topbar clickable at desktop widths. */
 .avatar-dock[data-mode=quart] { top: 134px; bottom: auto; width: min(40vw, 600px); height: min(50vh, 460px); }
@@ -28,16 +28,16 @@
 .avatar-dock-bar { grid-area: 1 / 1; align-self: start; justify-self: end; display: flex; gap: 4px; padding: 8px; opacity: 0; transition: opacity .2s; }
 .avatar-dock:hover .avatar-dock-bar, .avatar-dock:focus-within .avatar-dock-bar { opacity: 1; }
 .avatar-dock[data-mode=bulle] .avatar-dock-bar { display: none; }
-.avatar-dock-bar button { width: 30px; height: 30px; border-radius: 9px; border: 1px solid var(--line); background: #0b1620cc; color: var(--soft); font: inherit; cursor: pointer; }
+.avatar-dock-bar button { width: 30px; height: 30px; border-radius: 9px; border: 1px solid var(--line); background: #171810cc; color: var(--soft); font: inherit; cursor: pointer; }
 .avatar-return-full { position: fixed; z-index: 115; inset-block-start: max(68px, calc(env(safe-area-inset-top) + 52px)); inset-inline-end: max(12px, env(safe-area-inset-right));
-  min-height: 44px; padding: 0 14px; border: 1px solid #84a4b5; border-radius: 12px; background: #0b1620; color: #fff; font: inherit; cursor: pointer; }
+  min-height: 44px; padding: 0 14px; border: 1px solid #afa58a; border-radius: 12px; background: #171810; color: #fff; font: inherit; cursor: pointer; }
 .avatar-return-full[hidden], body:has(.nestor-idle-photos:not([hidden])) .avatar-return-full { display: none; }
 .avatar-return-full:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
 body[data-avatar-view=montre] .avatar-return-full { inset-block-start: max(12px, env(safe-area-inset-top)); inset-inline: max(12px, env(safe-area-inset-left)) auto; }
 .avatar-dock-bar button[aria-pressed=true] { color: var(--text); border-color: var(--avatar-tint); }
 /* Fallback orb: shown until the face arrives, and instead of it when it cannot. */
 .avatar-dock-orb { --avatar-level: 0; position: absolute; inset: 0; margin: auto; width: 46%; aspect-ratio: 1; border-radius: 50%;
-  background: radial-gradient(circle at 34% 30%, #efffff, var(--avatar-tint) 30%, #0c1d2b 76%);
+  background: radial-gradient(circle at 34% 30%, #efffff, var(--avatar-tint) 30%, #1d1f15 76%);
   box-shadow: 0 0 calc(18px + 40px * var(--avatar-level)) var(--avatar-tint); transform: scale(calc(1 + .12 * var(--avatar-level))); transition: box-shadow .08s, transform .08s, opacity .4s; }
 .avatar-dock-orb[data-phase=waiting], .avatar-dock-orb[data-phase=generating] { animation: avatar-think 1.6s ease-in-out infinite alternate; }
 .avatar-dock-orb[data-phase=sleeping] { opacity: .35; }
@@ -71,25 +71,25 @@ body.avatar-docked .conversation-presence { display: none; }
   display: grid; justify-items: center; gap: 10px; width: min(680px, calc(100vw - 32px)); pointer-events: none; }
 .avatar-scene-bar[hidden], .avatar-scene-bar [hidden], .avatar-scene-clock[hidden] { display: none; }
 .avatar-scene-status { box-sizing: border-box; max-width: 100%; margin: 0; padding: 4px 10px; border-radius: 12px;
-  background: #0b1620eb; color: #f2f7fb; text-align: center; text-wrap: balance; overflow-wrap: anywhere; }
+  background: #171810eb; color: #f9f8f4; text-align: center; text-wrap: balance; overflow-wrap: anywhere; }
 .avatar-scene-status:empty { display: none; }
 body[data-avatar-view=montre] :is(.avatar-scene-status, .avatar-scene-reply) { display: none; }
 /* His last reply, under him: scrolls inside itself, never over the line to type. */
 .avatar-scene-reply { box-sizing: border-box; width: 100%; max-height: 28dvh; margin: 0; padding: 10px 16px; overflow-y: auto; overscroll-behavior: contain;
-  border-radius: 16px; background: #0b1620b3; color: var(--text); line-height: 1.45; white-space: pre-wrap; text-align: center; pointer-events: auto; }
+  border-radius: 16px; background: #171810b3; color: var(--text); line-height: 1.45; white-space: pre-wrap; text-align: center; pointer-events: auto; }
 .avatar-scene-actions { box-sizing: border-box; display: flex; align-items: center; gap: 6px; width: 100%; padding: 6px; border: 1px solid var(--line); border-radius: 999px;
-  background: #0b1620d9; backdrop-filter: blur(8px); pointer-events: auto; opacity: .75; transition: opacity .2s; }
+  background: #171810d9; backdrop-filter: blur(8px); pointer-events: auto; opacity: .75; transition: opacity .2s; }
 .avatar-scene-actions:hover, .avatar-scene-actions:focus-within { opacity: 1; }
 .avatar-scene-input { display: flex; flex: 1; min-width: 0; gap: 6px; margin: 0; }
 .avatar-scene-input input { flex: 1; min-width: 0; min-height: 44px; padding: 0 16px; border: 0; border-radius: 999px; background: none; color: var(--text); font: inherit; font-size: 16px; }
 .avatar-scene-input input::placeholder { color: var(--soft); }
 .avatar-scene-input input:focus-visible { outline: 2px solid var(--avatar-tint, #52cfc5); outline-offset: -2px; }
 .avatar-scene-actions button { flex: none; min-height: 44px; padding: 0 18px; border: 0; border-radius: 999px; background: none; color: var(--text); font: inherit; cursor: pointer; }
-.avatar-scene-actions button:hover, .avatar-scene-actions button:focus-visible { background: #1b2f3d; }
-.avatar-scene-input button { background: #1b2f3d; }
+.avatar-scene-actions button:hover, .avatar-scene-actions button:focus-visible { background: #2d3023; }
+.avatar-scene-input button { background: #2d3023; }
 /* The household clock above Nestor. */
 .avatar-scene-clock { position: fixed; z-index: 115; top: max(18px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
-  display: grid; justify-items: center; color: var(--text); text-shadow: 0 1px 10px #060d14; pointer-events: none; }
+  display: grid; justify-items: center; color: var(--text); text-shadow: 0 1px 10px #0e0f0a; pointer-events: none; }
 .avatar-scene-time { font-size: clamp(40px, 8vw, 88px); font-weight: 200; line-height: 1; font-variant-numeric: tabular-nums; letter-spacing: .02em; }
 .avatar-scene-line { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 2px 16px; margin-top: 4px;
   color: var(--soft); font-size: clamp(14px, 1.8vw, 20px); }
@@ -146,18 +146,18 @@ body[data-avatar-view=plein] .avatar-camera, body[data-avatar-view=montre] .avat
 body[data-avatar-view=plein] .avatar-scene-brain:not([hidden]) { display: grid; }
 .avatar-scene-brain[data-role=guardian] { --brain-tone: #f0b45a; }
 .avatar-scene-brain[data-role=fallback] { --brain-tone: #ff9a6a; }
-.avatar-scene-brain:is([data-role=status], [data-role=pending]) { --brain-tone: #9fb4c1; }
+.avatar-scene-brain:is([data-role=status], [data-role=pending]) { --brain-tone: #bdb6a3; }
 .avatar-scene-brain-badge { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 6px 14px 6px 10px;
-  border: 1px solid color-mix(in srgb, var(--brain-tone) 60%, transparent); border-radius: 999px; background: #0b1620cc;
+  border: 1px solid color-mix(in srgb, var(--brain-tone) 60%, transparent); border-radius: 999px; background: #171810cc;
   color: color-mix(in srgb, var(--brain-tone) 35%, #fff); font: inherit; font-size: 15px; cursor: pointer; backdrop-filter: blur(6px);
-  text-shadow: 0 1px 6px #060d14; transition: border-color .3s, color .3s; }
-.avatar-scene-brain-badge:hover, .avatar-scene-brain-badge:focus-visible { background: #14273a; outline: none; box-shadow: 0 0 0 2px var(--brain-tone); }
+  text-shadow: 0 1px 6px #0e0f0a; transition: border-color .3s, color .3s; }
+.avatar-scene-brain-badge:hover, .avatar-scene-brain-badge:focus-visible { background: #292c1d; outline: none; box-shadow: 0 0 0 2px var(--brain-tone); }
 .avatar-scene-brain-badge svg { flex: none; width: 20px; height: 20px; fill: none; stroke: var(--brain-tone); stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .avatar-scene-brain[data-role=pending] .avatar-scene-brain-badge svg { animation: avatar-think 1.2s ease-in-out infinite alternate; }
-.avatar-scene-brain-count { min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--brain-tone); color: #061018; font-size: 12px; font-weight: 600; line-height: 20px; text-align: center; text-shadow: none; }
+.avatar-scene-brain-count { min-width: 20px; padding: 0 6px; border-radius: 999px; background: var(--brain-tone); color: #10110b; font-size: 12px; font-weight: 600; line-height: 20px; text-align: center; text-shadow: none; }
 .avatar-scene-brain-count[hidden], .avatar-scene-brain-panel[hidden], .avatar-scene-brain [hidden] { display: none; }
 .avatar-scene-brain-panel { box-sizing: border-box; width: min(360px, calc(100vw - 36px)); padding: 12px 14px; border: 1px solid #ffffff1f; border-radius: 16px;
-  background: #0b1620eb; color: var(--text); font-size: 14px; line-height: 1.4; box-shadow: 0 12px 40px #000a; }
+  background: #171810eb; color: var(--text); font-size: 14px; line-height: 1.4; box-shadow: 0 12px 40px #000a; }
 .avatar-scene-execution { margin: 0 0 10px; color: var(--soft); overflow-wrap: anywhere; }
 .avatar-scene-brain-title { margin: 0 0 6px; font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--soft); }
 .avatar-scene-brain-works { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }

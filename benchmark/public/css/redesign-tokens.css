@@ -6,13 +6,13 @@
 
 :root {
   /* ── Palette ── */
-  --r-bg-body:    #080b12;
-  --r-bg-card:    #0f1420;
-  --r-bg-inner:   #0a0f18;
-  --r-border:     rgba(148, 163, 184, 0.14);
-  --r-text:       #edf3fb;
-  --r-text-muted: #a3adbd;
-  --r-text-dim:   #6f7d91;
+  --r-bg-body:    #0d0e0a;
+  --r-bg-card:    #181913;
+  --r-bg-inner:   #12130d;
+  --r-border:     rgba(180, 172, 153, 0.14);
+  --r-text:       #f7f6f1;
+  --r-text-muted: #bab5a6;
+  --r-text-dim:   #8d8673;
 
   /* ── State colors ── */
   --r-good:        #66bb6a;

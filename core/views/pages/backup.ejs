@@ -1,15 +1,17 @@
 <div class="bg-grid"></div>
 
 <main class="backup-page">
-  <header class="backup-header">
-    <div>
-      <div class="eyebrow">OPERATIONS · RECOVERY</div>
-      <h1><i class="fas fa-shield-halved" aria-hidden="true"></i> Backup control room</h1>
-      <p class="lede">See whether MongoDB, Qdrant, and supported product configuration are protected in persistent recovery storage before browsing individual artifacts.</p>
+  <header class="ax-head">
+    <h1 class="ax-head__title"><i class="fas fa-shield-halved" aria-hidden="true"></i> Backup control room</h1>
+    <div class="ax-head__meta">
+      <p class="ax-head__eyebrow">Operations · Recovery</p>
+      <p class="ax-head__sub">See whether MongoDB, Qdrant, and supported product configuration are protected in persistent recovery storage before browsing individual artifacts.</p>
     </div>
-    <button id="backupRefreshAllBtn" class="btn backup-refresh-all" type="button">
-      <i class="fas fa-sync-alt" aria-hidden="true"></i> Refresh all
-    </button>
+    <div class="ax-head__actions">
+      <button id="backupRefreshAllBtn" class="btn backup-refresh-all" type="button">
+        <i class="fas fa-sync-alt" aria-hidden="true"></i> Refresh all
+      </button>
+    </div>
   </header>
 
   <div id="toast" class="backup-toast" role="status" aria-live="polite"></div>

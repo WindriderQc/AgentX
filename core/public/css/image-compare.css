@@ -1,15 +1,15 @@
-.image-compare { border-top: 1px solid var(--studio-border, #2b3947); padding-top: 16px; margin-top: 20px; }
+.image-compare { border-top: 1px solid var(--studio-border, #393b30); padding-top: 16px; margin-top: 20px; }
 .image-compare [hidden] { display: none !important; }
 .image-compare summary { cursor: pointer; font-weight: 600; }
 .compare-controls { display: flex; flex-wrap: wrap; gap: 12px; margin: 16px 0; align-items: end; }
 .compare-controls label { flex: 1 1 160px; font-size: 12px; }
-.image-compare select, .image-compare textarea { display: block; box-sizing: border-box; width: 100%; background: #0d151e; color: #eef5fa; border: 1px solid #344453; border-radius: 8px; font: inherit; font-size: 13px; padding: 9px; margin-top: 6px; }
+.image-compare select, .image-compare textarea { display: block; box-sizing: border-box; width: 100%; background: #161811; color: #f7f6f1; border: 1px solid #434639; border-radius: 8px; font: inherit; font-size: 13px; padding: 9px; margin-top: 6px; }
 .image-compare textarea { resize: vertical; }
 .compare-checkbox { display: flex; align-items: center; gap: 7px; }
 .compare-side { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 .compare-side figure { margin: 0; min-width: 0; }
 .compare-side figcaption { color: var(--studio-accent, #a8e6d3); font-size: 12px; margin-bottom: 8px; }
-.compare-viewport { overflow: auto; max-height: 420px; border: 1px solid #344453; background: #0d151e; border-radius: 8px; }
+.compare-viewport { overflow: auto; max-height: 420px; border: 1px solid #434639; background: #161811; border-radius: 8px; }
 .compare-viewport img { display: block; width: 100%; height: auto; max-width: none; }
 .compare-native .compare-viewport { height: 360px; }
 .compare-native .compare-side img { width: auto; }
@@ -21,10 +21,10 @@
 .compare-provenance { margin-top: 16px; }
 .compare-provenance dl { font-size: 11px; overflow-wrap: anywhere; }
 .compare-provenance dl > div { padding: 7px 0; }
-.compare-provenance dd { margin: 4px 0; color: var(--studio-muted, #9babb9); }
+.compare-provenance dd { margin: 4px 0; color: var(--studio-muted, #b5af9f); }
 .compare-review-heading { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; justify-content: space-between; margin-top: 20px; }
 .compare-review-heading h3 { font-size: 15px; margin: 0; }
-.compare-item { min-width: 0; margin: 12px 0; padding: 12px; border: 1px solid #344453; border-radius: 10px; }
+.compare-item { min-width: 0; margin: 12px 0; padding: 12px; border: 1px solid #434639; border-radius: 10px; }
 .compare-item legend { font-size: 12px; font-weight: 600; padding: 0 6px; }
 .compare-item label { display: block; font-size: 12px; margin: 9px 0; }
 .compare-item .compare-item-selects { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }

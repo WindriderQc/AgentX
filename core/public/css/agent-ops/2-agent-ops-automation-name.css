@@ -12,7 +12,7 @@
 
 .agent-ops-automation-cell span {
   display: block;
-  color: #748399;
+  color: #948d79;
   font-size: 0.65rem;
   font-weight: 900;
   text-transform: uppercase;
@@ -22,7 +22,7 @@
 .agent-ops-automation-cell code {
   display: block;
   margin-top: 5px;
-  color: #cbd5e1;
+  color: #dedace;
   font-size: 0.75rem;
 }
 
@@ -74,7 +74,7 @@ button.agent-ops-work-count:focus-visible {
 button.agent-ops-work-count.active {
   border-color: rgba(103, 232, 249, 0.42);
   background: linear-gradient(135deg, rgba(34, 211, 238, 0.11), rgba(96, 165, 250, 0.07));
-  box-shadow: inset 0 0 0 1px rgba(103, 232, 249, 0.08), 0 10px 28px rgba(2, 6, 23, 0.16);
+  box-shadow: inset 0 0 0 1px rgba(103, 232, 249, 0.08), 0 10px 28px rgba(13, 14, 9, 0.16);
 }
 
 .agent-ops-work-count.static { opacity: 0.7; }
@@ -99,7 +99,7 @@ button.agent-ops-work-count.active {
   justify-content: space-between;
   gap: 8px;
   margin-top: 8px;
-  color: #718198;
+  color: #938b76;
   font-size: 0.61rem;
   font-weight: 800;
 }
@@ -138,7 +138,7 @@ body.agent-ops-drawer-open { overflow: hidden; }
   position: absolute;
   inset: 0;
   border: 0;
-  background: rgba(2, 6, 15, 0.76);
+  background: rgba(9, 10, 6, 0.76);
   backdrop-filter: blur(8px);
   cursor: default;
 }
@@ -152,7 +152,7 @@ body.agent-ops-drawer-open { overflow: hidden; }
   border-left: 1px solid rgba(103, 232, 249, 0.2);
   background:
     radial-gradient(circle at 85% 0, rgba(139, 92, 246, 0.14), transparent 26rem),
-    linear-gradient(180deg, #101729, #090d17 72%);
+    linear-gradient(180deg, #1e2016, #11120c 72%);
   box-shadow: -35px 0 100px rgba(0, 0, 0, 0.5);
 }
 
@@ -163,7 +163,7 @@ body.agent-ops-drawer-open { overflow: hidden; }
   gap: 16px;
   padding: 22px 24px;
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  background: rgba(13, 19, 34, 0.74);
+  background: rgba(25, 26, 18, 0.74);
 }
 
 .agent-ops-drawer-identity {
@@ -186,8 +186,8 @@ body.agent-ops-drawer-open { overflow: hidden; }
   font-size: 1.05rem;
 }
 
-.agent-ops-drawer-head h2 { margin: 4px 0 2px; color: #f8fafc; font-size: 1.35rem; }
-.agent-ops-drawer-head code { color: #718198; font-size: 0.7rem; }
+.agent-ops-drawer-head h2 { margin: 4px 0 2px; color: #fcfbf9; font-size: 1.35rem; }
+.agent-ops-drawer-head code { color: #938b76; font-size: 0.7rem; }
 
 .agent-ops-drawer-close {
   display: grid;
@@ -198,7 +198,7 @@ body.agent-ops-drawer-open { overflow: hidden; }
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 9px;
   background: rgba(255, 255, 255, 0.04);
-  color: #cbd5e1;
+  color: #dedace;
   cursor: pointer;
 }
 
@@ -217,7 +217,7 @@ body.agent-ops-drawer-open { overflow: hidden; }
 }
 
 .agent-ops-drawer-lead > div { display: flex; flex-wrap: wrap; gap: 6px; }
-.agent-ops-drawer-lead p { margin: 12px 0 0; color: #c3cfdd; font-size: 0.88rem; line-height: 1.62; }
+.agent-ops-drawer-lead p { margin: 12px 0 0; color: #dad5c6; font-size: 0.88rem; line-height: 1.62; }
 
 .agent-ops-drawer-facts {
   display: grid;
@@ -237,14 +237,14 @@ body.agent-ops-drawer-open { overflow: hidden; }
 .agent-ops-drawer-label span,
 .agent-ops-model-chain span {
   display: block;
-  color: #718198;
+  color: #938b76;
   font-size: 0.62rem;
   font-weight: 900;
   letter-spacing: 0.04em;
   text-transform: uppercase;
 }
 
-.agent-ops-drawer-facts strong { display: block; margin-top: 6px; overflow: hidden; color: #e2e8f0; font-size: 0.78rem; text-overflow: ellipsis; white-space: nowrap; }
+.agent-ops-drawer-facts strong { display: block; margin-top: 6px; overflow: hidden; color: #eeebe4; font-size: 0.78rem; text-overflow: ellipsis; white-space: nowrap; }
 
 .agent-ops-drawer-section {
   min-width: 0;
@@ -261,7 +261,7 @@ body.agent-ops-drawer-open { overflow: hidden; }
 
 .agent-ops-remediation > p {
   margin: 10px 0 0;
-  color: #d9e2ef;
+  color: #ece8dc;
   font-size: 0.78rem;
   line-height: 1.55;
 }
@@ -271,7 +271,7 @@ body.agent-ops-drawer-open { overflow: hidden; }
   gap: 7px;
   margin: 11px 0 0;
   padding-left: 20px;
-  color: #b9c7d9;
+  color: #d5cfbd;
   font-size: 0.74rem;
   line-height: 1.5;
 }
@@ -279,15 +279,15 @@ body.agent-ops-drawer-open { overflow: hidden; }
 .agent-ops-remediation li::marker { color: #fbbf24; font-weight: 900; }
 
 .agent-ops-drawer-label { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
-.agent-ops-drawer-label small { color: #617086; font-size: 0.65rem; }
+.agent-ops-drawer-label small { color: #7f7c68; font-size: 0.65rem; }
 
 .agent-ops-model-chain { display: grid; gap: 7px; margin-top: 10px; }
 .agent-ops-model-chain article { display: grid; grid-template-columns: 82px minmax(0, 1fr); align-items: center; gap: 9px; padding: 8px 10px; border: 1px solid rgba(255, 255, 255, 0.055); border-radius: 7px; background: rgba(0, 0, 0, 0.14); }
 .agent-ops-model-chain article.primary { border-color: rgba(103, 232, 249, 0.15); }
-.agent-ops-model-chain code { overflow: hidden; color: #dbeafe; font-size: 0.72rem; text-overflow: ellipsis; white-space: nowrap; }
+.agent-ops-model-chain code { overflow: hidden; color: #f2efe7; font-size: 0.72rem; text-overflow: ellipsis; white-space: nowrap; }
 
 .agent-ops-drawer-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-.agent-ops-drawer-chips span { display: inline-flex; align-items: center; gap: 6px; padding: 6px 8px; border: 1px solid rgba(255, 255, 255, 0.07); border-radius: 7px; background: rgba(255, 255, 255, 0.03); color: #aebbd0; font-size: 0.68rem; }
+.agent-ops-drawer-chips span { display: inline-flex; align-items: center; gap: 6px; padding: 6px 8px; border: 1px solid rgba(255, 255, 255, 0.07); border-radius: 7px; background: rgba(255, 255, 255, 0.03); color: #ccc5b2; font-size: 0.68rem; }
 .agent-ops-drawer-chips i { color: #67e8f9; }
 
 .agent-ops-drawer-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
@@ -296,10 +296,10 @@ body.agent-ops-drawer-open { overflow: hidden; }
 .agent-ops-drawer-list article > i { color: #67e8f9; font-size: 0.72rem; }
 .agent-ops-drawer-list strong,
 .agent-ops-drawer-list small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.agent-ops-drawer-list strong { color: #dbe4f0; font-size: 0.7rem; }
-.agent-ops-drawer-list small { margin-top: 3px; color: #718198; font-size: 0.61rem; }
+.agent-ops-drawer-list strong { color: #ede9de; font-size: 0.7rem; }
+.agent-ops-drawer-list small { margin-top: 3px; color: #938b76; font-size: 0.61rem; }
 .agent-ops-drawer-list .agent-ops-badge { padding: 4px 6px; font-size: 0.55rem; }
-.agent-ops-drawer-empty { padding: 18px 8px; color: #718198; font-size: 0.7rem; text-align: center; }
+.agent-ops-drawer-empty { padding: 18px 8px; color: #938b76; font-size: 0.7rem; text-align: center; }
 
 .agent-ops-drawer-note {
   margin: 10px 0 0;
@@ -318,7 +318,7 @@ body.agent-ops-drawer-open { overflow: hidden; }
   padding: 9px 10px;
   border-radius: 8px;
   background: rgba(0, 0, 0, 0.14);
-  color: #aebbd0;
+  color: #ccc5b2;
   font-size: 0.72rem;
 }
 
@@ -361,8 +361,8 @@ body.agent-ops-drawer-open { overflow: hidden; }
 .agent-ops-drawer-agent-links button > div { min-width: 0; }
 .agent-ops-drawer-agent-links button strong,
 .agent-ops-drawer-agent-links button small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.agent-ops-drawer-agent-links button strong { color: #dbeafe; font-size: 0.72rem; }
-.agent-ops-drawer-agent-links button small { margin-top: 3px; color: #718198; font-size: 0.61rem; }
+.agent-ops-drawer-agent-links button strong { color: #f2efe7; font-size: 0.72rem; }
+.agent-ops-drawer-agent-links button small { margin-top: 3px; color: #938b76; font-size: 0.61rem; }
 .agent-ops-drawer-agent-links button > i:last-child { color: #67e8f9; font-size: 0.62rem; }
 
 .agent-ops-drawer-agent-icon {
@@ -450,8 +450,6 @@ body.agent-ops-drawer-open { overflow: hidden; }
 @media (max-width: 520px) {
   .agent-ops-page { width: min(100% - 16px, 1500px); padding-top: 12px; }
   .agent-ops-hero { padding: 20px; }
-  .agent-ops-hero h1 { font-size: 2rem; }
-  .agent-ops-hero p { font-size: 0.9rem; line-height: 1.5; }
   .agent-ops-actions { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
   .agent-ops-button,
   .agent-ops-actions .cockpit-help-button { width: 100%; }
