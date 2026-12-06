@@ -1,7 +1,10 @@
 'use strict';
 
 jest.mock('../../../src/services/hostTestService', () => ({ testModelOnHost: jest.fn() }));
-jest.mock('../../../src/services/contextProbeService', () => ({ probeModelContext: jest.fn() }));
+jest.mock('../../../src/services/contextProbeService', () => ({
+  getConfig: jest.fn(() => ({ timeoutMs: 30000 })),
+  probeModelContext: jest.fn()
+}));
 jest.mock('../../../src/services/profiler/modelProfileService', () => ({
   ...jest.requireActual('../../../src/services/profiler/modelProfileService'),
   updateReadiness: jest.fn(),
@@ -24,6 +27,7 @@ jest.mock('../../../src/services/profiler/settingsService', () => ({ getAll: jes
 jest.mock('../../../src/services/profiler/liveProbeService', () => ({ getLiveProbeStatus: jest.fn() }));
 jest.mock('../../../src/services/profiler/thinkingProfileService', () => ({ profileThinkingBehavior: jest.fn() }));
 jest.mock('../../../src/services/profiler/prefillDecodeMatrix', () => ({ runPrefillDecodeMatrix: jest.fn() }));
+jest.mock('../../../src/services/profiler/voiceProbe', () => ({ runVoiceProbe: jest.fn().mockResolvedValue({ status: 'skipped' }) }));
 jest.mock('../../../src/services/profiler/profilerStageCheckpoint', () => {
   const actual = jest.requireActual('../../../src/services/profiler/profilerStageCheckpoint');
   return { ...actual, openStageCheckpoint: jest.fn(actual.openStageCheckpoint) };
@@ -59,6 +63,7 @@ const { createProfilerAuthorityReceipt, verifyProfilerAuthorityReceipt } = requi
 const { BSON } = require('mongoose').mongo;
 const orchestrator = require('../../../src/services/profiler/profilerOrchestrator');
 const { openStageCheckpoint } = require('../../../src/services/profiler/profilerStageCheckpoint');
+const { runVoiceProbe } = require('../../../src/services/profiler/voiceProbe');
 
 const MODEL = 'owner/model:8b-q4';
 const HOST_ID = 'host-alpha';
@@ -176,6 +181,7 @@ describe('profile', () => {
       await expect(orchestrator.profile(MODEL, HOST_ID, HOST_URL, 'full', PROFILE_OPTIONS))
         .rejects.toMatchObject({ code: 'PROFILER_MATRIX_INCOMPLETE' });
       expect(stages.measure).toHaveBeenCalledWith('long_context_quality', expect.any(Function));
+      expect(runVoiceProbe).toHaveBeenCalledWith(HOST_URL, MODEL, expect.objectContaining({ safeNumCtx: 8192 }));
       expect(stages.finish).not.toHaveBeenCalled();
       expect(performanceProfiles.saveProfile).not.toHaveBeenCalled();
     } finally {

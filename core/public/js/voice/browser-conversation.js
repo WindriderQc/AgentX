@@ -407,7 +407,7 @@
         const segments = speechLanguage.splitSpeechText((this.io.speechText || speechLanguage.speechText)(reply.text, { readAloud }));
         if (!segments.length) return false;
         turn = { epoch, id: root.crypto.randomUUID(), request: new AbortController(), speech: new AbortController(),
-          interrupted: false, local: true, replyStarted: false, spoken: '' };
+          interrupted: false, local: true, speaker: reply.speaker, replyStarted: false, spoken: '' };
         this.activeTurn = turn;
         lifetimeSignal.addEventListener('abort', cancel, { once: true });
         this.audio.quiet(); this.monitor(turn); this.show('preparing');
