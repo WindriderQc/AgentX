@@ -61,7 +61,7 @@ function createConversationExecutor({ agentClient, inference, routing, consumerC
     const presentation = require('./reply-channels');
     const target = screenPages?.automaticPage?.(state.requestText);
     const fallbackPage = target?.page;
-    const channels = presentation.createReplyChannels({ allowSecrets: true, allowPages: Boolean(fallbackPage), pageCatalog: screenPages,
+    const channels = presentation.createReplyChannels({ allowLegacyReport: state.channel === 'voice', readAloud: state.channel === 'voice' && require('../../src/services/voice/presentation').readingRequested(state.requestText), allowSecrets: true, allowPages: Boolean(fallbackPage), pageCatalog: screenPages,
       pageTarget: target?.force ? fallbackPage : null });
     channels.push(state.receipt.output || '');
     const parsed = channels.end({ fallbackPage }), replyText = presentation.plainReply(parsed.say);
