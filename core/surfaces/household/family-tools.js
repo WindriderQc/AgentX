@@ -73,6 +73,28 @@ function bindFamilyServices({ eligible, env, session, features, familyTasks, pla
   return { familyCards, captureByTool, familyInbox };
 }
 
+// Display selection has no domain grants. Only an existing spoken consultation
+// can contribute its scoped read tools on a personal turn.
+function withPersonalNavigation(navigation, reads) {
+  if (!navigation) return reads;
+  return {
+    names: [displayTool.NAME, ...(reads?.names || [])],
+    definitions: [navigation.definition, ...(reads?.definitions || [])],
+    maxRounds: reads?.maxRounds || MAX_TOOL_ROUNDS,
+    maxCallsPerRound: reads?.maxCallsPerRound || MAX_CALLS_PER_ROUND,
+    execute(call, options) {
+      if (reads && call?.function?.name !== displayTool.NAME) return reads.execute(call, options);
+      return displayAnswer(navigation, call?.function?.name, parseArguments(call?.function?.arguments), new Date().toISOString());
+    }
+  };
+}
+
+function displayAnswer(navigation, name, args, at) {
+  const value = name === displayTool.NAME ? navigation.execute(args) : { error: 'UNKNOWN_TOOL' };
+  return { message: { role: 'tool', tool_name: name, content: resultContent(value) },
+    receipt: { tool: name, ...value, status: value.error ? 'refused' : 'completed', at } };
+}
+
 function familyParameters(tool) {
   const omit = FAMILY_TOOL_VIEWS[tool.name]?.omit || [];
   const schema = tool.inputSchema || { type: 'object', properties: {} };
@@ -180,10 +202,7 @@ function familyToolset(env = process.env, deps = {}) {
         return { message: message(resultContent(value)), receipt: { tool: name, at,
           status: value.error ? 'refused' : value.status === 'unavailable' ? 'unavailable' : 'completed' } };
       }
-      if (name === displayTool.NAME) {
-        const value = navigation.execute(args);
-        return { message: message(resultContent(value)), receipt: { tool: name, ...value, status: value.error ? 'refused' : 'completed', at } };
-      }
+      if (name === displayTool.NAME) return displayAnswer(navigation, name, args, at);
       const omit = FAMILY_TOOL_VIEWS[name]?.omit || [];
       const allowed = Object.fromEntries(Object.entries(args).filter(([key]) => !omit.includes(key)));
       if (name.startsWith('artx_')) {
@@ -233,4 +252,4 @@ function familyToolset(env = process.env, deps = {}) {
   };
 }
 
-module.exports = { FAMILY_ELIGIBLE_TOOLS, familyToolFields, toolEnabled, bindFamilyServices, familyToolNames, familyToolset, parseArguments, turnActivityTools };
+module.exports = { withPersonalNavigation, FAMILY_ELIGIBLE_TOOLS, familyToolFields, toolEnabled, bindFamilyServices, familyToolNames, familyToolset, parseArguments, turnActivityTools };

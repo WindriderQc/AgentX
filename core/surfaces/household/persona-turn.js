@@ -439,12 +439,12 @@ function createPersonaTurnHandler({
           warmup?.noteTurn(session);
           if (!acceptedNativeWork || acceptedNativeWork.foreground === 'guardian') await warmup?.settled(session.sessionId);
         }
-
+        const personalNavigation = ownerScreen && backend === 'agentx' && !member && !entry.workId && !target && displayTool.bind({ catalog: screenPages, signal: abort.signal, personal: true });
         serverPhases.prepared = Date.now() - startedAt;
         const spoken = require('./spoken-consultation').forTurn({ entry, session, backend, channel: req.body?.channel, env: conversationEnv, event,
           blocked: familyTools?.names.some(name => name === 'family_kitchen_timer' || name === 'family_tidy_session') || picture || consult || member || entry.familyPage?.target || target || safety.flagIds?.length || savedNow || family.captured || sound || workshop,
           identity: pack.childSafe ? familyIdentity(session.persona) : session.persona?.name, context: [preparedRelayContext, repairContext, memberWork?.contextFor(session.sessionId), require('./spoken-consultation').screenReference(entry.presentationContext)].filter(Boolean).join('\n'), personalTasks: runtimeServices?.tasks?.personal });
-        const run = executeConversation({ backend, spoken, session: turnSession, ...(inputOnly && { [householdUserText]: userText }), ...(guardianSession ? { canonicalSession: session,
+        const run = executeConversation({ backend, spoken, personalNavigation, session: turnSession, ...(inputOnly && { [householdUserText]: userText }), ...(guardianSession ? { canonicalSession: session,
           ...(entry.performance?.guardian?.model && { model: entry.performance.guardian.model }),
           guardianStreaming: true, maxOutputTokens: 1024 } : {}), pack: isOpening ? { ...pack, maxTokens: 180 }
           : sceneEnabled ? { ...pack, maxTokens: 4096 } : pack, text: userText,
@@ -507,7 +507,7 @@ function createPersonaTurnHandler({
         const finishSpeech = () => { entry.companion?.finish(); event('say_end'); };
         if (channels) {
           const familyVoice = pack.id === VOIX_FAMILY_PACK_ID && req.body?.channel === 'voice';
-          ({ display } = channels.end({ fallbackPage: !member && target?.page, completed: true, deferSpeech: familyVoice }));
+          ({ display } = channels.end({ fallbackPage: (toolEvidence?.status === 'observed' && personalNavigation?.selected?.target) || (!member && target?.page), completed: true, deferSpeech: familyVoice }));
           if (familyVoice && conversationImages && toolEvidence?.conversationRelay?.reason !== 'occupation_changed') {
             drawingNotice = display.filter(block => block.kind === 'image' && block.source === 'draw');
           }

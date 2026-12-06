@@ -31,8 +31,8 @@ function harness({ packId, backend, response = 'Réponse synthétique.', convers
     hermesClient, env: conversationEnv,
     inference: { conversation: continuityExecute, execute: async body => {
       sent.push({ prefix: body.messages[0].content, messages: body.messages, request: body.messages.at(-1).content, taskType: body.taskType, tools: body.tools });
-      const reply = typeof response === 'function' ? response(body) : response;
-      if (reply?.ok === false) return reply;
+      const reply = typeof response === 'function' ? await response(body) : response;
+      if (reply?.ok === false || reply?.stream) return reply;
       return { ok: true, body: typeof reply === 'string' ? { response: reply } : reply, metadata: { model: 'synthetic' } };
     } },
     agentClient: async request => {
