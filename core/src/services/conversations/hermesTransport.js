@@ -143,6 +143,7 @@ function createHermesTransport({ env = process.env, fetchImpl = globalThis.fetch
       await terminal(request, known, await status(known, reconcileSignal), false);
     }
     const sessionKey = 'agentx:personal:' + request.session.sessionId;
+    let interimEnd = 0;
     function result(observed, state, streamed = '', receipts = state.toolReceipts || []) {
       if (observed.status !== 'completed' || observed.completed === false || observed.partial === true) {
         throw fault('Hermes did not complete this turn. Its native result was retained.', 'HERMES_RUN_' + observed.status.toUpperCase());
@@ -154,8 +155,11 @@ function createHermesTransport({ env = process.env, fetchImpl = globalThis.fetch
       // Hermes may emit blank lines between tool phases, then trim them in
       // its final output. Ignore boundary whitespace for prefix matching only;
       // keep interior text/Markdown exact and never repeat streamed words.
-      const prefix = streamed.trimStart(), canonical = text.trimStart();
-      if (!canonical.startsWith(prefix) && canonical.trimEnd() !== prefix.trimEnd()) {
+      const canonical = text.trimStart();
+      const matches = prefix => canonical.startsWith(prefix) || canonical.trimEnd() === prefix.trimEnd();
+      let prefix = streamed.trimStart();
+      if (interimEnd && !matches(prefix)) prefix = streamed.slice(interimEnd).trimStart();
+      if (!matches(prefix)) {
         throw fault('Hermes returned a final answer inconsistent with its stream. Its receipt was retained.', 'HERMES_OUTPUT_MISMATCH');
       }
       const suffix = streamed ? canonical.slice(prefix.length) : text;
@@ -201,6 +205,12 @@ function createHermesTransport({ env = process.env, fetchImpl = globalThis.fetch
         const type = event.event || event.type;
         if (type === 'message.delta' && typeof event.delta === 'string') {
           streamed += event.delta; request.onDelta?.(event.delta);
+        }
+        // Hermes identifies public commentary after streaming its deltas. Only
+        // an exact phase acknowledgment can exclude them from the final prefix.
+        if (type === 'message.interim' && event.run_id === state.runId && event.already_streamed === true
+            && typeof event.text === 'string' && event.text.trim() && event.text.trim() === streamed.slice(interimEnd).trim()) {
+          interimEnd = streamed.length;
         }
         if (type === 'tool.started') request.onActivity?.({ kind: 'tool', agentId: 'hermes', tool: String(event.tool || '').slice(0, 120) });
         if (type === 'tool.completed') request.onActivity?.({ kind: 'tool_result', agentId: 'hermes',

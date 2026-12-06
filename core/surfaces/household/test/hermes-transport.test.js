@@ -347,3 +347,58 @@ test('a foreign receipt never settles the native fence and diagnostics retain sa
   });
   assert.equal(f.saved().state, 'running');
 });
+
+function withInterim({ delta = 'The answer', output = 'The answer is 42.', marker = {} } = {}) {
+  const commentary = ['Checking a source.', 'Another source is available.'];
+  const events = commentary.flatMap(text => [
+    { event: 'message.delta', delta: '\n\n' + text },
+    { event: 'message.interim', text, already_streamed: true, ...marker },
+    { event: 'tool.started', tool: 'synthetic_read' },
+    { event: 'tool.completed', tool: 'synthetic_read' }
+  ]);
+  events.push({ event: 'message.delta', delta: '\n\n' + delta }, { event: 'run.completed' });
+  return fixture({ fetch: async path => {
+    if (path === '/v1/runs') return reply({ run_id: 'run_synthetic' });
+    if (path.endsWith('/events')) return stream(events.map(event => ({ run_id: 'run_synthetic', ...event })));
+    return reply(completed({ output }));
+  } });
+}
+
+test('only confirmed interim phases are excluded when completing a streamed Hermes answer', async () => {
+  const output = 'The answer is 42.';
+  for (const delta of ['The answer', output]) {
+    const f = withInterim({ delta, output });
+    const result = await f.run(f.request);
+    assert.equal(result.text, output);
+    assert.equal(f.saved().receipt.output, output);
+    assert.equal(f.deltas.join(''), '\n\nChecking a source.\n\nAnother source is available.\n\n' + output);
+    assert.equal(result.tools.receipts.length, 2);
+  }
+  const whole = 'Checking a source.\n\nAnother source is available.\n\n' + output;
+  const f = withInterim({ output: whole });
+  assert.equal((await f.run(f.request)).text, whole);
+  assert.equal(f.deltas.join('').trim(), whole);
+});
+
+test('an unconfirmed, altered or conflicting stream still fails after interim commentary', async () => {
+  for (const options of [{ marker: { already_streamed: false } }, { marker: { text: 'A different update.' } },
+    { marker: { run_id: undefined } }, { delta: 'A different answer.' }]) {
+    const f = withInterim(options);
+    await assert.rejects(f.run(f.request), { code: 'HERMES_OUTPUT_MISMATCH' });
+    assert.equal(f.deltas.length, 3);
+    assert.equal(f.saved().state, 'completed');
+  }
+});
+
+test('the personal conversation retains the final answer once after visible interim updates', async () => {
+  const { harness } = require('./fixtures/persona-journey.cjs');
+  const f = withInterim();
+  const journey = harness({ packId: 'personal_operator', backend: 'hermes', conversationEnv: env, hermesClient: f.run });
+  await journey.turn('A synthetic question', 'voice');
+  assert.equal(journey.turns.length, 1);
+  const turn = journey.turns[0];
+  for (const text of [turn.replyText, turn.written.segments.map(segment => segment.text).join('')]) {
+    assert.equal(text.replace(/\s+/g, ' ').trim(), 'Checking a source. Another source is available. The answer is 42.');
+  }
+  assert.equal(f.saved().receipt.output, 'The answer is 42.');
+});
