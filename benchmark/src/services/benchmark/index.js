@@ -34,6 +34,7 @@ const {
     buildCategoryEvidenceView
 } = require('./generalistScore');
 const { getLeaderboardPerformanceSummary, scorerVersionsByEntry } = require('./leaderboardPerformance');
+const { voiceByEntry, voiceKey } = require('./leaderboardVoice');
 const { groupLeaderboard } = require('./leaderboardGrouping');
 const { assessLeaderboardRows } = require('./judgeQualification');
 const { selectComparisonCohort } = require('./qualityCohort');
@@ -248,9 +249,11 @@ class BenchmarkService {
                 { $limit: 200 }
             ]);
         }
-        const [performanceSummary, scorerVersionsByRow] = await Promise.all([
+        const [performanceSummary, scorerVersionsByRow, voiceRows] = await Promise.all([
             getLeaderboardPerformanceSummary(summaryScopeMatch, { scoreField }),
-            scorerVersionsByEntry(leaderboardMatch)
+            scorerVersionsByEntry(leaderboardMatch),
+            // Voice readiness is decoration: an unreadable profile leaves it empty.
+            voiceByEntry().catch(() => new Map())
         ]);
         const challengeFilterApplied = challengeScope !== 'all';
         const [generalistScores, categoryMap, availabilitySnapshot] = await Promise.all([
@@ -341,6 +344,7 @@ class BenchmarkService {
                 emptyRate: data.emptyRate || 0
             };
             Object.assign(row, performanceSummary.lookup(model, host, row.qualityCohortFingerprint));
+            row.voice = voiceRows.get(voiceKey(model, host)) || null;
             // Rows behind one score must share a scorer generation; mixed
             // generations are different scales and cannot be averaged.
             const versions = scorerVersionsByRow.get(key) || null;

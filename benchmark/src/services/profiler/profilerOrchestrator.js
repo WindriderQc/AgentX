@@ -8,6 +8,7 @@ const hostProfileService = require('./hostProfileService');
 const settingsService = require('./settingsService');
 const { _captureHardwareSnapshot, _buildHardwareTelemetry } = require('./profilerHardwareSnapshots');
 const { runPrefillDecodeMatrix } = require('./prefillDecodeMatrix');
+const { runVoiceProbe } = require('./voiceProbe');
 const { runLongContextQualityProbe } = require('./longContextQualityProbe');
 const { runAgentWorkloadProbe, PROBE_VERSION: agentWorkloadVersion } = require('./agentWorkloadProbe');
 const { runConcurrencyProbe } = require('./concurrencyProbe');
@@ -335,6 +336,21 @@ async function profile(modelName, hostId, hostUrl, depth = 'standard', {
           ? `${pair.selfSlowdownPct}% slower together` : pair.status}`,
       }),
     }), () => siblingEndpoints.length === 0);
+  }
+  if (settings.voiceProbeEnabled !== false) {
+    notify('voice_probe', { message: 'Measuring voice responsiveness: first word with a cached standing prompt…' });
+    checkpoint();
+    profileData.voiceProbe = await runVoiceProbe(hostUrl, modelName, {
+      safeNumCtx: profileData.spill?.lastSafeNumCtx || maxCtx,
+      pinnedNumCtx: curveCtx.source === 'pin' ? curveCtx.numCtx : null,
+      timeoutMs: require('../probePlacement').residencyTimeoutMs(hostUrl, contextProbeService.getConfig().timeoutMs),
+      signal,
+      checkpoint,
+      onProgress: ({ index, total, size }) => notify('voice_probe', {
+        message: `Voice ${index}/${total} — ${_formatCtx(size.targetPromptTokens)} prompt: ${size.status === 'pass'
+          ? `first word ${Math.round(size.warmTtftMs)} ms warm, ${Math.round(size.coldTtftMs)} ms cold` : size.status}`,
+      }),
+    });
   }
   notify('load_timing', { message: 'Measuring cold and hot load timing…' });
   profileData.loadTiming = await stages.measure('load_timing', () => _runLoadTiming(hostUrl, modelName, {
