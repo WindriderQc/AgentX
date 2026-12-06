@@ -59,4 +59,10 @@ function displayForReply(audit, live = []) {
   });
 }
 
-module.exports = { presentationForTurn, displayForReply };
+function recordedTurn(entry, audit, traceId) {
+  entry.auditWritten = true;
+  entry.traceId = traceId;
+  if (!entry.abort.signal.aborted) entry.companion?.committed?.(audit);
+}
+
+module.exports = { presentationForTurn, displayForReply, recordedTurn };

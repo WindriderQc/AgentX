@@ -264,3 +264,23 @@ test('the log names the personal space', async () => {
   await f.complete([{ id: 'b1', kind: 'text', title: '', body: 'Hello' }]);
   assert.deepEqual(lines.map(line => [line.space, line.outcome]), [['private', 'no_scene']], 'Family is silent when only the personal space is listed');
 });
+
+test('the personal background scene reuses temporary admission and its configured size', async () => {
+  const f = illustrated();
+  const config = { ...plan, spaces: ['private'] };
+  f.service.status = () => ({ configured: true, illustrated: config });
+  f.service.illustrationOptions = () => ({ ...config, sizes: new Map([['512x512', { width: 512, height: 512 }]]) });
+  const existing = [scene('A lighthouse in a storm')];
+  await f.complete(existing, { session: privateSession, backend: 'hermes' });
+  assert.equal(f.immediate.length, 0);
+  assert.deepEqual(existing, []);
+  const signal = new AbortController().signal;
+  const block = await f.images.contextualScene(privateSession, 'context-turn', 'A lighthouse in a storm',
+    { size: '512x512', intervalSeconds: 60 }, signal);
+  assert.equal(block.presentation, 'illustration');
+  assert.equal(f.immediate[0].opts.temporary, true);
+  assert.equal(f.immediate[0].opts.workerId, config.worker);
+  assert.equal(f.immediate[0].body.width, 512);
+  assert.equal(f.immediate[0].body.height, 512);
+  assert.match(block.operation.statusUrl, /private\/sessions\/private-session\/images/);
+});

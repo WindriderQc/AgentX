@@ -17,7 +17,7 @@ const familyPages = require('./family-pages'), displayTool = require('./family-d
 const { familyClockContext, familyIdentity, CLOCK_GUIDANCE } = require('./family-clock');
 const { mathPictureForConversation, mathPictureContext } = require('./math-scene');
 const replyChannels = require('./reply-channels');
-const { plainReply } = replyChannels, { displayForReply } = require('./turn-presentation');
+const { plainReply } = replyChannels, { displayForReply, recordedTurn } = require('./turn-presentation');
 const { conversationLanguage } = require('./conversation-language');
 const { speechText, explicitSpeechLanguage } = require('../../public/js/voice/speech-language');
 const nestorKnowledge = require('./nestor-knowledge');
@@ -602,7 +602,7 @@ function createPersonaTurnHandler({
         'llmx.opening.status': 'completed', 'llmx.opening.completedAt': new Date(),
         'llmx.opening.traceId': traceId, 'llmx.opening.replyText': replyText
       } : {} });
-      entry.auditWritten = true; entry.traceId = traceId;
+      recordedTurn(entry, audit, traceId);
       if (entry.workId) {
         if (routeTier === 'deterministic') await conversationWorks.handled(entry.workId);
         await conversationWorks.guardianSettled(entry.workId, 'completed', metadata.guardianDisposition);

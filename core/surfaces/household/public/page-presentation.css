@@ -1,9 +1,11 @@
 /* Personal content sits where Famille's "Pages and images" zone sits: at the
    top of the conversation, every card stacked, the selected one outlined. */
 .page-presentation { min-width: 0; }
+.presentation-companion-controls { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.presentation-companion-controls[hidden] { display: none; }
 .presentation-companion-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: .85rem; margin: 0; }
 .presentation-companion-toggle input[type=checkbox] { width: auto; margin: 0; }
-.presentation-companion-status { flex-basis: 100%; font-size: .78rem; }
+.presentation-companion-status { font-size: .78rem; }
 .page-presentation-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 10px; }
 .page-presentation-toolbar > .display-board-heading { flex: 1 1 auto; margin: 0; }
 .page-presentation-toolbar label { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; color: var(--soft); font-size: .82rem; }
@@ -64,6 +66,12 @@ body[data-avatar-view=montre] .page-presentation-toolbar > :not(.display-board-h
 .screen-commands-dialog footer { justify-content: flex-end; }
 .screen-commands-dialog h2 { margin: 0; font-size: 1.15rem; }
 .screen-commands-dialog [data-close] { min-width: 44px; min-height: 44px; }
+.contextual-images-dialog .image-settings-fields { display: grid; gap: 12px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.contextual-images-dialog label { display: grid; gap: 5px; min-width: 0; }
+.contextual-images-dialog textarea { width: 100%; min-height: 190px; resize: vertical; }
+.contextual-images-dialog .image-settings-grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(min(155px, 100%), 1fr)); }
+.contextual-images-dialog footer { flex-wrap: wrap; }
+.contextual-images-dialog [role=status]:empty { display: none; }
 .screen-commands-help, .screen-commands-builtin { margin: 0; color: var(--soft); font-size: .85rem; }
 .screen-commands-action { display: grid; gap: 4px; padding: 8px 0; border-top: 1px solid var(--line); }
 .screen-commands-action h3 { margin: 0; font-size: .95rem; }

@@ -17,7 +17,7 @@ const NUMBERS = [
   { ...option('reviewDelaySeconds', 'background', 'Delay before review', 'Waits after the reply before starting the review. A longer delay leaves more room for the conversation.', 'Seconds · no extra call', ['nestor', 'family']), type: 'number', min: 0, max: 600, step: 'any' },
 ];
 const GROUPS = { context: 'Reply context', reply: 'Reply compute', background: 'After messages' };
-const SURFACES = ['playground', 'nestor', 'family'];
+const SURFACES = ['playground', 'nestor', 'family', 'nestor-illustrations'];
 function catalogFor(surface, env = process.env) {
   const fields = [...CATALOG, ...NUMBERS].filter(item => item.surfaces.includes(surface)).map(({ surfaces, ...item }) => ({ ...item, groupTitle: GROUPS[item.group] }));
   return surface === 'nestor' ? [require('../conversationWorks/performance').profileField(env), ...fields] : fields;

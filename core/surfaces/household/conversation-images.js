@@ -136,7 +136,7 @@ function createConversationImages({ conversations, service = images, visuals = n
       onShow(block);
     }
     if (qualified) return;
-    const illustrated = !native && illustratedIn(configuration(), space);
+    const illustrated = !native && backend !== 'hermes' && illustratedIn(configuration(), space);
     if (illustrated && !requested && scenes.length) await illustrate(scenes.at(-1), { session, space, pack, turnId, signal, onShow });
     else if (illustrated) note(session, space, turnId, requested && scenes.length ? 'drawing_requested' : 'no_scene');
   }
@@ -146,8 +146,8 @@ function createConversationImages({ conversations, service = images, visuals = n
   }
   // One attempt at most per interval and conversation. A refusal (worker busy,
   // off, or holding other models) waits for the next interval like a success.
-  async function illustrate(scene, { session, space, pack, turnId, signal, onShow }) {
-    const config = configuration(), plan = config.illustrated, log = (...args) => note(session, space, ...args);
+  async function illustrate(scene, { session, space, pack, turnId, signal, onShow, settings }) {
+    const config = configuration(), plan = settings || config.illustrated, log = (...args) => note(session, space, ...args);
     const description = String(scene.body || '').replace(/\s+/g, ' ').trim().slice(0, 400);
     const skip = !config.configured || !plan ? 'off' : !description ? 'empty' : signal.aborted ? 'aborted'
       : space === 'family' && unsuitable(pack, description) ? 'unsuitable' : '';
@@ -177,6 +177,17 @@ function createConversationImages({ conversations, service = images, visuals = n
     await Promise.race([attempt, new Promise(resolve => { timer = setTimeout(resolve, illustrationBudgetMs); timer.unref?.(); })]);
     open = false; clearTimeout(timer);
   }
+  const contextualOptions = () => service.illustrationOptions('private');
+  async function contextualScene(session, turnId, body, config, signal) {
+    if (spaceFor(session) !== 'private' || signal.aborted) return null;
+    const plan = contextualOptions(), size = plan?.sizes.get(config.size);
+    if (!size) return null;
+    let block;
+    await illustrate({ body }, { session, space: 'private', turnId, signal,
+      settings: { ...plan, ...size, intervalSeconds: config.intervalSeconds }, onShow: accepted => { block = accepted; } });
+    return block;
+  }
+  const contextualStatus = (session, id) => service.getForConversation(id, scopeFor(session));
   async function editReference(from, session, space, quick) {
     try {
       const picked = (await shownImages.recentShown({ conversations, session }))[from - 1];
@@ -227,6 +238,6 @@ function createConversationImages({ conversations, service = images, visuals = n
       }
     }
   }
-  return { contract, contextFor, complete, register };
+  return { contract, contextFor, complete, register, contextualOptions, contextualScene, contextualStatus };
 }
 module.exports = { createConversationImages, spaceFor, scopeFor, FAMILY_UNSUITABLE };
