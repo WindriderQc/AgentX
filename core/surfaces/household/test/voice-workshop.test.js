@@ -122,11 +122,24 @@ test('workshop device discovery closes temporary streams and never opens a secon
   assert.equal((await h.api.microphones(new AbortController().signal)).length,1);assert.equal(stopped,1);
   await h.api.microphones(new AbortController().signal,{requestPermission:false});assert.equal(captures,1);
 });
+test('conversation profiles share the interruption default and preserve a saved opt-out across unrelated edits', () => {
+  for (const scope of ['playground', 'personal', 'family']) {
+    const h = settings({});
+    const read = () => h.api.read(scope, personas, h.storage).interruption;
+    const save = patch => h.api.save(scope, { language: 'fr', ...patch }, h.api.DEFAULTS, personas, h.storage);
+    assert.equal(read(), true);
+    save({});
+    assert.equal(read(), true);
+    save({ interruption: false });
+    save({ language: 'en' });
+    assert.equal(read(), false);
+  }
+});
 test('playground voice choices use their own key and never change Nestor or reading preferences', () => {
   const h = settings({ 'household.conversation.preferences.v2':JSON.stringify({ personaId:'nestor', profiles:{ nestor:{ language:'fr', selections:{ fr:'voxcpm|gazz' } } } }) });
   const before = h.storage.getItem('household.conversation.preferences.v2');
   assert.equal(h.api.read('playground',personas,h.storage).wakeWord,false);
-  assert.equal(h.api.read('playground',personas,h.storage).interruption,false);
+  assert.equal(h.api.read('playground',personas,h.storage).interruption,true);
   h.api.save('playground',{ language:'en',voice:'kokoro|af_heart',interruption:true,inputDeviceId:'desk-mic' },h.api.DEFAULTS,personas,h.storage);
   const saved = h.api.read('playground',personas,h.storage);
   assert.equal(saved.language,'en'); assert.equal(saved.voice,'kokoro|af_heart'); assert.equal(saved.interruption,true); assert.equal(saved.inputDeviceId,'desk-mic');

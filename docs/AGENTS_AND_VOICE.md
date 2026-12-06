@@ -446,6 +446,13 @@ recognizer/model and microphone qualification. A spoken Stop cuts playback;
 already accepted Main work belongs to Core and continues independently. Task
 cancellation is a distinct command and requires its own execution receipt.
 
+Playground, Family and Personal voice conversations listen for spoken Stop by
+default while answering. They use the same microphone and playback controller.
+An explicit interruption preference is saved for its profile. Chrome must
+confirm echo cancellation on the active microphone. When either condition
+prevents listening, Playground explains it during playback. Its active voice
+button pauses the sound and microphone immediately.
+
 The two Stop detectors serve different inputs. The optional Vosk adapter checks
 uploaded audio before Whisper and returns a structured `control: stop` without
 starting general transcription. The browser accepts that control, and also

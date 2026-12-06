@@ -212,6 +212,8 @@ body[data-agentx-profile="demo"] .chat-command-bar { padding-left: 186px; }
 .chat-layout .composer .primary { min-width: 72px; min-height: 36px; padding: 8px 16px; border: 0; border-radius: 5px; background: var(--chat-action); color: var(--chat-action-ink); font-size: 12px; font-weight: 600; box-shadow: none; }
 .chat-layout .composer .primary:hover { background: var(--chat-action-hover); transform: none; }
 .chat-layout .composer .primary:disabled { opacity: .5; cursor: not-allowed; box-shadow: none; }
+.composer-voice-status { margin: 0 auto; width: min(800px, 100%); color: var(--chat-muted); font-size: .85rem; }
+.composer-voice-status:empty { margin: 0; height: 0; }
 .composer-hint { flex: 0 0 auto; display: flex; justify-content: space-between; gap: 16px; width: min(800px, 100%); margin: 10px auto 12px; color: var(--chat-muted); font-family: "IBM Plex Mono", monospace; font-size: 11px; line-height: 1.5; }
 
 .chat-expert-strip {
