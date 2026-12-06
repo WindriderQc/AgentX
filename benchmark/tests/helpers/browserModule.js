@@ -44,7 +44,7 @@ function loadBrowserModule(relativeFile, exportNames, stubs = {}) {
     return context.module.exports;
 }
 
-/** The real leaderboard-v2 verdict, cohort-history and CSV modules, merged. */
+/** The real leaderboard-v2 verdict, cohort-history, CSV and voice-badge modules, merged. */
 function loadLeaderboardTextModules() {
     const verdict = loadBrowserModule('leaderboard-v2/verdict.js',
         'esc, REASON_TEXT, HEADLINE_REASON_TEXT, HISTORY_REASON_TEXT, humanizeReason, reasonLabel, shortCohort, isComparable, verdictReasons, isPartialCoverage, coverageGaps, describeHeadline, describeHistoryRow, collectReasonCodes, reasonLegendHtml, GRADER_CAUSE_TEXT, describeGraderCause, isAuthoritative, authorityReasons, graderSummary');
@@ -54,7 +54,9 @@ function loadLeaderboardTextModules() {
     const csv = loadBrowserModule('leaderboard-v2/leaderboard-csv.js',
         'CSV_HEADERS, buildCsvFromGroups, csvFilename',
         { ...verdict, ...history });
-    return { ...verdict, ...history, ...csv };
+    const voice = loadBrowserModule('leaderboard-v2/voice-badge.js',
+        'formatPromptSize, voiceChip, voiceTimingItem', verdict);
+    return { ...verdict, ...history, ...csv, ...voice };
 }
 
 module.exports = { loadBrowserModule, loadLeaderboardTextModules, PUBLIC_JS };
