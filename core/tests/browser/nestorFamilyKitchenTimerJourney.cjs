@@ -29,16 +29,30 @@ const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8')
       window.NestorConversation.openAudio = async () => {
         const audio = { canInterrupt: false,
           listen(callback) { audio.utterance = callback; }, quiet() {}, close() {}, holdPlayback() {}, resumePlayback() {},
-          async play() {}, async settle() {} };
+          async play(_bytes, signal, _review, _gain, { onScheduled } = {}) {
+            onScheduled?.();
+            if (!window.holdReply || !onScheduled || signal.aborted) return;
+            window.holdReply = false;
+            await new Promise(resolve => {
+              const finish = () => {
+                signal.removeEventListener('abort', finish);
+                window.finishReply = null;
+                resolve();
+              };
+              window.finishReply = finish;
+              signal.addEventListener('abort', finish, { once: true });
+            });
+          }, async settle() {} };
         window.say = () => audio.utterance(new Blob(['speech']), {});
         return audio;
       };
-      window.beeps = 0;
-      const param = { value: 0, setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} };
+      const alarm = new OfflineAudioContext(1, 48_000, 48_000);
+      window.alarmScheduled = false;
+      window.renderAlarm = () => alarm.startRendering();
       window.AudioContext = class {
-        state = 'running'; currentTime = 0; destination = {};
-        createOscillator() { return { frequency: param, connect() {}, start() { window.beeps++; }, stop() {} }; }
-        createGain() { return { gain: param, connect() {} }; }
+        state = 'running'; currentTime = 0; destination = alarm.destination;
+        createOscillator() { window.alarmScheduled = true; return alarm.createOscillator(); }
+        createGain() { return alarm.createGain(); }
         async close() {}
       };
       const api = async (url, options = {}) => {
@@ -158,9 +172,34 @@ const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8')
   assert.equal((await timer.read()).id, persistedId);
   await typed('Combien il reste?');
   await page.getByText('Il reste 1 minute et 40 secondes.', { exact: true }).waitFor();
+  await page.locator('#conversationStart').click();
+  const presence = page.locator('#conversationPresence');
+  await page.locator('#conversationPresence[data-state=listening]').waitFor();
+  heard = 'Hey Nestor, parle-moi de la Station spatiale.';
+  await page.evaluate(() => { window.holdReply = true; window.say(); });
+  await page.waitForFunction(() => Boolean(window.finishReply));
+  assert.equal(await presence.getAttribute('data-state'), 'speaking');
   now += 100_000;
   await page.clock.fastForward(101_000);
-  await page.waitForFunction(() => window.beeps === 1);
+  await page.waitForFunction(() => window.alarmScheduled);
+  const peaks = await page.evaluate(async () => {
+    const clip = await window.renderAlarm();
+    const samples = clip.getChannelData(0), block = clip.sampleRate / 100;
+    const levels = [];
+    for (let start = 0; start < samples.length; start += block) {
+      levels.push(samples.subarray(start, start + block).reduce((peak, n) => Math.max(peak, Math.abs(n)), 0));
+    }
+    return levels;
+  });
+  let pulses = 0, inPulse = false;
+  for (const peak of peaks) {
+    if (peak > 0.4 && !inPulse) { pulses++; inPulse = true; }
+    if (peak < 0.01) inPulse = false;
+  }
+  assert.equal(pulses, 3, 'Three loud pulses separated by silence');
+  assert.equal(await presence.getAttribute('data-state'), 'speaking');
+  await page.evaluate(() => window.finishReply());
+  await page.locator('#conversationPresence[data-state=listening]').waitFor();
   assert.equal(claims, 1);
   assert.match(await panel.innerText(), /00:00/);
   await page.reload();
@@ -168,7 +207,7 @@ const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8')
   await panel.waitFor({ state: 'visible' });
   await page.locator('#conversationMessage').click();
   await page.clock.fastForward(6_000);
-  assert.equal(await page.evaluate(() => window.beeps), 0);
+  assert.equal(await page.evaluate(() => window.alarmScheduled), false);
   assert.equal(claims, 1);
   await typed('Peux-tu mettre une minuterie de 30 secondes?');
   await page.getByText(/C’est parti\./).waitFor();
@@ -219,6 +258,6 @@ const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8')
   }
   await visual.close();
   assert.deepEqual(errors, []);
-  console.log('PASS Famille timer: real page, model tool and Core receipt, reload, status, expiry once, cancel, full-screen avatar at TV and phone widths; simulated time and audio.');
+  console.log('PASS Famille timer: model tool and Core receipt, reload, status, three beeps during simulated speech, one alert claim, cancel, full-screen avatar at TV and phone widths.');
 })().catch(error => { console.error(error); process.exitCode = 1; })
   .finally(async () => { await browser?.close(); await new Promise(resolve => server ? server.close(resolve) : resolve()); });
