@@ -297,6 +297,22 @@ test('native client imports all media, dedupes exact content and resumes without
   assert.equal(again.state, 'complete'); assert.equal(source.reads, 3);
 });
 
+test('new imports skip an exact source folder before probing or copying', async t => {
+  const f = await fixture(t), source = sourceAdapter(['hello', 'cache', 'world']);
+  const enumerate = source.inventory;
+  source.inventory = async () => {
+    const result = await enumerate();
+    result.files[1].name = 'opaque';
+    result.files[1].relativePath = 'Phone/Android/data/com.example/cache/deep/opaque';
+    result.files[2].relativePath = 'Phone/Android/data/com.example/cache-photos/photo.jpg';
+    return result;
+  };
+  source.prefixes = async () => { assert.fail('Excluded cache should not be probed'); };
+  const config = { cacheRoot: f.cacheRoot, excludedSourceFolders: ['Phone\\Android\\data\\com.example\\CACHE'] };
+  const result = await runImport(config, { source, remote: remoteAdapter(f.service), log: () => {} });
+  assert.equal(result.counts.copied, 2);
+  assert.equal(source.reads, 2);
+});
 test('lost upload acknowledgment reconciles the same request with the phone disconnected', async t => {
   const f = await fixture(t), source = sourceAdapter(['hello']);
   const original = remoteAdapter(f.service); let lost = true;
