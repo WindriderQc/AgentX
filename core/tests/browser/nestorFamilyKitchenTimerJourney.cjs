@@ -259,12 +259,20 @@ const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8')
   const mirror = await context.newPage();
   await mirror.goto(origin + '/panel');
   await ready(mirror);
-  await mirror.reload();
+  const readAfterReload = mirror.waitForResponse(response =>
+    new URL(response.url()).pathname === '/api/family/kitchen-timer' && response.status() === 200);
+  await mirror.reload({ waitUntil: 'domcontentloaded' });
   await ready(mirror);
   const mirrorTimer = mirror.locator('.family-kitchen-timer');
   await mirrorTimer.waitFor();
   assert.equal(await mirrorTimer.count(), 1);
-  assert.equal(await mirrorTimer.locator('strong').innerText(), await ownerTimer.locator('strong').innerText());
+  const { data: restored } = await (await readAfterReload).json();
+  assert.equal(restored.id, shared.id);
+  assert.equal(restored.endsAt, shared.endsAt);
+  // Each tab interpolates between Core reads on its own monotonic clock.
+  for (const card of [ownerTimer, mirrorTimer]) {
+    assert.match(await card.locator('strong').innerText(), /^00:(?:[012]\d|30)$/);
+  }
   await mirror.close();
   heard = 'Parle-moi de la station spatiale.';
   await owner.evaluate(() => { window.holdReply = true; window.say(); });
