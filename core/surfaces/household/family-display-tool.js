@@ -5,8 +5,8 @@
 const NAME = 'family_open_view';
 const HANDOFF = 'forge-3d';
 // Session grants select capabilities. The registered destination owns its URL.
-const shared = ['iss'];
-const learning = [...shared, 'math-lab', 'earth', 'ecosystem'];
+const shared = ['iss', 'math-lab'];
+const learning = [...shared, 'earth', 'ecosystem'];
 const grants = new Map([
   ['private/personal_operator/personal', { ids: shared }],
   ['child/kidx_nestor/family', { ids: learning, handoff: true }]
