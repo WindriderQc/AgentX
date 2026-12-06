@@ -254,6 +254,18 @@ const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8')
   assert.equal(shared.alertPriority.surface, 'personal');
   await page.clock.fastForward(6000);
   await panel.waitFor({ state: 'visible' });
+  assert.equal(await panel.count(), 1);
+  assert.equal(await ownerTimer.count(), 1);
+  const mirror = await context.newPage();
+  await mirror.goto(origin + '/panel');
+  await ready(mirror);
+  await mirror.reload();
+  await ready(mirror);
+  const mirrorTimer = mirror.locator('.family-kitchen-timer');
+  await mirrorTimer.waitFor();
+  assert.equal(await mirrorTimer.count(), 1);
+  assert.equal(await mirrorTimer.locator('strong').innerText(), await ownerTimer.locator('strong').innerText());
+  await mirror.close();
   heard = 'Parle-moi de la station spatiale.';
   await owner.evaluate(() => { window.holdReply = true; window.say(); });
   await owner.waitForFunction(() => Boolean(window.finishReply));

@@ -14,6 +14,13 @@ la minuterie”. Core handles these commands and returns the confirmed result to
 the personal conversation. They work with any of Super Dad's conversation
 engines, including Hermes.
 
+In Famille and Super Dad, a verified local AgentX model can use the same
+tool in context, for example to extend a timer mentioned on the previous
+turn. Core checks the selected model before adding the tool and again before
+returning its result. A cloud-backed alias or an unverified target receives
+neither the tool nor its result. The standalone Super Dad commands above run
+inside Core and send no timer request to the selected conversation engine.
+
 Core owns one timer. A second start does not overwrite it. Start duration is
 one second to 24 hours; adding time updates the existing timer and cannot put
 more than 24 hours on the clock. Core keeps the last 1,024 mutation request identities across timer replacements,

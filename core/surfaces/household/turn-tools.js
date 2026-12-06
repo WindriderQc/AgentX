@@ -11,7 +11,7 @@ function bind({ session, ownerScreen, entry, event, kitchenTimer, tidySession, f
   const personal = ownerScreen && backend === 'agentx' && entry.clientTurnId && (!session.agentId || session.agentId === 'main')
     && !picture && !isOpening && !member && !entry.workId && !target;
   const localTimer = (familyToolTurn || personal) && activity.kitchenTimer
-    ? familyToolset({}, { features, onTimer, toolDeps: { kitchenTimer: activity.kitchenTimer } }) : null;
+    ? familyToolset({}, { features, onTimer, toolDeps: { kitchenTimer: { ...activity.kitchenTimer, surface: personal ? 'personal' : 'family' } } }) : null;
   if (localTimer) localTimer.previousExchange = timerContext;
   const familyTools = familyToolTurn || readerSound ? familyToolset(env, {
     features: familyToolTurn ? features : undefined, weatherAnswersRequest: Boolean(coveredWeather), navigation, screenRead,
