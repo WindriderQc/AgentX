@@ -36,7 +36,7 @@ async function forTarget(request, options, target) {
   if (context && typeof current?.content === 'string') {
     messages[lastUser] = { ...current, content: context + '\n' + current.content };
   }
-  return { ...request, messages, tools: [...(request.tools || []), ...offer.definitions] };
+  return { ...request, messages, tools: [...offer.definitions, ...(request.tools || [])] };
 }
 
 module.exports = { forTarget };

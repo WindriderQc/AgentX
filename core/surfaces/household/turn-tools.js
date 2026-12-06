@@ -24,7 +24,7 @@ function bind({ session, ownerScreen, entry, event, kitchenTimer, tidySession, f
 // Keep existing grants and dispatch both catalogs through their original executors.
 function scopedTools(base, extra) {
   if (!base) return extra;
-  return { ...base, names: [...base.names, ...extra.names], definitions: [...base.definitions, ...extra.definitions],
+  return { ...base, names: [...extra.names, ...base.names], definitions: [...extra.definitions, ...base.definitions],
     execute(call, options) {
       return (extra.names.includes(call?.function?.name) ? extra : base).execute(call, options);
     } };
