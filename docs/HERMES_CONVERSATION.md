@@ -12,6 +12,10 @@ conversation offered for that task. The same policy covers retries and worker
 callbacks. A lost admission with an older enriched payload needs native
 reconciliation. Stored user preferences are preserved.
 
+For a stand-alone engineering Pipeline status request in a personal Hermes
+conversation, Core posts the four active-status counts directly in the local
+conversation. The request and result stay in Core.
+
 This mode allows the native engine to use its own previous history and actual
 provider, including a cloud provider. A person can disclose information in
 the current message. For households that require all current input and native

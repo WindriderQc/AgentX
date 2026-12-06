@@ -475,13 +475,13 @@ function createPersonaTurnHandler({
         metadata = result.metadata; if (metadata.primaryWorkId) adviceRefs = [...brainAdvice.refs, ...workAdvice.refs];
         if (metadata?.routing?.degraded) { fallbackUsed = true; fallbackReason = `task_fallback_${metadata.routing.reason}`; } // #135 degraded fallback
         routeTier = metadata.model === 'agentx-status' ? 'deterministic' : result.tools?.conversationRelay ? 'router' : ['openclaw', 'hermes'].includes(backend) ? 'agent' : 'router';
-        continuity = metadata.conversationContinuity && metadata.conversationContinuity.state !== 'primary'
+        continuity = result.continuity ?? (metadata.conversationContinuity && metadata.conversationContinuity.state !== 'primary'
           ? { status: metadata.conversationContinuity.state === 'backup' ? 'limited' : 'unavailable', source: 'core.conversation-continuity' }
           : result.tools?.authority === 'core.conversation-works' ? { status: 'accepted', source: 'core.conversation-works' }
           : backend === 'hermes' ? { status: 'ready', source: 'hermes', sessionKey: result.sessionKey }
           : backend === 'openclaw' ? { status: 'ready', source: `openclaw/${agentIdFor(turnSession)}`, sessionKey: result.sessionKey }
-          : { status: 'ready', source: 'session-audit', messageCount: history.length };
-        if (!pack.childSafe) continuity.personal = { status: 'ready', authority: 'agentx.core', notes: memories };
+          : { status: 'ready', source: 'session-audit', messageCount: history.length });
+        if (!result.continuity && !pack.childSafe) continuity.personal = { status: 'ready', authority: 'agentx.core', notes: memories };
         toolEvidence = result.tools;
         if (!pack.childSafe && clipPlayer && !preselected) {
           const receipt = toolEvidence?.status === 'observed' && toolEvidence.runId ? toolEvidence.receipts?.filter(row =>
@@ -493,7 +493,7 @@ function createPersonaTurnHandler({
           if (receipt) sound = sounds.get(receipt.soundId);
         }
         // A native agent owns its knowledge tools: its receipts say whether one ran.
-        if (['openclaw', 'hermes'].includes(backend) && !pack.childSafe) knowledge = { ...knowledge, status: 'agent-managed', enabled: true,
+        if (!result.continuity && ['openclaw', 'hermes'].includes(backend) && !pack.childSafe) knowledge = { ...knowledge, status: 'agent-managed', enabled: true,
           used: toolEvidence?.receipts?.some(receipt => /rag_search|memory_search|wiki_search/.test(receipt.tool)) || false };
         if (metadata.conversationContinuity && metadata.conversationContinuity.state !== 'primary') knowledge = { ...knowledge, status: 'relay-context-only', enabled: false, used: false, sourceCount: 0 };
         entry.auditContext = { model: metadata.model || '', routingSource: metadata.routingSource || '', routeTier, toolEvidence,

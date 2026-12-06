@@ -98,6 +98,11 @@ function createConversationExecutor({ agentClient, inference, consumerContract, 
         const text = nativeUserText(request);
         const { session, backend, pack, channel, turnId, model, signal, streaming,
           onStarted, onSettled, onTerminalFailure, onActivity, onDelta, onRelayProgress, onWaiting } = request;
+        // Core can answer this bounded read in the owner transcript before native submission.
+        if (backend === 'hermes' && session.scopeId === 'personal' && session.packId === 'personal_operator') {
+          const reply = await require('./pipeline-turn-facts').statusReply(text, request.speechLanguage, signal);
+          if (reply) return reply;
+        }
         // Rebuild from trusted routing/streaming fields. Do not inherit any source
         // block, tool, history, stored attachment, recap or rendering instruction.
         const staticInstructions = require('./persona-prompt').systemPromptFor(pack, { modeId: session.modeId });

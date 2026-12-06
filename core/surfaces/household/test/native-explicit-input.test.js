@@ -6,6 +6,7 @@ const { householdUserText } = require('../../../src/services/conversations/prote
 const { createAgentClient } = require('../conversation-agent');
 const { createConversationExecutor } = require('../conversation-executor');
 const { packById } = require('../packs');
+const PipelineTask = require('../../../models/PipelineTask');
 const { harness } = require('./fixtures/persona-journey.cjs');
 const { createCatalog } = require('../../../public/js/screen-pages');
 
@@ -23,6 +24,63 @@ function wireResponse(url, options, calls) {
   if (path.endsWith('/events')) return new Response('data: {"event":"run.completed"}\n\n', { headers: { 'content-type': 'text/event-stream' } });
   return Response.json({ run_id: 'run_fixture', status: 'completed', completed: true, partial: false, output: 'Synthetic reply', usage: {} });
 }
+
+test('a clear Pipeline status request gets current Core counts in a retained Hermes voice conversation', async t => {
+  const calls = [];
+  const aggregate = t.mock.method(PipelineTask, 'aggregate', async () => [
+    { _id: 'queued', count: 4 }, { _id: 'in_progress', count: 1 }, { _id: 'review', count: 2 }, { _id: 'blocked', count: 3 }
+  ]);
+  const j = harness({ packId: pack.id, backend: 'hermes', conversationEnv: env, validClientTurnId: () => true,
+    hermesClient: transport((url, init) => wireResponse(url, init, calls)) });
+  j.session.agentSessionKey = 'agentx:personal:' + j.session.sessionId;
+  j.conversations.acceptTurn = async ({ traceId }) => ({ duplicate: j.turns.some(turn => turn.traceId === traceId) });
+  j.conversations.settleTurn = j.conversations.recordTurn;
+  const events = [];
+  const res = {
+    on() {}, removeListener() {}, status() { return this; }, set() { this.headersSent = true; return this; },
+    write(line) { events.push(JSON.parse(line)); }, end() { this.writableEnded = true; }
+  };
+  const request = { params: { sessionId: j.session.sessionId },
+    body: { text: 'Je voulais le statut du pipeline.', channel: 'voice', stream: true, turnId: 'pipeline-voice-fixture' } };
+  await j.handle(request, res, 'private');
+  const result = events.find(event => event.type === 'done')?.data;
+  const answer = 'Le pipeline compte 4 en file, 1 en cours, 2 en revue et 3 bloquées.';
+  assert.equal(result?.reply.text, answer, res.failure && JSON.stringify(res.failure));
+  assert.equal(events.filter(event => event.type === 'delta').map(event => event.delta).join(''), answer);
+  assert.equal(j.turns[0].replyText, answer);
+  assert.equal(j.turns[0].traceId, request.body.turnId);
+  assert.equal(j.turns[0].toolEvidence.authority, 'core.pipeline');
+  assert.equal(result.tools.receipts[0].status, 'completed');
+  assert.equal(result.model.model, 'agentx-status');
+  assert.equal(result.routing.tier, 'deterministic');
+  assert.equal(result.session.backend, 'hermes');
+  assert.equal(result.continuity.source, 'core.pipeline');
+  assert.equal(aggregate.mock.callCount(), 1);
+  assert.ok(aggregate.mock.calls[0].arguments[0][0].$match.$and[0].service.$not.test('personal'));
+  assert.equal(calls.length, 0);
+  assert.deepEqual(j.sent, []);
+  const retry = { on() {}, removeListener() {} };
+  await j.handle(request, retry, 'private');
+  assert.equal(retry.payload?.replayed, false);
+  assert.equal(j.turns.length, 1);
+  assert.equal(aggregate.mock.callCount(), 1);
+
+  await j.turn('Pourquoi tu me donnes le statut du pipeline ?', 'text');
+  assert.deepEqual(calls.find(call => call.path === '/v1/runs')?.body, {
+    input: [{ role: 'user', content: 'Pourquoi tu me donnes le statut du pipeline ?' }], instructions: ''
+  });
+  assert.equal(aggregate.mock.callCount(), 1);
+});
+
+test('Pipeline status reports a failed Core read without sending the request to Hermes', async t => {
+  const aggregate = t.mock.method(PipelineTask, 'aggregate', async () => { throw new Error('Fixture unavailable'); });
+  const j = harness({ packId: pack.id, backend: 'hermes', conversationEnv: env,
+    hermesClient: async () => assert.fail('Hermes received a local Pipeline request') });
+  const result = await j.turn('What is the status of the Pipeline?', 'text', { language: 'en' });
+  assert.equal(result.reply.text, 'I couldn’t read the current Pipeline status from Core.');
+  assert.equal(result.tools.receipts[0].status, 'failed');
+  assert.equal(aggregate.mock.callCount(), 1);
+});
 
 for (const retained of [false, true]) {
   test('only the current human text reaches the Hermes wire for a ' + (retained ? 'retained' : 'new') + ' household conversation', async () => {
