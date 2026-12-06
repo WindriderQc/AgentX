@@ -188,6 +188,19 @@ describe('chatService', () => {
             } finally { image.restore(); }
         });
 
+        it.each([
+            ['Explanation please', 'Summary.'],
+            ['Read everything.', 'Summary.\nThe details.']
+        ])('keeps screen details out of ordinary speech and honors a full reading (%s)', async (message, speech) => {
+            extractResponse.mockReturnValueOnce({ content: 'Summary.<show kind="text">The details.</show>',
+                thinking: null, warning: null, stats: mockStats });
+            const result = await handleChatRequest({ userId: 'user123', model: 'fixture', message,
+                conversationFeatures: { playgroundVoice: 'en' } });
+            expect(result).toMatchObject({ response: 'Summary.\nThe details.', speech });
+            expect(buildOllamaPayload.mock.calls[0][0].messages[0].content)
+                .toContain(require('../../src/services/voice/presentation').VOICE_PRESENTATION_INSTRUCTION);
+        });
+
         it('should handle a basic chat request from a user', async () => {
             const request = {
                 userId: 'user123',

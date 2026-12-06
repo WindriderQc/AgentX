@@ -1,5 +1,7 @@
 'use strict';
 
+const { VOICE_PLAN_INSTRUCTION, VOICE_PRESENTATION_INSTRUCTION } = require('../voice/presentation');
+
 // A configured native agent may choose a cloud provider after accepting the
 // request. Protect the whole household turn, including its unclassified text,
 // retained native session, local source results and attachments.
@@ -35,8 +37,11 @@ function nativeUserText(request) {
   return text;
 }
 
-function directHermesBody(text) {
-  return { input: [{ role: 'user', content: text }], instructions: '' };
+// Fixed style only. Never interpolate a persona, request field or private source.
+const HERMES_VOICE_STYLE = VOICE_PLAN_INSTRUCTION + ' ' + VOICE_PRESENTATION_INSTRUCTION;
+
+function directHermesBody(text, channel) {
+  return { input: [{ role: 'user', content: text }], instructions: channel === 'voice' ? HERMES_VOICE_STYLE : '' };
 }
 
-module.exports = { protectedSourcesLocalOnly, requireProtectedBackend, nativeInputOnly, sourceTransferError, householdUserText, nativeUserText, directHermesBody };
+module.exports = { protectedSourcesLocalOnly, requireProtectedBackend, nativeInputOnly, sourceTransferError, householdUserText, nativeUserText, directHermesBody, HERMES_VOICE_STYLE };

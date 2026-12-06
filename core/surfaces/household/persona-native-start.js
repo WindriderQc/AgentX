@@ -3,6 +3,13 @@
 const { requesterSettleChild } = require('../../../shared/nativeDelegation.cjs');
 const { agentIdFor } = require('./conversation-agent');
 
+function turnActivity(event, channels) {
+  return activity => {
+    if (activity?.agentId === 'hermes' && activity.kind === 'interim') channels?.releaseInterimSpeech();
+    event('status', { phase: 'activity', activity });
+  };
+}
+
 // Persist the exact foreground native identity without moving another role's
 // session key. Background Main uses its original work observer's own binding.
 function nativeTurnStarted({ entry, session, turnSession, member, guardianSession, backend, inputOnly, conversations, conversationWorks }) {
@@ -45,4 +52,4 @@ async function isForegroundRun(activeTurns, context, continuity) {
   } catch { return false; }
 }
 
-module.exports = { nativeTurnStarted, isForegroundRun };
+module.exports = { nativeTurnStarted, isForegroundRun, turnActivity };

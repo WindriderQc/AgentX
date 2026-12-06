@@ -12,6 +12,20 @@ conversation offered for that task. The same policy covers retries and worker
 callbacks. A lost admission with an older enriched payload needs native
 reconciliation. Stored user preferences are preserved.
 
+For personal voice turns, Core supplies a fixed, per-request style instruction
+separate from user text. Simple questions get a direct answer. Before substantial
+work Hermes is asked to outline one or two steps and their purpose in one public
+sentence, then continue the authorized work in the same turn. Typed turns in
+explicit-input mode carry empty instructions. Retries preserve the original body.
+The shared voice presentation instruction asks for the spoken summary first
+and complete supporting detail in screen blocks. A block opening releases the
+summary to playback while the written content is still streaming.
+
+A confirmed public interim message releases the last spoken words to the voice
+player while the run continues. The browser keeps tool activity on screen and
+speaks the plan once. Native execution can overlap playback. The model controls
+whether it supplies a plan before calling a tool.
+
 For a stand-alone engineering Pipeline status request in a personal Hermes
 conversation, Core posts the four active-status counts directly in the local
 conversation. The request and result stay in Core.

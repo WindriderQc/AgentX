@@ -38,7 +38,18 @@ function buildApp() {
     const evidence = app.locals.evidence;
     evidence.messages.push(req.body.message);
     res.set('Content-Type', 'text/event-stream');
-    for (const clause of clauses) res.write('event: token\ndata: ' + JSON.stringify({ content: clause + ' ' }) + '\n\n');
+    assert.equal(req.body.channel, 'voice');
+    const send = (event, data) => res.write('event: ' + event + '\ndata: ' + JSON.stringify(data) + '\n\n');
+    const voice = require('../../src/services/chat/playgroundVoice').createPlaygroundVoice({
+      conversationFeatures: { playgroundVoice: 'en' }, message: req.body.message,
+      onToken: content => send('token', { content }), onSpeech: data => send('speech', data)
+    });
+    voice.push(clauses[0] + '<sh');
+    voice.push('ow kind="text" title="Details">Only the screen should show this sentence.</show>');
+    voice.push('<show kind="code" title="Sample">if (a < b) return "```";</show>');
+    voice.push('<show kind="table" title="Comparison">| A | B |\n| --- | --- |\n| 1 | 2 |</show>');
+    voice.push('<show kind="secret">Synthetic hidden value</show>');
+    for (const clause of clauses.slice(1)) voice.push(clause + ' ');
     // Keep the model stream open until voice Stop or the page closes it.
     res.once('close', () => { evidence.streamClosed = true; });
   });
@@ -113,6 +124,10 @@ async function scenario(browser, server, app, disabled) {
     await page.waitForFunction(() => window.fixtureSources.length > 0);
     assert.deepEqual(evidence.messages, [question]);
     assert.equal(evidence.syntheses[0], clauses[0]);
+    assert.match(await page.locator('#chatWindow').textContent(), /Only the screen should show this sentence/);
+    assert.equal((await page.locator('#chatWindow pre code').textContent()).trim(), 'if (a < b) return "```";');
+    assert.deepEqual(await page.locator('#chatWindow table td').allTextContents(), ['1', '2']);
+    assert.doesNotMatch(await page.locator('#chatWindow').textContent(), /<show|Synthetic hidden value/);
     await page.evaluate(() => speakIntoFixture());
     if (disabled) {
       await page.waitForTimeout(1200); // Beyond the interruption endpoint on an otherwise idle device.

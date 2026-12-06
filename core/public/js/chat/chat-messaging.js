@@ -141,6 +141,7 @@ function buildPayload(
     conversationId: state.conversationId,
     attachmentIds: state.history.find(turn => messageIdOf(turn) === currentUserMessageId)?.attachments?.map(file => file.id) || [],
     ...(turnAction ? { turnAction } : {}),
+    ...(state.voiceTurn && { channel: 'voice', voiceLanguage: state.voiceTurn.requestedVoice?.voiceLanguage }),
     // Spoken tests use plain chat unless this turn explicitly opted into the selected sources.
     ...(state.voiceTurn && !state.voiceTurn.useChatSources ? { useRag: false, enableWebSearch: false } : {})
   };
@@ -280,11 +281,16 @@ export async function sendMessageStreamFetch(
   };
 
   const dispatchEvent = (eventName, rawData) => {
+    if (eventName === 'speech') {
+      const data = typeof rawData === 'string' ? safeParseJson(rawData, {}) : rawData;
+      if (data.end) state.voiceTurn?.onSayEnd?.();
+      else voiceTurnDelta(state, data.content);
+      return;
+    }
     if (eventName === 'token') {
       const data = typeof rawData === 'string' ? safeParseJson(rawData, {}) : rawData;
       receipt.text(data.content);
       fullContent += data.content || '';
-      voiceTurnDelta(state, data.content);
       try {
         contentDiv.innerHTML = sanitizeHTML(marked.parse(fullContent));
       } catch (e) {
@@ -325,7 +331,8 @@ export async function sendMessageStreamFetch(
       const finalData = typeof rawData === 'string' ? safeParseJson(rawData, {}) : rawData;
       receipt.route(turnRoute(state, buildRoutingInfo(finalData)));
       receipt.end('completed', finalData);
-      voiceTurnDone(state, fullContent);
+      if (state.voiceTurn && typeof finalData.response === 'string') fullContent = finalData.response;
+      voiceTurnDone(state, finalData.speech);
       if (viewChanged()) { doneReceived = true; helpers.loadHistoryList(); return; }
       state.conversationId = finalData.conversationId || state.conversationId;
       const routingInfo = buildRoutingInfo(finalData);
@@ -665,7 +672,7 @@ export async function sendMessage(ctx, turnAction = null) {
     state.conversationId = data.data?.conversationId || state.conversationId;
 
     const responseText = data.data?.message?.content || data.data?.response || data.data?.output || 'No response from Ollama.';
-    voiceTurnDone(state, responseText);
+    voiceTurnDone(state, data.data?.speech);
     const routingInfo = buildRoutingInfo(data.data);
     if (routingInfo?.model) state.lastRoutedModel = routingInfo.model;
     const assistantMessage = {

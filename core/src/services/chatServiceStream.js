@@ -18,6 +18,7 @@ const { executeAdmittedOllamaStream } = require('./routing/inferenceStreamExecut
 const { createOllamaStreamTerminalValidator } = require('./routing/inferenceAttemptExecutor');
 
 // Extracted modules
+const { voicePrompt, createPlaygroundVoice } = require('./chat/playgroundVoice');
 const { getActivePrompt, buildSystemPrompt } = require('./chat/chatPromptHelpers');
 const {
     hasQualifiedThinkingCapability
@@ -87,6 +88,7 @@ const handleChatRequestStream = async ({
     onWebSearchDone,
     onRoute,
     onToken,
+    onSpeech,
     onThinking,
     onComplete,
     onError
@@ -179,6 +181,7 @@ const handleChatRequestStream = async ({
         }
 
         const effectiveSystemPrompt = buildSystemPrompt(activePrompt.systemPrompt, userProfile, ragContext);
+        const systemForTurn = voicePrompt(effectiveSystemPrompt, conversationFeatures);
 
         // Explicit caller turns always win; an id-based continuation without
         // them rehydrates the stored transcript so earlier turns reach the model.
@@ -188,7 +191,7 @@ const handleChatRequestStream = async ({
         });
         const currentAttachments = await require('./chat/playgroundAttachments').references({ attachmentIds, conversationId, userId });
         let formattedMessages = [
-            ...(effectiveSystemPrompt ? [{ role: 'system', content: effectiveSystemPrompt }] : []),
+            ...(systemForTurn ? [{ role: 'system', content: systemForTurn }] : []),
             ...contextMessages,
             { role: 'user', content: message.trim(), ...(currentAttachments.length ? { attachments: currentAttachments } : {}) }
         ];
@@ -267,6 +270,7 @@ const handleChatRequestStream = async ({
             });
         }
 
+        const voice = createPlaygroundVoice({ conversationFeatures, message, onToken, onSpeech, abortSignal });
         // Parse NDJSON stream
         let fullContent = '';
         let thinkingContent = '';
@@ -293,7 +297,7 @@ const handleChatRequestStream = async ({
 
             if (data.message?.content) {
                 fullContent += data.message.content;
-                if (!abortSignal?.aborted) onToken(data.message.content);
+                if (!abortSignal?.aborted) (voice ? voice.push : onToken)(data.message.content);
             }
 
             if (observed.terminal) {
@@ -334,6 +338,8 @@ const handleChatRequestStream = async ({
         // response must never overwrite it or count as a delivered answer.
         if (abortSignal?.aborted) return;
 
+        const presentation = voice?.end(fullContent);
+        if (presentation) fullContent = presentation.response;
         const phaseTimings = ollamaPhaseTimings(completion);
         stats = nativeChatStats(stats, {
             promptEvalDuration: completion.prompt_eval_duration,
@@ -405,6 +411,7 @@ const handleChatRequestStream = async ({
         if (!abortSignal?.aborted) {
             onComplete({
                 response: fullContent,
+                ...(presentation && { speech: presentation.speech }),
                 conversationId: conversation?._id || null,
                 messageId: assistantMessageId,
                 model: effectiveModel,

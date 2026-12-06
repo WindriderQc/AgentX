@@ -35,6 +35,7 @@ grants. Read the chapter for the request.
 | Work with memory, documents, tasks, calendar, photos or the personal team | `memory_search`, `rag_search`, `personal_calendar`, `team_brief` | [Personal assistant](references/assistant.md) |
 | Use ideas, the shopping list, plants or household media | Discover the matching tool or review page | [Daily workflows](references/assistant.md#daily-workflows) |
 | Use Famille, its sources, activities or shared tools | Household surface or scoped family tools | [Famille](references/assistant.md#famille) |
+| Answer through a speaking avatar | Give the answer or a one-sentence plan first, then show the details | [Avatar and voice](references/assistant.md#avatar-and-voice) |
 | Read a displayed page, see ISS passes or change ArtX | `read_presentation`, `iss_passes`, `artx_read` | [Display](references/assistant.md#what-is-on-screen) · [ArtX](references/artx.md) |
 | Find a workflow for automations, images, voice, energy or native integrations | Product navigation or the service's native read | [Service directory](references/ops.md#service-directory) |
 | Develop AgentX, write a worker brief or audit documentation | Reviewed checkout | [Dev](references/dev.md) · [Coding work](references/coding-work.md) · [Documentation review](references/documentation-review.md) |
