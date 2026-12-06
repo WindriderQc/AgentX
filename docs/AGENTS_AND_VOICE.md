@@ -52,6 +52,13 @@ until it is reset to the published default. Existing sessions retain their
 selected identity snapshot until explicitly switched; direct addressed-member
 turns resolve that member's active personality.
 
+The personal conversation and its full-screen avatar offer an **Agent** menu.
+Selecting a specialist opens a separate native conversation through OpenClaw.
+Selecting Nestor again resumes his previous retained conversation when it was
+open in this tab. The menu is available between turns and preserves unsent
+drafts. Agent Ops offers a **Cloud** avatar style whose light responds to
+playback. It takes its tint from the selected personality.
+
 Each Household turn distinguishes:
 
 - `speaker {agentId, personaId, personaVersion, name}`: who presents the reply;

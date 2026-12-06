@@ -6,7 +6,7 @@
   // routes; it never touches the agent's runtime, tools or permissions.
 
   const PROVIDERS = [['kokoro', 'Kokoro'], ['voxcpm', 'Cloned voice'], ['windows_sapi', 'Windows speech']];
-  const STYLES = [['', 'Default avatar'], ['initials', 'Initials'], ['orb', 'Orb']];
+  const STYLES = [['', 'Default avatar'], ['initials', 'Initials'], ['orb', 'Orb'], ['cloud', 'Cloud']];
 
   function create({ esc, reload, fetchImpl = window.fetch.bind(window) }) {
     let dialog = null;
