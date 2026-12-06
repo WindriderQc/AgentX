@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const ROOT = '/api/family/kitchen-timer';
-  function mount({ host, api, getLanguage }) {
+  function mount({ host, api, getLanguage, canAlert }) {
     const panel = document.createElement('aside');
     panel.className = 'family-kitchen-timer';
     panel.hidden = true;
@@ -28,11 +28,13 @@
     }
     const alive = () => panel.isConnected;
     const events = new AbortController();
-    document.addEventListener('pointerdown', unlock, { capture: true, signal: events.signal });
-    document.addEventListener('keydown', unlock, { capture: true, signal: events.signal });
-    // An audio-enabled kiosk can play without a gesture. Ordinary browser tabs
-    // may need the first pointer/key gesture instead; do not claim until ready.
-    void unlock();
+    if (canAlert) {
+      document.addEventListener('pointerdown', unlock, { capture: true, signal: events.signal });
+      document.addEventListener('keydown', unlock, { capture: true, signal: events.signal });
+      // An audio-enabled kiosk can play without a gesture. Ordinary browser tabs
+      // may need the first pointer/key gesture instead; do not claim until ready.
+      void unlock();
+    }
 
     function beep() {
       const oscillator = audio.createOscillator(), gain = audio.createGain(), at = audio.currentTime;
@@ -81,7 +83,7 @@
       if (!alive() || !value || !Number.isFinite(value.serverNow) || (timer && value.serverNow < timer.serverNow)) return;
       timer = value; observedAt = performance.now(); missed = false;
       draw();
-      if (timer.state === 'finished') void alertOnce();
+      if (canAlert && timer.state === 'finished') void alertOnce();
     }
     async function refresh() {
       if (pending || !alive()) return;

@@ -29,9 +29,13 @@ async function forTarget(request, options, target) {
     throw Object.assign(new Error('The selected model cannot receive the local tool result.'), { code: 'LOCAL_TOOL_RESULT_REQUIRES_LOCAL_MODEL', statusCode: 409 });
   }
   if (!offer.granted || !offer.definitions.length) return request;
-  const [system, ...history] = request.messages;
-  const messages = offer.instructions && system?.role === 'system'
-    ? [{ ...system, content: system.content + '\n' + offer.instructions }, ...history] : request.messages;
+  const messages = [...request.messages];
+  const lastUser = messages.findLastIndex(message => message.role === 'user');
+  const current = messages[lastUser];
+  const context = [offer.instructions, offer.previousExchange].filter(Boolean).join('\n');
+  if (context && typeof current?.content === 'string') {
+    messages[lastUser] = { ...current, content: context + '\n' + current.content };
+  }
   return { ...request, messages, tools: [...(request.tools || []), ...offer.definitions] };
 }
 

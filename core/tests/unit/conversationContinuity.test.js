@@ -34,6 +34,15 @@ function world({ role = false, raw, execute, readWork } = {}) {
 }
 
 describe('local conversation continuity', () => {
+  it('keeps a turn-bound local tool offer on the principal when a backup serves the turn', async () => {
+    const w = world();
+    const offer = { definitions: [{ type: 'function', function: { name: 'scoped_action' } }], granted: false };
+    await w.service(request(), { localToolOffer: offer });
+    expect(w.run.mock.calls[0][1].localToolOffer).toBe(offer);
+    expect(w.run.mock.calls[1][1]).not.toHaveProperty('localToolOffer');
+    expect(JSON.stringify(w.run.mock.calls[1][0])).not.toContain('scoped_action');
+  });
+
   it.each(['', '{', '{}', '{"hosts":["https://cloud.test"]}', '{"hosts":["backup"],"models":["openrouter/free"]}',
     '{"hosts":["backup"],"maxOutputTokens":-1}', '{"hosts":["backup"],"typo":true}'])('retains strict routing for absent/invalid policy %s', async raw => {
     const w = world({ raw });

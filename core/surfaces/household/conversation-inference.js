@@ -75,7 +75,7 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
   // consultation can also use its existing scoped reads.
   let toolset = request.familyTools || require('./family-tools').withNavigation(request.navigation, thinker && request.spoken.personalReads);
   const baseTools = toolset;
-  const localTimer = !request.familyTools && !request.relayOccupation && backend === 'agentx' && request.localTimer;
+  const localTimer = !request.relayOccupation && backend === 'agentx' && request.localTimer;
   const combined = localTimer && require('./turn-tools').scopedTools(baseTools, localTimer);
   let containsTimerResult = false;
   const receipts = [];
@@ -131,6 +131,12 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
         callerDetail: thinker ? 'agentx-household/local-consultation' : `agentx-household/${pack.id}/${session.modeId}`, timeoutMs: 600000
       };
       const options = { signal, consumerContract, ...(thinker && { hostUrl: thinker.hostUrl, retry: { enabled: false } }), ...(session.ephemeral ? { contentRetention: 'ephemeral' } : {}), ...(request.openTarget ? { hostUrl: request.openTarget.hostUrl } : {}) };
+      const localToolOffer = localTimer && (withTools || containsTimerResult) && {
+        definitions: withTools ? localTimer.definitions : [], instructions: localTimer.instructions,
+        previousExchange: localTimer.previousExchange, containsResult: containsTimerResult, granted: false
+      };
+      if (localToolOffer) options.localToolOffer = localToolOffer;
+      if (containsTimerResult) options.sourcePolicy = 'local-only';
       const eligible = !thinker && env.HOUSEHOLD_CONVERSATION_RELAY_ENABLED === 'true' && !session.ephemeral && !session.llmx && !request.openTarget
         && !rounds && !receipts.length && (pack.childSafe && session.packId === 'kidx_nestor' || request.relayOccupation);
       if (request.relayOccupation && request.attachments?.length) return require('../../src/services/routing/conversationContinuityContext')
@@ -139,17 +145,17 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
         const continued = await inference.conversation({ ...body, ...(request.relayOccupation ? { model: 'agentx-primary' } : {}) }, {
           ...options, ...relayOptions(request, env, body, taskRequiresPrimary)
         });
-        if (continued) return continued;
+        if (continued) {
+          if (localToolOffer) toolset = localToolOffer.granted ? combined : baseTools;
+          return continued;
+        }
       }
       if (taskRequiresPrimary) return require('../../src/services/routing/conversationContinuityContext')
         .statusResult(body, 'La voie principale Famille ne peut pas être vérifiée.', 'family_primary_required');
       if (request.relayOccupation) return require('../../src/services/routing/conversationContinuityContext')
         .statusResult(body, 'Le relais local n’est pas disponible; la demande native d’origine est conservée.', 'relay_unavailable');
-      if (!localTimer || (!withTools && !containsTimerResult)) return inference.execute(body, options);
-      const localToolOffer = { definitions: withTools ? localTimer.definitions : [], instructions: localTimer.instructions,
-        containsResult: containsTimerResult, granted: false };
-      const result = await inference.execute(body, { ...options, localToolOffer, ...(containsTimerResult && { sourcePolicy: 'local-only' }) });
-      toolset = localToolOffer.granted ? combined : baseTools;
+      const result = await inference.execute(body, options);
+      if (localToolOffer) toolset = localToolOffer.granted ? combined : baseTools;
       return result;
     };
     try {

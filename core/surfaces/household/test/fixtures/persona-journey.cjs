@@ -30,7 +30,11 @@ function harness({ packId, backend, response = 'Réponse synthétique.', convers
   const executeConversation = createConversationExecutor({
     hermesClient, routing, env: conversationEnv,
     inference: { conversation: continuityExecute, execute: async (body, options) => {
-      if (inferenceTarget) body = await require('../../../../src/services/routing/localToolOffer').forTarget(body, options, inferenceTarget());
+      if (options.localToolOffer) {
+        const target = inferenceTarget?.() || { model: 'synthetic', hostUrl: 'http://127.0.0.1',
+          fetch: async () => ({ ok: true, json: async () => ({ details: { format: 'gguf' }, model_info: { 'general.parameter_count': 10 } }) }) };
+        body = await require('../../../../src/services/routing/localToolOffer').forTarget(body, options, target);
+      }
       sent.push({ prefix: body.messages[0].content, messages: body.messages, request: body.messages.at(-1).content, taskType: body.taskType, tools: body.tools });
       const reply = typeof response === 'function' ? await response(body) : response;
       if (reply?.ok === false || reply?.stream) return reply;
