@@ -100,9 +100,9 @@ function createConversationExecutor({ agentClient, inference, routing, consumerC
           onStarted, onSettled, onTerminalFailure, onActivity, onDelta, onRelayProgress, onWaiting } = request;
         // Core can answer this bounded read in the owner transcript before native submission.
         if (backend === 'hermes' && session.scopeId === 'personal' && session.packId === 'personal_operator'
-            && !pack?.childSafe && !session.llmx) {
+            && !pack?.childSafe) {
           const reply = await require('./pipeline-turn-facts').statusReply(text, request.speechLanguage, signal)
-            || await require('./model-turn-facts').modelReply(text, request.speechLanguage, signal, hermes, routing);
+            || (!session.llmx && await require('./model-turn-facts').modelReply(text, request.speechLanguage, signal, hermes, routing));
           if (reply) return reply;
         }
         // Rebuild from trusted routing/streaming fields. Do not inherit any source

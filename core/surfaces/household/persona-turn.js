@@ -5,7 +5,7 @@ const crypto = require('crypto');
 const { teamPersona } = require('./persona-catalog');
 const artxContext = require('./artx-context');
 const { agentInstructions, agentIdFor, personalVoice } = require('./conversation-agent');
-const { protectedSourcesLocalOnly, requireProtectedBackend, nativeInputOnly, sourceTransferError, householdUserText } = require('../../src/services/conversations/protectedSources');
+const { nativeInputOnly, householdUserText } = require('../../src/services/conversations/protectedSources');
 const { conversationBackend } = require('./conversation-executor');
 const { workshopContext, workshopPrompt } = require('./kidx-workshop');
 const llmx = require('./llmx-conversation');
@@ -131,12 +131,8 @@ function createPersonaTurnHandler({
           'VOIX_FAMILY_SESSION_REQUIRED'
         );
       }
-      // Resolve a retained session before accepting work, loading sources or preparing native input.
-      if (protectedSourcesLocalOnly(conversationEnv)) {
-        const previous = session.hermesRuntime ? 'hermes' : session.agentSessionKey ? 'openclaw' : 'agentx';
-        requireProtectedBackend(session.backend || previous, conversationEnv);
-      }
-      if (inputOnly && (consult || isLlmX || req.body?.attachmentIds?.length)) throw sourceTransferError();
+      const localPipeline = require('./persona-turn-sources').qualifyTurnSources(session, userText,
+        { env: conversationEnv, inputOnly, consult, isLlmX, attachmentIds: req.body?.attachmentIds });
       if (req.body?.ephemeral !== undefined && req.body.ephemeral !== entry.ephemeral) {
         return fail(res, 409, 'The submitted privacy policy does not match this context.', 'CONVERSATION_PRIVACY_MISMATCH');
       }
@@ -238,6 +234,10 @@ function createPersonaTurnHandler({
         replyText = escalationReply(pack, safety);
       } else if (childBoundary || mathTurn) { // #131: the picture first, then Nestor's exact answer without waiting for inference.
         replyText = childBoundary || mathTurn.reply; if (mathTurn) event('scene', { scene: mathTurn.scene });
+      } else if (localPipeline) {
+        ({ text: replyText, metadata, continuity, tools: toolEvidence } = await require('./pipeline-turn-facts').statusReply(userText, spokenReplyLanguage('', userText), abort.signal));
+        if (!sceneEnabled) event('delta', { delta: replyText });
+        event('tools', { evidence: toolEvidence });
       } else if (entry.familyPage?.standalone) {
         replyText = familyPages.openingText(entry.familyPage, preferredSpeechLanguage);
       } else {

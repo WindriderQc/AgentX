@@ -348,7 +348,7 @@ test('a foreign receipt never settles the native fence and diagnostics retain sa
   assert.equal(f.saved().state, 'running');
 });
 
-function withInterim({ delta = 'The answer', output = 'The answer is 42.', marker = {} } = {}) {
+function withInterim({ delta = 'The answer', output = 'The answer is 42.', marker = {}, separator = '\n\n' } = {}) {
   const commentary = ['Checking a source.', 'Another source is available.'];
   const events = commentary.flatMap(text => [
     { event: 'message.delta', delta: '\n\n' + text },
@@ -356,7 +356,8 @@ function withInterim({ delta = 'The answer', output = 'The answer is 42.', marke
     { event: 'tool.started', tool: 'synthetic_read' },
     { event: 'tool.completed', tool: 'synthetic_read' }
   ]);
-  events.push({ event: 'message.delta', delta: '\n\n' + delta }, { event: 'run.completed' });
+  if (delta) events.push({ event: 'message.delta', delta: separator + delta });
+  events.push({ event: 'run.completed' });
   return fixture({ fetch: async path => {
     if (path === '/v1/runs') return reply({ run_id: 'run_synthetic' });
     if (path.endsWith('/events')) return stream(events.map(event => ({ run_id: 'run_synthetic', ...event })));
@@ -380,6 +381,15 @@ test('only confirmed interim phases are excluded when completing a streamed Herm
   assert.equal(f.deltas.join('').trim(), whole);
 });
 
+test('confirmed commentary is separated from an answer with no leading whitespace', async () => {
+  for (const [delta, expected] of [['The answer', ['\n\nThe answer', ' is 42.']], ['', ['\n\nThe answer is 42.']]]) {
+    const f = withInterim({ delta, separator: '' });
+    const result = await f.run(f.request);
+    assert.equal(result.text, 'The answer is 42.');
+    assert.deepEqual(f.deltas.slice(-expected.length), expected);
+  }
+});
+
 test('an unconfirmed, altered or conflicting stream still fails after interim commentary', async () => {
   for (const options of [{ marker: { already_streamed: false } }, { marker: { text: 'A different update.' } },
     { marker: { run_id: undefined } }, { delta: 'A different answer.' }]) {
@@ -390,9 +400,9 @@ test('an unconfirmed, altered or conflicting stream still fails after interim co
   }
 });
 
-test('the personal conversation retains the final answer once after visible interim updates', async () => {
+test('the personal voice conversation separates visible interim progress from a terminal-only answer', async () => {
   const { harness } = require('./fixtures/persona-journey.cjs');
-  const f = withInterim();
+  const f = withInterim({ delta: '' });
   const journey = harness({ packId: 'personal_operator', backend: 'hermes', conversationEnv: env, hermesClient: f.run });
   await journey.turn('A synthetic question', 'voice');
   assert.equal(journey.turns.length, 1);

@@ -150,6 +150,13 @@ function createHermesTransport({ env = process.env, fetchImpl = globalThis.fetch
     }
     const sessionKey = 'agentx:personal:' + request.session.sessionId;
     let interimEnd = 0;
+    function publishDelta(delta, streamed) {
+      // Keep a confirmed commentary phase separate in the transcript and speech.
+      if (delta && interimEnd && streamed.length === interimEnd && !/\s$/.test(streamed) && !/^\s/.test(delta)) {
+        delta = '\n\n' + delta;
+      }
+      request.onDelta?.(delta);
+    }
     function result(observed, state, streamed = '', receipts = state.toolReceipts || []) {
       if (observed.status !== 'completed' || observed.completed === false || observed.partial === true) {
         throw fault('Hermes did not complete this turn. Its native result was retained.', 'HERMES_RUN_' + observed.status.toUpperCase());
@@ -169,7 +176,7 @@ function createHermesTransport({ env = process.env, fetchImpl = globalThis.fetch
         throw fault('Hermes returned a final answer inconsistent with its stream. Its receipt was retained.', 'HERMES_OUTPUT_MISMATCH');
       }
       const suffix = streamed ? canonical.slice(prefix.length) : text;
-      if (suffix) request.onDelta?.(suffix);
+      if (suffix) publishDelta(suffix, streamed);
       const runtime = observed.runtime || {};
       return { backend: 'hermes', text, sessionKey,
         metadata: { model: runtime.model || '', provider: runtime.provider || '', routingSource: 'hermes/nestor', runId: state.runId,
@@ -211,7 +218,8 @@ function createHermesTransport({ env = process.env, fetchImpl = globalThis.fetch
         if (event.run_id && event.run_id !== state.runId) throw fault('Hermes returned an event for another run.');
         const type = event.event || event.type;
         if (type === 'message.delta' && typeof event.delta === 'string') {
-          streamed += event.delta; request.onDelta?.(event.delta);
+          publishDelta(event.delta, streamed);
+          streamed += event.delta;
         }
         // Hermes identifies public commentary after streaming its deltas. Only
         // an exact phase acknowledgment can exclude them from the final prefix.
