@@ -1,7 +1,7 @@
 /**
  * Nerve Center — Live view.
  *
- * One card per physical machine: its GPUs right now, the models each
+ * One card per physical machine: its GPUs, processor and memory right now, the models each
  * Ollama endpoint holds (pinned or not), endpoints parked by the runtime
  * topology, and the heavy-work reservations and Benchmark claims that hold it.
  * Endpoints share a machine card with Pause/Play; pin editing stays in Host settings.
@@ -155,6 +155,7 @@
                 urls: machine.hosts.map(host => host.url),
                 gpus: gpuEntry ? gpuEntry.gpu.gpus : [],
                 telemetry: gpuEntry?.gpu?.telemetry || null,
+                system: gpuEntry?.gpu?.system || machine.hosts.map(host => gpuByHost.get(host.id)?.system).find(Boolean) || null,
                 endpoints,
                 mode: topologyModeFor(topology, machine.hosts.map(host => host.url))
             };
@@ -263,6 +264,49 @@
         </div>`;
     }
 
+    const known = value => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
+
+    function uptimeText(seconds) {
+        const minutes = Math.floor(Number(seconds) / 60);
+        if (minutes < 60) return `${minutes} min`;
+        const hours = Math.floor(minutes / 60);
+        if (hours < 48) return `${hours} h ${minutes % 60} min`;
+        return `${Math.floor(hours / 24)} d ${hours % 24} h`;
+    }
+
+    // The machine's processor and memory, read beside its GPUs: work on a CPU
+    // endpoint, or any other program, shows here when the GPUs sit idle.
+    function systemRows(system) {
+        if (!system) return '';
+        if (system.ok === false) {
+            return `<div class="nc-muted nc-live-small" title="${esc(system.error || '')}">Processor and memory readings unavailable</div>`;
+        }
+        const row = ({ name, detail, value, valueTitle, pct, label, left, right }) => `<div class="nc-live-gpu nc-live-sys">
+            <div class="nc-live-gpu-head">
+                <span><strong>${esc(name)}</strong>${detail ? ` <span class="nc-muted">${esc(detail)}</span>` : ''}</span>
+                <span class="nc-live-gpu-util" title="${esc(valueTitle)}">${esc(value)}</span>
+            </div>
+            <div class="nc-live-bar" role="img" aria-label="${esc(label)}"><div class="nc-live-bar-fill${pct > 90 ? ' high' : ''}" style="width:${pct ?? 0}%"></div></div>
+            <div class="nc-live-gpu-foot"><span>${esc(left)}</span><span>${esc(right)}</span></div>
+        </div>`;
+        const cpu = known(system.cpuPct) ? Math.min(100, Math.round(Number(system.cpuPct))) : null;
+        const loads = [system.load1, system.load5, system.load15].filter(known).map(value => Number(value).toFixed(1));
+        const total = known(system.memoryTotalMiB) ? Number(system.memoryTotalMiB) : 0;
+        const used = total > 0 && known(system.memoryAvailableMiB) ? Math.max(0, total - Number(system.memoryAvailableMiB)) : null;
+        const ram = used != null ? Math.min(100, Math.round((used / total) * 100)) : null;
+        const swap = known(system.swapUsedMiB) && Number(system.swapUsedMiB) >= 256 ? `swap ${gib(system.swapUsedMiB)} GiB in use` : '';
+        return row({
+            name: 'CPU', detail: known(system.cores) ? `${system.cores} threads` : '',
+            value: cpu == null ? '--' : `${cpu}%`, valueTitle: cpu == null ? 'Processor use appears after the next reading' : 'Processor use since the previous reading',
+            pct: cpu, label: cpu == null ? 'Processor use not measured yet' : `Processor ${cpu}% busy`,
+            left: loads.length ? `load ${loads.join(' / ')}` : '', right: known(system.uptimeSec) ? `up ${uptimeText(system.uptimeSec)}` : ''
+        }) + (total > 0 ? row({
+            name: 'RAM', detail: '', value: ram == null ? '--' : `${ram}%`, valueTitle: 'Memory in use',
+            pct: ram, label: ram == null ? 'Memory use unknown' : `Memory ${ram}% used`,
+            left: used == null ? `${gib(total)} GiB` : `${gib(used)} / ${gib(total)} GiB`, right: swap
+        }) : '');
+    }
+
     function endpointBlock(endpoint, machine, held) {
         const label = endpointLabel(endpoint.name, machine.name, endpoint.residency);
         const stateChip = endpoint.state === 'up' ? '<span class="nc-live-chip ok">up</span>'
@@ -363,7 +407,7 @@
                 ${power}
                 <div class="nc-live-col">
                     <div class="nc-live-gpus">${gpus}${vramOutsideOllamaMiB(machine)
-                        ? `<div class="nc-muted nc-live-small" title="GPU memory in use that the Ollama models here do not account for">About ${gib(vramOutsideOllamaMiB(machine))} GiB used outside Ollama (another program)</div>` : ''}</div>
+                        ? `<div class="nc-muted nc-live-small" title="GPU memory in use that the Ollama models here do not account for">About ${gib(vramOutsideOllamaMiB(machine))} GiB used outside Ollama (another program)</div>` : ''}${systemRows(machine.system)}</div>
                     <div class="nc-live-endpoints">${machine.endpoints.map(e => endpointBlock(e, machine, held)).join('')}</div>
                 </div>
                 <div class="nc-live-col nc-live-card-foot">
@@ -661,7 +705,7 @@
     }
 
     window.NerveCenterLive = {
-        loadLive, startLive, groupMachines, parkedUrls, machineWork, machineIssues, statusSummary, jobPhase, endpointLabel, vramOutsideOllamaMiB,
+        loadLive, startLive, groupMachines, parkedUrls, machineWork, machineIssues, statusSummary, jobPhase, endpointLabel, vramOutsideOllamaMiB, systemRows, uptimeText,
         renderMachineCard: machineCard, mainPinLine, renderQueueCard: queueCard, waitReason, durationText
     };
 })();

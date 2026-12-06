@@ -682,6 +682,13 @@ reaches the GPU hosts itself. Each cycle runs
 for `"local": true` hosts and over `ssh -o BatchMode=yes -o ConnectTimeout=5`
 for the others, all hosts in parallel with a per-host timeout, and posts the
 results to `/api/v1/hardware/samples`. Nothing is installed on a GPU host.
+The same cycle reads each host's processor, memory and uptime, read-only, so
+the Nerve Center machine card shows work running on the processor: a fixed
+`cat /proc/stat /proc/meminfo /proc/loadavg /proc/uptime` on Linux, and on a
+host whose `ollamaService` is `windows` one fixed `Get-CimInstance` query sent
+as `powershell -EncodedCommand`. Linux processor use is measured between two
+cycles, so it appears from the second cycle after a collector start. A failed
+reading is reported beside the GPU result and never fails the host.
 
 1. Authorize the collector user's SSH key on every remote GPU host and record
    their host keys in its `known_hosts`: batch mode never prompts, so a missing

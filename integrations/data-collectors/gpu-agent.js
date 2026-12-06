@@ -13,6 +13,9 @@
  * "ollama.service", or "windows") also has the service's allowlisted settings
  * read, read-only, at a slower interval (shared/ollamaServiceEnvironment.js).
  *
+ * Each cycle also reads the host's processor, memory and uptime, read-only
+ * (hostSystemSample.js), so a machine busy on its processor shows it.
+ *
  * Configuration (external instance settings, never committed):
  *   DATA_URL               Data base URL (default http://127.0.0.1:3083)
  *   GPU_AGENT_HOSTS_JSON   JSON array of hosts, or
@@ -39,8 +42,9 @@ const {
   parseWindowsEnvironment,
   systemdShowArgs
 } = require('../../shared/ollamaServiceEnvironment');
+const { systemCommand, systemReading } = require('./hostSystemSample');
 
-const VERSION = 'gpu-1.2.0';
+const VERSION = 'gpu-1.3.0';
 const MAX_HOSTS = 32;
 const MAX_GPUS = 16;
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/;
@@ -309,6 +313,19 @@ async function readOllamaEnvironment(host, settings, execFileImpl = execFile) {
   }
 }
 
+/** Read one host's processor, memory and uptime. Never rejects: failures become `{ ok: false, error }`. */
+async function sampleSystem(host, settings, execFileImpl = execFile, cpuState = new Map()) {
+  const { file, args } = systemCommand(host, settings, sshCommand);
+  try {
+    const { error, stdout, stderr } = await runCommand(execFileImpl, file, args, settings.hostTimeoutMs);
+    const sampledAt = new Date().toISOString();
+    if (error) return { ok: false, sampledAt, error: describeFailure(error, stderr, settings.hostTimeoutMs) };
+    return { ...systemReading(host, stdout, cpuState), sampledAt };
+  } catch (error) {
+    return { ok: false, sampledAt: new Date().toISOString(), error: String(error.message || error).slice(0, 400) };
+  }
+}
+
 function collectorInfo(settings, hosts) {
   return {
     collectorId: settings.collectorId,
@@ -335,17 +352,20 @@ async function postJson(settings, route, body, fetchImpl = globalThis.fetch) {
 /**
  * One collection cycle: all hosts in parallel, then one post to Data. Ollama
  * settings are read for a host when `envState` (host id → last read) says they
- * are due; a failed read waits for the next interval too.
+ * are due; a failed read waits for the next interval too. `cpuState` keeps the
+ * processor counters that give each Linux host's processor use between cycles.
  */
-async function runCycle({ settings, hosts, execFileImpl = execFile, fetchImpl = globalThis.fetch, envState = new Map(), now = Date.now }) {
+async function runCycle({ settings, hosts, execFileImpl = execFile, fetchImpl = globalThis.fetch, envState = new Map(), cpuState = new Map(), now = Date.now }) {
   const startedAt = now();
   const due = host => Boolean(host.ollamaService)
     && (!envState.has(host.id) || startedAt - envState.get(host.id) >= settings.ollamaEnvIntervalMs);
   const results = await Promise.all(hosts.map(async (host) => {
-    const [sample, environment] = await Promise.all([
+    const [gpuSample, environment, system] = await Promise.all([
       sampleHost(host, settings, execFileImpl),
-      due(host) ? readOllamaEnvironment(host, settings, execFileImpl) : null
+      due(host) ? readOllamaEnvironment(host, settings, execFileImpl) : null,
+      sampleSystem(host, settings, execFileImpl, cpuState)
     ]);
+    const sample = { ...gpuSample, system };
     if (!environment) return sample;
     envState.set(host.id, startedAt);
     if (!environment.ok) console.error(`[${ts()}] ${host.id} Ollama settings: ${environment.error}`);
@@ -377,6 +397,7 @@ function start(env = process.env) {
     hosts: hosts.map(host => host.id)
   });
   const envState = new Map();
+  const cpuState = new Map();
 
   if (settings.once) {
     (async () => {
@@ -395,7 +416,7 @@ function start(env = process.env) {
   const tick = async () => {
     if (running) return; // a slow cycle is never stacked
     running = true;
-    try { await runCycle({ settings, hosts, envState }); }
+    try { await runCycle({ settings, hosts, envState, cpuState }); }
     catch (error) { console.error(`[${ts()}] cycle failed: ${error.message}`); }
     finally { running = false; }
   };
@@ -425,6 +446,7 @@ module.exports = {
   commandFor,
   ollamaEnvCommands,
   sampleHost,
+  sampleSystem,
   readOllamaEnvironment,
   runCycle,
   collectorInfo
