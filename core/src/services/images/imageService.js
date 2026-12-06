@@ -404,6 +404,17 @@ async function recover(id) {
   await illustrations.discardWorkerOutput(recovered, client); await illustrations.expireDue();
   return publicOperation(result);
 }
+function illustrationOptions(space) {
+  const config = loadConfig(), plan = config?.illustrated;
+  if (!plan?.spaces.includes(space) || !defaultArchive().enabled) return null;
+  const sizes = new Map();
+  for (const [width, height] of [[512, 512], [768, 768], [1024, 1024], [plan.width, plan.height]]) {
+    if (qualified(config.profiles[plan.profile], width, height))
+      sizes.set(width + 'x' + height, { width, height });
+  }
+  return { ...plan, sizes, defaultSize: plan.width + 'x' + plan.height };
+}
+
 function status() {
   const config = loadConfig();
   const quick = ([config?.conversationProfile, ...Object.keys(config?.profiles || {})]).find(id => {
@@ -415,4 +426,4 @@ function status() {
     illustrated: config?.illustrated || null,
     profiles: Object.entries(config?.profiles || {}).map(([id, p]) => ({ id, label: p.label || id, maxPixels: p.maxPixels, license: p.license || null })) };
 }
-module.exports = { accept, acceptOpportunistic, dispatchQueued, get, getForAction, getForConversation, listForConversation, draft, list, listFinished, cancel, image, retryArchive, recover, status, validate, publicOperation };
+module.exports = { accept, acceptOpportunistic, dispatchQueued, get, getForAction, getForConversation, listForConversation, draft, list, listFinished, cancel, image, retryArchive, recover, status, illustrationOptions, validate, publicOperation };

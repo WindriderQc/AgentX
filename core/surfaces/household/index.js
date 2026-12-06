@@ -224,9 +224,6 @@ function register(api) {
   const personas = express.Router();
   const screenPages = require('./screen-services').registerScreenServices({ app, router: personas, env: conversationEnv, logger, envelope });
   const executeConversation = createConversationExecutor({ agentClient, conversations, routing: runtimeServices.routing, inference: runtimeServices.inference, consumerContract: HOUSEHOLD_CONSUMER_CONTRACT, env: conversationEnv, personalRecaps, screenPages });
-  const presentationCompanion = require('./presentation-companion').registerPresentationCompanion({ router: personas,
-    conversations, memory: ownerMemory, inference: runtimeServices.inference, catalog: screenPages, consumerContract: HOUSEHOLD_CONSUMER_CONTRACT,
-    env: conversationEnv, envelope, fail });
   require('./calendar-routes').registerCalendarRoutes({ app, env: conversationEnv });
   require('./home-assistant-routes').registerHomeAssistantRoutes({ app, screenPages, env: conversationEnv });
   require('./document-candidate-routes').registerDocumentCandidateRoutes({ app, jsonParser: standardJsonParser, knowledgeState });
@@ -476,6 +473,9 @@ function register(api) {
   require('./screen-capture-routes').registerScreenCaptureRoutes(personas, { envelope, fail });
   const conversationImages = require('./conversation-images').createConversationImages({ conversations, visuals });
   conversationImages.register(personas);
+  const presentationCompanion = require('./presentation-companion').registerPresentationCompanion({ router: personas,
+    conversations, memory: ownerMemory, inference: runtimeServices.inference, catalog: screenPages, consumerContract: HOUSEHOLD_CONSUMER_CONTRACT,
+    env: conversationEnv, envelope, fail, logger, preferenceStore, images: conversationImages });
   // The opening warm-up builds its instructions through the turn handler, so both send the same prompt prefix.
   const warmup = createVoiceWarmup({ conversations, executeConversation, conversationBackend, conversationEnv, packById, requireNativeAgent,
     agentIdFor, logger, instructions: (...args) => handlePersonaTurn.openingInstructions(...args) });

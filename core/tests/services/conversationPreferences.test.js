@@ -90,3 +90,24 @@ test('the Family editor persists reviewed tool switches beside existing settings
   await expect(family.save({ revision: 1, values: { tool_personal_memory: true } })).rejects.toMatchObject({ statusCode: 400 });
   await expect(own('playground').save({ revision: 0, values: { tool_web_search: true } })).rejects.toMatchObject({ statusCode: 400 });
 });
+
+test('SuperDad stores the illustration prompt, cadence, window and qualified size separately', async () => {
+  const { createContextualIllustrationSettings } = require('../../src/services/conversations/contextualIllustrationSettings');
+  const sizes = new Map([['768x768', { width: 768, height: 768 }], ['1024x1024', { width: 1024, height: 1024 }]]);
+  const settings = createContextualIllustrationSettings({ preferenceStore: store,
+    options: () => ({ intervalSeconds: 60, defaultSize: '768x768', sizes }) });
+  const initial = await settings.read();
+  expect(initial.values).toMatchObject({ turns: 6, intervalSeconds: 60, size: '768x768' });
+  expect(initial.values.prompt).toMatch(/sujet visuel/);
+  const values = { prompt: 'A fixed prompt with\\na second line', turns: 8, intervalSeconds: 90, size: '1024x1024' };
+  for (const invalid of [{ prompt: ' ' }, { turns: 9 }, { intervalSeconds: 1 }, { size: '4096x4096' }]) {
+    await expect(settings.save({ revision: 0, values: { ...values, ...invalid } })).rejects.toMatchObject({ statusCode: 400 });
+  }
+  await expect(settings.save({ revision: 0, values })).resolves.toMatchObject({ revision: 1, values });
+  expect((await settings.read()).values).toEqual(values);
+  await expect(settings.save({ revision: 0, values })).rejects.toMatchObject({ statusCode: 409 });
+  expect((await own().read()).values).not.toHaveProperty('prompt');
+  sizes.delete('1024x1024');
+  expect((await settings.read()).values.size).toBe('768x768');
+  expect((await settings.read()).values.prompt).toBe(values.prompt);
+});

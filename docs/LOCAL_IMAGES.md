@@ -597,10 +597,9 @@ instructions do not mention it.
 
 `spaces` lists the conversations that show the frame: `family` (Famille, the
 default) and/or `private` (the owner's personal Nestor, /dad). The personal
-Nestor uses the same hidden scene block, worker, interval, temporary retention
-and "garde cette image", without Family's drawing filter or its children
-wording. An OpenClaw personal session keeps its native image tool and gets no
-scene contract. Each turn in a listed space writes one `Conversation
+Nestor's Local engine uses the hidden scene block, worker, interval,
+temporary retention and "garde cette image". An OpenClaw personal session
+keeps its native image tool. Each turn using the hidden block path writes one `Conversation
 illustration` log line with its `space` and `outcome` (`no_scene`, `interval`,
 `accepted`, `refused`, `budget`…); the scene description is never logged.
 
@@ -615,6 +614,18 @@ previous picture; nothing waits or falls back to another worker. The page shows
 the verified result in a corner frame with a short fade, reads its status only
 while it is being prepared (not while the page is hidden), and does not replay
 illustrations when a conversation is reopened.
+
+In a retained SuperDad conversation, **Affichage contextuel** also turns on
+background illustrations. Core selects a scene after a completed reply using
+six recent completed exchanges by default. The **Réglages des images** dialog
+shows the fixed scene prompt, supports six to eight exchanges, and saves the
+minimum interval and a size qualified for the installed profile. Edits apply
+to subsequent selections. The local scene call keeps the previous topic for
+ordinary follow-ups. The personal frame receives accepted image operations
+through the same contextual polling channel and displays verified bytes when
+the renderer finishes. The existing immediate admission keeps the previous
+image while the worker is occupied or a render is pending. Image retention
+and explicit keep use the existing conversation image service.
 
 ## Request and recovery contract
 

@@ -7,9 +7,14 @@
     label.className = 'presentation-companion-toggle';
     label.append(toggle, document.createTextNode(' Affichage contextuel'));
     const status = document.createElement('small'); status.className = 'presentation-companion-status'; status.setAttribute('role', 'status');
-    host.append(label, status);
+    const controls = document.createElement('div');
+    controls.className = 'presentation-companion-controls';
+    controls.append(label);
+    host.append(controls);
+    const imageSettings = root.NestorContextualImagesSettings?.mount({ host: controls, api });
+    controls.append(status);
     let sessionId = null, turnId = null, timer = null, controller = null, epoch = 0, paused = false, fingerprint = null;
-    let enabledForTurn = false, expiresAt = 0;
+    let enabledForTurn = false, expiresAt = 0, imageId = null;
     const observations = root.NestorPresentationCollaboration?.observer({ board, api, base, getSession });
     const clear = () => { clearTimeout(timer); timer = null; controller?.abort(); controller = null; };
     async function stopRemote(id, turn, end = false) {
@@ -29,6 +34,8 @@
       try {
         const data = await api(`${base}/${encodeURIComponent(sessionId)}/companion/${encodeURIComponent(turnId)}`, { signal: controller.signal });
         if (generation !== epoch || data.turnId !== turnId || getSession()?.sessionId !== sessionId) return;
+        const image = data.illustration, id = image?.operation?.id;
+        if (id && id !== imageId && root.IllustratedFrame?.show(image)) imageId = id;
         if (!paused && data.state === 'ready' && data.suggestion?.fingerprint !== fingerprint) {
           // Backend validation is authoritative; also constrain browser fixtures
           // and stale clients to the same inert display-only surface.
@@ -41,7 +48,7 @@
         } else if (data.state === 'unavailable') status.textContent = 'Suivi visuel indisponible ; la conversation continue.';
         else if (data.state === 'limited') status.textContent = 'Suivi visuel en pause pour ce message.';
         else if (!paused && !fingerprint && ['pending', 'running'].includes(data.state)) status.textContent = 'Analyse du contexte visuel…';
-        else if (!paused && !fingerprint && data.state === 'idle') status.textContent = 'Aucun nouveau contenu utile à afficher.';
+        else if (!paused && !fingerprint && data.state === 'idle') status.textContent = 'Aucune nouvelle vue à afficher.';
         const research = data.collaboration?.research;
         status.dataset.research = research?.status || 'unavailable';
         status.dataset.sources = String(research?.sources?.length || 0);
@@ -53,11 +60,12 @@
     }
     const observer = new MutationObserver(() => {
       if (host.isConnected) return;
-      observer.disconnect(); reset(); root.removeEventListener('nestor-presentation-user-change', manual);
+      observer.disconnect(); reset(); imageSettings?.destroy(); root.removeEventListener('nestor-presentation-user-change', manual);
     });
     observer.observe(host.closest('#app') || document.body, { childList: true, subtree: true });
     function reset() {
       if (enabledForTurn) void stopRemote(sessionId, turnId, true);
+      imageId = null;
       epoch++; clear(); observations?.stop(); paused = true; enabledForTurn = false; sessionId = turnId = null; status.textContent = '';
     }
     return {
@@ -73,9 +81,17 @@
       follow() { if (enabledForTurn) { observations?.begin(sessionId, turnId); void poll(epoch); } },
       pinned: () => paused,
       explicit: pause,
-      configure(backend) { label.hidden = status.hidden = backend !== 'hermes'; if (backend !== 'hermes') reset(); },
+      configure(backend) {
+        const visible = backend === 'hermes';
+        controls.hidden = !visible;
+        imageSettings?.visible(visible);
+        if (!visible) reset();
+      },
       reset,
-      destroy() { observer.disconnect(); reset(); root.removeEventListener('nestor-presentation-user-change', manual); label.remove(); status.remove(); }
+      destroy() {
+        observer.disconnect(); reset(); imageSettings?.destroy();
+        root.removeEventListener('nestor-presentation-user-change', manual); controls.remove();
+      }
     };
   }
   root.NestorPresentationCompanion = Object.freeze({ create });
