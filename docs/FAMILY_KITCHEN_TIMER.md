@@ -17,12 +17,13 @@ timer within that history. The panel uses the same Core deadline that the tool
 reports. Reloading the panel or restarting Core with the same database does
 not restart the countdown. There is no second timer store or separate worker.
 
-At expiry, a visible browser that can play audio can claim one short beep
-from Core, within one minute. Core records the claim atomically before the
-browser plays it. Reloads and multiple tabs cannot duplicate the claim. If the
+At expiry, a visible browser that can play audio can claim the alert from Core
+within one minute. The browser plays three short beeps over about one second,
+including during Nestor's reply. Core records the claim atomically before
+playback. Reloads and multiple tabs cannot duplicate the alert. If the
 browser is closed, offline, blocked from playing sound, or loses the claim
 response, an audible alert is not guaranteed. An expired timer stays visible
-when the panel reconnects, without a late beep after that minute. Browser
+when the panel reconnects, without a late alert after that minute. Browser
 autoplay policy can require prior interaction with the page.
 
 Acceptance commands (run from the product root):
@@ -37,4 +38,4 @@ node core/tests/browser/nestorFamilyKitchenTimerJourney.cjs
 For the browser fixture, make Playwright/Chromium available; use
 `AGENTX_PLAYWRIGHT_MODULE` and `AGENTX_BROWSER_EXECUTABLE` if installed in
 non-default locations. The fixture uses the actual Famille page, an isolated
-clock/store and synthetic audio. It is not a physical microphone or speaker test.
+clock/store and simulated speech. Chromium renders the alert waveform offline.
