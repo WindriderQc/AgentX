@@ -48,7 +48,7 @@ const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8')
         return body.data;
       };
       try {
-        await mountConversation({ app: document.getElementById('app'), api, esc: value => String(value ?? ''), space: 'family', autoStart: false });
+        await mountConversation({ app: document.getElementById('app'), api, esc: value => String(value ?? ''), space: location.pathname === '/panel' ? 'family' : 'personal', autoStart: false });
         window.fixtureReady = true;
       } catch (error) { window.fixtureError = error.stack; }
     });
@@ -65,7 +65,7 @@ const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8')
   if (process.env.AGENTX_TIMER_AVATAR_BUNDLE) {
     app.get('/api/household/avatar/llmx-face.js', (_req, res) => res.sendFile(path.resolve(process.env.AGENTX_TIMER_AVATAR_BUNDLE)));
   }
-  app.get('/panel', (_req, res) => res.type('html').send(html));
+  app.get(['/panel', '/dad'], (_req, res) => res.type('html').send(html));
   const router = express.Router();
   registerKitchenTimer(router, { ...timer, claimAlert: async id => {
     const result = await timer.claimAlert(id);
@@ -150,15 +150,35 @@ const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8')
   assert.equal(family.sent.length, 2);
   assert.equal(family.sent[0].tools.some(tool => tool.function.name === "family_kitchen_timer"), true);
   const persistedId = (await timer.read()).id;
+  const observer = await context.newPage();
+  await observer.clock.install();
+  const observerWrites = [];
+  observer.on('request', request => {
+    if (request.url().includes('/kitchen-timer') && request.method() !== 'GET') observerWrites.push(request.method());
+  });
+  await observer.goto(origin + '/dad');
+  await ready(observer);
+  const sharedPanel = observer.locator('.family-kitchen-timer');
+  await sharedPanel.waitFor({ state: 'visible' });
+  assert.equal(await sharedPanel.count(), 1);
+  assert.equal(await sharedPanel.innerText(), await panel.innerText());
   now += 20_000;
   await page.reload();
   await ready(page);
   await panel.waitFor({ state: 'visible' });
   assert.match(await panel.innerText(), /01:40/);
+  await observer.reload();
+  await ready(observer);
+  await sharedPanel.waitFor({ state: 'visible' });
+  assert.equal(await sharedPanel.innerText(), await panel.innerText());
   assert.equal((await timer.read()).id, persistedId);
   await typed('Combien il reste?');
   await page.getByText('Il reste 1 minute et 40 secondes.', { exact: true }).waitFor();
   now += 100_000;
+  await observer.clock.fastForward(101_000);
+  await observer.waitForFunction(() => document.querySelector('.family-kitchen-timer')?.dataset.state === 'finished');
+  assert.equal(await observer.evaluate(() => window.beeps), 0);
+  assert.deepEqual(observerWrites, []);
   await page.clock.fastForward(101_000);
   await page.waitForFunction(() => window.beeps === 1);
   assert.equal(claims, 1);
@@ -175,6 +195,10 @@ const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8')
   await typed('Annule la minuterie.');
   await page.getByText('Minuterie annulée.', { exact: true }).waitFor();
   await panel.waitFor({ state: 'hidden' });
+  await observer.clock.fastForward(6_000);
+  await sharedPanel.waitFor({ state: 'hidden' });
+  assert.deepEqual(observerWrites, []);
+  await observer.close();
   assert.ok(family.sent.length >= 2);
   await typed('Mets une minuterie de 5 minutes.');
   await panel.waitFor({ state: 'visible' });
@@ -219,6 +243,6 @@ const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8')
   }
   await visual.close();
   assert.deepEqual(errors, []);
-  console.log('PASS Famille timer: real page, model tool and Core receipt, reload, status, expiry once, cancel, full-screen avatar at TV and phone widths; simulated time and audio.');
+  console.log('PASS shared timer: private and family countdown, private display makes no alert claim, real page, model tool and Core receipt, reload, status, expiry once, cancel, full-screen avatar at TV and phone widths; simulated time and audio.');
 })().catch(error => { console.error(error); process.exitCode = 1; })
   .finally(async () => { await browser?.close(); await new Promise(resolve => server ? server.close(resolve) : resolve()); });

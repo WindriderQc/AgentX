@@ -126,3 +126,65 @@ test('unsupported model tools and occupied principal do not mutate Core', async 
   assert.deepEqual(unavailable.tools.receipts, []);
   assert.equal((await kitchenTimer.read()).state, 'idle');
 });
+
+
+test('private local turns share the Core timer and bind one effect to the browser request', async () => {
+  const service = makeTimer(() => 1_000_000), calls = [];
+  const kitchenTimer = { perform(args, binding) { calls.push([args.action, binding.requestId]); return service.perform(args, binding); } };
+  const target = { model: 'fixture', hostUrl: 'http://127.0.0.1',
+    fetch: async () => ({ ok: true, json: async () => ({ details: { format: 'gguf' }, model_info: { 'general.parameter_count': 100 } }) }) };
+  const personal = harness({ packId: 'personal_operator', backend: 'agentx', kitchenTimer, inferenceTarget: () => target,
+    conversationEnv: { PERSONAL_CONVERSATION_WORK_MODE: 'observe' }, validClientTurnId: id => Boolean(id), response(body) {
+      const reply = timerModel(body);
+      if (reply?.message?.tool_calls?.[0]?.function.arguments.action === 'start') reply.message.tool_calls.push(call('cancel').message.tool_calls[0]);
+      if (body.messages.at(-1).content.includes('TIMER_ALREADY_ATTEMPTED')) return 'One confirmed timer.';
+      return reply;
+    } });
+  const say = (text, turnId) => personal.turn(text, 'text', { turnId });
+  const first = await say('Mets deux minutes', 'start');
+  assert.equal(first.tools.receipts.filter(row => row.tool === name).length, 1);
+  assert.equal(first.tools.receipts[0].outcome, 'started');
+  const statusCall = personal.sent.length;
+  assert.equal((await say('Et sur la minuterie de la cuisine?', 'status')).tools.receipts[0].outcome, 'status');
+  assert.match(personal.sent[statusCall].request, /immediately preceding exchange used the kitchen timer/);
+  assert.equal((await say('Annule la minuterie', 'cancel')).tools.receipts[0].outcome, 'cancelled');
+  assert.deepEqual(calls, [['start', 'synthetic-session:start'], ['status', 'synthetic-session:status'], ['cancel', 'synthetic-session:cancel']]);
+  assert.equal((await service.read()).state, 'idle');
+  const family = harness({ packId, backend: 'agentx', kitchenTimer: service, response: timerModel });
+  family.session.sessionId = 'synthetic-family';
+  assert.equal((await family.turn('Mets deux minutes', 'text')).tools.receipts[0].outcome, 'started');
+  const replacement = await service.read();
+  await say('Annule la minuterie', 'cancel');
+  assert.deepEqual(await service.read(), replacement, 'a retry cannot cancel the replacement timer');
+  const voice = await personal.turn('Annule la minuterie', 'voice', { turnId: 'cancel-new' });
+  assert.equal(voice.tools.receipts[0].outcome, 'cancelled');
+  assert.deepEqual(calls.at(-1), ['cancel', 'synthetic-session:cancel-new']);
+  assert.deepEqual((await say('Mets deux minutes')).tools.receipts, []);
+});
+
+for (const pack of ['personal_operator', packId]) test(pack + ' with an unconfirmed or cloud-backed target cannot see or invoke the timer', async () => {
+  for (const target of [
+    { model: 'fixture:cloud', hostUrl: 'http://127.0.0.1', fetch: () => assert.fail('cloud target inspected') },
+    { model: 'alias', hostUrl: 'http://127.0.0.1', fetch: async () => ({ ok: true, json: async () => ({ remote_model: 'remote' }) }) },
+    { model: 'unknown', hostUrl: 'http://127.0.0.1', fetch: async () => { throw Error('offline'); } }
+  ]) {
+    const personal = harness({ packId: pack, backend: 'agentx', validClientTurnId: () => true,
+      inferenceTarget: () => target, kitchenTimer: { perform: () => assert.fail('ungranted timer executed') },
+      response: body => body.messages.at(-1).role === 'tool' ? 'Unavailable.' : call('start', 60) });
+    const reply = await personal.turn('Mets deux minutes', 'text', { turnId: 'denied' });
+    assert.ok(personal.sent.every(body => !body.tools?.some(tool => tool.function.name === name)));
+    assert.ok(!JSON.stringify(personal.sent[0].messages).includes('The family_kitchen_timer tool is available'));
+    assert.ok(!reply.tools.offered?.includes(name));
+    assert.ok(!reply.tools.receipts.some(row => row.status === 'completed'));
+  }
+});
+
+
+test('the native personal engine gets no timer binding or timer schema', async () => {
+  const native = harness({ packId: 'personal_operator', backend: 'openclaw', validClientTurnId: () => true,
+    kitchenTimer: { perform: () => assert.fail('native timer mutation') }, response: 'Synthetic native reply.' });
+  const reply = await native.turn('Mets deux minutes', 'text', { turnId: 'native-turn' });
+  assert.equal(native.sent.length, 1);
+  assert.ok(!native.sent[0].prefix.includes(name));
+  assert.ok(!reply.tools.receipts.length);
+});
