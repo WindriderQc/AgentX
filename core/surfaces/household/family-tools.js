@@ -45,6 +45,22 @@ function familyToolNames(env = process.env) {
   return [...new Set(requested)].filter(name => FAMILY_ELIGIBLE_TOOLS.includes(name) && TOOLS.some(tool => tool.name === name));
 }
 
+// Preferences can narrow the reviewed toolset. Grants and per-turn bindings still decide availability.
+const toolKey = name => 'tool_' + name;
+const toolEnabled = (features, name) => features?.[toolKey(name)] !== false;
+function familyToolFields(env) {
+  const granted = new Set(familyToolNames(env));
+  const contextual = new Set(['artx_read', 'artx_present', 'family_kitchen_timer', displayTool.NAME, screenRead.NAME]);
+  const viewDescriptions = { [displayTool.NAME]: 'Open a view on the family display.', [screenRead.NAME]: 'Read the family page currently displayed.' };
+  return [...FAMILY_ELIGIBLE_TOOLS, displayTool.NAME, screenRead.NAME].map(name => {
+    const detail = viewDescriptions[name] || TOOLS.find(tool => tool.name === name)?.description || name;
+    return { key: toolKey(name), group: 'tools', groupTitle: 'Outils de la conversation Famille', title: name,
+      unavailable: !granted.has(name) && !contextual.has(name),
+      description: detail.split(/(?<=\.)\s/)[0],
+      cost: contextual.has(name) ? 'Selon le contexte du tour' : granted.has(name) ? 'Autorisé par l’installation' : 'Indisponible dans cette installation' };
+  });
+}
+
 // Bind domain services before the model can see their tool schemas. A
 // repeatable user turn identity is required for a durable parent-inbox item.
 function bindFamilyServices({ eligible, env, session, features, familyTasks, plants, userText, turnId, signal, safety }) {
@@ -107,7 +123,8 @@ function parseArguments(value) {
  * execute(call) answers a model tool call with the Ollama tool message and a receipt.
  */
 function familyToolset(env = process.env, deps = {}) {
-  const names = familyToolNames(env).filter(name => (!deps.soundOnly || name === 'get_sound')
+  const enabled = name => toolEnabled(deps.features, name);
+  const names = familyToolNames(env).filter(name => enabled(name) && (!deps.soundOnly || name === 'get_sound')
     && (name !== 'get_sound' || deps.soundTurnId && deps.toolDeps?.sounds)
     && (name !== 'web_search' || !deps.weatherAnswersRequest)
     && (name !== 'family_cards_read' || deps.toolDeps?.familyCards)
@@ -116,14 +133,14 @@ function familyToolset(env = process.env, deps = {}) {
     && (name !== 'family_inbox_capture' || deps.toolDeps?.familyInbox));
   const displayId = deps.artxDisplayId;
   if (!deps.soundOnly && /^[a-zA-Z0-9-]{8,80}$/.test(displayId || '') && deps.toolDeps?.artx?.read({ displayId }).status === 'available') {
-    for (const name of ['artx_read', 'artx_present']) if (!names.includes(name)) names.push(name);
+    for (const name of ['artx_read', 'artx_present']) if (enabled(name) && !names.includes(name)) names.push(name);
   } else {
     for (const name of ['artx_read', 'artx_present']) if (names.includes(name)) names.splice(names.indexOf(name), 1);
   }
-  if (!deps.soundOnly && deps.toolDeps?.kitchenTimer && !names.includes('family_kitchen_timer')) names.push('family_kitchen_timer');
-  const navigation = !deps.soundOnly && deps.navigation;
+  if (!deps.soundOnly && deps.toolDeps?.kitchenTimer && enabled('family_kitchen_timer') && !names.includes('family_kitchen_timer')) names.push('family_kitchen_timer');
+  const navigation = !deps.soundOnly && enabled(displayTool.NAME) && deps.navigation;
   if (navigation) names.push(displayTool.NAME);
-  const screen = !deps.soundOnly && deps.screenRead;
+  const screen = !deps.soundOnly && enabled(screenRead.NAME) && deps.screenRead;
   if (screen) names.push(screenRead.NAME);
   if (!names.length) return null;
   const tools = TOOLS.filter(tool => names.includes(tool.name));
@@ -216,4 +233,4 @@ function familyToolset(env = process.env, deps = {}) {
   };
 }
 
-module.exports = { FAMILY_ELIGIBLE_TOOLS, bindFamilyServices, familyToolNames, familyToolset, parseArguments, turnActivityTools };
+module.exports = { FAMILY_ELIGIBLE_TOOLS, familyToolFields, toolEnabled, bindFamilyServices, familyToolNames, familyToolset, parseArguments, turnActivityTools };

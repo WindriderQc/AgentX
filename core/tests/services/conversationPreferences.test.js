@@ -80,3 +80,13 @@ test('routes bind trusted scope, signal a revision conflict, and do not cache pr
   await request(app).put('/preferences').send({ revision: 0, values: {} }).expect(409);
   await request(app).put('/preferences').send({ revision: 1, values: {}, surface: 'family' }).expect(400);
 });
+
+test('the Family editor persists reviewed tool switches beside existing settings and keeps other surfaces scoped', async () => {
+  const switches = require('../../surfaces/household/family-tools').familyToolFields({ HOUSEHOLD_FAMILY_TOOLS: 'web_search' });
+  const family = store.forOwner({ ownerId: 'synthetic-owner', surface: 'family', switches });
+  expect((await family.read()).defaults.tool_web_search).toBe(true);
+  await family.save({ revision: 0, values: { historyContext: true, tool_web_search: false } });
+  expect((await family.read()).values).toMatchObject({ historyContext: true, tool_web_search: false });
+  await expect(family.save({ revision: 1, values: { tool_personal_memory: true } })).rejects.toMatchObject({ statusCode: 400 });
+  await expect(own('playground').save({ revision: 0, values: { tool_web_search: true } })).rejects.toMatchObject({ statusCode: 400 });
+});

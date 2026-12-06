@@ -43,7 +43,7 @@ const app = express();
 const agentxProfile = currentAgentXProfile();
 // Expose browser-reachable service URLs to all rendered views.
 app.locals.publicUrls = getPublicUrls();
-app.locals.buildProductNavigation = require('../../shared/productNavigation').buildProductNavigation;
+Object.assign(app.locals, require('../../shared/productNavigation'), require('./ui/playgroundConfiguration'));
 app.locals.hostHome = getHostHomeLink();
 app.locals.agentxProfile = agentxProfile;
 const IN_PROD = process.env.NODE_ENV === 'production';

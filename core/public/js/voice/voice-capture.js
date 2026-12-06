@@ -188,7 +188,21 @@
       this.active?.cancel();
     }
   }
-  const api = { WakeWindow, controlWords, Endpoint, SilenceGate, SpeculativeRecognition, TURN_END_SILENCE_MS, INTERRUPTION_END_SILENCE_MS,
+  function isStopControl(text) {
+    const command = '(?:stop(?: talking)?|arrete(?: de parler| toi)?|tais toi|silence)';
+    return new RegExp('^(?:(?:ok|okay) )?(?:nestor )?' + command + '(?: nestor)?(?: ' + command + '(?: nestor)?)*$').test(controlWords(text));
+  }
+
+  // Only complete subtitle credits known to be invented from noise. Do not
+  // reject short replies, digits, thanks, or requests mentioning these credits.
+  // Fold accents, punctuation and spacing, including ST-501 and S.T. 501.
+  function isSubtitleArtifact(text) {
+    const value = String(text || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase().replace(/[\p{P}\p{S}\s]/gu, '');
+    return /^(?:sous(?:titrage|titres?)(?:st501|(?:societe)?radiocanada))+$/.test(value);
+  }
+
+  const api = { WakeWindow, controlWords, isStopControl, isSubtitleArtifact, Endpoint, SilenceGate, SpeculativeRecognition, TURN_END_SILENCE_MS, INTERRUPTION_END_SILENCE_MS,
     MINIMUM_VOICE_MS, EARLY_RECOGNITION_SILENCE_MS, RECOGNITION_WARM_INTERVAL_MS, MAX_CAPTURE_BYTES };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.AgentXVoiceCapture = api;

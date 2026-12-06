@@ -83,7 +83,7 @@ describe('simple-to-expert UX contract', () => {
     const expertStart = html.indexOf('<div class="chat-expert-strip"');
     const simpleCommand = html.slice(commandStart, expertStart);
 
-    expect(simpleCommand).toContain('Advanced settings');
+    expect(simpleCommand).toContain('Configuration AgentX');
     expect(simpleCommand).toContain('aria-expanded="false"');
     expect(simpleCommand).not.toMatch(/>\s*(?:Host|Route|VRAM|Thinking)\s*</);
     expect(html).toContain('id="chatExpertStrip" aria-hidden="true" inert');

@@ -135,7 +135,13 @@ child-safe sessions without moving existing history between engines.
 
 Direct Core inference offers the tools selected by `HOUSEHOLD_FAMILY_TOOLS`
 from the [Family registry](../core/surfaces/household/family-tools.js).
-Core executes calls and returns their results and receipts. With `source_read`
+In Playground Chat, **Configuration AgentX → Outils et services → Outils de la
+conversation Famille** opens the parent’s tool switches. A saved change applies
+to subsequent Family turns on the Core engine, in voice and text. Turning a
+tool on allows Core to offer it if the installation and turn permit it. Turning
+it off removes its schema and prevents calls to it for those turns. The same
+preferences are available in the parent console. The Light preset retains the
+selected tools. Core executes calls and returns their results and receipts. With `source_read`
 granted, the local Family model can request the current conditions, forecast
 or alerts. An instance can also set `HOUSEHOLD_FAMILY_PREPARED_WEATHER_CONTEXT=true`
 to attach a dated weather excerpt to each eligible local Family turn. Data
@@ -331,9 +337,10 @@ turn cannot use an OpenClaw agent.
 Audio is never kept. Streamed tokens are spoken clause by
 clause; speaking over a reply stops its stream, recorded as a stopped turn.
 Wake words do not apply. The persona's catalog voice speaks unless a
-Playground voice is chosen in the workshop; Playground language, voice,
-interruption and capture choices use their own browser keys and never change
-Nestor's. The button opens the workshop's live flow docked beside the chat, so
+Playground voice is chosen in the workshop. Language, voice and capture stay
+specific to Playground. **Interrompre en parlant**, below the chat microphone,
+changes the interruption preference shared with Family and Personal in this
+browser. The diagnostics button opens the workshop beside the chat, so
 capture, recognition, reply and speech timings are read next to the context
 counter. Voice stays hidden without a secure context or Core's voice scripts.
 
@@ -448,7 +455,9 @@ cancellation is a distinct command and requires its own execution receipt.
 
 Playground, Family and Personal voice conversations listen for spoken Stop by
 default while answering. They use the same microphone and playback controller.
-An explicit interruption preference is saved for its profile. Chrome must
+The chat switch applies immediately to an open conversation and syncs across
+open tabs. An existing Household choice takes precedence. A browser with
+only a saved Playground choice keeps that choice. Chrome must
 confirm echo cancellation on the active microphone. When either condition
 prevents listening, Playground explains it during playback. Its active voice
 button pauses the sound and microphone immediately.

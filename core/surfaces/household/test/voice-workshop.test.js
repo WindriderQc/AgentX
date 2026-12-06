@@ -135,7 +135,7 @@ test('conversation profiles share the interruption default and preserve a saved 
     assert.equal(read(), false);
   }
 });
-test('playground voice choices use their own key and never change Nestor or reading preferences', () => {
+test('playground shares only interruption with Nestor while preserving all per-profile fields', () => {
   const h = settings({ 'household.conversation.preferences.v2':JSON.stringify({ personaId:'nestor', profiles:{ nestor:{ language:'fr', selections:{ fr:'voxcpm|gazz' } } } }) });
   const before = h.storage.getItem('household.conversation.preferences.v2');
   assert.equal(h.api.read('playground',personas,h.storage).wakeWord,false);
@@ -143,7 +143,34 @@ test('playground voice choices use their own key and never change Nestor or read
   h.api.save('playground',{ language:'en',voice:'kokoro|af_heart',interruption:true,inputDeviceId:'desk-mic' },h.api.DEFAULTS,personas,h.storage);
   const saved = h.api.read('playground',personas,h.storage);
   assert.equal(saved.language,'en'); assert.equal(saved.voice,'kokoro|af_heart'); assert.equal(saved.interruption,true); assert.equal(saved.inputDeviceId,'desk-mic');
-  assert.equal(h.storage.getItem('household.conversation.preferences.v2'),before);
+  assert.deepEqual(JSON.parse(h.storage.getItem('household.conversation.preferences.v2')),{ ...JSON.parse(before), interruption:true });
   assert.equal(h.storage.getItem('household.reading.language.v1'),null);
   assert.equal(h.api.inputDevice('personal',h.storage),'');
+});
+
+test('all conversations adopt the saved Family choice, or the previous Playground choice if it was the only one', () => {
+  const familyKey = 'household.conversation.preferences.v2', playgroundKey = 'agentx.playground.voice.v1';
+  for (const [family, playground, expected] of [[false, true, false], [true, false, true], [undefined, false, false]]) {
+    const h = settings({ [familyKey]: JSON.stringify({ interruption: family }), [playgroundKey]: JSON.stringify({ interruption: playground }) });
+    for (const scope of ['family', 'personal', 'playground']) assert.equal(h.api.read(scope, personas).interruption, expected);
+    h.api.save('playground', { language: 'en' }, h.api.DEFAULTS, personas);
+    assert.equal(h.api.read('family', personas).interruption, expected);
+    assert.equal(JSON.parse(h.storage.getItem(playgroundKey)).interruption, undefined);
+  }
+});
+
+test('the chat switch changes only interruption and reverts visibly when browser storage refuses the write', () => {
+  const events = new EventTarget(), input = new EventTarget(), seen = [], errors = [];
+  const h = settings({ 'household.conversation.preferences.v2': JSON.stringify({ profiles:{ untouched:true }, extra:9 }) },
+    { Event, addEventListener: events.addEventListener.bind(events), dispatchEvent: events.dispatchEvent.bind(events) });
+  h.api.bindInterruption(input, value => seen.push(value), error => errors.push(error.message));
+  assert.equal(input.checked, true);
+  input.checked = false; input.dispatchEvent(new Event('change'));
+  assert.deepEqual(JSON.parse(h.storage.getItem('household.conversation.preferences.v2')), { profiles:{ untouched:true }, extra:9, interruption:false });
+  assert.equal(h.api.read('family').interruption, false);
+  h.storage.setItem = () => { throw Error('Storage full'); };
+  input.checked = true; input.dispatchEvent(new Event('change'));
+  assert.equal(input.checked, false);
+  assert.deepEqual(seen, [true, false]);
+  assert.deepEqual(errors, ['Storage full']);
 });

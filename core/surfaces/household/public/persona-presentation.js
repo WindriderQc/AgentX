@@ -29,7 +29,7 @@
       || { language: legacy?.language, voice: legacy?.voices?.[p.id] });
     const id = saved?.personaId || legacy?.personaId;
     return { personaId: personas.some(p => p.id === id) ? id : personas.find(p => p.id === 'nestor')?.id || personas[0]?.id,
-      interruption: saved?.interruption !== false,
+      interruption: root.AgentXVoiceSettings?.readInterruption(storage) ?? (saved?.interruption !== false),
       agentId: typeof saved?.agentId === 'string' && /^[a-z0-9_-]{1,64}$/.test(saved.agentId) ? saved.agentId : null,
       lastVoice: profile({ voice: saved?.lastVoice }).voice, profiles };
   }

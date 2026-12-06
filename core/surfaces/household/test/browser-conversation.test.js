@@ -1277,6 +1277,26 @@ test('disabled interruption retains the existing playback-then-listening behavio
   h.conversation.stop();
 });
 
+test('the switch enables and disables listening during the current reply without pausing playback', async () => {
+  let recognitions = 0, stops = 0;
+  const h = harness({ interrupt: async () => { stops++; }, transcribe: async () => ++recognitions === 1 ? 'Bonjour' : { control: 'stop' } });
+  h.audio.canInterrupt = true;
+  h.audio.play = (_bytes, signal) => new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+  await h.conversation.start({ interruption: false });
+  const first = h.say(); await tick();
+  assert.equal(h.conversation.state, 'speaking');
+  h.conversation.setInterruption(true);
+  assert.equal(h.calls.at(-1), 'listen');
+  h.conversation.setInterruption(false);
+  assert.equal(h.calls.at(-1), 'quiet');
+  assert.equal(h.conversation.state, 'speaking');
+  h.conversation.setInterruption(true);
+  h.beginSpeech(); await h.say(); await first;
+  assert.equal(stops, 1);
+  assert.equal(h.conversation.state, 'listening');
+  h.conversation.stop();
+});
+
 // Recording lifecycle regressions retained from the Conversation rework.
 const elephant = { id: 'elephant', url: '/assets/household/sounds/elephant-reviewed.ogg', gain: 2.7 };
 

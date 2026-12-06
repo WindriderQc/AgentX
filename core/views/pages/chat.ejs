@@ -121,8 +121,8 @@
           <button id="workspaceNewChatBtn" class="chat-command-secondary" type="button" title="Start new chat" aria-label="Start new chat">
             <i class="fas fa-plus" aria-hidden="true"></i><span>New chat</span>
           </button>
-          <button id="toggleConfigBtn" class="take-controls-button" type="button" aria-label="Open advanced settings" aria-expanded="false" aria-controls="configDrawer">
-            <i class="fas fa-sliders" aria-hidden="true"></i><span>Advanced settings</span>
+          <button id="toggleConfigBtn" class="take-controls-button" type="button" aria-label="Configuration AgentX" aria-expanded="false" aria-controls="configDrawer">
+            <i class="fas fa-sliders" aria-hidden="true"></i><span>Configuration AgentX</span>
           </button>
         </div>
 
@@ -306,6 +306,11 @@
             <button class="ghost small composer-voice" id="voiceBtn" type="button" aria-pressed="false" aria-describedby="voiceStatus" hidden><i class="fas fa-microphone" aria-hidden="true"></i><span>Voice</span></button>
             <button class="primary" id="sendBtn" disabled title="Checking chat readiness">Send</button>
           </div>
+          <label class="composer-interruption" hidden>
+            <input id="voiceInterruption" type="checkbox" role="switch" aria-labelledby="voiceInterruptionLabel" aria-describedby="voiceInterruptionScope">
+            <span id="voiceInterruptionLabel">Interrompre en parlant</span>
+            <small id="voiceInterruptionScope">Partagé avec Famille et Personnel sur ce navigateur</small>
+          </label>
         </div>
         <p class="composer-voice-status" id="voiceStatus" role="status" aria-live="polite"></p>
         <p class="composer-hint" id="composerHint"><span>Enter to send <span aria-hidden="true">·</span> Shift + Enter for a new line</span></p>
@@ -414,15 +419,17 @@
   <div class="config-drawer" id="configDrawer" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="configDrawerTitle" tabindex="-1" inert>
     <div class="config-drawer-header">
       <div>
-        <span class="config-drawer-eyebrow"><i class="fas fa-sliders" aria-hidden="true"></i> Expert depth</span>
-        <h2 id="configDrawerTitle">Advanced settings</h2>
-        <p>Shape this conversation without leaving it.</p>
+        <h2 id="configDrawerTitle">Configuration AgentX</h2>
       </div>
 
 
       <button class="icon-btn" id="configDrawerClose" type="button" title="Close controls" aria-label="Close controls">&times;</button>
     </div>
     <div class="config-drawer-body">
+      <% const configurationGroups = locals.playgroundConfiguration?.(locals); if (configurationGroups?.length) { %>
+      <%- include('../partials/playground-configuration', { configurationGroups }) %>
+      <% } %>
+      <div id="playgroundChatSettings">
 
       <% if (fullPlayground) { %>
       <section aria-labelledby="benchObservedTitle">
@@ -702,6 +709,7 @@
         </div>
       </div>
 
+      </div><!-- End playgroundChatSettings -->
     </div><!-- End config-drawer-body -->
   </div><!-- End config-drawer -->
 

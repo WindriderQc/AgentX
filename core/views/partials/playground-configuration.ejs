@@ -1,0 +1,42 @@
+<nav id="playgroundSettingsScope" class="pg-settings-scopes" aria-label="Portée de la configuration">
+  <button type="button" class="ghost small" aria-pressed="true" aria-controls="playgroundChatSettings">Conversation</button>
+  <button type="button" class="ghost small" aria-pressed="false" aria-controls="playgroundServiceSettings">Outils et services</button>
+</nav>
+<section id="playgroundServiceSettings" hidden aria-label="Outils et services AgentX">
+  <p class="pg-settings-scope">Chaque console utilise les réglages de son service. Ce fil reste ouvert pendant la configuration.</p>
+  <div id="playgroundSettingsDirectory">
+    <label for="playgroundSettingsSearch">Rechercher un outil, un service ou un réglage</label>
+    <input id="playgroundSettingsSearch" type="search" autocomplete="off">
+    <p id="playgroundSettingsEmpty" hidden role="status">Aucun outil ou service correspondant.</p>
+    <% configurationGroups.forEach(group => { %>
+    <section class="pg-settings-group" data-settings-group>
+      <h3><%= group.label %></h3>
+      <ul>
+        <% group.entries.forEach(item => { %>
+        <% if (item.action === 'family-tools') { %>
+        <li><button id="playgroundFamilyTools" type="button" aria-haspopup="dialog" data-settings-destination="<%= item.id %>">
+          <span><%= item.label %></span><i class="fas fa-sliders" aria-hidden="true"></i><small><%= item.description %></small>
+        </button></li>
+        <% } else { %>
+        <li><a href="<%= item.href %>" target="_blank" rel="noopener" data-settings-destination="<%= item.id %>" <% if (item.embedded) { %>data-settings-embed<% } %>>
+          <span><%= item.label %><% if (item.owner) { %> · <%= item.owner %><% } %></span>
+          <i class="fas <%= item.embedded ? 'fa-chevron-right' : 'fa-arrow-up-right-from-square' %>" aria-hidden="true"></i>
+          <% if (!item.embedded) { %><span class="sr-only"> (nouvel onglet)</span><% } %>
+          <% if (item.description) { %><small><%= item.description %></small><% } %>
+        </a></li>
+        <% } %>
+        <% }); %>
+      </ul>
+    </section>
+    <% }); %>
+  </div>
+  <section id="playgroundSettingsEditor" hidden aria-labelledby="playgroundServiceTitle">
+    <div class="pg-settings-editor-actions">
+      <button class="ghost small" type="button" id="playgroundServiceBack">← Outils et services</button>
+      <a target="_blank" rel="noopener" id="playgroundServiceTab">Ouvrir dans un nouvel onglet ↗</a>
+    </div>
+    <h3 id="playgroundServiceTitle"></h3>
+    <div id="playgroundServiceFrame"></div>
+  </section>
+</section>
+<script src="/js/chat/playground-configuration.js" defer></script>

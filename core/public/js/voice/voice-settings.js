@@ -6,7 +6,7 @@
 })(typeof window === 'undefined' ? globalThis : window, function (root) {
   'use strict';
   const SCOPES = ['personal', 'family', 'reading', 'playground'];
-  // Playground voice tests own their browser choices; they never change Nestor's.
+  // Voice, language and capture stay scoped. All conversation surfaces share the interruption switch.
   const PLAYGROUND_KEY = 'agentx.playground.voice.v1';
   const DEFAULTS = Object.freeze({ threshold: .015, minimumVoiceMs: 100, endSilenceMs: 1000, interruptionSilenceMs: 250 });
   const LIMITS = Object.freeze({ threshold: [.002, .15], minimumVoiceMs: [40, 400], endSilenceMs: [400, 2000], interruptionSilenceMs: [100, 700] });
@@ -35,8 +35,49 @@
     return selected;
   }
   const preference = value => ['en', 'fr'].includes(value) ? value : 'auto';
-  // The shared voice loop listens for spoken interruptions unless the user opted out.
-  const interruptionEnabled = prefs => prefs.interruption !== false;
+  const PRESENTATION_KEY = 'household.conversation.preferences.v2';
+  const INTERRUPTION_EVENT = 'agentx:voice-interruption-changed';
+  function readInterruption(store = storage()) {
+    const shared = json(store, PRESENTATION_KEY).interruption;
+    if (typeof shared === 'boolean') return shared;
+    return json(store, PLAYGROUND_KEY).interruption !== false;
+  }
+  function writeInterruption(enabled, store) {
+    if (!store) throw new Error('This browser cannot save preferences.');
+    const saved = json(store, PRESENTATION_KEY);
+    if (saved.interruption !== enabled) store.setItem(PRESENTATION_KEY, JSON.stringify({ ...saved, interruption: enabled }));
+  }
+  function notifyInterruption() {
+    if (root.dispatchEvent) root.dispatchEvent(new root.Event(INTERRUPTION_EVENT));
+  }
+  function observeInterruption(listener, options) {
+    let last = readInterruption();
+    const sync = () => {
+      const value = readInterruption();
+      if (value === last) return;
+      last = value;
+      listener(value);
+    };
+    root.addEventListener(INTERRUPTION_EVENT, sync, options);
+    root.addEventListener('storage', event => {
+      if (event.key === null || event.key === PRESENTATION_KEY || event.key === PLAYGROUND_KEY) sync();
+    }, options);
+    root.addEventListener('pageshow', sync, options);
+    return last;
+  }
+  function bindInterruption(input, changed, failed, options) {
+    const apply = enabled => { input.checked = enabled; changed(enabled); };
+    apply(observeInterruption(apply, options));
+    input.addEventListener('change', () => {
+      try {
+        writeInterruption(input.checked, storage());
+        notifyInterruption();
+      } catch (error) {
+        input.checked = readInterruption();
+        failed(error);
+      }
+    }, options);
+  }
   function read(context, personas = [], store = storage()) {
     context = scope(context);
     if (context === 'reading') {
@@ -48,16 +89,16 @@
     if (context === 'playground') {
       const saved = json(store, PLAYGROUND_KEY), language = preference(saved.language), voices = saved.voices && typeof saved.voices === 'object' ? saved.voices : {};
       return { language, selections: root.PersonaPresentation?.selections?.(voices), voice: validVoice(voices[language]) ? voices[language] : '', inputDeviceId: inputDevice(context, store), wakeWord: false,
-        interruption: interruptionEnabled(saved), owner: 'Playground · ce navigateur · essais séparés de Nestor', capture: capture(context, store) };
+        interruption: readInterruption(store), owner: 'Playground · ce navigateur · interruption partagée avec Famille et Personnel', capture: capture(context, store) };
     }
     const P = root.PersonaPresentation;
-    const prefs = P?.read(store, personas) || json(store, 'household.conversation.preferences.v2');
+    const prefs = P?.read(store, personas) || json(store, PRESENTATION_KEY);
     const personaId = context === 'family' ? 'nestor' : prefs.personaId || 'nestor';
     const profile = prefs.profiles?.[personaId] || {};
     let listening; try { listening = store?.getItem('household.space.' + context + '.listening'); } catch {}
     const language = preference(profile.language);
     return { language, personaId, selections: P?.selections?.(profile.selections), voice: validVoice(profile.selections?.[language]) ? profile.selections[language] : '', inputDeviceId: inputDevice(context, store),
-      wakeWord: ['wake', 'open'].includes(listening) ? listening === 'wake' : context === 'family', interruption: interruptionEnabled(prefs),
+      wakeWord: ['wake', 'open'].includes(listening) ? listening === 'wake' : context === 'family', interruption: readInterruption(store),
       linksClickable: context === 'family' ? familyLinks(store) === 'clickable' : true,
       owner: 'Présentation Nestor · ce navigateur · partagée entre Personnel et Famille', capture: capture(context, store) };
   }
@@ -77,7 +118,11 @@
     } else if (context === 'playground') {
       const saved = json(store, PLAYGROUND_KEY), voices = saved.voices && typeof saved.voices === 'object' ? { ...saved.voices } : {};
       if (patch.voice) voices[language] = patch.voice; else delete voices[language];
-      store.setItem(PLAYGROUND_KEY, JSON.stringify({ language, voices, interruption: patch.interruption ?? interruptionEnabled(saved) }));
+      // Preserve a legacy Playground-only choice before retiring its old field.
+      if (typeof patch.interruption === 'boolean' || typeof saved.interruption === 'boolean') {
+        writeInterruption(patch.interruption ?? readInterruption(store), store);
+      }
+      store.setItem(PLAYGROUND_KEY, JSON.stringify({ language, voices }));
     } else {
       const P = root.PersonaPresentation;
       if (!P) throw new Error('Nestor preferences are unavailable.');
@@ -86,7 +131,7 @@
       const old = prefs.profiles[id] || {}, selections = { ...(old.selections || {}) };
       if (patch.voice) selections[language] = patch.voice; else delete selections[language];
       prefs.profiles[id] = P.profile({ ...old, language, selections });
-      prefs.interruption = patch.interruption ?? interruptionEnabled(prefs);
+      prefs.interruption = patch.interruption ?? readInterruption(store);
       if (!P.save(store, prefs)) throw new Error('This browser could not save Nestor preferences.');
       store.setItem('household.space.' + context + '.listening', patch.wakeWord ? 'wake' : 'open');
       // Famille shows external links as plain text unless this is turned on.
@@ -105,6 +150,7 @@
       for (const key of written.reverse()) try { if (store.getItem(key) === staged.get(key)) { if (old.get(key) === null) store.removeItem(key); else store.setItem(key,old.get(key)); } } catch { rolledBack = false; }
       throw new Error(rolledBack ? 'The browser could not save these choices. Previous values are preserved.' : 'The browser refused storage and could not restore every choice. Reload the workshop to inspect the saved values.');
     }
+    if (scope(context) !== 'reading' && store === storage()) notifyInterruption();
     return read(context, personas, store);
   }
   async function microphones(signal, { requestPermission = true } = {}) {
@@ -118,5 +164,5 @@
       return devices.filter(device => device.kind === 'audioinput');
     } finally { stream?.getTracks().forEach(track => track.stop()); }
   }
-  return { microphones, save, inputDevice, SCOPES, DEFAULTS, LIMITS, normalize, capture, writeCapture, read, write, validVoice };
+  return { readInterruption, observeInterruption, bindInterruption, microphones, save, inputDevice, SCOPES, DEFAULTS, LIMITS, normalize, capture, writeCapture, read, write, validVoice };
 });
