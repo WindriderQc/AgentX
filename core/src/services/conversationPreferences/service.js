@@ -5,9 +5,10 @@ const invalid = message => Object.assign(new Error(message), { statusCode: 400, 
 const conflict = () => Object.assign(new Error('Ces réglages ont changé dans un autre onglet. Recharge avant de les enregistrer.'), { statusCode: 409, code: 'CONVERSATION_PREFERENCES_CONFLICT' });
 function createConversationPreferences({ Model = require('../../../models/ConversationPreferences'), env = process.env } = {}) {
   let indexes;
-  function forOwner({ ownerId, surface, defaults = {} }) {
+  function forOwner({ ownerId, surface, defaults = {}, switches = [] }) {
     if (typeof ownerId !== 'string' || !ownerId.trim() || ownerId.length > 200 || !SURFACES.includes(surface)) throw invalid('Un espace de réglages exact est requis.');
-    const scope = { ownerId, surface }, catalog = catalogFor(surface, env), initial = { ...defaultsFor(surface, env), ...defaults };
+    const scope = { ownerId, surface }, catalog = [...catalogFor(surface, env), ...switches];
+    const initial = { ...defaultsFor(surface, env), ...Object.fromEntries(switches.map(field => [field.key, true])), ...defaults };
     const allowed = new Map(catalog.map(item => [item.key, item]));
     const view = row => ({ contract: CONTRACT, surface, revision: row?.revision || 0, defaults: initial,
       overrides: row?.values || {}, values: { ...initial, ...row?.values }, catalog });

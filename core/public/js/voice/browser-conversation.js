@@ -7,7 +7,7 @@
   const spokenPresentation = typeof module !== 'undefined' && module.exports ? require('./spoken-presentation') : root.AgentXSpokenPresentation;
   const PlaybackHold = (typeof module !== 'undefined' && module.exports ? require('./playback-hold') : root.NestorPlaybackHold)?.PlaybackHold;
   const VoiceTimeline = (typeof module !== 'undefined' && module.exports ? require('./voice-timeline') : root.AgentXVoiceTimeline)?.VoiceTimeline;
-  const { WakeWindow, controlWords, Endpoint, SilenceGate, SpeculativeRecognition, TURN_END_SILENCE_MS, INTERRUPTION_END_SILENCE_MS, MINIMUM_VOICE_MS,
+  const { WakeWindow, controlWords, isStopControl, isSubtitleArtifact, Endpoint, SilenceGate, SpeculativeRecognition, TURN_END_SILENCE_MS, INTERRUPTION_END_SILENCE_MS, MINIMUM_VOICE_MS,
     EARLY_RECOGNITION_SILENCE_MS, RECOGNITION_WARM_INTERVAL_MS, MAX_CAPTURE_BYTES } =
     typeof module !== 'undefined' && module.exports ? require('./voice-capture') : root.AgentXVoiceCapture;
   // Capture while this script is evaluating; currentScript is null once the user opens the microphone.
@@ -15,20 +15,6 @@
   const captureWorkletUrl = scriptUrl
     ? new URL('./voice-capture-worklet.js?v=1.46.0', scriptUrl).href
     : '/js/voice/voice-capture-worklet.js?v=1.46.0';
-
-  function isStopControl(text) {
-    const command = '(?:stop(?: talking)?|arrete(?: de parler| toi)?|tais toi|silence)';
-    return new RegExp('^(?:(?:ok|okay) )?(?:nestor )?' + command + '(?: nestor)?(?: ' + command + '(?: nestor)?)*$').test(controlWords(text));
-  }
-
-  // Only complete subtitle credits known to be invented from noise. Do not
-  // reject short replies, digits, thanks, or requests mentioning these credits.
-  // Fold accents, punctuation and spacing, including ST-501 and S.T. 501.
-  function isSubtitleArtifact(text) {
-    const value = String(text || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
-      .toLowerCase().replace(/[\p{P}\p{S}\s]/gu, '');
-    return /^(?:sous(?:titrage|titres?)(?:st501|(?:societe)?radiocanada))+$/.test(value);
-  }
 
   function nextSpeechChunkLength(pending, first = false) {
     // Media paths stay whole for the final speech cleanup, including quoted
@@ -307,7 +293,7 @@
         discardSpeech(speech);
       }
     }
-    // Language and interruption settings take effect on the next sentence.
+    // Language changes take effect on the next sentence.
     setLanguage(language) {
       if (!['auto', 'fr', 'en'].includes(language)) return false;
       if (this.selection?.language !== language) { this.dropEarly(); if (this.state !== 'transcribing') this.speculative.reset(); }
@@ -315,7 +301,17 @@
       return true;
     }
     setInterruption(enabled) {
-      if (this.selection) this.selection = { ...this.selection, interruption: !!enabled };
+      if (!this.selection || this.selection.interruption === !!enabled) return true;
+      this.selection = { ...this.selection, interruption: !!enabled };
+      const turn = this.activeTurn;
+      if (turn && this.owns(turn) && this.audio) {
+        if (enabled) this.monitor(turn);
+        else if (turn.monitoring && !turn.candidate) {
+          // A phrase already being recognized runs to completion.
+          this.audio.quiet();
+          turn.monitoring = false;
+        }
+      }
       return true;
     }
     setWakeWord(enabled) {

@@ -269,7 +269,6 @@ document.addEventListener('DOMContentLoaded', () => {
     elements.configDrawer.inert = !isOpen;
     elements.configDrawer.setAttribute('aria-hidden', isOpen ? 'false' : 'true');
     elements.toggleConfigBtn?.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
-    elements.toggleConfigBtn?.setAttribute('aria-label', isOpen ? 'Close advanced settings' : 'Open advanced settings');
     elements.configDrawerBackdrop?.classList.toggle('visible', isOpen);
     elements.configDrawerBackdrop?.setAttribute('aria-hidden', isOpen ? 'false' : 'true');
     document.body.classList.toggle('chat-controls-open', isOpen);
@@ -996,6 +995,7 @@ document.addEventListener('DOMContentLoaded', () => {
   window.AgentXPlaygroundVoice?.mount({
     button: document.getElementById('voiceBtn'),
     flowButton: document.getElementById('voiceFlowBtn'),
+    interruption: document.getElementById('voiceInterruption'),
     status: document.getElementById('voiceStatus'),
     sendTurn: voiceTurn.send,
     stopTurn: voiceTurn.stop,

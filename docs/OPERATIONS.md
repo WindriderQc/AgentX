@@ -126,6 +126,16 @@ build revision. This checkout has no automatic production pull/deploy scheduler.
 Configure [private LAN access](PARENTAL_ACCESS.md) at the HTTPS gateway. Human
 interfaces and APIs require no account or code; the network is their boundary.
 
+### Playground configuration
+
+In the Playground header, **Configuration AgentX → Conversation** opens the controls
+for upcoming turns. **Outils et services** searches the current profile’s workspaces,
+service consoles and installed runtime launchers. Compatible editors open inside
+Playground. Native runtimes and dedicated workspaces open in another tab, so the
+conversation and its draft stay available. **Outils de la conversation Famille**
+edits the tools offered in future Family turns through the parental preferences.
+**Autorisations des outils de Famille** opens the deployment’s read-only grant inventory.
+
 ### Conversation context and performance
 
 **Contexte et performance** edits optional work without recreating Core. Each

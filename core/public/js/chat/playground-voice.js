@@ -108,7 +108,7 @@
     speaking: 'Speaking', recovering: 'Recovering…'
   };
 
-  function mount({ button, flowButton, status, sendTurn, stopTurn, personaId, onError = () => {} }) {
+  function mount({ button, flowButton, interruption, status, sendTurn, stopTurn, personaId, onError = () => {} }) {
     if (!button || !root.AgentXVoice?.Conversation || !root.isSecureContext) return null;
     let workshop = null, controller, workshopEpoch = 0;
     const render = (phase, detail) => {
@@ -120,7 +120,7 @@
       let hint = detail || '';
       if (phase === 'speaking' && !hint) {
         const loop = controller?.conversation;
-        if (loop?.selection?.interruption === false) hint = 'Spoken Stop is off. Enable “Interrompre en parlant” in voice settings, or press Speaking to pause.';
+        if (loop?.selection?.interruption === false) hint = 'Spoken Stop is off. Enable “Interrompre en parlant” below the microphone, or press Speaking to pause.';
         else if (loop?.audio?.canInterrupt === false) hint = 'This microphone has no confirmed echo cancellation. Press Speaking to pause.';
       }
       if (status) status.textContent = hint || (phase === 'error' ? 'Voice unavailable' : '');
@@ -131,6 +131,13 @@
     };
     try { controller = create({ sendTurn, stopTurn, personaId, changed: render }); }
     catch { return null; }
+    if (interruption) {
+      root.AgentXVoiceSettings.bindInterruption(interruption, enabled => {
+        controller.conversation.setInterruption(enabled);
+        if (controller.conversation.state === 'speaking') render('speaking');
+      }, error => { if (status) status.textContent = error.message; });
+      interruption.parentElement.hidden = false;
+    }
     async function showFlow() {
       if (workshop?.dialog?.open || !root.AgentXVoiceWorkshop) return;
       const attempt = ++workshopEpoch, personas = await controller.personas();

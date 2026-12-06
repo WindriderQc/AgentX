@@ -217,7 +217,6 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   const selected = () => personas.find(p => p.id === picker.value) || personas[0];
   const blockedOpenMessage = 'The alternate model is unavailable. The inference host must be restored to continue.';
   const interruption = el('conversationInterrupt');
-  interruption.checked = true;
   let lastPlaybackMetrics = {}, latestVoiceTimings = {};
   const stopSound = () => { previewAbort?.abort(); previewAbort = null; };
   const replyReplay = family ? null : window.NestorReplyReplay?.create({
@@ -294,12 +293,11 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     const known = (id) => (id && agents.some(agent => agent.id === id) ? id : null);
     agentPicker.value = known(preferences.agentId) || known(personas.find(p => p.id === picker.value)?.agentId) || agentPicker.value;
   }
-  interruption.checked = preferences.interruption;
   // Voice and appearance come from the member's persona (Agent Ops, Team); this page only picks who and in which style.
   const chosenVoice = () => P.chosenVoice(selected(), '', preferences.lastVoice);
   const savePreferences = () => {
     if (!family) { preferences.personaId = picker.value; preferences.agentId = agentPicker.value; }
-    preferences.interruption = interruption.checked;
+    preferences.interruption = window.AgentXVoiceSettings.readInterruption(storage);
     preferences.profiles[picker.value] = P.profile({ ...preferences.profiles[picker.value], language: language.value });
     const saved = P.save(storage, preferences);
     el('conversationPreferencesStatus').textContent = saved ? '' : 'This browser cannot save these choices; they apply to this visit only.';
@@ -788,7 +786,8 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     preferences = P.read(storage, catalog); interruption.checked = preferences.interruption;
     language.value = P.profile(preferences.profiles[picker.value]).language;
     try { const saved = storage?.getItem(listeningKey); wake.checked = (['wake','open'].includes(saved) ? saved : defaultListening) === 'wake'; } catch {}
-    conversation.setLanguage(language.value); conversation.setInterruption(interruption.checked); conversation.setWakeWord(wake.checked);
+    conversation.setLanguage(language.value); conversation.setInterruption(interruption.checked);
+    if (conversation.selection?.wakeWord !== wake.checked) conversation.setWakeWord(wake.checked);
     if (conversation.selection) conversation.selection.voice = selection().voice;
     describeListening(); describe();
   }
@@ -913,7 +912,8 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   picker.onchange = () => { restoreProfile(); savePreferences(); describe(); };
   for (const field of [language]) field.onchange = () => { savePreferences(); describe(); work?.refresh(); };
   language.addEventListener('change', () => { conversation.setLanguage(language.value); summarize(); });
-  interruption.onchange = () => { savePreferences(); conversation.setInterruption(interruption.checked); };
+  window.AgentXVoiceSettings.bindInterruption(interruption, enabled => conversation.setInterruption(enabled),
+    error => { el('conversationPreferencesStatus').textContent = error.message; }, { signal: voiceEvents.signal });
   restoreProfile(); describe();
   open.onchange = () => { privacyChoice.select(open.checked); if (open.checked) void openHold.start(); else void releaseOpen(); renderModel(); renderPrivacy(); };
   if (!family) {
@@ -1029,7 +1029,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       if (!family || !['idle', 'error'].includes(conversation.state) || conversation.audio) conversation.stop(true);
       void releaseOpen();
     } });
-  window.addEventListener('pagehide', () => { disposeVoiceListeners(); captureRequests?.dispose(); drafts.clear(); progress?.dispose(); visit?.dispose(); pagePicker?.dispose(); work?.dispose(); stopPreview(); conversation.stop(); void openHold.release({ watch: false }); });
+  window.addEventListener('pagehide', event => { if (!event.persisted) disposeVoiceListeners(); captureRequests?.dispose(); drafts.clear(); progress?.dispose(); visit?.dispose(); pagePicker?.dispose(); work?.dispose(); stopPreview(); conversation.stop(); void openHold.release({ watch: false }); });
   el('runtimePill').textContent = 'ready';
   conversation.show('idle');
   const performance = family ? null : ConversationPreferences.mount({ button: el('conversationPerformance'), api, endpoint: '/api/voice-personas/preferences',

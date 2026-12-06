@@ -10,7 +10,7 @@ const { conversationBackend } = require('./conversation-executor');
 const { workshopContext, workshopPrompt } = require('./kidx-workshop');
 const llmx = require('./llmx-conversation');
 const { FAMILY_SURFACE_CONTRACT, familyTurn, householdMembers } = require('./family-context');
-const { bindFamilyServices, familyToolNames, familyToolset, turnActivityTools } = require('./family-tools');
+const { bindFamilyServices, familyToolNames, familyToolset, turnActivityTools, toolEnabled } = require('./family-tools');
 const familyPictureLookup = require('./family-picture-lookup');
 const { familyRepairContext, familyRepairDirective, LOOKBACK_TURNS } = require('./family-repair-context');
 const familyPages = require('./family-pages'), displayTool = require('./family-display-tool');
@@ -364,12 +364,12 @@ function createPersonaTurnHandler({
           member ? '' : teamAddress.exchangeContext(session.teamExchange), member ? '' : memberWork?.contextFor(session.sessionId) || ''].join('');
         const screen = !inputOnly && !picture && !isLlmX && !consult ? require('./screen-context') : null;
         const screenRead = await screen?.prepareTurn({ entry, session, body: req.body, catalog: pagesFor(pack), text: userText, history, previousScreen,
-          familyRead: familyVoice && session.scopeId === 'family' && !guardianSession && !safety.flagIds?.length,
+          familyRead: familyVoice && toolEnabled(features, 'family_read_screen') && session.scopeId === 'family' && !guardianSession && !safety.flagIds?.length,
           pipeline: !pack.childSafe && !member, companion: presentationCompanion, member, turnId: clientTurnId || entry.imageTurnId });
         if (!inputOnly && !picture && !isLlmX && !member && !consult && artx && req.body?.artx)
           entry.artxEvidence = artxContext.observe(artx, req.body.artx);
         const readerSound = !picture && backend === 'agentx' && pack.id === 'kidx_reader' && !isLlmX;
-        const familyTools = familyToolTurn || readerSound ? familyToolset(conversationEnv, { weatherAnswersRequest: Boolean(coveredWeather),
+        const familyTools = familyToolTurn || readerSound ? familyToolset(conversationEnv, { features: familyToolTurn ? features : undefined, weatherAnswersRequest: Boolean(coveredWeather),
           navigation: !entry.familyPage && !safety.flagIds?.length ? navigation : null, screenRead, soundOnly: readerSound, soundTurnId: clipPlayer ? soundTurnId : null,
           artxDisplayId: req.body?.artx?.displayId, artxRequestId: clientTurnId || entry.imageTurnId, onTimer: timer => event('timer', { timer }),
           toolDeps: { sounds, artx, ambient, familyCards, familyInbox: !savedNow && !family.captured && familyInbox,

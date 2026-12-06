@@ -212,6 +212,10 @@ body[data-agentx-profile="demo"] .chat-command-bar { padding-left: 186px; }
 .chat-layout .composer .primary { min-width: 72px; min-height: 36px; padding: 8px 16px; border: 0; border-radius: 5px; background: var(--chat-action); color: var(--chat-action-ink); font-size: 12px; font-weight: 600; box-shadow: none; }
 .chat-layout .composer .primary:hover { background: var(--chat-action-hover); transform: none; }
 .chat-layout .composer .primary:disabled { opacity: .5; cursor: not-allowed; box-shadow: none; }
+.composer-interruption { display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: 7px; width: fit-content; min-height: 36px; margin: 6px 0 0 auto; color: var(--chat-text); font-size: .85rem; cursor: pointer; }
+.composer-interruption small { grid-column: 2; color: var(--chat-muted); }
+.composer-interruption[hidden] { display: none; }
+.composer-interruption input { margin: 0; accent-color: var(--accent); }
 .composer-voice-status { margin: 0 auto; width: min(800px, 100%); color: var(--chat-muted); font-size: .85rem; }
 .composer-voice-status:empty { margin: 0; height: 0; }
 .composer-hint { flex: 0 0 auto; display: flex; justify-content: space-between; gap: 16px; width: min(800px, 100%); margin: 10px auto 12px; color: var(--chat-muted); font-family: "IBM Plex Mono", monospace; font-size: 11px; line-height: 1.5; }
@@ -494,3 +498,20 @@ body[data-agentx-profile="demo"] .chat-command-bar { padding-left: 186px; }
 .bench-profile-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; }
 .bench-profile-actions a, .bench-profile-actions button { min-height: 2.5rem; display: inline-flex; align-items: center; }
 .bench-profile-actions [hidden] { display: none; }
+
+.pg-settings-scopes, .pg-settings-editor-actions { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+.pg-settings-scopes { margin-bottom: 1rem; }
+.pg-settings-scopes [aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+.pg-settings-scope, .pg-settings-group small { color: var(--muted); font-size: .8rem; }
+#playgroundSettingsSearch { width: 100%; margin: .4rem 0; padding: .55rem; }
+.pg-settings-group ul { list-style: none; margin: 0; padding: 0; }
+.pg-settings-group :is(a, button) { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: .2rem .5rem; width: 100%; box-sizing: border-box; font: inherit; text-align: left; cursor: pointer; background: transparent; color: var(--accent); border: 0; padding: .55rem .15rem; border-bottom: 1px solid var(--chat-border); text-decoration: none; }
+.pg-settings-group :is(a, button):is(:hover, :focus-visible) { text-decoration: underline; }
+.pg-settings-group i { font-size: .7rem; }
+.pg-settings-group small { grid-column: 1 / -1; }
+.config-drawer.pg-settings-editing { width: min(1100px, 100vw); }
+#playgroundServiceFrame iframe { display: block; width: 100%; height: 65dvh; border: 1px solid var(--chat-border); background: var(--chat-canvas); }
+@media (max-width: 720px) {
+  .chat-command-bar #toggleConfigBtn { width: auto; padding-inline: .5rem; }
+  .chat-command-bar #toggleConfigBtn span { display: inline; }
+}

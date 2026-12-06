@@ -81,3 +81,22 @@ test('source-specific photo instructions follow the reusable Family policy and e
   assert.ok(h.sent[0].prefix.startsWith(h.sent[1].prefix));
   assert.doesNotMatch(h.sent[1].request, /Synthetic instruction/);
 });
+
+test('the next Family voice and text turns use the saved tool switches and retain the conversation', async () => {
+  let values = {};
+  const scope = family(async () => null, { preferencesFor: () => ({ read: async () => ({ values }) }) });
+  await scope.turn('First question', 'voice');
+  const names = i => scope.sent[i].tools.map(tool => tool.function.name);
+  assert.ok(names(0).includes('family_kitchen_timer') && names(0).includes('source_read'));
+  values = { tool_source_read: false, tool_family_kitchen_timer: false, tool_web_search: true };
+  await scope.turn('A follow-up', 'voice');
+  await scope.turn('Another follow-up', 'text');
+  for (const i of [1, 2]) {
+    assert.ok(names(i).includes('iss_passes'));
+    assert.ok(!names(i).some(n => ['source_read', 'family_kitchen_timer', 'web_search'].includes(n)));
+    assert.ok(scope.sent[i].messages.some(row => row.content === 'First question'));
+  }
+  values = {};
+  await scope.turn('Restore tools', 'voice');
+  assert.ok(names(3).includes('source_read') && names(3).includes('family_kitchen_timer'));
+});

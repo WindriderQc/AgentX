@@ -167,9 +167,10 @@ function register(api) {
   const nestorClient = app.locals?.agentxNestorContinuity || createNestorClient();
   const conversationEnv = app.locals?.agentxConversationEnv || process.env;
   const preferenceStore = runtimeServices.conversationPreferences;
+  const familyToolSwitches = require('./family-tools').familyToolFields(conversationEnv);
   const preferencesFor = family => {
     const surface = family ? 'family' : 'nestor', defaults = require('../../src/services/conversationPreferences/catalog').defaultsFor(surface, conversationEnv);
-    return preferenceStore ? preferenceStore.forOwner({ ownerId: 'default', surface, defaults }) : { read: async () => ({ revision: 0, values: defaults }) };
+    return preferenceStore ? preferenceStore.forOwner({ ownerId: 'default', surface, defaults, switches: family ? familyToolSwitches : [] }) : { read: async () => ({ revision: 0, values: defaults }) };
   };
   const agentClient = app.locals?.agentxNestorAgent || createAgentClient({ env: conversationEnv, continuity: nestorClient });
   const recapService = require('../../src/services/conversationRecapService');
