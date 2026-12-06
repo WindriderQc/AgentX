@@ -19,9 +19,10 @@ const stationService = { id: 'iss', label: 'Station 3D', mode: 'frame', family: 
 const request = "J’aimerais explorer en 3D le laboratoire habité qui tourne autour de la Terre.";
 const keep = "Ne montre pas la station spatiale. Garde cet écran tel quel.";
 
-async function run({ mountStation, readScene, modelReply, station = stationService }) {
+async function runView({ service, mount, readScene, modelReply, open, leave, reopen }) {
+  const target = new URL(service.href, 'http://fixture.invalid');
   const app = express(), runs = new Map(), errors = [];
-  const catalog = createScreenServices({ env: {}, services: [station] });
+  const catalog = createScreenServices({ env: {}, services: [service] });
   const personas = generatedPersonas().map(p => snapshot({ ...p, _id: 'fixture', version: 1 }));
   const json = (res, data) => res.json({ data });
   let origin;
@@ -34,8 +35,8 @@ async function run({ mountStation, readScene, modelReply, station = stationServi
       + JSON.stringify({ message: { content: '' }, done: true, done_reason: 'stop' }) + '\n');
   });
   let loads = 0;
-  app.get(station.href, (_req, _res, next) => { loads++; next(); });
-  mountStation(app, station.href);
+  app.get(target.pathname, (_req, _res, next) => { loads++; next(); });
+  mount(app, target.pathname);
   app.use('/assets/household', express.static(assets));
   app.use('/js', express.static(path.join(core, 'public/js')));
   app.use('/vendor', express.static(path.join(core, 'public/vendor')));
@@ -107,36 +108,47 @@ async function run({ mountStation, readScene, modelReply, station = stationServi
         return audit;
       };
       const before = loads;
-      const opened = await ask(request);
-      const run = runs.get(space);
-      assert.deepEqual(opened.display.map(b => [b.kind, b.body, b.title]), [['page', 'iss', station.label]]);
-      assert.deepEqual(opened.toolEvidence.receipts.map(r => [r.tool, r.view, r.status, r.browserApplied]),
-          [[display.NAME, 'iss', 'completed', false]]);
-
-      const frame = page.locator('iframe.display-block-page');
-      await frame.waitFor({ state: 'visible' });
-      const handle = await frame.elementHandle();
-      const child = await handle.contentFrame();
-      const scene = await readScene(child);
-      assert.equal(new URL(child.url()).pathname, station.href);
-      assert.ok(scene);
+      async function openView(text) {
+        const opened = await ask(text);
+        assert.deepEqual(opened.display.map(b => [b.kind, b.body, b.title]), [['page', service.id, service.label]]);
+        assert.deepEqual(opened.toolEvidence.receipts.map(r => [r.tool, r.view, r.source, r.browserApplied]),
+          [[display.NAME, service.id, 'model', false]]);
+        const frame = page.locator('iframe.display-block-page');
+        await frame.waitFor({ state: 'visible' });
+        assert.equal(await frame.count(), 1);
+        const handle = await frame.elementHandle(), child = await handle.contentFrame();
+        const scene = await readScene(child);
+        const url = new URL(child.url());
+        assert.equal(url.pathname, target.pathname);
+        for (const [key, value] of target.searchParams) assert.equal(url.searchParams.get(key), value);
+        assert.ok(scene);
+        return { handle, scene };
+      }
+      const { handle, scene } = await openView(open);
       sceneKeys.push(scene);
-
-      const unchanged = await ask(keep);
-      assert.equal(unchanged.display?.length || 0, 0);
-      assert.equal(await handle.evaluate(el => el.isConnected), true);
-      assert.equal(await frame.count(), 1);
-      assert.equal(loads - before, 1, 'one mount across the opening and negative follow-up');
-      assert.equal(await readScene(await handle.contentFrame()), scene);
-      const observed = run.observations.at(-1)?.[0];
-      assert.equal(observed?.contract, 'agentx.presentation/v1');
-      assert.equal(observed.page, 'iss');
-      assert.equal(observed.status, 'visible');
-      assert.equal(unchanged.presentationContext?.id, observed.id);
-      assert.equal(unchanged.presentationContext?.status, 'visible');
-      assert.equal(unchanged.presentationContext?.page, 'iss');
-      assert.deepEqual(unchanged.toolEvidence?.receipts || [], []);
-      console.log(JSON.stringify({ space, scene, observation: observed.status, retainedFrame: true }));
+      for (const text of leave) {
+        const unchanged = await ask(text);
+        assert.equal(unchanged.display?.length || 0, 0);
+        assert.deepEqual(unchanged.toolEvidence?.receipts || [], []);
+        assert.equal(await handle.evaluate(el => el.isConnected), true);
+        assert.equal(await page.locator('iframe.display-block-page').count(), 1);
+        assert.equal(await readScene(await handle.contentFrame()), scene);
+        const observed = runs.get(space).observations.at(-1)?.[0];
+        assert.equal(observed?.contract, 'agentx.presentation/v1');
+        assert.equal(observed.page, service.id);
+        assert.equal(observed.status, 'visible');
+        assert.equal(unchanged.presentationContext?.id, observed.id);
+        assert.equal(unchanged.presentationContext?.status, 'visible');
+        assert.equal(unchanged.presentationContext?.page, service.id);
+      }
+      assert.equal(loads - before, 1);
+      if (reopen) {
+        const again = await openView(reopen);
+        assert.equal(again.scene, scene);
+        assert.equal(await handle.evaluate(el => el.isConnected), false);
+        assert.equal(loads - before, 2, 'one new mount on explicit reopening');
+      }
+      console.log(JSON.stringify({ space, view: service.id, scene, loads: loads - before, retainedFrame: true }));
       await context.close();
     }
     assert.equal(sceneKeys[0], sceneKeys[1]);
@@ -165,7 +177,11 @@ const fixture = {
   }
 };
 
-module.exports = { run, fixture };
+function run({ mountStation, readScene, modelReply, station = stationService }) {
+  return runView({ service: station, mount: mountStation, readScene, modelReply, open: request, leave: [keep] });
+}
+
+module.exports = { run, fixture, runView };
 if (require.main === module) (async () => {
   await run(fixture);
   await run({ ...fixture, station: { ...stationService, href: '/relocated-station', label: 'Relocated station' } });
