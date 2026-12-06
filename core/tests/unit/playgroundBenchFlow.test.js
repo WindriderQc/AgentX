@@ -37,6 +37,21 @@ describe('Playground test bench', () => {
     expect(bench.routeChange('')).toEqual({ mode: 'standard', host: null });
   });
 
+  test('only colliding OpenClaw labels include the stable profile ID', () => {
+    const agents = [
+      { agentId: 'alpha', name: 'Twin' }, { agentId: 'beta', name: 'Twin' },
+      { agentId: 'gamma', name: 'Solo' }, { agentId: 'delta' }
+    ];
+    const options = bench.routeGroups([], agents)[2].options.filter(option => option.value);
+    expect(options.map(option => option.label)).toEqual([
+      'OpenClaw · Twin (alpha)', 'OpenClaw · Twin (beta)', 'OpenClaw · Solo', 'OpenClaw · delta'
+    ]);
+    for (const [index, { value }] of options.entries()) {
+      expect(value).toBe('openclaw:agent:' + agents[index].agentId);
+      expect(bench.routeChange(value)).toEqual({ mode: 'manual', host: 'openclaw', model: value });
+    }
+  });
+
   test('a routed mode shows what the routing gives it', () => {
     const routing = {
       modeTasks: { quick: 'quick_chat', deep: 'deep_reasoning' },

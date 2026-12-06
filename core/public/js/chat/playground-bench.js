@@ -13,7 +13,11 @@
 
   function routeGroups(hosts = [], agents = [], current = '') {
     const local = hosts.filter(host => host.value && host.value !== 'openclaw');
-    const profiles = agents.map(({ agentId, name }) => ({ value: 'openclaw:agent:' + agentId, label: 'OpenClaw · ' + (name || agentId) }));
+    const profiles = agents.map(({ agentId, name }) => {
+      const label = name || agentId;
+      const shared = agents.some(other => other.agentId !== agentId && (other.name || other.agentId) === label);
+      return { value: 'openclaw:agent:' + agentId, label: 'OpenClaw · ' + (shared ? label + ' (' + agentId + ')' : label) };
+    });
     const groups = [
       { label: 'AgentX Core router', options: ROUTED.map(([mode, label]) => ({ value: 'mode:' + mode, label })) },
       { label: 'Ollama host', options: local.length ? local.map(host => ({ ...host, value: 'host:' + host.value,
