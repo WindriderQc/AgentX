@@ -96,6 +96,7 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
         executePrimary = (extraRetry = {}) => execute({ ...request, model: target.model, exclusiveHost: false,
           options: { ...request.options, ...(target.numCtx && { num_ctx: target.numCtx }) } }, {
           signal, consumerContract: options.consumerContract, hostUrl: target.hostUrl,
+          ...(options.localToolOffer && { localToolOffer: options.localToolOffer }),
           requireIdleHost: Boolean(options.requireOccupied && !options.observeOccupation),
           ...(target.topology && { topology: target.topology }),
           // A scoped voice guardian can answer a proven workload reservation immediately.

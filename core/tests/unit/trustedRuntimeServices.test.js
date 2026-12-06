@@ -71,6 +71,35 @@ async function drain(stream) {
 }
 
 describe('trusted runtime services', () => {
+  test('a turn-bound tool reaches only a confirmed local target, including after a route change', async () => {
+    const definition = { type: 'function', function: { name: 'scoped_action', parameters: { type: 'object', properties: {} } } };
+    const request = { mode: 'chat', model: 'model-a', messages: [{ role: 'user', content: 'synthetic' }] };
+    const offer = { definitions: [definition], containsResult: false };
+    const host = 'http://127.0.0.1:11434', sent = [];
+    let remote = false;
+    const deps = inferenceDeps({ getTargetForModel: () => host, fetch: async (url, init) => {
+      const body = JSON.parse(init.body);
+      if (url.endsWith('/api/show')) {
+        expect(body).toEqual({ model: 'model-a' });
+        return { ok: true, json: async () => ({ details: { format: 'gguf' }, model_info: { 'general.parameter_count': 10 },
+          ...(remote && { remote_host: 'https://example.invalid' }) }) };
+      }
+      sent.push(body);
+      return response({ body: { model: 'model-a', done: true, message: { role: 'assistant', content: 'synthetic' } } });
+    } });
+    await executeRoutedInference(deps, request, { localToolOffer: offer });
+    expect(offer.granted).toBe(true);
+    expect(sent.at(-1).tools).toEqual([definition]);
+    remote = true;
+    await executeRoutedInference(deps, request, { localToolOffer: offer });
+    expect(offer.granted).toBe(false);
+    expect(sent.at(-1).tools).toBeUndefined();
+    offer.containsResult = true;
+    await expect(executeRoutedInference(deps, { ...request, messages: [{ role: 'tool', content: 'local only' }] }, { localToolOffer: offer }))
+      .rejects.toMatchObject({ code: 'LOCAL_TOOL_RESULT_REQUIRES_LOCAL_MODEL' });
+    expect(sent).toHaveLength(2);
+  });
+
   test('ephemeral errors are redacted at the real attempt recorder and retain admission policy', async () => {
     const deps = inferenceDeps({ fetch: jest.fn(async () => { throw new Error('SYNTHETIC_PRIVATE_PROVIDER_ERROR'); }) });
     await expect(executeRoutedInference(deps, { mode: 'generate', model: 'model-a', prompt: 'SYNTHETIC_PRIVATE_PROMPT' },

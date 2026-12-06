@@ -6,7 +6,7 @@ jest.mock('../../src/extensions/trustedRuntimeServices', () => {
   const actual = jest.requireActual('../../src/extensions/trustedRuntimeServices');
   const execute = jest.fn(async () => ({ ok: true, body: { response: 'Synthetic response' }, metadata: { model: 'synthetic' } }));
   return { ...actual, executeForTest: execute,
-    createTrustedRuntimeServices: (...args) => ({ ...actual.createTrustedRuntimeServices(...args), inference: { execute } }) };
+    createTrustedRuntimeServices: (...args) => ({ ...actual.createTrustedRuntimeServices(...args), inference: require('../fixtures/local-model-offer.cjs').localInference(execute) }) };
 });
 
 jest.mock('../../surfaces/household/conversation-agent', () => {
