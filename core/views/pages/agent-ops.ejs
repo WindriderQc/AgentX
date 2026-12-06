@@ -7,14 +7,16 @@
   data-openclaw-control-direct=""
   data-openclaw-control-launch="/api/openclaw/control-launch"
 >
-  <header class="agent-ops-hero">
+  <header class="ax-head">
+    <h1 class="ax-head__title"><i class="fas fa-circle-nodes" aria-hidden="true"></i> Who does what — and is it running?</h1>
+    <div class="ax-head__meta">
+      <p class="ax-head__eyebrow">Control-plane directory</p>
+      <p class="ax-head__sub">One evidence-first view of responsibilities, runtime agents, recurring work,
+        delivery history, and the authority behind each signal. Deliberately read-only by design.</p>
+    </div>
+  </header>
+  <div class="agent-ops-hero">
     <div class="agent-ops-hero-copy">
-      <div class="agent-ops-eyebrow"><i class="fas fa-circle-nodes"></i> Control-plane directory</div>
-      <h1>Who does what — and is it running?</h1>
-      <p>
-        One evidence-first view of responsibilities, runtime agents, recurring work,
-        delivery history, and the authority behind each signal. Deliberately read-only by design.
-      </p>
       <div class="agent-ops-actions">
         <button class="agent-ops-button primary" id="agentOpsRefresh" type="button">
           <i class="fas fa-rotate"></i><span>Refresh</span>
@@ -39,7 +41,7 @@
       <div class="agent-ops-orbit-node delivery" tabindex="0" data-cockpit-tip-title="Delivery" data-cockpit-tip="Open coding work and ownership projected from the Mongo pipeline."><i class="fas fa-list-check"></i><span>Delivery</span></div>
       <div class="agent-ops-orbit-live"><span></span><strong id="agentOpsOrbitStatus">Checking projection</strong></div>
     </aside>
-  </header>
+  </div>
 
   <section class="agent-ops-state" id="agentOpsState" data-tone="loading" aria-live="polite">
     <div>

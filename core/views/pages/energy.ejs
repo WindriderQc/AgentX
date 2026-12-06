@@ -1,6 +1,7 @@
 <main class="energy-page" id="main-content">
-  <header class="energy-hero">
-    <div><p class="energy-eyebrow">OBSERVABILITÉ · CLUSTER MAISON</p><h1>Énergie & activité</h1><p>Ce que consomme le cluster — et ce qui se passait au même moment.</p></div>
+  <header class="ax-head energy-hero">
+    <h1 class="ax-head__title"><i class="fas fa-bolt" aria-hidden="true"></i> Énergie & activité</h1>
+    <div class="ax-head__meta"><p class="ax-head__eyebrow">Observabilité · Cluster maison</p><p class="ax-head__sub">Ce que consomme le cluster — et ce qui se passait au même moment.</p></div>
     <div class="energy-ranges" role="group" aria-label="Période">
       <% [['6h','6 h'],['24h','24 h'],['7d','7 j'],['30d','30 j']].forEach(([value,label]) => { %><button type="button" data-window="<%= value %>" aria-pressed="<%= value === '24h' %>"><%= label %></button><% }) %>
     </div>

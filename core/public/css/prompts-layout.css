@@ -30,24 +30,9 @@
 
 /* Header */
 .prompts-header {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
     margin-bottom: 30px;
     padding-bottom: 20px;
     border-bottom: 1px solid var(--panel-border);
-}
-
-.prompts-header h1 {
-    font-size: 32px;
-    margin: 8px 0;
-    display: flex;
-    align-items: center;
-    gap: 12px;
-}
-
-.prompts-header h1 i {
-    color: var(--accent);
 }
 
 .prompts-header-controls {
@@ -59,7 +44,7 @@
 }
 
 .prompt-evidence {
-    margin: 12px 0 0;
+    margin: 0 auto 0 0;
     color: var(--muted);
     font-size: 13px;
 }
@@ -203,7 +188,7 @@
 }
 
 .badge.total {
-    background: rgba(156, 163, 175, 0.1);
+    background: rgba(173, 169, 158, 0.1);
     color: var(--muted);
     border: 1px solid var(--panel-border);
 }
@@ -273,7 +258,7 @@
 }
 
 .status-badge.inactive {
-    background: rgba(156, 163, 175, 0.15);
+    background: rgba(173, 169, 158, 0.15);
     color: var(--muted);
 }
 
@@ -452,11 +437,6 @@
         padding: 80px 16px 20px;
     }
 
-    .prompts-header {
-        flex-direction: column;
-        gap: 16px;
-    }
-
     .prompts-header-controls {
         width: 100%;
         justify-content: flex-end;
@@ -504,10 +484,6 @@
 }
 
 @media (max-width: 480px) {
-    .prompts-header h1 {
-        font-size: 24px;
-    }
-
     .prompt-name {
         font-size: 16px;
     }
@@ -1014,7 +990,7 @@
 }
 
 .sample-feedback.neutral {
-    background: rgba(156, 163, 175, 0.1);
+    background: rgba(173, 169, 158, 0.1);
     color: var(--muted);
     border: 1px solid var(--panel-border);
 }

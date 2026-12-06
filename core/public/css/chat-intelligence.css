@@ -9,11 +9,11 @@
   align-items: center;
   gap: 14px;
   padding: 5px 14px;
-  background: #0d1b2a;
+  background: #1d1f15;
   border-top: 1px solid rgba(124, 240, 255, 0.08);
   font-family: 'Fira Code', 'Courier New', monospace;
   font-size: 0.86rem;
-  color: #a3adbd;
+  color: #bab5a6;
   overflow-x: auto;
   white-space: nowrap;
   flex-shrink: 0;
@@ -30,7 +30,7 @@
 }
 
 .ci-status-label {
-  color: #585f73;
+  color: #6e6b5d;
 }
 
 .ci-status-value {
@@ -47,7 +47,7 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #585f73;
+  background: #6e6b5d;
   flex-shrink: 0;
 }
 
@@ -84,7 +84,7 @@
   height: 36px;
   border-radius: 8px;
   border: 1px solid rgba(124, 240, 255, 0.15);
-  background: #0d1b2a;
+  background: #1d1f15;
   color: var(--accent);
   font-size: 1rem;
   cursor: pointer;
@@ -130,7 +130,7 @@
   right: 0;
   width: 260px;
   height: 100vh;
-  background: #0d1b2a;
+  background: #1d1f15;
   border-left: 1px solid var(--accent-bg);
   z-index: 8500;
   transform: translateX(100%);
@@ -172,7 +172,7 @@
 .ci-panel-close {
   background: none;
   border: none;
-  color: #585f73;
+  color: #6e6b5d;
   font-size: 1.2rem;
   cursor: pointer;
   padding: 2px 6px;
@@ -211,7 +211,7 @@
   font-size: 0.8rem;
   text-transform: uppercase;
   letter-spacing: 0.08em;
-  color: #585f73;
+  color: #6e6b5d;
   margin-bottom: 8px;
   font-weight: 600;
 }
@@ -349,13 +349,13 @@
 
 .ci-routing-log .ci-log-meta {
   font-size: 0.78rem;
-  color: #585f73;
+  color: #6e6b5d;
 }
 
 /* Empty state */
 .ci-empty {
   font-size: 0.86rem;
-  color: #585f73;
+  color: #6e6b5d;
   font-style: italic;
 }
 
@@ -395,7 +395,7 @@
   border-radius: 4px;
   font-family: 'Fira Code', monospace;
   font-size: 0.8rem;
-  color: #585f73;
+  color: #6e6b5d;
   margin-top: 4px;
 }
 
@@ -413,11 +413,11 @@
 }
 
 .ci-routing-badge .ci-badge-prompt {
-  color: var(--accent-2, #eeb0ff);
+  color: var(--accent-2, #e3c99a);
 }
 
 .ci-routing-badge .ci-badge-time {
-  color: #a3adbd;
+  color: #bab5a6;
 }
 
 .ci-routing-badge .ci-badge-degraded {

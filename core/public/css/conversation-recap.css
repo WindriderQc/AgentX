@@ -4,7 +4,7 @@
 .conversation-recap small { display: block; opacity: .75; }
 .conversation-recap button, .conversation-recap-dialog button { color: inherit; background: #ffffff10; border: 1px solid #ffffff30; border-radius: 9px; padding: .6rem .8rem; cursor: pointer; margin: .4rem .4rem 0 0; font: inherit; }
 .conversation-recap button:focus-visible, .conversation-recap-dialog :focus-visible { outline: 2px solid #8bcab6; outline-offset: 3px; }
-.conversation-recap-dialog { color: #f0f3f5; background: #17212a; border: 1px solid #ffffff30; border-radius: 16px; width: min(560px, calc(100vw - 32px)); padding: 1.3rem; max-height: calc(100dvh - 32px); overflow: auto; }
+.conversation-recap-dialog { color: #f4f3f1; background: #21221b; border: 1px solid #ffffff30; border-radius: 16px; width: min(560px, calc(100vw - 32px)); padding: 1.3rem; max-height: calc(100dvh - 32px); overflow: auto; }
 .conversation-recap-dialog::backdrop { background: #0009; }
 .conversation-recap-dialog header { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
 .conversation-recap-dialog h2 { font-size: 1.3rem; margin: 0; }

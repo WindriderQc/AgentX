@@ -37,42 +37,6 @@
     margin-bottom: 24px;
 }
 
-.cs-header-row {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-start;
-    gap: 24px;
-    flex-wrap: wrap;
-}
-
-.cs-eyebrow {
-    font-size: 0.8rem;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.1em;
-    color: var(--accent);
-    margin-bottom: 4px;
-}
-
-.cs-page-header h1 {
-    font-size: 2.2rem;
-    font-weight: 700;
-    margin: 0 0 6px;
-    display: flex;
-    align-items: center;
-    gap: 12px;
-}
-
-.cs-page-header h1 i {
-    color: var(--accent);
-}
-
-.cs-page-header p {
-    color: var(--muted);
-    margin: 0;
-    font-size: 0.95rem;
-}
-
 .cs-header-controls {
     display: flex;
     align-items: center;

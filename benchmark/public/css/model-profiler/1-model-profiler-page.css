@@ -76,7 +76,7 @@
   margin-top: var(--r-space-3, 1rem);
   padding: 0.7rem 0.85rem;
   background: var(--r-surface-1, rgba(255,255,255,0.02));
-  border: 1px solid var(--r-border, #1a1a2e);
+  border: 1px solid var(--r-border, #24261e);
   border-radius: 8px;
 }
 .mp-fleet-banner-row {
@@ -231,7 +231,7 @@
   position: absolute;
   inset: 0 auto 0 0;
   width: 3px;
-  background: rgba(137, 146, 176, 0.25);
+  background: rgba(171, 163, 142, 0.25);
 }
 
 .mp-model-card[data-stage='profiled']::before {
@@ -269,7 +269,7 @@
 .mp-card-title {
   font-size: 0.84rem;
   font-weight: 800;
-  color: #f4f7fb;
+  color: #faf9f5;
   line-height: 1.28;
   word-break: break-word;
   letter-spacing: -0.01em;
@@ -277,7 +277,7 @@
 
 .mp-card-subhead {
   min-height: 1.1rem;
-  color: #7e8aa7;
+  color: #a29a83;
   margin-bottom: 0.45rem;
 }
 
@@ -347,11 +347,11 @@
 .mp-card-empty-kicker {
   text-transform: uppercase;
   letter-spacing: 0.08em;
-  color: #8c98b7;
+  color: #b2a991;
 }
 
 .mp-card-empty-copy {
-  color: #6f7a96;
+  color: #918974;
 }
 
 /* ── VRAM usage bar ── */
@@ -486,7 +486,7 @@
 .mp-table td {
   padding: 0.5rem 0.65rem;
   color: var(--r-text-primary, var(--r-text));
-  border-bottom: 1px solid rgba(26, 26, 46, 0.6);
+  border-bottom: 1px solid rgba(36, 38, 30, 0.6);
   vertical-align: middle;
 }
 
@@ -619,7 +619,7 @@
 
 .mp-model-controls__label {
   font-size: 0.68rem;
-  color: var(--r-text-muted, #8b949e);
+  color: var(--r-text-muted, #9c988d);
   text-transform: uppercase;
   letter-spacing: 0.06em;
 }
@@ -628,14 +628,14 @@
   font-size: 0.75rem;
   padding: 4px 8px;
   border-radius: 6px;
-  border: 1px solid var(--r-border,#30363d);
-  background: var(--r-bg-inset,#21262d);
-  color: var(--r-text,#e6edf3);
+  border: 1px solid var(--r-border,#353631);
+  background: var(--r-bg-inset,#262722);
+  color: var(--r-text,#f1efe8);
 }
 
 .mp-model-controls__meta {
   font-size: 0.68rem;
-  color: #7e8aa7;
+  color: #a29a83;
 }
 
 .mp-model-controls__register {
@@ -741,7 +741,7 @@
   border-radius: 14px;
   background:
     radial-gradient(900px 200px at 0% 0%, rgba(88,166,255,0.10), transparent 60%),
-    linear-gradient(180deg, rgba(88,166,255,0.04) 0%, rgba(13,13,26,0.985) 100%);
+    linear-gradient(180deg, rgba(88,166,255,0.04) 0%, rgba(20,21,16,0.985) 100%);
   backdrop-filter: blur(8px);
   box-shadow: 0 8px 32px rgba(0,0,0,0.45), inset 0 1px 0 rgba(255,255,255,0.04);
 }
@@ -756,13 +756,13 @@
   border-color: rgba(63, 185, 80, 0.35);
   background:
     radial-gradient(900px 200px at 0% 0%, rgba(63,185,80,0.10), transparent 60%),
-    linear-gradient(180deg, rgba(63,185,80,0.04) 0%, rgba(13,13,26,0.985) 100%);
+    linear-gradient(180deg, rgba(63,185,80,0.04) 0%, rgba(20,21,16,0.985) 100%);
 }
 .mp-prof-panel--err {
   border-color: rgba(248, 81, 73, 0.4);
   background:
     radial-gradient(900px 200px at 0% 0%, rgba(248,81,73,0.10), transparent 60%),
-    linear-gradient(180deg, rgba(248,81,73,0.04) 0%, rgba(13,13,26,0.985) 100%);
+    linear-gradient(180deg, rgba(248,81,73,0.04) 0%, rgba(20,21,16,0.985) 100%);
 }
 /* Host reserved by another job (benchmark claim / concurrent profile) — a
    scheduling conflict, not a failure, so amber instead of red. */
@@ -770,7 +770,7 @@
   border-color: rgba(210, 153, 34, 0.45);
   background:
     radial-gradient(900px 200px at 0% 0%, rgba(210,153,34,0.10), transparent 60%),
-    linear-gradient(180deg, rgba(210,153,34,0.04) 0%, rgba(13,13,26,0.985) 100%);
+    linear-gradient(180deg, rgba(210,153,34,0.04) 0%, rgba(20,21,16,0.985) 100%);
 }
 .mp-prof-busy-hint {
   margin-top: 0.55rem;
@@ -792,16 +792,16 @@
 .mp-prof-title {
   display: inline-flex; align-items: center; gap: 0.55rem;
   font-size: 1rem;
-  color: var(--r-text-muted, #b8c2d0);
+  color: var(--r-text-muted, #cdc8bb);
   flex-wrap: wrap;
 }
-.mp-prof-title strong { color: var(--r-text, #e6edf3); font-weight: 700; }
+.mp-prof-title strong { color: var(--r-text, #f1efe8); font-weight: 700; }
 .mp-prof-title-text { letter-spacing: 0.005em; }
-.mp-prof-title-on { color: var(--r-text-dim, #6b7280); font-weight: 400; }
+.mp-prof-title-on { color: var(--r-text-dim, #7c7a6f); font-weight: 400; }
 .mp-prof-title-host { color: var(--r-active, #58a6ff); font-weight: 600; }
 .mp-prof-title-runtime {
   margin-left: 0.35rem;
-  font-size: 0.78rem; color: var(--r-text-dim, #6b7280);
+  font-size: 0.78rem; color: var(--r-text-dim, #7c7a6f);
   font-variant-numeric: tabular-nums;
 }
 .mp-prof-title-check {
@@ -846,7 +846,7 @@
 .mp-prof-close {
   background: transparent;
   border: 1px solid rgba(255,255,255,0.12);
-  color: var(--r-text-dim, #9ca3af);
+  color: var(--r-text-dim, #ada99e);
   width: 26px; height: 26px;
   border-radius: 7px;
   font-size: 1rem; line-height: 1;
@@ -856,11 +856,11 @@
 }
 .mp-prof-close:hover {
   background: rgba(255,255,255,0.08);
-  color: var(--r-text, #e6edf3);
+  color: var(--r-text, #f1efe8);
   border-color: rgba(255,255,255,0.24);
 }
 .mp-prof-elapsed {
-  font-size: 0.82rem; color: var(--r-text-muted, #b8c2d0);
+  font-size: 0.82rem; color: var(--r-text-muted, #cdc8bb);
   font-variant-numeric: tabular-nums; font-weight: 600;
   background: rgba(255,255,255,0.05);
   border: 1px solid rgba(255,255,255,0.06);
@@ -934,7 +934,7 @@
   display: inline-flex; align-items: center; justify-content: center;
   border-radius: 50%;
   background: rgba(255,255,255,0.06);
-  color: var(--r-text-dim, #6b7280);
+  color: var(--r-text-dim, #7c7a6f);
 }
 .mp-prof-pill-spinner {
   width: 10px; height: 10px;
@@ -948,7 +948,7 @@
 }
 .mp-prof-pill-t {
   font-size: 0.7rem; font-weight: 500;
-  color: var(--r-text-dim, #6b7280);
+  color: var(--r-text-dim, #7c7a6f);
   font-variant-numeric: tabular-nums;
   background: rgba(255,255,255,0.05);
   padding: 0.05rem 0.32rem;
@@ -967,7 +967,7 @@
 }
 /* States */
 .mp-prof-pill--pending {
-  color: var(--r-text-dim, #6b7280);
+  color: var(--r-text-dim, #7c7a6f);
   background: transparent;
 }
 .mp-prof-pill--active {
@@ -994,10 +994,10 @@
   display: flex; justify-content: space-between; align-items: center;
   gap: 0.6rem; flex-wrap: wrap;
   font-size: 0.78rem;
-  color: var(--r-text-muted, #b8c2d0);
+  color: var(--r-text-muted, #cdc8bb);
   font-variant-numeric: tabular-nums;
 }
-.mp-prof-meta-now strong { color: var(--r-text, #e6edf3); font-weight: 700; }
+.mp-prof-meta-now strong { color: var(--r-text, #f1efe8); font-weight: 700; }
 .mp-prof-meta-now--err strong { color: var(--r-error, #f85149); }
 .mp-prof-meta-step {
   display: inline-block;
@@ -1009,8 +1009,8 @@
   margin-right: 0.35rem;
   vertical-align: middle;
 }
-.mp-prof-meta-desc { color: var(--r-text-dim, #6b7280); }
-.mp-prof-meta-eta { color: var(--r-text-dim, #6b7280); }
+.mp-prof-meta-desc { color: var(--r-text-dim, #7c7a6f); }
+.mp-prof-meta-eta { color: var(--r-text-dim, #7c7a6f); }
 .mp-prof-meta-over { color: #f85149; font-weight: 600; margin-left: 0.25rem; }
 
 /* ── Hero stat (live tok/s with delta vs baseline) + side stat cards ── */
@@ -1040,7 +1040,7 @@
 }
 .mp-prof-hero-unit {
   font-size: 0.78rem; font-weight: 600;
-  color: var(--r-text-dim, #6b7280);
+  color: var(--r-text-dim, #7c7a6f);
   margin-left: 0.4rem;
   letter-spacing: 0.04em;
 }
@@ -1052,9 +1052,9 @@
 .mp-prof-hero-delta--up    { color: var(--r-good, #3fb950); }
 .mp-prof-hero-delta--flat  { color: #d29922; }
 .mp-prof-hero-delta--down  { color: var(--r-error, #f85149); }
-.mp-prof-hero-delta--idle  { color: var(--r-text-dim, #6b7280); font-style: italic; font-weight: 500; }
+.mp-prof-hero-delta--idle  { color: var(--r-text-dim, #7c7a6f); font-style: italic; font-weight: 500; }
 .mp-prof-hero-baseline {
-  color: var(--r-text-dim, #6b7280);
+  color: var(--r-text-dim, #7c7a6f);
   font-weight: 500;
 }
 
@@ -1074,18 +1074,18 @@
 }
 .mp-prof-stat-val {
   font-size: 1.05rem; font-weight: 700;
-  color: var(--r-text, #e6edf3); line-height: 1.15;
+  color: var(--r-text, #f1efe8); line-height: 1.15;
   font-variant-numeric: tabular-nums;
   word-break: break-word;
 }
 .mp-prof-stat-label {
   font-size: 0.66rem; font-weight: 600;
   text-transform: uppercase; letter-spacing: 0.08em;
-  color: var(--r-text-dim, #6b7280);
+  color: var(--r-text-dim, #7c7a6f);
   margin-top: 0.2rem;
 }
 .mp-prof-stat-sub {
-  font-size: 0.7rem; color: var(--r-text-dim, #6b7280);
+  font-size: 0.7rem; color: var(--r-text-dim, #7c7a6f);
   margin-top: 0.15rem;
 }
 
@@ -1114,7 +1114,7 @@
   transition: height 0.3s;
 }
 .mp-prof-ctx-label {
-  font-size: 0.66rem; color: var(--r-text-dim, #6b7280);
+  font-size: 0.66rem; color: var(--r-text-dim, #7c7a6f);
   margin-top: 3px; white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }

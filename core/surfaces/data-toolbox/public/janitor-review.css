@@ -3,14 +3,14 @@
 .jr-progress .root-size { margin-top: 4px; }
 .jr-progress .root-size.warn { color: var(--amber); }
 .jr-progress .metric-label { display: block; margin-top: 6px; color: var(--muted); font-size: 11px; line-height: 1.5; }
-.jr-filter { display: inline-flex; align-items: center; gap: 8px; padding: 9px 13px; border: 1px solid #334157; border-radius: 9px; background: #16202d; color: #d6e0ec; font-size: 13px; cursor: pointer; white-space: nowrap; }
+.jr-filter { display: inline-flex; align-items: center; gap: 8px; padding: 9px 13px; border: 1px solid #45483a; border-radius: 9px; background: #22241b; color: #e9e5d9; font-size: 13px; cursor: pointer; white-space: nowrap; }
 .jr-filter input { accent-color: var(--cyan); }
 .jr-filter:focus-within, .jr-group summary:focus-visible, .jr-stale summary:focus-visible { outline: 2px solid var(--cyan); outline-offset: 2px; }
 .jr-pager { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 0; color: var(--muted); font-size: 12px; }
 .jr-pager span { text-align: center; }
 .jr-groups { display: grid; gap: 8px; }
 .jr-groups .empty { min-height: 120px; border: 1px dashed var(--line); border-radius: 12px; padding: 0 16px; }
-.jr-group { min-width: 0; border: 1px solid var(--line); border-radius: 12px; background: #0d141d; }
+.jr-group { min-width: 0; border: 1px solid var(--line); border-radius: 12px; background: #161711; }
 .jr-group.stale { border-color: #5a4a22; }
 .jr-group details { padding: 0 14px; }
 .jr-group details[open] { padding-bottom: 14px; }
@@ -28,11 +28,11 @@
 .jr-pair dt { margin-top: 6px; color: var(--muted); }
 .jr-pair dd { margin: 0; }
 .jr-note { display: grid; gap: 5px; margin: 10px 0 0; color: var(--muted); font-size: 11px; }
-.jr-note input { width: 100%; padding: 8px 10px; color: var(--text); background: #080d13; border: 1px solid #263548; border-radius: 8px; font-size: 12px; }
+.jr-note input { width: 100%; padding: 8px 10px; color: var(--text); background: #0e0f0b; border: 1px solid #383a2d; border-radius: 8px; font-size: 12px; }
 .jr-status { margin: 10px 0 0; }
 .jr-reasons { margin: 8px 0 0; padding-left: 18px; }
 .jr-reasons li { margin: 4px 0; }
-.jr-reasons code, .jr .notice code { display: block; margin-top: 3px; color: #d4dfec; overflow-wrap: anywhere; font-size: 10px; }
+.jr-reasons code, .jr .notice code { display: block; margin-top: 3px; color: #e9e4d7; overflow-wrap: anywhere; font-size: 10px; }
 .jr-stale { margin: 14px 0; padding: 12px 15px; border: 1px solid #5a4a22; border-radius: 12px; background: #19160f; font-size: 12px; }
 .jr-stale-list { margin: 10px 0 0; padding: 0; list-style: none; display: grid; gap: 12px; }
 .jr-stale-list > li { padding-top: 10px; border-top: 1px solid #3a3220; }

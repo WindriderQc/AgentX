@@ -1,5 +1,5 @@
 /* Daily workspace. Layout and controls are scoped to Dad's day. */
-.dad-day-page { --soft: #aebfc6; --day-border: #2b4048; --day-accent: #b8e7d2; }
+.dad-day-page { --soft: #c3beb1; --day-border: #393c30; --day-accent: #b8e7d2; }
 .dad-day-page [hidden] { display: none !important; }
 .dad-day-header { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 10px 0 28px; }
 .dad-day-header h1 { font-size: clamp(36px, 4vw, 54px); font-weight: 550; letter-spacing: -.055em; line-height: 1.15; margin: 8px 0; }
@@ -9,8 +9,8 @@
 .dad-day-dateline strong { color: #d6e3e5; font-weight: 450; }
 .dad-day-dateline strong::first-letter { text-transform: uppercase; }
 .dad-day-dateline small { font-size: 11px; align-self: center; color: #96aaaF; }
-.dad-day-page .dad-bar-actions button, .dad-day-page .dad-bar-actions a { min-height: 44px; background: #12232b; border-color: var(--day-border); font-size: 12px; }
-.dad-view-nav { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px; border: 1px solid var(--day-border); border-radius: 14px; background: #0d1c24; margin-bottom: 22px; width: fit-content; }
+.dad-day-page .dad-bar-actions button, .dad-day-page .dad-bar-actions a { min-height: 44px; background: #202218; border-color: var(--day-border); font-size: 12px; }
+.dad-view-nav { display: flex; flex-wrap: wrap; gap: 8px; padding: 6px; border: 1px solid var(--day-border); border-radius: 14px; background: #1a1c12; margin-bottom: 22px; width: fit-content; }
 .dad-view-nav button { border: 0; display: flex; align-items: center; gap: 14px; background: transparent; min-height: 44px; padding: 10px 18px; font-size: 13px; color: #b5c6cc; }
 .dad-view-nav button[aria-pressed=true] { background: #29423f; color: #def7eb; box-shadow: 0 2px 6px #0002; }
 .dad-view-nav button:hover { transform: none; color: #effaf6; }
@@ -19,7 +19,7 @@
 .dad-today-symbol { color: #d5c999; display: flex; }
 .dad-day-totals { margin-left: auto; display: flex; gap: 18px; color: var(--soft); font-size: 11px; white-space: nowrap; }
 .dad-day-totals b { color: #deecea; font-weight: 600; }
-.dad-day-page .card { box-shadow: none; background: #10212a; border-color: var(--day-border); border-radius: 16px; padding: 24px; }
+.dad-day-page .card { box-shadow: none; background: #1e2016; border-color: var(--day-border); border-radius: 16px; padding: 24px; }
 .dad-day-page .card h2 { font-size: 21px; font-weight: 550; letter-spacing: -.025em; margin: 4px 0 18px; }
 .dad-day-page .card-kicker { font-size: 10px; font-weight: 550; color: #b5cfbf; letter-spacing: .12em; margin: 0; }
 .dad-main { grid-column: span 8; min-width: 0; display: grid; grid-template-columns: minmax(0,1fr); align-content: start; gap: 16px; }
@@ -30,7 +30,7 @@
 .action-heading h2 > span { font-size: 12px; color: #b7ccc8; border: 1px solid #3d5455; border-radius: 6px; padding: 3px 8px; letter-spacing: 0; }
 .action-search { display: flex; align-items: center; position: relative; width: 200px; margin-bottom: 10px; }
 .action-search > span { position: absolute; left: 12px; font-size: 26px; color: #a9c0c3; }
-.action-search input { padding: 10px 12px 10px 36px; font-size: 12px; min-height: 44px; background: #0b1a22; }
+.action-search input { padding: 10px 12px 10px 36px; font-size: 12px; min-height: 44px; background: #181911; }
 .action-filters { display: flex; gap: 6px; flex-wrap: wrap; padding-bottom: 16px; border-bottom: 1px solid var(--day-border); }
 .action-filters button { display: flex; gap: 8px; align-items: center; border: 1px solid transparent; padding: 8px 10px; min-height: 40px; background: transparent; font-size: 12px; color: #b5c6cb; }
 .action-filters button[aria-pressed=true] { background: #203b39; border-color: #42625a; color: #cceedd; }
@@ -46,7 +46,7 @@
 .dad-day-page .dad-task-main { display: grid; grid-template-columns: minmax(0,1fr); gap: 0; flex: 1; min-width: 0; }
 .dad-day-page .dad-task-main strong { font-size: 14px; font-weight: 500; line-height: 1.65; }
 .dad-day-page .dad-task-main small { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: 11px; margin-top: 6px; color: #a7bec5; }
-.action-date { font-size: 10px; padding: 1px 7px; color: #c5d4d7; background: #1c3039; border-radius: 4px; }
+.action-date { font-size: 10px; padding: 1px 7px; color: #c5d4d7; background: #2b2e22; border-radius: 4px; }
 .action-date.action-late { color: #ffd2bc; background: #493329; }
 .action-priority { color: #ead4a5; }
 .dad-day-page .dad-task-actions { display: flex; gap: 6px; align-items: center; align-self: center; margin: 0; }
@@ -60,7 +60,7 @@
 .dad-task-schedule { position: relative; }
 .dad-task-schedule > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; padding: 8px; font-size: 11px; color: #b6cec9; }
 .dad-task-schedule > summary::after { content: '⌄'; margin-left: 6px; }
-.dad-task-schedule > div { position: absolute; right: 0; top: 100%; z-index: 5; display: grid; min-width: 165px; gap: 4px; padding: 6px; border: 1px solid #4a6670; border-radius: 10px; background: #162b34; box-shadow: 0 10px 30px #0005; }
+.dad-task-schedule > div { position: absolute; right: 0; top: 100%; z-index: 5; display: grid; min-width: 165px; gap: 4px; padding: 6px; border: 1px solid #4a6670; border-radius: 10px; background: #26291d; box-shadow: 0 10px 30px #0005; }
 .dad-task-schedule button { min-height: 44px; border: 0; background: transparent; text-align: left; font-size: 12px; }
 .action-empty { display: grid; gap: 8px; justify-items: center; padding: 40px 16px; text-align: center; }
 .action-empty > span { display: grid; place-items: center; width: 48px; height: 48px; border-radius: 50%; background: #2a413a; color: #b8e7d2; }
@@ -77,13 +77,13 @@
 .dad-capture-options label small { color: #aebfbc; }
 .dad-capture-options label input, .dad-capture-options label select { margin-top: 6px; }
 .dad-day-page .dad-capture button.primary { display: flex; justify-content: space-between; align-items: center; font-size: 13px; font-weight: 650; min-height: 46px; background: #b8e7d2; border-color: #b8e7d2; color: #102b24; margin-top: 6px; }
-.dad-day-page .dad-secondary { padding: 4px 18px; background: #0c1b23; }
+.dad-day-page .dad-secondary { padding: 4px 18px; background: #191b12; }
 .dad-day-page .dad-secondary > summary { min-height: 54px; display: flex; align-items: center; gap: 10px; cursor: pointer; font-size: 13px; color: #c5d5d8; font-weight: 500; }
 .dad-day-page .dad-secondary > summary::before { content: '+'; color: var(--soft); font-size: 18px; }
 .dad-day-page .dad-secondary[open] > summary::before { content: '−'; }
 .dad-day-page .dad-secondary[open] { padding-bottom: 20px; }
 .dad-day-page .dad-secondary > summary .pill { margin-left: auto; }
-.dad-day-page .dad-side .dad-shopping { background: #0c1b23; }
+.dad-day-page .dad-side .dad-shopping { background: #191b12; }
 .dad-side #dad-mail-actions .dad-mail-columns { grid-template-columns: minmax(0,1fr); }
 .dad-side #dad-mail-actions summary { flex-wrap: wrap; }
 .dad-tools { grid-column: 1/-1; margin-top: 12px; border-top: 1px solid var(--day-border); }
@@ -92,7 +92,7 @@
 .dad-day-page .dad-secondary .dad-decide-chip { max-width: none; }
 .dad-day-page .dad-secondary .dad-decide-chip small { white-space: normal; }
 .action-dialog { width: min(560px,calc(100% - 28px)); max-height: calc(100% - 40px); overflow: auto; padding: 28px; border: 1px solid #4a655c; border-radius: 20px; color: #e5f1ec; background: #13282b; box-shadow: 0 24px 90px #0008; }
-.action-dialog::backdrop { background: #040e16b8; backdrop-filter: blur(4px); }
+.action-dialog::backdrop { background: #0e0f0ab8; backdrop-filter: blur(4px); }
 .action-dialog form { display: grid; gap: 20px; }
 .action-dialog header { display: flex; justify-content: space-between; align-items: start; gap: 16px; }
 .action-dialog header h2 { margin: 5px 0 0 !important; }

@@ -103,7 +103,7 @@ describe('Agent X Knowledge progressive-disclosure experience', () => {
   });
 
   test('names the inventory as documents while retaining source as provenance', () => {
-    expect(documents).toContain('<h1 class="page-title">Indexed documents</h1>');
+    expect(documents).toMatch(/<h1 class="ax-head__title">.*Indexed documents<\/h1>/);
     expect(documents).toContain('documents shown</span>');
     expect(documents).toContain('passages shown</span>');
     expect(documents).toContain('<th>Source provenance</th>');

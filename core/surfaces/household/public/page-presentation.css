@@ -35,7 +35,7 @@
 .page-presentation .display-block > :not(.display-block-header) { zoom: var(--presentation-text-zoom, 1); }
 .page-presentation .display-block-markdown { white-space: normal; }
 .display-block-markdown :is(pre, table) { max-width: 100%; overflow: auto; display: block; }
-.display-block-markdown pre { white-space: pre; padding: 12px; background: #06111a; }
+.display-block-markdown pre { white-space: pre; padding: 12px; background: #11120c; }
 .display-block-markdown code { overflow-wrap: anywhere; }
 .display-block-markdown :is(h1,h2,h3,h4) { font-size: 1.05rem; margin-block: 1em .5em; }
 .display-block-markdown :is(ul,ol) { padding-inline-start: 1.5em; }
@@ -57,7 +57,7 @@ body[data-avatar-view=montre] .page-presentation-toolbar > :not(.display-board-h
 }
 
 /* Screen commands (#924): the words Nestor's workspace obeys, and the owner's own. */
-.screen-commands-dialog { width: min(720px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); padding: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--panel, #0d1b26); color: inherit; }
+.screen-commands-dialog { width: min(720px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); padding: 0; border: 1px solid var(--line); border-radius: 14px; background: var(--panel, #1b1d13); color: inherit; }
 .screen-commands-dialog::backdrop { background: rgb(0 0 0 / .55); }
 .screen-commands-dialog form { display: flex; flex-direction: column; gap: 12px; padding: 16px; }
 .screen-commands-dialog header, .screen-commands-dialog footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; }

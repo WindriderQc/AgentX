@@ -3,21 +3,19 @@
 
 <div class="explorer-container">
     <!-- Header -->
-    <div class="explorer-header">
-        <div class="page-hero-layout">
-            <div class="page-hero-copy">
-                <div class="eyebrow">Agent X &bull; Evaluation evidence</div>
-                <h1><i class="fas fa-magnifying-glass-chart"></i> Inspect the evidence</h1>
-                <p>Trace a ranking back to its prompts, responses, scores and runtime performance.</p>
-            </div>
-            <div class="page-hero-actions">
-                <a href="/benchmark/" class="btn-secondary" style="height:42px;text-decoration:none;display:inline-flex;align-items:center;gap:0.4rem;"><i class="fas fa-scale-balanced"></i> Run a comparison</a>
-                <a href="/benchmark/leaderboard" class="btn-secondary" style="height:42px;text-decoration:none;display:inline-flex;align-items:center;gap:0.4rem;">
-                    <i class="fas fa-trophy"></i> Rankings
-                </a>
-            </div>
+    <header class="ax-head explorer-head">
+        <h1 class="ax-head__title"><i class="fas fa-magnifying-glass-chart" aria-hidden="true"></i> Inspect the evidence</h1>
+        <div class="ax-head__meta">
+            <p class="ax-head__eyebrow">Agent X &bull; Evaluation evidence</p>
+            <p class="ax-head__sub">Trace a ranking back to its prompts, responses, scores and runtime performance.</p>
         </div>
-    </div>
+        <div class="ax-head__actions page-hero-actions">
+            <a href="/benchmark/" class="btn-secondary" style="height:42px;text-decoration:none;display:inline-flex;align-items:center;gap:0.4rem;"><i class="fas fa-scale-balanced"></i> Run a comparison</a>
+            <a href="/benchmark/leaderboard" class="btn-secondary" style="height:42px;text-decoration:none;display:inline-flex;align-items:center;gap:0.4rem;">
+                <i class="fas fa-trophy"></i> Rankings
+            </a>
+        </div>
+    </header>
 
     <section id="results-empty-experience" class="results-empty-experience" role="status" aria-live="polite" hidden inert aria-hidden="true">
         <span class="results-empty-icon" aria-hidden="true"><i class="fas fa-flask"></i></span>

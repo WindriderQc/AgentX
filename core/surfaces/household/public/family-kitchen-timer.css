@@ -10,11 +10,11 @@
   width: max-content;
   min-width: 8rem;
   padding: .72rem .9rem .75rem;
-  border: 1px solid color-mix(in srgb, var(--timer-accent) 50%, #13273b);
+  border: 1px solid color-mix(in srgb, var(--timer-accent) 50%, #292c1d);
   border-radius: 1rem;
-  color: #f3fbff;
-  background: linear-gradient(150deg, #142c3d, #0a1825 72%);
-  box-shadow: 0 12px 30px #020a1480, inset 0 1px #ffffff15;
+  color: #fbfaf7;
+  background: linear-gradient(150deg, #2b2e1e, #191b12 72%);
+  box-shadow: 0 12px 30px #0c0c0880, inset 0 1px #ffffff15;
   text-align: center;
   pointer-events: none;
 }

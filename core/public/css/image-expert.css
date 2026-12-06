@@ -1,4 +1,4 @@
-.imagex-panel { margin: 28px 0 0; border: 1px solid #4f746765; border-radius: 14px; background: #141d27; overflow: hidden; }
+.imagex-panel { margin: 28px 0 0; border: 1px solid #4f746765; border-radius: 14px; background: #1e1f18; overflow: hidden; }
 .imagex-panel > summary { padding: 18px 22px; color: #d5e7df; font-size: 14px; }
 .imagex-panel > summary span { color: var(--studio-muted); font-size: 12px; }
 .imagex-role-details > summary { margin: 0 28px 18px; }
@@ -16,7 +16,7 @@
 .imagex-roles p { color: #a9b8b4; line-height: 1.5; font-size: 12px; margin: 0; }
 .imagex-workspace { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); border-top: 1px solid #6b80723b; }
 .imagex-chat, .imagex-dashboard { min-width: 0; padding: 22px 28px; }
-.imagex-dashboard { border-left: 1px solid #6b80723b; background: #101b2280; }
+.imagex-dashboard { border-left: 1px solid #6b80723b; background: #1a1b1480; }
 .imagex-section-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 12px; }
 .imagex-section-heading h3 { font-size: 16px; margin: 0; }
 .imagex-badge { color: #8eaea0; font-size: 10px; letter-spacing: .1em; }
@@ -24,13 +24,13 @@
 .imagex-panel button { border: 1px solid #72958266; background: #344d4380; color: #e6f3eb; border-radius: 9px; padding: 9px 13px; font-size: 12px; cursor: pointer; }
 .imagex-panel button:hover:not(:disabled) { background: #446456; }
 .imagex-panel button:disabled { opacity: .45; cursor: default; }
-.imagex-panel select, .imagex-panel textarea { display: block; width: 100%; box-sizing: border-box; border: 1px solid #67817566; border-radius: 9px; background: #101b20; color: #e1e9e4; padding: 10px 12px; font-size: 13px; }
+.imagex-panel select, .imagex-panel textarea { display: block; width: 100%; box-sizing: border-box; border: 1px solid #67817566; border-radius: 9px; background: #181a13; color: #e1e9e4; padding: 10px 12px; font-size: 13px; }
 .imagex-panel label { display: block; color: #cad6ce; font-size: 12px; margin-bottom: 7px; }
 .imagex-panel .imagex-history-label { font-size: 11px; color: #99aaa2; }
 .imagex-messages { max-height: 300px; min-height: 110px; overflow-y: auto; margin: 15px 0; padding: 3px 8px 3px 0; }
 .imagex-welcome { font-size: 15px; line-height: 1.65; color: #b9cfc3; max-width: 450px; }
 .imagex-message { padding: 12px 14px; margin: 0 0 10px; border-radius: 10px; background: #263a3280; overflow-wrap: anywhere; }
-.imagex-message-user { background: #28394580; }
+.imagex-message-user { background: #37392e80; }
 .imagex-message header { display: flex; justify-content: space-between; gap: 10px; color: #9fb6a9; font-size: 10px; margin-bottom: 6px; }
 .imagex-message p { white-space: pre-wrap; font-size: 13px; line-height: 1.6; margin: 0; }
 .imagex-message button { margin-top: 10px; padding: 5px 8px; font-size: 10px; }
@@ -45,7 +45,7 @@
 .imagex-tabs button { background: transparent; color: #a8bbb1; border-color: transparent; }
 .imagex-tabs button[aria-selected=true] { background: #36594665; color: #dcf6e6; border-color: #658d7270; }
 .imagex-dashboard [role=tabpanel] { min-height: 155px; }
-.imagex-dashboard pre { font: 11px/1.6 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; background: #0c151b; color: #becdc3; border-radius: 8px; padding: 13px; max-height: 300px; overflow-y: auto; }
+.imagex-dashboard pre { font: 11px/1.6 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; background: #14150f; color: #becdc3; border-radius: 8px; padding: 13px; max-height: 300px; overflow-y: auto; }
 .imagex-events { list-style: none; margin: 14px 0; padding: 0; display: grid; gap: 7px; font: 11px/1.5 ui-monospace, monospace; color: #b5cdbd; }
 .imagex-events li { border-left: 2px solid #709881; padding-left: 10px; overflow-wrap: anywhere; }
 #imagex-proposal-reason { font-size: 13px; line-height: 1.6; color: #c3d7c9; }

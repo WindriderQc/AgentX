@@ -1,10 +1,12 @@
 <% const navigation = buildProductNavigation({ ...locals, service: 'core' }); const demo = locals.agentxProfile === 'demo'; %>
 <main class="agentx-home">
-  <section class="agentx-home__hero" aria-labelledby="home-title">
-    <p class="agentx-home__eyebrow"><span aria-hidden="true"></span> <%= demo ? 'YOUR LOCAL AI WORKSPACE' : 'YOUR ECOSYSTEM, WITHIN REACH' %></p>
-    <h1 id="home-title"><%= demo ? 'What do you want to do?' : 'Your move.' %></h1>
-    <p class="agentx-home__lede"><%= demo ? 'Start a conversation, explore your documents, or compare models.' : 'One space for you. One for the family. One for your ideas.' %></p>
-  </section>
+  <header class="ax-head agentx-home__hero">
+    <h1 class="ax-head__title" id="home-title"><i class="fas fa-house" aria-hidden="true"></i> <%= demo ? 'What do you want to do?' : 'Your move.' %></h1>
+    <div class="ax-head__meta">
+      <p class="ax-head__eyebrow"><%= demo ? 'Your local AI workspace' : 'Your ecosystem, within reach' %></p>
+      <p class="ax-head__sub"><%= demo ? 'Start a conversation, explore your documents, or compare models.' : 'One space for you. One for the family. One for your ideas.' %></p>
+    </div>
+  </header>
   <% if (demo) { %>
   <section class="agentx-home__tasks" aria-label="Start with Agent X">
     <a class="agentx-task-card agentx-task-card--primary" href="/playground">

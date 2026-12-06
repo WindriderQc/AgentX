@@ -7,25 +7,25 @@ a.button { display: inline-block; }
 
 .trend-blocks { display: grid; gap: 16px; }
 .trend-root > .card-title h3 { font-size: 14px; color: var(--text); }
-.trend-root h4 { margin: 24px 0 10px; font-size: 13px; color: #b9c6d6; }
+.trend-root h4 { margin: 24px 0 10px; font-size: 13px; color: #d2cdbd; }
 .trend-now { grid-template-columns: repeat(3, minmax(0,1fr)); margin-top: 14px; }
-.trend-now .card { padding: 14px; background: #0c131c; }
+.trend-now .card { padding: 14px; background: #151610; }
 .trend-now .metric { font-size: clamp(18px,2.2vw,24px); }
 .trend-charts { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); gap: 14px; margin-top: 16px; }
-.trend-figure { min-width: 0; max-width: 640px; margin: 0; padding: 14px 14px 10px; border: 1px solid var(--line); border-radius: 12px; background: #0c131c; }
+.trend-figure { min-width: 0; max-width: 640px; margin: 0; padding: 14px 14px 10px; border: 1px solid var(--line); border-radius: 12px; background: #151610; }
 .trend-figure figcaption { display: grid; gap: 4px; margin-bottom: 8px; font-size: 13px; }
 .trend-figure figcaption span { font-size: 11px; line-height: 1.45; }
 .trend-svg { display: block; width: 100%; height: auto; }
 .trend-svg.narrow { display: none; }
 .trend-svg text { fill: var(--muted); font: 11px ui-monospace, SFMono-Regular, Consolas, monospace; }
-.chart-grid line { stroke: #1c2735; stroke-width: 1; }
-.chart-time line { stroke: #3a4a60; stroke-width: 1; }
+.chart-grid line { stroke: #292b21; stroke-width: 1; }
+.chart-time line { stroke: #585542; stroke-width: 1; }
 .chart-line { fill: none; stroke: var(--cyan); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
-.chart-dots circle { fill: var(--cyan); stroke: #0c131c; stroke-width: 2; }
+.chart-dots circle { fill: var(--cyan); stroke: #151610; stroke-width: 2; }
 .trend-svg.files .chart-line { stroke: var(--blue); }
 .trend-svg.files .chart-dots circle { fill: var(--blue); }
-.trend-svg.walked .chart-line { stroke: #a9b9ca; stroke-dasharray: 6 4; }
-.trend-svg.walked .chart-dots circle { fill: #a9b9ca; }
+.trend-svg.walked .chart-line { stroke: #c6bfad; stroke-dasharray: 6 4; }
+.trend-svg.walked .chart-dots circle { fill: #c6bfad; }
 .chart-hits rect { fill: transparent; }
 .chart-hits rect:hover { fill: rgba(255,255,255,.05); }
 .trend-note { margin: 8px 0 0; font-size: 11px; line-height: 1.5; }
@@ -33,14 +33,14 @@ a.button { display: inline-block; }
 .trend-table .table-wrap { max-height: 320px; margin-top: 8px; }
 .trend-growth { margin: 14px 0; }
 .trend-root .crumbs + .trend-note { margin: 0 0 12px; }
-.trend-growth .card { background: #0c131c; }
+.trend-growth .card { background: #151610; }
 .trend-grown { display: grid; gap: 8px; margin: 0; padding-left: 20px; font-size: 12px; }
 .trend-grown li span { margin-left: 6px; }
 .trend-grown li strong { overflow-wrap: anywhere; }
 .trend-bars th.row-head { min-width: 150px; overflow-wrap: anywhere; }
 .trend-bars td { white-space: nowrap; }
 .trend-bars .button { padding: 5px 10px; font-size: 11px; }
-.trend-bar, .usage-bar { display: block; width: 180px; max-width: 100%; height: 6px; margin-top: 6px; overflow: hidden; border-radius: 3px; background: #1c2735; }
+.trend-bar, .usage-bar { display: block; width: 180px; max-width: 100%; height: 6px; margin-top: 6px; overflow: hidden; border-radius: 3px; background: #292b21; }
 .trend-bar span, .usage-bar span { display: block; height: 100%; min-width: 2px; border-radius: 3px; background: var(--cyan); }
 .usage-bar { width: 100%; margin-top: 12px; }
 .trend-walked { margin-top: 22px; padding-top: 4px; border-top: 1px dashed var(--line); }
@@ -48,7 +48,7 @@ a.button { display: inline-block; }
 
 .report-form { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; margin-top: 16px; }
 .report-form label { color: var(--muted); font-size: 12px; }
-.report-form select, #activityFilters select { color: var(--text); background: #101923; border: 1px solid var(--line); border-radius: 9px; padding: 9px 11px; font-size: 12px; }
+.report-form select, #activityFilters select { color: var(--text); background: #1a1c14; border: 1px solid var(--line); border-radius: 9px; padding: 9px 11px; font-size: 12px; }
 .report-help { margin: 10px 0 12px; font-size: 12px; line-height: 1.5; }
 .report-table th.row-head { min-width: 200px; }
 .report-actions, .report-confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
@@ -79,7 +79,7 @@ a.button { display: inline-block; }
   /* One event per block: a five-column table does not fit a phone. */
   .activity-table thead { position: absolute; left: -9999px; }
   .activity-table table, .activity-table tbody { display: block; }
-  .activity-table tr { display: block; padding: 11px 12px; border-bottom: 1px solid #202b3a; }
+  .activity-table tr { display: block; padding: 11px 12px; border-bottom: 1px solid #2d2f25; }
   .activity-table tr:last-child { border-bottom: 0; }
   .activity-table td { display: inline; padding: 0; border: 0; }
   .activity-table td:nth-child(1) { display: block; min-width: 0; margin-bottom: 6px; }
@@ -87,7 +87,7 @@ a.button { display: inline-block; }
   .activity-table td:nth-child(4), .activity-table td:nth-child(5) { display: block; min-width: 0; margin-top: 6px; }
   .report-table thead { position: absolute; left: -9999px; }
   .report-table, .report-table tbody { display: block; }
-  .report-table tr { display: block; padding: 12px; border-bottom: 1px solid #202b3a; }
+  .report-table tr { display: block; padding: 12px; border-bottom: 1px solid #2d2f25; }
   .report-table tr:last-child { border-bottom: 0; }
   .report-table th.row-head { display: block; min-width: 0; padding: 0 0 8px; border: 0; }
   .report-table td { display: inline-block; padding: 0 12px 6px 0; border: 0; white-space: normal; }

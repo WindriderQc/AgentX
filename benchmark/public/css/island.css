@@ -11,9 +11,6 @@
 .island-page [hidden] { display: none !important; }
 
 /* Header */
-.island-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
-.island-title { font-size: 1.6rem; margin: 0; }
-.island-lede { color: var(--r-text-muted); margin: .35rem 0 0; max-width: 62ch; }
 .island-note { color: var(--r-text-muted); margin: .25rem 0; }
 .island-note:empty, .island-result:empty { display: none; }
 .island-fine { font-size: .82rem; color: var(--r-text-dim); }
@@ -60,19 +57,19 @@
 .island-world-card[data-watching="true"] { border-color: rgba(79, 195, 247, .6); box-shadow: 0 0 0 1px rgba(79, 195, 247, .25); }
 .island-world-poster {
   position: relative; border: 0; margin: 0; padding: 0; cursor: pointer; min-height: 132px; color: #fff; font: inherit;
-  background: radial-gradient(ellipse at 76% 105%, #ac6f49 0 32%, transparent 33%), radial-gradient(ellipse at 20% 140%, #d5a66e 0 54%, transparent 55%), linear-gradient(140deg, #1e3945, #668b86);
+  background: radial-gradient(ellipse at 76% 105%, #ac6f49 0 32%, transparent 33%), radial-gradient(ellipse at 20% 140%, #d5a66e 0 54%, transparent 55%), linear-gradient(140deg, #333627, #668b86);
 }
 .island-world-poster.is-living {
-  background: radial-gradient(ellipse at 74% 73%, #4e8d66 0 14%, transparent 15%), radial-gradient(ellipse at 43% 60%, #2f6e55 0 19%, transparent 20%), radial-gradient(ellipse at 18% 80%, #427c56 0 15%, transparent 16%), radial-gradient(ellipse at 55% 150%, #284b37 0 64%, transparent 65%), linear-gradient(135deg, #182f39, #6c9a8b);
+  background: radial-gradient(ellipse at 74% 73%, #4e8d66 0 14%, transparent 15%), radial-gradient(ellipse at 43% 60%, #2f6e55 0 19%, transparent 20%), radial-gradient(ellipse at 18% 80%, #427c56 0 15%, transparent 16%), radial-gradient(ellipse at 55% 150%, #284b37 0 64%, transparent 65%), linear-gradient(135deg, #2a2d20, #6c9a8b);
 }
 .island-world-poster:disabled { cursor: default; filter: grayscale(.8) brightness(.6); }
 .island-play {
   position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
   display: inline-flex; align-items: center; gap: .4rem; padding: .45rem .8rem; border-radius: 999px;
-  background: rgba(8, 11, 18, .72); font-size: .9rem; font-weight: 600; white-space: nowrap;
+  background: rgba(13, 14, 10, .72); font-size: .9rem; font-weight: 600; white-space: nowrap;
   transition: background var(--r-transition);
 }
-.island-world-poster:not(:disabled):hover .island-play { background: rgba(8, 11, 18, .9); }
+.island-world-poster:not(:disabled):hover .island-play { background: rgba(13, 14, 10, .9); }
 .island-world-card-body { padding: .85rem 1rem; display: grid; gap: .3rem; align-content: start; min-width: 0; }
 .island-world-top { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
 .island-world-card h3 { margin: 0; font-size: 1.15rem; }
@@ -149,7 +146,7 @@
 
 .island-table { width: 100%; border-collapse: collapse; font-size: .92rem; }
 .island-table td { text-align: left; padding: .6rem .5rem; border-bottom: 1px solid var(--r-border); vertical-align: middle; }
-.island-table tbody tr:not(.island-detail-row):hover td { background: rgba(148, 163, 184, .04); }
+.island-table tbody tr:not(.island-detail-row):hover td { background: rgba(180, 172, 153, .04); }
 .island-table td:first-child { padding-left: 0; }
 .island-terrain { display: block; font-size: .82rem; color: var(--r-text-dim); }
 .island-who { color: var(--r-text-muted); }
