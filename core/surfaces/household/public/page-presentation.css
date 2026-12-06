@@ -3,6 +3,8 @@
 .page-presentation { min-width: 0; }
 .presentation-companion-controls { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
 .presentation-companion-controls[hidden] { display: none; }
+/* Keep the long native source notice from sizing the compact live status column. */
+.conversation-live:has(.presentation-companion-controls:not([hidden])) #conversationNativeSourceNotice { grid-column: 1 / -1; }
 .presentation-companion-toggle { display: inline-flex; align-items: center; gap: 6px; font-size: .85rem; margin: 0; }
 .presentation-companion-toggle input[type=checkbox] { width: auto; margin: 0; }
 .presentation-companion-status { font-size: .78rem; }
