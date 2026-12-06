@@ -133,10 +133,18 @@ body:is([data-avatar-view=plein], [data-avatar-view=montre]) .superdad-badge { t
 .ax-head.ax-head--section .ax-head__title { font-size: 1.15rem; font-weight: 600; letter-spacing: -.01em; }
 .ax-head.ax-head--section .ax-head__eyebrow { font-size: .7rem; }
 .ax-head.ax-head--section .ax-head__sub { font-size: .85rem; }
+/* A section head that only carries an eyebrow never wraps: the title gives way and the
+   eyebrow keeps its own width, so narrow panels still read title left, eyebrow right. */
+.ax-head.ax-head--section:not(:has(.ax-head__sub, .ax-head__actions)) { flex-wrap: nowrap; }
+.ax-head.ax-head--section:not(:has(.ax-head__sub, .ax-head__actions)) .ax-head__title { max-width: none; }
+.ax-head.ax-head--section .ax-head__meta:not(:has(.ax-head__sub)) { flex: 0 1 auto; justify-items: end; max-width: 50%; text-align: right; }
+.ax-head.ax-head--section .ax-head__meta > code { color: var(--muted, #a9a38f); font-size: .72rem; overflow-wrap: anywhere; }
 @media (max-width: 720px) {
   .ax-head .ax-head__title { max-width: 100%; font-size: 1.6rem; }
   .ax-head.ax-head--section .ax-head__title { font-size: 1.05rem; }
   .ax-head { justify-content: flex-start; }
   .ax-head .ax-head__meta { flex-basis: 100%; justify-items: start; max-width: 100%; text-align: left; }
   .ax-head .ax-head__actions { justify-content: flex-start; }
+  .ax-head.ax-head--section:not(:has(.ax-head__sub, .ax-head__actions)) { flex-wrap: wrap; }
+  .ax-head.ax-head--section .ax-head__meta:not(:has(.ax-head__sub)) { max-width: 100%; }
 }

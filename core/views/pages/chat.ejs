@@ -354,7 +354,7 @@
           <div class="pg-cockpit-body" id="pgCockpitBody">
             <section class="pg-cockpit-panel pg-route-panel" aria-labelledby="pgRouteTitle">
               <div class="pg-panel-head">
-                <div><span class="pg-kicker">Live workflow</span><h2 id="pgRouteTitle">How this answer will run <button class="cockpit-help-dot" type="button" data-cockpit-tip-title="Planned route" data-cockpit-tip="This flow shows the current routing intent. After a reply, the compact receipt below the cockpit records the host, model, and route that actually ran." aria-label="Explain the planned route"><i class="fas fa-question"></i></button></h2></div>
+                <div class="ax-head ax-head--section"><h2 class="ax-head__title" id="pgRouteTitle">How this answer will run <button class="cockpit-help-dot" type="button" data-cockpit-tip-title="Planned route" data-cockpit-tip="This flow shows the current routing intent. After a reply, the compact receipt below the cockpit records the host, model, and route that actually ran." aria-label="Explain the planned route"><i class="fas fa-question"></i></button></h2><div class="ax-head__meta"><span class="ax-head__eyebrow">Live workflow</span></div></div>
                 <span class="pg-state-pill" id="pgRouteState" data-tone="loading">Resolving</span>
               </div>
               <div class="pg-mode-switch" aria-label="Conversation routing mode">
@@ -376,7 +376,7 @@
 
             <section class="pg-cockpit-panel pg-fleet-panel" aria-labelledby="pgFleetTitle">
               <div class="pg-panel-head">
-                <div><span class="pg-kicker">Ollama fleet</span><h2 id="pgFleetTitle">Pick a host when Manual is active <button class="cockpit-help-dot" type="button" data-cockpit-tip-title="Fleet cards" data-cockpit-tip="Cards are live inventory evidence. They become selectable only in Manual mode; routed modes remain server-owned." aria-label="Explain fleet cards"><i class="fas fa-question"></i></button></h2></div>
+                <div class="ax-head ax-head--section"><h2 class="ax-head__title" id="pgFleetTitle">Pick a host when Manual is active <button class="cockpit-help-dot" type="button" data-cockpit-tip-title="Fleet cards" data-cockpit-tip="Cards are live inventory evidence. They become selectable only in Manual mode; routed modes remain server-owned." aria-label="Explain fleet cards"><i class="fas fa-question"></i></button></h2><div class="ax-head__meta"><span class="ax-head__eyebrow">Ollama fleet</span></div></div>
                 <% if (fullPlayground) { %>
                   <a href="/nerve-center">Full topology <i class="fas fa-arrow-right"></i></a>
                 <% } else { %>

@@ -12,16 +12,6 @@
 
 .profiler-experience-head { margin-bottom: 4px; }
 
-.profiler-experience-eyebrow {
-  display: block;
-  margin-bottom: 15px;
-  color: var(--profiler-cyan);
-  font-size: 0.74rem;
-  font-weight: 800;
-  letter-spacing: 0.17em;
-  text-transform: uppercase;
-}
-
 .profiler-experience-status {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -144,7 +134,7 @@
 .profiler-recovery { padding: 22px; background: #1f2116; border: 1px solid #817e6b; border-left: 4px solid #fbbf24; border-radius: 16px; color: #f9f7f3; line-height: 1.6; }
 .profiler-recovery[hidden] { display: none; }
 .profiler-recovery header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
-.profiler-recovery h2 { margin: 4px 0 12px; font-size: 1.25rem; }
+.profiler-recovery > header { margin-bottom: 12px; }
 .profiler-recovery-count { padding: 5px 12px; border-radius: 20px; background: #3c3f30; font-size: .85rem; }
 .profiler-recovery-grid { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,280px),1fr)); gap: 12px; margin: 14px 0; }
 .profiler-recovery-card { padding: 16px; background: #282a1e; border: 1px solid #6f6c5a; border-radius: 10px; overflow-wrap: anywhere; }

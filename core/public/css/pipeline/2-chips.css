@@ -338,26 +338,6 @@ body.pipeline-drawer-open {
   border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
 
-.pipeline-drawer-eyebrow {
-  color: #67e8f9;
-  font-size: 0.72rem;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-.pipeline-drawer-head h2 {
-  margin: 6px 0 6px;
-  color: #fcfbf9;
-  font-size: 1.15rem;
-  line-height: 1.3;
-}
-
-.pipeline-drawer-head code {
-  color: #b4ac99;
-  font-size: 0.8rem;
-}
-
 .pipeline-drawer-close {
   display: grid;
   place-items: center;

@@ -11,7 +11,7 @@
   </nav>
   <div class="image-layout">
     <section class="image-compose" aria-labelledby="image-compose-title">
-      <div class="panel-heading"><div><p class="panel-step">01 · DESCRIBE AND PREPARE</p><h2 id="image-compose-title">New creation</h2></div><button id="image-new" type="button" class="quiet-button" disabled>New brief</button></div>
+      <div class="panel-heading"><div class="ax-head ax-head--section"><h2 class="ax-head__title" id="image-compose-title">New creation</h2><div class="ax-head__meta"><p class="ax-head__eyebrow">01 · Describe and prepare</p></div></div><button id="image-new" type="button" class="quiet-button" disabled>New brief</button></div>
       <p id="image-draft-source" class="draft-source" hidden></p>
       <form id="image-form">
         <label for="image-prompt">Describe the image to create <span>· your brief</span></label>
@@ -66,7 +66,7 @@
         <%- include('image-brief-constraints') %>
         <%- include('image-text-policy') %>
         <section id="image-review" class="image-review" aria-labelledby="image-review-title">
-          <p class="panel-step">02 · CHECK AND CREATE</p><h3 id="image-review-title">Check what will be sent</h3>
+          <div class="ax-head ax-head--section"><h3 class="ax-head__title" id="image-review-title">Check what will be sent</h3><div class="ax-head__meta"><p class="ax-head__eyebrow">02 · Check and create</p></div></div>
           <p class="image-help">The brief above, its constraints and the references below are used for the render. If everything is ready, create directly.</p>
           <div class="field-heading"><label for="image-profile">Render recipe</label><span>Current configuration</span></div>
           <select id="image-profile" aria-describedby="image-recipe-summary"></select>
@@ -100,7 +100,7 @@
       </div>
     </section>
     <section id="image-result" class="image-result" aria-labelledby="image-result-title">
-      <div class="panel-heading"><div><p class="panel-step">03 · REVIEW AND IMPROVE</p><h2 id="image-result-title">Your next result</h2></div><span id="image-result-origin" class="origin-badge" hidden></span></div>
+      <div class="panel-heading"><div class="ax-head ax-head--section"><h2 class="ax-head__title" id="image-result-title">Your next result</h2><div class="ax-head__meta"><p class="ax-head__eyebrow">03 · Review and improve</p></div></div><span id="image-result-origin" class="origin-badge" hidden></span></div>
       <p id="image-preview-help" class="image-help">Create from your brief or select an image from the library to review it.</p>
       <div class="image-canvas"><div id="image-placeholder"><span aria-hidden="true">✦</span><p>Your next result appears here.<br>You can also view a kept creation.</p></div><img id="image-output" alt="Locally generated image" hidden></div>
       <dl id="image-result-facts" class="result-facts" hidden></dl>
@@ -122,7 +122,7 @@
   </div>
   <%- include('image-expert') %>
   <section class="image-history" aria-labelledby="image-library-title">
-    <div class="library-heading"><div><p class="panel-step">LIBRARY</p><h2 id="image-library-title">Kept creations</h2><p>Clicking opens a preview. To prepare another request, then choose “Reuse the brief” or “Attach this image”.</p></div><label class="library-search" for="image-search">Filter creations<input id="image-search" type="search" placeholder="Model, date, dimensions…"></label></div>
+    <div class="library-heading"><div class="ax-head ax-head--section"><h2 class="ax-head__title" id="image-library-title">Kept creations</h2><div class="ax-head__meta"><p class="ax-head__eyebrow">Library</p><p class="ax-head__sub">Clicking opens a preview. To prepare another request, then choose “Reuse the brief” or “Attach this image”.</p></div></div><label class="library-search" for="image-search">Filter creations<input id="image-search" type="search" placeholder="Model, date, dimensions…"></label></div>
     <p id="image-gallery-count" class="image-help"></p><div id="image-gallery"></div>
   </section>
 </main>

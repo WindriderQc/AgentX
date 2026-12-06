@@ -536,8 +536,7 @@ function renderRow(entry, index, championMap, readinessMap, { provisional = fals
     <header class="cb-detail-hero">
       <div class="cb-detail-rank">${rank}</div>
       <div class="cb-detail-identity">
-        <p class="cb-detail-kicker">Complete model evidence</p>
-        <h3 id="cb-model-dialog-title">${esc(model)}</h3>
+        <div class="ax-head ax-head--section"><h3 class="ax-head__title" id="cb-model-dialog-title">${esc(model)}</h3><div class="ax-head__meta"><p class="ax-head__eyebrow">Complete model evidence</p></div></div>
         <div class="cb-detail-badges">${agentBadge}${unavailableBadge}${nonComparableBadge}<span class="cb-use-model-proof" data-evidence-level="${esc(evidenceLevel)}">${esc(evidenceProof)}</span></div>
       </div>
       <div class="cb-detail-score" style="--score-pct:${scorePct}%">
@@ -558,13 +557,13 @@ function renderRow(entry, index, championMap, readinessMap, { provisional = fals
 
     <div class="cb-detail-grid">
       <section class="cb-detail-panel cb-detail-categories">
-        <div class="cb-detail-panel-head"><div><span>Capability profile</span><h4>${axisLabel} by category</h4></div><span class="cb-detail-panel-icon">◫</span></div>
+        <div class="cb-detail-panel-head"><div class="ax-head ax-head--section"><h4 class="ax-head__title">${axisLabel} by category</h4><div class="ax-head__meta"><span class="ax-head__eyebrow">Capability profile</span></div></div><span class="cb-detail-panel-icon">◫</span></div>
         <div class="cb-detail-highlight-row">${badgesCol}</div>
         <div class="cb-detail-bars">${dims.length > 0 ? categoryBars(dims, entry.categoryEvidence) : '<div class="cb-no-data">No scored categories yet</div>'}</div>
       </section>
 
       <section class="cb-detail-panel cb-detail-performance">
-        <div class="cb-detail-panel-head"><div><span>Runtime profile</span><h4>Speed & latency</h4></div><span class="cb-detail-panel-icon">↗</span></div>
+        <div class="cb-detail-panel-head"><div class="ax-head ax-head--section"><h4 class="ax-head__title">Speed & latency</h4><div class="ax-head__meta"><span class="ax-head__eyebrow">Runtime profile</span></div></div><span class="cb-detail-panel-icon">↗</span></div>
         <div class="cb-detail-performance-grid">
           <div><div class="cb-col-head">Timing</div>${timingColumn(entry)}</div>
           <div><div class="cb-col-head">Throughput</div>${speedoColumn(entry)}</div>
@@ -572,7 +571,7 @@ function renderRow(entry, index, championMap, readinessMap, { provisional = fals
       </section>
 
       <section class="cb-detail-panel cb-detail-evidence">
-        <div class="cb-detail-panel-head"><div><span>Evidence ledger</span><h4>Coverage, confidence & cost</h4></div><span class="cb-detail-panel-icon">◎</span></div>
+        <div class="cb-detail-panel-head"><div class="ax-head ax-head--section"><h4 class="ax-head__title">Coverage, confidence & cost</h4><div class="ax-head__meta"><span class="ax-head__eyebrow">Evidence ledger</span></div></div><span class="cb-detail-panel-icon">◎</span></div>
         <div class="cb-detail-stat-grid">
           ${renderDetailStat('Tests', tests)}
           ${renderDetailStat('Levels', levels, { title: 'Prompt level mix' })}
