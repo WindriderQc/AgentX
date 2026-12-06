@@ -12,7 +12,7 @@ const llmx = require('./llmx-conversation');
 const { FAMILY_SURFACE_CONTRACT, familyTurn, householdMembers } = require('./family-context');
 const { bindFamilyServices, familyToolNames, familyToolset, toolEnabled } = require('./family-tools');
 const familyPictureLookup = require('./family-picture-lookup');
-const { familyRepairContext, familyRepairDirective, LOOKBACK_TURNS } = require('./family-repair-context');
+const { familyRepairContext, familyRepairDirective } = require('./family-repair-context');
 const familyPages = require('./family-pages'), displayTool = require('./family-display-tool');
 const { familyClockContext, familyIdentity, CLOCK_GUIDANCE } = require('./family-clock');
 const { mathPictureForConversation, mathPictureContext } = require('./math-scene');
@@ -284,7 +284,7 @@ function createPersonaTurnHandler({
         if (!picture && features.historyContext !== false && (recoverMath || backend === 'agentx' || !turnSession.agentSessionKey || attachmentStore || recoverInterrupted)) {
           // Core inference reads a block window, so its history start (and the cached prefix) moves rarely.
           try {
-            const rows = (await loadSessionAuditRows(conversations, session, pack, pack.id === VOIX_FAMILY_PACK_ID && !isLlmX ? { limit: LOOKBACK_TURNS } : {})).filter(row => !(entry.workId || entry.relayIntake) || row.traceId !== clientTurnId);
+            const rows = await loadSessionAuditRows(conversations, session, pack, { excludeTraceId: entry.workId || entry.relayIntake ? clientTurnId : '' });
             history = sessionHistoryMessages(require('./spoken-consultation').followupHistory(rows, session, memberWork, backend, req.body?.channel, conversationEnv), pack, backend === 'agentx' ? { turnCount: session.turnCount || 0 } : {});
             if (pack.id === VOIX_FAMILY_PACK_ID && session.scopeId === 'family' && !isLlmX) {
               const prior = rows.find(row => row.outcome === 'completed' && !row.interrupted

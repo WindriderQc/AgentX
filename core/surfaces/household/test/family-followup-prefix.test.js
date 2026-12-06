@@ -100,3 +100,31 @@ test('the next Family voice and text turns use the saved tool switches and retai
   await scope.turn('Restore tools', 'voice');
   assert.ok(names(3).includes('source_read') && names(3).includes('family_kitchen_timer'));
 });
+
+test('a Family follow-up keeps the earlier joke and its screen text across voice and written turns', async () => {
+  const request = 'Raconte-moi une petite blague.';
+  const joke = 'Pourquoi la lampe étudie-t-elle tard ? Elle suit des cours du soir.';
+  const screen = 'Le dessin montre une lampe devant un cahier.';
+  const scope = family(async () => null, {
+    response: body => body.messages.at(-1).content.endsWith(request)
+      ? joke + ' <show kind="text">' + screen + '</show>' : 'Réponse synthétique.'
+  });
+  await scope.turn('Parlons du vent dans les arbres.', 'voice');
+  const firstReply = await scope.turn(request, 'voice');
+  assert.equal(firstReply.reply.text, joke);
+  assert.equal(scope.turns[0].display[0].body, screen);
+  await scope.turn('De quoi parlais-tu ?', 'text');
+  await scope.turn('Hum, je réfléchis.', 'voice');
+  await scope.turn('Explique ce qui est amusant dans ta blague.', 'voice');
+  await scope.turn('Tu te rappelles ce que tu viens de dire ?', 'text');
+  await scope.turn('Que montrait le dessin de la blague ?', 'voice');
+
+  for (const { messages } of scope.sent.slice(4)) {
+    const dialogue = messages.slice(1, -1);
+    const index = dialogue.findIndex(message => message.role === 'user' && message.content === request);
+    assert.ok(index >= 0, 'the original request is still in the same-session dialogue');
+    assert.equal(dialogue[index + 1].role, 'assistant');
+    assert.ok(dialogue[index + 1].content.includes(joke));
+    assert.ok(dialogue[index + 1].content.includes(screen));
+  }
+});

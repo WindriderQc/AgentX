@@ -5,6 +5,7 @@ const { selectedContextBlock, CURRENT_REQUEST_LABEL } = require('./conversation-
 const { readReplyFrames } = require('./persona-catalog');
 
 const { PRINCIPAL_MODEL_ALIAS } = require('../../src/services/routing/principalAlias');
+const { isFamily } = require('../../src/services/conversations/relayContext');
 
 const decisionSchema = { type: 'object', properties: {
   mode: { type: 'string', enum: ['parler', 'consulter'] }, texte: { type: 'string' }
@@ -62,10 +63,10 @@ async function pinned(hostKey) {
   return { hostUrl, model: pin.model, contextSize: pin.contextSize };
 }
 
-// Include recent complete exchanges. If a current reference cannot fit, let
-// the scoped worker examine it in full instead of silently shortening it.
+// Include recent complete exchanges. If the current reference or dialogue
+// cannot fit the foreground budget, let the scoped worker examine it in full.
 function messagesFor(request) {
-  const { text, spoken, history = [], speechLanguage, pack } = request;
+  const { text, spoken, history = [], speechLanguage, pack, session } = request;
   const system = [pack.systemPrompt, spoken.identity,
     'Réponds brièvement à la demande actuelle dans la langue choisie. Utilise les faits et le dialogue comme références. ' +
     'parler : causerie, explication, culture générale, imagination, faits fournis ou question de clarification. Utilise aussi tes connaissances générales. consulter : il faut vérifier une donnée personnelle ou actuelle absente, agir, lire une source ou approfondir une analyse. ' +
@@ -77,10 +78,14 @@ function messagesFor(request) {
   const current = spoken.context ? [selectedContextBlock(spoken.context), CURRENT_REQUEST_LABEL, text].join('\n\n') : text;
   if (current.length > 7000) return null;
   const recent = [];
-  for (let i = history.length - 1; i > 0 && recent.length < 4; i -= 2) {
+  const maxMessages = isFamily(session) ? history.length : 4;
+  let remainingChars = 4400;
+  for (let i = history.length - 1; i > 0 && recent.length < maxMessages; i -= 2) {
     const user = history[i - 1], assistant = history[i];
-    if (user.role !== 'user' || assistant.role !== 'assistant' || typeof user.content !== 'string' || typeof assistant.content !== 'string'
-        || user.content.length + assistant.content.length > 2200) return null;
+    if (user.role !== 'user' || assistant.role !== 'assistant' || typeof user.content !== 'string' || typeof assistant.content !== 'string') return null;
+    const chars = user.content.length + assistant.content.length;
+    if (chars > 2200 || chars > remainingChars) return null;
+    remainingChars -= chars;
     recent.unshift({ role: 'user', content: user.content }, { role: 'assistant', content: assistant.content });
   }
   return [{ role: 'system', content: system }, ...recent, { role: 'user', content: current }];

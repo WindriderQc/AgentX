@@ -5,7 +5,7 @@ const textOf = value => typeof value === 'string' ? value : null;
 // A deliberately smaller, text-only conversational view. The canonical turn,
 // Main history and action receipts remain untouched. Never clip the current
 // human message to make it fit another model.
-function reducedRequest(request, { model, contextSize, maxOutputTokens, maxInputChars, status, presentation = '', familyInstructions = '', relayTools = null }) {
+function reducedRequest(request, { model, contextSize, maxOutputTokens, maxInputChars, status, presentation = '', familyInstructions = '', familyDialogue = false, relayTools = null }) {
   const instructions = [familyInstructions, presentation].filter(Boolean).join('\n') + '\nTu es Nestor, en mode de secours local. Réponds brièvement dans la langue de la conversation. '
     + 'Le message automatique présente déjà le relais : ne le répète pas dans ta réponse. '
     + (relayTools ? 'Tu peux utiliser uniquement les outils de lecture Core explicitement fournis. Aucun accès mémoire ni pouvoir d’action. '
@@ -27,18 +27,26 @@ function reducedRequest(request, { model, contextSize, maxOutputTokens, maxInput
   if (!Array.isArray(messages) || messages.at(-1)?.role !== 'user') return null;
   const current = textOf(messages.at(-1).content);
   if (!current || current.length > available || messages.at(-1).images?.length) return null;
+  const system = { role: 'system', content: instructions };
   const kept = [{ role: 'user', content: current }];
-  let remaining = available - current.length;
+  const toolEnvelope = relayTools ? { tools: relayTools.definitions } : {};
+  // Reserve the policy and tool definitions before fitting Family's dialogue.
+  let remaining = familyDialogue
+    ? maxInputChars - JSON.stringify({ messages: [system, ...kept], ...toolEnvelope }).length
+    : available - current.length;
+  if (remaining < 0) return null;
   for (const message of messages.slice(0, -1).reverse()) {
-    if (kept.length >= 6) break;
+    if (!familyDialogue && kept.length >= 6) break;
     if (!['user', 'assistant'].includes(message.role) || message.tool_calls?.length || message.images?.length) continue;
     const content = textOf(message.content);
-    if (!content || content.length > remaining || content.length > 3000) break;
-    kept.unshift({ role: message.role, content });
-    remaining -= content.length;
+    if (!content || (!familyDialogue && content.length > 3000)) break;
+    const earlier = { role: message.role, content };
+    const chars = familyDialogue ? JSON.stringify(earlier).length + 1 : content.length;
+    if (chars > remaining) break;
+    kept.unshift(earlier);
+    remaining -= chars;
   }
-  const reduced = { ...common, messages: [{ role: 'system', content: instructions }, ...kept],
-    ...(relayTools ? { tools: relayTools.definitions } : {}) };
+  const reduced = { ...common, messages: [system, ...kept], ...toolEnvelope };
   return relayTools && JSON.stringify({ messages: reduced.messages, tools: reduced.tools }).length > maxInputChars ? null : reduced;
 }
 

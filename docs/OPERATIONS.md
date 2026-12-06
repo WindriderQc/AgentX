@@ -159,6 +159,13 @@ can still be written manually with its model-generated proposal disabled.
 Native OpenClaw history, memory and tools are configured in OpenClaw; the panel
 links to that interface and the Nerve Center's model/routing settings.
 
+On Family turns using Core inference with history enabled, the window holds up
+to nine recent exchanges from the current session, including previous written
+replies and screen text. A full window rotates between eight and nine
+exchanges. The spoken dialogue uses the same selection when it fits its input
+budget and takes the full turn path for larger history. The guardian retains
+recent text within its own input budget.
+
 ### Coding Team autonomous corrections
 
 Pipeline's disabled-by-default correction loop uses explicitly reviewed tasks,

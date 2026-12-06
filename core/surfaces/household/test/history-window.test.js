@@ -16,14 +16,24 @@ const historyAt = (pack, count) => sessionHistoryMessages(rowsOf(count, Math.cei
 
 const SIZES = [...new Set([...PACKS.map(pack => pack.historyTurns), 1, 2, 3, 5, 6, 7, 8, 9, 10, 12, 16])];
 
-test('the block is half the turn window and the window never exceeds the pack maximum', () => {
+test('the default block is half the turn window and Family rotates two exchanges', () => {
   assert.deepEqual(PACKS.map(pack => [pack.id, pack.historyTurns, historyWindow(pack, 0).turns, historyWindow(pack, 0).block]),
-    [['personal_operator', 8, 4, 2], ['kidx_nestor', 4, 2, 1], ['kidx_reader', 2, 1, 1]]);
+    [['personal_operator', 8, 4, 2], ['kidx_nestor', 18, 9, 2], ['kidx_reader', 2, 1, 1]]);
   assert.deepEqual(historyWindow({ historyTurns: 0 }, 9), { turns: 0, block: 1, start: 0, visible: 0 });
   for (const historyTurns of SIZES) {
     const { turns, block } = historyWindow({ historyTurns }, 0);
     assert.equal(block, Math.max(1, Math.ceil(historyTurns / 4)));
     assert.ok(block <= turns && turns * 2 <= Math.max(2, historyTurns));
+  }
+});
+
+test('Family preserves at least eight prior exchanges at every rotation in a long conversation', () => {
+  const family = PACKS.find(pack => pack.id === 'kidx_nestor');
+  for (let count = 8; count <= 30; count++) {
+    const history = historyAt(family, count);
+    assert.ok(history.length >= 16);
+    assert.equal(history.at(-16).content, 'question ' + (count - 8));
+    assert.equal(history.at(-1).content, 'answer ' + (count - 1));
   }
 });
 

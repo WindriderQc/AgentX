@@ -257,6 +257,25 @@ it('a Generate request keeps its full current prompt and drops the original acti
   expect(parse('{"hosts":["backup"]}').maxOutputTokens).toBe(384);
 });
 
+it('the Family guardian fits prior messages after reserving its tool budget and complete request', () => {
+  const request = { mode: 'chat', messages: [
+    { role: 'user', content: 'Ancien message très long.\n'.repeat(100) },
+    ...Array.from({ length: 8 }, (_, index) => ({
+      role: index % 2 ? 'assistant' : 'user', content: 'Message récent ' + index
+    })),
+    { role: 'user', content: 'Que disais-tu au sujet du « détail » ?' }
+  ] };
+  const relayTools = { instructions: 'Read-only.', definitions: [{ type: 'function', function: { name: 'synthetic_read' } }] };
+  const limits = { model: 'small', contextSize: 32768, maxOutputTokens: 128, status: 'Synthetic status',
+    familyInstructions: 'Synthetic child policy', familyDialogue: true, relayTools };
+  const recent = reducedRequest({ ...request, messages: request.messages.slice(1) }, { ...limits, maxInputChars: 2048 });
+  const exact = JSON.stringify({ messages: recent.messages, tools: recent.tools }).length;
+  const reduced = reducedRequest(request, { ...limits, maxInputChars: exact });
+  expect(reduced.messages.slice(1)).toEqual(request.messages.slice(1));
+  expect(reduced.tools).toEqual(relayTools.definitions);
+  expect(reducedRequest(request, { ...limits, maxInputChars: exact - 1 }).messages.at(-1)).toEqual(request.messages.at(-1));
+});
+
 it('does not describe an old or planned reservation as running or invent an ETA', () => {
   const text = describeWork(busy(), [PRIMARY], { jobs: [{ title: 'planned', state: 'reserved', hosts: [PRIMARY] }] });
   expect(text).not.toContain('planned');

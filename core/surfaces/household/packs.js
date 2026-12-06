@@ -6,6 +6,7 @@
 const fs = require('node:fs');
 const path = require('path');
 const { packIdsSharingMemory } = require('../../src/domains/household/noteSpaces');
+const { FAMILY_TONE } = require('./family-context');
 
 function cleanText(value, max = 4000) {
   return String(value || '').trim().slice(0, max);
@@ -27,7 +28,10 @@ const PERSONAL_OPERATOR_SURFACE_CONTRACT = [
 // enough that a detailed question was cut mid-sentence -- an answer about autumn
 // leaves ended on "les champignons, les bacteries et les petits" -- so the
 // ceiling now leaves room for a long answer to finish.
-const FAMILY_AGENT_PROMPT = `${fs.readFileSync(path.join(__dirname, 'family-agent.md'), 'utf8').trim()}\n\n${require('./family-context').FAMILY_TONE}`;
+const FAMILY_AGENT_PROMPT = fs.readFileSync(path.join(__dirname, 'family-agent.md'), 'utf8').trim();
+const FAMILY_DIALOGUE_GUIDANCE = 'Use the preceding dialogue to resolve follow-ups, including references to your own earlier replies and their screen content. ' +
+  'Use the actual wording to explain or correct an earlier answer. When a voice transcript is unclear, use the recent topic if it makes the meaning clear. ' +
+  'When the relevant passage is missing, say that you cannot see that part of the conversation. If the reference remains ambiguous, ask a short question about the likely topic.';
 
 const PACKS = Object.freeze([
   Object.freeze({
@@ -124,10 +128,12 @@ const PACKS = Object.freeze([
         instruction: 'Help only with the parent-managed household responsibility supplied in the conversation or a responsibility the child says a parent approved. Give the first safe action immediately, without withholding help for an unnecessary clarification, and use at most three safe steps. Never claim parent approval, task completion, a check-in, stars, or a reward; the Kids Room and Dad own those records.'
       }
     ],
-    systemPrompt: FAMILY_AGENT_PROMPT,
+    systemPrompt: [FAMILY_AGENT_PROMPT, FAMILY_DIALOGUE_GUIDANCE, FAMILY_TONE].join('\n\n'),
     temperature: 0.35,
     maxTokens: 600,
-    historyTurns: 4,
+    // A two-exchange rotation keeps eight to nine prior exchanges once full.
+    historyTurns: 18,
+    historyBlockTurns: 2,
     childSafe: true
   }),
   Object.freeze({
@@ -139,7 +145,7 @@ const PACKS = Object.freeze([
     defaultMode: 'reader',
     defaultScopeId: 'family',
     modes: [{ id: 'reader', label: 'Reader', description: 'Very short, child-safe definitions.', instruction: 'Tu es Nestor, aide à la lecture pour un enfant. Explique seulement le mot ou la courte phrase demandée, dans des mots simples de la langue choisie. Donne une définition très courte puis un exemple joyeux. Réponds en texte brut, sans Markdown. Ne pose pas de diagnostic et n’invente jamais une action dans la maison. Si la demande parle de danger, demande immédiatement d’aller voir un adulte de confiance.' }],
-    systemPrompt: FAMILY_AGENT_PROMPT,
+    systemPrompt: [FAMILY_AGENT_PROMPT, FAMILY_TONE].join('\n\n'),
     temperature: 0.2,
     maxTokens: 600,
     historyTurns: 2,
