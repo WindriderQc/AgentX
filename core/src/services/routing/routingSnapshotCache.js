@@ -147,7 +147,9 @@ function createRoutingSnapshotCache({
   async function get(options = {}) {
     const fresh = ttlMs();
     // A caller choosing router options gets its own build, as without cache.
-    if (fresh <= 0 || options.routerOptions) {
+    // A configured target is a fresh pin read without inference evidence.
+    // Never serve or populate the inference cache with this view.
+    if (fresh <= 0 || options.routerOptions || options.configuredOnly) {
       const startedGeneration = generation;
       const result = await build(options);
       return startedGeneration === generation ? result : get(options);
