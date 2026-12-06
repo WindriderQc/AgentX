@@ -131,8 +131,8 @@ function createPersonaTurnHandler({
           'VOIX_FAMILY_SESSION_REQUIRED'
         );
       }
-      const localPipeline = require('./persona-turn-sources').qualifyTurnSources(session, userText,
-        { env: conversationEnv, inputOnly, consult, isLlmX, attachmentIds: req.body?.attachmentIds });
+      const localReply = require('./persona-turn-sources').qualifyTurnSources(session, userText,
+        { env: conversationEnv, inputOnly, consult, isLlmX, attachmentIds: req.body?.attachmentIds, entry, kitchenTimer: ownerScreen ? kitchenTimer : null });
       if (req.body?.ephemeral !== undefined && req.body.ephemeral !== entry.ephemeral) {
         return fail(res, 409, 'The submitted privacy policy does not match this context.', 'CONVERSATION_PRIVACY_MISMATCH');
       }
@@ -153,7 +153,7 @@ function createPersonaTurnHandler({
       if (requestedAttachments.length && !attachmentStore) return fail(res, 400, 'Attachments are available in personal Nestor.', 'ATTACHMENTS_PERSONAL_ONLY');
       entry.attachments = requestedAttachments.length ? await attachmentStore.references(requestedAttachments) : [];
       const workEligible = !inputOnly && !entry.ephemeral && Boolean(conversationWorks?.eligible(session, req.body?.channel));
-      const workCandidate = !inputOnly && !entry.ephemeral && !consult && !isLlmX
+      const workCandidate = !inputOnly && !entry.ephemeral && !consult && !isLlmX && !localReply
         && !teamAddress.addressedMember(userText, teamAddress.teamMembers(conversationEnv), agentIdFor(session));
       const retainedWork = workCandidate && !workEligible ? await conversationWorks?.retained?.(session, req.body?.turnId, req.body?.channel) : null;
       if (workCandidate && !workEligible && !retainedWork && features.inferenceProfile && features.inferenceProfile !== 'local'
@@ -197,13 +197,13 @@ function createPersonaTurnHandler({
       }
       const workshop = workshopContext(req.body?.workshop, session);
       const assessedSafety = assessSafety(userText, { adult: !pack.childSafe });
-      const navigation = toolEnabled(features, displayTool.NAME) && !isLlmX && !consult && !entry.workId && !entry.attachments.length && !inputOnly && !target && conversationBackend(session.backend, conversationEnv) === 'agentx'
+      const navigation = !localReply && toolEnabled(features, displayTool.NAME) && !isLlmX && !consult && !entry.workId && !entry.attachments.length && !inputOnly && !target && conversationBackend(session.backend, conversationEnv) === 'agentx'
         ? displayTool.forSession({ access, session, declinedView: familyPages.declinedView(userText), catalog: pagesFor(pack), browser: requiredSession?.browser === true && streaming && Boolean(clientTurnId) && !entry.ephemeral, signal: abort.signal }) : null;
       const safety = pack.id === VOIX_FAMILY_PACK_ID && !isLlmX ? familyPages.navigationSafety(userText, assessedSafety, assessSafety, { modelNavigation: !!navigation }) : assessedSafety;
       const childBoundary = childBoundaryReply(pack, safety, userText);
-      const mathPicture = !isLlmX && !childBoundary && !safety.deterministicEscalation ? await mathPictureForConversation(userText, { pack, session, language: preferredSpeechLanguage, conversations }) : null;
+      const mathPicture = !localReply && !isLlmX && !childBoundary && !safety.deterministicEscalation ? await mathPictureForConversation(userText, { pack, session, language: preferredSpeechLanguage, conversations }) : null;
       const mathTurn = mathPicture?.answeredBy === 'core' ? mathPicture : null;
-      const pictureRequest = !isLlmX && !consult && !entry.workId && !entry.attachments.length && familyPictureIntent.explicitCreation({ session,
+      const pictureRequest = !localReply && !isLlmX && !consult && !entry.workId && !entry.attachments.length && familyPictureIntent.explicitCreation({ session,
         backend: conversationBackend(session.backend, conversationEnv), channel: req.body?.channel, turnId: clientTurnId, safety, text: userText, available: executeConversation.familyPrimaryConfigured });
       entry.familyPage = !pictureRequest && !isLlmX && (pack.id === VOIX_FAMILY_PACK_ID || navigation) ? await familyPages.forTurn(userText, pagesFor(pack), conversations, session, { companion: pack.id === VOIX_FAMILY_PACK_ID, navigation }) : null;
       let backend, picture = false, replyText, sceneProposal = null, display = [];
@@ -234,8 +234,8 @@ function createPersonaTurnHandler({
         replyText = escalationReply(pack, safety);
       } else if (childBoundary || mathTurn) { // #131: the picture first, then Nestor's exact answer without waiting for inference.
         replyText = childBoundary || mathTurn.reply; if (mathTurn) event('scene', { scene: mathTurn.scene });
-      } else if (localPipeline) {
-        ({ text: replyText, metadata, continuity, tools: toolEvidence } = await require('./pipeline-turn-facts').statusReply(userText, spokenReplyLanguage('', userText), abort.signal));
+      } else if (localReply) {
+        ({ text: replyText, metadata, continuity, tools: toolEvidence } = await localReply(preferredSpeechLanguage, timer => event('timer', { timer })));
         if (!sceneEnabled) event('delta', { delta: replyText });
         event('tools', { evidence: toolEvidence });
       } else if (entry.familyPage?.standalone) {
@@ -608,7 +608,7 @@ function createPersonaTurnHandler({
         if (routeTier === 'deterministic') await conversationWorks.handled(entry.workId);
         await conversationWorks.guardianSettled(entry.workId, 'completed', metadata.guardianDisposition);
       }
-      if (!picture && !relayStopped && !entry.ephemeral && !entry.workId && !isLlmX && session.backend !== 'hermes' && (!preferencesFor || (await preferencesFor(pack.childSafe).read()).values.backgroundReview)) brain.schedule({ session, pack, traceId });
+      if (!picture && !relayStopped && !entry.ephemeral && !entry.workId && !isLlmX && !localReply && session.backend !== 'hermes' && (!preferencesFor || (await preferencesFor(pack.childSafe).read()).values.backgroundReview)) brain.schedule({ session, pack, traceId });
       entry.replyText = replyText;
       // The conversation's agent hears about a member's answer once, on its next turn.
       if (member) await conversations.updateSession({ sessionId: session.sessionId },

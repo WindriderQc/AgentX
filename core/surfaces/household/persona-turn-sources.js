@@ -3,8 +3,10 @@
 const { protectedSourcesLocalOnly, requireProtectedBackend, sourceTransferError } = require('../../src/services/conversations/protectedSources');
 const { matchesSession } = require('./llmx-conversation');
 const { requestsPipelineStatus } = require('./native-pipeline-policy');
+const { prepareTimerReply } = require('./personal-kitchen-timer');
+const { spokenReplyLanguage } = require('./persona-prompt');
 
-function qualifyTurnSources(session, text, { env, inputOnly, consult, isLlmX, attachmentIds }) {
+function qualifyTurnSources(session, text, { env, inputOnly, consult, isLlmX, attachmentIds, entry, kitchenTimer }) {
   if (protectedSourcesLocalOnly(env)) {
     const previous = session.hermesRuntime ? 'hermes' : session.agentSessionKey ? 'openclaw' : 'agentx';
     requireProtectedBackend(session.backend || previous, env);
@@ -14,7 +16,8 @@ function qualifyTurnSources(session, text, { env, inputOnly, consult, isLlmX, at
   const localPipeline = isLlmX && !consult && !attachmentIds?.length
     && matchesSession(session) && requestsPipelineStatus(text);
   if (inputOnly && (consult || attachmentIds?.length || (isLlmX && !localPipeline))) throw sourceTransferError();
-  return localPipeline;
+  if (localPipeline) return () => require('./pipeline-turn-facts').statusReply(text, spokenReplyLanguage('', text), entry.abort.signal);
+  return kitchenTimer && !attachmentIds?.length ? prepareTimerReply(text, session, entry, kitchenTimer) : null;
 }
 
 module.exports = { qualifyTurnSources };

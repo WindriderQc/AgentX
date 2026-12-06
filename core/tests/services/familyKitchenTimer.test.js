@@ -3,6 +3,8 @@
 const mongoose = require('mongoose');
 const { createFamilyKitchenTimer } = require('../../src/services/familyKitchenTimer');
 
+beforeEach(() => mongoose.connection.collection('household_kitchen_timers').deleteMany({}));
+
 test('a real Core Mongo store has one winner across concurrent starts and across expiry claims', async () => {
   let time = 1_000_000;
   const now = () => time;
@@ -47,6 +49,22 @@ test('Core adds time once across concurrent retries and keeps the same timer and
   expect(await timer.claimAlert(active.id)).toEqual({ claimed: false });
 });
 
+test('the starting surface gets the first claim and the other surface can take over', async () => {
+  let time = 5_000_000;
+  const timer = createFamilyKitchenTimer({ mongoose, now: () => time });
+  const personallyStarted = await timer.perform({ action: 'start', seconds: 60 }, { requestId: 'personal-start', surface: 'personal' });
+  const { id, endsAt } = personallyStarted.timer;
+  expect(personallyStarted.timer.alertPriority).toEqual({ surface: 'personal', until: endsAt + 5000 });
+  time = endsAt;
+  expect(await timer.claimAlert(id, 'family')).toEqual({ claimed: false });
+  expect(await timer.claimAlert(id, 'personal')).toEqual({ claimed: true });
+  expect(await timer.claimAlert(id, 'family')).toEqual({ claimed: false });
+  const next = await timer.perform({ action: 'start', seconds: 10 }, { requestId: 'family-start' });
+  time = next.timer.alertPriority.until;
+  const claims = await Promise.all([timer.claimAlert(next.timer.id, 'personal'), timer.claimAlert(next.timer.id, 'family')]);
+  expect(claims.filter(claim => claim.claimed)).toHaveLength(1);
+});
+
 test('a replacement timer is untouched by replayed Core mutations', async () => {
   let time = 3_000_000;
   const timer = createFamilyKitchenTimer({ mongoose, now: () => time });
@@ -69,7 +87,8 @@ test('a replacement timer is untouched by replayed Core mutations', async () => 
 
 
 test('existing active timer rows without revision keep their deadline through the upgrade', async () => {
-  const now = 4_000_000, id = '00000000-0000-4000-8000-000000000001';
+  let now = 4_000_000;
+  const id = '00000000-0000-4000-8000-000000000001';
   await mongoose.connection.collection('household_kitchen_timers').replaceOne({ _id: 'family' }, {
     _id: 'family', timerId: id, endsAt: now + 60_000, durationSeconds: 60, cancelledAt: null, alertClaimedAt: null
   }, { upsert: true });
@@ -77,4 +96,6 @@ test('existing active timer rows without revision keep their deadline through th
   expect(await timer.read()).toMatchObject({ id, endsAt: now + 60_000 });
   const extended = await timer.perform({ action: 'extend', seconds: 15 }, { requestId: 'first-on-upgrade' });
   expect(extended).toMatchObject({ outcome: 'extended', timer: { id, endsAt: now + 75_000 } });
+  now = extended.timer.endsAt;
+  expect(await timer.claimAlert(id, 'personal')).toEqual({ claimed: true });
 });

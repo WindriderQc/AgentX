@@ -1,13 +1,18 @@
-# Famille kitchen timer
+# Shared kitchen timer
 
 Start, check, extend or cancel the shared kitchen timer by talking to or typing
 to Nestor Famille. Nestor interprets the current conversation and calls the
 scoped Core tool, rather than matching a list of commands. A question like
 “Combien il reste?” can be about the timer or a different subject. Gardien does
 not have timer write access. Nestor reports only what Core confirms. Eligible
-Famille turns use the existing tool-capable conversation lane; the older
-tool-free spoken selector cannot execute this action. The personal voice lane
-is unchanged.
+Famille turns use the existing tool-capable conversation lane.
+
+The same timer is visible in Super Dad. Say or type a standalone command that
+names the timer, such as “Pars une minuterie de cinq minutes”, “Combien il
+reste sur la minuterie?”, “Ajoute trente secondes à la minuterie” or “Annule
+la minuterie”. Core handles these commands and returns the confirmed result to
+the personal conversation. They work with any of Super Dad's conversation
+engines, including Hermes.
 
 Core owns one timer. A second start does not overwrite it. Start duration is
 one second to 24 hours; adding time updates the existing timer and cannot put
@@ -19,8 +24,10 @@ not restart the countdown. There is no second timer store or separate worker.
 
 At expiry, a visible browser that can play audio can claim the alert from Core
 within one minute. The browser plays three short beeps over about one second,
-including during Nestor's reply. Core records the claim atomically before
-playback. Reloads and multiple tabs cannot duplicate the alert. If the
+including during Nestor's reply. The interface that started the timer has the
+first five seconds to play it. After that, a visible browser in the other
+interface can claim it. Core records one claim atomically before playback.
+Reloads and multiple tabs cannot duplicate the alert. If the
 browser is closed, offline, blocked from playing sound, or loses the claim
 response, an audible alert is not guaranteed. An expired timer stays visible
 when the panel reconnects, without a late alert after that minute. Browser
@@ -37,5 +44,6 @@ node core/tests/browser/nestorFamilyKitchenTimerJourney.cjs
 
 For the browser fixture, make Playwright/Chromium available; use
 `AGENTX_PLAYWRIGHT_MODULE` and `AGENTX_BROWSER_EXECUTABLE` if installed in
-non-default locations. The fixture uses the actual Famille page, an isolated
-clock/store and simulated speech. Chromium renders the alert waveform offline.
+non-default locations. The fixture uses the actual Famille and Super Dad pages,
+an isolated Core clock and store, and simulated speech. Chromium renders the
+alert waveform offline.

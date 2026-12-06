@@ -2,7 +2,7 @@
 (function () {
   'use strict';
   const ROOT = '/api/family/kitchen-timer';
-  function mount({ host, api, getLanguage }) {
+  function mount({ host, api, getLanguage, surface = 'family' }) {
     const panel = document.createElement('aside');
     panel.className = 'family-kitchen-timer';
     panel.hidden = true;
@@ -58,12 +58,14 @@
       oscillator.stop(first + 2 * spacing + duration);
     }
     async function alertOnce() {
+      const priority = timer.alertPriority;
+      if (priority && priority.surface !== surface && timer.serverNow < priority.until) return;
       if (alerting || !ready() || document.hidden || timer.alertClaimed
         || timer.serverNow - timer.endsAt > 60_000 || lastAlertAttempt === timer.id) return;
       alerting = true;
       const id = timer.id;
       try {
-        const { claimed } = await api(ROOT + '/alert', { method: 'POST', body: JSON.stringify({ id }) });
+        const { claimed } = await api(ROOT + '/alert', { method: 'POST', body: JSON.stringify({ id, surface }) });
         lastAlertAttempt = id;
         if (claimed && alive() && timer.id === id && ready()) ring();
       } catch { /* Never ring unless Core confirmed the one-time claim. */ }
