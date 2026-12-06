@@ -542,7 +542,7 @@ app.get('/playground', (req, res) => {
       '<link rel="stylesheet" href="/css/cockpit-help.css">',
       demo ? '<link rel="stylesheet" href="/css/demo-profile.css">' : '',
       '<link rel="stylesheet" href="/css/chat-experience.css">',
-      demo ? '' : '<link rel="stylesheet" href="/css/voice-workshop.css?v=2">'
+      demo ? '' : '<link rel="stylesheet" href="/css/voice-workshop.css?v=3">'
     ].join('\n'),
     footerJs: [
       '<script src="/vendor/marked/18.0.11/marked.umd.js"></script>',
