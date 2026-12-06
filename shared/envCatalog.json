@@ -3242,6 +3242,16 @@
       "secret": false,
       "description": "Interval of profiler projection recovery. Unset: a built-in default."
     },
+    "PROFILER_VOICE_PROMPT_TOKENS": {
+      "services": [
+        "benchmark"
+      ],
+      "forwarded": false,
+      "default": null,
+      "category": "benchmark",
+      "secret": false,
+      "description": "Comma-separated prompt sizes in tokens for the Full profile voice probe. Unset: 4096, 8192, 16384, 24576."
+    },
     "PROMPT_ANALYSIS_MODEL": {
       "services": [
         "core"
