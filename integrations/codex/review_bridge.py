@@ -3,6 +3,7 @@
 import argparse
 from contextlib import closing
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -95,8 +96,26 @@ def atomic_write(path, value):
         os.fsync(handle.fileno())
     try:
         os.replace(temp, path)
+        fd = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
     finally:
         temp.unlink(missing_ok=True)
+
+
+def prompt_digest(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def has_original_prompt(turn, digest):
+    return any(
+        item.get("type") == "userMessage" and len(item.get("content", [])) == 1
+        and item["content"][0].get("type") == "text"
+        and prompt_digest(item["content"][0]["text"]) == digest
+        for item in turn.get("items", [])
+    )
 
 
 def review_prompt(repository, number, head, diff):
@@ -127,12 +146,14 @@ class ReviewBridge:
         if thread.get("name"):
             answer["title"] = thread["name"]
         turns = thread.get("turns", [])
-        # This dedicated chat initially has exactly one turn. If its start acknowledgement
-        # was lost, read the original work without submitting a replacement.
         if row.get("turnId"):
             turn = next((t for t in turns if t.get("id") == row["turnId"]), None)
+        elif row["state"] == "starting_turn" and row.get("promptSha256"):
+            # The operator may have interacted with the chat since a lost start response.
+            matches = [t for t in turns if has_original_prompt(t, row["promptSha256"])]
+            turn = matches[0] if len(matches) == 1 else None
         else:
-            turn = turns[0] if len(turns) == 1 and row["state"] == "starting_turn" else None
+            turn = None
         if not turn:
             return answer
         if not row.get("turnId"):
@@ -214,13 +235,13 @@ class ReviewBridge:
                 title = None
             if queue_get(self.args.core, request_id, dispatch).get("admitted") is not True:
                 raise Unavailable("The start window closed after Codex created the chat.")
-            row["state"] = "starting_turn"
+            prompt = review_prompt(self.args.repository, number, head, diff)
+            row.update(state="starting_turn", promptSha256=prompt_digest(prompt))
             atomic_write(record, row)
             result = client.rpc("turn/start", {"threadId": thread["id"], "approvalPolicy": "never",
                 "permissions": PERMISSIONS, "environments": [], "disabledPluginIds": list(plugins),
                 "clientUserMessageId": request_id,
-                "input": [{"type": "text", "text": review_prompt(self.args.repository, number, head, diff),
-                           "text_elements": []}]})
+                "input": [{"type": "text", "text": prompt, "text_elements": []}]})
             row.update(turnId=result["turn"]["id"], state=result["turn"]["status"])
             atomic_write(record, row)
             return {"requestId": request_id, "threadId": row["threadId"], "turnId": row["turnId"],

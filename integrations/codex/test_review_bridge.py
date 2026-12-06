@@ -33,7 +33,8 @@ class NativeCodex:
         if method == "thread/name/set":
             return {}
         if method == "turn/start":
-            turn = {"id": "original-turn", "status": "inProgress", "items": []}
+            turn = {"id": "original-turn", "status": "inProgress", "items": [
+                {"type": "userMessage", "content": params["input"]}]}
             self.turns.append(turn)
             if self.lose_turn_ack:
                 raise TimeoutError
@@ -97,12 +98,18 @@ class TestReviewBridge(unittest.TestCase):
         self.native.lose_turn_ack = True
         with self.assertRaises(TimeoutError):
             self.bridge.run("start", REQUEST)
+        original = self.native.turns.pop()
+        self.native.turns.append({"id": "later-turn", "status": "completed", "items": [
+            {"type": "userMessage", "content": [{"type": "text", "text": "another conversation"}]},
+            {"type": "agentMessage", "text": "private response"}]})
+        self.assertNotIn("review", self.bridge.run("status", REQUEST))
+        self.native.turns.insert(0, original)
         status = self.bridge.run("status", REQUEST)
         self.assertEqual(status["turnId"], "original-turn")
         record = json.loads((Path(self.state) / f"{REQUEST}.json").read_text())
         self.assertEqual(record["turnId"], "original-turn")
         self.bridge.run("start", REQUEST)
-        self.assertEqual(len(self.native.turns), 1)
+        self.assertEqual([method for method, _ in self.native.calls].count("turn/start"), 1)
 
     def test_public_diff_refuses_private_head_or_head_change(self):
         public = {"base": {"repo": {"full_name": REPO, "visibility": "public"}},
