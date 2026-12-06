@@ -56,8 +56,11 @@ The personal conversation and its full-screen avatar offer an **Agent** menu.
 Selecting a specialist opens a separate native conversation through OpenClaw.
 Selecting Nestor again resumes his previous retained conversation when it was
 open in this tab. The menu is available between turns and preserves unsent
-drafts. Agent Ops offers a **Cloud** avatar style whose light responds to
-playback. It takes its tint from the selected personality.
+drafts. With the microphone open, “Nestor, passe-moi Secrétaire” and
+“Bonne nuit, Secrétaire” use the same handoff and return path. The browser
+handles complete commands locally, using the names in the Agent menu.
+Agent Ops offers a **Cloud** avatar style whose light responds to playback.
+It takes its tint from the selected personality.
 
 Each Household turn distinguishes:
 

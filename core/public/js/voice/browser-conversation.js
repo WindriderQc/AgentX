@@ -224,7 +224,7 @@
     show(state, detail = '') { this.state = state; this.changed(state, detail); }
     current(epoch) { return epoch === this.epoch && !this.abort.signal.aborted; }
     owns(turn) { return this.current(turn.epoch) && this.activeTurn === turn && !turn.interrupted; }
-    async start(selection, { automatic = false, inputDeviceId, deviceRecovery } = {}) {
+    async start(selection, { automatic = false, inputDeviceId, deviceRecovery, wakeOnStart = false } = {}) {
       if (this.state === 'reviewing') {
         if (!automatic) this.io.microphoneIntent?.(true);
         if (this.recovery) { this.recovery.cancelRecognition(); this.recovery.failures = 0; }
@@ -253,6 +253,7 @@
         if (!this.current(epoch)) return;
         this.session = session; this.selection = selection;
         this.wake.arm();
+        if (wakeOnStart && selection.wakeWord) this.wake.extend();
         this.warmRecognition(); // the greeting leaves it time to finish before the first utterance
         clearTimeout(timeout);
         if (fresh && this.io.greet) await this.greet(epoch);
@@ -567,7 +568,7 @@
       const lifetimeSignal = this.abort.signal;
       const excerptId = this.audio.reviewStatus?.().id;
       this.audio.recordTranscription?.(excerptId, 'pending', '', { turnId: turn.id, bytes: blob.size });
-      let transcribed = false, captureOutcome = 'failed';
+      let transcribed = false, captureOutcome = 'failed', afterListening;
       const cancel = () => { turn.request.abort(); turn.speech.abort(); this.releaseCandidate(turn); };
       lifetimeSignal.addEventListener('abort', cancel, { once: true });
       try {
@@ -596,8 +597,8 @@
             captureBytes: blob.size, recognitionMode: offered ? early.progressive ? 'progressive' : 'early' : 'complete' });
         if (!stopControl && isSubtitleArtifact(text)) { text = ''; captureOutcome = 'subtitle_artifact'; }
         if (previous?.candidate && !stopControl && isSpokenEcho(text, previous.spoken)) { text = ''; captureOutcome = 'echo'; }
-        // A surface may act on a short command itself (a screen command): no model
-        // turn, and a reply under way goes on. On standby it must name Nestor.
+        // A local command stays on this surface. Only commands that change the
+        // conversation settle the current reply before running.
         const local = !stopControl && text.trim()
           ? this.io.localControl?.(text, { followup: !this.selection.wakeWord || wakeFollowup }) : null;
         if (local) {
@@ -605,7 +606,7 @@
           if (local.addressed && this.selection.wakeWord) this.wake.extend();
         }
         if (previous?.candidate && this.owns(previous)) {
-          if (local || (!text.trim() && !stopControl)) { this.resumeCandidate(previous); return; }
+          if ((local && !local.afterListening) || (!text.trim() && !stopControl)) { this.resumeCandidate(previous); return; }
           this.interrupt(previous, { stop: stopControl || isStopControl(text) });
           this.releaseCandidate(previous);
         }
@@ -620,11 +621,12 @@
           // before wake acknowledgement. Never start a model turn to say
           // speech has stopped. A correction/question still runs below.
           this.activeTurn = null; this.turnPending = false;
-          this.listen(epoch);
+          this.listen(epoch, local?.status);
           if (local?.action === 'wake') {
             this.wake.record('separate', capture.speechOnsetAt);
             this.acknowledgeWake(epoch);
           } else this.wake.take();
+          afterListening = local?.afterListening;
           return;
         }
         if (text.trim() && (this.selection.wakeWord || (this.io.wakeReply && WakeWindow.standalone(text)))) {
@@ -666,6 +668,7 @@
         lifetimeSignal.removeEventListener('abort', cancel);
         if (!overReply) this.io.transcriptionEnded?.(turn.id, { outcome: lifetimeSignal.aborted ? 'cancelled' : captureOutcome });
         this.reportTimeline(turn); // a turn that ended before any reply audio
+        if (afterListening && this.current(epoch)) await afterListening();
       }
     }
     // A surface receives the scheduling snapshot and subsequent changed terminal evidence:
