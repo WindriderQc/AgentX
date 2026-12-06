@@ -1,6 +1,6 @@
 (() => {
   'use strict';
-  window.PhotoLibraryDetail = { create({ $, el, image, decide, rows }) {
+  window.PhotoLibraryDetail = { create({ $, el, image, decide, rows, folderAction }) {
     const dialog = $('photo-detail');
     let selected, configuration, opener, dirty = false, saving = false, mode = 'single';
     const describe = row => (row.review?.approved ? row.review.description : row.proposal.description) || 'Image analysée';
@@ -95,6 +95,18 @@
         if (value) data.append(el('dt', name), el('dd', value));
       }
       facts.append(data);
+      if (row.source?.runId && typeof folderAction === 'function') {
+        const hide = el('button', 'Exclure ce dossier'); hide.type = 'button';
+        hide.addEventListener('click', async () => {
+          if (!discard()) return;
+          hide.disabled = true; saving = true;
+          try {
+            if (await folderAction(row)) { saving = false; dirty = false; close(); }
+          } catch (error) { feedback.textContent = error.message; }
+          finally { hide.disabled = false; saving = false; }
+        });
+        facts.append(hide);
+      }
       if (row.source?.runId) { const link = el('a', 'Retrouver l’import et ses repères de tri ↗'); link.href = '/diskx/phone?run='+encodeURIComponent(row.source.runId)+'#library'; facts.append(link); }
       copy.append(facts); actions(); $('detail-body').scrollTop = 0;
     }

@@ -25,6 +25,10 @@
   </section>
   <section id="collection" class="global-library" aria-labelledby="collection-title">
     <div class="collection-heading"><div><p class="eyebrow">LA PHOTOTHÈQUE</p><h2 id="collection-title" tabindex="-1">Tous tes imports, une seule collection.</h2></div><button id="refresh-library">Actualiser</button></div>
+    <details id="excluded-folders"><summary>Dossiers exclus</summary>
+      <p>Rétablir un dossier le rend à nouveau visible. Tes choix du cadre et tes originaux ne changent pas.</p>
+      <p id="excluded-folder-status" role="status"></p><ul id="excluded-folder-list"></ul>
+    </details>
     <div id="library-tabs" class="library-tabs" role="group" aria-label="Voir les images">
       <button data-filter="all" aria-pressed="true">Toutes analysées <span data-count="total">—</span></button>
       <button data-filter="suggested" aria-pressed="false">Suggestions Cadre <span data-count="suggested">—</span></button>

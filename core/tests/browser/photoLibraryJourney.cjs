@@ -13,13 +13,16 @@ const { query } = require('../../src/services/photos/photoLibraryBrowse');
     metadata: { type: 'IMAGE', exif: { city: 'Ville de démonstration', dateTimeOriginal: '2026-01-02T12:00:00Z' } },
     review: { revision: 0, approved: false }, frame: { revision: 0, selected: false },
   }));
+  const folder = {group:'a'.repeat(64),label:'Exemple/Cache',count:1,frameCount:0};
+  rows[0].source = {runId:'synthetic-run',relativePath:'opaque/cache/image.jpg'};
+  let folderHidden = false;
   let effects = 0, lose = true, unavailable = false;
   const paused = { paused: true, revision: 5, inFlight: [] };
   function library(input) {
     const q=query(input);
     const eligible=r=>r.proposal.frameSuitability==='oui'&&!r.proposal.privacyReview&&!r.frame.selected&&!r.frame.revision;
     const groupId=r=>[rows[60].sha256,rows[61].sha256].includes(r.sha256)?rows[60].sha256:r.sha256;
-    const matches = rows.filter(r => (!input.search || r.proposal.description.toLowerCase().includes(input.search.toLowerCase()))
+    const matches = rows.filter(r => (!folderHidden || r !== rows[0] || input.filter === 'frame') && (!input.search || r.proposal.description.toLowerCase().includes(input.search.toLowerCase()))
       && (!input.quality || input.quality === 'all' || r.proposal.quality === input.quality)
       && (!q.group || groupId(r)===q.group)
       && (!input.filter || input.filter === 'all' || input.filter === 'suggested' && eligible(r)
@@ -37,6 +40,10 @@ const { query } = require('../../src/services/photos/photoLibraryBrowse');
       results: structuredClone(visible.slice(input.offset || 0, (input.offset || 0)+(input.limit || 60))) };
   }
   const processing = {
+    folders:async()=>folderHidden?[folder]:[],
+    folderPreview:async input=>{assert.equal(input.sha256,rows[0].sha256);return folder;},
+    folderHide:async input=>{assert.deepEqual(input.expected,{group:folder.group,count:1,frameCount:0});folderHidden=true;return folder;},
+    folderRestore:async input=>{assert.equal(input.group,folder.group);folderHidden=false;return {restored:true};},
     status: () => ({ configured: true }), control: async () => paused,
     library: async input => { calls.push(input); if (unavailable) throw Error('Fixture offline'); return library(input); },
     frame: async input => {
@@ -125,6 +132,21 @@ const { query } = require('../../src/services/photos/photoLibraryBrowse');
     await page.locator('.photo-open').first().click();
     assert.equal(await page.locator('#photo-detail').evaluate(d=>d.scrollWidth<=d.clientWidth+1),true);
     await page.locator('#detail-close').click();
+    await page.locator('.global-photo[data-sha256="'+rows[0].sha256+'"] .photo-open').click();
+    await page.locator('#photo-detail summary').filter({hasText:'Métadonnées et origine'}).click();
+    let pendingDialog = page.waitForEvent('dialog');
+    await page.getByRole('button',{name:'Exclure ce dossier',exact:true}).click();
+    const cancelled = await pendingDialog;
+    assert.match(cancelled.message(),/Exemple\/Cache/); await cancelled.dismiss();
+    assert.equal(folderHidden,false);
+    pendingDialog = page.waitForEvent('dialog');
+    await page.getByRole('button',{name:'Exclure ce dossier',exact:true}).click();
+    await (await pendingDialog).accept();
+    await page.locator('#library-feedback').filter({hasText:'Dossier exclu'}).waitFor();
+    assert.equal(await page.locator('.global-photo[data-sha256="'+rows[0].sha256+'"]').count(),0);
+    await page.locator('#excluded-folders summary').click();
+    await page.getByRole('button',{name:'Rétablir Exemple/Cache',exact:true}).click();
+    await page.locator('.global-photo[data-sha256="'+rows[0].sha256+'"]').waitFor();
     assert.deepEqual(errors,[]); assert(calls.every(x=>['library','frame','review'].includes(x.op)));
     console.log(JSON.stringify({passed:true,globalPagination:true,crossPageComparison:true,gridFrameChoice:true,reversibleSimilarGroups:true,lostDecisionReconciled:true,desktopMobile:true,pausePreserved:true,modelOrPhoneCalls:0}));
   } finally { await browser.close(); await new Promise(resolve=>server.close(resolve)); }

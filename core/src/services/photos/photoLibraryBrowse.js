@@ -5,6 +5,7 @@ const Decisions = require('../../../models/PhotoProcessingDecision');
 const Similarity = require('../../../models/PhotoLibrarySimilarity');
 const suggestions = require('./photoFrameSuggestions');
 const { loadExcludedGalleryContent } = require('./photoLibrarySourceExclusions');
+const { groupPatterns } = require('./photoFolderVisibility');
 const { fail } = require('./importFiles');
 const FILTERS = {
   all: {}, suggested: { _suggestion: 'suggested' },
@@ -50,7 +51,7 @@ function similarityFields(index) {
   return { _indexed: { $gte: [position, 0] },
     _group: { $cond: [{ $gte: [position, 0] }, { $arrayElemAt: [{ $literal: groups }, position] }, { $concat: ['single:', '$_id'] }] } };
 }
-function createPhotoLibraryBrowse({ config, control, cards = Cards, decisions = Decisions, similarity = Similarity, excludedContent = loadExcludedGalleryContent } = {}) {
+function createPhotoLibraryBrowse({ config, control, cards = Cards, decisions = Decisions, similarity = Similarity, excludedContent = loadExcludedGalleryContent, hiddenGroups = async () => [] } = {}) {
   return async function browse(input) {
     const q = query(input), fixed = config(), state = await control.status();
     const empty = { total: 0, suggested: 0, frame: 0, review: 0, reviewed: 0, privacy: 0 };
@@ -61,7 +62,13 @@ function createPhotoLibraryBrowse({ config, control, cards = Cards, decisions = 
     const excluded = excludedContent();
     // Retain explicit frame membership and unfinished choices, but do not
     // surface these imports in general browsing, review or recommendations.
-    const relevant = excluded.length ? { _id: { $nin: excluded } } : {};
+    const groups = await hiddenGroups(fixed.libraryId);
+    const relevant = { ...(excluded.length ? { _id: { $nin: excluded } } : {}),
+      ...(groups.length ? { 'projection.relativePath': { $nin: groupPatterns(groups) } } : {}) };
+    const visible = { $and: [
+      excluded.length ? { $not: [{ $in: ['$_id', { $literal: excluded }] }] } : true,
+      groups.length ? { $not: [{ $in: [{ $arrayElemAt: [{ $split: [{ $ifNull: ['$projection.relativePath', ''] }, '/'] }, 1] }, { $literal: groups }] }] } : true,
+    ] };
     const sourceMatch = q.filter === 'frame' ? {} : relevant;
     const index = await similarity.findById(fixed.libraryId).lean();
     const grouped = q.similarity === 'grouped' && !q.group;
@@ -70,7 +77,7 @@ function createPhotoLibraryBrowse({ config, control, cards = Cards, decisions = 
     const [result] = await cards.aggregate([
       { $match: base },
       { $project: { ...fields, createdAt: 1 } },
-      { $addFields: { _suggestion: suggestions.reason, _visible: excluded.length ? { $not: [{ $in: ['$_id', { $literal: excluded }] }] } : true, ...similarityFields(index) } },
+      { $addFields: { _suggestion: suggestions.reason, _visible: visible, ...similarityFields(index) } },
       { $facet: {
         summary: [{ $group: { _id: null, total: countIf('$_visible'),
           suggested: countIf({ $and: ['$_visible', { $eq: ['$_suggestion', 'suggested'] }] }),
