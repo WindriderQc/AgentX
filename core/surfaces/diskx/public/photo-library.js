@@ -85,7 +85,7 @@
     copy.append(el('p', [date, exif.city || exif.country, 'Qualité '+row.proposal.quality].filter(Boolean).join(' · '), 'photo-meta'));
     const actions = el('div', undefined, 'photo-actions'), read = el('button', 'Ouvrir la fiche'), compare = el('button', 'Comparer', 'compare-photo');
     read.addEventListener('click', () => detail.open(row, read)); compare.addEventListener('click', () => toggle(row));
-    const frame = el('button', row.pendingIntent?.kind === 'frame' ? 'Reprendre mon choix Cadre' : row.frame?.selected ? 'Retirer du Cadre' : 'Ajouter au Cadre', 'frame-choice primary');
+    const frame = el('button', row.pendingIntent?.kind === 'frame' ? (row.pendingIntent.value?.selected === false ? 'Réessayer le retrait' : 'Réessayer l’ajout') : row.frame?.selected ? 'Retirer du Cadre' : 'Ajouter au Cadre', 'frame-choice primary');
     frame.disabled = saving.has(row.sha256) || !result?.frameEnabled || Boolean(row.pendingDecision && row.pendingIntent?.kind !== 'frame');
     frame.addEventListener('click', () => quickFrame(row, !row.frame?.selected));
     const frameActions = el('div', undefined, 'frame-actions'); frameActions.append(frame);
