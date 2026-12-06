@@ -256,6 +256,11 @@ function createHermesTransport({ env = process.env, fetchImpl = globalThis.fetch
     try { return await run(request); }
     finally { if (active.get(id) === request) active.delete(id); }
   };
+  // /v1/models advertises the assistant name. The native picker reports the configured model.
+  transport.configuredModel = async signal => {
+    const profile = await json('/api/model/options', { signal });
+    return typeof profile.model === 'string' ? profile.model.trim() : '';
+  };
   transport.occupation = async request => {
     if (request.pack?.childSafe || request.session.packId !== 'personal_operator'
         || request.session.scopeId !== 'personal' || request.session.llmx) return null;

@@ -46,7 +46,7 @@ function familyConversationBackend(env = process.env) {
 // These are transports, not two agent loops. OpenClaw runs its native agent;
 // AgentX runs the existing routed inference contract. A started turn is never
 // replayed through the other transport, including after an ambiguous failure.
-function createConversationExecutor({ agentClient, inference, consumerContract, env = process.env, personalRecaps = null, conversations, hermesClient, recordRuntimeUsage, screenPages }) {
+function createConversationExecutor({ agentClient, inference, routing, consumerContract, env = process.env, personalRecaps = null, conversations, hermesClient, recordRuntimeUsage, screenPages }) {
   const hermes = hermesClient || createHermesTransport({ env,
     recordUsage: recordRuntimeUsage || (receipt => require('../../src/services/runtimeUsageService').ingestRuntimeUsage(receipt)),
     archive: conversations ? async (session, state) => {
@@ -99,8 +99,10 @@ function createConversationExecutor({ agentClient, inference, consumerContract, 
         const { session, backend, pack, channel, turnId, model, signal, streaming,
           onStarted, onSettled, onTerminalFailure, onActivity, onDelta, onRelayProgress, onWaiting } = request;
         // Core can answer this bounded read in the owner transcript before native submission.
-        if (backend === 'hermes' && session.scopeId === 'personal' && session.packId === 'personal_operator') {
-          const reply = await require('./pipeline-turn-facts').statusReply(text, request.speechLanguage, signal);
+        if (backend === 'hermes' && session.scopeId === 'personal' && session.packId === 'personal_operator'
+            && !pack?.childSafe && !session.llmx) {
+          const reply = await require('./pipeline-turn-facts').statusReply(text, request.speechLanguage, signal)
+            || await require('./model-turn-facts').modelReply(text, request.speechLanguage, signal, hermes, routing);
           if (reply) return reply;
         }
         // Rebuild from trusted routing/streaming fields. Do not inherit any source
