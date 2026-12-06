@@ -82,6 +82,39 @@ test('Pipeline status reports a failed Core read without sending the request to 
   assert.equal(aggregate.mock.callCount(), 1);
 });
 
+for (const backend of ['agentx', 'openclaw']) {
+  test(`personal LLMx speaks the direct Pipeline read with the ${backend} backend`, async t => {
+    const aggregate = t.mock.method(PipelineTask, 'aggregate', async () => [{ _id: 'queued', count: 4 }]);
+    const j = harness({ packId: pack.id, backend, conversationEnv: env, validClientTurnId: () => true });
+    Object.assign(j.session, { llmx: { schemaVersion: 1 } });
+    const events = [];
+    const res = {
+      on() {}, removeListener() {}, status() { return this; }, set() { this.headersSent = true; return this; },
+      write(line) { events.push(JSON.parse(line)); }, end() { this.writableEnded = true; }
+    };
+    const request = { llmx: { profile: 'personal' }, params: { sessionId: j.session.sessionId },
+      body: { text: 'Quel est le statut du pipeline ?', channel: 'voice', stream: true, turnId: 'llmx-pipeline-fixture' } };
+    await j.handle(request, res, 'private');
+    const result = events.find(event => event.type === 'done')?.data;
+    assert.equal(result?.routing.source, 'core/pipeline-status', res.failure && JSON.stringify(res.failure));
+    assert.equal(result.tools.receipts[0].status, 'completed');
+    assert.match(result.reply.text, /4 en file/);
+    assert.deepEqual(events.filter(event => event.type === 'delta').map(event => event.delta), [result.reply.text]);
+    assert.equal(j.turns[0].source, 'graphysx-llmx');
+    assert.equal(j.turns[0].channel, 'voice');
+    assert.deepEqual(j.sent, []);
+    assert.equal(aggregate.mock.callCount(), 1);
+
+    if (backend === 'openclaw') {
+      const denied = { on() {}, removeListener() {} };
+      await j.handle({ ...request, body: { ...request.body, text: 'Dessine un cube.' } }, denied, 'private');
+      assert.equal(denied.failure?.code, blocked);
+      assert.deepEqual(j.sent, []);
+      assert.equal(aggregate.mock.callCount(), 1);
+    }
+  });
+}
+
 for (const retained of [false, true]) {
   test('only the current human text reaches the Hermes wire for a ' + (retained ? 'retained' : 'new') + ' household conversation', async () => {
     const calls = [], reads = [];

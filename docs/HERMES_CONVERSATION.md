@@ -14,7 +14,8 @@ reconciliation. Stored user preferences are preserved.
 
 For a stand-alone engineering Pipeline status request in a personal Hermes
 conversation, Core posts the four active-status counts directly in the local
-conversation. The request and result stay in Core.
+conversation. Personal LLMx uses the same response. The request and result
+stay in Core.
 
 For a direct question about the configured model, Core reads the personal
 Hermes profile's model selection and resolves local aliases against the active
@@ -106,7 +107,9 @@ on every turn. Selected notes and reference material remain user-context data.
 
 Public text deltas and content-free tool activity are translated into the
 existing conversation stream. Internal reasoning and raw tool arguments/results
-are excluded. The terminal native receipt supplies the actual model/provider
+are excluded. Core separates confirmed commentary from the next phase in the
+text and speech stream, including answers supplied by the terminal receipt.
+The terminal native receipt supplies the actual model/provider
 and usage, including fallback; a configured model label alone is insufficient.
 Content-free tool-completion receipts are journaled before consuming the next
 event. Duplicate turns and archived recovered replies retain those receipts,
