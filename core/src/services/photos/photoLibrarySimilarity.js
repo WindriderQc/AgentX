@@ -34,20 +34,36 @@ function distanceWithin(a,b,max) {
   while (xor) { if (++count>max) return false; xor &= xor-1n; }
   return true;
 }
-function near(a,b) {
-  if (a.variance<100 || b.variance<100 || Math.abs(Math.log(a.aspect/b.aspect))>0.025) return false;
+function near(a,b,relaxed=false) {
+  if (a.variance<100 || b.variance<100 || Math.abs(Math.log(a.aspect/b.aspect))>(relaxed ? 0.06 : 0.025)) return false;
   let difference=0;
   for (let i=0; i<48; i++) difference+=Math.abs(a.colour[i]-b.colour[i]);
-  return difference/48<=10 && distanceWithin(a.dhash,b.dhash,6) && distanceWithin(a.phash,b.phash,6);
+  const max = relaxed ? 8 : 6;
+  return difference/48<=(relaxed ? 13 : 10) && distanceWithin(a.dhash,b.dhash,max) && distanceWithin(a.phash,b.phash,max);
 }
-function group(rows) {
+function clusters(rows) {
   const groups=[];
   for (const row of [...rows].sort((a,b)=>a.sha256.localeCompare(b.sha256))) {
     // Complete-link avoids declaring A and C close only because each resembles B.
     const match=groups.find(g=>g.every(other=>near(row.fingerprint,other.fingerprint)));
     if (match) match.push(row); else groups.push([row]);
   }
-  return groups.flatMap(g=>g.map(row=>({ sha256:row.sha256,assetId:row.assetId,groupId:g[0].sha256 })));
+  return groups;
+}
+function group(rows) {
+  return clusters(rows).flatMap(g=>g.map(row=>({ sha256:row.sha256,assetId:row.assetId,groupId:g[0].sha256 })));
+}
+function groupBoth(rows) {
+  const strict = clusters(rows);
+  const relaxed = [];
+  const strictIds = new Map();
+  for (const g of strict) {
+    for (const row of g) strictIds.set(row.sha256, g[0].sha256);
+    const match = relaxed.find(other=>g.every(a=>other.every(b=>near(a.fingerprint,b.fingerprint,true))));
+    if (match) match.push(...g); else relaxed.push([...g]);
+  }
+  return relaxed.flatMap(g=>g.map(row=>({sha256:row.sha256,assetId:row.assetId,
+    groupId:strictIds.get(row.sha256),relaxedGroupId:g[0].sha256})));
 }
 function createSimilarityIndex({ config, client, cards=Cards, indexes=Index } = {}) {
   return async function build({ operationId, assertAdmitted, progress=()=>{} }) {
@@ -69,10 +85,10 @@ function createSimilarityIndex({ config, client, cards=Cards, indexes=Index } = 
       } catch { failedCount++; }
       if ((rows.length+failedCount)%50===0) await progress({processed:rows.length+failedCount,total:sources.length,failedCount});
     }
-    const entries=group(rows);
+    const entries=groupBoth(rows);
     await assertAdmitted();
     if (config()?.libraryId!==fixed.libraryId) throw fail('PHOTO_PROCESSING_CONFIG_CHANGED','Library changed during similarity indexing');
-    const value={version:1,operationId,observedAt:new Date(),algorithm:ALGORITHM,sourceCount:sources.length,failedCount,entries};
+    const value={version:2,operationId,observedAt:new Date(),algorithm:ALGORITHM,sourceCount:sources.length,failedCount,entries};
     const options={writeConcern:{w:1,j:true}};
     if (previous) {
       const result=await indexes.updateOne({_id:fixed.libraryId,operationId:previous.operationId},{$set:value},options);
@@ -81,4 +97,4 @@ function createSimilarityIndex({ config, client, cards=Cards, indexes=Index } = 
     return value;
   };
 }
-module.exports={fingerprint,near,group,createSimilarityIndex,ALGORITHM};
+module.exports={fingerprint,near,group,groupBoth,createSimilarityIndex,ALGORITHM};

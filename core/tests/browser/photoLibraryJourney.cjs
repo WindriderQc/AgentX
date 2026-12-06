@@ -21,19 +21,19 @@ const { query } = require('../../src/services/photos/photoLibraryBrowse');
   function library(input) {
     const q=query(input);
     const eligible=r=>r.proposal.frameSuitability==='oui'&&!r.proposal.privacyReview&&!r.frame.selected&&!r.frame.revision;
-    const groupId=r=>[rows[60].sha256,rows[61].sha256].includes(r.sha256)?rows[60].sha256:r.sha256;
+    const groupId=r=>[60,61,...(q.similarity==='relaxed'?[62]:[])].some(i=>rows[i].sha256===r.sha256)?rows[60].sha256:r.sha256;
     const matches = rows.filter(r => (!folderHidden || r !== rows[0] || input.filter === 'frame') && (!input.search || r.proposal.description.toLowerCase().includes(input.search.toLowerCase()))
       && (!input.quality || input.quality === 'all' || r.proposal.quality === input.quality)
       && (!q.group || groupId(r)===q.group)
       && (!input.filter || input.filter === 'all' || input.filter === 'suggested' && eligible(r)
         || input.filter === 'frame' && r.frame.selected || input.filter === 'review' && !r.review.approved
         || input.filter === 'reviewed' && r.review.approved || input.filter === 'privacy' && r.proposal.privacyReview));
-    const grouped=q.similarity==='grouped'&&!q.group,groups=new Map();
+    const grouped=q.similarity!=='all'&&!q.group,groups=new Map();
     for(const r of matches){const key=grouped?groupId(r):r.sha256;const prior=groups.get(key);if(prior)prior.similarity.size++;
       else groups.set(key,{...r,suggestion:{eligible:eligible(r)},similarity:{groupId:groupId(r),size:1}});}
     const visible=[...groups.values()];
     return { configured: true, frameEnabled: true, control: paused, total: visible.length, offset: input.offset || 0, limit: input.limit || 60,
-      similarity:{mode:grouped?'grouped':'all',indexed:rows.length,total:rows.length,images:matches.length,observedAt:new Date().toISOString()},
+      similarity:{mode:grouped?'grouped':'all',relaxedAvailable:true,relaxed:q.similarity==='relaxed',indexed:rows.length,total:rows.length,images:matches.length,observedAt:new Date().toISOString()},
       summary: { total: rows.length, suggested: rows.filter(eligible).length,
         frame: rows.filter(r => r.frame.selected).length, review: rows.filter(r => !r.review.approved).length,
         reviewed: rows.filter(r => r.review.approved).length, privacy: 1 },
@@ -89,6 +89,11 @@ const { query } = require('../../src/services/photos/photoLibraryBrowse');
     paused.inFlight = [{ state: 'UNKNOWN' }]; await page.locator('#refresh-library').click();
     await page.locator('#analysis-control').filter({hasText:'attend réconciliation'}).waitFor();
     await page.locator('[data-filter=suggested]').click(); await page.waitForFunction(()=>document.getElementById('library-status').textContent.includes('sur 20 groupes'));
+    await page.locator('#global-similarity').selectOption('relaxed');
+    await page.waitForFunction(()=>document.getElementById('library-status').textContent.includes('sur 19 groupes'));
+    assert.equal(effects,0);
+    await page.locator('#global-similarity').selectOption('grouped');
+    await page.waitForFunction(()=>document.getElementById('library-status').textContent.includes('sur 20 groupes'));
     assert.equal(await page.locator('.global-photo').count(),20); assert.equal(await page.locator('#total-count').textContent(),'82');
     await page.getByRole('button',{name:'Voir les 2 photos proches',exact:true}).click();
     await page.waitForFunction(()=>document.querySelectorAll('.global-photo').length===2);

@@ -1,7 +1,7 @@
 'use strict';
 const sharp=require('sharp'),crypto=require('node:crypto');
 const Cards=require('../../models/PhotoProcessingCard'),Index=require('../../models/PhotoLibrarySimilarity');
-const {fingerprint,near,group,createSimilarityIndex}=require('../../src/services/photos/photoLibrarySimilarity');
+const {fingerprint,near,group,groupBoth,createSimilarityIndex}=require('../../src/services/photos/photoLibrarySimilarity');
 const uuid=()=>crypto.randomUUID(),sha=n=>String(n).padStart(64,'0');
 async function fixture(colour='blue') {
   return sharp(Buffer.from(`<svg width="320" height="240"><rect width="320" height="240" fill="${colour}"/><circle cx="150" cy="100" r="60" fill="yellow"/><path d="M0 240L230 150L320 240" fill="green"/></svg>`)).png().toBuffer();
@@ -38,4 +38,17 @@ test('an index reads previews only under admission and atomically preserves card
   await expect(build({operationId:uuid(),assertAdmitted:refuse})).rejects.toThrow('window ended');
   expect(await Index.findById(libraryId).lean()).toEqual(saved);
   expect(await Cards.find({}).lean()).toEqual(before);
+});
+
+test('optional relaxed groups include a slightly cropped preview, but preserve strict groups',async()=>{
+  const original=await fixture();
+  const crop=await sharp(original).extract({left:10,top:0,width:310,height:240}).png().toBuffer();
+  const [a,b,different]=await Promise.all([fingerprint(original),fingerprint(crop),fixture('red').then(fingerprint)]);
+  expect(near(a,b)).toBe(false);
+  expect(near(a,b,true)).toBe(true);
+  expect(near(a,different,true)).toBe(false);
+  const rows=[a,b,different].map((fp,i)=>({fingerprint:fp,sha256:sha(i+1),assetId:uuid()}));
+  const byId=new Map(groupBoth(rows).map(row=>[row.sha256,row]));
+  expect(group(rows).map(row=>byId.get(row.sha256).groupId)).toEqual([sha(1),sha(2),sha(3)]);
+  expect(rows.map(row=>byId.get(row.sha256).relaxedGroupId)).toEqual([sha(1),sha(1),sha(3)]);
 });

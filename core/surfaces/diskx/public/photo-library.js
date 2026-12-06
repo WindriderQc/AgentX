@@ -13,7 +13,7 @@
     const p = new URL(location.href).searchParams;
     return { filter: filters.includes(p.get('filter')) ? p.get('filter') : 'all', search: (p.get('search') || '').slice(0, 120),
       quality: qualities.includes(p.get('quality')) ? p.get('quality') : 'all', order: orders.includes(p.get('order')) ? p.get('order') : 'recent',
-      similarity: ['all','grouped'].includes(p.get('similarity')) ? p.get('similarity') : p.get('filter') === 'suggested' ? 'grouped' : 'all',
+      similarity: ['all','grouped','relaxed'].includes(p.get('similarity')) ? p.get('similarity') : p.get('filter') === 'suggested' ? 'grouped' : 'all',
       group: /^[a-f0-9]{64}$/.test(p.get('group') || '') ? p.get('group') : '',
       offset: Math.trunc(Math.min(1000000, Math.max(0, Number(p.get('offset')) || 0))), limit: 60 };
   }
@@ -137,7 +137,9 @@
       : 'Aucune image dans cette vue';
     $('suggestion-policy').hidden = query.filter !== 'suggested'; $('group-context').hidden = !query.group;
     const coverage = value.similarity;
-    $('similarity-status').textContent = coverage?.observedAt ? 'Comparaison visuelle : '+coverage.indexed+' / '+coverage.total+' photos indexées. Les ressemblances sont indicatives.'
+    $('similarity-status').textContent = query.similarity === 'relaxed' && !coverage?.relaxedAvailable
+      ? 'Le mode plus souple attend son index. Le regroupement habituel est affiché.'
+      : coverage?.observedAt ? 'Comparaison visuelle : '+coverage.indexed+' / '+coverage.total+' photos indexées. Les ressemblances sont indicatives.'
       : 'Comparaison visuelle pas encore disponible : les photos sont affichées individuellement.';
     const grid = $('global-cards'); grid.replaceChildren(...value.results.map(card));
     for (const row of value.results) if (compared.has(row.sha256)) compared.set(row.sha256, row);
@@ -231,7 +233,10 @@
   $('library-tabs').addEventListener('click', event => { const button = event.target.closest('[data-filter]'); if (button) { query.filter = button.dataset.filter; query.offset = 0;
     query.group = ''; query.similarity = query.filter === 'suggested' ? 'grouped' : 'all'; load({ push: true }); } });
   $('library-search').addEventListener('submit', event => { event.preventDefault(); query.search = $('global-search').value;
-    query.quality = $('global-quality').value; query.order = $('global-order').value; query.similarity = $('global-similarity').value; query.offset = 0; load({ push: true }); });
+    query.quality = $('global-quality').value; query.order = $('global-order').value;
+    const similarity = $('global-similarity').value;
+    if (similarity !== query.similarity) query.group = '';
+    query.similarity = similarity; query.offset = 0; load({ push: true }); });
   for (const id of ['global-quality','global-order','global-similarity']) $(id).addEventListener('change', () => $('library-search').requestSubmit());
   $('leave-group').addEventListener('click', () => { query.group = ''; query.offset = 0; load({ push: true }); });
   function reset() { query = { filter: 'all', search: '', quality: 'all', order: 'recent', similarity: 'all', group: '', offset: 0, limit: 60 }; load({ push: true }); }
