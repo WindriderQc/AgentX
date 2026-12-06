@@ -104,7 +104,7 @@ function spokenTable(lines) {
   return lines.map(row => row.replace(/^\s*\||\|\s*$/g, '').split('|').map(cell => cell.trim()).filter(Boolean).join('. ')).join('\n');
 }
 
-function createReplyChannels({ allowSecrets = false, allowMath = false, allowPages = false, canonicalPageTitles = false, pageTarget = null, pageCatalog = screenPages, answerForPage = null, projectCompletedSpeech = null, language = 'fr', readAloud = false, onSay = () => {}, onShow = () => {}, onWritten = () => {}, onConsult = () => {} } = {}) {
+function createReplyChannels({ allowSecrets = false, allowMath = false, allowPages = false, canonicalPageTitles = false, pageTarget = null, pageCatalog = screenPages, reservedViews = null, answerForPage = null, projectCompletedSpeech = null, language = 'fr', readAloud = false, onSay = () => {}, onShow = () => {}, onWritten = () => {}, onConsult = () => {} } = {}) {
   const lang = languageOf(language);
   const display = [];
   // Ordered, safe presentation evidence. Raw model protocol and hidden reasoning
@@ -144,7 +144,7 @@ function createReplyChannels({ allowSecrets = false, allowMath = false, allowPag
     if (kind === 'consult') { onConsult({ member: title, question: content }); return false; }
     // A page names a Core page and a bounded focus (#924); Core builds the address.
     const target = kind === 'page' && allowPages ? pageCatalog.parse(pageTarget || content) : null;
-    if (kind === 'page' && (!target || pageTarget && display.some(row => row.kind === 'page'))) return false;
+    if (kind === 'page' && (!target || reservedViews?.has(target.page) || pageTarget && display.some(row => row.kind === 'page'))) return false;
     // A math block (#1270) is drawn only when its formula passes the shared grammar.
     // Otherwise it stays readable as code, titled so nobody mistakes it for a picture.
     if (kind === 'math') {
@@ -462,8 +462,12 @@ function familyVoiceContract({ math, imageSources }) {
   ].filter(Boolean).join(' ');
 }
 
-function contract({ family = false, math = !family, imageSources = [], pages = false, pageCatalog = screenPages, compact = false } = {}) {
+function contract({ family = false, math = !family, imageSources = [], pages = false, pageCatalog = screenPages, reservedViews, compact = false } = {}) {
   if (family && compact) return familyVoiceContract({ math, imageSources });
+  if (reservedViews && pages) {
+    pageCatalog = screenPages.createCatalog(pageCatalog.entries.filter(row => !reservedViews.has(row.id)));
+    pages = pageCatalog.entries.length > 0;
+  }
   if (family) {
     pageCatalog = screenPages.createCatalog(pageCatalog.entries.filter(row => screenPages.FAMILY_PAGE_IDS.includes(row.id)));
     pages = pages && pageCatalog.entries.length > 0;

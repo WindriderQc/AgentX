@@ -14,11 +14,12 @@ const display = require('../../surfaces/household/family-display-tool');
 
 const core = path.resolve(__dirname, '../..');
 const assets = path.join(core, 'surfaces/household/public');
-const station = { id: 'iss', label: 'Station 3D', mode: 'frame', family: true, href: '/station' };
-const request = 'Montre-moi la station spatiale internationale.';
+const stationService = { id: 'iss', label: 'Station 3D', mode: 'frame', family: true, href: '/station' };
+// An implicit view request reaches the model even on a Family turn.
+const request = "J’aimerais explorer en 3D le laboratoire habité qui tourne autour de la Terre.";
 const keep = "Ne montre pas la station spatiale. Garde cet écran tel quel.";
 
-async function run({ mountStation, readScene, modelReply }) {
+async function run({ mountStation, readScene, modelReply, station = stationService }) {
   const app = express(), runs = new Map(), errors = [];
   const catalog = createScreenServices({ env: {}, services: [station] });
   const personas = generatedPersonas().map(p => snapshot({ ...p, _id: 'fixture', version: 1 }));
@@ -32,7 +33,9 @@ async function run({ mountStation, readScene, modelReply }) {
     res.type('application/x-ndjson').end(JSON.stringify({ message, done: false }) + '\n'
       + JSON.stringify({ message: { content: '' }, done: true, done_reason: 'stop' }) + '\n');
   });
-  mountStation(app);
+  let loads = 0;
+  app.get(station.href, (_req, _res, next) => { loads++; next(); });
+  mountStation(app, station.href);
   app.use('/assets/household', express.static(assets));
   app.use('/js', express.static(path.join(core, 'public/js')));
   app.use('/vendor', express.static(path.join(core, 'public/vendor')));
@@ -103,13 +106,13 @@ async function run({ mountStation, readScene, modelReply }) {
         assert.equal(audit.inputText, text);
         return audit;
       };
+      const before = loads;
       const opened = await ask(request);
       const run = runs.get(space);
-      assert.deepEqual(opened.display.map(b => [b.kind, b.body]), [['page', 'iss']]);
-      if (space === 'private') {
-        assert.deepEqual(opened.toolEvidence.receipts.map(r => [r.tool, r.view, r.status, r.browserApplied]),
+      assert.deepEqual(opened.display.map(b => [b.kind, b.body, b.title]), [['page', 'iss', station.label]]);
+      assert.deepEqual(opened.toolEvidence.receipts.map(r => [r.tool, r.view, r.status, r.browserApplied]),
           [[display.NAME, 'iss', 'completed', false]]);
-      } else assert.equal(run.sent.length, 0, 'Family direct opening preserves its existing path');
+
       const frame = page.locator('iframe.display-block-page');
       await frame.waitFor({ state: 'visible' });
       const handle = await frame.elementHandle();
@@ -123,6 +126,7 @@ async function run({ mountStation, readScene, modelReply }) {
       assert.equal(unchanged.display?.length || 0, 0);
       assert.equal(await handle.evaluate(el => el.isConnected), true);
       assert.equal(await frame.count(), 1);
+      assert.equal(loads - before, 1, 'one mount across the opening and negative follow-up');
       assert.equal(await readScene(await handle.contentFrame()), scene);
       const observed = run.observations.at(-1)?.[0];
       assert.equal(observed?.contract, 'agentx.presentation/v1');
@@ -144,8 +148,8 @@ async function run({ mountStation, readScene, modelReply }) {
 }
 
 const fixture = {
-  mountStation(app) {
-    app.get('/station', (_req, res) => res.type('html').send('<title>Station fixture</title><h1 data-scene="station-fixture">ISS</h1>'));
+  mountStation(app, href) {
+    app.get(href, (_req, res) => res.type('html').send('<title>Station fixture</title><h1 data-scene="' + href.slice(1) + '">ISS</h1>'));
   },
   async readScene(frame) {
     const content = frame.getByRole('heading', { name: 'ISS' });
@@ -154,12 +158,15 @@ const fixture = {
   },
   modelReply(body) {
     if (body.messages.at(-1).role === 'tool') return 'Voici la vue demandée.';
-    if (body.messages.at(-1).content.endsWith(keep)) return 'Je garde cet écran.';
+    if (body.messages.at(-1).content.endsWith(keep)) return 'Je garde cet écran. <show kind="page">iss</show>';
     const tool = body.tools.find(t => t.function.name === display.NAME);
-    assert.deepEqual(tool.function.parameters.properties.view.enum, ['iss']);
+    assert.ok(tool.function.parameters.properties.view.enum.includes('iss'));
     return { message: { tool_calls: [{ function: { name: tool.function.name, arguments: { view: 'iss' } } }] } };
   }
 };
 
 module.exports = { run, fixture };
-if (require.main === module) run(fixture).catch(error => { console.error(error); process.exitCode = 1; });
+if (require.main === module) (async () => {
+  await run(fixture);
+  await run({ ...fixture, station: { ...stationService, href: '/relocated-station', label: 'Relocated station' } });
+})().catch(error => { console.error(error); process.exitCode = 1; });
