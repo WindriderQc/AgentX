@@ -43,6 +43,12 @@ function direct(text){
  const standalone=ids.length===1&&!physical&&String(text).split(/[.!?;\n]/).filter(part=>part.trim()).length<=1&&remaining.trim().split(/\s+/).filter(Boolean).every(word=>allowed.has(word));
  return {id:ids.length===1?ids[0]:null,day:/\b(?:demain|tomorrow)\b/.test(tail)?'tomorrow':'today',standalone,ambiguous:ids.length>1};
 }
+// Reuse the existing display veto at tool execution, including when a model
+// proposes the station after the speaker explicitly declined that view.
+function declinedView(text){
+ const value=fold(text);
+ return ISS_TOPIC.test(value)&&NO_ISS_DISPLAY.test(value)?'iss':null;
+}
 function resolve(text,catalog,rows=[],now=Date.now(),sessionId=null){
  let intent=direct(text),contextual=false;
  const value=fold(text);
@@ -111,4 +117,4 @@ function navigationSafety(text,safety,assess,{modelNavigation=false}={}){
  if(checked===fold(text)||assess(checked).flagIds.includes('home_action_requested'))return safety;
  return {...safety,flags:safety.flags.filter(flag=>flag.id!=='home_action_requested'),flagIds:safety.flagIds.filter(flag=>flag!=='home_action_requested')};
 }
-module.exports={resolve,forTurn,directive,openingText,safetyText,hasScreenOpening,navigationSafety,issToolDisplay};
+module.exports={declinedView,resolve,forTurn,directive,openingText,safetyText,hasScreenOpening,navigationSafety,issToolDisplay};

@@ -202,7 +202,7 @@ function createPersonaTurnHandler({
       const workshop = workshopContext(req.body?.workshop, session);
       const assessedSafety = assessSafety(userText, { adult: !pack.childSafe });
       const navigation = toolEnabled(features, displayTool.NAME) && !isLlmX && !consult && !entry.workId && !entry.attachments.length && !inputOnly && !target && conversationBackend(session.backend, conversationEnv) === 'agentx'
-        ? displayTool.forSession({ access, session, catalog: pagesFor(pack), browser: requiredSession?.browser === true && streaming && Boolean(clientTurnId) && !entry.ephemeral, signal: abort.signal }) : null;
+        ? displayTool.forSession({ access, session, declinedView: familyPages.declinedView(userText), catalog: pagesFor(pack), browser: requiredSession?.browser === true && streaming && Boolean(clientTurnId) && !entry.ephemeral, signal: abort.signal }) : null;
       const safety = pack.id === VOIX_FAMILY_PACK_ID && !isLlmX ? familyPages.navigationSafety(userText, assessedSafety, assessSafety, { modelNavigation: !!navigation }) : assessedSafety;
       const childBoundary = childBoundaryReply(pack, safety, userText);
       const mathPicture = !isLlmX && !childBoundary && !safety.deterministicEscalation ? await mathPictureForConversation(userText, { pack, session, language: preferredSpeechLanguage, conversations }) : null;

@@ -19,12 +19,12 @@ function resolveView(catalog, body, { frameOnly = false } = {}) {
     ? { id: target.page, target: catalog.canonical(target), title: catalog.label(target) } : null;
 }
 
-function forSession({ access, session, catalog, browser, signal }) {
+function forSession({ access, session, catalog, browser, signal, declinedView }) {
   const grant = grants.get([access, session.packId, session.scopeId].join('/'));
-  return grant && bind({ catalog, ids: grant.ids, browser: browser && grant.handoff, signal });
+  return grant && bind({ catalog, ids: grant.ids, browser: browser && grant.handoff, signal, declinedView });
 }
 
-function bind({ catalog, browser, signal, ids = learning }) {
+function bind({ catalog, browser, signal, ids = learning, declinedView }) {
   const views = new Map();
   for (const id of ids) {
     const view = resolveView(catalog, id, { frameOnly: true });
@@ -51,6 +51,7 @@ function bind({ catalog, browser, signal, ids = learning }) {
       if (selected) return { error: 'VIEW_ALREADY_SELECTED' };
       const view = args && Object.keys(args).length === 1 ? views.get(args.view) : null;
       if (!view) return { error: 'VIEW_UNAVAILABLE' };
+      if (view.id === declinedView) return { error: 'VIEW_DECLINED' };
       selected = view;
       return { view: view.id, status: 'selected', browserApplied: false,
         message: 'Core selected the view. Do not claim it has loaded or that any project was created.' };

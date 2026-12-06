@@ -57,6 +57,17 @@ test('a negative request keeps the screen even when the reply contains an unsele
   }
 });
 
+test('Core refuses a model-selected ISS view when the speaker explicitly declines it', async () => {
+  for (const packId of ['personal_operator', 'kidx_nestor']) {
+    const run = harness({ packId, backend: 'agentx', screenPages: { ...catalog, family: catalog },
+      response: body => body.messages.at(-1).role === 'tool' ? 'Je laisse cet écran.' :
+        { message: { tool_calls: [call({ view: 'iss' })] } } });
+    const answer = await run.turn('Ne montre pas la station spatiale.', 'text');
+    assert.equal(answer.display, undefined);
+    assert.deepEqual(answer.tools.receipts.map(r => [r.status, r.error]), [['refused', 'VIEW_DECLINED']]);
+  }
+});
+
 test('an ordinary local turn renders one selected ISS page, including when the answer repeats the proposal', async () => {
   for (const packId of ['personal_operator', 'kidx_nestor']) {
     const run = harness({ packId, backend: 'agentx', screenPages: { ...catalog, family: catalog },
