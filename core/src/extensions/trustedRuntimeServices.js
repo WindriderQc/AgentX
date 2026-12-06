@@ -287,7 +287,6 @@ async function executeRoutedInference(deps, request, options = {}) {
     });
   }
 
-  let payload;
   let inferenceContract = null;
   let runtimeOptions = validatedLocalOptions(request.options || {});
   const localOptionAliases = {
@@ -345,7 +344,8 @@ async function executeRoutedInference(deps, request, options = {}) {
     path: 'trusted-extension-contract',
     ...claimProof
   });
-  payload = buildLocalPayload(request, model, runtimeOptions, keepAlive);
+  const turnRequest = await require('../services/routing/localToolOffer').forTarget(request, options, { model, hostUrl, fetch: deps.fetch });
+  let payload = buildLocalPayload(turnRequest, model, runtimeOptions, keepAlive);
   const runtime = await prepareInferenceRuntime({
     ...payload, host: hostUrl, claimed: Boolean(benchmarkClaim),
     options: runtimeOptions, keepAlive, think: request.think,
@@ -353,7 +353,7 @@ async function executeRoutedInference(deps, request, options = {}) {
     ...(options.codingCapacity && { includeArtifactIdentity: true }),
   }, request.mode === 'embed' ? 'embed' : 'extension', deps);
   ({ options: runtimeOptions, keepAlive, numCtxSource, inferenceContract } = runtime);
-  payload = buildLocalPayload({ ...request, think: runtime.think }, model, runtimeOptions, keepAlive);
+  payload = buildLocalPayload({ ...turnRequest, think: runtime.think }, model, runtimeOptions, keepAlive);
   const metadata = frozenCopy({
     requestedModel: requestedModel || null,
     taskType: taskType || null,

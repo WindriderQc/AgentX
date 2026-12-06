@@ -10,7 +10,7 @@ const { conversationBackend } = require('./conversation-executor');
 const { workshopContext, workshopPrompt } = require('./kidx-workshop');
 const llmx = require('./llmx-conversation');
 const { FAMILY_SURFACE_CONTRACT, familyTurn, householdMembers } = require('./family-context');
-const { bindFamilyServices, familyToolNames, familyToolset, turnActivityTools, toolEnabled } = require('./family-tools');
+const { bindFamilyServices, familyToolNames, toolEnabled } = require('./family-tools');
 const familyPictureLookup = require('./family-picture-lookup');
 const { familyRepairContext, familyRepairDirective, LOOKBACK_TURNS } = require('./family-repair-context');
 const familyPages = require('./family-pages'), displayTool = require('./family-display-tool');
@@ -295,7 +295,8 @@ function createPersonaTurnHandler({
             previousScreen = rows.find(row => row.outcome !== 'pending')?.presentationContext;
             if (recoverInterrupted) interruptedContext = interruptedRequestContext(rows);
             if (recoverMath) mathContext = mathPictureContext(rows);
-            if (pack.id === VOIX_FAMILY_PACK_ID && !isLlmX) { repairContext = familyRepairContext(rows, userText); timerContext = require('./family-timer-tool').previousTimerReceipt(rows.find(row => row.outcome !== 'pending')); }
+            if (pack.id === VOIX_FAMILY_PACK_ID && !isLlmX) repairContext = familyRepairContext(rows, userText);
+            if ((pack.id === VOIX_FAMILY_PACK_ID && !isLlmX) || (ownerScreen && backend === 'agentx')) timerContext = require('./family-timer-tool').previousTimerReceipt(rows.find(row => row.outcome !== 'pending'));
           }
           catch { return fail(res, 503, 'Conversation history is unavailable; no out-of-context answer was generated.', 'VOICE_PERSONA_HISTORY_UNAVAILABLE'); }
         }
@@ -376,12 +377,10 @@ function createPersonaTurnHandler({
           entry.artxEvidence = artxContext.observe(artx, req.body.artx);
         const offeredView = !entry.familyPage && !member && (!pack.childSafe || !safety.flagIds?.length) ? navigation : null;
         const readerSound = !picture && backend === 'agentx' && pack.id === 'kidx_reader' && !isLlmX;
-        const familyTools = familyToolTurn || readerSound ? familyToolset(conversationEnv, { features: familyToolTurn ? features : undefined, weatherAnswersRequest: Boolean(coveredWeather),
-          navigation: offeredView, screenRead, soundOnly: readerSound, soundTurnId: clipPlayer ? soundTurnId : null,
-          artxDisplayId: req.body?.artx?.displayId, artxRequestId: clientTurnId || entry.imageTurnId, onTimer: timer => event('timer', { timer }),
-          toolDeps: { sounds, artx, ambient, familyCards, familyInbox: !savedNow && !family.captured && familyInbox,
-            ...turnActivityTools({ session, entry, kitchenTimer, tidySession, familyCards, language: preferredSpeechLanguage,
-              eligible: !inputOnly && !entry.ephemeral && !consult && !guardianSession && !entry.attachments.length && !safety.flagIds?.length }) } }) : null;
+        const { familyTools, localTimer } = require('./turn-tools').bind({ session, ownerScreen, entry, event, kitchenTimer, tidySession, familyCards, language: preferredSpeechLanguage,
+          features, inputOnly, consult, guardianSession, safety, backend, picture, isOpening, member, target, timerContext, familyToolTurn, readerSound,
+          env: conversationEnv, coveredWeather, navigation: offeredView, screenRead, soundTurnId: clipPlayer ? soundTurnId : null, artxDisplayId: req.body?.artx?.displayId,
+          sounds, artx, ambient, familyInbox: !savedNow && !family.captured && familyInbox });
         // Use the same installed Family grant on the relay, even when a turn's
         // prepared weather let the primary omit web search. The relay chooses
         // whether to call the read based on its own compact context.
@@ -456,7 +455,7 @@ function createPersonaTurnHandler({
         const spoken = require('./spoken-consultation').forTurn({ entry, session, backend, channel: req.body?.channel, env: conversationEnv, event,
           blocked: familyTools?.names.some(name => name === 'family_kitchen_timer' || name === 'family_tidy_session') || picture || consult || member || entry.familyPage?.target || target || safety.flagIds?.length || savedNow || family.captured || sound || workshop,
           identity: pack.childSafe ? familyIdentity(session.persona) : session.persona?.name, context: [preparedRelayContext, repairContext, memberWork?.contextFor(session.sessionId), require('./spoken-consultation').screenReference(entry.presentationContext)].filter(Boolean).join('\n'), personalTasks: runtimeServices?.tasks?.personal });
-        const run = executeConversation({ backend, spoken, navigation: offeredView, session: turnSession, ...(inputOnly && { [householdUserText]: userText }), ...(guardianSession ? { canonicalSession: session,
+        const run = executeConversation({ backend, spoken, localTimer, navigation: offeredView, session: turnSession, ...(inputOnly && { [householdUserText]: userText }), ...(guardianSession ? { canonicalSession: session,
           ...(entry.performance?.guardian?.model && { model: entry.performance.guardian.model }),
           guardianStreaming: true, maxOutputTokens: 1024 } : {}), pack: isOpening ? { ...pack, maxTokens: 180 }
           : sceneEnabled ? { ...pack, maxTokens: 4096 } : pack, text: userText,
