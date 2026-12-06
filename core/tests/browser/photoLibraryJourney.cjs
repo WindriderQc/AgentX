@@ -16,7 +16,7 @@ const { query } = require('../../src/services/photos/photoLibraryBrowse');
   const folder = {group:'a'.repeat(64),label:'Exemple/Cache',count:1,frameCount:0};
   rows[0].source = {runId:'synthetic-run',relativePath:'opaque/cache/image.jpg'};
   let folderHidden = false;
-  let effects = 0, lose = true, unavailable = false;
+  let effects = 0, mediaPreviews = 0, lose = true, unavailable = false;
   const paused = { paused: true, revision: 5, inFlight: [] };
   function library(input) {
     const q=query(input);
@@ -41,6 +41,13 @@ const { query } = require('../../src/services/photos/photoLibraryBrowse');
   }
   const processing = {
     mediaInventory:async()=>({state:'indexed',total:24962}),
+    mediaPreview:async token=>{ assert.equal(token,'fixture'); mediaPreviews++; return null; },
+    mediaBrowse:async input=>{
+      calls.push(input);
+      return {state:'indexed',page:input.page,limit:36,total:100,
+        results:[{name:input.page===1?'avant-analyse.jpg':'page-suivante.jpg',directory:'Démo',
+          state:'pending',preview:'/api/phone-media/processing/media-preview?token=fixture'}]};
+    },
     folders:async()=>folderHidden?[folder]:[],
     folderPreview:async input=>{assert.equal(input.sha256,rows[0].sha256);return folder;},
     folderHide:async input=>{assert.deepEqual(input.expected,{group:folder.group,count:1,frameCount:0});folderHidden=true;return folder;},
@@ -80,6 +87,25 @@ const { query } = require('../../src/services/photos/photoLibraryBrowse');
     await page.locator('#media-inventory').filter({hasText:/24[\s\u00a0]962 fichiers image indexés/}).waitFor();
     assert.match(await page.locator('#analysis-control').textContent(),/Analyses en pause/);
     await page.screenshot({path:path.join(report,'photo-library-desktop.png'),fullPage:false});
+    assert(!calls.some(c=>c.op==='mediaBrowse'));
+    await page.getByRole('link',{name:'Images sur Media',exact:true}).click();
+    await page.getByText('avant-analyse.jpg',{exact:true}).waitFor();
+    await page.getByText('À analyser dans AgentX',{exact:true}).waitFor();
+    assert.equal(mediaPreviews,0);
+    await page.getByRole('button',{name:'Voir la photo',exact:true}).click();
+    await page.locator('#media-viewer-body').filter({hasText:'Aperçu indisponible'}).waitFor();
+    assert.equal(mediaPreviews,1);
+    await page.locator('#media-viewer-close').click();
+    assert.equal(await page.locator('#collection').isVisible(),false);
+    await page.locator('#media-next').click();
+    await page.getByText('page-suivante.jpg',{exact:true}).waitFor();
+    await page.locator('#media-query').fill('vacances');
+    await page.locator('#media-search').evaluate(form=>form.requestSubmit());
+    await page.locator('#media-status').filter({hasText:'pour cette recherche'}).waitFor();
+    assert.deepEqual(calls.filter(c=>c.op==='mediaBrowse').map(c=>[c.page,c.search]),[[1,''],[2,''],[1,'vacances']]);
+    await page.getByRole('link',{name:'Imports analysés et Cadre',exact:true}).click();
+    await page.locator('#media-collection').waitFor({state:'hidden'});
+    assert.equal(await page.locator('#frame-count').textContent(),'0');
     await page.locator('.compare-photo').first().click(); await page.locator('#global-next').click();
     await page.waitForFunction(()=>document.getElementById('library-status').textContent.startsWith('61–82'));
     assert.equal(await page.locator('.global-photo').count(),22);
@@ -154,7 +180,7 @@ const { query } = require('../../src/services/photos/photoLibraryBrowse');
     await page.locator('#excluded-folders summary').click();
     await page.getByRole('button',{name:'Rétablir Exemple/Cache',exact:true}).click();
     await page.locator('.global-photo[data-sha256="'+rows[0].sha256+'"]').waitFor();
-    assert.deepEqual(errors,[]); assert(calls.every(x=>['library','frame','review'].includes(x.op)));
+    assert.deepEqual(errors,[]); assert(calls.every(x=>['library','frame','review','mediaBrowse'].includes(x.op)));
     console.log(JSON.stringify({passed:true,globalPagination:true,crossPageComparison:true,gridFrameChoice:true,reversibleSimilarGroups:true,lostDecisionReconciled:true,desktopMobile:true,pausePreserved:true,modelOrPhoneCalls:0}));
   } finally { await browser.close(); await new Promise(resolve=>server.close(resolve)); }
 })().catch(error=>{console.error(error);process.exitCode=1;});
