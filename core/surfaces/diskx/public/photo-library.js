@@ -193,7 +193,36 @@
       throw error;
     }
   }
-  const detail = window.PhotoLibraryDetail.create({ $, el, image, decide, rows: () => result?.results || [] });
+  async function loadFolders() {
+    const list = $('excluded-folder-list'), status = $('excluded-folder-status');
+    status.textContent = 'Chargement…';
+    try {
+      const data = await call({op:'folders'});
+      list.replaceChildren();
+      for (const folder of data) {
+        const restore = el('button', 'Rétablir'); restore.type = 'button';
+        restore.setAttribute('aria-label', 'Rétablir ' + folder.label);
+        restore.addEventListener('click', async () => {
+          restore.disabled = true;
+          try { await call({op:'folderRestore',group:folder.group}); await load(); await loadFolders(); }
+          catch (error) { status.textContent = error.message; restore.disabled = false; }
+        });
+        const item = el('li', folder.label + ' '); item.append(restore); list.append(item);
+      }
+      status.textContent = data.length ? '' : 'Aucun dossier exclu manuellement.';
+    } catch (error) { list.replaceChildren(); status.textContent = error.message; }
+  }
+  $('excluded-folders').addEventListener('toggle', event => { if (event.target.open) loadFolders(); });
+  async function folderAction(row) {
+    const {group,label,count,frameCount} = await call({op:'folderPreview',sha256:row.sha256});
+    if (!window.confirm('Exclure ce dossier de la Photothèque ?\n'+label+'\n'+count+' image(s) seront masquées. Les '+frameCount+' choix du cadre et les originaux sont conservés.')) return false;
+    await call({op:'folderHide',sha256:row.sha256,expected:{group,count,frameCount}});
+    compared.clear();
+    await load(); if ($('excluded-folders').open) await loadFolders();
+    $('library-feedback').textContent = 'Dossier exclu de la Photothèque. Tu peux le rétablir dans « Dossiers exclus ».';
+    return true;
+  }
+  const detail = window.PhotoLibraryDetail.create({ $, el, image, decide, folderAction, rows: () => result?.results || [] });
   query = fromUrl(); controls();
   $('library-tabs').addEventListener('click', event => { const button = event.target.closest('[data-filter]'); if (button) { query.filter = button.dataset.filter; query.offset = 0;
     query.group = ''; query.similarity = query.filter === 'suggested' ? 'grouped' : 'all'; load({ push: true }); } });

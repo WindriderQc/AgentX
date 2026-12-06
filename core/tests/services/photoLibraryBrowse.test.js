@@ -72,6 +72,38 @@ test('source exclusions hide imports from all browsing while preserving an expli
   expect((await browse({ filter: 'frame' })).results.map(row => row.sha256)).toEqual([sha(93)]);
   expect(await Cards.countDocuments({})).toBe(3);
 });
+test('a verified folder can be previewed, hidden and restored without changing the frame', async () => {
+  const { hash } = require('../../src/services/photos/phoneLibrary');
+  const { createPhotoFolderVisibility } = require('../../src/services/photos/photoFolderVisibility');
+  const path = 'Private/Example album';
+  const group = hash(path), one = fixture(91), two = fixture(92);
+  one.projection.relativePath = one.projection.runId + '/' + group + '/one.jpg';
+  two.projection.relativePath = two.projection.runId + '/' + group + '/two.jpg';
+  two.frame = {revision: 1, selected: true};
+  await Cards.create([one, two, fixture(93)]);
+  const collection = Cards.db.collection('photo_gallery_folder_visibility');
+  await collection.deleteMany({});
+  const bridge = { call: jest.fn(async () => ({source:{relativePath:path+'/one.jpg'},backup:{sha256:sha(91)}})) };
+  const folders = createPhotoFolderVisibility({ cards:Cards, bridge, config:()=>config, exclusions:()=>[] });
+  browse = createPhotoLibraryBrowse({ config:()=>config, control, hiddenGroups:folders.groups });
+  const plan = await folders.preview({sha256:sha(91)});
+  expect(plan).toEqual({group,label:path,count:2,frameCount:1});
+  await expect(folders.hide({sha256:sha(91),expected:{...plan,count:1}})).rejects.toMatchObject({code:'FOLDER_CONFIRMATION_CHANGED'});
+  await folders.hide({sha256:sha(91),expected:plan});
+  await folders.hide({sha256:sha(91),expected:plan});
+  expect(await folders.list()).toEqual([{group,label:path}]);
+  for (const filter of ['all','suggested','review']) {
+    const view = await browse({filter});
+    expect(view.results.map(row=>row.sha256)).toEqual([sha(93)]);
+    expect(view.summary).toMatchObject({total:1,frame:1});
+  }
+  expect((await browse({filter:'frame'})).results[0].sha256).toBe(sha(92));
+  await folders.restore({group});
+  expect((await browse({})).total).toBe(3);
+  expect(await Cards.countDocuments({})).toBe(3);
+  bridge.call.mockResolvedValueOnce({source:{relativePath:'Wrong/one.jpg'},backup:{sha256:sha(91)}});
+  await expect(folders.preview({sha256:sha(91)})).rejects.toMatchObject({code:'INVALID_FOLDER_SOURCE'});
+});
 test('visual groups span pages and filters; every photo remains accessible and stale identities never group', async () => {
   await Cards.create([fixture(81),fixture(82),fixture(83),fixture(84)]);
   const cards=await Cards.find({}).sort({_id:1}).lean();
