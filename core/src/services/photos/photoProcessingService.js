@@ -42,7 +42,7 @@ function createPhotoProcessingService(deps = {}) {
     return { results, control: await (deps.control || control).status(), jobs: jobs.map(row => ({ operationId: row._id, state: row.state, queueId: row.queueId,
       progress: row.progress, error: row.error })), ...status() };
   }
-  return { status, page, library, folderPreview: folders.preview, folderHide: folders.hide, folderRestore: folders.restore, folders: folders.list, review: decisions.review, frame: decisions.frame,
+  return { status, page, library, mediaInventory: () => require('./photoMediaInventory').readPhotoMediaInventory(config()?.imageIndexRoot, deps.fetchData), folderPreview: folders.preview, folderHide: folders.hide, folderRestore: folders.restore, folders: folders.list, review: decisions.review, frame: decisions.frame,
     control: () => control.status(), pause: (input, principal) => control.pause(input, principal),
     resume: (input, principal) => control.resume(input, principal),
     enqueueRun: input => require('./photoProcessingRuns').enrollRun(input, deps),

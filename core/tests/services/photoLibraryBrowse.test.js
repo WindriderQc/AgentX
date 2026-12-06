@@ -180,3 +180,16 @@ test('owner POST exposes global browsing, keeps GET configuration-only, and pres
     if (!route.startsWith('/assets/')) expect(demoSurfaceDisabled(route, 'demo')).toBe(true);
   }
 });
+
+test('Media image inventory uses the index independently from photo counts and analysis', async () => {
+  const { readPhotoMediaInventory } = require('../../src/services/photos/photoMediaInventory');
+  const read = jest.fn(async () => ({response:{ok:true},body:{data:{pagination:{total:23},files:[{path:'private'}]}}}));
+  expect(await readPhotoMediaInventory('/mnt/media/example',read)).toEqual({state:'indexed',total:23});
+  const [route, opts] = read.mock.calls[0];
+  expect(route).toBe('/api/v1/storage/files/browse');
+  expect(Object.fromEntries(new URLSearchParams(opts.query))).toMatchObject({root:'/mnt/media/example',limit:'1'});
+  read.mockRejectedValueOnce(new Error('not connected'));
+  expect(await readPhotoMediaInventory('/mnt/media/example',read)).toEqual({state:'unavailable'});
+  expect(await readPhotoMediaInventory('/mnt/media/../example',read)).toEqual({state:'unconfigured'});
+  expect(read).toHaveBeenCalledTimes(2);
+});

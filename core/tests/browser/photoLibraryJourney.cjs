@@ -40,6 +40,7 @@ const { query } = require('../../src/services/photos/photoLibraryBrowse');
       results: structuredClone(visible.slice(input.offset || 0, (input.offset || 0)+(input.limit || 60))) };
   }
   const processing = {
+    mediaInventory:async()=>({state:'indexed',total:24962}),
     folders:async()=>folderHidden?[folder]:[],
     folderPreview:async input=>{assert.equal(input.sha256,rows[0].sha256);return folder;},
     folderHide:async input=>{assert.deepEqual(input.expected,{group:folder.group,count:1,frameCount:0});folderHidden=true;return folder;},
@@ -76,6 +77,7 @@ const { query } = require('../../src/services/photos/photoLibraryBrowse');
     await page.goto(url); await page.locator('.global-photo').first().waitFor();
     assert.equal(await page.locator('.global-photo').count(),60);
     assert.equal(await page.locator('#total-count').textContent(),'82');
+    await page.locator('#media-inventory').filter({hasText:/24[\s\u00a0]962 fichiers image indexés/}).waitFor();
     assert.match(await page.locator('#analysis-control').textContent(),/Analyses en pause/);
     await page.screenshot({path:path.join(report,'photo-library-desktop.png'),fullPage:false});
     await page.locator('.compare-photo').first().click(); await page.locator('#global-next').click();
