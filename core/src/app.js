@@ -282,6 +282,8 @@ const trustedExtensions = loadTrustedExtensions({
   runtimeServices
 });
 app.locals.trustedExtensions = trustedExtensions;
+// An uninstalled private source has an empty catalogue. Registered private routes run first.
+app.get('/api/playground/hermes/profiles', (_req, res) => res.set('Cache-Control', 'private, no-store').json({ profiles: [] }));
 
 // Full-profile operators may install private runtimes outside Product. Trusted
 // extensions contribute only same-origin launcher routes; Product validates the

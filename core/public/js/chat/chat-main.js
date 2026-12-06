@@ -176,6 +176,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   function clearChat({ showToast = true, keepDraft = false } = {}) {
     detachActiveReply(state, elements, { keepDraft });
+    state.hermesThread = null;
     state.threadSelection = null;
     if (document.getElementById('chatNotice')?.dataset.threadReview) helpers.setFeedback('', 'muted');
     state.history = [];
@@ -507,7 +508,7 @@ document.addEventListener('DOMContentLoaded', () => {
     updateConfigSummary(elements);
     updateHeaderBar(null, state);
     if (typeof ChatContextIndicator !== 'undefined') {
-      if (hostState.mode === 'router') {
+      if (hostState.mode === 'router' || elements.hostInput.value === 'hermes') {
         ChatContextIndicator.reset();
       } else if (elements.modelSelect.value) {
         ChatContextIndicator.refresh({
@@ -745,7 +746,7 @@ document.addEventListener('DOMContentLoaded', () => {
       applyChatAvailability();
       // Refresh the Modelfile-derived context indicator (badge + limit pill)
       if (typeof ChatContextIndicator !== 'undefined') {
-        if (elements.hostInput.value !== 'openclaw' && !isRouterMode(elements, state) && elements.modelSelect.value) {
+        if (!['hermes', 'openclaw'].includes(elements.hostInput.value) && !isRouterMode(elements, state) && elements.modelSelect.value) {
           ChatContextIndicator.refresh({
             model: elements.modelSelect.value,
             host: targetHost(elements, defaults, { includeRouter: true }) || state.settings?.host
@@ -759,7 +760,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (elements.routingModeSelect) {
       elements.routingModeSelect.addEventListener('change', () => {
-        if (elements.routingModeSelect.value !== 'manual' && elements.hostInput.value === 'openclaw') {
+        if (elements.routingModeSelect.value !== 'manual' && ['hermes', 'openclaw'].includes(elements.hostInput.value)) {
           elements.hostInput.value = state.ollamaHosts?.find(host => host.available)?.url || '';
         }
         void queueRoutingModeSelection().catch((err) => {
@@ -786,7 +787,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (elements.ragCompress) elements.ragCompress.addEventListener('change', () => helpers.persistSettings());
 
     elements.hostInput.addEventListener('change', async event => {
-      if (elements.hostInput.value === 'openclaw') elements.routingModeSelect.value = 'manual';
+      if (['hermes', 'openclaw'].includes(elements.hostInput.value)) elements.routingModeSelect.value = 'manual';
       updateRoutingModeUi(elements, state, defaults);
       state.requestedRuntime = event.detail?.requestedModel ? { model: event.detail.requestedModel, host: elements.hostInput.value } : null;
       const selectedHost = elements.hostInput.value;
@@ -942,7 +943,7 @@ document.addEventListener('DOMContentLoaded', () => {
     // selected-model dropdown is not what answers, so resolving its context
     // would show a misleading badge — clear it instead.
     if (typeof ChatContextIndicator !== 'undefined') {
-      if (!isRouterMode(elements, state) && elements.modelSelect?.value) {
+      if (elements.hostInput.value !== 'hermes' && !isRouterMode(elements, state) && elements.modelSelect?.value) {
         ChatContextIndicator.refresh({
           model: elements.modelSelect.value,
           host: targetHost(elements, defaults, { includeRouter: true }) || state.settings?.host
@@ -957,7 +958,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (state.viewEpoch !== initialView || state.sending || state.history.length || elements.messageInput.value) return;
     if (history && history.length > 0) {
       let loaded = false;
-      const candidates = history.slice(0, 5);
+      const candidates = history.filter(item => !item.profileId).slice(0, 5);
       for (const item of candidates) {
         const restore = _loadConversation(item.id, state, elements, helpers);
         const restoringView = state.viewEpoch;
