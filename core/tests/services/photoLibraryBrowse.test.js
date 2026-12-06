@@ -193,3 +193,21 @@ test('Media image inventory uses the index independently from photo counts and a
   expect(await readPhotoMediaInventory('/mnt/media/../example',read)).toEqual({state:'unconfigured'});
   expect(read).toHaveBeenCalledTimes(2);
 });
+
+test('relaxed index is opt-in, never changes counts, and falls back on an existing strict index',async()=>{
+  const rows=[fixture(81),fixture(82),fixture(83,{frame:{selected:true,revision:1}})];
+  await Cards.create(rows);
+  const entry=(row,relaxedGroupId)=>({sha256:row._id,assetId:row.assetId,groupId:row._id,relaxedGroupId});
+  await Similarity.create({_id:config.libraryId,version:1,observedAt:new Date(),entries:rows.map(row=>entry(row))});
+  const fallback=await browse({filter:'all',similarity:'relaxed'});
+  expect(fallback.total).toBe(3);
+  expect(fallback.similarity).toMatchObject({relaxedAvailable:false,relaxed:false});
+  await Similarity.updateOne({_id:config.libraryId},{$set:{version:2,entries:[entry(rows[0],sha(81)),entry(rows[1],sha(81)),entry(rows[2],sha(83))]}});
+  const strict=await browse({filter:'all',similarity:'grouped'});
+  const relaxed=await browse({filter:'all',similarity:'relaxed'});
+  expect(strict.total).toBe(3);
+  expect(relaxed.total).toBe(2);
+  expect(relaxed.summary).toEqual(strict.summary);
+  expect(relaxed.summary.frame).toBe(1);
+  expect((await browse({filter:'all',similarity:'relaxed',group:sha(81)})).results.map(row=>row.sha256)).toEqual([sha(81),sha(82)]);
+});
