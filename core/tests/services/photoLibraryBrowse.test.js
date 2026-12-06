@@ -60,6 +60,18 @@ test('suggestions exclude documents, cover art, privacy flags, poor quality and 
   expect((await browse({filter:'frame'})).results[0].sha256).toBe(sha(87));
   expect(await Cards.find({}).sort({_id:1}).lean()).toEqual(before);
 });
+test('source exclusions hide imports from all browsing while preserving an explicit frame choice', async () => {
+  const kept = fixture(91), hidden = fixture(92), selected = fixture(93, { frame: { revision: 1, selected: true } });
+  await Cards.create([kept, hidden, selected]);
+  browse = createPhotoLibraryBrowse({ config: () => config, control, excludedContent: () => [sha(92), sha(93)] });
+  for (const filter of ['all', 'suggested', 'review']) {
+    const result = await browse({ filter });
+    expect(result.results.map(row => row.sha256)).toEqual([sha(91)]);
+    expect(result.summary).toMatchObject({total:1, suggested:1, frame:1, review:1});
+  }
+  expect((await browse({ filter: 'frame' })).results.map(row => row.sha256)).toEqual([sha(93)]);
+  expect(await Cards.countDocuments({})).toBe(3);
+});
 test('visual groups span pages and filters; every photo remains accessible and stale identities never group', async () => {
   await Cards.create([fixture(81),fixture(82),fixture(83),fixture(84)]);
   const cards=await Cards.find({}).sort({_id:1}).lean();
