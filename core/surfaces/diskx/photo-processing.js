@@ -12,6 +12,7 @@ function registerPhotoProcessing({ app, express, service = createPhotoProcessing
     try {
       const fields = { page: ['runId', 'items'], enqueue: ['operationId', 'runId', 'items'], enqueueRun: ['operationId', 'runId'],
         library: ['filter', 'search', 'quality', 'order', 'offset', 'limit', 'similarity', 'group'],
+        scene: ['sha256'],
         folders: [], folderPreview: ['sha256'], folderHide: ['sha256', 'expected'], folderRestore: ['group'],
         mediaInventory: [], control: [], pause: ['requestId', 'expectedRevision'], resume: ['requestId', 'expectedRevision', 'confirmation'],
         review: ['writeId', 'sha256', 'expectedRevision', 'approved', 'description', 'tags'],
