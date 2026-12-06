@@ -12,6 +12,7 @@
   'use strict';
   const MODES = ['scene', 'bulle', 'quart', 'moitie'];
   const DEFAULT_MODE = 'scene';
+  const DEFAULT_TINT = '#52cfc5';
   const MODULE_URL = '/api/household/avatar/llmx-face.js';
   // A math picture waits for Nestor's first word so the cubes move while he explains them;
   // a silent or text-only turn still shows it after this long.
@@ -125,7 +126,7 @@
     // typing to him, and closing what he shows.
     sceneBar.innerHTML = `<p class="avatar-scene-status" aria-hidden="true"></p>
       <p class="avatar-scene-reply" aria-hidden="true" hidden></p>
-      <div class="avatar-scene-actions"><form class="avatar-scene-input"${onSend ? '' : ' hidden'}><label class="sr-only" for="avatarSceneMessage">Message to ${family ? 'Nestor' : 'your agent'}</label><input id="avatarSceneMessage" type="text" maxlength="4000" autocomplete="off" enterkeyhint="send" placeholder="Write to ${family ? 'Nestor' : 'your agent'}…"><button type="submit">Send</button></form><button type="button" data-scene="close" aria-label="Close display" hidden>Close</button></div>`;
+      <div class="avatar-scene-actions"><form class="avatar-scene-input"${onSend ? '' : ' hidden'}><label class="sr-only" for="avatarSceneMessage">Message to ${family ? 'Nestor' : 'your agent'}</label><input id="avatarSceneMessage" type="text" maxlength="4000" autocomplete="off" enterkeyhint="send" placeholder="Write to ${family ? 'Nestor' : 'your agent'}…"><button type="submit">Send</button></form>${family ? '' : '<div class="avatar-scene-agent-switch"></div>'}<button type="button" data-scene="close" aria-label="Close display" hidden>Close</button></div>`;
     // The household's clock while Nestor fills the screen. A space may add a short reading
     // beside the date in .avatar-scene-line (Famille adds the weather).
     const clock = doc.createElement('div');
@@ -151,9 +152,9 @@
     // The mask's receipt for the current picture and the recorded turn it belongs to (#131);
     // sent once both are known, in whichever order they arrive.
     let pendingReceipt = null, recordedTurn = null, heldScene = null, sceneTimer = null;
-    let face = null, lastFacePresence = null, lastOrbLevel = null;
+    let face = null, faceStatus = 'idle', useCloud = false, lastFacePresence = null, lastOrbLevel = null;
     let mode = readMode(space), disposed = false, view = 'plein', shown = false, pagePresented = false;
-    let state = 'idle', hostBusy = false, toolPulses = 0, tint = '#52cfc5', sample = null;
+    let state = 'idle', hostBusy = false, toolPulses = 0, tint = DEFAULT_TINT, sample = null;
     const editable = element => element?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])');
     const photosShowing = () => Boolean(doc.querySelector?.('.nestor-idle-photos:not([hidden])'));
     let lastActivity = nowMs(), composing = false, pointerHeld = false;
@@ -304,7 +305,7 @@
       if (doc.hidden || mode === 'cache' || doc.querySelector?.('.nestor-idle-photos:not([hidden])')) return;
       const value = presence();
       // The face keeps animating on its own; an identical host sample adds no signal.
-      if (face && (!lastFacePresence || Object.keys(value).some(key => value[key] !== lastFacePresence[key]))) {
+      if (!useCloud && face && (!lastFacePresence || Object.keys(value).some(key => value[key] !== lastFacePresence[key]))) {
         face.presence = value; lastFacePresence = value;
       }
       if (orb.dataset.phase !== value.phase) orb.dataset.phase = value.phase;
@@ -320,8 +321,7 @@
         if (state === 'speaking') releaseScene();
       }
       if (typeof detail.sample === 'object' && detail.sample) sample = detail.sample;
-      const color = detail.visual && /^#[0-9a-f]{6}$/i.test(detail.visual.color || '') ? detail.visual.color : null;
-      if (color && color !== tint) { tint = color; face?.setAttribute('tint', tint); dock.style.setProperty('--avatar-tint', tint); }
+      if ('visual' in detail) setVisual(detail.visual);
     };
     const onActivity = event => {
       const detail = event.detail || {};
@@ -372,34 +372,64 @@
     root.addEventListener('persona-scene-receipt', onSceneReceipt);
     dock.style.setProperty('--avatar-tint', tint);
 
-    loadFace().then(ok => {
+    function faceFailed() {
       if (disposed) return;
-      if (!ok) { showRenderer('orb'); return; }
-      const element = doc.createElement('llmx-face');
-      element.setAttribute('tint', tint);
-      // A conversation needs the assembled portrait, not the Forge's entry
-      // choreography. Its simulation clock can run slowly at low frame rates;
-      // native intro="off" still emits ready only after a successful render.
-      element.setAttribute('intro', 'off');
-      // Density follows the device, not the window: a narrow desktop window at load must not
-      // pin the dense mask to its coarsest level for the whole visit. Weak hardware is capped
-      // by the element itself.
-      if (root.matchMedia?.('(pointer: coarse)').matches) element.setAttribute('level', 'balanced');
-      element.addEventListener('llmx-face-ready', () => { if (face === element) showRenderer('face'); }, { once: true });
-      element.addEventListener('llmx-face-error', () => {
-        element.remove();
-        if (face === element) face = null;
-        showRenderer('orb');
-      }, { once: true });
-      face = element;
-      stage.append(element);
-    }).catch(() => showRenderer('orb'));
+      face?.remove();
+      face = null;
+      faceStatus = 'failed';
+      if (!useCloud) showRenderer('orb');
+    }
+
+    function mountFace() {
+      faceStatus = 'loading';
+      loadFace().then(ok => {
+        if (disposed) return;
+        if (useCloud) { faceStatus = 'idle'; return; }
+        if (!ok) return faceFailed();
+        const element = doc.createElement('llmx-face');
+        element.setAttribute('tint', tint);
+        // The portrait signals readiness after its first assembled frame.
+        element.setAttribute('intro', 'off');
+        // Density follows the device as the dock changes size.
+        if (root.matchMedia?.('(pointer: coarse)').matches) element.setAttribute('level', 'balanced');
+        element.addEventListener('llmx-face-ready', () => {
+          faceStatus = 'ready';
+          if (!useCloud) showRenderer('face');
+        }, { once: true });
+        element.addEventListener('llmx-face-error', faceFailed, { once: true });
+        face = element;
+        stage.append(element);
+      }).catch(faceFailed);
+    }
+
+    function setVisual(visual) {
+      const color = /^#[0-9a-f]{6}$/i.test(visual?.color || '') ? visual.color : DEFAULT_TINT;
+      if (color !== tint) {
+        tint = color;
+        face?.setAttribute('tint', tint);
+        dock.style.setProperty('--avatar-tint', tint);
+      }
+      const cloud = !family && visual?.style === 'cloud';
+      if (cloud === useCloud && dock.dataset.renderer) return;
+      useCloud = cloud;
+      if (useCloud) showRenderer('cloud');
+      else if (faceStatus === 'ready') showRenderer('face');
+      else if (faceStatus === 'failed') showRenderer('orb');
+      else {
+        dock.dataset.renderer = 'orb';
+        if (faceStatus === 'idle') mountFace();
+      }
+    }
+    setVisual(null);
 
     const handle = {
       get mode() { return mode; },
       get view() { return mode === 'scene' ? view : null; },
       ready,
       setMode,
+      setVisual,
+      agentSwitcherHost: sceneBar.querySelector('.avatar-scene-agent-switch'),
+      hasDraft: () => Boolean(sceneInput.value.trim()),
       // Nestor's last reply, written under him while he fills the screen.
       reply: showReply,
       dispose() {

@@ -4,7 +4,7 @@
   const key = 'household.conversation.preferences.v2';
   const legacyKey = 'household.conversation.preferences.v1';
   function visual(value) {
-    if (!value || !['initials', 'orb'].includes(value.style)) return null;
+    if (!value || !['initials', 'orb', 'cloud'].includes(value.style)) return null;
     return { style: value.style, color: /^#[a-f0-9]{6}$/i.test(value.color || '') ? value.color.toLowerCase() : '#52cfc5' };
   }
   function profile(value = {}) {

@@ -53,11 +53,11 @@ describe('shared versioned persona catalog', () => {
   test('the instance edits a generated persona, the source stops regenerating it, and a reset returns to the default', async () => {
     await catalog.publish('test-source', [definition]);
     const edited = await request(app).put(`/api/prompts/catalog/${definition.name}`).send({ label: 'Renamed', personality: 'A rewritten character.',
-      voice: { provider: 'kokoro', voices: { fr: 'ff_siwis' } }, visual: { style: 'orb', color: '#AA33CC' } });
+      voice: { provider: 'kokoro', voices: { fr: 'ff_siwis' } }, visual: { style: 'cloud', color: '#AA33CC' } });
     expect(edited.status).toBe(200);
     expect(edited.body.data).toMatchObject({ version: 2, systemPrompt: 'A rewritten character.', isActive: true });
     const layout = (await catalog.resolve(definition.name)).uiConfig.layoutConfig;
-    expect(layout).toMatchObject({ label: 'Renamed', visual: { actorId: 'example', style: 'orb', color: '#aa33cc' },
+    expect(layout).toMatchObject({ label: 'Renamed', visual: { actorId: 'example', style: 'cloud', color: '#aa33cc' },
       voice: { provider: 'kokoro', presentation: 'masculine', voices: { fr: 'ff_siwis' }, source: 'team' }, source: { id: 'test-source', edited: true } });
     // The source publishes again, even with a changed definition: the instance version stays.
     await catalog.publish('test-source', [{ ...definition, systemPrompt: 'A newer default.' }]);
