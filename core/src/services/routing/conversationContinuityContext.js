@@ -44,11 +44,12 @@ function reducedRequest(request, { model, contextSize, maxOutputTokens, maxInput
 
 function decorate(result, { notice, continuity }) {
   const body = result.body || {};
+  const prefix = notice ? notice + '\n\n' : '';
   return { ...result, metadata: { ...result.metadata, conversationContinuity: continuity,
     routingSource: 'conversation_continuity', routing: { ...result.metadata?.routing, degraded: true, reason: continuity.reason } },
     body: { ...body,
-      ...(typeof body.response === 'string' && { response: `${notice}\n\n${body.response}` }),
-      ...(body.message && { message: { ...body.message, content: `${notice}\n\n${body.message.content || ''}` } }) },
+      ...(typeof body.response === 'string' && { response: `${prefix}${body.response}` }),
+      ...(body.message && { message: { ...body.message, content: `${prefix}${body.message.content || ''}` } }) },
     ...(result.stream && { conversationNotice: notice }) };
 }
 

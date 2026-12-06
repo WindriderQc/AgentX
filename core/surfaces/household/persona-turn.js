@@ -278,7 +278,7 @@ function createPersonaTurnHandler({
           event('status', { phase: 'activity', activity: { kind: 'member_addressed', agentId: member.agentId } });
         }
         if (backend === 'openclaw') await requireNativeAgent(entry.primaryWork ? 'main' : agentIdFor(turnSession));
-        let previousScreen, history = [], interruptedContext = '', mathContext = '', repairContext = '', timerContext = '';
+        let previousScreen, previousFamilyRelay, history = [], interruptedContext = '', mathContext = '', repairContext = '', timerContext = '';
         const recoverInterrupted = backend === 'openclaw' && !member && personalVoice(session, 'voice');
         const recoverMath = pack.childSafe && !isLlmX;
         if (!picture && features.historyContext !== false && (recoverMath || backend === 'agentx' || !turnSession.agentSessionKey || attachmentStore || recoverInterrupted)) {
@@ -286,6 +286,12 @@ function createPersonaTurnHandler({
           try {
             const rows = (await loadSessionAuditRows(conversations, session, pack, pack.id === VOIX_FAMILY_PACK_ID && !isLlmX ? { limit: LOOKBACK_TURNS } : {})).filter(row => !(entry.workId || entry.relayIntake) || row.traceId !== clientTurnId);
             history = sessionHistoryMessages(require('./spoken-consultation').followupHistory(rows, session, memberWork, backend, req.body?.channel, conversationEnv), pack, backend === 'agentx' ? { turnCount: session.turnCount || 0 } : {});
+            if (pack.id === VOIX_FAMILY_PACK_ID && session.scopeId === 'family' && !isLlmX) {
+              const prior = rows.find(row => row.outcome === 'completed' && !row.interrupted
+                && row.model !== 'agentx-status' && row.origin !== 'application_opening' && row.replyText?.trim());
+              const receipt = prior && require('../../src/services/conversations/relayContext').relayOf(prior);
+              if (receipt) previousFamilyRelay = { model: receipt.model, hostKey: receipt.hostKey };
+            }
             previousScreen = rows.find(row => row.outcome !== 'pending')?.presentationContext;
             if (recoverInterrupted) interruptedContext = interruptedRequestContext(rows);
             if (recoverMath) mathContext = mathPictureContext(rows);
@@ -376,6 +382,12 @@ function createPersonaTurnHandler({
           toolDeps: { sounds, artx, ambient, familyCards, familyInbox: !savedNow && !family.captured && familyInbox,
             ...turnActivityTools({ session, entry, kitchenTimer, tidySession, familyCards, language: preferredSpeechLanguage,
               eligible: !inputOnly && !entry.ephemeral && !consult && !guardianSession && !entry.attachments.length && !safety.flagIds?.length }) } }) : null;
+        // Use the same installed Family grant on the relay, even when a turn's
+        // prepared weather let the primary omit web search. The relay chooses
+        // whether to call the read based on its own compact context.
+        const guardianWebTools = familyToolTurn && !safety.flagIds?.length
+          && familyToolNames(conversationEnv).includes('web_search')
+          ? familyToolset({ HOUSEHOLD_FAMILY_TOOLS: 'web_search' }) : null;
         const artxReference = familyVoice && !guardianSession && !consult && familyTools?.names.includes('artx_read') ? artxContext.voiceReference(entry.artxEvidence) : null;
         const contextTail = inputOnly || picture ? '' : [isLlmX || member ? '' : await conversationImages?.contextFor?.(session), safety.advisoryNote || '',
           artxReference?.times || artxContext.describe(entry.artxEvidence),
@@ -455,10 +467,10 @@ function createPersonaTurnHandler({
           ...(acceptedNativeWork ? { readAcceptedNativeWork: () => conversationWorks.nativeAcceptance(entry.workId) } : {}),
           ...(entry.primaryWork ? { readPrimaryWork: entry.readPrimaryWork,
             requirePrimaryRelay: () => requireNativeAgent(agentIdFor(turnSession)) } : {}),
-          attachments: entry.attachments, attachmentStore,
+          attachments: entry.attachments, attachmentStore, previousFamilyRelay,
           ...(isOpening ? { applicationEvent: entry.applicationEvent } : {}),
           instructions: nativeInstructions, agentxInstructions, bulletin, artxReference: artxReference?.reference, familyWeatherContext: relayWeatherContext,
-          busyWeatherReply: require('./family-weather-speech').busyReply(busyWeather, coveredWeather, replyLanguage), relayForecastContext, preparedRelayContext, guardianTools: picture ? null : require('./guardian-read-tools').forTurn(conversationEnv, { backend, packId: pack.id, blocked: isLlmX || isOpening || Boolean(member), excludeWeather: Boolean(relayForecastContext), ambient }), ...(familyTools ? { familyTools } : {}), ...(!picture && turnContext ? { turnContext: guardianContext ? guardianContext.text : turnContext } : {}),
+          busyWeatherReply: require('./family-weather-speech').busyReply(busyWeather, coveredWeather, replyLanguage), relayForecastContext, preparedRelayContext, guardianTools: picture ? null : require('./guardian-read-tools').forTurn(conversationEnv, { backend, packId: pack.id, blocked: isLlmX || isOpening || Boolean(member), excludeWeather: Boolean(relayForecastContext), ambient, familyTools: guardianWebTools }), ...(familyTools ? { familyTools } : {}), ...(!picture && turnContext ? { turnContext: guardianContext ? guardianContext.text : turnContext } : {}),
           ...(!picture && currentDirective ? { turnDirective: currentDirective } : {}),
           ...(nativeBrowserReply ? { browserReply: { context: req.llmx.sceneContext, previousOutput: previousBrowserOutput } } : {}),
           ...(useOpen ? { model: 'ollama/' + holdState.model, openTarget: { hostUrl: holdState.host.url, numCtx: holdState.numCtx } } : {}),

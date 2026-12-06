@@ -229,8 +229,16 @@ comma-separated; any unknown name disables the offered relay toolset. This
 setting changes neither native agent grants nor the owner bus. The dedicated
 OpenClaw guardian retains its existing tool-deny fences.
 
-The Family/Core and personal Hermes local relay can use only these bounded
-reads. ISS reuses Core's pass computation and server location, with no model
+Family speaks a handoff announcement once when it enters a verified relay
+episode. The next completed Main reply ends that episode. The legacy greeting
+does not prepend another introduction on Family.
+
+The Family/Core and personal Hermes local relay can use these bounded reads.
+Family also inherits public Web search from its existing Family tool catalogue
+when installed, without a second relay opt-in. The model chooses when it needs
+it. The relay permits at most one distinct query per turn, bounds the wait, and
+never offers the owner tool catalogue. Personal Hermes does not inherit Family
+Web search. ISS reuses Core's pass computation and server location, with no model
 coordinates, observer labels or coordinate-bearing viewer URL. Weather reuses
 the family projection and preserves observation/retrieval age separately. Math
 reuses Core's counting (1–100) and non-negative addition (sum 1–20); it evaluates
