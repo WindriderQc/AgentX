@@ -1,5 +1,7 @@
 'use strict';
 
+const { VOICE_PLAN_INSTRUCTION, VOICE_PRESENTATION_INSTRUCTION } = require('../voice/presentation');
+
 // A configured native agent may choose a cloud provider after accepting the
 // request. Protect the whole household turn, including its unclassified text,
 // retained native session, local source results and attachments.
@@ -36,7 +38,7 @@ function nativeUserText(request) {
 }
 
 // Fixed style only. Never interpolate a persona, request field or private source.
-const HERMES_VOICE_STYLE = 'Voice conversation. Answer simple questions directly. Before substantial work, say your plan in one short sentence in the user’s language. Name one or two concrete steps and their purpose in public text before the first tool call. Continue the authorized work in the same turn. Skip filler and tool narration. Respect requests for silence. Lead with the verified result.';
+const HERMES_VOICE_STYLE = VOICE_PLAN_INSTRUCTION + ' ' + VOICE_PRESENTATION_INSTRUCTION;
 
 function directHermesBody(text, channel) {
   return { input: [{ role: 'user', content: text }], instructions: channel === 'voice' ? HERMES_VOICE_STYLE : '' };

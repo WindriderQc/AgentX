@@ -11,18 +11,21 @@ const { harness } = require('./fixtures/persona-journey.cjs');
 const env = { HOUSEHOLD_HERMES_URL: 'http://hermes.invalid', HOUSEHOLD_HERMES_TOKEN: 'fixture', HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY: 'true' };
 const plan = 'Je vais comparer les deux trajets pour trouver le plus court.';
 const final = 'Le premier trajet est plus court.';
+const details = '- Parc, vingt minutes\n- Centre, trente minutes';
+const screen = '<show kind="list" title="Trajets">' + details + '</show>';
 const question = 'Compare ces deux trajets.';
 
 for (const streamed of [true, false]) {
   test('a ' + (streamed ? 'streamed' : 'standalone') + ' public plan reaches speech before tool completion and is heard once', async t => {
     const played = [], statuses = [], events = [], posts = [];
     const run_id = 'run_synthetic';
-    let input, reader, receive, ready;
+    let input, reader, receive, ready, showStart;
     const toolStarted = new Promise(resolve => { ready = resolve; });
+    const summaryReady = new Promise(resolve => { showStart = resolve; });
     const send = event => reader.enqueue(new TextEncoder().encode('data: ' + JSON.stringify({ run_id, ...event }) + '\n\n'));
     const hermesClient = createHermesTransport({ env, persist: async () => {}, fetchImpl: async (url, init) => {
       if (url.endsWith('/v1/runs')) { posts.push(JSON.parse(init.body)); return Response.json({ run_id }); }
-      if (!url.endsWith('/events')) return Response.json({ run_id, status: 'completed', output: final });
+      if (!url.endsWith('/events')) return Response.json({ run_id, status: 'completed', output: final + screen });
       return new Response(new ReadableStream({ start(controller) {
         reader = controller;
         if (streamed) {
@@ -49,6 +52,7 @@ for (const streamed of [true, false]) {
             events.push(event);
             announcements.update(event);
             if (event.type === 'delta') delta(event.delta, event.language);
+            if (event.type === 'say_boundary') { onSayEnd(); showStart(); }
             if (event.type === 'say_end') onSayEnd();
             if (event.activity?.kind === 'tool') ready();
             if (event.type === 'done') receive = event.data.reply;
@@ -65,6 +69,7 @@ for (const streamed of [true, false]) {
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(posts, [{ input: [{ role: 'user', content: question }], instructions: HERMES_VOICE_STYLE }]);
     assert.match(HERMES_VOICE_STYLE, /before the first tool call/);
+    assert.match(HERMES_VOICE_STYLE, /<show kind="text"/);
     assert.deepEqual(played, [plan]);
     assert.equal(statuses[0].spoken, false);
     const boundary = events.findIndex(e => e.activity?.kind === 'interim');
@@ -72,12 +77,19 @@ for (const streamed of [true, false]) {
     assert.equal(events.slice(0, boundary).filter(e => e.type === 'delta').map(e => e.delta).join('').trim(), plan);
     assert.equal(events.some(e => ['say_end', 'done'].includes(e.type)), false);
     send({ event: 'tool.completed', tool: 'web_search' });
-    send({ event: 'message.delta', delta: '\n\n' + final });
+    send({ event: 'message.delta', delta: '\n\n' + final + '<sh' });
+    send({ event: 'message.delta', delta: 'ow kind="list" title="Trajets">' });
+    await Promise.race([summaryReady, exchange.then(() => assert.fail('Summary held until completion'))]);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.deepEqual(played, [plan, final]);
+    assert.equal(events.some(e => e.type === 'show'), false);
+    send({ event: 'message.delta', delta: details + '</show>' });
     send({ event: 'run.completed' });
     reader.close();
     await exchange;
     assert.deepEqual(played, [plan, final]);
     assert.equal(j.turns.length, 1);
     assert.equal(j.turns[0].written.segments.map(s => s.text).join('').replace(/\s+/g, ' ').trim(), plan + ' ' + final);
+    assert.equal(j.turns[0].display[0].body, details);
   });
 }

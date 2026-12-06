@@ -17,6 +17,9 @@ separate from user text. Simple questions get a direct answer. Before substantia
 work Hermes is asked to outline one or two steps and their purpose in one public
 sentence, then continue the authorized work in the same turn. Typed turns in
 explicit-input mode carry empty instructions. Retries preserve the original body.
+The shared voice presentation instruction asks for the spoken summary first
+and complete supporting detail in screen blocks. A block opening releases the
+summary to playback while the written content is still streaming.
 
 A confirmed public interim message releases the last spoken words to the voice
 player while the run continues. The browser keeps tool activity on screen and

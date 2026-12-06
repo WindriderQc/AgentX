@@ -429,7 +429,7 @@ function createPersonaTurnHandler({
           reservedViews: navigation, canonicalPageTitles: pack.id === VOIX_FAMILY_PACK_ID, pageTarget: entry.familyPage?.target || (target?.force ? target.page : null), onWritten: value => { if (!res.writableEnded) event('written', value); },
           answerForPage: require('./pipeline-turn-facts').answerFor(entry.pipelineFacts, screenPages, replyLanguage), language: replyLanguage,
           onSay: delta => { entry.companion?.append(delta); if (!res.writableEnded) event('delta', { delta, language: replyLanguage }); },
-          // One consultation per reply, and a member does not consult in turn.
+          onShowStart: () => { if (!res.writableEnded && req.body?.channel === 'voice') event('say_boundary', {}); },
           onConsult: request => { if (!member) consultRequest ||= teamAddress.consultedMember(request, team, agentIdFor(session)); }, onShow: block => {
             entry.companion?.explicit();
             if (block.kind === 'image' && (block.source === 'draw' || block.source === 'scene') && conversationImages) return;

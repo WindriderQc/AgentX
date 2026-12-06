@@ -527,8 +527,8 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
         partial.dataset.turn = turnId;
         if (!partial._writtenTurn) partial.textContent = answer; onDelta(event.delta, event.language); activity('delta', { size: event.delta.length });
       }
-      // Core has sent every spoken word; pictures, tools and the record follow before `done`.
-      if (event.type === 'say_end' && !interruptedTurns.has(turnId)) onSayEnd?.();
+      // A screen block can take time to stream. Speak the preceding summary now.
+      if (['say_boundary', 'say_end'].includes(event.type) && !interruptedTurns.has(turnId)) onSayEnd?.();
       if (event.type === 'done') { result = event.data; if (!textBusy) profileTest?.turn(space, turnId, result); showPageBlocks(result.display); if (result.familyDrawing && current()) (result.display || []).forEach(showExplicitImage); if (ConversationWritten.valid(result.written)) showWritten({ written: result.written, display: result.display }); activity('done', { sessionId: session.sessionId, traceId: event.data?.traceId }); if (!workAccepted && !session.ephemeral && !result.familyDrawing) void brain.follow(session.sessionId, event.data?.traceId).then(review => workflow?.review(turnId, review, session.sessionId)); if (!session.ephemeral) void work?.poll(); }
     };
     try {
