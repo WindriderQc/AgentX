@@ -22,10 +22,10 @@ function previousTimerReceipt(turn) {
 
 async function callTool(args, binding) {
   if (!binding) return { isError: true, structuredContent: { error: 'TIMER_UNAVAILABLE' } };
-  const { service, requestId, language, signal } = binding;
+  const { service, requestId, language, signal, surface } = binding;
   const fallback = language === 'en' ? 'I could not verify the kitchen timer.' : "Je n'ai pas pu vérifier la minuterie.";
   try {
-    const result = await service.perform(args, { requestId, language, signal });
+    const result = await service.perform(args, { requestId, language, signal, surface });
     return { isError: ['invalid', 'unavailable'].includes(result.outcome), structuredContent: result };
   } catch (error) {
     if (signal?.aborted) throw error;

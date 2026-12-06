@@ -58,6 +58,48 @@ test('old applied and no-op requests cannot alter a replacement timer', async ()
   assert.equal(a.timer.id === b.timer.id, false);
 });
 
+test('Super Dad commands use the existing household timer with any selected engine', async () => {
+  for (const backend of ['hermes', 'openclaw', 'agentx']) {
+    const kitchenTimer = makeTimer(() => 1_000_000);
+    const owner = harness({ packId: 'personal_operator', backend, kitchenTimer, validClientTurnId: () => true,
+      conversationEnv: { HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY: 'true' },
+      hermesClient: async () => assert.fail('The local command reached Hermes') });
+    const family = harness({ packId, backend: 'agentx', kitchenTimer, response: timerModel });
+    const started = await owner.turn('Nestor, pars une minuterie de deux minutes, s’il te plaît.', 'voice');
+    assert.match(started.reply.text, /2 minutes/);
+    assert.equal(started.tools.receipts[0].outcome, 'started');
+    const original = await kitchenTimer.read();
+    assert.equal(original.alertPriority.surface, 'personal');
+    assert.match((await family.turn('Combien il reste sur la minuterie de la cuisine?', 'text')).reply.text, /2 minutes/);
+    const extend = () => owner.turn('Ajoute trente secondes à la minuterie.', 'text', { turnId: 'same-extension' });
+    assert.equal((await extend()).tools.receipts[0].outcome, 'extended');
+    assert.equal((await extend()).tools.receipts[0].outcome, 'unchanged');
+    const active = await kitchenTimer.read();
+    assert.equal(active.id, original.id);
+    assert.equal(active.endsAt, original.endsAt + 30_000);
+    assert.match((await owner.turn('Combien de temps reste-t-il sur la minuterie?', 'text')).reply.text, /2 minutes et 30 secondes/);
+    assert.match((await owner.turn('Annule la minuterie.', 'text')).reply.text, /annulée/);
+    assert.equal((await kitchenTimer.read()).state, 'idle');
+    assert.equal(owner.sent.length, 0);
+    assert.equal(owner.turns[0].toolEvidence.authority, 'core.kitchen-timer');
+  }
+});
+
+test('only explicit standalone Super Dad timer requests change the shared timer', async () => {
+  const kitchenTimer = makeTimer(() => 1_000_000);
+  const owner = harness({ packId: 'personal_operator', backend: 'agentx', kitchenTimer });
+  for (const text of [
+    'Il a dit « Mets une minuterie de deux minutes ».', '« Mets une minuterie de deux minutes »',
+    'Ne pars pas la minuterie.', 'Lance une minuterie de deux minutes et joue une chanson.',
+    'Combien il reste?', 'Mets deux minutes au four.', 'Mets une minuterie de -2 minutes.'
+  ]) await owner.turn(text, 'text');
+  assert.equal(owner.sent.length, 7);
+  assert.equal((await kitchenTimer.read()).state, 'idle');
+  const english = await owner.turn('Set a kitchen timer for 1 minute and 30 seconds, please.', 'text', { language: 'en' });
+  assert.match(english.reply.text, /1 minute and 30 seconds/);
+  assert.equal((await kitchenTimer.read()).durationSeconds, 90);
+});
+
 test('Famille inference chooses the operation from the current dialogue, in text or voice', async () => {
   let now = 1_000_000;
   const kitchenTimer = makeTimer(() => now);

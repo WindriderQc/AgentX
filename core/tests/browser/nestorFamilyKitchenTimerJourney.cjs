@@ -1,6 +1,6 @@
 'use strict';
 
-// Real Famille page and conversation loop, a synthetic recognizer and a Core
+// Real Famille and Super Dad pages, a synthetic recognizer and a Core
 // clock/store double. No model, microphone, private inputs or external request.
 const { chromium } = require(process.env.AGENTX_PLAYWRIGHT_MODULE || 'playwright');
 const express = require('express');
@@ -12,13 +12,20 @@ const { registerKitchenTimer } = require('../../surfaces/household/family-kitche
 const { createFamilyKitchenTimer } = require('../../src/services/familyKitchenTimer');
 const core = path.resolve(__dirname, '../..'), publicDir = path.join(core, 'surfaces/household/public');
 const personas = generatedPersonas().map(row => snapshot({ ...row, _id: 'fixture', version: 1 }));
-let now = 1_000_000, heard = '', browser, server, claims = 0;
-const errors = [], voiceFrames = [];
+let now = 1_000_000, heard = '', browser, server;
+const errors = [], voiceFrames = [], claims = [];
 let completeVoice;
 const voiceCompletion = new Promise(resolve => { completeVoice = resolve; });
 const timer = createFamilyKitchenTimer({ mongoose: memoryMongoose(), now: () => now });
 const family = harness({ packId: 'kidx_nestor', backend: 'agentx', kitchenTimer: timer,
   response: require('../../surfaces/household/test/fixtures/kitchen-timer-model.cjs').timerModel });
+const personal = harness({ packId: 'personal_operator', backend: 'hermes', kitchenTimer: timer,
+  conversationEnv: { HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY: 'true', HOUSEHOLD_HERMES_URL: 'http://127.0.0.1:1', HOUSEHOLD_HERMES_TOKEN: 'fixture' },
+  hermesClient: async request => {
+    const text = 'Je parle encore de la station spatiale.';
+    request.onDelta(text);
+    return { text, metadata: { model: 'synthetic-hermes' }, tools: { status: 'observed', receipts: [] } };
+  } });
 const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8')
   .replace('<!-- product-navigation -->', '<span id="runtimePill"></span>')
   .replace(/  <script src="\/assets\/household\/app.js[^\n]+/, '')
@@ -62,7 +69,8 @@ const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8')
         return body.data;
       };
       try {
-        await mountConversation({ app: document.getElementById('app'), api, esc: value => String(value ?? ''), space: 'family', autoStart: false });
+        const space = location.pathname === '/dad' ? 'personal' : 'family';
+        await mountConversation({ app: document.getElementById('app'), api, esc: value => String(value ?? ''), space, autoStart: false });
         window.fixtureReady = true;
       } catch (error) { window.fixtureError = error.stack; }
     });
@@ -79,15 +87,16 @@ const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8')
   if (process.env.AGENTX_TIMER_AVATAR_BUNDLE) {
     app.get('/api/household/avatar/llmx-face.js', (_req, res) => res.sendFile(path.resolve(process.env.AGENTX_TIMER_AVATAR_BUNDLE)));
   }
-  app.get('/panel', (_req, res) => res.type('html').send(html));
+  app.get(['/panel', '/dad'], (_req, res) => res.type('html').send(html));
   const router = express.Router();
-  registerKitchenTimer(router, { ...timer, claimAlert: async id => {
-    const result = await timer.claimAlert(id);
-    if (result.claimed) claims++;
+  registerKitchenTimer(router, { ...timer, claimAlert: async (id, surface) => {
+    const result = await timer.claimAlert(id, surface);
+    if (result.claimed) claims.push(surface);
     return result;
   } });
   app.use('/api/family', router);
-  app.get('/api/voice-personas/catalog', (_req, res) => res.json({ data: { personas, runtime: { defaultBackend: 'agentx' } } }));
+  app.get('/api/voice-personas/catalog', (_req, res) => res.json({ data: { personas,
+    runtime: { defaultBackend: 'hermes', openclawConfigured: false, hermesConfigured: true } } }));
   app.get('/api/voice-personas/family/screen-pages', (_req, res) => res.json({ data: { destinations: [] } }));
   app.post('/api/voice-personas/family/sessions', (req, res) => {
     Object.assign(family.session, req.body, { defaultLanguage: 'fr' });
@@ -104,6 +113,14 @@ const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8')
       };
     }
     await family.handle(req, res, 'child', { packId: family.pack.id, modeId: family.pack.defaultMode, scopeId: 'family', browser: true });
+    if (!res.writableEnded) res.status(res.failure?.status || 200).json(res.failure || { data: res.payload });
+  });
+  app.post('/api/voice-personas/private/sessions', (req, res) => {
+    Object.assign(personal.session, req.body, { defaultLanguage: 'fr' });
+    res.status(201).json({ data: { session: personal.session } });
+  });
+  app.post('/api/voice-personas/private/sessions/:sessionId/turns/text', async (req, res) => {
+    await personal.handle(req, res, 'private');
     if (!res.writableEnded) res.status(res.failure?.status || 200).json(res.failure || { data: res.payload });
   });
   app.use('/api', (req, res) => {
@@ -182,25 +199,25 @@ const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8')
   now += 100_000;
   await page.clock.fastForward(101_000);
   await page.waitForFunction(() => window.alarmScheduled);
-  const peaks = await page.evaluate(async () => {
-    const clip = await window.renderAlarm();
-    const samples = clip.getChannelData(0), block = clip.sampleRate / 100;
-    const levels = [];
-    for (let start = 0; start < samples.length; start += block) {
-      levels.push(samples.subarray(start, start + block).reduce((peak, n) => Math.max(peak, Math.abs(n)), 0));
-    }
-    return levels;
-  });
-  let pulses = 0, inPulse = false;
-  for (const peak of peaks) {
-    if (peak > 0.4 && !inPulse) { pulses++; inPulse = true; }
-    if (peak < 0.01) inPulse = false;
+  async function hearThree(page) {
+    const pulses = await page.evaluate(async () => {
+      const clip = await window.renderAlarm();
+      const samples = clip.getChannelData(0), block = clip.sampleRate / 100;
+      let count = 0, inPulse = false;
+      for (let start = 0; start < samples.length; start += block) {
+        const peak = samples.subarray(start, start + block).reduce((max, n) => Math.max(max, Math.abs(n)), 0);
+        if (peak > 0.4 && !inPulse) { count++; inPulse = true; }
+        if (peak < 0.01) inPulse = false;
+      }
+      return count;
+    });
+    assert.equal(pulses, 3, 'Three loud pulses separated by silence');
   }
-  assert.equal(pulses, 3, 'Three loud pulses separated by silence');
+  await hearThree(page);
   assert.equal(await presence.getAttribute('data-state'), 'speaking');
   await page.evaluate(() => window.finishReply());
   await page.locator('#conversationPresence[data-state=listening]').waitFor();
-  assert.equal(claims, 1);
+  assert.deepEqual(claims, ['family']);
   assert.match(await panel.innerText(), /00:00/);
   await page.reload();
   await ready(page);
@@ -208,13 +225,50 @@ const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8')
   await page.locator('#conversationMessage').click();
   await page.clock.fastForward(6_000);
   assert.equal(await page.evaluate(() => window.alarmScheduled), false);
-  assert.equal(claims, 1);
+  assert.deepEqual(claims, ['family']);
   await typed('Peux-tu mettre une minuterie de 30 secondes?');
   await page.getByText(/C’est parti\./).waitFor();
   await typed('Annule la minuterie.');
   await page.getByText('Minuterie annulée.', { exact: true }).waitFor();
   await panel.waitFor({ state: 'hidden' });
   assert.ok(family.sent.length >= 2);
+  const owner = await context.newPage();
+  owner.setDefaultTimeout(12000);
+  owner.on('pageerror', error => errors.push(error.message));
+  await owner.clock.install();
+  await owner.goto(origin + '/dad');
+  await ready(owner);
+  await owner.locator('#conversationStart').click();
+  const ownerListening = owner.locator('#conversationPresence[data-state=listening]');
+  await ownerListening.waitFor();
+  heard = 'Nestor, pars une minuterie de trente secondes.';
+  await owner.evaluate(() => window.say());
+  const ownerTimer = owner.locator('.family-kitchen-timer');
+  await ownerTimer.waitFor();
+  await owner.getByText('C’est parti. Il reste 30 secondes.', { exact: true }).waitFor();
+  await ownerListening.waitFor();
+  assert.equal(personal.session.backend, 'hermes');
+  assert.equal(personal.turns[0]?.channel, 'voice');
+  const shared = await timer.read();
+  assert.equal(shared.endsAt, now + 30_000);
+  assert.equal(shared.alertPriority.surface, 'personal');
+  await page.clock.fastForward(6000);
+  await panel.waitFor({ state: 'visible' });
+  heard = 'Parle-moi de la station spatiale.';
+  await owner.evaluate(() => { window.holdReply = true; window.say(); });
+  await owner.waitForFunction(() => Boolean(window.finishReply));
+  now = shared.endsAt;
+  await page.clock.fastForward(31_000);
+  await page.locator('.family-kitchen-timer[data-state=finished]').waitFor();
+  assert.equal(claims.filter(surface => surface === 'family').length, 1, 'Famille leaves the first claim to Super Dad');
+  await owner.clock.fastForward(31_000);
+  await owner.waitForFunction(() => window.alarmScheduled);
+  await hearThree(owner);
+  assert.equal(await owner.locator('#conversationPresence').getAttribute('data-state'), 'speaking');
+  await owner.evaluate(() => window.finishReply());
+  await ownerListening.waitFor();
+  assert.deepEqual(claims, ['family', 'personal']);
+  await owner.close();
   await typed('Mets une minuterie de 5 minutes.');
   await panel.waitFor({ state: 'visible' });
   const visual = await context.newPage();
@@ -258,6 +312,6 @@ const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8')
   }
   await visual.close();
   assert.deepEqual(errors, []);
-  console.log('PASS Famille timer: model tool and Core receipt, reload, status, three beeps during simulated speech, one alert claim, cancel, full-screen avatar at TV and phone widths.');
+  console.log('PASS shared timer: Famille tool, Super Dad voice command with Hermes selected, shared countdown, three beeps during simulated speech, one claim per expiry, reload, cancel and avatar layout.');
 })().catch(error => { console.error(error); process.exitCode = 1; })
   .finally(async () => { await browser?.close(); await new Promise(resolve => server ? server.close(resolve) : resolve()); });
