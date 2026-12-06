@@ -300,6 +300,38 @@ describe('chatServiceStream', () => {
     }));
   });
 
+  it('flushes a voiced summary at the opening tag and persists the full public transcript', async () => {
+    const speech = [], written = [];
+    let atOpen;
+    mockFetch.mockResolvedValue({ ok: true, body: (async function* stream() {
+      const chunk = content => Buffer.from(JSON.stringify({ message: { content }, done: false }) + '\n');
+      for (const c of 'Summary.<show kind="text" title="Details">') yield chunk(c);
+      await new Promise(resolve => setImmediate(resolve)); // Let the stream adapter drain its current buffer.
+      atOpen = [...speech];
+      yield chunk('For the screen only.</sho');
+      yield chunk('w><show kind="secret">Never retain this</show>');
+      yield Buffer.from(JSON.stringify({ done: true, eval_count: 1, prompt_eval_count: 1 }) + '\n');
+    })() });
+    const onComplete = jest.fn(), onError = jest.fn();
+    await handleChatRequestStream({
+      userId: 'user-1', model: 'fixture', message: 'Explain', target: 'http://192.0.2.66:11434',
+      conversationFeatures: { playgroundVoice: 'en' },
+      onToken: token => written.push(token), onSpeech: event => speech.push(event), onComplete, onError
+    });
+    expect(onError).not.toHaveBeenCalled();
+    expect(atOpen.at(-1)).toEqual({ end: true });
+    expect(atOpen.map(e => e.content).join('')).toBe('Summary.');
+    expect(speech.map(e => e.content).join('')).toBe('Summary.');
+    const response = 'Summary.\nDetails\nFor the screen only.';
+    expect(written.join('').trim()).toBe(response);
+    expect(onComplete).toHaveBeenCalledWith(expect.objectContaining({ response, speech: 'Summary.' }));
+    expect(mockPersistConversation).toHaveBeenCalledWith(expect.objectContaining({
+      assistantContent: response, effectiveSystemPrompt: 'You are helpful.'
+    }));
+    const payload = JSON.parse(mockFetch.mock.calls.find(([url]) => url.endsWith('/api/chat'))[1].body);
+    expect(payload.messages[0].content).toContain(require('../../src/services/voice/presentation').VOICE_PRESENTATION_INSTRUCTION);
+  });
+
   it('names the settled route before the first token', async () => {
     routeRequest.mockResolvedValue({
       routed: true, autoRouted: false, model: 'fixture-deep', target: 'http://192.0.2.66:11434', host: 'primary', taskType: 'deep_reasoning'

@@ -12,6 +12,7 @@ const { executeAdmittedOllamaAttempt } = require('./routing/inferenceAttemptExec
 const { publicDegradedMarker, fallbackReasonCode } = require('./routing/taskFallbackLadder');
 
 // Extracted modules
+const { voicePrompt, createPlaygroundVoice } = require('./chat/playgroundVoice');
 const { getActivePrompt, buildSystemPrompt } = require('./chat/chatPromptHelpers');
 const {
     hasQualifiedThinkingCapability
@@ -144,6 +145,7 @@ const handleChatRequest = async ({
     });
 
     const effectiveSystemPrompt = buildSystemPrompt(activePrompt.systemPrompt, userProfile, ragContext);
+    const systemForTurn = voicePrompt(effectiveSystemPrompt, conversationFeatures);
 
     // Explicit caller turns always win; an id-based continuation without them
     // rehydrates the stored transcript so earlier turns reach the model.
@@ -153,7 +155,7 @@ const handleChatRequest = async ({
     });
     const currentAttachments = await require('./chat/playgroundAttachments').references({ attachmentIds, conversationId, userId });
     let formattedMessages = [
-        ...(effectiveSystemPrompt ? [{ role: 'system', content: effectiveSystemPrompt }] : []),
+        ...(systemForTurn ? [{ role: 'system', content: systemForTurn }] : []),
         ...contextMessages,
         { role: 'user', content: message.trim(), ...(currentAttachments.length ? { attachments: currentAttachments } : {}) }
     ];
@@ -339,6 +341,8 @@ const handleChatRequest = async ({
         status: 'success'
     });
 
+    const presentation = createPlaygroundVoice({ conversationFeatures, message })?.end(assistantMessageContent);
+    if (presentation) assistantMessageContent = presentation.response;
     // Persist conversation
     const routingPayload = buildRoutingPayload(routingInfo, effectiveModel, effectiveTarget, autoRoute);
     const { conversation, assistantMessageId } = await persistConversation({
@@ -351,6 +355,7 @@ const handleChatRequest = async ({
 
     return {
         response: assistantMessageContent,
+        ...(presentation && { speech: presentation.speech }),
         conversationId: conversation?._id || null,
         messageId: assistantMessageId,
         model: effectiveModel,

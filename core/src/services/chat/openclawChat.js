@@ -4,6 +4,7 @@ const { executeWithTelemetry } = require('../execution/openclawTelemetry');
 const { createOpenClawExecutionClient } = require('../../../../shared/openclawExecutionClient');
 const { parseExecutionSource, executionModelId } = require('../../../../shared/executionSource');
 const { parametersFor, responseFor } = require('../execution/openclawInference');
+const { voicePrompt, createPlaygroundVoice } = require('./playgroundVoice');
 const { getActivePrompt, buildSystemPrompt } = require('./chatPromptHelpers');
 const { getOrCreateProfile } = require('../../helpers/userHelpers');
 const { prepareChatOrchestration } = require('./chatOrchestrationPrelude');
@@ -30,21 +31,23 @@ async function handleOpenClawChat(request, client = createOpenClawExecutionClien
     ragOptions: request.options, enableWebSearch: webRequested,
     onWebSearchStart: request.onWebSearchStart, onWebSearchDone: request.onWebSearchDone });
   const effectiveSystemPrompt = nativeProfile ? '' : buildSystemPrompt(activePrompt.systemPrompt, profile, context.ragContext);
+  const systemForTurn = selection.mode === 'agent' ? effectiveSystemPrompt : voicePrompt(effectiveSystemPrompt, request.conversationFeatures);
   const contextMessages = await require('./conversationHistory').resolveContextMessages({ ...request,
     historyContext: request.conversationFeatures?.historyContext });
-  let messages = [...(effectiveSystemPrompt ? [{ role: 'system', content: effectiveSystemPrompt }] : []), ...(nativeProfile ? contextMessages.filter(turn => ['user', 'assistant'].includes(turn.role)) : contextMessages)];
+  let messages = [...(systemForTurn ? [{ role: 'system', content: systemForTurn }] : []), ...(nativeProfile ? contextMessages.filter(turn => ['user', 'assistant'].includes(turn.role)) : contextMessages)];
   if (nativeProfile && ragRequested && context.ragContext) messages.push({ role: 'user', content: buildSystemPrompt('', {}, context.ragContext) });
   if ((!nativeProfile || webRequested) && context.webSearchContext) messages.push({ role: 'user', content: `Reference web results:\n\n${context.webSearchContext}` });
   const attachments = await require('./playgroundAttachments').references(request);
   messages.push({ role: 'user', content: request.message, ...(attachments.length ? { attachments } : {}) });
   messages = await require('./playgroundAttachments').prepare(messages, request, 'openclaw');
   const streaming = typeof request.onToken === 'function';
+  const voice = createPlaygroundVoice(request);
   let result, failure;
   try {
     result = await executeWithTelemetry(client, { execution: selection, model, messages, sessionId: request.conversationId,
       parameters: parametersFor(request), budget: request.budget }, { signal: request.abortSignal,
       timeoutMs: request.upstreamTimeoutMs,
-      ...(streaming ? { onToken: token => { if (!request.abortSignal?.aborted) request.onToken(token); },
+      ...(streaming ? { onToken: token => { if (!request.abortSignal?.aborted) (voice ? voice.push : request.onToken)(token); },
         onThinking: token => { if (!request.abortSignal?.aborted) request.onThinking?.(token); } } : {}) }, { caller: 'chat', callerDetail: request.callerDetail || 'chat-openclaw' });
   } catch (error) {
     failure = error;
@@ -53,16 +56,18 @@ async function handleOpenClawChat(request, client = createOpenClawExecutionClien
         observed: null, usage: null, cost: null, completion: error.executionState || 'unknown' } };
   }
   const body = responseFor(result, model);
+  const presentation = voice?.end(result.text);
+  const answer = presentation?.response ?? result.text;
   const metadata = { thinking: result.thinking, options: request.options || {}, executionReceipt: result.receipt,
     partial: result.partial, webSearchResults: context.webSearchResults,
     toolExecution: { status: selection.mode === 'agent' ? 'native' : 'not_supported', receipts: [],
       coverage: selection.mode === 'agent' ? 'not-observed-by-responses-api' : 'no-runtime-tools' } };
   const saved = request.persist === false ? { persistence: { saved: false } } : await persistConversation({
     userId: request.userId, conversationId: request.conversationId, clientTurnId: request.clientTurnId, attachmentIds: request.attachmentIds, model, effectiveSystemPrompt,
-    message: request.message, assistantContent: result.text, activePrompt, metadata,
+    message: request.message, assistantContent: answer, activePrompt, metadata,
     stats: body.stats, ragUsed: context.ragUsed, useRag: ragRequested, ragSources: context.ragSources });
   if (failure) { request.onError?.(failure); if (!streaming) throw failure; return; }
-  const response = { response: result.text, thinking: result.thinking, model, target: 'openclaw', execution: selection,
+  const response = { response: answer, ...(presentation && { speech: presentation.speech }), thinking: result.thinking, model, target: 'openclaw', execution: selection,
     executionReceipt: result.receipt, conversationId: saved.conversation?._id || null,
     messageId: saved.assistantMessageId || null, persistence: saved.persistence,
     stats: body.stats, partial: result.partial, ragUsed: context.ragUsed, ragSources: context.ragSources,

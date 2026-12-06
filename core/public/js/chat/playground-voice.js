@@ -56,11 +56,11 @@
       transcribeEarly: transport.transcribe,
       // The chat renders the user and assistant turns itself.
       message() {},
-      async turn(_session, text, signal, onDelta, { turnId } = {}) {
+      async turn(_session, text, signal, onDelta, { turnId, onSayEnd } = {}) {
         const { language, voice, interruption, capture } = prefs();
         const requestedVoice = { voiceLanguage: language, voiceChoice: voice || 'Persona default',
           interruption, ...capture };
-        const current = pending = Promise.resolve().then(() => sendTurn(text, { signal, onDelta, turnId, requestedVoice }));
+        const current = pending = Promise.resolve().then(() => sendTurn(text, { signal, onDelta, onSayEnd, turnId, requestedVoice }));
         try { return await current; } finally { if (pending === current) pending = null; }
       },
       // Speaking over the reply stops the stream; the chat records it as stopped.

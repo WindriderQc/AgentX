@@ -332,10 +332,17 @@ Playground turn: the selected routing mode, host, exact model, persona and
 growing history apply unchanged, and the transcribed text and the reply persist
 like typed turns. It is hands-free: the loop detects the end of each sentence
 and listens again after each reply until Pause. Spoken turns use the chat model. RAG and web search default to off. The
-explicit source switch applies the chat controls to speech. A spoken Playground
-turn cannot use an OpenClaw agent.
-Audio is never kept. Streamed tokens are spoken clause by
-clause; speaking over a reply stops its stream, recorded as a stopped turn.
+explicit source switch applies the chat controls to speech and allows a selected
+OpenClaw agent to answer. Direct voice turns with a persona request a short
+spoken answer followed by complete screen details. Persona None and native
+agent turns keep their own instructions.
+
+Playground, Personal and Family share Core's reply parser. When a screen
+block opens, the browser can speak the preceding summary while the block is
+still arriving. Playground streams the written answer to chat and sends the
+spoken parts to the voice player. Explicit readings include the requested
+details. Audio is never kept. Speaking over a reply stops its stream and
+records a stopped turn.
 Wake words do not apply. The persona's catalog voice speaks unless a
 Playground voice is chosen in the workshop. Language, voice and capture stay
 specific to Playground. **Interrompre en parlant**, below the chat microphone,
