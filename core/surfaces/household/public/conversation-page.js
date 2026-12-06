@@ -687,7 +687,8 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       transcript.scrollTop = transcript.scrollHeight;
     },
     afterReply: openFamilyForge,
-    localControl: (text, options) => (framed && window.IllustratedFrame?.localControl(text, options)) || idlePhotos?.localControl(text, options) || screenCommand?.(text, options) || null,
+    localControl: (text, options) => quickAgents?.localControl(text) || (framed && window.IllustratedFrame?.localControl(text, options))
+      || idlePhotos?.localControl(text, options) || screenCommand?.(text, options) || null,
     transcriptionStarted: turnId => workflow?.capture(conversation.session?.sessionId, turnId),
     transcriptionDone: (turnId, values) => { latestVoiceTimings = values || {}; workflow?.timings(turnId, values); },
     transcriptionEnded: (turnId, receipt) => workflow?.captureEnd(turnId, receipt),
@@ -835,7 +836,6 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     const card = event.target.closest('button[data-agent]');
     if (card && !card.disabled && !conversation.session && !runtime?.protectedSourcesLocalOnly) selectMember({ agentId: card.dataset.agent, personaId: card.dataset.persona });
   };
-  // The style picker offers what suits the chosen member; a resumed conversation keeps its own.
   function syncStyles() {
     if (family || conversation.session) return;
     const offered = backendPicker.value === 'hermes' ? ConversationTeam.stylesFor(personas, 'main') : ConversationTeam.stylesFor(personas, agentPicker.value);
@@ -1039,15 +1039,14 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   el('conversationHistory').onkeydown = event => {
     if (event.key === 'Escape') { event.preventDefault(); setHistoryOpen(false, true); }
   };
-  // Opens a saved conversation from Core: the same on every device (#120).
-  async function resumeSession(session, button, { resumeVoice = true } = {}) {
+  async function resumeSession(session, button, { resumeVoice = true, wakeOnStart = false } = {}) {
     stopPreview();
     if (framed) window.IllustratedFrame?.end();
     captureRequests?.reset(); recap?.clear();
     el('conversationResume').hidden = true; conversation.stop();
     void releaseOpen();
     const epoch = conversation.epoch;
-    button.disabled = true;
+    if (button) button.disabled = true;
     el('conversationStatus').textContent = 'Loading the conversation…';
     try {
       const data = await api(`${sessionBase}/${encodeURIComponent(session.sessionId)}/history`);
@@ -1090,10 +1089,11 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       void recap?.refresh();
       describe(); conversation.show('paused'); setHistoryOpen(false); el('conversationStart').focus();
       if (!resumeVoice) return;
+      if (wakeOnStart && microphoneWanted && epoch === conversation.epoch) return startVoice({ automatic: true, wakeOnStart });
       const permission = await navigator.permissions?.query({ name: 'microphone' }).catch(() => null);
       if (microphoneWanted && permission?.state === 'granted' && epoch === conversation.epoch) void startVoice({ automatic: true });
     } catch (error) { if (epoch === conversation.epoch) el('conversationStatus').textContent = error.message; }
-    finally { button.disabled = false; }
+    finally { if (button) button.disabled = false; }
   }
   async function loadRecent(request) {
     const recent = el('conversationRecent'); recent.textContent = 'Loading conversations…';
@@ -1167,17 +1167,17 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   if (!family && engines.available(runtime, false).includes('openclaw')) quickAgents = ConversationTeam.mountSwitcher({
     hosts: [el('conversationAgentQuick'), avatar?.agentSwitcherHost], list: team, signal: voiceEvents.signal,
     current: currentMember,
-    maySwitch: () => !textBusy && !privacyChoice.snapshot().ephemeral
+    maySwitch: (afterRecognition = false) => !textBusy && !privacyChoice.snapshot().ephemeral
       && !drafts.hasFiles() && !el('conversationMessage').value.trim() && !avatar?.hasDraft?.()
-      && ['idle', 'paused', 'listening', 'error'].includes(conversation.state),
-    async openMember(member, { nestor, microphoneOn, button }) {
+      && (afterRecognition || ['idle', 'paused', 'listening', 'error'].includes(conversation.state)),
+    async openMember(member, { nestor, microphoneOn, button, spoken }) {
       const main = member.agentId === 'main';
-      if (main && nestor?.session) return resumeSession(nestor.session, button, { resumeVoice: microphoneOn });
+      if (main && nestor?.session) return resumeSession(nestor.session, button, { resumeVoice: microphoneOn, wakeOnStart: spoken });
       el('conversationNew').click();
       open.checked = false;
       const backend = main ? engines.choose(runtime, false, nestor?.backend || runtime.defaultBackend) : 'openclaw';
       selectMember({ ...member, personaId: main ? nestor?.personaId || member.personaId : member.personaId }, backend);
-      if (microphoneOn) return startVoice();
+      if (microphoneOn) return startVoice({ automatic: spoken, wakeOnStart: spoken });
     },
     onError: error => { el('conversationStatus').textContent = error.message; }
   });

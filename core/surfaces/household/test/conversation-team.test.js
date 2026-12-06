@@ -24,6 +24,22 @@ test('only personalities that declare a configured agent become team cards', () 
   assert.equal(Team.memberName([], agents, 'family'), 'Nestor');
 });
 
+test('a complete spoken handoff matches the installed member and only that member can be dismissed', () => {
+  const main = { agentId: 'main', name: 'Nestor' };
+  const specialist = { agentId: 'specialistx', name: 'SpécialistX' };
+  const list = [main, specialist, { agentId: 'assistant', name: 'Assistant' }];
+  assert.equal(Team.spokenHandoff('Nestor, passe-moi Spécialist X !', list, 'main'), specialist);
+  assert.equal(Team.spokenHandoff('Eille, Nestor, passe-moi SpécialistX.', list, 'main'), specialist);
+  assert.equal(Team.spokenHandoff('Bonne nuit, spécialisteX !', list, 'specialistx'), null, 'a different name cannot be guessed');
+  assert.equal(Team.spokenHandoff('Bonne nuit Spécialist X.', list, 'specialistx'), main);
+  assert.equal(Team.spokenHandoff('Bonne nuit Assistant.', list, 'specialistx'), null);
+  assert.equal(Team.spokenHandoff('Bonne nuit Spécialist X, je te laisse.', list, 'specialistx'), null);
+  assert.equal(Team.spokenHandoff('Nestor, passe-moi Spécialist X et explique-moi ça.', list, 'main'), null);
+  assert.equal(Team.spokenHandoff('Nestor, passe-moi un agent inconnu.', list, 'main'), null);
+  assert.equal(Team.spokenHandoff('Nestor, passe-moi Assistant.', list, 'specialistx'), null);
+  assert.equal(Team.spokenHandoff('Nestor, passe-moi SpécialistX.', [...list, { agentId: 'alias', name: 'Specialist X' }], 'main'), null);
+});
+
 test('the active member is marked, the others are locked during a conversation, and the reason is said', () => {
   const nav = { hidden: true, innerHTML: '' };
   const list = Team.members(personas, agents);

@@ -4,10 +4,12 @@
 // with its own default personality, so choosing the card also chooses its
 // voice), the member the conversation is with, and why settings are locked.
 (function exposeConversationTeam(root, factory) {
-  const api = factory();
+  const voiceCapture = typeof module === 'object' && module.exports
+    ? require('../../../public/js/voice/voice-capture') : root.AgentXVoiceCapture;
+  const api = factory(voiceCapture);
   if (typeof module === 'object' && module.exports) module.exports = api;
   if (root) root.ConversationTeam = api;
-}(typeof globalThis !== 'undefined' ? globalThis : this, () => {
+}(typeof globalThis !== 'undefined' ? globalThis : this, ({ addressedText, controlWords }) => {
   // A personality label reads "Nestor · Majordome": the card shows the first part.
   const shortName = (label) => String(label || '').split(' · ')[0].trim();
 
@@ -77,6 +79,23 @@
       personaId: session?.persona?.id || personaId, microphoneOn: state === 'listening' };
   }
 
+  function spokenHandoff(text, list, agentId) {
+    const phrase = controlWords(text);
+    if (!phrase || phrase.length > 120) return null;
+    const wakeRemainder = addressedText(String(text));
+    const request = wakeRemainder === null ? /^nestor passe moi (.+)$/.exec(phrase)
+      : /^passe moi (.+)$/.exec(controlWords(wakeRemainder));
+    const farewell = /^bonne nuit (.+)$/.exec(phrase);
+    const name = agentId === 'main' ? request?.[1] : farewell?.[1];
+    if (!name) return null;
+    const compact = value => controlWords(value || '').replace(/ /g, '');
+    const requested = compact(name);
+    const matches = list.filter(member => [member.name, member.agentId].some(value => compact(value) === requested));
+    if (matches.length !== 1 || matches[0].agentId === 'main') return null;
+    if (agentId === 'main') return matches[0];
+    return matches[0].agentId === agentId ? list.find(member => member.agentId === 'main') || null : null;
+  }
+
   function mountSwitcher({ hosts, list, current, maySwitch, openMember, onError, signal }) {
     const entries = list.filter((member, index) => list.findIndex(row => row.agentId === member.agentId) === index);
     if (!entries.some(member => member.agentId === 'main') || entries.length < 2) return null;
@@ -92,7 +111,7 @@
         const button = doc.createElement('button');
         button.type = 'button';
         button.textContent = member.name;
-        button.addEventListener('click', () => choose(member, button, label));
+        button.addEventListener('click', () => choose(member, { button, label }));
         menu.append(button);
         return { member, button };
       });
@@ -117,15 +136,15 @@
         for (const { member, button } of options) button.disabled = !available || member.agentId === agentId;
       }
     }
-    async function choose(member, button, label) {
+    async function choose(member, { button, label, spoken = false } = {}) {
       const source = current();
       if (switching || !maySwitch() || member.agentId === source.agentId) return;
       if (source.agentId === 'main') nestor = source;
       switching = true;
       for (const { details } of controls) details.open = false;
-      label.focus();
+      label?.focus();
       update();
-      try { await openMember(member, { nestor, microphoneOn: source.microphoneOn, button }); }
+      try { await openMember(member, { nestor, microphoneOn: source.microphoneOn, button, spoken }); }
       catch (error) { onError(error); }
       finally { switching = false; update(); }
     }
@@ -133,8 +152,14 @@
       for (const { details } of controls) if (!details.contains(event.target)) details.open = false;
     }, { signal });
     update();
-    return { update };
+    function localControl(text) {
+      const target = spokenHandoff(text, entries, current().agentId);
+      if (!target) return null;
+      if (switching || !maySwitch(true)) return { addressed: true, status: 'Le passage vocal est indisponible pour le moment.' };
+      return { addressed: true, afterListening: () => choose(target, { spoken: true }) };
+    }
+    return { update, localControl };
   }
 
-  return Object.freeze({ members, stylesFor, memberName, lockNotice, render, renderSelection, currentSelection, mountSwitcher });
+  return Object.freeze({ members, stylesFor, memberName, lockNotice, render, renderSelection, currentSelection, spokenHandoff, mountSwitcher });
 }));

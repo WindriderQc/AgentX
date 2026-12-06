@@ -63,6 +63,74 @@ test('live STT callbacks precede the model request and settle after recognition'
   h.conversation.stop();
 });
 
+test('a spoken handoff finishes the local capture and wakes the new conversation without a model turn', async () => {
+  const seen = [];
+  let text = 'Nestor, passe-moi SpécialistX.';
+  const h = harness({
+    createSession: async selection => ({ sessionId: selection.agentId }),
+    transcribe: async () => text,
+    transcriptionEnded: (_id, receipt) => seen.push(receipt.outcome),
+    turn: async (session, input) => { seen.push([session.sessionId, input]); return { text: 'Salut.' }; },
+    localControl: input => input === 'Nestor, passe-moi SpécialistX.' ? {
+      addressed: true,
+      async afterListening() {
+        assert.equal(h.conversation.state, 'listening');
+        assert.deepEqual(seen, ['local']);
+        h.conversation.stop();
+        await h.conversation.start({ language: 'fr', wakeWord: true, agentId: 'specialistx' }, { wakeOnStart: true });
+      }
+    } : null
+  });
+  try {
+    await h.conversation.start({ language: 'fr', wakeWord: true, agentId: 'main' });
+    assert.equal(h.conversation.wake.active(), false);
+    await h.say();
+    assert.equal(h.conversation.session.sessionId, 'specialistx');
+    assert.equal(h.conversation.wake.active(), true);
+    assert.deepEqual(h.messages, []);
+    text = 'Un suivi dans la nouvelle conversation.';
+    await h.say();
+    assert.deepEqual(seen, ['local', ['specialistx', text], 'recognized']);
+  } finally { h.conversation.stop(); }
+});
+
+test('a spoken handoff waits for the interrupted reply to settle', async () => {
+  const started = deferred(), acknowledged = deferred(), events = [];
+  let text = 'Une question.';
+  const h = harness({
+    transcribe: async () => text,
+    turn: (_session, input, signal) => new Promise(resolve => {
+      events.push(input);
+      signal.addEventListener('abort', () => resolve({ text: 'Ancienne réponse.' }), { once: true });
+      started.resolve();
+    }),
+    interrupt: async (_session, _id, _signal, { stop }) => {
+      assert.equal(stop, false);
+      events.push('interrupted');
+      return acknowledged.promise;
+    },
+    localControl: input => input === 'Bonne nuit SpécialistX.' ? {
+      addressed: true,
+      afterListening() { events.push(h.conversation.state); }
+    } : null
+  });
+  h.audio.canInterrupt = true;
+  try {
+    await h.conversation.start({ language: 'fr', interruption: true });
+    const pending = h.say();
+    await started.promise;
+    text = 'Bonne nuit SpécialistX.';
+    h.beginSpeech();
+    const handoff = h.say();
+    await tick();
+    assert.deepEqual(events, ['Une question.', 'interrupted']);
+    acknowledged.resolve();
+    await Promise.all([pending, handoff]);
+    assert.deepEqual(events, ['Une question.', 'interrupted', 'listening']);
+    assert.deepEqual(h.messages, [{ role: 'user', text: 'Une question.' }]);
+  } finally { h.conversation.stop(); }
+});
+
 test('voice preparation freezes the submitted privacy choice and keeps earlier timing callbacks on their original context', async () => {
   let choice = true;
   const gate = deferred(), prepared = deferred(), sent = [], timingSessions = [];
