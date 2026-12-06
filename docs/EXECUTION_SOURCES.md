@@ -68,11 +68,24 @@ endpoint. Switching profile requires another conversation. A native turn sends
 the current typed or dictated text and reads the native terminal receipt. It
 leaves instructions, native history and model selection to Hermes.
 
-The capability runs server-side. A Playground integration needs a trusted
-instance to supply its catalogue, authorize a specific owner and profile,
-and connect both text and transcribed voice to that same owner's bound thread.
-The current shared fallback user ID is rejected. Browser requests may select
-an authorized profile ID. Endpoint URLs and bearer credentials stay server-side.
+A trusted instance extension calls
+`runtimeServices.hermesProfiles.installPlayground({ app, profiles, resolveOwner, authorize })`
+while registering with Core. Supply only explicitly approved Runs endpoints.
+`resolveOwner(req)` verifies the incoming browser session against the instance's
+identity authority and returns `{ ownerId, role: 'owner', verified: true }`.
+The resolver must validate credentials on every request. A browser-provided
+name, a LAN address and a runtime service credential cannot establish ownership.
+`authorize(actor, execution, surface)` checks each profile for this owner.
+Family-pinned devices and the shared default identity are refused.
+
+The Playground requests `GET /api/playground/hermes/profiles` on its own origin.
+Without an installed extension it receives an empty list. An admitted user can
+start a native thread, continue it through the ordinary composer or its voice
+button, and reopen it from History. Each operation rechecks the owner and the
+bound profile. Only the current text is sent. Private conversations live in
+their own canonical surface namespace. The browser keeps pending turns in the
+current view and sends the same turn ID on retry. Runtime endpoints, secrets
+and private profile definitions belong to the instance.
 
 ### Contract checks
 

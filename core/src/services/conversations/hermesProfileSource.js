@@ -73,6 +73,24 @@ function createHermesProfileSource({ surface, profiles = [], authorize, fetchImp
       for (const profile of installed.values()) if (await authorized(actor, profile)) list.push(profile.publicProfile);
       return list;
     },
+    async sessions(actor) {
+      const sessions = [];
+      for (const [profileId, profile] of installed) {
+        if (!await authorized(actor, profile)) continue;
+        for (const row of await journal.list(actor.ownerId, profileId)) {
+          const binding = { surface, ownerId: actor.ownerId, conversationId: row.sessionId, profileId };
+          if (row.agentSessionKey === profile.policy.sessionKey({ sessionId: nativeSessionId(binding, profile.origin) })) {
+            sessions.push({ conversationId: row.sessionId, profileId, name: profile.publicProfile.name, date: row.lastTurnAt || row.createdAt });
+          }
+        }
+      }
+      return sessions;
+    },
+    async history(actor, { conversationId, profileId }) {
+      const { session } = await bound(actor, conversationId, profileId);
+      const turns = await journal.read(session.binding);
+      return turns.map(row => ({ turnId: row.clientTurnId, text: row.inputText, reply: row.replyText, model: row.model || null }));
+    },
     async start(actor, profileId) {
       const profile = installed.get(profileId);
       if (!await authorized(actor, profile)) throw denied();

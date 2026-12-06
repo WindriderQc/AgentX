@@ -18,6 +18,12 @@ function createHermesProfileJournal(conversations) {
     async load(binding) {
       return conversations.getSession({ ...scope(binding), agentId: binding.profileId, backend: 'hermes', status: 'active' });
     },
+    list(ownerId, profileId) {
+      return conversations.listSessions({ scopeId: ownerId, packId: profileId, agentId: profileId, backend: 'hermes', status: 'active' });
+    },
+    read(binding) {
+      return conversations.readTurns({ ...scope(binding), agentId: binding.profileId, backend: 'hermes', status: 'active' });
+    },
     previous,
     async persist(binding, state, expected) {
       const basis = Object.fromEntries(Object.entries(expected).map(([key, value]) =>

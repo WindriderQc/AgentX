@@ -4,14 +4,14 @@ export function selectedTurn(elements) {
   const mode = elements.routingModeSelect?.value || 'standard';
   const model = mode === 'manual' ? elements.modelSelect?.value || '' : '';
   const host = mode === 'manual' ? elements.hostInput?.value || '' : '';
-  const native = host === 'openclaw' && model.startsWith('openclaw:agent:') ? model : '';
+  const native = ['openclaw', 'hermes'].includes(host) && model.startsWith(host + ':agent:') ? model : '';
   const persona = native ? '' : elements.promptSelect?.value || 'default_chat';
   const version = native ? '' : elements.promptSelect?.dataset?.promptVersion || '';
   return { mode, model, host, native, persona, version };
 }
 
 function describe(selection) {
-  if (selection.native) return 'OpenClaw · ' + selection.native.slice('openclaw:agent:'.length);
+  if (selection.native) return selection.native.replace(':agent:', ' · ');
   const target = selection.model || ({ quick: 'Core · Fast', standard: 'Core · Balanced', deep: 'Core · Deep reasoning' })[selection.mode] || 'selected host';
   return target + ' / ' + (selection.persona === '__playground_none__' ? 'None' : selection.persona || 'default_chat') +
     (selection.version ? ' v' + selection.version : '');
@@ -19,7 +19,7 @@ function describe(selection) {
 
 export function reviewThreadChange(elements, state, helpers) {
   const before = state.threadSelection;
-  if (!before || !state.history?.length || !globalThis.document?.getElementById?.('chatBench')) return false;
+  if (!before || (!state.history?.length && !state.hermesThread && !state.conversationId) || !globalThis.document?.getElementById?.('chatBench')) return false;
   const after = selectedTurn(elements);
   if (after.mode === 'manual' && !after.model) return false;
   if (Object.keys(after).every(key => before[key] === after[key])) return false;

@@ -27,6 +27,12 @@ describe('Playground test bench', () => {
     expect(bench.routeGroups([])[2].options.every(item => item.disabled)).toBe(true);
   });
 
+  test('authorized Hermes choices use their native profile IDs', () => {
+    const group = bench.routeGroups([], [], '', [{ agentId: 'lab', name: 'Lab' }])[2];
+    expect(group.options).toContainEqual({ value: 'hermes:agent:lab', label: 'Hermes · Lab' });
+    expect(bench.routeChange('hermes:agent:lab')).toEqual({ mode: 'manual', host: 'hermes', model: 'hermes:agent:lab' });
+  });
+
   test('a route choice maps onto the canonical routing mode and host', () => {
     expect(bench.routeValue('manual', 'http://10.0.0.5:11434')).toBe('host:http://10.0.0.5:11434');
     expect(bench.routeValue('deep', 'http://10.0.0.5:11434')).toBe('mode:deep');

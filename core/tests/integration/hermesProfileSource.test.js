@@ -73,8 +73,41 @@ test('two native profiles share the Runs protocol and keep scoped durable conver
     expect(await forSurface(surface).countTurns({ sessionId: beta })).toBe(1);
     expect(await restored.reconcile(actor, { conversationId: beta, profileId: 'beta' })).toEqual({ state: 'completed' });
     expect(await forSurface(surface).countTurns({ sessionId: beta })).toBe(1);
+
+    // Exercise the installed HTTP boundary with the actual native transport and store.
+    const app = require('express')();
+    const route = require('supertest')(app);
+    const principals = { owner: { ...actor, role: 'owner', verified: true },
+      other: { ownerId: 'other', role: 'owner', verified: true },
+      fallback: { ownerId: 'default', role: 'owner', verified: true },
+      member: { ...actor, role: 'member', verified: true } };
+    app.use((req, _res, next) => { req.familyDevice = req.get('x-fixture-family') === 'yes'; next(); });
+    require('../../routes/playground-hermes').installPlayground({ app, profiles, authorize,
+      resolveOwner: req => principals[req.get('x-fixture-session')] });
+    const api = '/api/playground/hermes';
+    const owner = { 'x-fixture-session': 'owner' };
+    await route.get(api + '/profiles').expect(403);
+    await route.get(api + '/profiles').set(owner).set('x-fixture-family', 'yes').expect(403);
+    for (const key of ['member', 'fallback']) await route.get(api + '/profiles').set('x-fixture-session', key).expect(403);
+    const catalogue = await route.get(api + '/profiles').set(owner).expect(200);
+    expect(catalogue.body.profiles).toEqual(await first.list(actor));
+    const opened = await route.post(api + '/sessions').set(owner).send({ profileId: 'alpha' }).expect(200);
+    const turn = { conversationId: opened.body.conversationId, profileId: 'alpha', turnId: 'http-one', channel: 'text', text: 'one' };
+    await route.post(api + '/turns').set(owner).send({ ...turn, persona: 'excluded' }).expect(400);
+    await route.post(api + '/turns').set(owner).set('sec-fetch-site', 'cross-site').send(turn).expect(403);
+    await route.post(api + '/turns').set(owner).send({ ...turn, conversationId: alpha }).expect(403);
+    await route.post(api + '/turns').set(owner).send(turn).expect(200);
+    const second = await route.post(api + '/turns').set(owner).send({ ...turn, turnId: 'http-two', text: 'two', channel: 'voice' }).expect(200);
+    expect(second.body.text).toBe('one / two');
+    const historyPath = api + '/sessions/alpha/' + turn.conversationId;
+    const history = await route.get(historyPath).set(owner).expect(200);
+    expect(history.body.turns.map(row => row.reply)).toEqual(['one', 'one / two']);
+    await route.get(historyPath).set('x-fixture-session', 'other').expect(403);
+    await route.get(api + '/sessions/beta/' + turn.conversationId).set(owner).expect(403);
+    const inaccessible = await route.get(api + '/sessions').set('x-fixture-session', 'other').expect(200);
+    expect(inaccessible.body.sessions).toEqual([]);
   } finally {
     await new Promise(resolve => { server.close(resolve); server.closeAllConnections(); });
-    await Conversation.deleteMany({ surface });
+    await Conversation.deleteMany({ surface: { $in: [surface, 'playground-hermes'] } });
   }
 });

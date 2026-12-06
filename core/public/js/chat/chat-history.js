@@ -36,6 +36,16 @@ export async function loadHistoryList(elements, state) {
     const res = await fetch('/api/history');
     if (!res.ok) throw new Error(`History request failed: ${res.status}`);
     const { data } = await res.json();
+    if (Array.isArray(data) && state.hermesProfiles?.length) {
+      try {
+        const native = await fetch('/api/playground/hermes/sessions', { cache: 'no-store' });
+        if (native.ok) {
+          const { sessions } = await native.json();
+          for (const item of sessions) data.push({ id: item.conversationId, profileId: item.profileId, title: 'Hermes · ' + item.name, date: item.date });
+          data.sort((a, b) => new Date(b.date) - new Date(a.date));
+        }
+      } catch { /* Public history stays available when the private source is offline. */ }
+    }
     elements.historyList.innerHTML = '';
     if (!Array.isArray(data)) throw new Error('History response was invalid');
     if (data.length === 0) {
@@ -68,7 +78,17 @@ export function renderHistoryItems(elements, state, data) {
   data.forEach(item => {
     const div = document.createElement('div');
     div.className = 'history-item';
-    if (state.conversationId === item.id) div.classList.add('active');
+    if (state.conversationId === item.id || state.hermesThread?.id === item.id) div.classList.add('active');
+    if (item.profileId) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'title history-open-btn';
+      button.textContent = item.title + ' · ' + new Date(item.date).toLocaleString();
+      button.onclick = () => openHermesHistory(item, elements, state);
+      div.appendChild(button);
+      elements.historyList.appendChild(div);
+      return;
+    }
 
     let scoreBadge = '';
     if (item.qualityScore != null) {
@@ -103,6 +123,34 @@ export function renderHistoryItems(elements, state, data) {
 
     elements.historyList.appendChild(div);
   });
+}
+
+async function openHermesHistory(item, elements, state) {
+  const helpers = state._helpers;
+  detachActiveReply(state, elements, { keepDraft: true });
+  const epoch = state.viewEpoch;
+  try {
+    const response = await fetch('/api/playground/hermes/sessions/' + encodeURIComponent(item.profileId) + '/' + encodeURIComponent(item.id), { cache: 'no-store' });
+    if (!response.ok) throw new Error();
+    const { turns } = await response.json();
+    if (state.viewEpoch !== epoch) return;
+    state.history = [];
+    state.conversationId = null;
+    state.hermesThread = { id: item.id, profileId: item.profileId };
+    const model = 'hermes:agent:' + item.profileId;
+    state.threadSelection = { mode: 'manual', host: 'hermes', model, native: model, persona: '', version: '' };
+    state.stats = { messages: 0, replies: 0 };
+    elements.chatWindow.replaceChildren();
+    for (const turn of turns) {
+      helpers.appendMessage({ role: 'user', id: turn.turnId, content: turn.text });
+      helpers.appendMessage({ role: 'assistant', content: turn.reply, routingInfo: { model: turn.model } });
+    }
+    const destination = document.getElementById('benchRoute');
+    if (destination && destination.value !== model) {
+      destination.value = model;
+      destination.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  } catch { if (state.viewEpoch === epoch) helpers.setFeedback('Private conversation unavailable.', 'error'); }
 }
 
 function showHistoryContextMenu(btn, item, state, elements) {
@@ -218,6 +266,7 @@ function showHistoryContextMenu(btn, item, state, elements) {
  * writes into the new view or holds the Send button as Stop.
  */
 export function detachActiveReply(state, elements, { keepDraft = false } = {}) {
+  if (state.hermesThread) state.streamAbortController?.abort();
   state.viewEpoch = (state.viewEpoch || 0) + 1;
   state.screenCapture?.reset({ keepDraft });
   state.preparingAttachments = null;
@@ -252,6 +301,7 @@ export async function loadConversation(id, state, elements, helpers, preserveMod
     const data = responseData.data || responseData;
     if (!data || !data._id) throw new Error('Invalid conversation data received');
 
+    state.hermesThread = null;
     state.conversationId = data._id;
     state.history = [];
     elements.chatWindow.innerHTML = '';

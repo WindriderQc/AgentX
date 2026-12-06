@@ -1,3 +1,4 @@
+import { sendHermesTurn } from './chat-hermes.js';
 import { selectedTurn, reviewThreadChange } from './chat-selection.js';
 /**
  * Chat messaging — appendMessage, sendMessage and streaming
@@ -565,6 +566,11 @@ export async function sendMessage(ctx, turnAction = null) {
   }
   if (reviewThreadChange(elements, state, helpers)) return;
   const reviewedSelection = selectedTurn(elements);
+  if (reviewedSelection.host === 'hermes') {
+    if (actionKind) { helpers.setFeedback('Send an explicit message for this private profile.', 'warning'); return; }
+    return sendHermesTurn(ctx, reviewedSelection, message, announceTurn);
+  }
+  if (state.hermesThread) { helpers.setFeedback('Start a new thread before sending to another destination.', 'warning'); return; }
   const runtimeChange = describePendingRuntimeChange(elements, state, defaults);
   if (runtimeChange.pending && state.pendingRuntimeNoticeKey !== runtimeChange.key) {
     state.pendingRuntimeNoticeKey = runtimeChange.key;
