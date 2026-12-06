@@ -35,6 +35,8 @@
     return selected;
   }
   const preference = value => ['en', 'fr'].includes(value) ? value : 'auto';
+  // The shared voice loop listens for spoken interruptions unless the user opted out.
+  const interruptionEnabled = prefs => prefs.interruption !== false;
   function read(context, personas = [], store = storage()) {
     context = scope(context);
     if (context === 'reading') {
@@ -46,7 +48,7 @@
     if (context === 'playground') {
       const saved = json(store, PLAYGROUND_KEY), language = preference(saved.language), voices = saved.voices && typeof saved.voices === 'object' ? saved.voices : {};
       return { language, selections: root.PersonaPresentation?.selections?.(voices), voice: validVoice(voices[language]) ? voices[language] : '', inputDeviceId: inputDevice(context, store), wakeWord: false,
-        interruption: saved.interruption === true, owner: 'Playground · ce navigateur · essais séparés de Nestor', capture: capture(context, store) };
+        interruption: interruptionEnabled(saved), owner: 'Playground · ce navigateur · essais séparés de Nestor', capture: capture(context, store) };
     }
     const P = root.PersonaPresentation;
     const prefs = P?.read(store, personas) || json(store, 'household.conversation.preferences.v2');
@@ -55,7 +57,7 @@
     let listening; try { listening = store?.getItem('household.space.' + context + '.listening'); } catch {}
     const language = preference(profile.language);
     return { language, personaId, selections: P?.selections?.(profile.selections), voice: validVoice(profile.selections?.[language]) ? profile.selections[language] : '', inputDeviceId: inputDevice(context, store),
-      wakeWord: ['wake', 'open'].includes(listening) ? listening === 'wake' : context === 'family', interruption: prefs.interruption !== false,
+      wakeWord: ['wake', 'open'].includes(listening) ? listening === 'wake' : context === 'family', interruption: interruptionEnabled(prefs),
       linksClickable: context === 'family' ? familyLinks(store) === 'clickable' : true,
       owner: 'Présentation Nestor · ce navigateur · partagée entre Personnel et Famille', capture: capture(context, store) };
   }
@@ -75,7 +77,7 @@
     } else if (context === 'playground') {
       const saved = json(store, PLAYGROUND_KEY), voices = saved.voices && typeof saved.voices === 'object' ? { ...saved.voices } : {};
       if (patch.voice) voices[language] = patch.voice; else delete voices[language];
-      store.setItem(PLAYGROUND_KEY, JSON.stringify({ language, voices, interruption: patch.interruption === true }));
+      store.setItem(PLAYGROUND_KEY, JSON.stringify({ language, voices, interruption: patch.interruption ?? interruptionEnabled(saved) }));
     } else {
       const P = root.PersonaPresentation;
       if (!P) throw new Error('Nestor preferences are unavailable.');
@@ -84,7 +86,7 @@
       const old = prefs.profiles[id] || {}, selections = { ...(old.selections || {}) };
       if (patch.voice) selections[language] = patch.voice; else delete selections[language];
       prefs.profiles[id] = P.profile({ ...old, language, selections });
-      prefs.interruption = patch.interruption !== false;
+      prefs.interruption = patch.interruption ?? interruptionEnabled(prefs);
       if (!P.save(store, prefs)) throw new Error('This browser could not save Nestor preferences.');
       store.setItem('household.space.' + context + '.listening', patch.wakeWord ? 'wake' : 'open');
       // Famille shows external links as plain text unless this is turned on.
