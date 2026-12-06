@@ -42,6 +42,46 @@ body[data-avatar-view=montre] .avatar-return-full { inset-block-start: max(12px,
 .avatar-dock-orb[data-phase=waiting], .avatar-dock-orb[data-phase=generating] { animation: avatar-think 1.6s ease-in-out infinite alternate; }
 .avatar-dock-orb[data-phase=sleeping] { opacity: .35; }
 .avatar-dock[data-renderer=face] .avatar-dock-orb { opacity: 0; }
+.avatar-dock[data-renderer=cloud] llmx-face { display: none !important; }
+.avatar-dock[data-renderer=cloud] .avatar-dock-orb {
+  --cloud-energy: 0;
+  width: min(78%, 62vh, 520px);
+  aspect-ratio: 1.68;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+  opacity: 1;
+  animation: none;
+  transform: scale(calc(1 + .07 * var(--cloud-energy)));
+  filter: drop-shadow(0 0 calc(8px + 23px * var(--cloud-energy))
+    color-mix(in srgb, var(--avatar-tint) calc(48% + 34% * var(--cloud-energy)), transparent));
+  transition: transform .12s ease-out, filter .16s ease-out;
+}
+.avatar-dock[data-renderer=cloud] .avatar-dock-orb[data-phase=speaking] {
+  --cloud-energy: calc(.42 + .58 * var(--avatar-level));
+}
+.avatar-dock[data-renderer=cloud] .avatar-dock-orb::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  mask:
+    radial-gradient(ellipse closest-side, #000 95%, transparent) 6% 77% / 37% 56% no-repeat,
+    radial-gradient(ellipse closest-side, #000 96%, transparent) 27% 42% / 46% 75% no-repeat,
+    radial-gradient(ellipse closest-side, #000 96%, transparent) 60% 24% / 44% 86% no-repeat,
+    radial-gradient(ellipse closest-side, #000 96%, transparent) 94% 68% / 40% 62% no-repeat,
+    radial-gradient(ellipse closest-side, #000 96%, transparent) 50% 94% / 91% 52% no-repeat;
+  background:
+    radial-gradient(ellipse at 35% 37%, #f1dbff70, transparent 36%),
+    radial-gradient(ellipse at 59% 20%, #f4e7ff83, transparent 38%),
+    radial-gradient(ellipse at 78% 54%, #cfbaff50, transparent 29%),
+    radial-gradient(ellipse at 40% 37%, var(--avatar-tint), color-mix(in srgb, var(--avatar-tint) 29%, #10091f) 74%);
+  filter: brightness(calc(.73 + .65 * var(--cloud-energy)));
+  transition: filter .16s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .avatar-dock[data-renderer=cloud] .avatar-dock-orb,
+  .avatar-dock[data-renderer=cloud] .avatar-dock-orb::before { transform: none; transition: none; }
+}
 /* The picture in words when the 3D face is unavailable: "8 + 5 = 13". */
 @keyframes avatar-think { from { filter: brightness(.85); } to { filter: brightness(1.25); } }
 /* The conversation makes room for the dock; its own small presence mark steps aside. */
@@ -87,6 +127,45 @@ body[data-avatar-view=montre] :is(.avatar-scene-status, .avatar-scene-reply) { d
 .avatar-scene-actions button { flex: none; min-height: 44px; padding: 0 18px; border: 0; border-radius: 999px; background: none; color: var(--text); font: inherit; cursor: pointer; }
 .avatar-scene-actions button:hover, .avatar-scene-actions button:focus-visible { background: #2d3023; }
 .avatar-scene-input button { background: #2d3023; }
+.avatar-scene-actions { gap: 6px; }
+.avatar-scene-agent-switch { min-width: 0; }
+.avatar-scene-agent-switch:empty, #conversationAgentQuick:empty { display: none; }
+.conversation-agent-switch { position: relative; color: var(--text); }
+.conversation-agent-switch summary {
+  box-sizing: border-box;
+  min-height: 44px;
+  max-inline-size: clamp(112px, 34vw, 240px);
+  padding: 11px 13px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  color: var(--text);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.conversation-agent-switch summary:focus-visible, .conversation-agent-options button:focus-visible { outline: 2px solid var(--purple, #a78bfa); outline-offset: -2px; }
+.conversation-agent-options {
+  position: absolute;
+  z-index: 118;
+  inset-inline-start: 0;
+  min-width: 148px;
+  max-inline-size: min(50vw, 250px);
+  max-height: min(38dvh, 320px);
+  margin: 5px 0;
+  padding: 4px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+  box-shadow: var(--shadow);
+}
+.avatar-scene-agent-switch .conversation-agent-options { inset-inline: auto 0; bottom: 100%; }
+.conversation-agent-options button { display: block; width: 100%; min-height: 44px; padding: 0 12px;
+  border: 0; border-radius: 10px; background: none; color: var(--text); font: inherit; text-align: start; overflow-wrap: anywhere; cursor: pointer; }
+.conversation-agent-options button:enabled:hover { background: var(--panel-2); }
+.conversation-agent-options button:disabled { opacity: .5; cursor: default; }
 /* The household clock above Nestor. */
 .avatar-scene-clock { position: fixed; z-index: 115; top: max(18px, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
   display: grid; justify-items: center; color: var(--text); text-shadow: 0 1px 10px #0e0f0a; pointer-events: none; }

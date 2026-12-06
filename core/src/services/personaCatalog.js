@@ -88,7 +88,7 @@ function editedLayout(layout, changes) {
     if (changes.visual === null) next.visual = null;
     else {
       const { style, color } = changes.visual;
-      if (!['initials', 'orb'].includes(style) || !/^#[a-f0-9]{6}$/i.test(color || '')) throw error('Invalid visual');
+      if (!['initials', 'orb', 'cloud'].includes(style) || !/^#[a-f0-9]{6}$/i.test(color || '')) throw error('Invalid visual');
       next.visual = { ...(layout.visual || {}), style, color: color.toLowerCase() };
     }
   }

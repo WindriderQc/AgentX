@@ -52,7 +52,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     <header class="conversation-heading"><p class="eyebrow">${family ? 'Nestor · Family' : 'Super Dad · Personal'}</p><h1>With Nestor.</h1><p id="conversationListeningHint">${family ? "Say “Hey/Eille/Oh/Ah/Yo Nestor”, then speak naturally." : "Open conversation: speak freely while the mic is on."}</p></header>
     <nav class="conversation-toolbar" aria-label="Conversation actions">
       <button id="conversationSettingsToggle" class="button space-settings-toggle" type="button" aria-expanded="false" aria-controls="conversationSettings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span>Settings</span><span id="conversationSettingsSummary" class="space-settings-summary"></span><svg class="space-settings-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
-      <button id="conversationNew" class="button" type="button">New conversation</button>
+      <button id="conversationNew" class="button" type="button">New conversation</button>${family ? '' : '<div id="conversationAgentQuick"></div>'}
       <button id="conversationHistoryToggle" class="button" type="button" aria-expanded="false" aria-controls="conversationHistory">Recent</button>
     </nav>
     <section id="conversationSettings" class="conversation-settings space-settings" aria-label="Space settings" hidden>
@@ -233,7 +233,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   });
   const stopPreview = () => { stopSound(); replyReplay?.stop(); };
   let enteringSpace = autoStart;
-  let textBusy = false, partial = null, previewAbort = null, activeBrowserTurn = null, degradedReply = false;
+  let textBusy = false, partial = null, previewAbort = null, activeBrowserTurn = null, degradedReply = false, quickAgents;
   const drafts = family ? { hasFiles: () => false, render() {}, clear() {}, upload: async () => [] }
     : window.NestorConversationAttachments.mount({ el, api, base: sessionBase, busy: () => textBusy });
   const renderDraftFiles = () => drafts.render();
@@ -811,7 +811,6 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     el('conversationToolsStatus').textContent = engines.toolStatus(evidence);
     el('conversationToolsReceipt').textContent = JSON.stringify(evidence, null, 2);
   }
-  // The team member this conversation is (or will be) with, and why settings are locked.
   function renderTeam(busy = false) {
     if (family) return '';
     const backend = conversation.session?.backend || backendPicker.value;
@@ -819,38 +818,21 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     const sourceNotice = el('conversationNativeSourceNotice');
     sourceNotice.textContent = engines.sourceNotice(runtime, backend);
     sourceNotice.hidden = !sourceNotice.textContent;
-    if (runtime?.protectedSourcesLocalOnly) {
-      el('conversationTeam').hidden = true;
-      const notice = backend === 'agentx' ? 'Cette conversation utilise le moteur local AgentX / Ollama.'
-        : 'Ce fil utilise un moteur natif. Ouvrez un nouveau fil avec AgentX / Ollama pour continuer localement.';
-      el('conversationLockedText').textContent = notice; el('conversationLocked').hidden = false;
-      el('conversationLockedNew').hidden = !conversation.session || backend === 'agentx';
-      return notice;
-    }
-    if (backend === 'hermes') {
-      el('conversationTeam').hidden = true;
-      const notice = conversation.session ? 'Hermes · start a new conversation to change engines.' : '';
-      el('conversationLockedText').textContent = notice; el('conversationLocked').hidden = !notice;
-      el('conversationLockedNew').hidden = !conversation.session;
-      return notice;
-    }
-    const activeAgentId = conversation.session?.agentId || agentPicker.value;
-    const locked = !!conversation.session;
-    ConversationTeam.render(el('conversationTeam'), { list: team, activeAgentId, locked: locked || busy, esc });
-    const notice = ConversationTeam.lockNotice({ locked, busy: busy && !locked, name: ConversationTeam.memberName(team, agents, activeAgentId) });
-    el('conversationLockedText').textContent = notice;
-    el('conversationLocked').hidden = !notice;
-    el('conversationLockedNew').hidden = !locked;
-    return notice;
+    quickAgents?.update();
+    return ConversationTeam.renderSelection({ el, list: team, agents, activeAgentId: conversation.session?.agentId || agentPicker.value,
+      backend, busy, session: conversation.session, localOnly: runtime?.protectedSourcesLocalOnly, esc });
   }
-  if (!family) el('conversationTeam').onclick = (event) => {
-    const card = event.target.closest('button[data-agent]');
-    if (!card || card.disabled || conversation.session || runtime?.protectedSourcesLocalOnly) return;
-    preferredEngine = backendPicker.value = 'openclaw';
-    try { storage?.setItem(backendKey, 'openclaw'); } catch {}
-    agentPicker.value = card.dataset.agent;
-    picker.value = card.dataset.persona;
+  function selectMember({ agentId, personaId }, backend = 'openclaw') {
+    preferredEngine = backendPicker.value = backend;
+    try { storage?.setItem(backendKey, backend); } catch {}
+    agentPicker.value = agentId;
+    syncStyles();
+    if ([...picker.options].some(option => option.value === personaId)) picker.value = personaId;
     picker.onchange();
+  }
+  if (!family) el('conversationTeam').onclick = event => {
+    const card = event.target.closest('button[data-agent]');
+    if (card && !card.disabled && !conversation.session && !runtime?.protectedSourcesLocalOnly) selectMember({ agentId: card.dataset.agent, personaId: card.dataset.persona });
   };
   // The style picker offers what suits the chosen member; a resumed conversation keeps its own.
   function syncStyles() {
@@ -888,12 +870,12 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     renderModel();
     el('conversationAgentContext').textContent = family ? 'Nestor · family conversations and memories.' : hermes ? 'Nestor · Hermes conversation with the context provided by AgentX.' : native ? agent.name + ' · conversations, tools and private memories.' : 'Conversation with the context provided to AgentX.';
     if (family) { open.checked = false; personalNotes.show(null); }
-    const p = conversation.session?.persona || selected();
-    const visual = conversation.session?.visual || p.visual;
-    el('conversationInitial').textContent = p.name.charAt(0);
+    const p = conversation.session?.persona || selected(), visual = P.visual(conversation.session?.visual || p.visual);
+    avatar?.setVisual(visual);
+    el('conversationInitial').textContent = visual?.style === 'cloud' ? '☁' : p.name.charAt(0);
     el('conversationInitial').hidden = visual?.style === 'orb';
     el('conversationPresence').dataset.style = visual?.style || 'initials';
-    el('conversationPresence').style.setProperty('--presence-color', P.visual(visual)?.color || '#52cfc5');
+    el('conversationPresence').style.setProperty('--presence-color', visual?.color || '#52cfc5');
     el('personaDescription').textContent = p.description || p.name;
   }
   const restoreProfile = () => {
@@ -1058,7 +1040,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     if (event.key === 'Escape') { event.preventDefault(); setHistoryOpen(false, true); }
   };
   // Opens a saved conversation from Core: the same on every device (#120).
-  async function resumeSession(session, button) {
+  async function resumeSession(session, button, { resumeVoice = true } = {}) {
     stopPreview();
     if (framed) window.IllustratedFrame?.end();
     captureRequests?.reset(); recap?.clear();
@@ -1107,7 +1089,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       showExecution(data.turns?.at(-1));
       void recap?.refresh();
       describe(); conversation.show('paused'); setHistoryOpen(false); el('conversationStart').focus();
-      // A saved conversation resumes voice automatically when microphone access is already granted.
+      if (!resumeVoice) return;
       const permission = await navigator.permissions?.query({ name: 'microphone' }).catch(() => null);
       if (microphoneWanted && permission?.state === 'granted' && epoch === conversation.epoch) void startVoice({ automatic: true });
     } catch (error) { if (epoch === conversation.epoch) el('conversationStatus').textContent = error.message; }
@@ -1182,6 +1164,24 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     } catch { card.hidden = true; }
   }
   if (!family && !profileTest) void offerResume();
+  if (!family && engines.available(runtime, false).includes('openclaw')) quickAgents = ConversationTeam.mountSwitcher({
+    hosts: [el('conversationAgentQuick'), avatar?.agentSwitcherHost], list: team, signal: voiceEvents.signal,
+    current: () => ConversationTeam.currentSelection({ session: conversation.session, engine: backendPicker.value,
+      nativeAgentId: selectedAgent().id, personaId: selected().id, state: conversation.state }),
+    maySwitch: () => !textBusy && !privacyChoice.snapshot().ephemeral
+      && !drafts.hasFiles() && !el('conversationMessage').value.trim() && !avatar?.hasDraft?.()
+      && ['idle', 'paused', 'listening', 'error'].includes(conversation.state),
+    async openMember(member, { nestor, microphoneOn, button }) {
+      const main = member.agentId === 'main';
+      if (main && nestor?.session) return resumeSession(nestor.session, button, { resumeVoice: microphoneOn });
+      el('conversationNew').click();
+      open.checked = false;
+      const backend = main ? engines.choose(runtime, false, nestor?.backend || runtime.defaultBackend) : 'openclaw';
+      selectMember({ ...member, personaId: main ? nestor?.personaId || member.personaId : member.personaId }, backend);
+      if (microphoneOn) return startVoice();
+    },
+    onError: error => { el('conversationStatus').textContent = error.message; }
+  });
   if (autoStart && microphoneWanted) {
     const epoch = conversation.epoch;
     await ConversationSettings.startVoiceOnArrival({ waitForVisible: family, signal: voiceEvents.signal,
