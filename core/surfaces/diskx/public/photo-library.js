@@ -223,6 +223,10 @@
     return true;
   }
   const detail = window.PhotoLibraryDetail.create({ $, el, image, decide, folderAction, rows: () => result?.results || [] });
+  call({op:'mediaInventory'}).then(info => {
+    if (info.state === 'indexed') $('media-inventory').textContent = 'Dossier Images sur Media : ' +
+      new Intl.NumberFormat('fr-CA').format(info.total) + ' fichiers image indexés (copies comprises). Ce n’est pas le compteur des imports USB ci-dessus.';
+  }).catch(()=>{ /* The index is optional; nothing delays the photo gallery. */ });
   query = fromUrl(); controls();
   $('library-tabs').addEventListener('click', event => { const button = event.target.closest('[data-filter]'); if (button) { query.filter = button.dataset.filter; query.offset = 0;
     query.group = ''; query.similarity = query.filter === 'suggested' ? 'grouped' : 'all'; load({ push: true }); } });
