@@ -10,13 +10,13 @@ function bind({ session, ownerScreen, entry, event, kitchenTimer, tidySession, f
   const onTimer = timer => event('timer', { timer });
   const personal = ownerScreen && backend === 'agentx' && entry.clientTurnId && (!session.agentId || session.agentId === 'main')
     && !picture && !isOpening && !member && !entry.workId && !target;
-  const localTimer = personal && activity.kitchenTimer
+  const localTimer = (familyToolTurn || personal) && activity.kitchenTimer
     ? familyToolset({}, { features, onTimer, toolDeps: { kitchenTimer: activity.kitchenTimer } }) : null;
-  if (localTimer && timerContext) localTimer.instructions += ' ' + timerContext;
+  if (localTimer) localTimer.previousExchange = timerContext;
   const familyTools = familyToolTurn || readerSound ? familyToolset(env, {
     features: familyToolTurn ? features : undefined, weatherAnswersRequest: Boolean(coveredWeather), navigation, screenRead,
-    soundOnly: readerSound, soundTurnId, artxDisplayId, artxRequestId: entry.clientTurnId || entry.imageTurnId, onTimer,
-    toolDeps: { sounds, artx, ambient, familyCards, familyInbox, ...activity }
+    soundOnly: readerSound, soundTurnId, artxDisplayId, artxRequestId: entry.clientTurnId || entry.imageTurnId,
+    toolDeps: { sounds, artx, ambient, familyCards, familyInbox, tidy: activity.tidy }
   }) : null;
   return { familyTools, localTimer };
 }

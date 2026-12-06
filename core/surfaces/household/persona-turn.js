@@ -403,7 +403,7 @@ function createPersonaTurnHandler({
         const acceptedTaskWork = entry.workId ? await conversationWorks.taskAcceptance?.(entry.workId) : null;
         const acceptedNativeWork = entry.workId ? await conversationWorks.nativeAcceptance?.(entry.workId) : null;
         const compactFamilyReply = familyVoice && !entry.familyPage?.target && (screenRead || entry.presentationContext?.kind !== 'page');
-        const currentDirective = picture ? '' : [turnDirective(context, { compactLanguage: compactFamilyReply }), familyTools?.names.includes('family_kitchen_timer') ? timerContext : '', pack.id === VOIX_FAMILY_PACK_ID && !familyTools?.names.includes(displayTool.NAME) ? familyPages.directive(entry.familyPage, userText, { defaultInPolicy: compactFamilyReply }) : '', pack.childSafe && !clipPlayer ? 'This client cannot play audio clips. If asked to play one, explain the limitation.' : '', repairContext ? familyRepairDirective : '', acceptedTaskWork
+        const currentDirective = picture ? '' : [turnDirective(context, { compactLanguage: compactFamilyReply }), pack.id === VOIX_FAMILY_PACK_ID && !familyTools?.names.includes(displayTool.NAME) ? familyPages.directive(entry.familyPage, userText, { defaultInPolicy: compactFamilyReply }) : '', pack.childSafe && !clipPlayer ? 'This client cannot play audio clips. If asked to play one, explain the limitation.' : '', repairContext ? familyRepairDirective : '', acceptedTaskWork
           ? 'Core has already accepted this current personal task lookup. Its verified intake is ' + JSON.stringify(acceptedTaskWork)
             + '. Give a short acknowledgment and keep handling any other parts of the request with your existing capabilities. This lookup belongs to the separate worker: no second dispatch, task-list call or agent discovery is needed. Acceptance is not task data or task completion.'
           : '', acceptedNativeWork?.mode === 'native'
@@ -453,7 +453,7 @@ function createPersonaTurnHandler({
         }
         serverPhases.prepared = Date.now() - startedAt;
         const spoken = require('./spoken-consultation').forTurn({ entry, session, backend, channel: req.body?.channel, env: conversationEnv, event,
-          blocked: familyTools?.names.some(name => name === 'family_kitchen_timer' || name === 'family_tidy_session') || picture || consult || member || entry.familyPage?.target || target || safety.flagIds?.length || savedNow || family.captured || sound || workshop,
+          blocked: (familyToolTurn && localTimer) || familyTools?.names.includes('family_tidy_session') || picture || consult || member || entry.familyPage?.target || target || safety.flagIds?.length || savedNow || family.captured || sound || workshop,
           identity: pack.childSafe ? familyIdentity(session.persona) : session.persona?.name, context: [preparedRelayContext, repairContext, memberWork?.contextFor(session.sessionId), require('./spoken-consultation').screenReference(entry.presentationContext)].filter(Boolean).join('\n'), personalTasks: runtimeServices?.tasks?.personal });
         const run = executeConversation({ backend, spoken, localTimer, navigation: offeredView, session: turnSession, ...(inputOnly && { [householdUserText]: userText }), ...(guardianSession ? { canonicalSession: session,
           ...(entry.performance?.guardian?.model && { model: entry.performance.guardian.model }),
