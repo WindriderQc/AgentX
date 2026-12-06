@@ -60,6 +60,25 @@ test('suggestions exclude documents, cover art, privacy flags, poor quality and 
   expect((await browse({filter:'frame'})).results[0].sha256).toBe(sha(87));
   expect(await Cards.find({}).sort({_id:1}).lean()).toEqual(before);
 });
+test('music artwork is filtered without hiding family concert photos or changing manual picks', async () => {
+  const rows = Array.from({length: 8}, (_, i) => fixture(91 + i));
+  const set = (i, description, tags) => Object.assign(rows[i].analysis.card.proposal, { description, tags });
+  set(0, 'Affiche graphique sur fond rouge. Un titre et des lettrages dorés.', ['affiche', 'rock']);
+  set(1, 'Image numérique à fond noir avec des étoiles.', ['artwork album', 'typographie']);
+  set(2, 'Photo de famille à un concert rock devant une affiche graphique.', ['musique', 'portrait']);
+  set(3, 'Image carrée présentant un design graphique avec un titre sur fond noir.', ['style punk']);
+  set(4, 'Affiche graphique dans les tons bleus.', ['illustration']);
+  set(5, 'Affiche promotionnelle sur fond blanc.', ['hip-hop']);
+  rows[5].frame = {revision: 1, selected: true};
+  set(6, 'Illustration numérique de style fantasy avec un titre.', ['Couverture']);
+  set(7, 'Illustration de style moderne photographiée dans un musée.', ['couverture']);
+  rows[6].metadata.exif = {exifImageWidth: 640, exifImageHeight: 640};
+  rows[7].metadata.exif = {exifImageWidth: 640, exifImageHeight: 640, make: 'Synthetic Camera'};
+  await Cards.create(rows);
+  expect((await browse({filter: 'suggested'})).results.map(row => row.sha256)).toEqual([sha(93), sha(95), sha(98)]);
+  expect((await browse({filter: 'all'})).total).toBe(8);
+  expect((await browse({filter: 'frame'})).results.map(row => row.sha256)).toEqual([sha(96)]);
+});
 test('visual groups span pages and filters; every photo remains accessible and stale identities never group', async () => {
   await Cards.create([fixture(81),fixture(82),fixture(83),fixture(84)]);
   const cards=await Cards.find({}).sort({_id:1}).lean();
