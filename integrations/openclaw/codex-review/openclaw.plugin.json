@@ -1,0 +1,18 @@
+{
+  "id": "codex-review",
+  "name": "Codex Public Review",
+  "description": "Start and follow admitted public pull request reviews in Codex.",
+  "version": "1.0.0",
+  "activation": { "onStartup": true, "onAgentHarnesses": ["openclaw"] },
+  "contracts": { "tools": ["codex_review"] },
+  "toolMetadata": { "codex_review": { "optional": true } },
+  "configSchema": {
+    "type": "object",
+    "properties": {
+      "agentId": { "type": "string", "minLength": 1 },
+      "socketPath": { "type": "string", "pattern": "^/" }
+    },
+    "required": ["agentId", "socketPath"],
+    "additionalProperties": false
+  }
+}
