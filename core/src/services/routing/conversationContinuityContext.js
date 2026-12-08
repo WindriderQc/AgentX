@@ -1,6 +1,8 @@
 'use strict';
 
+const { recentExchanges } = require('../conversations/dialogueBudget');
 const textOf = value => typeof value === 'string' ? value : null;
+const isDialogueText = message => ['user', 'assistant'].includes(message.role) && !message.tool_calls?.length && !message.images?.length;
 
 // A deliberately smaller, text-only conversational view. The canonical turn,
 // Main history and action receipts remain untouched. Never clip the current
@@ -30,21 +32,25 @@ function reducedRequest(request, { model, contextSize, maxOutputTokens, maxInput
   const system = { role: 'system', content: instructions };
   const kept = [{ role: 'user', content: current }];
   const toolEnvelope = relayTools ? { tools: relayTools.definitions } : {};
-  // Reserve the policy and tool definitions before fitting Family's dialogue.
-  let remaining = familyDialogue
-    ? maxInputChars - JSON.stringify({ messages: [system, ...kept], ...toolEnvelope }).length
-    : available - current.length;
-  if (remaining < 0) return null;
+  if (familyDialogue) {
+    const { estimateInputTokens } = require('../inferenceContractService');
+    const prior = messages.slice(0, -1).filter(message => isDialogueText(message) && textOf(message.content))
+      .map(({ role, content }) => ({ role, content }));
+    const withHistory = history => ({ messages: [system, ...history, ...kept], ...toolEnvelope });
+    const fits = history => {
+      const input = withHistory(history);
+      return JSON.stringify(input).length <= maxInputChars && estimateInputTokens(input).tokens + maxOutputTokens <= contextSize;
+    };
+    return fits([]) ? { ...common, ...withHistory(recentExchanges(prior, fits)) } : null;
+  }
+  let remaining = available - current.length;
   for (const message of messages.slice(0, -1).reverse()) {
-    if (!familyDialogue && kept.length >= 6) break;
-    if (!['user', 'assistant'].includes(message.role) || message.tool_calls?.length || message.images?.length) continue;
+    if (kept.length >= 6) break;
+    if (!isDialogueText(message)) continue;
     const content = textOf(message.content);
-    if (!content || (!familyDialogue && content.length > 3000)) break;
-    const earlier = { role: message.role, content };
-    const chars = familyDialogue ? JSON.stringify(earlier).length + 1 : content.length;
-    if (chars > remaining) break;
-    kept.unshift(earlier);
-    remaining -= chars;
+    if (!content || content.length > remaining || content.length > 3000) break;
+    kept.unshift({ role: message.role, content });
+    remaining -= content.length;
   }
   const reduced = { ...common, messages: [system, ...kept], ...toolEnvelope };
   return relayTools && JSON.stringify({ messages: reduced.messages, tools: reduced.tools }).length > maxInputChars ? null : reduced;

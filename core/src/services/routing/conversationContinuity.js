@@ -97,6 +97,7 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
           options: { ...request.options, ...(target.numCtx && { num_ctx: target.numCtx }) } }, {
           signal, consumerContract: options.consumerContract, hostUrl: target.hostUrl,
           ...(options.localToolOffer && { localToolOffer: options.localToolOffer }),
+          ...(options.dialogueHistory && { dialogueHistory: { ...options.dialogueHistory, laneContext: target.topology?.laneContext } }),
           requireIdleHost: Boolean(options.requireOccupied && !options.observeOccupation),
           ...(target.topology && { topology: target.topology }),
           // A scoped voice guardian can answer a proven workload reservation immediately.

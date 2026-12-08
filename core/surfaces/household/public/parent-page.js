@@ -21,7 +21,7 @@ window.HouseholdParents = { async load({ app, api, esc, setRuntime, toast }) {
     </section>`;
     window.HouseholdFamilyDevices?.mount({ host: document.getElementById('familyDevicesCard'), api, esc, toast });
     const preferences = window.ConversationPreferences.mount({ button: document.getElementById('familyPerformance'), api,
-      endpoint: '/api/voice-personas/preferences?space=family', title: 'Family · Context and performance' });
+      endpoint: '/api/voice-personas/preferences?space=family', title: 'Family · Context and performance', focusGroup: 'context' });
     window.addEventListener('pagehide', () => preferences.clear(), { once: true });
     document.getElementById('familyLaunchCard').hidden = true;
     document.getElementById('profileForm').closest('article').hidden = true;

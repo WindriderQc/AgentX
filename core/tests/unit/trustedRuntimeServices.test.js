@@ -71,6 +71,30 @@ async function drain(stream) {
 }
 
 describe('trusted runtime services', () => {
+  test('selects whole history after reserving the pinned context for current sources, tools and output', async () => {
+    const { estimateInputTokens } = require('../../src/services/inferenceContractService');
+    const required = [{ role: 'system', content: 'Family policy' }, { role: 'user', content: 'Current source material' }];
+    const earlier = [{ role: 'user', content: 'Earlier request' }, { role: 'assistant', content: 'Older '.repeat(200) }];
+    const recent = [{ role: 'user', content: 'Recent request' }, { role: 'assistant', content: 'Recent answer' }];
+    const current = { role: 'user', content: 'Current question' };
+    const tools = [{ type: 'function', function: { name: 'fixture_read', description: 'Scoped source reader' } }];
+    const selected = [...required, ...recent, current];
+    const output = 32;
+    const contextSize = estimateInputTokens({ messages: selected, tools }).tokens + output;
+    const deps = inferenceDeps();
+    deps.hostPreferenceService.getByHost.mockResolvedValue({ pinnedModels: [{ model: 'model-a', contextSize }] });
+    const sent = await executeRoutedInference(deps, { mode: 'chat', model: 'model-a',
+      messages: [...required, ...earlier, ...recent, current], tools, max_tokens: output },
+    { dialogueHistory: { start: 2, count: 4 } });
+    const payload = JSON.parse(deps.fetch.mock.calls[0][1].body);
+    expect(payload.messages).toEqual(selected);
+    expect(payload.tools).toEqual(tools);
+    expect(payload.options).toMatchObject({ num_ctx: contextSize, num_predict: output });
+    expect(sent.metadata.historyMessageCount).toBe(2);
+    expect(deps.resolveInferenceContract).toHaveBeenCalledWith(expect.objectContaining({ messages: selected, tools }),
+      { includeArtifactIdentity: true });
+  });
+
   test('a turn-bound tool reaches only a confirmed local target, including after a route change', async () => {
     const definition = { type: 'function', function: { name: 'scoped_action', parameters: { type: 'object', properties: {} } } };
     const request = { mode: 'chat', model: 'model-a', messages: [{ role: 'user', content: 'synthetic' }] };

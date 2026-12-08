@@ -126,16 +126,16 @@ function createConversationExecutor({ agentClient, inference, routing, consumerC
           && !request.session?.llmx && request.conversationFeatures?.historyContext !== false
           && (request.backend === 'hermes' || request.backend === 'agentx' && request.pack?.childSafe)) {
         const relay = require('../../src/services/conversations/relayContext');
-        const context = await relay.relayContext(conversations, request.session);
-        if (context) {
+        // Family's past relay replies are already attributed inside its
+        // budgeted dialogue. Native Hermes needs the separate return record.
+        const family = relay.isFamily(request.session);
+        const context = family ? '' : await relay.relayContext(conversations, request.session);
+        if (family || context) {
           const selected = [request.turnContext, context].filter(Boolean).join('\n\n');
           // References sent before the transcript still consume selected-context space.
           const completeSelection = [request.bulletin, request.artxReference, selected].filter(Boolean).join('\n\n');
           require('../../src/services/conversations/turnContext').assertContextSize(completeSelection, 96000);
           request = { ...request, turnContext: selected,
-            ...(request.spoken && relay.isFamily(request.session) && {
-              spoken: { ...request.spoken, context: [request.spoken.context, context].filter(Boolean).join('\n\n') }
-            }),
             hermesInstructions: [request.hermesInstructions, relay.RETURN_INSTRUCTIONS].filter(Boolean).join('\n\n'),
             agentxInstructions: [request.agentxInstructions, relay.RETURN_INSTRUCTIONS].filter(Boolean).join('\n\n') };
         }

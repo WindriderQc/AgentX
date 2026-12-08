@@ -128,3 +128,32 @@ test('a Family follow-up keeps the earlier joke and its screen text across voice
     assert.ok(dialogue[index + 1].content.includes(screen));
   }
 });
+
+test('changing the Family history budget selects whole exchanges from the same saved conversation', async () => {
+  const earlier = 'Peux-tu résumer cette carte ?';
+  const screen = 'Détail de la carte. '.repeat(80).trim();
+  let values = { historyBudgetTokens: 256 };
+  const scope = family(async () => null, {
+    preferencesFor: () => ({ read: async () => ({ values }) }),
+    response: body => body.messages.at(-1).content.endsWith(earlier)
+      ? 'Je résume ici. <show kind="text">' + screen + '</show>' : 'Réponse synthétique.'
+  });
+  await scope.turn(earlier, 'voice');
+  const recent = 'Quelle couleur ont les nuages ?';
+  await scope.turn(recent, 'text');
+  const followup = await scope.turn('Et après ?', 'voice');
+  const shortHistory = scope.sent.at(-1).messages.slice(1, -1);
+  assert.deepEqual(shortHistory.map(row => row.content), [recent, 'Réponse synthétique.']);
+  assert.equal(followup.continuity.messageCount, 2);
+
+  values = { historyBudgetTokens: 2048 };
+  await scope.turn('Reviens sur la carte.', 'text');
+  const restored = scope.sent.at(-1).messages.slice(1, -1);
+  assert.equal(restored[0].content, earlier);
+  assert.ok(restored[1].content.includes(screen));
+  assert.equal(scope.turns.find(row => row.inputText === earlier).display[0].body, screen);
+
+  values.historyContext = false;
+  await scope.turn('Prochain sujet.', 'voice');
+  assert.equal(scope.sent.at(-1).messages.length, 2);
+});

@@ -131,8 +131,8 @@ const PACKS = Object.freeze([
     systemPrompt: [FAMILY_AGENT_PROMPT, FAMILY_DIALOGUE_GUIDANCE, FAMILY_TONE].join('\n\n'),
     temperature: 0.35,
     maxTokens: 600,
-    // A two-exchange rotation keeps eight to nine prior exchanges once full.
-    historyTurns: 18,
+    // Bound the transcript read even when many short exchanges fit the token budget.
+    historyTurns: 48,
     historyBlockTurns: 2,
     childSafe: true
   }),

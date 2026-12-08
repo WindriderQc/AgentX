@@ -349,11 +349,12 @@ async function executeRoutedInference(deps, request, options = {}) {
   const runtime = await prepareInferenceRuntime({
     ...payload, host: hostUrl, claimed: Boolean(benchmarkClaim),
     options: runtimeOptions, keepAlive, think: request.think,
+    dialogueHistory: options.dialogueHistory && { ...options.dialogueHistory, laneContext: roleTarget?.laneContext ?? options.dialogueHistory.laneContext },
     ...(request.thinkingMode === 'auto' && { thinkingMode: 'auto', taskType }),
     ...(options.codingCapacity && { includeArtifactIdentity: true }),
   }, request.mode === 'embed' ? 'embed' : 'extension', deps);
   ({ options: runtimeOptions, keepAlive, numCtxSource, inferenceContract } = runtime);
-  payload = buildLocalPayload({ ...turnRequest, think: runtime.think }, model, runtimeOptions, keepAlive);
+  payload = buildLocalPayload({ ...turnRequest, messages: runtime.messages, think: runtime.think }, model, runtimeOptions, keepAlive);
   const metadata = frozenCopy({
     requestedModel: requestedModel || null,
     taskType: taskType || null,
@@ -361,8 +362,8 @@ async function executeRoutedInference(deps, request, options = {}) {
     hostUrl,
     hostKey,
     routingSource,
-    consumerContract,
-    upstreamProtocol,
+    consumerContract, upstreamProtocol,
+    ...(options.dialogueHistory && { historyMessageCount: options.dialogueHistory.count + runtime.messages.length - turnRequest.messages.length }),
     options: runtimeOptions,
     numCtxSource,
     inferenceContract,
@@ -417,8 +418,7 @@ async function executeRoutedInference(deps, request, options = {}) {
         await require('../services/pipelineReportInference').assertDispatch(options.reportAuthority);
         await require('../services/pipelineReportModelRecovery').bind(options.reportAuthority, admission);
         options.signal?.throwIfAborted();
-        // Compared once, in admission order: the order Ollama receives prompts.
-        if (observePrefix) promptPrefix ??= observePrefix({ hostUrl, model, messages: request.messages, tools: request.tools });
+        if (observePrefix) promptPrefix ??= observePrefix({ hostUrl, model, messages: payload.messages, tools: payload.tools });
       },
       verifyRejection: true, exclusive: request.exclusiveHost === true || options.requireIdleHost === true,
       ...(request.exclusiveHost === true && {

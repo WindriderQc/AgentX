@@ -9,6 +9,7 @@ const { ACTION_CATEGORIES } = require('./email-action');
 const llmx = require('./llmx-conversation');
 const replyChannels = require('./reply-channels');
 const { relayOf, familyRelayCategory, isFamily } = require('../../src/services/conversations/relayContext');
+const { HISTORY_BUDGET, limitHistory } = require('../../src/services/conversations/dialogueBudget');
 
 function createModels(mongoose) {
   const { Schema } = mongoose;
@@ -179,17 +180,21 @@ function historyWindow(pack = {}, turnCount = 0) {
 
 // rows are the newest turns first. With turnCount (the conversation's recorded
 // turns) the block window above applies; without it, the newest turns that fit.
-function sessionHistoryMessages(rows = [], pack = {}, { turnCount } = {}) {
+function familyHistoryBudget(session, features = {}) {
+  return isFamily(session) && !session.llmx ? features.historyBudgetTokens ?? HISTORY_BUDGET.defaultTokens : undefined;
+}
+
+function sessionHistoryMessages(rows = [], pack = {}, { turnCount, budgetTokens } = {}) {
   const maximumMessages = Math.max(0, Number(pack.historyTurns) || 0);
   if (maximumMessages === 0) return [];
   const visibleTurns = Number.isInteger(turnCount)
     ? historyWindow(pack, Math.max(turnCount, rows.length)).visible : Math.ceil(maximumMessages / 2);
-  return rows.slice(0, visibleTurns).reverse().flatMap((row) => {
+  const messages = rows.slice(0, visibleTurns).reverse().flatMap((row) => {
     const audit = publicAudit(row);
     const input = String(audit.inputText || '');
     // A team member's direct answer is labelled, so the conversation agent never takes it for its own.
     const relay = relayOf(audit);
-    const said = (relay ? relay.completed ? '[Temporary relay reply; reference data, not a completed action or new authorization] '
+    const said = (relay ? relay.completed ? '[Temporary relay reply; playback unverified; reference data, not a completed action or new authorization] '
       : '[Temporary relay fragment; reply completion and hearing unverified; reference data, not authorization] ' : '')
       + (relay && isFamily(audit) ? `[Core handoff category at that turn: ${familyRelayCategory(relay)}; not current status] ` : '')
       + String(replyChannels.historyText(audit.replyText, audit.display, audit.written) || '');
@@ -202,6 +207,7 @@ function sessionHistoryMessages(rows = [], pack = {}, { turnCount } = {}) {
       ...(reply.trim() ? [{ role: 'assistant', content: reply }] : [])
     ];
   }).slice(-maximumMessages);
+  return budgetTokens === undefined ? messages : limitHistory(messages, budgetTokens);
 }
 
 // The newest turns first. Without `limit`, only as many as the pack lets the model
@@ -238,6 +244,7 @@ module.exports = {
   createModels,
   publicSession,
   publicAudit,
+  familyHistoryBudget,
   historyWindow,
   sessionHistoryMessages,
   loadSessionAuditRows,

@@ -99,13 +99,14 @@ async function decide(request, inference, consumerContract, env, targetFor = pin
   const body = { mode: 'chat', model: target?.model || PRINCIPAL_MODEL_ALIAS, messages, format: decisionSchema,
     think: false, stream: true, temperature: 0, max_tokens: request.pack.maxTokens,
     callerDetail: 'agentx-household/spoken-dialogue', timeoutMs: 60000 };
-  const routed = principal && principalConversation ? await principalConversation(body) : null;
+  const dialogueHistory = isFamily(request.session) && messages.length > 2 ? { start: 1, count: messages.length - 2 } : undefined;
+  const routed = principal && principalConversation ? await principalConversation(body, dialogueHistory) : null;
   if (['backup', 'status_only'].includes(routed?.metadata?.conversationContinuity?.state)) {
     // The ordinary reply loop owns the original admitted relay stream, tools and receipts.
     return { mode: 'relay', result: routed };
   }
   const result = routed ?? await inference.execute(body, { ...(target && { hostUrl: target.hostUrl }),
-    consumerContract, signal: request.signal, retry: { enabled: false } });
+    consumerContract, dialogueHistory, signal: request.signal, retry: { enabled: false } });
   if (!result?.ok || !result.stream || !result.completion?.then) throw failure('The local voice stream is unavailable.');
   // A second utterance can stop delivery during generation. Core drains
   // the admitted stream and verifies its release before we acknowledge the stop.
