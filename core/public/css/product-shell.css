@@ -67,6 +67,20 @@
 #nav-container.product-shell .dropdown-item:hover { background: #2a2d21; }
 #nav-container.product-shell .dropdown-item.active { background: #1b4048; color: var(--ax-cyan); }
 #nav-container.product-shell .nav-dropdown-section { padding: 18px 12px 6px; color: var(--ax-ember); font-size: 11px; font-weight: 600; letter-spacing: .7px; }
+/* A menu with several sections lays them out as columns, so nothing hides below a
+   scroll. Narrow panes get fewer columns; the menu only scrolls when it still does not fit. */
+#nav-container.product-shell .nav-dropdown { scrollbar-width: thin; scrollbar-color: #5c614a transparent; }
+#nav-container.product-shell .nav-dropdown::-webkit-scrollbar { width: 8px; }
+#nav-container.product-shell .nav-dropdown::-webkit-scrollbar-thumb { border-radius: 8px; background: #5c614a; }
+#nav-container.product-shell .nav-dropdown::-webkit-scrollbar-track { background: transparent; }
+#nav-container.product-shell .nav-dropdown-group { break-inside: avoid; }
+/* The width cap leaves room for a classic page scrollbar, which 100vw includes. */
+#nav-container.product-shell .nav-dropdown--columns { --nav-columns: 2; width: calc(var(--nav-columns) * 236px + 16px); max-width: calc(100vw - 42px); }
+#nav-container.product-shell .nav-dropdown--columns-3 { --nav-columns: 3; }
+#nav-container.product-shell .nav-dropdown--columns-4 { --nav-columns: 4; }
+#nav-container.product-shell .nav-dropdown--columns .nav-dropdown-groups { columns: var(--nav-columns) 190px; column-gap: 17px; column-rule: 1px solid var(--ax-line); }
+#nav-container.product-shell .nav-dropdown--columns .nav-dropdown-section { padding-top: 10px; }
+#nav-container.product-shell .nav-dropdown--columns .nav-dropdown-group + .nav-dropdown-group { margin-top: 10px; }
 #nav-container.product-shell .nav-owner-tag { font-size: 10px; color: var(--ax-muted); margin-left: auto; }
 #nav-container.product-shell .nav-external { font-size: 10px; color: var(--ax-muted); }
 #nav-container.product-shell .nav-tools { position: relative; flex-shrink: 0; margin: 0; }
