@@ -165,6 +165,34 @@ describe('Nerve Center live machines', () => {
     expect(live.vramOutsideOllamaMiB(small)).toBe(0);
   });
 
+  test('shows the machine processor and memory beside its GPUs', () => {
+    const live = loadLive();
+    const system = { ok: true, os: 'linux', cpuPct: 64.3, cores: 32, load1: 5.92, load5: 5.1, load15: 4.8,
+      memoryTotalMiB: 65536, memoryAvailableMiB: 32768, swapUsedMiB: 512, uptimeSec: 266400 };
+    const withSystem = gpuRows.map(row => row.hostId === 'primary' ? { ...row, system } : row);
+    const [big, small] = live.groupMachines({ hosts, prefs, gpuRows: withSystem, topology });
+    expect(big.system).toBe(system);
+    expect(small.system).toBeNull();
+
+    const html = live.renderMachineCard(big, { current: [], next: null, waiting: 0, claims: [] }, Date.now());
+    expect(html).toContain('<strong>CPU</strong> <span class="nc-muted">32 threads</span>');
+    expect(html).toContain('aria-label="Processor 64% busy"');
+    expect(html).toContain('load 5.9 / 5.1 / 4.8');
+    expect(html).toContain('up 3 d 2 h');
+    expect(html).toContain('aria-label="Memory 50% used"');
+    expect(html).toContain('32.0 / 64.0 GiB');
+    expect(html).toContain('swap 0.5 GiB in use');
+
+    // The first reading after a collector start has no processor share yet; Windows has no load average.
+    const first = live.systemRows({ ok: true, os: 'windows', cpuPct: null, cores: 16, memoryTotalMiB: 32768, memoryAvailableMiB: null });
+    expect(first).toContain('aria-label="Processor use not measured yet"');
+    expect(first).not.toContain('load ');
+    expect(first).toContain('aria-label="Memory use unknown"');
+    expect(live.systemRows({ ok: false, error: 'Permission denied' })).toContain('Processor and memory readings unavailable');
+    expect(live.systemRows(null)).toBe('');
+    expect([live.uptimeText(1500), live.uptimeText(7200), live.uptimeText(266400)]).toEqual(['25 min', '2 h 0 min', '3 d 2 h']);
+  });
+
   test('renders read-only machine cards, the queue and the status line', async () => {
     const responses = {
       '/api/ollama-hosts': { data: { hosts } },

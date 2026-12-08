@@ -485,8 +485,11 @@ describe('Nerve Center GPU status from Data', () => {
       expect(url).toMatch(/\/api\/v1\/hardware\/latest$/);
       return dataResponse({ ok: true, data: { hosts: [
         { hostId: 'gpu-primary', collectorId: 'gpu-agent', ollamaUrl: 'http://primary:11434', freshness: 'fresh',
-          ageMs: 4000, staleAfterMs: 90000, lastSampleAt: '2026-09-25T12:00:00.000Z', gpus: [gpu] },
-        { hostId: 'gpu-secondary', ollamaUrl: 'http://secondary:11434', freshness: 'stale', ageMs: 3600000,
+          ageMs: 4000, staleAfterMs: 90000, lastSampleAt: '2026-09-25T12:00:00.000Z', gpus: [gpu],
+          system: { ok: true, os: 'linux', sampledAt: new Date(Date.now() - 5000).toISOString(), cpuPct: 64.3, cores: 32,
+            load1: 5.92, memoryTotalMiB: 64000, memoryAvailableMiB: 32000, uptimeSec: 'soon' } },
+        { hostId: 'gpu-secondary', ollamaUrl: 'http://secondary:11434', freshness: 'stale', ageMs: 3600000, staleAfterMs: 90000,
+          system: { ok: true, os: 'linux', sampledAt: '2026-09-25T11:00:00.000Z', cpuPct: 99 },
           lastError: 'ssh: connect timed out', consecutiveFailures: 40, gpus: [gpu],
           ollamaEnvironment: { source: 'systemd', unit: 'ollama.service', ok: true, observedAt: '2026-09-25T11:00:00Z',
             values: { OLLAMA_KV_CACHE_TYPE: 'q8_0', HF_TOKEN: 'synthetic-secret' }, rejectedKeys: [] } }
@@ -506,6 +509,13 @@ describe('Nerve Center GPU status from Data', () => {
       telemetry: { status: 'fresh', ageMs: 4000, collectorHostId: 'gpu-primary' }
     });
     expect(byId.primary.gpus[0]).toMatchObject({ powerDraw: 210, powerLimit: 350, throttleReasons: ['sw_power_cap'] });
+    // The machine's processor and memory reading travels with its row; an old one is not shown.
+    expect(byId.primary.system).toMatchObject({
+      ok: true, os: 'linux', cpuPct: 64.3, cores: 32, load1: 5.92, load5: null,
+      memoryTotalMiB: 64000, memoryAvailableMiB: 32000, uptimeSec: null
+    });
+    expect(byId.secondary.system).toBeNull();
+    expect(byId.tertiary.system).toBeNull();
     expect(byId.secondary).toMatchObject({
       utilization: null, temperature: null, gpus: [], gpuCount: 0,
       telemetry: { status: 'stale', ageMs: 3600000, lastError: 'ssh: connect timed out' }

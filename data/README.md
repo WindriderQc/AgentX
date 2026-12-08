@@ -467,7 +467,12 @@ its collector, `ollamaUrl`, last error, consecutive failures, `ageMs` and
 or `no_data`); a failing host keeps its last GPUs and sample time. A host whose
 Ollama service the collector reads also carries `ollamaEnvironment`: the latest
 observation of its allowlisted Ollama server settings, with its own
-`observedAt` (see `docs/OPERATIONS.md`). `GET /history`
+`observedAt` (see `docs/OPERATIONS.md`). Each snapshot also carries `system`,
+the host's latest processor, memory and uptime reading (`cpuPct`, `cores`,
+`load1`/`load5`/`load15`, `memoryTotalMiB`, `memoryAvailableMiB`,
+`swapTotalMiB`, `swapUsedMiB`, `uptimeSec`, unknown values null) with its own
+`sampledAt`, or `{ ok: false, error }` when that reading failed; it keeps no
+history. `GET /history`
 returns bounded per-GPU samples (`hostId`, optional `gpuIndex`, `from`, `to`,
 `limit` up to 2 000). History expires through a TTL index,
 `DATA_HARDWARE_HISTORY_TTL_DAYS` (default 7, at most 90); a changed value is

@@ -11,7 +11,8 @@
  *
  * The host's Ollama service settings, when the collector reads them, travel
  * separately: they carry their own observation time and are shown whatever the
- * GPU sample's freshness.
+ * GPU sample's freshness. The host's processor, memory and uptime reading is
+ * shown while its own reading time is within the same freshness window.
  */
 
 const { fetchData } = require('./dataServiceClient');
@@ -49,7 +50,20 @@ function projectGpu(gpu, position) {
   };
 }
 
-function projectHost(dataHost) {
+const SYSTEM_FIELDS = ['cpuPct', 'cores', 'load1', 'load5', 'load15', 'memoryTotalMiB', 'memoryAvailableMiB', 'swapTotalMiB', 'swapUsedMiB', 'uptimeSec'];
+
+/** Current system figures, `{ ok: false, error }` for a failed reading, or null when none is recent. */
+function projectSystem(system, staleAfterMs, nowMs = Date.now()) {
+  if (!system || typeof system !== 'object') return null;
+  const at = Date.parse(system.sampledAt);
+  if (!Number.isFinite(at) || (Number.isFinite(staleAfterMs) && nowMs - at > staleAfterMs)) return null;
+  if (system.ok !== true) return { ok: false, error: system.error || 'reading failed', sampledAt: system.sampledAt };
+  const projected = { ok: true, os: system.os || null, sampledAt: system.sampledAt };
+  for (const field of SYSTEM_FIELDS) projected[field] = Number.isFinite(system[field]) ? system[field] : null;
+  return projected;
+}
+
+function projectHost(dataHost, nowMs = Date.now()) {
   const freshness = dataHost?.freshness || 'no_data';
   const telemetry = {
     status: freshness,
@@ -63,7 +77,8 @@ function projectHost(dataHost) {
   };
   // Only a fresh snapshot is shown as current values.
   const gpus = freshness === 'fresh' && Array.isArray(dataHost.gpus) ? dataHost.gpus.map(projectGpu) : [];
-  return { telemetry, gpus, ollamaEnvironment: normalizeOllamaEnvironment(dataHost.ollamaEnvironment) };
+  const system = projectSystem(dataHost.system, dataHost.staleAfterMs, nowMs);
+  return { telemetry, gpus, system, ollamaEnvironment: normalizeOllamaEnvironment(dataHost.ollamaEnvironment) };
 }
 
 async function readLatest(fetchImpl = fetchData) {
@@ -88,15 +103,15 @@ async function getGpuTelemetryForHosts(hosts, { fetchImpl } = {}) {
   const result = new Map();
   for (const host of hosts || []) {
     if (!latest.ok) {
-      result.set(host.id, { telemetry: { status: 'unavailable', lastError: latest.error }, gpus: [] });
+      result.set(host.id, { telemetry: { status: 'unavailable', lastError: latest.error }, gpus: [], system: null });
       continue;
     }
     const match = byOrigin.get(ollamaOrigin(host.url));
     result.set(host.id, match
       ? projectHost(match)
-      : { telemetry: { status: 'no_collector_host', lastError: null }, gpus: [] });
+      : { telemetry: { status: 'no_collector_host', lastError: null }, gpus: [], system: null });
   }
   return result;
 }
 
-module.exports = { getGpuTelemetryForHosts, ollamaOrigin, projectGpu, projectHost, readLatest, _internal: { readLatest, projectHost } };
+module.exports = { getGpuTelemetryForHosts, ollamaOrigin, projectGpu, projectHost, projectSystem, readLatest, _internal: { readLatest, projectHost } };
