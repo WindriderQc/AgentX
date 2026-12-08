@@ -183,7 +183,8 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
             : `Le gardien prend le relais. Nestor est ${occupied ? 'occupé' : 'indisponible'}.`].filter(Boolean).join(' ')
         : `Message automatique d’AgentX — Petit contretemps : Nestor passe en mode de secours local avec son gardien, avec un contexte récent réduit et sans outils d’action. ${status}`;
       const reduced = reducedRequest(options.relayRequest || request, { ...policy, model: pin.model,
-        contextSize: Number(pin.contextSize), notice, status, presentation: options.relayPresentation, familyInstructions: options.familyInstructions, relayTools: options.relayTools });
+        contextSize: Number(pin.contextSize), notice, status, presentation: options.relayPresentation, familyInstructions: options.familyInstructions,
+        familyDialogue: options.familyHandoffOnly, relayTools: options.relayTools });
       if (!reduced) return statusResult(request, status, 'backup_context_unavailable', primaryRefusal);
       const continuity = { state: 'backup', reason, limited: true, contextReduced: true,
         model: pin.model, hostKey, ...(familyCategory && { handoffCategory: familyCategory }), ...(primaryRefusal && { primaryRefusal }),

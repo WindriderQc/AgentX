@@ -165,14 +165,13 @@ function publicAudit(doc) {
 // Which earlier turns Core inference sees. A window that slides by one turn
 // changes its first message on every turn, so the model's prompt cache keeps
 // nothing after the system message. This window instead grows to the pack's
-// maximum and then drops a whole block at once: its start moves once every
-// `block` turns (half the window), and only to a multiple of `block`. It is a
-// pure function of how many turns the conversation already holds.
+// maximum and then drops a whole block at once. Its starting point is a
+// multiple of the block size and depends only on the recorded turn count.
 function historyWindow(pack = {}, turnCount = 0) {
   const maximumMessages = Math.max(0, Math.trunc(Number(pack.historyTurns)) || 0);
   if (maximumMessages === 0) return { turns: 0, block: 1, start: 0, visible: 0 };
   const turns = Math.max(1, Math.floor(maximumMessages / 2));
-  const block = Math.max(1, Math.ceil(maximumMessages / 4));
+  const block = Math.max(1, Math.min(turns, pack.historyBlockTurns ?? Math.ceil(maximumMessages / 4)));
   const recorded = Math.max(0, Math.trunc(Number(turnCount)) || 0);
   const start = recorded <= turns ? 0 : Math.ceil((recorded - turns) / block) * block;
   return { turns, block, start, visible: recorded - start };
@@ -206,13 +205,15 @@ function sessionHistoryMessages(rows = [], pack = {}, { turnCount } = {}) {
 }
 
 // The newest turns first. Without `limit`, only as many as the pack lets the model
-// see; a page that shows the saved conversation asks for more.
-async function loadSessionAuditRows(conversations, session, pack, { limit } = {}) {
+// see; a page that shows the saved conversation asks for more. A reserved
+// current turn is excluded before applying that limit.
+async function loadSessionAuditRows(conversations, session, pack, { limit, excludeTraceId } = {}) {
   const rowLimit = limit || Math.max(1, Math.ceil((Number(pack?.historyTurns) || 0) / 2));
   return conversations.listTurns({
     sessionId: session.sessionId,
     packId: session.packId,
-    scopeId: session.scopeId
+    scopeId: session.scopeId,
+    ...(excludeTraceId && { traceId: { $ne: excludeTraceId } })
   }, { sort: { createdAt: -1, _id: -1 }, limit: rowLimit });
 }
 

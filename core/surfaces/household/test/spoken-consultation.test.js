@@ -86,6 +86,17 @@ test('incomplete and misrouted decisions cannot be spoken or execute a tool', as
   assert.equal(spoken.messagesFor(req), null);
 });
 
+test('Family keeps short exchanges together and defers oversized dialogue to the full turn', () => {
+  const exchanges = Array.from({ length: 8 }, (_, index) => [
+    { role: 'user', content: 'Question ' + index }, { role: 'assistant', content: 'Réponse ' + index }
+  ]).flat();
+  const req = { ...request(), history: exchanges };
+  assert.deepEqual(spoken.messagesFor(req).slice(1, -1), exchanges);
+  assert.deepEqual(spoken.messagesFor({ ...req, session: personal }).slice(1, -1), exchanges.slice(-4));
+  req.history = exchanges.map(message => ({ ...message, content: message.content.padEnd(300, 'x') }));
+  assert.equal(spoken.messagesFor(req), null);
+});
+
 test('private reads enforce the operation before invoking Core', async () => {
   let invoked = 0;
   const tools = personalReads(personal, {}, async (name, args) => {

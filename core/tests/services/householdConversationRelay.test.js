@@ -632,7 +632,7 @@ test.each([
   expect(payload).not.toMatch(/INTERDIT|private-fixture|unverified-fixture|127\.0\.0|"hostKey"/);
 });
 
-test('returning compact Family primary sees an exact prior exchange beyond its two ordinary pairs', async () => {
+test('returning compact Family primary sees the prior exchange in dialogue and its verified handoff evidence', async () => {
   world = await fixture('agentx');
   const original = 'Quel objet le hibou tient-il dans cette histoire fictive ?';
   const answer = 'Le hibou tient un parapluie en papier violet.';
@@ -650,7 +650,7 @@ test('returning compact Family primary sees an exact prior exchange beyond its t
   const compact = world.state.inference.at(-1);
   expect(compact.model).toBe('synthetic-main');
   expect(compact.format.properties.mode.enum).toEqual(['parler', 'consulter']);
-  expect(compact.messages.slice(1,-1).map(row => row.content).join(' ')).not.toContain(answer);
+  expect(compact.messages.slice(1, -1).map(row => row.content).join(' ')).toContain(answer);
   const final = compact.messages.at(-1).content;
   expect(final).toContain(original); expect(final).toContain(answer);
   expect(final).toContain('"handoffCategory":"inference_active"');
@@ -658,6 +658,41 @@ test('returning compact Family primary sees an exact prior exchange beyond its t
   expect(final).not.toContain('"hostKey"');
   expect(final.endsWith(current)).toBe(true);
   expect(final.length).toBeLessThanOrEqual(7000);
+});
+
+test('Family keeps its recent exchanges for direct speech and guardian across a full history window', async () => {
+  world = await fixture('agentx');
+  world.env.HOUSEHOLD_SPOKEN_HOST = 'agentx-primary';
+  world.env.HOUSEHOLD_THINKER_HOST = 'synthetic-need-not-start';
+  world.env.HOUSEHOLD_SPOKEN_RELAY_HOST = 'guardian';
+  const exchanges = Array.from({ length: 9 }, (_, number) => ({
+    inputText: 'Question fictive ' + number,
+    replyText: 'Réponse fictive ' + number
+  }));
+  for (const exchange of exchanges) {
+    await conversations.recordTurn({ sessionId: world.session.sessionId, packId: world.session.packId, scopeId: world.session.scopeId,
+      modeId: world.session.modeId, traceId: randomUUID(), outcome: 'completed', ...exchange });
+  }
+
+  world.state.busy = false;
+  const first = 'Reviens au début de notre discussion.';
+  const response = await world.send(first).expect(200);
+  expect(done(response).tools.spokenDialogue).toBe('direct');
+  const dialogue = exchanges.flatMap(({ inputText, replyText }) => [
+    { role: 'user', content: inputText }, { role: 'assistant', content: replyText }
+  ]);
+  expect(world.state.inference.at(-1).messages.slice(1, -1)).toEqual(dialogue);
+
+  world.state.busy = true;
+  const followup = 'Et qu’est-ce qu’on disait à ce sujet ?';
+  const next = await world.send(followup).expect(200);
+  expect(done(next).tools.conversationRelay).toMatchObject({ role: 'relay', completed: true });
+  expect(world.state.inference.at(-1).messages.slice(1)).toEqual([
+    ...dialogue.slice(4),
+    { role: 'user', content: first },
+    { role: 'assistant', content: 'Le principal a repris.' },
+    { role: 'user', content: followup }
+  ]);
 });
 
 test('over-budget compact handoff falls back to one full-context call without clipping the exchanged dialogue', async () => {
