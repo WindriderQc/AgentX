@@ -145,7 +145,7 @@ interface has an independent persisted preference scope:
 | --- | --- | --- |
 | Playground | Conversation header | Profile and model history; its existing precision controls hold RAG, web search, thinking and model parameters. |
 | Nestor | Private conversation settings | Core history, selected notes, confirmed point, approved documents, family context, review advice, recap drafts and background review with its delay and optional deeper review. |
-| Famille | Performance settings in Nestor's private parental space | Separate Core history, notes, approved documents, routines, review advice and background review with its delay. |
+| Famille | Performance settings in Nestor's private parental space | Separate Core history and its token budget, notes, approved documents, routines, review advice and background review with its delay. |
 
 **Allégé** disables the applicable optional switches; **Par défaut** removes
 saved overrides. Both are drafts until **Enregistrer les réglages**. Concurrent
@@ -159,12 +159,15 @@ can still be written manually with its model-generated proposal disabled.
 Native OpenClaw history, memory and tools are configured in OpenClaw; the panel
 links to that interface and the Nerve Center's model/routing settings.
 
-On Family turns using Core inference with history enabled, the window holds up
-to nine recent exchanges from the current session, including previous written
-replies and screen text. A full window rotates between eight and nine
-exchanges. The spoken dialogue uses the same selection when it fits its input
-budget and takes the full turn path for larger history. The guardian retains
-recent text within its own input budget.
+On Family turns using Core inference with history enabled, **Conversation
+history budget** selects the newest whole exchanges from the current session
+within an estimated token budget, including written replies and screen text.
+The default is 4,096 tokens and the parental setting accepts 256 to 8,192.
+The store reads at most 24 previous exchanges. When the selected pin has less
+room, routing chooses a shorter suffix after reserving space for instructions,
+tools, the current request and output. The spoken dialogue uses the same
+selection when it fits its input budget and takes the full turn path for larger
+history. The guardian also applies its own input limit to whole exchanges.
 
 ### Coding Team autonomous corrections
 

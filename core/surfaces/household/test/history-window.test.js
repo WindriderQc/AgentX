@@ -18,7 +18,7 @@ const SIZES = [...new Set([...PACKS.map(pack => pack.historyTurns), 1, 2, 3, 5, 
 
 test('the default block is half the turn window and Family rotates two exchanges', () => {
   assert.deepEqual(PACKS.map(pack => [pack.id, pack.historyTurns, historyWindow(pack, 0).turns, historyWindow(pack, 0).block]),
-    [['personal_operator', 8, 4, 2], ['kidx_nestor', 18, 9, 2], ['kidx_reader', 2, 1, 1]]);
+    [['personal_operator', 8, 4, 2], ['kidx_nestor', 48, 24, 2], ['kidx_reader', 2, 1, 1]]);
   assert.deepEqual(historyWindow({ historyTurns: 0 }, 9), { turns: 0, block: 1, start: 0, visible: 0 });
   for (const historyTurns of SIZES) {
     const { turns, block } = historyWindow({ historyTurns }, 0);
@@ -27,12 +27,12 @@ test('the default block is half the turn window and Family rotates two exchanges
   }
 });
 
-test('Family preserves at least eight prior exchanges at every rotation in a long conversation', () => {
+test('Family can select more than nine exchanges and keeps a bounded store read at each rotation', () => {
   const family = PACKS.find(pack => pack.id === 'kidx_nestor');
-  for (let count = 8; count <= 30; count++) {
+  for (let count = 24; count <= 32; count++) {
     const history = historyAt(family, count);
-    assert.ok(history.length >= 16);
-    assert.equal(history.at(-16).content, 'question ' + (count - 8));
+    assert.ok(history.length >= 46 && history.length <= 48);
+    assert.equal(history.at(-46).content, 'question ' + (count - 23));
     assert.equal(history.at(-1).content, 'answer ' + (count - 1));
   }
 });
@@ -95,7 +95,7 @@ test('every pack preserves the whole selected exchange, attachments and speaker 
   const attachments = [{ attachmentId: 'synthetic-image', kind: 'image' }];
   const newest = { inputText, replyText, attachments, speakerAgentId: 'synthetic-teammate', interrupted: true };
   for (const pack of PACKS) {
-    const rows = [newest, ...rowsOf(20, 20)];
+    const rows = [newest, ...rowsOf(25, 25)];
     const messages = sessionHistoryMessages(rows, pack);
     assert.equal(messages.length, pack.historyTurns);
     assert.equal(messages.at(-2).content, inputText);

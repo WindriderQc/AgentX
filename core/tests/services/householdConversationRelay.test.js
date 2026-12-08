@@ -152,7 +152,7 @@ test.each(['voice', 'text'])('Family %s relays on a real admission conflict, ret
   const returned = await world.send('Continuons.', randomUUID(), channel).expect(200);
   expect(done(returned).reply.text).toBe('Réponse du principal.');
   const resumed = world.state.inference.at(-1);
-  expect(JSON.stringify(resumed.messages)).toContain('Core temporary relay dialogue');
+  expect(JSON.stringify(resumed.messages)).toContain('Temporary relay reply; playback unverified');
   expect(JSON.stringify(resumed.messages)).toContain('Explique les nuages.');
   expect(JSON.stringify(resumed.messages)).toContain('Je peux continuer la discussion.');
   expect(JSON.stringify(resumed.messages)).toContain('inference_active');
@@ -365,7 +365,7 @@ test('the relay preserves reviewer scheduling and respects disabled Core history
   await world.execute({ backend: 'agentx', session: world.session, pack: packs.packById('kidx_nestor'), text: 'Continuons.',
     channel: 'voice', turnId: randomUUID(), history: [], agentxInstructions: 'Synthetic family guard.',
     conversationFeatures: { historyContext: false }, streaming: false });
-  expect(JSON.stringify(world.state.inference.at(-1).messages)).not.toContain('Core temporary relay dialogue');
+  expect(JSON.stringify(world.state.inference.at(-1).messages)).not.toMatch(/Temporary relay reply|Core temporary relay dialogue|Explique les nuages/);
 });
 
 test.each(['nativeUnavailable', 'foreignRun'])('Hermes %s observation cannot establish occupation despite a live transport', async condition => {
@@ -546,7 +546,6 @@ test('interrupted guardian fragments keep provenance and unknown playback withou
   const returned = JSON.stringify(world.state.inference.at(-1).messages);
   expect(returned).toContain('Temporary relay fragment');
   expect(returned).toContain('reply completion and hearing unverified');
-  expect(returned).toContain('reply_parser_input');
   expect(returned).toContain('Je peux continuer la');
 });
 
@@ -628,7 +627,7 @@ test.each([
   const payload = JSON.stringify(selected.messages);
   expect(payload).toContain(original);
   expect(payload).toContain(world.state.guardianText);
-  expect(selected.messages.at(-1).content).toContain(`"handoffCategory":"${category}"`);
+  expect(payload).toContain(`[Core handoff category at that turn: ${category};`);
   expect(payload).not.toMatch(/INTERDIT|private-fixture|unverified-fixture|127\.0\.0|"hostKey"/);
 });
 
@@ -650,22 +649,24 @@ test('returning compact Family primary sees the prior exchange in dialogue and i
   const compact = world.state.inference.at(-1);
   expect(compact.model).toBe('synthetic-main');
   expect(compact.format.properties.mode.enum).toEqual(['parler', 'consulter']);
-  expect(compact.messages.slice(1, -1).map(row => row.content).join(' ')).toContain(answer);
+  const dialogue = compact.messages.slice(1, -1).map(row => row.content).join(' ');
+  expect(dialogue).toContain(original);
+  expect(dialogue).toContain(answer);
+  expect(dialogue).toContain('Core handoff category at that turn: inference_active');
+  expect(dialogue).toContain('playback unverified');
+  expect(dialogue).not.toContain('hostKey');
+  expect(JSON.stringify(compact.messages).split(answer)).toHaveLength(2);
   const final = compact.messages.at(-1).content;
-  expect(final).toContain(original); expect(final).toContain(answer);
-  expect(final).toContain('"handoffCategory":"inference_active"');
-  expect(final).toContain('"playback":"unverified"');
-  expect(final).not.toContain('"hostKey"');
   expect(final.endsWith(current)).toBe(true);
   expect(final.length).toBeLessThanOrEqual(7000);
 });
 
-test('Family keeps its recent exchanges for direct speech and guardian across a full history window', async () => {
+test('Family can supply more than nine short exchanges to direct speech and its guardian', async () => {
   world = await fixture('agentx');
   world.env.HOUSEHOLD_SPOKEN_HOST = 'agentx-primary';
   world.env.HOUSEHOLD_THINKER_HOST = 'synthetic-need-not-start';
   world.env.HOUSEHOLD_SPOKEN_RELAY_HOST = 'guardian';
-  const exchanges = Array.from({ length: 9 }, (_, number) => ({
+  const exchanges = Array.from({ length: 12 }, (_, number) => ({
     inputText: 'Question fictive ' + number,
     replyText: 'Réponse fictive ' + number
   }));
@@ -688,7 +689,7 @@ test('Family keeps its recent exchanges for direct speech and guardian across a 
   const next = await world.send(followup).expect(200);
   expect(done(next).tools.conversationRelay).toMatchObject({ role: 'relay', completed: true });
   expect(world.state.inference.at(-1).messages.slice(1)).toEqual([
-    ...dialogue.slice(4),
+    ...dialogue,
     { role: 'user', content: first },
     { role: 'assistant', content: 'Le principal a repris.' },
     { role: 'user', content: followup }
@@ -725,9 +726,11 @@ test('over-budget compact handoff falls back to one full-context call without cl
     expect(calls[0].model).toBe('synthetic-thinker');
     expect(calls[0].format).toBeUndefined();
     const last = calls[0].messages.at(-1).content;
-    expect(last.length).toBeGreaterThan(7000);
-    for(const record of records) {
-      expect(last).toContain(record.input); expect(last).toContain(record.reply);
+    const history = calls[0].messages.slice(1, -1).map(message => message.content);
+    for (const record of records) {
+      expect(history).toContain(record.input);
+      expect(history.some(value => value.endsWith(record.reply))).toBe(true);
+      expect(last).not.toContain(record.reply);
     }
     expect(last.endsWith(question)).toBe(true);
   } finally { pin.mockRestore(); }

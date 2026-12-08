@@ -25,7 +25,7 @@ const { voiceRecallOptions } = require('./voice-note-recall');
 const teamAddress = require('./team-address');
 const { observedTurnPhases } = require('./turn-phase-evidence');
 const { turnDirective, localTimeContext } = require('./persona-prompt');
-const { interruptedRequestContext } = require('./persona-records');
+const { interruptedRequestContext, familyHistoryBudget } = require('./persona-records');
 const dedicatedGuardian = require('./dedicated-guardian');
 const familyPictureIntent = require('./family-picture-intent');
 const { profileUnavailable } = require('../../src/services/conversationWorks/performance');
@@ -285,7 +285,7 @@ function createPersonaTurnHandler({
           // Core inference reads a block window, so its history start (and the cached prefix) moves rarely.
           try {
             const rows = await loadSessionAuditRows(conversations, session, pack, { excludeTraceId: entry.workId || entry.relayIntake ? clientTurnId : '' });
-            history = sessionHistoryMessages(require('./spoken-consultation').followupHistory(rows, session, memberWork, backend, req.body?.channel, conversationEnv), pack, backend === 'agentx' ? { turnCount: session.turnCount || 0 } : {});
+            history = sessionHistoryMessages(require('./spoken-consultation').followupHistory(rows, session, memberWork, backend, req.body?.channel, conversationEnv), pack, backend === 'agentx' ? { turnCount: session.turnCount || 0, budgetTokens: familyHistoryBudget(session, features) } : {});
             if (pack.id === VOIX_FAMILY_PACK_ID && session.scopeId === 'family' && !isLlmX) {
               const prior = rows.find(row => row.outcome === 'completed' && !row.interrupted
                 && row.model !== 'agentx-status' && row.origin !== 'application_opening' && row.replyText?.trim());
@@ -491,7 +491,7 @@ function createPersonaTurnHandler({
           : result.tools?.authority === 'core.conversation-works' ? { status: 'accepted', source: 'core.conversation-works' }
           : backend === 'hermes' ? { status: 'ready', source: 'hermes', sessionKey: result.sessionKey }
           : backend === 'openclaw' ? { status: 'ready', source: `openclaw/${agentIdFor(turnSession)}`, sessionKey: result.sessionKey }
-          : { status: 'ready', source: 'session-audit', messageCount: history.length });
+          : { status: 'ready', source: 'session-audit', messageCount: metadata.historyMessageCount ?? history.length });
         if (!result.continuity && !pack.childSafe) continuity.personal = { status: 'ready', authority: 'agentx.core', notes: memories };
         toolEvidence = result.tools;
         if (!pack.childSafe && clipPlayer && !preselected) {

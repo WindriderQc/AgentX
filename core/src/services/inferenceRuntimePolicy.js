@@ -7,6 +7,7 @@ const { resolveInferenceContract } = require('./inferenceContractService');
 const { resolveThinkingPolicy } = require('./thinkingPolicy');
 const { enforceHostPin } = require('./hostPinGuard');
 const { qualifiedToolExecution } = require('./qualifiedToolExecution');
+const { fitDialogueToContext } = require('./conversations/dialogueBudget');
 
 /**
  * Runtime preparation shared by HTTP generation, chat and injected consumers.
@@ -22,7 +23,7 @@ async function prepareInferenceRuntime(request, policy, overrides = {}) {
     hostPreferenceService, modelsMatch, resolveInferenceContract,
     resolveThinkingPolicy, applyContractOutputLimit, enforceHostPin, ...overrides,
   };
-  const { model, host, prompt, messages, system } = request;
+  const { model, host, prompt, system, tools } = request;
   let options = { ...(request.options || {}) };
   let keepAlive = request.keepAlive;
   let numCtxSource = options.num_ctx != null ? 'caller'
@@ -72,8 +73,11 @@ async function prepareInferenceRuntime(request, policy, overrides = {}) {
     const numThread = await (deps.pinNumThread || require('./pinThreadLookup').pinNumThread)(host, model);
     if (numThread) options.num_thread = numThread;
   }
+  const messages = fitDialogueToContext({ messages: request.messages, system, tools,
+    windowTokens: Math.min(options.num_ctx ?? Infinity, request.dialogueHistory?.laneContext ?? Infinity),
+    outputTokens: options.num_predict }, request.dialogueHistory);
   const contractInput = {
-    model, host, prompt, messages, system, tools: request.tools,
+    model, host, prompt, messages, system, tools,
     requestedNumCtx: options.num_ctx, numCtxSource,
     requestedMaxOutputTokens: options.num_predict,
   };
@@ -101,7 +105,7 @@ async function prepareInferenceRuntime(request, policy, overrides = {}) {
     rawResponseRequested: request.rawResponseRequested,
     stream: request.stream,
   });
-  return { options, keepAlive, numCtxSource, inferenceContract, thinkingPolicy, ignoredPinOptions,
+  return { messages, options, keepAlive, numCtxSource, inferenceContract, thinkingPolicy, ignoredPinOptions,
     think: toolExecution ? toolExecution.think : thinkingPolicy ? thinkingPolicy.think : request.think };
 }
 

@@ -91,6 +91,18 @@ test('the Family editor persists reviewed tool switches beside existing settings
   await expect(own('playground').save({ revision: 0, values: { tool_web_search: true } })).rejects.toMatchObject({ statusCode: 400 });
 });
 
+test('Family persists a bounded integer history budget and resets to the current default', async () => {
+  const family = own('family');
+  expect((await family.read()).values.historyBudgetTokens).toBe(4096);
+  for (const value of [0, 255, 8193, 256.5, '512']) {
+    await expect(family.save({ revision: 0, values: { historyBudgetTokens: value } })).rejects.toMatchObject({ statusCode: 400 });
+  }
+  await expect(own().save({ revision: 0, values: { historyBudgetTokens: 1024 } })).rejects.toMatchObject({ statusCode: 400 });
+  await family.save({ revision: 0, values: { historyBudgetTokens: 1024 } });
+  expect((await family.read()).values.historyBudgetTokens).toBe(1024);
+  expect((await family.save({ revision: 1, values: {} })).values.historyBudgetTokens).toBe(4096);
+});
+
 test('SuperDad stores the illustration prompt, cadence, window and qualified size separately', async () => {
   const { createContextualIllustrationSettings } = require('../../src/services/conversations/contextualIllustrationSettings');
   const sizes = new Map([['768x768', { width: 768, height: 768 }], ['1024x1024', { width: 1024, height: 1024 }]]);

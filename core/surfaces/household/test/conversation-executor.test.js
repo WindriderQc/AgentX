@@ -41,18 +41,11 @@ const request = () => ({ backend: 'agentx', session: { sessionId: 'conversation'
   instructions: 'Native scoped context', agentxInstructions: 'Family base identity and approved context',
   signal: new AbortController().signal, streaming: false, onDelta: () => {} });
 
-test('the full Family principal counts the bulletin and screen observation in the selected-context budget on return', async () => {
+test('the full Family principal counts the bulletin and screen observation without fetching duplicate relay dialogue', async () => {
   const input = request();
   const session = { ...input.session, packId: input.pack.id, scopeId: 'family' };
-  const { fingerprint, relayContext } = require('../../../src/services/conversations/relayContext');
-  const conversations = { readTurns: async () => [{ ...session, traceId: 'synthetic-relay', inputText: 'Un exemple ?',
-    replyText: 'Exemple synthétique.', outcome: 'completed', toolEvidence: { conversationRelay: {
-      authority: 'core.conversation-continuity', role: 'relay', completed: true, model: 'fixture',
-      hostKey: 'fixture', requestSha256: fingerprint('Un exemple ?')
-    } } }] };
-  const returned = await relayContext(conversations, session);
-  assert.ok(returned.length > 0);
-  const turnContext = 's'.repeat(96000 - returned.length - 2);
+  const conversations = { readTurns: async () => assert.fail('Family uses the attributed dialogue already selected by Core') };
+  const turnContext = 's'.repeat(96000);
   const execute = createConversationExecutor({ env: { HOUSEHOLD_CONVERSATION_RELAY_ENABLED: 'true' }, conversations,
     inference: { execute: async () => ({ ok: true, body: { message: { content: 'Ok.' } } }) } });
   const turn = { ...input, session, pack: { ...input.pack, childSafe: true }, channel: 'voice', turnContext };
