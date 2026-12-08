@@ -2668,9 +2668,13 @@ with `{ numParallel, observedAt, source }`, where `source` is
 `process-environment` or `startup-log`. Without a recorded observation, the card
 uses the `OLLAMA_NUM_PARALLEL` the GPU collector read from the host's Ollama
 service (`ollamaService` in the GPU collector setup under
-[optional surface integrations](#optional-surface-integrations)) and says so; a
-recorded observation stays authoritative and a differing collector reading is
-shown beside it. This updates host metadata only; changing Ollama's parallelism
+[optional surface integrations](#optional-surface-integrations)) and says so.
+When that read is complete (no environment file) and the service sets no
+`OLLAMA_NUM_PARALLEL`, the card says **Not set · Ollama chooses** instead of
+Unknown. A recorded observation stays authoritative, and a differing collector
+reading is shown beside it, until the collector sees the service start after
+the observation: the record then describes an earlier process and shows as
+history. This updates host metadata only; changing Ollama's parallelism
 requires separate host configuration and qualification.
 
 Below that value, the **Effective** line gives each pinned and loaded model the
