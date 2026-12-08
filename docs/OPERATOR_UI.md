@@ -263,13 +263,16 @@ host, then where to change it:
   `GET /api/nerve-center/live-activity` (read-only; admission proofs are never
   returned).
 - **Principal model and topology**: Core keeps one principal choice
-  (Standard or Abliterated, served as `agentx-primary`) on one host. Its card,
-  the only place that changes the principal model, and the **Runtime
-  topology** card sit inside the live card of the machine that hosts it. The
-  other machine cards name their main pin. If no machine card matches the
-  principal host, both cards show in their own section instead. A live refresh
-  moves the panel without rebuilding it, and skips while a control in it has
-  focus, so a choice in progress is kept.
+  (Standard or Abliterated, served as `agentx-primary`) on one host. Two icons
+  in the header of that machine's live card open compact cards over the page:
+  the brain icon the **Principal model** card, the only place that changes the
+  principal model, and the mode icon the **Runtime mode** card. Picking an
+  option or a mode asks for a confirmation first. An amber dot marks an icon
+  that needs attention; the mode icon pulses during a switch. The other machine
+  cards name their main pin. If no machine card matches the principal host, the
+  icons show in their own section instead. A live refresh moves the icons
+  without rebuilding them, and skips while one of their cards is open or a
+  control in them has focus, so a choice in progress is kept.
 - **Attention**: the operations watch report and the alert feed. The feed lists
   alerts that need action first; completed-work receipts and history fold below.
 - **Host settings**, folded by default: **Pins and models** (the per-endpoint

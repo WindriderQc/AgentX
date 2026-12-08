@@ -401,7 +401,7 @@
         return `<article class="nc-live-card" data-machine="${esc(machine.address)}" aria-label="${esc(machine.name)}">
             <header class="nc-live-card-head">
                 <div class="nc-live-card-title"><h3>${esc(machine.name)}</h3>${mainPin}${mode}${telemetry}</div>
-                ${badge}
+                <div class="nc-live-card-tools"><div class="nc-live-model-slot" data-model-slot="${esc(machine.address)}"></div>${badge}</div>
             </header>
             <div class="nc-live-card-body">
                 ${power}
@@ -417,7 +417,6 @@
                     <button type="button" class="nc-link-btn nc-live-manage" data-host="${esc(machine.mainHostId)}">Manage pins <i class="fas fa-chevron-right" aria-hidden="true"></i></button>
                 </div>
             </div>
-            <div class="nc-live-model-slot" data-model-slot="${esc(machine.address)}"></div>
         </article>`;
     }
 

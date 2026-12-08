@@ -32,7 +32,7 @@ function fakeDom(html) {
   const elements = [];
   const make = (cls, group, extra = {}) => {
     const listeners = {};
-    const element = { className: cls, dataset: { group }, hidden: cls === 'nc-topology-confirm', disabled: cls === 'nc-topology-confirm-go',
+    const element = { className: cls, dataset: { group, ...extra.dataset }, hidden: cls === 'nc-topology-confirm', disabled: cls === 'nc-topology-confirm-go',
       value: extra.value || '', textContent: '', innerHTML: '',
       addEventListener: (type, fn) => { listeners[type] = fn; }, fire: (type) => listeners[type]?.(),
       querySelector: selector => find(selector) };
@@ -44,9 +44,9 @@ function fakeDom(html) {
     return elements.find(item => item.className === cls && (!group || item.dataset.group === group)) || null;
   };
   const group = 'dual-gpu';
-  ['nc-topology-apply', 'nc-topology-confirm', 'nc-topology-phrase', 'nc-topology-phrase-input',
+  ['nc-topology-confirm', 'nc-topology-phrase', 'nc-topology-phrase-input',
     'nc-topology-confirm-go', 'nc-topology-confirm-cancel'].forEach(cls => make(cls, group));
-  make('nc-topology-target', group, { value: 'lanes' });
+  make('nc-topology-target', group, { dataset: { mode: 'lanes' } });
   const slot = { innerHTML: '' };
   const cardEl = { querySelectorAll: selector => elements.filter(item => `.${item.className}` === selector), querySelector: find };
   return { doc: { getElementById: id => (id === 'ncTopologyCard' ? cardEl : id === 'ncTopologyProgress-dual-gpu' ? slot : null) },
@@ -56,18 +56,20 @@ function fakeDom(html) {
 describe('Nerve Center runtime topology switch control', () => {
   it('offers no switch when the group has no actuator', () => {
     const html = card().build(topology({ actuatorConfigured: false, intendedMode: 'pooled', inProgress: null, last: null }));
-    expect(html).not.toMatch(/<button|<select/);
+    expect(html.match(/data-mode="[^"]+" disabled>/g)).toHaveLength(2);
+    expect(html).not.toMatch(/<select|nc-topology-confirm/);
     expect(html).toContain('no host actuator is configured');
-    expect(html).toContain('Current mode: <strong>pooled</strong>');
+    expect(html).toContain('data-active-mode="pooled"');
   });
 
-  it('offers the other modes, an Apply button and a typed confirmation', () => {
+  it('offers the parked modes to pick, with a typed confirmation', () => {
     const html = card().build(topology({ actuatorConfigured: true, intendedMode: 'pooled', inProgress: null, last: null }));
-    expect(html).toContain('<option value="lanes">Two lanes</option>');
-    expect(html).not.toContain('<option value="pooled">');
-    expect(html).toContain('nc-topology-apply');
+    expect(html).toMatch(/data-mode="lanes" >/);
+    expect(html).toMatch(/data-mode="pooled" disabled>/);
+    expect(html).toContain('nc-topology-confirm');
     expect(html).toContain('topology switch in progress');
-    expect(html).toContain('(parked)');
+    expect(html).toContain('<span class="nc-choice-state">parked</span>');
+    expect(html).not.toContain('nc-pop-note');
     expect(card().confirmationPhrase('dual-gpu', 'lanes')).toBe('SWITCH dual-gpu TO lanes');
   });
 
@@ -121,7 +123,7 @@ describe('Nerve Center runtime topology switch control', () => {
     let reloaded = 0;
     tool.attach(topology({ actuatorConfigured: true, inProgress: null, last: null }), async () => { reloaded += 1; },
       { doc: dom.doc, fetchJson, toast: { success: text => toasts.push(['ok', text]), error: text => toasts.push(['error', text]) } });
-    dom.find('.nc-topology-apply').fire('click');
+    dom.find('.nc-topology-target').fire('click');
     expect(dom.find('.nc-topology-confirm').hidden).toBe(false);
     expect(dom.find('.nc-topology-phrase').textContent).toBe('SWITCH dual-gpu TO lanes');
     const input = dom.find('.nc-topology-phrase-input');
@@ -149,13 +151,23 @@ describe('Nerve Center runtime topology switch control', () => {
     tool.attach(topology({ actuatorConfigured: true, inProgress: null, last: null }), async () => {},
       { doc: dom.doc, fetchJson: async () => { throw new Error('Switch sw-0 is verifying'); },
         toast: { success: () => {}, error: text => toasts.push(text) } });
-    dom.find('.nc-topology-apply').fire('click');
+    dom.find('.nc-topology-target').fire('click');
     const input = dom.find('.nc-topology-phrase-input');
     input.value = 'SWITCH dual-gpu TO lanes';
     input.fire('input');
     await dom.find('.nc-topology-confirm-go').fire('click');
     expect(toasts).toEqual(['Switch sw-0 is verifying']);
     expect(dom.find('.nc-topology-confirm-go').disabled).toBe(false);
+  });
+
+  it('gives the dock icon its title, attention and switching state', () => {
+    const tool = card();
+    expect(tool.summary(topology({ actuatorConfigured: true, inProgress: null, last: null })))
+      .toEqual({ title: 'Runtime mode: Pooled', attention: false, switching: false });
+    expect(tool.summary(topology({ actuatorConfigured: true, inProgress: { id: 'sw-1' }, last: record('loading') })).switching).toBe(true);
+    expect(tool.summary(topology({ actuatorConfigured: true, inProgress: null, last: record('uncertain') })).attention).toBe(true);
+    expect(tool.summary(topology({ actuatorConfigured: true }, { state: 'transitional', activeMode: null })))
+      .toMatchObject({ title: 'Runtime mode: none running', attention: true });
   });
 
   it('follows a switch through missed reads until it ends', async () => {
