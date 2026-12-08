@@ -10,25 +10,39 @@
           <button type="button" class="nav-link<%= isChildActive(item.children) ? ' active' : '' %>" id="nav-trigger-<%= item.id %>" aria-controls="nav-menu-<%= item.id %>" aria-expanded="false">
             <i class="fas <%= item.icon %>" aria-hidden="true"></i><span><%= item.label %></span><i class="fas fa-angle-down nav-chevron" aria-hidden="true"></i>
           </button>
-          <div class="nav-dropdown" id="nav-menu-<%= item.id %>" aria-labelledby="nav-trigger-<%= item.id %>">
-            <% item.children.forEach(function(child) { %>
-              <% if (child.section) { %>
-                <div class="nav-dropdown-section"><%= child.section %></div>
-              <% } else if (child.action) { %>
-                <button type="button" class="dropdown-item" data-nav-action="<%= child.action %>"><i class="fas <%= child.icon %>" aria-hidden="true"></i><%= child.label %></button>
-              <% } else { %>
-                <a href="<%= child.href %>" class="dropdown-item<%= isActive(child.id) ? ' active' : '' %>"
-                   <% if (isActive(child.id)) { %>aria-current="page"<% } %>
-                   <% if (child.external) { %>target="_blank" rel="noopener"<% } %>
-                   <% if (child.owner) { %>data-nav-owner="<%= child.owner %>"<% } %>
-                   <% if (child.description) { %>title="<%= child.description %>"<% } %>
-                   >
-                  <i class="fas <%= child.icon %>" aria-hidden="true"></i><%= child.label %>
-                  <% if (child.owner) { %><span class="nav-owner-tag"><%= child.owner %></span><% } %>
-                  <% if (child.external) { %><i class="fas fa-arrow-up-right-from-square nav-external" aria-label="Opens in a new tab"></i><% } %>
-                </a>
-              <% } %>
+          <%
+            /* One group per section, so a wide menu can lay its sections out as columns. */
+            const groups = item.children.reduce(function(all, child) {
+              if (child.section || !all.length) all.push({ section: child.section || null, entries: [] });
+              if (!child.section) all[all.length - 1].entries.push(child);
+              return all;
+            }, []);
+            const columns = Math.min(groups.length, 4);
+          %>
+          <div class="nav-dropdown<%= columns > 1 ? ' nav-dropdown--columns nav-dropdown--columns-' + columns : '' %>" id="nav-menu-<%= item.id %>" aria-labelledby="nav-trigger-<%= item.id %>">
+            <div class="nav-dropdown-groups">
+            <% groups.forEach(function(group) { %>
+              <div class="nav-dropdown-group">
+              <% if (group.section) { %><div class="nav-dropdown-section"><%= group.section %></div><% } %>
+              <% group.entries.forEach(function(child) { %>
+                <% if (child.action) { %>
+                  <button type="button" class="dropdown-item" data-nav-action="<%= child.action %>"><i class="fas <%= child.icon %>" aria-hidden="true"></i><%= child.label %></button>
+                <% } else { %>
+                  <a href="<%= child.href %>" class="dropdown-item<%= isActive(child.id) ? ' active' : '' %>"
+                     <% if (isActive(child.id)) { %>aria-current="page"<% } %>
+                     <% if (child.external) { %>target="_blank" rel="noopener"<% } %>
+                     <% if (child.owner) { %>data-nav-owner="<%= child.owner %>"<% } %>
+                     <% if (child.description) { %>title="<%= child.description %>"<% } %>
+                     >
+                    <i class="fas <%= child.icon %>" aria-hidden="true"></i><%= child.label %>
+                    <% if (child.owner) { %><span class="nav-owner-tag"><%= child.owner %></span><% } %>
+                    <% if (child.external) { %><i class="fas fa-arrow-up-right-from-square nav-external" aria-label="Opens in a new tab"></i><% } %>
+                  </a>
+                <% } %>
+              <% }); %>
+              </div>
             <% }); %>
+            </div>
           </div>
         </div>
       <% }); %>
