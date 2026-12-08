@@ -11,40 +11,36 @@
   <section class="agentx-home__tasks" aria-label="Start with Agent X">
     <a class="agentx-task-card agentx-task-card--primary" href="/playground">
       <span class="agentx-task-card__icon" aria-hidden="true"><i class="fas fa-message"></i></span>
-      <span class="agentx-task-card__content">
-        <span class="agentx-task-card__kicker">Chat</span>
-        <strong>Start a conversation</strong>
-        <small>Ask, write, analyze, or brainstorm. If chat is not ready, it names an installed model you can choose.</small>
+      <span class="agentx-task-card__content ax-head ax-head--section">
+        <strong class="ax-head__title">Start a conversation</strong>
+        <span class="ax-head__meta"><span class="ax-head__eyebrow">Chat</span><small class="ax-head__sub">Ask, write, analyze, or brainstorm. If chat is not ready, it names an installed model you can choose.</small></span>
       </span>
       <span class="agentx-task-card__action">Start <i class="fas fa-arrow-right" aria-hidden="true"></i></span>
     </a>
 
     <a class="agentx-task-card" href="/playground?persona=learning_guide">
       <span class="agentx-task-card__icon" aria-hidden="true"><i class="fas fa-graduation-cap"></i></span>
-      <span class="agentx-task-card__content">
-        <span class="agentx-task-card__kicker">Persona</span>
-        <strong>Try a guided conversation</strong>
-        <small>Keep the decision visible while Learning Guide adapts the way Agent X explains.</small>
+      <span class="agentx-task-card__content ax-head ax-head--section">
+        <strong class="ax-head__title">Try a guided conversation</strong>
+        <span class="ax-head__meta"><span class="ax-head__eyebrow">Persona</span><small class="ax-head__sub">Keep the decision visible while Learning Guide adapts the way Agent X explains.</small></span>
       </span>
       <span class="agentx-task-card__action">Try Learning Guide <i class="fas fa-arrow-right" aria-hidden="true"></i></span>
     </a>
 
     <a class="agentx-task-card" href="<%= publicUrls.rag %>/upload">
       <span class="agentx-task-card__icon" aria-hidden="true"><i class="fas fa-file-lines"></i></span>
-      <span class="agentx-task-card__content">
-        <span class="agentx-task-card__kicker">Your documents</span>
-        <strong>Use your own knowledge</strong>
-        <small>Add a document, then ask questions grounded in its contents.</small>
+      <span class="agentx-task-card__content ax-head ax-head--section">
+        <strong class="ax-head__title">Use your own knowledge</strong>
+        <span class="ax-head__meta"><span class="ax-head__eyebrow">Your documents</span><small class="ax-head__sub">Add a document, then ask questions grounded in its contents.</small></span>
       </span>
       <span class="agentx-task-card__action">Add a document <i class="fas fa-arrow-right" aria-hidden="true"></i></span>
     </a>
 
     <a class="agentx-task-card" href="<%= publicUrls.benchmark %>/">
       <span class="agentx-task-card__icon" aria-hidden="true"><i class="fas fa-scale-balanced"></i></span>
-      <span class="agentx-task-card__content">
-        <span class="agentx-task-card__kicker">Model evidence</span>
-        <strong>Compare models</strong>
-        <small>See which models are faster, stronger, or more efficient on the same work.</small>
+      <span class="agentx-task-card__content ax-head ax-head--section">
+        <strong class="ax-head__title">Compare models</strong>
+        <span class="ax-head__meta"><span class="ax-head__eyebrow">Model evidence</span><small class="ax-head__sub">See which models are faster, stronger, or more efficient on the same work.</small></span>
       </span>
       <span class="agentx-task-card__action">Open comparison <i class="fas fa-arrow-right" aria-hidden="true"></i></span>
     </a>
@@ -66,7 +62,7 @@
           <% } %>
         </svg>
       </span>
-      <span class="home-space__copy"><strong><%= space.label %></strong><span><%= space.description %></span></span>
+      <span class="home-space__copy ax-head ax-head--section"><strong class="ax-head__title"><%= space.label %></strong><span class="ax-head__meta"><span class="ax-head__sub"><%= space.description %></span></span></span>
       <span class="home-space__arrow" aria-hidden="true">↗</span>
     </a>
     <% }); %>
