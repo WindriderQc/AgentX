@@ -1,0 +1,231 @@
+/* Nerve Center: the principal model and runtime mode dock, and the cards it pops. */
+
+.nc-live-card-tools { display: flex; align-items: center; gap: 10px; flex-shrink: 0; }
+.nc-live-model-slot:empty { display: none; }
+#sectionModelBody .nc-model-dock { padding: 2px 0; }
+
+.nc-model-dock { display: inline-flex; align-items: center; gap: 8px; }
+.nc-dock-item { position: relative; display: inline-flex; }
+
+.nc-dock-btn {
+    --tone: 124, 240, 255;
+    position: relative;
+    display: inline-grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    border-radius: 11px;
+    border: 1px solid rgba(var(--tone), 0.3);
+    background: linear-gradient(180deg, rgba(var(--tone), 0.17), rgba(var(--tone), 0.05));
+    color: rgb(var(--tone));
+    font-size: 0.95rem;
+    cursor: pointer;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 2px 10px rgba(0, 0, 0, 0.28);
+    transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease, box-shadow 0.15s ease;
+}
+.nc-dock-btn.principal { --tone: 196, 181, 253; }
+.nc-dock-btn:hover { transform: translateY(-1px); border-color: rgba(var(--tone), 0.65); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 6px 18px rgba(var(--tone), 0.2); }
+.nc-dock-btn:focus-visible { outline: 2px solid rgb(var(--tone)); outline-offset: 2px; }
+.nc-dock-item:has(.nc-pop:popover-open) .nc-dock-btn { background: rgba(var(--tone), 0.28); border-color: rgb(var(--tone)); transform: none; }
+.nc-dock-btn.attention::after {
+    content: "";
+    position: absolute;
+    top: -3px;
+    right: -3px;
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: #fbbf24;
+    box-shadow: 0 0 0 2px #1a1b14;
+}
+.nc-dock-btn.switching { animation: nc-dock-pulse 1.6s ease-in-out infinite; }
+@keyframes nc-dock-pulse {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(var(--tone), 0.55); }
+    50% { box-shadow: 0 0 0 7px rgba(var(--tone), 0); }
+}
+
+/* The pop-over: top layer, placed under (or above) its icon by the dock script. */
+.nc-pop {
+    --tone: 124, 240, 255;
+    --pop-top: rgba(40, 42, 31, 0.985);
+    --pop-bottom: rgba(24, 25, 18, 0.985);
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    width: min(430px, calc(100vw - 24px));
+    padding: 0;
+    overflow: visible;
+    border: 1px solid rgba(236, 224, 198, 0.14);
+    border-radius: 14px;
+    background: linear-gradient(180deg, var(--pop-top), var(--pop-bottom));
+    color: var(--text);
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.55), 0 2px 0 rgba(255, 255, 255, 0.03) inset;
+    visibility: hidden;
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+    transform-origin: top right;
+    transition: opacity 0.14s ease, transform 0.14s ease;
+}
+#ncPrincipalPop { --tone: 196, 181, 253; }
+#ncTopologyPop { width: min(480px, calc(100vw - 24px)); }
+.nc-pop.up { transform: translateY(4px) scale(0.985); transform-origin: bottom right; }
+.nc-pop.placed { visibility: visible; opacity: 1; transform: none; }
+.nc-pop::backdrop { background: transparent; }
+.nc-pop::before {
+    content: "";
+    position: absolute;
+    top: -6px;
+    left: calc(var(--nc-caret-x, 50%) - 6px);
+    width: 11px;
+    height: 11px;
+    background: var(--pop-top);
+    border-left: 1px solid rgba(236, 224, 198, 0.14);
+    border-top: 1px solid rgba(236, 224, 198, 0.14);
+    transform: rotate(45deg);
+}
+.nc-pop.up::before { top: auto; bottom: -6px; background: var(--pop-bottom); transform: rotate(225deg); }
+
+.nc-pop-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    max-height: inherit;
+    box-sizing: border-box;
+    padding: 14px 16px 14px;
+    overflow: auto;
+    border-radius: inherit;
+}
+.nc-pop-head { display: flex; align-items: center; gap: 10px; }
+.nc-pop-icon { display: grid; place-items: center; flex: 0 0 30px; height: 30px; border-radius: 9px; font-size: 0.85rem; color: rgb(var(--tone)); background: rgba(var(--tone), 0.14); }
+.nc-pop-heading { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.nc-pop-title { margin: 0; font-size: 0.92rem; font-weight: 700; color: var(--text-bright); }
+.nc-pop-sub { overflow: hidden; color: var(--muted); font-size: 0.74rem; text-overflow: ellipsis; white-space: nowrap; }
+.nc-pop-meta {
+    padding: 2px 9px;
+    border: 1px solid var(--panel-border);
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.05);
+    color: var(--muted);
+    font-size: 0.72rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+/* Choices: one row per option or mode, the running one lit. */
+.nc-choice-list { display: flex; flex-direction: column; gap: 6px; }
+.nc-choice { display: flex; align-items: stretch; gap: 6px; }
+.nc-choice-pick {
+    display: flex;
+    flex: 1;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+    padding: 9px 12px;
+    border: 1px solid var(--panel-border);
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.025);
+    color: var(--text);
+    font: inherit;
+    font-size: 0.84rem;
+    text-align: left;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background 0.15s ease;
+}
+.nc-choice-pick:hover:not(:disabled) { border-color: rgba(var(--tone), 0.5); background: rgba(var(--tone), 0.07); }
+.nc-choice-pick:focus-visible { outline: 2px solid rgb(var(--tone)); outline-offset: 1px; }
+.nc-choice-pick:disabled { cursor: default; }
+.nc-choice:not(.is-on) .nc-choice-pick:disabled { opacity: 0.55; }
+.nc-choice.is-on .nc-choice-pick { border-color: rgba(var(--tone), 0.55); background: rgba(var(--tone), 0.1); }
+.nc-choice-dot { flex: 0 0 10px; height: 10px; box-sizing: border-box; border: 2px solid var(--muted); border-radius: 50%; }
+.nc-choice.is-on .nc-choice-dot { border-color: rgb(var(--tone)); background: rgb(var(--tone)); box-shadow: 0 0 8px rgba(var(--tone), 0.65); }
+.nc-choice.is-picked .nc-choice-pick { border-style: dashed; border-color: rgba(var(--tone), 0.7); background: rgba(var(--tone), 0.06); opacity: 1; }
+.nc-choice.is-picked .nc-choice-dot { border-color: rgb(var(--tone)); }
+.nc-choice.is-next .nc-choice-dot { border-color: rgb(var(--tone)); animation: nc-dock-pulse 1.6s ease-in-out infinite; }
+.nc-choice-name { color: var(--text-bright); font-weight: 700; white-space: nowrap; }
+.nc-choice-model { flex: 1 1 auto; min-width: 0; overflow: hidden; padding: 0; background: none; color: var(--muted); font-size: 0.74rem; text-overflow: ellipsis; white-space: nowrap; }
+.nc-choice-state { margin-left: auto; color: var(--muted); font-size: 0.66rem; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; white-space: nowrap; }
+.nc-choice.is-on .nc-choice-state { color: rgb(var(--tone)); }
+
+.nc-icon-btn {
+    flex: 0 0 36px;
+    border: 1px solid var(--panel-border);
+    border-radius: 10px;
+    background: rgba(255, 255, 255, 0.025);
+    color: var(--muted);
+    font-size: 0.72rem;
+    cursor: pointer;
+    transition: color 0.15s ease, border-color 0.15s ease;
+}
+.nc-icon-btn:hover { color: var(--text-bright); border-color: rgba(var(--tone), 0.5); }
+.nc-icon-btn:focus-visible { outline: 2px solid rgb(var(--tone)); outline-offset: 1px; }
+
+/* Inline confirmation and model editor. */
+.nc-pop-confirm {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px;
+    border: 1px dashed rgba(var(--tone), 0.4);
+    border-radius: 10px;
+    background: rgba(var(--tone), 0.06);
+    font-size: 0.8rem;
+}
+.nc-pop-confirm[hidden] { display: none; }
+.nc-pop-confirm-text { flex: 1 1 100%; color: var(--text); line-height: 1.4; }
+.nc-pop-confirm code { font-size: 0.74rem; overflow-wrap: anywhere; }
+.nc-pop-confirm .nc-inline-select, .nc-topology-phrase-input { flex: 1 1 100%; min-width: 0; }
+.nc-topology-phrase-input {
+    box-sizing: border-box;
+    padding: 7px 10px;
+    border: 1px solid var(--panel-border);
+    border-radius: 8px;
+    background: rgba(0, 0, 0, 0.28);
+    color: var(--text-bright);
+    font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-size: 0.78rem;
+}
+.nc-topology-phrase-input:focus { outline: none; border-color: rgba(var(--tone), 0.7); }
+.nc-topology-phrase { color: var(--text-bright); user-select: all; }
+.nc-pop-hint { flex: 1 1 100%; color: var(--muted); font-size: 0.74rem; }
+.nc-pop-actions { display: flex; gap: 6px; margin-left: auto; }
+.nc-pop-warn { flex: 1 1 100%; margin: 0; color: #fbbf24; font-size: 0.78rem; line-height: 1.4; }
+.nc-pop-note { margin: 0; color: #fbbf24; font-size: 0.76rem; line-height: 1.4; }
+.nc-pop-note i, .nc-pop-warn i { margin-right: 4px; }
+.nc-pop .nc-btn-go { border-color: rgba(var(--tone), 0.6); background: rgba(var(--tone), 0.18); color: rgb(var(--tone)); }
+.nc-pop .nc-btn-go:hover:not(:disabled) { background: rgba(var(--tone), 0.3); }
+.nc-pop .nc-btn-go:disabled { opacity: 0.45; cursor: not-allowed; }
+.nc-pop .nc-btn-quiet { border-color: var(--panel-border); background: transparent; color: var(--muted); }
+
+/* Runtime mode: groups, switch progress and endpoints. */
+.nc-topology-group { display: flex; flex-direction: column; gap: 8px; }
+.nc-topology-group + .nc-topology-group { padding-top: 10px; border-top: 1px solid var(--panel-border); }
+.nc-topology-group-title { margin: 0; color: var(--muted); font-size: 0.72rem; letter-spacing: 0.06em; text-transform: uppercase; }
+.nc-topology-details > summary { padding: 2px 0; color: var(--muted); font-size: 0.76rem; list-style: none; cursor: pointer; }
+.nc-topology-details > summary::-webkit-details-marker { display: none; }
+.nc-topology-details > summary::before { content: "\25B8"; display: inline-block; margin-right: 6px; transition: transform 0.15s ease; }
+.nc-topology-details[open] > summary::before { transform: rotate(90deg); }
+.nc-topology-details > summary:hover { color: var(--text); }
+.nc-topology-progress { margin-top: 6px; padding: 8px 10px; border-radius: 8px; background: rgba(255, 255, 255, 0.03); font-size: 0.76rem; }
+.nc-topology-progress p { margin: 2px 0; }
+.nc-topology-steps { margin: 6px 0; padding-left: 18px; font-size: 0.74rem; }
+.nc-step-current { color: rgb(var(--tone)); font-weight: 700; }
+.nc-step-done { color: #4ade80; }
+.nc-step-pending { color: var(--muted); }
+.nc-topology-mode { margin-top: 10px; }
+.nc-topology-mode-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; font-size: 0.78rem; }
+.nc-topology-endpoints { display: flex; flex-direction: column; gap: 3px; margin: 4px 0 0; padding: 0; list-style: none; }
+.nc-topology-endpoint { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; padding: 5px 8px; border-radius: 6px; background: rgba(255, 255, 255, 0.025); font-size: 0.74rem; }
+.nc-topology-endpoint code { font-size: 0.72rem; }
+.nc-topology-role { color: var(--text-bright); font-weight: 700; }
+.nc-topology-endpoint-foot { display: flex; flex: 1 1 100%; align-items: baseline; gap: 8px; }
+.nc-topology-state { margin-left: auto; color: #fbbf24; font-weight: 700; white-space: nowrap; }
+.nc-topology-endpoint.ready .nc-topology-state { color: #4ade80; }
+.nc-topology-pins { min-width: 0; overflow-wrap: anywhere; color: var(--muted); }
+
+@media (prefers-reduced-motion: reduce) {
+    .nc-dock-btn, .nc-pop, .nc-choice-pick { transition: none; }
+    .nc-dock-btn.switching, .nc-choice.is-next .nc-choice-dot { animation: none; }
+}

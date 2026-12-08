@@ -261,8 +261,10 @@ describe('Nerve Center page layout', () => {
     expect(routingSource).not.toContain('principalCard.build');
 
     const body = { innerHTML: '' };
-    const principal = { build: jest.fn(() => '<div id="ncPrincipalCard"></div>'), attach: jest.fn() };
-    const topologyCard = { build: jest.fn(() => '<div id="ncTopologyCard"></div>'), attach: jest.fn() };
+    const principal = { build: jest.fn(() => '<div id="ncPrincipalCard"></div>'), attach: jest.fn(),
+      summary: () => ({ title: 'Principal model: Standard', attention: true }) };
+    const topologyCard = { build: jest.fn(() => '<div id="ncTopologyCard"></div>'), attach: jest.fn(),
+      summary: () => ({ title: 'Runtime mode: Pooled', attention: false, switching: true }) };
     const responses = {
       '/api/nerve-center/principal-model': { status: 'success', data: { selected: 'standard' } },
       '/api/nerve-center/runtime-topology': { status: 'success', data: { configured: true } }
@@ -280,6 +282,11 @@ describe('Nerve Center page layout', () => {
 
     expect(body.innerHTML).toContain('ncPrincipalCard');
     expect(body.innerHTML).toContain('ncTopologyCard');
+    // Two icons, each popping its card.
+    expect(body.innerHTML).toMatch(/class="nc-dock-btn principal attention" id="ncPrincipalToggle" popovertarget="ncPrincipalPop"/);
+    expect(body.innerHTML).toMatch(/class="nc-dock-btn mode switching" id="ncTopologyToggle" popovertarget="ncTopologyPop"/);
+    expect(body.innerHTML).toContain('aria-label="Runtime mode: Pooled"');
+    expect(body.innerHTML.match(/popover="auto"/g)).toHaveLength(2);
     expect(principal.attach).toHaveBeenCalledWith({ selected: 'standard' }, expect.any(Function));
     const reload = principal.attach.mock.calls[0][1];
     await reload();

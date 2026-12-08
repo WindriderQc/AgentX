@@ -2160,8 +2160,9 @@ its value. A generic example:
 - **Limits.** Up to 8 groups, 6 modes per group and 8 endpoints per mode.
   Labels default to ids.
 
-`GET /api/nerve-center/runtime-topology` and the **Runtime topology** card in
-the Nerve Center section "Principal model and topology" show, for each declared mode:
+`GET /api/nerve-center/runtime-topology` and the Nerve Center **Runtime mode**
+card (the mode icon on the machine card that hosts the principal model) show,
+for each declared mode:
 
 - each endpoint, with its role;
 - whether it is a registered host;
@@ -2380,17 +2381,19 @@ read-only into the Core container:
 Core always checks the host key and uses only that key. Optional `port` and
 `timeoutsMs` (`status`, `activate`, `confirm`, `rollback`) are accepted.
 
-**The Nerve Center control.** The **Runtime topology** card shows each
-group's current mode and, when the group has an actuator, a target-mode
-selector and **Apply**.
-- **Confirmation.** Applying asks for a typed confirmation
+**The Nerve Center control.** The mode icon opens the **Runtime mode** card.
+It lists each group's modes with the running one lit; when the group has an
+actuator, a parked mode can be picked.
+- **Confirmation.** Picking a mode asks for a typed confirmation
   (`SWITCH <group> TO <mode>`), because the switch drains the group.
 - **Progress.** The card then follows the switch through its states, with
-  the reason for any wait or refusal. Once it ends, it shows the last switch
-  receipt: residency, the test answer, pin drift and the duration.
+  the reason for any wait or refusal, and the icon pulses until it ends. Its
+  folded **Last switch and endpoints** then keeps the last switch receipt
+  (residency, the test answer, pin drift and the duration) and each mode's
+  endpoints.
 - **Read-only.** Reading the card never calls the actuator, so it stays
   readable when the actuator is unreachable.
-- **Separate choice.** The card sits beside the Standard/Abliterated choice and
+- **Separate choice.** The icon sits beside the Standard/Abliterated choice and
   is independent of it.
 
 **Pooled windows.** For planned heavy work, a `topology` request on the
