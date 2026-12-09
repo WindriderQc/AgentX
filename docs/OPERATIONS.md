@@ -219,6 +219,7 @@ Benchmark launch not yet reconciled), 4 refused (held, busy or not admitted).
 | `reload-openclaw --request-id <stable-id> [--wait-minutes 5]` | Takes LEAD, then uses the configured native OpenClaw suspension fence to pause new scheduling and drain existing work, preserving terminals. Renews one native suspension while waiting, resumes it and refuses at the deadline. Once idle, sends one predecessor-bound native restart with an indefinite drain, never systemctl or force. Readiness requires a new lock owner and HTTP healthz/readyz. Persisted intent prevents redispatch after any uncertain result. Requires `AGENTX_OPENCLAW_LOCK_FILE` (the installed native lock path), `AGENTX_ACTION_RECEIPTS_DIR`, and optionally `AGENTX_OPENCLAW_COMMAND` (default `openclaw`). Queue live work separately before use. Missing native support refuses; no fallback to plain restart. |
 | `reload-openclaw-status --request-id <original-id> [--wait-minutes 0]` | Reads the original reload receipt and observes readiness without an actor, LEAD, native RPC, dispatch or receipt write. Waits from 0 to 15 minutes for a different native lock owner on the same port, both HTTP healthz/readyz checks and a stable lock recheck. Requires the original accepted/emitted restart ACK. Returns the maintenance receipt with `result.operationOutcome`, `result.reason` and separate `result.observedReadiness` (`runtimeReady`, and `targetAfter` when ready). An accepted request stays unknown (exit 3): v1 has no native completion receipt binding the successor to its request. An original completed receipt is historical completion, independently of current readiness. Lost ACKs and missing or mismatched receipts stay unknown. Repeated reads preserve all original receipts and the lease release. |
 | `recover-quarantine --host <ollama url>` | For an UNKNOWN inference on a local Ollama: refuses while an inference or a workload is active there, restarts the unit named for that host in `AGENTX_ACTION_OLLAMA_UNITS` (`{"<url>": {"unit": "...", "scope": "system"\|"user"}}`, `sudo -n` for system units), checks a new process answers, then attests each UNKNOWN admission with `recover-runtime-restart`. Workloads keep the profiler procedure below. |
+| `reconcile-quarantine --host <ollama url>` | Reconciles an already-restarted, explicitly configured Windows Ollama endpoint. Uses strict SSH host-key verification, a fresh native OS boot and same-listener observations bracketing the live version read. Only Core pin warm/restore admissions older than the boot qualify. Cannot restart a service, change a pin, recover a workload or retry a job. |
 | `recalibrate-judges [--host <url> --model <name>]` | Runs Benchmark's quick judge calibration (the default judge when no target is given) and returns its report. |
 | `benchmark-batch-prepare --host <ollama url> --model <name> --categories coding,agent [--levels 1,2,3,4,5] [--repeats 1-5] [--judge-host <url> --judge-model <name>] [--name <run name>] [--tag <tag>]` | Starts nothing and takes no lease. Checks the request against Benchmark as it is now and records a plan: see "Benchmark batches from an action" below. |
 | `benchmark-batch-start --plan <reference>` | Starts exactly the prepared plan, once, under the lease, and returns Benchmark's batch id. The lease is released when Benchmark has answered, not when the batch ends. |
@@ -226,6 +227,22 @@ Benchmark launch not yet reconciled), 4 refused (held, busy or not admitted).
 
 An instance can install a small wrapper that exports these variables, so an
 operator session or agent calls a single command.
+
+For Windows observations, set `AGENTX_ACTION_WINDOWS_OLLAMA_OBSERVERS` to
+a map of exact HTTP IPv4 endpoints (with a port) to pinned-key SSH aliases,
+for example `{"http://192.0.2.12:11434":{"ssh":"workstation"}}`.
+Use only the configured address of a directly bound native Ollama listener.
+Run under the instance operator account, not in the web server. The approved
+operator scheduler can run the action periodically for those same endpoints;
+a check that does not acquire the lease writes no action receipt. An
+unavailable host, a missing or ambiguous listener, an old boot, or active
+work on an overlapping resource leaves the hold intact. A service restart
+on the same boot, a network reconnect, a progressing long job, idle GPU,
+and a responsive API alone do not qualify. Core's normal pin reconciler may
+restore the configured pin after release; the action never replays the
+original request. Nerve Center shows a held endpoint separately from its
+reachability and links to its alerts. Other admissions still use the
+existing operator or native executor recovery paths.
 Lease changes serialize their read/write pair through a `LEAD.md.writer-lock`
 sidecar. A leftover sidecar refuses further changes; verify that the exact
 writer and its filesystem operation have stopped before operator recovery.
