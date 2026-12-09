@@ -9,9 +9,8 @@
     const directions = { received: 'Courriel reçu', sent: 'Courriel envoyé', draft: 'Brouillon non envoyé', unknown: 'Sens de l’échange à préciser' };
     const day = value => value && Number.isFinite(Date.parse(value))
       ? new Intl.DateTimeFormat('fr-CA', { dateStyle: 'long' }).format(new Date(value)) : 'Date inconnue';
-    app.innerHTML = `<section class="personal-history"><header><p class="card-kicker">PERSONNEL</p><h1>Revue des archives</h1>
-      <p>Reprenez les sources du plus ancien au plus récent. Conservez ce qui compte et fermez les suivis à votre rythme.</p>
-      <p class="muted">La date de la source et celle de l’événement sont présentées séparément. Chaque relevé reste à vérifier; un suivi conservé reste ouvert jusqu’à sa clôture.</p></header>
+    app.innerHTML = `<section class="personal-history"><header class="ax-head"><h1 class="ax-head__title">Revue des archives</h1><div class="ax-head__meta"><p class="ax-head__eyebrow">Personnel</p><p class="ax-head__sub">Reprenez les sources du plus ancien au plus récent. Conservez ce qui compte et fermez les suivis à votre rythme.</p></div></header>
+      <p class="muted">La date de la source et celle de l’événement sont présentées séparément. Chaque relevé reste à vérifier; un suivi conservé reste ouvert jusqu’à sa clôture.</p>
       <form data-history-filters class="history-filters"><label>Rechercher<input type="search" name="query" maxlength="300" placeholder="Un sujet ou une personne"></label>
       <label>À parcourir<select name="state"><option value="pending">À vérifier et suivis ouverts</option><option value="candidate">À vérifier</option><option value="retained">Conservés</option><option value="resolved">Suivis clos</option><option value="dismissed">Sans suite</option><option value="">Tout</option></select></label>
       <label>Type<select name="kind"><option value="">Tout</option>${Object.entries(kinds).map(([key, label]) => `<option value="${key}">${label}</option>`).join('')}</select></label>

@@ -318,8 +318,8 @@ a.service { text-decoration: none; }
 .kids-room { min-height: calc(100vh - 105px); display: grid; place-items: center; }
 .kids-shell { width: min(1160px,100%); overflow: hidden; border: 1px solid rgba(251,191,36,.3); border-radius: 30px; background: radial-gradient(circle at 100% 0,rgba(251,191,36,.18),transparent 32rem),#1a1c12; box-shadow: var(--shadow); }
 .kids-header { display: flex; align-items: flex-end; justify-content: space-between; gap: 2rem; padding: clamp(1.3rem,4vw,3rem); border-bottom: 1px solid rgba(251,191,36,.18); }
-.kids-header h1 { font-size: clamp(2.3rem,6vw,5.2rem); }
-.kids-header > .button { flex: 0 0 auto; align-self: center; }
+.kids-header.ax-head .ax-head__title { font-size: clamp(2rem,4vw,3rem); }
+.kids-header.ax-head .ax-head__actions select { flex: 0 1 280px; width: auto; }
 .kids-profile { width: min(280px,100%); }
 .kids-profile select { border-color: rgba(251,191,36,.4); font-size: 1.05rem; }
 .kids-grid { display: grid; grid-template-columns: minmax(0,1.6fr) minmax(230px,.65fr); gap: 1rem; padding: clamp(1rem,3vw,2rem); }
@@ -627,7 +627,6 @@ a.service { text-decoration: none; }
   .voice-media-form { grid-template-columns: 1fr; }
   .voice-media-span { grid-column: 1; }
   .kids-help { grid-column: auto; }
-  .kids-header { align-items: stretch; flex-direction: column; }
   .kids-profile { width: 100%; }
   .kids-welcome { grid-template-columns: 1fr; }
   .card, .card.wide { grid-column: 1/-1; }
@@ -736,7 +735,6 @@ a.service { text-decoration: none; }
 .conversation-history-meta { color: #bce6e4; font-size: .85rem; }
 .conversation-history-item span { max-width: 100%; overflow-wrap: anywhere; }
 .conversation-history-item [hidden] { display: none; }
-.conversation-heading h1 { font-size: clamp(2rem, 5vw, 3.2rem); margin: 6px 0; letter-spacing: -.04em; }
 .conversation-layout { display: grid; grid-template-columns: 280px minmax(0,1fr); gap: 28px; }
 .conversation-context,.conversation-native { font-size: .85rem; line-height: 1.5; }
 .conversation-stage { min-width: 0; align-self: start; border: 1px solid #3c3f30; border-radius: 24px; padding: 24px; background: #1a1c13; }
@@ -773,7 +771,7 @@ a.service { text-decoration: none; }
 @media (max-width: 700px) { .conversation-toolbar { gap: 8px; } .conversation-toolbar button { flex: 1 1 140px; } .conversation-history { padding: 12px; } .conversation-history-heading { flex-wrap: wrap; } }
 @media (max-width: 700px) { .conversation-layout { grid-template-columns: 1fr; gap: 18px; } .conversation-shell { padding: 12px 0; } .conversation-heading { margin-bottom: 20px; } .conversation-stage { padding: 20px 14px; } .conversation-presence { width: 70px; height: 70px; font-size: 2rem; } }
 
-@media (max-width:700px) { .conversation-heading p { margin: 6px 0; } .conversation-presence { width: 60px; height: 60px; margin-bottom: 8px; } .conversation-status { margin-top: 14px; } }
+@media (max-width:700px) { .conversation-presence { width: 60px; height: 60px; margin-bottom: 8px; } .conversation-status { margin-top: 14px; } }
 
 /* Four daily destinations; secondary tools stay in a keyboard-accessible menu. */
 .topbar .primary-nav { justify-content: center; }
@@ -797,7 +795,6 @@ a.service { text-decoration: none; }
 .section-nav a { padding: .4rem .7rem; border-radius: 8px; color: var(--soft); text-decoration: none; font-size: .85rem; }
 .section-nav a:hover, .section-nav a.active { background: var(--panel-2); color: var(--text); }
 .home-heading { padding: clamp(.6rem, 2vw, 1.5rem) 0 1.2rem; }
-.home-heading h1 { max-width: 24ch; font-size: clamp(2rem, 4vw, 3.5rem); line-height: 1.08; }
 .dad-hero { display: block; }
 .dad-hero > .hero-copy { padding: .6rem 0 1rem; background: none; border: 0; box-shadow: none; }
 .dad-hero h1 { max-width: none; font-size: clamp(2rem, 4vw, 3.5rem); }
@@ -858,8 +855,6 @@ a.service { text-decoration: none; }
 
 /* Family review keeps validation visible and setup within reach. */
 .family-overview { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 1rem; margin-bottom: 1.2rem; }
-.family-overview h1 { max-width: none; font-size: clamp(1.8rem, 4vw, 2.8rem); line-height: 1.1; }
-.family-overview p { margin: .4rem 0 0; }
 .family-tasks { border-top: 2px solid #c96d3c; }
 .family-tasks h2 { margin: 0; }
 .family-tasks > .row { margin-bottom: .9rem; }
@@ -875,7 +870,6 @@ a.service { text-decoration: none; }
 .family-tasks .parent-chore.warning { border-color: #c96d3c70; background: linear-gradient(110deg, #c96d3c15, #15160f); }
 @media (max-width: 700px) {
   .family-overview { gap: .7rem; }
-  .family-overview > .row { width: 100%; justify-content: space-between; }
   .family-tasks .parent-chore { align-items: stretch; flex-direction: column; flex-wrap: nowrap; }
   .family-tasks .parent-chore > .grow { min-width: 0; overflow-wrap: anywhere; }
   .family-tasks .chore-action { min-height: 44px; }

@@ -83,9 +83,9 @@
     const params = () => new URLSearchParams(location.search);
     let profiles = [], plants = [], profileId = params().get('profile') || '';
     try { profileId ||= localStorage.getItem('household.kids.profile') || ''; } catch { /* tab-only choice */ }
-    app.innerHTML = `<section class="kids-room jungle"><div class="kids-shell"><header class="kids-header jungle-header">
-      <div><a class="jungle-back" href="/kids">← Kids Room</a><p class="eyebrow">Kids Room</p><h1>Ma jungle</h1></div>
-      <label class="kid-profile"><span>Who are you?</span><select id="jungleProfile"></select></label></header>
+    app.innerHTML = `<section class="kids-room jungle"><div class="kids-shell"><header class="kids-header jungle-header ax-head">
+      <a class="jungle-back" href="/kids">← Kids Room</a><h1 class="ax-head__title">Ma jungle</h1><div class="ax-head__meta"><p class="ax-head__eyebrow">Kids Room</p></div>
+      <label class="kid-profile ax-head__actions"><span>Who are you?</span><select id="jungleProfile"></select></label></header>
       <p class="jungle-hello" data-jungle-hello hidden></p><div class="jungle-propose" data-jungle-propose></div><div data-jungle-body><div class="empty" role="status">Loading…</div></div></div></section>`;
     const body = app.querySelector('[data-jungle-body]'), select = app.querySelector('#jungleProfile');
     const child = () => profiles.find(profile => profile.id === profileId);
