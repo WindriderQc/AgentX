@@ -27,8 +27,8 @@ function sharedStub(fetchJson = async () => ({})) {
   };
 }
 
-function loadLive({ fetchJson, document = { getElementById: () => null } } = {}) {
-  const window = { NerveCenterShared: sharedStub(fetchJson) };
+function loadLive({ fetchJson, document = { getElementById: () => null }, controller } = {}) {
+  const window = { NerveCenterShared: sharedStub(fetchJson), NerveCenter: controller };
   vm.runInNewContext(liveSource, { window, document, console, URL, Map, Set, Date, CSS: { escape: v => v } });
   return window.NerveCenterLive;
 }
@@ -67,6 +67,32 @@ const topology = {
 };
 
 describe('Nerve Center live machines', () => {
+  test('opening recovery alerts reveals the collapsed section and does not close it on a second click', async () => {
+    let collapsed = true;
+    let click;
+    const heading = { focus: jest.fn() };
+    const section = { classList: { contains: name => name === 'collapsed' && collapsed }, querySelector: () => heading };
+    const controller = { toggleSection: jest.fn(() => { collapsed = !collapsed; }) };
+    const body = { innerHTML: '', querySelectorAll: selector => selector === '.nc-live-recovery-alerts'
+      ? [{ addEventListener: (name, listener) => { expect(name).toBe('click'); click = listener; } }]
+      : [] };
+    const document = { getElementById: id => ({ sectionLiveBody: body, sectionHealth: section })[id] };
+    const fetchJson = async url => url === '/api/ollama-hosts' ? { data: { hosts } }
+      : url.endsWith('/runtime-coordination/active') ? { status: 'success',
+        data: { inferences: [{ host: hosts[0].url, kind: 'pin-warm', quarantined: true }] } }
+        : {};
+    await loadLive({ fetchJson, document, controller }).loadLive();
+    expect(body.innerHTML).toContain('class="nc-live-recovery-alerts" href="#sectionHealth"');
+    click({ ctrlKey: true });
+    expect(controller.toggleSection).not.toHaveBeenCalled();
+    click({});
+    click({});
+    expect(controller.toggleSection).toHaveBeenCalledTimes(1);
+    expect(controller.toggleSection).toHaveBeenCalledWith('sectionHealth');
+    expect(collapsed).toBe(false);
+    expect(heading.focus).toHaveBeenLastCalledWith({ preventScroll: true });
+  });
+
   test('groups endpoints by machine address and names the machine after its GPU endpoint', () => {
     const live = loadLive();
     const machines = live.groupMachines({ hosts, prefs, gpuRows, topology });
