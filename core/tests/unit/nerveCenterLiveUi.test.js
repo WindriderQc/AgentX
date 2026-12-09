@@ -229,6 +229,51 @@ describe('Nerve Center live machines', () => {
     expect(fetchJson.mock.calls.every(([, options]) => options === undefined)).toBe(true);
   });
 
+  test('shows a reachable endpoint held by Core without marking its sibling or a running inference as quarantined', async () => {
+    const body = { innerHTML: '', querySelectorAll: () => [] };
+    const line = { innerHTML: '', className: '' };
+    const document = { getElementById: id => (id === 'sectionLiveBody' ? body : id === 'ncStatusLine' ? line : null) };
+    let inferences = [
+      { host: `${BIG}:11434/`, quarantined: true, active: false, kind: 'pin-warm', model: 'fixture<model>',
+        heartbeatAt: '2026-11-06T22:00:00Z', generation: 'do-not-render' },
+      { host: `${BIG}:11435`, quarantined: false, active: true, kind: 'chat', model: 'sibling' }
+    ];
+    const fetchJson = jest.fn(async url => {
+      if (url === '/api/ollama-hosts') return { data: { hosts: [hosts[0], hosts[2]] } };
+      if (url === '/api/nerve-center/host-preferences') return { data: prefs };
+      if (url === '/api/nerve-center/runtime-coordination/active') {
+        if (inferences === null) throw new Error('read unavailable');
+        return { status: 'success', data: { inferences } };
+      }
+      return {};
+    });
+    const live = loadLive({ fetchJson, document });
+    await live.loadLive();
+
+    expect(line.innerHTML).toContain('1/1 machines up');
+    expect(line.innerHTML).toContain('BigBox: AgentX recovery required (GPU engine)');
+    expect(line.className).toBe('nc-status-line attention');
+    expect(body.innerHTML.match(/<strong>AgentX recovery required<\/strong>/g)).toHaveLength(1);
+    expect(body.innerHTML).toContain('Model warm-up did not report completion');
+    expect(body.innerHTML).toContain('even if Ollama answers');
+    expect(body.innerHTML).toContain('fixture&lt;model&gt;');
+    expect(body.innerHTML).toContain('last seen');
+    expect(body.innerHTML).not.toContain('fixture<model>');
+    expect(body.innerHTML).not.toContain('do-not-render');
+    expect(body.innerHTML).not.toContain('Pin not loaded: main-model:q8');
+    expect(fetchJson.mock.calls.every(([, options]) => options === undefined)).toBe(true);
+
+    inferences = [];
+    await live.loadLive({ quiet: true });
+    expect(body.innerHTML).not.toContain('AgentX recovery required');
+    expect(body.innerHTML).toContain('Pin not loaded: main-model:q8');
+
+    inferences = null;
+    await live.loadLive({ quiet: true });
+    expect(line.innerHTML).toContain('Could not check whether AgentX is holding any endpoints for recovery.');
+    expect(line.innerHTML).not.toContain('everything runs as expected');
+  });
+
   test('keeps the cards when optional sources fail and says so when the queue is unreadable', async () => {
     const body = { innerHTML: '', querySelectorAll: () => [] };
     const document = { getElementById: id => (id === 'sectionLiveBody' ? body : null) };
