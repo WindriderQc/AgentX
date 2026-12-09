@@ -173,12 +173,12 @@ async function iotTab() {
   if (snapshot.devices.error) throw new Error(snapshot.devices.error);
   iotState.devices = array(snapshot.devices.data?.devices);
   iotState.loaded = true;
-  content.innerHTML = `<div id="iotDashboard"><header class="iot-hero"><div><p class="iot-eyebrow">ESP32 & SENSORS</p><h2>IoT devices<span class="iot-count" id="iotCount">${number(iotState.devices.length)}</span></h2><p>A glance at your devices and everything they measure.</p></div>
-    <div class="iot-hero-status"><div id="iotBroker">${iotBroker()}</div><p id="iotRefresh" class="refresh-stamp"></p></div></header>
+  content.innerHTML = `<div id="iotDashboard"><header class="iot-hero ax-head"><h2 class="ax-head__title">IoT devices<span class="iot-count" id="iotCount">${number(iotState.devices.length)}</span></h2><div class="ax-head__meta"><p class="ax-head__eyebrow">ESP32 & sensors</p><p class="ax-head__sub">A glance at your devices and everything they measure.</p></div>
+    <div class="iot-hero-status ax-head__actions"><div id="iotBroker">${iotBroker()}</div><p id="iotRefresh" class="refresh-stamp"></p></div></header>
     <div class="iot-fleet-head"><h3>My devices</h3><label class="iot-search">${iotIcon('search')}<span class="iot-sr">Search devices</span><input id="iotFilter" type="search" value="${e(iotState.filter)}" placeholder="Search devices…"></label><button class="button iot-refresh-button" data-action="refresh" aria-label="Refresh">${iotIcon('refresh')}</button></div>
     <section id="iotCards" aria-label="Device cards">${iotCards()}</section>
     <section id="iotRegistry">${iotRegistryHtml()}</section>
-    <div class="iot-section-title"><div><p class="iot-eyebrow">TELEMETRY</p><h3>Readings over time</h3></div><span class="iot-section-hint">All readings on the same time axis.</span></div>
+    <div class="iot-section-title ax-head ax-head--section"><h3 class="ax-head__title">Readings over time</h3><div class="ax-head__meta"><p class="ax-head__eyebrow">Telemetry</p><p class="ax-head__sub iot-section-hint">All readings on the same time axis.</p></div></div>
     <section id="iotControls"></section><section id="iotSeries" aria-label="Reading charts"></section>
     <p id="iotFeedback" class="iot-feedback" role="status"></p><section id="iotActions"></section>
     <section id="iotConfiguration" aria-label="Profiles and timers"></section>
