@@ -252,8 +252,12 @@ function errorView(error) {
   content.innerHTML = `<div class="error" role="alert"><div><strong>Data projection unavailable</strong><p>${e(error.message)}</p><button class="button" data-action="refresh">Try again</button></div></div>`;
 }
 
+// A short caption sits right of its title, in the shared title-left head; a long one stays as text under it.
 function heading(title, detail, action = '') {
-  return `<header class="section-head"><div><h2>${e(title)}</h2><p>${e(detail)}</p></div>${action}</header>`;
+  const head = String(detail ?? '').length > 120
+    ? `<div><h2>${e(title)}</h2><p>${e(detail)}</p></div>`
+    : `<div class="ax-head ax-head--section"><h2 class="ax-head__title">${e(title)}</h2><div class="ax-head__meta"><p class="ax-head__sub">${e(detail)}</p></div></div>`;
+  return `<header class="section-head">${head}${action}</header>`;
 }
 
 function metric(value, label) {

@@ -6,11 +6,7 @@ main { max-width: 1540px; padding: 28px 44px 50px; }
 .workspace-nav a { text-decoration: none; padding: 9px 15px; border-radius: 8px; font-weight: 650; }
 .workspace-nav a[aria-current] { background: #fff; box-shadow: 0 1px 4px #20332612; }
 .library-hero { padding: 24px 0 22px; }
-.library-hero h1 { font-size: clamp(2.1rem, 3.5vw, 3rem); margin: 10px 0 12px; max-width: 900px; }
-.library-hero .intro { max-width: 720px; margin-bottom: 0; font-size: 1rem; }
-.hero-note { min-width: 210px; padding: 16px 22px; border: 1px solid #cbd5bb; border-radius: 18px; background: #edf0e4; transform: rotate(2deg); }
-.hero-note > span { display: block; font-size: 2.8rem; line-height: 1; }
-.hero-note p { font-size: .83rem; line-height: 1.6; }
+.hero-note { margin: 0; color: var(--muted); font-size: .83rem; font-style: italic; }
 .control-note { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; background: #e9efdf; border: 1px solid #c9d5ba; border-radius: 12px; padding: 15px 20px; font-size: .85rem; }
 .control-note strong::before { content: '●'; margin-right: 9px; color: #56733c; }
 .control-note span { color: #526347; line-height: 1.5; }
@@ -85,7 +81,6 @@ main { max-width: 1540px; padding: 28px 44px 50px; }
 #photo-detail[open] { display: flex; flex-direction: column; overflow: hidden; }
 .detail-header, .detail-navigation { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-shrink: 0; }
 .detail-header h2 { font-size: 1.2rem; }
-.detail-header .eyebrow { margin-top: 0; }
 #detail-body { overflow: auto; flex: 1; min-height: 0; padding-block: 16px; }
 .detail-layout { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(280px, 1fr); gap: 24px; }
 .detail-image { background: #18271e; border-radius: 12px; display: grid; place-items: center; min-height: 300px; }
