@@ -232,7 +232,13 @@ host, then where to change it:
 - **Status line**: machines up, and what to check in plain words (an
   unreachable endpoint, a pin not loaded, stale GPU readings). A pin unloaded
   while reserved heavy work or a Benchmark claim holds the machine is shown as
-  held, not as a problem.
+  held, not as a problem. An inference whose terminal outcome Core cannot
+  prove is shown as **AgentX recovery required** on the affected endpoint
+  even when Ollama responds. The card shows the prior model operation and
+  last observed activity rather than a second "pin not loaded" warning for
+  that endpoint. An unavailable coordination read is shown as unknown, not
+  as all clear. This is read-only; see [Operations](OPERATIONS.md) for the
+  supported recovery and restart evidence.
 - **Machines right now**: one read-only, full-width card per machine, grouping
   the Ollama endpoints that share its address (GPU engine, CPU engine, topology
   lanes). Each card shows a power gauge per GPU (draw as a share of that card's

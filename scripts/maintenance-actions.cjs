@@ -13,6 +13,7 @@
 //   ./agentx action lease --actor <who> --claim <purpose> | --release <summary>
 //   ./agentx action deploy --actor <who> --services core,benchmark [--revision origin/main] [--wait-minutes 10] [--queue-minutes 0]
 //   ./agentx action recover-quarantine --actor <who> --host http://127.0.0.1:11434
+//   ./agentx action reconcile-quarantine --actor <who> --host <ollama url>
 //   ./agentx action recalibrate-judges --actor <who> [--host <url> --model <name>]
 //   ./agentx action benchmark-batch-prepare --actor <who> --host <url> --model <name> --categories coding,agent
 //       [--levels 1,2,3] [--repeats 1-5] [--judge-host <url> --judge-model <name>] [--name <run name>] [--tag <tag>]
@@ -38,11 +39,11 @@ const ROOT = path.resolve(process.env.AGENTX_CHECKOUT || path.join(__dirname, '.
 const CONTRACT = 'agentx.maintenance-action/v1';
 const DEPLOYABLE = Object.freeze(['core', 'benchmark', 'benchmark-runner', 'rag', 'data']);
 const REVISION_PORTS = Object.freeze({ core: 3080, benchmark: 3081, rag: 3082, data: 3083 });
-const ACTIONS = Object.freeze(['status', 'lease', 'deploy', 'reload-openclaw', 'reload-openclaw-status', 'recover-quarantine', 'recalibrate-judges', 'judge-calibration-control', ...Object.keys(benchmarkBatch.ACTIONS)]);
+const ACTIONS = Object.freeze(['status', 'lease', 'deploy', 'reload-openclaw', 'reload-openclaw-status', 'recover-quarantine', 'reconcile-quarantine', 'recalibrate-judges', 'judge-calibration-control', ...Object.keys(benchmarkBatch.ACTIONS)]);
 // Read-only actions need no actor, take no lease and leave no receipt file.
 const READ_ONLY = Object.freeze(['status', 'benchmark-batch-status', 'reload-openclaw-status']);
 // These take the lease themselves, when and if they mutate; a prepared plan mutates nothing.
-const OWN_LEASE = Object.freeze(['deploy', 'lease', 'benchmark-batch-prepare', 'benchmark-batch-start']);
+const OWN_LEASE = Object.freeze(['deploy', 'lease', 'reconcile-quarantine', 'benchmark-batch-prepare', 'benchmark-batch-start']);
 const RESTART_CONFIRMATION = 'OLLAMA_RUNTIME_RESTARTED_AND_PRIOR_REQUESTS_TERMINATED';
 
 class ActionError extends Error {
@@ -162,6 +163,7 @@ function instance(env = process.env, { mutating }) {
   const config = {
     envFile: env.AGENTX_ENV_FILE, project: env.AGENTX_PROJECT_NAME, override: env.AGENTX_COMPOSE_OVERRIDE || null,
     leadFile: env.AGENTX_LEAD_FILE, receiptsDir: env.AGENTX_ACTION_RECEIPTS_DIR || null,
+    windowsObservers: env.AGENTX_ACTION_WINDOWS_OLLAMA_OBSERVERS ? JSON.parse(env.AGENTX_ACTION_WINDOWS_OLLAMA_OBSERVERS) : {},
     units: env.AGENTX_ACTION_OLLAMA_UNITS ? JSON.parse(env.AGENTX_ACTION_OLLAMA_UNITS) : {}
   };
   // A missing project name silently selected the default "agentx" project and
@@ -173,14 +175,14 @@ function instance(env = process.env, { mutating }) {
   return config;
 }
 
-function run(command, args, { env, allowFailure = false, timeoutMs = 30 * 60_000 } = {}) {
+function run(command, args, { env, allowFailure = false, stdoutOnly = false, timeoutMs = 30 * 60_000 } = {}) {
   const result = spawnSync(command, args, { cwd: ROOT, env: { ...process.env, ...env }, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 << 20 });
   const output = `${result.stdout || ''}${result.stderr || ''}`;
   if (result.error) throw new ActionError(`${command} could not run: ${result.error.message}`);
   if (result.status !== 0 && !allowFailure) {
     throw new ActionError(`${command} ${args.slice(0, 3).join(' ')} exited ${result.status}`, { details: { tail: output.slice(-2000) } });
   }
-  return { status: result.status, output };
+  return { status: result.status, output: stdoutOnly ? result.stdout || '' : output };
 }
 
 // The build revision is the commit the deploy fast-forwarded to: an
@@ -203,8 +205,8 @@ function publishedUrl(config, service, port) {
   return status === 0 && /^[\d.]+:\d+$/.test(address) ? `http://${address}` : null;
 }
 
-async function http(url, { method = 'GET', body, timeoutMs = 10_000 } = {}) {
-  const response = await fetch(url, { method, signal: AbortSignal.timeout(timeoutMs),
+async function http(url, { method = 'GET', body, timeoutMs = 10_000, noRedirect = false } = {}) {
+  const response = await fetch(url, { method, signal: AbortSignal.timeout(timeoutMs), ...(noRedirect && { redirect: 'error' }),
     ...(body && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }) });
   const text = await response.text();
   let json = null;
@@ -456,7 +458,7 @@ async function quarantinedOn(config, host) {
   const mongo = run('docker', [...composeArgs(config), 'ps', '-q', 'mongo'], { timeoutMs: 20_000 }).output.trim();
   if (!mongo) throw new ActionError('The instance database container is not running');
   const script = 'const d=db.runtime_coordination.findOne({_id:"runtime"},{inferences:1,workloads:1});'
-    + 'print(JSON.stringify({inferences:(d&&d.inferences||[]).map(i=>({id:i.admissionId,generation:i.generation,host:i.host,state:i.state,model:i.model,unknownAt:i.unknownAt})),workloads:(d&&d.workloads||[]).map(w=>({id:w.admissionId,hosts:w.hosts}))}))';
+    + 'print(JSON.stringify({inferences:(d&&d.inferences||[]).map(i=>({id:i.admissionId,generation:i.generation,host:i.host,state:i.state,model:i.model,unknownAt:i.unknownAt,kind:i.kind,principal:i.principal,workloadAdmissionId:i.workloadAdmissionId,workloadGeneration:i.workloadGeneration,resourceIds:i.resourceIds})),workloads:(d&&d.workloads||[]).map(w=>({id:w.admissionId,hosts:w.hosts}))}))';
   const { output } = run('docker', ['exec', mongo, 'mongosh', '--quiet', 'agentx_product', '--eval', script], { timeoutMs: 30_000 });
   const state = JSON.parse(output.trim().split('\n').pop());
   const onHost = state.inferences.filter(item => item.host === host);
@@ -538,6 +540,9 @@ async function main(argv = process.argv.slice(2)) {
     const handler = { status, lease, deploy, 'reload-openclaw': (cfg, opts) => reloadOpenclaw(cfg, opts, ActionError),
       'reload-openclaw-status': (cfg, opts) => reloadOpenclawStatus(cfg, opts, ActionError),
       'judge-calibration-control': (cfg, opts) => require('./maintenance-judge-control.cjs').judgeControl(cfg, opts, { run, composeArgs, launcherEnv, ActionError }),
+      'reconcile-quarantine': (cfg, opts) => require('./maintenance-quarantine-observation.cjs').reconcileQuarantine(cfg, opts, {
+        run, http, activeWork, quarantinedOn, coreUrl: publishedUrl(cfg, 'core', 3080), takeLead, refuse
+      }),
       'recover-quarantine': recoverQuarantine, 'recalibrate-judges': recalibrateJudges }[action] || benchmarkAction(action);
     const result = await handler(config, parsed.options, takeLead);
     const unknownReload = action === 'reload-openclaw-status' && result.operationOutcome === 'unknown';
@@ -554,7 +559,7 @@ async function main(argv = process.argv.slice(2)) {
       catch (error) { receipt.leaseReleaseError = error.message; }
     }
   }
-  if (!READ_ONLY.includes(action)) receipt.file = writeReceipt(config, receipt);
+  if (!READ_ONLY.includes(action) && !(action === 'reconcile-quarantine' && !holder)) receipt.file = writeReceipt(config, receipt);
   process.stdout.write(`${JSON.stringify(receipt, null, 2)}\n`);
   return receipt.outcome === 'completed' ? 0 : receipt.exitCode || 1;
 }
