@@ -64,9 +64,8 @@
       const [{ plants }, family] = await Promise.all([api('/api/family/plants?view=manage'), profiles.length ? null : api('/api/family/profiles')]);
       if (family) profiles = family.profiles || [];
       const drafts = plants.filter(entry => entry.status === 'draft'), published = plants.filter(entry => entry.status === 'published');
-      host.innerHTML = `<header class="plants-head"><div><p class="eyebrow">Family</p><h1>Plants</h1>
-          <p class="muted">Photograph a plant: Nestor proposes the species and a care card, you check and publish. The kids see only published plants.</p></div>
-          <div class="row wrap">${addButton()}<button type="button" data-plant-folder>Importer depuis le dossier</button></div></header><p class="muted" data-plant-status role="status" aria-live="polite"></p>
+      host.innerHTML = `<header class="plants-head ax-head"><h1 class="ax-head__title">Plants</h1><div class="ax-head__meta"><p class="ax-head__eyebrow">Family</p><p class="ax-head__sub">Photograph a plant: Nestor proposes the species and a care card, you check and publish. The kids see only published plants.</p></div>
+          <div class="row wrap ax-head__actions">${addButton()}<button type="button" data-plant-folder>Importer depuis le dossier</button></div></header><p class="muted" data-plant-status role="status" aria-live="polite"></p>
         ${drafts.length ? `<section class="card plants-section"><h2>To review</h2>${drafts.map(entry => view().listRowHtml(entry, esc, profiles)).join('')}</section>` : ''}
         <section class="card plants-section"><h2>All plants</h2>${published.length ? published.map(entry => view().listRowHtml(entry, esc, profiles)).join('')
           : '<div class="empty">No published plant yet. Start with the one you see most often.</div>'}</section>`;

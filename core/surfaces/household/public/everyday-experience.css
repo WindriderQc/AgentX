@@ -4,7 +4,11 @@
 .household-wayfinding a:hover { background: #2b2e1f; color: var(--text); }
 .household-wayfinding a[aria-current=page] { background: #22444a; color: #a5faf0; font-weight: 700; }
 .household-product :is(input, select, textarea, button, summary, a):focus-visible { outline: 2px solid #63e1e6; outline-offset: 3px; }
-.household-product .family-overview h1 { font-size: clamp(30px, 4vw, 44px); max-width: none; font-weight: 550; }
+/* Shared title-left heads in Household pages and cards. Older heading margins must not
+   undo the layout, and a card head keeps the space its title used to leave below it. */
+.household-product .ax-head .ax-head__title { margin: 0 auto 0 0; }
+.household-product :is(.card, .kids-welcome) > .ax-head--section { margin-bottom: 14px; }
+.household-product .ax-head--section + .muted { margin: 8px 0 0; }
 .family-overview { padding: 8px 0 18px; }
 .family-plan { margin: 18px 0; }
 .family-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }

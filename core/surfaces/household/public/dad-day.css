@@ -2,10 +2,9 @@
 .dad-day-page { --soft: #c3beb1; --day-border: #393c30; --day-accent: #b8e7d2; }
 .dad-day-page [hidden] { display: none !important; }
 .dad-day-header { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding: 10px 0 28px; }
-.dad-day-header h1 { font-size: clamp(36px, 4vw, 54px); font-weight: 550; letter-spacing: -.055em; line-height: 1.15; margin: 8px 0; }
+.dad-day-header.ax-head .ax-head__title { gap: 0; }
 .dad-day-header h1 > span { color: var(--day-accent); }
-.dad-day-header .card-kicker { color: var(--soft); letter-spacing: .12em; }
-.dad-day-dateline { display: flex; flex-wrap: wrap; gap: 12px; margin: 10px 0 0; font-size: 13px; color: var(--soft); }
+.dad-day-header .ax-head__meta .dad-day-dateline { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px 12px; }
 .dad-day-dateline strong { color: #d6e3e5; font-weight: 450; }
 .dad-day-dateline strong::first-letter { text-transform: uppercase; }
 .dad-day-dateline small { font-size: 11px; align-self: center; color: #96aaaF; }

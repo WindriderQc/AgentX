@@ -2,7 +2,6 @@
 .plants-page { width: min(860px, 100%); margin: 0 auto; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1rem; }
 .plants-head { display: flex; flex-wrap: wrap; gap: 1rem; align-items: flex-end; justify-content: space-between; }
 .plants-head h1 { margin: .2rem 0 .3rem; font-size: clamp(1.8rem, 6vw, 2.6rem); letter-spacing: -.02em; }
-.plants-head .muted { max-width: 46ch; margin: 0; }
 .plants-head a[data-plant-back] { color: var(--cyan); text-decoration: none; }
 .plant-add { display: inline-flex; align-items: center; justify-content: center; min-height: 48px; padding-inline: 1.2rem; }
 /* These labels are buttons: they keep the button text, not the field caption style. */
@@ -85,7 +84,7 @@
 .kids-plant-door { border-color: rgba(126, 226, 168, .45); }
 .jungle .kids-shell { padding: clamp(1rem, 3vw, 2rem); }
 .jungle-header { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 1rem; }
-.jungle-header h1 { margin: .1rem 0 0; font-size: clamp(2.2rem, 6vw, 3.4rem); letter-spacing: -.02em; }
+.jungle-header.ax-head .jungle-back { flex-basis: 100%; }
 .jungle-back { display: inline-flex; align-items: center; min-height: 48px; color: #7ee2a8; text-decoration: none; font-weight: 700; }
 .jungle-hello[hidden] { display: none; }
 .jungle-detail .jungle-header { display: none; }
