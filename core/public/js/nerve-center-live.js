@@ -336,8 +336,19 @@
         return `<div class="nc-live-warn"><i class="fas fa-triangle-exclamation" aria-hidden="true"></i> <strong>AgentX recovery required</strong>
             <div class="nc-live-small">AgentX is holding new requests here, even if Ollama answers.</div>
             <ul class="nc-live-small">${details}${rows.length > 3 ? `<li>${rows.length - 3} more</li>` : ''}</ul>
-            <div class="nc-live-small">Check how the original operation ended before retrying it. <a href="#sectionHealth">See alerts</a>.</div>
+            <div class="nc-live-small">Check how the original operation ended before retrying it. <a class="nc-live-recovery-alerts" href="#sectionHealth">See alerts</a>.</div>
         </div>`;
+    }
+
+    function openRecoveryAlerts(event) {
+        if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        const section = document.getElementById('sectionHealth');
+        if (section?.classList.contains('collapsed')) window.NerveCenter?.toggleSection?.('sectionHealth');
+        const heading = section?.querySelector('h2');
+        if (heading) {
+            heading.tabIndex = -1;
+            heading.focus({ preventScroll: true });
+        }
     }
 
     function endpointBlock(endpoint, machine, held, now) {
@@ -701,6 +712,9 @@
                     ${queueCard(jobs, claims, machines, now, Boolean(queue) && queue.available !== false)}
                     ${charts ? '<section class="nc-live-queue nc-live-requests" id="ncLiveRequests" aria-labelledby="ncLiveRequestsTitle" aria-live="off"></section>' : ''}
                 </div>`;
+            body.querySelectorAll('.nc-live-recovery-alerts').forEach(link => {
+                link.addEventListener('click', openRecoveryAlerts);
+            });
             body.querySelectorAll('.nc-live-manage').forEach(button => {
                 button.addEventListener('click', () => openHostSettings(button.dataset.host));
             });
