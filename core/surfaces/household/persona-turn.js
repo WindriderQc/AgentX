@@ -28,6 +28,7 @@ const { turnDirective, localTimeContext } = require('./persona-prompt');
 const { interruptedRequestContext, familyHistoryBudget } = require('./persona-records');
 const dedicatedGuardian = require('./dedicated-guardian');
 const familyPictureIntent = require('./family-picture-intent');
+const waitingReaction = require('./waiting-reaction');
 const { profileUnavailable } = require('../../src/services/conversationWorks/performance');
 const { turnUsage } = require('../../src/services/conversations/turnAccounting');
 function createPersonaTurnHandler({
@@ -37,8 +38,10 @@ function createPersonaTurnHandler({
   envelope, fail, cleanText, assessSafety, childBoundaryReply, escalationReply, detectMemoryRequest,
   packById, packSummary, modeSummary, publicSession, systemPromptFor, spokenReplyLanguage,
   sessionHistoryMessages, loadSessionAuditRows,
-  MEMORY_RECALL_LIMIT, PERSONAL_OPERATOR_SURFACE_CONTRACT, VOIX_FAMILY_PACK_ID
+  MEMORY_RECALL_LIMIT, PERSONAL_OPERATOR_SURFACE_CONTRACT, VOIX_FAMILY_PACK_ID,
+  waitingReactions = waitingReaction.createWaitingReactions({ logger })
 }) {
+  if (waitingReaction.mode(conversationEnv) !== 'off') void waitingReactions.prepare();
   const pagesFor = pack => pack.childSafe ? screenPages.family || require('../../public/js/screen-pages').createCatalog([]) : screenPages;
   // The Math Lab card (#1270): Super Dad and Famille; the KidX reader stays words only.
   const mathFor = pack => !pack.childSafe || pack.id === VOIX_FAMILY_PACK_ID;
@@ -230,6 +233,7 @@ function createPersonaTurnHandler({
         corpusFingerprint: knowledgeState.status.corpusFingerprint,
         context: ''
       };
+      let reactionMode = 'off', reactionJob = null; // the turn's waiting reaction, when it may have one
       if (safety.deterministicEscalation) {
         replyText = escalationReply(pack, safety);
       } else if (childBoundary || mathTurn) { // #131: the picture first, then Nestor's exact answer without waiting for inference.
@@ -245,6 +249,13 @@ function createPersonaTurnHandler({
         backend = conversationBackend(session.backend, conversationEnv);
         await require('./persona-relay-turn').prepare({ entry, session, backend, conversationEnv, clientTurnId, streaming, memberWork, activePersonaTurns, res, conversations, userText, channel: req.body?.channel, speechLanguage: preferredSpeechLanguage });
         if (entry.relayDuplicate) return envelope(res, { accepted: true, turnId: clientTurnId, recovery: 'explicit_listen', replayed: false }, 202);
+        // An ordinary Family voice turn may get one short fixed reaction before its reply (waiting-reaction.js).
+        // The choice runs beside the turn's preparation and never past its own deadline.
+        reactionMode = waitingReaction.mode(conversationEnv);
+        reactionJob = reactionMode !== 'off' && streaming && req.body?.channel === 'voice' && pack.id === VOIX_FAMILY_PACK_ID && session.scopeId === 'family'
+          && backend === 'agentx' && !isLlmX && !consult && !inputOnly && !entry.ephemeral && !entry.workId && !entry.relayIntake && !entry.attachments.length
+          && !safety.flagIds?.length && !mathPicture && !pictureRequest && !entry.familyPage && !readingRequested(userText)
+          ? waitingReactions.classify({ text: userText, language: preferredSpeechLanguage, sessionId: session.sessionId }).catch(() => null) : null;
         if (pack.id === VOIX_FAMILY_PACK_ID && session.scopeId === 'family' && backend === 'agentx' && !isLlmX && !consult && !entry.ephemeral
             && !entry.workId && !safety.flagIds?.length && !entry.attachments.length) {
           picture = pictureRequest && entry.relayIntake === true;
@@ -388,12 +399,18 @@ function createPersonaTurnHandler({
           && familyToolNames(conversationEnv).includes('web_search')
           ? familyToolset({ HOUSEHOLD_FAMILY_TOOLS: 'web_search' }) : null;
         const artxReference = familyVoice && !guardianSession && !consult && familyTools?.names.includes('artx_read') ? artxContext.voiceReference(entry.artxEvidence) : null;
+        const reactionResult = reactionJob && !replyText && !picture && !member && !guardianSession ? await reactionJob : null;
+        const reactionSaid = reactionMode === 'on' && reactionResult?.status === 'chosen';
+        if (reactionResult?.status === 'chosen') waitingReactions.commit(session.sessionId, reactionResult);
+        if (reactionSaid) event('reaction', { text: reactionResult.reaction, category: reactionResult.category });
+        entry.waitingReaction = waitingReactions.record(reactionResult, { mode: reactionMode, said: reactionSaid });
         const contextTail = inputOnly || picture ? '' : [isLlmX || member ? '' : await conversationImages?.contextFor?.(session), safety.advisoryNote || '',
           artxReference?.times || artxContext.describe(entry.artxEvidence),
           screenRead?.summary || screen?.screenContext(req.body?.screen, pagesFor(pack), entry.presentationContext, familyVoice) || '',
           entry.companion ? presentationCompanion.contextFor(session.sessionId) : '',
           member || consult ? '' : require('../../src/services/conversationScreenCapture').contextFor(session),
-          require('../../src/services/pipelineSpokenFacts').context(entry.pipelineFacts)].join('');
+          require('../../src/services/pipelineSpokenFacts').context(entry.pipelineFacts),
+          reactionSaid ? waitingReaction.contextNote(reactionResult.reaction, preferredSpeechLanguage) : ''].join('');
         if (entry.artxEvidence) entry.presentationContext = { ...(entry.presentationContext || {}), artx: entry.artxEvidence };
         const turnContext = [contextBase, brainAdvice.text, workAdvice.text, contextTail].join('').trim();
         const guardianContext = guardianSession ? dedicatedGuardian.selectedContext({
@@ -595,6 +612,7 @@ function createPersonaTurnHandler({
         ...(entry.presentationContext && { presentationContext: entry.presentationContext }),
         speakerAgentId: speaker?.agentId || '',
         ...(adviceRefs.length ? { adviceRefs } : {}),
+        ...(entry.waitingReaction ? { waitingReaction: entry.waitingReaction } : {}),
         ...(speaker ? { speaker: { ...speaker, personaVersion: memberPersona?.version ?? null } } : {}),
         ...observedTurnPhases(serverPhases, { metadata, toolEvidence, session, channel: req.body?.channel }),
         durationMs: Date.now() - startedAt

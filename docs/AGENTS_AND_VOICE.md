@@ -566,6 +566,38 @@ emergency phone numbers; stored text stays unchanged. This contract needs
 resource-line qualification: removing links or table-shaped lines can omit
 information needed in the spoken reply.
 
+### Family waiting reactions
+
+A Family voice turn on the AgentX engine may say one short fixed phrase before
+its reply. It is off unless the instance sets
+`HOUSEHOLD_FAMILY_WAITING_REACTIONS` to `on`; `observe` classifies and records
+without saying anything. Unlike a timed holding phrase, a reaction answers what
+the person said and is not evidence of work: its wording never reports work,
+promises an outcome or gives Nestor feelings.
+
+Core compares the embedding of the turn's words with the example phrases of
+`core/surfaces/household/waiting-reactions.json`, through its own `embeddings`
+route, while the turn's context is prepared. A category needs a minimum score
+and a margin over the next one; categories without reactions (sensitive words,
+action requests, greetings) stay silent. The choice has a 300 ms deadline and is
+never retried; the example vectors are rebuilt when the embedding model
+changes, and no reaction is offered until they exist. A turn the Family safety
+check flags, or a typed, ephemeral, relayed, attached, read-aloud, picture,
+page or work turn, never asks for one. A conversation gets at most one reaction
+per 30 seconds and never the same phrase twice in a row.
+
+The chosen phrase travels in the turn stream as a `reaction` event. The browser
+loop gives it the holding phrase's slot and protections: reply text or a
+service notice that arrives first replaces it, a late voice drops it, and its
+words join echo rejection. Its line appears in the transcript, as an automatic
+activity line, only once it is said. The model receives one sentence at the end
+of the turn's selected context naming what was said; the stable prefix does not
+change. The canonical turn keeps `waitingReaction` (mode, status, category,
+score, margin, phrase, decision time) and no additional words heard;
+`voiceTimings.holdingPhrase` and `holdingEnd` record when it played, and
+`firstAudio` still names the reply. The shipped thresholds are starting values:
+calibrate them in `observe` mode on real turns before turning the feature on.
+
 ## Requirements for a good spoken conversation
 
 These are the product's acceptance targets. An instance qualifies them on its

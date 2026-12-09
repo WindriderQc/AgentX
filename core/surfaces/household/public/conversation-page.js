@@ -388,7 +388,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     return data.session;
   }
   const activityAnnouncements = AgentActivity.createAnnouncements();
-  async function streamedTurn(session, text, signal, onDelta = () => {}, { turnId, attachmentIds, onNotice, onSayEnd, requestPolicy = requestPrivacy() } = {}) {
+  async function streamedTurn(session, text, signal, onDelta = () => {}, { turnId, attachmentIds, onNotice, onReaction, onSayEnd, requestPolicy = requestPrivacy() } = {}) {
     session = await preparePrivacy(session, requestPolicy, signal);
     signal.throwIfAborted(); conversation.session = session; describe();
     const preference = language.value;
@@ -524,6 +524,13 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
         if (event.phase === 'waiting_host' && !noticed) { noticed = true; activity('host-busy'); onNotice?.(turnLanguage === 'en'
           ? 'One moment, the inference engine is busy. Your message is kept.' : 'Un instant, le moteur est occupé. Ta demande est conservée.'); }
       }
+      // One short fixed reaction Core chose for this voice turn. It gets its own automatic line, and only once it is actually said.
+      if (event.type === 'reaction' && typeof event.text === 'string' && !interruptedTurns.has(turnId)) onReaction?.(event.text, () => {
+        if (signal.aborted || interruptedTurns.has(turnId)) return;
+        transcript.querySelector('.empty')?.remove();
+        const row = document.createElement('div'); row.className = 'conversation-message activity'; row.textContent = event.text;
+        transcript.insertBefore(row, partial); transcript.scrollTop = transcript.scrollHeight;
+      });
       if (event.type === 'delta' && !interruptedTurns.has(turnId)) {
         answer += event.delta;
         if (!partial) { partial = document.createElement('div'); partial.className = 'conversation-message assistant'; if (turnSpeaker) partial.dataset.speaker = turnSpeaker.name; transcript.append(partial); }

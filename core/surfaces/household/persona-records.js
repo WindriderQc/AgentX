@@ -119,6 +119,7 @@ function publicAudit(doc) {
     interrupted: doc?.interrupted === true,
     ...(doc?.voiceTimings ? { voiceTimings: publicVoiceTimings(doc.voiceTimings, doc.phaseEvidence?.responseKind) } : {}),
     ...(doc?.serverTimings ? { serverTimings: doc.serverTimings } : {}),
+    ...(doc?.waitingReaction ? { waitingReaction: doc.waitingReaction } : {}),
     ...(doc?.phaseEvidence ? { phaseEvidence: doc.phaseEvidence } : {}),
     ...(doc?.adviceRefs?.length ? { adviceRefs: doc.adviceRefs.map(ref => ({ source: ref.source,
       ...(ref.adviceId ? { adviceId: ref.adviceId } : {}), ...(ref.workId ? { workId: ref.workId } : {}),
