@@ -459,5 +459,68 @@ describe('Nerve Center page layout', () => {
     expect(window.NerveCenterModel.place()).toBe(true);
     expect(slot.children[0]).toBe(panel);
   });
+
+  test('the dock refreshes in place once stale, never while a card is open or a switch runs', async () => {
+    const el = (id, extra = {}) => ({
+      id, children: [], parentNode: null, hidden: false, dataset: {}, ...extra,
+      appendChild(child) { if (child.parentNode) child.parentNode.removeChild(child); child.parentNode = this; this.children.push(child); return child; },
+      removeChild(child) { this.children = this.children.filter(c => c !== child); child.parentNode = null; return child; },
+      replaceWith(next) { const parent = this.parentNode; parent.children[parent.children.indexOf(this)] = next; next.parentNode = parent; this.parentNode = null; },
+      contains(node) { return node === this || this.children.some(c => c.contains && c.contains(node)); }
+    });
+    const panelFrom = html => (html.includes('id="ncModelPanel"') ? el('ncModelPanel', { html }) : null);
+    const section = el('sectionModel');
+    const body = el('sectionModelBody');
+    Object.defineProperty(body, 'innerHTML', {
+      get() { return ''; },
+      set(html) { this.children.slice().forEach(c => this.removeChild(c)); const panel = panelFrom(html); if (panel) this.appendChild(panel); }
+    });
+    const slot = el('slot', { dataset: { modelSlot: '10.0.0.10' } });
+    const find = (node, id) => (node.id === id ? node : node.children.reduce((hit, c) => hit || find(c, id), null));
+    const document = {
+      activeElement: null, querySelector: () => null, querySelectorAll: () => [slot],
+      getElementById: id => (id === 'sectionModel' ? section : find(body, id) || find(slot, id)),
+      createElement: () => { const holder = { firstElementChild: null }; Object.defineProperty(holder, 'innerHTML', { set(html) { holder.firstElementChild = panelFrom(html); } }); return holder; }
+    };
+    let selected = 'standard';
+    let principalReads = 0;
+    let switching = false;
+    const window = {
+      NerveCenterShared: sharedStub(async url => {
+        if (!url.includes('principal-model')) return { status: 'success', data: { configured: true } };
+        principalReads += 1;
+        return { status: 'success', data: { hostUrl: 'http://10.0.0.10:11434', selected } };
+      }),
+      NerveCenterPrincipalModel: { build: () => '', attach: jest.fn(), summary: p => ({ title: `Principal model: ${p.selected}` }) },
+      NerveCenterRuntimeTopology: { build: () => '', attach: jest.fn(), summary: () => ({ title: 'Runtime mode', switching }) }
+    };
+    vm.runInNewContext(modelSource, { window, document, console, URL, Date });
+    const model = window.NerveCenterModel;
+    await model.loadModel();
+    const first = slot.children[0];
+    expect(principalReads).toBe(1);
+
+    // Fresh data is kept.
+    expect(await model.refresh()).toBe(false);
+    expect(principalReads).toBe(1);
+
+    const later = Date.now() + 61000;
+    // An open card or a running switch keeps the dock as it is.
+    first.querySelector = () => ({ id: 'ncPrincipalPop' });
+    expect(await model.refresh({ now: later })).toBe(false);
+    delete first.querySelector;
+    switching = true;
+    expect(await model.refresh({ now: later })).toBe(false);
+    switching = false;
+    expect(principalReads).toBe(1);
+
+    selected = 'abliterated';
+    expect(await model.refresh({ now: later })).toBe(true);
+    expect(principalReads).toBe(2);
+    expect(slot.children[0]).not.toBe(first);
+    expect(slot.children[0].html).toContain('Principal model: abliterated');
+    expect(model.state.principal.selected).toBe('abliterated');
+    expect(window.NerveCenterPrincipalModel.attach).toHaveBeenCalledTimes(2);
+  });
 });
 

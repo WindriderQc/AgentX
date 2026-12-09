@@ -278,7 +278,9 @@ host, then where to change it:
   cards name their main pin. If no machine card matches the principal host, the
   icons show in their own section instead. A live refresh moves the icons
   without rebuilding them, and skips while one of their cards is open or a
-  control in them has focus, so a choice in progress is kept.
+  control in them has focus, so a choice in progress is kept. While their cards
+  are closed, the icons and cards reread their data at most once a minute, so a
+  page left open never shows an old mode or choice.
 - **Attention**: the operations watch report and the alert feed. The feed lists
   alerts that need action first; completed-work receipts and history fold below.
 - **Host settings**, folded by default: **Pins and models** (the per-endpoint
