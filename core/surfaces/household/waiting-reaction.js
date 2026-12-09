@@ -43,10 +43,12 @@ function embedForReaction(text, options = {}) {
 }
 
 // The model is told what was already said, at the end of the turn's context.
+// Kept short: this block leaves the message once the turn is history, and a
+// long changing tail costs the model its prompt cache on the next turn.
 function contextNote(text, language) {
   return language === 'en'
-    ? `\n\nJust before this reply, Household already said aloud for you: "${text}" Do not repeat it and do not open with another acknowledgment; give the answer directly.`
-    : `\n\nJuste avant cette réponse, Household a déjà dit à voix haute pour toi : « ${text} » Ne le répète pas et ne commence pas par un autre accusé de réception ; donne directement la réponse.`;
+    ? `\n\nHousehold already said aloud for you: "${text}" Do not repeat it; answer directly.`
+    : `\n\nHousehold a déjà dit à voix haute pour toi : « ${text} » Ne le répète pas ; réponds directement.`;
 }
 
 function createWaitingReactions({
