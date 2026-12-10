@@ -206,3 +206,35 @@ test('refreshes an explicitly requested stale observation and preserves the best
     expect(await current()).toMatchObject({ status: 'stale', sourceUpdatedAt: old.sourceUpdatedAt, data: old.data });
   }
 });
+
+test('a weather citation survives retrieval of the same reading, but a corrected measurement invalidates it', async () => {
+  let record = { ...weather, observedAt: '2026-11-09T11:00:00Z' };
+  const owner = forAudience('owner', { now, ambient: { weather: async () => record } });
+  const first = await owner.read({ source: 'weather' });
+  const recheck = { ...first.nextReadArgs, previousRevision: first.revision.token };
+  record = { ...record, fetchedAt: now().toISOString() };
+  const reread = await owner.read(recheck);
+  expect(reread.revision).toMatchObject({ comparison: 'unchanged', observedAt: '2026-11-09T11:00:00.000Z' });
+  expect(reread.contentHash).not.toBe(first.contentHash);
+  record.temperatureC = -4;
+  expect((await owner.read(recheck)).revision.comparison).toBe('changed');
+  expect((await forAudience('household', { now, ambient: { weather: async () => record } }).read(recheck)).revision.comparison)
+    .toBe('different_scope');
+});
+
+test('corrected or removed records invalidate only the selected native page; loss of access is unverified', async () => {
+  const sections = { mail: { entries: [{ text: 'Wednesday' }] }, flaggedForOwner: { actions: [] } };
+  const brief = async ({ section, asOf }) => ({ asOf: asOf || now().toISOString(), sections: { [section]: sections[section] } });
+  const owner = forAudience('owner', { brief, now });
+  const first = await owner.read({ source: 'secretary', section: 'mail' });
+  const recheck = { ...first.nextReadArgs, previousRevision: first.revision.token };
+  sections.flaggedForOwner.actions.push({ action: 'different projection' });
+  expect((await owner.read(recheck)).revision.comparison).toBe('unchanged');
+  expect((await owner.read({ ...recheck, recordOffset: 20 })).revision.comparison).toBe('different_scope');
+  sections.mail.entries = [];
+  expect((await owner.read(recheck)).revision.comparison).toBe('changed');
+  sections.mail.unavailable = true;
+  expect((await owner.read(recheck)).revision).toMatchObject({ token: null, comparison: 'unverified' });
+  await expect(forAudience('household', { brief, now }).read(recheck)).rejects.toMatchObject({ code: 'SOURCE_NOT_AVAILABLE' });
+  await expect(owner.read({ source: 'secretary', previousRevision: 'malformed' })).rejects.toMatchObject({ code: 'SOURCE_ARGUMENT_INVALID' });
+});
