@@ -591,7 +591,7 @@ function register(api) {
     ? require('../../src/services/householdPlantAssistant').createPlantAssistant({ inference: runtimeServices.inference, consumerContract: HOUSEHOLD_CONSUMER_CONTRACT, logger })
     : null;
   const plantCapture = plantAssistant ? require('../../src/services/householdPlantCapture').createPlantCapture({ assistant: plantAssistant }) : null;
-  registerSecretaryMcp({ app, standardJsonParser, models, personalTasks, sounds, plantCapture });
+  registerSecretaryMcp({ app, standardJsonParser, models, personalTasks, sounds, plantCapture, plants: runtimeServices.household?.plants });
 
   registerFamilyRoutes({ app, express, familyTasks, standardJsonParser, conversations, ambient, artx, kitchenTimer });
   if (runtimeServices.household?.plants) {

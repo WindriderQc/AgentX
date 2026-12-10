@@ -263,7 +263,11 @@ both interval fields.
   the words, then a species or its first word. Several matches return
   `ambiguous` and nothing is shown. The `family-plant` image block carries
   only a Core plant photo or illustration address, which the display board
-  accepts in Famille only. The receipt records the plant shown.
+  accepts in Famille only. The receipt records the plant shown. On the
+  OpenClaw engine, the agent calls the `get_plant` MCP tool with the same
+  selection. The harness records a verified receipt with the plant id, and
+  Core shows the card only from a verified `get_plant` receipt of the same run
+  (`turn-receipts.js`), re-read from the published card.
 - A card without a photo can carry a child-friendly illustration
   (`householdPlantIllustration.js`). The parent asks for it on the Plants page.
   Local images draw it through the heavy-work queue with the family prefix,

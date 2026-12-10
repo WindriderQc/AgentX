@@ -28,6 +28,14 @@ const SECRETARY_TOOLS = Object.freeze([
     _meta: SECRETARY_MCP_META
   }),
   Object.freeze({
+    name: 'get_plant',
+    title: 'Get A Family Plant Card',
+    description: 'When a child asks about one of the family plants, look it up by the name the child used (nickname or species), e.g. {"query":"Gérard"}. Core picks the published card and shows it on the family screen; describe the plant only from the returned card. If the status is ambiguous, ask which plant; if unavailable, say there is no card for it. Do not read ids aloud.',
+    inputSchema: objectSchema({ query: { type: 'string', minLength: 1, maxLength: 120 } }, ['query']),
+    annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
+    _meta: SECRETARY_MCP_META
+  }),
+  Object.freeze({
     name: 'add_personal_task',
     title: 'Add Personal Task',
     description: 'Add one real-life action explicitly requested by Dad. Mail-derived actions are proposals awaiting human review, never confirmed commitments; relay needsReview honestly. Identify who actually must act, distinguish the latest message from quoted history, check replies and existing tasks. Another person\'s request or statement does not establish Dad\'s agreement; missing resolution is not evidence an action is still open. Use a short neutral verb and object in the title, with attribution and source details in note. Never invent a deadline. CI, deployments, security notifications and platform work belong in Pipeline; your own reading and analysis stay in the evidence dossier. Skip past activities and duplicates. Use add_idea for uncertain suggestions.',
@@ -276,6 +284,19 @@ async function callSecretaryTool(name, args, deps) {
   try {
     const input = plainArguments(args || {});
     if (name === 'personal_calendar') return textResult(await (deps.calendar || require('../../src/services/personalCalendarService')).operate(input));
+    if (name === 'get_plant') {
+      if (typeof input.query !== 'string' || !input.query.trim() || input.query.length > 120) {
+        throw Object.assign(new Error('query must contain 1-120 characters'), { code: 'INVALID_ARGUMENTS' });
+      }
+      if (!deps.plants) return textResult({ status: 'unavailable', message: 'Plant cards are not available on this instance.' });
+      const { plants = [] } = await deps.plants.list({ view: 'child' });
+      const picked = require('./family-plant-tool').selectPlant(plants, input.query);
+      if (!picked.plant) return textResult({ status: picked.outcome === 'ambiguous' ? 'ambiguous' : 'unavailable', ...(picked.choices && { choices: picked.choices }) });
+      const plant = picked.plant;
+      return textResult({ status: 'available', display: 'client_required', plant: { id: plant.id, nickname: plant.nickname, commonName: plant.commonName,
+        room: plant.room, mood: plant.mood, doNotEat: plant.doNotEat, needs: plant.needs, funFact: plant.funFact },
+      message: 'Core shows this card on the family screen. Talk about the plant only from it.' });
+    }
     if (name === 'get_sound') {
       if (typeof input.query !== 'string' || !input.query.trim() || input.query.length > 500) {
         throw Object.assign(new Error('query must contain 1-500 characters'), { code: 'INVALID_ARGUMENTS' });
@@ -410,10 +431,11 @@ function secretaryMcpMiddleware(deps) {
   };
 }
 
-function registerSecretaryMcp({ app, standardJsonParser, models, personalTasks, sounds, plantCapture = null }) {
+function registerSecretaryMcp({ app, standardJsonParser, models, personalTasks, sounds, plantCapture = null, plants = null }) {
   const middleware = secretaryMcpMiddleware({
     personalTasks,
     plantCapture,
+    plants,
     shoppingList: require('../../src/services/shoppingListService').shoppingList,
     EmailAction: models.EmailAction,
     sounds
