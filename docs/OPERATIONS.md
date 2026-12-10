@@ -1197,9 +1197,9 @@ inference record reads `reread`. Once the reply is written, Core sends the
 model the beginning the next turn will have (the same system message, tools and
 reference, the history, then this request and its reply) and asks for one
 token, which it discards. That request is recorded with the caller
-`agentx-household/prompt-prime/<pack>`; its own prompt cache verdict is
-normally `reread`, and the follow-up's is `warm` with a short prompt read. It
-is not a turn (nothing recorded, spoken or shown, no tool can run). It goes to
+`agentx-household/prompt-prime/<pack>`; the first one of a conversation reads
+its whole prompt (`reread`), the next ones and each follow-up are `warm` with a
+short prompt read. It is not a turn (nothing recorded, spoken or shown, no tool can run). It goes to
 the host, model and context size that answered the turn, only while that host
 is idle and without retry, so it loads no model and waits in front of nobody; a
 relayed reply, a written turn, an attachment or a temporary conversation
