@@ -385,7 +385,9 @@ Instance configuration, data and deployment receipts remain outside Git.
   the human's distinct judgment on that exact selection. Its current native
   observation can remove only the semantic gap after full revalidation; the
   original inspection receipt, automatic qualification and mailbox authorization
-  keep their separate purposes. Cleanup remains blocked.
+  keep their separate purposes. An explicit owner decision can separately bind the
+  reversible Trash action to the individual messages in that current manifest.
+  The v17 review report rechecks the binding and keeps cleanup execution blocked.
   See [linked souvenirs](SECRETARY_DOSSIER_REVIEW.md#current-linked-souvenirs-in-historical-reconciliation).
   Retaining an action keeps it open; source review creates neither a personal
   commitment nor selected memory unless the owner keeps an assertion as a

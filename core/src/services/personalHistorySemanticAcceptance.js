@@ -44,7 +44,7 @@ async function discover(manifestRequestId, input, deps) {
     approvalBound: false, executionAllowed: false, cleanupStatus: 'blocked', mailboxEffects: 0,
     nativeValidationGaps: snapshot.remainingNativeValidationGaps };
   if (Buffer.byteLength(JSON.stringify(result)) > 3 * 1024 * 1024) throw c.error('CAPACITY', 413);
-  return result;
+  return { observation: result, preview: observed.preview };
 }
 async function safe(...args) {
   try { return await discover(...args); }
@@ -54,4 +54,4 @@ async function safe(...args) {
     throw c.error('UNAVAILABLE', 503);
   }
 }
-module.exports = { discover: safe, CONTRACT };
+module.exports = { discover: async (...args) => (await safe(...args)).observation, observeWithEvidence: safe, CONTRACT };

@@ -101,6 +101,42 @@ const writes = view => view.requests.filter(row => row.method === 'POST');
 async function prepare(view) { await view.click('data-semantic-prepare'); }
 async function readAll(view) { for (let i = 0; i < 2; i++) await view.click('data-semantic-read', { semanticRead: `0:${i}` }); }
 
+function mailboxResponse(row) {
+    if (!row.url.includes('/mailbox-approval/')) return;
+    const confirmed = row.url.endsWith('/confirm');
+    if (confirmed) {
+      assert.equal(row.body.bindingSha256, 'a'.repeat(64));
+      assert.equal(row.body.decision, 'trash_selected_messages');
+    }
+    return { contract: 'agentx.history-mailbox-approval/v1', manifestRequestId: manifest().requestId,
+      semanticRequestId: row.body.semanticRequestId, action: 'trash_selected_messages', before: row.body.before,
+      bindingSha256: 'a'.repeat(64), mailboxEffects: 0, executionAllowed: false, approvalBound: confirmed, messages: [source] };
+}
+test('mailbox approval requires a separate preview and click and retains the reviewed message IDs', async () => {
+  const view = harness({ handler: mailboxResponse });
+  await prepare(view); await readAll(view); view.change(true); await view.click('data-semantic-accept');
+  assert.equal(view.requests.some(row => row.url.includes('/mailbox-approval/')), false);
+  await view.click('data-mailbox-preview');
+  assert.match(view.container.innerHTML, new RegExp(source.messageId));
+  await view.click('data-mailbox-confirm');
+  assert.match(view.container.innerHTML, /Accord enregistré/);
+  assert.equal(view.requests.filter(row => row.url.endsWith('/mailbox-approval/confirm')).length, 1);
+});
+
+test('a new pending review in another tab invalidates the displayed mailbox preview before confirmation', async () => {
+  const first = harness({ handler: mailboxResponse });
+  await prepare(first); await readAll(first); first.change(true); await first.click('data-semantic-accept');
+  await first.click('data-mailbox-preview');
+  assert.equal(first.enabled('data-mailbox-confirm'), true);
+  const second = harness({ storage: first.storage, savedReceipt: first.latest });
+  await second.click('data-semantic-acknowledge'); await prepare(second);
+  assert.equal(second.journal.phase, 'prepared');
+  await first.click('data-mailbox-confirm');
+  assert.equal(first.requests.filter(row => row.url.endsWith('/mailbox-approval/confirm')).length, 0);
+  assert.match(first.container.innerHTML, /journal de reprise/);
+  assert.doesNotMatch(first.container.innerHTML, /Accord enregistré/);
+});
+
 test('complete exact bytes are verified, hostile analysis is inert, and human acceptance stays separate from cleanup', async () => {
   const view = harness(); await prepare(view);
   assert.equal(view.enabled('data-semantic-accept'), false);

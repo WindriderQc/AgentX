@@ -88,7 +88,7 @@ accepted human judgment on those current exact resources removes
 unchanged. The two other acceptance flags remain independent: a human semantic
 verdict does not establish physical preservation or close an invoice.
 
-Even if semantic, preservation and decision acceptance all succeed,
+In the v16 semantic report, even if semantic, preservation and decision acceptance all succeed,
 `native_manifest_approval_binding_unavailable` remains. All receipts and current
 observations retain `approvalBound:false`, `executionAllowed:false`,
 `cleanupStatus:'blocked'` and `mailboxEffects:0`. No cleanup executor is included.
@@ -112,3 +112,30 @@ local archive/disposition/graph fences follow these final HTTP observations.
 The immutable report remains private, stdout exports only counts/status/gap
 codes, and the command always exits 2. The consumer cannot prepare a human
 verdict, approve it or execute a mailbox effect.
+
+## Exact-message mailbox decision
+
+After an accepted semantic review, the owner can preview the Gmail message IDs
+eligible for a separate decision at `/dad/history`. Core rechecks the selected
+semantic, decision, preservation and mailbox evidence. The approval covers
+the reversible Trash action for those individual messages. Its fingerprint
+includes the current manifest and semantic hashes, original confirmation and
+semantic review UUIDs, cutoff, native account selector, message and thread IDs,
+and original byte hashes. The account selector identifies the configured
+mailbox selection. The private-LAN surface records no authenticated identity.
+
+The `mailbox-approval/{preview,confirm,current}` routes are scoped under the
+original manifest confirmation. Confirmation requires the exact preview hash
+and explicit action. One immutable hash-only record under that confirmation
+makes repeated clicks or a lost response recoverable. The current read checks
+the entire binding again. Starting a newer semantic review for the same selection
+supersedes the earlier review for mailbox approval across tabs and devices.
+A changed source or selection requires a new review.
+
+With `--native-mailbox-approval` alongside `--native-semantic-acceptance` and
+its prerequisites, the retention reconciler requires two independently identified
+current reads bound
+to the same earlier verified semantic and manifest evidence. Its v17 report
+records the decision and remains review-only. The existing provider action
+controls retain authority over mailbox operations. These routes never move
+mail or grant a credential to an executor.
