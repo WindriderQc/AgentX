@@ -36,10 +36,12 @@
     ].filter(Boolean).join(' ');
   }
 
+  // A photo first; without one, the illustration Dad asked for (#1707), marked as a drawing.
   function photoHtml(plant, esc, className) {
     const photo = plant.photos?.[0];
-    return photo ? `<img class="${className}" src="${esc(photo.url)}" alt="${esc(plant.nickname)}" loading="lazy">`
-      : `<span class="${className} jungle-no-photo" aria-hidden="true">🌿</span>`;
+    if (photo) return `<img class="${className}" src="${esc(photo.url)}" alt="${esc(plant.nickname)}" loading="lazy">`;
+    if (plant.illustration?.url) return `<span class="jungle-drawn"><img class="${className}" src="${esc(plant.illustration.url)}" alt="${esc(plant.nickname)} (drawing)" loading="lazy"><small class="jungle-drawn-label">Drawing</small></span>`;
+    return `<span class="${className} jungle-no-photo" aria-hidden="true">🌿</span>`;
   }
 
   function galleryHtml(plants, profileId, esc) {

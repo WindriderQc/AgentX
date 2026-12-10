@@ -26,7 +26,7 @@
 
   function mount({ app, api, esc, toast }) {
     app.innerHTML = '';
-    let plant = null, profiles = [], timer = null, busy = false;
+    let plant = null, profiles = [], timer = null, busy = false, illustrationAvailable = false;
     const url = id => `/api/family/plants/${encodeURIComponent(id)}`;
     const post = (path, body) => api(path, { method: 'POST', body: JSON.stringify(body || {}) });
     const stopPolling = () => { clearTimeout(timer); timer = null; };
@@ -178,12 +178,14 @@
     }
 
     function render(host) {
-      const running = ['identify', 'care'].some(step => ['queued', 'running'].includes(plant.assistant?.[step]?.state));
+      const running = ['identify', 'care'].some(step => ['queued', 'running'].includes(plant.assistant?.[step]?.state))
+        || plant.illustration?.state === 'requested';
       host.innerHTML = `<header class="plants-head"><div><a href="/dad/family/plants" data-plant-back>← Plants</a>
           <h1>${esc(plant.nickname)}</h1><span class="pill ${plant.status === 'published' ? 'ok' : 'waiting'}">${view().statusLabel(plant.status)}</span></div></header>
         <div class="plant-photos">${plant.photos.map(photo => `<figure><img src="${esc(photo.url)}?view=manage" alt="${esc(plant.nickname)}">
           <button type="button" class="compact" data-plant-remove-photo="${esc(photo.id)}" aria-label="Remove this photo">✕</button></figure>`).join('')}
           ${plant.photos.length < 4 ? `<label class="plant-photo-add"><input type="file" accept="image/*" capture="environment" data-plant-more hidden><span>+ Photo</span></label>` : ''}</div>
+        ${view().illustrationHtml(plant, illustrationAvailable, esc)}
         ${view().proposalBannerHtml(plant, esc, profiles)}
         ${stepHtml(1, 'Who is it?', identifyBody(), Boolean(plant.identification?.commonName))}
         ${stepHtml(2, 'Care card and chores', careBody(), !plant.problems.some(code => code !== 'species'))}
@@ -207,6 +209,8 @@
       host.querySelector('[data-plant-back]').onclick = event => { event.preventDefault(); go(''); };
       on('[data-plant-identify]', async () => { try { ({ plant } = await post(`${url(plant.id)}/identify`)); render(host); } catch (error) { toast(error.message); } });
       on('[data-plant-care]', async () => { try { ({ plant } = await post(`${url(plant.id)}/care-draft`)); render(host); } catch (error) { toast(error.message); } });
+      on('[data-plant-illustrate]', async () => { try { ({ plant } = await post(`${url(plant.id)}/illustration`)); render(host); } catch (error) { toast(error.message); } });
+      on('[data-plant-illustration-remove]', async () => { try { ({ plant } = await post(`${url(plant.id)}/illustration/remove`)); render(host); } catch (error) { toast(error.message); } });
       on('[data-plant-change-species]', async () => { if (await save('/update', { identification: null }, null)) render(host); });
       on('[data-plant-choose]', async () => {
         const typed = host.querySelector('[name="speciesCommon"]').value.trim();
@@ -278,6 +282,8 @@
     }
 
     async function detail(host, id) {
+      try { illustrationAvailable = (await api('/api/family/plants/illustrations/status')).available === true; }
+      catch { illustrationAvailable = false; }
       await load(id);
       await openProposal();
       render(host);

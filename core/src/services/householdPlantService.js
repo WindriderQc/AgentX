@@ -27,6 +27,11 @@ function revision(value) {
 
 const view = value => value === 'manage' ? 'manage' : 'child';
 const project = (plant, as, chores = []) => as === 'manage' ? managedPlant(plant, chores) : childPlant(plant, chores);
+// Required lazily: drawing goes through local images, which reading a card never needs.
+let illustrations = null;
+const plantIllustrations = () => (illustrations ||= require('./householdPlantIllustration').createPlantIllustrations());
+// An illustration still drawing is checked when its card is read (#1707).
+const withIllustration = plant => plant.illustration?.state === 'requested' ? plantIllustrations().refresh(plant) : plant;
 // Required lazily: the chore sync uses the family task service, which is not needed to read a card.
 const plantChores = () => require('./householdPlantChores');
 
@@ -75,7 +80,7 @@ async function list(input = {}) {
   const as = view(input.view);
   const query = as === 'child' ? { status: 'published' }
     : String(input.includeRetired || '') === 'true' ? {} : { status: { $ne: 'retired' } };
-  const rows = await Plant.find(query).sort({ nickname: 1 }).limit(200).lean();
+  const rows = await Promise.all((await Plant.find(query).sort({ nickname: 1 }).limit(200).lean()).map(withIllustration));
   // Parents see what needs them first: children's proposals, other drafts, then the rest by name.
   const rank = row => isOpen(row.proposal) ? 0 : row.status === 'draft' ? 1 : 2;
   if (as === 'manage') rows.sort((a, b) => rank(a) - rank(b));
@@ -85,7 +90,7 @@ async function list(input = {}) {
 
 async function get(input = {}) {
   const as = view(input.view);
-  const plant = await find(input.id);
+  const plant = await withIllustration(await find(input.id));
   if (as === 'child' && plant.status !== 'published') throw failure(404, 'PLANT_NOT_FOUND', 'Plant not found');
   return { plant: plant.status === 'published' ? await withChores(plant, as) : project(plant, as) };
 }
@@ -204,4 +209,15 @@ async function exportToVault(input = {}, deps = {}) {
   }
 }
 
-module.exports = { MAX_PHOTO_BYTES, exportToVault, addPhoto, create, displayPhoto, get, list, photo, plantId, publish, removePhoto, retire, update };
+// Illustration for a card without a photo (#1707); the parent page reads the managed view.
+async function requestIllustration(input = {}) {
+  const { plant, duplicate } = await plantIllustrations().request(input);
+  return { plant: managedPlant(plant), ...(duplicate && { duplicate }) };
+}
+async function removeIllustration(input = {}) {
+  return { plant: managedPlant((await plantIllustrations().remove(input)).plant) };
+}
+const illustration = input => plantIllustrations().image(input);
+const illustrationAvailable = () => plantIllustrations().available();
+
+module.exports = { MAX_PHOTO_BYTES, exportToVault, illustration, illustrationAvailable, removeIllustration, requestIllustration, addPhoto, create, displayPhoto, get, list, photo, plantId, publish, removePhoto, retire, update };
