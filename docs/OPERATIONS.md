@@ -1187,6 +1187,28 @@ turn of the conversation (nothing recorded, spoken or shown), never runs once
 someone has spoken, ends after 60 s at most, and a failure is only a warning.
 Any other call to the same model before the first turn takes the cache back.
 
+With `HOUSEHOLD_FAMILY_PROMPT_PRIME=true` (off by default), a full Family voice
+reply on Core inference prepares its follow-up while it is spoken. The final
+message of a turn carries the context selected for it and the history keeps
+only the request, so the next prompt changes where that message began; a model
+that resumes its prompt cache only near the end of the previous prompt then
+reads everything again before the first word of every follow-up, and the turn's
+inference record reads `reread`. Once the reply is written, Core sends the
+model the beginning the next turn will have (the same system message, tools and
+reference, the history, then this request and its reply) and asks for one
+token, which it discards. That request is recorded with the caller
+`agentx-household/prompt-prime/<pack>`; its own prompt cache verdict is
+normally `reread`, and the follow-up's is `warm` with a short prompt read. It
+is not a turn (nothing recorded, spoken or shown, no tool can run). It goes to
+the host, model and context size that answered the turn, only while that host
+is idle and without retry, so it loads no model and waits in front of nobody; a
+relayed reply, a written turn, an attachment or a temporary conversation
+prepares nothing. A Household reply that arrives while a preparation runs lets
+it finish; one still running 5 s after it began is cancelled, and every
+preparation ends after 20 s at most. The follow-up reads again from the first
+difference when the weather bulletin, the offered tools or the history window
+changed in between, or when another call to the same model came first.
+
 Live voice transcribes through VoiX. `HOUSEHOLD_BROWSER_STT_FALLBACK` optionally
 lets Super Dad (`personal`) or both spaces (`true`) fall back to the browser's own
 speech recognition when VoiX is unreachable (transcription 502/503/504, a network

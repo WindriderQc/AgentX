@@ -646,6 +646,11 @@ reuses only the longest prefix identical to the previous request:
   note, the reply language, a team member's last exchange, the reviewer's
   advice) in one delimited reference block, then the request.
 
+With `HOUSEHOLD_FAMILY_PROMPT_PRIME=true`, a full Family voice reply on Core
+inference sends the model the beginning of its follow-up while it is spoken
+(`family-prompt-prime.js`; see OPERATIONS.md), for a model that resumes its
+cache only near the end of the previous prompt.
+
 Core inference history is rebuilt from the recorded turns, so it contains what
 was said and never an earlier reference block; a native session keeps the
 blocks it received as historical reference data. LLMx scene and KidX workshop

@@ -56,6 +56,9 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
   // conversations keep their pack's task: they need its structured replies.
   const taskType = request.channel === 'voice' && !session.llmx ? voiceTask(env) : pack.taskType;
   let thinker = null, frontUsage = null, pendingRelay = null;
+  // A previous reply may still be preparing its next turn's prompt (family-prompt-prime.js).
+  const prime = require('./family-prompt-prime'), primed = prime.applies(request, env);
+  await prime.settled();
   if (request.spoken) {
     const decision = await spoken.decide(request, inference, consumerContract, env, spoken.pinned, async (body, dialogueHistory) => {
       if (env.HOUSEHOLD_CONVERSATION_RELAY_ENABLED !== 'true' || !inference.conversation) return null;
@@ -97,6 +100,8 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
   const dialogueHistory = isFamily(session) && !session.llmx && prepared.length > 1
     ? { start: withReference ? 2 : 1, count: prepared.length - 1 } : undefined;
   let conversation = [{ role: 'system', content: instructions }, ...conversationMessages];
+  const turnStart = conversation.slice(0, -1);
+  let primeBase = null; // the first request of this reply, replayed as the next turn's beginning
   let result, streamed = '', toolCalls = [], toolsOffered = Boolean(toolset || localTimer), rounds = 0;
   let relay = null, relaySource = null, emittedModelChars = 0, relayContinuation = null, relayEndReason = null;
   const fragment = () => ({ ...relaySource, completed: false,
@@ -143,6 +148,7 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
       };
       if (localToolOffer) options.localToolOffer = localToolOffer;
       if (containsTimerResult) options.sourcePolicy = 'local-only';
+      if (primed && !rounds && !thinker) primeBase ??= { body, localToolOffer };
       const eligible = !thinker && env.HOUSEHOLD_CONVERSATION_RELAY_ENABLED === 'true' && !session.ephemeral && !session.llmx && !request.openTarget
         && !rounds && !receipts.length && (pack.childSafe && session.packId === 'kidx_nestor' || request.relayOccupation);
       if (request.relayOccupation && request.attachments?.length) return require('../../src/services/routing/conversationContinuityContext')
@@ -184,7 +190,7 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
     if (result?.metadata?.conversationContinuity?.state === 'status_only') toolsOffered = false;
     // A model whose runtime refuses tools answers the turn without them.
     if (!thinker && toolsOffered && !result?.ok && /does not support tools/i.test(JSON.stringify(result?.body?.error || ''))) {
-      toolsOffered = false;
+      toolsOffered = false; primeBase = false;
       if (toolset?.names.some(name => name === 'family_kitchen_timer' || name === 'family_tidy_session')) {
         conversation = [{ ...conversation[0], content: conversation[0].content
           + '\nThe inference runtime refused tools on this turn. Ignore earlier tool-availability instructions. If asked about the kitchen timer or the tidying session, explain that current status, pictures and changes could not be verified.' }, ...conversation.slice(1)];
@@ -251,6 +257,8 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
       : 'Je n’ai pas pu terminer la demande d’affichage.';
     onDelta?.(streamed);
   }
+  if (primeBase && !relay && !relaySource && !signal?.aborted) prime.start({ sessionId: session.sessionId, inference, consumerContract, base: primeBase,
+    metadata: result.metadata, prefix: turnStart, history: { start: withReference ? 2 : 1, count: prepared.length - 1 }, text: request.text, reply: streamed });
   const tools = result.metadata?.conversationContinuity?.state === 'status_only'
 
       ? { status: 'not_run', authority: 'agentx/core', receipts: [], reason: 'automatic_service_notice',
