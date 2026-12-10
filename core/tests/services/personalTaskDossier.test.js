@@ -86,9 +86,14 @@ describe('personal dossier evidence and human decisions in Core', () => {
     native.sourceHash = 'b'.repeat(64);
     await expect(decide(proposed)).rejects.toMatchObject({ code: 'PERSONAL_DOSSIER_SOURCES_CHANGED' });
     expect((await Task.findOne({ pipelineId: task.id })).title).toBe(task.title);
+    expect((await dossiers.get(proposed.id)).stale).toBe(true);
+    expect((await personal.listPersonalTasks()).tasks[0].dossierReview).toBeUndefined();
+    expect((await Dossier.findById(proposed.id)).proposalHash).toBe(proposed.proposalHash);
     native.sourceHash = 'a'.repeat(64);
+    const second = await propose(await read());
     deps.calendar.operate.mockResolvedValue({ events: [{ id: 'new-event', status: 'cancelled', updated: '2030-02-20T16:00:00Z' }] });
-    await expect(decide(proposed)).rejects.toMatchObject({ code: 'PERSONAL_DOSSIER_SOURCES_CHANGED' });
+    await expect(decide(second)).rejects.toMatchObject({ code: 'PERSONAL_DOSSIER_SOURCES_CHANGED' });
+    expect((await personal.listPersonalTasks()).tasks[0].dossierReview).toBeUndefined();
   });
 
   test('v2 citations retain Unicode spans and attribution through a saved read and proposal', async () => {

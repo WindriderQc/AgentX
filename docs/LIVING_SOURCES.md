@@ -81,8 +81,9 @@ The personal task dossier also tracks new Secretary findings for its selected
 mail threads. A newly recorded finding withdraws the pending recommendation
 from My day and the spoken briefing until the dossier is read again. The saved
 citations, previous decision and accepted task retain their own history.
-Source and calendar changes are still checked against native records when a
-reviewed proposal is applied.
+When the owner applies a proposal, Core also compares the selected native mail
+and calendars. A confirmed change retires the displayed recommendation and
+keeps the original review available by ID.
 
 Record pagination is independent of JSON transport pagination: recordOffset
 carries the record cursor, while the transport page position is the separate
