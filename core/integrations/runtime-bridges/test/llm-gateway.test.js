@@ -137,7 +137,11 @@ test('chat completions run under the client identity and the principal alias con
   const { calls, handler } = gateway(async () => ({
     ok: true, status: 200, metadata: { model: 'model-a', upstreamProtocol: 'ollama' },
     body: { model: 'model-a', message: { role: 'assistant', content: 'bonjour' }, done: true, prompt_eval_count: 3, eval_count: 1 }
-  }));
+  }), undefined, options => {
+    assert.equal(options.principalOnly, true);
+    assert.equal(options.includeArtifactIdentity, true);
+    return snapshot();
+  });
   const res = new Response();
   await handler('post', '/v1/chat/completions')(new Request({
     headers: AUTH, body: { model: 'agentx-primary', messages: [{ role: 'user', content: 'salut' }] }
