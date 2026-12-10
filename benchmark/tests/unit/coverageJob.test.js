@@ -108,7 +108,8 @@ describe('one bite', () => {
 });
 
 describe('coverage job', () => {
-  function harness({ cells = [cell()], state = { last: null, cells: {} }, pending = null, idle = true, follow } = {}) {
+  function harness({ cells = [cell()], state = { last: null, cells: {} }, pending = null, idle = true, follow,
+    recentCodingHosts = [] } = {}) {
     const store = {
       getSettings: jest.fn(async () => settings), getState: jest.fn(async () => state), saveState: jest.fn(async value => value)
     };
@@ -122,13 +123,40 @@ describe('coverage job', () => {
       buildCoverage: async () => ({ cells }),
       idleDeps: {
         getRuntimeActive: async () => ({ workloads: idle ? [] : [{ admissionId: 'w' }], inferences: [] }),
-        getHouseholdIdle: async () => ({ activeTurns: 0, idleMs: 3600000 }),
+        getHouseholdIdle: async () => ({ activeTurns: 0, idleMs: 3600000, recentCodingHosts }),
         getActiveBatch: async () => false, getActiveProfiles: async () => false
       }
     });
     return { job, store, prepare, follow: followMock, state };
   }
   const pending = () => ({ _id: 'intent-1', intent: { cell: cell(), kind: 'benchmark', at: at('01:30').toISOString() } });
+
+  it('defers the recent coding host and selects another eligible target', async () => {
+    const other = cell({ hostUrl: 'http://cpu-b:11435', hostId: 'cpu-b' });
+    const h = harness({ cells: [cell(), other], recentCodingHosts: [cell().hostUrl] });
+    await h.job.tick();
+    expect(h.prepare.mock.calls[0][0]).toBe(other);
+    const held = harness({ recentCodingHosts: [cell().hostUrl] });
+    expect((await held.job.tick()).idle).toBe(false);
+    expect(held.prepare).not.toHaveBeenCalled();
+  });
+
+  it('does not prepare a batch whose judge is busy, or start a pending batch on that judge', async () => {
+    const judgeHost = 'http://judge:11434';
+    const { prepareBite } = require('../../src/services/measurementCoverage/coverageLauncher');
+    const create = jest.fn();
+    await expect(prepareBite(cell(), settings, { hostBusy: host => host === judgeHost, attempts: { create },
+      resolveJudge: async () => ({ ready: true, target: { host: judgeHost } }) })).resolves.toBeNull();
+    expect(create).not.toHaveBeenCalled();
+
+    const attempt = pending();
+    attempt.intent.manifest = { hosts: [cell().hostUrl, judgeHost] };
+    const follow = jest.fn(async () => ({ state: 'reserved', terminal: false }));
+    const h = harness({ pending: attempt, recentCodingHosts: [judgeHost], follow });
+    expect((await h.job.tick()).idle).toBe(false);
+    expect(follow).toHaveBeenCalledTimes(1);
+    expect(follow.mock.calls[0][1].allowStart).toBe(false);
+  });
 
   it('orders profiles first, then the least covered pair', () => {
     const a = cell({ hostUrl: 'http://a:1', catalog: { total: 10, covered: 8 } });
