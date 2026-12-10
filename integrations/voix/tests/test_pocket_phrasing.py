@@ -15,16 +15,29 @@ from app.tts.transport import pcm_events
 
 PALETTE = "Rouge... vert... bleu... orange... violet... jaune... blanc... noir... rose... gris."
 REPLY = "Voici la palette : " + PALETTE + " On referme la boîte."
-EXPECTED = ["Voici la palette :", "Rouge... vert... bleu...", "orange... violet... jaune...",
-            "blanc... noir... rose... gris.", "On referme la boîte."]
+EXPECTED = ["Voici la palette :", "Rouge.", "vert.", "bleu.", "orange.", "violet.", "jaune.",
+            "blanc.", "noir.", "rose.", "gris.", "On referme la boîte."]
 
 
 @pytest.mark.parametrize("pause", ["...", "…"])
-def test_paced_phrases_preserve_words_punctuation_and_surrounding_prose(pause):
-    text = REPLY.replace("...", pause).replace("... ", "...\t")
-    phrases = pocket_phrases(text)
-    assert "".join(phrases) == text
-    assert [" ".join(p.split()) for p in phrases] == [p.replace("...", pause) for p in EXPECTED]
+def test_paced_phrases_emit_each_item_before_resuming_the_original_prose(pause):
+    text = REPLY.replace("... ", pause + "\t")
+    assert [fragment.strip() for fragment in pocket_phrases(text)] == EXPECTED
+
+
+def test_short_phrases_retain_words_accents_and_the_last_question():
+    text = "Tout d’abord : bleu clair… rouge foncé… gris-vert… couleur d'or… blanc cassé ? Ensuite, continue."
+    assert [p.strip() for p in pocket_phrases(text)] == [
+        "Tout d’abord :", "bleu clair.", "rouge foncé.", "gris-vert.", "couleur d'or.",
+        "blanc cassé?", "Ensuite, continue.",
+    ]
+
+
+def test_multiple_lists_and_a_final_item_at_end_of_input():
+    text = "A… B… C… D… E. Une pause... puis on reprend. F… G… H… I… J"
+    assert [p.strip() for p in pocket_phrases(text)] == [
+        "A.", "B.", "C.", "D.", "E.", "Une pause... puis on reprend.", "F.", "G.", "H.", "I.", "J.",
+    ]
 
 
 @pytest.mark.parametrize("text", [
@@ -48,7 +61,7 @@ def worker(monkeypatch, *, failed_phrase=None):
             return httpx.Response(200)
         payload = json.loads(request.content)
         calls.append(payload)
-        audio = np.array([len(calls) / 10], dtype="<f4")
+        audio = np.array([len(calls) / 100], dtype="<f4")
         events = [
             dict(type="meta", protocol="voix-pcm-v1", voice=payload["voice"], encoding="f32le",
                  channels=1, sample_rate=24000),
@@ -71,7 +84,7 @@ def test_buffered_speech_keeps_every_worker_sample_in_order(monkeypatch):
     assert all(c["voice"] == "narrator" and c["language"] == "fr" for c in calls)
     assert len({c["id"] for c in calls}) == len(EXPECTED)
     assert rate == 24000 and not released
-    np.testing.assert_allclose(audio, [.1, .2, .3, .4, .5])
+    np.testing.assert_allclose(audio, np.arange(1, len(EXPECTED) + 1) / 100)
 
 
 def test_count_groups_and_a_labelled_identifier_share_one_pocket_stream(monkeypatch):
