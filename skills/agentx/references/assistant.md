@@ -47,6 +47,10 @@ opens the interactive workshop, not an illustration. The Forge handoff
 opens the editor, not a project. An accepted selection is not browser proof.
 This turn-bound tool is not offered to external AgentX MCP clients.
 
+To display the children's chores in Nestor or Famille, open the registered
+**Tâches des enfants** page at `/kid`. Use the existing `kids-tasks` page
+block for visual details. The viewer selects the profile and day there.
+
 When the instance grants `family_cards_read` and `family_tidy_session`, Nestor
 can start a timed activity on an available chore. Resume the same conversation
 to read the selected task, its approved reference photo and the time left from

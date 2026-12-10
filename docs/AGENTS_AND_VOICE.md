@@ -891,8 +891,8 @@ catalogue; compound requests retain inference for the additional content.
 Screen opening is distinguished from physical home control while preserving
 all other child safety flags and the existing authorization boundaries.
 
-`kids-tasks` opens `/kids?view=screen` as a dedicated read-only document. Normal
-`/kids` remains the existing interactive surface. The task document reads only
+`kids-tasks` opens the read-only `/kid` page beside Nestor or Famille for
+direct requests to see the children's chores. The task document reads only
 existing profile and chore GET endpoints, asks the person to choose a profile,
 and creates no conversation or microphone stream. Closing, hiding or changing
 profile invalidates pending responses and clears the previous selection. Tomorrow

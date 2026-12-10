@@ -15,7 +15,7 @@ test('family catalogue exposes curated scenes, never owner pages or arbitrary se
   const catalog = createScreenServices({ app, env: {}, services }).family;
   assert.deepEqual(catalog.entries.map(x => x.id), ['ecosystem', 'kids-tasks', 'earth', 'iss']);
   assert.equal(catalog.parse('kids'), null, 'interactive Kids Room is not framed');
-  assert.equal(catalog.url(catalog.parse('kids-tasks day=tomorrow')), '/kids?view=screen&from=nestor&day=tomorrow');
+  assert.equal(catalog.url(catalog.parse('kids-tasks day=tomorrow')), '/kid?view=screen&from=nestor&day=tomorrow');
   assert.equal(catalog.parse('pipeline'), null); assert.equal(catalog.parse('private-system'), null);
   assert.equal(catalog.url(catalog.parse('ecosystem play=network,memory')), '/diskx?app=ecosystem&view=screen&from=nestor&play=network%2Cmemory');
   const parser = createReplyChannels({ allowPages: true, pageCatalog: catalog });
@@ -26,6 +26,8 @@ test('family catalogue exposes curated scenes, never owner pages or arbitrary se
 });
 test('family pin permits only the ecosystem presentation and its exact assets', () => {
   const allowed = (method, path, query = {}) => allowedForFamilyDevice({ method, path, query });
+  assert.equal(allowed('GET', '/kid', { view: 'screen' }), true);
+  assert.equal(allowed('POST', '/kid'), false);
   assert.equal(allowed('GET', '/diskx', { app: 'ecosystem', play: 'network' }), true);
   for (const query of [{}, { app: 'diskx' }, { app: ['ecosystem', 'diskx'] }]) assert.equal(allowed('GET', '/diskx', query), false);
   for (const path of ['/api/diskx/diskx.js', '/assets/diskx/ecosystem-page.js', '/assets/diskx/diskx.css']) assert.equal(allowed('GET', path), true);
