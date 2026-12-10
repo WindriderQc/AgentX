@@ -267,6 +267,51 @@ class PrimaryReadingWorkerTests(unittest.TestCase):
         receipts = [worker.read_receipt(p, manifest) for p in (objective / 'page-reviews').glob('*.json')]
         self.assertEqual(sum(len(r['result']['moments']) for r in receipts), 2)
 
+    def test_retained_v17_rejection_uses_frozen_context_and_new_objectives_exclude_quote_introductions(self):
+        from objective_sources import materialize, pages
+        import objective_attribution as attribution
+        import objective_dispositions as dispositions
+        body = REPLY + '\nOn 7 October 2026, Owner Example wrote:\n> ' + REQUEST
+        self.mail('request01', REQUEST, stamp=1000)
+        self.mail('response01', body, stamp=2000)
+        self.groups = [[p['sourceKey'] for p in self.pins]]
+        objective, manifest = self.prepare()
+        source = manifest['sources'][1]
+        src, units, _ = materialize(self.root, source, input_scope_config=manifest['config']['inputScope'])
+        page = next(pages(src, units, manifest['objectiveSha256']))
+        attribution.bind_pages(self.root, objective, manifest, src, units, [page])
+        record = worker._source_record(page, manifest)
+        legacy = {k: v for k, v in manifest.items() if k != 'primaryAnchorPolicy'}
+        old_ctx = grounding.extraction_context(record, legacy)
+        ctx = grounding.extraction_context(record, manifest)
+        spans = grounding.catalog(page['content'])
+        self.assertEqual(primary.quote_headers(spans, old_ctx), set())
+        self.assertEqual(primary.quote_headers(spans, ctx), {'q2'})
+        self.assertEqual({r['id'] for r in primary.catalog(spans, ctx)}, {'q1'})
+        header_fact = {'readingContract': primary.CONTRACT, 'retainedMoments': [fact('q2')],
+                       'cueDecisions': {'q1': {'retained': True}}, 'documentDecisions': {},
+                       'emptyAssessment': 'no-life-event', 'abstention': None, 'gaps': []}
+        self.assertTrue(wire.matches(header_fact, grounding.schema_for(page['content'], primary.CONTRACT, old_ctx)))
+        fixed_schema = grounding.schema_for(page['content'], primary.CONTRACT, ctx)
+        self.assertFalse(wire.matches(header_fact, fixed_schema))
+        correct = {**header_fact, 'retainedMoments': [fact('q1', status='reported')]}
+        self.assertTrue(wire.matches(correct, fixed_schema))
+
+        def native(payload, reply):
+            # The model claims to retain q1 but anchors its only fact on the
+            # introduction to the quote. The original review must retain its gap.
+            reply['response'] = json.dumps(header_fact)
+            return reply
+        client, calls = rejected.DispositionTests.client(self, output=native)
+        result = worker.run(self.root, objective, legacy, client, queue_id=scoped.QUEUE, dispatch_id=scoped.DISPATCH,
+                            max_pages=1, priority=['gmail:response01'], max_seconds=10, retain_rejected_pages=True)
+        self.assertEqual(result['newlyRejectedPages'], 1, {k: v for k, v in result.items() if k != 'coverage'})
+        self.assertEqual(len(calls), 1)
+        retained = dispositions.read(objective, legacy, page['pageId'])
+        self.assertIn('retained cue requires its own', retained['failure']['message'])
+        self.assertEqual(retained['validationContext'], 'frozen-source-record/v1')
+        self.assertFalse(retained['textCovered'])
+
     def test_frozen_packet_reaches_receipt_and_cannot_be_tampered_or_replayed(self):
         self.mail('message01', 'Mon déménagement est terminé.', filename='sealed.docx')
         objective, manifest = self.prepare()
