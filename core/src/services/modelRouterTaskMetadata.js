@@ -19,6 +19,7 @@ const TASK_TYPE_METADATA = Object.freeze({
   voice_persona_reader: { title: 'Voice Persona Reader', description: 'Low-latency kid reading-aid turns from the KidX Lecteur persona pack.' },
   janitor_ai: { title: 'Janitor AI', description: 'Disk janitor advisory reasoning for storage cleanup workflows.' },
   subagent_lookup: { title: 'Subagent Lookup', description: 'Read-only delegated lookups on the operator-selected inference host.' },
+  subagent_background_lookup: { title: 'Background Subagent Lookup', description: 'Bounded read-only lookups delegated while the parent continues independent work.' },
   ops_watch: { title: 'Operations Watch', description: 'Background reports on findings that monitoring rules detected; suited to a slow CPU host.' },
   mail_review: { title: 'Mail Review', description: 'Background page-by-page review of newly archived mail; nothing waits on it, suited to a slow CPU host.' },
   plant_identify: { title: 'Plant Identification', description: 'Proposes up to three species from a household plant photo; requires a vision model. The parent chooses.' },
