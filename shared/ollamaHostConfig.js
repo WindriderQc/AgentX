@@ -1,5 +1,6 @@
 'use strict';
 
+const { validDraftNumPredict } = require('./ollamaDraftOptions');
 const WILDCARD_HOSTNAMES = new Set(['0.0.0.0', '::', '[::]']);
 const RESIDENCIES = new Set(['gpu', 'cpu']);
 const LOOPBACK_HOSTNAMES = new Set(['localhost', '127.0.0.1', '::1', '[::1]']);
@@ -100,22 +101,20 @@ function normalizeRegisteredHost(raw) {
     vramMb: Number(raw.vramMb) > 0 ? Number(raw.vramMb) : 0,
     residency: RESIDENCIES.has(raw.residency) ? raw.residency : 'gpu',
     maxInflight: Number.isSafeInteger(maxInflight) && maxInflight > 0 ? maxInflight : null,
-    pinThreads: normalizePinThreads(raw.pinThreads)
+    pinThreads: normalizePinValues(raw.pinThreads, n => Number.isSafeInteger(n) && n > 0 && n <= 256),
+    pinDraftCounts: normalizePinValues(raw.pinDraftCounts, validDraftNumPredict)
   };
 }
 
-// CPU threads per pinned model, as Core's host registry publishes them.
 function modelKey(name) {
   const value = String(name || '').trim().toLowerCase();
   return value && !value.includes(':') ? `${value}:latest` : value;
 }
 
-function normalizePinThreads(raw) {
-  const threads = {};
-  for (const [model, value] of Object.entries(raw && typeof raw === 'object' ? raw : {})) {
-    if (modelKey(model) && Number.isSafeInteger(value) && value > 0 && value <= 256) threads[modelKey(model)] = value;
-  }
-  return threads;
+function normalizePinValues(raw, valid) {
+  const entries = Object.entries(raw && typeof raw === 'object' ? raw : {});
+  return Object.fromEntries(entries.filter(([model, value]) => modelKey(model) && valid(value))
+    .map(([model, value]) => [modelKey(model), value]));
 }
 
 function createOllamaHostConfig({ readDotenv = () => ({}), readFallbackHosts = () => [] } = {}) {
@@ -285,11 +284,16 @@ function createOllamaHostConfig({ readDotenv = () => ({}), readFallbackHosts = (
     return host?.residency === 'cpu' ? host.pinThreads[modelKey(model)] || 0 : 0;
   }
 
+  function getHostPinDraftNumPredict(hostUrl, model) {
+    return registeredFor(hostUrl)?.pinDraftCounts[modelKey(model)];
+  }
+
   return {
     normalizeHostUrl,
     getConfiguredHosts,
     getHostResidency,
     getHostPinThreads,
+    getHostPinDraftNumPredict,
     setRegisteredHosts,
     resolveHostVramMb,
     getHostUrls,

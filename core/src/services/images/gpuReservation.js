@@ -29,7 +29,7 @@ async function restoreSnapshots(snapshots, assertOwned) {
       }
       const remaining = () => resident.keepAlive === -1 ? -1 : Math.max(1, Math.ceil((new Date(resident.expiresAt) - Date.now()) / 1000));
       const options = { keepAlive: remaining(), contextSize: resident.contextLength,
-        numThread: await require('../pinThreadLookup').pinNumThread(host, resident.model) };
+        ...await require('../pinThreadLookup').pinRunnerOptions(host, resident.model) };
       const started = Date.now();
       let r = await warmDefaultModel(host, resident.model, options);
       if (r.status === 'ok' && options.keepAlive !== -1 && Date.now() - started > 1000) {

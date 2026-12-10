@@ -242,6 +242,21 @@ describe('Nerve Center individual pin controls', () => {
     expect(JSON.parse(options.body)).toEqual({ model: embedding.model, keepAlive: 600 });
   });
 
+  it.each([['', '3', null, 3], ['3', '0', 3, 0], ['0', '', 0, null]])(
+    'changes draft tokens from %j to %j on one pin', async (initial, next, expected, value) => {
+      const { control, listeners, fetchJson, body } = await controlHarness('.nc-pin-draft-select', {
+        model: primary.model, value: initial, modelParallelism: [{ model: embedding.model, reason: 'no_completion' }]
+      });
+      expect(body.innerHTML).toContain('Draft tokens for ' + primary.model);
+      expect(body.innerHTML).not.toContain('Draft tokens for ' + embedding.model);
+      control.value = next;
+      await listeners.change();
+      const [, options] = fetchJson.mock.calls.find(([, options]) => options);
+      expect(options.method).toBe('PATCH');
+      expect(JSON.parse(options.body)).toEqual({ model: primary.model, draftNumPredict: value, expectedDraftNumPredict: expected });
+    }
+  );
+
   it('puts a refused keep-alive back and frees the control', async () => {
     const { listeners, fetchJson, control } = await controlHarness('.nc-pref-keepalive-select', { model: embedding.model, value: '600' });
     fetchJson.mockImplementation(async (_url, options) => { if (options) throw new Error('Pins were not verified together in VRAM'); });

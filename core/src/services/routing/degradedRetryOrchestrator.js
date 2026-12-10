@@ -102,6 +102,8 @@ async function prepareCandidates({
       (pref) => hostUrlKey(pref.hostUrl) === hostUrlKey(candidate.hostUrl)
     );
     const fallbackBaseOptions = { ...(ollamaPayload.options || {}) };
+    // MTP depth belongs to the destination runner, even for a retry of the same tag.
+    delete fallbackBaseOptions.draft_num_predict;
     if (requestContext.numCtxSource === 'host_preference_pin') delete fallbackBaseOptions.num_ctx;
     const runtime = hostPreferenceService.resolvePinnedRuntimeOptions(
       preference,
@@ -167,6 +169,7 @@ async function prepareCandidates({
         qualified: crossModel ? true : candidate.artifact?.qualified,
         pinOptions: {
           ...(runtime.options.num_ctx != null && { num_ctx: runtime.options.num_ctx }),
+          ...(runtime.options.draft_num_predict != null && { draft_num_predict: runtime.options.draft_num_predict }),
           ...(runtime.keepAlive !== undefined && { keep_alive: runtime.keepAlive }),
         },
       },

@@ -6,6 +6,7 @@ const { modelsMatch } = require('../helpers/modelNameNormalization');
 const { resolveInferenceContract } = require('./inferenceContractService');
 const { resolveTargetThinkingPolicy } = require('./thinkingPolicy');
 const { enforceHostPin } = require('./hostPinGuard');
+const { draftPredictOptions } = require('./hostPinPrimitives');
 const { qualifiedToolExecution } = require('./qualifiedToolExecution');
 const { fitDialogueToContext } = require('./conversations/dialogueBudget');
 
@@ -51,8 +52,7 @@ async function prepareInferenceRuntime(request, policy, overrides = {}) {
       const entries = policy === 'generate'
         ? (preference ? deps.hostPreferenceService.getPinnedEntries(preference) : [])
         : (preference?.pinnedModels || []);
-      const pin = entries.find(entry => policy === 'generate'
-        ? entry.model === model : deps.modelsMatch(entry.model, model));
+      const pin = entries.find(entry => deps.modelsMatch(entry.model, model));
       if (pin) {
         keepAlive = pin.keepAlive ?? -1;
         const contextSize = Number(pin.contextSize);
@@ -63,6 +63,7 @@ async function prepareInferenceRuntime(request, policy, overrides = {}) {
         // A different num_thread reloads the runner, so inference reuses the pin's.
         const numThread = Number(pin.numThread);
         if (options.num_thread == null && Number.isSafeInteger(numThread) && numThread > 0) options.num_thread = numThread;
+        if (options.draft_num_predict == null) Object.assign(options, draftPredictOptions(pin));
       }
     }
   } else if (options.num_thread == null) {

@@ -2711,7 +2711,7 @@ configured value with `(server setting)`, or only `server setting` while that
 value is unknown, and a model whose metadata cannot be read shows `unknown`.
 
 One host can keep a conversation model and an embedding model resident together.
-`pinnedModels` holds an independent `{ model, keepAlive, contextSize, autoRestore, numThread }`
+`pinnedModels` holds an independent `{ model, keepAlive, contextSize, autoRestore, numThread, draftNumPredict }`
 entry for each resident. `keepAlive: -1` requests permanent residency; a positive
 `contextSize` sets the runtime context without editing the artifact's Modelfile.
 `numThread` (optional, **CPU threads** in the pin row) sets Ollama's `num_thread`
@@ -2719,6 +2719,15 @@ for the warm request and for every inference on that model, so a CPU pin leaves
 cores to the machine's other services. Memory bandwidth, not core count, limits
 CPU generation: beyond 6 to 8 threads the gain is small. Unset keeps Ollama's
 own choice.
+
+For models with speculative decoding, **Draft tokens** sets the maximum number
+of proposed tokens per step. Core sends the pin’s `draftNumPredict` as Ollama’s
+`draft_num_predict` during load, restore and routed inference for this model on
+this host. Select **Model default** to inherit the artifact and runtime defaults,
+**Off (0)** to disable drafting, or a count from 1 to 32. Changing this value
+can reload the runner. To apply it through the API, PATCH the individual pin
+with `model`, `draftNumPredict` and the previously read `expectedDraftNumPredict`.
+Use JSON `null` for the model default in either field.
 
 In the Nerve Center, adding or removing a pin and changing its keep-alive or
 auto-restore setting affects that model. Choosing a primary pin preserves the

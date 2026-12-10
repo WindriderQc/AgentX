@@ -2,7 +2,7 @@
 
 const HostPreference = require('../../models/HostPreference');
 const hostConfig = require('../../src/helpers/ollamaHostConfig');
-const { pinNumThread, watchdogProbeOptions } = require('../../src/services/pinThreadLookup');
+const { pinRunnerOptions, pinNumThread, watchdogProbeOptions } = require('../../src/services/pinThreadLookup');
 
 const HOST = 'http://cpu-thread-host:11435';
 
@@ -28,4 +28,14 @@ test('a watchdog probe keeps the resident runner options so it never reloads it'
   await expect(watchdogProbeOptions(HOST, null, null)).resolves.toEqual({ num_predict: 1 });
   await expect(watchdogProbeOptions('http://gpu:11434', 'gemma4:12b-it-qat', 114688))
     .resolves.toEqual({ num_predict: 1, num_ctx: 114688 });
+});
+
+test('restores the draft setting and sends it on a GPU watchdog probe', async () => {
+  const gpu = 'http://gpu:11434';
+  await HostPreference.create({ hostUrl: gpu, hostKey: 'gpu', pinnedModels: [
+    { model: 'example:latest', contextSize: 8192, draftNumPredict: 3 }
+  ] });
+  await expect(pinRunnerOptions(gpu, 'example')).resolves.toEqual({ draftNumPredict: 3 });
+  await expect(watchdogProbeOptions(gpu, 'example', 8192))
+    .resolves.toEqual({ num_predict: 1, num_ctx: 8192, draft_num_predict: 3 });
 });
