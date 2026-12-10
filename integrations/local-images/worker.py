@@ -5,6 +5,9 @@ child only for execution, keeps terminal execution receipts, and releases the
 entire CUDA context before Ollama restoration. It never replays a prompt.
 """
 import argparse
+import asyncio
+import base64
+from collections import deque
 import email.policy
 import email.parser
 import ipaddress
@@ -22,6 +25,109 @@ import hashlib
 import stat
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit, parse_qs
+
+try:
+    import aiohttp  # Already installed in the ComfyUI virtual environment.
+except ImportError:
+    aiohttp = None
+
+PREVIEW_CONTRACT = 'agentx.image-previews/v1'
+MAX_PREVIEW_BYTES = 64 * 1024
+JPEG_PREVIEW_HEADER = b'\x00\x00\x00\x01\x00\x00\x00\x01'
+
+
+class JobPreviews:
+    """Bounded live images on the private ComfyUI socket for one submitted job."""
+
+    def __init__(self, job_id):
+        self.job_id = job_id
+        self.frames = deque(maxlen=8)
+        self.condition = threading.Condition()
+        self.ready = threading.Event()
+        self.connected = False
+        self.closed = False
+        self.step = None
+
+    def connect(self, upstream):
+        def run():
+            try:
+                asyncio.run(self.receive(upstream))
+            except (OSError, asyncio.TimeoutError, ValueError, aiohttp.ClientError):
+                pass  # The final image has its own observation and recovery path.
+            finally:
+                self.close()
+                self.ready.set()
+
+        try:
+            threading.Thread(target=run, daemon=True).start()
+        except RuntimeError:
+            return False
+        return self.ready.wait(timeout=1) and self.connected and not self.closed
+
+    async def receive(self, upstream):
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None)) as session:
+            socket = await asyncio.wait_for(session.ws_connect(upstream + '/ws',
+                params={'clientId': self.job_id}, max_msg_size=MAX_PREVIEW_BYTES + 8), timeout=1)
+            async with socket:
+                self.connected = True
+                self.ready.set()
+                while not self.closed:
+                    try:
+                        message = await socket.receive(timeout=1)
+                    except asyncio.TimeoutError:
+                        continue
+                    if message.type == aiohttp.WSMsgType.TEXT:
+                        if not self.event(json.loads(message.data)):
+                            break
+                    elif message.type == aiohttp.WSMsgType.BINARY:
+                        self.frame(message.data)
+                    else:
+                        break
+
+    def event(self, event):
+        if not isinstance(event, dict) or not isinstance(event.get('data'), dict):
+            return True
+        data = event.get('data', {})
+        if event.get('type') == 'progress':
+            step, total = data.get('value'), data.get('max')
+            self.step = (step, total) if data.get('prompt_id') == self.job_id and data.get('node') == 'sample' \
+                and type(step) is int and type(total) is int and 1 <= step <= total <= 50 else None
+        return not (data.get('prompt_id') == self.job_id and event.get('type') in (
+            'execution_success', 'execution_error', 'execution_interrupted'))
+
+    def frame(self, message):
+        if not self.step or not message.startswith(JPEG_PREVIEW_HEADER):
+            return
+        jpeg = message[8:]
+        if len(jpeg) > MAX_PREVIEW_BYTES or not jpeg.startswith(b'\xff\xd8') or not jpeg.endswith(b'\xff\xd9'):
+            return
+        step, total = self.step
+        self.step = None
+        line = json.dumps({'jobId': self.job_id, 'step': step, 'total': total,
+            'jpeg': base64.b64encode(jpeg).decode('ascii')}).encode('ascii') + b'\n'
+        with self.condition:
+            if not self.closed and (not self.frames or step > self.frames[-1][0]):
+                self.frames.append((step, line))
+                self.condition.notify_all()
+
+    def lines(self):
+        after = 0
+        while True:
+            with self.condition:
+                self.condition.wait_for(lambda: self.closed or (self.frames and self.frames[-1][0] > after), timeout=10)
+                frames = [(step, line) for step, line in self.frames if step > after]
+                closed = self.closed
+            for after, line in frames:
+                yield line
+            if closed:
+                return
+            if not frames:
+                yield b'\n'
+
+    def close(self):
+        with self.condition:
+            self.closed = True
+            self.condition.notify_all()
 
 RESOURCE_CONTRACT = 'agentx.image-worker-resources/v1'
 TERMINAL_EVENTS = ('execution_success', 'execution_error', 'execution_interrupted')
@@ -81,6 +187,7 @@ class Worker:
         self.state.mkdir(parents=True, exist_ok=True, mode=0o700)
         self.nodes = json.loads(pathlib.Path(args.object_info).read_text())
         self.child = None
+        self.previews = None
         self.lifetime = None
         self.sample_interval = max(0, getattr(args, 'vram_sample_ms', 1000)) / 1000
         self.current_reserve = None
@@ -109,7 +216,7 @@ class Worker:
         self.child = subprocess.Popen([self.args.python, '-u', 'main.py',
             '--listen', '127.0.0.1', '--port', str(self.args.child_port),
             '--disable-auto-launch', '--disable-api-nodes', '--disable-metadata',
-            '--disable-all-custom-nodes', '--disable-dynamic-vram', '--cache-none',
+            '--disable-all-custom-nodes', '--disable-dynamic-vram', '--cache-none', '--preview-size', '192',
             '--reserve-vram', str(self.current_reserve)], cwd=self.root, env=env,
             stdout=self.log, stderr=self.log, start_new_session=True)
         deadline = time.monotonic() + 90
@@ -287,7 +394,9 @@ class Worker:
             return {k: v for k, v in receipt.items() if k != 'output'}
 
     def submit(self, data):
+        data = dict(data)
         job_id = data['prompt_id']
+        wants_previews = data.pop('agentxPreview', False) is True and data.get('client_id') == job_id
         with self.lock:
             file = self.record_path(job_id)
             # Even a dispatch whose response was lost cannot execute twice.
@@ -307,7 +416,26 @@ class Worker:
             if self.lifetime:
                 # Listed before dispatch: an uncertain prompt still shares this child's figures.
                 self.lifetime.job_ids.append(job_id)
-            return self.call('/prompt', data, timeout=90)
+            self.close_previews()
+            preview = JobPreviews(job_id) if wants_previews and aiohttp else None
+            if preview:
+                # This child is already admitted. Subscribe before submission so a fast sampler's first frame is available.
+                if preview.connect(self.upstream):
+                    self.previews = preview
+                    data['extra_data'] = {**(data.get('extra_data') or {}), 'preview_method': 'latent2rgb'}
+                else:
+                    preview.close()
+            try:
+                result = self.call('/prompt', data, timeout=90)
+            except Exception:
+                self.close_previews()
+                raise
+            return {**result, 'agentxPreview': True} if self.previews else result
+
+    def close_previews(self):
+        if self.previews:
+            self.previews.close()
+            self.previews = None
 
     def reserve_for_graph(self, graph):
         pixels = 0
@@ -333,12 +461,14 @@ class Worker:
         with self.lock:
             lifetime = self.lifetime
             if not self.running():
+                self.close_previews()
                 self.lifetime = None
                 return self.resources(lifetime, {'method': 'linux-proc-vmhwm', 'scope': 'cuda-child-process',
                     'status': 'unavailable', 'reason': 'CUDA child exited before release'}) if lifetime else {}
             queue = self.call('/queue')
             if queue.get('queue_running') or queue.get('queue_pending'):
                 raise RuntimeError('CUDA worker has unfinished work')
+            self.close_previews()
             for file in self.state.glob('execution-*.json'):
                 self.history(file.stem.removeprefix('execution-'))
             # The high-water mark must be read while this exact child still exists.
@@ -388,6 +518,20 @@ def create_handler(worker, allowed=frozenset()):
             self.end_headers()
             self.wfile.write(raw)
 
+        def stream_previews(self, previews):
+            self.close_connection = True
+            self.connection.settimeout(5)
+            try:
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/x-ndjson')
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('Connection', 'close')
+                self.end_headers()
+                for line in previews.lines():
+                    self.wfile.write(line)
+            except (BrokenPipeError, ConnectionResetError, TimeoutError):
+                pass
+
         def handle_request(self):
             # On a LAN address the bind alone no longer limits callers to Core.
             if allowed and self.client_address[0] not in allowed:
@@ -396,13 +540,20 @@ def create_handler(worker, allowed=frozenset()):
             if self.command == 'GET':
                 if route.path == '/system_stats':
                     stats = worker.call(route.path) if worker.running() else worker.stats()
-                    self.send({**stats, 'outputRemoval': {'contract': 'agentx.image-output-removal/v1'}})
+                    capabilities = {'previews': {'contract': PREVIEW_CONTRACT}} if aiohttp else {}
+                    self.send({**stats, 'outputRemoval': {'contract': 'agentx.image-output-removal/v1'}, **capabilities})
                 elif route.path == '/object_info':
                     self.send(worker.object_info())
                 elif route.path == '/queue':
                     self.send(worker.call(route.path) if worker.running() else {'queue_running': [], 'queue_pending': []})
                 elif route.path.startswith('/history/'):
                     self.send(worker.history(route.path.removeprefix('/history/')))
+                elif re.fullmatch(r'/api/jobs/[a-f0-9-]{36}/previews', route.path):
+                    previews = worker.previews
+                    if previews and route.path.split('/')[3] == previews.job_id:
+                        self.stream_previews(previews)
+                    else:
+                        self.send({'error': 'Preview unavailable'}, 404)
                 elif route.path == '/view':
                     query = parse_qs(route.query)
                     name = query.get('filename', [''])[0]

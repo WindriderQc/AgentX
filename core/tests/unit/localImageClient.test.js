@@ -4,6 +4,8 @@ const { workflow } = require('../../src/services/images/workflows');
 const { localUrl } = require('../../src/services/images/config');
 const { decode } = require('../../src/services/images/codec');
 const { PNG } = require('pngjs');
+const { Readable } = require('node:stream');
+const { Response } = require('node-fetch');
 
 test('acceptance checks installed models on a busy worker while execution still requires it free', async () => {
   const nodes = Object.fromEntries([['UNETLoader', 'unet_name', 'diffusion'], ['CLIPLoader', 'clip_name', 'encoder'], ['VAELoader', 'vae_name', 'vae']]
@@ -41,6 +43,23 @@ test('submission has an exact identity and never retries a lost response', async
   const fetcher = jest.fn().mockRejectedValue(new Error('lost'));
   await expect(createComfyClient('http://127.0.0.1:8188', fetcher).submit('id', {})).rejects.toThrow('lost');
   expect(fetcher).toHaveBeenCalledTimes(1);
+});
+test('the private preview stream keeps only ordered frames bearing the submitted identity', async () => {
+  const jpeg = Buffer.from([0xff, 0xd8, 0x01, 0xff, 0xd9]).toString('base64');
+  const frame = (jobId, step) => JSON.stringify({ jobId, step, total: 4, jpeg }) + '\n';
+  const first = frame('job', 1);
+  const fetcher = jest.fn(async url => url.endsWith('/prompt')
+    ? new Response(JSON.stringify({ prompt_id: 'job', agentxPreview: true }))
+    : new Response(Readable.from([first.slice(0, 10), first.slice(10) + frame('foreign', 2), '\n' + frame('job', 4) + frame('job', 3)]),
+      { headers: { 'Content-Type': 'application/x-ndjson' } }));
+  const client = createComfyClient('http://127.0.0.1:8188', fetcher);
+  const result = await client.submit('job', {}, { previews: true });
+  expect(result.agentxPreview).toBe(true);
+  expect(JSON.parse(fetcher.mock.calls[0][1].body)).toEqual({ prompt_id: 'job', client_id: 'job', prompt: {}, agentxPreview: true });
+  const frames = [], signal = new AbortController().signal;
+  await client.readPreviews('job', { signal, onFrame: frame => frames.push(frame) });
+  expect(frames).toEqual([{ step: 1, total: 4, jpeg }, { step: 4, total: 4, jpeg }]);
+  expect(fetcher.mock.calls[1]).toEqual(['http://127.0.0.1:8188/api/jobs/job/previews', expect.objectContaining({ signal })]);
 });
 test('terminal failure is observed before it can authorize GPU restoration', async () => {
   const fetcher = jest.fn(async () => ({ ok: true, text: async () => JSON.stringify({ test: { status: { status_str: 'error', completed: false } } }) }));

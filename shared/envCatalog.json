@@ -1835,6 +1835,17 @@
       "secret": false,
       "description": "Comma-separated read-only Core tools offered to the temporary Family/Core or personal Hermes local relay: iss_passes, weather, math. Unset or empty: no relay tools. Unknown names disable the relay toolset. This setting changes no native agent grant; reads retain server scopes, occupation checks and bounded per-turn receipts."
     },
+    "HOUSEHOLD_HERMES_ASSISTANT_NAME": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": null,
+      "category": "household",
+      "secret": false,
+      "description": "Optional assistant name recognized in direct personal Hermes model questions.",
+      "fallback": "Nestor"
+    },
     "HOUSEHOLD_HERMES_TOKEN": {
       "services": [
         "core"

@@ -4,6 +4,8 @@ const assert = require('node:assert/strict');
 const express = require('express');
 const request = require('supertest');
 const { createConversationImages, scopeFor } = require('../conversation-images');
+const livePreviews = require('../../../src/services/images/livePreviews');
+const { once } = require('node:events');
 const { storedDisplay, historyText } = require('../reply-channels');
 const packs = require('../packs');
 const id = '33333333-3333-4333-8333-333333333333';
@@ -30,6 +32,41 @@ function fixture(options = {}) {
   const app = express(); app.use(express.json()); images.register(app);
   return { service, calls, events, operations, images, complete, app };
 }
+
+test('only the owning personal conversation follows live previews, with a bounded latest frame on resume', async () => {
+  const other = { ...privateSession, sessionId: 'another-private' };
+  const f = fixture({ conversations: { getSession: async ({ sessionId }) => [family, privateSession, other].find(row => row.sessionId === sessionId) } });
+  const op = await f.service.accept({}, { conversation: scopeFor(privateSession) });
+  const previewPath = (space, session) => `/${space}/sessions/${session.sessionId}/images/${id}/previews`;
+  await request(f.app).get(previewPath('family', family)).expect(404);
+  await request(f.app).get(previewPath('private', other)).expect(404);
+  const scopedPath = previewPath('private', privateSession);
+  await request(f.app).get(scopedPath.replace('/previews', '/image')).expect(409);
+  const server = f.app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const open = () => fetch(`http://127.0.0.1:${server.address().port}${scopedPath}`, { signal: AbortSignal.timeout(3000) });
+  try {
+    const waiting = await open();
+    assert.match(waiting.headers.get('content-type'), /^text\/event-stream/);
+    const frame = { step: 1, total: 4, jpeg: '/9j/2Q==' };
+    await new Promise((resolve, reject) => livePreviews.relay(id, new AbortController().signal, async ({ onFrame }) => {
+      onFrame(frame); resolve();
+    }, reject));
+    const resumed = await open();
+    livePreviews.finish(id);
+    for (const response of [waiting, resumed]) {
+      const data = await response.text();
+      assert.equal(data, 'event: preview\ndata: ' + JSON.stringify(frame) + '\n\nevent: finished\ndata: {}\n\n');
+    }
+    op.state = 'completed';
+    assert.equal((await open()).status, 204);
+    assert.equal(f.calls.length, 1);
+  } finally {
+    livePreviews.finish(id);
+    server.close();
+    server.closeAllConnections();
+  }
+});
 test('family drawing selects bounded quick parameters once and stores a durable screen receipt', async () => {
   const { calls, events, complete, images } = fixture(), display = [draw('Two robots in a cardboard car'), draw('Another dragon')];
   await complete(display);

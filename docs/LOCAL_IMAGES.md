@@ -742,6 +742,21 @@ The image route requires completed state, restored runtime and verified archive
 bytes. Cards persist in the turn display and read the current receipt after
 resume. An interrupted connection never retries creation; a scoped operation
 list can recover an accepted request even if the turn audit was not written.
+
+Nestor's explicit drawing card reserves the requested aspect ratio when it
+opens. The frame is white or black according to the device's color scheme.
+It follows `GET .../private/sessions/:sessionId/images/:id/previews` for that
+conversation. The supervisor subscribes to the admitted job's private ComfyUI
+WebSocket before submission and enables `latent2rgb` for that prompt. It relays
+small JPEGs from the sampler. Core retains the latest frame in memory for a
+reconnection and closes the stream after the operation. The card keeps the
+last preview through archiving and replaces it after the verified PNG loads.
+
+Upgrade Core and the selected supervisors to enable the preview relay. Run
+the supervisor in the ComfyUI virtual environment, which supplies its
+WebSocket client through `aiohttp`. A missing preview capability or interrupted
+preview stream leaves the card on the ordinary receipt and final-image path.
+
 Subsequent conversation turns receive current scoped Core image states as
 reference context, so stale pending history does not become a readiness claim.
 Deleting a conversation makes its scoped routes unavailable; the shared image

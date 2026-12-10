@@ -141,16 +141,15 @@
     };
 
     // A typed request may leave the browser scrolled to its composer below
-    // this workspace. Reveal only the explicitly requested, selected picture
-    // once its pixels are ready; a late load cannot replace another selection.
+    // this workspace. Reveal the selected drawing frame as soon as it opens.
     function revealImage() {
       const card = selected, image = card?.dataset.kind === 'image' && card.querySelector('img');
-      if (!image || document.hidden) return;
+      if (document.hidden) return;
       const reveal = () => {
         if (selected === card && card.isConnected && region.classList.contains('is-active') && !document.hidden) region.scrollIntoView({ block: 'start' });
       };
-      if (image.complete && image.naturalWidth) reveal();
-      else image.addEventListener('load', reveal, { once: true });
+      if (card?.querySelector('.conversation-drawing-frame:not([hidden])') || (image?.complete && image.naturalWidth)) reveal();
+      else image?.addEventListener('load', reveal, { once: true });
     }
 
     return { board, command, revealImage, selected: () => selected, canFollow: () => pin.getAttribute('aria-pressed') !== 'true', active: () => region.classList.contains('is-active'), update(next) {
