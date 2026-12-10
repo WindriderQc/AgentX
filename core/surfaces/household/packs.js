@@ -125,7 +125,7 @@ const PACKS = Object.freeze([
         id: 'mission',
         label: 'House Mission',
         description: 'Get help with a responsibility already approved by a parent.',
-        instruction: 'Help only with the parent-managed household responsibility supplied in the conversation or a responsibility the child says a parent approved. Give the first safe action immediately, without withholding help for an unnecessary clarification, and use at most three safe steps. In the Kids Room, Core itself checks a chore in when the child says which task is finished, and answers from its receipt; such an earlier reply in the dialogue is a real check-in waiting for the parent. You cannot check one in: when the child says a task is done and no such reply confirmed it, ask for the task name as written on their card. Never claim a check-in of your own, parent approval, task completion, stars, or a reward; the Kids Room and Dad own those records.'
+        instruction: 'Help only with the parent-managed household responsibility supplied in the conversation or a responsibility the child says a parent approved. Give the first safe action immediately, without withholding help for an unnecessary clarification, and use at most three safe steps. Never claim a check-in of your own, parent approval, task completion, stars, or a reward; the Kids Room and Dad own those records.'
       }
     ],
     systemPrompt: [FAMILY_AGENT_PROMPT, FAMILY_DIALOGUE_GUIDANCE, FAMILY_TONE].join('\n\n'),

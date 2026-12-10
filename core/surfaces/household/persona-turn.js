@@ -132,7 +132,7 @@ function createPersonaTurnHandler({
         );
       }
       const localReply = await require('./persona-turn-sources').qualifyTurnSources(session, userText,
-        { env: conversationEnv, inputOnly, consult, isLlmX, attachmentIds: req.body?.attachmentIds, entry, kitchenTimer: ownerScreen ? kitchenTimer : null, ownerPages: ownerScreen ? screenPages : null, kidsRoom: access === 'child' && !requiredSession && pack.id === VOIX_FAMILY_PACK_ID ? { said: require('./kids-check-in').saidBy(req.body, userText), familyTasks, conversations, logger } : null });
+        { env: conversationEnv, inputOnly, consult, isLlmX, attachmentIds: req.body?.attachmentIds, entry, kitchenTimer: ownerScreen ? kitchenTimer : null, ownerPages: ownerScreen ? screenPages : null, choreCheckIn: { said: require('./chore-check-in').wordsFor({ access, requiredSession, pack, familyPackId: VOIX_FAMILY_PACK_ID, body: req.body, text: userText, preferences: preferences?.values }), familyTasks, conversations, logger } });
       if (req.body?.ephemeral !== undefined && req.body.ephemeral !== entry.ephemeral) {
         return fail(res, 409, 'The submitted privacy policy does not match this context.', 'CONVERSATION_PRIVACY_MISMATCH');
       }

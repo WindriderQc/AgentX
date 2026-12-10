@@ -1,13 +1,13 @@
 'use strict';
-// A child checks a Kids Room chore by voice: the words are matched to one open
-// chore in Core, the existing check-in runs, and the reply comes from its receipt.
+// A chore is checked in by voice on /kids and in Famille: the words are matched to one
+// open chore in Core, the existing check-in runs, and the reply comes from its receipt.
 const test = require('node:test');
 const assert = require('node:assert/strict');
 
 const { claimsCompletion, resolveCheckIn } = require('../../../src/domains/household/choreCheckIn');
-const { TOOL, AUTHORITY, pendingQuestion, prepareChoreCheckIn, saidBy } = require('../kids-check-in');
+const { TOOL, AUTHORITY, pendingQuestion, prepareChoreCheckIn, saidBy, wordsFor } = require('../chore-check-in');
 const { qualifyTurnSources } = require('../persona-turn-sources');
-const { packById } = require('../packs');
+const { packById, FAMILY_AGENT_PROMPT } = require('../packs');
 
 const leo = { id: 'leo', displayName: 'Léo' };
 const mia = { id: 'mia', displayName: 'Mia' };
@@ -107,14 +107,14 @@ test('one match checks the chore in through the family service and answers from 
   assert.deepEqual(calls, [{ getTurn: { sessionId: 's-1', packId: 'kidx_nestor', scopeId: 'family' } }]);
   const result = await reply('fr');
   assert.deepEqual(calls.at(-1), { profileId: 'leo', ref: '0041' });
-  assert.equal(result.text, 'C’est coché, Léo : « Vider le lave-vaisselle ». Papa va regarder.');
+  assert.equal(result.text, 'C’est coché pour Léo : « Vider le lave-vaisselle ». Papa va regarder.');
   assert.deepEqual(result.tools, { authority: AUTHORITY, status: 'observed', receipts: [{ tool: TOOL, status: 'completed',
     at: '2026-01-05T15:00:00.000Z', profileId: 'leo', ref: '0041', alreadyWaiting: false }] });
   assert.equal(result.metadata.model, 'agentx-status');
   assert.equal((await (await prepareChoreCheckIn({ said: 'I finished the dishwasher', ...fakes(), familyTasks: { listProfiles: async () => ({ profiles: [leo] }),
     room: async () => ({ room: { available: [chore('7', 'Empty the dishwasher')], waiting: [] } }),
     checkIn: async () => ({ alreadyWaiting: true, chore: { status: 'review', title: 'Empty the dishwasher' } }) } }))('en')).text,
-  '« Empty the dishwasher » is already checked, Léo. Dad will look at it.');
+  '« Empty the dishwasher » is already checked for Léo. Dad will look at it.');
 });
 
 test('a tie asks a question, checks nothing, and its candidates answer the next turn', async () => {
@@ -138,7 +138,7 @@ test('a tie asks a question, checks nothing, and its candidates answer the next 
 test('without a confirmed receipt the reply says nothing changed', async () => {
   const refused = fakes({ checkIn: async () => { throw Object.assign(new Error('This chore is not available for check-in'), { code: 'FAMILY_CHORE_NOT_OPEN' }); } });
   const failed = await (await prepareChoreCheckIn({ said: 'J’ai fini la vaisselle', ...refused }))('fr');
-  assert.equal(failed.text, 'Je n’ai pas réussi à cocher « Vider le lave-vaisselle ». Rien n’a changé. Réessaie, ou coche-la sur ta carte.');
+  assert.equal(failed.text, 'Je n’ai pas réussi à cocher « Vider le lave-vaisselle ». Rien n’a changé. Réessaie, ou coche-la dans la Kids Room.');
   assert.deepEqual(failed.tools.receipts.map(({ status, error }) => ({ status, error })), [{ status: 'failed', error: 'FAMILY_CHORE_NOT_OPEN' }]);
   // A receipt that does not show the chore in review confirms nothing either.
   const odd = fakes({ checkIn: async () => ({ chore: { status: 'queued', title: 'Vider le lave-vaisselle' } }) });
@@ -164,21 +164,42 @@ test('the child’s own words are taken only from the end of the submitted text'
   assert.equal(saidBy({}, text), '');
 });
 
-test('the turn engine offers the check-in only to a Kids Room turn', async () => {
+test('the turn engine offers the check-in only to a turn that carries the speaker’s words', async () => {
   const entry = { abort: new AbortController() };
   const base = { env: {}, inputOnly: false, consult: null, isLlmX: false, attachmentIds: [], entry, kitchenTimer: null, ownerPages: null };
   const session = { sessionId: 's-1', packId: 'kidx_nestor', scopeId: 'family', backend: 'agentx' };
-  const kidsRoom = { said: 'J’ai fini la vaisselle', ...fakes() };
-  delete kidsRoom.session; delete kidsRoom.calls;
+  const choreCheckIn = { said: 'J’ai fini la vaisselle', ...fakes() };
+  delete choreCheckIn.session; delete choreCheckIn.calls;
   assert.equal(await qualifyTurnSources(session, 'J’ai fini la vaisselle', base), null);
-  assert.equal(typeof await qualifyTurnSources(session, 'J’ai fini la vaisselle', { ...base, kidsRoom }), 'function');
-  assert.equal(await qualifyTurnSources({ ...session, ephemeral: true }, 'J’ai fini la vaisselle', { ...base, kidsRoom }), null);
-  assert.equal(await qualifyTurnSources(session, 'J’ai fini la vaisselle', { ...base, kidsRoom, attachmentIds: ['a'] }), null);
+  assert.equal(typeof await qualifyTurnSources(session, 'J’ai fini la vaisselle', { ...base, choreCheckIn }), 'function');
+  assert.equal(await qualifyTurnSources(session, 'J’ai fini la vaisselle', { ...base, choreCheckIn: { ...choreCheckIn, said: '' } }), null);
+  assert.equal(await qualifyTurnSources({ ...session, ephemeral: true }, 'J’ai fini la vaisselle', { ...base, choreCheckIn }), null);
+  assert.equal(await qualifyTurnSources(session, 'J’ai fini la vaisselle', { ...base, choreCheckIn, attachmentIds: ['a'] }), null);
 });
 
-test('the House Mission mode tells the model that only Core checks a chore in', () => {
+test('only the Kids Room page and the Famille conversation offer their words', () => {
+  const pack = packById('kidx_nestor'), familyPackId = 'kidx_nestor', said = 'J’ai fini la vaisselle';
+  const context = 'Responsabilité gérée par le parent dans Kids Room : Léo : « Ranger ta chambre ». ';
+  const words = input => wordsFor({ access: 'child', pack, familyPackId, body: {}, text: said, ...input });
+  // /kids: the words sent beside the text, never the text with its context.
+  assert.equal(words({ requiredSession: null, body: { kidsRoom: { said } }, text: context + said }), said);
+  assert.equal(words({ requiredSession: null }), '');
+  // /panel: the Famille browser conversation sends the speaker's words as its text.
+  const famille = { packId: 'kidx_nestor', modeId: 'family', scopeId: 'family', browser: true };
+  assert.equal(words({ requiredSession: famille }), said);
+  assert.equal(words({ requiredSession: famille, text: 'x'.repeat(301) }), '');
+  assert.equal(words({ requiredSession: { ...famille, browser: false } }), '');
+  // Not the owner's conversation, not the reader, and not when the parent turned household context off.
+  assert.equal(words({ requiredSession: famille, access: 'private' }), '');
+  assert.equal(words({ requiredSession: famille, pack: packById('kidx_reader') }), '');
+  assert.equal(words({ requiredSession: famille, preferences: { householdContext: false } }), '');
+  assert.equal(words({ requiredSession: null, body: { kidsRoom: { said } }, preferences: { householdContext: false } }), '');
+});
+
+test('the family prompt tells the model that only Household checks a chore in', () => {
+  assert.match(FAMILY_AGENT_PROMPT, /you cannot check in, approve, change or add a chore/);
+  assert.match(FAMILY_AGENT_PROMPT, /Household itself checks a chore in when someone plainly says which one is finished/);
+  assert.match(FAMILY_AGENT_PROMPT, /no such reply confirmed it, ask for the chore's name/);
   const mission = packById('kidx_nestor').modes.find(mode => mode.id === 'mission').instruction;
-  assert.match(mission, /Core itself checks a chore in/);
-  assert.match(mission, /You cannot check one in/);
   assert.match(mission, /Never claim a check-in of your own/);
 });

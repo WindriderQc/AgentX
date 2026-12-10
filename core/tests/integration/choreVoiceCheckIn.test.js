@@ -1,7 +1,7 @@
 'use strict';
 
-// A child checks a Kids Room chore by voice. Only inference is synthetic: the
-// HTTP mounts, the turn engine, the family service and Mongo are the real ones.
+// A chore is checked in by voice on /kids and in Famille. Only inference is synthetic:
+// the HTTP mounts, the turn engine, the family service and Mongo are the real ones.
 jest.mock('../../src/extensions/trustedRuntimeServices', () => {
   const actual = jest.requireActual('../../src/extensions/trustedRuntimeServices');
   const execute = jest.fn(async () => ({ ok: true, body: { response: 'Synthetic response' }, metadata: { model: 'synthetic' } }));
@@ -17,7 +17,7 @@ const { executeForTest } = require('../../src/extensions/trustedRuntimeServices'
 const base = '/api/voice-personas/sessions';
 const status = async ref => (await PipelineTask.findOne({ pipelineId: ref })).status;
 
-describe('Kids Room voice check-in', () => {
+describe('Chore check-in by voice', () => {
   const env = { HOUSEHOLD_FAMILY_CONVERSATION_BACKEND: 'agentx' };
   let saved, first, second, session, sequence = 0;
   const say = (said, body = {}) => request(app).post(`${base}/${session}/turns/text`)
@@ -43,7 +43,7 @@ describe('Kids Room voice check-in', () => {
     const context = 'Responsabilités gérées par le parent dans Kids Room : Sacha : « Vider le lave-vaisselle » ; Camille : « Nourrir le chat ». ';
     const said = 'Nestor, j’ai fini la vaisselle';
     const { data } = (await say(said, { text: context + said })).body;
-    expect(data.reply.text).toBe('C’est coché, Sacha : « Vider le lave-vaisselle ». Papa va regarder.');
+    expect(data.reply.text).toBe('C’est coché pour Sacha : « Vider le lave-vaisselle ». Papa va regarder.');
     expect(data.tools).toMatchObject({ authority: 'core.family-chores', status: 'observed',
       receipts: [{ tool: 'family_chore_check_in', status: 'completed', profileId: 'sample-child', ref: first[0].id, alreadyWaiting: false }] });
     expect(await status(first[0].id)).toBe('review');
@@ -53,7 +53,7 @@ describe('Kids Room voice check-in', () => {
     expect(room.waiting.map(chore => chore.id)).toEqual([first[0].id]);
     // Saying it again reports the chore already waiting instead of checking twice.
     const again = (await say(said)).body.data;
-    expect(again.reply.text).toBe('« Vider le lave-vaisselle » est déjà cochée, Sacha. Papa va regarder.');
+    expect(again.reply.text).toBe('« Vider le lave-vaisselle » est déjà cochée pour Sacha. Papa va regarder.');
     expect(again.tools.receipts[0]).toMatchObject({ status: 'completed', alreadyWaiting: true });
   });
 
@@ -64,11 +64,23 @@ describe('Kids Room voice check-in', () => {
       candidates: [{ profileId: 'sample-child', ref: first[1].id }, { profileId: 'other-child', ref: second[1].id }] });
     expect([await status(first[1].id), await status(second[1].id)]).toEqual(['queued', 'queued']);
     const answered = (await say('Camille')).body.data;
-    expect(answered.reply.text).toBe('C’est coché, Camille : « Brosser les dents ». Papa va regarder.');
+    expect(answered.reply.text).toBe('C’est coché pour Camille : « Brosser les dents ». Papa va regarder.');
     expect([await status(first[1].id), await status(second[1].id)]).toEqual(['queued', 'review']);
   });
 
-  test('the same words without the Kids Room field, or a request for help, check nothing', async () => {
+  test('the Famille conversation checks a chore in from the spoken text itself', async () => {
+    const calls = executeForTest.mock.calls.length;
+    const famille = '/api/voice-personas/family/sessions';
+    const id = (await request(app).post(famille).send({ packId: 'kidx_nestor', modeId: 'family', scopeId: 'family', backend: 'agentx' }).expect(201)).body.data.session.sessionId;
+    const { data } = (await request(app).post(`${famille}/${id}/turns/text`)
+      .send({ text: 'Sacha a brossé ses dents', channel: 'voice', turnId: 'famille-voice-1' }).expect(200)).body;
+    expect(data.reply.text).toBe('C’est coché pour Sacha : « Brosser les dents ». Papa va regarder.');
+    expect(data.tools.receipts[0]).toMatchObject({ tool: 'family_chore_check_in', status: 'completed', profileId: 'sample-child', ref: first[1].id });
+    expect(await status(first[1].id)).toBe('review');
+    expect(executeForTest.mock.calls.length).toBe(calls);
+  });
+
+  test('the same words on /kids without the page field, or a request for help, check nothing', async () => {
     const calls = executeForTest.mock.calls.length;
     const plain = (await say('J’ai nourri le chat', { kidsRoom: undefined })).body.data;
     expect(plain.tools?.receipts?.some(receipt => receipt.tool === 'family_chore_check_in') || false).toBe(false);

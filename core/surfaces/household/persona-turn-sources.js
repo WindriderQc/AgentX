@@ -6,8 +6,8 @@ const { requestsPipelineStatus } = require('./native-pipeline-policy');
 const { prepareTimerReply } = require('./personal-kitchen-timer');
 const { spokenReplyLanguage } = require('./persona-prompt');
 
-// Async only for the Kids Room check-in, which reads the board before it answers.
-async function qualifyTurnSources(session, text, { env, inputOnly, consult, isLlmX, attachmentIds, entry, kitchenTimer, ownerPages, kidsRoom }) {
+// Async only for the chore check-in, which reads the family rooms before it answers.
+async function qualifyTurnSources(session, text, { env, inputOnly, consult, isLlmX, attachmentIds, entry, kitchenTimer, ownerPages, choreCheckIn }) {
   if (protectedSourcesLocalOnly(env)) {
     const previous = session.hermesRuntime ? 'hermes' : session.agentSessionKey ? 'openclaw' : 'agentx';
     requireProtectedBackend(session.backend || previous, env);
@@ -20,9 +20,9 @@ async function qualifyTurnSources(session, text, { env, inputOnly, consult, isLl
   if (localPipeline) return () => require('./pipeline-turn-facts').statusReply(text, spokenReplyLanguage('', text), entry.abort.signal);
   if (ownerPages && !attachmentIds?.length) entry.familyPage = require('./family-pages').kidsTasksView(text, ownerPages);
   if (kitchenTimer && !attachmentIds?.length) return prepareTimerReply(text, session, entry, kitchenTimer);
-  // A child on /kids says a chore is done: Core checks it in and answers from the receipt.
-  return kidsRoom && !isLlmX && !consult && !attachmentIds?.length && session.ephemeral !== true
-    ? require('./kids-check-in').prepareChoreCheckIn({ ...kidsRoom, session }) : null;
+  // Someone on /kids or in Famille says a chore is done: Core checks it in and answers from the receipt.
+  return choreCheckIn?.said && !isLlmX && !consult && !attachmentIds?.length && session.ephemeral !== true
+    ? require('./chore-check-in').prepareChoreCheckIn({ ...choreCheckIn, session }) : null;
 }
 
 module.exports = { qualifyTurnSources };
