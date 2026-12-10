@@ -338,3 +338,23 @@ test('Family renders the curated Math Lab numbers frame but not an owner-only pa
     delete globalThis.AgentXScreenPages;
   }
 });
+
+test('Family renders the task page at the requested day in its visual board', () => {
+  const pages = require('../../../public/js/screen-pages');
+  globalThis.AgentXScreenPages = pages;
+  pages.configure([{ id: 'kids-tasks', label: 'Tâches des enfants', href: '/kid', mode: 'frame' }]);
+  try {
+    const visual = new Element('section'), text = new Element('section');
+    const screen = globalThis.DisplayBoard.createScreen({ visual, text }, { space: 'family' });
+    assert.equal(screen.add({ kind: 'page', body: 'kids-tasks day=tomorrow profileId=ignored' }), true);
+    const frame = visual.find(node => node.tagName === 'IFRAME');
+    assert.equal(frame?.src, '/kid?view=screen&from=nestor&day=tomorrow');
+    assert.equal(text.hidden, true);
+    assert.equal(screen.add({ kind: 'page', body: 'kids-tasks day=today' }), true);
+    assert.equal(frame.src, 'about:blank');
+    assert.equal(visual.find(node => node.tagName === 'IFRAME')?.src, '/kid?view=screen&from=nestor&day=today');
+  } finally {
+    pages.configure();
+    delete globalThis.AgentXScreenPages;
+  }
+});
