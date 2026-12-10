@@ -76,6 +76,38 @@ describe('built-in Household surface on Core', () => {
     }
   });
 
+  test('Personal Forge auto opens on the scene-capable engine and an explicit native session keeps its source guard', async () => {
+    const env = { HOUSEHOLD_CONVERSATION_BACKEND: 'auto', HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY: 'true',
+      HOUSEHOLD_PROTECTED_SOURCES_LOCAL_ONLY: 'false', OPENCLAW_GATEWAY_URL: 'http://127.0.0.1:1', OPENCLAW_GATEWAY_TOKEN: 'fixture' };
+    const saved = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+    Object.assign(process.env, env);
+    try {
+      const sessions = '/api/consumers/nestor/v1/llmx/sessions';
+      const sceneContext = { schemaVersion: 1, environment: { id: 'fixture-room', name: 'Test room' } };
+      const opening = { requestId: 'synthetic-personal-scene-opening', openingVersion: 1, channel: 'text', sceneContext };
+      const create = async body => (await request(app).post(sessions).send(body).expect(201)).body.data.session;
+      const nativeCalls = agentForTest.mock.calls.length, localCalls = executeForTest.mock.calls.length;
+      const native = await create({ backend: 'openclaw' });
+      expect(native.backend).toBe('openclaw');
+      const blocked = await request(app).post(sessions + '/' + native.sessionId + '/opening').send(opening).expect(409);
+      expect(blocked.body.code).toBe('HOUSEHOLD_NATIVE_SOURCE_TRANSFER_BLOCKED');
+      expect(executeForTest).toHaveBeenCalledTimes(localCalls);
+      expect(agentForTest).toHaveBeenCalledTimes(nativeCalls);
+
+      const session = await create({ language: 'fr' });
+      executeForTest.mockResolvedValueOnce({ ok: true, body: { response: 'Hello, synthetic visitor.' }, metadata: { model: 'synthetic' } });
+      await request(app).post(sessions + '/' + session.sessionId + '/opening').send(opening).expect(200);
+      expect(session).toMatchObject({ backend: 'agentx', packId: 'personal_operator', scopeId: 'personal' });
+      expect(executeForTest).toHaveBeenCalledTimes(localCalls + 1);
+      expect(agentForTest).toHaveBeenCalledTimes(nativeCalls);
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  });
+
   test('a household with local-only sources admits ordinary Personal locally before preparing native data', async () => {
     const policy = process.env.HOUSEHOLD_PROTECTED_SOURCES_LOCAL_ONLY, engine = process.env.HOUSEHOLD_PERSONAL_CONVERSATION_BACKEND;
     const workToken = process.env.PERSONAL_CONVERSATION_WORK_TOKEN;
