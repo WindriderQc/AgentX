@@ -60,6 +60,10 @@ async function journey(checkFamily){
  window.taskPhotos.activity({type:'pointerdown'});await wait(()=>child().options.length===3);
  check(child().value===''&&list().children.length===0,'photo return requires explicit profile');
  check((await state()).calls.filter(c=>c.path.startsWith('/api/family/chores')).length===beforePhotoReturn,'photo return cannot reload previous tasks');
+ choose('b');await wait(()=>list().textContent.includes('Task b tomorrow'));
+ document.body.dataset.avatarView='plein';await wait(()=>child().options.length===1&&child().value===''&&list().children.length===0);
+ document.body.dataset.avatarView='montre';await wait(()=>child().options.length===3);
+ check(child().value===''&&!list().children.length,'personal avatar return requires explicit profile');
  await control('hold=1');choose('a');await new Promise(resolve=>setTimeout(resolve,50));toggle();await wait(()=>child().value===''&&list().children.length===0);await control('release=1');await new Promise(resolve=>setTimeout(resolve,70));check(list().children.length===0&&child().value==='','close discards late response');
  const before=(await state()).calls.filter(c=>c.path.startsWith('/api/family/chores')).length;toggle();await wait(()=>child().options.length===3);check(child().value==='','reopen requires explicit profile');check((await state()).calls.filter(c=>c.path.startsWith('/api/family/chores')).length===before,'reopen cannot load previous profile');
  choose('b');await wait(()=>list().children.length===1);closeKeyboard();await wait(()=>list().children.length===0&&child().value==='');toggle();await wait(()=>child().options.length===3);
@@ -69,7 +73,7 @@ async function journey(checkFamily){
  closeKeyboard();await wait(()=>child().options.length===1);await control('profilesFail=1');toggle();await wait(()=>status().textContent.includes('profils sont indisponibles'));check(list().children.length===0&&child().value==='','profile error has no stale data');
  const familyCases = await checkFamily({ wait, check, control, state });
  const value=await state();check(value.allAPI.every(c=>c.method==='GET'),'all API requests GET only');check(value.allAPI.every(c=>/^\/api\/family\/(profiles|chores)(?:[?]|$)/.test(c.path)||/^\/api\/photos\/frame\/(?:status|next|aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\/image)$/.test(c.path)),'all API routes exclude voice/session/details');check(value.calls.every(c=>/^\/api\/family\/(profiles|chores)(?:[?]|$)/.test(c.path)),'no voice/session or details route');
- await fetch('/fixture/result',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ok:true,cases:['photo-hide-clears','photo-late-response','photo-return-empty','explicit-profile','tomorrow','out-of-order','close-late','reopen-empty','Escape','tab-return','read-error','partial','profile-error','no-mutations-or-voice',...familyCases],requestCount:value.calls.length,realDevicePermissions:0,liveModelCalls:0})});
+ await fetch('/fixture/result',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ok:true,cases:['photo-hide-clears','photo-late-response','photo-return-empty','explicit-profile','tomorrow','out-of-order','personal-avatar-hide-clears','close-late','reopen-empty','Escape','tab-return','read-error','partial','profile-error','no-mutations-or-voice',...familyCases],requestCount:value.calls.length,realDevicePermissions:0,liveModelCalls:0})});
 }
 (async()=>{
  const app=express();app.use(express.json());app.use((req,_res,next)=>{if(req.path.startsWith('/api/'))allAPI.push({method:req.method,path:req.url});if(req.path.startsWith('/api/family/'))calls.push({method:req.method,path:req.url});next();});
