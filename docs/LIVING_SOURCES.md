@@ -77,6 +77,13 @@ unverified. A different scope requires an independent read.
 The original token remains usable as provenance. This contract performs
 revalidation on read and does not copy source records to a search index.
 
+The personal task dossier also tracks new Secretary findings for its selected
+mail threads. A newly recorded finding withdraws the pending recommendation
+from My day and the spoken briefing until the dossier is read again. The saved
+citations, previous decision and accepted task retain their own history.
+Source and calendar changes are still checked against native records when a
+reviewed proposal is applied.
+
 Record pagination is independent of JSON transport pagination: recordOffset
 carries the record cursor, while the transport page position is the separate
 offset argument. Within a brief, section.pagination declares limit, offset,

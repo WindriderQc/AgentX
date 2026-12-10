@@ -54,6 +54,31 @@ async function forThreads(ids) {
   return Signal.find({ threadId: { $in: ids } }).sort({ sourceDate: -1 }).limit(100).select('-__v -fingerprint').lean();
 }
 
+// Signals are immutable under their capture key. Counting the entire selected
+// thread also catches a newly received old message outside the 100-row reader.
+async function revisions(threadIds) {
+  if (!threadIds.length) return {};
+  const rows = await Signal.aggregate([
+    { $match: { threadId: { $in: threadIds } } },
+    { $group: { _id: '$threadId', count: { $sum: 1 }, latest: { $max: '$_id' } } }
+  ]);
+  return Object.fromEntries(rows.map(row => [row._id, row.count + ':' + String(row.latest)]));
+}
+
+function revised(snapshot, current) {
+  const recorded = snapshot.signalRevisions || {};
+  // Older snapshots contain the selected immutable signals directly.
+  if (!snapshot.signalRevisions) {
+    const groups = new Map();
+    for (const row of snapshot.evidenceSignals || []) {
+      if (!groups.has(row.threadId)) groups.set(row.threadId, []);
+      groups.get(row.threadId).push(String(row._id));
+    }
+    for (const [thread, ids] of groups) recorded[thread] = ids.length + ':' + ids.sort().at(-1);
+  }
+  return (snapshot.selection?.threadIds || []).some(id => (current[id] || null) !== (recorded[id] || null));
+}
+
 async function summaries(tasks) {
   const ids = tasks.map(task => task.id);
   const rows = await Signal.aggregate([
@@ -67,4 +92,4 @@ async function summaries(tasks) {
       latestUrl: `https://mail.google.com/mail/#all/${linked.messageId}`, state: 'needs_reconciliation' } } : task;
   });
 }
-module.exports = { route, capture, linkedTasks, forThreads, summaries };
+module.exports = { route, capture, linkedTasks, forThreads, summaries, revisions, revised };

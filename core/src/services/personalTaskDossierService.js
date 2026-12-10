@@ -4,6 +4,7 @@ const Dossier = require('../../models/PersonalTaskDossier');
 const { collect, fingerprint, digest } = require('./personalTaskDossierSources');
 const { commitLaneTask } = require('./pipelineLaneTaskMutationService');
 const { reviewReason } = require('./personalTaskReview');
+const signals = require('./personalTaskEvidenceSignalService');
 const { publicTask } = require('./personalTaskView');
 const bad = (message, code = 'PERSONAL_DOSSIER_INVALID', status = 400) => Object.assign(new Error(message), { status, code });
 const tasks = () => require('./personalTaskService');
@@ -73,10 +74,11 @@ async function get(id) {
   if (!row) throw bad('Unknown dossier.', 'PERSONAL_DOSSIER_NOT_FOUND', 404);
   const task = await tasks().resolvePersonalTask(row.taskId);
   const decision = (task.personalDossierDecisions || []).find(receipt => receipt.dossierId === id);
+  const sourceRevised = !decision && signals.revised(row.snapshot, await signals.revisions(row.snapshot.selection.threadIds));
   return { id, ...row.snapshot, proposal: row.proposal, proposalHash: row.proposalHash,
     proposalSchema: require('./personalTaskDossierTool').DOSSIER_TOOL.inputSchema.properties.proposal,
     decision: decision || null,
-    stale: !decision && (task.__v || 0) !== row.taskRevision };
+    stale: !decision && ((task.__v || 0) !== row.taskRevision || sourceRevised) };
 }
 
 async function read(input, deps) {
@@ -118,7 +120,7 @@ async function decide(input, deps) {
     const readerContracts = Object.fromEntries(current.threadReads.map(read =>
       [read.threadId, read.readerContract || 'secretary.dossier-sources/v1']));
     const fresh = await collect(current.selection, task, deps, readerContracts);
-    if (fingerprint(fresh) !== row.fingerprint) throw bad('Sources or tasks changed; read the dossier again.', 'PERSONAL_DOSSIER_SOURCES_CHANGED', 409);
+    if (signals.revised(row.snapshot, fresh.signalRevisions) || fingerprint(fresh) !== row.fingerprint) throw bad('Sources or tasks changed; read the dossier again.', 'PERSONAL_DOSSIER_SOURCES_CHANGED', 409);
   }
   const proposal = row.proposal;
   const fields = {};
@@ -141,17 +143,19 @@ async function decide(input, deps) {
 
 async function summaries(tasks) {
   if (!tasks.length) return tasks;
-  tasks = await require('./personalTaskEvidenceSignalService').summaries(tasks);
+  tasks = await signals.summaries(tasks);
   const rows = await Dossier.find({ taskId: { $in: tasks.map(task => task.id) }, proposal: { $ne: null } })
-    .select('taskId taskRevision proposal proposalHash snapshot.observedAt snapshot.coverage snapshot.selection snapshot.gaps')
+    .select('taskId taskRevision proposal proposalHash snapshot.observedAt snapshot.coverage snapshot.selection snapshot.gaps snapshot.signalRevisions snapshot.evidenceSignals._id snapshot.evidenceSignals.threadId')
     .sort({ createdAt: -1 }).lean();
+  const threads = [...new Set(rows.flatMap(row => row.snapshot.selection?.threadIds || []))];
+  const current = await signals.revisions(threads);
   return tasks.map(task => {
     const row = rows.find(row => row.taskId === task.id && row.taskRevision === task.revision);
     const history = task.lastDossierDecision && rows.find(row => String(row._id) === task.lastDossierDecision.dossierId
       && row.proposalHash === task.lastDossierDecision.proposalHash);
     const summary = row => ({ id: String(row._id), proposalHash: row.proposalHash, ...row.proposal,
       observedAt: row.snapshot.observedAt, coverage: row.snapshot.coverage, selection: row.snapshot.selection, gaps: row.snapshot.gaps });
-    return { ...task, ...(row ? { dossierReview: summary(row) } : {}),
+    return { ...task, ...(row && !signals.revised(row.snapshot, current) ? { dossierReview: summary(row) } : {}),
       ...(history ? { dossierHistory: { ...summary(history), decision: task.lastDossierDecision } } : {}) };
   });
 }
