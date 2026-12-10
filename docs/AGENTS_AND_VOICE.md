@@ -900,7 +900,8 @@ all other child safety flags and the existing authorization boundaries.
 `kids-tasks` opens the read-only `/kid` page beside Nestor or Famille for
 direct questions about the children's schedule, including a request for a
 list. Core opens the page on these turns before inference, including when
-personal Hermes is in explicit-input mode. The task document reads only
+personal Hermes is in explicit-input mode. The Family menu also offers
+**Tâches des enfants**. The task document reads only
 existing profile and chore GET endpoints, asks the person to choose a profile,
 and creates no conversation or microphone stream. Closing, hiding or changing
 profile invalidates pending responses and clears the previous selection. Tomorrow

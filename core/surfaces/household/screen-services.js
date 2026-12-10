@@ -56,7 +56,6 @@ function createScreenServices({ app, env = process.env, logger, services = loadS
     const next = JSON.stringify(options);
     if (next !== signature) {
       const menu = screenDestinations(options);
-      if (menu.some(row => row.id === 'kids')) menu.push({ id: 'kids-tasks', label: 'Tâches des enfants', href: '/kid', mode: 'frame' });
       if (home && options.agentxProfile !== 'demo') {
         menu.push({ id: HOME_PANEL, label: 'Home Assistant · Maison', href: '/dad/home-assistant', mode: 'frame' });
         if (infrastructure && menu.some(row => row.id === 'ecosystem')) {
