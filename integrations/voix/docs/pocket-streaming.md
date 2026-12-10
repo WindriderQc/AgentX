@@ -60,6 +60,10 @@ more consecutive numbers separated by commas or ellipses, the relay splits
 at the written pauses and streams the groups in order. The client receives
 one continuous PCM stream.
 
+Other French lists with five or more short items separated by ellipses also
+use small groups. An utterance can include both a numeric count and a paced
+list of words. Both use the same connection to the worker.
+
 In French, a short dotted code such as `B2.7` is spoken as “bé deux point sept”
 when given alone or introduced by `code`, `identifiant` or `référence`. This
 pronunciation applies to one capital letter and one digit on each side of the

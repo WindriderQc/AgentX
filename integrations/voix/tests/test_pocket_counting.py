@@ -23,15 +23,16 @@ def test_only_paced_consecutive_french_counts_are_grouped_without_losing_text():
 @pytest.mark.asyncio
 async def test_cancellation_after_a_count_segment_prevents_the_next_request(monkeypatch):
     seen, closed = [], []
-    async def segment(text, voice, language, cancel, started):
+    cancel = CancelToken()
+    async def segment(client, text, voice, language):
         seen.append(text)
         try:
-            yield np.ones(3, dtype="<f4"), 24000, 1.0
+            yield np.ones(3, dtype="<f4"), 24000
             cancel.set()
         finally:
             closed.append(text)
-    monkeypatch.setattr(voxcpm, "_stream_segment", segment)
-    frames = voxcpm.stream("1, 2, 3, 4, 5, 6.", language="fr", cancel=CancelToken())
+    monkeypatch.setattr(voxcpm, "_worker_audio", segment)
+    frames = voxcpm.stream("1, 2, 3, 4, 5, 6.", language="fr", cancel=cancel)
     _, rate, _ = await anext(frames)
     assert rate == 24000
     with pytest.raises(asyncio.CancelledError):
@@ -41,10 +42,10 @@ async def test_cancellation_after_a_count_segment_prevents_the_next_request(monk
 
 def test_whole_file_synthesis_preserves_every_count_group_in_order(monkeypatch):
     calls = []
-    async def segment(text, voice, language, cancel, started):
+    async def segment(client, text, voice, language):
         calls.append((voice, language, text))
-        yield np.array([len(calls)], dtype="<f4"), 24000, 1.0
-    monkeypatch.setattr(voxcpm, "_stream_segment", segment)
+        yield np.array([len(calls)], dtype="<f4"), 24000
+    monkeypatch.setattr(voxcpm, "_worker_audio", segment)
     audio, rate, _ = voxcpm.synthesize("1, 2, 3, 4, 5, 6, 7, 8, 9, 10.", voice="narrator", language="fr")
     assert calls == [("narrator", "fr", text) for text in ["1, 2, 3, ", "4, 5, 6, ", "7, 8, 9, 10."]]
     assert rate == 24000
