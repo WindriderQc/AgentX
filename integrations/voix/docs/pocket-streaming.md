@@ -67,7 +67,10 @@ numeric count and a paced list of words. Both use the same worker connection.
 In French, a short dotted code such as `B2.7` is spoken as “bé deux point sept”
 when given alone or introduced by `code`, `identifiant` or `référence`. This
 pronunciation applies to one capital letter and one digit on each side of the
-dot. Version prefixes, URLs and longer identifiers retain their written form.
+dot. After an explicit code label, the relay also speaks a one- or two-digit
+whole number in full, so “Le code est A12” reaches the worker as “Le code est
+A douze”. Leading zeroes, version prefixes, URLs and longer identifiers
+retain their written form.
 
 ## Readiness and interruption
 

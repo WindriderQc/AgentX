@@ -89,7 +89,11 @@ def test_old_unmapped_voice_uses_active_default_and_unknown_provider_is_refused(
     assert client.post("/api/tts", json={"text": "Bonjour.", "tts_provider": "invented"}).status_code == 400
 
 
-def test_stream_sends_the_french_code_pronunciation_to_the_pocket_worker(pocket_only, monkeypatch):
+@pytest.mark.parametrize(("source", "spoken"), [
+    ("Le code est B2.7.", "Le code est bé deux point sept."),
+    ("Le code est A12.", "Le code est A douze."),
+])
+def test_stream_sends_the_french_code_pronunciation_to_the_pocket_worker(pocket_only, monkeypatch, source, spoken):
     import httpx
     from app.tts import voxcpm
 
@@ -108,9 +112,9 @@ def test_stream_sends_the_french_code_pronunciation_to_the_pocket_worker(pocket_
     monkeypatch.setattr(voxcpm, "settings", pocket_only)
     factory = httpx.AsyncClient
     monkeypatch.setattr(voxcpm.httpx, "AsyncClient", lambda **kw: factory(transport=httpx.MockTransport(handle), **kw))
-    response = TestClient(service.app).post("/api/tts/stream", json={"text": "Le code est B2.7.", "language": "fr"})
+    response = TestClient(service.app).post("/api/tts/stream", json={"text": source, "language": "fr"})
     assert response.status_code == 200 and json.loads(response.text.splitlines()[-1])["type"] == "done"
-    assert calls == [("Le code est bé deux point sept.", "narrator", "fr-fr")]
+    assert calls == [(spoken, "narrator", "fr-fr")]
 
 
 def test_worker_failure_never_falls_back_to_a_retired_engine(pocket_only, monkeypatch):
