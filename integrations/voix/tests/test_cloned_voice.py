@@ -18,8 +18,11 @@ def test_voxcpm_keeps_semicolon_and_comma_context_without_changing_legacy_chunks
     text = "Une courte pause suffit; prenez votre temps pour choisir la suite."
     chunker = ClauseChunker(sentence_only=True)
     assert chunker.feed("Une courte pause suffit;") == []
-    assert chunker.feed(" prenez votre temps pour choisir la suite.") == [text]
-    assert ClauseChunker().feed(text) == ["Une courte pause suffit;", "prenez votre temps pour choisir la suite."]
+    assert chunker.feed(" prenez votre temps pour choisir la suite.") == []
+    assert chunker.flush() == text
+    legacy = ClauseChunker()
+    assert legacy.feed(text) == ["Une courte pause suffit;"]
+    assert legacy.flush() == "prenez votre temps pour choisir la suite."
 
 
 def metadata():
