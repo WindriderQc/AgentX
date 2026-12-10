@@ -903,9 +903,10 @@ list. Core opens the page on these turns before inference, including when
 personal Hermes is in explicit-input mode. The Family menu also offers
 **Tâches des enfants**. The task document reads only
 existing profile and chore GET endpoints, asks the person to choose a profile,
-and creates no conversation or microphone stream. Closing, hiding or changing
-profile invalidates pending responses and clears the previous selection. Tomorrow
-uses the server's household calendar day, never the browser timezone. Partial
+and creates no conversation or microphone stream. Changing profiles clears
+previous tasks and invalidates pending reads. The embedded page clears the
+profile when the board is closed or covered by the full-screen avatar or idle
+photos. Tomorrow uses the server's household calendar day. Partial
 lists remain labelled; future recurring occurrences are not invented. This UI
 adds no new grant and is not a new server authorization boundary for existing
 Family APIs.

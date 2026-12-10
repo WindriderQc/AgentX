@@ -186,15 +186,41 @@
     return holder;
   }
 
-  // Registered pages; Family receives only its curated educational views. Rebuild
-  // the page name and focus, never taken from the model or a stored turn.
+  // Rebuild destinations from the active catalogue and the same Family page
+  // allowlist Core uses to validate reply blocks.
   function pageTarget(block, space) {
     const pages = root.AgentXScreenPages;
     const target = pages?.parse(block.body);
-    return target && (space === 'personal' || pages.FAMILY_FRAME_IDS.includes(target.page)) ? target : null;
+    return target && (space === 'personal' || pages.FAMILY_PAGE_IDS.includes(target.page)) ? target : null;
   }
 
-  function pageBody(block, target, actions, presentationId) {
+  // In Family the avatar can cover the visual board while leaving the frame
+  // mounted. Like the personal workspace, send only its presentation visibility.
+  function watchFamilyTaskFrame(frame) {
+    const doc = frame.ownerDocument;
+    const view = doc?.defaultView;
+    if (!view) return;
+    const events = new AbortController();
+    const options = { signal: events.signal };
+    const update = () => {
+      if (!frame.isConnected) return stop();
+      const visible = !doc.hidden && doc.body.dataset.avatarView !== 'plein'
+        && !doc.querySelector('.nestor-idle-photos:not([hidden])');
+      frame.contentWindow?.postMessage({ type: 'agentx.page-visibility', visible }, view.location.origin);
+    };
+    const observer = new view.MutationObserver(update);
+    const stop = () => { events.abort(); observer.disconnect(); };
+    observer.observe(doc.body, { attributes: true, attributeFilter: ['data-avatar-view'] });
+    const app = doc.getElementById('app');
+    if (app) observer.observe(app, { childList: true });
+    frame.addEventListener('load', update, options);
+    doc.addEventListener('visibilitychange', update, options);
+    view.addEventListener('nestor-idle-photos-visibility', update, options);
+    view.addEventListener('pageshow', update, options);
+    return stop;
+  }
+
+  function pageBody(block, target, actions, presentationId, space) {
     const pages = root.AgentXScreenPages;
     const href = pages.url(target);
     const holder = node('div', 'display-page-holder');
@@ -256,7 +282,9 @@
     holder.append(frame);
     holder._screenFrame = frame;
     holder._screenTarget = target;
-    holder._dispose = () => { stopTimings?.(); frame.src = 'about:blank'; };
+    const stopVisibility = space === 'family' && target.page === 'kids-tasks' && href.startsWith('/')
+      ? watchFamilyTaskFrame(frame) : null;
+    holder._dispose = () => { stopVisibility?.(); stopTimings?.(); frame.src = 'about:blank'; };
     return holder;
   }
 
@@ -285,7 +313,7 @@
     else if (block.kind === 'page') content = history
       ? root.NestorPageHistory?.create({ block, target, turn: history, onOpen })
         || node('p', 'display-block-note', 'Référence historique. Cette référence ne charge pas la page actuelle.')
-      : pageBody(block, target, actions, card.dataset.presentationId);
+      : pageBody(block, target, actions, card.dataset.presentationId, space);
     else if (block.kind === 'math') {
       // #1270: drawn from its validated formula; without the plotter the formula stays readable.
       content = root.NestorMathPlot ? root.NestorMathPlot.create(block) : node('pre', 'display-block-code', block.body);
