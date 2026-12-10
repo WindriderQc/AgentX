@@ -25,7 +25,7 @@ const express = require('express');
 const router = express.Router();
 const logger = require('../config/logger');
 const ModelRegistry = require('../models/ModelRegistry');
-const { getConfiguredHosts } = require('../src/helpers/ollamaHostConfig');
+const { getConfiguredHosts, validateHostUrl } = require('../src/helpers/ollamaHostConfig');
 const { requireTypedConfirmation } = require('../src/helpers/typedConfirmation');
 
 /** Build URL → friendly-name map from configured hosts */
@@ -278,7 +278,9 @@ router.post('/sync-hosts', async (req, res) => {
 router.get('/:name/context-info', async (req, res) => {
   try {
     const { name } = req.params;
-    const { host } = req.query;
+    const checked = validateHostUrl(req.query.host);
+    if (!checked.valid) return res.status(400).json({ status: 'error', message: checked.message });
+    const host = checked.host;
     const { getContextInfo } = require('../src/services/modelContextInfoService');
     const workload = ['interactive', 'document', 'capacity'].includes(req.query.workload)
       ? req.query.workload

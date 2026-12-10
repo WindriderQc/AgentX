@@ -188,6 +188,19 @@ describe('trusted runtime services', () => {
     expect(deps.hostPreferenceService.prepareExclusiveModel).not.toHaveBeenCalled();
   });
 
+  test('sends an advertised thinking level on its exact host and rejects unsupported effort before dispatch', async () => {
+    const getModelGenerationControls = jest.fn(async () => ({ thinkingLevels: ['low', 'high', 'xhigh'] }));
+    const deps = inferenceDeps({ getModelGenerationControls });
+    const request = { mode: 'chat', model: 'model-a', messages: [{ role: 'user', content: 'Explain.' }], think: 'xhigh' };
+    const result = await executeRoutedInference(deps, request);
+    expect(getModelGenerationControls).toHaveBeenCalledWith('http://ollama.test:11434', 'model-a', expect.any(Object));
+    expect(JSON.parse(deps.fetch.mock.calls[0][1].body).think).toBe('xhigh');
+    expect(result.metadata.thinkingPolicy).toMatchObject({ mode: 'xhigh', think: 'xhigh', source: 'explicit' });
+    await expect(executeRoutedInference(deps, { ...request, think: 'medium' }))
+      .rejects.toMatchObject({ code: 'UNSUPPORTED_THINKING_LEVEL', statusCode: 400 });
+    expect(deps.fetch).toHaveBeenCalledTimes(1);
+  });
+
   test('vision is verified on the exact routed model and images reach the same admitted request', async () => {
     const deps = inferenceDeps();
     deps.fetch.mockResolvedValueOnce(response({ body: { capabilities: ['completion', 'vision'] } }));

@@ -284,7 +284,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   }
   // Settings disclosure also reveals the engine choice after starting afresh.
   window.ConversationSettings.mount({ panel: el('conversationSettings'), toggle: el('conversationSettingsToggle'),
-    engine: backendPicker, newButton: el('conversationLockedNew'), startNew: () => el('conversationNew').click() });
+    engine: backendPicker, personalApi: family ? null : api, newButton: el('conversationLockedNew'), startNew: () => el('conversationNew').click() });
   wake.onchange = () => { conversation.setWakeWord(wake.checked); try { storage?.setItem(listeningKey, wake.checked ? 'wake' : 'open'); } catch {} describeListening(); };
   describeListening();
   picker.value = family ? 'nestor' : preferences.personaId;

@@ -348,9 +348,9 @@ async function executeRoutedInference(deps, request, options = {}) {
   let payload = buildLocalPayload(turnRequest, model, runtimeOptions, keepAlive);
   const runtime = await prepareInferenceRuntime({
     ...payload, host: hostUrl, claimed: Boolean(benchmarkClaim),
-    options: runtimeOptions, keepAlive, think: request.think,
+    options: runtimeOptions, keepAlive, think: request.think, signal: options.signal,
     dialogueHistory: options.dialogueHistory && { ...options.dialogueHistory, laneContext: roleTarget?.laneContext ?? options.dialogueHistory.laneContext },
-    ...(request.thinkingMode === 'auto' && { thinkingMode: 'auto', taskType }),
+    thinkingMode: request.thinkingMode, taskType,
     ...(options.codingCapacity && { includeArtifactIdentity: true }),
   }, request.mode === 'embed' ? 'embed' : 'extension', deps);
   ({ options: runtimeOptions, keepAlive, numCtxSource, inferenceContract } = runtime);
@@ -365,8 +365,8 @@ async function executeRoutedInference(deps, request, options = {}) {
     consumerContract, upstreamProtocol,
     ...(options.dialogueHistory && { historyMessageCount: options.dialogueHistory.count + runtime.messages.length - turnRequest.messages.length }),
     options: runtimeOptions,
-    numCtxSource,
-    inferenceContract,
+    numCtxSource, inferenceContract,
+    ...(runtime.thinkingPolicy && { thinkingPolicy: runtime.thinkingPolicy }),
     ...(taskFallback && { routing: taskFallback }),
     ...(roleTarget && { topology: roleTarget }),
     ...(options.conversationContinuity && { conversationContinuity: options.conversationContinuity })

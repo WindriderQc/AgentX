@@ -22,24 +22,27 @@
     unresolved: { label: 'Unresolved', tone: 'danger', tip: 'No runtime context was inferred. Configure or profile this model and host.' }
   };
 
-  // Cache in-memory for the session (server also caches 5 min)
+  // Bound cached metadata to the server refresh period. Share concurrent reads.
   const _cache = new Map();
 
+  const pending = new Map();
   async function fetchContextInfo(model, host) {
     if (!model) return null;
     const key = `${host || ''}::${model}`;
-    if (_cache.has(key)) return _cache.get(key);
+    const cached = _cache.get(key);
+    if (cached && cached.expires > Date.now()) return cached.info;
+    if (pending.has(key)) return pending.get(key);
     const url = `/api/models/registry/${encodeURIComponent(model)}/context-info${host ? `?host=${encodeURIComponent(host)}` : ''}`;
-    try {
+    const request = (async () => {
       const res = await fetch(url);
       if (!res.ok) return null;
       const body = await res.json();
       const info = body?.data || null;
-      if (info) _cache.set(key, info);
+      if (info) _cache.set(key, { info, expires: Date.now() + 300000 });
       return info;
-    } catch {
-      return null;
-    }
+    })().catch(() => null).finally(() => pending.delete(key));
+    pending.set(key, request);
+    return request;
   }
 
   function ensureBadge() {
@@ -102,10 +105,13 @@
    * Public API: refresh the indicator for the given model + host. Silent on
    * failure — the existing hardcoded pill value remains until next refresh.
    */
+  let currentRefresh;
   async function refresh({ model, host } = {}) {
     if (!model) return;
+    const request = Symbol();
+    currentRefresh = request;
     const info = await fetchContextInfo(model, host);
-    if (!info) return;
+    if (!info || currentRefresh !== request) return;
     applyLimit(info.num_ctx);
     applyBadge(info.source);
     applyPinnedField(info.source === 'host_preference_pin' ? info.num_ctx : null);
@@ -131,6 +137,7 @@
    * its resolved context (e.g. a "Fallback" badge) would be misleading.
    */
   function reset() {
+    currentRefresh = null;
     const badge = document.getElementById('contextSourceBadge');
     if (badge) {
       badge.textContent = '';
@@ -142,5 +149,5 @@
     window.__chatContextLimit = null;
   }
 
-  window.ChatContextIndicator = { refresh, reset, _cache };
+  window.ChatContextIndicator = { refresh, reset, fetchContextInfo, _cache };
 })();

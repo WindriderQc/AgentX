@@ -41,6 +41,7 @@ jest.mock('../../models/PromptConfig', () => ({
     find: jest.fn()
 }));
 
+jest.mock('../../src/services/modelGenerationControls', () => ({ getModelGenerationControls: jest.fn(async () => ({ thinkingLevels: ['low'] })) }));
 jest.mock('../../src/helpers/userHelpers');
 jest.mock('../../src/helpers/ollamaResponseHandler');
 jest.mock('../../src/helpers/ollamaUtils');
@@ -221,6 +222,14 @@ describe('chatService', () => {
             expect(mockFetch).toHaveBeenCalled();
             expect(calculateMessageCost).toHaveBeenCalled();
             expect(Conversation).toHaveBeenCalled(); // New conversation created
+        });
+
+        it('returns and saves the thinking setting sent for this turn', async () => {
+            const result = await handleChatRequest({ userId: 'user123', model: 'fixture', message: 'Review.', thinkingMode: 'low' });
+            expect(buildOllamaPayload.mock.calls[0][0].think).toBe('low');
+            expect(result.thinkingPolicy).toMatchObject({ think: 'low', source: 'explicit' });
+            const conversation = Conversation.mock.results.at(-1).value;
+            expect(conversation.messages.at(-1).metadata.thinkingPolicy).toEqual(result.thinkingPolicy);
         });
 
         it('honors disabled profile, history and RAG while retaining the saved transcript', async () => {

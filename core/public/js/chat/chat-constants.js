@@ -12,7 +12,7 @@ export const STORAGE_KEYS = {
 };
 
 export const DEFAULTS = {
-  settingsVersion: 8,
+  settingsVersion: 9,
   routingMode: 'standard',
   host: 'localhost',
   port: '11434',
@@ -26,12 +26,14 @@ export const DEFAULTS = {
   voiceAutoSend: false,
   ttsVoice: 'alloy',
   useRag: true,
-  think: false,
+  thinkingMode: 'auto',
+  samplingPreset: 'native',
   system: 'You are AgentX, a concise and capable local assistant. Keep answers brief and actionable.',
   options: {
     temperature: 0.7,
     top_p: 0.9,
     top_k: 64,
+    min_p: '',
     num_ctx: '',
     repeat_penalty: 1.05,
     presence_penalty: 0,

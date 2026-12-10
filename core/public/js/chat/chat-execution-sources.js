@@ -1,3 +1,4 @@
+import { syncGenerationControls } from './chat-generation-controls.js';
 import { fetchWithDeadline } from './chat-network.js';
 
 export async function appendOpenClawSource(elements, state) {
@@ -44,13 +45,7 @@ export function syncSourceControls(elements) {
   for (const key of ['topK', 'numCtx', 'repeatPenalty', 'presencePenalty', 'frequencyPenalty', 'stopSequences', 'keepAlive']) {
     if (elements[key]) elements[key].disabled = openclaw;
   }
-  for (const key of ['temperature', 'topP', 'numPredict', 'seed', 'thinkingToggle']) {
-    if (elements[key]) elements[key].disabled = agent;
-  }
-  let support = {};
-  try { support = JSON.parse(elements.modelSelect?.selectedOptions?.[0]?.dataset.parameterSupport || '{}'); } catch { /* default to unqualified */ }
-  for (const [key, control] of [['seed', 'seed'], ['topP', 'topP'], ['temperature', 'temperature'], ['thinking', 'thinkingToggle']]) {
-    if (openclaw && elements[control]) elements[control].disabled = agent || support[key] !== true;
-  }
+  if (elements.numPredict) elements.numPredict.disabled = agent;
+  syncGenerationControls(elements);
   if (openclaw && elements.routingModeSelect) elements.routingModeSelect.value = 'manual';
 }

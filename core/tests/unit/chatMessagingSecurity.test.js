@@ -18,7 +18,7 @@ describe('chat messaging browser security boundary', () => {
   });
 
   test('never discloses private reasoning unless Thinking was explicitly forced', () => {
-    const start = source.indexOf('const reasoningOptIn = elements.thinkingToggle?.checked === true;');
+    const start = source.indexOf("const reasoningOptIn = Boolean(payload.thinkingMode && !['auto', 'off'].includes(payload.thinkingMode));");
     expect(start).toBeGreaterThan(-1);
     expect(source).toContain("if (!reasoningOptIn) return; // discarded: never rendered, never persisted");
     // The disclosure is a closed <details>; the reader must open it.

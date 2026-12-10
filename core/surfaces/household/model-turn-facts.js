@@ -34,13 +34,36 @@ function requestsCurrentModel(text, assistantName) {
   return currentModelQuestionLanguage(text, assistantName) !== null;
 }
 
+function usesCoreAlias(configured) {
+  return configured === PRINCIPAL_MODEL_ALIAS || configured.startsWith('agentx-host/');
+}
+
+async function readPin(configured, routing, signal) {
+  const snapshot = await routing.getEffectiveSnapshot({ configuredOnly: true, signal });
+  signal.throwIfAborted();
+  return resolveGatewayTarget(snapshot, configured);
+}
+
 async function readConfiguredTarget(hermes, routing, signal) {
   const configured = await hermes.configuredModel(signal);
   signal.throwIfAborted();
-  if (configured !== PRINCIPAL_MODEL_ALIAS && !configured.startsWith('agentx-host/')) return configured;
-  const snapshot = await routing.getEffectiveSnapshot({ configuredOnly: true, signal });
-  signal.throwIfAborted();
-  return resolveGatewayTarget(snapshot, configured)?.model;
+  return usesCoreAlias(configured) ? (await readPin(configured, routing, signal))?.model : configured;
+}
+
+async function personalModelProfile(hermes, routing, signal, readControls) {
+  const { provider, model } = await hermes.configuredProfile(signal);
+  const profile = { provider, model, coreAlias: provider === 'custom' && usesCoreAlias(model), pin: null };
+  if (!profile.coreAlias) return profile;
+  // The native profile remains useful when the pin or its manifest is unavailable.
+  try {
+    const pin = await readPin(model, routing, signal);
+    profile.pin = { model: pin.model, context: pin.contextSize, defaultThink: null };
+    const controls = await readControls(pin.hostUrl, pin.model, { signal });
+    profile.pin.defaultThink = controls.defaultThink;
+    profile.pin.thinkingValues = controls.thinkingValues;
+    profile.pin.samplingDefaults = controls.samplingDefaults;
+  } catch { /* Keep each verified field; do not substitute another target. */ }
+  return profile;
 }
 
 async function modelReply(text, language, signal, hermes, routing, assistantName) {
@@ -83,4 +106,4 @@ async function modelReply(text, language, signal, hermes, routing, assistantName
   };
 }
 
-module.exports = { requestsCurrentModel, modelReply };
+module.exports = { requestsCurrentModel, modelReply, personalModelProfile };

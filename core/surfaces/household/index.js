@@ -271,6 +271,11 @@ function register(api) {
     interceptTranscript: (req, result) => ownerUnlock.intercept(req, result, { tokenHash: req.familyDevice?.tokenHash }) });
 
   personas.use(standardJsonParser);
+  personas.get('/private/hermes-profile', async (_req, res) => {
+    res.set('Cache-Control', 'no-store');
+    try { return envelope(res, await executeConversation.personalModelProfile(AbortSignal.timeout(5000))); }
+    catch { return fail(res, 503, 'Le profil Hermes est indisponible.', 'HERMES_PROFILE_UNAVAILABLE'); }
+  });
   personas.get('/private/agents', async (_req, res) => {
     try { const catalog = !protectedSourcesLocalOnly(conversationEnv) && configuredOpenClaw(conversationEnv) ? await nestorClient({ operation: 'agents' }) : { agents: [] };
       return envelope(res, { ...catalog, agents: catalog.agents.filter(agent => !agent.internal) }); }

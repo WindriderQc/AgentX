@@ -582,11 +582,11 @@ class UnifiedModels {
             tr.querySelector('.action-start')?.addEventListener('click', (e) => { e.stopPropagation(); this.manager?.startModel(model); });
             tr.querySelector('.action-stop')?.addEventListener('click', (e) => { e.stopPropagation(); this.manager?.stopModel(model); });
             tr.querySelector('.action-test')?.addEventListener('click', (e) => { e.stopPropagation(); this.manager?.testModel(model); });
-            tr.querySelector('.action-config')?.addEventListener('click', (e) => { e.stopPropagation(); if (window.modelExecutionConfig) window.modelExecutionConfig.open(model.name); });
+            tr.querySelector('.action-config')?.addEventListener('click', (e) => { e.stopPropagation(); if (window.modelExecutionConfig) window.modelExecutionConfig.open(model.name, model.source?.url || model.deployment?.ollamaHost); });
 
             tr.querySelector('.context-cell')?.addEventListener('click', (e) => {
                 e.stopPropagation();
-                if (window.modelExecutionConfig) window.modelExecutionConfig.open(model.name);
+                if (window.modelExecutionConfig) window.modelExecutionConfig.open(model.name, model.source?.url || model.deployment?.ollamaHost);
             });
 
             this.tableBodyEl.appendChild(tr);
@@ -743,7 +743,7 @@ class UnifiedModels {
         // Inline handlers are blocked by the CSP (script-src-attr 'none').
         body.querySelector('.detail-action-chat')?.addEventListener('click', () => startChat(model));
         body.querySelectorAll('.detail-action-config').forEach(button => button.addEventListener('click', () => {
-            if (window.modelExecutionConfig) window.modelExecutionConfig.open(model.name);
+            if (window.modelExecutionConfig) window.modelExecutionConfig.open(model.name, model.source?.url || model.deployment?.ollamaHost);
         }));
         this.detailReturnFocus = document.activeElement;
         drawer.classList.add('open');

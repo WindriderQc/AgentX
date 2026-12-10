@@ -290,7 +290,7 @@ async function handleChat(req, res, { runtimeServices, logger, client, body: pay
       max_completion_tokens: body.max_completion_tokens,
       response_format: body.response_format,
       reasoning_effort: body.reasoning_effort,
-      ...(toolExecution ? { think: toolExecution.think } : body.reasoning_effort === 'none' ? { think: false } : {}),
+      think: toolExecution?.think ?? (body.reasoning_effort === 'none' ? false : body.reasoning_effort),
       stop: body.stop,
       seed: body.seed,
       presence_penalty: body.presence_penalty,
@@ -318,6 +318,9 @@ async function handleChat(req, res, { runtimeServices, logger, client, body: pay
       } else await settleCoding(result.ok ? 'completed' : 'refused');
     }
     applyRoutingHeaders(res, result.metadata);
+    const policy = result.metadata?.thinkingPolicy;
+    if (policy?.source) res.set('X-AgentX-Thinking-Source', policy.source);
+    if (policy?.think !== undefined) res.set('X-AgentX-Think', String(policy.think));
     const resolvedModel = String(result.metadata?.model || '').trim();
     res.set('X-AgentX-Fallback-Used', resolvedModel ? String(resolvedModel !== model) : 'unknown');
     res.set('X-AgentX-Resolved-Provider', String(result.metadata?.provider || 'unknown'));

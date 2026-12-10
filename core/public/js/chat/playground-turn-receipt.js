@@ -35,8 +35,10 @@ export function trackPlaygroundRequest({ payload, voice, streaming }, now = () =
       };
       const metrics = Object.fromEntries(Object.entries(timings).filter(([,value]) => measured(value)));
       const served = openClawServedRoute(data, payload.model) || route;
+      const policy = data?.thinkingPolicy;
       publish({ turnId, channel: voice ? 'voice' : 'text', status: data?.partial ? 'interrupted' : status, settings, metrics,
         model: served?.model, host: served?.host, ...(data?.numCtx && { effectiveContext: data.numCtx }),
+        ...(policy && { effectiveThinking: policy.think ?? 'Model default', thinkingSource: policy.source }),
         ...(perf.promptCacheVerdict && { cache: perf.promptCacheVerdict }),
         ...(typeof data?.ragUsed === 'boolean' && { ragUsed: data.ragUsed }),
         ...(data?.execution?.mode === 'agent' && { toolsStatus: 'Managed by agent (individual calls unavailable)' }) });

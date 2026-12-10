@@ -153,6 +153,11 @@ function createConversationExecutor({ agentClient, inference, routing, consumerC
     }
   };
   Object.defineProperty(execute, 'familyPrimaryConfigured', { value: env.HOUSEHOLD_CONVERSATION_RELAY_ENABLED === 'true' && typeof inference?.conversation === 'function' });
+  execute.personalModelProfile = signal => {
+    requireProtectedBackend('hermes', env);
+    return require('./model-turn-facts').personalModelProfile(hermes, routing, signal,
+      require('../../src/services/modelGenerationControls').getModelGenerationControls);
+  };
   execute.reconcile = session => env.HOUSEHOLD_CONVERSATION_RELAY_ENABLED === 'true' && session.backend === 'hermes'
     ? hermes.reconcile?.(session) : null;
   return execute;

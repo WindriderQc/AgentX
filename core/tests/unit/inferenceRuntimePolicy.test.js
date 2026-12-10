@@ -89,6 +89,10 @@ describe('caller runtime compatibility', () => {
       expect(deps.resolveInferenceContract).toHaveBeenCalledWith(expect.any(Object), { includeArtifactIdentity: true });
       expect(result.options).toMatchObject({ top_p: 0.9, top_k: 40, repeat_penalty: 1.1 });
       expect(result.think).toBe(false);
+      expect(result.thinkingPolicy.source).toBe('qualified_tool_profile');
+      await expect(prepareInferenceRuntime({ model: 'example:latest', host: 'http://ollama.test:11435',
+        tools: [{}], thinkingMode: 'high' }, policy, deps))
+        .rejects.toMatchObject({ code: 'TOOL_EXECUTION_PROFILE_MISMATCH', statusCode: 409 });
     }
   });
 
