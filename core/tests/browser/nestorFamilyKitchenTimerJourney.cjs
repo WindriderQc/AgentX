@@ -66,6 +66,7 @@ const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8')
         const response = await fetch(url, { ...options, headers: { ...(options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }), ...options.headers } });
         const body = await response.json();
         if (!response.ok) throw Error(body.message || 'Fixture request failed');
+        if (url === '/api/family/kitchen-timer') window.timerRead = body.data;
         return body.data;
       };
       try {
@@ -226,6 +227,19 @@ const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8')
   await page.clock.fastForward(6_000);
   assert.equal(await page.evaluate(() => window.alarmScheduled), false);
   assert.deepEqual(claims, ['family']);
+  now += 61_000;
+  await page.clock.fastForward(61_000);
+  await panel.waitFor({ state: 'hidden', timeout: 4000 });
+  await page.reload();
+  await ready(page);
+  await page.waitForFunction(() => window.timerRead);
+  const expired = await page.evaluate(() => window.timerRead);
+  assert.equal(expired.id, persistedId);
+  assert.equal(expired.state, 'finished');
+  assert.equal(expired.alertClaimed, true);
+  assert.equal(await panel.isVisible(), false);
+  assert.equal(await page.evaluate(() => window.alarmScheduled), false);
+  assert.deepEqual(claims, ['family']);
   await typed('Peux-tu mettre une minuterie de 30 secondes?');
   await page.getByText(/C’est parti\./).waitFor();
   await typed('Annule la minuterie.');
@@ -288,9 +302,26 @@ const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8')
   await owner.evaluate(() => window.finishReply());
   await ownerListening.waitFor();
   assert.deepEqual(claims, ['family', 'personal']);
-  await owner.close();
+  const noListener = await timer.perform({ action: 'start', seconds: 1 },
+    { requestId: 'fixture-expired-without-listener', surface: 'personal' });
+  now = noListener.timer.endsAt + 61_000;
+  for (const [view, card] of [[page, panel], [owner, ownerTimer]]) {
+    await view.reload();
+    await ready(view);
+    await view.waitForFunction(() => window.timerRead);
+    const late = await view.evaluate(() => window.timerRead);
+    assert.equal(late.id, noListener.timer.id);
+    assert.equal(late.state, 'finished');
+    assert.equal(late.alertClaimed, false);
+    assert.equal(await card.isVisible(), false);
+    assert.equal(await view.evaluate(() => window.alarmScheduled), false);
+  }
+  assert.deepEqual(claims, ['family', 'personal']);
   await typed('Mets une minuterie de 5 minutes.');
   await panel.waitFor({ state: 'visible' });
+  await owner.clock.fastForward(6_000);
+  await ownerTimer.waitFor({ state: 'visible' });
+  await owner.close();
   const visual = await context.newPage();
   visual.on('pageerror', error => errors.push(error.message));
   await visual.goto(origin + '/panel?avatar=1');

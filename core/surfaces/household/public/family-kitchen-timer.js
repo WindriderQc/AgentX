@@ -2,6 +2,7 @@
 (function () {
   'use strict';
   const ROOT = '/api/family/kitchen-timer';
+  const ALERT_WINDOW_MS = 60_000;
   function mount({ host, api, getLanguage, surface = 'family' }) {
     const panel = document.createElement('aside');
     panel.className = 'family-kitchen-timer';
@@ -61,7 +62,7 @@
       const priority = timer.alertPriority;
       if (priority && priority.surface !== surface && timer.serverNow < priority.until) return;
       if (alerting || !ready() || document.hidden || timer.alertClaimed
-        || timer.serverNow - timer.endsAt > 60_000 || lastAlertAttempt === timer.id) return;
+        || timer.serverNow - timer.endsAt > ALERT_WINDOW_MS || lastAlertAttempt === timer.id) return;
       alerting = true;
       const id = timer.id;
       try {
@@ -73,11 +74,12 @@
     }
     function draw() {
       if (!timer || timer.state === 'idle') { panel.hidden = true; return; }
-      const finished = timer.state === 'finished', expired = estimatedNow() >= timer.endsAt;
+      const now = estimatedNow(), finished = timer.state === 'finished', expired = now >= timer.endsAt;
+      if (finished && now - timer.endsAt > ALERT_WINDOW_MS) { panel.hidden = true; return; }
       const en = english();
       panel.hidden = false;
       label.textContent = en ? 'Kitchen timer' : 'Minuterie';
-      const remainingMs = Math.max(0, timer.endsAt - estimatedNow());
+      const remainingMs = Math.max(0, timer.endsAt - now);
       const left = Math.ceil(remainingMs / 1000);
       const percent = Math.min(100, remainingMs / (timer.durationSeconds * 10));
       panel.style.setProperty('--timer-remaining', Number.isFinite(percent) ? percent.toFixed(2) + '%' : '0%');
