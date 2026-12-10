@@ -110,6 +110,11 @@
     }).filter(Boolean);
   }
 
+  /** True when a Nestor turn carries Core's receipt of a chore checked in by voice. */
+  function checkedIn(tools) {
+    return Boolean(tools?.receipts?.some(receipt => receipt.tool === 'family_chore_check_in' && receipt.status === 'completed'));
+  }
+
   function mount({ host, api, esc, toast, profiles, language = 'fr', frequency, today = () => new Date().toLocaleDateString('en-CA') }) {
     const rooms = new Map(), errors = new Map(), drawn = new Map();
     let plants = [], sounds = false, saving = 0;
@@ -155,5 +160,5 @@
     return { ready, refresh, missions: () => missions(profiles, rooms), available: () => rooms.size > 0, stop: () => root.clearInterval?.(timer) };
   }
 
-  root.KidsBoard = { mount, stats, ideas, jokeFor, cardHtml, missions, thirstyPlants };
+  root.KidsBoard = { mount, stats, ideas, jokeFor, cardHtml, missions, thirstyPlants, checkedIn };
 })(typeof window === 'undefined' ? globalThis : window);

@@ -133,7 +133,7 @@ async function choreSummary(familyTasks, { logger } = {}) {
     const rooms = await readChoreRooms(familyTasks, MAX_PROFILES);
     if (!rooms.length) return '';
     const lines = rooms.map(({ profile, room }) => profileLine(profile, room));
-    return ['Kids Room routines (read-only; the child checks in on the Kids Room page and Dad approves; you cannot check in, approve or change them):',
+    return ['Kids Room routines (read-only; a chore is checked in on the Kids Room page or by Household when someone says it is finished, and Dad approves; you cannot check in, approve or change them):',
       ...lines].join('\n').slice(0, MAX_CHARACTERS);
   } catch (error) {
     logger?.warn?.('Family chore summary unavailable', { error: error.message });
