@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from contextlib import suppress
+from contextlib import aclosing, suppress
 from functools import lru_cache
 import json
 import ssl
@@ -19,6 +19,7 @@ import certifi
 import numpy as np
 
 from app.config import settings
+from app.tts.pocket_phrasing import pocket_phrases
 
 
 SAMPLE_RATES = (16000, 22050, 24000, 44100, 48000)
@@ -91,12 +92,32 @@ class Decoder:
         return None
 
 
+async def _worker_audio(client, phrase, voice, language):
+    decoder = Decoder(voice)
+    request_id = uuid4().hex
+    try:
+        async with client.stream("POST", _url() + "/v1/stream", json={
+            "id": request_id, "text": phrase, "voice": voice, "language": language,
+        }) as response:
+            response.raise_for_status()
+            async for line in response.aiter_lines():
+                samples = decoder.accept(json.loads(line))
+                if samples is not None:
+                    yield samples, decoder.rate
+        if not decoder.done:
+            raise RuntimeError("Pocket TTS stream ended before completion")
+    finally:
+        if not decoder.done:
+            # Also release a job queued before the worker sends its first frame.
+            with suppress(httpx.HTTPError):
+                await client.delete(_url() + "/v1/requests/" + request_id, timeout=1)
+
+
 async def stream(text: str, *, voice: str | None = None, language=None, cancel=None):
     selected_voice = voice or settings.voxcpm_voice
-    decoder = Decoder(selected_voice)
-    request_id = uuid4().hex
     started = time.perf_counter()
     owner = asyncio.current_task()
+    rate = None
 
     async def watch_cancel():
         while not cancel.is_set():
@@ -107,23 +128,17 @@ async def stream(text: str, *, voice: str | None = None, language=None, cancel=N
     try:
         async with httpx.AsyncClient(timeout=settings.voxcpm_timeout_seconds, trust_env=False,
                                      verify=_tls_context()) as client:
-            try:
-                async with client.stream("POST", _url() + "/v1/stream", json={
-                    "id": request_id, "text": text, "voice": selected_voice, "language": language,
-                }) as response:
-                    response.raise_for_status()
-                    async for line in response.aiter_lines():
-                        samples = decoder.accept(json.loads(line))
-                        if samples is not None:
-                            yield samples, decoder.rate, (time.perf_counter() - started) * 1000
-                if not decoder.done:
-                    raise RuntimeError("Pocket TTS stream ended before completion")
-            finally:
-                if not decoder.done:
-                    # An explicit cancellation also covers queued requests and a
-                    # worker blocked before its next socket write.
-                    with suppress(httpx.HTTPError):
-                        await client.delete(_url() + "/v1/requests/" + request_id, timeout=1)
+            base_language = str(language or "").lower().replace("_", "-").split("-", 1)[0]
+            phrases = pocket_phrases(text) if base_language == "fr" else [text]
+            for phrase in phrases:
+                if cancel is not None and cancel.is_set():
+                    raise asyncio.CancelledError()
+                async with aclosing(_worker_audio(client, phrase, selected_voice, language)) as audio:
+                    async for samples, sample_rate in audio:
+                        if rate is not None and sample_rate != rate:
+                            raise ValueError("Pocket sample rate changed during the utterance")
+                        rate = sample_rate
+                        yield samples, rate, (time.perf_counter() - started) * 1000
     finally:
         if watcher is not None:
             watcher.cancel()
