@@ -924,3 +924,88 @@ describe('a Benchmark workload on a pinned host it only shares (#901)', () => {
     await judge('other-judge').expect(200);
   });
 });
+
+// #1719: pre-dispatch identity guard. Uses the existing HTTP/executor fixtures.
+describe('guarded subagent_background_lookup', () => {
+  const app = express();
+  app.use(express.json());
+  app.use('/api', apiRoutes);
+  const hostUrl = 'http://primary:11434';
+  const model = 'test-model';
+  const taskType = 'subagent_background_lookup';
+  const pin = { hostUrl, pinnedModels: [{ model, contextSize: 4096, keepAlive: -1, autoRestore: true }] };
+  const input = () => ({ taskType, prompt: 'hello', options: { num_predict: 64, temperature: 0 }, stream: false,
+    allowCrossModelFallback: false,
+    backgroundLookupExpectation: { version: 1, hostKey: 'primary', hostUrl, model, contextSize: 4096 } });
+  const upstream = () => fetch.mock.calls.filter(([url]) => /\/api\/(chat|generate)$/.test(String(url)));
+  const send = body => request(app).post('/api/inference/generate').send(body);
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    hostGate._resetForTests();
+    delete process.env.REQUIRE_PROFILED_MODELS;
+    getModelForTask.mockReturnValue({ model, host: 'primary', url: hostUrl });
+    getAdvisoryModelForTask.mockResolvedValue({ model, host: 'primary', url: hostUrl, source: 'configured_host' });
+    hostPreferenceService.getByHost.mockResolvedValue(pin);
+    mockOllamaOk();
+  });
+  afterEach(() => { hostPreferenceService.getByHost.mockResolvedValue(null); });
+
+  test('requires a guard before selecting any route', async () => {
+    const body = input();
+    delete body.backgroundLookupExpectation;
+    const result = await send(body).expect(400);
+    expect(result.body.code).toBe('BACKGROUND_LOOKUP_EXPECTATION_REQUIRED');
+    expect(getAdvisoryModelForTask).not.toHaveBeenCalled();
+    expect(upstream()).toHaveLength(0);
+  });
+  test.each([{ execution: { source: 'openclaw', mode: 'agent', agentId: 'main' } },
+    { model: 'other-model' }, { host: 'primary' }, { allowCrossModelFallback: true }])
+  ('refuses an explicit override before dispatch: %j', async extra => {
+    const result = await send({ ...input(), ...extra }).expect(400);
+    expect(result.body.code).toBe('BACKGROUND_LOOKUP_OVERRIDE_FORBIDDEN');
+    expect(getAdvisoryModelForTask).not.toHaveBeenCalled();
+    expect(upstream()).toHaveLength(0);
+  });
+  test('a changed route cannot dispatch to the principal after preflight', async () => {
+    getAdvisoryModelForTask.mockResolvedValueOnce({ model: 'big', host: 'secondary', url: 'http://secondary:11434', source: 'configured_host' });
+    const result = await send(input()).expect(409);
+    expect(result.body.code).toBe('BACKGROUND_LOOKUP_ROUTE_MISMATCH');
+    expect(result.headers['x-agentx-route-outcome']).toBe('background_lookup_guard_rejected');
+    expect(upstream()).toHaveLength(0);
+    expect(require('../../src/services/inferenceAdmissionService').beginInferenceAdmission).not.toHaveBeenCalled();
+  });
+  test('an absent pin is refused before generation', async () => {
+    hostPreferenceService.getByHost.mockResolvedValue(null);
+    const result = await send(input()).expect(409);
+    expect(result.body.code).toBe('BACKGROUND_LOOKUP_CONTEXT_MISMATCH');
+    expect(upstream()).toHaveLength(0);
+  });
+  test('a changed pin cannot dispatch', async () => {
+    hostPreferenceService.getByHost.mockResolvedValue({ hostUrl, pinnedModels: [{ model, contextSize: 8192, keepAlive: -1 }] });
+    const result = await send(input()).expect(409);
+    expect(result.body.code).toBe('BACKGROUND_LOOKUP_CONTEXT_MISMATCH');
+    expect(upstream()).toHaveLength(0);
+  });
+  test('the exact fixed target and pin dispatch once with a guard receipt', async () => {
+    const result = await send(input()).expect(200);
+    expect(result.headers['x-agentx-background-lookup-guard']).toBe('1');
+    expect(result.headers['x-routed-host']).toBe(hostUrl);
+    expect(result.headers['x-resolved-model']).toBe(model);
+    expect(result.headers['x-agentx-context-window']).toBe('4096');
+    expect(upstream()).toHaveLength(1);
+    const [url, opts] = upstream()[0];
+    expect(url).toBe(`${hostUrl}/api/generate`);
+    expect(JSON.parse(opts.body).options).toMatchObject({ num_ctx: 4096, num_predict: 64 });
+    expect(fallbackAfterRefusal).not.toHaveBeenCalled();
+  });
+  test('native admission refusal never invokes the task fallback ladder', async () => {
+    const { beginInferenceAdmission } = require('../../src/services/inferenceAdmissionService');
+    beginInferenceAdmission.mockRejectedValueOnce(Object.assign(new Error('Native recovery required'), {
+      code: 'RUNTIME_INFERENCE_ADMISSION_DENIED', statusCode: 503
+    }));
+    await send(input()).expect(503);
+    expect(upstream()).toHaveLength(0);
+    expect(fallbackAfterRefusal).not.toHaveBeenCalled();
+  });
+});
