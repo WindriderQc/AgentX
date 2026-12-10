@@ -2,7 +2,7 @@
 import re
 
 from app.tts.pocket_counting import counting_segments
-from app.tts.pocket_identifiers import pronounce_dotted_codes
+from app.tts.pocket_identifiers import pronounce_codes
 
 
 # A decimal point or an identifier is not a pause. Require a space or the end
@@ -57,5 +57,5 @@ def speech_phrases(text: str, language: str | None = None) -> list[str]:
         return [text]
     # Resolve code labels in the full utterance, then preserve the qualified
     # count groups when splitting any remaining explicitly paced list.
-    spoken = pronounce_dotted_codes(text, base_language)
+    spoken = pronounce_codes(text, base_language)
     return [phrase for group in counting_segments(spoken, base_language) for phrase in pocket_phrases(group)]
