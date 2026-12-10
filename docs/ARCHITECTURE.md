@@ -252,6 +252,20 @@ both interval fields.
   plants waiting on that child and links to Ma jungle with the child
   selected. The page has no child picker; its five ways of helping are the
   `kidx_nestor` pack modes.
+- A child checks a chore on that board by voice. The page sends the child's
+  own words beside each Nestor turn (`kidsRoom.said`). Before any model runs,
+  Core (`kids-check-in.js`, `domains/household/choreCheckIn.js`) looks for
+  plain words of completion and compares them with the open chores: a spoken
+  name keeps that child's chores, the chore sharing the most title words
+  wins, and a title said in full beats a title said in part. One match goes
+  through the ordinary check-in, so the chore waits for the parent as if the
+  box had been touched; the reply is a fixed sentence written from that
+  receipt (`family_chore_check_in`, authority `core.family-chores`) and the
+  page refreshes the board. A tie asks which child or which chore; the
+  candidates stay on that turn's receipt and the next answer must settle on
+  one of them. A question, a negation, an intention or words that match no
+  chore stay with the conversation, whose model cannot check anything in.
+  The Famille conversation on `/panel` does not check chores in.
 - Ma jungle (`/kids/plants`, `plants-kids.js`, open to pinned family devices)
   shows the published plants, or offers to propose one before the first is
   published. The gallery puts the plants waiting on the selected child
@@ -425,8 +439,9 @@ idea:<id>`, so a retry reuses it), later, or rejected. Nestor's
 child, frequency and stars on the card, and the promotion creates one family
 chore (`source: planning-idea`, `sourceKey: idea:<id>`, so a retry returns the
 same chore). The family agent never creates or proposes chores. A family conversation
-also receives a read-only summary of the Kids Room routines; it cannot check
-in, approve or reach personal tasks.
+also receives a read-only summary of the Kids Room routines; its model cannot
+check in, approve or reach personal tasks. Only the Kids Room page's own turns
+check a chore in, deterministically in Core (see the Kids Room board above).
 
 ### Conversations
 
