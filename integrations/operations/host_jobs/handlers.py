@@ -81,6 +81,8 @@ def metrics(job, receipt, stdout):
         if value.get("state") == "completed" and value.get("mode") == "simulate":
             result = {key: value.get("metrics", {}).get(key) for key in
                       ("simulationOnly", "pendingPackages", "selectedPackages", "excludedPackages", "indexesFresh", "withinWindow", "verified")}
+            if type(value.get("indexValidUntilSeconds")) is int:
+                result["indexValidUntilSeconds"] = value["indexValidUntilSeconds"]
     elif job["kind"] == "apt-patch-observation":
         if value.get("contract") != "agentx.apt-observation/v1" or value.get("requestId") != receipt.stem:
             raise JobError("INVALID_PATCH_OBSERVATION", "The package observation does not match this request.")

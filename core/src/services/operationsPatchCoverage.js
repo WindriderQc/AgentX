@@ -28,7 +28,8 @@ function projectPatchHosts(input) {
         heldPackages: count(metrics.heldPackages), confirmedUpgrades: count(metrics.confirmedUpgrades),
         logTailOnly: boolean(metrics.logTailOnly), rebootMarker: boolean(metrics.rebootMarker)},
       plan: plan && planned?.simulationOnly === true && planned.verified === true
-        ? {...plan, excludedPackages: count(planned.excludedPackages), indexesFresh: boolean(planned.indexesFresh)} : null};
+        ? {...plan, excludedPackages: count(planned.excludedPackages), indexesFresh: boolean(planned.indexesFresh),
+            indexValidUntilSeconds: count(planned.indexValidUntilSeconds)} : null};
   }).filter(Boolean);
 }
 
@@ -48,7 +49,8 @@ function patchCoverage(hosts, available, now) {
         observation.pendingPackages !== null) {
       state = observation.pendingPackages > 0 ? 'pending' : 'current';
     }
-    return {...host, state, planCurrent: !!(available && host.plan?.indexesFresh === true && fresh(host.plan.observedAt) &&
+    return {...host, state, planCurrent: !!(available && host.plan?.indexesFresh === true && host.plan.indexValidUntilSeconds !== null &&
+      now <= host.plan.indexValidUntilSeconds * 1000 && fresh(host.plan.observedAt) &&
       (!host.unavailableAt || Date.parse(host.unavailableAt) < Date.parse(host.plan.observedAt)))};
   });
   return {available, total: rows.length, known: rows.filter(row => row.state !== 'unknown').length, rows};

@@ -129,7 +129,8 @@
     const number = n => n == null ? 'Inconnu' : count(n);
     const date = t => t ? when(t, true) : 'Inconnue';
     const selected = rows.filter(row => filter === 'all' || row.state === filter ||
-      (filter === 'exceptions' && (row.observation?.heldPackages > 0 || row.plan?.excludedPackages > 0)));
+      (filter === 'exceptions' && ((row.state !== 'unknown' && row.observation?.heldPackages > 0) ||
+        (row.planCurrent && row.plan.excludedPackages > 0))));
     $('patchCoverageRows').innerHTML = selected.map(row => {
       const obs = row.observation;
       const updates = row.state === 'unknown' ? 'Inconnue' : row.state === 'pending'

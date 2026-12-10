@@ -36,3 +36,10 @@ test('active monitoring uses evidence, including an unavailable host or stale pl
   expect(patchIssues(patchCoverage(projectPatchHosts([host]), true, now))).toEqual([]);
   expect(patchCoverage(projectPatchHosts([host]), true, now).rows[0].planCurrent).toBe(false);
 });
+
+test('a recently received plan cannot renew the native index validity window', () => {
+  const plan = {...host.plan, metrics: {...host.plan.metrics, indexesFresh: true, indexValidUntilSeconds: now / 1000 + 10}};
+  const hosts = projectPatchHosts([{...host, plan}]);
+  expect(patchCoverage(hosts, true, now).rows[0].planCurrent).toBe(true);
+  expect(patchCoverage(hosts, true, now + 11000).rows[0].planCurrent).toBe(false);
+});
