@@ -21,3 +21,4 @@
 .history-manifest{margin:20px 0;padding:18px;border:1px solid var(--border,#4a4d3e);border-radius:14px;overflow-wrap:anywhere}
 .history-manifest h2{font-size:1.25rem}.history-manifest label{display:grid;gap:8px;margin:14px 0}.history-manifest input[type=date]{padding:10px;max-width:100%;box-sizing:border-box;background:var(--surface,#1f2116);color:inherit;border:1px solid var(--border,#4a4d3e);border-radius:9px}
 .history-manifest dd{margin:4px 0 12px}.history-manifest details{padding:12px 0;border-top:1px solid var(--border,#4a4d3e)}.history-manifest button{margin:5px 8px 5px 0;max-width:100%;white-space:normal}
+.history-group{display:grid;gap:12px;margin:24px 0}.history-group>header{gap:12px;align-items:center}.history-group>header h2{margin:0;flex:1;font-size:1.05rem}

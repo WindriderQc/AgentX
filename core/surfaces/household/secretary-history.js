@@ -31,6 +31,7 @@ function registerSecretaryHistoryRoutes({ router, envelope, fail, sourceReviewDe
   };
   const sourceResponse = (res, action) => { res.set('Cache-Control', 'private, no-store'); return respond(res, action); };
   router.get('/history', (req, res) => respond(res, () => history.list(req.query)));
+  router.get('/history/tiers', (_req, res) => respond(res, () => history.tierCounts()));
   router.get('/history/timeline', (_req, res) => respond(res, () => history.timeline()));
   router.post('/history/decision-state/discover', (req, res) => sourceResponse(res,
     () => messageScope.discover(req.body, messageScopeDeps)));
