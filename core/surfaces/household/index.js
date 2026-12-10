@@ -353,6 +353,9 @@ function register(api) {
       if (backend === 'hermes' && (pack.childSafe || consumer || pack.id !== 'personal_operator')) {
         throw Object.assign(new Error('Hermes is available only in personal conversations.'), { statusCode: 403 });
       }
+      if (backend === 'opencode' && (pack.childSafe || consumer || pack.id !== 'personal_operator')) {
+        throw Object.assign(new Error('OpenCode is available only in personal conversations.'), { statusCode: 403 });
+      }
 
       const open = backend !== 'hermes' && access === 'private' && (req.body?.inference?.open === true || requestedMode.id === 'open');
       if (backend === 'hermes' && requestedMode.id === 'open') throw Object.assign(new Error('Choose the personal mode for Hermes.'), { statusCode: 400 });
