@@ -24,19 +24,17 @@ async function isControlledProbe(options, dependencies) {
   // dispatch. A direct lane or a caller-provided claim alone is not an opt-out.
   if (options.principal !== 'benchmark-service'
     || !(options.workloadAdmissionId && options.workloadGeneration)) return false;
-  // On a host the workload only shares, the model stays resident for everyone
-  // else. A payload sent as is would load it in another runner mode, and each
-  // probe, pin restore or household call would then reload it. Only a host the
-  // workload reserves is its own to exercise.
-  const sharesHost = dependencies.workloadSharesHost || defaultWorkloadSharesHost;
-  return !(await sharesHost({ id: options.workloadAdmissionId, generation: options.workloadGeneration,
-    host: options.hostUrl }));
+  // Batch warmups, scoring and judges use the production runner, including on
+  // an exclusively reserved host. Only Profiler exercises other runner modes.
+  const reservesHost = dependencies.profilerReservesHost || defaultProfilerReservesHost;
+  return reservesHost({ id: options.workloadAdmissionId, generation: options.workloadGeneration,
+    host: options.hostUrl });
 }
 
-async function defaultWorkloadSharesHost(query) {
+async function defaultProfilerReservesHost(query) {
   // Never wait on a disconnected database: Mongoose would buffer the query.
   if (require('mongoose').connection.readyState !== 1) return false;
-  return require('../runtimeWorkloadAdmission').workloadSharesHost(query);
+  return require('../runtimeWorkloadAdmission').profilerReservesHost(query);
 }
 
 function withContextRefusal(payload, mode) {
