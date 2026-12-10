@@ -12,6 +12,13 @@ conversation offered for that task. The same policy covers retries and worker
 callbacks. A lost admission with an older enriched payload needs native
 reconciliation. Stored user preferences are preserved.
 
+The browser still submits its screen fields. In this mode the turn skips
+intake of the selected card and the ArtX observation, and also skips starting
+the local contextual collaborator and contextual illustration sampler. The
+browser can still display material that Core opens directly. The opt-in
+switch and image preferences can be present while contextual work is skipped.
+[Contextual presentation](CONTEXTUAL_PRESENTATION.md) · [ArtX](ARTX.md)
+
 For personal voice turns, Core supplies a fixed, per-request style instruction
 separate from user text. Simple questions get a direct answer. Before substantial
 work Hermes is asked to outline one or two steps and their purpose in one public
@@ -30,6 +37,10 @@ For a stand-alone engineering Pipeline status request in a personal Hermes
 conversation, Core posts the four active-status counts directly in the local
 conversation. Personal LLMx uses the same response. The request and result
 stay in Core.
+
+Core also handles a direct request to see the children's chores locally.
+It opens `/kid` in the conversation and keeps the requested day. The person
+selects a profile in the read-only page. [Family pages](AGENTS_AND_VOICE.md#family-pages-clock-and-speech-projection)
 
 For a direct question about the configured model, Core reads the personal
 Hermes profile's model selection and resolves local aliases against the active

@@ -132,7 +132,7 @@ function createPersonaTurnHandler({
         );
       }
       const localReply = require('./persona-turn-sources').qualifyTurnSources(session, userText,
-        { env: conversationEnv, inputOnly, consult, isLlmX, attachmentIds: req.body?.attachmentIds, entry, kitchenTimer: ownerScreen ? kitchenTimer : null });
+        { env: conversationEnv, inputOnly, consult, isLlmX, attachmentIds: req.body?.attachmentIds, entry, kitchenTimer: ownerScreen ? kitchenTimer : null, ownerPages: ownerScreen ? screenPages : null });
       if (req.body?.ephemeral !== undefined && req.body.ephemeral !== entry.ephemeral) {
         return fail(res, 409, 'The submitted privacy policy does not match this context.', 'CONVERSATION_PRIVACY_MISMATCH');
       }
@@ -153,7 +153,7 @@ function createPersonaTurnHandler({
       if (requestedAttachments.length && !attachmentStore) return fail(res, 400, 'Attachments are available in personal Nestor.', 'ATTACHMENTS_PERSONAL_ONLY');
       entry.attachments = requestedAttachments.length ? await attachmentStore.references(requestedAttachments) : [];
       const workEligible = !inputOnly && !entry.ephemeral && Boolean(conversationWorks?.eligible(session, req.body?.channel));
-      const workCandidate = !inputOnly && !entry.ephemeral && !consult && !isLlmX && !localReply
+      const workCandidate = !inputOnly && !entry.ephemeral && !consult && !isLlmX && !localReply && !entry.familyPage?.standalone
         && !teamAddress.addressedMember(userText, teamAddress.teamMembers(conversationEnv), agentIdFor(session));
       const retainedWork = workCandidate && !workEligible ? await conversationWorks?.retained?.(session, req.body?.turnId, req.body?.channel) : null;
       if (workCandidate && !workEligible && !retainedWork && features.inferenceProfile && features.inferenceProfile !== 'local'
@@ -197,15 +197,15 @@ function createPersonaTurnHandler({
       }
       const workshop = workshopContext(req.body?.workshop, session);
       const assessedSafety = assessSafety(userText, { adult: !pack.childSafe });
-      const navigation = !localReply && toolEnabled(features, displayTool.NAME) && !isLlmX && !consult && !entry.workId && !entry.attachments.length && !inputOnly && !target && conversationBackend(session.backend, conversationEnv) === 'agentx'
+      const navigation = !localReply && toolEnabled(features, displayTool.NAME) && !isLlmX && !consult && !entry.workId && !entry.attachments.length && !inputOnly && !target && !entry.familyPage && conversationBackend(session.backend, conversationEnv) === 'agentx'
         ? displayTool.forSession({ access, session, declinedView: familyPages.declinedView(userText), catalog: pagesFor(pack), browser: requiredSession?.browser === true && streaming && Boolean(clientTurnId) && !entry.ephemeral, signal: abort.signal }) : null;
       const safety = pack.id === VOIX_FAMILY_PACK_ID && !isLlmX ? familyPages.navigationSafety(userText, assessedSafety, assessSafety, { modelNavigation: !!navigation }) : assessedSafety;
       const childBoundary = childBoundaryReply(pack, safety, userText);
       const mathPicture = !localReply && !isLlmX && !childBoundary && !safety.deterministicEscalation ? await mathPictureForConversation(userText, { pack, session, language: preferredSpeechLanguage, conversations }) : null;
       const mathTurn = mathPicture?.answeredBy === 'core' ? mathPicture : null;
-      const pictureRequest = !localReply && !isLlmX && !consult && !entry.workId && !entry.attachments.length && familyPictureIntent.explicitCreation({ session,
+      const pictureRequest = !localReply && !entry.familyPage && !isLlmX && !consult && !entry.workId && !entry.attachments.length && familyPictureIntent.explicitCreation({ session,
         backend: conversationBackend(session.backend, conversationEnv), channel: req.body?.channel, turnId: clientTurnId, safety, text: userText, available: executeConversation.familyPrimaryConfigured });
-      entry.familyPage = !pictureRequest && !isLlmX && (pack.id === VOIX_FAMILY_PACK_ID || navigation) ? await familyPages.forTurn(userText, pagesFor(pack), conversations, session, { companion: pack.id === VOIX_FAMILY_PACK_ID, navigation }) : null;
+      entry.familyPage ||= !pictureRequest && !isLlmX && (pack.id === VOIX_FAMILY_PACK_ID || navigation) ? await familyPages.forTurn(userText, pagesFor(pack), conversations, session, { companion: pack.id === VOIX_FAMILY_PACK_ID, navigation }) : null;
       let backend, picture = false, replyText, sceneProposal = null, display = [];
       const clipPlayer = (!requiredSession || requiredSession.browser === true) && req.body?.soundPlayback === true;
       const soundTurnId = clientTurnId || entry.imageTurnId;
