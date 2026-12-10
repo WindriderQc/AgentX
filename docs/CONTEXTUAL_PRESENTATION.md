@@ -1,11 +1,14 @@
 # Local collaboration alongside Hermes
 
-Hermes remains the principal conversation and keeps its native tools. In a
-retained personal Hermes conversation, **Affichage contextuel** enables a local
-collaborator: useful catalogue views, lists and notes; sourced internal research;
-current display observations; and action proposals for human review. The switch
-starts unchecked on each browser visit. Family, ephemeral and LLMx sessions do
-not enter this capability.
+Hermes remains the principal conversation and keeps its native tools.
+**Affichage contextuel** starts unchecked on each browser visit. In eligible
+retained personal Hermes conversations with automatic context intake enabled,
+the switch starts the local collaborator and the contextual illustration
+sampler. The collaborator chooses catalogue views, lists and notes, reads
+sourced internal excerpts and can present a proposal for human review.
+`HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY=true` skips this intake for Hermes.
+Family, ephemeral and LLMx sessions use their own conversation paths.
+[Native input policy](HERMES_CONVERSATION.md#send-only-the-current-household-input-to-native-engines)
 
 ```mermaid
 flowchart LR
@@ -72,6 +75,8 @@ A validated catalogue page remains useful when its optional native focus is
 unsupported: Core omits that focus and displays the general view with an explicit
 limit. Unknown fields, URLs and unvalidated pages still fail. A requested or
 omitted focus never substitutes for the component's actual post-render receipt.
+Use the registered `kids-tasks` page for the children's chores. The page reads
+the household schedule with an explicit profile selection.
 
 There is one decision inference in flight and one latest pending frame per
 session. Deltas coalesce; six calls per turn, 32 active contexts and a five-minute
@@ -86,6 +91,22 @@ Pinning keeps that visual priority across turns while research and current
 observations remain available. Deletion, browser reset and expiry drop the
 advisory state; a restart resumes no work. Advisory excerpts are volatile Core
 context, not another transcript, personal memory or task registry.
+
+### Contextual illustrations
+
+The image frame has its own sampler under the same switch. Core reads a
+configurable window of six to eight completed user and assistant exchanges
+from the current conversation. A local decision returns `keep` or a new
+topic and scene. Core validates the shape and bounds of the proposal before
+submitting a render through the existing Image Workshop. The browser polls
+for that operation alongside the card suggestion. The principal turn can
+finish while the image runs.
+
+**Réglages des images** controls the prompt, exchange count, interval and
+resolution. The selected prompt asks for a scene without private details.
+The owning image operation provides the render and restoration receipts.
+ArtX standby painting uses a separate path that animates an existing picture.
+[Local images](LOCAL_IMAGES.md) · [ArtX](ARTX.md)
 
 ## Live display and 3D
 

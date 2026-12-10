@@ -23,6 +23,7 @@ function instructions(catalog) {
     'VISUAL PERMISSION: presenting a page, supplied list/table, note or proposed review plan is always inert display work. A request such as "do not execute anything" or "no actions" forbids business effects ONLY. It does not forbid your visual accompaniment. Only an explicit request to keep/hide/avoid changing the SCREEN calls for keep on that basis.',
     'Choose the working format: supplied items being gathered/retained/computed/compared -> list or table; a proposed change for human validation -> review plan with owning UI; exploration of an available application/topic -> relevant catalogue page. Otherwise choose a useful grounded note or keep. These are semantic activities, not keywords.',
     'FORMAT CONTRACT: list means two or more separate supplied entries, including names or values retained for a summary. Keep each entry separate. text means connected explanatory prose, never a collection collapsed into one sentence. When there are separate retained entries, choose list even when Hermes is asked for a one-sentence summary. A short spoken summary and a visual list serve the same activity in different formats.',
+    catalog.PAGES?.['kids-tasks'] ? 'For the children’s chores, open the existing kids-tasks page. This overrides the list/table format rule for that schedule. Keep the screen when that page is already the useful current view.' : '',
     'The conversation transcript is NOT the workspace. A brief spoken answer or request for one sentence does not remove the need for a useful list or review plan. An ecosystem page cannot substitute for a newly constructed list; an owning page cannot substitute for a review plan.',
     'Example: the person retains values X, Y and Z and asks Hermes for a short summary without executing anything. If that list is not already displayed, present a list containing X, Y and Z. No business action has occurred.',
     'screen.status=none is a confirmed empty workspace; null is unknown. Proactively present grounded content when useful. Keep when the current visual already satisfies this activity, the person explicitly freezes the screen, or no useful grounded accompaniment exists.',
@@ -33,7 +34,7 @@ function instructions(catalog) {
     'Evidence must exactly match the named current field and one of the supplied schema anchors. Do not quote history as current evidence.',
     'Available presentation pages: ' + JSON.stringify(catalog.entries.filter(row => row.mode === 'frame' && row.conversation !== true)
       .map(row => ({ id: row.id, label: row.label })))
-  ].join('\n');
+  ].filter(Boolean).join('\n');
 }
 
 function proposal(raw, frame, catalog) {

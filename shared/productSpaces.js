@@ -20,6 +20,7 @@ function productSpaces(link) {
       description: 'Talk, learn and share life at home.', children: [
         item('panel', 'With Nestor', '/panel', 'fa-comment'),
         item('kids', 'Kids', '/kids', 'fa-shapes'),
+        item('kids-tasks', 'Tâches des enfants', '/kid', 'fa-list-check'),
         item('lecture', 'Reading', '/lecture', 'fa-book-open'),
         item('kids-sounds', 'Sounds & games', '/kids/sounds', 'fa-music'),
         item('kids-plants', 'Ma jungle', '/kids/plants', 'fa-leaf'),

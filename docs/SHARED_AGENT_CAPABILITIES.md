@@ -84,6 +84,12 @@ or by reading the deployed checkout's `skills/` directory directly. A repository
 it is not automatically loaded by deployed agents. The skill explains how to
 use capabilities and does not itself install tools or widen permissions.
 
+Turn-bound tools also depend on the active surface, the request and the current
+observation. Family can offer `family_read_screen` for an admissible selected
+card and ArtX tools for the display bound to the turn. Core chooses the
+record identities. The runtime supplies the supported operation and arguments.
+[Family conversation paths](AGENTS_AND_VOICE.md#conversation-paths) · [ArtX](ARTX.md)
+
 ## Existing transport
 
 Core's [local advisory decision API](LOCAL_DECISIONS.md) classifies supplied
@@ -188,9 +194,12 @@ Codex chats whose notification feature remains disabled use the
 complete HTTP catalogues and updates only a changed bus's cache revision through
 native configuration CAS and reload. This transport adaptation preserves tool
 restrictions and in-flight bindings, without model calls or daemon restarts.
-Core counts each `tools/call` by day, bus, tool and `x-service-caller`
-(no arguments or results); `GET /api/agent-tools/usage?days=30` reports
-every advertised tool, including unused ones, as evidence for removals.
+Core counts MCP `tools/call` exchanges by day, bus, tool and `x-service-caller`.
+`GET /api/agent-tools/usage?days=30` reports each advertised tool and its
+measured call count. This telemetry covers the bus exchange. Turn-bound Core
+calls have canonical turn receipts. Ambient or contextual inference is
+attributed in Analytics by caller detail. Display visibility has its own
+browser evidence.
 
 Consultation requests require a stable UUID. Core stores the complete question,
 dispatch fence, exact native session/run, answer and tool evidence in canonical

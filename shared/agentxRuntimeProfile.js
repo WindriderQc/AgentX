@@ -64,6 +64,7 @@ const DEMO_DISABLED_PREFIXES = Object.freeze([
   '/llmx',
   '/finance',
   '/images',
+  '/kid',
   '/kids',
   '/lecture',
   '/memory-review',
