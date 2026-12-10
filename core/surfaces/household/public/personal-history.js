@@ -167,7 +167,7 @@
       lock(false); await load(); void refreshTiers();
       get('status').textContent = `${done} relevé(s) écarté(s).${failed ? ` ${failed} n’ont pas pu l’être : relisez-les puis réessayez.` : ''}`;
     }
-    get('keep-selected').onclick = () => keepMany(rows.filter(row => selected.has(row.id)));
+    get('keep-selected').onclick = () => keepMany(rows.filter(row => selected.has(row.id) && canKeep(row)));
     get('dismiss-selected').onclick = () => dismissMany(rows.filter(row => selected.has(row.id)));
     get('list').addEventListener('click', event => {
       const keepButton = event.target.closest?.('[data-group-keep]'), dismissButton = event.target.closest?.('[data-group-dismiss]');
