@@ -117,7 +117,7 @@
     const data = await api(`/api/voice-personas/${privateLane ? 'private/' : ''}sessions/${encodeURIComponent(session.sessionId)}/turns/text`, {
       method: 'POST',
       signal: options.signal,
-      body: JSON.stringify({ text, channel, language, turnId: crypto.randomUUID(), soundPlayback: true })
+      body: JSON.stringify({ text, channel, language, turnId: crypto.randomUUID(), soundPlayback: true, ...(options.kidsRoom && { kidsRoom: options.kidsRoom }) })
     });
     options.signal?.throwIfAborted();
     const reply = data.reply?.text || '';
@@ -413,7 +413,10 @@
       const chores = activeKidMode === 'mission' ? board?.missions() || [] : [];
       const context = chores.length ? `Responsabilité${chores.length > 1 ? 's' : ''} gérée${chores.length > 1 ? 's' : ''} par le parent dans Kids Room : ${chores.join(' ; ')}. ` : '';
       try {
-        const result = await turn('kidx_nestor', `${context}${text}`, channel, { modeId: activeKidMode, signal });
+        // The child's own words go beside the text, so Core can check a chore said to be finished.
+        const result = await turn('kidx_nestor', `${context}${text}`, channel, { modeId: activeKidMode, signal, kidsRoom: { said: text } });
+        // Core answered from a check-in receipt: the card ticks without a touch.
+        if (window.KidsBoard.checkedIn(result.data.tools)) void board?.refresh();
         showLearningReply(reply, result);
         const language = replyLanguage(result);
         showSoundChip(reply, result.data.sound);

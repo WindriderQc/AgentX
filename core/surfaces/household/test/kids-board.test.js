@@ -171,3 +171,16 @@ test('the shopping list has its own family page, open on arrival, and has left t
   const { allowedForFamilyDevice } = require('../family-device');
   assert.equal(allowedForFamilyDevice({ method: 'GET', path: '/panel/shopping', query: {} }), true);
 });
+
+test('a Nestor turn carrying a completed check-in receipt refreshes the board', () => {
+  const receipt = status => ({ authority: 'core.family-chores', status: 'observed', receipts: [{ tool: 'family_chore_check_in', status }] });
+  assert.equal(board.checkedIn(receipt('completed')), true);
+  // A question or a failure changed nothing on the board.
+  assert.equal(board.checkedIn(receipt('needs_choice')), false);
+  assert.equal(board.checkedIn(receipt('failed')), false);
+  assert.equal(board.checkedIn({ receipts: [{ tool: 'family_kitchen_timer', status: 'completed' }] }), false);
+  assert.equal(board.checkedIn(null), false);
+  const page = read('app.js');
+  assert.match(page, /kidsRoom: \{ said: text \}/);
+  assert.match(page, /KidsBoard\.checkedIn\(result\.data\.tools\)\) void board\?\.refresh\(\)/);
+});
