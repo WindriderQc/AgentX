@@ -6,7 +6,7 @@ const interactivePriority = require('../../src/services/interactivePriorityServi
 const { configuredHermes, createHermesTransport } = require('../../src/services/conversations/hermesTransport');
 const { configuredOpenCode, createOpenCodeTransport } = require('../../src/services/conversations/opencodeTransport');
 
-const { protectedSourcesLocalOnly, requireProtectedBackend, nativeInputOnly, householdUserText, nativeUserText } = require('../../src/services/conversations/protectedSources');
+const { protectedSourcesLocalOnly, requireProtectedBackend, nativeInputOnly, householdUserText, nativeUserText, sourceTransferError } = require('../../src/services/conversations/protectedSources');
 const { voiceTask } = require('./conversation-inference');
 
 const HOST_BUSY_CODES = new Set(['BENCHMARK_CLAIM_ACTIVE', 'RUNTIME_INFERENCE_ADMISSION_DENIED']);
@@ -174,6 +174,11 @@ function createConversationExecutor({ agentClient, inference, routing, consumerC
 function runTurn({ agentClient, hermesClient, opencodeClient, inference, consumerContract, env }) {
   return async request => {
     const { backend, session, pack, history, instructions, agentxInstructions, signal, onDelta } = request;
+    // OpenCode accepts the current text and maintains its own native history.
+    if (backend === 'opencode') {
+      if (request.attachments?.length || request.applicationEvent) throw sourceTransferError();
+      return opencodeClient(request);
+    }
     // Core inference receives the turn's selected context in the final user
     // message, so the system message and the history stay a reusable prefix.
     // The native agent client adds the same block to its own request.
@@ -184,10 +189,6 @@ function runTurn({ agentClient, hermesClient, opencodeClient, inference, consume
       ? `${framed.join('\n\n')}\n\n${CURRENT_REQUEST_LABEL}\n${input}` : input;
     const messages = [...history, { role: 'user', content, attachments: request.attachments || [] }];
     const prepared = request.attachmentStore ? await request.attachmentStore.prepare(messages, backend === 'hermes' ? 'openclaw' : backend) : messages;
-    if (backend === 'opencode') {
-      // OpenCode keeps its own session history, so Core does not replay it.
-      return opencodeClient(request);
-    }
     if (backend === 'hermes') {
       if (env.HOUSEHOLD_CONVERSATION_RELAY_ENABLED === 'true' && typeof hermesClient.occupation === 'function') {
         const occupied = await hermesClient.occupation(request);
