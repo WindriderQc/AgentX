@@ -126,6 +126,7 @@ async function decide(input, deps) {
   const fields = {};
   if (input.decision === 'apply') {
     if (proposal.action === 'update') { fields.title = proposal.title; fields.dueAt = proposal.dueAt ? new Date(proposal.dueAt) : null; }
+    if (fields.dueAt === null && task.personalPreparation) fields.personalPreparation = null;
     if (task.personalRepeat && proposal.action !== 'keep') throw bad('Review repeating occurrences through their existing completion flow.', 'PERSONAL_DOSSIER_REPEATING', 409);
     if (proposal.action === 'complete') fields.status = 'done';
     if (proposal.action === 'cancel') fields.status = 'cancelled';

@@ -34,6 +34,9 @@ const errors = [], checks = [];
   app.get('/api/secretary/mail', (_q, res) => res.json({ ok: true, data: { count: 0, threads: [] } }));
   app.get('/api/voice-personas/knowledge/status', (_q, res) => res.json({ data: { knowledge: { enabled: false, pathsIncluded: false, contentIncluded: false, legacySourcesEligible: false, documentCount: 0 } } }));
   registerSecretaryRoutes(app, { express, standardJsonParser: express.json(),
+    scheduleReminder: input => req('./src/services/personalPreparationReminder').scheduleReminder(input, { calendar: {
+      operate: data => req('./src/services/personalCalendarService').operate(data, { provider: async payload => ({ event: { id: payload.eventId } }) })
+    } }),
     dossiers: { get: dossierService.get, operate: input => dossierService.operate(input, dossierDeps), decide: input => dossierService.decide(input, dossierDeps) },
     envelope: (res, data, status = 200) => res.status(status).json({ ok: true, data }),
     fail: (res, status, message, code) => res.status(status).json({ ok: false, message, code }),
@@ -44,7 +47,7 @@ const errors = [], checks = [];
   app.use('/assets/household', express.static(tree + '/core/surfaces/household/public'));
   app.use('/css', express.static(tree + '/core/public/css'));
   const styles = [...fs.readFileSync(tree + '/core/surfaces/household/public/index.html', 'utf8').matchAll(/<link rel="stylesheet"[^>]+>/g)].map(match => match[0]).join('');
-  app.get('/dad/day', (_q, res) => res.send(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">${styles}</head><body class="household-product"><main id="app"></main><script src="/assets/household/personal-finding-view.js"></script><script src="/assets/household/personal-task-review.js"></script><script src="/assets/household/personal-actions.js"></script><script src="/assets/household/dad-day.js"></script><script>
+  app.get('/dad/day', (_q, res) => res.send(`<!doctype html><html><head><meta name="viewport" content="width=device-width, initial-scale=1">${styles}<link rel="stylesheet" href="/css/product-shell.css"></head><body class="household-product"><main id="app"></main><script src="/assets/household/personal-finding-view.js"></script><script src="/assets/household/personal-task-review.js"></script><script src="/assets/household/personal-actions.js"></script><script src="/assets/household/dad-day.js"></script><script>
     window.HouseholdShopping = { mount() {} };
     window.HouseholdDadDay.load({ app: document.getElementById('app'),
       api: async (url, options) => { const r = await fetch(url, { ...options, headers: { 'Content-Type': 'application/json' } }); const b = await r.json(); if(!r.ok) throw Error(b.message); return b.data; },
@@ -183,6 +186,20 @@ const errors = [], checks = [];
     assert.equal(await page.locator('[data-dossier-apply]').count(), 0);
     assert.equal(await page.locator('.action-dossier blockquote a').getAttribute('href'), 'https://mail.google.com/mail/#all/aaaaaaaaaaaaaaa2');
     checks.at(-1).dossierCitationsAndHumanDecision = true;
+    await page.locator('[data-actions-search]').fill('Prepare the confirmed');
+    await page.locator('[data-action-edit="0001"]').click();
+    await page.locator('[data-action-editor] [name="dueAt"]').fill('2090-06-21');
+    await page.locator('[data-action-editor] [name="durationDays"]').fill('2');
+    await page.locator('[data-action-editor] [name="marginDays"]').fill('1');
+    await page.locator('[data-action-editor] button[type="submit"]').click();
+    await page.getByText('Commencer le 2090-06-18', { exact: false }).waitFor();
+    await page.getByText('Ajouter un rappel de préparation', { exact: true }).click();
+    await page.locator('[data-reminder-time="0001"]').fill('09:00');
+    await page.locator('[data-reminder-create="0001"]').click();
+    await page.getByText('Rappel créé pour le', { exact: false }).waitFor();
+    const prepared = await PipelineTask.findOne({ pipelineId: '0001' }).lean();
+    assert.equal(prepared.personalPreparationReminder.state, 'created');
+    checks.at(-1).acceptedPreparationAndCalendarReminder = true;
     await page.close();
   }
   assert.deepEqual(errors, []);

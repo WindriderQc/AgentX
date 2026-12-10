@@ -83,10 +83,11 @@ async function personalTaskSnapshot(input = {}, now = new Date()) {
   if (input.includeDone !== true && String(input.includeDone || '') !== 'true') query.status = { $in: OPEN_TASK_STATUSES };
   // Classify before paging: old imported reminders must not hide a newly
   // captured deadline. Project only the fields needed by the public view.
-  const tasks = await PipelineTask.find(query).select('pipelineId title status priority spec dueAt relevantUntil origin source createdAt updatedAt personalReview personalRepeat personalLastCompletedOccurrence personalDossierDecisions __v').lean();
+  const tasks = await PipelineTask.find(query).select('pipelineId title status priority spec dueAt relevantUntil origin source createdAt updatedAt personalReview personalPreparation personalPreparationReminder personalRepeat personalLastCompletedOccurrence personalDossierDecisions __v').lean();
   const attention = { today: 0, overdue: 1, upcoming: 2, inbox: 3, recheck: 4, expired: 5, review: 6, done: 7, dismissed: 8 };
   const snapshot = sortedPersonalTasks(tasks, now).filter(task => input.includeDone === true || String(input.includeDone) === 'true' || input.scope === 'dismissed' || task.lane !== 'dismissed')
     .sort((a, b) => attention[a.lane] - attention[b.lane]);
+  await require('./personalPreparation').resolvePrerequisites(snapshot, PipelineTask);
   return require('./personalTaskDossierService').summaries(snapshot);
 }
 
@@ -94,12 +95,16 @@ async function listPersonalTasks(input = {}, now = new Date()) {
   if (Object.hasOwn(input, 'requestId') || Object.hasOwn(input, 'expectedCaptureFingerprint')) {
     return reconcilePersonalCapture(input, now);
   }
+  const horizon = input.horizonDays === undefined ? null : Number(input.horizonDays);
+  if (horizon !== null && ![7, 30, 90].includes(horizon)) throw new PersonalTaskError('Choisissez un horizon de 7, 30 ou 90 jours.', { code: 'PERSONAL_HORIZON_INVALID' });
   const snapshot = await personalTaskSnapshot(input, now);
   const review = snapshot.filter(task => task.needsReview);
   const categoryRows = snapshot.filter(task => input.scope === 'dismissed' ? task.lane === 'dismissed' : !['done', 'dismissed'].includes(task.lane));
   const all = snapshot.filter(task => input.scope === 'review' ? task.needsReview : input.scope === 'dismissed' ? task.lane === 'dismissed'
     : input.scope === 'triage' ? ['expired', 'recheck'].includes(task.lane) : input.scope === 'active' ? !task.needsReview : true)
-    .filter(task => !input.category || task.category === input.category);
+    .filter(task => !input.category || task.category === input.category)
+    .filter(task => !horizon || (task.personalReview.state === 'accepted' && !['done', 'cancelled'].includes(task.status)
+      && [task.daysUntilDue, task.preparation?.daysUntilStart].some(days => Number.isInteger(days) && days >= 0 && days < horizon)));
   const limit = Math.max(1, Math.min(Math.floor(Number(input.limit)) || 25, 100));
   const offset = Math.max(0, Math.floor(Number(input.offset)) || 0);
   const items = all.slice(offset, offset + limit);
@@ -129,7 +134,7 @@ async function reconcilePersonalCapture(input, now) {
   }
   const requestId = input.requestId.toLowerCase();
   const task = await PipelineTask.findOne({ service: 'personal', personalCaptureId: requestId })
-    .select('pipelineId title status priority spec dueAt relevantUntil origin source createdAt updatedAt personalReview personalRepeat personalLastCompletedOccurrence personalDossierDecisions __v personalCaptureId personalCaptureFingerprint').lean();
+    .select('pipelineId title status priority spec dueAt relevantUntil origin source createdAt updatedAt personalReview personalPreparation personalPreparationReminder personalRepeat personalLastCompletedOccurrence personalDossierDecisions __v personalCaptureId personalCaptureFingerprint').lean();
   const createdAt = task?.createdAt ? new Date(task.createdAt) : null;
   const recorded = task?.personalCaptureId === requestId && /^\d+$/.test(task?.pipelineId || '')
     && /^[a-f0-9]{64}$/.test(task?.personalCaptureFingerprint || '')
@@ -255,6 +260,7 @@ async function updatePersonalTask(input = {}) {
   const fields = {};
   if (hasDueAt) {
     fields.dueAt = parseDueAt(input.dueAt);
+    if (!fields.dueAt && task.personalPreparation) fields.personalPreparation = null;
     changes.push(fields.dueAt ? `due ${fields.dueAt.toISOString()}` : 'due date cleared');
   }
   if (hasPriority) {
@@ -323,8 +329,11 @@ async function editPersonalAction(input = {}) {
   }
   const dueAt = parseDueAt(input.dueAt);
   if (task.personalRepeat && !dueAt) throw new PersonalTaskError('A repeating task needs a due date.', { code: 'PERSONAL_REPEAT_INVALID' });
+  const preparation = Object.hasOwn(input, 'preparation')
+    ? require('./personalPreparation').normalizePreparation(input.preparation, dueAt, task.pipelineId)
+    : dueAt ? undefined : null;
   const updated = await commitLaneTask(task, { channel: 'personal_surface',
-    fields: { title, dueAt, priority: parsePriority(input.priority, { strict: true }),
+    fields: { ...(preparation !== undefined && { personalPreparation: preparation }), title, dueAt, priority: parsePriority(input.priority, { strict: true }),
       ...(task.personalRepeat && +dueAt !== +task.dueAt ? { personalRepeatAnchor: dueAt } : {}) },
     feedback: { by: 'household-dad-desk', text: `Personal action edited; previous wording: ${task.title}; previous deadline: ${task.dueAt?.toISOString() || 'none'}; previous priority: ${task.priority}.` } });
   return publicTask(updated);
@@ -355,6 +364,7 @@ async function reviewPersonalTask(input = {}) {
     fields.title = title;
     // Explicit choice: never silently keep an extractor's inferred deadline.
     fields.dueAt = parseDueAt(input.dueAt);
+    if (Object.hasOwn(input, 'preparation')) fields.personalPreparation = require('./personalPreparation').normalizePreparation(input.preparation, fields.dueAt, task.pipelineId);
     fields.relevantUntil = parseRelevantUntil(input.relevantUntil);
   }
   const updated = await commitLaneTask(task, { fields, channel: 'personal_surface',
