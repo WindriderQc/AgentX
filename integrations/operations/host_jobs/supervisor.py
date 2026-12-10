@@ -8,7 +8,7 @@ import subprocess
 import sys
 import uuid
 
-from . import schedule, transport
+from . import patch_hosts, schedule, transport
 from .store import JobError, Store, TERMINAL, exact_id, exact_request, now, save
 
 PUBLIC_RUN_KEYS = ("requestId", "jobId", "state", "trigger", "createdAt", "startedAt", "finishedAt", "dueAt", "nextAttemptAt", "code", "exitCode", "metrics", "sourceAt")
@@ -269,9 +269,11 @@ class Supervisor:
     def status(self, limit=50, offset=0):
         config, state = self.store.config(), self.store.state()
         jobs = []
+        patches = patch_hosts.configured_hosts(config)
         for job in config["jobs"]:
             own = state["jobs"].get(job["id"], {})
             record = self.store.record(own["lastRequest"]) if own.get("lastRequest") else None
+            patch_hosts.add_receipt(patches, config["hosts"][job["hostId"]], job, record)
             _, following = schedule.window(job["schedule"])
             source = own.get("source", {})
             status = record.get("state") if record else "never"
@@ -289,4 +291,4 @@ class Supervisor:
         return {"contract": "agentx.operations/v1", "available": True, "revision": config.get("revision", 1), "observedAt": now(),
                 "supervisor": {"label": config.get("label", "Operations server"), "lastTickAt": state.get("lastTickAt"), "pollSeconds": 60},
                 "jobs": jobs, "history": [public_run(record) for record in history], "historyTotal": total,
-                "inventory": inventory, "legacy": config.get("legacy", [])}
+                "inventory": inventory, "patchHosts": list(patches.values()), "legacy": config.get("legacy", [])}

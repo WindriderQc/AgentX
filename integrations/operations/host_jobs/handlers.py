@@ -20,6 +20,10 @@ def prepare(job, request_id, source_at=None):
         receipt = Path(options["stateRoot"]) / "plans" / (request_id + ".json")
         command = [options["python"], str(Path(__file__).resolve().parents[1] / "apt-maintenance-plan.py"),
                    "--policy", options["policy"], "--receipt", str(receipt), "--request", request_id, "--enforce-window"]
+    elif kind == "apt-patch-observation":
+        receipt = Path(options["stateRoot"]) / "observations" / (request_id + ".json")
+        command = [options["python"], str(Path(__file__).resolve().parents[1] / "apt_patch_observation.py"),
+                   "--receipt", str(receipt), "--request", request_id]
     elif kind == "codex-usage":
         command = [options["node"], options["script"], "--endpoint", options["endpoint"], "--lookback-days", str(options.get("lookbackDays", 7))]
     elif kind == "memory-review-submit":
@@ -77,6 +81,13 @@ def metrics(job, receipt, stdout):
         if value.get("state") == "completed" and value.get("mode") == "simulate":
             result = {key: value.get("metrics", {}).get(key) for key in
                       ("simulationOnly", "pendingPackages", "selectedPackages", "excludedPackages", "indexesFresh", "withinWindow", "verified")}
+    elif job["kind"] == "apt-patch-observation":
+        if value.get("contract") != "agentx.apt-observation/v1" or value.get("requestId") != receipt.stem:
+            raise JobError("INVALID_PATCH_OBSERVATION", "The package observation does not match this request.")
+        result = {"pendingPackages": len(value["pending"]), "heldPackages": len(value["held"])}
+        if "installedUpgrades" in value:
+            result["confirmedUpgrades"] = len(value["installedUpgrades"])
+        result.update({key: value[key] for key in ("indexUpdatedAtSeconds", "rebootMarker", "logTailOnly") if key in value})
     elif job["kind"] == "offhost-backup":
         result = {"files": value.get("files", 0), "bytes": sum(a.get("bytes", 0) for a in value.get("artifacts", [])),
                   "verified": value.get("hashesVerified", False)}
