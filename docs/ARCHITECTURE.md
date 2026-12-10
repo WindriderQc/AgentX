@@ -283,6 +283,26 @@ both interval fields.
   helper with the question ready. Family Nestor turns receive a bounded
   summary of the published cards (needs, toxicity, mood) as their only source
   about the plants, next to the chore summary.
+- With `family_plant_show` granted, a Famille turn on the AgentX engine can show
+  one plant card (`family-plant-tool.js`). The model names the plant in words.
+  Core picks it among the published cards: exact nickname, then a nickname in
+  the words, then a species or its first word. Several matches return
+  `ambiguous` and nothing is shown. The `family-plant` image block carries
+  only a Core plant photo or illustration address, which the display board
+  accepts in Famille only. The receipt records the plant shown. On the
+  OpenClaw engine, the agent calls the `get_plant` MCP tool with the same
+  selection. The harness records a verified receipt with the plant id, and
+  Core shows the card only from a verified `get_plant` receipt of the same run
+  (`turn-receipts.js`), re-read from the published card.
+- A card without a photo can carry a child-friendly illustration
+  (`householdPlantIllustration.js`). The parent asks for it on the Plants page.
+  Local images draw it through the heavy-work queue with the family prefix,
+  from the species alone (never the nickname). The card keeps the receipt
+  (operation, idempotency key, sha256) and the archive keeps the bytes, which
+  are checked against the receipt when served from
+  `/api/family/plants/:id/illustration`. Ma jungle shows it, marked as a
+  drawing, only while the card has no photo. Without local images the action
+  is not offered.
 - `POST /api/family/plants/:id/export-vault` files a published card in the
   vault inbox as a `Plante` note (`src/domains/household/plantNote.js`): the
   template's typed properties, its sections and its sources, marked

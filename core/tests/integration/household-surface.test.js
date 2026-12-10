@@ -1684,4 +1684,13 @@ describe('built-in Household surface on Core', () => {
     const listed = await request(app).post('/mcp').send({ jsonrpc: '2.0', id: 30, method: 'tools/list' }).expect(200);
     expect(listed.body.result.tools.map(tool => tool.name)).toContain('draft_plant_card');
   });
+
+  test('plant illustrations report their availability and refuse cleanly without local images (#1707)', async () => {
+    expect((await request(app).get('/api/family/plants/illustrations/status').expect(200)).body.data).toEqual({ available: false });
+    const created = (await request(app).post('/api/family/plants').send({ nickname: 'Synthetic drawn plant' }).expect(201)).body.data.plant;
+    expect(created.illustration).toBeNull();
+    expect((await request(app).post(`/api/family/plants/${created.id}/illustration`).send({}).expect(503)).body.code).toBe('PLANT_ILLUSTRATION_UNAVAILABLE');
+    expect((await request(app).get(`/api/family/plants/${created.id}/illustration?view=manage`).expect(404)).body.code).toBe('PLANT_ILLUSTRATION_NOT_READY');
+    expect((await request(app).post(`/api/family/plants/${created.id}/illustration/remove`).send({}).expect(200)).body.data.plant.illustration).toBeNull();
+  });
 });

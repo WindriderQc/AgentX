@@ -172,6 +172,26 @@
     return Boolean(draft) && sameSheet && titles(draft.carePlan) === titles(plant.carePlan);
   }
 
-  window.PlantView = { CARE, DECLINE_REPLIES, ROOMS, ageAllows, choreSummary, draftApplied, nextCare, actionHtml, candidatesHtml, careSheetHtml, childPreviewHtml, keepSources,
+  /**
+   * The illustration panel of a card without a photo (#1707): offer one, show it
+   * drawing, show it ready with replace and remove, or say why it failed.
+   * Nothing at all when the card has a photo or the instance cannot draw.
+   */
+  function illustrationHtml(plant, available, esc) {
+    if ((plant.photos || []).length || plant.status === 'retired') return '';
+    const value = plant.illustration;
+    if (value?.state === 'ready') {
+      return `<figure class="plant-illustration"><img src="${esc(value.url)}?view=manage" alt="Illustration of ${esc(plant.nickname)}">
+        <figcaption><span>Illustration shown to the kids while there is no photo.</span>
+        <span class="row wrap">${available ? '<button type="button" class="compact" data-plant-illustrate>Draw another</button>' : ''}
+        <button type="button" class="compact danger" data-plant-illustration-remove>Remove</button></span></figcaption></figure>`;
+    }
+    if (value?.state === 'requested') return '<p class="plant-working plant-illustration-note" role="status">Drawing an illustration…</p>';
+    if (!available) return '';
+    return `<div class="plant-illustration-offer">${value?.state === 'failed' ? '<p class="plant-note" role="alert">The illustration could not be drawn.</p>' : ''}
+      <button type="button" class="compact" data-plant-illustrate>${value?.state === 'failed' ? 'Try again' : 'No photo? Draw an illustration'}</button></div>`;
+  }
+
+  window.PlantView = { CARE, illustrationHtml, DECLINE_REPLIES, ROOMS, ageAllows, choreSummary, draftApplied, nextCare, actionHtml, candidatesHtml, careSheetHtml, childPreviewHtml, keepSources,
     listRowHtml, problemText, proposalBannerHtml, proposer, readEditor, statusLabel, toxicityHtml };
 })();

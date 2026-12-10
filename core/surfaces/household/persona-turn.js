@@ -10,7 +10,7 @@ const { conversationBackend } = require('./conversation-executor');
 const { workshopContext, workshopPrompt } = require('./kidx-workshop');
 const llmx = require('./llmx-conversation');
 const { FAMILY_SURFACE_CONTRACT, familyTurn, householdMembers } = require('./family-context');
-const { bindFamilyServices, familyToolNames, familyToolset, toolEnabled } = require('./family-tools');
+const { bindFamilyServices, familyToolNames, familyToolset, toolEnabled } = require('./family-tools'); const turnReceipts = require('./turn-receipts');
 const familyPictureLookup = require('./family-picture-lookup');
 const { familyRepairContext, familyRepairDirective } = require('./family-repair-context');
 const familyPages = require('./family-pages'), displayTool = require('./family-display-tool');
@@ -380,7 +380,7 @@ function createPersonaTurnHandler({
         const { familyTools, localTimer } = require('./turn-tools').bind({ session, ownerScreen, entry, event, kitchenTimer, tidySession, familyCards, language: preferredSpeechLanguage,
           features, inputOnly, consult, guardianSession, safety, backend, picture, isOpening, member, target, timerContext, familyToolTurn, readerSound,
           env: conversationEnv, coveredWeather, navigation: offeredView, screenRead, soundTurnId: clipPlayer ? soundTurnId : null, artxDisplayId: req.body?.artx?.displayId,
-          sounds, artx, ambient, familyInbox: !savedNow && !family.captured && familyInbox });
+          sounds, artx, ambient, familyInbox: !savedNow && !family.captured && familyInbox, plants: runtimeServices.household?.plants });
         // Use the same installed Family grant on the relay, even when a turn's
         // prepared weather let the primary omit web search. The relay chooses
         // whether to call the read based on its own compact context.
@@ -494,15 +494,9 @@ function createPersonaTurnHandler({
           : { status: 'ready', source: 'session-audit', messageCount: metadata.historyMessageCount ?? history.length });
         if (!result.continuity && !pack.childSafe) continuity.personal = { status: 'ready', authority: 'agentx.core', notes: memories };
         toolEvidence = result.tools;
-        if (!pack.childSafe && clipPlayer && !preselected) {
-          const receipt = toolEvidence?.status === 'observed' && toolEvidence.runId ? toolEvidence.receipts?.filter(row =>
-            ['agentx__get_sound', 'get_sound'].includes(row.tool) && row.runId === toolEvidence.runId).at(-1) : null;
-          sound = receipt?.status === 'verified' ? sounds.get(receipt.soundId) : null;
-        }
-        if (pack.childSafe && clipPlayer && toolEvidence?.authority === 'agentx/core' && toolEvidence.status === 'observed') {
-          const receipt = toolEvidence.receipts?.find(row => row.tool === 'get_sound' && row.turnId === soundTurnId && row.status === 'completed' && row.playbackRequested === true && row.availability === 'available');
-          if (receipt) sound = sounds.get(receipt.soundId);
-        }
+        const receiptSound = turnReceipts.receiptSound({ pack, clipPlayer, preselected, evidence: toolEvidence, sounds, soundTurnId });
+        if (receiptSound !== undefined) sound = receiptSound;
+        entry.plantDisplay ||= await turnReceipts.receiptPlant({ pack, backend, evidence: toolEvidence, plants: runtimeServices.household?.plants, language: preferredSpeechLanguage });
         // A native agent owns its knowledge tools: its receipts say whether one ran.
         if (!result.continuity && ['openclaw', 'hermes'].includes(backend) && !pack.childSafe) knowledge = { ...knowledge, status: 'agent-managed', enabled: true,
           used: toolEvidence?.receipts?.some(receipt => /rag_search|memory_search|wiki_search/.test(receipt.tool)) || false };
@@ -548,7 +542,7 @@ function createPersonaTurnHandler({
         if (streaming) event('tools', { evidence: toolEvidence });
       }
       if (abort.signal.aborted) return;
-      if (entry.tidyDisplay) { display.push(entry.tidyDisplay); event('show', { block: entry.tidyDisplay }); }
+      for (const block of [entry.tidyDisplay, entry.plantDisplay].filter(Boolean)) { display.push(block); event('show', { block }); }
       if (holdState?.active) {
         try { holdState = await openHold.touch({ warm: false }); } catch { /* keep the pre-turn status */ }
       }

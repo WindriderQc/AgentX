@@ -85,6 +85,10 @@ export async function recordTool(workspace, event, context, { config, pluginConf
   const soundTool = ['agentx__get_sound', 'get_sound'].includes(tool);
   const soundId = !failed && soundTool && data?.status === 'available'
     && /^[a-z][a-z0-9-]{0,63}$/.test(data?.sound?.id || '') ? data.sound.id : null;
+  // A published family plant Core picked (#1707); Core shows its card only from this receipt.
+  const plantTool = ['agentx__get_plant', 'get_plant'].includes(tool);
+  const plantId = !failed && plantTool && data?.status === 'available'
+    && /^[a-f0-9]{24}$/.test(data?.plant?.id || '') ? data.plant.id : null;
   const localImage = ['local_image', 'imagex'].includes(tool) && data?.ok === true && data?.operation?.id;
   const imageOperation = !failed && localImage && event.params?.action === 'create'
     && data.acceptedAction?.operationId === data.operation.id
@@ -130,6 +134,7 @@ export async function recordTool(workspace, event, context, { config, pluginConf
     : tool === 'work_queue' ? Boolean(queueRequest || queueRead)
     : tool === "personal_memory" ? data?.ok === true
     : soundTool ? Boolean(soundId)
+    : plantTool ? Boolean(plantId)
     : healthTool ? healthResult
     : /agentx__(add|update|complete)_personal_task/.test(tool) ? Boolean(task?.id && task?.status)
       : tool === "agentx__list_personal_tasks" ? Array.isArray(data?.tasks)
@@ -145,6 +150,7 @@ export async function recordTool(workspace, event, context, { config, pluginConf
       observed: event.result !== undefined,
       provenance: nativeActionProvenance(context, config, pluginConfig),
       ...(soundId ? { soundId } : {}),
+      ...(plantId ? { plantId } : {}),
       ...(imageOperation ? { imageOperation } : {}),
       ...(queueRequest ? { queueRequest } : {}),
       ...(workRead ? { workRead: { id: data.receipt.id, tool: data.receipt.tool } } : {}),

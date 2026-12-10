@@ -358,3 +358,18 @@ test('Family renders the task page at the requested day in its visual board', ()
     delete globalThis.AgentXScreenPages;
   }
 });
+
+test('a plant card shows only a Core plant photo or illustration address, and only in Famille (#1707)', () => {
+  const photo = '/api/family/plants/0123456789abcdef01234567/photos/abcdefabcdefabcdefabcdef';
+  const drawn = '/api/family/plants/0123456789abcdef01234567/illustration';
+  const card = url => ({ kind: 'image', source: 'family-plant', key: 'family-plant-card', title: 'Gérard', body: 'Pothos doré', status: 'found', image: { url, sourceLabel: 'Ma jungle' } });
+  const image = (block, space = 'family') => {
+    const visual = new Element('section'), text = new Element('section');
+    globalThis.DisplayBoard.createScreen({ visual, text }, { space }).add(block);
+    return visual.find(element => element.tagName === 'IMG');
+  };
+  assert.equal(image(card(photo)).src, photo);
+  assert.equal(image(card(drawn)).src, drawn);
+  for (const url of ['https://evil.test/plant.png', drawn + '?view=manage', '/api/family/plants/../secret', '/api/photos/frame/x/image']) assert.equal(image(card(url)), null, url);
+  assert.equal(image(card(photo), 'personal'), null);
+});
