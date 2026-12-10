@@ -2,7 +2,8 @@
    every further pair. A card is read at a glance from across the room: the
    child's chores as large checkboxes (a check asks Dad to approve), today's
    numbers, one or two ideas and a joke picked for that child. The builders
-   are pure; mount() binds them to the family API. */
+   are pure; mount() binds them to the family API. The card speaks French; a
+   few short labels stay in English on purpose, as reading practice. */
 (function (root) {
   'use strict';
   const MAX_IDEAS = 2;
@@ -33,19 +34,19 @@
   function ideas(profile, room = {}, { plants = [], sounds = false } = {}) {
     const todo = room.available || [], waiting = room.waiting || [], list = [];
     const late = todo.find(chore => chore.overdue);
-    if (late) list.push({ icon: '⏰', text: `Start with “${late.title}”: it is late.` });
+    if (late) list.push({ icon: '⏰', text: `Commence par « ${late.title} » : elle est en retard.` });
     const thirsty = thirstyPlants(plants, profile.id);
     if (thirsty.length) {
       list.push({ icon: '🌿', href: `/kids/plants?profile=${encodeURIComponent(profile.id)}`,
-        text: `${thirsty.map(plant => plant.nickname).join(', ')} need${thirsty.length > 1 ? '' : 's'} you in Ma jungle.` });
+        text: `${thirsty.map(plant => plant.nickname).join(', ')} ${thirsty.length > 1 ? 'ont' : 'a'} besoin de toi dans Ma jungle.` });
     }
-    if (todo.length === 1 && !late) list.push({ icon: '🏁', text: 'One more check and you are done.' });
+    if (todo.length === 1 && !late) list.push({ icon: '🏁', text: 'Encore une case à cocher et tu as fini.' });
     if (!todo.length) {
-      if (waiting.length) list.push({ icon: '👀', text: 'Dad will look at what you checked.' });
-      list.push({ icon: '📖', href: '/lecture', text: 'Read a story with Nestor.' });
-      if (sounds) list.push({ icon: '🔊', href: '/kids/sounds', text: 'Guess an animal on the sound wall.' });
+      if (waiting.length) list.push({ icon: '👀', text: 'Papa va regarder ce que tu as coché.' });
+      list.push({ icon: '📖', href: '/lecture', text: 'Lis une histoire avec Nestor.' });
+      if (sounds) list.push({ icon: '🔊', href: '/kids/sounds', text: 'Devine un animal sur le mur des sons.' });
     }
-    if (!list.length) list.push({ icon: '💬', text: 'Stuck? Say “Hey Nestor” and ask for the first step.' });
+    if (!list.length) list.push({ icon: '💬', text: 'Tu bloques ? Dis « Hey Nestor » et demande la première étape.' });
     return list.slice(0, MAX_IDEAS);
   }
 
@@ -70,12 +71,12 @@
 
   function choreHtml(chore, esc, { waiting = false, frequency } = {}) {
     const stars = '★'.repeat(Math.max(1, Math.min(5, Number(chore.stars) || 1)));
-    const state = waiting ? 'Dad is checking' : chore.overdue ? 'late' : chore.dueToday ? 'today' : frequency?.(chore) || '';
+    const state = waiting ? 'Papa vérifie' : chore.overdue ? 'en retard' : chore.dueToday ? 'aujourd’hui' : frequency?.(chore) || '';
     return `<li><label class="kid-check${waiting ? ' is-waiting' : chore.overdue ? ' is-late' : ''}">
       <input type="checkbox" data-kid-check="${esc(chore.id)}"${waiting ? ' checked disabled' : ''}>
       <span class="kid-check-box" aria-hidden="true"></span>
       <span class="kid-check-text"><strong>${esc(chore.title)}</strong>${chore.note && !waiting ? `<small>${esc(chore.note)}</small>` : ''}</span>
-      <span class="kid-check-meta"><span aria-label="${stars.length} star${stars.length > 1 ? 's' : ''}">${stars}</span>${state ? `<small>${esc(state)}</small>` : ''}</span>
+      <span class="kid-check-meta"><span aria-label="${stars.length} étoile${stars.length > 1 ? 's' : ''}">${stars}</span>${state ? `<small>${esc(state)}</small>` : ''}</span>
     </label></li>`;
   }
 
@@ -83,23 +84,23 @@
   function cardHtml(profile, room, esc, { plants, sounds, joke, frequency, error } = {}) {
     const head = (status, ring = '') => `<header class="kid-card-head"><span class="kid-avatar" aria-hidden="true">${esc(profile.avatar)}</span>
       <div class="kid-card-name"><h2>${esc(profile.displayName)}</h2><p>${esc(status)}</p></div>${ring}</header>`;
-    if (!room) return `${head('Unavailable right now')}<p class="kid-card-empty">${esc(error || 'The tasks could not be read.')}</p>`;
+    if (!room) return `${head('Indisponible pour l’instant')}<p class="kid-card-empty">${esc(error || 'Les tâches n’ont pas pu être lues.')}</p>`;
     const count = stats(room), todo = room.available || [], waiting = room.waiting || [];
-    const status = count.todo ? `${count.todo} to do${count.waiting ? ` · ${count.waiting} waiting for Dad` : ''}`
-      : count.waiting ? 'Everything is checked' : 'All done!';
+    const status = count.todo ? `${count.todo} à faire${count.waiting ? ` · ${count.waiting} en attente de Papa` : ''}`
+      : count.waiting ? 'Tout est coché' : 'All done!';
     const percent = count.total ? Math.round(count.checked / count.total * 100) : 100;
-    const ring = `<div class="kid-ring" role="img" aria-label="${count.checked} of ${count.total} checked today" style="--kid-progress:${percent}%"><span><strong>${count.checked}</strong><small>/${count.total}</small></span></div>`;
+    const ring = `<div class="kid-ring" role="img" aria-label="${count.checked} sur ${count.total} cochées aujourd’hui" style="--kid-progress:${percent}%"><span><strong>${count.checked}</strong><small>/${count.total}</small></span></div>`;
     const checks = todo.length || waiting.length
       ? `<ul class="kid-checks">${todo.map(chore => choreHtml(chore, esc, { frequency })).join('')}${waiting.map(chore => choreHtml(chore, esc, { waiting: true })).join('')}</ul>`
-      : '<p class="kid-card-empty"><span aria-hidden="true">✓</span> Nothing left today. Go play, read or create.</p>';
+      : '<p class="kid-card-empty"><span aria-hidden="true">✓</span> Plus rien aujourd’hui. Va jouer, lire ou créer.</p>';
     const tile = (value, label) => `<div><dd>${value}</dd><dt>${label}</dt></div>`;
-    const figures = `<dl class="kid-stats">${tile(count.approved, 'approved today')}${tile(count.waiting, 'waiting for Dad')}${tile(`${count.stars}<span aria-hidden="true">★</span>`, 'stars to earn')}</dl>`;
+    const figures = `<dl class="kid-stats">${tile(count.approved, 'approuvées aujourd’hui')}${tile(count.waiting, 'en attente de Papa')}${tile(`${count.stars}<span aria-hidden="true">★</span>`, 'étoiles à gagner')}</dl>`;
     const next = ideas(profile, room, { plants, sounds }).map(idea => {
       const body = `<span aria-hidden="true">${idea.icon}</span><span>${esc(idea.text)}</span>`;
       return `<li>${idea.href ? `<a href="${esc(idea.href)}">${body}</a>` : `<p>${body}</p>`}</li>`;
     }).join('');
-    const laugh = joke ? `<figure class="kid-joke"><figcaption>${joke.themed ? 'A joke about your tasks' : `A joke for ${esc(profile.displayName)}`}</figcaption><p>${esc(joke.question)}</p><p class="kid-joke-answer">${esc(joke.answer)}</p></figure>` : '';
-    return `${head(status, ring)}${checks}${figures}<ul class="kid-ideas" aria-label="Ideas">${next}</ul>${laugh}`;
+    const laugh = joke ? `<figure class="kid-joke"><figcaption>${joke.themed ? 'Une blague sur tes tâches' : `Une blague pour ${esc(profile.displayName)}`}</figcaption><p>${esc(joke.question)}</p><p class="kid-joke-answer">${esc(joke.answer)}</p></figure>` : '';
+    return `${head(status, ring)}${checks}${figures}<ul class="kid-ideas" aria-label="Idées">${next}</ul>${laugh}`;
   }
 
   /** The chore each child would start with, for Nestor's "My task" help. */

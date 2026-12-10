@@ -30,16 +30,17 @@ test('today’s numbers count what is left, what waits for Dad and what he appro
 });
 
 test('a card shows each open chore as a checkbox and a checked chore as waiting for Dad', () => {
-  const html = board.cardHtml(leo, room, esc, { frequency: () => 'every day' });
-  assert.match(html, /<h2>Léo<\/h2><p>2 to do · 1 waiting for Dad<\/p>/);
-  assert.match(html, /aria-label="2 of 4 checked today" style="--kid-progress:50%"/);
+  const html = board.cardHtml(leo, room, esc, { frequency: () => 'chaque jour' });
+  assert.match(html, /<h2>Léo<\/h2><p>2 à faire · 1 en attente de Papa<\/p>/);
+  assert.match(html, /aria-label="2 sur 4 cochées aujourd’hui" style="--kid-progress:50%"/);
   // Open chores take a check; the late one is marked, and its note stays readable.
   assert.match(html, /class="kid-check is-late">\s*<input type="checkbox" data-kid-check="0042">/);
   assert.match(html, /<input type="checkbox" data-kid-check="0041">[\s\S]*Vider le lave-vaisselle<\/strong><small>Les verres en haut<\/small>/);
-  assert.match(html, /aria-label="2 stars">★★<\/span><small>today<\/small>/);
+  assert.match(html, /aria-label="2 étoiles">★★<\/span><small>aujourd’hui<\/small>/);
   // A check already sent cannot be sent twice or taken back from here.
   assert.match(html, /class="kid-check is-waiting">\s*<input type="checkbox" data-kid-check="0043" checked disabled>/);
-  assert.match(html, /Dad is checking/);
+  assert.match(html, /Papa vérifie/);
+  assert.match(html, /<dt>approuvées aujourd’hui<\/dt>[\s\S]*<dt>en attente de Papa<\/dt>[\s\S]*<dt>étoiles à gagner<\/dt>/);
   assert.doesNotMatch(html, /<button/);
   assert.equal((html.match(/data-kid-check=/g) || []).length, 3);
 });
@@ -47,12 +48,12 @@ test('a card shows each open chore as a checkbox and a checked chore as waiting 
 test('a card with nothing left celebrates, and an unreadable room says so without numbers', () => {
   const done = board.cardHtml(mia, clear, esc);
   assert.match(done, /<h2>Mia &lt;3<\/h2><p>All done!<\/p>/);
-  assert.match(done, /Nothing left today/); assert.match(done, /--kid-progress:100%/);
+  assert.match(done, /Plus rien aujourd’hui/); assert.match(done, /--kid-progress:100%/);
   assert.doesNotMatch(done, /type="checkbox"/);
   const checked = board.cardHtml(mia, { available: [], waiting: [bed], completedToday: 0 }, esc);
-  assert.match(checked, /<p>Everything is checked<\/p>/);
+  assert.match(checked, /<p>Tout est coché<\/p>/);
   const broken = board.cardHtml(mia, null, esc, { error: 'Family <service> is down' });
-  assert.match(broken, /Unavailable right now/); assert.match(broken, /Family &lt;service&gt; is down/);
+  assert.match(broken, /Indisponible pour l’instant/); assert.match(broken, /Family &lt;service&gt; is down/);
   assert.doesNotMatch(broken, /kid-stats|kid-joke/);
 });
 
@@ -62,13 +63,13 @@ test('ideas put the late chore and the thirsty plant first, each child’s own',
     { nickname: 'Lili', care: [{ profileId: 'leo', dueToday: true, waiting: true }] }];
   const mine = board.ideas(leo, room, { plants });
   assert.equal(mine.length, 2);
-  assert.match(mine[0].text, /Start with “Arroser Gérard”: it is late\./);
-  assert.equal(mine[1].href, '/kids/plants?profile=leo'); assert.match(mine[1].text, /^Gérard needs you in Ma jungle\.$/);
+  assert.match(mine[0].text, /Commence par « Arroser Gérard » : elle est en retard\./);
+  assert.equal(mine[1].href, '/kids/plants?profile=leo'); assert.match(mine[1].text, /^Gérard a besoin de toi dans Ma jungle\.$/);
   assert.deepEqual(Array.from(board.thirstyPlants(plants, 'mia'), entry => entry.nickname), ['Bob']);
   // Nothing left: something to do next, and the sound wall only when it has sounds.
   assert.deepEqual(Array.from(board.ideas(mia, clear), idea => idea.href), ['/lecture']);
   assert.deepEqual(Array.from(board.ideas(mia, clear, { sounds: true }), idea => idea.href), ['/lecture', '/kids/sounds']);
-  assert.match(board.ideas(leo, { available: [dishes], waiting: [] })[0].text, /One more check/);
+  assert.match(board.ideas(leo, { available: [dishes], waiting: [] })[0].text, /Encore une case à cocher/);
   assert.match(board.ideas(leo, { available: [dishes, bed], waiting: [] })[0].text, /Hey Nestor/);
   const html = board.cardHtml(leo, room, esc, { plants });
   assert.match(html, /<a href="\/kids\/plants\?profile=leo">/);
@@ -95,7 +96,7 @@ test('the joke is the child’s own: stable for the day, about a chore or for th
   const little = new Set(jokes.fr.little.map(joke => joke[0]));
   assert.ok(little.has(board.jokeFor(mia, clear, day, 'fr').question));
   assert.equal(board.jokeFor(mia, clear, day, 'fr', null), null);
-  assert.match(board.cardHtml(mia, clear, esc, { joke: { question: 'Q <?>', answer: 'A', themed: false } }), /A joke for Mia &lt;3<\/figcaption><p>Q &lt;\?&gt;<\/p>/);
+  assert.match(board.cardHtml(mia, clear, esc, { joke: { question: 'Q <?>', answer: 'A', themed: false } }), /Une blague pour Mia &lt;3<\/figcaption><p>Q &lt;\?&gt;<\/p>/);
 });
 
 test('every joke has a question and an answer, in both languages, for every age band and theme', () => {
@@ -149,7 +150,10 @@ test('the Kids Room page has no child picker, no doors, no AI notice and no groc
   const template = app.slice(app.indexOf('function kidsTemplate()'), app.indexOf('async function loadKids()'));
   assert.doesNotMatch(template, /<select|kidProfile|kids-sound-door|kidPlantDoor|kidSoundDoor|Nestor is an AI|kid-ai-boundary|kid-starters|href="\/lecture"/);
   assert.match(template, /id="kidBoard" class="kid-board"/);
-  assert.match(template, /<fieldset class="kid-modes"><legend>Nestor’s way of helping<\/legend>/);
+  assert.match(template, /<fieldset class="kid-modes"><legend>Comment Nestor t’aide<\/legend>/);
+  // The page speaks French; the mode names stay in English, each with a French line.
+  assert.match(template, /Une chose à la fois\./); assert.match(app, /\['practice', '🎯', 'Quiz me', 'Une question à la fois\.'/);
+  assert.match(app, /kidLabel\(chore, 'fr'\)/);
   // The five ways of helping are the pack's modes, so each one changes Nestor's instruction.
   const pack = require('../packs').PACKS.find(entry => entry.id === 'kidx_nestor');
   const offered = [...app.matchAll(/^    \['(\w+)', '[^']+', '[^']+', '[^']+', '[^']+'\],?$/gm)].map(match => match[1]);

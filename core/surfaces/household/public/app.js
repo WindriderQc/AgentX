@@ -356,18 +356,20 @@
   }
 
   // How Nestor helps: each choice opens the conversation in a pack mode whose
-  // instruction changes his behaviour (packs.js, kidx_nestor).
+  // instruction changes his behaviour (packs.js, kidx_nestor). The page speaks
+  // French; the mode names and a few short labels stay in English as practice,
+  // each beside a French line that says what it does.
   const KID_MODES = [
-    ['family', '💬', 'Answer me', 'A short, clear answer.', 'What do you want to know?'],
-    ['learn', '🧠', 'Explain it', 'An example, then a question to check.', 'What do you want to understand?'],
-    ['steps', '🪜', 'Step by step', 'One small, safe step at a time.', 'What do you want to start?'],
-    ['practice', '🎯', 'Quiz me', 'One question at a time.', 'What do you want to practice?'],
-    ['mission', '🏠', 'My task', 'Help with a task Dad gave you.', 'Which task do you need help with?']
+    ['family', '💬', 'Answer me', 'Une réponse courte et claire.', 'Qu’est-ce que tu veux savoir ?'],
+    ['learn', '🧠', 'Explain it', 'Un exemple, puis une question pour vérifier.', 'Qu’est-ce que tu veux comprendre ?'],
+    ['steps', '🪜', 'Step by step', 'Une petite étape sûre à la fois.', 'Qu’est-ce que tu veux commencer ?'],
+    ['practice', '🎯', 'Quiz me', 'Une question à la fois.', 'Qu’est-ce que tu veux pratiquer ?'],
+    ['mission', '🏠', 'My task', 'De l’aide pour une tâche donnée par Papa.', 'Pour quelle tâche veux-tu de l’aide ?']
   ];
 
   function kidsTemplate() {
     const modes = KID_MODES.map(([id, icon, label, hint], index) => `<label class="kid-mode"><input type="radio" name="kidMode" value="${id}"${index ? '' : ' checked'}><span class="kid-mode-face"><span aria-hidden="true">${icon}</span><strong>${label}</strong><small>${hint}</small></span></label>`).join('');
-    return `<section class="kids-room"><div class="kids-shell"><header class="kids-header ax-head"><h1 class="ax-head__title">One thing at a time.</h1><div class="ax-head__meta"><p class="ax-head__eyebrow">Kids Room</p><p class="ax-head__sub">Check what you did. Dad approves every check.</p></div></header><div id="kidsEmpty" class="kids-welcome" hidden><div class="ax-head ax-head--section"><h2 class="ax-head__title">You can ask your questions.</h2><div class="ax-head__meta"><p class="ax-head__eyebrow">Ready right away</p><p class="ax-head__sub">Nestor answers without a profile. Tasks appear here once Dad adds a child.</p></div></div><a class="button" href="/dad/family">Dad: add profiles and tasks</a></div><section id="kidBoard" class="kid-board" aria-label="Children and their tasks" hidden></section><article class="kids-help"><div class="ax-head ax-head--section"><h2 class="ax-head__title">How can I help?</h2><div class="ax-head__meta"><p class="ax-head__eyebrow">Nestor helps you learn</p></div></div>${voiceBar('kid')}<div id="kidHelpReply" class="reader-reply small" role="status" aria-live="polite">Je peux t’aider à réfléchir et à apprendre.</div><fieldset class="kid-modes"><legend>Nestor’s way of helping</legend>${modes}</fieldset><form id="kidHelpForm" class="reader-controls"><button id="kidHelpMic" class="mic" type="button" aria-label="Enable voice">Enable voice</button><input id="kidHelpInput" maxlength="300" autocomplete="off" placeholder="${KID_MODES[0][4]}" aria-label="Ask Nestor for help"><button class="primary">Ask</button></form></article></div></section>`;
+    return `<section class="kids-room"><div class="kids-shell"><header class="kids-header ax-head"><h1 class="ax-head__title">Une chose à la fois.</h1><div class="ax-head__meta"><p class="ax-head__eyebrow">Kids Room</p><p class="ax-head__sub">Coche ce que tu as fait. Papa approuve chaque case.</p></div></header><div id="kidsEmpty" class="kids-welcome" hidden><div class="ax-head ax-head--section"><h2 class="ax-head__title">Tu peux poser tes questions.</h2><div class="ax-head__meta"><p class="ax-head__eyebrow">Prêt tout de suite</p><p class="ax-head__sub">Nestor répond sans profil. Les tâches apparaissent ici quand Papa ajoute un enfant.</p></div></div><a class="button" href="/dad/family">Papa : ajouter des profils et des tâches</a></div><section id="kidBoard" class="kid-board" aria-label="Les enfants et leurs tâches" hidden></section><article class="kids-help"><div class="ax-head ax-head--section"><h2 class="ax-head__title">Comment je peux t’aider ?</h2><div class="ax-head__meta"><p class="ax-head__eyebrow">Nestor t’aide à apprendre</p></div></div>${voiceBar('kid')}<div id="kidHelpReply" class="reader-reply small" role="status" aria-live="polite">Je peux t’aider à réfléchir et à apprendre.</div><fieldset class="kid-modes"><legend>Comment Nestor t’aide</legend>${modes}</fieldset><form id="kidHelpForm" class="reader-controls"><button id="kidHelpMic" class="mic" type="button" aria-label="Enable voice">Enable voice</button><input id="kidHelpInput" maxlength="300" autocomplete="off" placeholder="${KID_MODES[0][4]}" aria-label="Demande de l’aide à Nestor"><button class="primary">Ask</button></form></article></div></section>`;
   }
 
   async function loadKids() {
@@ -385,7 +387,7 @@
       stopPlayback();
       modeChoice(modeId).checked = true;
       document.getElementById('kidHelpInput').placeholder = mode[4];
-      document.getElementById('kidHelpReply').textContent = `${mode[2]}: ${mode[3]} ${mode[4]}`;
+      document.getElementById('kidHelpReply').textContent = `${mode[2]} : ${mode[3]} ${mode[4]}`;
     }
     const empty = document.getElementById('kidsEmpty');
     try {
@@ -395,20 +397,20 @@
         const host = document.getElementById('kidBoard');
         // Automatic reading language follows the browser, as speech does.
         const language = readingLanguage === 'en' || readingLanguage === 'fr' ? readingLanguage : /^en/i.test(navigator.language || '') ? 'en' : 'fr';
-        board = window.KidsBoard.mount({ host, api, esc, toast, profiles, language, frequency: window.FamilyFrequency.kidLabel });
+        board = window.KidsBoard.mount({ host, api, esc, toast, profiles, language, frequency: chore => window.FamilyFrequency.kidLabel(chore, 'fr') });
         host.hidden = false;
         await board.ready;
         setRuntime(board.available(), board.available() ? 'kids room ready' : 'kids room unavailable');
       } else setRuntime(true, 'safe chat ready');
     } catch (error) {
       empty.hidden = false;
-      empty.innerHTML = `<div class="ax-head ax-head--section"><h2 class="ax-head__title">Help is still available.</h2><div class="ax-head__meta"><p class="ax-head__eyebrow">Profiles unavailable</p><p class="ax-head__sub">${esc(error.message)}</p></div></div>`;
+      empty.innerHTML = `<div class="ax-head ax-head--section"><h2 class="ax-head__title">L’aide reste disponible.</h2><div class="ax-head__meta"><p class="ax-head__eyebrow">Profils indisponibles</p><p class="ax-head__sub">${esc(error.message)}</p></div></div>`;
       setRuntime(false, 'profiles unavailable · safe chat ready');
     }
     function askForHelp(text, channel = 'text', signal) { return oneAtATime('kidHelpForm', () => helpTurn(text, channel, signal)); }
     async function helpTurn(text, channel, signal) {
       const reply = document.getElementById('kidHelpReply');
-      reply.textContent = 'Thinking…';
+      reply.textContent = 'Je réfléchis…';
       // Nobody picks a child on this page, so "My task" names each child's next chore.
       const chores = activeKidMode === 'mission' ? board?.missions() || [] : [];
       const context = chores.length ? `Responsabilité${chores.length > 1 ? 's' : ''} gérée${chores.length > 1 ? 's' : ''} par le parent dans Kids Room : ${chores.join(' ; ')}. ` : '';
@@ -423,7 +425,7 @@
         if (signal) return { text: result.reply, language, sound: result.data.sound };
         await speak(result.reply, language);
         await playSound(result.data.sound);
-      } catch (error) { if (error.name !== 'AbortError') reply.textContent = `Try again? ${error.message}`; if (signal) throw error; }
+      } catch (error) { if (error.name !== 'AbortError') reply.textContent = `On réessaie ? ${error.message}`; if (signal) throw error; }
     }
     document.getElementById('kidHelpForm').addEventListener('submit', async (event) => {
       event.preventDefault();
