@@ -46,6 +46,19 @@ afterEach(async () => {
 });
 
 describe('route defaults follow their host pin', () => {
+  it('keeps delegated lookups on their saved host without changing the parent route', async () => {
+    const config = load();
+    const defaults = require('../../src/services/modelRouterDefaults');
+    expect(defaults.CLASSIFIABLE_TASKS).not.toHaveProperty('subagent_lookup');
+    const parent = config.getEffectiveTaskModels().daily_operator;
+    mockStoredRoutes.mockReturnValue([{ taskType: 'subagent_lookup', model: 'lookup-model', host: 'tertiary' }]);
+    await config.ensureTaskModelOverridesLoaded({ force: true });
+    expect(await config.resolvePreferredTaskEntry('subagent_lookup')).toMatchObject({
+      model: 'lookup-model', host: 'tertiary', url: 'http://tertiary:11434', fallbackApplied: false
+    });
+    expect(config.getEffectiveTaskModels().daily_operator).toEqual(parent);
+  });
+
   it('moves an unstored default pinned nowhere onto its host first chat pin', async () => {
     pins({ 'http://primary:11434': [EMBEDDING, PIN] });
     const config = load();
