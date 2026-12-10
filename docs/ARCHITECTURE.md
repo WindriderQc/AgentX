@@ -245,11 +245,17 @@ both interval fields.
   from its open chores: `thirsty` when a watering chore is due, `needs_care`
   when another one is, `waiting` while a check-in waits for a parent, `happy`
   otherwise. Chores Nestor proposes about a plant keep their `subjectRef`.
+- The Kids Room board (`/kids`, `kids-board.js`) shows one card per child,
+  two across: the child's open chores as large checkboxes that use the
+  ordinary check-in, today's numbers, at most two ideas and a joke from
+  `kids-jokes.js` chosen by chore subject or age band. A card names the
+  plants waiting on that child and links to Ma jungle with the child
+  selected. The page has no child picker; its five ways of helping are the
+  `kidx_nestor` pack modes.
 - Ma jungle (`/kids/plants`, `plants-kids.js`, open to pinned family devices)
-  shows the published plants. A door in the Kids Room names the plants waiting
-  on the selected child, or offers to propose one before the first is
-  published. The gallery
-  puts those plants first, with each plant's mood. A plant card shows its
+  shows the published plants, or offers to propose one before the first is
+  published. The gallery puts the plants waiting on the selected child
+  first, with each plant's mood. A plant card shows its
   needs, a do-not-eat warning when it applies, its fun fact and one large
   button bound to the child's due chore, which uses the ordinary check-in.
   "Nestor me présente…" speaks an introduction in the plant's own voice,

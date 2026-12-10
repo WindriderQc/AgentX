@@ -119,8 +119,8 @@ Instance configuration, data and deployment receipts remain outside Git.
 - **Household daily use.** The parent view filters tasks by child, review, date
   and text, shows recorded deadlines for the next seven days, and edits open
   routines against their stored revision. Date-only deadlines use the household
-  day. Nestor, its day page and the family conversation share the Core shopping
-  list; purchases are checked on parent pages. Local space navigation,
+  day. Nestor, its day page and the family shopping page (`/panel/shopping`) share
+  the Core shopping list; purchases are checked on parent pages. Local space navigation,
   conversation starters and a character count support desktop and mobile use.
   My day opens on owner actions, with complete search, date filters and a
   revision-checked title/date editor. Separate views group mail findings by
