@@ -102,7 +102,8 @@ function createConversationExecutor({ agentClient, inference, routing, consumerC
         if (backend === 'hermes' && session.scopeId === 'personal' && session.packId === 'personal_operator'
             && !pack?.childSafe) {
           const reply = await require('./pipeline-turn-facts').statusReply(text, request.speechLanguage, signal)
-            || (!session.llmx && await require('./model-turn-facts').modelReply(text, request.speechLanguage, signal, hermes, routing));
+            || (!session.llmx && await require('./model-turn-facts').modelReply(
+              text, request.speechLanguage, signal, hermes, routing, env.HOUSEHOLD_HERMES_ASSISTANT_NAME));
           if (reply) return reply;
         }
         // Rebuild from trusted routing/streaming fields. Do not inherit any source
