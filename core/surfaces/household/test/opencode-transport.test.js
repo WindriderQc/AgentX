@@ -7,21 +7,29 @@ const { conversationBackend } = require('../conversation-executor');
 const env = { HOUSEHOLD_OPENCODE_URL: 'http://opencode.invalid', HOUSEHOLD_OPENCODE_PASSWORD: 'synthetic-only' };
 const reply = value => Response.json(value);
 const messages = rows => reply({ data: rows });
-const assistant = text => ({ id: 'msg_synthetic', type: 'assistant', agent: 'build',
+const assistant = (text, id = 'msg_synthetic') => ({ id, type: 'assistant', finish: 'stop', agent: 'build',
   content: [{ type: 'reasoning', text: 'Never speak this internal text' }, { type: 'text', text }] });
 
 function fixture(options = {}) {
   const calls = [], writes = [], deltas = [];
   let saved;
+  const history = [];
+  let pending;
   const fetchImpl = async (url, init) => {
     const path = new URL(url).pathname;
     calls.push({ path, method: init.method, headers: init.headers, body: init.body && JSON.parse(init.body) });
     if (options.fetch) return options.fetch(path, init, calls);
-    if (path === '/api/session' && init.method === 'POST') return reply({ data: [{ id: 'ses_synthetic' }] });
-    if (path.endsWith('/message')) return messages([
-      { id: 'msg_user', type: 'user', text: 'Salut' },
-      assistant(options.replyText ?? 'Bonjour!'),
-    ]);
+    if (path === '/api/session' && init.method === 'POST') return reply({ data: { id: 'ses_synthetic' } });
+    if (path.endsWith('/prompt')) {
+      const { text } = JSON.parse(init.body);
+      history.unshift({ id: 'user-' + text, type: 'user', text });
+      pending = assistant(text === 'Encore' ? 'Deuxième réponse' : 'Bonjour!', 'reply-' + text);
+    }
+    if (path.endsWith('/message')) {
+      const page = messages(history.slice(0, 3));
+      if (pending) { history.unshift(pending); pending = null; }
+      return page;
+    }
     return reply({});
   };
   const request = { backend: 'opencode', turnId: 'synthetic-turn',
@@ -58,8 +66,12 @@ test('OpenCode authenticates with HTTP Basic and never leaks the password into t
 
 test('OpenCode reuses one native session across turns and never creates a second', async () => {
   const f = fixture();
-  await f.run(f.request);
-  await f.run({ ...f.request, text: 'Encore', turnId: 'synthetic-turn-2' });
+  const first = await f.run(f.request);
+  const second = await f.run({ ...f.request, session: { ...f.request.session, openCodeRuntime: f.saved() },
+    text: 'Encore', turnId: 'synthetic-turn-2' });
+  assert.equal(first.text, 'Bonjour!');
+  assert.equal(second.text, 'Deuxième réponse');
+  assert.deepEqual(f.deltas, ['Bonjour!', 'Deuxième réponse']);
   assert.equal(f.calls.filter(call => call.path === '/api/session' && call.method === 'POST').length, 1);
   assert.equal(f.writes.at(-1).sessionId, 'ses_synthetic');
 });
@@ -67,6 +79,15 @@ test('OpenCode reuses one native session across turns and never creates a second
 test('conversationBackend rejects opencode when it is not configured', () => {
   assert.throws(() => conversationBackend('opencode', {}), /OpenCode is not configured/);
   assert.equal(conversationBackend('opencode', env), 'opencode');
+});
+
+test('the canonical conversation schema retains the OpenCode session between HTTP turns', () => {
+  const Conversation = require('../../../models/Conversation');
+  const surfaceSession = { sessionId: 'synthetic', packId: 'personal_operator', modeId: 'personal',
+    scopeId: 'personal', backend: 'opencode', openCodeRuntime: { sessionId: 'ses_synthetic', state: 'completed' } };
+  const row = new Conversation({ surfaceSession });
+  assert.equal(row.surfaceSession.validateSync(), undefined);
+  assert.deepEqual(row.toObject().surfaceSession.openCodeRuntime, surfaceSession.openCodeRuntime);
 });
 
 test('a running OpenCode turn is never replayed through a second native turn', async () => {

@@ -43,10 +43,6 @@ function unwrap(payload) {
 
 // Assistant rows are typed `assistant` and carry their text in content[].text.
 // Reasoning, tool calls and raw arguments are never spoken or stored as reply.
-function assistantCount(messages) {
-  return unwrap(messages).filter(row => (row.type || row.role) === 'assistant').length;
-}
-
 function assistantText(messages) {
   const rows = unwrap(messages);
   for (let index = rows.length - 1; index >= 0; index -= 1) {
@@ -97,8 +93,9 @@ function createOpenCodeTransport({ env = process.env, fetchImpl = globalThis.fet
   // Household conversation. A created id is durable: never create a second.
   async function ensureSession(request, state) {
     if (state.sessionId) return state;
-    const created = unwrap(await (await http('/api/session', { method: 'POST', body: {} })).json());
-    const sessionId = created[0]?.id || created.id;
+    const payload = await (await http('/api/session', { method: 'POST', body: {}, signal: request.signal })).json();
+    const created = payload?.data ?? payload;
+    const sessionId = (Array.isArray(created) ? created[0] : created)?.id;
     if (typeof sessionId !== 'string' || !sessionId) {
       throw fault('OpenCode did not return a native session identity.', 'OPENCODE_SESSION_MISSING');
     }
@@ -115,10 +112,9 @@ function createOpenCodeTransport({ env = process.env, fetchImpl = globalThis.fet
       if (request.attachments?.length || request.applicationEvent) throw sourceTransferError();
     }
     const ready = await ensureSession(request, state);
-    // Key the wait on the assistant reply itself, not on a row count: the user
-    // row may land after this snapshot, and only a new assistant message proves
-    // the native turn produced an answer.
-    const before = assistantCount(ready.sessionId);
+    // The native API returns a newest-first page. Its length can stay constant across turns.
+    const before = new Set((await getMessages(ready.sessionId, signal)).map(row => row.id));
+    await save(request, { ...ready, state: 'running', turnId: request.turnId, before: [...before] });
     await http(`/api/session/${encodeURIComponent(ready.sessionId)}/prompt`, {
       method: 'POST', body: { text: request.text }, signal,
     });
@@ -126,11 +122,8 @@ function createOpenCodeTransport({ env = process.env, fetchImpl = globalThis.fet
     while (Date.now() < deadline) {
       signal?.throwIfAborted();
       const rows = await getMessages(ready.sessionId, signal);
-      const seen = assistantCount(rows);
-      if (seen > before) {
-        const text = assistantText(rows.slice(before));
-        if (text) return save(request, { ...ready, state: 'completed', turnId: request.turnId, replyText: text, settledAt: new Date().toISOString() });
-      }
+      const text = newReply(rows, before);
+      if (text) return save(request, { ...ready, state: 'completed', turnId: request.turnId, replyText: text, settledAt: new Date().toISOString() });
       await new Promise(resolve => setTimeout(resolve, pollMs));
     }
     throw fault('OpenCode did not complete this turn within the bounded wait. Its native session was retained.',
@@ -168,10 +161,18 @@ function createOpenCodeTransport({ env = process.env, fetchImpl = globalThis.fet
     reconcile: async session => {
       const state = session.openCodeRuntime;
       if (!state?.sessionId) return null;
-      const text = assistantText(await getMessages(state.sessionId));
+      if (state.state === 'completed') return { settled: true, text: state.replyText };
+      if (!Array.isArray(state.before)) return { settled: false };
+      const text = newReply(await getMessages(state.sessionId), new Set(state.before));
       return text ? { settled: true, text } : { settled: false };
     },
   });
+}
+
+function newReply(rows, before) {
+  const row = rows.find(row => row.id && !before.has(row.id) && row.type === 'assistant'
+    && !row.error && row.finish === 'stop');
+  return row ? assistantText([row]) : '';
 }
 
 module.exports = { configuration, configuredOpenCode, createOpenCodeTransport, assistantText, basicHeader, unwrap };
