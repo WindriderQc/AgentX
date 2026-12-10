@@ -17,7 +17,8 @@ const { SECTIONS } = require('../../src/services/personalHistoryFindingContract'
 const { registerSecretaryHistoryRoutes } = require('../../surfaces/household/secretary-history');
 const { semanticReviewArchive } = require('../fixtures/historySemanticReviewArchive');
 const BASE = '/api/secretary/history', sha = bytes => createHash('sha256').update(bytes).digest('hex');
-const models = [Entry, MemoryNote, Suppression, Confirmation, Review];
+const MailboxApproval = require('../../models/PersonalHistoryMailboxApproval');
+const models = [Entry, MemoryNote, Suppression, Confirmation, Review, MailboxApproval];
 (process.platform === 'win32' ? describe.skip : describe)('explicit human semantics: real source bytes/native parser/HTTP/Mongo, synthetic device identity', () => {
   let fixture, app, checks, entries, manifestRequestId, manifestPrepared, paths;
   const selected = () => ({ checks, before: '2026-01-01T00:00:00.000Z' });
@@ -73,6 +74,28 @@ const models = [Entry, MemoryNote, Suppression, Confirmation, Review];
     await request(app).post(`${BASE}/manifest-confirmations/${manifestRequestId}/confirm`).send({ ...selected(), bindingSha256: prepared.bindingSha256, confirmation: 'reviewed_selected_manifest' }).expect(200);
   });
   afterEach(async () => { jest.restoreAllMocks(); await fixture.cleanup(); });
+
+  test('binds a distinct immutable mailbox decision to the exact reviewed messages and revalidates it', async () => {
+    const prepared = await prepare();
+    const base = `${BASE}/manifest-confirmations/${manifestRequestId}/mailbox-approval`;
+    const input = { ...selected(), semanticRequestId: prepared.requestId };
+    const read = mode => request(app).post(`${base}/${mode}`).send(input);
+    await read('preview').expect(409);
+    await readAll(prepared);
+    await call(prepared.requestId, 'decide', { bindingSha256: prepared.bindingSha256, decision: 'accepted_selected_semantics' }).expect(200);
+    const seen = (await read('preview').expect(200)).body.data;
+    expect(seen).toMatchObject({ action: 'trash_selected_messages', messages: [{ messageId: fixture.source.messageId,
+      threadId: fixture.source.threadId, sourceSha256: fixture.source.sourceSha256 }], approvalBound: false, mailboxEffects: 0 });
+    const approve = { ...input, bindingSha256: seen.bindingSha256, decision: seen.action };
+    await request(app).post(`${base}/confirm`).send({ ...approve, ids: ['a-new-reply'] }).expect(400);
+    await read('current').expect(404);
+    const first = (await request(app).post(`${base}/confirm`).send(approve).expect(200)).body.data;
+    expect(first).toMatchObject({ approvalBound: true, executionAllowed: false, mailboxEffects: 0 });
+    expect((await read('current').expect(200)).body.data).toEqual(first);
+    expect(await MailboxApproval.countDocuments({})).toBe(1);
+    await privacy.suppress({ _id: entries.fact });
+    expect((await read('current')).status).toBeGreaterThanOrEqual(400);
+  }, 480000);
 
   test('new explicit judgment requires every exact source and analysis, preserves canonical records and lifts only the semantic gap', async () => {
     const before = await Entry.find({}).lean(), old = await Confirmation.find({}).lean();
