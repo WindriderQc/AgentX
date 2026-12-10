@@ -60,6 +60,11 @@ more consecutive numbers separated by commas or ellipses, the relay splits
 at the written pauses and streams the groups in order. The client receives
 one continuous PCM stream.
 
+In French, a short dotted code such as `B2.7` is spoken as “bé deux point sept”
+when given alone or introduced by `code`, `identifiant` or `référence`. This
+pronunciation applies to one capital letter and one digit on each side of the
+dot. Version prefixes, URLs and longer identifiers retain their written form.
+
 ## Readiness and interruption
 
 The relay checks `/health` before synthesis. An unreachable or warming worker,

@@ -20,6 +20,7 @@ import numpy as np
 
 from app.config import settings
 from app.tts.pocket_counting import counting_segments
+from app.tts.pocket_identifiers import pronounce_dotted_codes
 
 
 SAMPLE_RATES = (16000, 22050, 24000, 44100, 48000)
@@ -108,7 +109,8 @@ async def _stream_segment(text, selected_voice, language, cancel, started):
                                      verify=_tls_context()) as client:
             try:
                 async with client.stream("POST", _url() + "/v1/stream", json={
-                    "id": request_id, "text": text, "voice": selected_voice, "language": language,
+                    "id": request_id, "text": pronounce_dotted_codes(text, language),
+                    "voice": selected_voice, "language": language,
                 }) as response:
                     response.raise_for_status()
                     async for line in response.aiter_lines():
