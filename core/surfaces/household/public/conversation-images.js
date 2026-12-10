@@ -1,6 +1,7 @@
 'use strict';
 (function exposeConversationImages(root) {
   const UUID = '[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}';
+  const MAX_PREVIEW_BASE64 = 4 * Math.ceil(64 * 1024 / 3);
   const ROUTE = new RegExp('^/api/voice-personas/(family|private)/sessions/[a-zA-Z0-9_-]{1,80}/images/(' + UUID + ')$');
   const ACTIVE = new Set(['queued', 'accepted', 'reserving', 'generating', 'archiving', 'restoring']);
   const DISPLAY_RETRY_MS = [1000, 2500, 5000, 10000];
@@ -48,7 +49,49 @@
     const match = ROUTE.exec(operation?.statusUrl || '');
     return Boolean(match && match[1] === (space === 'family' ? 'family' : 'private') && match[2] === operation.id);
   }
-  function create(block, { space = 'personal', language = 'en', fetcher = root.fetch?.bind(root), delay = 1500, displayRetryMs = DISPLAY_RETRY_MS } = {}) {
+  function createDrawingFrame(holder, statusUrl, EventStream) {
+    const frame = node('div'); frame.className = 'conversation-drawing-frame'; frame.hidden = true;
+    const canvas = node('canvas'); canvas.hidden = true; frame.setAttribute('aria-hidden', 'true');
+    frame.append(canvas); holder.append(frame);
+    let stream, subscribed = false, paintedStep = 0;
+    function stop() { stream?.close(); stream = null; }
+    function hide() { stop(); frame.hidden = true; canvas.hidden = true; canvas.width = 0; }
+    function size(dimensions) {
+      const { width, height } = dimensions || {};
+      if (Number.isInteger(width) && width > 0 && Number.isInteger(height) && height > 0) {
+        holder.style.setProperty('--drawing-ratio', width / height);
+      }
+    }
+    function show(dimensions) {
+      size(dimensions);
+      frame.hidden = false;
+      if (!EventStream || subscribed) return;
+      subscribed = true;
+      try { stream = new EventStream(statusUrl + '/previews'); } catch { return; }
+      stream.addEventListener('finished', stop);
+      stream.addEventListener('preview', event => {
+        if (!stream || frame.hidden) return;
+        let preview;
+        try { preview = JSON.parse(event.data); } catch { return; }
+        const { step, jpeg } = preview || {};
+        if (!Number.isInteger(step) || step <= paintedStep || step > 50
+          || typeof jpeg !== 'string' || jpeg.length > MAX_PREVIEW_BASE64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(jpeg)) return;
+        const image = node('img'); image.decoding = 'async';
+        image.addEventListener('load', () => {
+          if (frame.hidden || !holder.isConnected || step <= paintedStep) return;
+          const painter = canvas.getContext('2d');
+          if (!painter) return;
+          canvas.width = image.naturalWidth; canvas.height = image.naturalHeight;
+          painter.drawImage(image, 0, 0);
+          paintedStep = step; canvas.hidden = false;
+        }, { once: true });
+        image.src = 'data:image/jpeg;base64,' + jpeg;
+      });
+    }
+    return { show, stop, hide, size };
+  }
+  function create(block, { space = 'personal', language = 'en', fetcher = root.fetch?.bind(root), delay = 1500,
+    displayRetryMs = DISPLAY_RETRY_MS, EventStream = typeof window !== 'undefined' && window.EventSource } = {}) {
     const labels = language === 'fr' ? FR : EN;
     const holder = node('div'); holder.className = 'conversation-image';
     const status = node('p'); status.className = 'display-block-note'; status.setAttribute?.('role', 'status');
@@ -57,7 +100,8 @@
     holder._presentationState = () => presentationState;
     const operation = block.operation;
     let timer, displayTimer, controller, disposed = false;
-    holder._dispose = () => { disposed = true; clearTimeout(timer); clearTimeout(displayTimer); controller?.abort(); };
+    let drawing;
+    holder._dispose = () => { disposed = true; clearTimeout(timer); clearTimeout(displayTimer); controller?.abort(); drawing?.hide(); };
     if (!valid(operation, space)) { status.textContent = block.body || labels.unavailable; return holder; }
     const statusUrl = operation.statusUrl, id = operation.id;
     // The workshop is the adult Atelier: a family drawing stays in its conversation.
@@ -67,6 +111,7 @@
       const atelier = node('a', labels.workshop); atelier.href = `/images?operation=${id}`; atelier.target = '_blank'; atelier.rel = 'noopener noreferrer';
       links.append(atelier); holder.append(links);
     }
+    if (!family && block.presentation !== 'illustration') drawing = createDrawingFrame(holder, statusUrl, EventStream);
     function label(state) {
       const known = Object.hasOwn(labels.states, state);
       if (family && (!known || state === 'archive_failed' || state === 'unknown')) return labels.parent;
@@ -86,6 +131,7 @@
       img.addEventListener('load', () => {
         if (disposed || figure !== current) return;
         const download = node('a', labels.download); download.href = url; download.download = 'image-' + id + '.png';
+        drawing?.hide();
         img.hidden = false; current.hidden = false; current.append(download);
         presentationState = 'visible';
         status.textContent = labels.states.completed;
@@ -99,6 +145,7 @@
           // artifact only, never the creation or an alternate URL.
           displayTimer = setTimeout(() => loadArtifact(current, url, attempt + 1), displayRetryMs[attempt]);
         } else {
+          drawing?.hide();
           presentationState = 'unavailable';
           status.textContent = labels.missing;
         }
@@ -114,15 +161,21 @@
         // In particular, a receipt poll must not reset a load or retry already observed.
         if (figure && artifactKey === key) return false;
         clearFigure();
+        drawing?.stop();
+        drawing?.size(op.artifact);
         artifactKey = key;
         presentationState = 'loading';
         status.textContent = labels.pendingProof;
-        const current = figure = node('figure'); current.className = 'display-block-figure'; current.hidden = true;
+        const current = figure = node('figure');
+        current.className = drawing ? 'display-block-figure conversation-drawing-result' : 'display-block-figure';
+        current.hidden = true;
         holder.append(current); loadArtifact(current, op.artifact.url);
         return false;
       }
       clearFigure();
       const active = ACTIVE.has(op.state);
+      if (active) drawing?.show(op.dimensions);
+      else drawing?.hide();
       presentationState = active ? 'loading' : 'unavailable';
       status.textContent = op.state === 'completed' ? labels.pendingProof : label(op.state);
       return active;
@@ -140,7 +193,7 @@
       } catch (error) {
         if (disposed) return;
         if (error.terminal) {
-          clearFigure(); presentationState = 'unavailable'; status.textContent = labels.gone;
+          clearFigure(); drawing?.hide(); presentationState = 'unavailable'; status.textContent = labels.gone;
         } else {
           // A failed status read cannot retract a verified receipt or a displayed image.
           if (!figure && presentationState === 'loading') status.textContent = labels.retry;
