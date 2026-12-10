@@ -18,6 +18,7 @@ const { imageMediaType, ollamaMessages } = require('./messages');
 const { settledStream } = require('../openclaw/settled-stream');
 const { isPreRoutingValidationRefusal } = require('../../../src/extensions/trustedRuntimeServices');
 const { approvedModels, modelCatalog, resolveGatewayTarget } = require('./model-catalog');
+const { PRINCIPAL_MODEL_ALIAS } = require('../principal-model');
 const { busyMessage, claimOf } = require('../openclaw/busy-reply');
 const { qualifiedToolExecution } = require('../../../src/services/qualifiedToolExecution');
 const { currentMemoryInput } = require('../../../src/services/ownerMemoryTurn');
@@ -235,7 +236,11 @@ async function handleChat(req, res, { runtimeServices, logger, client, body: pay
         error: { message: 'messages must be a non-empty array', type: 'invalid_request_error' }
       });
     }
-    const snapshot = await runtimeServices.routing.getEffectiveSnapshot({ includeCatalog: false, includeArtifactIdentity: true });
+    const snapshot = await runtimeServices.routing.getEffectiveSnapshot({
+      includeCatalog: false, includeArtifactIdentity: true,
+      principalOnly: body.model === PRINCIPAL_MODEL_ALIAS,
+      signal: abort.signal
+    });
     const gatewayTarget = resolveGatewayTarget(snapshot, body.model);
     const toolExecution = qualifiedToolExecution(body, gatewayTarget);
     if (toolExecution) res.set('X-AgentX-Tool-Execution-Profile', 'greedy-off');
