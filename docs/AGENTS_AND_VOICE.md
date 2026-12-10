@@ -215,8 +215,9 @@ runtime. New personal microphone sessions use the local route by default
 when both hosts are configured.
 
 Family's `/api/voice-personas/family/screen-pages` catalogue exposes the existing
-ecosystem tour and instance-selected `earth`, `iss` and `math-lab` views. Add
-these to `config/screen-services.json` with `family: true`. For Math Lab use an
+ecosystem tour, the read-only `kids-tasks` view and instance-selected `earth`,
+`iss` and `math-lab` views. Add the instance-selected destinations to
+`config/screen-services.json` with `family: true`. For Math Lab use an
 HTTPS frame ending in `/math-lab.html` with `"level": "numbers"`. Core adds the
 fixed level query; configured URLs still may not include queries. On local
 Family turns, the model receives the scoped `family_open_view` tool with the
@@ -234,6 +235,11 @@ of the displayed content, or changes since the preceding turn in the same
 conversation. Core binds the card and checks its read receipt. Disabling
 history also disables the comparison. Screen reads are read-only and carry no
 authority to open a page or run an action.
+
+Core builds the local Family tool catalogue from the installation, saved
+preferences and turn bindings. The ordinary loop allows two tool rounds with
+up to three calls per round. The turn records which calls were observed and
+what each receipt establishes. [Tool access](SHARED_AGENT_CAPABILITIES.md)
 
 The selected-component context comes from the current, versioned GraphysX
 display observation, not live inventory. ISS passes and network devices keep
@@ -892,7 +898,9 @@ Screen opening is distinguished from physical home control while preserving
 all other child safety flags and the existing authorization boundaries.
 
 `kids-tasks` opens the read-only `/kid` page beside Nestor or Famille for
-direct requests to see the children's chores. The task document reads only
+direct questions about the children's schedule, including a request for a
+list. Core opens the page on these turns before inference, including when
+personal Hermes is in explicit-input mode. The task document reads only
 existing profile and chore GET endpoints, asks the person to choose a profile,
 and creates no conversation or microphone stream. Closing, hiding or changing
 profile invalidates pending responses and clears the previous selection. Tomorrow
