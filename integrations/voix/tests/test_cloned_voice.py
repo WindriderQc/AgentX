@@ -95,7 +95,7 @@ async def test_cancel_token_interrupts_a_stalled_stream(monkeypatch):
 
 def test_worker_cancels_active_and_queued_generation_then_handles_next_request():
     generated, closed = [], []
-    def generate(text, voice=None):
+    def generate(text, voice=None, language=""):
         try:
             for _ in range(12):
                 generated.append(text)
@@ -152,7 +152,7 @@ def test_voices_directory_names_each_reference_and_ignores_transcripts(tmp_path)
 
 def test_one_worker_serves_each_named_voice_and_reports_them():
     spoken = []
-    def generate(text, voice):
+    def generate(text, voice, language=""):
         spoken.append((text, voice))
         yield np.ones(4, dtype=np.float32) * 0.1
     worker = Worker(generate, "narrator", {"narrator": "Narrator", "helper": "Helper"})
@@ -171,7 +171,7 @@ def test_one_worker_serves_each_named_voice_and_reports_them():
 
 def test_the_final_chunk_fades_and_ends_with_silence():
     import base64 as b64
-    def generate(text, voice):
+    def generate(text, voice, language=""):
         yield np.full(4000, 0.5, dtype=np.float32)
         yield np.full(4000, 0.5, dtype=np.float32)
     worker = Worker(generate, "narrator")
@@ -207,7 +207,7 @@ def test_low_noise_after_the_cut_does_not_move_the_fade():
 def test_diagnostic_no_end_fade_preserves_a_quiet_final_chunk():
     quiet_tail = np.concatenate([np.full(4800, 0.5, dtype=np.float32),
                                  np.full(960, 0.002, dtype=np.float32)])
-    def generate(text, voice):
+    def generate(text, voice, language=""):
         yield quiet_tail
     worker = Worker(generate, "narrator", soften_final=False)
     job = worker.submit(dict(id="raw", text="Bonjour.", voice="narrator"))
@@ -226,7 +226,7 @@ def test_first_generated_prefix_is_sent_without_waiting_for_the_next_model_chunk
     next_chunk = threading.Event()
     closed = threading.Event()
     samples = at_rate(8000, rate)
-    def generate(text, voice):
+    def generate(text, voice, language=""):
         try:
             yield np.full(samples, 0.25, dtype=np.float32)
             assert next_chunk.wait(2), "test releases generation after observing first signal"

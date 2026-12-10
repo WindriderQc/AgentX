@@ -64,7 +64,9 @@ class Worker:
                  sample_rate: int = REFERENCE_RATE, model: str = "kyutai/pocket-tts", tag: str = "pocket", languages: tuple[str, ...] = ()):
         """``voice`` is the default id; ``voices`` maps every served id to its display name.
         ``sample_rate`` is the rate of the audio ``generate`` yields; ``model`` and ``tag``
-        name the engine in ``/health`` and in the log."""
+        name the engine in ``/health`` and in the log. ``generate(text, voice, language)``
+        yields one job's audio; ``language`` is the job's declared language code, or ``""``
+        when the worker declares no languages."""
         self.generate = generate
         self.voice = voice
         self.voices = voices or {voice: voice}
@@ -130,7 +132,7 @@ class Worker:
             # first syllable (a greeting is often the first audio of a session).
             if not emit(np.zeros(at_rate(LEAD_SILENCE, self.sample_rate), dtype="<f4")):
                 return
-            stream = self.generate(job.text, job.voice)
+            stream = self.generate(job.text, job.voice, job.language)
             # Retain only the fade window, rather than a complete model chunk.
             # Most of the first generated chunk can reach playback immediately.
             pending = np.empty(0, dtype="<f4")
