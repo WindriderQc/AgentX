@@ -54,7 +54,11 @@ only the Pocket voices. Other existing deployments can keep Kokoro or Windows
 SAPI as their default and select Pocket per request. `/api/tts`,
 `/api/tts/stream` and `/v1/audio/speech` accept the compatibility provider id and
 a configured voice. `/config` can select it after the worker URL is configured.
-The relay passes the complete utterance to the frame-streaming worker.
+The relay sends ordinary utterances in full. Pocket can skip the end of a
+long French count even when the transport delivers every frame. For five or
+more consecutive numbers separated by commas or ellipses, the relay splits
+at the written pauses and streams the groups in order. The client receives
+one continuous PCM stream.
 
 ## Readiness and interruption
 

@@ -57,8 +57,8 @@ async def pcm_events(text: str, profile: dict):
 
 
 async def speech_chunks(text: str, profile: dict, cancel):
-    # Frame-streaming Pocket TTS retains its full prosodic context. Local engines
-    # that return complete buffers start after the first sentence of a long reply.
+    # Pocket manages its own counts and streams frames as they arrive. Buffered
+    # engines start after the first complete sentence of a long reply.
     clauses = [text]
     if profile["provider"] != "voxcpm":
         chunker = ClauseChunker(sentence_only=True)

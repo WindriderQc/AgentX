@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from contextlib import suppress
+from contextlib import aclosing, suppress
 from functools import lru_cache
 import json
 import ssl
@@ -19,6 +19,7 @@ import certifi
 import numpy as np
 
 from app.config import settings
+from app.tts.pocket_counting import counting_segments
 
 
 SAMPLE_RATES = (16000, 22050, 24000, 44100, 48000)
@@ -91,11 +92,9 @@ class Decoder:
         return None
 
 
-async def stream(text: str, *, voice: str | None = None, language=None, cancel=None):
-    selected_voice = voice or settings.voxcpm_voice
+async def _stream_segment(text, selected_voice, language, cancel, started):
     decoder = Decoder(selected_voice)
     request_id = uuid4().hex
-    started = time.perf_counter()
     owner = asyncio.current_task()
 
     async def watch_cancel():
@@ -128,6 +127,21 @@ async def stream(text: str, *, voice: str | None = None, language=None, cancel=N
         if watcher is not None:
             watcher.cancel()
             await asyncio.gather(watcher, return_exceptions=True)
+
+
+async def stream(text: str, *, voice: str | None = None, language=None, cancel=None):
+    started = time.perf_counter()
+    selected_voice = voice or settings.voxcpm_voice
+    rate = None
+    for segment in counting_segments(text, language):
+        if cancel is not None and cancel.is_set():
+            raise asyncio.CancelledError
+        async with aclosing(_stream_segment(segment, selected_voice, language, cancel, started)) as frames:
+            async for samples, sample_rate, elapsed in frames:
+                if rate is not None and sample_rate != rate:
+                    raise ValueError("Pocket TTS sample rate changed within the request")
+                rate = sample_rate
+                yield samples, rate, elapsed
 
 
 def synthesize(text: str, *, language=None, voice=None):
