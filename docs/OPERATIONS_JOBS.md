@@ -72,6 +72,14 @@ becomes proof of fresh signed indexes. A completed simulation is not installatio
 coverage, a refreshed index or confirmation that an already running browser uses
 the candidate version.
 
+### Linux patch coverage
+
+Automations shows coverage for the POSIX hosts registered with the operations supervisor, including hosts awaiting a first observation. A native `apt-patch-observation` job on a Debian-family host reads the installed python3-apt cache, the periodic APT success marker, the reboot marker and up to 2 MiB at the end of the current dpkg log. Its worker options are `python` (the system Python with python3-apt) and `stateRoot`. The job uses the regular host-job schedule and immutable request identity.
+
+The private receipt under `stateRoot/observations/<requestId>.json` includes held and pending package names and versions of logged upgrades confirmed against installed versions. Core receives aggregate counts. Held packages and the dated exclusions from a Mint policy simulation are separate. The absence of a reboot marker reports only that observation. Missing log access leaves installed-upgrade coverage unknown. Core ages both the latest observation and the APT success marker using the host's `patchMaxAgeHours` (default 24). An unavailable producer or an old or missing marker leaves current update availability unknown. Opening the page reads saved receipts without contacting package managers. The existing Operations Watch includes unknown coverage, available updates or a reported reboot marker for hosts with an enabled observation job.
+
+### Configuring the Mint planner
+
 Start with `host_jobs/apt-plan.policy.example.json` and a disabled native job:
 
 ```json
