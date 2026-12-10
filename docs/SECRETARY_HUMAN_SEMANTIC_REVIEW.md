@@ -128,10 +128,13 @@ The `mailbox-approval/{preview,confirm,current}` routes are scoped under the
 original manifest confirmation. Confirmation requires the exact preview hash
 and explicit action. One immutable hash-only record under that confirmation
 makes repeated clicks or a lost response recoverable. The current read checks
-the entire binding again. A changed source or selection requires a new review.
+the entire binding again. Starting a newer semantic review for the same selection
+supersedes the earlier review for mailbox approval across tabs and devices.
+A changed source or selection requires a new review.
 
 With `--native-mailbox-approval` alongside `--native-semantic-acceptance` and
-its prerequisites, the retention reconciler requires two current reads bound
+its prerequisites, the retention reconciler requires two independently identified
+current reads bound
 to the same earlier verified semantic and manifest evidence. Its v17 report
 records the decision and remains review-only. The existing provider action
 controls retain authority over mailbox operations. These routes never move

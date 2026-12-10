@@ -2,6 +2,7 @@
 
 const { randomUUID } = require('node:crypto');
 const Approval = require('../../models/PersonalHistoryMailboxApproval');
+const Review = require('../../models/PersonalHistorySemanticReview');
 const original = require('./personalHistoryManifestConfirmationContract');
 const semantic = require('./personalHistorySemanticAcceptance');
 const { exact, isHash } = require('./personalHistorySemanticReviewContract');
@@ -13,13 +14,14 @@ const GAP = 'native_manifest_approval_binding_unavailable';
 const invalid = () => failure('Use the exact selection and explicit mailbox action.', 400, 'HISTORY_MAILBOX_APPROVAL_INVALID');
 const changed = () => failure('The reviewed selection has changed or is held.', 409, 'HISTORY_MAILBOX_APPROVAL_CHANGED');
 
-async function observe(manifestRequestId, input, deps, deciding = false) {
+async function observe(manifestRequestId, input, deps, mode = 'preview') {
   original.owner(deps);
   original.identity(manifestRequestId);
-  if (!exact(input, ['checks', 'before', 'semanticRequestId', ...(deciding ? ['bindingSha256', 'decision'] : [])])) throw invalid();
-  if (deciding && (input.decision !== ACTION || !isHash(input.bindingSha256))) throw invalid();
+  if (!exact(input, ['checks', 'before', 'semanticRequestId', ...(mode === 'confirm' ? ['bindingSha256', 'decision'] : mode === 'current' ? ['observationId'] : [])])) throw invalid();
+  if (mode === 'confirm' && (input.decision !== ACTION || !isHash(input.bindingSha256))) throw invalid();
+  if (mode === 'current') original.identity(input.observationId);
   const { observation, preview } = await semantic.observeWithEvidence(manifestRequestId, {
-    checks: input.checks, before: input.before, semanticRequestId: input.semanticRequestId, observationId: randomUUID()
+    checks: input.checks, before: input.before, semanticRequestId: input.semanticRequestId, observationId: mode === 'current' ? input.observationId : randomUUID()
   }, deps);
   if (!observation.semanticAcceptance || !observation.decisionReconciliationAccepted || !observation.preservationAccepted
       || !Array.isArray(observation.nativeValidationGaps)
@@ -28,6 +30,12 @@ async function observe(manifestRequestId, input, deps, deciding = false) {
   const accounts = new Set(manifest.mailbox.map(row => row.snapshot.mailbox.accountSelectionSha256));
   if (accounts.size !== 1 || manifest.mailbox.length !== manifest.sources.length
       || manifest.mailbox.some((row, index) => digest(row.reference) !== digest(manifest.sources[index]))) throw changed();
+  // Later reviews, including a pending one on another device, supersede this
+  // selection for a new mailbox decision and all future current reads.
+  const recent = await Review.find({ inputSha256: observation.snapshot.inputSha256 })
+    .select('_id createdAt').sort({ createdAt: -1 }).limit(2).lean();
+  if (recent[0]?._id !== original.identity(input.semanticRequestId) || !(recent[0].createdAt instanceof Date)
+      || (recent.length > 1 && recent[0].createdAt <= recent[1].createdAt)) throw changed();
   const [accountSelectionSha256] = accounts;
   if (!isHash(accountSelectionSha256)) throw changed();
   const messages = manifest.sources.map(({ messageId, threadId, sourceSha256 }) => ({ messageId, threadId, sourceSha256 }));
@@ -54,11 +62,11 @@ async function current(manifestRequestId, input, deps) {
   original.owner(deps);
   const row = await Approval.findById(original.identity(manifestRequestId)).lean();
   if (!row) throw failure('No mailbox decision is recorded for this manifest.', 404, 'HISTORY_MAILBOX_APPROVAL_UNKNOWN');
-  return result(await observe(manifestRequestId, input, deps), row);
+  return { ...result(await observe(manifestRequestId, input, deps, 'current'), row), observationId: input.observationId };
 }
 
 async function confirm(manifestRequestId, input, deps) {
-  const observed = await observe(manifestRequestId, input, deps, true);
+  const observed = await observe(manifestRequestId, input, deps, 'confirm');
   if (input.bindingSha256 !== observed.bindingSha256) throw changed();
   const _id = original.identity(manifestRequestId);
   try {

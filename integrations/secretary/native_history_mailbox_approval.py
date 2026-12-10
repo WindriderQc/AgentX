@@ -2,6 +2,7 @@
 import json
 import urllib.error
 import urllib.request
+import uuid
 
 from native_history_decisions import digest, invalid_constant, pairs
 from native_history_manifest_confirmation import components, date
@@ -26,9 +27,13 @@ def capture(core, manifest_id, semantic_id, saved, checks, before, manifest, res
     expected = {**binding, 'bindingSha256': digest(binding), 'approvalBound': True,
         'executionAllowed': False, 'mailboxEffects': 0, 'authenticatedPerson': None, 'recordedVia': 'private_lan_surface'}
     observed = []
+    observation_ids = []
     for _ in range(2):
+        observation_id = str(uuid.uuid4())
+        require(observation_id not in observation_ids)
+        observation_ids.append(observation_id)
         request = urllib.request.Request(f"{core.rstrip('/')}/api/secretary/history/manifest-confirmations/{manifest_id}/mailbox-approval/current",
-            data=json.dumps(body, allow_nan=False).encode(), headers={'x-service-caller': 'secretary-retention-review', 'Content-Type': 'application/json'})
+            data=json.dumps({**body, 'observationId': observation_id}, allow_nan=False).encode(), headers={'x-service-caller': 'secretary-retention-review', 'Content-Type': 'application/json'})
         try:
             with opener(request, timeout=1800) as response:
                 raw = response.read(32769)
@@ -37,9 +42,10 @@ def capture(core, manifest_id, semantic_id, saved, checks, before, manifest, res
         require(len(raw) <= 32768)
         envelope = json.loads(raw, object_pairs_hook=pairs, parse_constant=invalid_constant)
         value = envelope.get('data') if isinstance(envelope, dict) and envelope.get('ok') is True else None
-        require(isinstance(value, dict) and set(value) == set(expected) | {'decidedAt'})
+        require(isinstance(value, dict) and set(value) == set(expected) | {'decidedAt', 'observationId'})
+        require(value.pop('observationId') == observation_id)
         require(date(value['decidedAt']) <= date(semantic['observedAt']))
         require(digest({k: value[k] for k in expected}) == digest(expected))
         observed.append(value)
     require(observed[0] == observed[1])
-    return observed[0]
+    return {**observed[1], 'initialObservationId': observation_ids[0], 'observationId': observation_ids[1]}

@@ -18,4 +18,5 @@ const schema = new mongoose.Schema({
   blockedCode: { type: String, enum: ['evidence_changed', 'evidence_unavailable', 'evidence_capacity'] },
   version: { type: Number, required: true, default: 0 }
 }, { collection: 'personal_history_semantic_reviews', timestamps: true, strict: 'throw' });
+schema.index({ inputSha256: 1, createdAt: -1 });
 module.exports = mongoose.models.PersonalHistorySemanticReview || mongoose.model('PersonalHistorySemanticReview', schema);

@@ -53,9 +53,13 @@
         || (journal.decision !== null && !['accepted_selected_semantics', 'held_ambiguous'].includes(journal.decision)))) throw storageError();
     } catch { unreadable = true; error = storageError().message; }
 
+    function checkJournal() {
+      try { if (!unreadable && localStorage.getItem(key) === stored) return; } catch {}
+      throw storageError();
+    }
     function save(value, fresh = false) {
       try {
-        if (unreadable || localStorage.getItem(key) !== stored) throw storageError();
+        checkJournal();
         if (journal && !fresh && (value.requestId !== journal.requestId || !same(value.input, journal.input)
           || (journal.bindingSha256 && value.bindingSha256 !== journal.bindingSha256)
           || (journal.inputSha256 && value.inputSha256 !== journal.inputSha256)
@@ -221,10 +225,14 @@
       const previous = mailbox;
       mailbox = null;
       const body = { checks: input.checks, before: input.before, semanticRequestId: journal.requestId };
+      checkJournal();
+      if (mode === 'current') body.observationId = window.crypto.randomUUID();
       if (mode === 'confirm') Object.assign(body, { decision: 'trash_selected_messages', bindingSha256: previous.bindingSha256 });
       const value = await api(`/api/secretary/history/manifest-confirmations/${encodeURIComponent(input.manifestRequestId)}/mailbox-approval/${mode}`,
         { method: 'POST', body: JSON.stringify(body) });
-      if (value?.contract !== 'agentx.history-mailbox-approval/v1' || value.manifestRequestId !== input.manifestRequestId
+      checkJournal();
+      if ((mode === 'current' && value?.observationId !== body.observationId)
+        || value?.contract !== 'agentx.history-mailbox-approval/v1' || value.manifestRequestId !== input.manifestRequestId
         || value.semanticRequestId !== journal.requestId || value.action !== 'trash_selected_messages'
         || value.before !== input.before || !HASH.test(value.bindingSha256 || '') || value.mailboxEffects !== 0
         || value.executionAllowed !== false || typeof value.approvalBound !== 'boolean' || (mode !== 'preview' && !value.approvalBound)
