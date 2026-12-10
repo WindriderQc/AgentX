@@ -158,7 +158,10 @@ to attach a dated weather excerpt to each eligible local Family turn. Data
 can keep the bulletin warm while the screen is closed with
 `LIVEDATA_EC_WEATHER_PREPARE_ENABLED=true`, background jobs and the live weather feed.
 With `family_cards_read`, the local model can request published plant cards
-or Kids Room chores in eligible sessions. Web results are untrusted references
+or Kids Room chores in eligible sessions. Checking a chore in is not one of its
+tools: when someone plainly says a chore is finished, Core checks it in before
+the model runs and replies from the receipt (ARCHITECTURE.md, Kids Room
+board). Web results are untrusted references
 with URLs. Network reads use the existing collector inventory and its timestamps.
 
 The optional `family_inbox_capture` grant lets the local Family model choose
