@@ -26,7 +26,7 @@
       const outstanding = plan?.prerequisites?.filter(dep => dep.status !== 'done') || [];
       const dependencyLabel = outstanding.length ? ' · Préalables à vérifier : ' + outstanding.map(dep => '#' + esc(dep.id)).join(', ') : '';
       const details = plan ? `<small>Commencer le ${esc(plan.startDay)} · ${plan.durationDays} j de préparation · ${plan.marginDays} j de marge${dependencyLabel}</small>` : '';
-      if (reminder?.state === 'created') return details + `<small>Rappel créé pour le ${esc(new Date(reminder.start).toLocaleString('fr-CA', { timeZone: plan?.timeZone }))} · <a href="${esc(reminder.htmlLink || '/dad/calendar')}" rel="noopener noreferrer">Ouvrir le rappel</a></small>`;
+      if (reminder?.state === 'created') return details + `<small>Création du rappel enregistrée pour le ${esc(new Date(reminder.start).toLocaleString('fr-CA', { timeZone: plan?.timeZone }))} · <a href="${esc(reminder.htmlLink || '/dad/calendar')}" rel="noopener noreferrer">${reminder.htmlLink ? 'Ouvrir le rappel' : 'Agenda'}</a></small>`;
       if (reminder?.state === 'requested') return details + `<button type="button" data-reminder-resume="${esc(task.id)}">Reprendre le rappel demandé</button>`;
       if (!plan || plan.daysUntilStart < 0) return details;
       return details + `<details><summary>Ajouter un rappel de préparation</summary><label>Heure du ${esc(plan.startDay)} (${esc(plan.timeZone)}) <input type="time" data-reminder-time="${esc(task.id)}"></label><button type="button" data-reminder-create="${esc(task.id)}">Créer le rappel dans mon agenda</button></details>`;

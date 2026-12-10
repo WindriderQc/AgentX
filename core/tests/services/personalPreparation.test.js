@@ -86,3 +86,45 @@ test('concurrent decisions reserve one identity before sending anything to Calen
   const row = await Task.findOne({ pipelineId: created.id }).lean();
   expect(row.personalPreparationReminder).toMatchObject({ state: 'created', eventId: [...events][0] });
 });
+
+test('a task date correction keeps the linked event; an explicit move then cancellation use its Google identity', async () => {
+  const { randomUUID } = require('node:crypto');
+  const { callSecretaryTool } = require('../../surfaces/household/secretary-mcp');
+  const task = await createPersonalTask({ title: 'Review the packet', dueAt: '2030-03-12' });
+  const planned = await editPersonalAction({ ref: task.id, revision: task.revision, title: task.title,
+    dueAt: task.dueAt, priority: 2, preparation: plan });
+  let event, mutationCount = 0;
+  const provider = async payload => {
+    if (payload.action === 'create') {
+      event = { id: payload.eventId, etag: '"v1"', start: payload.body.start };
+      return { event };
+    }
+    expect(payload.eventId).toBe(event.id);
+    if (payload.action === 'get') return { event };
+    if (!payload.reconcileOnly) {
+      expect(payload.expectedEtag).toBe(event.etag);
+      mutationCount++;
+      event = { ...event, ...payload.patch, etag: '"v' + (mutationCount + 1) + '"',
+        status: payload.action === 'cancel' ? 'cancelled' : 'confirmed' };
+      if (payload.action === 'cancel') throw Error('lost cancellation response');
+    }
+    return { event, mutationObserved: true };
+  };
+  const calendar = { operate: input => calendarService.operate(input, { provider }) };
+  await scheduleReminder({ ref: task.id, revision: planned.revision, time: '09:00' }, { now, calendar });
+  const listed = (await listPersonalTasks({}, now)).tasks[0];
+  await editPersonalAction({ ref: task.id, revision: listed.revision, title: task.title, dueAt: '2030-03-14', priority: 2 });
+  expect(mutationCount).toBe(0);
+  expect(event.start.dateTime).toBe(listed.preparationReminder.start);
+  const linked = { calendarId: 'primary', eventId: listed.preparationReminder.eventId };
+  const tool = async input => callSecretaryTool('personal_calendar', { ...linked, ...input }, { calendar });
+  const read = await tool({ action: 'get' });
+  const moved = await tool({ action: 'update', requestId: randomUUID(), expectedEtag: read.structuredContent.event.etag,
+    scope: 'event', start: '2030-03-11T09:00:00-04:00', end: '2030-03-11T09:01:00-04:00', timeZone: 'America/Toronto' });
+  expect(moved.structuredContent.event.start.dateTime).toBe('2030-03-11T09:00:00-04:00');
+  const cancel = { action: 'cancel', requestId: randomUUID(), scope: 'event', expectedEtag: moved.structuredContent.event.etag };
+  expect((await tool(cancel)).isError).toBe(true);
+  expect((await tool(cancel)).structuredContent.event.status).toBe('cancelled');
+  expect(mutationCount).toBe(2);
+  expect((await listPersonalTasks({}, now)).tasks[0]).toMatchObject({ status: 'queued', preparationReminder: { eventId: event.id } });
+});

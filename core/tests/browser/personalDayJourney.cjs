@@ -196,7 +196,7 @@ const errors = [], checks = [];
     await page.getByText('Ajouter un rappel de préparation', { exact: true }).click();
     await page.locator('[data-reminder-time="0001"]').fill('09:00');
     await page.locator('[data-reminder-create="0001"]').click();
-    await page.getByText('Rappel créé pour le', { exact: false }).waitFor();
+    await page.getByText('Création du rappel enregistrée pour le', { exact: false }).waitFor();
     const prepared = await PipelineTask.findOne({ pipelineId: '0001' }).lean();
     assert.equal(prepared.personalPreparationReminder.state, 'created');
     checks.at(-1).acceptedPreparationAndCalendarReminder = true;
