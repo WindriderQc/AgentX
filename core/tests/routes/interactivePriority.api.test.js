@@ -3,7 +3,8 @@
 const express = require('express');
 const request = require('supertest');
 
-jest.mock('../../src/services/interactivePriorityService', () => ({ yieldPoint: jest.fn() }));
+jest.mock('../../src/services/interactivePriorityService', () => ({ yieldPoint: jest.fn(), householdIdle: () => ({ activeTurns: 0 }) }));
+jest.mock('../../models/InferenceLog', () => ({ distinct: jest.fn() }));
 
 const priority = require('../../src/services/interactivePriorityService');
 const { CALLER_HEADER } = require('../../src/helpers/requestCaller');
@@ -17,6 +18,19 @@ describe('workload yield point API (#62)', () => {
     app = express();
     app.use(express.json());
     app.use('/api/nerve-center', router);
+  });
+
+  test('returns only recent coding host identities when requested by the coverage job', async () => {
+    const logs = require('../../models/InferenceLog');
+    logs.distinct.mockResolvedValue(['http://cpu-a:11435']);
+    const path = '/api/nerve-center/interactive-priority/status';
+    await request(app).get(path).expect(200, { status: 'success', data: { activeTurns: 0 } });
+    await request(app).get(path + '?codingIdleMinutes=-1').expect(400);
+    expect(logs.distinct).not.toHaveBeenCalled();
+    const read = await request(app).get(path + '?codingIdleMinutes=10').expect(200);
+    expect(read.body.data.recentCodingHosts).toEqual(['http://cpu-a:11435']);
+    expect(logs.distinct).toHaveBeenCalledWith('host', { runtime: { $in: ['codex', 'claude-code'] },
+      source: 'core-observed', timestamp: { $gte: expect.any(Date) } });
   });
 
   test('passes the exact proof, caller principal and in-flight count to Core', async () => {

@@ -136,7 +136,7 @@ const CORE_OPERATION_SPECS = Object.freeze({
   [CORE_OPERATIONS.HOST_PREFERENCES]: operation('GET', '^/api/nerve-center/host-preferences$'),
   [CORE_OPERATIONS.ROUTING_CONFIG]: operation('GET', '^/api/nerve-center/inference/routing-config$'),
   [CORE_OPERATIONS.RUNTIME_ACTIVE]: operation('GET', '^/api/nerve-center/runtime-coordination/active$'),
-  [CORE_OPERATIONS.HOUSEHOLD_IDLE]: operation('GET', '^/api/nerve-center/interactive-priority/status$'),
+  [CORE_OPERATIONS.HOUSEHOLD_IDLE]: operation('GET', '^/api/nerve-center/interactive-priority/status$', { allowSearch: true }),
   [CORE_OPERATIONS.HOST_RELOAD]: operation(
     'POST',
     '^/api/nerve-center/host-preferences/[^/]+/reload$',
