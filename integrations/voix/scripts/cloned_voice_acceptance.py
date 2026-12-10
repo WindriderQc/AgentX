@@ -78,6 +78,8 @@ SENTENCES = (
     "La mesure finale est 12,75.",
     "Le repère sur la carte est B27.",
     "La version demandée est B2.7.",
+    "Un... deux... trois... quatre... cinq... six... sept... huit... neuf... dix.",
+    "1, 2, 3, 4, 5, 6, 7, 8, 9, 10.",
 )
 
 
