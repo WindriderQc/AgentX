@@ -35,7 +35,6 @@ async function listOpenAlerts() {
 
 // Use saved source records. The watch never runs the host's package observer.
 async function readPatchIssues() {
-  if (!process.env.AGENTX_OPERATIONS_SSH_TARGET) return [];
   const {createOperationsService} = require('./operationsJobsService');
   const {patchCoverage, patchIssues} = require('./operationsPatchCoverage');
   try {
