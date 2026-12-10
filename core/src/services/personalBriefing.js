@@ -55,12 +55,16 @@ function composePersonalBriefing(tasks = [], now = new Date(), options = {}) {
   const unscheduled = scheduled.filter((task) => task.unscheduled);
   const fresh = unscheduled.filter((task) => task.createdAt && now - new Date(task.createdAt) < 86400000);
   const upcoming = scheduled
-    .filter((task) => task.lane === 'upcoming' && new Date(task.dueAt) - now <= PREPARE_WINDOW_MS)
+    .filter((task) => !task.preparation && task.lane === 'upcoming' && new Date(task.dueAt) - now <= PREPARE_WINDOW_MS)
     .sort(byDue)[0] || null;
 
+  const preparation = scheduled.filter(task => task.preparation && task.lane === 'upcoming' && task.preparation.daysUntilStart <= 0)
+    .sort((a, b) => a.preparation.daysUntilStart - b.preparation.daysUntilStart || byDue(a, b));
   const urgent = [
     ...dueToday.map((task) => ({ task, prefix: "Aujourd'hui" })),
-    ...overdue.map((task) => ({ task, prefix: 'En retard' }))
+    ...overdue.map((task) => ({ task, prefix: 'En retard' })),
+    ...preparation.map(task => ({ task, prefix: task.preparation.prerequisites?.some(dep => dep.status !== 'done')
+      ? 'Préalables à vérifier' : 'Préparation à commencer' }))
   ];
   const shown = urgent.slice(0, MAX_URGENT);
   const focusTask = shown[0]?.task || null;

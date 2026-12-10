@@ -65,6 +65,26 @@ offset=nextOffset and expectedHash=contentHash. SOURCE_CHANGED means restart
 from offset zero. The hash binds content, source, audience and the selected weather section. There is no saved snapshot: a native
 change can invalidate a continuation. Unicode pairs are not split.
 
+A successful source read returns a `revision.token` for the selected producer
+projection. To check a conclusion again, send the original `nextReadArgs`
+and `previousRevision` set to that token. Core compares the same audience,
+source, section, record page and date window. An unchanged comparison applies
+only to the selected evidence. Keep its dates and coverage with the conclusion.
+A correction, contradiction or removal within the projection changes its
+revision. Consumers discard conclusions based on the previous revision and
+read the replacement data. A failed or partial read leaves the comparison
+unverified. A different scope requires an independent read.
+The original token remains usable as provenance. This contract performs
+revalidation on read and does not copy source records to a search index.
+
+The personal task dossier also tracks new Secretary findings for its selected
+mail threads. A newly recorded finding withdraws the pending recommendation
+from My day and the spoken briefing until the dossier is read again. The saved
+citations, previous decision and accepted task retain their own history.
+When the owner applies a proposal, Core also compares the selected native mail
+and calendars. A confirmed change retires the displayed recommendation and
+keeps the original review available by ID.
+
 Record pagination is independent of JSON transport pagination: recordOffset
 carries the record cursor, while the transport page position is the separate
 offset argument. Within a brief, section.pagination declares limit, offset,

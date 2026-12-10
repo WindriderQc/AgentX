@@ -1,5 +1,6 @@
 'use strict';
 
+const { preparationView } = require('./personalPreparation');
 const { mailDerived, personalReview, sourceUrl } = require('./personalTaskReview');
 
 function boundedText(value, max = 4000) {
@@ -38,7 +39,7 @@ function zonedDayKeys(now, dueAt, timeZone) {
   const zone = familyTimeZone(timeZone);
   return {
     todayKey: calendarDayKey(now, zone),
-    dueKey: dueAt ? calendarDayKey(dueAt, zone) : null
+    dueKey: dueAt ? calendarDayKey(dueAt, zone) : null, zone
   };
 }
 
@@ -52,7 +53,7 @@ function publicTask(task, now = new Date(), timeZone) {
   today.setHours(0, 0, 0, 0);
   const open = !['done', 'cancelled'].includes(task?.status) && review.state !== 'dismissed';
   const actionable = open && !needsReview;
-  const { todayKey, dueKey } = zonedDayKeys(now, dueAt, timeZone);
+  const { todayKey, dueKey, zone } = zonedDayKeys(now, dueAt, timeZone);
   const ageDays = createdAt ? Math.max(0, Math.floor((now - createdAt) / 86400000)) : null;
   // A passed activity date is a reason to review sources. It does not prove
   // completion, cancellation or that preparation/follow-up is no longer needed.
@@ -75,6 +76,15 @@ function publicTask(task, now = new Date(), timeZone) {
     repeat: task?.personalRepeat || null,
     lastCompletedOccurrence: task?.personalLastCompletedOccurrence || null,
     dueDate: dueKey,
+    ...(dueKey && { daysUntilDue: (Date.parse(dueKey) - Date.parse(todayKey)) / 86400000 }),
+    ...(actionable && task.personalPreparation && {
+      preparation: preparationView(task, dueKey, todayKey, zone)
+    }),
+    ...(task.personalPreparationReminder && (task.personalPreparationReminder.state === 'requested' ||
+      !task.personalRepeat || !task.personalLastCompletedOccurrence || +new Date(task.personalLastCompletedOccurrence) < +new Date(task.personalPreparationReminder.dueAt)) && { preparationReminder: {
+      state: task.personalPreparationReminder.state, start: task.personalPreparationReminder.request.start,
+      requestId: task.personalPreparationReminder.request.requestId, eventId: task.personalPreparationReminder.eventId, htmlLink: task.personalPreparationReminder.htmlLink || null
+    } }),
     relevantUntil: relevantUntil ? relevantUntil.toISOString() : null,
     personalReview: review,
     category: needsReview || review.state === 'dismissed' ? review.reason || 'email' : 'action',
