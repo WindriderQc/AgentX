@@ -27,9 +27,17 @@ test('a new implicit Family Forge under explicit-input-only selects the authoriz
   assert.deepEqual(await newSession(), { engine: 'agentx', pack: 'kidx_nestor', scope: 'family' });
 });
 
+test('a new implicit Personal Forge can open a scene independently of the Family engine', async () => {
+  const result = await newSession({ profile: 'personal', env: { ...policy, HOUSEHOLD_FAMILY_CONVERSATION_BACKEND: 'openclaw' } });
+  assert.deepEqual(result, { engine: 'agentx', pack: 'personal_operator', scope: 'personal' });
+});
+
 test('explicit engine requests and other Forge policies keep their selection', async () => {
   for (const options of [
-    { profile: 'personal' }, { body: { backend: 'openclaw' } }, { body: { backend: 'auto' } },
+    { profile: 'personal', body: { backend: 'openclaw' } }, { profile: 'personal', body: { backend: 'auto' } },
+    { profile: 'personal', env: { ...policy, HOUSEHOLD_CONVERSATION_BACKEND: 'openclaw' } },
+    { profile: 'personal', env: { ...policy, HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY: 'false' } },
+    { body: { backend: 'openclaw' } }, { body: { backend: 'auto' } },
     { env: { ...policy, HOUSEHOLD_CONVERSATION_BACKEND: 'openclaw' } },
     { env: { ...policy, HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY: 'false' } },
     { env: { ...policy, HOUSEHOLD_FAMILY_CONVERSATION_BACKEND: '' } },
