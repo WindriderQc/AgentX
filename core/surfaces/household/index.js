@@ -261,7 +261,7 @@ function register(api) {
   require('./kids-tasks-page').registerKidsTasksPage(app);
   require('./artx-lab').registerArtxLab(app);
   app.get([
-    '/panel', '/dad', '/dad/day', '/dad/memories', '/dad/history', '/dad/people', '/dad/family', '/dad/family/plants', '/voice-lab', '/voice-lab/devices', '/voice-lab/personas', '/kids', '/kids/sounds', '/kids/plants', '/lecture', '/lecture/parents', '/lecture/parents.html',
+    '/panel', '/panel/shopping', '/dad', '/dad/day', '/dad/memories', '/dad/history', '/dad/people', '/dad/family', '/dad/family/plants', '/voice-lab', '/voice-lab/devices', '/voice-lab/personas', '/kids', '/kids/sounds', '/kids/plants', '/lecture', '/lecture/parents', '/lecture/parents.html',
     '/voice', '/voice.html', '/voix', '/voice-personas', '/voice-personas.html'
   ], require('../../src/ui/productShell').householdPage(app, path.join(publicRoot, 'index.html')));
   app.get('/api/household/avatar/llmx-face.js', createScriptRelay({ resolveUrl: avatarModuleUrl, fetchWithTimeout,

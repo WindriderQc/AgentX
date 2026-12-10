@@ -182,10 +182,6 @@
     if (capture && !document.querySelector('[data-shopping-list="dad"]')) {
       capture.insertAdjacentHTML('afterend', '<article class="card dad-shopping" data-shopping-list="dad"></article>');
     }
-    const kids = document.getElementById('kidsContent');
-    if (kids && !document.querySelector('[data-shopping-list="kid"]')) {
-      kids.insertAdjacentHTML('afterend', '<article class="kids-help kids-shopping" data-shopping-list="kid"></article>');
-    }
     document.querySelectorAll('[data-dad-triage]:not([data-mounted])').forEach(mountTriage);
     document.querySelectorAll('[data-dad-ideas]:not([data-mounted])').forEach(mountIdeas);
     document.querySelectorAll('[data-shopping-list]:not([data-mounted])').forEach(mountShopping);
