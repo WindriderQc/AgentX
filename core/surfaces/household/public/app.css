@@ -324,7 +324,6 @@ a.service { text-decoration: none; }
 .kids-welcome[hidden] { display: none; }
 .kids-welcome h2 { margin-bottom: .25rem; }
 .kids-welcome p:not(.card-kicker) { margin: 0; color: #d8d2c2; }
-.kids-help { padding: clamp(1rem,3vw,1.7rem); border: 1px solid var(--line); border-radius: 20px; background: rgba(15,16,11,.76); }
 .kid-avatar { display: inline-grid; flex: 0 0 auto; place-items: center; width: 3rem; height: 3rem; border-radius: 14px; background: #2a2c1f; font-size: 1.45rem; }
 .reader-heard { margin: -.4rem 0 1rem; font-size: 1rem; }
 .reader-reply.small { min-height: 4.5rem; margin: .8rem 0; font-size: 1.05rem; }

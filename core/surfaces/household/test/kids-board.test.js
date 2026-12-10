@@ -153,7 +153,11 @@ test('the Kids Room page has no child picker, no doors, no AI notice and no groc
   const template = app.slice(app.indexOf('function kidsTemplate()'), app.indexOf('async function loadKids()'));
   assert.doesNotMatch(template, /<select|kidProfile|kids-sound-door|kidPlantDoor|kidSoundDoor|Nestor is an AI|kid-ai-boundary|kid-starters|href="\/lecture"/);
   assert.match(template, /id="kidBoard" class="kid-board"/);
-  assert.match(template, /<fieldset class="kid-modes"><legend>Comment Nestor t’aide<\/legend>/);
+  // Nestor's help is a line of tools above the board and a pop-up, not a section under it.
+  assert.doesNotMatch(template, /kids-help|kid-modes|name="kidMode"/);
+  assert.ok(template.indexOf('class="kid-tools"') < template.indexOf('id="kidBoard"'));
+  assert.match(template, /<button class="kid-tool" type="button" data-kid-mode="\$\{id\}"/);
+  assert.match(template, /<dialog id="kidHelp" class="kid-help"/); assert.match(template, /id="kidHelpMic"/);
   // The page speaks French; the mode names stay in English, each with a French line.
   assert.match(template, /Une chose à la fois\./); assert.match(app, /\['practice', '🎯', 'Quiz me', 'Une question à la fois\.'/);
   assert.match(app, /kidLabel\(chore, 'fr'\)/);
