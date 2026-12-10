@@ -30,7 +30,7 @@
       chore.profileId === profileId && !chore.waiting && (chore.dueToday || chore.overdue)));
   }
 
-  /** At most two things worth doing next, most pressing first. */
+  /** At most two things worth doing next, most pressing first; none when nothing stands out. */
   function ideas(profile, room = {}, { plants = [], sounds = false } = {}) {
     const todo = room.available || [], waiting = room.waiting || [], list = [];
     const late = todo.find(chore => chore.overdue);
@@ -46,7 +46,6 @@
       list.push({ icon: '📖', href: '/lecture', text: 'Lis une histoire avec Nestor.' });
       if (sounds) list.push({ icon: '🔊', href: '/kids/sounds', text: 'Devine un animal sur le mur des sons.' });
     }
-    if (!list.length) list.push({ icon: '💬', text: 'Tu bloques ? Dis « Hey Nestor » et demande la première étape.' });
     return list.slice(0, MAX_IDEAS);
   }
 
@@ -100,7 +99,7 @@
       return `<li>${idea.href ? `<a href="${esc(idea.href)}">${body}</a>` : `<p>${body}</p>`}</li>`;
     }).join('');
     const laugh = joke ? `<figure class="kid-joke"><figcaption>${joke.themed ? 'Une blague sur tes tâches' : `Une blague pour ${esc(profile.displayName)}`}</figcaption><p>${esc(joke.question)}</p><p class="kid-joke-answer">${esc(joke.answer)}</p></figure>` : '';
-    return `${head(status, ring)}${checks}${figures}<ul class="kid-ideas" aria-label="Idées">${next}</ul>${laugh}`;
+    return `${head(status, ring)}${checks}${figures}${next ? `<ul class="kid-ideas" aria-label="Idées">${next}</ul>` : ''}${laugh}`;
   }
 
   /** The chore each child would start with, for Nestor's "My task" help. */

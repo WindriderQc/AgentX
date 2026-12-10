@@ -70,7 +70,9 @@ test('ideas put the late chore and the thirsty plant first, each child’s own',
   assert.deepEqual(Array.from(board.ideas(mia, clear), idea => idea.href), ['/lecture']);
   assert.deepEqual(Array.from(board.ideas(mia, clear, { sounds: true }), idea => idea.href), ['/lecture', '/kids/sounds']);
   assert.match(board.ideas(leo, { available: [dishes], waiting: [] })[0].text, /Encore une case à cocher/);
-  assert.match(board.ideas(leo, { available: [dishes, bed], waiting: [] })[0].text, /Hey Nestor/);
+  // Nothing stands out: no idea, and the card leaves the list out.
+  assert.deepEqual(Array.from(board.ideas(leo, { available: [dishes, bed], waiting: [] })), []);
+  assert.doesNotMatch(board.cardHtml(leo, { available: [dishes, bed], waiting: [] }, esc), /kid-ideas|Hey Nestor/);
   const html = board.cardHtml(leo, room, esc, { plants });
   assert.match(html, /<a href="\/kids\/plants\?profile=leo">/);
 });
