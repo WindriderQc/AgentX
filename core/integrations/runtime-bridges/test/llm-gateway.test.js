@@ -421,6 +421,21 @@ test('other refusals with images are not retried as descriptions', async () => {
   assert.equal(calls.length, 1);
 });
 
+test('a history over the message limit signals recoverable context overflow', async () => {
+  const { executeRoutedInference } = require('../../../src/extensions/trustedRuntimeServices');
+  const { handler } = gateway((request, options) => executeRoutedInference({}, request, options));
+  const messages = Array.from({ length: 513 }, (_, index) => ({
+    role: index % 2 === 0 ? 'user' : 'assistant', content: 'hello'
+  }));
+  const res = new Response();
+  await handler('post', '/v1/chat/completions')(new Request({
+    headers: AUTH, body: { model: 'agentx-primary', messages, stream: true }
+  }), res);
+  assert.equal(res.statusCode, 400);
+  assert.equal(res.jsonBody.error.code, 'INFERENCE_MESSAGES_TOO_LARGE');
+  assert.deepEqual(res.jsonBody.error.innererror, { code: 'context_length_exceeded' });
+});
+
 function claimError({ claimedAt, estimatedEndAt }) {
   const cause = Object.assign(new Error('Ollama host is held by an active benchmark claim'), {
     code: 'BENCHMARK_CLAIM_ACTIVE', statusCode: 503, claimSource: 'profiler', claimedAt, estimatedEndAt

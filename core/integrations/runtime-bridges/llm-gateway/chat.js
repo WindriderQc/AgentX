@@ -382,6 +382,8 @@ async function handleChat(req, res, { runtimeServices, logger, client, body: pay
     if (!res.headersSent && safeStatus < 500) {
       return res.status(safeStatus).json({
         error: { message: safe.message, type: 'invalid_request_error', code: error.code || undefined,
+          // Clients such as OpenCode can compact the history and retry this refusal.
+          ...(error.code === 'INFERENCE_MESSAGES_TOO_LARGE' && { innererror: { code: 'context_length_exceeded' } }),
           ...(safe.data && { data: safe.data }) }
       });
     }
