@@ -395,9 +395,7 @@
       empty.hidden = profiles.length > 0;
       if (profiles.length) {
         const host = document.getElementById('kidBoard');
-        // Automatic reading language follows the browser, as speech does.
-        const language = readingLanguage === 'en' || readingLanguage === 'fr' ? readingLanguage : /^en/i.test(navigator.language || '') ? 'en' : 'fr';
-        board = window.KidsBoard.mount({ host, api, esc, toast, profiles, language, frequency: chore => window.FamilyFrequency.kidLabel(chore, 'fr') });
+        board = window.KidsBoard.mount({ host, api, esc, toast, profiles, frequency: chore => window.FamilyFrequency.kidLabel(chore, 'fr') });
         host.hidden = false;
         await board.ready;
         setRuntime(board.available(), board.available() ? 'kids room ready' : 'kids room unavailable');

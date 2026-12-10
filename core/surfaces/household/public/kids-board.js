@@ -54,8 +54,8 @@
    * the bank has one, otherwise for the child's age band. The same child keeps
    * the same joke all day; two children rarely share one.
    */
-  function jokeFor(profile, room = {}, day, language, bank = root.KidsJokes) {
-    const jokes = bank?.[language === 'en' ? 'en' : 'fr'];
+  function jokeFor(profile, room = {}, day, bank = root.KidsJokes) {
+    const jokes = bank?.jokes;
     if (!jokes) return null;
     const titles = [...(room.available || []), ...(room.waiting || [])].map(chore => String(chore.title || ''));
     const themed = Object.entries(bank.themes || {})
@@ -115,7 +115,7 @@
     return Boolean(tools?.receipts?.some(receipt => receipt.tool === 'family_chore_check_in' && receipt.status === 'completed'));
   }
 
-  function mount({ host, api, esc, toast, profiles, language = 'fr', frequency, today = () => new Date().toLocaleDateString('en-CA') }) {
+  function mount({ host, api, esc, toast, profiles, frequency, today = () => new Date().toLocaleDateString('en-CA') }) {
     const rooms = new Map(), errors = new Map(), drawn = new Map();
     let plants = [], sounds = false, saving = 0;
     host.dataset.count = String(profiles.length);
@@ -130,7 +130,7 @@
     function draw(profile) {
       const room = rooms.get(profile.id) || null;
       const html = cardHtml(profile, room, esc, { plants, sounds, frequency, error: errors.get(profile.id),
-        joke: room && jokeFor(profile, room, today(), language) });
+        joke: room && jokeFor(profile, room, today()) });
       // An unchanged card is left alone so a refresh never moves what a child is looking at.
       if (drawn.get(profile.id) === html) return;
       drawn.set(profile.id, html); card(profile).innerHTML = html;

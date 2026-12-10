@@ -77,38 +77,39 @@ test('ideas put the late chore and the thirsty plant first, each child’s own',
   assert.match(html, /<a href="\/kids\/plants\?profile=leo">/);
 });
 
-test('the joke is the child’s own: stable for the day, about a chore or for the age band, in the page language', () => {
+test('the joke is the child’s own: stable for the day, about a chore or for the age band', () => {
   const day = '2026-12-10';
-  const first = board.jokeFor(leo, room, day, 'fr');
-  assert.deepEqual({ ...first }, { ...board.jokeFor(leo, room, day, 'fr') });
-  const french = Object.values(jokes.fr).flat().map(joke => joke[0]), english = Object.values(jokes.en).flat().map(joke => joke[0]);
-  assert.ok(french.includes(first.question));
-  assert.ok(english.includes(board.jokeFor(leo, room, day, 'en').question));
+  const first = board.jokeFor(leo, room, day);
+  assert.deepEqual({ ...first }, { ...board.jokeFor(leo, room, day) });
+  assert.ok(Object.values(jokes.jokes).flat().map(joke => joke[0]).includes(first.question));
   // Over a month a child with dishes, a plant and a bed hears chore jokes and age jokes, never another band's.
-  const themed = new Set([...jokes.fr.dishes, ...jokes.fr.plants, ...jokes.fr.room].map(joke => joke[0]));
-  const school = new Set(jokes.fr.school.map(joke => joke[0]));
+  const themed = new Set([...jokes.jokes.dishes, ...jokes.jokes.plants, ...jokes.jokes.room].map(joke => joke[0]));
+  const school = new Set(jokes.jokes.school.map(joke => joke[0]));
   let aboutChores = 0, forAge = 0;
   for (let index = 1; index <= 30; index += 1) {
-    const joke = board.jokeFor(leo, room, `2026-11-${String(index).padStart(2, '0')}`, 'fr');
+    const joke = board.jokeFor(leo, room, `2026-11-${String(index).padStart(2, '0')}`);
     assert.ok(joke.themed ? themed.has(joke.question) : school.has(joke.question), joke.question);
     if (joke.themed) aboutChores += 1; else forAge += 1;
   }
   assert.ok(aboutChores > forAge && forAge > 0);
   // Without chores the joke comes from the age band; without a bank there is none.
-  const little = new Set(jokes.fr.little.map(joke => joke[0]));
-  assert.ok(little.has(board.jokeFor(mia, clear, day, 'fr').question));
-  assert.equal(board.jokeFor(mia, clear, day, 'fr', null), null);
+  const little = new Set(jokes.jokes.little.map(joke => joke[0]));
+  assert.ok(little.has(board.jokeFor(mia, clear, day).question));
+  assert.equal(board.jokeFor(mia, clear, day, null), null);
   assert.match(board.cardHtml(mia, clear, esc, { joke: { question: 'Q <?>', answer: 'A', themed: false } }), /Une blague pour Mia &lt;3<\/figcaption><p>Q &lt;\?&gt;<\/p>/);
 });
 
-test('every joke has a question and an answer, in both languages, for every age band and theme', () => {
-  for (const language of ['fr', 'en']) {
-    for (const key of ['little', 'school', 'teen', ...Object.keys(jokes.themes)]) {
-      assert.ok(jokes[language][key]?.length, `${language}.${key}`);
-      for (const joke of jokes[language][key]) assert.ok(joke.length === 2 && joke.every(part => typeof part === 'string' && part.trim()), `${language}.${key}`);
-    }
+test('every joke is a French one with a question and an answer, for every age band and theme', () => {
+  assert.deepEqual(Object.keys(jokes).sort(), ['jokes', 'themes']);
+  for (const key of ['little', 'school', 'teen', ...Object.keys(jokes.themes)]) {
+    assert.ok(jokes.jokes[key]?.length >= 2, key);
+    for (const joke of jokes.jokes[key]) assert.ok(joke.length === 2 && joke.every(part => typeof part === 'string' && part.trim()), key);
+    // French questions end with a spaced question mark; an English one would not.
+    assert.ok(jokes.jokes[key].every(joke => / \?$/.test(joke[0])), key);
   }
   assert.ok(jokes.themes.homework.test('Faire mes devoirs') && jokes.themes.pets.test('Feed the cat') && !jokes.themes.room.test('Sortir le recyclage'));
+  // The words of French chore titles reach their theme.
+  assert.ok(jokes.themes.homework.test('Lire ou réviser mes leçons') && jokes.themes.room.test('Ranger mon sac et mes souliers') && jokes.themes.dishes.test('Aider à mettre la table'));
 });
 
 test('mount draws one card per child, sends a check once and refreshes only that child', async () => {
@@ -129,7 +130,7 @@ test('mount draws one card per child, sends a check once and refreshes only that
     }
     throw new Error(url);
   };
-  const mounted = board.mount({ host, api, esc, toast: message => toasts.push(message), profiles, language: 'fr', today: () => '2026-12-10' });
+  const mounted = board.mount({ host, api, esc, toast: message => toasts.push(message), profiles, today: () => '2026-12-10' });
   await mounted.ready;
   assert.equal(host.dataset.count, '2');
   assert.match(children[0].innerHTML, /<h2>Léo<\/h2>/); assert.match(children[1].innerHTML, /All done!/);

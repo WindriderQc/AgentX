@@ -247,7 +247,7 @@ both interval fields.
   otherwise. Chores Nestor proposes about a plant keep their `subjectRef`.
 - The Kids Room board (`/kids`, `kids-board.js`) shows one card per child,
   two across: the child's open chores as large checkboxes that use the
-  ordinary check-in, today's numbers, at most two ideas and a joke from
+  ordinary check-in, today's numbers, at most two ideas and a French joke from
   `kids-jokes.js` chosen by chore subject or age band. A card names the
   plants waiting on that child and links to Ma jungle with the child
   selected. The page has no child picker; its five ways of helping are the
