@@ -7,7 +7,9 @@ jest.mock('../../src/services/hostPinPrimitives', () => {
   return { ...real, fetchRunningModelInfosStrict: jest.fn() };
 });
 jest.mock('../../src/services/hostModelRuntime', () => ({ warmDefaultModel: jest.fn(), unloadModel: jest.fn() }));
-jest.mock('../../src/services/pinThreadLookup', () => ({ pinNumThread: jest.fn().mockResolvedValue(8) }));
+jest.mock('../../src/services/pinThreadLookup', () => ({
+  pinRunnerOptions: jest.fn(async (_host, model) => model === 'gemma:12b' ? { numThread: 8, draftNumPredict: 3 } : {})
+}));
 jest.mock('../../src/services/benchmarkRuntimeSnapshot', () => ({
   ...jest.requireActual('../../src/services/benchmarkRuntimeSnapshot'), captureBenchmarkRuntime: jest.fn()
 }));
@@ -55,7 +57,8 @@ describe('image GPU handoff and original-job recovery', () => {
     await reservation.verified({ jobTerminal: true });
     await reservation.restore();
     expect(warmDefaultModel.mock.calls.map(c => c[1])).toEqual(['gemma:12b', 'qllama/bge-m3:f16']);
-    expect(warmDefaultModel.mock.calls[0][2]).toMatchObject({ contextSize: 114688, keepAlive: -1, numThread: 8 });
+    expect(warmDefaultModel.mock.calls[0][2]).toMatchObject({ contextSize: 114688, keepAlive: -1, numThread: 8, draftNumPredict: 3 });
+    expect(warmDefaultModel.mock.calls[1][2]).not.toHaveProperty('draftNumPredict');
     expect((await RuntimeCoordination.findById('runtime').lean()).workloads).toHaveLength(0);
     expect(await coordination.acquireInference({ principal: 'chat', requestId: 'after', host, model: 'gemma:12b' })).toMatchObject({ acquired: true });
   });

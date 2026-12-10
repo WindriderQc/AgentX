@@ -89,6 +89,19 @@ function makeMockFetch(handlers) {
   });
 }
 
+// The pin lookup performs real Mongo I/O before the executor arms its deadline.
+// Let that I/O run and advance the deadline only after the transport is listening.
+function hangingProbe() {
+  jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+  let dispatched;
+  const started = new Promise(resolve => { dispatched = resolve; });
+  const generate = (_url, { signal }) => new Promise((_resolve, reject) => {
+    signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    dispatched();
+  });
+  return { generate, started };
+}
+
 beforeEach(() => {
   jest.useRealTimers();
   watchdog.stop();
@@ -188,21 +201,11 @@ describe('probeHost', () => {
   });
 
   it('returns ok:false with reason timeout when request hangs', async () => {
-    jest.useFakeTimers();
-    watchdog._setFetch(jest.fn(async (_url, opts) => {
-      // Simulate hanging request that gets aborted
-      return new Promise((_resolve, reject) => {
-        if (opts?.signal) {
-          opts.signal.addEventListener('abort', () => {
-            const err = new Error('The operation was aborted');
-            err.name = 'AbortError';
-            reject(err);
-          });
-        }
-      });
-    }));
+    const { generate, started } = hangingProbe();
+    watchdog._setFetch(jest.fn(generate));
 
     const pending = watchdog.probeHost(MOCK_HOST, 'gemma4:26b');
+    await started;
     await jest.advanceTimersByTimeAsync(watchdog.getStats().config.probeTimeoutMs + 1);
     const result = await pending;
     expect(result.ok).toBe(false);
@@ -342,27 +345,17 @@ describe('probeCycle (integration)', () => {
   });
 
   it('reports timeout recovery immediately and preserves the durable quarantine on subsequent cycles', async () => {
-    jest.useFakeTimers();
+    const { generate, started } = hangingProbe();
     watchdog._setFetch(makeMockFetch({
       '/api/ps': () => ({
         ok: true,
         json: async () => ({ models: [{ name: 'gemma4:26b', context_length: 65536, ...STAYS }] })
       }),
-      '/api/generate': (_url, opts) => {
-        // Simulate timeout on probe
-        return new Promise((_resolve, reject) => {
-          if (opts?.signal) {
-            opts.signal.addEventListener('abort', () => {
-              const err = new Error('aborted');
-              err.name = 'AbortError';
-              reject(err);
-            });
-          }
-        });
-      }
+      '/api/generate': generate
     }));
 
     const pending = watchdog.runNow();
+    await started;
     await jest.advanceTimersByTimeAsync(watchdog.getStats().config.probeTimeoutMs + 1);
     await pending;
     const stats = watchdog.getStats();

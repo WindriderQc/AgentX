@@ -34,7 +34,7 @@ const logger = require('../../config/logger');
 const Switch = require('../../models/RuntimeTopologySwitch');
 const { hostUrlKey } = require('../../../shared/ollamaHostConfig');
 const { withContextRefusal } = require('./routing/contextIntegrityPolicy');
-
+const { draftPredictOptions } = require('../../../shared/ollamaDraftOptions');
 const { TERMINAL_STATES } = Switch;
 const PRINCIPAL = 'core-topology-switch';
 const LEASE_PURPOSE = 'topology-switch';
@@ -75,7 +75,7 @@ function present(record) {
 function defaultSmoke({ fetchImpl = fetch } = {}) {
   return async function smoke(url, pin, { signal, timeoutMs }) {
     const started = Date.now();
-    const options = { num_predict: 8 };
+    const options = { num_predict: 8, ...draftPredictOptions(pin) };
     if (Number(pin.contextSize) > 0) options.num_ctx = Number(pin.contextSize);
     if (Number(pin.numThread) > 0) options.num_thread = Number(pin.numThread);
     const body = withContextRefusal({

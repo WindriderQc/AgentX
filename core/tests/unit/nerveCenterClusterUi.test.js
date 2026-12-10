@@ -25,7 +25,7 @@ describe('Nerve Center individual pin controls', () => {
   const primary = { model: 'gemma:latest', keepAlive: 300, contextSize: 32768, autoRestore: false };
   const embedding = { model: 'qllama/bge-m3:f16', keepAlive: -1, contextSize: 0, autoRestore: true };
 
-  async function controlHarness(selector, { model, value, checked, removing = false, ollamaConcurrency = null, gpuRows = [], modelParallelism, voiceReviewContention, confirm = () => true } = {}) {
+  async function controlHarness(selector, { model, value, checked, removing = false, ollamaConcurrency = null, gpuRows = [], modelParallelism, primaryPin = primary, voiceReviewContention, confirm = () => true } = {}) {
     const body = { innerHTML: '' };
     const listeners = {};
     const control = {
@@ -36,7 +36,7 @@ describe('Nerve Center individual pin controls', () => {
     const responses = {
       '/api/ollama-hosts': { data: { hosts: [{ id: 'primary', name: 'Host', url: hostUrl, available: true,
         models: [], runningModels: [] }] } },
-      '/api/nerve-center/host-preferences': { voiceReviewContention, data: [{ hostUrl, pinnedModels: [primary, embedding],
+      '/api/nerve-center/host-preferences': { voiceReviewContention, data: [{ hostUrl, pinnedModels: [primaryPin, embedding],
         maxConcurrentModels: 2, ollamaConcurrency, status: 'ready', live: { runningModels: [{ name: embedding.model }, { name: primary.model }], modelParallelism } }] },
       '/api/nerve-center/inference/gpu-status': { data: gpuRows }
     };
@@ -241,6 +241,23 @@ describe('Nerve Center individual pin controls', () => {
     expect(options.method).toBe('PATCH');
     expect(JSON.parse(options.body)).toEqual({ model: embedding.model, keepAlive: 600 });
   });
+
+  it.each([['', '3', null, 3], ['3', '0', 3, 0], ['0', '', 0, null]])(
+    'changes draft tokens from %j to %j on one pin', async (initial, next, expected, value) => {
+      const { control, listeners, fetchJson, body } = await controlHarness('.nc-pin-draft-select', {
+        model: primary.model, value: initial, primaryPin: { ...primary, draftNumPredict: expected },
+        modelParallelism: [{ model: embedding.model, reason: 'no_completion' }]
+      });
+      const draftOptions = body.innerHTML.split('Draft tokens for ' + primary.model + '">')[1].split('</select>')[0];
+      expect(draftOptions).toContain('<option value="' + initial + '" selected>');
+      expect(body.innerHTML).not.toContain('Draft tokens for ' + embedding.model);
+      control.value = next;
+      await listeners.change();
+      const [, options] = fetchJson.mock.calls.find(([, options]) => options);
+      expect(options.method).toBe('PATCH');
+      expect(JSON.parse(options.body)).toEqual({ model: primary.model, draftNumPredict: value, expectedDraftNumPredict: expected });
+    }
+  );
 
   it('puts a refused keep-alive back and frees the control', async () => {
     const { listeners, fetchJson, control } = await controlHarness('.nc-pref-keepalive-select', { model: embedding.model, value: '600' });

@@ -44,10 +44,14 @@ module.exports = function createHostPinRouter(resolveHostPreferenceUrl) {
       if (require('../src/services/runtimeTopologyParking').isParkedHost(hostUrl)) {
         return { ...updated, status: 'parked', parked: true, verification: null };
       }
+      // Ollama /api/ps reports context and placement, but omits the draft count.
+      // Send the saved options even for a resident runner, including on rollback.
+      const restoreOptions = {
+        signal, assertAuthorityActive: assertActive,
+        ...(body.draftNumPredict !== undefined ? { forceWarmModel: body.model } : {})
+      };
       try {
-        const restored = await hostPrefService.restorePinnedModels(hostUrl, {
-          signal, assertAuthorityActive: assertActive
-        });
+        const restored = await hostPrefService.restorePinnedModels(hostUrl, restoreOptions);
         if (restored?.verified !== true) {
           throw Object.assign(new Error(restored?.error || 'Pins were not verified together in VRAM'), {
             code: 'HOST_PIN_RESTORE_FAILED', statusCode: 409
@@ -64,8 +68,9 @@ module.exports = function createHostPinRouter(resolveHostPreferenceUrl) {
           pinnedModels: previous.pinnedModels,
           maxConcurrentModels: Math.max(previous.maxConcurrentModels || 1, previous.pinnedModels.length)
         });
+        // A failed addition may no longer be in the restored set.
         const rollback = await hostPrefService.restorePinnedModels(hostUrl, {
-          signal, assertAuthorityActive: assertActive
+          ...restoreOptions, forceWarmModel: method === 'updatePinnedModel' ? restoreOptions.forceWarmModel : undefined
         });
         error.message += rollback?.verified === true
           ? '; previous pins restored' : '; previous pin settings restored, runtime restoration unverified';

@@ -8,18 +8,18 @@
 // repeats them. A claim holder (Benchmark/Profiler workload claim, session
 // hold on its model) keeps its exact options: the claim owns the host.
 
-const { getPinnedEntries, pinNamesMatch, positiveInteger } = require('./hostPinPrimitives');
+const { draftPredictOptions, getPinnedEntries, pinNamesMatch, positiveInteger } = require('./hostPinPrimitives');
 
-// Options that change the loaded runner. The pin stores num_ctx and
-// num_thread; the others are Ollama's defaults on a pinned runner.
-const LOAD_OPTION_KEYS = Object.freeze(['num_ctx', 'num_gpu', 'num_batch', 'num_thread', 'use_mmap', 'main_gpu']);
+// A pinned runner uses the stored values or Ollama's defaults for these options.
+const LOAD_OPTION_KEYS = Object.freeze(['num_ctx', 'num_gpu', 'num_batch', 'num_thread', 'use_mmap', 'main_gpu', 'draft_num_predict']);
 
 function pinLoadOptions(entry) {
   const contextSize = positiveInteger(entry.contextSize);
   const numThread = positiveInteger(entry.numThread);
   return {
     ...(contextSize && { num_ctx: contextSize }),
-    ...(numThread && { num_thread: numThread })
+    ...(numThread && { num_thread: numThread }),
+    ...draftPredictOptions(entry)
   };
 }
 

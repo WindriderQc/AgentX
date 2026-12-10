@@ -90,7 +90,8 @@
                 keepAlive: typeof e.keepAlive === 'number' ? e.keepAlive : -1,
                 contextSize: typeof e.contextSize === 'number' ? e.contextSize : 0,
                 autoRestore: e.autoRestore !== false,
-                numThread: typeof e.numThread === 'number' ? e.numThread : 0
+                numThread: typeof e.numThread === 'number' ? e.numThread : 0,
+                draftNumPredict: Number.isInteger(e.draftNumPredict) ? e.draftNumPredict : null
             }));
     }
 
@@ -464,6 +465,16 @@
                 const label = value === -1 ? '∞' : value === 0 ? 'Off' : value + 's';
                 return '<option value="' + value + '"' + (value === entry.keepAlive ? ' selected' : '') + '>' + label + '</option>';
             }).join('');
+            const embeddingOnly = host.modelParallelism.some(item => item?.model === entry.model && item.reason === 'no_completion');
+            const draftControl = embeddingOnly && entry.draftNumPredict === null ? '' :
+                '<label class="nc-defaults-slots" title="Maximum speculative tokens per step on models with draft support">Draft tokens ' +
+                    '<select class="nc-inline-select nc-pin-draft-select" ' + modelAttr +
+                    ' aria-label="Draft tokens for ' + shared.escapeHtml(entry.model) + '">' +
+                    '<option value=""' + (entry.draftNumPredict === null ? ' selected' : '') + '>Model default</option>' +
+                    Array.from({ length: 33 }, (_, value) =>
+                        '<option value="' + value + '"' + (entry.draftNumPredict === value ? ' selected' : '') + '>' +
+                        (value === 0 ? 'Off (0)' : value) + '</option>'
+                    ).join('') + '</select></label>';
             return '<div class="nc-pinned-secondary-row" style="display:flex;align-items:center;flex-wrap:wrap;">' +
                 '<span class="nc-pinned-field-label">' + (index === 0 ? 'Primary' : 'Also pinned') + '</span>' +
                 buildPinnedModelChip(host, entry, index) +
@@ -477,6 +488,7 @@
                     [...new Set([0, 2, 4, 6, 8, 12, 16, entry.numThread || 0])].sort((a, b) => a - b).map(value =>
                         '<option value="' + value + '"' + (value === (entry.numThread || 0) ? ' selected' : '') + '>' + (value || 'Auto') + '</option>'
                     ).join('') + '</select></label>' +
+                draftControl +
                 '<label class="nc-pinned-autorestore"><input type="checkbox" class="nc-pin-autorestore" ' + modelAttr +
                     ' aria-label="Auto restore ' + shared.escapeHtml(entry.model) + '"' + (entry.autoRestore ? ' checked' : '') + '> Auto restore</label>' +
                 '</div>';
@@ -691,9 +703,11 @@
                 select.addEventListener('change', async () => {
                     select.disabled = true;
                     try {
+                        const patch = { model: select.dataset.model, [field]: select.value === '' ? null : Number(select.value) };
+                        if (field === 'draftNumPredict') patch.expectedDraftNumPredict = committed === '' ? null : Number(committed);
                         await shared.fetchJson(`/api/nerve-center/host-preferences/${encodeURIComponent(select.dataset.hostUrl)}/pin`, {
                             method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ model: select.dataset.model, [field]: Number(select.value) })
+                            body: JSON.stringify(patch)
                         });
                         committed = select.value;
                         window.NerveCenterCluster?.loadCluster({ quiet: true });
@@ -708,6 +722,7 @@
         }
         patchPinOnChange('.nc-pref-keepalive-select', 'keepAlive');
         patchPinOnChange('.nc-pin-threads-select', 'numThread');
+        patchPinOnChange('.nc-pin-draft-select', 'draftNumPredict');
         document.querySelectorAll('.nc-pref-add-default, .nc-pref-remove-default').forEach(button => {
             button.addEventListener('click', async () => {
                 const hostUrl = button.dataset.hostUrl;

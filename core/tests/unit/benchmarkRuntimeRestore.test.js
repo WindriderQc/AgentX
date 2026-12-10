@@ -29,10 +29,15 @@ function dependencies(warm = null) {
 }
 const claim = () => ({ batchId: 'profile-fixture', claimGeneration: 'generation-1', assertAuthorityActive: jest.fn() });
 test('restores all residents, embedding included, in generative-then-embedding order', async () => {
+  await HostPreference.updateOne({ hostUrl: host }, { $set: { pinnedModels: [
+    { model: main.model, draftNumPredict: 3 }, { model: embed.model }
+  ] } });
   const deps = dependencies();
   const result = await restoreBenchmarkRuntime(host, snapshot, claim(), deps);
   expect(result).toMatchObject({ verified: true, residents: snapshot.residents });
   expect(deps.warmDefaultModel.mock.calls.map(call => call[1])).toEqual([main.model, embed.model]);
+  expect(deps.warmDefaultModel.mock.calls[0][2]).toMatchObject({ draftNumPredict: 3, contextSize: main.contextLength });
+  expect(deps.warmDefaultModel.mock.calls[1][2]).not.toHaveProperty('draftNumPredict');
 });
 test.each([true, false])('a missing co-resident retries once and verifies the whole set (second succeeds=%s)', async succeeds => {
   let embeddingWarms = 0;

@@ -62,8 +62,18 @@ describe('hostPinGuard', () => {
     expect(enforceHostPin(cpu, { hostUrl: HOST, model: 'cpu:26b' }).options).toEqual({ num_ctx: 32768, num_thread: 6 });
   });
 
+  test.each([0, 3, 32])('MTP depth %i is inherited and conflicts follow the pin policy', depth => {
+    const model = 'example:latest';
+    const pin = { pinnedModels: [{ model, draftNumPredict: depth }] };
+    const request = { model, hostUrl: HOST };
+    expect(enforceHostPin(pin, request).options).toEqual({ draft_num_predict: depth });
+    const conflict = { ...request, options: { draft_num_predict: 4 } };
+    expect(() => enforceHostPin(pin, conflict)).toThrow(expect.objectContaining({ code: 'HOST_PIN_MISMATCH' }));
+    expect(enforceHostPin(pin, { ...conflict, onDiffer: 'ignore' }).options).toEqual({ draft_num_predict: depth });
+  });
+
   test('stripLoadOptions keeps sampling options only', () => {
-    expect(stripLoadOptions({ num_ctx: 1, num_batch: 2, temperature: 0.1 })).toEqual({ temperature: 0.1 });
+    expect(stripLoadOptions({ num_ctx: 1, num_batch: 2, draft_num_predict: 3, temperature: 0.1 })).toEqual({ temperature: 0.1 });
     expect(stripLoadOptions(undefined)).toEqual({});
   });
 });
