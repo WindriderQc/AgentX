@@ -50,13 +50,20 @@ describe('route defaults follow their host pin', () => {
     const config = load();
     const defaults = require('../../src/services/modelRouterDefaults');
     expect(defaults.CLASSIFIABLE_TASKS).not.toHaveProperty('subagent_lookup');
+    expect(defaults.CLASSIFIABLE_TASKS).not.toHaveProperty('subagent_background_lookup');
     const parent = config.getEffectiveTaskModels().daily_operator;
-    mockStoredRoutes.mockReturnValue([{ taskType: 'subagent_lookup', model: 'lookup-model', host: 'tertiary' }]);
+    mockStoredRoutes.mockReturnValue([
+      { taskType: 'subagent_lookup', model: 'lookup-model', host: 'tertiary' },
+      { taskType: 'subagent_background_lookup', model: 'small-model', host: 'secondary' }
+    ]);
     await config.ensureTaskModelOverridesLoaded({ force: true });
     expect(await config.resolvePreferredTaskEntry('subagent_lookup')).toMatchObject({
       model: 'lookup-model', host: 'tertiary', url: 'http://tertiary:11434', fallbackApplied: false
     });
     expect(config.getEffectiveTaskModels().daily_operator).toEqual(parent);
+    expect(await config.resolvePreferredTaskEntry('subagent_background_lookup')).toMatchObject({
+      model: 'small-model', host: 'secondary', url: 'http://secondary:11434', fallbackApplied: false
+    });
   });
 
   it('moves an unstored default pinned nowhere onto its host first chat pin', async () => {
