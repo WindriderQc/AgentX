@@ -44,8 +44,9 @@ selects a profile in the read-only page. [Family pages](AGENTS_AND_VOICE.md#fami
 
 For a direct question about the configured model, Core reads the personal
 Hermes profile's model selection and resolves local aliases against the active
-routing snapshot. It reports the configured target or an unavailable reading
-with a local status receipt. This read starts no native run or inference.
+routing snapshot. Core gives the read 1.5 seconds and reports the configured
+target or an unavailable reading with a local status receipt. This read starts
+no native run or inference.
 The provider that actually served an earlier turn belongs to that turn's receipt.
 
 This mode allows the native engine to use its own previous history and actual
@@ -84,6 +85,8 @@ Hermes. Existing conversations keep their selected engine.
 Set `HOUSEHOLD_HERMES_URL` to the private Hermes API origin and
 `HOUSEHOLD_HERMES_TOKEN` to its server-only bearer credential. Optionally set
 `HOUSEHOLD_PERSONAL_CONVERSATION_BACKEND=hermes` for new personal conversations.
+Set `HOUSEHOLD_HERMES_ASSISTANT_NAME` to recognize direct model questions
+addressed to a custom assistant name. The default name is Nestor.
 The catalog exposes only whether Hermes is configured, never its token or
 endpoint. The browser retains its own explicit engine choice.
 
