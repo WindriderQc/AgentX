@@ -178,7 +178,10 @@ class Supervisor:
                 job["enabled"] = changes["enabled"]
             if "schedule" in changes:
                 incoming = changes["schedule"]
-                if not isinstance(incoming, dict) or set(incoming) - {"type", "minutes", "at", "timezone"}:
+                allowed = {"type", "minutes", "at", "timezone"}
+                if isinstance(incoming, dict) and incoming.get("type") == "weekly":
+                    allowed |= {"weekday"}
+                if not isinstance(incoming, dict) or set(incoming) - allowed:
                     raise JobError("INVALID_SCHEDULE", "The cadence contains unsupported fields.", 400)
                 job["schedule"] = schedule.validate(incoming)
             config["revision"] = config.get("revision", 1) + 1
