@@ -2,6 +2,7 @@
 import copy
 from types import SimpleNamespace
 
+import objective_actor_context as actors
 import objective_date_selection as dates
 import objective_selection_schema as wire
 import objective_source_observations as observations
@@ -23,23 +24,45 @@ POLICY = dates.POLICY.replace(dates.CONTRACT, CONTRACT).replace(
     'Neither text overlap nor source chronology verifies identity or event truth.')
 
 
+# Versioned in the objective identity so existing v17 attempts keep their
+# original per-page schemas and validators.
+ANCHOR_POLICY = 'secretary.primary-mail-body-anchors/v1'
+
+
+def quote_headers(spans, context):
+    if not context or context.get('primaryAnchorPolicy') != ANCHOR_POLICY:
+        return set()
+    headers = set()
+    for span in spans:
+        segment = actors.segment_for(span, context)
+        if segment and segment.get('relation') == 'quoted' and segment.get('quotedHeader') == span['text'].strip() \
+                and context['offset'] + span['start'] == segment['start']:
+            headers.add(span['id'])
+    return headers
+
+
+def excluded(spans, context=None):
+    return base.excluded(spans, context) | quote_headers(spans, context)
+
+
 def catalog(spans, context=None):
-    copies = {r['citationId'] for r in repetitions.catalog(spans, context)}
+    copies = {r['citationId'] for r in repetitions.catalog(spans, context)} | quote_headers(spans, context)
     return [r for r in base.catalog(spans, context) if r['id'] not in copies]
 
 
 def omission_catalog(spans, context=None):
     copies = {r['citationId'] for r in repetitions.catalog(spans, context)}
+    context_only = copies | quote_headers(spans, context)
     rows = [r for r in base.omission_catalog(spans, context)
-            if r.get('scope') != 'cue' or r.get('citationId') not in copies]
-    if copies and not ({s['id'] for s in spans} - base.excluded(spans, context) - copies):
+            if r.get('scope') != 'cue' or r.get('citationId') not in context_only]
+    if copies and not ({s['id'] for s in spans} - excluded(spans, context) - copies):
         rows.append({'id': 'copy-context', 'scope': 'passage', 'reasonCode': 'selected-copy-context',
                      'sourceSpans': [copy.deepcopy(s) for s in spans if s['id'] in copies]})
     return rows
 
 
 SELECTOR = SimpleNamespace(catalog=catalog, omission_catalog=omission_catalog,
-    excluded=base.excluded, partial_dates=base.partial_dates, documents=base.documents,
+    excluded=excluded, partial_dates=base.partial_dates, documents=base.documents,
     primary_excluded=lambda spans, ctx: {r['citationId'] for r in repetitions.catalog(spans, ctx)},
     selection=SimpleNamespace(UNCERTAIN=base.selection.UNCERTAIN, REASONS={**base.selection.REASONS,
         'selected-copy-context': 'citation déjà présente dans une autre source sélectionnée ; contexte uniquement'}))

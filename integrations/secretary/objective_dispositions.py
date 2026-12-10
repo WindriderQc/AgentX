@@ -10,6 +10,9 @@ import json
 from pathlib import Path
 
 from evidence_store import load, now
+import objective_attribution as attribution
+import objective_input_scope as input_scope
+from objective_source_record import source_record
 from objective_schema import normalize_representation, validate
 import objective_grounding as grounding
 from review_attempts import response_received, result_file
@@ -89,6 +92,33 @@ def terminal(objective, page_id, request_id):
     return proof
 
 
+def _frozen_record(objective, manifest, row):
+    source = row["source"]
+    unit = row["representation"]
+    key = hashed([manifest["objectiveSha256"], source["system"], source["id"], source["sha256"], unit])
+    index = load(Path(objective) / "attribution-index" / (key + ".json"), {})
+    frozen_hash = index.get("evidenceSha256")
+    if not isinstance(frozen_hash, str) or len(frozen_hash) != 64 or any(c not in "0123456789abcdef" for c in frozen_hash):
+        raise ValueError("Rejected page lacks frozen source evidence")
+    evidence = load(Path(objective) / "attribution-evidence" / (frozen_hash + ".json"), {})
+    if hashed(evidence) != frozen_hash or evidence.get("objectiveSha256") != manifest["objectiveSha256"]:
+        raise ValueError("Rejected page attribution evidence changed")
+    own = evidence["own"]
+    if own["id"] != source["id"] or own["sourceSha256"] != source["sha256"] or own["headers"] != source["headers"] \
+            or own["body"][row["offset"]:row["end"]] != row["body"] or own["direction"] != source["direction"]:
+        raise ValueError("Rejected page differs from the frozen message")
+    page = {**row, "content": row["body"], "attributionEvidenceSha256": frozen_hash}
+    page["sourceContext"] = attribution.source_context(own, page, evidence["messages"])
+    if page["sourceContext"] != row["sourceContext"]:
+        raise ValueError("Rejected page attribution context changed")
+    scope = input_scope.contract_for(manifest)
+    if scope is not None:
+        page["inputContext"] = input_scope.packet(scope, source, evidence)
+    record = source_record(page, manifest)
+    attribution.project(objective, record, {"moments": []}, expected_objective=manifest["objectiveSha256"])
+    return record
+
+
 def _read(objective, manifest, page_id, *, expected_identity=None):
     """Verify source scope and every retained byte before skipping a page."""
     objective = Path(objective)
@@ -118,7 +148,11 @@ def _read(objective, manifest, page_id, *, expected_identity=None):
     if (objective / "page-reviews" / (page_id + ".json")).exists():
         raise ValueError("A rejected page cannot also be an accepted review")
     proof, state, value = _proof(objective, page_id)
-    if row.get("proof") != proof or row.get("failure") != _failure(value, state, body, manifest, row):
+    contract = row.get("validationContext")
+    if contract not in (None, "frozen-source-record/v1"):
+        raise ValueError("Unknown rejected page validation context")
+    context = _frozen_record(objective, manifest, row) if contract else row
+    if row.get("proof") != proof or row.get("failure") != _failure(value, state, body, manifest, context):
         raise ValueError("Rejected page disposition no longer matches its retained result")
     return row
 
@@ -136,7 +170,9 @@ def retain(objective, manifest, page, error):
     if prior:
         return prior
     proof, state, value = _proof(objective, page["pageId"])
-    failure = _failure(value, state, page["content"], manifest, page)
+    frozen = grounding.contract_for(manifest) in grounding.SOURCE_SELECTION_CONTRACTS and state["phase"] == "completed"
+    context = source_record(page, manifest) if frozen else page
+    failure = _failure(value, state, page["content"], manifest, context)
     if failure != {"type": type(error).__name__, "message": str(error)}:
         raise ValueError("Rejected page error differs from the retained validation failure")
     row = {"schema": CONTRACT, "at": now(), "objectiveSha256": manifest["objectiveSha256"],
@@ -147,6 +183,9 @@ def retain(objective, manifest, page, error):
            "textCovered": False, "semanticAcceptance": "not-established", "userConfirmed": False}
     if manifest.get("attributionContract"):
         row["sourceContext"] = page["sourceContext"]
+    if frozen:
+        row["validationContext"] = "frozen-source-record/v1"
+        _frozen_record(objective, manifest, row)
     file = Path(objective) / "page-dispositions" / (page["pageId"] + ".json")
     durable(file, row, exclusive=True)
     return read(objective, manifest, page["pageId"], expected_identity=page["identity"])
