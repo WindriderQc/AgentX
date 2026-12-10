@@ -7,8 +7,10 @@ including personal data and review controls. The server does not identify an
 owner, parent or child. Opening Famille does not lock other pages or tabs.
 
 In the full profile, Core shows a small **SuperDad** badge for normal owner
-access on an unpinned browser, including Nestor's full-screen avatar views.
-It indicates access, not verified identity or the conversation's persona.
+access on an unpinned browser. It remains visible in Super Dad's full-screen
+avatar, but not in Nestor Famille's full-screen scene. Leaving the Family
+scene restores the badge; navigation and settings are unchanged. The badge
+indicates access, not verified identity or the conversation's persona.
 Pinned family browsers do not show it; temporary unlocks keep their expiry
 banner and **Relock** button instead.
 
