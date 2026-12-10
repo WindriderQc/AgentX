@@ -219,11 +219,11 @@ test('host choices bind the exact effective model, machine and context without c
   assert.equal(calls.length, 3);
 });
 
-test('explicit no-reasoning reaches native inference without changing other callers or the principal context', async () => {
+test('the gateway passes effort to native inference and keeps the principal context', async () => {
   const { calls, handler } = gateway(async () => ({
     ok: true, status: 200, body: { message: { content: 'ok' }, done: true }, metadata: {}
   }));
-  for (const effort of [undefined, 'none', 'low']) {
+  for (const effort of [undefined, 'none', 'low', 'high', 'xhigh']) {
     const res = new Response();
     await handler('post', '/v1/chat/completions')(new Request({ headers: AUTH, body: {
       model: 'agentx-primary', messages: [{ role: 'user', content: 'Make the reviewed change' }],
@@ -231,7 +231,7 @@ test('explicit no-reasoning reaches native inference without changing other call
     } }), res);
     assert.equal(res.statusCode, 200);
     const { request } = calls.at(-1);
-    assert.equal(request.think, effort === 'none' ? false : undefined);
+    assert.equal(request.think, effort === 'none' ? false : effort);
     assert.equal(request.reasoning_effort, effort);
     assert.equal(request.max_tokens, 4096);
     assert.deepEqual(request.options, { num_ctx: 196608 });

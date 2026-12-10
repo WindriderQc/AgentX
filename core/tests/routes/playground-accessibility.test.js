@@ -27,14 +27,14 @@ describe('Playground accessibility contract', () => {
 
     for (const id of [
       'routingModeSelect', 'hostInput', 'modelSelect', 'promptSelect', 'systemPrompt',
-      'temperature', 'topP', 'topK', 'numCtx', 'repeatPenalty', 'presencePenalty',
+      'thinkingMode', 'samplingPreset', 'temperature', 'topP', 'topK', 'minP', 'numCtx', 'repeatPenalty', 'presencePenalty',
       'frequencyPenalty', 'numPredict', 'seed', 'stopSequences', 'keepAlive',
     ]) {
       expect(html).toContain(`for="${id}"`);
       expect(html).toContain(`id="${id}"`);
     }
 
-    for (const id of ['streamToggle', 'ragToggle', 'thinkingToggle', 'webSearchToggle', 'statsToggle']) {
+    for (const id of ['streamToggle', 'ragToggle', 'webSearchToggle', 'statsToggle']) {
       expect(html).toMatch(new RegExp(`id="${id}"[^>]+aria-labelledby="${id}Label"[^>]+aria-describedby="${id}Hint"`));
     }
   });

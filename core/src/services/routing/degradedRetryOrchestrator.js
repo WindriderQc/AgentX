@@ -7,7 +7,8 @@ const { modelsMatch } = require('../../helpers/modelNameNormalization');
 const hostPreferenceService = require('../hostPreferenceService');
 const { applyContractOutputLimit } = require('../inferenceRuntimePolicy');
 const { resolveInferenceContract } = require('../inferenceContractService');
-const { resolveThinkingPolicy } = require('../thinkingPolicy');
+const { resolveTargetThinkingPolicy } = require('../thinkingPolicy');
+const { qualifiedToolExecution } = require('../qualifiedToolExecution');
 const { buildCandidates } = require('./shadowEvaluation');
 const {
   REFUSAL_REASONS,
@@ -108,16 +109,18 @@ async function prepareCandidates({
       fallbackBaseOptions,
       requestContext.callerKeepAlive
     );
+    const toolTurn = ollamaPayload.tools?.length || requestContext.messages?.at(-1)?.role === 'tool';
     const contract = await resolveInferenceContract({
       model: resolvedCandidateModel,
       host: candidate.hostUrl,
       prompt: requestContext.prompt,
       messages: requestContext.messages,
       system: requestContext.system,
+      tools: ollamaPayload.tools,
       requestedNumCtx: runtime.options.num_ctx,
       numCtxSource: runtime.numCtxSource,
       requestedMaxOutputTokens: runtime.options.num_predict,
-    }, { includeArtifactIdentity: crossModel });
+    }, { includeArtifactIdentity: crossModel || Boolean(toolTurn) });
     if (crossModel && (!exactArtifactQualified(contract) || !inputFitsCandidate(contract))) {
       continue;
     }
@@ -126,16 +129,24 @@ async function prepareCandidates({
       options: runtime.options,
       inferenceContract: contract,
     });
-    const thinkingPolicy = resolveThinkingPolicy({
-      requestedThink: requestContext.requestedThink,
-      thinkingMode: requestContext.thinkingMode,
-      capabilityContract: contract,
-      taskType: requestContext.taskType,
-      callerDetail: requestContext.callerDetail,
-      laneName: requestContext.laneName,
-      rawResponseRequested: requestContext.rawResponseRequested,
-      stream: false,
-    });
+    let thinkingPolicy;
+    try {
+      const toolExecution = qualifiedToolExecution({
+        tools: ollamaPayload.tools, messages: requestContext.messages,
+        think: requestContext.requestedThink, thinkingMode: requestContext.thinkingMode
+      }, { inferenceContract: contract });
+      thinkingPolicy = await resolveTargetThinkingPolicy({
+        host: candidate.hostUrl, model: resolvedCandidateModel, signal: requestContext.signal, toolExecution,
+        requestedThink: requestContext.requestedThink, thinkingMode: requestContext.thinkingMode,
+        capabilityContract: contract, taskType: requestContext.taskType, rawResponseRequested: requestContext.rawResponseRequested
+      });
+      if (toolExecution) Object.assign(runtime.options, toolExecution.options, {
+        temperature: toolExecution.temperature, top_p: toolExecution.top_p
+      });
+    } catch (err) {
+      if (err.code === 'UNSUPPORTED_THINKING_LEVEL' || err.code === 'TOOL_EXECUTION_PROFILE_MISMATCH') continue;
+      throw err;
+    }
     const payload = {
       ...ollamaPayload,
       model: resolvedCandidateModel,

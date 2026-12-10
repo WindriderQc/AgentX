@@ -180,7 +180,8 @@ function createHermesTransport({ env = process.env, fetchImpl = globalThis.fetch
       const runtime = observed.runtime || {};
       return { backend: 'hermes', text, sessionKey,
         metadata: { model: runtime.model || '', provider: runtime.provider || '', routingSource: 'hermes/nestor', runId: state.runId,
-          usage: observed.usage || {}, routing: { degraded: runtime.provider === 'custom', reason: 'hermes_local_fallback' } },
+          // A custom provider can be the configured primary. A served pair alone cannot prove a fallback.
+          usage: observed.usage || {} },
         tools: { status: 'observed', authority: 'hermes', runId: state.runId, sessionKey, receipts } };
     }
     // A duplicate browser identity must never rebuild a different native body.
@@ -283,10 +284,13 @@ function createHermesTransport({ env = process.env, fetchImpl = globalThis.fetch
     finally { if (active.get(id) === request) active.delete(id); }
   };
   // /v1/models advertises the assistant name. The native picker reports the configured model.
-  transport.configuredModel = async signal => {
+  transport.configuredProfile = async signal => {
     const profile = await json('/api/model/options', { signal });
-    return typeof profile.model === 'string' ? profile.model.trim() : '';
+    const identifier = value => typeof value === 'string' && /^[a-z0-9][a-z0-9_./:+-]{0,199}$/i.test(value.trim())
+      && !value.includes('://') ? value.trim() : '';
+    return { model: identifier(profile.model), provider: identifier(profile.provider) };
   };
+  transport.configuredModel = async signal => (await transport.configuredProfile(signal)).model;
   transport.occupation = async request => {
     if (request.pack?.childSafe || request.session.packId !== 'personal_operator'
         || request.session.scopeId !== 'personal' || request.session.llmx) return null;

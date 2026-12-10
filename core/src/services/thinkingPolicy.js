@@ -40,10 +40,16 @@ function envSet(name) {
 function normalizeRequestedThink(value) {
     if (value === true || value === false) return value;
     if (value == null || value === '') return undefined;
-    const raw = String(value).trim().toLowerCase();
+    if (typeof value !== 'string') {
+        throw Object.assign(new Error('Thinking must be a boolean, a mode or an advertised level.'), {
+            statusCode: 400, code: 'UNSUPPORTED_THINKING_LEVEL'
+        });
+    }
+    const raw = value.trim().toLowerCase();
     if (['true', 'on', 'enabled', 'force', 'forced'].includes(raw)) return true;
     if (['false', 'off', 'disabled', 'never'].includes(raw)) return false;
-    return undefined;
+    if (!raw || raw === 'auto') return undefined;
+    return raw;
 }
 
 function normalizeThinkingMode({ requestedThink, thinkingMode } = {}) {
@@ -51,13 +57,27 @@ function normalizeThinkingMode({ requestedThink, thinkingMode } = {}) {
     if (normalizedRequestedThink === true) return 'on';
     if (normalizedRequestedThink === false) return 'off';
 
-    const raw = thinkingMode == null || thinkingMode === ''
-        ? 'auto'
-        : String(thinkingMode).trim().toLowerCase();
+    if (normalizedRequestedThink !== undefined) return normalizedRequestedThink;
+    const mode = normalizeRequestedThink(thinkingMode);
+    if (mode === true) return 'on';
+    if (mode === false) return 'off';
+    return mode ?? 'auto';
+}
 
-    if (['true', 'on', 'enabled', 'force', 'forced'].includes(raw)) return 'on';
-    if (['false', 'off', 'disabled', 'never'].includes(raw)) return 'off';
-    return 'auto';
+function isThinkingLevel(mode) {
+    return !['auto', 'on', 'off'].includes(mode);
+}
+
+// A retry can resolve to a different artifact, even on the same host.
+async function resolveTargetThinkingPolicy(input, deps = {}) {
+    const mode = normalizeThinkingMode(input);
+    if (input.toolExecution) return { mode: 'off', think: false, source: 'qualified_tool_profile' };
+    let levels = [];
+    if (isThinkingLevel(mode)) {
+        const getControls = deps.getModelGenerationControls || require('./modelGenerationControls').getModelGenerationControls;
+        levels = (await getControls(input.host, input.model, { signal: input.signal })).thinkingLevels;
+    }
+    return (deps.resolveThinkingPolicy || resolveThinkingPolicy)({ ...input, thinkingLevels: levels });
 }
 
 function taskSetHas(baseSet, envName, taskType) {
@@ -70,6 +90,7 @@ function resolveThinkingPolicy({
     requestedThink,
     thinkingMode,
     capabilityContract,
+    thinkingLevels = [],
     taskType,
     rawResponseRequested = false
 } = {}) {
@@ -79,6 +100,15 @@ function resolveThinkingPolicy({
         || null;
     const qualified = hasQualifiedThinkingCapability(capabilityContract);
     const capable = qualified;
+
+    if (isThinkingLevel(mode)) {
+        if (!thinkingLevels.includes(mode)) {
+            throw Object.assign(new Error('The requested thinking level is not advertised by this model on the selected host.'), {
+                statusCode: 400, code: 'UNSUPPORTED_THINKING_LEVEL'
+            });
+        }
+        return { mode, think: mode, capable: true, qualified, source: 'explicit', reason: 'caller selected an advertised thinking level' };
+    }
 
     if (mode === 'on') {
         return {
@@ -184,5 +214,7 @@ module.exports = {
     EXPLICIT_ONLY_TASKS,
     normalizeRequestedThink,
     normalizeThinkingMode,
+    isThinkingLevel,
+    resolveTargetThinkingPolicy,
     resolveThinkingPolicy
 };

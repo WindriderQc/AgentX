@@ -124,3 +124,15 @@ test('a host selection requires an unambiguous pinned route', async () => {
   assert.equal(unavailable.tools.receipts[0].status, 'failed');
   assert.doesNotMatch(unavailable.text, /fixture|agentx-host/);
 });
+
+test('personal settings distinguish Hermes selection, Core pin and the engine default', async () => {
+  const { personalModelProfile } = require('../model-turn-facts');
+  const signal = new AbortController().signal;
+  const target = { model: 'fixture', hostKey: 'primary', hostUrl: 'http://fixture', pinAligned: true, contextSize: 8192 };
+  const routing = { getEffectiveSnapshot: async () => ({ tasks: { daily_operator: target }, principalTopology: target }) };
+  const hermes = { configuredProfile: async () => ({ provider: 'custom', model: 'agentx-primary' }) };
+  const info = await personalModelProfile(hermes, routing, signal, async () => ({ defaultThink: 'high', thinkingValues: ['low', 'high'], samplingDefaults: { temperature: 1 } }));
+  assert.deepEqual(info.pin, { model: 'fixture', context: 8192, defaultThink: 'high', thinkingValues: ['low', 'high'], samplingDefaults: { temperature: 1 } });
+  const remote = { configuredProfile: async () => ({ provider: 'remote', model: 'remote/example' }) };
+  assert.equal((await personalModelProfile(remote, {}, signal)).coreAlias, false);
+});

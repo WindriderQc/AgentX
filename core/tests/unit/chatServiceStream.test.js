@@ -8,6 +8,7 @@ const mockFindConversationForUpdate = jest.fn();
 const mockGetHostPreference = jest.fn();
 
 jest.mock('node-fetch', () => mockFetch);
+jest.mock('../../src/services/modelGenerationControls', () => ({ getModelGenerationControls: jest.fn(async () => ({ thinkingLevels: ['high'] })) }));
 jest.mock('../../src/services/chat/chatPromptHelpers', () => ({
   isThinkingModel: jest.fn(() => false),
   getActivePrompt: mockGetActivePrompt,
@@ -348,7 +349,7 @@ describe('chatServiceStream', () => {
     const onComplete = jest.fn(() => order.push('done'));
 
     await handleChatRequestStream({
-      userId: 'user-1', model: 'auto', message: 'Think it through', taskType: 'deep_reasoning',
+      userId: 'user-1', model: 'auto', message: 'Think it through', taskType: 'deep_reasoning', thinkingMode: 'high',
       onRoute, onToken: () => order.push('token'), onComplete, onError: jest.fn()
     });
 
@@ -361,6 +362,10 @@ describe('chatServiceStream', () => {
         routedModel: 'fixture-deep', routedHost: 'primary', routedHostUrl: 'http://192.0.2.66:11434'
       })
     });
+    const policy = onComplete.mock.calls[0][0].thinkingPolicy;
+    expect(policy).toMatchObject({ think: 'high', source: 'explicit' });
+    expect(require('../../src/helpers/ollamaResponseHandler').buildOllamaPayload).toHaveBeenCalledWith(expect.objectContaining({ think: 'high' }));
+    expect(mockPersistConversation.mock.calls.at(-1)[0].metadata.thinkingPolicy).toEqual(policy);
     // The terminal receipt carries the same route.
     expect(onComplete.mock.calls[0][0].routing).toEqual(onRoute.mock.calls[0][0].routing);
   });

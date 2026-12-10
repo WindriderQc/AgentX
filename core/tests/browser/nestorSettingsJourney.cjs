@@ -20,6 +20,7 @@ let browser, server;
     <body class="household-product"><header style="height:300px">Navigation and space introduction</header><main id="app">${markup}</main>
     ${fs.existsSync(path.join(publicDir, 'conversation-settings.js')) ? '<script src="/assets/conversation-settings.js"></script>' : ''}
     <script>const el=id=>document.getElementById(id), backendPicker=el('conversationBackend');
+    const family=false;const api=async()=>({provider:'custom',model:'agentx-primary',coreAlias:true,pin:{model:'sample-model',context:8192,defaultThink:'high'}});
     window.newCount=0;el('conversationNew').onclick=()=>{window.newCount++;};${init}</script>`));
   server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
   browser = await chromium.launch({ headless: true });
@@ -34,6 +35,9 @@ let browser, server;
     });
     assert.equal(engineRect.top >= 0 && engineRect.bottom <= engineRect.height, true,
       `engine must be in view after opening settings at ${width}px: ${JSON.stringify(engineRect)}`);
+    await page.locator('#conversationBackend').selectOption('hermes');
+    await page.getByText(/Core pin: sample-model/).waitFor();
+    assert.equal(await page.getByRole('link', { name: 'Open Hermes profile' }).getAttribute('href'), '/api/hermes/control-launch');
     await page.locator('#conversationBackend').tap(); await page.keyboard.press('Escape');
     await toggle.tap(); assert.equal(await panel.isVisible(), false);
     await toggle.tap(); await page.locator('#conversationBackend').focus(); await page.keyboard.press('Escape');

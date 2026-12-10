@@ -32,10 +32,56 @@
       : fr ? 'Active le micro pour continuer la conversation.' : 'Turns on the microphone to continue the conversation.';
     return active;
   }
-  function mount({ panel, toggle, engine, newButton, startNew }) {
+  function personalProfilePanel(panel, engine, api) {
+    if (!api) return () => {};
+    const section = document.createElement('section');
+    section.className = 'ss-group';
+    section.hidden = true;
+    section.innerHTML = '<h2 class="ss-title">Nestor · Hermes</h2><p class="ss-note" role="status"></p>'
+      + '<details hidden><summary>Local model defaults</summary><p class="ss-note"></p></details>'
+      + '<nav class="ss-links" aria-label="Model configuration"><a class="ss-link" href="/api/hermes/control-launch">Open Hermes profile</a>'
+      + '<a class="ss-link" href="/models" hidden>Local model settings</a></nav>';
+    panel.querySelector('.ss-links').before(section);
+    const status = section.querySelector('p');
+    const registry = section.querySelector('a[href="/models"]');
+    const details = section.querySelector('details');
+    let revision = 0;
+    async function refresh() {
+      const requested = ++revision;
+      section.hidden = engine.value !== 'hermes';
+      if (section.hidden || panel.hidden) return;
+      registry.hidden = true;
+      details.hidden = true;
+      status.textContent = 'Reading the personal Hermes profile…';
+      try {
+        const profile = await api('/api/voice-personas/private/hermes-profile');
+        if (revision !== requested) return;
+        registry.hidden = !profile.coreAlias;
+        const parts = [`Hermes profile: ${[profile.provider, profile.model].filter(Boolean).join(' / ') || 'unreported'}.`];
+        if (profile.pin?.model) {
+          const tokens = profile.pin.context ? ` · ${profile.pin.context.toLocaleString()} tokens` : '';
+          parts.push(`Core pin: ${profile.pin.model}${tokens}.`);
+          const levels = (profile.pin.thinkingValues || []).map(level => level === false ? 'off' : level === true ? 'on' : level);
+          const sampling = Object.entries(profile.pin.samplingDefaults || {}).map(([key, value]) => key + ' ' + value);
+          details.hidden = !(levels.length || sampling.length);
+          details.querySelector('p').textContent = [levels.length ? 'Available effort: ' + levels.join(', ') : '', sampling.join(' · ')].filter(Boolean).join('. ');
+          if (profile.pin.defaultThink != null) parts.push(`Engine default effort: ${profile.pin.defaultThink}.`);
+        } else if (profile.coreAlias) parts.push('Core pin unavailable.');
+        parts.push('The persona sets the style. Hermes or a qualified tool call can set the effort for a turn.');
+        status.textContent = parts.join(' ');
+      } catch {
+        if (revision === requested) status.textContent = 'The personal Hermes profile is unavailable.';
+      }
+    }
+    engine.addEventListener('change', refresh);
+    return refresh;
+  }
+  function mount({ panel, toggle, engine, newButton, startNew, personalApi }) {
+    const refreshProfile = personalProfilePanel(panel, engine, personalApi);
     function setOpen(visible) {
       panel.hidden = !visible;
       toggle.setAttribute('aria-expanded', String(visible));
+      void refreshProfile();
       if (!visible) return;
       panel.scrollIntoView({ block: 'start' });
       const rect = engine.getBoundingClientRect();
