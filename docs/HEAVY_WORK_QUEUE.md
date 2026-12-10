@@ -211,6 +211,13 @@ placement (`shared/heavyWorkPlacement.js`) plans the Profiler's lane campaign.
 Automations → Calendrier's slot dialog offers the three choices and shows the
 slot before saving.
 
+Above the paginated queue, **En cours maintenant** separates current activity
+from scheduled work. A queue execution is confirmed only when it matches a
+fresh runtime receipt; a private coding report can be confirmed while its
+queue row is still dispatching if its task, dispatch and native worker all
+match. Missing or stale evidence remains visibly unconfirmed. This overview
+does not change reservations, dispatch or task state.
+
 ### Topology windows
 
 A topology request is a window: it switches the group to `targetMode` when its
