@@ -2617,7 +2617,7 @@ holds); `reusableChars` the longest prefix identical to any of the eight (what
 it could have offered); `chars` the whole prompt. A prompt is compared in
 segments: the leading system message split at `## ` lines, the tools, then each
 message, or for `/api/generate` the system text and the prompt's paragraphs.
-`verdict` is `warm` (nothing lost), `interleaved` (other requests came between
+`verdict` is `warm` (nothing lost), `reread` (see below), `interleaved` (other requests came between
 this call and the earlier one it continues: `interleaved` counts them and
 `interleavedBy` names up to three by admission `kind`, `consumerContract` and
 `taskType`), `reload` (`loadMs` of at least one second: the model was loaded
@@ -2628,10 +2628,22 @@ again and its cache with it), `cold` (no recent request shares a prefix) or
 evaluated, so it never exceeds the call's own prefill. It assumes one cache
 slot, which is how the `qwen35` family runs; on a model with several slots
 Ollama may still hold the earlier prefix, and the row's small `promptEvalMs`
-then keeps the estimate small. Calls that reach Ollama without Core (another
-client on the host) are not seen: the miss they cause reads `warm` with a high
-`promptEvalMs`, or `reload`. The hashes stay in Core's memory; the row holds
+then keeps the estimate small. The hashes stay in Core's memory; the row holds
 counts and labels only.
+
+The comparison says what the cache could hold, not what Ollama did with it. A
+model can resume its cache only when the prompt changes near its end, and a
+call that reaches Ollama without Core (another client on the host) is not
+seen. A call that would be `warm` is therefore checked against its own
+`promptEvalMs`. Core learns how fast each host and model reads a prompt, in
+milliseconds per character, from its last five calls that had nothing to reuse
+(`cold` or `reload`, prompts of 2,000 characters or more). When the prefill
+is past the midpoint between the time expected for the new part alone and the
+time expected for the whole prompt, the verdict is `reread`: `lostChars` is
+the whole shared prefix and `lostPrefillMs` its share of `promptEvalMs`.
+The check is skipped, and the verdict stays `warm`, while Core has seen no
+whole-prompt read on that host and model since it started, for a prompt under
+2,000 characters, or when less than a quarter of it is shared.
 
 `GET /api/analytics/inference/prompt-cache` adds these rows up per group: the
 calls under each verdict, `lostChars`, `lostPrefillMs` against the
