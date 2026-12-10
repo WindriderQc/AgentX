@@ -1,9 +1,7 @@
 :root{color-scheme:dark}
 body{margin:0;background:#12130d;color:#eeeadf;font:16px system-ui,sans-serif}
 .artx-lab{max-width:1600px;margin:auto;padding:36px clamp(16px,4vw,64px)}
-.eyebrow{color:#7ecfcb;letter-spacing:.18em;font-size:12px;font-weight:700}
-h1{font-size:clamp(32px,4vw,52px);font-weight:600;letter-spacing:-.04em;margin:8px 0}
-header>p:last-child,.hint{color:#bab39f;line-height:1.6}
+.hint{color:#bab39f;line-height:1.6}
 .lab-grid{display:grid;grid-template-columns:280px minmax(0,1fr);gap:32px;margin-top:32px}
 .controls{align-self:start;background:#1d2015;border:1px solid #393c2c;padding:22px;border-radius:16px}
 h2{font-size:18px;font-weight:600;margin:0 0 20px}
