@@ -993,7 +993,9 @@ call runs the corresponding Core handler, its result goes back to the model, and
 the model answers from it (at most two tool rounds, three calls per round; the
 last request offers no tool). A reply without a tool call streams exactly as
 before. Famille's `iss_passes` has no `lat`/`lon`: it always answers for the
-household location. The turn records `tools.status: observed` with one receipt
+household location. With `family_plant_show`, Famille can show one published
+plant card when a child asks about a plant; Core picks the plant, never the
+model. The turn records `tools.status: observed` with one receipt
 per call. When the model runtime refuses tools, the turn is answered without
 them and recorded as `not_supported`. Unset, Famille is offered no tool and the
 prompt keeps saying so.

@@ -257,6 +257,13 @@ both interval fields.
   helper with the question ready. Family Nestor turns receive a bounded
   summary of the published cards (needs, toxicity, mood) as their only source
   about the plants, next to the chore summary.
+- With `family_plant_show` granted, a Famille turn on the AgentX engine can show
+  one plant card (`family-plant-tool.js`). The model names the plant in words.
+  Core picks it among the published cards: exact nickname, then a nickname in
+  the words, then a species or its first word. Several matches return
+  `ambiguous` and nothing is shown. The `family-plant` image block carries
+  only a Core plant photo or illustration address, which the display board
+  accepts in Famille only. The receipt records the plant shown.
 - `POST /api/family/plants/:id/export-vault` files a published card in the
   vault inbox as a `Plante` note (`src/domains/household/plantNote.js`): the
   template's typed properties, its sections and its sources, marked

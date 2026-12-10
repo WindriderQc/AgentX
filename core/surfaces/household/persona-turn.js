@@ -380,7 +380,7 @@ function createPersonaTurnHandler({
         const { familyTools, localTimer } = require('./turn-tools').bind({ session, ownerScreen, entry, event, kitchenTimer, tidySession, familyCards, language: preferredSpeechLanguage,
           features, inputOnly, consult, guardianSession, safety, backend, picture, isOpening, member, target, timerContext, familyToolTurn, readerSound,
           env: conversationEnv, coveredWeather, navigation: offeredView, screenRead, soundTurnId: clipPlayer ? soundTurnId : null, artxDisplayId: req.body?.artx?.displayId,
-          sounds, artx, ambient, familyInbox: !savedNow && !family.captured && familyInbox });
+          sounds, artx, ambient, familyInbox: !savedNow && !family.captured && familyInbox, plants: runtimeServices.household?.plants });
         // Use the same installed Family grant on the relay, even when a turn's
         // prepared weather let the primary omit web search. The relay chooses
         // whether to call the read based on its own compact context.
@@ -548,7 +548,7 @@ function createPersonaTurnHandler({
         if (streaming) event('tools', { evidence: toolEvidence });
       }
       if (abort.signal.aborted) return;
-      if (entry.tidyDisplay) { display.push(entry.tidyDisplay); event('show', { block: entry.tidyDisplay }); }
+      for (const block of [entry.tidyDisplay, entry.plantDisplay].filter(Boolean)) { display.push(block); event('show', { block }); }
       if (holdState?.active) {
         try { holdState = await openHold.touch({ warm: false }); } catch { /* keep the pre-turn status */ }
       }
