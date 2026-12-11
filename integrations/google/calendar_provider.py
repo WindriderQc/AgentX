@@ -110,6 +110,8 @@ def operate(request, call=gog_call):
     except CalendarError as exc:
         if action != "create" or exc.code != "PERSONAL_CALENDAR_NOT_FOUND":
             raise
+        if request.get("reconcileOnly"):
+            raise CalendarError("PERSONAL_CALENDAR_NOT_FOUND", "The saved event was not found. No insertion was attempted.")
         body = {**request["body"], "id": event_id}
         replay = False
         try:

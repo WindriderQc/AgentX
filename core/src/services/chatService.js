@@ -2,7 +2,8 @@ const Conversation = require('../../models/Conversation');
 const { getOrCreateProfile } = require('../helpers/userHelpers');
 const { extractResponse, buildOllamaPayload, ollamaPhaseTimings } = require('../helpers/ollamaResponseHandler');
 const { summarizeOllamaOutcome } = require('./laneObservabilityService');
-const { sanitizeOptions, resolveTarget } = require('../helpers/ollamaUtils');
+const { resolveTarget } = require('../helpers/ollamaUtils');
+const { chatSamplingOptions } = require('./chat/chatSamplingOptions');
 const { recordInference } = require('./modelRouter');
 const { nativeChatStats } = require('./chat/nativeChatStats');
 const { prepareInferenceRuntime } = require('./inferenceRuntimePolicy');
@@ -175,6 +176,7 @@ const handleChatRequest = async ({
     // Model call
     let assistantMessageContent, thinking, warning, stats;
     let inferenceContract = null;
+    let thinkingPolicy;
     let observabilityOutcome = null;
     let phaseTimings = {};
     let promptCache = null;
@@ -185,17 +187,16 @@ const handleChatRequest = async ({
     try {
         const runtime = await prepareInferenceRuntime({
             model: effectiveModel, host: resolvedHost, messages: formattedMessages,
-            options: sanitizeOptions(options) || {}, think, thinkingMode,
+            options: await chatSamplingOptions(options, resolvedHost, effectiveModel, abortSignal), think, thinkingMode,
             taskType: taskType || routingInfo?.taskType || null,
             callerDetail: userId ? 'chat-' + String(userId) : 'chat',
-            laneName: 'interactive', rawResponseRequested: false, stream: false,
+            laneName: 'interactive', rawResponseRequested: false, stream: false, signal: abortSignal,
         }, 'chat');
         sanitized = {
             ...runtime.options,
             ...(runtime.keepAlive !== undefined && { keep_alive: runtime.keepAlive }),
         };
-        ({ numCtxSource, inferenceContract } = runtime);
-        const { thinkingPolicy } = runtime;
+        ({ numCtxSource, inferenceContract, thinkingPolicy } = runtime);
         const ollamaPayload = buildOllamaPayload({
             model: effectiveModel,
             messages: formattedMessages,
@@ -349,7 +350,7 @@ const handleChatRequest = async ({
         userId, conversationId, clientTurnId, attachmentIds, model: effectiveModel,
         effectiveSystemPrompt, message, assistantContent: assistantMessageContent,
         activePrompt,
-        metadata: { thinking, options, webSearchResults, routingInfo: routingPayload, ragStatus },
+        metadata: { thinking, thinkingPolicy, options, webSearchResults, routingInfo: routingPayload, ragStatus },
         stats, ragUsed, useRag, ragSources
     });
 
@@ -369,6 +370,7 @@ const handleChatRequest = async ({
         },
         numCtx: sanitized.num_ctx || null,
         inferenceContract,
+        thinkingPolicy,
         stats: stats || null,
         ragUsed,
         ragSources,

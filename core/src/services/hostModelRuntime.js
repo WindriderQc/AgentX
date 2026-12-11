@@ -22,6 +22,7 @@ async function warmDefaultModel(hostUrl, model, {
   keepAlive = -1,
   contextSize = 0,
   numThread = 0,
+  draftNumPredict,
   signal = null,
   assertAuthorityActive = null,
   timeoutMs = pinWarmTimeoutMs
@@ -31,7 +32,7 @@ async function warmDefaultModel(hostUrl, model, {
     assertAuthorityActive?.();
     const isEmbedding = isEmbeddingModelName(model);
     const endpoint = isEmbedding ? 'embeddings' : 'generate';
-    const payload = buildWarmPayload(model, { keepAlive, contextSize, numThread });
+    const payload = buildWarmPayload(model, { keepAlive, contextSize, numThread, draftNumPredict });
     requestSignal = combineRuntimeSignal(signal, timeoutMs);
     const response = await fetch(`${hostUrl}/api/${endpoint}`, {
       method: 'POST',

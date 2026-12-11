@@ -38,7 +38,44 @@ class ModelExecutionConfig {
         if (this.syncBtn) this.syncBtn.addEventListener('click', () => this.syncRegistry());
     }
 
-    async open(modelName) {
+    async loadRuntime(modelName, host, selection) {
+        const region = document.getElementById('execRuntimeSettings');
+        if (!region) return;
+        region.textContent = host ? 'Reading model settings…' : 'Choose an installed model on a local host.';
+        if (!host) return;
+        try {
+            const response = await fetch('/api/models/registry/' + encodeURIComponent(modelName)
+                + '/context-info?' + new URLSearchParams({ host }));
+            if (!response.ok) throw new Error('Runtime settings unavailable.');
+            const { data } = await response.json();
+            if (this.selection !== selection) return;
+            const controls = data.generationControls;
+            const entries = [['Host', data.hostDisplayName || host]];
+            if (data.num_ctx) entries.push(['Selected context', data.num_ctx.toLocaleString() + ' · ' + data.source]);
+            if (data.recommendedInteractiveContext) entries.push(['Profiler interactive recommendation', data.recommendedInteractiveContext.toLocaleString()]);
+            const label = value => typeof value === 'boolean' ? (value ? 'on' : 'off') : value;
+            if (controls?.thinkingValues.length) entries.push(['Advertised effort', controls.thinkingValues.map(label).join(', ')]);
+            if (controls?.defaultThink != null) entries.push(['Engine default effort', label(controls.defaultThink)]);
+            const sampling = Object.entries(controls?.samplingDefaults || {}).map(([key, value]) => key + ' ' + value);
+            if (sampling.length) entries.push(['Model sampling defaults', sampling.join(' · ')]);
+            if (controls?.source !== 'ollama_show') entries.push(['Model metadata', 'Unavailable']);
+            region.replaceChildren();
+            for (const [name, value] of entries) {
+                const term = document.createElement('dt');
+                const description = document.createElement('dd');
+                term.textContent = name;
+                description.textContent = value;
+                region.append(term, description);
+            }
+        } catch {
+            if (this.selection === selection) region.textContent = 'Runtime settings unavailable.';
+        }
+    }
+
+    async open(modelName, host) {
+        const selection = Symbol();
+        this.selection = selection;
+        this.loadRuntime(modelName, host, selection);
         this.currentModel = modelName;
         if (this.titleEl) this.titleEl.textContent = `Config: ${modelName}`;
         if (this.modal) this.modal.classList.add('active');
@@ -52,16 +89,18 @@ class ModelExecutionConfig {
 
         try {
             const resp = await fetch(`/api/models/registry/${encodeURIComponent(modelName)}/execution-config`);
+            if (this.selection !== selection) return;
             if (!resp.ok) {
                 const errText = resp.status === 404 ? 'Model not in registry yet. Run Sync first.' : `Error: ${resp.status}`;
                 if (this.ctxDefaultEl) this.ctxDefaultEl.textContent = errText;
                 return;
             }
             const data = await resp.json();
+            if (this.selection !== selection) return;
             this.currentConfig = data.data;
             this.render();
         } catch (err) {
-            if (this.ctxDefaultEl) this.ctxDefaultEl.textContent = `Failed: ${err.message}`;
+            if (this.selection === selection && this.ctxDefaultEl) this.ctxDefaultEl.textContent = `Failed: ${err.message}`;
         }
     }
 
@@ -232,6 +271,7 @@ class ModelExecutionConfig {
     }
 
     close() {
+        this.selection = null;
         if (this.modal) this.modal.classList.remove('active');
         this.currentModel = null;
         this.currentConfig = null;

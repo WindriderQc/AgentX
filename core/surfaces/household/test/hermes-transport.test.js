@@ -77,11 +77,11 @@ test('Hermes preserves the selected ecosystem observation and its clarification 
   assert.equal(post.tools, undefined);
 });
 
-test('native local fallback remains the same run and is reported explicitly', async () => {
+test('a served custom model retains its identity without assuming it was a fallback', async () => {
   const f = fixture({ terminal: { runtime: { provider: 'custom', model: 'synthetic-local' } } });
   const result = await f.run(f.request);
   assert.equal(result.metadata.model, 'synthetic-local');
-  assert.equal(result.metadata.routing.degraded, true);
+  assert.equal(result.metadata.routing?.degraded, undefined);
   assert.equal(f.calls.filter(call => call.path === '/v1/runs').length, 1);
 });
 

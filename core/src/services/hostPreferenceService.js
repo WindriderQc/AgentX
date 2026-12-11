@@ -254,8 +254,7 @@ async function warmHost(hostUrl, options = {}) {
       await setHostStatus(hostUrl, 'restoring', options);
       options.assertAuthorityActive?.();
     }
-    const opts = { keepAlive: entry.keepAlive ?? -1, contextSize: entry.contextSize ?? 0, numThread: entry.numThread || 0 };
-    const result = await warmDefaultModel(hostUrl, entry.model, { ...opts, ...options });
+    const result = await warmDefaultModel(hostUrl, entry.model, { ...entry, ...options });
     result.durationMs = Date.now() - t0;
     results.push(result);
 
@@ -339,6 +338,11 @@ async function restorePinnedModels(hostUrl, options = {}) {
     ? `${hostUrl}\n${claim.batchId}\n${claim.claimGeneration}`
     : hostUrl;
   let restorePromise = activePinRestores.get(restoreKey);
+  // A concurrent residency-only check cannot acknowledge a requested reload.
+  while (options.forceWarmModel && restorePromise) {
+    await restorePromise;
+    restorePromise = activePinRestores.get(restoreKey);
+  }
   if (!restorePromise) {
     restorePromise = restorePinnedModelsInternal(hostUrl, options)
       .finally(() => activePinRestores.delete(restoreKey));
@@ -424,7 +428,11 @@ async function restorePinnedModelsInternal(hostUrl, options = {}) {
   };
 
   let runningModelInfos = await fetchRunningModelInfos(hostUrl);
-  const allAlreadyLoaded = entries.every(entry => entrySatisfiedByLoadedModel(entry, runningModelInfos)
+  const forcedEntry = options.forceWarmModel && entries.find(pin => pinNamesMatch(pin.model, options.forceWarmModel));
+  if (options.forceWarmModel && !forcedEntry) {
+    return { host: hostUrl, status: 'error', error: 'Model to reload is no longer pinned', verified: false };
+  }
+  const allAlreadyLoaded = !forcedEntry && entries.every(entry => entrySatisfiedByLoadedModel(entry, runningModelInfos)
     && !getLoadedEntryStatus(entry, runningModelInfos).vramSpill);
   if (allAlreadyLoaded) {
     await updateLoadedModel(hostUrl, entries[0].model, { benchmarkClaim: fencedClaim ? claim : null });
@@ -478,11 +486,9 @@ async function restorePinnedModelsInternal(hostUrl, options = {}) {
   const primaryModel = entries[0].model;
   for (const entry of getWarmOrder(entries)) {
     await assertFence();
-    const opts = { keepAlive: entry.keepAlive ?? -1, contextSize: entry.contextSize ?? 0, numThread: entry.numThread || 0 };
     const isPrimary = entry.model === primaryModel;
     const t0 = Date.now();
-    const loadedStatus = getLoadedEntryStatus(entry, runningModelInfos);
-    if (entrySatisfiedByLoadedModel(entry, runningModelInfos)) {
+    if (entry !== forcedEntry && entrySatisfiedByLoadedModel(entry, runningModelInfos)) {
       results.push({
         host: hostUrl,
         model: entry.model,
@@ -495,7 +501,7 @@ async function restorePinnedModelsInternal(hostUrl, options = {}) {
 
     let result;
     try {
-      result = await warmDefaultModel(hostUrl, entry.model, { ...opts, ...options });
+      result = await warmDefaultModel(hostUrl, entry.model, { ...entry, ...options });
       result.durationMs = Date.now() - t0;
       results.push(result);
     } catch (err) {
@@ -516,7 +522,8 @@ async function restorePinnedModelsInternal(hostUrl, options = {}) {
 
   const verification = await verifyPinnedEntriesLoaded(hostUrl, entries);
   options.assertAuthorityActive?.();
-  if (!verification.verified) {
+  const failedWarm = forcedEntry && results.find(result => result.model === forcedEntry.model && result.status !== 'ok');
+  if (failedWarm || !verification.verified) {
     if (!fencedClaim) await setHostStatus(hostUrl, 'offline');
     logger.warn(`[HostPreference] Pin restore did not verify on ${hostUrl}`, {
       pinnedModels: entries.map(e => e.model),
@@ -527,7 +534,7 @@ async function restorePinnedModelsInternal(hostUrl, options = {}) {
       host: hostUrl,
       pinnedModels: entries.map(e => e.model),
       status: 'error',
-      error: 'Pinned model restore did not verify resident model/context/VRAM',
+      error: failedWarm?.error || 'Pinned model restore did not verify resident model/context/VRAM',
       verified: false,
       results,
       verification
@@ -582,10 +589,7 @@ async function swapModel(hostUrl, model, options = {}) {
   // else uses Ollama default. Look up the model's pinned entry if it exists
   // so contextSize carries over.
   const entries = getPinnedEntries(pref);
-  const matchingPin = entries.find(e => e.model === model);
-  const opts = matchingPin
-    ? { keepAlive: matchingPin.keepAlive ?? -1, contextSize: matchingPin.contextSize ?? 0, numThread: matchingPin.numThread || 0 }
-    : { keepAlive: null, contextSize: 0 };
+  const opts = entries.find(pin => pinNamesMatch(pin.model, model)) || { keepAlive: null, contextSize: 0 };
   const result = await warmDefaultModel(hostUrl, model, { ...opts, ...options });
   options.assertAuthorityActive?.();
   if (result.status === 'ok') {

@@ -261,7 +261,7 @@ function register(api) {
   require('./kids-tasks-page').registerKidsTasksPage(app);
   require('./artx-lab').registerArtxLab(app);
   app.get([
-    '/panel', '/dad', '/dad/day', '/dad/memories', '/dad/history', '/dad/people', '/dad/family', '/dad/family/plants', '/voice-lab', '/voice-lab/devices', '/voice-lab/personas', '/kids', '/kids/sounds', '/kids/plants', '/lecture', '/lecture/parents', '/lecture/parents.html',
+    '/panel', '/panel/shopping', '/dad', '/dad/day', '/dad/memories', '/dad/history', '/dad/people', '/dad/family', '/dad/family/plants', '/voice-lab', '/voice-lab/devices', '/voice-lab/personas', '/kids', '/kids/sounds', '/kids/plants', '/lecture', '/lecture/parents', '/lecture/parents.html',
     '/voice', '/voice.html', '/voix', '/voice-personas', '/voice-personas.html'
   ], require('../../src/ui/productShell').householdPage(app, path.join(publicRoot, 'index.html')));
   app.get('/api/household/avatar/llmx-face.js', createScriptRelay({ resolveUrl: avatarModuleUrl, fetchWithTimeout,
@@ -271,6 +271,11 @@ function register(api) {
     interceptTranscript: (req, result) => ownerUnlock.intercept(req, result, { tokenHash: req.familyDevice?.tokenHash }) });
 
   personas.use(standardJsonParser);
+  personas.get('/private/hermes-profile', async (_req, res) => {
+    res.set('Cache-Control', 'no-store');
+    try { return envelope(res, await executeConversation.personalModelProfile(AbortSignal.timeout(5000))); }
+    catch { return fail(res, 503, 'Le profil Hermes est indisponible.', 'HERMES_PROFILE_UNAVAILABLE'); }
+  });
   personas.get('/private/agents', async (_req, res) => {
     try { const catalog = !protectedSourcesLocalOnly(conversationEnv) && configuredOpenClaw(conversationEnv) ? await nestorClient({ operation: 'agents' }) : { agents: [] };
       return envelope(res, { ...catalog, agents: catalog.agents.filter(agent => !agent.internal) }); }
@@ -347,6 +352,9 @@ function register(api) {
       const backend = conversationBackend(requestedBackend, conversationEnv);
       if (backend === 'hermes' && (pack.childSafe || consumer || pack.id !== 'personal_operator')) {
         throw Object.assign(new Error('Hermes is available only in personal conversations.'), { statusCode: 403 });
+      }
+      if (backend === 'opencode' && (pack.childSafe || consumer || pack.id !== 'personal_operator')) {
+        throw Object.assign(new Error('OpenCode is available only in personal conversations.'), { statusCode: 403 });
       }
 
       const open = backend !== 'hermes' && access === 'private' && (req.body?.inference?.open === true || requestedMode.id === 'open');
@@ -591,7 +599,7 @@ function register(api) {
     ? require('../../src/services/householdPlantAssistant').createPlantAssistant({ inference: runtimeServices.inference, consumerContract: HOUSEHOLD_CONSUMER_CONTRACT, logger })
     : null;
   const plantCapture = plantAssistant ? require('../../src/services/householdPlantCapture').createPlantCapture({ assistant: plantAssistant }) : null;
-  registerSecretaryMcp({ app, standardJsonParser, models, personalTasks, sounds, plantCapture });
+  registerSecretaryMcp({ app, standardJsonParser, models, personalTasks, sounds, plantCapture, plants: runtimeServices.household?.plants });
 
   registerFamilyRoutes({ app, express, familyTasks, standardJsonParser, conversations, ambient, artx, kitchenTimer });
   if (runtimeServices.household?.plants) {

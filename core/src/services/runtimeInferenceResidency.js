@@ -6,6 +6,7 @@ const { clean } = require('./runtimeCoordinationState');
 const RESIDENCY_OPTION_KEYS = Object.freeze([
   'num_ctx',
   'num_batch',
+  'draft_num_predict',
   'num_gpu',
   'main_gpu',
   'low_vram',

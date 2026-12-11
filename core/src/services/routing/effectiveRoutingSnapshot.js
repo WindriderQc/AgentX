@@ -6,6 +6,7 @@
 // a caller's `signal` is carried to every read, and once it aborts no further
 // read starts (#189).
 const { frozenCopy } = require('../../helpers/frozenCopy');
+const { validDraftNumPredict } = require('../../../../shared/ollamaDraftOptions');
 
 function positiveInteger(value) {
   const parsed = Number(value);
@@ -26,7 +27,8 @@ function sanitizeHostPreference(pref, getPinnedEntries) {
       model: entry.model,
       contextSize: positiveInteger(entry.contextSize),
       keepAlive: entry.keepAlive ?? null,
-      autoRestore: entry.autoRestore ?? null
+      autoRestore: entry.autoRestore ?? null,
+      ...(validDraftNumPredict(entry.draftNumPredict) && { draftNumPredict: entry.draftNumPredict })
     }))
   };
 }
@@ -74,7 +76,7 @@ function throwIfAborted(signal) {
   if (signal?.aborted) throw signal.reason || new Error('routing snapshot aborted');
 }
 
-async function resolveTaskEvidence(deps, resolved, options) {
+async function readTaskEvidence(deps, resolved, options) {
   const { signal, identityMemo } = options;
   const contractInput = { model: resolved.model, host: resolved.hostUrl };
   const contractOptions = {
@@ -96,12 +98,7 @@ async function resolveTaskEvidence(deps, resolved, options) {
       ? deps.resolveInferenceContract(contractInput, contractOptions)
       : deps.resolveInferenceContract(contractInput)
   ]);
-  if (!resolved.contextSize && positiveInteger(contextInfo?.num_ctx)) {
-    resolved.contextSize = positiveInteger(contextInfo.num_ctx);
-    resolved.contextSource = contextInfo.source || 'context_info';
-  }
-  resolved.contextInfo = contextInfo;
-  resolved.inferenceContract = inferenceContract;
+  return { contextInfo, inferenceContract };
 }
 
 async function readActiveCatalog(deps) {
@@ -136,38 +133,49 @@ async function buildEffectiveRoutingSnapshot(deps, options = {}) {
   const preferencesByHost = new Map(hostPreferences.map((pref) => [pref.hostUrl, pref]));
   const tasks = {};
   const warnings = [];
+  const principal = routerConfig.topology?.principal;
+  // A cache-bypassing caller requests independent live reads for each task.
+  const evidenceByTarget = options.identityMemo ? new Map() : null;
+
+  async function enrich(resolved) {
+    if (!resolved.model || options.configuredOnly) return;
+    const key = JSON.stringify([resolved.hostUrl, resolved.model]);
+    try {
+      let evidence = evidenceByTarget?.get(key);
+      if (!evidence) {
+        evidence = await readTaskEvidence(deps, resolved, options);
+        evidenceByTarget?.set(key, evidence);
+      }
+      Object.assign(resolved, evidence);
+      const context = positiveInteger(evidence.contextInfo?.num_ctx);
+      if (!resolved.contextSize && context) {
+        resolved.contextSize = context;
+        resolved.contextSource = evidence.contextInfo.source || 'context_info';
+      }
+    } catch (error) {
+      resolved.resolutionError = String(error?.message || 'routing capability resolution failed');
+    }
+  }
 
   for (const [taskType, task] of Object.entries(routerConfig.taskModels || {})) {
     // A departed caller must not open further host reads.
     throwIfAborted(signal);
+    if (options.principalOnly && (principal || taskType !== 'daily_operator')) continue;
     const resolved = task?.role
       ? buildRoleTaskSnapshot(taskType, task.role, routerConfig.topology?.resolutions?.[taskType],
         routerConfig, preferencesByHost, deps.modelsMatch)
       : buildTaskSnapshot(taskType, task, routerConfig, preferencesByHost, deps.modelsMatch);
-    if (resolved.model && !options.configuredOnly) {
-      try {
-        await resolveTaskEvidence(deps, resolved, options);
-      } catch (error) {
-        resolved.resolutionError = String(error?.message || 'routing capability resolution failed');
-      }
-    }
+    await enrich(resolved);
     tasks[taskType] = resolved;
   }
   throwIfAborted(signal);
 
   // The principal alias follows the topology only when its route names a role.
   let principalTopology = null;
-  const principal = routerConfig.topology?.principal;
   if (principal) {
     principalTopology = buildRoleTaskSnapshot('daily_operator', principal.role, principal,
       routerConfig, preferencesByHost, deps.modelsMatch);
-    if (principalTopology.model && !options.configuredOnly) {
-      try {
-        await resolveTaskEvidence(deps, principalTopology, options);
-      } catch (error) {
-        principalTopology.resolutionError = String(error?.message || 'routing capability resolution failed');
-      }
-    }
+    await enrich(principalTopology);
     throwIfAborted(signal);
   }
 

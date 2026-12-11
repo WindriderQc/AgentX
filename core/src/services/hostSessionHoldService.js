@@ -33,6 +33,7 @@ const HostPreference = require('../../models/HostPreference');
 const { hasActiveBenchmarkClaim } = require('./benchmarkClaimService');
 const {
   pinNamesMatch,
+  draftPredictOptions,
   fetchRunningModelInfos,
   getPinnedEntries,
   entrySatisfiedByLoadedModel,
@@ -204,12 +205,14 @@ async function warmSessionHoldModel(hostUrl, hold, deps = {}) {
   const hostPreferenceService = deps.hostPreferenceService || require('./hostPreferenceService');
   const executeAdmittedOllamaAttempt = deps.executeAdmittedOllamaAttempt
     || require('./routing/inferenceAttemptExecutor').executeAdmittedOllamaAttempt;
+  const pinnedEntry = deps.pinnedEntry === undefined
+    ? await require('./pinThreadLookup').pinRunnerOptions(hostUrl, hold.model) : deps.pinnedEntry;
   const payload = withContextRefusal({
     model: hold.model,
     prompt: 'warmup',
     stream: false,
     keep_alive: -1,
-    options: { num_predict: 1, ...(hold.numCtx ? { num_ctx: hold.numCtx } : {}) }
+    options: { num_predict: 1, ...draftPredictOptions(pinnedEntry), ...(hold.numCtx ? { num_ctx: hold.numCtx } : {}) }
   });
   const attempt = await executeAdmittedOllamaAttempt({
     hostUrl,
@@ -281,7 +284,7 @@ function warmSnapshot(hostUrl, hold, now = Date.now()) {
   };
 }
 
-function startWarm(hostUrl, hold, deps = {}) {
+function startWarm(hostUrl, hold, deps, pins) {
   const current = warmState.get(hostUrl);
   if (current?.inFlight && pinNamesMatch(current.model, hold.model)) {
     current.holdId = hold.holdId;
@@ -299,8 +302,9 @@ function startWarm(hostUrl, hold, deps = {}) {
   };
   warmState.set(hostUrl, state);
   const run = deps.warm || warmSessionHoldModel;
+  const pinnedEntry = pins.find(pin => pinNamesMatch(pin.model, hold.model)) || null;
   void Promise.resolve()
-    .then(() => run(hostUrl, hold, { ...deps, onWarming: () => {
+    .then(() => run(hostUrl, hold, { ...deps, pinnedEntry, onWarming: () => {
       if (state.status === 'pending') state.startedAt = Date.now();
       state.status = 'loading';
     } }))
@@ -333,7 +337,7 @@ function startWarm(hostUrl, hold, deps = {}) {
   return state;
 }
 
-async function ensureWarm(hostUrl, hold, deps = {}) {
+async function ensureWarm(hostUrl, hold, deps, pins) {
   const current = warmState.get(hostUrl);
   if (current?.inFlight && pinNamesMatch(current.model, hold.model)) return current;
   const running = await fetchRunningModelInfos(hostUrl, 5_000);
@@ -347,7 +351,7 @@ async function ensureWarm(hostUrl, hold, deps = {}) {
     }
     return warmState.get(hostUrl);
   }
-  return startWarm(hostUrl, hold, deps);
+  return startWarm(hostUrl, hold, deps, pins);
 }
 
 // ── Lifecycle ──────────────────────────────────────────────
@@ -426,7 +430,7 @@ async function acquireSessionHold(hostUrl, {
     numCtx: normalizedNumCtx,
     expiresAt: nextHold.expiresAt.toISOString()
   });
-  if (warm) await ensureWarm(hostUrl, nextHold, deps);
+  if (warm) await ensureWarm(hostUrl, nextHold, deps, getPinnedEntries(updated));
   return getSessionHoldStatus(hostUrl, { pref: updated, deps });
 }
 
@@ -451,7 +455,7 @@ async function touchSessionHold(hostUrl, holdId, { owner = null, warm = true } =
     throw holdError(`Session hold ${holdId} expired on ${hostUrl}`, 'HOST_SESSION_HOLD_NOT_FOUND', 404);
   }
   observeSessionHold(updated);
-  if (warm) await ensureWarm(hostUrl, updated.sessionHold, deps);
+  if (warm) await ensureWarm(hostUrl, updated.sessionHold, deps, getPinnedEntries(updated));
   return getSessionHoldStatus(hostUrl, { pref: updated, deps });
 }
 
@@ -518,7 +522,7 @@ async function getSessionHoldStatus(hostUrl, { pref = null, deps = {} } = {}) {
     logger.info(`[SessionHold] ${hold.model} not resident under an active hold on ${hostUrl}; re-warming`, {
       owner: hold.owner
     });
-    startWarm(hostUrl, hold, deps);
+    startWarm(hostUrl, hold, deps, pinned);
   }
   const warm = warmSnapshot(hostUrl, hold, now);
   const pinResident = pinned.length > 0 && entrySatisfiedByLoadedModel(pinned[0], running);

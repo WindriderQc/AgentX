@@ -43,6 +43,10 @@ available and allowed. An arbitrary artifact URL has no Living Source reader.
   and per-section coverage. `readAt` dates the read. `sourceUpdatedAt` is
   source-specific and can be null. For mail, record timestamps apply to the
   returned page. For finance, `lastAttestedImportAt` covers journaled imports.
+- When using a previous conclusion, re-read its `nextReadArgs` with
+  `previousRevision=revision.token`. Only `unchanged` verifies the original
+  selected evidence. Replace a changed conclusion from the new data.
+  Preserve the original dates and disclose stale, partial or unavailable reads.
 - Large results return JSON text pages. Continue with `nextReadArgs`,
   `offset=nextOffset` and `expectedHash=contentHash`. Join the text
   before parsing and restart at zero on `SOURCE_CHANGED`.

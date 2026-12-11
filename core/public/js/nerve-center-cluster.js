@@ -90,7 +90,8 @@
                 keepAlive: typeof e.keepAlive === 'number' ? e.keepAlive : -1,
                 contextSize: typeof e.contextSize === 'number' ? e.contextSize : 0,
                 autoRestore: e.autoRestore !== false,
-                numThread: typeof e.numThread === 'number' ? e.numThread : 0
+                numThread: typeof e.numThread === 'number' ? e.numThread : 0,
+                draftNumPredict: Number.isInteger(e.draftNumPredict) ? e.draftNumPredict : null
             }));
     }
 
@@ -335,12 +336,16 @@
     }
 
     // A parallel-request observation recorded through the host-preference API.
+    // It describes the Ollama process of that moment: once the collector sees
+    // the service started later, the record is history, not the current setting.
     function recordedConcurrency(host) {
         const observation = host.ollamaConcurrency;
         const timestamp = Date.parse(observation?.observedAt);
-        const known = Number.isSafeInteger(observation?.numParallel) && observation.numParallel > 0
+        const valid = Number.isSafeInteger(observation?.numParallel) && observation.numParallel > 0
             && Number.isFinite(timestamp) && timestamp <= Date.now() + 30000;
-        return { observation, timestamp, known };
+        const restartedAt = Date.parse(collectedOllamaSettings(host)?.env?.activeSince);
+        const superseded = valid && Number.isFinite(restartedAt) && restartedAt > timestamp;
+        return { observation, timestamp, known: valid && !superseded, superseded, restartedAt };
     }
 
     // Request slots each resident model gets: Ollama forces one for embeddings
@@ -358,19 +363,26 @@
     }
 
     function buildOllamaConcurrency(host) {
-        const { observation, timestamp, known } = recordedConcurrency(host);
-        const observed = known ? new Date(timestamp).toLocaleString() : '';
+        const { observation, timestamp, known, superseded, restartedAt } = recordedConcurrency(host);
+        const observed = known || superseded ? new Date(timestamp).toLocaleString() : '';
         const ageDays = known ? Math.floor((Date.now() - timestamp) / 86400000) : 0;
-        // Without a recorded observation, a value the collector read is shown as such.
+        // Without a current recorded observation, a value the collector read is shown as such.
         const collected = known ? null : collectedOllamaSettings(host);
         const collectedValue = collected && Object.prototype.hasOwnProperty.call(collected.values, 'OLLAMA_NUM_PARALLEL')
             ? collected.values.OLLAMA_NUM_PARALLEL : '';
         const configured = known ? String(observation.numParallel) : collectedValue;
+        // Unset is known only from a complete read: an environment file's values stay unseen.
+        const unset = !configured && Boolean(collected?.env?.ok) && !collected.env.environmentFiles;
+        const value = configured ? shared.escapeHtml(configured) + ' configured' : unset ? 'Not set · Ollama chooses' : 'Unknown';
         return '<div class="nc-ollama-concurrency" style="margin-bottom:8px;font-size:11px;overflow-wrap:anywhere;">' +
-            '<span style="color:var(--muted);">Parallel requests per model</span> · <strong>' +
-            (configured ? shared.escapeHtml(configured) + ' configured' : 'Unknown') + '</strong>' +
+            '<span style="color:var(--muted);">Parallel requests per model</span> · <strong>' + value + '</strong>' +
             (known ? '<div style="color:var(--muted);" title="' + shared.escapeHtml(observation.source || '') + '">Last observed: ' +
                 shared.escapeHtml(observed) + (ageDays >= 1 ? ' · ' + ageDays + 'd old' : '') + '</div>' : '') +
+            (superseded ? '<div style="color:var(--muted);" title="' + shared.escapeHtml(observation.source || '') + '">Recorded ' +
+                shared.escapeHtml(String(observation.numParallel)) + ' on ' + shared.escapeHtml(observed) + ', before Ollama restarted on ' +
+                shared.escapeHtml(new Date(restartedAt).toLocaleString()) + '</div>' : '') +
+            (unset ? '<div style="color:var(--muted);">The ' + shared.escapeHtml(collected.origin) +
+                ' sets no OLLAMA_NUM_PARALLEL' + (collected.age ? ' · read ' + collected.age + ' ago' : '') + '</div>' : '') +
             (collectedValue ? '<div style="color:var(--muted);">Read by the GPU collector from the ' +
                 shared.escapeHtml(collected.origin) + (collected.age ? ' · ' + collected.age + ' ago' : '') + '</div>' : '') +
             buildModelParallelism(host, configured) +
@@ -453,6 +465,16 @@
                 const label = value === -1 ? '∞' : value === 0 ? 'Off' : value + 's';
                 return '<option value="' + value + '"' + (value === entry.keepAlive ? ' selected' : '') + '>' + label + '</option>';
             }).join('');
+            const embeddingOnly = host.modelParallelism.some(item => item?.model === entry.model && item.reason === 'no_completion');
+            const draftControl = embeddingOnly && entry.draftNumPredict === null ? '' :
+                '<label class="nc-defaults-slots" title="Maximum speculative tokens per step on models with draft support">Draft tokens ' +
+                    '<select class="nc-inline-select nc-pin-draft-select" ' + modelAttr +
+                    ' aria-label="Draft tokens for ' + shared.escapeHtml(entry.model) + '">' +
+                    '<option value=""' + (entry.draftNumPredict === null ? ' selected' : '') + '>Model default</option>' +
+                    Array.from({ length: 33 }, (_, value) =>
+                        '<option value="' + value + '"' + (entry.draftNumPredict === value ? ' selected' : '') + '>' +
+                        (value === 0 ? 'Off (0)' : value) + '</option>'
+                    ).join('') + '</select></label>';
             return '<div class="nc-pinned-secondary-row" style="display:flex;align-items:center;flex-wrap:wrap;">' +
                 '<span class="nc-pinned-field-label">' + (index === 0 ? 'Primary' : 'Also pinned') + '</span>' +
                 buildPinnedModelChip(host, entry, index) +
@@ -466,6 +488,7 @@
                     [...new Set([0, 2, 4, 6, 8, 12, 16, entry.numThread || 0])].sort((a, b) => a - b).map(value =>
                         '<option value="' + value + '"' + (value === (entry.numThread || 0) ? ' selected' : '') + '>' + (value || 'Auto') + '</option>'
                     ).join('') + '</select></label>' +
+                draftControl +
                 '<label class="nc-pinned-autorestore"><input type="checkbox" class="nc-pin-autorestore" ' + modelAttr +
                     ' aria-label="Auto restore ' + shared.escapeHtml(entry.model) + '"' + (entry.autoRestore ? ' checked' : '') + '> Auto restore</label>' +
                 '</div>';
@@ -680,9 +703,11 @@
                 select.addEventListener('change', async () => {
                     select.disabled = true;
                     try {
+                        const patch = { model: select.dataset.model, [field]: select.value === '' ? null : Number(select.value) };
+                        if (field === 'draftNumPredict') patch.expectedDraftNumPredict = committed === '' ? null : Number(committed);
                         await shared.fetchJson(`/api/nerve-center/host-preferences/${encodeURIComponent(select.dataset.hostUrl)}/pin`, {
                             method: 'PATCH', headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ model: select.dataset.model, [field]: Number(select.value) })
+                            body: JSON.stringify(patch)
                         });
                         committed = select.value;
                         window.NerveCenterCluster?.loadCluster({ quiet: true });
@@ -697,6 +722,7 @@
         }
         patchPinOnChange('.nc-pref-keepalive-select', 'keepAlive');
         patchPinOnChange('.nc-pin-threads-select', 'numThread');
+        patchPinOnChange('.nc-pin-draft-select', 'draftNumPredict');
         document.querySelectorAll('.nc-pref-add-default, .nc-pref-remove-default').forEach(button => {
             button.addEventListener('click', async () => {
                 const hostUrl = button.dataset.hostUrl;

@@ -1,5 +1,6 @@
 'use strict';
 
+const {projectPatchHosts} = require('./operationsPatchCoverage');
 const { execFile } = require('child_process');
 const { promisify } = require('util');
 const { buildSshArgs } = require('../../integrations/runtime-bridges/openclaw/agentInventory');
@@ -68,6 +69,7 @@ function projectSnapshot(body) {
     triggers: Array.isArray(row.triggers) ? row.triggers.slice(0, 10).map(trigger => ({type: text(trigger.type, 50), interval: text(trigger.interval, 40), start: text(trigger.start, 60)})) : []
   })) : [];
   return { contract: body.contract, available: true, revision: revision(body.revision), observedAt: date(body.observedAt),
+    patchHosts: projectPatchHosts(body.patchHosts),
     supervisor: { label: text(body.supervisor?.label, 100), lastTickAt: date(body.supervisor?.lastTickAt), pollSeconds: Number(body.supervisor?.pollSeconds) || 60 },
     jobs: body.jobs.map(projectJob), history: (body.history || []).slice(0, 100).map(projectRun).filter(Boolean), historyTotal: Number(body.historyTotal) || 0,
     inventory: { observedAt: date(inventory.observedAt), lastAttemptAt: date(inventory.lastAttemptAt), unavailable: (inventory.unavailable || []).map(value => text(value, 100)), rows },

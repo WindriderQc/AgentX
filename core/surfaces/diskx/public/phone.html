@@ -13,17 +13,18 @@
   <body>
     <main>
       <nav><a href="/diskx">← DiskX</a><a href="/diskx/photos">Photothèque · toutes les images analysées ↗</a><a href="/data-toolbox">Stockage & sauvegardes</a></nav>
-      <header>
-        <div>
+      <header class="ax-head">
+        <h1 class="ax-head__title"><span class="phone-mark" aria-hidden="true">▣</span>Tes souvenirs, en sécurité.</h1>
+        <div class="ax-head__meta">
           <p class="eyebrow">DISKX / MÉDIAS</p>
-          <h1>Tes souvenirs, en sécurité.</h1>
-          <p class="intro">
+          <p class="intro ax-head__sub">
             Sauvegarde tes photos et vidéos, compare les prises et choisis celles du Cadre Photo.
           </p>
+        </div>
+        <div class="ax-head__actions">
           <a class="browse-link" href="#library">Parcourir mes sauvegardes ↓</a>
           <a class="browse-link" href="/diskx/photos">Voir toutes les suggestions Cadre Photo ↗</a>
         </div>
-        <div class="phone-mark" aria-hidden="true">▣</div>
       </header>
       <ol class="steps">
         <li><b>01</b> Brancher</li>
@@ -50,12 +51,12 @@
         <button id="reconcile" hidden>Réconcilier cette opération</button>
       </section>
       <section class="library" id="library">
-        <div class="library-heading">
-          <div>
+        <div class="library-heading ax-head ax-head--section">
+          <h2 class="ax-head__title">Ta sauvegarde photo</h2>
+          <div class="ax-head__meta">
             <p class="eyebrow">LA RÉSERVE</p>
-            <h2>Ta sauvegarde photo</h2>
+            <a class="ax-head__sub" href="/data-toolbox">Voir les sauvegardes existantes ↗</a>
           </div>
-          <a href="/data-toolbox">Voir les sauvegardes existantes ↗</a>
         </div>
         <div class="toolbar">
           <label
@@ -129,9 +130,10 @@
         d’applications ne sont pas exposés par USB. Les propositions de l’analyse attendent ta relecture.
       </p>
       <dialog id="confirmation">
-        <form method="dialog"><button class="close" aria-label="Fermer">×</button></form>
-        <p class="eyebrow">DERNIÈRE VÉRIFICATION</p>
-        <h2>Retirer du téléphone ?</h2>
+        <div class="viewer-heading">
+          <div class="ax-head ax-head--section"><h2 class="ax-head__title">Retirer du téléphone ?</h2><div class="ax-head__meta"><p class="eyebrow">DERNIÈRE VÉRIFICATION</p></div></div>
+          <form method="dialog"><button class="close" aria-label="Fermer">×</button></form>
+        </div>
         <p id="plan-summary"></p>
         <p>
           Les copies sur Media restent conservées. La suppression USB est directe : ne compte pas sur la
@@ -146,7 +148,7 @@
         </div>
       </dialog>
       <dialog id="media-viewer" aria-labelledby="viewer-title">
-        <div class="viewer-heading"><div><p class="eyebrow" id="viewer-mode">APERÇU</p><h2 id="viewer-title"></h2></div>
+        <div class="viewer-heading"><div class="ax-head ax-head--section"><h2 class="ax-head__title" id="viewer-title"></h2><div class="ax-head__meta"><p class="eyebrow" id="viewer-mode">APERÇU</p></div></div>
           <button id="viewer-close" aria-label="Fermer la visionneuse">Fermer ×</button></div>
         <p id="viewer-context" class="muted"></p>
         <div id="viewer-content"></div>

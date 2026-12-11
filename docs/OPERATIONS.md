@@ -993,7 +993,10 @@ call runs the corresponding Core handler, its result goes back to the model, and
 the model answers from it (at most two tool rounds, three calls per round; the
 last request offers no tool). A reply without a tool call streams exactly as
 before. Famille's `iss_passes` has no `lat`/`lon`: it always answers for the
-household location. The turn records `tools.status: observed` with one receipt
+household location. With `family_plant_show`, Famille can show one published
+plant card when a child asks about a plant; Core picks the plant, never the
+model. A Famille agent on OpenClaw does the same with the `get_plant` MCP tool,
+when its native configuration lists the AgentX MCP server. The turn records `tools.status: observed` with one receipt
 per call. When the model runtime refuses tools, the turn is answered without
 them and recorded as `not_supported`. Unset, Famille is offered no tool and the
 prompt keeps saying so.
@@ -1183,6 +1186,28 @@ the first real turn then only appends to a cached prompt. The warm-up is not a
 turn of the conversation (nothing recorded, spoken or shown), never runs once
 someone has spoken, ends after 60 s at most, and a failure is only a warning.
 Any other call to the same model before the first turn takes the cache back.
+
+With `HOUSEHOLD_FAMILY_PROMPT_PRIME=true` (off by default), a full Family voice
+reply on Core inference prepares its follow-up while it is spoken. The final
+message of a turn carries the context selected for it and the history keeps
+only the request, so the next prompt changes where that message began; a model
+that resumes its prompt cache only near the end of the previous prompt then
+reads everything again before the first word of every follow-up, and the turn's
+inference record reads `reread`. Once the reply is written, Core sends the
+model the beginning the next turn will have (the same system message, tools and
+reference, the history, then this request and its reply) and asks for one
+token, which it discards. That request is recorded with the caller
+`agentx-household/prompt-prime/<pack>`; the first one of a conversation reads
+its whole prompt (`reread`), the next ones and each follow-up are `warm` with a
+short prompt read. It is not a turn (nothing recorded, spoken or shown, no tool can run). It goes to
+the host, model and context size that answered the turn, only while that host
+is idle and without retry, so it loads no model and waits in front of nobody; a
+relayed reply, a written turn, an attachment or a temporary conversation
+prepares nothing. A Household reply that arrives while a preparation runs lets
+it finish; one still running 5 s after it began is cancelled, and every
+preparation ends after 20 s at most. The follow-up reads again from the first
+difference when the weather bulletin, the offered tools or the history window
+changed in between, or when another call to the same model came first.
 
 Live voice transcribes through VoiX. `HOUSEHOLD_BROWSER_STT_FALLBACK` optionally
 lets Super Dad (`personal`) or both spaces (`true`) fall back to the browser's own
@@ -2614,7 +2639,7 @@ holds); `reusableChars` the longest prefix identical to any of the eight (what
 it could have offered); `chars` the whole prompt. A prompt is compared in
 segments: the leading system message split at `## ` lines, the tools, then each
 message, or for `/api/generate` the system text and the prompt's paragraphs.
-`verdict` is `warm` (nothing lost), `interleaved` (other requests came between
+`verdict` is `warm` (nothing lost), `reread` (see below), `interleaved` (other requests came between
 this call and the earlier one it continues: `interleaved` counts them and
 `interleavedBy` names up to three by admission `kind`, `consumerContract` and
 `taskType`), `reload` (`loadMs` of at least one second: the model was loaded
@@ -2625,10 +2650,22 @@ again and its cache with it), `cold` (no recent request shares a prefix) or
 evaluated, so it never exceeds the call's own prefill. It assumes one cache
 slot, which is how the `qwen35` family runs; on a model with several slots
 Ollama may still hold the earlier prefix, and the row's small `promptEvalMs`
-then keeps the estimate small. Calls that reach Ollama without Core (another
-client on the host) are not seen: the miss they cause reads `warm` with a high
-`promptEvalMs`, or `reload`. The hashes stay in Core's memory; the row holds
+then keeps the estimate small. The hashes stay in Core's memory; the row holds
 counts and labels only.
+
+The comparison says what the cache could hold, not what Ollama did with it. A
+model can resume its cache only when the prompt changes near its end, and a
+call that reaches Ollama without Core (another client on the host) is not
+seen. A call that would be `warm` is therefore checked against its own
+`promptEvalMs`. Core learns how fast each host and model reads a prompt, in
+milliseconds per character, from its last five calls that had nothing to reuse
+(`cold` or `reload`, prompts of 2,000 characters or more). When the prefill
+is past the midpoint between the time expected for the new part alone and the
+time expected for the whole prompt, the verdict is `reread`: `lostChars` is
+the whole shared prefix and `lostPrefillMs` its share of `promptEvalMs`.
+The check is skipped, and the verdict stays `warm`, while Core has seen no
+whole-prompt read on that host and model since it started, for a prompt under
+2,000 characters, or when less than a quarter of it is shared.
 
 `GET /api/analytics/inference/prompt-cache` adds these rows up per group: the
 calls under each verdict, `lostChars`, `lostPrefillMs` against the
@@ -2685,9 +2722,13 @@ with `{ numParallel, observedAt, source }`, where `source` is
 `process-environment` or `startup-log`. Without a recorded observation, the card
 uses the `OLLAMA_NUM_PARALLEL` the GPU collector read from the host's Ollama
 service (`ollamaService` in the GPU collector setup under
-[optional surface integrations](#optional-surface-integrations)) and says so; a
-recorded observation stays authoritative and a differing collector reading is
-shown beside it. This updates host metadata only; changing Ollama's parallelism
+[optional surface integrations](#optional-surface-integrations)) and says so.
+When that read is complete (no environment file) and the service sets no
+`OLLAMA_NUM_PARALLEL`, the card says **Not set · Ollama chooses** instead of
+Unknown. A recorded observation stays authoritative, and a differing collector
+reading is shown beside it, until the collector sees the service start after
+the observation: the record then describes an earlier process and shows as
+history. This updates host metadata only; changing Ollama's parallelism
 requires separate host configuration and qualification.
 
 Below that value, the **Effective** line gives each pinned and loaded model the
@@ -2704,7 +2745,7 @@ configured value with `(server setting)`, or only `server setting` while that
 value is unknown, and a model whose metadata cannot be read shows `unknown`.
 
 One host can keep a conversation model and an embedding model resident together.
-`pinnedModels` holds an independent `{ model, keepAlive, contextSize, autoRestore, numThread }`
+`pinnedModels` holds an independent `{ model, keepAlive, contextSize, autoRestore, numThread, draftNumPredict }`
 entry for each resident. `keepAlive: -1` requests permanent residency; a positive
 `contextSize` sets the runtime context without editing the artifact's Modelfile.
 `numThread` (optional, **CPU threads** in the pin row) sets Ollama's `num_thread`
@@ -2712,6 +2753,15 @@ for the warm request and for every inference on that model, so a CPU pin leaves
 cores to the machine's other services. Memory bandwidth, not core count, limits
 CPU generation: beyond 6 to 8 threads the gain is small. Unset keeps Ollama's
 own choice.
+
+For models with speculative decoding, **Draft tokens** sets the maximum number
+of proposed tokens per step. Core sends the pin’s `draftNumPredict` as Ollama’s
+`draft_num_predict` during load, restore and routed inference for this model on
+this host. Select **Model default** to inherit the artifact and runtime defaults,
+**Off (0)** to disable drafting, or a count from 1 to 32. Changing this value
+can reload the runner. To apply it through the API, PATCH the individual pin
+with `model`, `draftNumPredict` and the previously read `expectedDraftNumPredict`.
+Use JSON `null` for the model default in either field.
 
 In the Nerve Center, adding or removing a pin and changing its keep-alive or
 auto-restore setting affects that model. Choosing a primary pin preserves the

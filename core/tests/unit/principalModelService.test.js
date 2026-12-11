@@ -32,7 +32,7 @@ beforeEach(async () => {
   }));
   await PrincipalModelChoices.create({ standard: 'standard', abliterated: 'permissive', revision: 3, source: 'operator' });
   await HostPreference.create({ hostUrl, hostKey: 'primary', maxConcurrentModels: 2, pinnedModels: [
-    { model: 'standard', contextSize: 196608, keepAlive: -1, autoRestore: true },
+    { model: 'standard', contextSize: 196608, keepAlive: -1, autoRestore: true, draftNumPredict: 3 },
     { model: 'embedding', contextSize: 8192, keepAlive: -1, autoRestore: true }
   ] });
   restore = jest.spyOn(prefs, 'restorePinnedModels').mockResolvedValue({ verified: true, status: 'ready' });
@@ -46,6 +46,7 @@ const select = () => service.selectPrincipalModel({ selected: 'abliterated', exp
 test('switch preserves sibling pins/context, moves every principal route on the host, and survives a fresh read', async () => {
   const result = await select();
   expect(result.selected).toBe('abliterated');
+  expect(result.pinnedModels[0]).not.toHaveProperty('draftNumPredict');
   expect(result.contextSize).toBe(196608);
   expect(result.pinnedModels[1]).toMatchObject({ model: 'embedding', contextSize: 8192 });
   expect(config.tasks.general_chat.model).toBe(result.model);
@@ -79,7 +80,7 @@ test('known residency failure verifies the original pins before reporting the re
   restore.mockResolvedValueOnce({ verified: false, error: 'does not fit' });
   await expect(select()).rejects.toMatchObject({ code: 'HOST_PIN_RESTORE_FAILED', rollback: 'verified' });
   expect(restore).toHaveBeenCalledTimes(2);
-  expect((await service.getPrincipalModel()).model).toBe('standard');
+  expect((await service.getPrincipalModel()).pinnedModels[0]).toMatchObject({ model: 'standard', draftNumPredict: 3 });
   expect(config.tasks.general_chat.model).toBe('standard');
 });
 test('an active Open hold refuses before changing pins and does not attempt restoration', async () => {

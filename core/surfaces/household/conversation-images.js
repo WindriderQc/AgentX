@@ -2,6 +2,7 @@
 
 // Household composes Core's image engine; the family agent receives no private tool.
 const images = require('../../src/services/images/imageService');
+const livePreviews = require('../../src/services/images/livePreviews');
 const { createHash } = require('node:crypto');
 const { assessSafety, childBoundaryReply } = require('./persona-prompt');
 const shownImages = require('./shown-images');
@@ -30,6 +31,7 @@ function createConversationImages({ conversations, service = images, visuals = n
   function view(operation, session) {
     const base = `/api/voice-personas/${spaceFor(session)}/sessions/${encodeURIComponent(session.sessionId)}/images/${operation.id}`;
     return { id: operation.id, state: operation.state, runtimeRestored: operation.runtimeRestored,
+      ...(operation.dimensions && { dimensions: operation.dimensions }),
       ...(operation.retention && { retention: operation.retention }),
       statusUrl: base, studioPath: `/images?operation=${operation.id}`,
       ...(operation.artifact && { artifact: { ...operation.artifact, url: base + '/image' } }) };
@@ -223,6 +225,9 @@ function createConversationImages({ conversations, service = images, visuals = n
           'Content-Disposition': `inline; filename="image-${op.id}.png"` }).send(artifact.bytes);
       }));
       if (space === 'private') {
+        router.get(base + '/:id/previews', wrap(async (req, res, session) => {
+          livePreviews.serve(await service.getForConversation(req.params.id, scopeFor(session)), res);
+        }));
         router.post(base, wrap(async (req, res, session) => {
           if (session.status !== 'active') throw Object.assign(new Error('Conversation ended.'), { statusCode: 409 });
           const quick = service.status().conversationProfile;

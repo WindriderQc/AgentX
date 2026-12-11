@@ -1,9 +1,6 @@
 /* Source browser: compact exchanges beside a readable, single-item review. */
 .dad-day-page .dad-proposals { padding: 0; overflow: hidden; background: #202217; }
 .finding-heading { display: flex; align-items: start; justify-content: space-between; gap: 20px; padding: 24px 24px 18px; }
-.finding-heading h2 { margin: 0 0 8px !important; font-size: 22px !important; }
-.finding-heading p:last-child { max-width: 65ch; margin: 0; color: #c5beab; font-size: 13px; }
-.finding-heading .card-kicker { color: #e1c58f; }
 .finding-total { min-width: 44px; padding: 6px 12px; border-radius: 10px; color: #efdab5; background: #30352d; font-size: 18px; font-variant-numeric: tabular-nums; text-align: center; }
 .finding-tabs { display: flex; gap: 22px; padding: 0 24px; border-bottom: 1px solid #3d4032; }
 .finding-tabs button { display: flex; align-items: center; gap: 8px; padding: 12px 0; min-height: 48px; border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; color: #c6bfad; font-size: 13px; }
@@ -76,8 +73,6 @@
 .finding-empty p { max-width: 35ch; }
 @media (max-width: 760px) {
   .finding-heading { padding: 20px 18px 16px; gap: 12px; }
-  .finding-heading h2 { font-size: 20px !important; }
-  .finding-heading p:last-child { font-size: 12px; }
   .finding-tabs { padding: 0 18px; gap: 18px; overflow-x: auto; }
   .finding-tabs button { flex-shrink: 0; font-size: 12px; }
   .finding-tools { padding: 14px 18px; gap: 10px; }

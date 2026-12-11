@@ -727,6 +727,7 @@
                 if (summaryFocused) waitingDetails.querySelector('summary')?.focus?.({ preventScroll: true });
             }
             model?.place?.();
+            model?.refresh?.();
             charts?.attach?.({ machines, jobs, machineNameFor });
             window.NerveCenterHosts?.refreshLiveControls?.({ reload: true });
             renderStatusLine(statusSummary(machines, works, recoveryObserved), now);

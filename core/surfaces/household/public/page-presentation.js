@@ -42,7 +42,10 @@
         const frame = card.querySelector('iframe'); if (!frame) continue;
         if (!frame._taskVisibilityBound) { frame._taskVisibilityBound = true; frame.addEventListener('load', notifyTaskFrames); }
         const visible = !document.hidden && !document.querySelector('.nestor-idle-photos:not([hidden])') && region.classList.contains('is-active') && selected === card;
-        if (page === 'kids-tasks') frame.contentWindow?.postMessage({ type: 'agentx.page-visibility', visible }, root.location.origin);
+        if (page === 'kids-tasks') {
+          const taskVisible = visible && document.body.dataset.avatarView !== 'plein';
+          frame.contentWindow?.postMessage({ type: 'agentx.page-visibility', visible: taskVisible }, root.location.origin);
+        }
         else {
           try { frame.contentWindow?.AgentXEcosystemConversation?.update({ visible, busy: conversationBusy }); } catch { /* only a same-origin guide participates */ }
         }
@@ -114,9 +117,10 @@
       }
     });
 
-    // The app replaces its root on navigation; release temporary avatar layout.
+    // The full-screen avatar can cover a selected task page. Navigation
+    // removes the workspace and releases its listeners.
     const observer = new MutationObserver(() => {
-      if (region.isConnected) return;
+      if (region.isConnected) { notifyTaskFrames(); return; }
       observer.disconnect();
       root.removeEventListener('persona-presence', conversation);
       root.removeEventListener('nestor-question-start', question);
@@ -125,6 +129,7 @@
       root.dispatchEvent(new CustomEvent('nestor-page-presentation'));
     });
     observer.observe(layout.closest('#app'), { childList: true });
+    observer.observe(document.body, { attributes: true, attributeFilter: ['data-avatar-view'] });
 
     // Spoken and typed screen commands (#924) act through the same controls.
     const commands = root.NestorPresentationCommands?.create({ region, picker, feedback, cards: () => cards,
@@ -136,16 +141,15 @@
     };
 
     // A typed request may leave the browser scrolled to its composer below
-    // this workspace. Reveal only the explicitly requested, selected picture
-    // once its pixels are ready; a late load cannot replace another selection.
+    // this workspace. Reveal the selected drawing frame as soon as it opens.
     function revealImage() {
       const card = selected, image = card?.dataset.kind === 'image' && card.querySelector('img');
-      if (!image || document.hidden) return;
+      if (document.hidden) return;
       const reveal = () => {
         if (selected === card && card.isConnected && region.classList.contains('is-active') && !document.hidden) region.scrollIntoView({ block: 'start' });
       };
-      if (image.complete && image.naturalWidth) reveal();
-      else image.addEventListener('load', reveal, { once: true });
+      if (card?.querySelector('.conversation-drawing-frame:not([hidden])') || (image?.complete && image.naturalWidth)) reveal();
+      else image?.addEventListener('load', reveal, { once: true });
     }
 
     return { board, command, revealImage, selected: () => selected, canFollow: () => pin.getAttribute('aria-pressed') !== 'true', active: () => region.classList.contains('is-active'), update(next) {

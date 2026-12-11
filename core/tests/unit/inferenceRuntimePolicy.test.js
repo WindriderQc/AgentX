@@ -74,6 +74,9 @@ describe('caller runtime compatibility', () => {
 
   test.each(['chat', 'extension', 'direct'])('%s applies measured tool execution except in owned evaluation', async policy => {
     const deps = makeDeps();
+    deps.hostPreferenceService.getByHost.mockResolvedValue({ pinnedModels: [
+      { ...preference.pinnedModels[0], draftNumPredict: 3 }
+    ] });
     deps.resolveInferenceContract.mockResolvedValue({
       contextBudget: { output: { reservedTokens: 512 } }, capabilities: { tools: {
         supported: true, qualified: true, qualifiedExecution: {
@@ -85,10 +88,15 @@ describe('caller runtime compatibility', () => {
       tools: [{}], includeArtifactIdentity: false, think: true, options: { temperature: 1 }, ...(policy === 'direct' && { claimed: true }) }, policy,
       { ...deps, pinNumThread: async () => 6 });
     expect(result.options.temperature).toBe(policy === 'direct' ? 1 : 0);
+    expect(result.options.draft_num_predict).toBe(policy === 'direct' ? undefined : 3);
     if (policy !== 'direct') {
       expect(deps.resolveInferenceContract).toHaveBeenCalledWith(expect.any(Object), { includeArtifactIdentity: true });
       expect(result.options).toMatchObject({ top_p: 0.9, top_k: 40, repeat_penalty: 1.1 });
       expect(result.think).toBe(false);
+      expect(result.thinkingPolicy.source).toBe('qualified_tool_profile');
+      await expect(prepareInferenceRuntime({ model: 'example:latest', host: 'http://ollama.test:11435',
+        tools: [{}], thinkingMode: 'high' }, policy, deps))
+        .rejects.toMatchObject({ code: 'TOOL_EXECUTION_PROFILE_MISMATCH', statusCode: 409 });
     }
   });
 
@@ -153,6 +161,19 @@ describe('caller runtime compatibility', () => {
     const caller = prepareInferenceRuntime({ model: 'example:latest', host: 'http://ollama.test:11435', options: { num_thread: 2 } }, policy, deps);
     if (policy === 'chat') expect((await caller).options.num_thread).toBe(6);
     else await expect(caller).rejects.toMatchObject({ code: 'HOST_PIN_MISMATCH' });
+  });
+
+  test.each(['generate', 'chat', 'extension'])('%s inherits an available matching pin under a hold and preserves explicit overrides', async policy => {
+    const deps = makeDeps();
+    deps.hostPreferenceService.getByHost.mockResolvedValue({
+      sessionHold: { holdId: 'hold', model: 'example:latest', expiresAt: new Date(Date.now() + 60000) },
+      pinnedModels: [{ model: 'example:latest', draftNumPredict: 3 }]
+    });
+    const request = { model: 'example', host: 'http://ollama.test:11434' };
+    expect((await prepareInferenceRuntime(request, policy, deps)).options.draft_num_predict).toBe(3);
+    expect((await prepareInferenceRuntime({ ...request, options: { draft_num_predict: 0 } }, policy, deps)).options.draft_num_predict).toBe(0);
+    deps.hostPreferenceService.getByHost.mockResolvedValue(null);
+    expect((await prepareInferenceRuntime(request, policy, deps)).options).not.toHaveProperty('draft_num_predict');
   });
 
   test('claimed direct evaluation runs at the CPU threads of the pin and keeps every other option exact', async () => {

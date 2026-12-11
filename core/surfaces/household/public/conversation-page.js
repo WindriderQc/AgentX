@@ -49,7 +49,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   const agents = agentCatalog?.agents?.length ? agentCatalog.agents : [{ id: 'main', name: 'Main', personalNotes: true }];
   if (!personas?.length) throw new Error('No style is available. Choose one in Prompts.');
   app.innerHTML = `<section class="conversation-shell"${family ? ' data-family-conversation' : ''}>
-    <header class="conversation-heading"><p class="eyebrow">${family ? 'Nestor · Family' : 'Super Dad · Personal'}</p><h1>With Nestor.</h1><p id="conversationListeningHint">${family ? "Say “Hey/Eille/Oh/Ah/Yo Nestor”, then speak naturally." : "Open conversation: speak freely while the mic is on."}</p></header>
+    <header class="conversation-heading ax-head"><h1 class="ax-head__title">With Nestor.</h1><div class="ax-head__meta"><p class="ax-head__eyebrow">${family ? 'Nestor · Family' : 'Super Dad · Personal'}</p><p class="ax-head__sub" id="conversationListeningHint">${family ? "Say “Hey/Eille/Oh/Ah/Yo Nestor”, then speak naturally." : "Open conversation: speak freely while the mic is on."}</p></div></header>
     <nav class="conversation-toolbar" aria-label="Conversation actions">
       <button id="conversationSettingsToggle" class="button space-settings-toggle" type="button" aria-expanded="false" aria-controls="conversationSettings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg><span>Settings</span><span id="conversationSettingsSummary" class="space-settings-summary"></span><svg class="space-settings-chevron" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
       <button id="conversationNew" class="button" type="button">New conversation</button>${family ? '' : '<div id="conversationAgentQuick"></div>'}
@@ -284,7 +284,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   }
   // Settings disclosure also reveals the engine choice after starting afresh.
   window.ConversationSettings.mount({ panel: el('conversationSettings'), toggle: el('conversationSettingsToggle'),
-    engine: backendPicker, newButton: el('conversationLockedNew'), startNew: () => el('conversationNew').click() });
+    engine: backendPicker, personalApi: family ? null : api, newButton: el('conversationLockedNew'), startNew: () => el('conversationNew').click() });
   wake.onchange = () => { conversation.setWakeWord(wake.checked); try { storage?.setItem(listeningKey, wake.checked ? 'wake' : 'open'); } catch {} describeListening(); };
   describeListening();
   picker.value = family ? 'nestor' : preferences.personaId;

@@ -4,9 +4,9 @@ const { turnActivityTools, familyToolset } = require('./family-tools');
 
 function bind({ session, ownerScreen, entry, event, kitchenTimer, tidySession, familyCards, language, features,
   inputOnly, consult, guardianSession, safety, backend, picture, isOpening, member, target, timerContext, familyToolTurn, readerSound,
-  env, coveredWeather, navigation, screenRead, soundTurnId, artxDisplayId, sounds, artx, ambient, familyInbox }) {
+  env, coveredWeather, navigation, screenRead, soundTurnId, artxDisplayId, sounds, artx, ambient, familyInbox, plants }) {
   const eligible = !inputOnly && !entry.ephemeral && !consult && !guardianSession && !entry.attachments.length && !safety.flagIds?.length;
-  const activity = turnActivityTools({ eligible, session, entry, language, kitchenTimer, tidySession, familyCards });
+  const activity = turnActivityTools({ eligible, session, entry, language, kitchenTimer, tidySession, familyCards, plants });
   const onTimer = timer => event('timer', { timer });
   const personal = ownerScreen && backend === 'agentx' && entry.clientTurnId && (!session.agentId || session.agentId === 'main')
     && !picture && !isOpening && !member && !entry.workId && !target;
@@ -16,7 +16,7 @@ function bind({ session, ownerScreen, entry, event, kitchenTimer, tidySession, f
   const familyTools = familyToolTurn || readerSound ? familyToolset(env, {
     features: familyToolTurn ? features : undefined, weatherAnswersRequest: Boolean(coveredWeather), navigation, screenRead,
     soundOnly: readerSound, soundTurnId, artxDisplayId, artxRequestId: entry.clientTurnId || entry.imageTurnId,
-    toolDeps: { sounds, artx, ambient, familyCards, familyInbox, tidy: activity.tidy }
+    toolDeps: { sounds, artx, ambient, familyCards, familyInbox, tidy: activity.tidy, plants: activity.plants }
   }) : null;
   return { familyTools, localTimer };
 }

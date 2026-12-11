@@ -35,7 +35,7 @@ function iotEventsHtml() {
   const device = iotDevice();
   if (!device) return '';
   const link = '<a href="#activity" data-iot-activity>Open the Activity tab filtered on IoT</a>';
-  const head = `<div class="iot-section-title"><div><p class="iot-eyebrow">LOG</p><h3>Events for ${e(device.displayName || device.id)}</h3></div><span class="iot-section-hint">${link}</span></div>`;
+  const head = `<div class="iot-section-title ax-head ax-head--section"><h3 class="ax-head__title">Events for ${e(device.displayName || device.id)}</h3><div class="ax-head__meta"><p class="ax-head__eyebrow">Log</p><p class="ax-head__sub iot-section-hint">${link}</p></div></div>`;
   if (iotEvents.device !== device.id || (!iotEvents.rows && !iotEvents.error)) return `${head}<p class="muted" role="status">Reading the log…</p>`;
   if (iotEvents.error && !iotEvents.rows) return `${head}<p class="notice warning" role="alert">Log unavailable: ${e(iotEvents.error)}</p>`;
   const rows = iotEvents.rows.slice(0, IOT_EVENTS_SHOWN);

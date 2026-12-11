@@ -36,9 +36,10 @@ first five seconds to play it. After that, a visible browser in the other
 interface can claim it. Core records one claim atomically before playback.
 Reloads and multiple tabs cannot duplicate the alert. If the
 browser is closed, offline, blocked from playing sound, or loses the claim
-response, an audible alert is not guaranteed. An expired timer stays visible
-when the panel reconnects, without a late alert after that minute. Browser
-autoplay policy can require prior interaction with the page.
+response, an audible alert is not guaranteed. The finished countdown remains
+visible for the one-minute alert window, then disappears in Famille and Super
+Dad even after a reload. Core still reports that the timer is finished until
+it is replaced. Browser autoplay policy can require prior interaction.
 
 Acceptance commands (run from the product root):
 

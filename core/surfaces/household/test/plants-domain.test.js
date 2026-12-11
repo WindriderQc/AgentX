@@ -31,7 +31,8 @@ test('the child projection keeps needs, the eat warning and photos, never source
     commonName: 'Pothos', latinName: 'Epipremnum aureum',
     needs: { light: 'Bright, indirect', water: 'When the top is dry' },
     toxicity: { children: 'toxic', pets: 'toxic' }, doNotEat: true, funFact: 'It climbs trees.', mood: 'happy', care: [],
-    photos: [{ id: 'abcdefabcdefabcdefabcdef', url: '/api/family/plants/0123456789abcdef01234567/photos/abcdefabcdefabcdefabcdef' }]
+    photos: [{ id: 'abcdefabcdefabcdefabcdef', url: '/api/family/plants/0123456789abcdef01234567/photos/abcdefabcdefabcdefabcdef' }],
+    illustration: null
   });
   assert.doesNotMatch(JSON.stringify(child), /example\.org|candidates|reviewed|synthetic"|carePlan/);
   assert.equal(childPlant({ ...ready, toxicity: { children: { level: 'none' }, cats: { level: 'none' }, dogs: { level: 'none' } } }).doNotEat, false);

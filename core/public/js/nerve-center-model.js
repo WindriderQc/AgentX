@@ -8,8 +8,9 @@
  * page. Until that card exists (or if no machine matches), the dock stays in
  * its own "Principal model and topology" section. The dock is built once per
  * load and moved, never rebuilt, when the live cards refresh, so a choice in
- * progress keeps its state. This stays the one place that changes the
- * principal model.
+ * progress keeps its state. While its cards are closed, it refreshes its data
+ * in place at most once a minute, so a page left open never pops an old mode.
+ * This stays the one place that changes the principal model.
  */
 (function () {
     'use strict';
@@ -131,6 +132,66 @@
         window.addEventListener('scroll', follow, { passive: true, capture: true });
     }
 
+    const STALE_MS = 60000;
+    let loadedAt = 0;
+    let refreshing = false;
+
+    async function readModel() {
+        const [principalJson, topologyJson] = await Promise.all([
+            shared.fetchJson('/api/nerve-center/principal-model'),
+            // Read-only and optional: a failure leaves the topology card out.
+            shared.fetchJson('/api/nerve-center/runtime-topology').catch(() => null)
+        ]);
+        return {
+            principal: principalJson.status === 'success' ? principalJson.data : null,
+            topology: topologyJson?.status === 'success' ? topologyJson.data : null
+        };
+    }
+
+    // After a change: reload the dock and the live cards, then reopen the card in use.
+    async function reload() {
+        const reopen = openCard()?.id || null;
+        await loadModel();
+        await window.NerveCenterLive?.loadLive?.({ quiet: true });
+        reopenCard(reopen);
+    }
+
+    function attachDock() {
+        principalCard.attach(state.principal, reload);
+        topologyCard.attach?.(state.topology, reload);
+        wireDock(panelNode);
+        wireWindow();
+        loadedAt = Date.now();
+    }
+
+    /**
+     * Rebuild the dock in place when its data is over a minute old and nobody
+     * uses it. The live refresh calls it; a failed read waits for the next one.
+     */
+    async function refresh({ now = Date.now() } = {}) {
+        const old = panelNode;
+        if (refreshing || !old?.parentNode || now - loadedAt < STALE_MS || holdsFocus()) return false;
+        // A running switch is followed by its card, which reloads the dock when it ends.
+        if (topologyCard.summary?.(state.topology)?.switching) return false;
+        refreshing = true;
+        try {
+            const next = await readModel();
+            if (!next.principal || panelNode !== old || !old.parentNode || holdsFocus()) return false;
+            Object.assign(state, next);
+            const holder = document.createElement('div');
+            holder.innerHTML = dockHtml();
+            const fresh = holder.firstElementChild;
+            old.replaceWith(fresh);
+            panelNode = fresh;
+            attachDock();
+            return true;
+        } catch (_) {
+            return false;
+        } finally {
+            refreshing = false;
+        }
+    }
+
     async function loadModel() {
         const body = document.getElementById('sectionModelBody');
         if (!body) return;
@@ -139,26 +200,11 @@
         panelNode = null;
         shared.renderSectionLoading(body, 'Loading the principal model...');
         try {
-            const [principalJson, topologyJson] = await Promise.all([
-                shared.fetchJson('/api/nerve-center/principal-model'),
-                // Read-only and optional: a failure leaves the topology card out.
-                shared.fetchJson('/api/nerve-center/runtime-topology').catch(() => null)
-            ]);
             const firstPrincipal = !state.principal;
-            state.principal = principalJson.status === 'success' ? principalJson.data : null;
-            state.topology = topologyJson?.status === 'success' ? topologyJson.data : null;
+            Object.assign(state, await readModel());
             body.innerHTML = dockHtml();
-            const reload = async () => {
-                const reopen = openCard()?.id || null;
-                await loadModel();
-                await window.NerveCenterLive?.loadLive?.({ quiet: true });
-                reopenCard(reopen);
-            };
             panelNode = document.getElementById('ncModelPanel');
-            principalCard.attach(state.principal, reload);
-            topologyCard.attach?.(state.topology, reload);
-            wireDock(panelNode);
-            wireWindow();
+            attachDock();
             // The live cards may have rendered first: let them name the principal host.
             place();
             if (firstPrincipal && state.principal && document.querySelector('[data-model-slot]')) {
@@ -175,5 +221,5 @@
         }
     }
 
-    window.NerveCenterModel = { loadModel, place, detach, holdsFocus, principalAddress, state };
+    window.NerveCenterModel = { loadModel, refresh, place, detach, holdsFocus, principalAddress, state };
 })();

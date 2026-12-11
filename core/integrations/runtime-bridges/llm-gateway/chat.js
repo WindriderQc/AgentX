@@ -18,6 +18,7 @@ const { imageMediaType, ollamaMessages } = require('./messages');
 const { settledStream } = require('../openclaw/settled-stream');
 const { isPreRoutingValidationRefusal } = require('../../../src/extensions/trustedRuntimeServices');
 const { approvedModels, modelCatalog, resolveGatewayTarget } = require('./model-catalog');
+const { PRINCIPAL_MODEL_ALIAS } = require('../principal-model');
 const { busyMessage, claimOf } = require('../openclaw/busy-reply');
 const { qualifiedToolExecution } = require('../../../src/services/qualifiedToolExecution');
 const { currentMemoryInput } = require('../../../src/services/ownerMemoryTurn');
@@ -235,7 +236,11 @@ async function handleChat(req, res, { runtimeServices, logger, client, body: pay
         error: { message: 'messages must be a non-empty array', type: 'invalid_request_error' }
       });
     }
-    const snapshot = await runtimeServices.routing.getEffectiveSnapshot({ includeCatalog: false, includeArtifactIdentity: true });
+    const snapshot = await runtimeServices.routing.getEffectiveSnapshot({
+      includeCatalog: false, includeArtifactIdentity: true,
+      principalOnly: body.model === PRINCIPAL_MODEL_ALIAS,
+      signal: abort.signal
+    });
     const gatewayTarget = resolveGatewayTarget(snapshot, body.model);
     const toolExecution = qualifiedToolExecution(body, gatewayTarget);
     if (toolExecution) res.set('X-AgentX-Tool-Execution-Profile', 'greedy-off');
@@ -285,7 +290,7 @@ async function handleChat(req, res, { runtimeServices, logger, client, body: pay
       max_completion_tokens: body.max_completion_tokens,
       response_format: body.response_format,
       reasoning_effort: body.reasoning_effort,
-      ...(toolExecution ? { think: toolExecution.think } : body.reasoning_effort === 'none' ? { think: false } : {}),
+      think: toolExecution?.think ?? (body.reasoning_effort === 'none' ? false : body.reasoning_effort),
       stop: body.stop,
       seed: body.seed,
       presence_penalty: body.presence_penalty,
@@ -313,6 +318,9 @@ async function handleChat(req, res, { runtimeServices, logger, client, body: pay
       } else await settleCoding(result.ok ? 'completed' : 'refused');
     }
     applyRoutingHeaders(res, result.metadata);
+    const policy = result.metadata?.thinkingPolicy;
+    if (policy?.source) res.set('X-AgentX-Thinking-Source', policy.source);
+    if (policy?.think !== undefined) res.set('X-AgentX-Think', String(policy.think));
     const resolvedModel = String(result.metadata?.model || '').trim();
     res.set('X-AgentX-Fallback-Used', resolvedModel ? String(resolvedModel !== model) : 'unknown');
     res.set('X-AgentX-Resolved-Provider', String(result.metadata?.provider || 'unknown'));
@@ -374,6 +382,8 @@ async function handleChat(req, res, { runtimeServices, logger, client, body: pay
     if (!res.headersSent && safeStatus < 500) {
       return res.status(safeStatus).json({
         error: { message: safe.message, type: 'invalid_request_error', code: error.code || undefined,
+          // Clients such as OpenCode can compact the history and retry this refusal.
+          ...(error.code === 'INFERENCE_MESSAGES_TOO_LARGE' && { innererror: { code: 'context_length_exceeded' } }),
           ...(safe.data && { data: safe.data }) }
       });
     }

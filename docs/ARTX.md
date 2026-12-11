@@ -2,7 +2,9 @@
 
 ArtX is the shared capability behind Nestor’s animated personal and family standby screens.
 Core owns the source snapshots, scene selections and display reader. The browser
-draws the scenes and reports visibility. The portable
+draws the scenes and reports visibility. The selected conversation card has its
+own reference and receipt. See [content presentation](CONTENT_PRESENTATION.md).
+The portable
 [ArtX chapter](../skills/agentx/references/artx.md) of the agentx skill guides
 scene selection and explanation; it is also the idle task's system prompt.
 
@@ -21,10 +23,12 @@ applying a choice. An admitted inference settles through its native owner;
 activity invalidates its choice rather than aborting shared compute. Live model
 qualification from coding sessions still uses the heavy-work queue.
 
-`GET /api/family/ambient?displayId=…` returns an opaque `snapshotId` alongside
-the existing family-safe data and the current scene selection. The browser
-records a receipt only after drawing, and includes the current receipt and
-a recent previous moment with the next conversation request. Core re-derives
+The visible browser polls `GET /api/family/ambient?displayId=…` every two
+minutes. Core returns an opaque `snapshotId`, the current scene selection,
+weather from Data, computed sky geometry, ISS and alert projections, and the IDs
+of existing pictures. The observer coordinates stay in Core. The browser records
+a receipt after drawing and submits the current receipt and a recent previous
+moment with the next conversation request. Core re-derives
 planet names, altitude, azimuth, panorama orientation and normalized screen
 positions from the issued snapshot. It shares the panorama and visible-body
 functions with the renderer. Browser-supplied text, labels and planet positions
@@ -39,18 +43,23 @@ does not remove its calculated outdoor position. A negative altitude means it
 cannot currently be seen outside; an unavailable or expired source cannot
 establish its current position. Screen left/right is not a compass direction.
 
-The conversation receives that bounded ArtX context on both Core inference and
-native agent transports. Its exact evidence is retained under
-`presentationContext.artx` on the canonical turn. Hidden displays, weather-masked
-sky, planets outside the panorama and expired observations remain explicit.
-The recent previous receipt helps explain a painting removed when talking
-began. The reader never turns a new selection into proof of display.
-Both Super Dad and Famille submit their own browser observation with each text
-or voice turn. Personal Hermes receives the same Core-recomputed facts as other
-transports; selecting an engine does not detach the screen from its conversation.
+Super Dad and Famille submit the observation for their own display with text
+and voice turns. Local Core conversation processes it. A native engine receives
+the same recomputed facts when its source-transfer policy admits automatic
+context. With `HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY=true`, the Hermes and
+OpenClaw turn paths skip ArtX intake and the selected-card context. This
+setting affects conversation intake while the browser continues to render the
+ambient background. [Native conversation policy](HERMES_CONVERSATION.md)
 
-Core’s MCP bus exposes `artx_read` and `artx_present` outside its memory-only
-profile. The Core family engine offers those same handlers only when this
+Processed evidence is retained under `presentationContext.artx` on the
+canonical turn. Hidden displays, weather-masked sky, planets outside the
+panorama and expired observations remain explicit. A previous receipt can
+identify the collection of a painting that disappeared when conversation began.
+A current browser receipt is required to confirm which scene was displayed.
+
+Core’s general MCP bus exposes `artx_read` and `artx_present`. A caller of
+`artx_read` supplies the exact display ID and reads the last observation received
+for it. The Core family engine offers those same handlers only when this
 turn has a valid display observation; Core binds the display and request
 identities, so the family model cannot choose another screen. Native runtimes
 use only their actually installed tool catalogue. The idle task loads the
@@ -65,8 +74,8 @@ remains historical, not a current display read. Task outcomes and snapshots are
 not a second persistent personal-task or memory store.
 
 CPU fixtures cover the complete family-turn path, MCP and HTTP dispatch,
-idle timing, interrupted results, response reconciliation, weather masking and
-fixed panorama geometry and occlusion captions. Installation, a real model choosing its tool
+idle timing, interrupted results, response reconciliation, weather masking,
+fixed panorama geometry and caption suppression. Installation, a real model choosing its tool
 and physical-device acceptance require separate evidence.
 
 
@@ -105,9 +114,8 @@ are absent. ISS retains its separate framing and simulation badges.
 
 ArtX receipts carry bounded viewport dimensions. Core recomputes Sun, Moon and
 planet positions, disc visibility, caption presence and reserved-zone occlusions
-from its original snapshot. The read distinguishes a visible disc from an
-occluded body identified by a caption. It includes the computed Sun and Moon
-positions even when their discs are not drawn. This remains a browser visibility
+from its original snapshot. The read includes the reason an occulted disc was
+omitted and retains the computed outdoor position. This remains a browser visibility
 report, not a camera measurement or proof of human attention.
 
 Weather freshness uses the oldest available observation, retrieval and snapshot

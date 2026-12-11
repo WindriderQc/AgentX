@@ -4,8 +4,9 @@ const logger = require('../../config/logger');
 const hostPreferenceService = require('./hostPreferenceService');
 const { modelsMatch } = require('../helpers/modelNameNormalization');
 const { resolveInferenceContract } = require('./inferenceContractService');
-const { resolveThinkingPolicy } = require('./thinkingPolicy');
+const { resolveTargetThinkingPolicy } = require('./thinkingPolicy');
 const { enforceHostPin } = require('./hostPinGuard');
+const { draftPredictOptions } = require('./hostPinPrimitives');
 const { qualifiedToolExecution } = require('./qualifiedToolExecution');
 const { fitDialogueToContext } = require('./conversations/dialogueBudget');
 
@@ -21,7 +22,7 @@ const { fitDialogueToContext } = require('./conversations/dialogueBudget');
 async function prepareInferenceRuntime(request, policy, overrides = {}) {
   const deps = {
     hostPreferenceService, modelsMatch, resolveInferenceContract,
-    resolveThinkingPolicy, applyContractOutputLimit, enforceHostPin, ...overrides,
+    applyContractOutputLimit, enforceHostPin, ...overrides,
   };
   const { model, host, prompt, system, tools } = request;
   let options = { ...(request.options || {}) };
@@ -51,8 +52,7 @@ async function prepareInferenceRuntime(request, policy, overrides = {}) {
       const entries = policy === 'generate'
         ? (preference ? deps.hostPreferenceService.getPinnedEntries(preference) : [])
         : (preference?.pinnedModels || []);
-      const pin = entries.find(entry => policy === 'generate'
-        ? entry.model === model : deps.modelsMatch(entry.model, model));
+      const pin = entries.find(entry => deps.modelsMatch(entry.model, model));
       if (pin) {
         keepAlive = pin.keepAlive ?? -1;
         const contextSize = Number(pin.contextSize);
@@ -63,6 +63,7 @@ async function prepareInferenceRuntime(request, policy, overrides = {}) {
         // A different num_thread reloads the runner, so inference reuses the pin's.
         const numThread = Number(pin.numThread);
         if (options.num_thread == null && Number.isSafeInteger(numThread) && numThread > 0) options.num_thread = numThread;
+        if (options.draft_num_predict == null) Object.assign(options, draftPredictOptions(pin));
       }
     }
   } else if (options.num_thread == null) {
@@ -94,19 +95,21 @@ async function prepareInferenceRuntime(request, policy, overrides = {}) {
   if (policy !== 'chat' && policy !== 'embed') {
     deps.applyContractOutputLimit({ routed: policy !== 'direct', options, inferenceContract });
   }
-  const useThinkingPolicy = policy !== 'embed' && (policy !== 'extension' || request.thinkingMode === 'auto');
-  const thinkingPolicy = !useThinkingPolicy ? null : deps.resolveThinkingPolicy({
-    requestedThink: toolExecution?.think ?? request.think,
-    thinkingMode: request.thinkingMode,
-    capabilityContract: inferenceContract,
-    taskType: request.taskType,
-    callerDetail: request.callerDetail,
-    laneName: request.laneName,
-    rawResponseRequested: request.rawResponseRequested,
-    stream: request.stream,
-  });
+  let thinkingPolicy = null;
+  if (policy !== 'embed') {
+    // Without an explicit setting, injected runtimes preserve Ollama's native default.
+    if (policy === 'extension' && request.thinkingMode == null && !toolExecution &&
+        (request.think == null || typeof request.think === 'boolean')) {
+      thinkingPolicy = request.think == null ? { mode: 'auto', source: 'runtime_default' }
+        : { mode: request.think ? 'on' : 'off', think: request.think, source: 'explicit' };
+    } else {
+      thinkingPolicy = await resolveTargetThinkingPolicy({ host, model, signal: request.signal, toolExecution,
+        requestedThink: request.think, thinkingMode: request.thinkingMode, capabilityContract: inferenceContract,
+        taskType: request.taskType, rawResponseRequested: request.rawResponseRequested }, deps);
+    }
+  }
   return { messages, options, keepAlive, numCtxSource, inferenceContract, thinkingPolicy, ignoredPinOptions,
-    think: toolExecution ? toolExecution.think : thinkingPolicy ? thinkingPolicy.think : request.think };
+    think: thinkingPolicy ? thinkingPolicy.think : request.think };
 }
 
 /**

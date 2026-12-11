@@ -106,6 +106,36 @@ describe('prompt cache attribution', () => {
     expect(verdict.lostPrefillMs).toBe(Math.round(1_000 * observation.reusableChars / observation.chars));
   });
 
+  test('a shared prefix that the model read again is reread, once Core knows how fast it reads', () => {
+    const { call, tracker } = setup();
+    const verdictOf = (observation, promptEvalMs) => promptCacheVerdict(observation, { loadMs: 30, promptEvalMs }, tracker);
+    call(conversation('coder', 5));
+    const next = call(conversation('coder', 6));
+    expect(next.sharedChars).toBeGreaterThan(next.chars * 0.8);
+    // No whole-prompt read seen yet on this host and model: the timing cannot be judged.
+    expect(verdictOf(next, 9_000)).toMatchObject({ verdict: 'warm', lostChars: 0 });
+    // A call with nothing to reuse reads 4,000 characters in 2,000 ms.
+    const unrelated = call({ model: MODEL, prompt: 'z'.repeat(4_000) }, { kind: 'prompt-analysis' });
+    expect(verdictOf(unrelated, 2_000)).toMatchObject({ verdict: 'cold', lostChars: 0 });
+    call(conversation('coder', 6));
+    const turn = call(conversation('coder', 7));
+    expect(turn).toMatchObject({ tracked: true, interleaved: 0 });
+    const wholeRead = Math.round(turn.chars / 2);
+    expect(verdictOf(turn, wholeRead)).toEqual(expect.objectContaining({
+      verdict: 'reread', lostChars: turn.sharedChars, lostPrefillMs: Math.round(wholeRead * turn.sharedChars / turn.chars),
+    }));
+    // The same turn read in the time its new part takes stays warm.
+    expect(verdictOf(turn, Math.round((turn.chars - turn.sharedChars) / 2) + 40)).toMatchObject({ verdict: 'warm', lostChars: 0, lostPrefillMs: 0 });
+    // Another host and model has its own speed, still unknown.
+    const elsewhere = { ...turn, target: 'http://gpu-b:11434\nother-model' };
+    expect(verdictOf(elsewhere, wholeRead)).toMatchObject({ verdict: 'warm' });
+    // A short prompt or a small shared part is left alone.
+    expect(verdictOf({ ...turn, chars: 1_500, sharedChars: 1_400, reusableChars: 1_400 }, 5_000)).toMatchObject({ verdict: 'warm' });
+    expect(verdictOf({ ...turn, sharedChars: 100, reusableChars: 100 }, wholeRead)).toMatchObject({ verdict: 'warm' });
+    expect(sanitizePromptCache({ verdict: 'reread', chars: 10, sharedChars: 8, reusableChars: 8, lostChars: 8, lostPrefillMs: 4 }))
+      .toMatchObject({ verdict: 'reread', lostChars: 8 });
+  });
+
   test('nothing reusable is cold, and an unmeasured prefill leaves the lost time unknown', () => {
     const { call } = setup();
     call(conversation('coder', 1));

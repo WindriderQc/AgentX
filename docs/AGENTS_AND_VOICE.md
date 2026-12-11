@@ -158,7 +158,10 @@ to attach a dated weather excerpt to each eligible local Family turn. Data
 can keep the bulletin warm while the screen is closed with
 `LIVEDATA_EC_WEATHER_PREPARE_ENABLED=true`, background jobs and the live weather feed.
 With `family_cards_read`, the local model can request published plant cards
-or Kids Room chores in eligible sessions. Web results are untrusted references
+or Kids Room chores in eligible sessions. Checking a chore in is not one of its
+tools: when someone plainly says a chore is finished, Core checks it in before
+the model runs and replies from the receipt (ARCHITECTURE.md, Kids Room
+board). Web results are untrusted references
 with URLs. Network reads use the existing collector inventory and its timestamps.
 
 The optional `family_inbox_capture` grant lets the local Family model choose
@@ -215,8 +218,9 @@ runtime. New personal microphone sessions use the local route by default
 when both hosts are configured.
 
 Family's `/api/voice-personas/family/screen-pages` catalogue exposes the existing
-ecosystem tour and instance-selected `earth`, `iss` and `math-lab` views. Add
-these to `config/screen-services.json` with `family: true`. For Math Lab use an
+ecosystem tour, the read-only `kids-tasks` view and instance-selected `earth`,
+`iss` and `math-lab` views. Add the instance-selected destinations to
+`config/screen-services.json` with `family: true`. For Math Lab use an
 HTTPS frame ending in `/math-lab.html` with `"level": "numbers"`. Core adds the
 fixed level query; configured URLs still may not include queries. On local
 Family turns, the model receives the scoped `family_open_view` tool with the
@@ -234,6 +238,11 @@ of the displayed content, or changes since the preceding turn in the same
 conversation. Core binds the card and checks its read receipt. Disabling
 history also disables the comparison. Screen reads are read-only and carry no
 authority to open a page or run an action.
+
+Core builds the local Family tool catalogue from the installation, saved
+preferences and turn bindings. The ordinary loop allows two tool rounds with
+up to three calls per round. The turn records which calls were observed and
+what each receipt establishes. [Tool access](SHARED_AGENT_CAPABILITIES.md)
 
 The selected-component context comes from the current, versioned GraphysX
 display observation, not live inventory. ISS passes and network devices keep
@@ -923,12 +932,16 @@ catalogue; compound requests retain inference for the additional content.
 Screen opening is distinguished from physical home control while preserving
 all other child safety flags and the existing authorization boundaries.
 
-`kids-tasks` opens `/kids?view=screen` as a dedicated read-only document. Normal
-`/kids` remains the existing interactive surface. The task document reads only
+`kids-tasks` opens the read-only `/kid` page beside Nestor or Famille for
+direct questions about the children's schedule, including a request for a
+list. Core opens the page on these turns before inference, including when
+personal Hermes is in explicit-input mode. The Family menu also offers
+**Tâches des enfants**. The task document reads only
 existing profile and chore GET endpoints, asks the person to choose a profile,
-and creates no conversation or microphone stream. Closing, hiding or changing
-profile invalidates pending responses and clears the previous selection. Tomorrow
-uses the server's household calendar day, never the browser timezone. Partial
+and creates no conversation or microphone stream. Changing profiles clears
+previous tasks and invalidates pending reads. The embedded page clears the
+profile when the board is closed or covered by the full-screen avatar or idle
+photos. Tomorrow uses the server's household calendar day. Partial
 lists remain labelled; future recurring occurrences are not invented. This UI
 adds no new grant and is not a new server authorization boundary for existing
 Family APIs.

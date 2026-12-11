@@ -173,7 +173,7 @@ describe('trusted runtime services', () => {
   test('source output and disabled thinking reach Ollama while the resident context stays pinned', async () => {
     const deps = inferenceDeps();
     deps.hostPreferenceService.getByHost.mockResolvedValue({ pinnedModels: [
-      { model: 'model-a', contextSize: 196608, keepAlive: -1 }
+      { model: 'model-a', contextSize: 196608, keepAlive: -1, draftNumPredict: 3 }
     ] });
     const messages = [{ role: 'user', content: 'Implement the reviewed source step' }];
     const tools = [{ type: 'function', function: { name: 'edit', parameters: { type: 'object' } } }];
@@ -181,11 +181,24 @@ describe('trusted runtime services', () => {
       max_tokens: 4096, reasoning_effort: 'none', think: false });
     const payload = JSON.parse(deps.fetch.mock.calls[0][1].body);
     expect(payload.think).toBe(false);
-    expect(payload.options).toEqual({ num_ctx: 196608, num_predict: 4096 });
+    expect(payload.options).toEqual({ num_ctx: 196608, num_predict: 4096, draft_num_predict: 3 });
     expect(payload.keep_alive).toBe(-1);
     expect(payload.messages).toEqual(messages);
     expect(payload.tools).toEqual(tools);
     expect(deps.hostPreferenceService.prepareExclusiveModel).not.toHaveBeenCalled();
+  });
+
+  test('sends an advertised thinking level on its exact host and rejects unsupported effort before dispatch', async () => {
+    const getModelGenerationControls = jest.fn(async () => ({ thinkingLevels: ['low', 'high', 'xhigh'] }));
+    const deps = inferenceDeps({ getModelGenerationControls });
+    const request = { mode: 'chat', model: 'model-a', messages: [{ role: 'user', content: 'Explain.' }], think: 'xhigh' };
+    const result = await executeRoutedInference(deps, request);
+    expect(getModelGenerationControls).toHaveBeenCalledWith('http://ollama.test:11434', 'model-a', expect.any(Object));
+    expect(JSON.parse(deps.fetch.mock.calls[0][1].body).think).toBe('xhigh');
+    expect(result.metadata.thinkingPolicy).toMatchObject({ mode: 'xhigh', think: 'xhigh', source: 'explicit' });
+    await expect(executeRoutedInference(deps, { ...request, think: 'medium' }))
+      .rejects.toMatchObject({ code: 'UNSUPPORTED_THINKING_LEVEL', statusCode: 400 });
+    expect(deps.fetch).toHaveBeenCalledTimes(1);
   });
 
   test('vision is verified on the exact routed model and images reach the same admitted request', async () => {
@@ -1217,7 +1230,7 @@ describe('trusted runtime services', () => {
       hostPreferenceService: {
         getAll: jest.fn(async () => [{
           hostUrl: 'http://ollama.test:11434',
-          pinnedModels: [{ model: 'model-a', contextSize: 32768 }]
+          pinnedModels: [{ model: 'model-a', contextSize: 32768, draftNumPredict: 0 }, { model: 'model-b' }]
         }]),
         getPinnedEntries: (pref) => pref.pinnedModels
       },
@@ -1233,6 +1246,10 @@ describe('trusted runtime services', () => {
       contextSize: 32768,
       contextSource: 'host_preference_pin'
     });
+    const pins = snapshot.tasks.general_chat.hostPreference.pinnedModels;
+    expect(pins[0].draftNumPredict).toBe(0);
+    expect(pins[1]).not.toHaveProperty('draftNumPredict');
+    expect(snapshot.hostPreferences[0].pinnedModels).toEqual(pins);
     expect(snapshot.catalog).toEqual([expect.objectContaining({ model: 'model-a' })]);
     expect(Object.isFrozen(snapshot)).toBe(true);
     expect(Object.isFrozen(snapshot.tasks.general_chat)).toBe(true);

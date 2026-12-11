@@ -54,7 +54,23 @@ only the Pocket voices. Other existing deployments can keep Kokoro or Windows
 SAPI as their default and select Pocket per request. `/api/tts`,
 `/api/tts/stream` and `/v1/audio/speech` accept the compatibility provider id and
 a configured voice. `/config` can select it after the worker URL is configured.
-The relay passes the complete utterance to the frame-streaming worker.
+The relay sends ordinary utterances in full. Pocket can skip the end of a
+long French count even when the transport delivers every frame. For five or
+more consecutive numbers separated by commas or ellipses, the relay splits
+at the written pauses and streams the groups in order. The client receives
+one continuous PCM stream.
+
+For other French lists with five or more short items separated by ellipses,
+each item becomes its own spoken phrase. An utterance can include both a
+numeric count and a paced list of words. Both use the same worker connection.
+
+In French, a short dotted code such as `B2.7` is spoken as “bé deux point sept”
+when given alone or introduced by `code`, `identifiant` or `référence`. This
+pronunciation applies to one capital letter and one digit on each side of the
+dot. After an explicit code label, the relay also speaks a one- or two-digit
+whole number in full, so “Le code est A12” reaches the worker as “Le code est
+A douze”. Leading zeroes, version prefixes, URLs and longer identifiers
+retain their written form.
 
 ## Readiness and interruption
 
@@ -70,8 +86,9 @@ NDJSON response declares mono `f32le` audio at the worker's rate (Pocket uses
 24 kHz), numbered base64 PCM frames, and a completion with exact frame/sample
 totals. Missing completion, reordered frames, unexpected format or voice, and
 nonfinite samples fail the request. Audio and request text are never saved.
-The worker retains at most the final 40 ms for fading and releases the generated
-prefix before requesting the next model chunk. Lead-in and trailing silence remain
+The worker retains at most the final 40 ms to locate a hard cut before any
+constant padding. A five-millisecond fade softens the cut and preserves quiet
+endings. The generated prefix streams before the next model chunk. Lead-in and trailing silence remain
 rate-scaled. Closing the connection stops generation; `DELETE /v1/requests/{id}` also cancels
 queued or active work.
 

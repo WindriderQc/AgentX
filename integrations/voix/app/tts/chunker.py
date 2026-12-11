@@ -21,28 +21,40 @@ class ClauseChunker:
         self._strong = ".!?\n" if sentence_only else _STRONG
         self._soft = "" if sentence_only else _SOFT
         self._buf: list[str] = []
-        self._len = 0
+        self._held_boundary = False
 
     def feed(self, text: str) -> list[str]:
-        """Add a token/delta; return any clauses that are now ready to speak."""
+        """Add a delta, waiting one character when punctuation could be inside a number."""
         ready: list[str] = []
         for ch in text:
+            if self._held_boundary:
+                left, mark = self._buf[-2:]
+                inside_number = ch.isdecimal() or (mark == "." and left.isdecimal() and ch.isalpha())
+                if not inside_number:
+                    ready.append(self.flush())
+                self._held_boundary = False
+
+            previous = self._buf[-1] if self._buf else ""
             self._buf.append(ch)
-            self._len += 1
-            if ch in self._strong or (ch in self._soft and self._len >= self.min_chars):
-                clause = "".join(self._buf).strip()
-                if len(clause) >= max(1, self.min_chars // 4) or ch in self._strong:
-                    if clause:
-                        ready.append(clause)
-                    self._buf.clear()
-                    self._len = 0
+            if ch not in self._strong:
+                if ch not in self._soft or len(self._buf) < self.min_chars:
+                    continue
+                if len("".join(self._buf).strip()) < max(1, self.min_chars // 4):
+                    continue
+            # A decimal, clock, or identifier can span multiple deltas.
+            if (ch == "." and previous.isalnum()) or (ch in ",:" and previous.isdecimal()):
+                self._held_boundary = True
+            else:
+                clause = self.flush()
+                if clause:
+                    ready.append(clause)
         return ready
 
     def flush(self) -> str | None:
         """Return whatever's left at end-of-stream (the final partial clause)."""
         clause = "".join(self._buf).strip()
         self._buf.clear()
-        self._len = 0
+        self._held_boundary = False
         return clause or None
 
 

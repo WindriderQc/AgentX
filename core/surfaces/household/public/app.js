@@ -55,7 +55,7 @@
 
   function navActive() {
     const path = location.pathname;
-    const family = path === '/panel' || path.startsWith('/kids') || path === '/lecture';
+    const family = path.startsWith('/panel') || path.startsWith('/kids') || path === '/lecture';
     const personal = path.startsWith('/dad') || path.startsWith('/voice-personas') || path.startsWith('/lecture/parents') || ['/voice', '/voice.html', '/voix'].includes(path);
     const workshop = document.getElementById('readingVoiceSettings');
     if (!workshop) return;
@@ -117,7 +117,7 @@
     const data = await api(`/api/voice-personas/${privateLane ? 'private/' : ''}sessions/${encodeURIComponent(session.sessionId)}/turns/text`, {
       method: 'POST',
       signal: options.signal,
-      body: JSON.stringify({ text, channel, language, turnId: crypto.randomUUID(), soundPlayback: true })
+      body: JSON.stringify({ text, channel, language, turnId: crypto.randomUUID(), soundPlayback: true, ...(options.kidsRoom && { kidsRoom: options.kidsRoom }) })
     });
     options.signal?.throwIfAborted();
     const reply = data.reply?.text || '';
@@ -334,12 +334,10 @@
   async function loadPanel() {
     await window.mountConversation({ app, api, esc, space: 'family' });
     app.insertAdjacentHTML('beforeend', `<section class="ecosystem-primary household-spaces" aria-label="Family activities"><a class="ecosystem-primary-link" href="/kids"><span class="ecosystem-primary-index">01</span><span><small>Kids</small><strong>Learn & pitch in</strong><span>Activities and household responsibilities.</span></span></a><a class="ecosystem-primary-link" href="/lecture"><span class="ecosystem-primary-index">02</span><span><small>Reading</small><strong>Read together</strong><span>Explore a text with Nestor.</span></span></a></section>`);
-    const shopping = document.createElement('section'); shopping.className = 'card household-shared-list'; app.append(shopping);
-    window.HouseholdShopping.mount({ host: shopping, api, esc });
   }
 
   async function loadMemories() {
-    app.innerHTML = `<section class="home-heading"><p class="eyebrow">Super Dad · private</p><h1>My memories.</h1><p class="lede">The facts, preferences and decisions you ask your agent to remember.</p></section><section class="memory-page"><details id="selectedNotes"></details><details id="memoryEvidence" hidden></details><details><summary>Earlier memories</summary><p>Notes kept in the Household notebook remain available here.</p><button id="legacyNotesLoad" type="button">View older notes</button><div id="legacyNotesList"></div></details></section>`;
+    app.innerHTML = `<section class="home-heading ax-head"><h1 class="ax-head__title">My memories.</h1><div class="ax-head__meta"><p class="ax-head__eyebrow">Super Dad · private</p><p class="ax-head__sub">The facts, preferences and decisions you ask your agent to remember.</p></div></section><section class="memory-page"><details id="selectedNotes"></details><details id="memoryEvidence" hidden></details><details><summary>Earlier memories</summary><p>Notes kept in the Household notebook remain available here.</p><button id="legacyNotesLoad" type="button">View older notes</button><div id="legacyNotesList"></div></details></section>`;
     window.mountPersonalNotes({ host: document.getElementById('selectedNotes'), evidence: document.getElementById('memoryEvidence'), api, esc });
     document.getElementById('selectedNotes').open = true;
     document.getElementById('legacyNotesLoad').onclick = async () => {
@@ -357,93 +355,90 @@
     return window.HouseholdDadDay.load({ app, api, esc, toast, setRuntime, speak, clock });
   }
 
+  // How Nestor helps: each tool opens the conversation in a pack mode whose
+  // instruction changes his behaviour (packs.js, kidx_nestor). The page speaks
+  // French; the mode names and a few short labels stay in English as practice,
+  // each beside a French line that says what it does.
+  const KID_MODES = [
+    ['family', '💬', 'Answer me', 'Une réponse courte et claire.', 'Qu’est-ce que tu veux savoir ?'],
+    ['learn', '🧠', 'Explain it', 'Un exemple, puis une question pour vérifier.', 'Qu’est-ce que tu veux comprendre ?'],
+    ['steps', '🪜', 'Step by step', 'Une petite étape sûre à la fois.', 'Qu’est-ce que tu veux commencer ?'],
+    ['practice', '🎯', 'Quiz me', 'Une question à la fois.', 'Qu’est-ce que tu veux pratiquer ?'],
+    ['mission', '🏠', 'My task', 'De l’aide pour une tâche donnée par Papa.', 'Pour quelle tâche veux-tu de l’aide ?']
+  ];
+
   function kidsTemplate() {
-    return `<section class="kids-room"><div class="kids-shell"><a id="kidPlantDoor" class="kids-sound-door kids-plant-door" href="/kids/plants" hidden><span class="kids-sound-door-mark" aria-hidden="true">🌿</span><span><strong>Ma jungle</strong><small id="kidPlantDoorCount">plants to meet</small></span></a><a id="kidSoundDoor" class="kids-sound-door" href="/kids/sounds" hidden><span class="kids-sound-door-mark" aria-hidden="true">🔊</span><span><strong>Sound wall</strong><small id="kidSoundDoorCount">sounds to discover</small></span></a><header class="kids-header"><div><p class="eyebrow">Kids corner · reviewed by Dad · local AI · no tools</p><h1>One thing at a time.</h1><p class="lede">Ask a question, learn, practice or find a small safe step. No profile needed; Dad approves every checked task.</p></div><label class="kids-profile"><span>Who are you? (optional)</span><select id="kidProfile" aria-label="Family profile (optional)"><option value="">Guest</option></select></label></header><div id="kidsEmpty" class="kids-welcome" hidden><div><p class="card-kicker">Ready right away</p><h2>You can ask your questions.</h2><p>No name needed to talk to Nestor or use Reading. A profile is only for your household responsibilities.</p></div><div class="row wrap"><a class="button primary" href="/lecture">Open Reading</a><a class="button" href="/dad/family">Dad: add profiles and tasks</a></div></div><section id="kidsContent" class="kids-grid" hidden><article id="kidNextCard" class="next-chore"><p class="card-kicker">What do I do now?</p><div id="kidNext"></div></article><aside id="kidProgressCard" class="kids-progress"><p class="card-kicker">Today</p><div id="kidProgress"></div></aside><article class="kids-help"><div class="row"><div class="grow"><p class="card-kicker">Nestor helps you learn</p><h2>How can I help?</h2></div><a class="button compact" href="/lecture">Open Reading</a></div><div class="kid-ai-boundary" role="note"><strong>Nestor is an AI, not a person.</strong><span>It can be wrong. Don’t share private information. A parent can read this conversation. Check important things with a trusted adult.</span></div><div class="kid-mode-grid" aria-label="Choose how Nestor helps you"><button type="button" class="kid-mode active" data-kid-mode-choice="family" data-description="A short, clear answer and a way to check it." aria-pressed="true"><strong>Ask</strong><small>A clear answer</small></button><button type="button" class="kid-mode" data-kid-mode-choice="learn" data-description="Understand an idea with an example and a question to check." aria-pressed="false"><strong>Learn</strong><small>Explain + check</small></button><button type="button" class="kid-mode" data-kid-mode-choice="steps" data-description="Break a safe task into small steps, one at a time." aria-pressed="false"><strong>Steps</strong><small>Start small</small></button><button type="button" class="kid-mode" data-kid-mode-choice="practice" data-description="One question at a time, with gentle correction." aria-pressed="false"><strong>Practice</strong><small>One try at a time</small></button><button type="button" class="kid-mode" data-kid-mode-choice="mission" data-description="Help with a responsibility a parent already approved." aria-pressed="false"><strong>Home mission</strong><small>Approved tasks</small></button></div><p id="kidModeDescription" class="kid-mode-description">A short, clear answer and a way to check it.</p><div class="kid-starters" aria-label="Question ideas"><button type="button" data-kid-prompt-mode="learn" data-kid-prompt="Why do leaves change color? Help me understand.">Learn something</button><button type="button" data-kid-prompt-mode="steps" data-kid-prompt="Help me start a safe task, one small step at a time.">Start carefully</button><button type="button" data-kid-prompt-mode="practice" data-kid-prompt="Help me practice with one question at a time.">Practice</button><button type="button" data-kid-prompt-mode="mission" data-kid-prompt="Help me with a responsibility my parent already approved.">Home mission</button></div>${voiceBar('kid')}<div id="kidHelpReply" class="reader-reply small" role="status" aria-live="polite">Je peux t’aider à réfléchir et à apprendre. Je ne peux pas utiliser d’outils, contrôler la maison ou approuver une tâche.</div><form id="kidHelpForm" class="reader-controls"><button id="kidHelpMic" class="mic" type="button" aria-label="Enable voice">Enable voice</button><input id="kidHelpInput" maxlength="300" autocomplete="off" placeholder="What do you want help with?" aria-label="Ask Nestor for help"><button class="primary">Ask</button></form></article></section></div></section>`;
+    // A line of small tools above the board: the voice switch, then one tool per way of helping.
+    const [, icon, label, hint] = KID_MODES[0];
+    const tools = KID_MODES.map(([id, face, name, line], index) => `<button class="kid-tool" type="button" data-kid-mode="${id}" aria-pressed="${index ? 'false' : 'true'}" aria-label="${name} : ${line}"><span aria-hidden="true">${face}</span><span class="kid-tool-tip" aria-hidden="true"><strong>${name}</strong>${line}</span></button>`).join('');
+    // The pop-up where Nestor answers: opened by a tool, or by itself for a spoken turn.
+    const help = `<dialog id="kidHelp" class="kid-help" aria-labelledby="kidHelpTitle"><header class="kid-help-head"><span id="kidHelpIcon" aria-hidden="true">${icon}</span><div><h2 id="kidHelpTitle">${label}</h2><p id="kidHelpHint">${hint}</p></div><button id="kidHelpClose" class="compact" type="button" aria-label="Fermer">✕</button></header>${voiceBar('kid')}<div id="kidHelpReply" class="reader-reply small" role="status" aria-live="polite">Je peux t’aider à réfléchir et à apprendre.</div><form id="kidHelpForm" class="reader-controls"><input id="kidHelpInput" maxlength="300" autocomplete="off" placeholder="Écris ou parle à Nestor…" aria-label="Demande de l’aide à Nestor"><button class="primary">Ask</button></form></dialog>`;
+    return `<section class="kids-room"><div class="kids-shell"><header class="kids-header ax-head"><h1 class="ax-head__title">Une chose à la fois.</h1><div class="ax-head__meta"><p class="ax-head__eyebrow">Kids Room</p><p class="ax-head__sub">Coche ce que tu as fait. Papa approuve chaque case.</p></div></header><div class="kid-tools" role="toolbar" aria-label="Nestor"><button id="kidHelpMic" class="mic" type="button" aria-label="Enable voice">Enable voice</button>${tools}${help}</div><div id="kidsEmpty" class="kids-welcome" hidden><div class="ax-head ax-head--section"><h2 class="ax-head__title">Tu peux poser tes questions.</h2><div class="ax-head__meta"><p class="ax-head__eyebrow">Prêt tout de suite</p><p class="ax-head__sub">Nestor répond sans profil. Les tâches apparaissent ici quand Papa ajoute un enfant.</p></div></div><a class="button" href="/dad/family">Papa : ajouter des profils et des tâches</a></div><section id="kidBoard" class="kid-board" aria-label="Les enfants et leurs tâches" hidden></section></div></section>`;
   }
 
   async function loadKids() {
     app.innerHTML = kidsTemplate();
-    let currentRoom = null;
+    let board = null;
     let activeKidMode = 'family';
-    const profileSelect = document.getElementById('kidProfile');
+    const pop = document.getElementById('kidHelp'), tools = [...document.querySelectorAll('[data-kid-mode]')];
+    let popTimer = 0, openedByVoice = false;
+    // A tool opens the pop-up to stay. A spoken turn opens it by itself, and it
+    // then leaves the board clear once the answer has had time to be read.
+    function openHelp(byVoice = false) {
+      clearTimeout(popTimer);
+      if (!pop.open) { pop.show(); openedByVoice = byVoice; } else if (!byVoice) openedByVoice = false;
+    }
     function selectKidMode(modeId) {
-      const choice = document.querySelector(`[data-kid-mode-choice="${modeId}"]`);
-      if (!choice) return;
-      if (asking) return;
+      const mode = KID_MODES.find(([id]) => id === modeId);
+      // The same tool keeps its conversation; while Nestor answers, the mode stays where it was.
+      if (!mode || asking || modeId === activeKidMode) return;
       activeKidMode = modeId;
       state.session = null;
       state.history = [];
       stopPlayback();
-      document.querySelectorAll('[data-kid-mode-choice]').forEach((button) => {
-        const active = button === choice;
-        button.classList.toggle('active', active);
-        button.setAttribute('aria-pressed', String(active));
-      });
-      document.getElementById('kidModeDescription').textContent = choice.dataset.description;
-      document.getElementById('kidHelpReply').textContent = `${choice.querySelector('strong').textContent} mode ready. What do you want help with?`;
+      tools.forEach(tool => tool.setAttribute('aria-pressed', String(tool.dataset.kidMode === modeId)));
+      document.getElementById('kidHelpIcon').textContent = mode[1];
+      document.getElementById('kidHelpTitle').textContent = mode[2];
+      document.getElementById('kidHelpHint').textContent = mode[3];
+      document.getElementById('kidHelpReply').textContent = mode[4];
     }
-    async function refreshRoom() {
-      const profileId = profileSelect.value;
-      if (!profileId) return;
-      try {
-        const data = await api(`/api/family/room?profileId=${encodeURIComponent(profileId)}`);
-        currentRoom = data.room;
-        const next = data.room.next;
-        document.getElementById('kidNext').innerHTML = next
-          ? `<div class="kid-chore-title"><span class="kid-avatar">${esc(data.profile.avatar)}</span><div><h2>${esc(next.title)}</h2><p>${esc(next.note || 'You know what to do. Ask Nestor if you want help.')}</p></div></div><div class="kid-chore-meta"><span>${'★'.repeat(next.stars)}</span><span>${esc(window.FamilyFrequency.kidLabel(next))}</span>${next.overdue ? '<span class="danger-box">overdue</span>' : next.dueToday ? '<span class="warning">due today</span>' : ''}</div><button id="kidCheckIn" class="primary kid-done" data-ref="${esc(next.id)}">Done!</button>`
-          : `<div class="kid-clear"><span>✓</span><h2>${data.room.waiting.length ? 'Everything is checked.' : 'All done!'}</h2><p>${data.room.waiting.length ? 'Dad will check what you checked off.' : 'Go play, read, create or help someone.'}</p></div>`;
-        const upcoming = data.room.available.slice(next ? 1 : 0, 4);
-        document.getElementById('kidProgress').innerHTML = `<div class="kid-score"><strong>${data.room.completedToday}</strong><span>approved today</span></div><div class="kid-score"><strong>${data.room.waiting.length}</strong><span>waiting for Dad</span></div>${upcoming.length ? `<div class="kid-upcoming"><small>Later</small>${upcoming.map((task) => `<span>${esc(task.title)}</span>`).join('')}</div>` : ''}`;
-        const checkIn = document.getElementById('kidCheckIn');
-        if (checkIn) checkIn.addEventListener('click', async () => {
-          checkIn.disabled = true;
-          try {
-            await api('/api/family/chores/check-in', { method: 'POST', body: JSON.stringify({ profileId, ref: checkIn.dataset.ref }) });
-            await refreshRoom();
-          } catch (error) { toast(error.message); checkIn.disabled = false; }
-        });
-        setRuntime(true, 'kids room ready');
-      } catch (error) {
-        setRuntime(false, 'kids room unavailable');
-        document.getElementById('kidNext').innerHTML = `<div class="empty">${esc(error.message)}</div>`;
-      }
-    }
+    const empty = document.getElementById('kidsEmpty');
     try {
-      const data = await api('/api/family/profiles');
-      const hasProfiles = data.profiles.length > 0;
-      profileSelect.innerHTML = hasProfiles
-        ? data.profiles.map((profile) => `<option value="${esc(profile.id)}">${esc(profile.avatar)} ${esc(profile.displayName)}</option>`).join('')
-        : '<option value="">Guest</option>';
-      document.getElementById('kidsEmpty').hidden = hasProfiles;
-      document.getElementById('kidsContent').hidden = false;
-      document.getElementById('kidNextCard').hidden = !hasProfiles;
-      document.getElementById('kidProgressCard').hidden = !hasProfiles;
-      profileSelect.disabled = !hasProfiles;
-      if (hasProfiles) await refreshRoom(); else setRuntime(true, 'safe chat ready');
+      const { profiles } = await api('/api/family/profiles');
+      empty.hidden = profiles.length > 0;
+      if (profiles.length) {
+        const host = document.getElementById('kidBoard');
+        board = window.KidsBoard.mount({ host, api, esc, toast, profiles, frequency: chore => window.FamilyFrequency.kidLabel(chore, 'fr') });
+        host.hidden = false;
+        await board.ready;
+        setRuntime(board.available(), board.available() ? 'kids room ready' : 'kids room unavailable');
+      } else setRuntime(true, 'safe chat ready');
     } catch (error) {
-      document.getElementById('kidsEmpty').hidden = false;
-      document.getElementById('kidsEmpty').innerHTML = `<div><p class="card-kicker">Profiles unavailable</p><h2>Help is still available.</h2><p>${esc(error.message)}</p></div><a class="button primary" href="/lecture">Open Reading</a>`;
-      document.getElementById('kidsContent').hidden = false;
-      document.getElementById('kidNextCard').hidden = true;
-      document.getElementById('kidProgressCard').hidden = true;
-      profileSelect.disabled = true;
+      empty.hidden = false;
+      empty.innerHTML = `<div class="ax-head ax-head--section"><h2 class="ax-head__title">L’aide reste disponible.</h2><div class="ax-head__meta"><p class="ax-head__eyebrow">Profils indisponibles</p><p class="ax-head__sub">${esc(error.message)}</p></div></div>`;
       setRuntime(false, 'profiles unavailable · safe chat ready');
     }
-    profileSelect.addEventListener('change', refreshRoom);
     function askForHelp(text, channel = 'text', signal) { return oneAtATime('kidHelpForm', () => helpTurn(text, channel, signal)); }
     async function helpTurn(text, channel, signal) {
       const reply = document.getElementById('kidHelpReply');
-      reply.textContent = 'Thinking…';
-      const chore = activeKidMode === 'mission' ? currentRoom?.next?.title : '';
+      openHelp(channel === 'voice');
+      reply.textContent = 'Je réfléchis…';
+      // Nobody picks a child on this page, so "My task" names each child's next chore.
+      const chores = activeKidMode === 'mission' ? board?.missions() || [] : [];
+      const context = chores.length ? `Responsabilité${chores.length > 1 ? 's' : ''} gérée${chores.length > 1 ? 's' : ''} par le parent dans Kids Room : ${chores.join(' ; ')}. ` : '';
       try {
-        const result = await turn('kidx_nestor', `${chore ? `Responsabilité gérée par le parent dans Kids Room : « ${chore} ». ` : ''}${text}`, channel, { modeId: activeKidMode, signal });
+        // The child's own words go beside the text, so Core can check a chore said to be finished.
+        const result = await turn('kidx_nestor', `${context}${text}`, channel, { modeId: activeKidMode, signal, kidsRoom: { said: text } });
+        // Core answered from a check-in receipt: the card ticks without a touch.
+        if (window.KidsBoard.checkedIn(result.data.tools)) void board?.refresh();
         showLearningReply(reply, result);
         const language = replyLanguage(result);
         showSoundChip(reply, result.data.sound);
         if (signal) return { text: result.reply, language, sound: result.data.sound };
         await speak(result.reply, language);
         await playSound(result.data.sound);
-      } catch (error) { if (error.name !== 'AbortError') reply.textContent = `Try again? ${error.message}`; if (signal) throw error; }
+      } catch (error) { if (error.name !== 'AbortError') reply.textContent = `On réessaie ? ${error.message}`; if (signal) throw error; }
+      finally { if (openedByVoice) popTimer = setTimeout(() => { if (openedByVoice) pop.close(); }, 20000); }
     }
     document.getElementById('kidHelpForm').addEventListener('submit', async (event) => {
       event.preventDefault();
@@ -455,43 +450,24 @@
       input.value = '';
       if (accepted == null) await askForHelp(text);
     });
-    document.querySelectorAll('[data-kid-mode-choice]').forEach((button) => button.addEventListener('click', () => selectKidMode(button.dataset.kidModeChoice)));
-    document.querySelectorAll('[data-kid-prompt]').forEach((button) => button.addEventListener('click', () => {
-      selectKidMode(button.dataset.kidPromptMode);
-      const input = document.getElementById('kidHelpInput');
-      input.value = button.dataset.kidPrompt;
-      input.focus();
-    }));
+    tools.forEach(tool => tool.addEventListener('click', () => { selectKidMode(tool.dataset.kidMode); openHelp(); }));
+    document.getElementById('kidHelpClose').addEventListener('click', () => pop.close());
+    // A touch or a key inside means somebody is reading or typing: the pop-up stays.
+    ['pointerdown', 'keydown'].forEach(type => pop.addEventListener(type, () => { openedByVoice = false; clearTimeout(popTimer); }));
     bindLearningVoice(document.getElementById('kidHelpMic'), (text, signal) => askForHelp(text, 'voice', signal), 'kid');
-    // The door only appears once the pack is known to have clips, so an empty
-    // library never advertises a room with nothing in it.
-    try {
-      const catalog = await api('/api/voice-personas/sounds');
-      if (catalog.sounds.length) {
-        document.getElementById('kidSoundDoorCount').textContent = `${catalog.sounds.length} sounds to discover`;
-        document.getElementById('kidSoundDoor').hidden = false;
-      }
-    } catch (_error) { /* no door, the room still works */ }
-    // Ma jungle (#870): the door says who needs this child. Before the first published plant it
-    // still opens, so a child can propose one (#876).
-    try {
-      const { plants } = await api('/api/family/plants');
-      const door = document.getElementById('kidPlantDoor');
-      const update = () => {
-        const thirsty = plants.filter(plant => (plant.care || []).some(chore => chore.profileId === profileSelect.value && !chore.waiting && (chore.dueToday || chore.overdue)));
-        document.getElementById('kidPlantDoorCount').textContent = thirsty.length ? `${thirsty.map(plant => plant.nickname).join(', ')} need${thirsty.length > 1 ? '' : 's'} you`
-          : plants.length ? `${plants.length} plant${plants.length > 1 ? 's' : ''} to meet` : 'Proposer une plante';
-        door.href = `/kids/plants${profileSelect.value ? `?profile=${encodeURIComponent(profileSelect.value)}` : ''}`;
-      };
-      update(); door.hidden = false; profileSelect.addEventListener('change', update);
-    } catch (_error) { /* no door, the room still works */ }
     // "Ask Nestor about a plant" from Ma jungle arrives as ?ask=.
     const ask = new URLSearchParams(location.search).get('ask');
-    if (ask) { selectKidMode('learn'); document.getElementById('kidHelpInput').value = ask.slice(0, 300); }
+    if (ask) { selectKidMode('learn'); document.getElementById('kidHelpInput').value = ask.slice(0, 300); openHelp(); }
+  }
+
+  async function loadShopping() {
+    app.innerHTML = '<section class="home-heading ax-head"><h1 class="ax-head__title">Shopping list.</h1><div class="ax-head__meta"><p class="ax-head__eyebrow">Family</p><p class="ax-head__sub">Add what the house is missing. Nestor writes on the same list when you ask.</p></div></section><section id="familyShopping" class="card household-shared-list"></section>';
+    window.HouseholdShopping.mount({ host: document.getElementById('familyShopping'), api, esc, standalone: true });
+    setRuntime(true, 'list ready');
   }
 
   function kidSoundsTemplate() {
-    return `<section class="kids-room"><div class="kids-shell"><header class="kids-header"><div><p class="eyebrow">Sound wall · animals and imagination</p><h1>Tap an animal to hear it</h1><p class="lede">Discover animal calls and a T-Rex sound effect! Imitations and sound effects are marked. Nestor plays the same sounds when you ask for them.</p></div><a class="button" href="/kids">← Back</a></header><div id="kidSoundWall" class="sound-wall" role="group" aria-label="Animal sounds"></div><div id="kidSoundsEmpty" class="empty" hidden>No sounds are installed yet.</div><p class="muted sound-credits"><a href="/assets/household/sounds/CREDITS.md" target="_blank" rel="noopener">Sound sources, authors and licenses</a></p></div></section>`;
+    return `<section class="kids-room"><div class="kids-shell"><header class="kids-header ax-head"><h1 class="ax-head__title">Tap an animal to hear it</h1><div class="ax-head__meta"><p class="ax-head__eyebrow">Sound wall · animals and imagination</p><p class="ax-head__sub">Discover animal calls and a T-Rex sound effect! Imitations and sound effects are marked. Nestor plays the same sounds when you ask for them.</p></div><div class="ax-head__actions"><a class="button" href="/kids">← Back</a></div></header><div id="kidSoundWall" class="sound-wall" role="group" aria-label="Animal sounds"></div><div id="kidSoundsEmpty" class="empty" hidden>No sounds are installed yet.</div><p class="muted sound-credits"><a href="/assets/household/sounds/CREDITS.md" target="_blank" rel="noopener">Sound sources, authors and licenses</a></p></div></section>`;
   }
 
   // The wall plays from the same catalog the turn selects from, so a tap can
@@ -607,6 +583,7 @@
     navActive(); app.innerHTML = '<div class="empty" role="status">Loading…</div>';
     try {
       if (location.pathname === '/panel') return await loadPanel();
+      if (location.pathname === '/panel/shopping') return await loadShopping();
       if (['/dad/memories', '/voice-personas', '/voice-personas.html'].includes(location.pathname)) return await loadMemories();
       if (location.pathname === '/dad/family') return await loadParents();
       if (location.pathname === '/dad/family/plants') return await window.HouseholdPlants.mount({ app, api, esc, toast });
@@ -631,7 +608,7 @@
       console.error('Household page initialization failed', error); setRuntime(false, 'unavailable');
       app.innerHTML = '<article class="card full danger-box"><h1>This page is temporarily unavailable.</h1><p>Try again in a moment.</p><button type="button" id="householdRetry">Try again</button></article>'; document.getElementById('householdRetry').onclick = () => location.reload();
     } finally {
-      if (['/dad', '/dad/day', '/dad/memories', '/dad/history', '/dad/people', '/dad/family', '/dad/family/plants', '/panel', '/kids', '/kids/sounds', '/kids/plants', '/lecture'].includes(location.pathname)) {
+      if (['/dad', '/dad/day', '/dad/memories', '/dad/history', '/dad/people', '/dad/family', '/dad/family/plants', '/panel', '/panel/shopping', '/kids', '/kids/sounds', '/kids/plants', '/lecture'].includes(location.pathname)) {
         window.HouseholdNavigation.mount(app, location.pathname);
       }
     }

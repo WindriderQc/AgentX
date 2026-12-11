@@ -52,6 +52,20 @@ describe('durable local image operations', () => {
     expect(client.submit).toHaveBeenCalledTimes(1);
     await expect(service.accept({ ...body, prompt: 'A mountain' })).rejects.toMatchObject({ statusCode: 409 });
   });
+  test('Nestor requests a preview stream only on the admitted job and an interrupted stream still delivers the verified PNG', async () => {
+    const conversation = { surface: 'household', sessionId: 'synthetic-personal', packId: 'personal_operator', scopeId: 'personal' };
+    client.json.mockResolvedValue({ devices: [{ vram_total: 12e9, vram_free: 11e9 }], previews: { contract: 'agentx.image-previews/v1' } });
+    client.submit.mockResolvedValue({ agentxPreview: true });
+    client.readPreviews = jest.fn().mockRejectedValue(new Error('Synthetic interrupted preview stream'));
+    const first = await service.accept({ actionKey: 'action-with-previews', prompt: 'A lake', width: 768, height: 1024 }, { conversation });
+    expect(first.dimensions).toEqual({ width: 768, height: 1024 });
+    expect((await service.getForConversation(first.id, conversation)).dimensions).toEqual(first.dimensions);
+    expect(await waitFor(first.id, 'completed')).toMatchObject({ runtimeRestored: true });
+    expect(client.submit).toHaveBeenCalledTimes(1);
+    expect(client.submit).toHaveBeenCalledWith(first.id, expect.objectContaining({ sample: expect.any(Object) }), { previews: true });
+    expect(client.readPreviews).toHaveBeenCalledWith(first.id, expect.objectContaining({ onFrame: expect.any(Function) }));
+    expect((await service.image(first.id)).bytes).toEqual(bytes);
+  });
   test('a render service without Ollama inventory refuses before creating an operation or acquiring GPU resources', async () => {
     fetchRunningModelInfosStrict.mockRejectedValueOnce(new Error('synthetic inventory timeout'));
     await expect(service.accept({ actionKey: 'unreachable-inventory', prompt: 'A lake' }))

@@ -40,3 +40,11 @@ def test_incremental_feed_matches_batch():
     if tail:
         out.append(tail)
     assert out[0] == "Salut!"
+
+
+def test_numeric_tokens_remain_whole_across_deltas():
+    text = "Valeur: 12,75 à 14:30 avec A.7 et B2.7. Ensuite!"
+    for size in (1, 3, len(text)):
+        assert chunk_all(_tokens(text, size), min_chars=5) == [
+            "Valeur:", "12,75 à 14:30 avec A.7 et B2.7.", "Ensuite!"
+        ]

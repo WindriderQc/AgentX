@@ -15,6 +15,19 @@
     <div class="oj-metric"><span>Horaires Windows restants</span><strong id="metricLegacy">—</strong><small>parmi les traitements migrés</small></div>
   </section>
 
+  <details id="patchCoveragePanel" hidden>
+    <summary>Correctifs Linux · <span id="patchCoverageCount"></span></summary>
+    <label>Afficher <select id="patchCoverageFilter">
+      <option value="all">Tous les hôtes</option><option value="unknown">Couverture inconnue</option>
+      <option value="pending">Mises à niveau disponibles</option><option value="current">Aucune mise à niveau disponible</option>
+      <option value="exceptions">Paquets retenus ou exclus</option>
+    </select></label>
+    <div class="oj-table-scroll"><table class="oj-table"><thead><tr><th>Hôte</th><th>Disponibilité des correctifs</th>
+      <th>Dernier index APT</th><th>Mises à niveau confirmées¹</th><th>Retenues et exclusions</th><th>Redémarrage</th><th>Dernier relevé</th>
+    </tr></thead><tbody id="patchCoverageRows"></tbody></table></div>
+    <small>¹ Versions installées recoupées avec les mises à niveau du journal dpkg courant. Le journal peut couvrir une partie seulement de l’historique.</small>
+  </details>
+
   <div id="automationSources" class="oj-source-strip" aria-label="Sources du catalogue"></div>
   <div class="oj-navigation">
     <div class="oj-tabs" role="tablist" aria-label="Vues des automatisations">

@@ -2,38 +2,39 @@
 
 const mongoose = require('mongoose');
 const HostPreference = require('../../models/HostPreference');
-const { getPinnedEntries, pinNamesMatch, positiveInteger } = require('./hostPinPrimitives');
+const { draftPredictOptions, getPinnedEntries, pinNamesMatch, positiveInteger } = require('./hostPinPrimitives');
 
-/**
- * CPU thread count a host pins for a model, or 0. Ollama reloads a runner
- * whose num_thread differs, so every request that touches a pinned model
- * (watchdog probe, post-benchmark restore) must send the pin's value; on a CPU
- * host that reload takes long enough to time out and quarantine the host.
- */
-async function pinNumThread(hostUrl, model) {
+// A restore or a probe must reproduce the pinned runner's load options.
+async function pinRunnerOptions(hostUrl, model) {
   // Never wait on a disconnected database: Mongoose would buffer the query.
-  if (!hostUrl || !model || mongoose.connection.readyState !== 1) return 0;
+  if (!hostUrl || !model || mongoose.connection.readyState !== 1) return {};
   try {
     const pref = await HostPreference.findOne({ hostUrl }).select('pinnedModels').maxTimeMS(1000).lean();
     const entry = getPinnedEntries(pref).find(item => pinNamesMatch(item.model, model));
-    return positiveInteger(entry?.numThread) || 0;
+    if (!entry) return {};
+    const numThread = positiveInteger(entry.numThread);
+    return {
+      ...(numThread && { numThread }),
+      ...(entry.draftNumPredict != null && { draftNumPredict: entry.draftNumPredict })
+    };
   } catch {
-    return 0;
+    return {};
   }
 }
 
-/**
- * Probe options for a resident model: its context and, on a CPU host, its
- * pinned thread count (GPU pins leave num_thread to Ollama).
- */
+async function pinNumThread(hostUrl, model) {
+  return (await pinRunnerOptions(hostUrl, model)).numThread || 0;
+}
+
 async function watchdogProbeOptions(hostUrl, model, contextLength) {
+  const pin = await pinRunnerOptions(hostUrl, model);
   const cpuHost = require('../helpers/hostResidency').hostResidency(hostUrl) === 'cpu';
-  const numThread = model && cpuHost ? await pinNumThread(hostUrl, model) : 0;
   return {
     num_predict: 1,
     ...(model && Number.isSafeInteger(contextLength) && contextLength > 0 && { num_ctx: contextLength }),
-    ...(numThread && { num_thread: numThread })
+    ...(pin.numThread && cpuHost && { num_thread: pin.numThread }),
+    ...draftPredictOptions(pin)
   };
 }
 
-module.exports = { pinNumThread, watchdogProbeOptions };
+module.exports = { pinRunnerOptions, pinNumThread, watchdogProbeOptions };

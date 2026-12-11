@@ -17,7 +17,8 @@ const { SECTIONS } = require('../../src/services/personalHistoryFindingContract'
 const { registerSecretaryHistoryRoutes } = require('../../surfaces/household/secretary-history');
 const { semanticReviewArchive } = require('../fixtures/historySemanticReviewArchive');
 const BASE = '/api/secretary/history', sha = bytes => createHash('sha256').update(bytes).digest('hex');
-const models = [Entry, MemoryNote, Suppression, Confirmation, Review];
+const MailboxApproval = require('../../models/PersonalHistoryMailboxApproval');
+const models = [Entry, MemoryNote, Suppression, Confirmation, Review, MailboxApproval];
 (process.platform === 'win32' ? describe.skip : describe)('explicit human semantics: real source bytes/native parser/HTTP/Mongo, synthetic device identity', () => {
   let fixture, app, checks, entries, manifestRequestId, manifestPrepared, paths;
   const selected = () => ({ checks, before: '2026-01-01T00:00:00.000Z' });
@@ -43,6 +44,22 @@ const models = [Entry, MemoryNote, Suppression, Confirmation, Review];
       values.push({ descriptor, bytes });
     }
     return values;
+  }
+  async function captureNative(prepared, semantic = null) {
+    const server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
+    try {
+      const program = ['import sys,json', 'from datetime import datetime', 'sys.path.insert(0,sys.argv[1])',
+        'from native_history_semantic_acceptance import capture as semantics', 'from native_history_mailbox_approval import capture as mailbox',
+        'a=json.loads(sys.argv[3]); args=[sys.argv[2],a["manifestId"],a["semanticId"],a["saved"],a["checks"],datetime.fromisoformat(a["before"].replace("Z","+00:00")),a["manifest"],a["restored"]]',
+        'v=mailbox(*args,a["semantic"]) if a["semantic"] else semantics(*args)', 'print(json.dumps(v))'].join('\n');
+      const args = { semantic, manifestId: manifestRequestId, semanticId: prepared.requestId, saved: checks.map(r => r.source), ...selected(),
+        manifest: { snapshot: manifestPrepared.preview.manifest, fingerprint: manifestPrepared.manifestSha256 },
+        restored: { snapshot: manifestPrepared.preview.coreRestoration, fingerprint: manifestPrepared.coreRestorationSha256 } };
+      const result = await promisify(execFile)(process.env.AGENTX_PYTHON_BIN || 'python3', ['-c', program,
+        path.resolve(__dirname, '../../../integrations/secretary'), `http://127.0.0.1:${server.address().port}`, JSON.stringify(args)],
+      { timeout: 180000, maxBuffer: 5 * 1024 * 1024 });
+      return JSON.parse(result.stdout);
+    } finally { await new Promise(resolve => server.close(resolve)); }
   }
   beforeAll(async () => { for (const model of models) { await model.createCollection(); await model.createIndexes(); } });
   beforeEach(async () => {
@@ -74,6 +91,31 @@ const models = [Entry, MemoryNote, Suppression, Confirmation, Review];
   });
   afterEach(async () => { jest.restoreAllMocks(); await fixture.cleanup(); });
 
+  test('binds a distinct immutable mailbox decision to the exact reviewed messages and revalidates it', async () => {
+    const prepared = await prepare();
+    const base = `${BASE}/manifest-confirmations/${manifestRequestId}/mailbox-approval`;
+    const input = { ...selected(), semanticRequestId: prepared.requestId };
+    const read = (mode, observationId = randomUUID()) => request(app).post(`${base}/${mode}`).send(mode === 'current' ? { ...input, observationId } : input);
+    await read('preview').expect(409);
+    await readAll(prepared);
+    await call(prepared.requestId, 'decide', { bindingSha256: prepared.bindingSha256, decision: 'accepted_selected_semantics' }).expect(200);
+    const seen = (await read('preview').expect(200)).body.data;
+    expect(seen).toMatchObject({ action: 'trash_selected_messages', messages: [{ messageId: fixture.source.messageId,
+      threadId: fixture.source.threadId, sourceSha256: fixture.source.sourceSha256 }], approvalBound: false, mailboxEffects: 0 });
+    const approve = { ...input, bindingSha256: seen.bindingSha256, decision: seen.action };
+    await request(app).post(`${base}/confirm`).send({ ...approve, ids: ['a-new-reply'] }).expect(400);
+    await read('current').expect(404);
+    const first = (await request(app).post(`${base}/confirm`).send(approve).expect(200)).body.data;
+    expect(first).toMatchObject({ approvalBound: true, executionAllowed: false, mailboxEffects: 0 });
+    const evidence = (await observe(prepared.requestId).expect(200)).body.data;
+    const retained = await captureNative(prepared, evidence);
+    expect(retained).toMatchObject(first);
+    expect(retained.initialObservationId).not.toBe(retained.observationId);
+    expect(await MailboxApproval.countDocuments({})).toBe(1);
+    await privacy.suppress({ _id: entries.fact });
+    expect((await read('current')).status).toBeGreaterThanOrEqual(400);
+  }, 480000);
+
   test('new explicit judgment requires every exact source and analysis, preserves canonical records and lifts only the semantic gap', async () => {
     const before = await Entry.find({}).lean(), old = await Confirmation.find({}).lean();
     const prepared = await prepare();
@@ -95,24 +137,12 @@ const models = [Entry, MemoryNote, Suppression, Confirmation, Review];
     expect(observation.snapshot.bindingSha256).toBe(digest(observation.snapshot.reviewBinding));
     const again = (await request(app).post(`${BASE}/manifest-confirmations/${manifestRequestId}/semantic-acceptance`).send({ ...selected(), semanticRequestId: prepared.requestId, observationId: randomUUID(), expected: observation.fingerprint }).expect(200)).body.data;
     expect(again.status).toBe('observed_match');
-    const server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
-    try {
-      paths.length = 0;
-      const program = ['import sys,json', 'from datetime import datetime', 'sys.path.insert(0,sys.argv[1])',
-        'from native_history_semantic_acceptance import capture', 'a=json.loads(sys.argv[3])',
-        'v=capture(sys.argv[2],a["manifestId"],a["semanticId"],a["saved"],a["checks"],datetime.fromisoformat(a["before"].replace("Z","+00:00")),a["manifest"],a["restored"])', 'print(json.dumps(v))'].join('\n');
-      const args = { manifestId: manifestRequestId, semanticId: prepared.requestId, saved: checks.map(r => r.source), ...selected(),
-        manifest: { snapshot: manifestPrepared.preview.manifest, fingerprint: manifestPrepared.manifestSha256 },
-        restored: { snapshot: manifestPrepared.preview.coreRestoration, fingerprint: manifestPrepared.coreRestorationSha256 } };
-      const result = await promisify(execFile)(process.env.AGENTX_PYTHON_BIN || 'python3', ['-c', program,
-        path.resolve(__dirname, '../../../integrations/secretary'), `http://127.0.0.1:${server.address().port}`, JSON.stringify(args)],
-      { timeout: 180000, maxBuffer: 5 * 1024 * 1024 });
-      const retained = JSON.parse(result.stdout);
-      expect(retained.semantic).toMatchObject({ status: 'observed_match', semanticAcceptance: true, executionAllowed: false,
+    paths.length = 0;
+    const retained = await captureNative(prepared);
+    expect(retained.semantic).toMatchObject({ status: 'observed_match', semanticAcceptance: true, executionAllowed: false,
         nativeValidationGaps: ['native_manifest_approval_binding_unavailable'] });
-      expect(retained.semantic.initialObservationId).not.toBe(retained.semantic.observationId);
-      expect(paths).toEqual([`${BASE}/manifest-confirmations/${manifestRequestId}/semantic-acceptance`, `${BASE}/manifest-confirmations/${manifestRequestId}/semantic-acceptance`]);
-    } finally { await new Promise(resolve => server.close(resolve)); }
+    expect(retained.semantic.initialObservationId).not.toBe(retained.semantic.observationId);
+    expect(paths).toEqual([`${BASE}/manifest-confirmations/${manifestRequestId}/semantic-acceptance`, `${BASE}/manifest-confirmations/${manifestRequestId}/semantic-acceptance`]);
     expect(await Entry.find({}).lean()).toEqual(before); expect(await Confirmation.find({}).lean()).toEqual(old);
     expect(await fs.readdir(fixture.temporaryRoot)).toEqual([]);
     const load = semantic.load; let reads = 0;

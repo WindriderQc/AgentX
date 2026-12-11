@@ -119,8 +119,8 @@ Instance configuration, data and deployment receipts remain outside Git.
 - **Household daily use.** The parent view filters tasks by child, review, date
   and text, shows recorded deadlines for the next seven days, and edits open
   routines against their stored revision. Date-only deadlines use the household
-  day. Nestor, its day page and the family conversation share the Core shopping
-  list; purchases are checked on parent pages. Local space navigation,
+  day. Nestor, its day page and the family shopping page (`/panel/shopping`) share
+  the Core shopping list; purchases are checked on parent pages. Local space navigation,
   conversation starters and a character count support desktop and mobile use.
   My day opens on owner actions, with complete search, date filters and a
   revision-checked title/date editor. Separate views group mail findings by
@@ -385,7 +385,9 @@ Instance configuration, data and deployment receipts remain outside Git.
   the human's distinct judgment on that exact selection. Its current native
   observation can remove only the semantic gap after full revalidation; the
   original inspection receipt, automatic qualification and mailbox authorization
-  keep their separate purposes. Cleanup remains blocked.
+  keep their separate purposes. An explicit owner decision can separately bind the
+  reversible Trash action to the individual messages in that current manifest.
+  The v17 review report rechecks the binding and keeps cleanup execution blocked.
   See [linked souvenirs](SECRETARY_DOSSIER_REVIEW.md#current-linked-souvenirs-in-historical-reconciliation).
   Retaining an action keeps it open; source review creates neither a personal
   commitment nor selected memory unless the owner keeps an assertion as a

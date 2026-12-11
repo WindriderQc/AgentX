@@ -138,6 +138,26 @@ const source = { system: 'gmail', threadId: id, messageId: id, sourceSha256: 'a'
   await page.waitForFunction(() => document.querySelectorAll('.history-entry').length === 1);
   const closedInvoice = await Entry.findById(invoice.id).lean();
   assert.equal(closedInvoice.reviewState, 'resolved'); assert.equal(closedInvoice.revision, 2);
+  // Grouped review: the poor tier, by exchange, set aside together after a confirmation.
+  const poor = [];
+  for (const n of [8, 9]) poor.push((await history.record({ kind: 'fact', text: `Relevé pauvre fictif ${n}`,
+    sourceDate: `2019-0${n}-01T12:00:00Z`, source: { ...source, findingId: String(n).repeat(64) } })).entry.id);
+  await page.locator('[name=tier]').selectOption('poor');
+  await page.locator('[name=group]').selectOption('thread');
+  await page.locator('[data-history-filters] button').click();
+  await page.waitForFunction(() => document.querySelectorAll('.history-group .history-entry').length === 2);
+  assert.equal(await page.locator('.history-group').count(), 1);
+  assert.equal(await page.locator('[data-history-dismiss-tier]').isVisible(), true);
+  let grouped = '';
+  page.once('dialog', dialog => { grouped = dialog.message(); return dialog.accept(); });
+  await page.locator('[data-group-dismiss="0"]').click();
+  await page.waitForFunction(() => document.querySelector('[data-history-status]').textContent.includes('2 relevé(s) écarté(s)'));
+  assert.match(grouped, /Écarter 2 relevé\(s\)/);
+  for (const poorId of poor) assert.equal((await Entry.findById(poorId).lean()).reviewState, 'dismissed');
+  await page.waitForFunction(() => document.querySelector('[name=tier] option[value=poor]').textContent.includes('(0)'));
+  await page.locator('[name=tier]').selectOption('');
+  assert.equal(await page.locator('[data-history-dismiss-tier]').isVisible(), false);
+  await page.locator('[name=group]').selectOption('');
   assert.equal(await mongoose.connection.db.collection('pipelinetasks').countDocuments({}), 0);
   await page.screenshot({ path: reportDir + '/desktop.png', fullPage: true });
   await page.setViewportSize({ width: 390, height: 1000 });
@@ -145,7 +165,7 @@ const source = { system: 'gmail', threadId: id, messageId: id, sourceSha256: 'a'
   await page.screenshot({ path: reportDir + '/mobile.png', fullPage: true });
   assert.deepEqual(errors, []); assert.deepEqual(external, []);
   fs.writeFileSync(reportDir + '/result.json', JSON.stringify({ passed: true, errors, external,
-    checks: ['oldest-first', 'filters', 'source-pagination', 'mime-text-versions', 'inert-source-html', 'explicit-resolution', 'retained-invoice-pending', 'explicit-invoice-resolution', 'souvenir-single', 'souvenir-batch-confirmed', 'consolidated-people-places-sources', 'souvenir-filters', 'action-not-a-souvenir', 'no-personal-task-created', 'mobile-width'] }, null, 2));
+    checks: ['oldest-first', 'filters', 'source-pagination', 'mime-text-versions', 'inert-source-html', 'explicit-resolution', 'retained-invoice-pending', 'explicit-invoice-resolution', 'souvenir-single', 'souvenir-batch-confirmed', 'consolidated-people-places-sources', 'souvenir-filters', 'action-not-a-souvenir', 'grouped-tier-dismissal', 'no-personal-task-created', 'mobile-width'] }, null, 2));
   console.log('Historical review browser journey passed');
 })().catch(error => { console.error(error); process.exitCode = 1; }).finally(async () => {
   if (browser) await browser.close();

@@ -60,6 +60,16 @@ const schema = new mongoose.Schema({
     }, { _id: false }),
     default: null
   },
+  // A child-friendly illustration the parent asked for (#1707), shown only while
+  // the card has no photo. The bytes stay in the image archive; this is the receipt.
+  illustration: {
+    type: new mongoose.Schema({
+      operationId: String, actionKey: String, epoch: Number,
+      state: { type: String, enum: ['requested', 'ready', 'failed'] },
+      error: String, requestedAt: Date, readyAt: Date, sha256: String, mimeType: String
+    }, { _id: false }),
+    default: null
+  },
   publishedAt: { type: Date, default: null },
   retiredAt: { type: Date, default: null }
 }, { timestamps: true, collection: 'household_plants' });

@@ -245,11 +245,37 @@ both interval fields.
   from its open chores: `thirsty` when a watering chore is due, `needs_care`
   when another one is, `waiting` while a check-in waits for a parent, `happy`
   otherwise. Chores Nestor proposes about a plant keep their `subjectRef`.
+- The Kids Room board (`/kids`, `kids-board.js`) shows one card per child,
+  two across: the child's open chores as large checkboxes that use the
+  ordinary check-in, today's numbers, at most two ideas and a French joke from
+  `kids-jokes.js` chosen by chore subject or age band. A card names the
+  plants waiting on that child and links to Ma jungle with the child
+  selected. The page has no child picker; its five ways of helping are the
+  `kidx_nestor` pack modes, offered as a line of small tools above the board:
+  a tool, or a spoken turn, opens the pop-up where Nestor answers, and a
+  pop-up opened by voice closes by itself. The page reads in French; the
+  names of the modes and a few short labels stay in English, as reading
+  practice.
+- A chore is checked in by voice in two places. On the Kids Room board the
+  page sends the child's own words beside each Nestor turn (`kidsRoom.said`);
+  in the Famille conversation (`/panel`) the spoken text itself is read.
+  Before any model runs, Core (`chore-check-in.js`,
+  `domains/household/choreCheckIn.js`) looks for plain words of completion
+  and compares them with the open chores: a spoken name keeps that child's
+  chores, the chore sharing the most title words wins, and a title said in
+  full beats a title said in part. One match goes through the ordinary
+  check-in, so the chore waits for the parent as if the box had been touched;
+  the reply is a fixed sentence written from that receipt
+  (`family_chore_check_in`, authority `core.family-chores`) and the Kids
+  Room board refreshes. A tie asks which child or which chore; the candidates
+  stay on that turn's receipt and the next answer must settle on one of them.
+  A question, a negation, an intention or words that match no chore stay
+  with the conversation, whose model cannot check anything in. The parent's
+  household-context preference for Famille turns the voice check-in off.
 - Ma jungle (`/kids/plants`, `plants-kids.js`, open to pinned family devices)
-  shows the published plants. A door in the Kids Room names the plants waiting
-  on the selected child, or offers to propose one before the first is
-  published. The gallery
-  puts those plants first, with each plant's mood. A plant card shows its
+  shows the published plants, or offers to propose one before the first is
+  published. The gallery puts the plants waiting on the selected child
+  first, with each plant's mood. A plant card shows its
   needs, a do-not-eat warning when it applies, its fun fact and one large
   button bound to the child's due chore, which uses the ordinary check-in.
   "Nestor me présente…" speaks an introduction in the plant's own voice,
@@ -257,6 +283,26 @@ both interval fields.
   helper with the question ready. Family Nestor turns receive a bounded
   summary of the published cards (needs, toxicity, mood) as their only source
   about the plants, next to the chore summary.
+- With `family_plant_show` granted, a Famille turn on the AgentX engine can show
+  one plant card (`family-plant-tool.js`). The model names the plant in words.
+  Core picks it among the published cards: exact nickname, then a nickname in
+  the words, then a species or its first word. Several matches return
+  `ambiguous` and nothing is shown. The `family-plant` image block carries
+  only a Core plant photo or illustration address, which the display board
+  accepts in Famille only. The receipt records the plant shown. On the
+  OpenClaw engine, the agent calls the `get_plant` MCP tool with the same
+  selection. The harness records a verified receipt with the plant id, and
+  Core shows the card only from a verified `get_plant` receipt of the same run
+  (`turn-receipts.js`), re-read from the published card.
+- A card without a photo can carry a child-friendly illustration
+  (`householdPlantIllustration.js`). The parent asks for it on the Plants page.
+  Local images draw it through the heavy-work queue with the family prefix,
+  from the species alone (never the nickname). The card keeps the receipt
+  (operation, idempotency key, sha256) and the archive keeps the bytes, which
+  are checked against the receipt when served from
+  `/api/family/plants/:id/illustration`. Ma jungle shows it, marked as a
+  drawing, only while the card has no photo. Without local images the action
+  is not offered.
 - `POST /api/family/plants/:id/export-vault` files a published card in the
   vault inbox as a `Plante` note (`src/domains/household/plantNote.js`): the
   template's typed properties, its sections and its sources, marked
@@ -419,8 +465,10 @@ idea:<id>`, so a retry reuses it), later, or rejected. Nestor's
 child, frequency and stars on the card, and the promotion creates one family
 chore (`source: planning-idea`, `sourceKey: idea:<id>`, so a retry returns the
 same chore). The family agent never creates or proposes chores. A family conversation
-also receives a read-only summary of the Kids Room routines; it cannot check
-in, approve or reach personal tasks.
+also receives a read-only summary of the Kids Room routines; its model cannot
+check in, approve or reach personal tasks. A chore said to be finished is
+checked in deterministically by Core, on the Kids Room page and in the Famille
+conversation (see the Kids Room board above).
 
 ### Conversations
 
@@ -470,9 +518,10 @@ Ordinary admitted Ollama calls preserve complete input with `truncate: false`;
 generation and chat also disable context shifting with `shift: false`. The
 shared buffered and streaming executors qualify the runtime before admission.
 An unavailable or unqualified stable version returns
-`INFERENCE_CONTEXT_POLICY_UNAVAILABLE` without dispatch. Benchmark/Profiler
-requests retain their exact probes only under a Core-owned workload identity
-validated by distributed admission. Internal session-hold warmups retain their
+`INFERENCE_CONTEXT_POLICY_UNAVAILABLE` without dispatch. Benchmark warmup,
+scoring and judging use the same context controls as production. Profiler
+retains its exact probe payload on a host its live workload reserves exclusively.
+Internal session-hold warmups retain their
 own runtime preparation contract. Neither caller context values nor benchmarked
 Modelfiles are rewritten by this policy.
 
@@ -597,6 +646,11 @@ reuses only the longest prefix identical to the previous request:
   household members, approved knowledge, routines, save receipts, the sound
   note, the reply language, a team member's last exchange, the reviewer's
   advice) in one delimited reference block, then the request.
+
+With `HOUSEHOLD_FAMILY_PROMPT_PRIME=true`, a full Family voice reply on Core
+inference sends the model the beginning of its follow-up while it is spoken
+(`family-prompt-prime.js`; see OPERATIONS.md), for a model that resumes its
+cache only near the end of the previous prompt.
 
 Core inference history is rebuilt from the recorded turns, so it contains what
 was said and never an earlier reference block; a native session keeps the

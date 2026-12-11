@@ -1,5 +1,6 @@
 'use strict';
 
+const {patchCoverage} = require('./operationsPatchCoverage');
 const { collectOpenClawCronEvidence } = require('../../integrations/runtime-bridges/openclaw/runtimeEvidence');
 const { getAllEntries } = require('./clusterScheduleService');
 
@@ -89,7 +90,8 @@ function createAutomationsService({operations, readCron = () => collectOpenClawC
         name: text(mirror.name, 120), description: 'Ancienne projection conservée pour référence. Absente du catalogue natif au dernier rapprochement.',
         enabled: false, state: 'archived', archived: true, kind: 'archive', schedule: {}, source: {}});
     }
-    return {...native, available: sources.some(source => source.available), operationsAvailable,
+    const {patchHosts, ...snapshot} = native;
+    return {...snapshot, patchCoverage: patchCoverage(patchHosts, operationsAvailable, now()), available: sources.some(source => source.available), operationsAvailable,
       contract: 'agentx.automations/v1', sources, jobs, history: native.history || [], historyTotal: native.historyTotal || 0,
       inventory: {rows: [], unavailable: [], ...native.inventory}, supervisor: native.supervisor || {},
       observedAt: new Date(now()).toISOString(), archiveAvailable: results[3].status === 'fulfilled'};

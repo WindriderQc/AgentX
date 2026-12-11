@@ -97,13 +97,14 @@ def test_buffered_engine_synthesizes_sentences_without_fragmenting_voxcpm(monkey
         calls.append(text)
         yield np.ones(40, dtype=np.float32), 24000, 2
     monkeypatch.setattr(provider, "stream", chunks)
+    text = "Le modèle B2.7 pèse 12.5 kg. Voici la suite."
     async def run(engine):
-        return [line async for line in transport.pcm_events("Bonjour. Voici la suite.", {"provider": engine, "voice": "fixture", "language": "fr"})]
+        return [line async for line in transport.pcm_events(text, {"provider": engine, "voice": "fixture", "language": "fr"})]
     asyncio.run(run("kokoro"))
-    assert calls == ["Bonjour.", "Voici la suite."]
+    assert calls == ["Le modèle B2.7 pèse 12.5 kg.", "Voici la suite."]
     calls.clear()
     asyncio.run(run("voxcpm"))
-    assert calls == ["Bonjour. Voici la suite."]
+    assert calls == [text]
 
 
 def test_cloned_voice_shows_its_configured_name(monkeypatch):

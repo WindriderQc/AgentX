@@ -25,6 +25,7 @@ const {
   normalizeModelName: canonicalNormalize,
   modelsMatch
 } = require('../helpers/modelNameNormalization');
+const { validDraftNumPredict, draftPredictOptions } = require('../../../shared/ollamaDraftOptions');
 const { isEmbeddingModelName } = require('../../../shared/embeddingModels');
 const { gpuResidency, placementMatches, expectedStatus } = require('../../../shared/gpuResidency');
 const { hostResidency } = require('../helpers/hostResidency');
@@ -54,7 +55,8 @@ function getPinnedEntries(pref) {
       keepAlive: entry.keepAlive ?? -1,
       contextSize: entry.contextSize ?? 0,
       autoRestore: entry.autoRestore !== false,
-      ...(entry.numThread > 0 ? { numThread: entry.numThread } : {})
+      ...(entry.numThread > 0 ? { numThread: entry.numThread } : {}),
+      ...(validDraftNumPredict(entry.draftNumPredict) && { draftNumPredict: entry.draftNumPredict })
     }));
   }
   // Legacy fallback — pref was fetched as .lean() so stray keys are visible
@@ -122,14 +124,15 @@ function resolvePinnedRuntimeOptions(pref, model, callerOptions = {}, callerKeep
     if (options.num_thread == null && positiveInteger(pinnedEntry.numThread)) {
       options.num_thread = positiveInteger(pinnedEntry.numThread);
     }
+    if (options.draft_num_predict == null) Object.assign(options, draftPredictOptions(pinnedEntry));
   }
 
   return { options, keepAlive, numCtxSource, pinnedEntry };
 }
 
 // Ollama warm request for a pin: generate (or embeddings) with the pin's
-// keep-alive, context and CPU thread count.
-function buildWarmPayload(model, { keepAlive = -1, contextSize = 0, numThread = 0 } = {}) {
+// keep-alive, context and runner options.
+function buildWarmPayload(model, { keepAlive = -1, contextSize = 0, numThread = 0, draftNumPredict } = {}) {
   if (isEmbeddingModelName(model)) {
     // keep_alive passes through for embeddings too, including -1 (pin
     // forever); a positive-only guard let embedding pins expire on Ollama's
@@ -142,7 +145,7 @@ function buildWarmPayload(model, { keepAlive = -1, contextSize = 0, numThread = 
     return payload;
   }
   // keepAlive null sends none, so Ollama applies its own default; 0 would unload right after the warm-up.
-  const payload = withContextRefusal({ model, prompt: 'warmup', stream: false, ...(keepAlive === null ? {} : { keep_alive: keepAlive }), options: { num_predict: 1 } });
+  const payload = withContextRefusal({ model, prompt: 'warmup', stream: false, ...(keepAlive === null ? {} : { keep_alive: keepAlive }), options: { num_predict: 1, ...draftPredictOptions({ draftNumPredict }) } });
   if (contextSize > 0) payload.options.num_ctx = contextSize;
   if (positiveInteger(numThread)) payload.options.num_thread = positiveInteger(numThread);
   return payload;
@@ -327,6 +330,7 @@ module.exports = {
   getPrimaryPinnedModel,
   resolvePinnedRuntimeOptions,
   buildWarmPayload,
+  draftPredictOptions,
   positiveInteger,
   readLoadedContextLength,
   readLoadedExpiresAtMs,

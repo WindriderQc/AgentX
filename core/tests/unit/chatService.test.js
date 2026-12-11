@@ -41,6 +41,7 @@ jest.mock('../../models/PromptConfig', () => ({
     find: jest.fn()
 }));
 
+jest.mock('../../src/services/modelGenerationControls', () => ({ getModelGenerationControls: jest.fn(async () => ({ thinkingLevels: ['low'] })) }));
 jest.mock('../../src/helpers/userHelpers');
 jest.mock('../../src/helpers/ollamaResponseHandler');
 jest.mock('../../src/helpers/ollamaUtils');
@@ -223,6 +224,14 @@ describe('chatService', () => {
             expect(Conversation).toHaveBeenCalled(); // New conversation created
         });
 
+        it('returns and saves the thinking setting sent for this turn', async () => {
+            const result = await handleChatRequest({ userId: 'user123', model: 'fixture', message: 'Review.', thinkingMode: 'low' });
+            expect(buildOllamaPayload.mock.calls[0][0].think).toBe('low');
+            expect(result.thinkingPolicy).toMatchObject({ think: 'low', source: 'explicit' });
+            const conversation = Conversation.mock.results.at(-1).value;
+            expect(conversation.messages.at(-1).metadata.thinkingPolicy).toEqual(result.thinkingPolicy);
+        });
+
         it('honors disabled profile, history and RAG while retaining the saved transcript', async () => {
             const oldEnv = process.env.RAG_ENABLED; process.env.RAG_ENABLED = 'true';
             const previous = [{ role: 'user', content: 'Synthetic previous question' }, { role: 'assistant', content: 'Synthetic previous reply' }];
@@ -329,7 +338,7 @@ describe('chatService', () => {
                 pinnedModels: [{
                     model: 'ax/gemma4:31b-it-qat',
                     keepAlive: -1,
-                    contextSize: 49152,
+                    contextSize: 49152, draftNumPredict: 3,
                     autoRestore: true
                 }]
             });
@@ -343,7 +352,7 @@ describe('chatService', () => {
 
             expect(buildOllamaPayload).toHaveBeenCalledWith(expect.objectContaining({
                 model: 'ax/gemma4:31b-it-qat',
-                options: expect.objectContaining({ num_ctx: 49152, keep_alive: -1 })
+                options: expect.objectContaining({ num_ctx: 49152, keep_alive: -1, draft_num_predict: 3 })
             }));
             expect(result.numCtx).toBe(49152);
             expect(result.stats.meta.numCtx).toBe(49152);

@@ -31,6 +31,7 @@ describe('allowedForFamilyDevice', () => {
 
   test('keeps family pages, their APIs and static assets', () => {
     expect(allowed('GET', '/panel')).toBe(true);
+    expect(allowed('GET', '/panel/shopping')).toBe(true);
     expect(allowed('GET', '/kids/sounds')).toBe(true);
     expect(allowed('GET', '/voice-lab', { scope: 'family' })).toBe(true);
     expect(allowed('POST', '/api/voice-personas/family/sessions')).toBe(true);
