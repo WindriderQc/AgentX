@@ -1187,6 +1187,28 @@ turn of the conversation (nothing recorded, spoken or shown), never runs once
 someone has spoken, ends after 60 s at most, and a failure is only a warning.
 Any other call to the same model before the first turn takes the cache back.
 
+With `HOUSEHOLD_FAMILY_PROMPT_PRIME=true` (off by default), a full Family voice
+reply on Core inference prepares its follow-up while it is spoken. The final
+message of a turn carries the context selected for it and the history keeps
+only the request, so the next prompt changes where that message began; a model
+that resumes its prompt cache only near the end of the previous prompt then
+reads everything again before the first word of every follow-up, and the turn's
+inference record reads `reread`. Once the reply is written, Core sends the
+model the beginning the next turn will have (the same system message, tools and
+reference, the history, then this request and its reply) and asks for one
+token, which it discards. That request is recorded with the caller
+`agentx-household/prompt-prime/<pack>`; the first one of a conversation reads
+its whole prompt (`reread`), the next ones and each follow-up are `warm` with a
+short prompt read. It is not a turn (nothing recorded, spoken or shown, no tool can run). It goes to
+the host, model and context size that answered the turn, only while that host
+is idle and without retry, so it loads no model and waits in front of nobody; a
+relayed reply, a written turn, an attachment or a temporary conversation
+prepares nothing. A Household reply that arrives while a preparation runs lets
+it finish; one still running 5 s after it began is cancelled, and every
+preparation ends after 20 s at most. The follow-up reads again from the first
+difference when the weather bulletin, the offered tools or the history window
+changed in between, or when another call to the same model came first.
+
 Live voice transcribes through VoiX. `HOUSEHOLD_BROWSER_STT_FALLBACK` optionally
 lets Super Dad (`personal`) or both spaces (`true`) fall back to the browser's own
 speech recognition when VoiX is unreachable (transcription 502/503/504, a network
@@ -2617,7 +2639,7 @@ holds); `reusableChars` the longest prefix identical to any of the eight (what
 it could have offered); `chars` the whole prompt. A prompt is compared in
 segments: the leading system message split at `## ` lines, the tools, then each
 message, or for `/api/generate` the system text and the prompt's paragraphs.
-`verdict` is `warm` (nothing lost), `interleaved` (other requests came between
+`verdict` is `warm` (nothing lost), `reread` (see below), `interleaved` (other requests came between
 this call and the earlier one it continues: `interleaved` counts them and
 `interleavedBy` names up to three by admission `kind`, `consumerContract` and
 `taskType`), `reload` (`loadMs` of at least one second: the model was loaded
@@ -2628,10 +2650,22 @@ again and its cache with it), `cold` (no recent request shares a prefix) or
 evaluated, so it never exceeds the call's own prefill. It assumes one cache
 slot, which is how the `qwen35` family runs; on a model with several slots
 Ollama may still hold the earlier prefix, and the row's small `promptEvalMs`
-then keeps the estimate small. Calls that reach Ollama without Core (another
-client on the host) are not seen: the miss they cause reads `warm` with a high
-`promptEvalMs`, or `reload`. The hashes stay in Core's memory; the row holds
+then keeps the estimate small. The hashes stay in Core's memory; the row holds
 counts and labels only.
+
+The comparison says what the cache could hold, not what Ollama did with it. A
+model can resume its cache only when the prompt changes near its end, and a
+call that reaches Ollama without Core (another client on the host) is not
+seen. A call that would be `warm` is therefore checked against its own
+`promptEvalMs`. Core learns how fast each host and model reads a prompt, in
+milliseconds per character, from its last five calls that had nothing to reuse
+(`cold` or `reload`, prompts of 2,000 characters or more). When the prefill
+is past the midpoint between the time expected for the new part alone and the
+time expected for the whole prompt, the verdict is `reread`: `lostChars` is
+the whole shared prefix and `lostPrefillMs` its share of `promptEvalMs`.
+The check is skipped, and the verdict stays `warm`, while Core has seen no
+whole-prompt read on that host and model since it started, for a prompt under
+2,000 characters, or when less than a quarter of it is shared.
 
 `GET /api/analytics/inference/prompt-cache` adds these rows up per group: the
 calls under each verdict, `lostChars`, `lostPrefillMs` against the

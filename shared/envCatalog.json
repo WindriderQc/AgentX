@@ -1805,6 +1805,16 @@
       "secret": false,
       "description": "true attaches a dated, prepared weather excerpt to eligible local AgentX Family turns with the source_read grant. With the grant alone the model can request a source without a weather preload."
     },
+    "HOUSEHOLD_FAMILY_PROMPT_PRIME": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": "false",
+      "category": "household",
+      "secret": false,
+      "description": "true prepares the follow-up of a full Family voice reply on Core inference while it is spoken: one unrecorded request for one discarded token, sent to the model that answered and only while its host is idle, so the next turn only appends to a cached prompt. false: a model that resumes its prompt cache only near the end of the previous prompt reads the whole prompt again on each follow-up."
+    },
     "HOUSEHOLD_FAMILY_PUBLIC_PICTURES_JSON": {
       "services": [
         "core"

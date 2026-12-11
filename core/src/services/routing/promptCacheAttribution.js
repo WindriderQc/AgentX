@@ -22,6 +22,14 @@
  * `reload` when `loadMs` shows the model was loaded again (its cache with it),
  * `interleaved`, `warm`, `cold` (nothing earlier to reuse) or `untracked`
  * (Core has seen no earlier request to this host and model since it started).
+ *
+ * The comparison says what the cache could hold, not what Ollama did with it.
+ * Some models resume their cache only when the prompt changes near its end,
+ * and a client that reaches Ollama without Core is not seen. So a call that
+ * would be `warm` is checked against its own prefill time: Core learns how
+ * fast each host and model reads a prompt from the calls that had nothing to
+ * reuse (`cold`, `reload`), and a prefill as long as reading the whole
+ * prompt again is recorded as `reread`, with the whole shared prefix lost.
  */
 
 const crypto = require('crypto');
@@ -32,7 +40,13 @@ const MAX_INTERLEAVERS = 3;
 // A resident model answers with a load_duration of tens of milliseconds;
 // loading one again takes seconds.
 const RELOAD_LOAD_MS = 1000;
-const VERDICTS = Object.freeze(['warm', 'interleaved', 'reload', 'cold', 'untracked']);
+const VERDICTS = Object.freeze(['warm', 'reread', 'interleaved', 'reload', 'cold', 'untracked']);
+// Reading speed is learned from the last few whole-prompt reads of a target.
+// Shorter prompts and smaller shared parts leave too little between a reused
+// and a repeated read to tell them apart.
+const READ_SAMPLES = 5;
+const READ_MIN_CHARS = 2000;
+const REREAD_MIN_SHARED = 0.25;
 const LABEL_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
 
 function digest(text) {
@@ -111,7 +125,25 @@ const sameLabels = (a, b) => a.kind === b.kind && a.consumerContract === b.consu
  */
 function createPromptCacheTracker({ maxTargets = DEFAULT_MAX_TARGETS, history = DEFAULT_HISTORY, now = Date.now } = {}) {
   const recentByTarget = new Map();
+  const readsByTarget = new Map(); // target -> milliseconds per character of its last whole-prompt reads
   return {
+    /** A call that had nothing to reuse read its whole prompt: remember how fast. */
+    learnRead(target, chars, promptEvalMs) {
+      if (typeof target !== 'string' || !(chars >= READ_MIN_CHARS) || !(promptEvalMs > 0)) return;
+      const samples = readsByTarget.get(target) || [];
+      samples.push(promptEvalMs / chars);
+      while (samples.length > READ_SAMPLES) samples.shift();
+      readsByTarget.delete(target);
+      readsByTarget.set(target, samples);
+      while (readsByTarget.size > maxTargets) readsByTarget.delete(readsByTarget.keys().next().value);
+    },
+    /** Median milliseconds per character of a whole-prompt read there, or null before the first one. */
+    readMsPerChar(target) {
+      const samples = readsByTarget.get(target);
+      if (!samples?.length) return null;
+      const sorted = [...samples].sort((a, b) => a - b);
+      return sorted[Math.floor((sorted.length - 1) / 2)];
+    },
     observe({ hostUrl, model, payload, labels }) {
       try {
         const segments = promptSegments(payload);
@@ -122,7 +154,7 @@ function createPromptCacheTracker({ maxTargets = DEFAULT_MAX_TARGETS, history = 
         const at = now();
         const caller = callerLabels(labels);
         const chars = segments.reduce((sum, item) => sum + item.chars, 0);
-        let observation = { tracked: false, chars, sharedChars: 0, reusableChars: 0 };
+        let observation = { tracked: false, target: key, chars, sharedChars: 0, reusableChars: 0 };
         if (recent.length > 0) {
           const previous = recent[recent.length - 1];
           const sharedChars = sharedPrefixChars(previous.segments, segments);
@@ -141,6 +173,7 @@ function createPromptCacheTracker({ maxTargets = DEFAULT_MAX_TARGETS, history = 
           }
           observation = {
             tracked: true,
+            target: key,
             chars,
             sharedChars,
             reusableChars,
@@ -159,7 +192,7 @@ function createPromptCacheTracker({ maxTargets = DEFAULT_MAX_TARGETS, history = 
         return null; // Telemetry never fails an inference.
       }
     },
-    clear() { recentByTarget.clear(); },
+    clear() { recentByTarget.clear(); readsByTarget.clear(); },
   };
 }
 
@@ -178,24 +211,38 @@ function ms(value) {
 }
 
 /**
+ * Whether a prefill that should have reused `shared` characters took as long
+ * as reading all `chars` again: past the midpoint between the two expected
+ * times at this target's learned reading speed. Unknown speed says no.
+ */
+function readWholePromptAgain(tracker, target, { chars, shared, prefill }) {
+  if (prefill == null || chars < READ_MIN_CHARS || shared < chars * REREAD_MIN_SHARED) return false;
+  const msPerChar = tracker.readMsPerChar(target);
+  if (msPerChar == null) return false;
+  return prefill >= msPerChar * (chars - shared / 2);
+}
+
+/**
  * The row's `promptCache`: the dispatch observation with its verdict, the
  * characters of reusable prefix lost and the prefill time they cost. That time
  * is `promptEvalMs` prorated over the characters Ollama evaluated, so it never
  * exceeds the call's own prefill.
  */
-function promptCacheVerdict(observation, { loadMs, promptEvalMs } = {}) {
+function promptCacheVerdict(observation, { loadMs, promptEvalMs } = {}, tracker = defaultTracker) {
   if (!observation || typeof observation !== 'object') return null;
   const chars = count(observation.chars) ?? 0;
   const shared = Math.min(count(observation.sharedChars) ?? 0, chars);
   const reusable = Math.max(Math.min(count(observation.reusableChars) ?? 0, chars), shared);
+  const prefill = ms(promptEvalMs);
   let verdict = 'warm';
   let lostChars = 0;
   if (observation.tracked !== true) verdict = 'untracked';
   else if (reusable === 0) verdict = 'cold';
   else if (ms(loadMs) != null && loadMs >= RELOAD_LOAD_MS) { verdict = 'reload'; lostChars = reusable; }
   else if (reusable > shared) { verdict = 'interleaved'; lostChars = reusable - shared; }
-  const evaluated = chars - (verdict === 'reload' ? 0 : shared);
-  const prefill = ms(promptEvalMs);
+  else if (readWholePromptAgain(tracker, observation.target, { chars, shared, prefill })) { verdict = 'reread'; lostChars = shared; }
+  if (verdict === 'cold' || verdict === 'reload') tracker.learnRead(observation.target, chars, prefill);
+  const evaluated = chars - (verdict === 'reload' || verdict === 'reread' ? 0 : shared);
   return {
     verdict,
     chars,

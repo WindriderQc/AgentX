@@ -18,6 +18,7 @@ const TOP_INTERLEAVERS = 5;
 
 const VERDICT_DESCRIPTIONS = Object.freeze({
   warm: 'The request just before left this call its longest reusable prefix.',
+  reread: 'The request just before left this call a reusable prefix, yet its prefill took as long as reading the whole prompt again: the model did not resume its cache there, or a client Core does not see used the model in between.',
   interleaved: 'Another request reached the model between this call and the earlier one it continues, so part of its reusable prefix was evaluated again.',
   reload: 'The model was loaded again (loadMs of at least one second), so its whole reusable prefix was evaluated again.',
   cold: 'No recent request to this host and model shares a prefix with this call; nothing was reusable.',
