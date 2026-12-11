@@ -5,7 +5,7 @@ const personaCatalog = require('./persona-catalog');
 const { agentForPersona } = require('./persona-selection');
 const { createNestorClient } = require('./personal-continuity');
 const { createAgentClient, agentIdFor } = require('./conversation-agent');
-const { browserSpeechFallback, configuredOpenClaw, configuredHermes, conversationBackend, familyConversationBackend, createConversationExecutor } = require('./conversation-executor');
+const { browserSpeechFallback, configuredOpenClaw, configuredHermes, configuredOpenCode, conversationBackend, familyConversationBackend, createConversationExecutor } = require('./conversation-executor');
 const llmx = require('./llmx-conversation');
 const { visual: normalizeVisual, selections: voiceSelections } = require('./public/persona-presentation');
 const path = require('path');
@@ -289,7 +289,7 @@ function register(api) {
         localSpokenDialogue: Boolean(conversationEnv.HOUSEHOLD_SPOKEN_HOST && conversationEnv.HOUSEHOLD_THINKER_HOST),
         protectedSourcesLocalOnly: localOnly, nativeExplicitInputOnly: nativeInputOnly('hermes', conversationEnv),
         defaultBackend: conversationBackend(localOnly ? null : conversationEnv.HOUSEHOLD_PERSONAL_CONVERSATION_BACKEND, conversationEnv),
-        openclawConfigured: configuredOpenClaw(conversationEnv), hermesConfigured: configuredHermes(conversationEnv),
+        openclawConfigured: configuredOpenClaw(conversationEnv), hermesConfigured: configuredHermes(conversationEnv), opencodeConfigured: configuredOpenCode(conversationEnv),
         browserSpeechFallback: browserSpeechFallback(conversationEnv) } });
     }
     catch (error) { return fail(res, error.statusCode || 503, error.message); }

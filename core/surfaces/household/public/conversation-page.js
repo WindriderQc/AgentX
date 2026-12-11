@@ -2,17 +2,17 @@
 window.ConversationEngines = {
   available(runtime, family) {
     if (runtime?.protectedSourcesLocalOnly) return ['agentx'];
-    return [runtime?.openclawConfigured !== false && 'openclaw', 'agentx', !family && runtime?.hermesConfigured === true && 'hermes'].filter(Boolean);
+    return [runtime?.openclawConfigured !== false && 'openclaw', 'agentx', !family && runtime?.hermesConfigured === true && 'hermes', !family && runtime?.opencodeConfigured === true && 'opencode'].filter(Boolean);
   },
   choose(runtime, family, preferred) {
     const available = this.available(runtime, family);
-    return [preferred, runtime?.defaultBackend, 'openclaw', 'agentx'].find(value => available.includes(value));
+    return [preferred, runtime?.defaultBackend, 'openclaw', 'agentx', 'opencode'].find(value => available.includes(value));
   },
   sourceNotice(runtime, backend) {
     return runtime?.nativeExplicitInputOnly && !runtime?.protectedSourcesLocalOnly && ['hermes', 'openclaw'].includes(backend)
       ? `Pour ses réponses, ${this.label(backend)} reçoit le texte saisi ou la transcription de votre voix et peut utiliser son propre historique. Les sources de Core restent locales.` : '';
   },
-  label(backend) { return ({ hermes: 'Hermes', openclaw: 'OpenClaw', agentx: 'AgentX / Ollama' })[backend] || 'Conversation engine'; },
+  label(backend) { return ({ hermes: 'Hermes', openclaw: 'OpenClaw', agentx: 'AgentX / Ollama', opencode: 'OpenCode' })[backend] || 'Conversation engine'; },
   toolStatus(evidence) {
     const receipts = evidence?.receipts || [];
     if (evidence?.status === 'not_run') return 'Message automatique · aucun modèle ni outil n’a rédigé cet avis.';
@@ -74,7 +74,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       <div class="ss-group" id="conversationWho" aria-labelledby="ssWho"${family ? ' hidden' : ''}><h2 id="ssWho" class="ss-title">Who answers <small>set when a conversation starts</small></h2>
         <div id="conversationLocked" class="ss-lock" role="status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><span id="conversationLockedText"></span><button id="conversationLockedNew" class="ss-link" type="button">New conversation</button></div>
         <div class="ss-fields">
-          <label class="ss-field">Engine<select id="conversationBackend" aria-describedby="conversationNativeSourceNotice"><option value="openclaw" ${runtime?.openclawConfigured === false || runtime?.protectedSourcesLocalOnly ? 'disabled' : ''}>OpenClaw</option><option value="agentx">AgentX / Ollama</option>${!family && runtime?.hermesConfigured === true ? `<option value="hermes"${runtime?.protectedSourcesLocalOnly ? ' disabled' : ''}>Hermes</option>` : ''}</select></label>
+          <label class="ss-field">Engine<select id="conversationBackend" aria-describedby="conversationNativeSourceNotice"><option value="openclaw" ${runtime?.openclawConfigured === false || runtime?.protectedSourcesLocalOnly ? 'disabled' : ''}>OpenClaw</option><option value="agentx">AgentX / Ollama</option>${!family && runtime?.hermesConfigured === true ? `<option value="hermes"${runtime?.protectedSourcesLocalOnly ? ' disabled' : ''}>Hermes</option>` : ''}${!family && runtime?.opencodeConfigured === true ? `<option value="opencode"${runtime?.protectedSourcesLocalOnly ? ' disabled' : ''}>OpenCode</option>` : ''}</select></label>
           <label class="ss-field" id="conversationNativeAgent">Member<select id="conversationAgent">${agents.map(agent => `<option value="${esc(agent.id)}" ${agent.id === 'main' ? 'selected' : ''}>${esc(agent.name)}</option>`).join('')}</select></label>
           <label class="ss-field" id="conversationPersonaField">Style<select id="conversationPersona">${personas.map(p => `<option value="${esc(p.id)}" ${p.id === 'nestor' ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
         </div>

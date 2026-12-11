@@ -228,4 +228,4 @@ function runTurn({ agentClient, hermesClient, opencodeClient, inference, consume
   };
 }
 
-module.exports = { browserSpeechFallback, configuredOpenClaw, configuredHermes, conversationBackend, familyConversationBackend, voiceTask, createConversationExecutor };
+module.exports = { browserSpeechFallback, configuredOpenClaw, configuredHermes, configuredOpenCode, conversationBackend, familyConversationBackend, voiceTask, createConversationExecutor };
