@@ -539,6 +539,7 @@ async function buildRouterConfigPayload(options = {}) {
             resetBehavior: 'delete_app_override'
         },
         taskModels: getEffectiveTaskModels(),
+        backgroundLookupGuardVersion: require('./routing/backgroundLookupGuard').VERSION,
         hosts: { ...HOSTS },
         taskMetadata: TASK_TYPE_METADATA,
         explainerSteps: ROUTING_EXPLAINER_STEPS,
