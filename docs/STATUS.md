@@ -591,10 +591,11 @@ Instance configuration, data and deployment receipts remain outside Git.
   `execution_config.early_stop_enabled: false` for complete prompt coverage.
   A scorer change re-opens only the grades it affects: the others are carried over to the new
   version, in the leaderboard and the coverage matrix alike.
-  Ranked rows share one quality cohort (judge, scorer version, generation settings) and compare only
-  results on prompts as the catalog holds them today: adding a prompt keeps
-  earlier results comparable, editing one takes only its results out, and
-  each row says which prompts it shares with the board and the leader. Each
+  The leaderboard shows all recorded test series in scope. Each series ranks its
+  models under the same recorded conditions. A model measured alone shows its
+  score. Results from separate batches accumulate within their quality cohort.
+  Adding a catalog prompt preserves existing prompt matches. Editing it reopens
+  only its measurements. Each row reports its prompt coverage within its series. Each
   result carries a qualification card. The Profiler shows runtime continuity and, after a
   profile, a pin context proposal that Core applies with a speed check and
   rollback. A manual pinned-context fit request uses Core's queue and native

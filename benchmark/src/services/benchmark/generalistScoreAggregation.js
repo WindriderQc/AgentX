@@ -23,6 +23,7 @@ const {
 const { calculateGeneralistScoreFromCategories } = require('./generalistScoreCalculator');
 const { judgeIdentityCounters, judgedRowExpression } = require('./qualificationCard');
 const { resultJudgeTargets } = require('./judgeQualificationContract');
+const { entryGroupId, entryKey } = require('./leaderboardPerformance');
 
 // Lazy-load to avoid circular deps at module init time
 let _scoringProfile;
@@ -90,7 +91,11 @@ async function getActiveCategoryWeights() {
     }
 }
 
-async function getCategoryDiagnosticsByModelCategory(successMatch, scoreFieldRef) {
+function scoreEntryKey({ model, host, cohort }, groupByCohort) {
+    return groupByCohort ? entryKey(model, host, cohort) : `${model}@@${host}`;
+}
+
+async function getCategoryDiagnosticsByModelCategory(successMatch, scoreFieldRef, groupByCohort) {
     const rows = await BenchmarkResult.aggregate([
         { $match: successMatch },
         {
@@ -102,8 +107,7 @@ async function getCategoryDiagnosticsByModelCategory(successMatch, scoreFieldRef
         {
             $group: {
                 _id: {
-                    model: '$model',
-                    host: '$host',
+                    ...entryGroupId(groupByCohort),
                     category: '$prompt_category',
                     prompt_name: '$prompt_name'
                 },
@@ -119,6 +123,7 @@ async function getCategoryDiagnosticsByModelCategory(successMatch, scoreFieldRef
                             _id: {
                                 model: '$_id.model',
                                 host: '$_id.host',
+                                cohort: '$_id.cohort',
                                 category: '$_id.category'
                             },
                             prompt_stddev: { $stdDevSamp: '$score' },
@@ -131,6 +136,7 @@ async function getCategoryDiagnosticsByModelCategory(successMatch, scoreFieldRef
                     {
                         $group: {
                             _id: {
+                                cohort: '$_id.cohort',
                                 category: '$_id.category',
                                 prompt_name: '$_id.prompt_name'
                             },
@@ -151,6 +157,7 @@ async function getCategoryDiagnosticsByModelCategory(successMatch, scoreFieldRef
                         $project: {
                             model: '$rows.model',
                             host: '$rows.host',
+                            cohort: '$_id.cohort',
                             category: '$_id.category',
                             residual: { $subtract: ['$rows.score', '$prompt_mean'] }
                         }
@@ -160,6 +167,7 @@ async function getCategoryDiagnosticsByModelCategory(successMatch, scoreFieldRef
                             _id: {
                                 model: '$model',
                                 host: '$host',
+                                cohort: '$cohort',
                                 category: '$category'
                             },
                             residual_stddev: { $stdDevPop: '$residual' },
@@ -174,7 +182,7 @@ async function getCategoryDiagnosticsByModelCategory(successMatch, scoreFieldRef
     const diagnostics = new Map();
     const result = rows[0] || {};
     for (const row of result.uncertainty || []) {
-        const key = `${row._id.model}@@${row._id.host}@@${normalizeCategoryKey(row._id.category)}`;
+        const key = `${scoreEntryKey(row._id, groupByCohort)}@@${normalizeCategoryKey(row._id.category)}`;
         diagnostics.set(key, {
             uncertainty_stddev: row.prompt_stddev ?? null,
             uncertainty_count: row.prompt_count || 0,
@@ -182,7 +190,7 @@ async function getCategoryDiagnosticsByModelCategory(successMatch, scoreFieldRef
         });
     }
     for (const row of result.residual || []) {
-        const key = `${row._id.model}@@${row._id.host}@@${normalizeCategoryKey(row._id.category)}`;
+        const key = `${scoreEntryKey(row._id, groupByCohort)}@@${normalizeCategoryKey(row._id.category)}`;
         diagnostics.set(key, {
             ...(diagnostics.get(key) || {}),
             residual_stddev: row.residual_stddev ?? null,
@@ -210,6 +218,7 @@ async function getCategoryScoresByModel(matchQuery = { success: true }, options 
     // Pass 'deterministic_score' or 'subjective_score' to slice the leaderboard
     // by which signal contributed.
     const scoreField = options.scoreField || 'quality_score';
+    const { groupByCohort = false } = options;
     const scoreFieldRef = '$' + scoreField;
     const baseMatch = { ...(matchQuery || {}) };
     delete baseMatch.success;
@@ -243,8 +252,7 @@ async function getCategoryScoresByModel(matchQuery = { success: true }, options 
             {
                 $group: {
                     _id: {
-                        model: '$model',
-                        host: '$host',
+                        ...entryGroupId(groupByCohort),
                         category: '$prompt_category'
                     },
                     avg_quality: {
@@ -292,22 +300,21 @@ async function getCategoryScoresByModel(matchQuery = { success: true }, options 
             {
                 $group: {
                     _id: {
-                        model: '$model',
-                        host: '$host',
+                        ...entryGroupId(groupByCohort),
                         category: '$prompt_category'
                     },
                     count: { $sum: 1 }
                 }
             }
         ], GENERALIST_AGGREGATION_OPTIONS),
-        getCategoryDiagnosticsByModelCategory(successMatch, scoreFieldRef)
+        getCategoryDiagnosticsByModelCategory(successMatch, scoreFieldRef, groupByCohort)
     ]);
 
     // Group by model/host
     const modelCategoryMap = new Map();
 
     for (const stat of categoryStats) {
-        const key = `${stat._id.model}@@${stat._id.host}`;
+        const key = scoreEntryKey(stat._id, groupByCohort);
         const category = normalizeCategoryKey(stat._id.category);
         if (!category || !Object.prototype.hasOwnProperty.call(GENERALIST_CATEGORY_WEIGHTS, category)) continue;
 
@@ -361,7 +368,7 @@ async function getCategoryScoresByModel(matchQuery = { success: true }, options 
     // one successful scored row. A model with only infra failures must not be
     // promoted onto the leaderboard.
     for (const att of infraAttempts) {
-        const key = `${att._id.model}@@${att._id.host}`;
+        const key = scoreEntryKey(att._id, groupByCohort);
         const category = normalizeCategoryKey(att._id.category);
         if (!category || !Object.prototype.hasOwnProperty.call(GENERALIST_CATEGORY_WEIGHTS, category)) continue;
         if (!modelCategoryMap.has(key)) continue; // infra-only model — stay off leaderboard
@@ -379,7 +386,7 @@ async function getCategoryScoresByModel(matchQuery = { success: true }, options 
  * Get empty response rates per model+host.
  * Returns Map of "model@@host" -> { emptyCount, totalCount, emptyRate }
  */
-async function getEmptyResponseRates(matchQuery = {}) {
+async function getEmptyResponseRates(matchQuery = {}, { groupByCohort = false } = {}) {
     const baseMatch = { ...(matchQuery || {}) };
     delete baseMatch.success;
 
@@ -395,7 +402,7 @@ async function getEmptyResponseRates(matchQuery = {}) {
         },
         {
             $group: {
-                _id: { model: '$model', host: '$host' },
+                _id: entryGroupId(groupByCohort),
                 total: { $sum: 1 },
                 empty: {
                     $sum: {
@@ -408,7 +415,7 @@ async function getEmptyResponseRates(matchQuery = {}) {
 
     const rates = new Map();
     for (const s of stats) {
-        const key = `${s._id.model}@@${s._id.host}`;
+        const key = scoreEntryKey(s._id, groupByCohort);
         rates.set(key, {
             emptyCount: s.empty,
             totalCount: s.total,
@@ -424,12 +431,12 @@ async function getEmptyResponseRates(matchQuery = {}) {
  * present in the same database, for example foundation L1 rows beside L4/L5
  * hard-suite rows.
  */
-async function getLeaderboardEntryStats(matchQuery = {}) {
+async function getLeaderboardEntryStats(matchQuery = {}, { groupByCohort = false } = {}) {
     const stats = await BenchmarkResult.aggregate([
         { $match: matchQuery || {} },
         {
             $group: {
-                _id: { model: '$model', host: '$host' },
+                _id: entryGroupId(groupByCohort),
                 totalRows: { $sum: 1 },
                 promptLevels: { $push: '$prompt_level' },
                 contexts: { $push: '$execution_settings.num_ctx' },
@@ -520,7 +527,7 @@ async function getLeaderboardEntryStats(matchQuery = {}) {
 
     const byEntry = new Map();
     for (const row of stats) {
-        const key = `${row._id.model}@@${row._id.host}`;
+        const key = scoreEntryKey(row._id, groupByCohort);
         const numericLevels = (row.promptLevels || [])
             .map(Number)
             .filter((level) => Number.isFinite(level));
@@ -597,7 +604,9 @@ async function calculateAllGeneralistScores(
         categoryWeights = GENERALIST_CATEGORY_WEIGHTS,
         scoreField = 'composite_score',
         difficultyPenaltyEnabled = true,
-        generalistProfileOverrides = null
+        generalistProfileOverrides = null,
+        groupByCohort = false,
+        categoryMap: preparedCategories = null
     } = {}
 ) {
     // Load profile generalist params (60s cached)
@@ -610,8 +619,8 @@ async function calculateAllGeneralistScores(
         : EMPTY_RESPONSE_FILTER_THRESHOLD;
 
     const [categoryMap, emptyRates] = await Promise.all([
-        getCategoryScoresByModel(matchQuery, { scoreField }),
-        getEmptyResponseRates(matchQuery)
+        preparedCategories ?? getCategoryScoresByModel(matchQuery, { scoreField, groupByCohort }),
+        getEmptyResponseRates(matchQuery, { groupByCohort })
     ]);
 
     const generalistScores = new Map();

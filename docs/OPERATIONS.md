@@ -2021,6 +2021,8 @@ campaigns persist each repetition and finalize supported, qualified or failed
 states; missing, stale or interrupted evidence cannot qualify an artifact. A
 single repository fixture attempt does not publish a tool qualification.
 
+### Paired artifact comparison
+
 `POST /api/benchmark/comparison/paired` compares two artifacts prompt by
 prompt, for example one model at Q8 on two GPUs and at Q4 on one. The body
 names two arms, `a` and `b`, each `{ batch_id, model, host? }`. It also takes an
@@ -2037,7 +2039,8 @@ default 2000; `seed`, default 1).
   A campaign freezes the complete candidate set, including each digest, runtime
   and effective context/output budget. Both arms in that campaign share its
   cohort; replacing a tag's installed artifact or changing its context creates
-  another cohort. Unrelated contender sets are reported as non-authoritative.
+  another cohort. For separate cohorts the comparison checks the saved judge
+  and generation settings and the effective requests on shared prompts.
 - **Overall and per category.** The response gives `B − A` in points (0–100)
   with a paired t interval and a seeded bootstrap interval; `significant` means
   the bootstrap interval excludes zero. `minimumDetectableDelta` is the smallest
@@ -2047,7 +2050,8 @@ default 2000; `seed`, default 1).
   prompt's score moves between repeats. The response also counts the prompts
   only one arm ran and those left out because they changed.
 - **Authority.** `comparability.authoritative` is false when any of these holds:
-  - the arms were scored in different quality cohorts or scorer versions;
+  - the scorer versions are incompatible or the saved evidence cannot establish
+    a common comparison contract;
   - a judge is one of the contenders (`self`), or shares their model family
     by name (`same_family`).
 
@@ -2056,6 +2060,8 @@ default 2000; `seed`, default 1).
 To know a model's run-to-run noise, compare two batches of the same artifact;
 the response says so (`sameArtifact`). `POST /api/benchmark/regression/compare`
 keeps comparing batches of the same model and host.
+
+### Output token budget
 
 Core's default output reserve is configurable with
 `AGENTX_DEFAULT_MAX_OUTPUT_TOKENS` (4,096 when unset). A resolved context window

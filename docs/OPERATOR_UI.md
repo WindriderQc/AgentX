@@ -350,6 +350,24 @@ host: when that host is busy the task waits. Every task routed to a CPU host
 stays there. The light tasks of the fallback ladder may still step down when
 their host is unavailable.
 
+## Benchmark leaderboard
+
+Open `/benchmark/leaderboard`. **All tested models** lists every model and
+host with recorded results in the selected scope. It orders entries by their
+most recent eligible score, links each score to its series, and shows the
+evidence for entries with no eligible score. The initial view includes
+archived models. The series below group runs by their recorded conditions. Ranks, coverage and ties belong to their series. A model
+tested alone has a measured score and an empty rank. Compatible batches in
+the same series contribute as their results arrive. A change of judge,
+scoring version or campaign contract can put a model in another series.
+
+The page reads `GET /api/benchmark/generalist-leaderboard?series=all`. The
+same endpoint without that option retains its single-cohort response.
+For a head-to-head across two different series, the
+[paired comparison](OPERATIONS.md#paired-artifact-comparison) reads the saved
+answers to the prompts the two models share. Its report identifies differences
+in settings and the evidence behind the verdict.
+
 ## Profiler
 
 Open Benchmark's `/profiler`. **Runtime continuity** appears above preparation
