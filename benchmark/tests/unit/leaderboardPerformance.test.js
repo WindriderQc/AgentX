@@ -14,10 +14,17 @@ jest.mock('../../config/logger', () => ({ info: jest.fn(), warn: jest.fn(), erro
 const BenchmarkResult = require('../../models/BenchmarkResult');
 const {
     attemptScope,
+    entryKey,
     getLeaderboardPerformanceSummary,
     majorMinor,
     scorerVersionsByEntry
 } = require('../../src/services/benchmark/leaderboardPerformance');
+
+const {
+    calculateAllGeneralistScores,
+    getCategoryScoresByModel,
+    getLeaderboardEntryStats
+} = require('../../src/services/benchmark/generalistScoreAggregation');
 
 let mongoServer;
 const HOST = 'http://host-a.example:11434';
@@ -172,4 +179,42 @@ describe('scorer version guard', () => {
         expect(majorMinor('2.15.1')).toBe('2.15');
         expect(majorMinor(null)).toBeNull();
     });
+});
+
+test('one model on one host keeps separate scores, uncertainty, exclusions and provenance for each series', async () => {
+    const first = { prompt_category: 'coding', prompt_level: 3, execution_settings: { num_ctx: 4096 } };
+    const second = { ...first, quality_cohort_fingerprint: 'cohort-b', scorer_version: '3.1.0',
+        execution_settings: { num_ctx: 8192 }, scoring_method: 'empty_response' };
+    await BenchmarkResult.collection.insertMany([
+        row({ ...first, prompt_name: 'prompt-1', quality_score: 2 }),
+        row({ ...first, prompt_name: 'prompt-2', quality_score: 8 }),
+        row({ ...first, model: 'peer', prompt_name: 'prompt-1', quality_score: 8 }),
+        row({ ...first, model: 'peer', prompt_name: 'prompt-2', quality_score: 8 }),
+        row({ ...second, prompt_name: 'prompt-1', quality_score: 0 }),
+        row({ ...second, prompt_name: 'prompt-2', quality_score: 0 }),
+        row({ ...second, prompt_category: 'math', success: false, infra_error: true })
+    ]);
+    const match = { host: HOST, success: true };
+    const options = { groupByCohort: true, scoreField: 'quality_score' };
+    const [categoryMap, stats, versions] = await Promise.all([
+        getCategoryScoresByModel(match, options), getLeaderboardEntryStats(match, options),
+        scorerVersionsByEntry(match, options)
+    ]);
+    const keyA = entryKey('model-x', HOST, COHORT);
+    const keyB = entryKey('model-x', HOST, 'cohort-b');
+    expect(categoryMap.get(keyA).coding).toMatchObject({ avg: 5, count: 2, repeat_count: 2,
+        uncertainty_count: 2, consistency_basis: 'prompt_residual', residual_count: 2 });
+    expect(categoryMap.get(keyA)).not.toHaveProperty('math');
+    expect(categoryMap.get(keyB)).toMatchObject({
+        coding: { avg: 0, count: 2, repeat_count: 2, uncertainty_count: 2, consistency_basis: 'none' },
+        math: { attempted: true, count: 0 }
+    });
+
+    const scores = await calculateAllGeneralistScores(match, { ...options, categoryMap, categoryWeights: { coding: 1 } });
+    expect(scores.get(keyA)).toMatchObject({ filtered: false, emptyRate: 0, weightedSum: 50 });
+    expect(scores.get(keyB)).toMatchObject({ filtered: true, emptyRate: 100 });
+    expect(stats.get(keyA)).toMatchObject({ totalRows: 2, contextCounts: { 4096: 2 }, qualityCohortFingerprint: COHORT });
+    expect(stats.get(keyB)).toMatchObject({ totalRows: 2, contextCounts: { 8192: 2 }, qualityCohortFingerprint: 'cohort-b' });
+    expect(versions.get(keyA)).toEqual({ counts: { '2.15.0': 2 }, mixed: false });
+    expect(versions.get(keyB)).toEqual({ counts: { '3.1.0': 2 }, mixed: false });
 });

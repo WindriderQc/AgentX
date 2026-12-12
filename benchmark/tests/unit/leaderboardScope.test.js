@@ -11,7 +11,7 @@ jest.mock('../../src/services/benchmark/efficiencyMap', () => ({}));
 jest.mock('../../src/helpers/ollamaHostConfig', () => ({ getConfiguredHosts: () => [] }));
 jest.mock('../../src/services/benchmark/modelAvailability', () => ({
   getCurrentHostModelSnapshot: async () => ({}),
-  isModelAvailableForRow: () => true,
+  isModelAvailableForRow: ({ model }) => model !== 'unavailable',
   serializeHostModelSnapshot: () => ({})
 }));
 jest.mock('../../src/services/benchmark/scoringProfile', () => ({ getScoringProfile: async () => ({}) }));
@@ -88,4 +88,94 @@ test('local-only legacy evidence without a cohort remains unranked', async () =>
   expect(result.comparison.comparableCount).toBe(0);
   expect(result.groups[0]).toMatchObject({ comparable: false, rank: null });
   expect(result.comparison.rule).not.toContain('pooled');
+});
+
+test('all series reuse the original score within each cohort and keep single measurements unranked', async () => {
+  const recent = new Date('2026-11-02');
+  await BenchmarkResult.collection.insertMany([
+    row({ quality_score: 4 }), row({ model: 'model-b', quality_score: 7 }),
+    row({ quality_cohort_fingerprint: 'new', quality_score: 10, tokens_per_sec: 91, timestamp: recent }),
+    row({ quality_cohort_fingerprint: 'new', quality_score: null, success: false, timestamp: recent }),
+    row({ quality_cohort_fingerprint: 'new', prompt_fingerprint: 'edited', quality_score: 3, timestamp: recent }),
+    row({ quality_cohort_fingerprint: null, quality_score: 10 })
+  ]);
+  const options = { axis: 'quality', includeCloud: false };
+  const previous = await service.getGeneralistLeaderboard(options);
+  const { series } = await service.getGeneralistLeaderboard({ ...options, series: 'all' });
+  expect(series).toHaveLength(3);
+  expect(series[0]).toMatchObject({ qualityCohortFingerprint: 'new', latestTimestamp: recent.toISOString(),
+    comparison: { singleContender: true, comparableCount: 1, promptSet: { boardPrompts: 1, perPrompt: true } } });
+  expect(series[0].groups[0]).toMatchObject({ model: 'model-a', comparable: true, rank: null, headline: {
+    totalTests: 1, weightedSum: 100, promptCoverage: { covered: 1 }, performance: { rows: 1, tokensPerSecTotal: { mean: 91 } },
+    attempts: { attempts: 2 } }, history: [{ promptContentStale: true, generalistScore: null }] });
+  const shared = series.find(item => item.qualityCohortFingerprint === 'common');
+  expect(shared.comparison).toMatchObject({ singleContender: false, comparableCount: 2, authoritativeCount: 0 });
+  expect(shared.groups.map(g => [g.model, g.rank, g.headline.generalistScore])).toEqual(
+    previous.groups.filter(g => g.comparable).map(g => [g.model, g.rank, g.headline.generalistScore]));
+  expect(shared.groups[1].headline.promptCoverage).toMatchObject({ covered: 1, sharedWithLeader: 1 });
+  expect(series.find(item => !item.qualityCohortFingerprint).groups[0]).toMatchObject({
+    rank: null, comparable: false, headline: { generalistScore: null, totalTests: 1 }
+  });
+});
+
+test('all series honor the filtered view and distinguish catalog-wide legacy cohorts from stale prompts', async () => {
+  await BenchmarkResult.collection.insertMany([
+    row({ quality_cohort_fingerprint: 'legacy-catalog', prompt_fingerprint: null, prompt_level: 5 }),
+    row({ quality_cohort_fingerprint: 'stale', prompt_fingerprint: 'no-longer-catalogued', prompt_level: 5 }),
+    row({ quality_cohort_fingerprint: 'foundation-only' }),
+    row({ quality_cohort_fingerprint: 'cloud', prompt_level: 5, execution_target: { tier: 'paid_cloud' } })
+  ]);
+  const options = { series: 'all', axis: 'quality', includeCloud: false, challengeScope: 'advanced' };
+  const { series } = await service.getGeneralistLeaderboard(options);
+  expect(series.map(item => item.qualityCohortFingerprint).sort()).toEqual(['legacy-catalog', 'stale']);
+  expect(series.find(item => item.qualityCohortFingerprint === 'legacy-catalog')).toMatchObject({
+    comparison: { singleContender: true, promptSet: { perPrompt: false } },
+    groups: [{ rank: null, comparable: true, headline: { weightedSum: 80 } }]
+  });
+  expect(series.find(item => item.qualityCohortFingerprint === 'stale')).toMatchObject({
+    comparison: { comparableCount: 0 }, groups: [{ rank: null, comparable: false, headline: { promptContentStale: true } }]
+  });
+});
+
+test('all series preserve attempts without an axis score and do not duplicate scored entries', async () => {
+  const fixture = (model, extra) => row({ model, quality_score: null, composite_score: null, ...extra });
+  await BenchmarkResult.collection.insertMany([
+    fixture('scored', { quality_score: 8, deterministic_score: 6 }),
+    fixture('scored', { success: false, quality_score: 10, deterministic_score: 10 }),
+    fixture('failed', { success: false, infra_error: true, deterministic_score: 8, prompt_fingerprint: null }),
+    fixture('failed', { success: false, prompt_fingerprint: null }),
+    fixture('pending', { scoring_method: 'pending', quality_cohort_fingerprint: null }),
+    fixture('unavailable', { success: false }),
+    fixture('cloud-pending', { scoring_method: 'pending', execution_target: { tier: 'paid_cloud' } }),
+    fixture('excluded', { excluded_from_leaderboard: true, deterministic_score: 9 }),
+    fixture('other-axis', { quality_score: 9 }),
+    fixture('unscored', {}),
+    fixture('mixed', { success: false }),
+    fixture('mixed', { scoring_method: 'pending' }),
+    fixture('unknown-contract', { deterministic_score: 3, quality_cohort_fingerprint: null })
+  ]);
+  const options = { series: 'all', axis: 'deterministic', includeCloud: false };
+  const result = await service.getGeneralistLeaderboard(options);
+  const groups = new Map(result.series.flatMap(item => item.groups).map(group => [group.model, group]));
+  expect([...groups.keys()].sort()).toEqual(['scored', 'failed', 'pending', 'excluded', 'other-axis',
+    'unscored', 'mixed', 'unknown-contract', 'unavailable'].sort());
+  expect(groups.get('scored')).toMatchObject({ rank: null, comparable: true, history: [], headline: {
+    totalTests: 1, weightedSum: 60, attempts: { attempts: 2, executionFailures: 1 }
+  } });
+  for (const [model, filterReason, totalTests] of [
+    ['failed', 'failed_attempts', 2], ['pending', 'pending_score', 1], ['excluded', 'excluded_results', 1],
+    ['other-axis', 'axis_score_missing', 1], ['unscored', 'unscored_results', 1],
+    ['mixed', 'no_eligible_score', 2], ['unknown-contract', 'missing_quality_cohort', 1]
+  ]) {
+    expect(groups.get(model)).toMatchObject({ rank: null, comparable: false, history: [],
+      headline: { generalistScore: null, filterReason, totalTests, attempts: { attempts: totalTests } } });
+  }
+  expect(groups.get('mixed').headline.observationReasons).toEqual({ failed_attempts: 1, pending_score: 1 });
+  expect(groups.get('failed').headline.attempts).toMatchObject({ infraErrors: 1, executionFailures: 1 });
+  expect(result.includeUnavailableModels).toBe(true);
+  expect(groups.get('unavailable').headline.host_available).toBe(false);
+  const installed = await service.getGeneralistLeaderboard({ ...options, includeUnavailableModels: false });
+  expect(installed.series.flatMap(item => item.groups).some(g => g.model === 'unavailable')).toBe(false);
+  const original = await service.getGeneralistLeaderboard({ axis: 'deterministic', includeCloud: false });
+  expect(original.groups.some(group => group.model === 'pending')).toBe(false);
 });

@@ -53,24 +53,25 @@ export async function renderHero(container, dashboard, opts = {}) {
     const d = dashboard?.data || {};
     const overview = d.overview || {};
     const modelStats = Array.isArray(d.model_stats) ? d.model_stats : [];
-    const rankings = Array.isArray(opts.rankings) ? opts.rankings.filter(r => !r.filtered) : [];
+    const rankings = Array.isArray(opts.rankings) ? opts.rankings.filter(r => opts.useSeriesRows || !r.filtered) : [];
     const currentScope = opts.hostScope === 'current';
     const challengeScope = opts.challengeScope || 'all';
     const hosts = normalizeHosts(opts.hostsRes);
 
     // Derive counts from available dashboard data
-    const modelCount = currentScope && rankings.length
+    const useRows = opts.useSeriesRows || (currentScope && rankings.length);
+    const modelCount = useRows
         ? new Set(rankings.map(s => s.model)).size
         : new Set(modelStats.map(s => s.model)).size;
-    const resultCount = currentScope && rankings.length
+    const resultCount = useRows
         ? rankings.reduce((acc, s) => acc + (s.totalTests || 0), 0)
         : overview.total_tests ?? modelStats.reduce((acc, s) => acc + (s.total_tests || 0), 0);
     // Batch and prompt counts not in dashboard; use total_tests as proxy for results,
     // and quality_tests sum for scored results.
-    const scoredCount = currentScope && rankings.length
+    const scoredCount = useRows
         ? resultCount
         : modelStats.reduce((acc, s) => acc + (s.quality_tests || 0), 0);
-    const hostCount = currentScope
+    const hostCount = opts.useSeriesRows ? new Set(rankings.map(s => s.host).filter(Boolean)).size : currentScope
         ? new Set(rankings.map(s => s.host).filter(Boolean)).size || hosts.length
         : new Set(modelStats.map(s => s.host).filter(Boolean)).size;
     const scopeText = currentScope
@@ -92,10 +93,10 @@ export async function renderHero(container, dashboard, opts = {}) {
                     <p class="ax-head__sub">${subtitle}</p>
                 </div>
                 <div class="ax-head__actions r-hero-stats" id="hero-stats">
-                    ${statCard('fa-cubes', 'Models ranked', modelCount, 'Distinct models in the current view', 'var(--r-active)')}
+                    ${statCard('fa-cubes', 'Models measured', modelCount, 'Distinct models in the current view', 'var(--r-active)')}
                     ${statCard('fa-flask', 'Benchmark runs', resultCount.toLocaleString(), 'Total prompt executions recorded', 'var(--r-good)')}
-                    ${statCard('fa-gavel', 'Judge-scored', scoredCount.toLocaleString(), 'Runs graded by the judge model', 'var(--r-judge)')}
-                    ${statCard('fa-server', 'GPU hosts', hostCount, 'Machines these results were evaluated on', '#ffa726')}
+                    ${opts.useSeriesRows ? '' : statCard('fa-gavel', 'Judge-scored', scoredCount.toLocaleString(), 'Runs graded by the judge model', 'var(--r-judge)')}
+                    ${statCard('fa-server', 'Hosts', hostCount, 'Machines these results were evaluated on', '#ffa726')}
                 </div>
             </div>
             <div class="r-host-strip" id="host-strip">

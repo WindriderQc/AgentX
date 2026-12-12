@@ -16,12 +16,13 @@ export const fetchDashboard = (includeUnavailableModels = false, includeCloud = 
 // axis param ∈ {'composite' (default), 'deterministic', 'subjective'}.
 // Composite preserves the historical fetch shape; explicit axes opt into the
 // per-signal aggregation paths in src/services/benchmark/index.js.
-export const fetchGeneralistLeaderboard = (axis = 'composite', hostScope = 'current', challengeScope = 'advanced', includeUnavailableModels = false, includeCloud = true) => {
+export const fetchGeneralistLeaderboard = (axis = 'composite', hostScope = 'current', challengeScope = 'advanced', includeUnavailableModels = true, includeCloud = true) => {
     const params = new URLSearchParams();
+    params.set('series', 'all');
     if (axis && axis !== 'composite') params.set('axis', axis);
     if (hostScope) params.set('hostScope', hostScope);
     if (challengeScope) params.set('challengeScope', challengeScope);
-    if (includeUnavailableModels) params.set('includeUnavailableModels', '1');
+    params.set('includeUnavailableModels', includeUnavailableModels ? '1' : '0');
     params.set('includeCloud', includeCloud ? 'true' : 'false');
     const qs = params.toString();
     return apiFetch(`${BASE}/generalist-leaderboard${qs ? `?${qs}` : ''}`);

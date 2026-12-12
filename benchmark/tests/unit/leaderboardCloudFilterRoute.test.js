@@ -35,6 +35,15 @@ describe('leaderboard cloud filter route', () => {
     expect(mockGetGeneralistLeaderboard.mock.calls[0][0]).not.toHaveProperty('trustScope');
   });
 
+  test('requests every series only when explicitly selected', async () => {
+    await harness.request.get('/api/benchmark/generalist-leaderboard?series=all').expect(200);
+    expect(mockGetGeneralistLeaderboard.mock.calls[0][0]).toMatchObject({ series: 'all', includeUnavailableModels: true });
+    await harness.request.get('/api/benchmark/generalist-leaderboard').expect(200);
+    expect(mockGetGeneralistLeaderboard.mock.calls[1][0]).not.toHaveProperty('series');
+    await harness.request.get('/api/benchmark/generalist-leaderboard?series=all&includeUnavailableModels=false').expect(200);
+    expect(mockGetGeneralistLeaderboard.mock.calls[2][0]).toMatchObject({ series: 'all', includeUnavailableModels: false });
+  });
+
   test('passes includeCloud=false to server-side ranking and statistics', async () => {
     await harness.request.get('/api/benchmark/generalist-leaderboard?includeCloud=false').expect(200);
     expect(mockGetGeneralistLeaderboard).toHaveBeenCalledWith(expect.objectContaining({ includeCloud: false }));
