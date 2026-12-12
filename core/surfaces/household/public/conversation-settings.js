@@ -161,5 +161,17 @@
     const selected = window.AgentXVoiceSettings?.inputDevice('family');
     return grant?.state === 'granted' && !document.hidden && (!selected || selected === deviceId);
   }
-  window.ConversationSettings = { mount, voiceStatus, renderMicrophone, startVoiceOnArrival, watchVisibility, canReopenFamilyDevice };
+  function describeListening(el, wake, family) {
+    el('conversationListeningHint').textContent = wake.checked ? 'Say “Hey/Eille/Oh/Ah/Yo Nestor”, then speak naturally.' : 'Open conversation: speak freely while the mic is on.';
+    el('conversationWakeHint').textContent = wake.checked ? 'Say “Hey Nestor” to open listening until Pause.' : 'The microphone listens while it is on.';
+  }
+  // The closed Settings button still shows the modes in force.
+  function summary(el, backend, family, wake, language, open, privacyChoice, ocPicker) {
+    const parts = backend === 'opencode' ? ['OpenCode', ocPicker?.summary()].filter(Boolean) : family || backend === 'hermes' ? [] : [open.checked ? 'Abliterated' : 'Standard'];
+    parts.push(wake.checked ? 'Hey Nestor' : 'Open mic', language.value.toUpperCase());
+    if (!family && privacyChoice.snapshot().ephemeral) parts.push('Éphémère');
+    el('conversationSettingsSummary').textContent = parts.join(' · ');
+    el('conversationSettingsToggle').dataset.abliterated = String(!family && open.checked && backend !== 'hermes');
+  }
+  window.ConversationSettings = { summary, describeListening, mount, voiceStatus, renderMicrophone, startVoiceOnArrival, watchVisibility, canReopenFamilyDevice };
 }());

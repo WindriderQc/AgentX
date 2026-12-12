@@ -1937,6 +1937,36 @@
       "secret": false,
       "description": "Optional plant import folder relative to the read-only photos mount. Core lists bounded direct files without the Data index; parent import creates drafts and queues serial identification. Unset: import disabled."
     },
+    "HOUSEHOLD_OPENCODE_MODELS": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": null,
+      "category": "inference",
+      "secret": false,
+      "description": "Comma-separated native provider/model references for personal OpenCode conversations. The first entry is the new-thread default."
+    },
+    "HOUSEHOLD_OPENCODE_PASSWORD": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": null,
+      "category": "household",
+      "secret": true,
+      "description": "Server-side OpenCode credential for the personal conversation transport."
+    },
+    "HOUSEHOLD_OPENCODE_URL": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": null,
+      "category": "household",
+      "secret": false,
+      "description": "Private HTTP origin of the native OpenCode server serving personal conversations."
+    },
     "HOUSEHOLD_OWNER_UNLOCK_MINUTES": {
       "services": [
         "core"

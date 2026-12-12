@@ -271,6 +271,12 @@ function register(api) {
     interceptTranscript: (req, result) => ownerUnlock.intercept(req, result, { tokenHash: req.familyDevice?.tokenHash }) });
 
   personas.use(standardJsonParser);
+  personas.get('/private/opencode-models', async (_req, res) => {
+    res.set('Cache-Control', 'private, no-store');
+    if (!configuredOpenCode(conversationEnv) || protectedSourcesLocalOnly(conversationEnv)) return fail(res, 503, 'OpenCode indisponible.');
+    try { return envelope(res, await executeConversation.openCodeCatalog(AbortSignal.timeout(5000))); }
+    catch (error) { return fail(res, 503, error.message, 'OPENCODE_CATALOG_UNAVAILABLE'); }
+  });
   personas.get('/private/hermes-profile', async (_req, res) => {
     res.set('Cache-Control', 'no-store');
     try { return envelope(res, await executeConversation.personalModelProfile(AbortSignal.timeout(5000))); }
@@ -357,7 +363,8 @@ function register(api) {
         throw Object.assign(new Error('OpenCode is available only in personal conversations.'), { statusCode: 403 });
       }
 
-      const open = backend !== 'hermes' && access === 'private' && (req.body?.inference?.open === true || requestedMode.id === 'open');
+      const openCodeModel = backend === 'opencode' ? require('../../src/services/conversations/opencodeModels').selectModel(conversationEnv, req.body?.openCodeModel) : null;
+      const open = backend !== 'opencode' && backend !== 'hermes' && access === 'private' && (req.body?.inference?.open === true || requestedMode.id === 'open');
       if (backend === 'hermes' && requestedMode.id === 'open') throw Object.assign(new Error('Choose the personal mode for Hermes.'), { statusCode: 400 });
       const mode = requestedMode;
       const privacy = access === 'private' && !consumer ? require('./ephemeral-policy').privacyForNew(req.body, open) : { ephemeral: false };
@@ -379,7 +386,7 @@ function register(api) {
         modeId: mode.id,
         ...(persona ? { persona, inference: { open }, voice: { language, ...(Object.keys(voiceSelections(req.body?.voice?.selections)).length ? { selections: voiceSelections(req.body.voice.selections) } : {}), ...(presentation ? { presentation } : {}) }, visual: normalizeVisual(req.body?.visual) } : {}),
         scopeId: access === 'private' ? 'personal' : cleanScope(req.body?.scopeId, pack.defaultScopeId),
-        agentId, backend,
+        agentId, backend, ...(openCodeModel && { openCodeModel }),
         ...privacy,
         ...(consumer === 'llmx' ? { llmx: { schemaVersion: 1, humanStarted: false, opening: null } } : {}),
         label: cleanText(req.body?.label, 120)

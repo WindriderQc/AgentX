@@ -6,6 +6,22 @@ qualify voice changes. [Architecture](ARCHITECTURE.md) describes implementation;
 [status](STATUS.md#open) links the outstanding work. Instance measurements,
 replay disagreements, transcripts and deployment receipts stay outside Git.
 
+## Personal OpenCode conversations
+
+In **New conversation → Settings → Who answers**, select **OpenCode**, choose a model
+and optionally name the thread. Core retains the model on the personal conversation.
+Recent reopens the same native thread. Desktop clients connected to the same
+OpenCode server can identify it by its Nestor title and short conversation suffix.
+A Desktop model change must be reconciled before sending another Nestor turn.
+
+Configure the server URL and credential with `HOUSEHOLD_OPENCODE_URL` and
+`HOUSEHOLD_OPENCODE_PASSWORD`. List allowed native provider/model references in
+`HOUSEHOLD_OPENCODE_MODELS`, separated by commas, with the default first.
+Unavailable models remain visible. The Core gateway accepts a pinned reference
+of the form `agentx-primary@<resolved-model>` or `agentx-host/<key>@<resolved-model>`
+and verifies the current pin on dispatch. Older Nestor sessions without a recorded
+choice adopt the instance default on their next native turn.
+
 ## Separate choices
 
 | Concept | Responsibility | What a change means |

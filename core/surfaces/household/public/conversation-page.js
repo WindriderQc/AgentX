@@ -75,6 +75,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
         <div id="conversationLocked" class="ss-lock" role="status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><span id="conversationLockedText"></span><button id="conversationLockedNew" class="ss-link" type="button">New conversation</button></div>
         <div class="ss-fields">
           <label class="ss-field">Engine<select id="conversationBackend" aria-describedby="conversationNativeSourceNotice"><option value="openclaw" ${runtime?.openclawConfigured === false || runtime?.protectedSourcesLocalOnly ? 'disabled' : ''}>OpenClaw</option><option value="agentx">AgentX / Ollama</option>${!family && runtime?.hermesConfigured === true ? `<option value="hermes"${runtime?.protectedSourcesLocalOnly ? ' disabled' : ''}>Hermes</option>` : ''}${!family && runtime?.opencodeConfigured === true ? `<option value="opencode"${runtime?.protectedSourcesLocalOnly ? ' disabled' : ''}>OpenCode</option>` : ''}</select></label>
+          ${family ? '' : window.OpenCodeModelPicker.fields}
           <label class="ss-field" id="conversationNativeAgent">Member<select id="conversationAgent">${agents.map(agent => `<option value="${esc(agent.id)}" ${agent.id === 'main' ? 'selected' : ''}>${esc(agent.name)}</option>`).join('')}</select></label>
           <label class="ss-field" id="conversationPersonaField">Style<select id="conversationPersona">${personas.map(p => `<option value="${esc(p.id)}" ${p.id === 'nestor' ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
         </div>
@@ -180,6 +181,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   });
   const backendPicker = el('conversationBackend');
   backendPicker.value = engines.choose(runtime, family);
+  const ocPicker = !family && window.OpenCodeModelPicker.mount(el, api);
   const agentPicker = el('conversationAgent');
   agentPicker.disabled = family || !agentCatalog;
   if (family) agentPicker.value = 'family';
@@ -270,17 +272,10 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   if (!family) { try { preferredEngine = storage?.getItem(backendKey); backendPicker.value = engines.choose(runtime, false, preferredEngine); } catch {} }
   try { const savedListening = storage?.getItem(listeningKey); wake.checked = (['wake', 'open'].includes(savedListening) ? savedListening : defaultListening) === 'wake'; } catch {}
   const describeListening = () => {
-    el('conversationListeningHint').textContent = wake.checked ? 'Say “Hey/Eille/Oh/Ah/Yo Nestor”, then speak naturally.' : 'Open conversation: speak freely while the mic is on.';
-    el('conversationWakeHint').textContent = wake.checked ? 'Say “Hey Nestor” to open listening until Pause.' : 'The microphone listens while it is on.';
-    summarize();
+    window.ConversationSettings.describeListening(el, wake, family); summarize();
   };
-  // The closed Settings button still shows the modes in force.
   function summarize() {
-    const parts = family || backendPicker.value === 'hermes' ? [] : [open.checked ? 'Abliterated' : 'Standard'];
-    parts.push(wake.checked ? 'Hey Nestor' : 'Open mic', language.value.toUpperCase());
-    if (!family && privacyChoice.snapshot().ephemeral) parts.push('Éphémère');
-    el('conversationSettingsSummary').textContent = parts.join(' · ');
-    el('conversationSettingsToggle').dataset.abliterated = String(!family && open.checked && backendPicker.value !== 'hermes');
+    window.ConversationSettings.summary(el, backendPicker.value, family, wake, language, open, privacyChoice, ocPicker);
   }
   // Settings disclosure also reveals the engine choice after starting afresh.
   window.ConversationSettings.mount({ panel: el('conversationSettings'), toggle: el('conversationSettingsToggle'),
@@ -306,7 +301,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     return openHold.release();
   }
   const selection = () => ({ wakeWord: wake.checked, backend: backendPicker.value, agentId: family ? 'family' : backendPicker.value === 'hermes' ? 'main' : selectedAgent().id, personaId: selected().id, personaVersion: selected().version,
-    inference: { open: !family && backendPicker.value !== 'hermes' && open.checked }, voice: { presentation: chosenVoice(), selections: preferences.profiles[picker.value]?.selections || {} }, language: language.value,
+    ...(backendPicker.value === 'opencode' && ocPicker.selection()), inference: { open: !family && !['hermes', 'opencode'].includes(backendPicker.value) && open.checked }, voice: { presentation: chosenVoice(), selections: preferences.profiles[picker.value]?.selections || {} }, language: language.value,
     visual: null, interruption: interruption.checked, ...(!family && privacyChoice.snapshot()) });
   function renderPrivacy() {
     if (family) return;
@@ -377,7 +372,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       transcript.innerHTML = '<p class="empty">Our conversation will appear here.</p>'; partial = null; clearBoard(); brain.reset();
     }
     const data = await api(sessionBase, { method: 'POST', signal,
-      body: JSON.stringify({ ...prefs, packId: family ? 'kidx_nestor' : 'personal_operator', scopeId: family ? 'family' : 'personal', ...(family ? { modeId: 'family' } : {}), label: selected().name }) });
+      body: JSON.stringify({ ...prefs, packId: family ? 'kidx_nestor' : 'personal_operator', scopeId: family ? 'family' : 'personal', ...(family ? { modeId: 'family' } : {}), label: prefs.label || selected().name }) });
     preferences.lastVoice = prefs.voice.presentation; savePreferences();
     if (prefs.inference.open) {
       if (signal.aborted) return data.session;
@@ -848,6 +843,8 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   // Why the model switch is fixed, or what it will do.
   function renderModel() {
     const backend = conversation.session?.backend || backendPicker.value, hint = el('conversationModelHint');
+    if (ocPicker) ocPicker.render(backend, conversation.session, backendPicker.disabled, summarize);
+    el('conversationModelRow').hidden = family || backend === 'opencode';
     if (backend === 'hermes') { open.disabled = true; hint.textContent = 'Hermes uses its own model; Abliterated does not apply.'; }
     else if (conversation.session) hint.textContent = (open.checked ? 'Abliterated' : 'Standard') + ' for this conversation. Start a new one to switch.';
     else if (textBusy) hint.textContent = 'Locked while Nestor is working.';
@@ -861,11 +858,11 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     const agent = agents.find(agent => agent.id === (conversation.session?.agentId || agentPicker.value)) || selectedAgent();
     const backend = conversation.session?.backend || backendPicker.value;
     const native = backend === 'openclaw', hermes = backend === 'hermes';
-    if (hermes) { open.checked = false; el('conversationOpenStatus').hidden = true; }
+    if (hermes || backend === 'opencode') { open.checked = false; el('conversationOpenStatus').hidden = true; }
     agentPicker.disabled = family || !native || !agentCatalog || !!conversation.session;
     // With two or more members, the "Talk with" bar is the member picker.
     el('conversationNativeAgent').hidden = !native || !el('conversationTeam')?.hidden;
-    el('conversationAgentDescription').textContent = hermes ? 'Hermes uses its own account and model; voice and history stay in AgentX.'
+    el('conversationAgentDescription').textContent = backend === 'opencode' ? 'Retrouvez ce fil dans OpenCode Desktop en vous connectant au même serveur.' : hermes ? 'Hermes uses its own account and model; voice and history stay in AgentX.'
       : !native ? 'AgentX routing picks the model.' : agentCatalog ? `${agent.name} · OpenClaw model ${agent.model || 'native default'}.`
       : 'Member list unavailable; Main still answers.';
     renderModel();
@@ -933,6 +930,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     el('conversationResume').hidden = true; setHistoryOpen(false); conversation.stop(); work?.reset(); workflow?.reset(); void releaseOpen(); partial = null;
     transcript.innerHTML = '<p class="empty">Our conversation will appear here.</p>'; clearBoard(); brain.reset(); showExecution(null);
     personalNotes.show(null);
+    if (ocPicker) ocPicker.reset();
     if (!family) backendPicker.value = engines.choose(runtime, false, preferredEngine);
     showTools(null); if (!privacyChoice.snapshot().ephemeral) void recap?.refresh();
     el('conversationMessage').value = ''; composer.sync(); drafts.clear(); restoreProfile(); describe(); el('conversationMessage').focus();
@@ -1110,7 +1108,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
         button.querySelector('strong').textContent = customLabel || preview || personaName;
         const previewNode = button.querySelector('.conversation-history-preview');
         previewNode.textContent = preview; previewNode.hidden = !customLabel || !preview;
-        button.querySelector('.conversation-history-meta').textContent = (family ? 'Family' : 'Super Dad') + ' · ' + personaName.split(' ·')[0];
+        button.querySelector('.conversation-history-meta').textContent = (family ? 'Family' : 'Super Dad') + ' · ' + personaName.split(' ·')[0] + (session.backend === 'opencode' ? ' · OpenCode · ' + (session.openCodeModel || 'ancien fil') + ' · ' + session.sessionId.slice(-8) : '');
         const stamp = session.lastTurnAt || session.createdAt, date = stamp ? new Date(stamp) : null;
         const when = date && Number.isFinite(date.getTime()) ? date.toLocaleString('en-CA', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Date unavailable';
         const count = Number.isFinite(session.turnCount) ? ' · ' + session.turnCount + (session.turnCount === 1 ? ' message' : ' messages') : '';

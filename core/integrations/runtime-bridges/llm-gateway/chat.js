@@ -238,7 +238,7 @@ async function handleChat(req, res, { runtimeServices, logger, client, body: pay
     }
     const snapshot = await runtimeServices.routing.getEffectiveSnapshot({
       includeCatalog: false, includeArtifactIdentity: true,
-      principalOnly: body.model === PRINCIPAL_MODEL_ALIAS,
+      principalOnly: body.model === PRINCIPAL_MODEL_ALIAS || String(body.model).startsWith(PRINCIPAL_MODEL_ALIAS + '@'),
       signal: abort.signal
     });
     const gatewayTarget = resolveGatewayTarget(snapshot, body.model);
@@ -273,6 +273,7 @@ async function handleChat(req, res, { runtimeServices, logger, client, body: pay
       consumerContract: client.consumerContract,
       observePromptPrefix: true,
       ...(gatewayTarget && { hostUrl: gatewayTarget.hostUrl }),
+      ...(gatewayTarget?.exclusiveHost && { exclusiveHost: true }),
       ...(gatewayTarget?.topology && { topology: gatewayTarget.topology }),
       ...(coding?.options || {})
     };

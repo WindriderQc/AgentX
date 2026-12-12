@@ -10,6 +10,9 @@
 // OpenCode keeps its own session history, so Core does not replay it: each turn
 // posts the user text and reads back the assistant message the server produced.
 
+const { createHash, randomUUID } = require('node:crypto');
+const { resolveGatewayTarget } = require('../../../integrations/runtime-bridges/llm-gateway/model-catalog');
+const { modelChoices, selectModel, modelKey, modelUnavailable } = require('./opencodeModels');
 const { requireProtectedBackend, nativeInputOnly, nativeUserText, sourceTransferError } = require('./protectedSources');
 
 const fault = (message, code = 'OPENCODE_UNCONFIRMED', statusCode = 503) =>
@@ -56,7 +59,11 @@ function assistantText(messages) {
   return '';
 }
 
-function createOpenCodeTransport({ env = process.env, fetchImpl = globalThis.fetch, persist, pollMs = 250, timeoutMs = 120000 } = {}) {
+function nativeTitle(session) {
+  return 'Nestor · ' + (session.label || 'Conversation') + ' · ' + session.sessionId.slice(-8);
+}
+
+function createOpenCodeTransport({ env = process.env, fetchImpl = globalThis.fetch, routing, persist, pollMs = 250, timeoutMs = 120000 } = {}) {
   const config = configuration(env);
 
   async function http(path, { method = 'GET', body, signal } = {}) {
@@ -92,14 +99,60 @@ function createOpenCodeTransport({ env = process.env, fetchImpl = globalThis.fet
   // Create the OpenCode session once, then reuse it for every turn of this
   // Household conversation. A created id is durable: never create a second.
   async function ensureSession(request, state) {
-    if (state.sessionId) return state;
-    const payload = await (await http('/api/session', { method: 'POST', body: {}, signal: request.signal })).json();
-    const created = payload?.data ?? payload;
-    const sessionId = (Array.isArray(created) ? created[0] : created)?.id;
-    if (typeof sessionId !== 'string' || !sessionId) {
-      throw fault('OpenCode did not return a native session identity.', 'OPENCODE_SESSION_MISSING');
+    const { session, signal } = request;
+    const selected = selectModel(env, session.openCodeModel || session.openCodeRuntime?.model);
+    const split = selected.indexOf('/');
+    const model = { providerID: selected.slice(0, split), id: selected.slice(split + 1) };
+    // The native create API accepts an idempotency key as the session ID.
+    const nativeId = state.sessionId || 'ses_' + createHash('sha256').update(session.sessionId).digest('hex').slice(0, 24);
+    const path = '/api/session/' + encodeURIComponent(nativeId);
+    const options = state.sessionId ? null : {
+      id: nativeId, model, title: nativeTitle(session),
+    };
+    const getNative = async () => (await (await http(path, { signal })).json()).data;
+    let native = state.sessionId ? await getNative() : null;
+    const choices = await catalog(signal, native?.location?.directory);
+    if (!choices.models.some(item => item.key === selected && item.available)) throw modelUnavailable(selected);
+    if (!native) {
+      const payload = await (await http('/api/session', { method: 'POST', body: options, signal })).json();
+      native = Array.isArray(payload.data) ? payload.data[0] : payload.data;
+      if (native?.id === nativeId && !native.model) native = await getNative();
     }
-    return save(request, { ...state, sessionId, state: 'idle' });
+    if (native?.id !== nativeId) throw fault('OpenCode n’a pas confirmé l’identité de la session.');
+    // Older Household threads did not pin a model. Migrate the same native thread once.
+    if (state.sessionId && !session.openCodeModel && !state.model && modelKey(native.model) !== selected) {
+      await http(path + '/model', { method: 'POST', body: { model }, signal });
+      native = await getNative();
+    }
+    if (modelKey(native.model) !== selected) {
+      throw fault('Le modèle de cette session OpenCode a changé. Rétablissez ' + selected + ' dans OpenCode pour reprendre ce fil.', 'OPENCODE_MODEL_CHANGED', 409);
+    }
+    return save(request, { ...state, sessionId: nativeId, model: selected, state: 'idle' });
+  }
+
+  async function catalog(signal, directory) {
+    const keys = modelChoices(env);
+    const query = directory ? '?' + new URLSearchParams({ 'location[directory]': directory }) : '';
+    let rows;
+    try { rows = unwrap(await (await http('/api/model' + query, { signal })).json()); }
+    catch (error) {
+      if (signal?.aborted) throw error;
+      throw fault('Catalogue OpenCode indisponible. Vérifiez le serveur puis réessayez.', 'OPENCODE_CATALOG_UNAVAILABLE');
+    }
+    let snapshot;
+    if (keys.some(key => /^agentx-(primary|host\/).*@/.test(key.slice(key.indexOf('/') + 1)))) {
+      try { snapshot = await routing.getEffectiveSnapshot({ includeCatalog: false, includeArtifactIdentity: true, signal }); }
+      catch { /* Keep the configured entries visible as unavailable. */ }
+    }
+    return { defaultModel: keys[0] || null, models: keys.map(key => {
+      const row = rows.find(item => modelKey(item) === key && item.enabled === true);
+      let available = Boolean(row);
+      if (row && /^agentx-(primary|host\/).*@/.test(row.id)) {
+        try { available = Boolean(snapshot && resolveGatewayTarget(snapshot, row.id)); }
+        catch { available = false; }
+      }
+      return { key, label: row?.name || key, available };
+    }) };
   }
 
   // Post the turn, then poll the message list until the assistant answers or the
@@ -114,20 +167,33 @@ function createOpenCodeTransport({ env = process.env, fetchImpl = globalThis.fet
     const ready = await ensureSession(request, state);
     // The native API returns a newest-first page. Its length can stay constant across turns.
     const before = new Set((await getMessages(ready.sessionId, signal)).map(row => row.id));
-    await save(request, { ...ready, state: 'running', turnId: request.turnId, before: [...before] });
+    const messageId = 'msg_' + createHash('sha256').update(ready.sessionId + '/' + (request.turnId || randomUUID())).digest('hex').slice(0, 24);
+    const running = await save(request, { ...ready, state: 'running', turnId: request.turnId, messageId, before: [...before] });
     await http(`/api/session/${encodeURIComponent(ready.sessionId)}/prompt`, {
-      method: 'POST', body: { text: request.text }, signal,
+      method: 'POST', body: { id: messageId, text: request.text }, signal,
     });
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       signal?.throwIfAborted();
-      const rows = await getMessages(ready.sessionId, signal);
-      const text = newReply(rows, before);
-      if (text) return save(request, { ...ready, state: 'completed', turnId: request.turnId, replyText: text, settledAt: new Date().toISOString() });
+      const settled = await settle(request, running, signal);
+      if (settled) return settled;
       await new Promise(resolve => setTimeout(resolve, pollMs));
     }
     throw fault('OpenCode did not complete this turn within the bounded wait. Its native session was retained.',
       'OPENCODE_TURN_TIMEOUT');
+  }
+
+  async function settle(request, state, signal) {
+    const rows = await getMessages(state.sessionId, signal);
+    const answer = turnAnswer(rows, state);
+    if (!answer) return null;
+    if (answer.error || answer.finish === 'error' || state.model && modelKey(answer.model) !== state.model) {
+      await save(request, { ...state, state: 'failed' });
+      throw fault('OpenCode n’a pas confirmé de réponse avec ' + (state.model || 'le modèle choisi') + '. Vérifiez sa disponibilité puis réessayez.', 'OPENCODE_MODEL_FAILED');
+    }
+    const text = assistantText([answer]);
+    if (!text) return null;
+    return save(request, { ...state, state: 'completed', replyText: text, settledAt: new Date().toISOString() });
   }
 
   const run = async request => {
@@ -138,24 +204,30 @@ function createOpenCodeTransport({ env = process.env, fetchImpl = globalThis.fet
     request.signal?.throwIfAborted();
     const previous = request.session.openCodeRuntime;
     // A restart or a lost response never authorizes a second native turn.
-    if (previous && previous.state === 'running') {
+    let recovered;
+    if (previous?.state === 'running' && previous.sessionId && Array.isArray(previous.before)) {
+      recovered = await settle(request, previous, request.signal);
+    }
+    if (previous?.state === 'running' && !recovered) {
       throw fault('The previous OpenCode turn has not finished.', 'OPENCODE_TURN_RUNNING');
     }
-    const settled = await post(request, { key: request.turnId || null, sessionId: previous?.sessionId || null, state: 'running' }, request.signal);
+    const existing = recovered || previous;
+    const settled = existing?.state === 'completed' && existing.turnId && existing.turnId === request.turnId
+      ? existing : await post(request, { key: request.turnId || null, sessionId: previous?.sessionId || null, model: previous?.model, state: 'running' }, request.signal);
     const text = settled.replyText || '';
     request.onDelta?.(text);
     return {
       text,
       sessionKey: 'opencode:personal:' + request.session.sessionId,
       runId: settled.sessionId,
-      metadata: { model: 'opencode-native', provider: 'opencode' },
+      metadata: { model: settled.model, provider: 'opencode' },
       tools: { status: 'observed', receipts: [], runId: settled.sessionId },
       backend: 'opencode',
     };
   };
 
   return Object.assign(run, {
-    configured: true,
+    configured: true, catalog,
     // Reconcile a session whose turn state was lost: read the native session back
     // and report the latest assistant reply. Never posts a new turn.
     reconcile: async session => {
@@ -163,16 +235,25 @@ function createOpenCodeTransport({ env = process.env, fetchImpl = globalThis.fet
       if (!state?.sessionId) return null;
       if (state.state === 'completed') return { settled: true, text: state.replyText };
       if (!Array.isArray(state.before)) return { settled: false };
-      const text = newReply(await getMessages(state.sessionId), new Set(state.before));
+      const answer = turnAnswer(await getMessages(state.sessionId), state);
+      const text = answer && !answer.error && (!state.model || modelKey(answer.model) === state.model) ? assistantText([answer]) : '';
       return text ? { settled: true, text } : { settled: false };
     },
   });
 }
 
-function newReply(rows, before) {
-  const row = rows.find(row => row.id && !before.has(row.id) && row.type === 'assistant'
-    && !row.error && row.finish === 'stop');
-  return row ? assistantText([row]) : '';
+// The native list is newest first. Desktop may add other turns to this same thread.
+function turnAnswer(rows, state) {
+  const before = new Set(state.before);
+  let candidates = rows.filter(row => row.id && !before.has(row.id));
+  if (state.messageId) {
+    const index = candidates.findIndex(row => row.id === state.messageId && row.type === 'user');
+    if (index < 0) return null;
+    candidates = candidates.slice(0, index).reverse();
+    const nextUser = candidates.findIndex(row => row.type === 'user');
+    if (nextUser >= 0) candidates = candidates.slice(0, nextUser);
+  }
+  return candidates.find(row => row.type === 'assistant' && (row.finish === 'stop' || row.finish === 'error' || row.error));
 }
 
-module.exports = { configuration, configuredOpenCode, createOpenCodeTransport, assistantText, basicHeader, unwrap };
+module.exports = { configuration, configuredOpenCode, createOpenCodeTransport, assistantText, basicHeader, unwrap, nativeTitle };

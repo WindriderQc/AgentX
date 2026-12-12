@@ -37,6 +37,17 @@ function approvedModels(snapshot) {
 }
 
 function resolveGatewayTarget(snapshot, id) {
+  // A persisted native session may require the exact pin advertised at creation.
+  const qualified = /^(agentx-primary|agentx-host\/[a-z0-9_.-]+)@(.+)$/i.exec(id);
+  if (qualified) {
+    const target = resolveGatewayTarget(snapshot, qualified[1]);
+    if (target?.model !== qualified[2]) {
+      throw Object.assign(new Error('The pinned model for this session is no longer available.'), {
+        statusCode: 409, code: 'SESSION_MODEL_UNAVAILABLE'
+      });
+    }
+    return { ...target, exclusiveHost: true };
+  }
   if (id === PRINCIPAL_MODEL_ALIAS) return resolvePrincipalAlias(snapshot, id);
   if (!String(id || '').startsWith(HOST_PREFIX)) return null;
   const target = hostTargets(snapshot).get(id);
