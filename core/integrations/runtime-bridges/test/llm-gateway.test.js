@@ -504,3 +504,13 @@ test('the tool census counts types, nested functions and deferred markers withou
   assert.ok(census.chars > 0);
   assert.ok(!JSON.stringify(census).includes('Run a command'));
 });
+
+test('a qualified principal alias rejects a changed pin before inference', async () => {
+  const { calls, handler } = gateway(async () => assert.fail('no dispatch'));
+  const res = new Response();
+  await handler('post', '/v1/chat/completions')(new Request({
+    headers: AUTH, body: { model: 'agentx-primary@previous-model', messages: [{ role: 'user', content: 'hi' }] }
+  }), res);
+  assert.equal(res.statusCode, 409);
+  assert.equal(calls.length, 0);
+});

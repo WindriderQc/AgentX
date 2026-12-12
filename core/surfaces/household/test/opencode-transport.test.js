@@ -4,25 +4,28 @@ const assert = require('node:assert/strict');
 const { createOpenCodeTransport, assistantText, basicHeader } = require('../../../src/services/conversations/opencodeTransport');
 const { conversationBackend } = require('../conversation-executor');
 
-const env = { HOUSEHOLD_OPENCODE_URL: 'http://opencode.invalid', HOUSEHOLD_OPENCODE_PASSWORD: 'synthetic-only' };
+const model = { providerID: 'local', id: 'test-chat' };
+const env = { HOUSEHOLD_OPENCODE_MODELS: 'local/test-chat,local/other', HOUSEHOLD_OPENCODE_URL: 'http://opencode.invalid', HOUSEHOLD_OPENCODE_PASSWORD: 'synthetic-only' };
 const reply = value => Response.json(value);
 const messages = rows => reply({ data: rows });
-const assistant = (text, id = 'msg_synthetic') => ({ id, type: 'assistant', finish: 'stop', agent: 'build',
+const assistant = (text, id = 'msg_synthetic') => ({ id, type: 'assistant', finish: 'stop', model, agent: 'build',
   content: [{ type: 'reasoning', text: 'Never speak this internal text' }, { type: 'text', text }] });
 
 function fixture(options = {}) {
   const calls = [], writes = [], deltas = [];
   let saved;
   const history = [];
-  let pending;
+  let pending, native;
   const fetchImpl = async (url, init) => {
     const path = new URL(url).pathname;
     calls.push({ path, method: init.method, headers: init.headers, body: init.body && JSON.parse(init.body) });
     if (options.fetch) return options.fetch(path, init, calls);
-    if (path === '/api/session' && init.method === 'POST') return reply({ data: { id: 'ses_synthetic' } });
+    if (path === '/api/model') return reply({ data: [{ ...model, enabled: options.available !== false, name: 'Local test' }] });
+    if (path === '/api/session' && init.method === 'POST') native = JSON.parse(init.body);
+    if (path === '/api/session' || path === '/api/session/' + native?.id) return reply({ data: native });
     if (path.endsWith('/prompt')) {
-      const { text } = JSON.parse(init.body);
-      history.unshift({ id: 'user-' + text, type: 'user', text });
+      const { id, text } = JSON.parse(init.body);
+      history.unshift({ id, type: 'user', text });
       pending = assistant(text === 'Encore' ? 'Deuxième réponse' : 'Bonjour!', 'reply-' + text);
     }
     if (path.endsWith('/message')) {
@@ -48,10 +51,11 @@ test('OpenCode posts the user text and reads back only the assistant reply', asy
   assert.equal(result.text, 'Bonjour!');
   assert.deepEqual(f.deltas, ['Bonjour!']);
   assert.equal(f.saved().state, 'completed');
-  assert.equal(f.saved().sessionId, 'ses_synthetic');
+  assert.match(f.saved().sessionId, /^ses_/);
   const prompt = f.calls.find(call => call.path.endsWith('/prompt'));
   assert.equal(prompt.method, 'POST');
-  assert.deepEqual(prompt.body, { text: 'Salut' });
+  assert.equal(prompt.body.text, 'Salut');
+  assert.match(prompt.body.id, /^msg_/);
   // Reasoning parts never become the reply.
   assert.ok(!JSON.stringify(result).includes('Never speak'));
 });
@@ -73,7 +77,8 @@ test('OpenCode reuses one native session across turns and never creates a second
   assert.equal(second.text, 'Deuxième réponse');
   assert.deepEqual(f.deltas, ['Bonjour!', 'Deuxième réponse']);
   assert.equal(f.calls.filter(call => call.path === '/api/session' && call.method === 'POST').length, 1);
-  assert.equal(f.writes.at(-1).sessionId, 'ses_synthetic');
+  assert.equal(f.writes.at(-1).sessionId, first.runId);
+  assert.equal(second.metadata.model, 'local/test-chat');
 });
 
 test('conversationBackend rejects opencode when it is not configured', () => {
@@ -101,4 +106,22 @@ test('assistantText reads the OpenCode message shape and ignores reasoning', () 
   const rows = [{ type: 'user', text: 'Salut' }, assistant('Bonjour!')];
   assert.equal(assistantText(rows), 'Bonjour!');
   assert.equal(assistantText([]), '');
+});
+
+test('only a configured available model can dispatch; a missing default never selects an alternative', async () => {
+  const f = fixture({ available: false });
+  await assert.rejects(f.run(f.request), { code: 'OPENCODE_MODEL_UNAVAILABLE' });
+  assert.ok(!f.calls.some(row => row.path === '/api/session' || row.path.endsWith('/prompt')));
+  const unlisted = { ...f.request, session: { ...f.request.session, openCodeModel: 'external/free' } };
+  await assert.rejects(f.run(unlisted), { code: 'OPENCODE_MODEL_UNAVAILABLE' });
+});
+
+test('Desktop changes cannot silently replace a persisted Nestor model', async () => {
+  const f = fixture({ fetch: async path => path === '/api/model'
+    ? reply({ data: [{ ...model, enabled: true }] })
+    : reply({ data: { id: 'ses_original', model: { providerID: 'external', id: 'different' } } }) });
+  f.request.session.openCodeModel = 'local/test-chat';
+  f.request.session.openCodeRuntime = { sessionId: 'ses_original', state: 'completed', model: 'local/test-chat' };
+  await assert.rejects(f.run(f.request), { code: 'OPENCODE_MODEL_CHANGED' });
+  assert.ok(!f.calls.some(row => row.method === 'POST'));
 });

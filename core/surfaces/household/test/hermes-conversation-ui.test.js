@@ -57,6 +57,7 @@ test('the rendered engine picker omits Hermes for family and unconfigured instan
     const app = { innerHTML: '' }, stop = new Error('markup rendered');
     const context = { window: { ConversationComposer: { mount() { throw stop; } } },
       PersonaPresentation: {}, document: { getElementById() {} } };
+    vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../public/opencode-model-picker.js'), 'utf8'), context);
     vm.runInNewContext(page, context);
     await assert.rejects(context.window.mountConversation({ app, esc: String, autoStart: false,
       space: family ? 'family' : 'personal', api: async () => ({ personas: [{ id: 'nestor', name: 'Nestor' }],

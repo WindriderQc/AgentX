@@ -86,7 +86,7 @@ function createConversationExecutor({ agentClient, inference, routing, consumerC
     const updated = await conversations.updateSession({ sessionId, status: 'active', ...basis }, { $set: { hermesRuntime: state } });
     if (!updated) throw new Error('The Hermes conversation journal is unavailable.');
   } : undefined });
-  const opencode = opencodeClient || createOpenCodeTransport({ env,
+  const opencode = opencodeClient || createOpenCodeTransport({ env, routing,
     persist: conversations ? async (sessionId, state, expected) => {
     const basis = Object.fromEntries(Object.entries(expected || {}).map(([key, value]) => ['openCodeRuntime.' + key, value === undefined ? { $exists: false } : value]));
     const updated = await conversations.updateSession({ sessionId, status: 'active', ...basis }, { $set: { openCodeRuntime: state } });
@@ -161,6 +161,7 @@ function createConversationExecutor({ agentClient, inference, routing, consumerC
     }
   };
   Object.defineProperty(execute, 'familyPrimaryConfigured', { value: env.HOUSEHOLD_CONVERSATION_RELAY_ENABLED === 'true' && typeof inference?.conversation === 'function' });
+  execute.openCodeCatalog = signal => opencode.catalog(signal);
   execute.personalModelProfile = signal => {
     requireProtectedBackend('hermes', env);
     return require('./model-turn-facts').personalModelProfile(hermes, routing, signal,
