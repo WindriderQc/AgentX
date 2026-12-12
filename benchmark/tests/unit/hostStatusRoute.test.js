@@ -415,6 +415,7 @@ describe('Profiler host status read/refresh split', () => {
       hostId: 'primary',
       hostUrl: 'http://localhost:11434',
       status: 'online',
+      reconciliation: { state: 'resolved', operationId: 'old-run', serverTerminalObserved: true },
       dedicated: { model: 'qwen:7b', expiresAt: new Date('2099-01-01T00:00:00.000Z') }
     });
     hostProfileService.releaseModel.mockRejectedValue(Object.assign(
@@ -429,6 +430,9 @@ describe('Profiler host status read/refresh split', () => {
     const response = await request(app).post('/api/profiler/hosts/primary/release');
 
     expect(response.status).toBe(500);
+    const mutatingJournal = hostProfileService.upsertAuthority.mock.calls[1][0].reconciliation;
+    expect(mutatingJournal.state).toBe('mutating');
+    expect(mutatingJournal).not.toHaveProperty('serverTerminalObserved');
     expect(lease.abandon).toHaveBeenCalledWith(expect.objectContaining({
       code: 'PROFILER_RELEASE_RECONCILIATION_PENDING',
       retainAdmission: true
@@ -474,7 +478,7 @@ describe('Profiler host status read/refresh split', () => {
       confirmation: 'RUNTIME_RESTARTED_AND_OLLAMA_REQUESTS_TERMINATED' });
     expect(response.status).toBe(200);
     const [, changes] = update.mock.calls[0];
-    expect(changes.$set).toMatchObject({ 'reconciliation.serverTerminalObserved': true, 'reconciliation.failedAttempts': 0 });
+    expect(changes.$set).toMatchObject({ 'reconciliation.serverTerminalObserved': true, 'reconciliation.pendingRequests': 0, 'reconciliation.failedAttempts': 0 });
     expect(changes.$unset).toEqual({ 'reconciliation.operatorRequiredAt': '', 'reconciliation.nextAttemptAt': '' });
   });
 });

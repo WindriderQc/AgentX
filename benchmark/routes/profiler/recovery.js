@@ -2,7 +2,7 @@
 const router = require('express').Router();
 const HostProfile = require('../../models/HostProfile');
 const { projectRecovery } = require('../../src/services/profiler/profilerRecoveryReadProjection');
-const fields = 'hostId displayName reconciliation.state reconciliation.operationId reconciliation.operation reconciliation.startedAt reconciliation.ownerClaimedAt reconciliation.lastObservedAt reconciliation.serverTerminalObserved reconciliation.serverTerminalAt reconciliation.pendingRequests reconciliation.resolvedAt reconciliation.releaseReceipt.released reconciliation.reason reconciliation.failedAttempts reconciliation.nextAttemptAt reconciliation.operatorRequiredAt';
+const fields = 'hostId displayName reconciliation.state reconciliation.operationId reconciliation.operation reconciliation.startedAt reconciliation.ownerClaimedAt reconciliation.lastObservedAt reconciliation.serverTerminalObserved reconciliation.serverTerminalAt reconciliation.pendingRequests reconciliation.resolvedAt reconciliation.releaseReceipt.released reconciliation.releaseReceipt.workloadId reconciliation.workloadId reconciliation.operatorTerminalReceipt.operationId reconciliation.failedAttempts reconciliation.nextAttemptAt reconciliation.operatorRequiredAt';
 
 router.get('/', async (_req, res) => {
   try {

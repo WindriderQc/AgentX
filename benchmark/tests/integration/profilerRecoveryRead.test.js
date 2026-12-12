@@ -29,6 +29,18 @@ test('old unresolved journals remain visible beside recent successful releases',
   const response = await http.request.get('/api/profiler/recovery').expect(200);
   expect(response.body.data.operations.map(item => item.code)).toEqual(['restore_pending', 'released']);
 });
+test('the recovery API scopes older receipts to the operation they identify', async () => {
+  await HostProfile.create({ hostId: 'reused-host', hostUrl: 'http://fixture:11434', reconciliation: {
+    state: 'resolved', operationId: 'current-run', startedAt: new Date(Date.now() - 60000), resolvedAt: new Date(),
+    serverTerminalObserved: true, pendingRequests: 1, operatorTerminalReceipt: { operationId: 'current-run' },
+    releaseReceipt: { released: true, workloadId: 'prior-workload' }
+  } });
+  const response = await http.request.get('/api/profiler/recovery').expect(200);
+  expect(response.body.data.operations[0]).toMatchObject({
+    code: 'closed_unverified', operationId: 'current-run', recordedRequestsPending: 0
+  });
+  expect(JSON.stringify(response.body)).not.toContain('prior-workload');
+});
 test('bounded views explicitly report unresolved overflow', async () => {
   await HostProfile.insertMany(Array.from({ length: 101 }, (_, index) => ({ hostId: `host-${index}`, hostUrl: `http://host-${index}:11434`, reconciliation: { state: 'unknown' } })));
   const response = await http.request.get('/api/profiler/recovery').expect(200);
