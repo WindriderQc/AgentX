@@ -125,3 +125,17 @@ test('Desktop changes cannot silently replace a persisted Nestor model', async (
   await assert.rejects(f.run(f.request), { code: 'OPENCODE_MODEL_CHANGED' });
   assert.ok(!f.calls.some(row => row.method === 'POST'));
 });
+
+test('a late Desktop message does not become the response to the earlier Nestor turn', async () => {
+  const f = fixture({ fetch: async (path, init, calls) => {
+    if (path === '/api/model') return reply({ data: [{ ...model, enabled: true }] });
+    if (path === '/api/session') return reply({ data: JSON.parse(init.body) });
+    const prompt = calls.find(call => call.path.endsWith('/prompt'));
+    if (path.endsWith('/message') && prompt) return messages([
+      assistant('Desktop response', 'msg_desktop_reply'), { type: 'user', id: 'msg_desktop_user' },
+      assistant('Nestor response', 'msg_nestor_reply'), { type: 'user', id: prompt.body.id },
+    ]);
+    return messages([]);
+  } });
+  assert.equal((await f.run(f.request)).text, 'Nestor response');
+});

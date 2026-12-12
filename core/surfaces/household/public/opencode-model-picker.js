@@ -5,12 +5,13 @@ window.OpenCodeModelPicker = {
     <label class="ss-field">Titre du fil<input id="ocTitle" maxlength="120" placeholder="Facultatif"></label>
     <span id="ocNotice" class="ss-hint" role="status"></span>
     <button type="button" id="ocRefresh" class="ss-link">Actualiser les modèles</button>
+    <small id="ocNativeSession" class="ss-hint" hidden></small>
   </div>`,
   mount(el, api) {
     const field = el('ocSettings'), picker = el('ocModel'), title = el('ocTitle'), notice = el('ocNotice');
     let active = false, locked = false, session, catalog, failure, summaryChanged, generation = 0;
     function draw() {
-      const selected = session?.openCodeModel || picker.value || catalog?.defaultModel;
+      const selected = session ? session.openCodeModel || catalog?.defaultModel : picker.value || catalog?.defaultModel;
       const row = catalog?.models.find(model => model.key === selected);
       const choices = [...(catalog?.models || [])];
       if (selected && !row) choices.unshift({ key: selected, label: selected, available: false });
@@ -25,7 +26,10 @@ window.OpenCodeModelPicker = {
       const message = failure || (!catalog ? 'Chargement des modèles…' : !row?.available
         ? 'Modèle indisponible. Actualisez le catalogue ou choisissez un autre modèle pour un nouveau fil.'
         : session && !session.openCodeModel ? 'Ancien fil : le prochain message utilisera ce modèle.' : '');
-      notice.textContent = [message, session && ('Fil OpenCode · ' + session.sessionId.slice(-8))].filter(Boolean).join(' ');
+      notice.textContent = message;
+      const native = el('ocNativeSession');
+      native.hidden = !session?.openCodeSessionId;
+      native.textContent = native.hidden ? '' : 'Session OpenCode : ' + session.openCodeSessionId;
       summaryChanged?.();
     }
     async function refresh() {

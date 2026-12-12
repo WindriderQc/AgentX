@@ -514,3 +514,17 @@ test('a qualified principal alias rejects a changed pin before inference', async
   assert.equal(res.statusCode, 409);
   assert.equal(calls.length, 0);
 });
+
+test('a qualified and current principal pin uses the actual model on its pinned host', async () => {
+  const { calls, handler } = gateway(async () => ({
+    ok: true, status: 200, metadata: { model: 'model-a' },
+    body: { model: 'model-a', message: { role: 'assistant', content: 'done' }, done: true }
+  }));
+  const res = new Response();
+  await handler('post', '/v1/chat/completions')(new Request({
+    headers: AUTH, body: { model: 'agentx-primary@model-a', messages: [{ role: 'user', content: 'hi' }] }
+  }), res);
+  assert.equal(res.statusCode, 200);
+  assert.equal(calls[0].request.model, 'model-a');
+  assert.equal(calls[0].options.exclusiveHost, true);
+});
