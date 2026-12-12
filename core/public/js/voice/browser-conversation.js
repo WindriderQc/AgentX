@@ -783,6 +783,34 @@
         return scheduled;
       };
       const dropHolding = () => { if (holdingSpeech && !holdingSpeech.playing) holdingSpeech.abort.abort(); };
+      let serviceNotice = false;
+      // One waiting phrase per turn: the timed phrase of an adapter that opted in, or the reaction
+      // the surface chose for this turn. The reply's first words always come first; a service
+      // notice also replaces a reaction, which would only stand between it and the answer.
+      const sayHolding = (source, played, reaction = false) => {
+        if (streamed || holdingSpeech || (reaction && serviceNotice) || !this.owns(turn) || turn.interrupted) return;
+        const phrase = (this.io.speechText || speechLanguage.speechText)(source);
+        if (!phrase.trim()) return;
+        const hold = holdingSpeech = { abort: new AbortController(), playing: false, reaction };
+        const clock = () => (this.io.now ? this.io.now() : Date.now()), due = clock();
+        const cancel = () => hold.abort.abort();
+        turn.speech.signal.addEventListener('abort', cancel, { once: true });
+        const prepared = Promise.resolve().then(() => this.io.synthesize({ text: phrase, language: spokenLanguage }, hold.abort.signal));
+        prepared.catch(() => {});
+        playback = playback.then(async () => {
+          const bytes = await prepared;
+          await this.awaitCandidate(turn);
+          if (hold.abort.signal.aborted || !this.owns(turn) || speechError) return;
+          if (clock() - due > (this.io.holdingLateMs ?? HOLDING_LATE_MS)) { discardSpeech(bytes); return; }
+          hold.playing = true; turn.timeline?.mark('holdingPhrase'); played?.();
+          this.monitor(turn); this.show('speaking');
+          turn.spoken = ((turn.spoken || '') + ' ' + phrase).slice(-800); // only a phrase that plays can be heard back
+          await this.audio.play(bytes, hold.abort.signal);
+          turn.timeline?.mark('holdingEnd');
+          // Nestor is still thinking once the phrase ends; do not show it as speaking.
+          if (!streamed && this.owns(turn) && this.turnPending && this.state === 'speaking') this.show('thinking');
+        }).catch(() => {}).finally(() => turn.speech.signal.removeEventListener('abort', cancel));
+      };
       if (this.io.prepareTurnSession) {
         const prepared = await this.io.prepareTurnSession(this.session, requestPolicy, turn.request.signal);
         if (!this.owns(turn)) return;
@@ -798,34 +826,14 @@
           if (speak(pending.slice(0, length))) firstChunk = false;
           pending = pending.slice(length);
         }
-      }, { turnId: turn.id, requestPolicy, onNotice: text => speak(text, true),
+      }, { turnId: turn.id, requestPolicy, onNotice: text => { serviceNotice = true; if (holdingSpeech?.reaction) dropHolding(); return speak(text, true); },
+        onReaction: (text, played) => sayHolding(text, played, true),
         // The surface reports that every spoken word was sent: say the last clause
         // now rather than when the turn completes (its closing work can be slow).
         onSayEnd: () => { if (this.owns(turn) && streamed) { speak(pending); pending = ''; } },
         ...(attachments.length && { attachmentIds: attachments.map(item => item.id) }) });
       const holdingDelay = this.io.holdingDelayMs ?? null;
-      const holding = holdingDelay === null ? null : setTimeout(() => {
-        if (streamed || !this.owns(turn) || turn.interrupted) return;
-        const phrase = (this.io.speechText || speechLanguage.speechText)(holdingPhrase(spokenLanguage, this.holdingIndex = (this.holdingIndex || 0) + 1));
-        const hold = holdingSpeech = { abort: new AbortController(), playing: false };
-        const clock = () => (this.io.now ? this.io.now() : Date.now()), due = clock();
-        const cancel = () => hold.abort.abort();
-        turn.speech.signal.addEventListener('abort', cancel, { once: true });
-        const prepared = Promise.resolve().then(() => this.io.synthesize({ text: phrase, language: spokenLanguage }, hold.abort.signal));
-        prepared.catch(() => {});
-        playback = playback.then(async () => {
-          const bytes = await prepared;
-          await this.awaitCandidate(turn);
-          if (hold.abort.signal.aborted || !this.owns(turn) || speechError) return;
-          if (clock() - due > (this.io.holdingLateMs ?? HOLDING_LATE_MS)) { discardSpeech(bytes); return; }
-          hold.playing = true; turn.timeline?.mark('holdingPhrase');
-          this.monitor(turn); this.show('speaking');
-          turn.spoken = ((turn.spoken || '') + ' ' + phrase).slice(-800); // only a phrase that plays can be heard back
-          await this.audio.play(bytes, hold.abort.signal);
-          // Nestor is still thinking once the phrase ends; do not show it as speaking.
-          if (!streamed && this.owns(turn) && this.turnPending && this.state === 'speaking') this.show('thinking');
-        }).catch(() => {}).finally(() => turn.speech.signal.removeEventListener('abort', cancel));
-      }, holdingDelay);
+      const holding = holdingDelay === null ? null : setTimeout(() => sayHolding(holdingPhrase(spokenLanguage, this.holdingIndex = (this.holdingIndex || 0) + 1)), holdingDelay);
       holding?.unref?.();
       turn.requestEnded = response.then(() => {}, () => {}).finally(() => clearTimeout(holding));
       // Listen during inference, but confirm speech before cancelling it.
