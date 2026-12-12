@@ -30,6 +30,7 @@ router.post('/:hostId/release', async (req, res) => {
       error.statusCode = 503;
       throw error;
     }
+    const startedAt = new Date();
     lease.assertActive();
     await hostProfileService.upsertAuthority({
       hostId: req.params.hostId,
@@ -47,7 +48,7 @@ router.post('/:hostId/release', async (req, res) => {
         priorDedicated: host.dedicated,
         desiredDedicated: null,
         reason: 'awaiting fenced Core runtime restore receipt',
-        startedAt: new Date()
+        startedAt
       }
     }, {
       authorityService: 'profiler-release',
@@ -58,7 +59,6 @@ router.post('/:hostId/release', async (req, res) => {
     await hostProfileService.upsertAuthority({
       hostId: req.params.hostId,
       reconciliation: {
-        ...host.reconciliation,
         state: 'mutating',
         operation: 'release_model',
         operationId,
@@ -72,7 +72,7 @@ router.post('/:hostId/release', async (req, res) => {
         priorDedicated: host.dedicated,
         desiredDedicated: null,
         reason: 'Ollama unload request is in flight without a terminal server receipt',
-        startedAt: new Date()
+        startedAt
       }
     }, {
       authorityService: 'profiler-release',
@@ -103,7 +103,7 @@ router.post('/:hostId/release', async (req, res) => {
           serverTerminalObserved: result.serverTerminalObserved === true,
           serverTerminalAt: result.serverTerminalAt || new Date(),
           reason: 'awaiting fenced Core runtime restore receipt',
-          startedAt: new Date()
+          startedAt
         }
       }, {
         authorityService: 'profiler-release',
@@ -150,7 +150,7 @@ router.post('/:hostId/release', async (req, res) => {
             desiredDedicated: null,
             releaseReceipt: hostRelease.details?.[0]?.releaseReceipt || null,
             reason: null,
-            startedAt: new Date(),
+            startedAt,
             resolvedAt: new Date()
           }
         }, {

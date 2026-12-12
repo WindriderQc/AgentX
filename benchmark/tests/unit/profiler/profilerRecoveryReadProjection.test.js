@@ -45,3 +45,28 @@ test('a journal waiting for its next retry shows when', () => {
   expect(projectRecovery(fixture({ serverTerminalObserved: true, failedAttempts: 2, nextAttemptAt: next }), now))
     .toMatchObject({ code: 'restore_pending', failedAttempts: 2, nextAttemptAt: next.toISOString() });
 });
+
+test('a missing terminal receipt points stopped recovery to restart attestation and hides earlier evidence', () => {
+  const old = new Date(now - 3600000);
+  const view = projectRecovery(fixture({
+    operatorRequiredAt: now, failedAttempts: 6, lastObservedAt: old, resolvedAt: old,
+    releaseReceipt: { released: true }, operatorTerminalReceipt: { operationId: 'prior-run' }
+  }), now);
+  expect(view).toMatchObject({
+    code: 'operator_required', recordedRequestsPending: 1, lastEvidenceAt: now.toISOString(), resolvedAt: null
+  });
+  expect(view.action).toMatch(/controlled restart and attestation/);
+  expect(view.action).not.toMatch(/clear|unset/);
+  expect(JSON.stringify(view)).not.toContain('private runtime path');
+});
+
+test('a restart settles the pending count only for the operation named in its receipt', () => {
+  const journal = { serverTerminalObserved: true, operatorTerminalReceipt: { operationId: 'operation-1' } };
+  expect(projectRecovery(fixture(journal), now).recordedRequestsPending).toBe(0);
+  expect(projectRecovery(fixture({ ...journal, operationId: 'later-operation' }), now).recordedRequestsPending).toBe(1);
+});
+
+test('a resolved operation cannot borrow a release from a different workload', () => {
+  const receipt = { released: true, workloadId: 'other-operation' };
+  expect(projectRecovery(fixture({ state: 'resolved', releaseReceipt: receipt }), now).code).toBe('closed_unverified');
+});

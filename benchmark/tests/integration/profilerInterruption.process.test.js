@@ -124,8 +124,19 @@ test('death before the journal leaves nothing to recover and no runtime effect',
 }, 30000);
 
 test('death after the journal but before dispatch restores once without inventing a runtime request', async () => {
+  const priorTime = new Date(Date.now() - 3600000);
+  const priorEvidence = {
+    resolvedAt: priorTime, lastObservedAt: priorTime, releaseReceipt: { released: true },
+    deadlineAbort: { proven: true }, operatorTerminalReceipt: { operationId: 'older-run' },
+    failedAttempts: 2, nextAttemptAt: priorTime
+  };
+  await HostProfile.updateOne({ hostId: 'fixture' }, { $set: { reconciliation: {
+    state: 'resolved', operationId: 'older-run', ...priorEvidence
+  } } });
   await runWriterUntilKilled('after-journal');
-  expect((await read()).reconciliation).toMatchObject({ state: 'prepared', pendingRequests: 0, serverTerminalObserved: true });
+  const journal = (await read()).reconciliation;
+  expect(journal).toMatchObject({ state: 'prepared', pendingRequests: 0, serverTerminalObserved: true });
+  for (const field of Object.keys(priorEvidence)) expect(journal).not.toHaveProperty(field);
   expect(await sweep()).toMatchObject({ inspected: 1, recovered: 0, pending: 1 });
   expect(mockCore.calls).toEqual([]);
 
