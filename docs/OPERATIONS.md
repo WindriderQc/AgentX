@@ -2547,8 +2547,13 @@ original refusal code/cause in `primaryRefusal` when available; Household tool
 evidence uses `not_run` and never describes this notice as a model tool refusal. It also
 works when routing reads are unavailable. `X-AgentX-Conversation-State` is
 `primary`, `backup` or `status_only`; degraded responses also carry
-`X-AgentX-Degraded: true`. Core telemetry retains the continuity state beside
-the usual fallback marker. This feature sends nothing to a cloud provider.
+`X-AgentX-Degraded: true`. For each recorded inference attempt, the analytics
+and Nerve Center logs expose `routingTrace.continuity` when present. Its fields
+are the attempted route (`state` of `primary` or `backup`), a recognized backup
+`reason` or `null`, and the `limited` and `contextReduced` flags. Check the row's
+`status` for the outcome. A `status_only` reply creates no additional inference
+row. Earlier rows may lack continuity evidence. This feature sends nothing to
+a cloud provider.
 
 ### Inference log timings and prompt cache
 
