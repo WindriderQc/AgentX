@@ -90,8 +90,10 @@ function changedFiles(base) {
   return output.split('\n').map(line => line.trim()).filter(Boolean);
 }
 
-function runsJob(job, result) {
-  if (job === 'weather') return result.services.has('core') || result.services.has('data');
+function runsJob(job, result, workflowJob) {
+  // The Core integration job crosses Data's real HTTP preparation boundary.
+  // A Data-only change leaves the independent Core shards out of scope.
+  if (job === 'core' && workflowJob === 'core-surfaces' && result.services.has('data')) return true;
   return job === 'compose' ? result.compose : result.services.has(job);
 }
 
@@ -103,7 +105,7 @@ function main() {
   if (base) {
     const files = changedFiles(base);
     const result = scope(files);
-    run = runsJob(job, result);
+    run = runsJob(job, result, process.env.GITHUB_JOB);
     reason = `${files.length} changed file(s); in scope: ${run}`;
   }
   console.log(`[ci-scope] ${job}: ${reason}`);

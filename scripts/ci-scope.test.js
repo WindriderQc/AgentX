@@ -76,6 +76,11 @@ test('Core consumes Markdown instructions and vault templates', () => {
 
 test('the prepared weather journey covers both services and shared contracts', () => {
   for (const file of ['core/src/app.js', 'data/services/livedata/ecCityPage.js', 'shared/contracts.js',
-    'test/prepared-weather-journey.test.cjs']) assert.equal(runsJob('weather', scope([file])), true, file);
-  for (const file of ['docs/README.md', 'rag/routes/rag.js']) assert.equal(runsJob('weather', scope([file])), false, file);
+    'test/prepared-weather-journey.test.cjs']) assert.equal(runsJob('core', scope([file]), 'core-surfaces'), true, file);
+  for (const file of ['docs/README.md', 'rag/routes/rag.js']) assert.equal(runsJob('core', scope([file]), 'core-surfaces'), false, file);
+  const data = scope(['data/services/livedata/ecCityPage.js']);
+  assert.equal(runsJob('core', data, 'core-jest'), false);
+  assert.equal(runsJob('data', data, 'tests'), true);
+  assert.match(require('../package.json').scripts['setup:integrations'], /npm ci --prefix data/);
+  assert.match(require('../package.json').scripts['test:integrations'], /node --test test\/prepared-weather-journey\.test\.cjs/);
 });
