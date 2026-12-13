@@ -15,7 +15,6 @@
  * GET    /status               — RAG service status + stats (includes cache stats)
  */
 
-const crypto = require('crypto');
 const { memoryClassification } = require('../../shared/memoryClassification');
 const { memoryFactInput, memoryValidityInput } = require('../../shared/memoryFactMetadata');
 const express = require('express');
@@ -28,7 +27,7 @@ const { getEmbeddingCache } = require('../src/services/embeddingCache');
 const { runIngestScan, getConfiguredRoots, isPathUnderRoot } = require('../src/services/ingestWorker');
 const { completeIngestScan } = require('../src/services/ingestScanCompletion');
 const jobManager = require('../src/services/ingestJobManager');
-const IngestJob = require('../models/IngestJob');
+const { latestIngest, recordDocument, recordBatch, unchanged } = require('../src/services/ingestTelemetry');
 const buddyRagEvents = require('../src/services/buddyRagEvents');
 const { buildSignal, serializeSignal } = require('../../shared/signalEvidence');
 
@@ -126,13 +125,13 @@ function validateIngestDocument(document) {
 }
 
 async function handleIngest(req, res) {
+  const startTime = Date.now();
   try {
     const { error, metadata } = validateIngestDocument(req.body);
     if (error) return res.status(400).json({ ok: false, error });
-    const { text, source, tags } = req.body;
+    const { text, source } = req.body;
 
     const ragStore = getRagStore();
-    const startTime = Date.now();
     // Fire-and-forget Buddy surface event (intent:watching, surfaceScope:rag).
     buddyRagEvents.ingestStart(`RAG ingest started: ${source || 'api'}`);
     const result = await ragStore.upsertDocumentWithChunks(text, metadata);
@@ -141,34 +140,14 @@ async function handleIngest(req, res) {
     // Fire-and-forget Buddy surface event (intent:suggesting, surfaceScope:rag).
     buddyRagEvents.ingestDone(`RAG ingest done: ${result.chunkCount || 0} chunks from ${source || 'api'}`);
 
-    // Fire-and-forget telemetry write
-    IngestJob.create({
-      jobId: crypto.randomUUID(),
-      source: source || 'api',
-      documentId: result.documentId,
-      status: 'success',
-      chunksCreated: result.chunkCount || 0,
-      totalTimeMs,
-      tags: tags || [],
-      textLength: text.length
-    }).catch((telErr) => logger.warn('Telemetry write failed:', telErr.message));
+    void recordDocument(req.body, result, totalTimeMs);
 
     res.json({ ok: true, data: result });
   } catch (err) {
     // Fire-and-forget Buddy surface event (intent:warning, surfaceScope:rag).
     buddyRagEvents.ingestFailed(`RAG ingest failed: ${(err.message || 'unknown').slice(0, 120)}`);
 
-    // Fire-and-forget telemetry for failures
-    const { text: bodyText, source: bodySrc, tags: bodyTags } = req.body || {};
-    IngestJob.create({
-      jobId: crypto.randomUUID(),
-      source: bodySrc || 'api',
-      status: 'failed',
-      error: (err.message || '').slice(0, 500),
-      tags: Array.isArray(bodyTags) ? bodyTags : [],
-      textLength: typeof bodyText === 'string' ? bodyText.length : 0,
-      totalTimeMs: 0
-    }).catch((telErr) => logger.warn('Telemetry write failed:', telErr.message));
+    void recordDocument(req.body || {}, null, Date.now() - startTime, err);
 
     const classified = classifyRagAvailabilityError(err);
     if (classified) {
@@ -215,6 +194,7 @@ router.post('/ingest/batch', async (req, res) => {
 
     // ── Process sequentially (GPU is the bottleneck) ──
     const ragStore = getRagStore();
+    const startTime = Date.now();
     const results = [];
     let succeeded = 0;
     let failed = 0;
@@ -225,9 +205,9 @@ router.post('/ingest/batch', async (req, res) => {
         results.push({
           index,
           documentId: result.documentId,
-          status: result.unchanged ? 'unchanged' : 'ok',
+          status: unchanged(result) ? 'unchanged' : 'ok',
           chunkCount: result.chunkCount,
-          ...(result.unchanged ? { unchanged: true } : {}),
+          ...(unchanged(result) ? { unchanged: true } : {}),
           ...(result.deduplicated ? {
             deduplicated: true,
             requestedDocumentId: result.requestedDocumentId
@@ -240,17 +220,18 @@ router.post('/ingest/batch', async (req, res) => {
           const classified = classifyRagAvailabilityError(err);
           if (classified?.status === 503) {
             logger.warn(`Batch ingest aborted: ${classified.code} — ${err.message}`);
+            const aborted = documents.map((_, documentIndex) => ({
+              index: documentIndex,
+              status: documentIndex === 0 ? 'error' : 'not_attempted',
+              code: classified.code,
+              ...(documentIndex === 0 ? { error: err.message } : { reason: 'batch_aborted' })
+            }));
+            void recordBatch(aborted, Date.now() - startTime);
             return res.status(classified.status).json({
               ok: false, error: classified.code,
               data: {
                 total: documents.length, succeeded: 0, failed: 1,
-                notAttempted: documents.length - 1,
-                results: documents.map((_, documentIndex) => ({
-                  index: documentIndex,
-                  status: documentIndex === 0 ? 'error' : 'not_attempted',
-                  code: classified.code,
-                  ...(documentIndex === 0 ? { error: err.message } : { reason: 'batch_aborted' })
-                }))
+                notAttempted: documents.length - 1, results: aborted
               }
             });
           }
@@ -261,6 +242,7 @@ router.post('/ingest/batch', async (req, res) => {
       }
     }
 
+    void recordBatch(results, Date.now() - startTime);
     res.json({
       ok: true,
       data: { total: documents.length, succeeded, failed, results }
@@ -621,10 +603,7 @@ async function corpusFreshness(documentCount) {
     historyError = 'mongodb_not_connected';
   } else {
     try {
-      lastIngest = await IngestJob.findOne({ status: 'success' })
-        .sort({ createdAt: -1 })
-        .select('createdAt source')
-        .lean();
+      lastIngest = await latestIngest();
     } catch (err) {
       historyError = err.message;
     }

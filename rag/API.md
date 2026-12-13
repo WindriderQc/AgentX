@@ -37,7 +37,10 @@ Read dependency evidence and cache statistics without running an embedding
 probe. `serviceReady` covers MongoDB and the vector store. `queryReady` and
 `healthy` additionally require healthy embedding evidence. Check the observation
 time and the embedding evidence's `stale` flag separately. Corpus `freshness`
-tracks the last ingest and can be stale or unknown while queries still work.
+tracks the last recorded successful ingest that changed at least one document.
+A repeat, an incomplete batch and a failed attempt do not advance the date.
+Older successful receipts without document counters retain their original
+meaning. Freshness can be stale or unknown while queries still work.
 
 ```bash
 curl http://127.0.0.1:3182/api/rag/status
@@ -566,7 +569,14 @@ response includes the window bounds and counts of searches and empty results.
 
 ### GET /api/rag/telemetry/ingest
 
-Recent ingest telemetry. Params: `?limit=50&source=X&status=success|failed`
+Recent ingest telemetry supports `?limit=50&source=X&status=success|partial|failed`.
+A single request or a validated batch records one best-effort receipt. Batch
+receipts use source `ingest-batch` and omit document contents and individual
+errors. The counters `documentsChanged`, `documentsUnchanged`,
+`documentsFailed` and `documentsNotAttempted` account for every input.
+`chunksCreated` counts chunks published by the request. A successful repeat
+keeps its existing chunks and records zero created. If the telemetry store
+is unavailable, use the response to determine the document outcome.
 
 ```bash
 curl "http://127.0.0.1:3182/api/rag/telemetry/ingest?limit=10"
@@ -575,7 +585,9 @@ curl "http://127.0.0.1:3182/api/rag/telemetry/ingest?limit=10"
 
 ### GET /api/rag/telemetry/ingest/summary
 
-Aggregate ingest stats (all-time + last 24h).
+Aggregate ingest stats cover recorded attempts, including successful repeats.
+`last24h.partial` counts mixed outcomes. `lastAttemptAt` reports the newest
+receipt of any kind. `lastIngestAt` follows the same rule as corpus freshness.
 
 ```bash
 curl http://127.0.0.1:3182/api/rag/telemetry/ingest/summary

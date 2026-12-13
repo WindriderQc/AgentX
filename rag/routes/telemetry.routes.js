@@ -9,6 +9,7 @@
 const express = require('express');
 const router = express.Router();
 const IngestJob = require('../models/IngestJob');
+const { latestIngest } = require('../src/services/ingestTelemetry');
 const SearchEvent = require('../models/SearchEvent');
 const logger = require('../config/logger');
 const {
@@ -163,6 +164,7 @@ router.get('/telemetry/ingest/summary', async (req, res) => {
           $group: {
             _id: null,
             total: { $sum: 1 },
+            lastAttemptAt: { $max: '$createdAt' },
             successCount: { $sum: { $cond: [{ $eq: ['$status', 'success'] }, 1, 0] } },
             avgTotalTimeMs: {
               $avg: { $cond: [{ $eq: ['$status', 'success'] }, '$totalTimeMs', null] }
@@ -177,11 +179,12 @@ router.get('/telemetry/ingest/summary', async (req, res) => {
             _id: null,
             total: { $sum: 1 },
             success: { $sum: { $cond: [{ $eq: ['$status', 'success'] }, 1, 0] } },
+            partial: { $sum: { $cond: [{ $eq: ['$status', 'partial'] }, 1, 0] } },
             failed: { $sum: { $cond: [{ $eq: ['$status', 'failed'] }, 1, 0] } }
           }
         }
       ]),
-      IngestJob.findOne().sort({ createdAt: -1 }).select('createdAt').lean()
+      latestIngest()
     ]);
 
     const all = allTimeStats[0] || { total: 0, successCount: 0, avgTotalTimeMs: null };
@@ -194,7 +197,8 @@ router.get('/telemetry/ingest/summary', async (req, res) => {
         totalIngests: all.total,
         successRate,
         avgTotalTimeMs: all.avgTotalTimeMs !== null ? Math.round(all.avgTotalTimeMs) : null,
-        last24h: { total: day.total, success: day.success, failed: day.failed },
+        last24h: { total: day.total, success: day.success, failed: day.failed, partial: day.partial || 0 },
+        lastAttemptAt: all.lastAttemptAt || null,
         lastIngestAt: lastJob ? lastJob.createdAt : null
       }
     });
