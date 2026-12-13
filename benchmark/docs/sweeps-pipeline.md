@@ -33,14 +33,16 @@ Even in execute mode, the pipeline never pulls models, edits routing, applies a
 recommendation, or deletes evidence. The executor rejects an active benchmark
 batch or an active profile queue for the target host, rechecks the batch lock
 before launch, and runs preflight before starting a batch. During profiling,
-the profiler attempts to claim the host around its unload/load sequence. A
-rejected claim aborts; if the Core claim call itself fails, standalone profiling
-may proceed without that claim. A successful claim is released, and pinned host
-dedication is restored on a best-effort basis, on both success and failure.
+the profiler requires an active Core claim for the target and any reserved
+sibling hosts. A rejection or an unavailable claim service stops the queue
+before the first profile. If the profiler cannot safely release the claim,
+the hosts can stay reserved pending recovery.
 
-Treat `execute: true` as an explicit operational action. Inspect the dry-run
-response first and confirm that the target host, exact model tags, levels,
-context, judge, and expected workload are correct.
+Inspect the dry run and confirm the target, exact model tags, levels,
+context, judge, and expected workload. For live execution obtain campaign
+approval and follow the [heavy-work queue procedure](../../docs/HEAVY_WORK_QUEUE.md).
+Scheduling does not override native admission. If a response is lost,
+reconcile the original request and its receipt before retrying.
 
 ## Discover candidates
 

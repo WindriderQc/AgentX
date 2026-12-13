@@ -3,7 +3,6 @@ doc_type: permanent
 authority: canonical
 status: active
 owner: rag
-last_verified: 2026-10-01
 ---
 
 # AgentX RAG — API Contract
@@ -34,7 +33,11 @@ curl http://127.0.0.1:3182/health
 
 ### GET /api/rag/status
 
-Full health with dependency matrix and cache stats.
+Read dependency evidence and cache statistics without running an embedding
+probe. `serviceReady` covers MongoDB and the vector store. `queryReady` and
+`healthy` additionally require healthy embedding evidence. Check the observation
+time and the embedding evidence's `stale` flag separately. Corpus `freshness`
+tracks the last ingest and can be stale or unknown while queries still work.
 
 ```bash
 curl http://127.0.0.1:3182/api/rag/status
@@ -56,6 +59,12 @@ curl http://127.0.0.1:3182/api/rag/status
   }
 }
 ```
+
+### POST /api/rag/status/refresh
+
+Refresh the connection evidence and return the same status fields. This can
+invoke the embedding provider. Use the [heavy-work procedure](../docs/HEAVY_WORK_QUEUE.md)
+for live model checks. Use GET for routine observation.
 
 ## Ingestion
 
@@ -86,11 +95,12 @@ explicit `null` clears them. Repeating the same text with a changed value
 rewrites the document and keeps its first recording time. `invalidatedAt` may
 not precede `validFrom`.
 
-A caller supplying the same explicit `documentId` can change both labels
-without changing the text. Omitting them keeps the stored labels. Automatic
-source and content deduplication across classifications returns
-409 `MEMORY_CLASSIFICATION_CONFLICT`. The labels describe content and do not
-grant access.
+An explicit `documentId` matching the stored document lets the caller update
+both labels, even with unchanged text. Omitting the pair on a later rewrite
+preserves that document's classification. Automatic deduplication refuses a
+classification change with 409 `MEMORY_CLASSIFICATION_CONFLICT`. Changing fact
+dates or provenance during automatic deduplication can return 409
+`MEMORY_FACT_METADATA_CONFLICT`. These labels describe content. They grant no access.
 
 Concurrent publications of one document may return 409
 `RAG_DOCUMENT_CHANGED`. Read the current revision before retrying. Qdrant
@@ -103,9 +113,10 @@ below 100, also supply an overlap no greater than half that size.
 Ingestion is idempotent at the source/content boundary:
 
 - A supplied `documentId` is an opaque, caller-owned source identity. Repeating
-  that ID with unchanged content returns `status: "unchanged"` without another
-  embedding pass. Changed content replaces that ID; distinct supplied IDs are
-  never collapsed, even when their content matches.
+  that ID with unchanged content, classification, format and fact metadata
+  normally returns `status: "unchanged"` without another embedding pass.
+  Replacement receipts also bind source, tags, chunking settings and hash.
+  Changed content replaces that ID. Distinct supplied IDs stay separate.
 - Without `documentId`, the backward-compatible automatic ID is derived from
   the supplied source spelling plus exact extracted text. Source-label identity
   additionally trims surrounding whitespace and applies Unicode NFC so an
@@ -134,7 +145,7 @@ An exact repeat returns the existing document and its passage count:
 { "ok": true, "data": { "documentId": "abc123", "chunkCount": 7, "status": "unchanged", "unchanged": true, "deduplicated": false } }
 ```
 
-**Errors:** 400 (validation), 409 `MEMORY_CLASSIFICATION_CONFLICT`, 503 `VECTOR_STORE_UNAVAILABLE`, 503 `EMBEDDING_SERVICE_UNAVAILABLE`
+**Errors:** 400 (validation), 409 `MEMORY_CLASSIFICATION_CONFLICT` or `MEMORY_FACT_METADATA_CONFLICT`, 503 `VECTOR_STORE_UNAVAILABLE`, 503 `EMBEDDING_SERVICE_UNAVAILABLE`
 
 ### POST /api/rag/ingest/batch
 
@@ -327,6 +338,21 @@ curl http://127.0.0.1:3182/api/rag/documents/abc123/chunks
 # => { "ok": true, "data": { "documentId": "abc123", "chunks": [{ "chunkIndex": 0, "text": "...", "metadata": {} }] } }
 ```
 
+### POST /api/rag/documents/:id/validity
+
+Submit `invalidatedAt`, `supersededBy` and the reviewed document's
+`revisionFingerprint` as `expectedFingerprint` (64 lowercase hex digits).
+Include both validity fields even when clearing them with null. The store
+checks the revision before rewriting from the stored original text. Reopen
+the review on conflict. The response includes the new fingerprint.
+
+### POST and DELETE /api/rag/documents/:id/replacement
+
+Core uses these operations to create or resume a reviewed replacement and
+conditionally remove that same write. They use the
+[replacement proof](src/services/replacementDocument.js) retained by RAG.
+A normal ingest or delete does not implement this recovery protocol.
+
 ### DELETE /api/rag/documents/:id
 
 Delete a document and all its chunks. The JSON body must contain the exact
@@ -433,7 +459,11 @@ curl "http://127.0.0.1:3182/api/rag/deletion-preview?source=local-import"
 
 ### POST /api/rag/cleanup
 
-Delete stale documents. Dry-run by default.
+Dry-run by default. Review the stale set across all roots and pass its token
+to confirm. If the source inventory or manifests change, review a new preview.
+Avoid publishing a new manifest during a confirmed cleanup. Each deletion
+checks the document source and revision, but the batch has no cross-store
+transaction. Inspect individual errors before retrying.
 
 | Field | Type | Required | Default | Notes |
 |-------|------|----------|---------|-------|
@@ -520,12 +550,19 @@ with 409 `EMBEDDING_BUILD_FINALIZING` during the switch.
 
 ### GET /api/rag/metrics
 
-Totals, per-source breakdown, last ingest timestamp.
+Totals, per-source breakdown and last ingest timestamp. The breakdown reads
+up to 10,000 documents. Above that limit it can omit sources and need not
+sum to the reported totals.
 
 ```bash
 curl http://127.0.0.1:3182/api/rag/metrics
 # => { "ok": true, "data": { "totals": { "documents": 12, "chunks": 340 }, "bySource": [...], "lastIngest": { "timestamp": "...", "source": "docs" } } }
 ```
+
+### GET /api/rag/telemetry/search/summary
+
+Aggregate search events for `?window=24h`, `7d` (default) or `30d`. The
+response includes the window bounds and counts of searches and empty results.
 
 ### GET /api/rag/telemetry/ingest
 
@@ -583,7 +620,8 @@ returns 404 when Qdrant reports that the named snapshot does not exist.
 | `VECTOR_STORE_UNAVAILABLE` | 503 | Qdrant unreachable |
 | `EMBEDDING_SERVICE_UNAVAILABLE` | 503 | Embedding provider (Ollama) down |
 | `SCAN_ALREADY_RUNNING` | 409 | Ingest-scan already in progress |
-| `REINDEX_ALREADY_RUNNING` | 409 | Reindex migration in progress |
+| `EMBEDDING_BUILD_ACTIVE` | 409 | An embedding build is already active |
+| `IN_PLACE_REINDEX_RETIRED` | 410 | Use a dispatched embedding build |
 | `CONFIRMATION_REQUIRED` | 400 | Endpoint-specific destructive confirmation is missing or invalid |
 | `MONGODB_UNAVAILABLE` | 503 | MongoDB not connected |
 | `INVALID_ROOTS` | 400 | Scan roots outside configured paths |

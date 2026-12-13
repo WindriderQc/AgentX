@@ -3,10 +3,11 @@
 `/automations` is Core's shared operations hub. Its catalogue and calendar combine
 server-owned host jobs, Core backups and the official OpenClaw cron inventory.
 Native OpenClaw core functions remain distinct from agent turns and commands.
-The shared System navigation has one entry. `/operations-jobs` redirects here;
-`/cluster-schedule` redirects to the Calendar view, retaining placement, measured
-usage and the heavy-work queue. Agent Ops retains agent dossiers, responsibilities,
-attention and documented obligations without duplicating the native job catalogue.
+The shared System navigation has one entry. `/operations-jobs` redirects here.
+`/cluster-schedule` redirects to `/automations?view=calendar` for placement,
+measured usage and the heavy-work queue. The explicit `?view=screen` form
+renders the embedded schedule. Agent Ops retains agent dossiers,
+responsibilities, attention and documented obligations.
 
 `GET /api/automations` reads each owner independently. Job identity is the owner
 plus its native ID, never its name. Native jobs appear once; obsolete OpenClaw

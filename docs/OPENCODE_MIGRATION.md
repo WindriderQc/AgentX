@@ -1,10 +1,10 @@
-# Preparing a DSH to OpenCode migration
+# DSH to OpenCode migration checks
 
-The migration preserves native execution histories, worker conversations and
-independent human continuations. Changing `AGENTX_CODING_HARNESS` alone does not
-provide that parity. Preparation tools do not select an executor, deploy a Web
-server, migrate a transcript or invoke a live model. Delivery is tracked in
-[#1310](https://github.com/WindriderQc/AgentX/issues/1310).
+Use these checks to verify native histories, worker conversations and
+independent human continuations before switching an executor. Changing
+`AGENTX_CODING_HARNESS` alone does not establish parity. The preparation
+tools do not select an executor, deploy a Web server, migrate a transcript
+or invoke a live model. A successful smoke test leaves `cutoverReady: false`.
 
 Core retains request identity, executor binding, admission, budgets, stop and
 reconciliation, task state and publication. See the
