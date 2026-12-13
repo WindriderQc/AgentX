@@ -56,8 +56,8 @@ function createIot({ now = () => new Date(), activity = defaultActivity, monitor
   let legacyAlive = createMinuteAggregator();
   let removeListener = null;
   let timer = null;
-  let ticking = false;
-  let maintaining = false;
+  let ticking = null;
+  let maintaining = null;
   let stopping = false;
   let consuming = false;
   let startedAt = null;
@@ -198,7 +198,8 @@ function createIot({ now = () => new Date(), activity = defaultActivity, monitor
     try {
       await store.writeMinuteBuckets(db, batch, async count => {
         if (written < retryCount) {
-          // Maintenance may have closed the hour during an outage.
+          // Wait for an older rollup to publish its cursor before rewinding.
+          if (maintaining) await maintaining;
           const oldest = Math.min(...batch.slice(written, written + count).map(b => b.ts.getTime()));
           await store.rewindRollup(db, new Date(Math.floor(oldest / 3600000) * 3600000));
         }
@@ -219,8 +220,13 @@ function createIot({ now = () => new Date(), activity = defaultActivity, monitor
 
   /** Backfill once, then roll up closed hours. Never two at a time. */
   async function maintain(at = now()) {
-    if (maintaining || !db) return null;
-    maintaining = true;
+    if (maintaining || stopping || !db) return null;
+    maintaining = runMaintenance(at);
+    try { return await maintaining; }
+    finally { maintaining = null; }
+  }
+
+  async function runMaintenance(at) {
     const result = {};
     try {
       result.backfill = await backfill.run(db, { registry, shouldStop: () => stopping });
@@ -228,16 +234,19 @@ function createIot({ now = () => new Date(), activity = defaultActivity, monitor
       lastRollupMs = at.getTime();
     } catch (error) {
       log(`[iot] maintenance failed: ${error.message}`, 'warn');
-    } finally {
-      maintaining = false;
     }
     return result;
   }
 
   /** The periodic work: write closed minutes, notice silences, save the registry. */
   async function tick(at = now()) {
-    if (ticking || !registry) return;
-    ticking = true;
+    if (ticking || stopping || !registry) return;
+    ticking = flushTick(at);
+    try { await ticking; }
+    finally { ticking = null; }
+  }
+
+  async function flushTick(at) {
     try {
       const nowMs = at.getTime();
       await writeBuckets(takeBuckets('takeClosed', nowMs));
@@ -250,8 +259,6 @@ function createIot({ now = () => new Date(), activity = defaultActivity, monitor
       if (timer && nowMs - lastRollupMs >= ROLLUP_INTERVAL_MS) maintain(at);
     } catch (error) {
       log(`[iot] tick failed: ${error.message}`, 'warn');
-    } finally {
-      ticking = false;
     }
   }
 
@@ -288,12 +295,15 @@ function createIot({ now = () => new Date(), activity = defaultActivity, monitor
     if (removeListener) removeListener();
     removeListener = null;
     consuming = false;
-    if (controls) await controls.drain();
+    // A failed in-flight batch must rejoin pending before the final flush.
+    await Promise.all([ticking, maintaining, controls?.drain()]);
+
     if (!registry || !db) return;
     await writeBuckets(takeBuckets('takeAll'));
     try { await registry.persist(db, { all: true }); }
     catch (error) { log(`[iot] registry not saved at shutdown: ${error.message}`, 'warn'); }
     await events;
+    if (pending.length) throw new Error('Unconfirmed IoT minute buckets at shutdown: ' + pending.length);
   }
 
   async function status(database) {
@@ -406,7 +416,7 @@ function createIot({ now = () => new Date(), activity = defaultActivity, monitor
     _reset() {
       db = null; registry = null; loading = null; controls = null;
       aggregator = createMinuteAggregator(); legacyData = createMinuteAggregator(); legacyAlive = createMinuteAggregator();
-      pending = []; resetCounters();
+      stopping = false; pending = []; resetCounters();
     }
   };
 }

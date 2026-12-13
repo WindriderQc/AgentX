@@ -78,6 +78,40 @@ describe('readings', () => {
     expect(db.writes.iot_devices.length).toBeGreaterThan(0);
   });
 
+  test('shutdown drains and retries a late failed tick before returning', async () => {
+    const { clock, db, iot, say } = await setup();
+    say('sensors/SYN_01/temperature', '20');
+    clock.ms = T0 + 70_000;
+    const collection = db.collection.bind(db);
+    let fail;
+    const blocked = new Promise((_, reject) => { fail = reject; });
+    let hold = true;
+    db.collection = name => {
+      const target = collection(name);
+      if (name === 'iot_minute_buckets' && hold) target.bulkWrite = () => blocked;
+      return target;
+    };
+    const tick = iot.tick();
+    say('sensors/SYN_01/temperature', '22');
+    const stop = iot.stop();
+    await new Promise(resolve => setImmediate(resolve));
+    hold = false;
+    fail(new Error('temporary outage'));
+    await Promise.all([tick, stop]);
+    expect(db.writes.iot_minute_buckets).toHaveLength(2);
+    expect((await iot.status(db)).buckets).toMatchObject({ written: 2, pendingRetry: 0 });
+  });
+
+  test('shutdown reports an unresolved final write and retains its identity for retry', async () => {
+    const { db, iot, say } = await setup();
+    say('sensors/SYN_01/temperature', '20');
+    db.failBuckets(true);
+    await expect(iot.stop()).rejects.toThrow('Unconfirmed IoT minute buckets at shutdown: 1');
+    db.failBuckets(false);
+    await iot.stop();
+    expect(db.writes.iot_minute_buckets).toHaveLength(1);
+  });
+
   test('a failed write is retried at the next tick, not lost', async () => {
     const { clock, db, iot, say } = await setup();
     say('sensors/SYN_01/temperature', '20');
