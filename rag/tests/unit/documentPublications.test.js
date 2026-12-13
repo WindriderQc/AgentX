@@ -33,5 +33,15 @@ test('standalone Mongo failure releases resources and never admits a write', asy
   await expect(mongoPublications('synthetic').run('doc', write)).rejects.toThrow('offline');
   expect(write).not.toHaveBeenCalled();
   expect(close).toHaveBeenCalledTimes(1);
-  expect(databaseUri({ NODE_ENV: 'test', MONGODB_URI: 'production', MONGODB_URI_TEST: 'test' })).toBe('test');
+});
+
+test('the standalone URI respects the same test database boundary as the server', () => {
+  const environment = jest.replaceProperty(process, 'env', {
+    ...process.env, NODE_ENV: 'test', MONGODB_URI: 'production', MONGODB_URI_TEST: 'test'
+  });
+  try {
+    expect(databaseUri()).toBe('test');
+  } finally {
+    environment.restore();
+  }
 });

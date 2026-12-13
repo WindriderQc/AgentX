@@ -1,10 +1,10 @@
 const mongoose = require('mongoose');
 const logger = require('./logger');
 
-function databaseUri(env = process.env) {
-  return env.NODE_ENV === 'test'
-    ? (env.MONGODB_URI_TEST || 'mongodb://mongo:27017/agentx_test')
-    : (env.MONGODB_URI || 'mongodb://mongo:27017/agentx');
+function databaseUri() {
+  return process.env.NODE_ENV === 'test'
+    ? (process.env.MONGODB_URI_TEST || 'mongodb://mongo:27017/agentx_test')
+    : (process.env.MONGODB_URI || 'mongodb://mongo:27017/agentx');
 }
 
 const connectDB = async () => {
