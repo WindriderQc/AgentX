@@ -11,7 +11,7 @@ const { createRegistry, MAX_DEVICES, MAX_MEASURES_PER_DEVICE, LIVE_RING_SIZE, ST
 const T0 = Date.UTC(2026, 0, 5, 10, 0, 0);
 
 function fakeDb(deviceDocs = []) {
-  const writes = { iot_minute_buckets: [], iot_devices: [] };
+  const writes = { iot_minute_buckets: [], iot_devices: [], iot_state: [] };
   let failBuckets = false;
   return {
     writes,

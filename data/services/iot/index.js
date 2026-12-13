@@ -21,6 +21,7 @@
  * Repeated representations never increase that minute's sample count.
  */
 
+const { randomUUID } = require('node:crypto');
 const { log } = require('../../utils/logger');
 const topics = require('./topics');
 const { parseDiscovery } = require('./discovery');
@@ -189,24 +190,31 @@ function createIot({ now = () => new Date(), activity = defaultActivity, monitor
   }
 
   async function writeBuckets(buckets) {
-    const batch = pending.concat(buckets);
+    const retryCount = pending.length;
+    const batch = pending.concat(buckets.map(bucket => ({ ...bucket, contributionId: randomUUID() })));
     pending = [];
     if (!batch.length) return 0;
+    let written = 0;
     try {
-      await store.writeMinuteBuckets(db, batch);
-      counters.bucketsWritten += batch.length;
-      counters.lastWriteAt = now();
+      await store.writeMinuteBuckets(db, batch, async count => {
+        if (written < retryCount) {
+          // Maintenance may have closed the hour during an outage.
+          const oldest = Math.min(...batch.slice(written, written + count).map(b => b.ts.getTime()));
+          await store.rewindRollup(db, new Date(Math.floor(oldest / 3600000) * 3600000));
+        }
+        written += count;
+        counters.bucketsWritten += count;
+        counters.lastWriteAt = now();
+      });
       counters.lastError = null;
-      return batch.length;
     } catch (error) {
-      // Kept for the next tick, within a bound: MongoDB being away must not fill memory.
-      const kept = batch.slice(-MAX_PENDING_BUCKETS);
-      counters.bucketsDropped += batch.length - kept.length;
-      pending = kept;
+      const remaining = batch.length - written;
+      pending = batch.slice(Math.max(written, batch.length - MAX_PENDING_BUCKETS));
+      counters.bucketsDropped += remaining - pending.length;
       counters.lastError = String(error.message || error).split('\n')[0].slice(0, 200);
-      log(`[iot] ${batch.length} minute bucket(s) not written, kept for retry: ${counters.lastError}`, 'warn');
-      return 0;
+      log('[iot] ' + remaining + ' minute bucket(s) unconfirmed: ' + counters.lastError, 'warn');
     }
+    return written;
   }
 
   /** Backfill once, then roll up closed hours. Never two at a time. */
