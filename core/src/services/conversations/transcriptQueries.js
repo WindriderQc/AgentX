@@ -37,8 +37,7 @@ async function verifyRoots(model, filter = {}, conditions = [filter]) {
   const cursor = model.collection.find({ $and: [rootFilter(filter), { transcript: { $exists: true } }] },
     { projection: { _id: 1, transcript: 1 } });
   const fields = conditions.flatMap(condition => queryFields(condition));
-  for await (const row of cursor) {
-    const items = await store.readPageItems(row._id, row.transcript);
+  for await (const { items } of store.readPageGroups(cursor)) {
     if (items.some(message => (message._projectedFields || []).some(path => fields.some(field =>
       (!field.role || field.role === message.role) && (field.path === path || field.path.startsWith(`${path}.`)
         || !field.existenceOnly && path.startsWith(`${field.path}.`)))))) {

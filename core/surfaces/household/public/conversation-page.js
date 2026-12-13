@@ -2,14 +2,21 @@
 window.ConversationEngines = {
   available(runtime, family) {
     if (runtime?.protectedSourcesLocalOnly) return ['agentx'];
+    const allowed = runtime?.inputCapabilities?.[family ? 'family' : 'personal'];
+    if (allowed) return Object.keys(allowed);
     return [runtime?.openclawConfigured !== false && 'openclaw', 'agentx', !family && runtime?.hermesConfigured === true && 'hermes', !family && runtime?.opencodeConfigured === true && 'opencode'].filter(Boolean);
   },
   choose(runtime, family, preferred) {
     const available = this.available(runtime, family);
     return [preferred, runtime?.defaultBackend, 'openclaw', 'agentx', 'opencode'].find(value => available.includes(value));
   },
+  attachments(runtime, session) {
+    const policy = runtime?.inputCapabilities?.personal?.[session.backend];
+    if (policy) return policy.attachments === true && (!session.ephemeral || policy.ephemeral === true);
+    return session.backend === 'agentx';
+  },
   sourceNotice(runtime, backend) {
-    return runtime?.nativeExplicitInputOnly && !runtime?.protectedSourcesLocalOnly && ['hermes', 'openclaw'].includes(backend)
+    return runtime?.inputCapabilities?.personal?.[backend]?.textOnly || runtime?.nativeExplicitInputOnly && !runtime?.protectedSourcesLocalOnly && ['hermes', 'openclaw'].includes(backend)
       ? `Pour ses réponses, ${this.label(backend)} reçoit le texte saisi ou la transcription de votre voix et peut utiliser son propre historique. Les sources de Core restent locales.` : '';
   },
   label(backend) { return ({ hermes: 'Hermes', openclaw: 'OpenClaw', agentx: 'AgentX / Ollama', opencode: 'OpenCode' })[backend] || 'Conversation engine'; },
@@ -25,7 +32,7 @@ window.ConversationEngines = {
   observed(data) {
     const backend = data?.routing?.backend;
     const source = data?.routing?.source || data?.routingSource;
-    const engine = backend || (typeof source === 'string' && source.startsWith('hermes/') ? 'hermes' : null);
+    const engine = backend || (source === 'opencode' ? 'opencode' : null) || (typeof source === 'string' && source.startsWith('hermes/') ? 'hermes' : null);
     const value = typeof data?.model === 'string' ? data.model : data?.model?.model;
     const model = typeof value === 'string' ? value.slice(0, 160) : '';
     if (model === 'agentx-status') return 'Message automatique d’AgentX';
@@ -74,7 +81,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       <div class="ss-group" id="conversationWho" aria-labelledby="ssWho"${family ? ' hidden' : ''}><h2 id="ssWho" class="ss-title">Who answers <small>set when a conversation starts</small></h2>
         <div id="conversationLocked" class="ss-lock" role="status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><span id="conversationLockedText"></span><button id="conversationLockedNew" class="ss-link" type="button">New conversation</button></div>
         <div class="ss-fields">
-          <label class="ss-field">Engine<select id="conversationBackend" aria-describedby="conversationNativeSourceNotice"><option value="openclaw" ${runtime?.openclawConfigured === false || runtime?.protectedSourcesLocalOnly ? 'disabled' : ''}>OpenClaw</option><option value="agentx">AgentX / Ollama</option>${!family && runtime?.hermesConfigured === true ? `<option value="hermes"${runtime?.protectedSourcesLocalOnly ? ' disabled' : ''}>Hermes</option>` : ''}${!family && runtime?.opencodeConfigured === true ? `<option value="opencode"${runtime?.protectedSourcesLocalOnly ? ' disabled' : ''}>OpenCode</option>` : ''}</select></label>
+          <label class="ss-field">Engine<select id="conversationBackend" aria-describedby="conversationNativeSourceNotice">${engines.available(runtime, family).map(value => `<option value="${esc(value)}">${esc(engines.label(value))}</option>`).join('')}</select></label>
           ${family ? '' : window.OpenCodeModelPicker.fields}
           <label class="ss-field" id="conversationNativeAgent">Member<select id="conversationAgent">${agents.map(agent => `<option value="${esc(agent.id)}" ${agent.id === 'main' ? 'selected' : ''}>${esc(agent.name)}</option>`).join('')}</select></label>
           <label class="ss-field" id="conversationPersonaField">Style<select id="conversationPersona">${personas.map(p => `<option value="${esc(p.id)}" ${p.id === 'nestor' ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
@@ -237,8 +244,9 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   let enteringSpace = autoStart;
   let textBusy = false, partial = null, previewAbort = null, activeBrowserTurn = null, degradedReply = false, quickAgents;
   const drafts = family ? { hasFiles: () => false, render() {}, clear() {}, upload: async () => [] }
-    : window.NestorConversationAttachments.mount({ el, api, base: sessionBase, busy: () => textBusy });
-  const renderDraftFiles = () => drafts.render();
+    : window.NestorConversationAttachments.mount({ el, api, base: sessionBase,
+      allowed: session => engines.attachments(runtime, session), busy: () => textBusy || el('conversationText').querySelector('button').disabled });
+  const renderDraftFiles = () => { drafts.render(); drafts.refresh?.(conversation.session || { backend: backendPicker.value }); };
   const uploadDraftFiles = (session, signal) => drafts.upload(session, signal);
   const attachmentUrl = (sessionId, id) => `${sessionBase}/${encodeURIComponent(sessionId)}/attachments/${encodeURIComponent(id)}`;
   const interruptedTurns = new Set();
@@ -383,7 +391,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     return data.session;
   }
   const activityAnnouncements = AgentActivity.createAnnouncements();
-  async function streamedTurn(session, text, signal, onDelta = () => {}, { turnId, attachmentIds, onNotice, onSayEnd, requestPolicy = requestPrivacy() } = {}) {
+  async function streamedTurn(session, text, signal, onDelta = () => {}, { turnId, inputChannel = 'text', attachmentIds, onNotice, onSayEnd, requestPolicy = requestPrivacy() } = {}) {
     session = await preparePrivacy(session, requestPolicy, signal);
     signal.throwIfAborted(); conversation.session = session; describe();
     const preference = language.value;
@@ -394,7 +402,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     activeBrowserTurn = turnId; activity('turn'); brain.cancel(); turnSpeaker = null;
     // The message that starts this turn was just added: its path is drawn under it.
     if (workflow) { const asked = [...transcript.querySelectorAll('.conversation-message.user:not([data-turn])')].at(-1); if (asked) asked.dataset.turn = turnId; }
-    workflow?.begin(session.sessionId, turnId, textBusy ? 'text' : 'voice');
+    workflow?.begin(session.sessionId, turnId, inputChannel);
     const writing = ConversationWritten.stream(), presentedPages = new Set();
     const current = () => !signal.aborted && !interruptedTurns.has(turnId)
       && activeBrowserTurn === turnId && conversation.session?.sessionId === session.sessionId;
@@ -413,37 +421,15 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
         show(block);
       }
     };
-    const recoverReply = async () => {
-      const pages = window.AgentXScreenPages?.PAGES;
-      if (family || session.ephemeral || session.backend !== 'hermes' || !(pages?.['home-assistant-panel'] || pages?.ecosystem) || !current()) return null;
-      const url = `${sessionBase}/${encodeURIComponent(session.sessionId)}/history?turnId=${encodeURIComponent(turnId)}`;
-      const recoverySignal = AbortSignal.any([signal, AbortSignal.timeout(65000)]);
-      el('conversationStatus').textContent = turnLanguage === 'en' ? 'Reconnecting to the saved reply…' : 'Reprise de la réponse…';
-      while (current() && !recoverySignal.aborted) {
-        const data = await api(url, { signal: AbortSignal.any([recoverySignal, AbortSignal.timeout(5500)]) }).catch(() => null);
-        if (!current() || recoverySignal.aborted) return null;
-        const turn = data?.turn;
-        if (turn?.clientTurnId === turnId && turn.sessionId === session.sessionId) {
-          if (turn.outcome !== 'completed' || turn.interrupted || !turn.replyText?.trim()) return null;
-          showPageBlocks(turn.display);
-          if (ConversationWritten.valid(turn.written)) showWritten(turn);
-          showTools(turn.toolEvidence);
-          showExecution(turn);
-          workflow?.stream(turnId, { type: 'done', data: turn });
-          activity('done', { sessionId: session.sessionId, traceId: turn.traceId });
-          return { text: turn.replyText, language: turn.speechLanguage || turnLanguage };
-        }
-        await new Promise(resolve => setTimeout(resolve, 1600));
-      }
-      return null;
-    };
+    const recoverReply = () => window.NestorReplyReplay.recover({ session, turnId, family, current, signal, api,
+      sessionBase, status: el('conversationStatus'), turnLanguage, showPageBlocks, showWritten, showTools, showExecution, workflow, activity });
     let response;
     try {
       response = await fetch(`${sessionBase}/${encodeURIComponent(session.sessionId)}/turns/text`, {
-        method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, turnId, attachmentIds, screen: board.context(), ...(ambient?.context() && { artx: ambient.context() }), ...(!family && { ephemeral: session.ephemeral, presentationCompanion, presentationPinned: companion?.pinned() === true }), language: preference, channel: textBusy ? 'text' : 'voice', stream: true, soundPlayback: true }) });
+        method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, turnId, attachmentIds, screen: board.context(), ...(ambient?.context() && { artx: ambient.context() }), ...(!family && { ephemeral: session.ephemeral, presentationCompanion, presentationPinned: companion?.pinned() === true }), language: preference, channel: inputChannel, stream: true, soundPlayback: true }) });
       if (!response.ok) { const body = await response.json().catch(() => ({})); throw new Error(body.message || 'Conversation unavailable'); }
     } catch (error) {
-      const saved = !response && await recoverReply();
+      const saved = (!response || session.backend === 'opencode' && response.status >= 500) && await recoverReply();
       if (saved) return saved;
       activity('execution-interrupted'); workflow?.stream(turnId, { type: signal.aborted ? 'interrupted' : 'error' }); throw error;
     }
@@ -462,6 +448,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
         if (ConversationWritten.valid(source?.written)) showWritten(source);
         return saved.reply;
       }
+      if (saved?.outcome === 'failed') throw new Error('Cette demande a échoué. Consulte son état dans l’historique.');
       const recovered = await recoverReply();
       if (recovered) return recovered;
       return { text: turnLanguage === 'en' ? 'Your request is saved. I’m checking its result without running it again.'
@@ -527,7 +514,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       }
       // A screen block can take time to stream. Speak the preceding summary now.
       if (['say_boundary', 'say_end'].includes(event.type) && !interruptedTurns.has(turnId)) onSayEnd?.();
-      if (event.type === 'done') { result = event.data; if (!textBusy) profileTest?.turn(space, turnId, result); showPageBlocks(result.display); if (result.familyDrawing && current()) (result.display || []).forEach(showExplicitImage); if (ConversationWritten.valid(result.written)) showWritten({ written: result.written, display: result.display }); activity('done', { sessionId: session.sessionId, traceId: event.data?.traceId }); if (!workAccepted && !session.ephemeral && !result.familyDrawing) void brain.follow(session.sessionId, event.data?.traceId).then(review => workflow?.review(turnId, review, session.sessionId)); if (!session.ephemeral) void work?.poll(); }
+      if (event.type === 'done') { result = event.data; if (inputChannel === 'voice') profileTest?.turn(space, turnId, result); showPageBlocks(result.display); if (result.familyDrawing && current()) (result.display || []).forEach(showExplicitImage); if (ConversationWritten.valid(result.written)) showWritten({ written: result.written, display: result.display }); activity('done', { sessionId: session.sessionId, traceId: event.data?.traceId }); if (!workAccepted && !session.ephemeral && !result.familyDrawing) void brain.follow(session.sessionId, event.data?.traceId).then(review => workflow?.review(turnId, review, session.sessionId)); if (!session.ephemeral) void work?.poll(); }
     };
     try {
       while (true) {
@@ -752,7 +739,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     // Waiting voice (open listening or wake standby) accepts a typed message as its next turn.
     const typing = active && !conversation.canType();
     el('conversationText').querySelector('button').disabled = typing || reviewing || textBusy;
-    if (!family) { el('conversationFiles').disabled = typing || reviewing || textBusy; renderDraftFiles(); }
+    if (!family) renderDraftFiles();
     renderAudioReview();
     window.dispatchEvent(new CustomEvent('persona-presence', { detail: { personaId: conversation.session?.persona?.id || selected().id,
       personaVersion: conversation.session?.persona?.version || selected().version, state,
@@ -854,7 +841,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   }
   function describe() {
     if (framed) window.IllustratedFrame?.follow(conversation.session);
-    syncStyles(); renderMicrophone(); renderTeam();
+    syncStyles(); renderMicrophone(); renderTeam(); renderDraftFiles();
     const agent = agents.find(agent => agent.id === (conversation.session?.agentId || agentPicker.value)) || selectedAgent();
     const backend = conversation.session?.backend || backendPicker.value;
     const native = backend === 'openclaw', hermes = backend === 'hermes';
@@ -923,6 +910,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     return startVoice();
   };
   el('conversationNew').onclick = () => {
+    const keepDraft = drafts.keepForNew?.() && !engines.attachments(runtime, conversation.session || { backend: backendPicker.value });
     stopPreview();
     if (framed) window.IllustratedFrame?.end();
     captureRequests?.reset(); privacyChoice.reset(open.checked); privacyBackend = null;
@@ -933,7 +921,9 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     if (ocPicker) ocPicker.reset();
     if (!family) backendPicker.value = engines.choose(runtime, false, preferredEngine);
     showTools(null); if (!privacyChoice.snapshot().ephemeral) void recap?.refresh();
-    el('conversationMessage').value = ''; composer.sync(); drafts.clear(); restoreProfile(); describe(); el('conversationMessage').focus();
+    if (keepDraft) backendPicker.value = 'agentx';
+    else { el('conversationMessage').value = ''; drafts.clear(); }
+    composer.sync(); restoreProfile(); describe(); el('conversationMessage').focus();
   };
   el('conversationMessage').addEventListener('input', () => {
     if (el('conversationMessage').value.trim()) window.dispatchEvent(new CustomEvent('nestor-question-start'));
@@ -966,12 +956,9 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       const attachments = await uploadDraftFiles(session, conversation.abort.signal);
       if (!conversation.current(epoch)) return;
       message('user', text, false, null, attachments);
-      // The message now lives in the transcript: empty the composer at once,
-      // unless the person already started typing the next one.
       shown = true; if (input.value.trim() === text) input.value = '';
-      drafts.clear();
       const reply = await streamedTurn(conversation.session, text, conversation.abort.signal, undefined, { attachmentIds: attachments.map(item => item.id), requestPolicy: submittedPrivacy });
-      if (conversation.current(epoch)) { message('assistant', reply.text, false, reply.sound); if (!openFamilyForge(reply)) conversation.show('paused'); }
+      if (conversation.current(epoch)) { drafts.clear(); message('assistant', reply.text, false, reply.sound); if (!openFamilyForge(reply)) conversation.show('paused'); }
     } catch (error) {
       // A failed send gives the text back so it can be sent again.
       if (shown && !input.value.trim()) input.value = text;
@@ -992,8 +979,8 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     textBusy = false;
     if (!attachments) { conversation.show(conversation.state, failure); return; }
     if (input.value.trim() === text) input.value = '';
-    drafts.clear();
-    if (!await conversation.typed(text, { attachments, requestPolicy: submittedPrivacy }) && !input.value.trim()) input.value = text;
+    if (await conversation.typed(text, { attachments, requestPolicy: submittedPrivacy })) drafts.clear();
+    else if (!input.value.trim()) input.value = text;
     composer.sync();
   }
   const captureRequests = family ? null : window.NestorScreenCapture.mount({ host: el('conversationText'), api, base: sessionBase,

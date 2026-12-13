@@ -10,9 +10,8 @@ function protectedSourcesLocalOnly(env = process.env) {
 }
 
 function requireProtectedBackend(backend, env) {
-  // OpenCode is a local server on the owner's own machine, like AgentX/Ollama:
-  // a protected-sources turn may run there without leaving the network.
-  if (!protectedSourcesLocalOnly(env) || backend === 'agentx' || backend === 'opencode') return;
+  // A local native endpoint does not qualify the provider behind it.
+  if (!protectedSourcesLocalOnly(env) || backend === 'agentx') return;
   throw Object.assign(new Error('Cette conversation contient des sources privées. Pour continuer localement, ouvrez une nouvelle conversation avec AgentX / Ollama.'), {
     code: 'HOUSEHOLD_PROTECTED_SOURCES_LOCAL_ONLY', statusCode: 409
   });

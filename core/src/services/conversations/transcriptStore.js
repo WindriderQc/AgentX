@@ -185,22 +185,53 @@ async function reserveTurnIdentitiesRaw(owner, surface, messages, fence) {
 const reserveTurnIdentities = (owner, surface, messages, options) => withOwnerWrite(owner,
   fence => reserveTurnIdentitiesRaw(owner, surface, messages, fence), options);
 
-async function readPageItems(owner, reference) {
-  if (!reference || reference.version !== 1 || !Array.isArray(reference.pages)) {
-    throw failure('Unsupported conversation transcript reference.');
-  }
-  const rows = await collections().pages.find({ _id: { $in: reference.pages }, owner: String(owner) }).toArray();
-  const byId = new Map(rows.map(row => [row._id, row]));
-  const messages = [];
-  for (const id of reference.pages) {
-    const row = byId.get(id);
-    if (!row || digest(owner, serialize({ items: row.items })) !== id) {
-      throw failure('A conversation page is missing or corrupt; partial history was not returned.');
+// Bound native page fetches by the writer's page budget. Search metadata
+// duplicates at most one page of text per document. Validate every reference,
+// including its owner, before a projection or a search result can escape.
+const PAGE_BATCH = 8;
+async function* readPageGroups(roots, { search = false } = {}) {
+  let group = [], ids = [];
+  async function* flush() {
+    const pages = new Map();
+    for (let i = 0; i < ids.length; i += PAGE_BATCH) {
+      const part = ids.slice(i, i + PAGE_BATCH);
+      const rows = await collections().pages.find({ _id: { $in: part }, owner: { $in: group.map(row => String(row._id)) } }, search ? {} : { projection: { searchContent: 0 } }).toArray();
+      for (const page of rows) {
+        if (!Array.isArray(page.items) || digest(page.owner, serialize({ items: page.items })) !== page._id) {
+          throw failure('A conversation page is corrupt; partial history was not returned.');
+        }
+        if (search && JSON.stringify(page.searchContent) !== JSON.stringify(page.items.filter(item => !item._payload).map(item => item.content || ''))) {
+          throw failure('Conversation page search metadata is missing or corrupt.');
+        }
+        pages.set(page._id, page);
+      }
     }
-    messages.push(...row.items);
+    for (const row of group) {
+      const items = [];
+      for (const id of row.transcript?.pages || []) {
+        const page = pages.get(id);
+        if (!page || page.owner !== String(row._id)) throw failure('A conversation page is missing or corrupt; partial history was not returned.');
+        items.push(...page.items);
+      }
+      if (row.transcript && items.length !== row.transcript.count) throw failure('Conversation message count does not match its durable reference.');
+      yield { row, items };
+    }
+    group = []; ids = [];
   }
-  if (messages.length !== reference.count) throw failure('Conversation message count does not match its durable reference.');
-  return messages;
+  for await (const row of roots) {
+    const ref = row.transcript;
+    if ((!ref && !search) || ref && (ref.version !== 1 || !Array.isArray(ref.pages))) throw failure('Unsupported conversation transcript reference.');
+    if (group.length && (group.length >= 64 || ids.length + (ref?.pages.length || 0) > PAGE_BATCH)) yield* flush();
+    group.push(row);
+    if (ref) ids.push(...ref.pages);
+  }
+  if (group.length) yield* flush();
+}
+
+async function readPageItems(owner, reference) {
+  if (!reference) throw failure('Unsupported conversation transcript reference.');
+  const group = readPageGroups([{ _id: owner, transcript: reference }]);
+  for await (const { items } of group) return items;
 }
 
 async function readTranscript(owner, reference) {
@@ -226,4 +257,4 @@ const eraseTranscript = (owner, options) => eraseOwner(owner, async fence => {
 }, options);
 
 module.exports = { putPayload, readPayload, writeTranscript, publishTranscript, readTranscript, expandMessages,
-  transcriptStages, readPageItems, readSearchTexts, eraseTranscript, reserveTurnIdentities, PAGE_BYTES };
+  transcriptStages, readPageGroups, readPageItems, readSearchTexts, eraseTranscript, reserveTurnIdentities, PAGE_BYTES };
