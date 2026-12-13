@@ -8,20 +8,38 @@
  * document metadata) through RagStore.upsertDocumentWithChunks, so chunking,
  * Markdown parsing and identity rules are the ingestion ones. A document
  * without originalText is reported and skipped, never reconstructed.
- * A delta pass skips documents already in the target with the same hash;
+ * A delta pass skips documents with matching content and retrieval metadata;
  * with prune it also removes target documents the source no longer has.
  */
 
+const { createHash } = require('node:crypto');
 const { buildDocumentIdentity } = require('./ragStoreUtils');
 
 class UsageError extends Error {}
 class CancelledError extends Error {}
 
-const CHUNK_ZERO_FIELDS = [
-  'documentId', 'originalText', 'source', 'tags', 'scope', 'sensitivity', 'format',
+const RETRIEVAL_FIELDS = [
+  'documentId', 'source', 'tags', 'scope', 'sensitivity', 'format',
   'chunkSize', 'chunkOverlap', 'hash', 'title', 'sourceIdentityKind', 'contentHash',
-  'validFrom', 'recordedAt', 'sourceRefs', 'invalidatedAt', 'supersededBy'
+  'validFrom', 'recordedAt', 'sourceRefs', 'invalidatedAt', 'supersededBy',
+  'noteName', 'aliases', 'links', 'sourceIdentity', 'identityVersion'
 ];
+const CHUNK_ZERO_FIELDS = [...RETRIEVAL_FIELDS, 'originalText'];
+
+// Use the same ordered projection on both sides. Nested provenance records
+// can come back with different key order from two independent stores.
+function fingerprint(payload) {
+  const values = RETRIEVAL_FIELDS.map(key => payload[key] ?? null);
+  return createHash('sha256').update(JSON.stringify(values, (_, value) =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.keys(value).sort().map(key => [key, value[key]]))
+      : value)).digest('hex');
+}
+
+function labels(payload) {
+  return JSON.stringify([payload.scope ?? null, payload.sensitivity ?? null]);
+}
+
 // One page holds whole original texts (up to 2 M characters each) under the
 // 32 MiB scroll response cap.
 const DEFAULT_PAGE_SIZE = 4;
@@ -67,12 +85,13 @@ async function readTargetIndex(targetStore) {
   const index = new Map();
   for await (const points of targetStore._scrollPages({
     filter: CHUNK_ZERO_FILTER,
-    withPayload: { include: ['documentId', 'contentHash', 'hash', 'validFrom', 'recordedAt', 'sourceRefs', 'invalidatedAt', 'supersededBy'] },
+    withPayload: { include: RETRIEVAL_FIELDS },
     pageSize: 1000
   })) {
     for (const point of points) {
       const payload = point.payload || {};
-      if (payload.documentId) index.set(payload.documentId, payload);
+      if (!payload.documentId || index.has(payload.documentId)) throw new Error('Invalid or duplicate document in the target index');
+      index.set(payload.documentId, { digest: fingerprint(payload), labels: labels(payload) });
     }
   }
   return index;
@@ -80,14 +99,15 @@ async function readTargetIndex(targetStore) {
 
 function unchangedInTarget(targetIndex, payload) {
   const existing = targetIndex?.get(payload.documentId);
-  return Boolean(existing)
-    && (existing.contentHash || null) === (payload.contentHash || null)
-    && (existing.hash || null) === (payload.hash || null)
-    && (existing.validFrom || null) === (payload.validFrom || null)
-    && (existing.recordedAt || null) === (payload.recordedAt || null)
-    && JSON.stringify(existing.sourceRefs || []) === JSON.stringify(payload.sourceRefs || [])
-    && (existing.invalidatedAt || null) === (payload.invalidatedAt || null)
-    && (existing.supersededBy || null) === (payload.supersededBy || null);
+  return existing?.digest === fingerprint(payload);
+}
+
+async function verifyLabels(targetStore, expected) {
+  const actual = await readTargetIndex(targetStore);
+  if (actual.size !== expected.size) throw new Error('Target document set differs after final pass');
+  for (const [id, classification] of expected) {
+    if (actual.get(id)?.labels !== classification) throw new Error('Target classification differs after final pass');
+  }
 }
 
 async function copyPayloadIndexes(sourceSchema, targetStore, summary) {
@@ -126,7 +146,7 @@ async function migrateEmbeddingCollection(options, deps) {
     documents: 0, missingOriginalText: 0, sources: {},
     migrated: 0, wouldMigrate: 0, pruned: 0, skipped: [], failed: [], payloadIndexesCopied: []
   };
-  const seen = new Set();
+  const seen = new Map();
 
   const sourceInfo = await sourceStore.getCollectionInfo();
   if (!sourceInfo) throw new Error(`source collection "${source}" does not exist`);
@@ -148,7 +168,8 @@ async function migrateEmbeddingCollection(options, deps) {
       if (shouldStop()) throw Object.assign(new CancelledError('migration cancelled'), { summary });
       const payload = point.payload || {};
       const documentId = payload.documentId;
-      if (documentId) seen.add(documentId);
+      if (!documentId || seen.has(documentId)) throw new Error('Invalid or duplicate document in the source index');
+      seen.set(documentId, labels(payload));
       summary.documents += 1;
       onProgress(summary);
       const sourceLabel = payload.source || 'unknown';
@@ -201,6 +222,9 @@ async function migrateEmbeddingCollection(options, deps) {
       if (!dryRun) await targetStore.deleteDocument(documentId);
       summary.pruned += 1;
     }
+  }
+  if (options.verifyClassification && !dryRun && !summary.failed.length && !summary.missingOriginalText) {
+    await verifyLabels(targetStore, seen);
   }
   onProgress(summary);
   return summary;

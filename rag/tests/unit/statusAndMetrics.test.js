@@ -308,7 +308,7 @@ describe('GET /api/rag/metrics', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.ok).toBe(true);
-    expect(res.body.data.totals.documents).toBe(42);
+    expect(res.body.data.totals.documents).toBe(3);
     expect(res.body.data.totals.chunks).toBe(310);
   });
 
@@ -372,16 +372,14 @@ describe('GET /api/rag/metrics', () => {
     expect(res.body.data.bySource).toBeNull();
   });
 
-  it('keeps unavailable totals unknown and preserves a source missing chunk evidence', async () => {
-    mockVectorStore.getStats.mockRejectedValueOnce(new Error('Store unavailable'));
+  it('counts available documents and preserves missing chunk evidence', async () => {
     mockVectorStore.listDocuments.mockResolvedValueOnce({ documents: [{ source: 'unknown-chunks' }], total: 1 });
     const res = await api.get('/api/rag/metrics');
-    expect(res.body.data.totals).toEqual({ documents: null, chunks: null });
+    expect(res.body.data.totals).toEqual({ documents: 1, chunks: null });
     expect(res.body.data.bySource).toEqual([{ source: 'unknown-chunks', documents: 1, chunks: null }]);
   });
 
   it('includes corpus totals and source counts beyond the public 200-document page', async () => {
-    mockVectorStore.getStats.mockResolvedValueOnce({ documentCount: 351, chunkCount: 1053 });
     mockVectorStore.listDocuments.mockResolvedValueOnce({
       documents: Array.from({ length: 351 }, (_, i) => ({ documentId: `doc-${i}`, source: 'large', chunkCount: 3 })),
       total: 351
@@ -389,7 +387,17 @@ describe('GET /api/rag/metrics', () => {
     const res = await api.get('/api/rag/metrics');
     expect(res.body.data.totals).toEqual({ documents: 351, chunks: 1053 });
     expect(res.body.data.bySource).toEqual([{ source: 'large', documents: 351, chunks: 1053 }]);
-    expect(mockVectorStore.listDocuments).toHaveBeenCalledWith({}, { limit: 10000, offset: 0 });
+    expect(mockVectorStore.listDocuments).toHaveBeenCalledWith({}, { metrics: true });
+  });
+
+  it('uses one complete inventory for totals and all sources past 10,000 documents', async () => {
+    mockVectorStore.listDocuments.mockResolvedValueOnce({ total: 10001, documents: Array.from({ length: 10001 },
+      (_, i) => ({ source: i === 10000 ? 'rare' : 'main', chunkCount: 2 })) });
+    const response = await api.get('/api/rag/metrics');
+    expect(response.body.data.totals).toEqual({ documents: 10001, chunks: 20002 });
+    expect(response.body.data.bySource).toEqual([{ source: 'main', documents: 10000, chunks: 20000 },
+      { source: 'rare', documents: 1, chunks: 2 }]);
+    expect(mockVectorStore.getStats).not.toHaveBeenCalled();
   });
 });
 

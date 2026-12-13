@@ -7,6 +7,7 @@
  * POST   /cleanup            — Delete stale documents (dry-run by default)
  */
 
+const { createHash } = require('node:crypto');
 const express = require('express');
 const router = express.Router();
 const logger = require('../config/logger');
@@ -89,71 +90,54 @@ router.get('/manifests/latest', async (req, res) => {
 
 // ── Shared helper ────────────────────────────────────────
 
-async function computeStaleDocs(source, manifestId = null) {
-  const manifest = manifestId
-    ? await RagManifest.findById(manifestId).lean()
-    : await RagManifest.findOne({ source }).sort({ generatedAt: -1 }).lean();
-  if (!manifest) return { manifest: null };
-
-  const ragStore = getRagStore();
-  const { documents: indexedDocs } = await ragStore.listDocuments({ source });
-
-  const manifestPaths = new Set(manifest.files.map(f => f.path));
-  const stale = indexedDocs.filter(doc => !manifestPaths.has(doc.documentId));
-  const fresh = indexedDocs.length - stale.length;
-
-  return { manifest, indexedDocs, stale, fresh };
+// A source may have several roots. A manifest id identifies a member of
+// this set and must never narrow the comparison to that root alone.
+async function computeStaleDocs(source, manifests) {
+  const store = getRagStore();
+  const revision = store.profileRevision;
+  const { documents, total } = await store.listDocuments({ source });
+  if (documents.length !== total || documents.some(doc => doc.source !== source)) {
+    throw new Error('Incomplete or inconsistent source inventory');
+  }
+  const paths = new Set();
+  const digest = createHash('sha256').update(JSON.stringify([source, revision]));
+  const roots = [];
+  const ordered = [...manifests].sort((a, b) => String(a._id).localeCompare(String(b._id)));
+  for (const manifest of ordered) {
+    roots.push(manifest.root);
+    digest.update(JSON.stringify([manifest._id, manifest.root, manifest.scanId, manifest.generatedAt, manifest.files]));
+    for (const file of manifest.files) paths.add(file.path);
+  }
+  const stale = documents.filter(doc => !paths.has(doc.documentId));
+  for (const doc of documents) {
+    digest.update(JSON.stringify([doc.documentId, doc.revision, doc.contentHash, doc.source, doc.chunkCount]));
+  }
+  return {
+    source, roots, manifestFiles: paths.size, indexedDocs: documents.length, stale, fresh: documents.length - stale.length,
+    previewToken: digest.digest('hex')
+  };
 }
-
-// ── GET /deletion-preview ────────────────────────────────
 
 router.get('/deletion-preview', async (req, res) => {
   try {
     const { source } = req.query;
-
-    // Multi-source aggregate when source is omitted
-    if (!source) {
-      const manifests = await RagManifest.find().lean();
-      const ragStore = getRagStore();
-
-      const sources = [];
-      let totalStale = 0;
-
-      for (const manifest of manifests) {
-        const { documents: indexedDocs } = await ragStore.listDocuments({ source: manifest.source });
-        const manifestPaths = new Set(manifest.files.map(f => f.path));
-        const staleCount = indexedDocs.filter(doc => !manifestPaths.has(doc.documentId)).length;
-        const freshCount = indexedDocs.length - staleCount;
-
-        sources.push({
-          source: manifest.source,
-          manifestFiles: manifest.files.length,
-          indexedDocs: indexedDocs.length,
-          staleCount,
-          freshCount
-        });
-        totalStale += staleCount;
-      }
-
-      return res.json({ ok: true, data: { sources, totalStale } });
+    if (source !== undefined && (typeof source !== 'string' || !source.trim())) {
+      return res.status(400).json({ ok: false, error: 'Invalid source' });
     }
-
-    // Single-source preview (existing behavior)
-    const { manifest, indexedDocs, stale, fresh } = await computeStaleDocs(source);
-    if (!manifest) {
-      return res.json({ ok: true, data: { source, manifestFiles: 0, indexedDocs: 0, stale: [], fresh: 0 } });
+    const manifests = await RagManifest.find(source ? { source } : {}).lean();
+    if (source) {
+      const data = manifests.length ? await computeStaleDocs(source, manifests)
+        : { source, manifestFiles: 0, indexedDocs: 0, stale: [], fresh: 0 };
+      return res.json({ ok: true, data });
     }
-
-    res.json({
-      ok: true,
-      data: {
-        source,
-        manifestFiles: manifest.files.length,
-        indexedDocs: indexedDocs.length,
-        stale,
-        fresh
-      }
-    });
+    const sources = [];
+    let totalStale = 0;
+    for (const [label, group] of Map.groupBy(manifests, manifest => manifest.source)) {
+      const { manifestFiles, indexedDocs, stale, fresh } = await computeStaleDocs(label, group);
+      sources.push({ source: label, manifestFiles, indexedDocs, staleCount: stale.length, freshCount: fresh });
+      totalStale += stale.length;
+    }
+    return res.json({ ok: true, data: { sources, totalStale } });
   } catch (err) {
     logger.error('Deletion preview error:', err);
     sendError(res, 500, 'Failed to compute deletion preview', err.message);
@@ -180,41 +164,32 @@ router.post('/cleanup', async (req, res) => {
     if (!dryRun && !requireCleanupConfirmation(req, res, source)) return;
 
     const startTime = Date.now();
-    const { manifest, stale } = await computeStaleDocs(source, manifestId);
-
+    if (manifestId && typeof manifestId !== 'string') {
+      return res.status(400).json({ ok: false, error: 'Invalid manifest id' });
+    }
+    const manifests = await RagManifest.find({ source }).lean();
+    const manifest = manifestId
+      ? manifests.find(row => String(row._id) === manifestId)
+      : manifests.sort((a, b) => new Date(b.generatedAt) - new Date(a.generatedAt))[0];
     if (!manifest) {
-      if (manifestId) {
-        return res.status(404).json({ ok: false, error: `Manifest "${manifestId}" not found` });
+      if (manifestId || !dryRun) {
+        return res.status(404).json({ ok: false, error: 'Manifest not found for this source' });
       }
-      return res.json({ ok: true, data: { dryRun, deleted: [], errors: [], stats: { attempted: 0, succeeded: 0, failed: 0 } } });
+      return res.json({ ok: true, data: { dryRun, documents: [], staleCount: 0, deleted: [], errors: [],
+        stats: { attempted: 0, succeeded: 0, failed: 0 } } });
     }
 
-    if (!stale || stale.length === 0) {
-      return res.json({
-        ok: true,
-        data: {
-          dryRun,
-          manifestId: manifest._id,
-          manifestGeneratedAt: manifest.generatedAt,
-          deleted: [],
-          errors: [],
-          stats: { attempted: 0, succeeded: 0, failed: 0 }
-        }
-      });
-    }
-
+    const { stale, previewToken, roots } = await computeStaleDocs(source, manifests);
     if (dryRun) {
-      return res.json({
-        ok: true,
-        data: {
-          dryRun: true,
-          manifestId: manifest._id,
-          manifestGeneratedAt: manifest.generatedAt,
-          staleCount: stale.length,
-          documents: stale,
-          stats: { attempted: 0, succeeded: 0, failed: 0 }
-        }
-      });
+      return res.json({ ok: true, data: {
+        dryRun, manifestId: manifest._id, manifestGeneratedAt: manifest.generatedAt, roots,
+        previewToken, staleCount: stale.length, documents: stale, deleted: [], errors: [],
+        stats: { attempted: 0, succeeded: 0, failed: 0 }
+      } });
+    }
+    if (payload.previewToken !== previewToken) {
+      return res.status(409).json({ ok: false, error: 'STALE_CLEANUP_PREVIEW',
+        detail: 'Review a fresh preview for this source before confirming cleanup.' });
     }
 
     // Safety cap — prevent accidental mass deletion in non-dryRun mode
@@ -232,7 +207,8 @@ router.post('/cleanup', async (req, res) => {
 
     for (const doc of stale) {
       try {
-        await ragStore.deleteDocument(doc.documentId);
+        const removed = await ragStore.deleteDocument(doc.documentId, { expectedRevision: doc.revision ?? null, source });
+        if (!removed) throw new Error('Document changed after the preview');
         deleted.push(doc.documentId);
       } catch (err) {
         errors.push({ documentId: doc.documentId, error: err.message });

@@ -86,9 +86,16 @@ explicit `null` clears them. Repeating the same text with a changed value
 rewrites the document and keeps its first recording time. `invalidatedAt` may
 not precede `validFrom`.
 
-Re-ingesting an existing identity with a different classification returns
-409 `MEMORY_CLASSIFICATION_CONFLICT`; ingestion does not implicitly relabel it.
-These labels describe content, not authentication or an access grant.
+A caller supplying the same explicit `documentId` can change both labels
+without changing the text. Omitting them keeps the stored labels. Automatic
+source and content deduplication across classifications returns
+409 `MEMORY_CLASSIFICATION_CONFLICT`. The labels describe content and do not
+grant access.
+
+Concurrent publications of one document may return 409
+`RAG_DOCUMENT_CHANGED`. Read the current revision before retrying. Qdrant
+stores the original text on the first point of each revision. Readers skip
+staged points until the complete batch is published.
 
 An explicit `chunkOverlap: 0` disables overlap. If you reduce `chunkSize`
 below 100, also supply an overlap no greater than half that size.
@@ -289,7 +296,13 @@ provenance label.
 | source | string | -- | Exact provenance-label filter |
 | tags | string | -- | Comma-separated |
 | limit | int | 50 | Max 200 |
-| offset | int | 0 | |
+| offset | int | 0 | Used when no cursor is supplied |
+| cursor | string | -- | Opaque `nextCursor` from the previous page, with the same collection and filters |
+
+Qdrant listings return `nextCursor` when more documents follow in source and
+document ID order. An invalid cursor returns 400. Listings can reuse one
+metadata projection per collection for up to a minute. Writes invalidate the
+projection across processes. Cleanup always reads the index directly.
 
 ```bash
 curl "http://127.0.0.1:3182/api/rag/documents?source=docs&limit=20"
@@ -409,7 +422,9 @@ curl "http://127.0.0.1:3182/api/rag/manifests/latest?source=local-import"
 
 ### GET /api/rag/deletion-preview
 
-Compare manifest vs indexed docs. Omit `source` for multi-source aggregate.
+Compare indexed documents with the union of all manifest roots for a source.
+Omit `source` for one summary per source. The single-source response includes
+`roots` and a `previewToken` bound to the manifests and indexed revisions.
 
 ```bash
 curl "http://127.0.0.1:3182/api/rag/deletion-preview?source=local-import"
@@ -424,7 +439,8 @@ Delete stale documents. Dry-run by default.
 |-------|------|----------|---------|-------|
 | source | string | yes | -- | Source to clean |
 | dryRun | bool | no | true | Set false to delete |
-| manifestId | string | no | latest | Specific manifest |
+| manifestId | string | no | latest | Must belong to this source. All its roots remain in scope. |
+| previewToken | string | when dryRun is false | -- | From the single-source preview or dry run. A missing or changed token returns 409. |
 | maxDeletes | int | no | 100 | Safety cap (max 500) |
 | confirmation | string | when dryRun is false | -- | Exact phrase: `DELETE STALE DOCUMENTS FROM <trimmed source>` |
 
@@ -442,7 +458,7 @@ After reviewing that result, an explicitly confirmed deletion uses:
 ```bash
 curl -X POST http://127.0.0.1:3182/api/rag/cleanup \
   -H 'Content-Type: application/json' \
-  -d '{ "source": "local-import", "dryRun": false, "maxDeletes": 100, "confirmation": "DELETE STALE DOCUMENTS FROM local-import" }'
+  -d '{ "source": "local-import", "dryRun": false, "maxDeletes": 100, "previewToken": "<reviewed token>", "confirmation": "DELETE STALE DOCUMENTS FROM local-import" }'
 # => { "ok": true, "data": { "dryRun": false, "deleted": ["doc1"], "errors": [], "filesReset": 1, "stats": { "attempted": 1, "succeeded": 1, "failed": 0, "elapsedMs": 150 } } }
 ```
 
