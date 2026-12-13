@@ -1,6 +1,6 @@
 import * as api from './api.js';
 
-const MODULE_VERSION = 'compact-lane-badges';
+const MODULE_VERSION = 'campaign-confirmation';
 const state = { data: {} };
 
 function normalizeModelName(name) {

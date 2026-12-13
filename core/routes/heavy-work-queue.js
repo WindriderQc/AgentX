@@ -20,12 +20,17 @@ const wrap = fn => async (req, res) => {
 // Same private-LAN human access and native caller attribution as other Core
 // operations. Attribution is not authentication. No new account/code mechanism.
 const actor = req => String(req.get('x-service-caller') || requestPrincipal(req)).slice(0, 100);
-router.get('/', wrap(async () => {
-  const current = await queue.list();
-  if (current) return current;
-  const legacy = await queue.legacySnapshot();
-  return legacy ? { ...await getHeavyQueue(), migrationRequired: true, sha256: legacy.sha256 }
-    : { available: true, authority: 'core.heavy-work-queue', scope: 'planned-heavy-work', jobs: [], count: 0 };
+router.get('/', wrap(async req => {
+  let current = await queue.list();
+  if (!current) {
+    const legacy = await queue.legacySnapshot();
+    if (legacy) return { ...await getHeavyQueue(), migrationRequired: true, sha256: legacy.sha256 };
+    current = { available: true, authority: 'core.heavy-work-queue', scope: 'planned-heavy-work', jobs: [], count: 0 };
+  }
+  if (req.query.placementHost !== undefined) {
+    current.placementResources = queue.placementResources(current.jobs, [].concat(req.query.placementHost));
+  }
+  return current;
 }));
 router.post('/', wrap(req => queue.submit(req.body, actor(req))));
 router.post('/migrate', wrap(req => queue.migrate(req.body, actor(req))));
