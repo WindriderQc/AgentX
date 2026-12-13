@@ -39,7 +39,7 @@ function observations(match, staleExpression, scoreField = null) {
         for (const reason of ['scored', ...ATTEMPT_REASONS]) {
             counts[reason] = { $sum: { $cond: [{ $eq: ['$attemptReason', reason] }, 1, 0] } };
         }
-        Object.assign(counts, attemptFields());
+        Object.assign(counts, attemptFields(scoreField));
     }
     pipeline.push(
         { $sort: { timestamp: -1 } },
