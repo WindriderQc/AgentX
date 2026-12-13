@@ -11,7 +11,7 @@ const { execFile } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { pipeline } = require('stream/promises');
+const { publishSnapshot } = require('./snapshotCopy');
 const fetch = require('node-fetch');
 const logger = require('../../config/logger');
 
@@ -495,44 +495,18 @@ async function createQdrantBackup() {
 
   let localPath = null;
   if (data?.name && validateQdrantSnapshotName(data.name).valid) {
-    const finalPath = path.join(QDRANT_LOCAL_DIR, data.name);
-    const tempPath = path.join(
-      QDRANT_LOCAL_DIR,
-      `.${data.name}.${process.pid}.${Date.now()}.partial`
-    );
     try {
-      const resp = await downloadQdrantSnapshot(data.name);
-      if (!resp.body || typeof resp.body.pipe !== 'function') {
-        throw new Error('RAG snapshot response is not streamable');
-      }
-      await pipeline(resp.body, fs.createWriteStream(tempPath, { flags: 'wx', mode: 0o600 }));
-      try {
-        fs.linkSync(tempPath, finalPath);
-      } catch (error) {
-        if (error.code === 'EEXIST') {
-          throw Object.assign(new Error('A local snapshot with this immutable name already exists'), {
-            code: 'SNAPSHOT_EXISTS'
-          });
-        }
-        throw error;
-      }
-      fs.rmSync(tempPath, { force: true });
-      localPath = finalPath;
-      secureBackupPath(finalPath, 0o600);
-      logger.info('Qdrant snapshot downloaded locally', { name: data.name, localPath });
+      const response = await downloadQdrantSnapshot(data.name);
+      localPath = await publishSnapshot(QDRANT_LOCAL_DIR, data, response, secureBackupPath);
     } catch (err) {
-      if (fs.existsSync(tempPath)) fs.rmSync(tempPath, { force: true });
-      logger.warn('Qdrant local download failed (snapshot still exists on server)', { error: err.message });
-      localPath = null;
+      logger.warn('Qdrant copy failed, preserving previous snapshots', { error: err.message });
     }
   }
+  if (!localPath) return { ...data, localPath, prunedLocal: [], prunedServer: [] };
 
-  // Prune local copies past retention
-  const prunedLocal = pruneOld(QDRANT_LOCAL_DIR, (e) => e.isFile() && e.name.endsWith('.snapshot'));
-
-  // Prune server-side snapshots past retention (best-effort)
-  const prunedServer = await pruneQdrantServer();
-
+  const prunedLocal = pruneOld(QDRANT_LOCAL_DIR, e =>
+    e.name !== data.name && e.isFile() && e.name.endsWith('.snapshot'));
+  const prunedServer = await pruneQdrantServer(data.name);
   return { ...data, localPath, prunedLocal, prunedServer };
 }
 
@@ -540,7 +514,7 @@ async function createQdrantBackup() {
  * Prune Qdrant server-side snapshots past the retention window.
  * Returns array of deleted snapshot names.
  */
-async function pruneQdrantServer() {
+async function pruneQdrantServer(publishedName) {
   const { retentionDays } = getConfig();
   if (!retentionDays || retentionDays <= 0) return [];
   try {
@@ -548,6 +522,7 @@ async function pruneQdrantServer() {
     const cutoff = Date.now() - retentionDays * 86400 * 1000;
     const deleted = [];
     for (const s of snapshots) {
+      if (s.name === publishedName) continue;
       const created = new Date(s.creation_time).getTime();
       if (!isNaN(created) && created < cutoff) {
         try {
