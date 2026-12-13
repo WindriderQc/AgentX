@@ -127,18 +127,26 @@ jobs:
           CI_SCOPE_JOB: core
           CI_SCOPE_BASE: ${{ github.event.pull_request.base.sha }}
         run: node scripts/ci-scope.cjs
-      - if: steps.scope.outputs.run == 'true'
+      - id: weather
+        env:
+          CI_SCOPE_JOB: weather
+          CI_SCOPE_BASE: ${{ github.event.pull_request.base.sha }}
+        run: node scripts/ci-scope.cjs
+      - if: steps.weather.outputs.run == 'true'
         uses: actions/setup-node@v7
         with:
           node-version: '24'
           cache: npm
           cache-dependency-path: |
             core/package-lock.json
+            data/package-lock.json
             integrations/openclaw/gmail-secretary/package-lock.json
             integrations/openclaw/dsh-coding-agent/package-lock.json
-      - if: steps.scope.outputs.run == 'true'
+      - if: steps.weather.outputs.run == 'true'
         run: npm ci
         working-directory: core
+      - if: steps.weather.outputs.run == 'true'
+        run: npm ci --prefix data && node --test test/prepared-weather-journey.test.cjs
       - if: steps.scope.outputs.run == 'true'
         run: npm run setup:integrations
       - if: steps.scope.outputs.run == 'true'

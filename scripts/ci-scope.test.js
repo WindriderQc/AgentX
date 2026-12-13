@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { scope, CORE_ASSET_CONSUMERS } = require('./ci-scope.cjs');
+const { scope, runsJob, CORE_ASSET_CONSUMERS } = require('./ci-scope.cjs');
 
 const sorted = set => [...set].sort();
 
@@ -66,4 +66,16 @@ test('core asset sources are read from both Dockerfiles', () => {
     assert.ok(sources.includes('core/views/partials'), service);
     assert.ok(sources.includes('core/public/js/utils/polling-controller.js'), service);
   }
+});
+
+test('Core consumes Markdown instructions and vault templates', () => {
+  for (const file of ['skills/agentx/references/artx.md', 'skills/agentx/SKILL.md', 'config/obsidian-vault/Templates/Plante.md']) {
+    assert.ok(scope([file]).services.has('core'), file);
+  }
+});
+
+test('the prepared weather journey covers both services and shared contracts', () => {
+  for (const file of ['core/src/app.js', 'data/services/livedata/ecCityPage.js', 'shared/contracts.js',
+    'test/prepared-weather-journey.test.cjs']) assert.equal(runsJob('weather', scope([file])), true, file);
+  for (const file of ['docs/README.md', 'rag/routes/rag.js']) assert.equal(runsJob('weather', scope([file])), false, file);
 });
