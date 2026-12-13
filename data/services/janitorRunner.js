@@ -15,6 +15,7 @@
 const { ObjectId } = require('mongodb');
 const crypto = require('crypto');
 const scannerMod = require('./scanner');
+const { reserveLocalScan } = require('./scanAdmission');
 const dedupScanner = require('./dedupScanner');
 const janitorService = require('./janitorService');
 const janitorApprovalEvidence = require('./janitorApprovalEvidence');
@@ -72,6 +73,8 @@ async function _runScan(db, profile) {
   // Use scannerMod.Scanner (not destructured) so tests can rebind after module load.
   const scanner = new scannerMod.Scanner(db);
   const scanId = new ObjectId().toHexString();
+  const occupied = await reserveLocalScan(db, profile.roots, scanId);
+  if (occupied) throw new Error('Overlapping scan in progress: ' + occupied._id);
   return new Promise((resolve, reject) => {
     scanner.once('done', (result) => resolve({ scanId, ...result }));
     scanner.run({
@@ -85,6 +88,12 @@ async function _runScan(db, profile) {
       batchSize: 1000,
       scanId
     }).catch(reject);
+  }).catch(async error => {
+    await db.collection('nas_scans').updateOne(
+      { _id: scanId, status: { $in: ['running', 'hashing'] } },
+      { $set: { status: 'failed', finished_at: new Date(), last_error: error.message } }
+    );
+    throw error;
   });
 }
 

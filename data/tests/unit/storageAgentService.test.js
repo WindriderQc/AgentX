@@ -3,6 +3,7 @@ const activityEvents = require('../../services/activityEvents');
 
 function scansCollection(active = []) {
   return {
+    createIndex: jest.fn(), deleteOne: jest.fn(),
     insertOne: jest.fn().mockResolvedValue({ insertedId: 'scan-1' }),
     find: jest.fn(() => ({ toArray: jest.fn().mockResolvedValue(active) })),
     updateMany: jest.fn().mockResolvedValue({ modifiedCount: 0 }),
@@ -53,7 +54,9 @@ describe('storageAgentService', () => {
       hash_max_files: 5000,
       hash_max_bytes: 50 * 1024 * 1024 * 1024
     });
-    expect(scans.insertOne).toHaveBeenCalledWith(result.scan);
+    expect(scans.insertOne).toHaveBeenCalledWith(expect.objectContaining({ _id: result.scan._id, status: 'admitting' }));
+    expect(scans.updateOne).toHaveBeenCalledWith({ _id: result.scan._id, status: 'admitting' },
+      { $set: expect.objectContaining({ status: 'queued', config: result.scan.config }) });
   });
 
   test('large finite hash budgets are capped', async () => {
@@ -82,7 +85,7 @@ describe('storageAgentService', () => {
     const result = await storageAgentService.enqueueScan(dbWith(scans), { source: 'media' });
 
     expect(result).toEqual({ ok: true, coalesced: true, scan: existing });
-    expect(scans.find).toHaveBeenCalledWith({ status: { $in: ['queued', 'running', 'hashing'] } });
+    expect(scans.find).toHaveBeenCalledWith({ status: { $in: ['queued', 'running', 'hashing', 'finalizing'] } });
     expect(scans.insertOne).not.toHaveBeenCalled();
   });
 
@@ -111,7 +114,9 @@ describe('storageAgentService', () => {
 
     expect(result.ok).toBe(true);
     expect(result.coalesced).toBeUndefined();
-    expect(scans.insertOne).toHaveBeenCalledWith(result.scan);
+    expect(scans.insertOne).toHaveBeenCalledWith(expect.objectContaining({ _id: result.scan._id, status: 'admitting' }));
+    expect(scans.updateOne).toHaveBeenCalledWith({ _id: result.scan._id, status: 'admitting' },
+      { $set: expect.objectContaining({ status: 'queued', config: result.scan.config }) });
   });
 
   test('overlap covers equal, parent and child roots, including legacy records', async () => {
