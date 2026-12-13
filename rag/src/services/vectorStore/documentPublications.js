@@ -21,24 +21,42 @@ const conflict = () => Object.assign(new Error('Document revision changed or ano
 const LEASE_MS = 10 * 60_000;
 
 function mongoPublications(collection, db = () => require('mongoose').connection.db) {
-  const rows = () => db().collection('rag_document_writers');
   const inventory = { collection, inventory: true };
 
   async function run(documentId, work) {
+    const active = db();
+    if (active) return publish(active.collection('rag_document_writers'), documentId, work);
+
+    // A standalone store has no server bootstrap. Use the same coordination
+    // database and release just this client's pool when the operation ends.
+    const { MongoClient } = require('mongoose').mongo;
+    const { databaseUri } = require('../../../config/db');
+    const client = new MongoClient(databaseUri(), {
+      maxPoolSize: 1, serverSelectionTimeoutMS: 2000, socketTimeoutMS: 45000, family: 4
+    });
+    try {
+      await client.connect();
+      return await publish(client.db().collection('rag_document_writers'), documentId, work);
+    } finally {
+      await client.close();
+    }
+  }
+
+  async function publish(writers, documentId, work) {
     const _id = { collection, documentId };
     const owner = randomUUID();
     const until = () => new Date(Date.now() + LEASE_MS);
     try {
-      await rows().updateOne({ _id, until: { $lte: new Date() } },
+      await writers.updateOne({ _id, until: { $lte: new Date() } },
         { $set: { owner, until: until() } }, { upsert: true });
     } catch (err) {
       // The unique _id prevents two processes from admitting the same
       // document. A lost claim response is resolved by its original owner.
       if (err.code === 11000) throw conflict();
-      if (!await rows().findOne({ _id, owner })) throw err;
+      if (!await writers.findOne({ _id, owner })) throw err;
     }
     const renew = async () => {
-      const result = await rows().updateOne({ _id, owner, until: { $gt: new Date() },
+      const result = await writers.updateOne({ _id, owner, until: { $gt: new Date() },
         $expr: { $gt: ['$until', '$$NOW'] } }, { $set: { until: until() } });
       if (!result.matchedCount) throw conflict();
     };
@@ -48,14 +66,18 @@ function mongoPublications(collection, db = () => require('mongoose').connection
       // Invalidate all process-local listing projections, including after
       // ambiguous storage replies. Never clear a replacement writer's lease.
       try {
-        await rows().updateOne({ _id: inventory }, { $set: { version: randomUUID() } }, { upsert: true });
+        await writers.updateOne({ _id: inventory }, { $set: { version: randomUUID() } }, { upsert: true });
       } finally {
-        await rows().deleteOne({ _id, owner });
+        await writers.deleteOne({ _id, owner });
       }
     }
   }
 
-  return { run, generation: async () => (await rows().findOne({ _id: inventory }))?.version ?? null };
+  return { run, generation: async () => {
+    const active = db();
+    if (!active) return undefined;
+    return (await active.collection('rag_document_writers').findOne({ _id: inventory }))?.version ?? null;
+  } };
 }
 
 function predecessorFilter(documentId, revision) {
