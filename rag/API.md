@@ -595,14 +595,20 @@ curl -X POST http://127.0.0.1:3182/api/rag/cache/clear
 
 ## Qdrant Snapshots
 
-These endpoints proxy collection-level Qdrant snapshots. Snapshot names may
+Each request uses the active embedding profile's collection. The environment
+seeds the initial profile only. After a switch, snapshots from the previous
+collection stay on that collection. Keep verified local copies before retiring
+it. If the profile changes between creation and download, check the profile
+and create a fresh snapshot there before relying on retention.
+
+Snapshot names may
 contain letters, numbers, dots, underscores, and hyphens only.
 
 | Endpoint | Method | Description |
 |----------|--------|-------------|
-| `/api/rag/snapshots` | POST | Create a snapshot of the configured collection |
+| `/api/rag/snapshots` | POST | Create a snapshot of the serving collection |
 | `/api/rag/snapshots` | GET | List collection snapshots |
-| `/api/rag/snapshots/:name/download` | GET | Stream snapshot bytes to Core |
+| `/api/rag/snapshots/:name/download` | GET | Download snapshot bytes to Core |
 | `/api/rag/snapshots/:name` | DELETE | Delete a named snapshot |
 | `/api/rag/snapshots/:name/restore` | POST | Controlled offline rehearsal only |
 
