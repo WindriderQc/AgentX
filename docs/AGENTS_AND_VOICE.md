@@ -14,6 +14,10 @@ Recent reopens the same native thread. Desktop clients connected to the same
 OpenCode server can identify it by its Nestor title and short conversation suffix.
 A Desktop model change must be reconciled before sending another Nestor turn.
 
+OpenCode accepts text turns. Attachments and application events are refused.
+If the reply is lost, check the native thread before sending again. Reopening
+the thread does not establish whether the server completed the turn.
+
 Configure the server URL and credential with `HOUSEHOLD_OPENCODE_URL` and
 `HOUSEHOLD_OPENCODE_PASSWORD`. List allowed native provider/model references in
 `HOUSEHOLD_OPENCODE_MODELS`, separated by commas, with the default first.
@@ -845,10 +849,6 @@ access, backup speech readiness or French Canadian speech quality.
 - [Shared browser voice](../core/public/js/voice/)
 - [Shared voice services](../core/src/services/voice/)
 - [Routing snapshot cache](../core/src/services/routing/routingSnapshotCache.js)
-
-Open implementation and acceptance work is tracked in [status](STATUS.md#open)
-and the linked issues. Private measurements and review priorities belong in the
-owner's review record, rather than this distributable reference.
 
 Long requested readings use lossless ordered synthesis segments and remain
 interruptible. Normal long replies keep their full screen content with a brief

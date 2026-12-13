@@ -420,7 +420,7 @@ can resume it. A changed album/library cannot redirect an uncertain choice.
 
 Unit/integration/browser checks use synthetic media and mocked Immich/inference.
 For a proven `RUNTIME_INFERENCE_ADMISSION_DENIED` before provider dispatch,
-Core's operator `scripts/reconcile-photo-admission.cjs` can close the exact
+Core's operator `core/scripts/reconcile-photo-admission.cjs` can close the exact
 running claim as a failed, **not-attempted** metadata card. It requires the
 original batch/dispatch/analysis identities, operator evidence that the old
 worker terminated, no overlapping runtime authority and settled indexing.

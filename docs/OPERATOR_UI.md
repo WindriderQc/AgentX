@@ -361,6 +361,11 @@ tested alone has a measured score and an empty rank. Compatible batches in
 the same series contribute as their results arrive. A change of judge,
 scoring version or campaign contract can put a model in another series.
 
+When interpreting a success rate, check the attempt and infrastructure-error
+counts. The performance aggregation counts all successful attempts but removes
+infrastructure errors from its denominator. A record carrying both flags can
+inflate the displayed rate above 100%. Inspect the underlying records before
+using that rate to compare runs.
 The page reads `GET /api/benchmark/generalist-leaderboard?series=all`. The
 same endpoint without that option retains its single-cohort response.
 For a head-to-head across two different series, the

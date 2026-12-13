@@ -1,10 +1,10 @@
 # Local collaboration alongside Hermes
 
 Hermes remains the principal conversation and keeps its native tools.
-**Affichage contextuel** starts unchecked on each browser visit. In eligible
-retained personal Hermes conversations with automatic context intake enabled,
-the switch starts the local collaborator and the contextual illustration
-sampler. The collaborator chooses catalogue views, lists and notes, reads
+**Affichage contextuel** starts unchecked on each browser visit. In active,
+retained personal Hermes conversations using Main (or no explicit agent)
+with automatic context intake enabled, the switch starts the local collaborator
+and the contextual illustration sampler. The collaborator chooses catalogue views, lists and notes, reads
 sourced internal excerpts and can present a proposal for human review.
 `HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY=true` skips this intake for Hermes.
 Family, ephemeral and LLMx sessions use their own conversation paths.
@@ -161,4 +161,4 @@ principal identity, local decisions, actual sourced excerpts and context-tool
 execution, rendered 3D focus, current-topic lists, human priority and a review
 without domain effects. An unrelated suggestion fails acceptance. Do not replay
 an uncertain request or claim latency, microphone/audio or device reception from
-CPU fixtures. Privacy filtering and alternate GPU topologies remain later choices.
+CPU fixtures.

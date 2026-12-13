@@ -27,8 +27,8 @@ remain distinct from isolated model quality rankings. Catalog materialization
 pins adapter version 2.4.0 and must be rerun after updating the executor.
 
 Native agent Benchmark targets are available only for local Ollama cells, whose
-cell-wide turn, tool-call and token ceilings Core enforces before each model call
-(#897). Benchmark opens one budget per cell in Core from the WorkerEnvelope
+cell-wide turn, tool-call and token ceilings Core enforces before each model call.
+Benchmark opens one budget per cell in Core from the WorkerEnvelope
 budgets and adds its opaque `budgetId` to each runtime claim. Every model call of
 the cell reaches Core's OpenClaw bridge (`/api/openclaw-ollama`), which reserves
 the turn before dispatch and refuses it with a 409 once a ceiling is reached, so
@@ -40,7 +40,7 @@ not point at Core's bridge. The budgetId only names a record Core holds: Core
 refuses an unknown, closed or expired id, and claims without one.
 
 Cloud and paid native agents reach their provider without Core, so nothing
-enforces their budget before each call. They stay unavailable (#506), and
+enforces their budget before each call. They stay unavailable, and
 catalog materialization keeps their metadata and pins with `available: false`.
 A timeout or a final usage check cannot qualify these limits.
 
@@ -91,11 +91,11 @@ This command reads the private OpenClaw gateway, preserves existing local/native
 agent entries, and creates bounded, pinned model profiles outside Git. Fixed
 routing, native billing and a current observation window are required. It does
 not contact a provider or execute a model. Paid model execution retains the
-existing signed SpendGrant plus the native per-request ceiling. Paid native
-agent benchmarks, along with local and included agents, stay unavailable until
-their native turn/spend boundary is qualified before execution. The agent
-materializer reads native catalogue billing for cloud profiles beyond local and
-included subscription profiles.
+existing signed SpendGrant plus the native per-request ceiling. For native agent
+benchmarks, the agent materializer marks local Ollama targets available.
+Execution still requires the Core bridge and cell budget described above.
+Subscription and paid cloud targets keep their billing metadata and remain
+unavailable for native agent benchmarks.
 
 Direct OpenRouter execution, its provider key and its model-specific materializer
 are retired. Historical results and their exact former provider/cost provenance
@@ -124,6 +124,9 @@ executors, claims, target pins, stream/cancellation bounds, spend isolation and
 the installed-module catalog fixture. Windows skips the POSIX descendant-process
 termination check; the existing Linux Core CI job runs it through integration
 tests. These checks do not validate real GPU, native subscription or paid behavior.
+
+Before running a live cell, obtain campaign approval and follow the
+[heavy-work queue procedure](../../docs/HEAVY_WORK_QUEUE.md).
 
 When installing a new broker source, keep the accepted runtime/profile settings
 and the audit/spend ledgers, repin and validate the external catalog in the order

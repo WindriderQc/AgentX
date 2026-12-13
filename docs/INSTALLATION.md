@@ -177,7 +177,13 @@ PowerShell: `$env:AGENTX_ENV_FILE = 'C:\AgentX-instance\instance.env'`.
 Shell values override the env file. Do not commit credentials, document stores,
 host inventories or runtime volumes.
 
-| Profile | What it includes |
+The product and Compose switches are independent. `AGENTX_PROFILE` controls
+the routes and surfaces served by Core. `COMPOSE_PROFILES` selects optional
+containers. To use the Data toolbox, set **both** values in the same external
+env file, then recreate the affected services. Check that Data answers on
+its configured port and that Core serves the toolbox separately.
+
+| Setting | What it includes |
 |---|---|
 | Default `demo` | Playground, Ollama discovery, RAG and Benchmark |
 | `AGENTX_PROFILE=full` | Also Nestor (`/dad`), Household (`/panel`) and operational surfaces |

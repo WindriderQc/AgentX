@@ -506,23 +506,25 @@ with `sampling: "qwen21-turbo"` and exactly eight steps. Core uses the
 [checkpoint's published sigmas](https://huggingface.co/Qwen/Qwen-Image-2.1-Turbo/blob/d65dbc9a7e8f6b5479e33dee6030eaab2a906509/model_index.json)
 through `ManualSigmas`, Euler, CFG 1 and the existing CPU prefix cache. An
 eight-step simple scheduler is not that recipe. Other sampling values or
-incompatible families/step counts refuse configuration. For example, add this
-entry to the external manifest's `profiles` after installing its named files:
+incompatible families or step counts refuse configuration. After installing
+the named files, merge this object into the external manifest's `profiles`.
 
 ```json
-"qwen-turbo": {
-  "label": "Qwen 2.1 Turbo · Accéléré",
-  "family": "qwen21",
-  "sampling": "qwen21-turbo",
-  "diffusion": "qwen_image_2.1_turbo_bf16.safetensors",
-  "encoder": "qwen3vl_8b_bf16.safetensors",
-  "vae": "qwen_image_2.1_vae_bf16.safetensors",
-  "steps": 8,
-  "maxPixels": 4300800,
-  "recipe": { "id": "qwen21-turbo-bf16-8", "version": "1" },
-  "license": "Qwen-Image-2.1 Turbo Research / Evaluation",
-  "presentation": {
-    "description": "Création et retouches en 8 étapes (BF16), jusqu’à 4,3 MP. Pour explorer plus vite ; vérifier les détails et les interactions."
+{
+  "qwen-turbo": {
+    "label": "Qwen 2.1 Turbo · Accéléré",
+    "family": "qwen21",
+    "sampling": "qwen21-turbo",
+    "diffusion": "qwen_image_2.1_turbo_bf16.safetensors",
+    "encoder": "qwen3vl_8b_bf16.safetensors",
+    "vae": "qwen_image_2.1_vae_bf16.safetensors",
+    "steps": 8,
+    "maxPixels": 4300800,
+    "recipe": { "id": "qwen21-turbo-bf16-8", "version": "1" },
+    "license": "Qwen-Image-2.1 Turbo Research / Evaluation",
+    "presentation": {
+      "description": "Création et retouches en 8 étapes (BF16), jusqu’à 4,3 MP. Pour explorer plus vite ; vérifier les détails et les interactions."
+    }
   }
 }
 ```
@@ -582,11 +584,13 @@ Marked Family scenes use the separate [scene retention contract](#family-scene-r
 
 ### The illustrated mode (Famille and the personal Nestor)
 
-An optional `illustrated` block turns on a small picture beside Famille's
-conversation that follows its subject:
+The optional `illustrated` setting adds a small picture beside Famille's
+conversation. Merge this object into the worker manifest to enable it.
 
 ```json
-"illustrated": { "worker": "desk", "profile": "klein", "width": 768, "height": 768, "intervalSeconds": 60 }
+{
+  "illustrated": { "worker": "desk", "profile": "klein", "width": 768, "height": 768, "intervalSeconds": 60 }
+}
 ```
 
 `worker` names one configured worker and `profile` a klein profile it accepts.
@@ -768,47 +772,18 @@ classifier. Neither conversation cards nor the atelier automatically wakes
 an agent or dispatches the result to another task. HQ batches and production
 workflows are separate capabilities.
 
-## Estimated hardware envelopes
+## Hardware limits
 
-The following sizes are **unmeasured estimates from curated issue #373**
-(https://github.com/WindriderQc/AgentX/issues/373). They have not been
-measured on this installation; no receipt supports them, and they are a
-starting point for qualification, not measured results. They do not guarantee
-that a named GPU or host fits, and the Qualification section below still has
-to pass on the real host before a profile or placement changes.
-
-| Profile | Unmeasured VRAM envelope | Unmeasured RAM envelope |
-|---|---|---|
-| FLUX.2 klein 4B (`klein`) | minimum 8 GB, recommended 12 GB | minimum 32 GB, recommended 32–64 GB |
-| Qwen-Image-2.1 (`qwen21`) | minimum 12 GB; 8 GB only at 1 MP with offload (unmeasured exception), recommended 16–24 GB at 1 MP | minimum 64 GB, recommended 64 GB at 1 MP or 96–128 GB for 4 MP plus two references |
-
-Estimated diffusion-step VRAM peaks (unmeasured, issue #373):
-
-| Workload | Estimated diffusion-step VRAM peak |
-|---|---|
-| `klein`, 1 MP | 7.8 GB |
-| `klein`, 1 MP plus two references | 10.2 GB |
-| `qwen21`, 1 MP | 10.3 GB |
-| `qwen21`, 4 MP | 15.0 GB |
-| `qwen21`, 4 MP plus two references | 19.0 GB, with about 21.6 GB system-RAM prefix cache |
-
-Estimated per-request setup/restore cost (unmeasured, issue #373): 30–90
-seconds. For `qwen21` at 4 MP plus two references the same source estimates
-8–10 minutes on a 3090-class GPU — near the 15-minute default request timeout
-below.
-
-These estimates only make sense against the existing runtime bounds, which the
-service code and supervisor already enforce:
+Qualify each worker and profile on the actual host before changing placement.
+Use the runtime limits below and the [resource receipts](#resource-receipts)
+to select the cases to measure.
 
 - **One GPU:** the supervisor launches exactly one CUDA child on the one GPU
   it is given, and the request contract gives only one operation a worker slot
   at a time.
-- **Memory reserve:** the CUDA child starts with an explicit reserve
-  (`--reserve-vram`, 1.2 GB in the supervisor's default arguments) and raises
-  it to 4.5 GB when a graph's pixel budget exceeds 2 359 296 pixels, because
-  large INT8 activations need room beyond the model-loading estimate and
-  staging weights in RAM preserves precision. Before each operation, Core also
-  refuses to compute when free VRAM falls below 75% of total VRAM.
+- **Memory reserve** — The CUDA child defaults to `--reserve-vram 1.2` GB.
+  Beyond 2,359,296 pixels it reserves at least 4.5 GB. Core checks the worker's
+  free VRAM ratio against `minFreeVramRatio` (default 0.75) before generation.
 - **Pixel:** each profile bounds its pixel budget, from 262 144 pixels up to
   its family's ceiling, in steps of 32. `klein` stops at 4 194 304 pixels and
   2048 per edge (Black Forest Labs publishes a 4 MP limit, no size list).
@@ -822,13 +797,7 @@ service code and supervisor already enforce:
   bounded (4 MP, 8:1 aspect ratio maximum).
 - **Timeout:** a request timeout bounded to 60 000–1 800 000 ms with a
   900 000 ms (15-minute) default; the manifest in this document uses the
-  default. The `qwen21` 4 MP plus two references estimate above sits near the
-  top of that window, which is why it is called out.
-
-The one-GPU, reserve, pixel, reference and timeout bounds above are runtime
-evidence from the declared source files; the envelope, peak and timing numbers
-in this section are not. Qualify every estimate on the actual host before
-relying on it.
+  default.
 
 ## Resource receipts
 
@@ -889,8 +858,7 @@ on real hosts belong to the instance and go through its heavy-work queue.
 
 Measure cold and repeated generation, editing, multiple references, actual
 RAM/VRAM peaks, cancellation, offline refusal, storage recovery and restored
-Nestor inference. The estimated hardware envelopes above are unmeasured inputs
-to this qualification, not receipts. Operation [resource receipts](#resource-receipts)
+Nestor inference. Operation [resource receipts](#resource-receipts)
 record per-case RAM, a VRAM lower bound and phase times; a VRAM figure read
 from them is a lower bound, never a guarantee that a smaller card fits. Compare the same graph and seed across
 hosts before changing placement. A file's byte size is not its pipeline's

@@ -167,11 +167,12 @@ time. It does not probe execution or live capacity, run work or grant authority.
 | `observedAt` | Interpretation time, not a fresh executor heartbeat |
 | `authorization` | Always `not_granted_by_projection` |
 
-Accepted native images are automatic even before a slot exists. Profiler,
-embedding reindex and Pipeline report campaigns need a supported executor and
-explicit per-reservation `autoStart` consent. Benchmark and custom operator
-requests retain their explicit launch procedures. Without an executor, a
-proposal needs operator preparation; free resources alone cannot start it.
+The read model marks native image operations, plant identification and photo
+processing as automatic even before a slot exists. Other eligible executors
+need explicit `autoStart` consent for the reservation. See
+[automatic start and manual exceptions](HEAVY_WORK_QUEUE.md#automatic-start-and-run-now)
+for the supported modes, including Benchmark coverage. A proposal without
+an executor requires operator preparation.
 
 Expired unstarted windows need review even after automatic consent. Active or
 uncertain work keeps its execution interpretation after the estimated end;
@@ -223,5 +224,4 @@ their own reviewed installation and qualification.
 
 Stored task execution states remain unchanged. Intake decisions are separate;
 they do not introduce issue synchronization, a universal outcome graph or
-multi-user grants. Product evolution and remaining journeys are tracked in
-[#1011](https://github.com/WindriderQc/AgentX/issues/1011).
+multi-user grants.

@@ -374,7 +374,7 @@ is unchanged: model text, declared callers and client approval booleans grant
 no native consent. These receipts control only unadmitted conversation work;
 they cannot amend an admitted request, stop or relaunch a native attempt, or
 perform a business mutation. Native approvals, versioned clarification replies
-and intent amendments remain separate contracts tracked in #664.
+and intent amendments remain separate contracts.
 
 ## Contract
 
@@ -452,7 +452,7 @@ turns, guardian replies and pending or received work during execution. This rout
 cannot select another conversation or run, acquire the legacy worker's task or
 publication permissions, or survive conversation erasure. Context is reference
 data, not an extra request or authorization. This does not implement the separate
-intent-amendment or native-approval bridge tracked in #664.
+intent-amendment or native-approval bridge.
 The complete-context and capacity guarantees below apply to native Main and
 legacy workers alike, preserving each mode's execution permissions.
 
@@ -778,4 +778,3 @@ CPU tests use disposable Mongo, native tool/lifecycle fixtures and process
 interruption. Browser checks distinguish canonical HTTP/DOM playback receipts,
 native model execution and physical-device acceptance. None substitutes for the
 others. Keep runtime manifests, receipts and private content outside public Git.
-Track capability expansion and acceptance in [issue #664](https://github.com/WindriderQc/AgentX/issues/664).

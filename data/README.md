@@ -10,32 +10,43 @@ Data, MQTT and Janitor; the GPU tab reads the four `GET /api/v1/hardware`
 routes and the MQTT tab the three `/api/v1/mqtt` routes described below. The
 Activity tab and the Overview's recent-activity card read `GET /api/v1/events`;
 the Storage tab's Growth view reads `GET /api/v1/storage/trends` and its
-Reports view the `/api/v1/exports` routes. The Toolbox reads, with
-fifteen kinds of write: a network device's record (`PATCH /api/v1/network/devices/:id`:
-name, known flag, type, location, notes), a network scan request
-(`POST /api/v1/network/scan`, followed through
-`GET /api/v1/network/scan-requests/:id`), an MQTT message published by
-hand, a storage scan request, the Janitor's duplicate-review decisions
-(`PUT`/`DELETE /api/v1/janitor/profiles/shared-drive/review-decisions/:sha256`
-and `POST .../review-decisions/batch`, described under
-[Duplicate-review decisions](#duplicate-review-decisions): a record of intent
-that deletes no file), the generation (`POST /api/v1/exports/generate`,
-with a type and a format and nothing else) and the deletion
-(`DELETE /api/v1/exports/:filename`) of a report, a file in Data's own report
-store, an IoT device's owner metadata, and an explicit GPIO or reboot command
-([IoT devices](#iot-devices-and-sensor-history)), saving and assigning an IoT profile, explicitly applying that profile, saving and explicitly applying a daily timer, and reconciling an uncertain application against a fresh device report. The Toolbox does not relay
+Reports view the `/api/v1/exports` routes. Unless indicated otherwise these
+paths refer to Data. The browser calls Core under `/api/data-toolbox`.
+The Toolbox exposes these write operations.
+
+- Update a network device's name, known flag, type, location and notes
+  (`PATCH /api/v1/network/devices/:id`), or request a network scan
+  (`POST /api/v1/network/scan`, followed through
+  `GET /api/v1/network/scan-requests/:id`).
+- Publish an MQTT message manually or request a storage scan.
+- Record or remove a [duplicate-review decision](#duplicate-review-decisions)
+  (`PUT` or `DELETE /api/v1/janitor/profiles/shared-drive/review-decisions/:sha256`,
+  or `POST .../review-decisions/batch`). A decision deletes no file.
+- Generate a report (`POST /api/v1/exports/generate` with just a type and
+  format) or delete it from Data's report store (`DELETE /api/v1/exports/:filename`).
+- Update [IoT device](#iot-devices-and-sensor-history) owner metadata or send
+  an explicit GPIO or reboot command. Profiles can be saved and assigned.
+  Profiles and daily timers require explicit application. An uncertain result
+  can be reconciled against a fresh device report.
+
+The Toolbox does not relay
 `POST /api/v1/events` or the event stream. Data stores the network device fields as given, with no length limit of its own:
 the Toolbox relay bounds them (name and location 80 characters, notes 500, a
 fixed list of types). A collector sweep rewrites only what it observed (IP,
 MAC, hostname, vendor, status, last sighting), so these fields survive it. The
 Toolbox does not expose `POST /api/v1/network/devices/:id/enrich`, which needs
-nmap inside the Data container. The storage scan request is
-`POST /storage/agent-scans` with the name of a configured source and nothing
-else, so hashing follows the defaults; the scan reads the disks and refreshes
-the index, and changes no file. The Storage tab follows it through
-`GET /storage/status/:scan_id` and `GET /storage/scans`; the Files tab reads
-`/storage/files/browse`, `/stats`, `/tree`, `/duplicates` and
-`/cleanup-recommendations` and `/storage/directory-count`. The original mutation APIs remain inside Data with their
+nmap inside the Data container.
+
+The Storage tab sends `POST /api/data-toolbox/storage/scans` to Core. Core
+checks the configured source and forwards only its name to Data via
+`POST /api/v1/storage/agent-scans`. Hashing follows the defaults. The scan
+reads the disks and refreshes the index without modifying scanned files.
+Core's `GET /api/data-toolbox/storage/scans/:scanId` reads Data's
+`GET /api/v1/storage/status/:scan_id`. Both services list scans at
+`/storage/scans` under their respective prefixes. For file browsing, Core
+maps `/storage/files` to Data's `/storage/files/browse`. It also relays
+statistics, the directory tree, duplicate groups, cleanup recommendations
+and the directory count. The original mutation APIs remain inside Data with their
 existing domain checks. Mount shared storage read-only unless a specific maintenance operation
 requires an explicitly approved writable mount. No disk mount is shipped by default.
 
@@ -904,9 +915,7 @@ and expired actions, CAS conflicts, disconnection and a lost HTTP reply.
 
 ### Backfill of the former raw points
 
-Before the IoT store, the `sensors` live feed stored one `livedata_points`
-document per message. At its first start with this version, Data converts
-those raw points (`feedId: "sensors"` without `latest: true`) into minute
+Data converts any remaining raw `livedata_points` sensor messages (`feedId: "sensors"` without `latest: true`) into minute
 buckets, one hour of points at a time, oldest first, and deletes each hour
 once its buckets are written. A minute that already has a bucket is left as it
 is, so the conversion can be interrupted and resumed at the next start without

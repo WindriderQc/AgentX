@@ -3,8 +3,10 @@
 Core exposes one audience-bound directory and read contract over existing
 producer records. This is not another memory database, copied corpus or agent
 summary store. The Secretary owns mail digests and actions, finance owns its
-ledger and alerts, and Data owns weather retrieval. Reading a source does not
-launch its producer, change its schedule, send mail or import a statement.
+ledger and alerts, and Data owns weather retrieval. An explicit current weather
+read can request a refresh from Data when the prepared observation is missing
+or stale. Forecasts and alerts use prepared sections. Reading mail and finance
+records does not schedule ingestion, send mail or import statements.
 
 ## Sources and authority
 
