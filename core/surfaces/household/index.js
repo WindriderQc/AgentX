@@ -5,7 +5,7 @@ const personaCatalog = require('./persona-catalog');
 const { agentForPersona } = require('./persona-selection');
 const { createNestorClient } = require('./personal-continuity');
 const { createAgentClient, agentIdFor } = require('./conversation-agent');
-const { browserSpeechFallback, configuredOpenClaw, configuredHermes, configuredOpenCode, conversationBackend, familyConversationBackend, createConversationExecutor } = require('./conversation-executor');
+const { inputCapabilities, browserSpeechFallback, configuredOpenClaw, configuredHermes, configuredOpenCode, conversationBackend, familyConversationBackend, createConversationExecutor } = require('./conversation-executor');
 const llmx = require('./llmx-conversation');
 const { visual: normalizeVisual, selections: voiceSelections } = require('./public/persona-presentation');
 const path = require('path');
@@ -293,7 +293,7 @@ function register(api) {
       const localOnly = protectedSourcesLocalOnly(conversationEnv);
       return envelope(res, { personas: (await runtimeServices.personas.list()).map(personaCatalog.snapshot), runtime: {
         localSpokenDialogue: Boolean(conversationEnv.HOUSEHOLD_SPOKEN_HOST && conversationEnv.HOUSEHOLD_THINKER_HOST),
-        protectedSourcesLocalOnly: localOnly, nativeExplicitInputOnly: nativeInputOnly('hermes', conversationEnv),
+        inputCapabilities: inputCapabilities(conversationEnv), protectedSourcesLocalOnly: localOnly, nativeExplicitInputOnly: nativeInputOnly('hermes', conversationEnv),
         defaultBackend: conversationBackend(localOnly ? null : conversationEnv.HOUSEHOLD_PERSONAL_CONVERSATION_BACKEND, conversationEnv),
         openclawConfigured: configuredOpenClaw(conversationEnv), hermesConfigured: configuredHermes(conversationEnv), opencodeConfigured: configuredOpenCode(conversationEnv),
         browserSpeechFallback: browserSpeechFallback(conversationEnv) } });
@@ -484,7 +484,7 @@ function register(api) {
     try { presentationCompanion.drop(req.params.sessionId); return envelope(res, await conversations.deleteSession((req.params.space === 'family' ? familySessionScope : personalSessionScope)(req.params.sessionId))); }
     catch (error) { return fail(res, error.statusCode || 500, error.statusCode ? error.message : 'Deletion incomplete. Try again to finish.', error.code); }
   });
-  require('./attachment-routes').registerAttachmentRoutes(personas, { express, personalAttachments, envelope, fail });
+  require('./attachment-routes').registerAttachmentRoutes(personas, { express, personalAttachments, conversations, conversationEnv, envelope, fail });
   require('./screen-capture-routes').registerScreenCaptureRoutes(personas, { envelope, fail });
   const conversationImages = require('./conversation-images').createConversationImages({ conversations, visuals });
   conversationImages.register(personas);

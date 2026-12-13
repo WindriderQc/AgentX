@@ -45,6 +45,23 @@ function familyConversationBackend(env = process.env) {
   return ['agentx', 'openclaw'].includes(value) ? value : null;
 }
 
+// This same policy serves the browser catalog and the upload routes. A
+// retained session keeps its backend, but does not keep stale permissions.
+function inputCapabilities(env = process.env) {
+  const local = protectedSourcesLocalOnly(env);
+  const personal = {}, family = {};
+  const add = backend => {
+    const textOnly = backend === 'opencode' || nativeInputOnly(backend, env);
+    personal[backend] = { attachments: !textOnly, ephemeral: backend === 'agentx', textOnly };
+    if (['agentx', 'openclaw'].includes(backend)) family[backend] = { attachments: false, ephemeral: false, textOnly };
+  };
+  if (!local && configuredOpenClaw(env)) add('openclaw');
+  add('agentx');
+  if (!local && configuredHermes(env)) add('hermes');
+  if (!local && configuredOpenCode(env)) add('opencode');
+  return { personal, family };
+}
+
 // These are transports, not two agent loops. OpenClaw runs its native agent;
 // AgentX runs the existing routed inference contract. A started turn is never
 // replayed through the other transport, including after an ambiguous failure.
@@ -87,11 +104,7 @@ function createConversationExecutor({ agentClient, inference, routing, consumerC
     if (!updated) throw new Error('The Hermes conversation journal is unavailable.');
   } : undefined });
   const opencode = opencodeClient || createOpenCodeTransport({ env, routing,
-    persist: conversations ? async (sessionId, state, expected) => {
-    const basis = Object.fromEntries(Object.entries(expected || {}).map(([key, value]) => ['openCodeRuntime.' + key, value === undefined ? { $exists: false } : value]));
-    const updated = await conversations.updateSession({ sessionId, status: 'active', ...basis }, { $set: { openCodeRuntime: state } });
-    if (!updated) throw new Error('The OpenCode conversation journal is unavailable.');
-  } : undefined });
+    ...(conversations && require('./opencode-turn').journal(conversations)) });
   const run = runTurn({ agentClient, hermesClient: hermes, opencodeClient: opencode, inference, consumerContract, env });
   // A household turn outranks evaluation work (#62). If the host stayed
   // reserved past the bounded wait, say so plainly instead of a generic error.
@@ -102,6 +115,7 @@ function createConversationExecutor({ agentClient, inference, routing, consumerC
     const stopWaiting = interactivePriority.onWaiting(info => request.onWaiting?.(info));
     try {
       if (request.session?.ephemeral && request.backend !== 'agentx') throw Object.assign(new Error('This native engine cannot guarantee ephemeral memory and history.'), { code: 'CONVERSATION_EPHEMERAL_UNSUPPORTED', statusCode: 409 });
+      if (request.backend === 'opencode') return await run(request);
       if (nativeInputOnly(request.backend, env)) {
         const text = nativeUserText(request);
         const { session, backend, pack, channel, turnId, model, signal, streaming,
@@ -167,7 +181,7 @@ function createConversationExecutor({ agentClient, inference, routing, consumerC
     return require('./model-turn-facts').personalModelProfile(hermes, routing, signal,
       require('../../src/services/modelGenerationControls').getModelGenerationControls);
   };
-  execute.reconcile = session => env.HOUSEHOLD_CONVERSATION_RELAY_ENABLED === 'true' && session.backend === 'hermes'
+  execute.reconcile = (session, signal) => session.backend === 'opencode' ? opencode.reconcile?.(session, signal) : env.HOUSEHOLD_CONVERSATION_RELAY_ENABLED === 'true' && session.backend === 'hermes'
     ? hermes.reconcile?.(session) : null;
   return execute;
 }
@@ -203,14 +217,6 @@ function runTurn({ agentClient, hermesClient, opencodeClient, inference, consume
       return hermesClient({ ...request, currentContent: convert(prepared.at(-1)).content,
         history: session.agentSessionKey ? [] : prepared.slice(0, -1).map(convert) });
     }
-    if (backend === 'opencode') {
-      // OpenCode keeps its own session history, so Core does not replay it. The
-      // transport posts the current user text and reads back the assistant reply.
-      const text = Array.isArray(prepared.at(-1)?.content)
-        ? prepared.at(-1).content.filter(part => part?.type === 'input_text' || part?.type === 'text').map(part => part.text).join('')
-        : prepared.at(-1)?.content;
-      return opencodeClient({ ...request, text: typeof text === 'string' ? text : input });
-    }
     if (backend === 'openclaw') {
       const current = prepared.at(-1);
       // Native sessions keep their own dialogue, while Core rehydrates the
@@ -229,4 +235,4 @@ function runTurn({ agentClient, hermesClient, opencodeClient, inference, consume
   };
 }
 
-module.exports = { browserSpeechFallback, configuredOpenClaw, configuredHermes, configuredOpenCode, conversationBackend, familyConversationBackend, voiceTask, createConversationExecutor };
+module.exports = { inputCapabilities, browserSpeechFallback, configuredOpenClaw, configuredHermes, configuredOpenCode, conversationBackend, familyConversationBackend, voiceTask, createConversationExecutor };

@@ -678,7 +678,7 @@
     }
     // One model turn, spoken or typed: stream the reply, speak it clause by
     // clause, play a structured recording, then listen again.
-    async respond(turn, text, epoch, detectedLanguage, { attachments = [], preferredLanguage = this.selection.language, requestPolicy = this.io.requestPolicy?.() } = {}) {
+    async respond(turn, text, epoch, detectedLanguage, { inputChannel = 'voice', attachments = [], preferredLanguage = this.selection.language, requestPolicy = this.io.requestPolicy?.() } = {}) {
       this.activeTurn = turn;
       this.io.message('user', text, false, null, attachments);
       this.show('thinking'); this.turnPending = true;
@@ -798,7 +798,7 @@
           if (speak(pending.slice(0, length))) firstChunk = false;
           pending = pending.slice(length);
         }
-      }, { turnId: turn.id, requestPolicy, onNotice: text => speak(text, true),
+      }, { turnId: turn.id, inputChannel, requestPolicy, onNotice: text => speak(text, true),
         // The surface reports that every spoken word was sent: say the last clause
         // now rather than when the turn completes (its closing work can be slow).
         onSayEnd: () => { if (this.owns(turn) && streamed) { speak(pending); pending = ''; } },
@@ -878,7 +878,7 @@
       const cancel = () => { turn.request.abort(); turn.speech.abort(); this.releaseCandidate(turn); };
       lifetimeSignal.addEventListener('abort', cancel, { once: true });
       try {
-        await this.respond(turn, text, epoch, null, { attachments, requestPolicy });
+        await this.respond(turn, text, epoch, null, { inputChannel: 'text', attachments, requestPolicy });
         return true;
       } catch (error) {
         if (!turn.interrupted && this.current(epoch)) this.fail(error, epoch);

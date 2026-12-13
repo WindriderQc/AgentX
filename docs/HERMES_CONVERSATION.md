@@ -56,16 +56,15 @@ history to stay local, the stricter option below takes precedence.
 
 ### Household sources restricted to local inference
 
-Set `HOUSEHOLD_PROTECTED_SOURCES_LOCAL_ONLY=true` on Core when household inputs
-and sources must stay on the instance. Configure Core's AgentX / Ollama inference
-hosts for local models. New household sessions select this engine before their
-first turn. The setting covers children, family notes, health, legal and
-financial sources, unclassified input, attachments, recaps and prior turns.
-There is no external-source opt-in in this mode. Cloud qualification uses
-synthetic fixtures.
+With `HOUSEHOLD_PROTECTED_SOURCES_LOCAL_ONLY=true` the browser offers only
+AgentX / Ollama for new household sessions. Configure Core's inference hosts
+for local models. The server also allows **OpenCode** under this setting.
+It assumes that the server and its provider are local. The flag alone cannot
+establish where either runs. Before handling private sources, verify the
+OpenCode endpoint, its provider and model routing, or leave OpenCode unconfigured.
 
-Retained Hermes and OpenClaw sessions remain readable. A new turn in a retained
-native session returns `HOUSEHOLD_PROTECTED_SOURCES_LOCAL_ONLY`. The user can
+Retained Hermes and OpenClaw sessions remain readable. A new turn in either
+returns `HOUSEHOLD_PROTECTED_SOURCES_LOCAL_ONLY`. The user can
 start a new local session. A native run with a known identity can still be
 observed or stopped. A lost Hermes dispatch without a run identity requires
 native reconciliation because replay would submit the original private payload.

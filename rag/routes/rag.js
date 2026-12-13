@@ -176,7 +176,7 @@ async function handleIngest(req, res) {
       return sendError(res, classified.status, classified.code, classified.detail, classified.meta);
     }
     logger.error('Ingest error:', err);
-    if (['MEMORY_CLASSIFICATION_CONFLICT', 'MEMORY_FACT_METADATA_CONFLICT'].includes(err.code)) {
+    if (['MEMORY_CLASSIFICATION_CONFLICT', 'MEMORY_FACT_METADATA_CONFLICT', 'RAG_DOCUMENT_CHANGED'].includes(err.code)) {
       return sendError(res, 409, err.code, err.message);
     }
     sendError(res, 500, 'Ingest failed', err.message);
@@ -412,9 +412,11 @@ router.get('/documents', async (req, res) => {
     if (!Number.isFinite(offset) || offset < 0) offset = 0;
 
     const ragStore = getRagStore();
-    const { documents, total, sources } = await ragStore.listDocuments(filters, { limit, offset });
-    res.json({ ok: true, data: { documents, total, limit, offset, ...(Array.isArray(sources) ? { sources } : {}) } });
+    const pagination = { limit, offset, ...(req.query.cursor ? { cursor: req.query.cursor } : {}) };
+    const { documents, total, sources, nextCursor } = await ragStore.listDocuments(filters, pagination);
+    res.json({ ok: true, data: { documents, total, limit, offset, nextCursor, ...(Array.isArray(sources) ? { sources } : {}) } });
   } catch (err) {
+    if (err.code === 'INVALID_DOCUMENT_CURSOR') return sendError(res, 400, err.code, err.message);
     logger.error('List documents error:', err);
     sendError(res, 500, 'Failed to list documents', err.message);
   }

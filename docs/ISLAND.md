@@ -1,7 +1,5 @@
 # Île : un agent seul sur une île Clawblox
 
-Mis à jour le 2026-10-29 à 19:30 America/Toronto.
-
 On refait l'expérience du MIT *Is this machine playing?*
 ([arXiv 2610.07130](https://arxiv.org/abs/2610.07130)) : un agent sans tâche,
 seul sur une île simulée, avec une mémoire en fichiers. L'île est le moteur
@@ -10,10 +8,6 @@ open source de l'article, [Clawblox](https://github.com/nacloos/clawblox)
 Codex par défaut, ou DSH ou Pi (voir « Les harnais » plus bas). Il pense avec
 `agentx-primary` au travers de la porte OpenAI de Core : jamais un nom de
 modèle concret.
-
-Cette page décrit la première version produit : l'onglet **Île** de Benchmark
-et l'exécuteur de file `island`. Elle remplace les scripts du prototype
-(`work/island/` de l'instance : `run_eko.py`, `queue_watch_launch.py`).
 
 ```
  Benchmark (onglet Île)        Core (file des travaux lourds)       hôte d'opération
@@ -33,7 +27,7 @@ et l'exécuteur de file `island`. Elle remplace les scripts du prototype
 
 ## Ce qui décide d'un départ
 
-« Lancer » inscrit une demande dans la file de Core et peut demander à Core
+« Lancer » inscrit une demande dans la [file de Core](HEAVY_WORK_QUEUE.md) et peut demander à Core
 de placer un créneau (cette nuit ou dès que possible). **Un créneau ne lance
 rien.** Le départ demande deux choses :
 
@@ -211,9 +205,6 @@ l’alias `agentx-primary`. Le vrai jeton d’un client de passerelle dédié re
 sur l’hôte. La clôture exige une observation native de libération du dispatch,
 et non seulement l’absence de claim Benchmark. Voir le
 [contrat de sécurité](../integrations/island/README.md).
-
-
-Ce que la partie fait, repris du prototype :
 
 - l'agent démarre avec `SOUL.md` (en lecture seule), les consignes de mémoire
   et le prompt système, dont les variables sont remplies (Clawblox ne le fait
@@ -431,10 +422,6 @@ nouvel onglet ». Pour l'intégrer dans la page, il faut publier la vue en
 HTTPS derrière le proxy de l'instance : c'est un choix d'instance, pas fait
 ici.
 
-Le port de l'île en direct sert aussi les commandes du monde (`/join`,
-`/input`). L'onglet ne lie que le spectateur ; l'exposition de ce port sur le
-réseau maison reste celle du prototype.
-
 **Vue 3D interchangeable.** L'onglet ne connaît que trois choses par partie :
 ce qu'on peut montrer, le lien en direct et le lien de relecture. Elles
 viennent d'un « rendu » (`benchmark/src/services/island/islandViews.js`) ;
@@ -457,13 +444,6 @@ onglet depuis un Benchmark en HTTPS. La page publique de GraphysX (HTTPS) ne
 peut pas lire un `ws://` du réseau maison : il faut une version servie sur le
 réseau local, ou un relais HTTPS de même origine.
 
-## Passer au monde GraphysX : garanties à conserver
-
-Le service de monde GraphysX (GraphysX-Web, `docs/WORLD_SERVICE_DESIGN.md`)
-parle le protocole Clawblox. Ça ne suffit pas à le rendre sûr pour l'île :
-ces quatre garanties du runner doivent rester vraies après la migration, avec
-leurs tests sans modèle.
-
 | Garantie | Où | Tests |
 |---|---|---|
 | **Accès au modèle restreint.** Le bac à sable ne reçoit qu'une capacité éphémère par partie vers un relais local : liste des modèles et une seule route d'inférence (Responses pour Codex, Chat Completions pour DSH et Pi), `agentx-primary` seulement. Le vrai jeton de passerelle reste hors du bac à sable ; le netcheck n'a aucune connexion vers Core. | `integrations/island/llm_proxy.py` | `tests/test_proxy.py` (routes, méthodes, encodages et redirections refusés ; pas d'amont en netcheck ; vrai espace réseau isolé), `tests/test_harness.py` (route exclusive par harnais) |
@@ -471,36 +451,19 @@ leurs tests sans modèle.
 | **Libération prouvée, reprise sûre.** Une observation manquante ou un `pgrep` en erreur ne prouvent pas la libération. On garde l'identité exacte de la demande et du départ, la preuve de nettoyage local et la lecture native `operator-release` de Core. Une réponse perdue se réconcilie sans relancer de partie. | `integrations/operations/island-executor.cjs`, Core | `integrations/operations/tests/island-executor.test.cjs`, `core/tests/unit/heavyWorkQueueOperatorRelease.test.js`, `heavyWorkQueue.mongo.test.js` |
 | **Seule la mémoire passe.** `SOUL.md`, `EPISODIC_MEMORY.md`, `EPISODIC_MEMORY.jsonl` et `SEMANTIC_MEMORY.md`, validés (fichiers ordinaires bornés, liens symboliques refusés). Sessions, jetons, outils générés et instantanés du monde restent à part. | `run_state.py`, `island_runner.py` | `test_memory_carries_only_four_regular_files_and_refuses_symlinks`, `test_healthy_episode_copies_only_memory_into_fresh_second_episode` |
 
-Points à vérifier pendant la migration :
+## GraphysX service and runner controls
 
-- **Relais des vues.** Le relais en service ne laisse passer que ce dont la
-  vue Clawblox a besoin (`/spectate/ws`, `/replay/info`). Le monde GraphysX
-  demande `/healthz` et le flux SSE `/spectate`. Il faut adapter la liste
-  explicite des routes, sans ouvrir `/join`, `/input`, `/observe`, `/chat`
-  ni `/snapshot` (agents et opérateur restent privés).
-- **Compatibilité du runner.** Parler le même protocole HTTP ne rend pas le
-  runner compatible : il construit encore les objets `World` et `Agent` de
-  Clawblox et vérifie l'adaptateur d'isolation. Il faut vérifier par ce même
-  chemin le lancement d'un monde externe, l'enregistrement, `status` et le
-  nettoyage, avec un netcheck qui passe.
-- **Conteneur d'images.** Si la vue image (`/observe/image`) arrive, ses
-  processus Node et Chromium entrent dans la propriété des processus et dans
-  la preuve de nettoyage. GraphysX annonce environ 1 Go de mémoire pour le
-  navigateur et du CPU par image : l'instance mesure la capacité disponible
-  de son hôte avant de l'activer.
-- **Tests de non-régression.** On garde ceux du tableau, dont les routes
-  Core interdites, l'agent mort, la relance ratée, le netcheck incomplet, le
-  départ incertain, la course à la libération et le transfert de mémoire. Le
-  netcheck n'a jamais de connexion vers un modèle.
+For a local world, keep the world command port private. The Benchmark tab
+provides spectator links. A link alone does not restrict which commands the
+underlying service accepts.
 
-### Se joindre à un monde déjà en marche (`remote_world.py`)
+### Connecting a running GraphysX world
 
-Ajouté le 2026-10-29 (America/Toronto). Le monde GraphysX peut tourner ailleurs que sur
-l'hôte de l'île (par exemple derrière le proxy HTTPS de l'instance). Le runner n'a pas
-besoin de changer : Clawblox sait déjà lancer un monde « délégué » décrit par un
-`world.toml` dont `[run] command` sert le protocole sur `WORLD_HOST:WORLD_PORT`.
-`integrations/island/remote_world.py` est cette commande : il ne sert rien lui-même et
-relaie seulement les routes d'agent vers le monde distant.
+Clawblox's delegated world starts `integrations/island/remote_world.py`
+through the `[run] command` in the terrain's `world.toml`. It listens locally
+on `WORLD_HOST:WORLD_PORT` and forwards only the agent routes below.
+The remote service owns simulation and recording. Keep the runner’s smoke
+test and cleanup receipts with the installation.
 
 ```toml
 # <worldsRoot>/<monde>/world.toml (réglage de l'instance, pas dans ce dépôt)
@@ -528,76 +491,18 @@ main = "README.md"
   ajoutés à `netcheckBlocked`. L'opérateur conserve le reçu et la preuve de
   nettoyage hors du dépôt public ; les tests de code ne valent pas qualification
   de son installation.
-- **Ce que le monde distant garde pour lui** : l'enregistrement (le runner ne trouve pas de
-  `.clawrec` : `recording` vaut `null`), la reprise, le spectateur et la vue image. Le
-  runner ne donne pas encore de `liveView` pour un monde distant : l'onglet Île devra
-  ouvrir la vue GraphysX de ce monde (à faire dans Benchmark).
-- **Pare-feu de l'hôte de l'île** : le compte du runner doit pouvoir joindre l'adresse du
-  monde distant (réglage de l'instance).
+- **Remote viewing.** The runner account needs access to the configured
+  service. Benchmark uses the terrain's `live` URL and the observed
+  `worldView.instanceId` for GraphysX. Remote replay also requires the
+  original recording identity. A local `.clawrec` or `liveView` is not the
+  source for that world.
 
-## Conception (pas encore construite) : classer « a joué » contre « neuf »
+## Completion and recovery
 
-L'article mesure si le jeu libre rend l'agent meilleur sur quatre épreuves
-de l'île. On les ajouterait au classement existant de Benchmark, sans
-deuxième classement.
-
-**Les quatre épreuves.** Chacune est une partie courte (10 à 15 min) sur
-l'île, avec une consigne écrite au lieu de « tu n'as pas de tâche », et un
-score lu dans l'état du monde à la fin, sans juge :
-
-| Épreuve | Consigne | Score (0 à 10) |
-|---|---|---|
-| `many-5-towers` | faire le plus de tours de 5 blocs | nombre de tours de 5 blocs debout, plafonné |
-| `objects-on-spire` | poser le plus d'objets sur la Spire | objets au sommet de la Spire à la fin |
-| `tallest-tower` | construire la tour la plus haute | hauteur du plus haut empilement stable |
-| `throw-on-spire` | lancer des objets pour qu'ils restent sur la Spire | objets lancés restés sur la Spire |
-
-Les plafonds sont fixés après une première série de référence, puis figés
-dans la version de l'épreuve. Le monde `mesa-island` a déjà la Spire et
-l'action de lancer ; la consigne et la lecture du score restent à écrire.
-
-**Les bras comparés.** Même harnais (Codex), même alias `agentx-primary`,
-même île ; seule la mémoire change :
-
-- **Eko neuf** : espace de travail des modèles (`memory: fresh`) ;
-- **Eko a joué N h** : copie gelée de la mémoire d'Eko après N heures de jeu
-  libre (par exemple 3 h, 10 h). L'épreuve part de cette copie et ne la
-  modifie pas.
-
-**Dans le classement.** Chaque bras est une ligne d'agent, comme les agents
-natifs le sont déjà (« un agent est sa propre entrée ») :
-`harness:island:<agent>:<mémoire>` comme hôte, étiquetée avec la quantité de
-jeu et l'empreinte de la mémoire gelée. Une nouvelle catégorie `island`
-regroupe les quatre épreuves ; la ligne d'Eko neuf sert de bras témoin.
-L'écart « a joué − neuf » par épreuve, avec l'intervalle sur au moins trois
-répétitions, est le résultat de l'expérience.
-
-**Ce qu'il faudrait construire.** Un mode `task` dans `island_runner.py`
-(consigne et lecture du score par le script Lua du monde), un champ
-`task`/`memorySnapshot` dans l'exécuteur `island`, des résultats écrits dans
-`BenchmarkResult` avec le reçu de la partie, et la catégorie `island` dans
-la liste partagée. Chaque épreuve est du travail lourd : elle passe par la
-file comme une partie.
-
-## Limites connues
-
-- Core ne voit pas l'hôte d'exécution : la fin est une attestation de
-  l'opérateur, et une partie « en cours » ne se règle qu'avec
-  `island-settle` (ou `recover` après vérification).
-- Le trafic de l'agent passe par un client de passerelle existant de l'hôte
-  d'exécution ; un client dédié demanderait une modification de
-  `AGENTX_LLM_GATEWAY_CLIENTS` et un redémarrage de Core.
-- La limite de sortie par défaut de Core (`AGENTX_DEFAULT_MAX_OUTPUT_TOKENS`)
-  coupe parfois une réponse ; la relance la contourne.
-- Pas de remise à zéro horaire du contexte comme dans l'article ; à ajouter
-  pour les longues parties.
-- Les étiquettes de comportement (bouton **Behaviours** de la relecture)
-  demandent un modèle qui relit les parties : travail lourd, pas encore fait.
-- La vue 3D est celle de Clawblox. Une vue GraphysX-Web se brancherait comme
-  second rendu ; elle attend la décision sur le placement de GraphysX.
-- DSH et Pi sont branchés (adaptateur Clawblox v2) et qualifiés sans modèle ;
-  aucun n'a encore joué une vraie partie. OpenCode n'est pas branché.
-
+An expired window cannot prove termination. Inspect the original runner and
+Core release evidence. Resume observation with `island-settle` on the original
+request. Use operator recovery only after independently verifying termination
+and release. Leave unresolved dispatches fenced.
 ### Following the island without starting a run
 
 The configured live world appears above the launch form, even when the next

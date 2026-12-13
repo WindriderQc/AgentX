@@ -28,7 +28,7 @@ function harness({ packId, backend, response = 'Réponse synthétique.', convers
     }
   };
   const executeConversation = createConversationExecutor({
-    hermesClient, routing, env: conversationEnv,
+    hermesClient, routing, env: conversationEnv, conversations: conversationStore,
     inference: { conversation: continuityExecute, execute: async (body, options) => {
       body = await require('../../../../tests/fixtures/local-model-offer.cjs').localRequest(body, options, inferenceTarget?.());
       sent.push({ prefix: body.messages[0].content, messages: body.messages, request: body.messages.at(-1).content, taskType: body.taskType, tools: body.tools });
@@ -45,7 +45,7 @@ function harness({ packId, backend, response = 'Réponse synthétique.', convers
   });
   const handle = createPersonaTurnHandler({
     screenPages, logger: null, runtimeServices: { attachments: { ids: () => [] }, household: { plants } }, conversations, conversationEnv, artx, ambient, preferencesFor, kitchenTimer, tidySession,
-    executeConversation: Object.assign(async request => { const result = await executeConversation(request); settle?.(request); return result; }, {familyPrimaryConfigured:executeConversation.familyPrimaryConfigured}), conversationImages, presentationCompanion,
+    executeConversation: Object.assign(async request => { const result = await executeConversation(request); settle?.(request); return result; }, {familyPrimaryConfigured:executeConversation.familyPrimaryConfigured, reconcile: executeConversation.reconcile}), conversationImages, presentationCompanion,
     requireNativeAgent: async () => {},
     familyTasks: familyTasks || { listProfileDetails: async () => ({ profiles: state.profiles }), listProfiles: async () => ({ profiles: state.profiles }),
       room: async () => ({ room: { available: [{ title: 'Synthetic routine' }] } }) },

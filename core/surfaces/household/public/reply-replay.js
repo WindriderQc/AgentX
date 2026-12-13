@@ -89,7 +89,41 @@
     return { bind, refresh, stop };
   }
 
-  const api = Object.freeze({ create, savedAnswer });
+  // After a broken stream, only read the retained turn. Never submit its
+  // text again, even when the native history has not reached this page yet.
+  async function recover({ session, turnId, family, current, signal, api, sessionBase, status, turnLanguage,
+    showPageBlocks, showWritten, showTools, showExecution, workflow, activity }) {
+    const pages = root.AgentXScreenPages?.PAGES;
+    const eligible = session.backend === 'opencode' || session.backend === 'hermes' && (pages?.['home-assistant-panel'] || pages?.ecosystem);
+    if (family || session.ephemeral || !eligible || !current()) return null;
+    const url = `${sessionBase}/${encodeURIComponent(session.sessionId)}/history?turnId=${encodeURIComponent(turnId)}`;
+    const recoverySignal = AbortSignal.any([signal, AbortSignal.timeout(65000)]);
+    status.textContent = turnLanguage === 'en' ? 'Reconnecting to the saved reply…' : 'Reprise de la réponse…';
+    let pending = false;
+    while (current() && !recoverySignal.aborted) {
+      const data = await api(url, { signal: AbortSignal.any([recoverySignal, AbortSignal.timeout(5500)]) }).catch(() => null);
+      if (!current() || recoverySignal.aborted) break;
+      const turn = data?.turn;
+      pending ||= data?.pending === true;
+      if (turn?.clientTurnId === turnId && turn.sessionId === session.sessionId) {
+        if (turn.outcome !== 'completed' || turn.interrupted || !turn.replyText?.trim()) return null;
+        showPageBlocks(turn.display);
+        if (root.ConversationWritten?.valid(turn.written)) showWritten(turn);
+        showTools(turn.toolEvidence);
+        showExecution(turn);
+        workflow?.stream(turnId, { type: 'done', data: turn });
+        activity('done', { sessionId: session.sessionId, traceId: turn.traceId });
+        return { text: turn.replyText, language: turn.speechLanguage || turnLanguage };
+      }
+      if (session.backend === 'opencode' && data?.pending === false) return null;
+      await new Promise(resolve => setTimeout(resolve, 1600));
+    }
+    if (!current() || !pending) return null;
+    return { text: turnLanguage === 'en' ? 'Result unconfirmed. Check this turn in OpenCode before continuing.'
+      : 'Résultat incertain. Vérifie ce tour dans OpenCode avant de continuer.', language: turnLanguage, awaitingOriginalReply: true };
+  }
+
+  const api = Object.freeze({ create, savedAnswer, recover });
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.NestorReplyReplay = api;
 }(typeof window !== 'undefined' ? window : globalThis));

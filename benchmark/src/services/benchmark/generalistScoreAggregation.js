@@ -23,7 +23,7 @@ const {
 const { calculateGeneralistScoreFromCategories } = require('./generalistScoreCalculator');
 const { judgeIdentityCounters, judgedRowExpression } = require('./qualificationCard');
 const { resultJudgeTargets } = require('./judgeQualificationContract');
-const { entryGroupId, entryKey } = require('./leaderboardPerformance');
+const { attemptScope, entryGroupId, entryKey } = require('./leaderboardPerformance');
 
 // Lazy-load to avoid circular deps at module init time
 let _scoringProfile;
@@ -220,33 +220,31 @@ async function getCategoryScoresByModel(matchQuery = { success: true }, options 
     const scoreField = options.scoreField || 'quality_score';
     const { groupByCohort = false } = options;
     const scoreFieldRef = '$' + scoreField;
-    const baseMatch = { ...(matchQuery || {}) };
-    delete baseMatch.success;
-
-    // Defense in depth per scoring-contract-v1 §2.7: callers may pass
-    // infra_error:{$ne:true} to harden the success path. The infra-attempts sub-query,
-    // however, needs to *find* infra failures — so strip that filter from its base.
-    const baseForInfra = { ...baseMatch };
-    delete baseForInfra.infra_error;
-    // A result flagged for review still counts: the flag queues it for a
-    // human, it does not remove it from the score. Leaving flagged rows out
-    // dropped a model's weakest answers, which are the ones most often flagged.
+    // Restrict every score statistic (including counts and confidence) to
+    // the selected axis. Coverage needs the same cohort and prompt filters
+    // before the exclusions that depend on generation or scoring outcomes.
     const successMatch = {
-        ...baseMatch,
+        ...matchQuery,
         success: true,
         infra_error: { $ne: true },
-        excluded_from_leaderboard: { $ne: true }
+        excluded_from_leaderboard: { $ne: true },
+        [scoreField]: matchQuery?.[scoreField] ?? { $ne: null }
     };
-    const infraFailureMatch = {
-        ...baseForInfra,
-        success: false,
-        $or: [
-            { infra_error: true },
-            { error_type: 'infra' },
-            { error: { $regex: INFRA_ERROR_REGEX } }
-        ]
+    const scope = attemptScope(matchQuery);
+    const unavailableMatch = {
+        ...scope,
+        $and: [...(scope.$and || []), { $or: [
+            { success: true, excluded_from_leaderboard: { $ne: true }, [scoreField]: null },
+            // persistFailedResult explicitly excludes unmeasurable executions
+            // from scoring. They still establish that this category ran.
+            { success: false, $or: [
+                { infra_error: true },
+                { error_type: 'infra' },
+                { error: { $regex: INFRA_ERROR_REGEX } }
+            ] }
+        ] }]
     };
-    const [categoryStats, infraAttempts, categoryDiagnostics] = await Promise.all([
+    const [categoryStats, unavailable, categoryDiagnostics] = await Promise.all([
         BenchmarkResult.aggregate([
             { $match: successMatch },
             {
@@ -255,25 +253,8 @@ async function getCategoryScoresByModel(matchQuery = { success: true }, options 
                         ...entryGroupId(groupByCohort),
                         category: '$prompt_category'
                     },
-                    avg_quality: {
-                        $avg: {
-                            $cond: [
-                                { $ne: [scoreFieldRef, null] },
-                                scoreFieldRef,
-                                null
-                            ]
-                        }
-                    },
-                    // Within-category standard deviation for consistency measurement
-                    stddev_quality: {
-                        $stdDevPop: {
-                            $cond: [
-                                { $ne: [scoreFieldRef, null] },
-                                scoreFieldRef,
-                                null
-                            ]
-                        }
-                    },
+                    avg_quality: { $avg: scoreFieldRef },
+                    stddev_quality: { $stdDevPop: scoreFieldRef },
                     // Avg judge confidence only over rows where evidence exists.
                     // Missing legacy values remain explicitly unknown.
                     avg_confidence: {
@@ -296,14 +277,14 @@ async function getCategoryScoresByModel(matchQuery = { success: true }, options 
             }
         ], GENERALIST_AGGREGATION_OPTIONS),
         BenchmarkResult.aggregate([
-            { $match: infraFailureMatch },
+            { $match: unavailableMatch },
             {
                 $group: {
                     _id: {
                         ...entryGroupId(groupByCohort),
                         category: '$prompt_category'
                     },
-                    count: { $sum: 1 }
+                    judgeFailed: { $max: { $eq: ['$scoring_method', 'llm_failed'] } }
                 }
             }
         ], GENERALIST_AGGREGATION_OPTIONS),
@@ -318,64 +299,48 @@ async function getCategoryScoresByModel(matchQuery = { success: true }, options 
         const category = normalizeCategoryKey(stat._id.category);
         if (!category || !Object.prototype.hasOwnProperty.call(GENERALIST_CATEGORY_WEIGHTS, category)) continue;
 
+        if (!Number.isFinite(stat.avg_quality)) continue;
         if (!modelCategoryMap.has(key)) {
             modelCategoryMap.set(key, {});
         }
 
-        if (stat.avg_quality !== null) {
-            const confCount = stat.confidence_count || 0;
-            const nullCount = Math.max(0, (stat.count || 0) - confCount);
-            const avgConfidence = confCount > 0 ? stat.avg_confidence : null;
-            modelCategoryMap.get(key)[category] = {
-                avg: stat.avg_quality,
-                stddev: stat.stddev_quality ?? null,
-                avg_confidence: avgConfidence,
-                confidence_count: confCount,
-                unknown_confidence_count: nullCount,
-                count: stat.count,
-                levels: (stat.levels || []).filter((level) => level !== null && level !== undefined),
-                attempted: true
-            };
-            const diagnosticsKey = `${key}@@${category}`;
-            const diagnostics = categoryDiagnostics.get(diagnosticsKey);
-            if (diagnostics) {
-                modelCategoryMap.get(key)[category].uncertainty_stddev = diagnostics.uncertainty_stddev;
-                modelCategoryMap.get(key)[category].uncertainty_count = diagnostics.uncertainty_count;
-                modelCategoryMap.get(key)[category].repeat_count = diagnostics.repeat_count;
-            }
-            if (diagnostics && diagnostics.residual_count >= 2) {
-                modelCategoryMap.get(key)[category].residual_stddev = diagnostics.residual_stddev;
-                modelCategoryMap.get(key)[category].residual_count = diagnostics.residual_count;
-                modelCategoryMap.get(key)[category].consistency_basis = 'prompt_residual';
-            } else {
-                modelCategoryMap.get(key)[category].consistency_basis = 'none';
-            }
-        } else if (stat.count > 0) {
-            // Tests ran successfully in this category but ALL judge calls failed
-            // (avg_quality is null because every quality_score is null).
-            // Treat same as an infra-failed category: mark attempted to avoid
-            // coverage penalty, but contribute no quality score.
-            if (!modelCategoryMap.get(key)[category]) {
-                modelCategoryMap.get(key)[category] = { attempted: true, count: 0, judge_failed: true };
-            } else {
-                modelCategoryMap.get(key)[category].attempted = true;
-            }
+        const confCount = stat.confidence_count || 0;
+        const nullCount = Math.max(0, (stat.count || 0) - confCount);
+        const avgConfidence = confCount > 0 ? stat.avg_confidence : null;
+        modelCategoryMap.get(key)[category] = {
+            avg: stat.avg_quality,
+            stddev: stat.stddev_quality ?? null,
+            avg_confidence: avgConfidence,
+            confidence_count: confCount,
+            unknown_confidence_count: nullCount,
+            count: stat.count,
+            levels: (stat.levels || []).filter((level) => level !== null && level !== undefined),
+            attempted: true
+        };
+        const diagnosticsKey = `${key}@@${category}`;
+        const diagnostics = categoryDiagnostics.get(diagnosticsKey);
+        if (diagnostics) {
+            modelCategoryMap.get(key)[category].uncertainty_stddev = diagnostics.uncertainty_stddev;
+            modelCategoryMap.get(key)[category].uncertainty_count = diagnostics.uncertainty_count;
+            modelCategoryMap.get(key)[category].repeat_count = diagnostics.repeat_count;
+        }
+        if (diagnostics && diagnostics.residual_count >= 2) {
+            modelCategoryMap.get(key)[category].residual_stddev = diagnostics.residual_stddev;
+            modelCategoryMap.get(key)[category].residual_count = diagnostics.residual_count;
+            modelCategoryMap.get(key)[category].consistency_basis = 'prompt_residual';
+        } else {
+            modelCategoryMap.get(key)[category].consistency_basis = 'none';
         }
     }
 
-    // Mark infra-attempted categories as attempted to avoid coverage penalty.
-    // Contract §2.7: we only annotate models that ALREADY have at least
-    // one successful scored row. A model with only infra failures must not be
-    // promoted onto the leaderboard.
-    for (const att of infraAttempts) {
+    // Never promote an entry whose only attempts were unavailable.
+    for (const att of unavailable) {
         const key = scoreEntryKey(att._id, groupByCohort);
         const category = normalizeCategoryKey(att._id.category);
         if (!category || !Object.prototype.hasOwnProperty.call(GENERALIST_CATEGORY_WEIGHTS, category)) continue;
-        if (!modelCategoryMap.has(key)) continue; // infra-only model — stay off leaderboard
-        if (!modelCategoryMap.get(key)[category]) {
-            modelCategoryMap.get(key)[category] = { attempted: true, count: 0 };
-        } else {
-            modelCategoryMap.get(key)[category].attempted = true;
+        const categories = modelCategoryMap.get(key);
+        if (categories && !categories[category]) {
+            categories[category] = { attempted: true, count: 0, ...(att.judgeFailed && { judge_failed: true }) };
         }
     }
 

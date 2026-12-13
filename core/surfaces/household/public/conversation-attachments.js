@@ -1,9 +1,17 @@
 /* Personal composer drafts. Captures share attachment ownership, without photo archiving. */
 (function (root) {
   'use strict';
-  function mount({ el, api, base, busy }) {
+  function mount({ el, api, base, busy, allowed }) {
     let files = [], generation = 0;
-    const captures = new WeakMap();
+    const captures = new WeakMap(), uploads = new WeakMap();
+    const unavailable = 'Ce moteur ne reçoit pas de fichiers. Le brouillon est conservé. Choisis AgentX / Ollama dans une nouvelle conversation.';
+    function compatible(session) { return !allowed || allowed(session); }
+    function refresh(session) {
+      const input = el('conversationFiles');
+      input.disabled = busy() || !compatible(session);
+      input.closest('details').querySelector('.muted').textContent = compatible(session) ? hint : unavailable;
+    }
+    const hint = el('conversationFiles').closest('details').querySelector('.muted').textContent;
     function render() {
       const host = el('conversationDraftFiles'); host.replaceChildren();
       files.forEach((file, index) => {
@@ -35,10 +43,13 @@
       el('conversationFiles').closest('details').open = true;
     }
     async function upload(session, signal) {
+      if (files.length && !compatible(session)) throw new Error(unavailable);
       const refs = [], epoch = generation;
       const current = () => { signal?.throwIfAborted(); if (epoch !== generation) throw new DOMException('Conversation changed.', 'AbortError'); };
       for (const original of files) {
         current();
+        const uploaded = uploads.get(original);
+        if (uploaded?.sessionId === session.sessionId) { refs.push(uploaded.attachment); continue; }
         const capture = captures.get(original), image = NestorAttachmentImages.isImage(original);
         if (capture && (capture.sessionId !== session.sessionId || session.ephemeral)) throw new Error('This snapshot belongs to another conversation. Remove it and request a new capture.');
         if (capture && !capture.reference && Date.parse(capture.expiresAt) <= Date.now()) throw new Error('This capture request expired. Remove the snapshot and ask Nestor for a new capture.');
@@ -59,6 +70,7 @@
             body: JSON.stringify({ requestId: capture.requestId, status: 'attached', attachmentId: data.attachment.id }) });
           current();
         }
+        uploads.set(original, { sessionId: session.sessionId, attachment: data.attachment });
         refs.push(data.attachment);
         // Captures never enter the independent photo archive.
         if (image && !capture && !session.ephemeral) await api(`${base}/${encodeURIComponent(session.sessionId)}/attachments/${encodeURIComponent(data.attachment.id)}/original`, {
@@ -68,7 +80,7 @@
       }
       return refs;
     }
-    return { render, upload, addCapture, hasFiles: () => files.length > 0,
+    return { render, refresh, upload, keepForNew: () => files.length > 0 && !files.some(file => captures.has(file)), addCapture, hasFiles: () => files.length > 0,
       hasCapture: requestId => files.some(file => captures.get(file)?.requestId === requestId),
       removeCapture: requestId => { files = files.filter(file => captures.get(file)?.requestId !== requestId); render(); },
       clear: () => { generation++; files = []; render(); } };

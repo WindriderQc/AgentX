@@ -56,16 +56,25 @@ test('one background EC retrieval serves a cold Family follow-up and its dated a
 
   // The simulated model uses only what the turn supplies; the alert tool runs
   // through the real household handler and the tool result feeds the next round.
+  // Include an obsolete observation in the first answer saved to dialogue history.
+  const stale = '\nPrepared local weather from Environnement Canada (reference data, use only when relevant): {"observation":{"temperatureC":99}}';
   let stage = 0;
   const ambient = createFamilyAmbient();
   const agent = harness({ packId: 'kidx_nestor', backend: 'agentx', ambient,
     conversationEnv: { HOUSEHOLD_FAMILY_TOOLS: 'source_read', HOUSEHOLD_FAMILY_PREPARED_WEATHER_CONTEXT: 'true', HOUSEHOLD_CONVERSATION_RELAY_ENABLED: 'true' },
     continuityExecute: async body => {
       const question = body.messages.at(-1).content;
-      const evidenceLine = question.split('\n').find(line => line.includes('{"observation":'));
-      const facts = JSON.parse(evidenceLine.slice(evidenceLine.indexOf('{"observation":'), evidenceLine.lastIndexOf('}') + 1));
+      const reference = body.messages[1];
+      assert.equal(body.messages[0].role, 'system');
+      assert.equal(reference.role, 'user');
+      assert.match(reference.content, /^Core reference for the latest request only /);
+      const evidenceLine = reference.content.split('\n').find(line => line.startsWith('Prepared local weather from Environnement Canada '));
+      assert.ok(evidenceLine, 'current prepared weather must be supplied separately from saved dialogue');
+      const facts = JSON.parse(evidenceLine.slice(evidenceLine.indexOf('{'), evidenceLine.lastIndexOf('}') + 1));
+      assert.equal(facts.observation.temperatureC, 6);
+      if (stage === 1) assert.ok(body.messages.slice(2, -1).some(message => message.content.includes('temperatureC":99')));
       stage++;
-      if (stage === 1) return { ok: true, body: { response: `Il fait ${facts.observation.temperatureC} degrés.` } };
+      if (stage === 1) return { ok: true, body: { response: `Il fait ${facts.observation.temperatureC} degrés.` + stale } };
       if (stage === 2) {
         assert.match(question, /Et demain/);
         const tomorrow = facts.forecastExcerpt.periods.find(period => period.period === 'Demain');

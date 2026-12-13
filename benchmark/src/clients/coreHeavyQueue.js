@@ -27,19 +27,21 @@ async function reserveHeavyWork(id, { expectedRevision, start, priority = 5, aut
   return body?.data || null;
 }
 
-async function listHeavyWork() {
-  const body = await coreRequest('/api/cluster/schedule/work-queue', {
+async function listHeavyWork(placementHosts = []) {
+  const query = new URLSearchParams();
+  for (const host of new Set(placementHosts)) query.append('placementHost', host);
+  const body = await coreRequest('/api/cluster/schedule/work-queue' + (query.size ? '?' + query : ''), {
     method: 'GET',
     operationId: CORE_OPERATIONS.HEAVY_QUEUE_LIST,
   });
   return body?.data || null;
 }
 
-async function placeHeavyWork(id, { expectedRevision, when }) {
+async function placeHeavyWork(id, { expectedRevision, when, at, priority, autoStart }) {
   const body = await coreRequest(`/api/cluster/schedule/work-queue/${encodeURIComponent(id)}/place`, {
     method: 'POST',
     operationId: CORE_OPERATIONS.HEAVY_QUEUE_PLACE,
-    body: JSON.stringify({ expectedRevision, when }),
+    body: JSON.stringify({ expectedRevision, when, at, priority, autoStart }),
   });
   return body?.data || null;
 }

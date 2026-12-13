@@ -101,11 +101,12 @@ view of the same implementation, limited to personal-note search/save and RAG
 search. Use the catalogue advertised by the selected endpoint rather than
 assuming every product tool exists in every deployment.
 
-Both endpoints retain the installed adult/private-LAN access boundary; they are
-not a new public endpoint or an independent authentication system. See
-[operations](OPERATIONS.md) for access, memory scope and tool-specific limits.
-Allowlisting a native runtime's MCP tools narrows its exposed catalogue; it does
-not replace server-side authorization.
+Keep both endpoints on the trusted private network. The handler in
+`core/routes/mcp.js` selects a catalogue by path. It does not check a human
+code or identify a person. The memory profile includes owner reads **and**
+writes (`memory_search`, `memory_remember`, `rag_search`). Restrict transport
+access accordingly. A client allowlist only limits that client's tools.
+See [network access](PARENTAL_ACCESS.md) and [operations](OPERATIONS.md).
 
 The owner bus exposes `judge_calibration` for bounded standalone calibration
 reads and owner-requested cancellation. It records the same durable intent as

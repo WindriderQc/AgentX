@@ -103,3 +103,17 @@ test('exact OpenClaw history reads the retained turn in its own personal scope w
   assert.deepEqual(lookups, [{ sessionId: session.sessionId, packId: 'personal_operator',
     scopeId: 'personal', clientTurnId: paused.clientTurnId }]);
 });
+
+test('recovery reads only the original personal OpenCode identity, without a screen page or a second prompt', async () => {
+  const calls = [], noOp = () => {};
+  const turn = { sessionId: session.sessionId, clientTurnId: 'original-turn', outcome: 'completed',
+    traceId: 'trace', replyText: 'Saved answer', speechLanguage: 'en' };
+  const options = { session: { ...session, backend: 'opencode' }, turnId: turn.clientTurnId,
+    current: () => true, sessionBase: '/sessions', signal: new AbortController().signal,
+    api: async (path, init) => { calls.push(path); assert.equal(init.method, undefined); return { turn }; },
+    showPageBlocks: noOp, showTools: noOp, showExecution: noOp, activity: noOp, status: {} };
+  assert.deepEqual(await replay.recover(options), { text: 'Saved answer', language: 'en' });
+  assert.equal(await replay.recover({ ...options, family: true }), null);
+  assert.equal(await replay.recover({ ...options, session: { ...options.session, ephemeral: true } }), null);
+  assert.deepEqual(calls, ['/sessions/personal-session/history?turnId=original-turn']);
+});

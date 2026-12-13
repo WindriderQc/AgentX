@@ -198,10 +198,17 @@ async function performanceByEntry(scoreMatch, scoreField = null) {
     return byEntry;
 }
 
-function attemptFields() {
+function attemptFields(scoreField = 'quality_score') {
+    const generated = { $eq: ['$success', true] };
+    const scored = { $isNumber: `$${scoreField}` };
     return {
         attempts: { $sum: 1 },
-        successes: { $sum: { $cond: [{ $eq: ['$success', true] }, 1, 0] } },
+        generated: { $sum: { $cond: [generated, 1, 0] } },
+        evaluated: { $sum: { $cond: [{ $and: [generated, scored] }, 1, 0] } },
+        judgeFailures: { $sum: { $cond: [{ $and: [generated, { $eq: ['$scoring_method', 'llm_failed'] }] }, 1, 0] } },
+        // Older judge failures can carry both success:true and infra_error:true.
+        // Count generations separately, and apply the same exclusion on both sides.
+        successes: { $sum: { $cond: [{ $and: [generated, { $ne: ['$infra_error', true] }] }, 1, 0] } },
         infraErrors: { $sum: { $cond: [{ $eq: ['$infra_error', true] }, 1, 0] } },
         executionFailures: {
             $sum: { $cond: [{ $and: [{ $ne: ['$success', true] }, { $ne: ['$infra_error', true] }] }, 1, 0] }
@@ -209,7 +216,7 @@ function attemptFields() {
         needsReview: { $sum: { $cond: [{ $eq: ['$needs_review', true] }, 1, 0] } },
         excluded: { $sum: { $cond: [{ $eq: ['$excluded_from_leaderboard', true] }, 1, 0] } },
         unscored: {
-            $sum: { $cond: [{ $and: [{ $eq: ['$success', true] }, { $eq: ['$quality_score', null] }] }, 1, 0] }
+            $sum: { $cond: [{ $and: [generated, { $not: [scored] }] }, 1, 0] }
         }
     };
 }
@@ -219,6 +226,9 @@ function summarizeAttempts(row) {
     const denominator = row.attempts - row.infraErrors;
     return {
         attempts: row.attempts,
+        generated: row.generated,
+        evaluated: row.evaluated,
+        judgeFailures: row.judgeFailures,
         successes: row.successes,
         executionFailures: row.executionFailures,
         infraErrors: row.infraErrors,
@@ -235,10 +245,10 @@ function summarizeAttempts(row) {
  * Every attempt in the same scope, by outcome.
  * @returns {Map<string, object>} keyed by entryKey(model, host, cohort)
  */
-async function attemptsByEntry(scopeMatch) {
+async function attemptsByEntry(scopeMatch, scoreField) {
     const rows = await BenchmarkResult.aggregate([
         { $match: scopeMatch },
-        { $group: { _id: entryGroupId(true), ...attemptFields() } }
+        { $group: { _id: entryGroupId(true), ...attemptFields(scoreField) } }
     ]);
     const byEntry = new Map();
     for (const row of rows) {
@@ -279,7 +289,7 @@ async function getLeaderboardPerformanceSummary(scoreMatch, { scoreField = null 
     const scope = attemptScope(scoreMatch);
     const [performance, attempts] = await Promise.all([
         performanceByEntry(scoreMatch, scoreField),
-        attemptsByEntry(scope)
+        attemptsByEntry(scope, scoreField || 'quality_score')
     ]);
     return {
         scope,

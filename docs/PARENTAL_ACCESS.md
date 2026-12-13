@@ -14,17 +14,17 @@ indicates access, not verified identity or the conversation's persona.
 Pinned family browsers do not show it; temporary unlocks keep their expiry
 banner and **Relock** button instead.
 
-The former filename is retained so documentation links remain valid. Code and
-face unlocking are retired. [Scope inventory](LAN_ACCESS_SCOPE.md) describes
-the removed paths; [voice identification](VOICE_ID.md) is a future design only.
+See [access by surface](LAN_ACCESS_SCOPE.md) for service ownership and
+[voice access](VOICE_ID.md) for the limits of the spoken phrase.
 
 ## Family-pinned devices and owner unlock
 
 One exception narrows access on a chosen device. From the parent page opened
 on a child's tablet, the owner pins it to Famille: it receives an HttpOnly
 cookie whose SHA-256 hash Core stores, and then reaches only the family pages
-and their APIs. Only another device unpins it. A pin Core cannot check while
-its store is down keeps the device pinned.
+and their allowed APIs. Another device can remove the server-side pin.
+Clearing browser site data also removes the local pin cookie. When the
+cookie is present but Core cannot check the pin, family restrictions remain.
 
 On a pinned device, saying **"Nestor superDad"** followed by the owner's secret
 phrase opens full owner access for `HOUSEHOLD_OWNER_UNLOCK_MINUTES` (default
@@ -46,10 +46,7 @@ keeps the device locked, and so does an unset hash. Each unlock is audited
 refused phrases are audited at most once a minute. No phrase, transcript or
 audio is stored.
 
-This checks knowledge of the phrase, not the owner's voice: anyone who hears
-it can repeat it. Speaker identification remains the open part of
-[#826](https://github.com/WindriderQc/AgentX/issues/826) and the
-[voice ID design](VOICE_ID.md).
+Anyone who hears the phrase can repeat it. Core does not identify the speaker.
 
 ## Current access architecture
 
@@ -106,7 +103,7 @@ gateway address does not authorize its voice uploads or other writes.
 | Capability | Authority that remains |
 |---|---|
 | Conversation history, attachments and memory | Core server-bound surface, pack, owner namespace and memory audience; browser-supplied scope cannot rewrite an existing conversation |
-| Famille | Tool-free family agent, bounded household context and explicitly approved household/normal retrieval; no Main private tools |
+| Famille | Bounded family tools on the AgentX engine, household context and approved household/normal retrieval. Main's private tools are excluded. |
 | Personal and engineering tasks | Core lane rules; private/family tasks remain excluded from worker selection and planning context |
 | Family review | Explicit check-in → review → approval/reopen/cancel and transition receipts; no authenticated human identity |
 | Benchmark | Admission, claims/leases, execution limits, judge qualifications and receipts |
@@ -126,7 +123,8 @@ present. Guardian-consent checkboxes in the opt-in audio vault are likewise
 human declarations; they are not verified identity. Existing receipt data is
 not rewritten. Real children's voice use requires a separate explicit decision.
 
-There is no cookie exchange, expiry timer or human token entry page. External
+General LAN access has no adult cookie, session timer or token entry page. The
+family pin and its temporary unlock have their own lifetimes. External
 consumer, OpenClaw, roundtable, DSH Studio and other independent grants remain.
 DSH Studio's own signed launch cookie and forward-auth route must not be removed.
 

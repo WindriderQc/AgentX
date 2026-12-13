@@ -139,3 +139,39 @@ test('a late Desktop message does not become the response to the earlier Nestor 
   } });
   assert.equal((await f.run(f.request)).text, 'Nestor response');
 });
+
+test('the OpenCode deadline bounds a stalled initial read even with a caller signal', async () => {
+  const external = new AbortController();
+  const run = createOpenCodeTransport({ env, timeoutMs: 25,
+    fetchImpl: (_url, { signal }) => new Promise((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    }) });
+  const guard = setTimeout(() => external.abort(), 1000);
+  try {
+    await assert.rejects(run({ ...fixture().request, signal: external.signal }), { code: 'OPENCODE_TURN_TIMEOUT' });
+    assert.equal(external.signal.aborted, false);
+  } finally { clearTimeout(guard); }
+});
+
+test('a missing user row, a truncated history and caller cancellation cannot replay the native prompt', async () => {
+  const f = fixture({ fetch: async path => {
+    assert.ok(path.endsWith('/message'));
+    return messages([assistant('Wrong page')]);
+  } });
+  f.request.session.openCodeRuntime = { sessionId: 'ses_original', state: 'running', before: [], messageId: 'msg_original', turnId: 'old' };
+  await assert.rejects(f.run(f.request), { code: 'OPENCODE_TURN_RUNNING' });
+  assert.equal((await f.run.reconcile(f.request.session)).settled, false);
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(f.run({ ...f.request, signal: controller.signal }), { name: 'AbortError' });
+  assert.equal(f.calls.filter(row => row.method === 'POST').length, 0);
+});
+
+test('a local service URL alone does not qualify the underlying OpenCode model as local-only', async () => {
+  const local = { ...env, HOUSEHOLD_PROTECTED_SOURCES_LOCAL_ONLY: 'true' };
+  assert.equal(conversationBackend('auto', local), 'agentx');
+  assert.throws(() => conversationBackend('opencode', local), { code: 'HOUSEHOLD_PROTECTED_SOURCES_LOCAL_ONLY' });
+  const run = createOpenCodeTransport({ env: local, fetchImpl: () => assert.fail('No native access') });
+  await assert.rejects(run(fixture().request), { code: 'HOUSEHOLD_PROTECTED_SOURCES_LOCAL_ONLY' });
+  await assert.rejects(run.reconcile(fixture().request.session), { code: 'HOUSEHOLD_PROTECTED_SOURCES_LOCAL_ONLY' });
+});

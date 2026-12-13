@@ -1,8 +1,10 @@
 # Architecture
 
-See [private LAN access](PARENTAL_ACCESS.md) and the illustrated
-[local voice ID proposal](VOICE_ID.md). Human access has no account or code;
-voice identity is not implemented.
+[Components](#components) · [Ownership](#ownership) · [Access and identity](#access-and-identity) · [Surfaces](#surfaces) · [Decisions](#decisions)
+
+The [private LAN](PARENTAL_ACCESS.md) is the human access boundary. AgentX
+has no user accounts or shared human code. [Voice access](VOICE_ID.md)
+does not establish speaker identity.
 
 ## Components
 
@@ -593,7 +595,7 @@ independent. A shared browser editor applies presets only after confirmation.
 Surfaces use the selected optional context, inference and background-work switches;
 saved content remains available for manual reading and export. Settings changes
 invalidate obsolete background results.
-Famille preferences are editable through the private parental space. Access,
+Famille preferences are editable from the family settings in the personal interface. Access,
 transcript integrity and deterministic safety checks remain mandatory. Native
 OpenClaw memory, history and tools retain their own configuration authority.
 
@@ -902,16 +904,30 @@ request can reach; none of them replaces another.
 | Mechanism | What it decides | What it does not do |
 |---|---|---|
 | Runtime profile (`demo`/`full`, `shared/agentxRuntimeProfile.js`) | Which surfaces and APIs this installation serves | Authenticate anyone or restrict who reaches a served route |
-| [Parental access](PARENTAL_ACCESS.md) | Whether a browser session, or a bearer carrying the configured code, reaches adult pages and private data through the gateway | Identify a person; it is one shared-device boundary |
+| [Private LAN gateway](PARENTAL_ACCESS.md) | Which configured network clients can reach the gateway | Distinguish adults from children or verify a browser user |
 | Specialized tokens (for example runtime bridges and external consumers) | Whether one integration's own routes accept a caller | Grant anything beyond those routes |
 | Memory audiences (`memoryReadService.forAudience`, Memory Policy V2 labels) | Which memory an already-admitted caller's request reads, owner or household | Admit the caller; it is an information filter |
 | Browser origin guard (`shared/browserOriginGuard.js`) | CORS for AgentX's own origins; refusal of state-changing requests a browser marks cross-site | Stop non-browser clients, or act as adult access or a firewall |
-| User identity (`core/src/helpers/userHelpers.js`) | Nothing yet: every request runs as user `default` | Separate people's conversations, profiles or memory |
+| User identity (`core/src/helpers/userHelpers.js`) | Uses the identity in response locals when supplied, otherwise `default` | Separate people's conversations, profiles or memory |
 
-Requests without browser headers (curl, harnesses, service-to-service calls)
-keep the trusted-network contract: backend ports are bound to loopback, and
-the LAN gateway is the only browser entry. Exposing a port or a route that
-bypasses the gateway removes the parental boundary.
+The example gateway binds to the configured interface and filters remote IPs.
+Keep backend ports on loopback and limit gateway access to trusted devices.
+A person using an allowed device can reach personal pages. A request without
+browser headers cannot rely on browser-origin checks for isolation.
+
+### Personal conversation backends
+
+`core/surfaces/household/conversation-executor.js` resolves `auto` to
+configured OpenClaw or Core. Hermes and OpenCode require explicit configuration
+and selection. The family lane has its own resolution. Personal OpenCode takes
+the current text and maintains native history. Its turn path refuses attachments
+and application events. Check [conversation paths](AGENTS_AND_VOICE.md#conversation-paths)
+before moving a conversation between runtimes.
+
+`HOUSEHOLD_OPENCODE_MODELS` supplies the allowed native choices. The first
+valid entry is the default, even when offline. An unavailable selection fails
+instead of silently choosing a replacement. Verify the native session and
+outcome before retrying an interrupted turn.
 
 ## Surfaces
 
@@ -924,8 +940,8 @@ Core owns the common home (`/`, `/portal`, `/ecosystem`).
 `shared/productSpaces.js` defines the browser destination catalogue;
 `shared/productNavigation.js` applies profile filtering and configured service
 authorities. `core/src/ui/productShell.js` renders the same EJS navigation in
-static surfaces. The landing exposes no private application content; adult
-pages and APIs retain the parental gateway guard.
+static surfaces. The landing is a navigation surface. Hiding a
+destination there cannot restrict direct access to the corresponding API.
 
 - `core/surfaces/household`: Nestor, Family, Reader and
   animal-sound UI. Its HTTP and MCP handlers call Core capabilities and declare

@@ -179,3 +179,22 @@ test('all series preserve attempts without an axis score and do not duplicate sc
   const original = await service.getGeneralistLeaderboard({ axis: 'deterministic', includeCloud: false });
   expect(original.groups.some(group => group.model === 'pending')).toBe(false);
 });
+
+
+test('a persisted execution outage contributes coverage but no score, including in the all-series view', async () => {
+  const prompt = await BenchmarkPrompt.create({ name: 'coding', prompt: 'Synthetic code task', category: 'coding', level: 1 });
+  await BenchmarkPrompt.create({ name: 'creative', prompt: 'Untested writing task', category: 'creative', level: 1 });
+  const outage = row({ prompt_name: 'coding', prompt_category: 'coding', prompt_fingerprint: buildPromptFingerprint(prompt.toObject()),
+    success: false, scoring_method: 'exec_failed', quality_score: null, composite_score: null,
+    infra_error: true, error_type: 'infra', needs_review: true, excluded_from_leaderboard: true });
+  await BenchmarkResult.collection.insertMany([row(), outage]);
+  for (const series of ['all', 'selected']) {
+    const result = await service.getGeneralistLeaderboard({ series, axis: 'quality' });
+    const [group] = series === 'all' ? result.series[0].groups : result.groups;
+    expect(group.headline).toMatchObject({
+      totalTests: 1, attempts: { attempts: 2, generated: 1, evaluated: 1, infraErrors: 1, successRate: 100 },
+      categoryEvidence: { math: 'scored', coding: 'attempted_unscored', creative: 'untested' },
+      categoryAverages: { coding: null }
+    });
+  }
+});

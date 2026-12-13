@@ -18,6 +18,7 @@ const EmbeddingProfileSchema = new mongoose.Schema({
     type: new mongoose.Schema({ buildId: String, since: Date, until: Date }, { _id: false }),
     default: null
   },
+  activatedBuildId: { type: String, default: null },
   activatedAt: { type: Date, default: null },
   activatedBy: { type: String, default: null }
 }, { collection: 'embedding_profile', versionKey: false });

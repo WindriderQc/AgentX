@@ -7,8 +7,7 @@ spoken-controls adapter is copied from this same directory; no second checkout
 or legacy native-loop setting is needed.
 
 This image does not enable Core failover, install an instance service or manage
-an on-demand lifecycle. Those optional operations remain tracked in
-[AgentX #117](https://github.com/WindriderQc/AgentX/issues/117). Source tests and
+an on-demand lifecycle. The instance owns those operations. Source tests and
 HTTP discovery without models do not qualify recognition, audible synthesis,
 resource consumption, cold startup or a real-device failover.
 

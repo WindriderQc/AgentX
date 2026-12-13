@@ -28,7 +28,7 @@ const { warmupModel } = require('./modelWarmup');
 const { judgeResult } = require('./judging');
 const { resolveJudgeHost } = require('./judgeHostResolution');
 const { normalizeJudgeNumCtx } = require('../scoring/judgeRuntimeConfig');
-const { classifyBenchmarkError } = require('./errorClassifier');
+const { failedJudgeWrite } = require('./judgeDiagnostics');
 const { resolveHarnessTarget } = require('./harnessBrokerClient');
 const { judgeRequestIdentity } = require('../scoring/judgeRequestIdentity');
 const { resolveContractNumCtx } = require('./inferenceContractSnapshot');
@@ -301,21 +301,12 @@ function createJudgeOrchestrator({
                     error: scoreErr.message
                 });
 
-                const classifiedJudgeErr = classifyBenchmarkError(scoreErr);
                 await BenchmarkResult.updateOne(
-                    { _id: capturedResultId },
-                    {
-                        $set: {
-                            scoring_method: 'llm_failed',
-                            quality_explanation: scoreErr.message,
-                            error: scoreErr.message,
-                            infra_error: classifiedJudgeErr.infra,
-                            error_type: classifiedJudgeErr.type,
-                            error_http_status: classifiedJudgeErr.httpStatus,
-                            judge_model: capturedJudgeConfig.model || JUDGE_CONFIG.model,
-                            judge_host: capturedJudgeConfig.host || null
-                        }
-                    },
+                    { _id: capturedResultId, success: true },
+                    failedJudgeWrite(scoreErr, {
+                        judge_model: capturedJudgeConfig.model || JUDGE_CONFIG.model,
+                        judge_host: capturedJudgeConfig.host || null
+                    }),
                     cancelSignal ? { signal: cancelSignal } : undefined
                 );
                 if (isCancelled()) throw await invalidateBatchAuthority('authority_lost_after_judge_failure_write');
