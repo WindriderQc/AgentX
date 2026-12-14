@@ -163,7 +163,7 @@
   }
   function describeListening(el, wake, family) {
     el('conversationListeningHint').textContent = wake.checked ? 'Say “Hey/Eille/Oh/Ah/Yo Nestor”, then speak naturally.' : 'Open conversation: speak freely while the mic is on.';
-    el('conversationWakeHint').textContent = wake.checked ? 'Say “Hey Nestor” to open listening until Pause.' : 'The microphone listens while it is on.';
+    el('conversationWakeHint').textContent = wake.checked ? 'Say “Hey Nestor” to begin and “Bye-bye Nestor” for standby.' : 'The microphone listens while it is on.';
   }
   // The closed Settings button still shows the modes in force.
   function summary(el, backend, family, wake, language, open, privacyChoice, ocPicker) {

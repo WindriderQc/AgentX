@@ -429,7 +429,16 @@ test('wake requires an interjection and stays active until explicitly paused or 
   assert.equal(wake.active(), false);
 });
 
-for (const sleep of ['Dors, Nestor !', '« Bonne nuit, Nestor. »', 'Dornestor', 'DorsNestor.', 'Dor-Nestor !']) {
+const sleepPhrases = ['Dors Nestor', 'Bonne nuit Nestor', 'Bye-bye Nestor', 'Ciao Nestor'];
+
+test('the voice help lists the canonical standby controls', () => {
+  const { STANDBY_PHRASES } = require('../../../public/js/voice/voice-capture');
+  assert.deepEqual(STANDBY_PHRASES, sleepPhrases);
+  assert.ok(Object.isFrozen(STANDBY_PHRASES));
+});
+
+for (const sleep of [...sleepPhrases, 'Dors, Nestor !', '« Bonne nuit, Nestor. »', 'Dornestor', 'DorsNestor.', 'Dor-Nestor !',
+  'BonneNuitNestor.', 'BYE  BYE, Nestor !', 'Bye‑bye Nestor', 'ByebyeNestor', 'Ciao, Nestor.', 'Tchao Nestor !', 'CiaoNestor']) {
   test(`punctuated sleep control requires a fresh wake without another reply: ${sleep}`, async () => {
     let phrase = 'Hey Nestor, bonjour', turns = 0;
     const standbys = [];
@@ -452,9 +461,71 @@ for (const sleep of ['Dors, Nestor !', '« Bonne nuit, Nestor. »', 'Dornestor',
   });
 }
 
+test('standby takes precedence over screen and handoff aliases even with an open mic', async () => {
+  for (const phrase of sleepPhrases) {
+    const selection = Object.freeze({ wakeWord: false, language: 'fr' });
+    let text = phrase;
+    const seen = [];
+    const h = harness({ transcribe: async () => text,
+      localControl: input => { if (input === phrase) { seen.push('alias'); return { addressed: true }; } },
+      enteredStandby: () => seen.push(h.conversation.selection.wakeWord),
+      transcriptionEnded: (_id, { outcome }) => seen.push(outcome) });
+    try {
+      await h.conversation.start(selection);
+      await h.say();
+      assert.deepEqual(seen, [true, 'local'], phrase);
+      assert.equal(selection.wakeWord, false);
+      text = 'Discussion autour de la table.'; h.beginSpeech(); await h.say();
+      assert.deepEqual(h.messages, []);
+      assert.equal(h.calls.includes('play'), false);
+      text = 'Hey Nestor, bonjour.'; h.beginSpeech(); await h.say();
+      assert.equal(h.calls.filter(call => call === 'private-1').length, 1);
+    } finally { h.conversation.stop(); }
+  }
+});
+
+test('a farewell during speech waits for the interruption, then sleeps without another turn', async () => {
+  const ack = deferred(), events = [];
+  let phrase = 'Bonjour';
+  const h = harness({ transcribe: async () => phrase, enteredStandby: () => events.push('standby'),
+    interrupt: async (_session, _turn, _signal, { stop }) => { events.push({ stop }); return ack.promise; } });
+  h.audio.canInterrupt = true;
+  h.audio.play = (_bytes, signal) => phrase === 'Bonjour'
+    ? new Promise(resolve => signal.addEventListener('abort', resolve, { once: true })) : Promise.resolve();
+  try {
+    await h.conversation.start({ wakeWord: false, interruption: true });
+    const first = h.say(); await tick();
+    assert.equal(h.conversation.state, 'speaking');
+    phrase = 'Bye-bye, Nestor !'; h.beginSpeech();
+    const farewell = h.say(); await tick();
+    assert.deepEqual(events, [{ stop: false }]);
+    ack.resolve(); await Promise.all([first, farewell]);
+    assert.deepEqual(events, [{ stop: false }, 'standby']);
+    assert.equal(h.conversation.state, 'listening');
+    assert.equal(h.calls.filter(call => call === 'private-1').length, 1);
+    assert.equal(h.conversation.wake.active(), false);
+  } finally { ack.resolve(); h.conversation.stop(); }
+});
+
+test('standby discards a pending spoken correction', async () => {
+  let phrase = 'Je voulais dire';
+  const h = harness({ repairConversation: true, transcribe: async () => phrase });
+  try {
+    await h.conversation.start({ wakeWord: false });
+    const first = h.say(); await tick();
+    assert.ok(h.conversation.repairs.pending);
+    phrase = 'Ciao Nestor'; h.beginSpeech(); await h.say();
+    assert.equal(h.conversation.repairs.pending, null);
+    await first;
+    assert.deepEqual(h.messages, []);
+  } finally { h.conversation.stop(); }
+});
+
 test('sleep words inside a request preserve the active conversation', () => {
   for (const phrase of ['Dis bonne nuit à Nestor.', 'Dors Nestor, puis raconte une histoire.', 'Pourquoi dit-on « Bonne nuit, Nestor » ?',
-    'Répète « Dornestor ».', 'Dornestor demain.', 'Dornestorius', 'Il dort, Nestor.', 'Dors', 'Dornesto']) {
+    'Répète « Dornestor ».', 'Dornestor demain.', 'Dornestorius', 'Il dort, Nestor.', 'Dors', 'Dornesto',
+    'Ciao', 'Ciao Nestor et merci.', 'Bye bye', 'Bye-bye Nestorius', 'Répète « bye-bye Nestor ».', 'Bye-bye Paul',
+    'Bonne nuit Alice.', 'Ciao Nesta', 'Ça veut dire quoi, ciao Nestor ?']) {
     const wake = new WakeWindow(() => 1000); wake.extend();
     assert.deepEqual(wake.accept(phrase), { text: phrase, activated: false });
     assert.equal(wake.active(), true);

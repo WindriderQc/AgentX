@@ -719,7 +719,22 @@ follow-ups keep their existing turn timings. Pause, sleep, a new wake or device
 recovery clears the old association. A wake without a question creates no turn.
 The conversation pages also answer an isolated “Hey Nestor” with their short
 spoken acknowledgement in open listening mode. The next question continues in
-the same session. Open listening forwards other utterances as spoken.
+the same session. Both listening modes handle local controls before sending
+an ordinary utterance to the selected agent.
+
+**Voice help / Aide vocale** in the conversation toolbar, the full-screen
+question mark and “Hey Nestor, aide vocale” open the command list. Say
+“Hey Nestor, ferme l’aide” or press Escape to close it. The list distinguishes
+listening controls, the photo frame and the current illustration. Personal
+also shows its screen commands, saved shortcuts and available agent handoffs.
+These actions use the transcript without requesting a model reply. Speech
+recognition still runs and an action may use a service such as image storage.
+
+Say “Dors Nestor”, “Bonne nuit Nestor”, “Bye-bye Nestor” or “Ciao Nestor”
+as a complete utterance to return to standby. The microphone stays on and
+“Hey Nestor” resumes the conversation. This also works from open listening
+without changing the saved preference. Use Pause to turn the microphone off.
+A longer question containing a farewell remains a normal request.
 
 The origin is the browser's detection of sustained speech in the utterance
 later recognized as the wake. It follows the microphone's onset threshold.

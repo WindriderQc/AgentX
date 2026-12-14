@@ -558,7 +558,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   });
   const listeningStatus = () => language.value === 'fr'
     ? conversation.wake.active() ? 'Écoute ouverte · Pause coupe le micro.' : 'En veille · dites « Hey Nestor ».'
-    : conversation.wake.active() ? 'Listening · conversation continues until Pause.' : 'Standby · say “Hey/Eille/Oh/Ah/Yo Nestor”.';
+    : conversation.wake.active() ? 'Listening · say “Bye-bye Nestor” for standby.' : 'Standby · say “Hey/Eille/Oh/Ah/Yo Nestor”.';
   // The voice ladder and the VoiX backup (X-Voix-Upstream) share one notice.
   let ladderNotice = '', voixUpstream = '';
   // What the page measured on the last turn: slow recognition, a slow answer, choppy speech.
@@ -664,6 +664,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     },
     transcribe: (blob, lang, signal) => speechFallback.transcribe(blob, lang, signal),
     enteredStandby() {
+      wake.checked = true; describeListening(); voiceHelp?.close(); idlePhotos?.activity();
       transcript.querySelector('.empty')?.remove();
       if (transcript.lastElementChild?.dataset.localControl === 'standby') return;
       const row = document.createElement('p');
@@ -677,7 +678,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     },
     afterReply: openFamilyForge,
     localControl: (text, options) => quickAgents?.localControl(text) || (framed && window.IllustratedFrame?.localControl(text, options))
-      || idlePhotos?.localControl(text, options) || screenCommand?.(text, options) || null,
+      || idlePhotos?.localControl(text, options) || screenCommand?.(text, options) || voiceHelp?.localControl(text, options) || null,
     transcriptionStarted: turnId => workflow?.capture(conversation.session?.sessionId, turnId),
     transcriptionDone: (turnId, values) => { latestVoiceTimings = values || {}; workflow?.timings(turnId, values); },
     transcriptionEnded: (turnId, receipt) => workflow?.captureEnd(turnId, receipt),
@@ -753,6 +754,10 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   const onRecognitionOnline = () => { if (voiceHost.isConnected) conversation.retryRecognition(); };
   const onVoiceIntent = event => { if (voiceHost.isConnected && event.key === voiceIntentKey && event.newValue === 'off') { microphoneWanted = false; conversation.stop(true); } };
   const voiceEvents = new AbortController();
+  const voiceHelp = window.NestorVoiceHelp?.mount({
+    toolbar: app.querySelector('.conversation-toolbar'), sceneBar: avatar?.sceneBar, family, language, signal: voiceEvents.signal,
+    phrases: () => screenWords?.phrases() || [], switcher: () => quickAgents && team
+  });
   if (!family) followDesktop = window.OpenCodeDesktop.mount({ api, sessionBase, transcript, avatar, signal: voiceEvents.signal });
   window.addEventListener('online', onRecognitionOnline, { signal: voiceEvents.signal }); window.addEventListener('storage', onVoiceIntent, { signal: voiceEvents.signal });
   const voiceLifetime = new MutationObserver(() => {
@@ -1182,6 +1187,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     controls: {
       Settings: () => { if (el('conversationSettings').hidden) el('conversationSettingsToggle').click(); },
       Flow: () => { if (family) return el('conversationWorkshop').click(); el('conversationPipeline').open = true; diagnosticFlow.querySelectorAll('details').forEach(node => { node.open = true; }); diagnosticFlow.scrollIntoView({ block: 'start' }); },
+      'Aide vocale': () => voiceHelp?.open(),
       'Diagnostic micro': () => el('conversationWorkshop').click(),
       'Micro · activer / pause': () => el('conversationStart').click()
     }
