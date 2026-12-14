@@ -941,19 +941,17 @@
   }
 
   // Last rung of the voice ladder: the device's own speech synthesis, cancelled like PCM playback.
-  async function browserSpeechVoice(synth, profile, signal, localOnly) {
-    const pick = () => speechLanguage.pickBrowserVoice(synth.getVoices(), profile, { localOnly });
-    const existing = pick();
-    if (existing || profile.language !== 'en' || signal.aborted) return existing;
-    // Chrome can populate voices asynchronously. Never silently use a French voice for English.
+  function waitForBrowserVoice(synth, pick, signal) {
+    // Chromium can publish installed voices only after the first getVoices() call.
     return new Promise(resolve => {
-      let timer;
-      const done = () => { clearTimeout(timer); synth.removeEventListener?.('voiceschanged', changed);
-        signal.removeEventListener('abort', done); resolve(pick()); };
-      const changed = () => { if (pick()) done(); };
+      const done = voice => { clearTimeout(timer); synth.removeEventListener?.('voiceschanged', changed);
+        signal.removeEventListener('abort', abort); resolve(voice); };
+      const abort = () => done(null);
+      const changed = () => { const voice = pick(); if (voice) done(voice); };
+      const timer = setTimeout(() => done(pick()), 1500);
       synth.addEventListener?.('voiceschanged', changed);
-      signal.addEventListener('abort', done, { once: true }); timer = setTimeout(done, 1500);
-      if (signal.aborted) done(); else changed();
+      signal.addEventListener('abort', abort, { once: true });
+      if (signal.aborted) abort(); else changed();
     });
   }
 
@@ -978,8 +976,9 @@
         synth.speak(utterance);
       });
     };
-    const voice = speechLanguage.pickBrowserVoice(synth.getVoices(), profile, { localOnly });
-    return voice || language !== 'en' ? start(voice) : browserSpeechVoice(synth, profile, signal, localOnly).then(start);
+    const pick = () => speechLanguage.pickBrowserVoice(synth.getVoices(), profile, { localOnly });
+    const voice = pick();
+    return voice ? start(voice) : waitForBrowserVoice(synth, pick, signal).then(start);
   }
 
   async function openAudio(signal, onError = () => {}, options = {}) {

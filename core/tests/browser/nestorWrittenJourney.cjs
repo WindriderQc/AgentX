@@ -289,21 +289,24 @@ const server = http.createServer(async (req, res) => {
       const native = speechSynthesis.getVoices();
       const flags = native.map(voice => typeof voice.localService);
       const calls = [];
-      const voices = [{ lang: 'fr-CA', localService: false }, { lang: 'fr-FR', localService: true }];
-      Object.defineProperty(window, 'speechSynthesis', { value: {
+      const voices = [];
+      Object.defineProperty(window, 'speechSynthesis', { value: Object.assign(new EventTarget(), {
         getVoices: () => voices,
         speak(item) {
           calls.push({ lang: item.voice?.lang, localService: item.voice?.localService });
           item.onstart();
           item.onend();
         }
-      } });
+      }) });
       window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
       const transport = AgentXVoiceTransport.create();
       const ladder = AgentXSpeechLadder.createSpeechLadder({ request: transport.requestSpeech, deviceVoice: () => true });
       const signal = new AbortController().signal;
       const result = await ladder.speak({ text: 'Bonjour.', language: 'fr', choices: [{ provider: 'fixture' }] }, signal);
-      await NestorConversation.speakWithBrowser(result.browserSpeech, signal);
+      const playback = NestorConversation.speakWithBrowser(result.browserSpeech, signal);
+      voices.push({ lang: 'fr-CA', localService: false }, { lang: 'fr-FR', localService: true });
+      speechSynthesis.dispatchEvent(new Event('voiceschanged'));
+      await playback;
       return { offline: !navigator.onLine, supportsLocalFlag, flags, calls };
     });
     assert.equal(deviceSpeech.offline, true);
