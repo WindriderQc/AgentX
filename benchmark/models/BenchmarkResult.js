@@ -421,6 +421,8 @@ const BenchmarkResultSchema = new mongoose.Schema({
 }, {
     // `timestamp` is declared above with its own server default, so the
     // timestamps plugin only maintains updated_at.
+    // Empty JSON objects can be required fixture outputs, including in result snapshots.
+    minimize: false,
     timestamps: { createdAt: false, updatedAt: 'updated_at' }
 });
 

@@ -106,6 +106,8 @@ const BenchmarkPromptSchema = new mongoose.Schema({
         }
     },
     deterministic_scoring: {
+        // Opt-in binary contracts must survive both insertion and library sync.
+        strict: { type: Boolean, default: undefined },
         type: {
             type: String,
             enum: ['exact', 'numeric', 'json', 'regex'],
@@ -204,6 +206,8 @@ const BenchmarkPromptSchema = new mongoose.Schema({
         index: true
     }
 }, {
+    // Empty JSON objects can be required fixture outputs, including in result snapshots.
+    minimize: false,
     timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' }
 });
 

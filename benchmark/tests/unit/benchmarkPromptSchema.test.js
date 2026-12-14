@@ -191,6 +191,20 @@ describe('BenchmarkPrompt — structured_text output_contract round-trip', () =>
         expect(fetched.evaluation_authority).toBe('deterministic');
     });
 
+    test('seeding loads the same ten focused prompts with terminal deterministic scoring on restart', async () => {
+        const focused = require('../../data/benchmark-prompts-focused.json');
+        const names = focused.map(prompt => prompt.name).sort();
+        const readFocused = () => BenchmarkPrompt.find({ name: { $in: names } }).sort({ name: 1 }).lean();
+        await seedPrompts();
+        const first = await readFocused();
+        expect(first.map(prompt => prompt.name)).toEqual(names);
+        expect(first.every(prompt => prompt.scoring_plan === 'deterministic' && prompt.deterministic_scoring.strict)).toBe(true);
+
+        await seedPrompts();
+        const second = await readFocused();
+        expect(second.map(prompt => prompt._id)).toEqual(first.map(prompt => prompt._id));
+    });
+
     test('seedPrompts lifts a stored executable authority back to the catalog judge authority', async () => {
         await BenchmarkPrompt.create({
             name: 'Concurrent Scheduler Refactor',
@@ -266,4 +280,26 @@ describe('BenchmarkResult — format_gated field (sibling fix)', () => {
         const fetched = await BenchmarkResult.findById(saved._id).lean();
         expect(fetched.format_gated).toBeNull();
     });
+});
+
+test('an empty object remains a required expected answer from library to stored result', async () => {
+    const { executionApplies } = require('../../src/services/scoring/executionScoring');
+    const { getPrompts } = require('../../src/services/benchmark/init');
+    await seedPrompts();
+    const { prompts } = await getPrompts();
+    const coding = prompts.filter(p => p.reference_tests);
+    expect(coding.length).toBeGreaterThan(0);
+    for (const doc of coding) {
+        expect(executionApplies(doc.toObject())).toBe(true);
+    }
+    const prompt = coding.find(p => p.name === 'Merge Frequency Maps');
+    expect(prompt.toJSON().reference_tests.cases[0]).toHaveProperty('expected', {});
+    const saved = await BenchmarkResult.create({
+        model: 'candidate', host: 'http://localhost:11434', prompt: prompt.prompt,
+        scoring_type: 'coding', prompt_category: 'coding',
+        success: true, reference_tests: prompt.reference_tests
+    });
+    const snapshot = await BenchmarkResult.findById(saved._id).lean();
+    expect(snapshot.reference_tests.cases[0]).toHaveProperty('expected', {});
+    expect(executionApplies({ category: 'coding', reference_tests: snapshot.reference_tests })).toBe(true);
 });

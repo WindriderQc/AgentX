@@ -14,7 +14,8 @@ const { validateReferenceTests } = require('../scoring/referenceTests');
 const PROMPT_LIBRARY_FILES = [
     'benchmark-prompts.json',
     // Level 5 prompts with a computed answer, built by scripts/hard-prompts.
-    'benchmark-prompts-hard.json'
+    'benchmark-prompts-hard.json',
+    'benchmark-prompts-focused.json'
 ];
 
 function promptIdentityKey(prompt) {
