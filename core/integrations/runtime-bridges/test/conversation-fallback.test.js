@@ -265,6 +265,21 @@ test('a cancelled turn or an outcome unknown after dispatch is never replayed on
   assert.equal(cancelled.planned.length, 1);
 });
 
+test('an explicit unsafe retry blocks fallback and the successful busy reply on either host', async () => {
+  for (const initialPlan of [null, PLAN]) {
+    const uncertain = conflict();
+    uncertain.failure.safeToRetry = false;
+    const { handler, planned, calls } = harness({ plans: [initialPlan, PLAN], steps: [() => { throw uncertain; }] });
+    const res = await send(handler);
+    assert.equal(res.statusCode, 409);
+    assert.equal(res.jsonBody.executionState, 'unknown');
+    assert.equal(res.jsonBody.code, uncertain.code);
+    assert.equal(res.headers['x-agentx-inference-outcome'], undefined);
+    assert.equal(planned.length, 1);
+    assert.equal(calls.length, 1);
+  }
+});
+
 test('a partial primary stream that fails is not replayed on the fallback', async () => {
   const stream = new PassThrough();
   const { calls, planned, handler } = harness({ plans: [null, PLAN], steps: [() => {

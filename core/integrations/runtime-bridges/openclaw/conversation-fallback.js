@@ -117,6 +117,7 @@ function markBody(mode, body, routing) {
 // Only a refusal proven before any model output may move the turn. Anything
 // after dispatch (partial stream, timeout, unknown outcome) is never replayed.
 function refusedBeforeOutput(error) {
+  if (error?.failure?.safeToRetry === false) return false;
   return LOCAL_INFERENCE_CONFLICTS.has(error?.code)
     || error?.ollamaRequestNotSent === true || error?.cause?.ollamaRequestNotSent === true;
 }
