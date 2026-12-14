@@ -34,7 +34,7 @@ const server = http.createServer(async (req, res) => {
     if (p.startsWith('/api/')) {
       const raw = Buffer.concat(await Array.fromAsync(req));
       const input = req.headers['content-type']?.includes('application/json') && raw.length ? JSON.parse(raw) : {};
-      calls.push({ path: p, method: req.method, channel: input.channel });
+      calls.push({ path: p, method: req.method, channel: input.channel, lookup: url.searchParams.get('turnId') || undefined });
       if (p === '/api/voix/player.js') { res.setHeader('Content-Type', 'text/javascript'); return res.end(fs.readFileSync(root + '/integrations/voix/app/web/voice-audio.js')); }
       if (p === '/api/voice-personas/catalog') return json({ personas: [persona], runtime: { defaultBackend: 'agentx', openclawConfigured: false } });
       if (p === '/api/voice-personas/private/agents') return json({ agents: [{ id: 'main', name: 'Main', personalNotes: true }] });
@@ -206,9 +206,72 @@ const server = http.createServer(async (req, res) => {
     assert.equal(await failures.first().locator('.written-reply-body').innerText(), pauseAnswer);
     assert.equal(await failures.getByRole('button', { name: 'Réécouter cette réponse' }).count(), 0);
 
+    // A gateway can lose the response even though Core has retained the turn.
+    // Deliver only the failure or a partial stream to the production client.
+    const input = page.locator('#conversationMessage');
+    for (const failure of ['gateway', 'truncated', 'empty response', 'broken receipt']) {
+      const start = calls.length, count = turns.length;
+      await page.route('**/turns/text', async route => {
+        const response = await route.fetch();
+        if (failure === 'gateway') return route.fulfill({ status: 502, body: 'Gateway lost the response' });
+        if (failure === 'empty response') return route.fulfill({ status: 204 });
+        if (failure === 'broken receipt') return route.fulfill({ status: 202, body: '{"data":' });
+        const partial = (await response.text()).split('\n').find(line => line.includes('"written"'));
+        await route.fulfill({ response, body: partial + '\n' });
+      }, { times: 1 });
+      await input.fill('Fixture ' + failure); await input.press('Enter');
+      await page.waitForFunction(() => document.querySelector('#conversationText button').disabled === false);
+      assert.equal(turns.length, count + 1);
+      const saved = turns.at(-1);
+      assert.deepEqual(calls.slice(start).filter(row => row.lookup).map(row => row.lookup), [saved.clientTurnId], failure);
+      assert.equal(calls.slice(start).filter(row => row.path.endsWith('/turns/text')).length, 1);
+      assert.equal(await input.inputValue(), '');
+      assert.equal(await transcript.locator('.written-reply-body').last().innerText(), expected);
+      assert.equal(await transcript.locator('.conversation-message.assistant').last().getAttribute('data-turn'), saved.clientTurnId);
+    }
+    const sends = calls.filter(row => row.path.endsWith('/turns/text')).length;
+    await page.reload();
+    await page.locator('#conversationResume button').first().click();
+    const restored = transcript.locator(`.conversation-message.user[data-turn="${turns.at(-1).clientTurnId}"]`);
+    await restored.waitFor();
+    assert.match(await restored.innerText(), /Fixture broken receipt/);
+    assert.equal(await transcript.locator('.written-reply-body').last().innerText(), expected);
+    assert.equal(calls.filter(row => row.path.endsWith('/turns/text')).length, sends, 'reload only reads the saved session');
+
+    // Playback happens after the answer is committed and rendered. Its failure
+    // must not put the already answered request back in the composer.
+    await page.locator('#conversationStart').click();
+    await page.waitForFunction(() => document.getElementById('conversationPresence').dataset.state === 'listening');
+    await page.route('**/synthesize/stream', route => route.fulfill({ status: 503, body: 'Synthetic audio outage' }));
+    await input.fill('Fixture failed playback'); await input.press('Enter');
+    await page.waitForFunction(() => document.getElementById('conversationPresence').dataset.state === 'error');
+    assert.equal(turns.at(-1).inputText, 'Fixture failed playback');
+    assert.equal(await transcript.locator('.written-reply-body').last().innerText(), expected);
+    assert.equal(await input.inputValue(), '', 'a playback error is not a rejected message');
+    await page.unroute('**/synthesize/stream');
+
+    await page.route('**/turns/text', route => route.fulfill({ status: 502 }), { times: 1 });
+    await page.route(/\/history\?turnId=/, route => route.fulfill({ status: 404 }), { times: 1 });
+    await input.fill('Fixture uncertain request'); await input.press('Enter');
+    await transcript.getByText(/Résultat incertain|Result unconfirmed/).waitFor();
+    assert.equal(await input.inputValue(), '', 'no ambiguous request ready to resend on Enter');
+
+    // Cancel the old read by leaving its conversation. Nothing may appear in
+    // the new composer when the abandoned request settles.
+    const read = page.waitForRequest(request => request.url().includes('/history?turnId='));
+    await page.route('**/turns/text', route => route.fulfill({ status: 502, body: 'Gateway lost the response' }), { times: 1 });
+    await input.fill('Fixture abandoned request'); await input.press('Enter');
+    await read;
+    await page.locator('#conversationNew').click();
+    await page.waitForFunction(() => document.querySelector('#conversationText button').disabled === false);
+    assert.equal(await input.inputValue(), '', 'no old message in the new conversation');
+    assert.equal(await transcript.locator('.conversation-message').count(), 0);
+
     assert.deepEqual(errors, []);
     fs.writeFileSync(report + '/result.json', JSON.stringify({ passed: true, mode: 'synthetic CPU browser',
       checks: ['typed complete answer', 'late fragment refused', 'playback interruption preserves source', 'copy and collapse', 'history reload', 'typed while listening', 'microphone channel', 'voice projection', '202 recovery without generation', 'mobile layout', 'exact interrupted answer replay with microphone closed', 'failed and empty answers visible without playback after reload'],
+      recovery: ['lost gateway response', 'truncated stream', 'empty response', 'broken 202 receipt', 'reload without another send',
+        'typed message retained after audio failure', 'unconfirmed result visible', 'no stale draft after leaving during recovery'],
       calls, speech, errors }, null, 2));
     console.log(JSON.stringify({ passed: true, report }));
   } catch (error) {
