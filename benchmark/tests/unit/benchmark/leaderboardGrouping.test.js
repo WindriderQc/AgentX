@@ -192,6 +192,33 @@ describe('authoritative verdict', () => {
             .toMatchObject({ comparable: false, authoritative: false, authorityReasons: [] });
     });
 
+    test('keeps a calibrated self-graded score ranked and warns when a consensus judge shares the candidate’s name or family', () => {
+        const row = (model, generalistScore, judges) => scored({ model, generalistScore,
+            graderQualification: qualified, judgedRows: 3, judgeTargets: judges.map(judge => ({ model: judge })) });
+        const result = groupLeaderboard([
+            row('Answerer:latest', 91, ['Critic', 'answerer']),
+            row('Composer2:small', 87, ['Critic', 'publisher/Composer3:large']),
+            row('Reader', 76, ['Critic'])
+        ], { selectedQualityCohortFingerprint: SELECTED });
+        expect(result).toMatchObject({ comparableCount: 3, authoritativeCount: 1 });
+        expect(result.groups.map(g => [g.rank, g.headline.generalistScore, g.authoritative, g.verdict.authorityReasons])).toEqual([
+            [1, 91, false, ['self_judged']], [2, 87, false, ['judge_same_family']], [3, 76, true, []]
+        ]);
+        expect(result.groups.every(g => g.verdict.graderStatus === 'qualified')).toBe(true);
+    });
+
+    test('preserves diagnostic causes separately and leaves deterministic checks independent', () => {
+        const candidate = { model: 'Example', judgeTargets: [{ model: 'Example' }], judgedRows: 3 };
+        expect(verdictFor(scored({ ...candidate, graderQualification: failed }), '2.16').authorityReasons)
+            .toEqual([VERDICT_REASON.GRADER_UNQUALIFIED, VERDICT_REASON.SELF_JUDGED]);
+        const deterministic = { authoritative: true, status: 'not_applicable' };
+        expect(verdictFor(scored({ ...candidate, graderQualification: deterministic }), '2.16'))
+            .toMatchObject({ authoritative: true, authorityReasons: [] });
+        expect(verdictFor(scored({ model: 'Example', judgedRows: 0, judgeModels: ['Example'],
+            judgeTargets: [], graderQualification: deterministic }), '2.16'))
+            .toMatchObject({ authoritative: true, authorityReasons: [] });
+    });
+
     test('ranks stay in score order; the raw score of a provisional row is untouched', () => {
         const rows = [
             scored({ model: 'provisional', generalistScore: 90, graderQualification: failed }),

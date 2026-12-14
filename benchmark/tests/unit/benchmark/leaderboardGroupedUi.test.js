@@ -164,6 +164,17 @@ describe('podium gate', () => {
 });
 
 describe('grouped board rendering', () => {
+    test.each([['self_judged', 'Self-judged score'], ['judge_same_family', 'Same-family judge']])(
+        'shows %s directly on a provisional row when calibration succeeded', async (code, label) => {
+            const [group] = fixtureGroups();
+            group.headline.verdict = { ...group.headline.verdict, authoritative: false, authorityReasons: [code] };
+            const target = container();
+            await board.renderCombinedBoard(target, [group]);
+            expect(target.innerHTML).toMatch(new RegExp('class="cb-summary-state"[^>]*>[^<]*' + label));
+            expect(target.innerHTML).toContain('data-reason="' + code + '"');
+            expect(target.innerHTML).not.toMatch(/grading not calibrated|🥇/);
+        });
+
     test('renders one row per model and host, ranks only comparable verdicts, and lists the rest unranked with reasons', async () => {
         const target = container();
         await board.renderCombinedBoard(target, fixtureGroups());
@@ -186,7 +197,7 @@ describe('grouped board rendering', () => {
         expect(html).not.toContain('P1');
         expect(html).not.toContain('🥇');
         expect(html).toContain('3 ranked (0 authoritative) · 4 other');
-        expect(html).toContain('Judged by judge-qwen3:32b · scorer 2.16 · Ranks provisional where the grader is not qualified · Open a row for its full evidence');
+        expect(html).toContain('Judged by judge-qwen3:32b · scorer 2.16 · Provisional ranks list the reason on each row · Open a row for its full evidence');
         // The grader behind the provisional ranks and why it is not qualified.
         expect(html).toContain('<dt data-reason="grader_qualification_unknown">');
         expect(html).toContain('<li>judge-qwen3:32b @ http://gpu-a.lan:11434: this judge has never been calibrated</li>');

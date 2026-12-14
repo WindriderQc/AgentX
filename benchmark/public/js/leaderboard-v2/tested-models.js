@@ -36,7 +36,9 @@ function testedRow(row) {
     if (row.scored) {
         evidence.push(entry.promptCoverage ? `${entry.promptCoverage.covered} prompts` : `${entry.testCount} scored results`);
         if (!entry.fullScopeEligible) evidence.push('partial coverage');
-        if (!entry.verdict?.authoritative) evidence.push('provisional');
+        if (!entry.verdict?.authoritative) {
+            evidence.push('provisional', ...(entry.verdict?.authorityReasons || []).map(reasonLabel));
+        }
     } else {
         evidence.push(reasonLabel(entry.filterReason || entry.verdict?.reasons?.[0] || 'no_score'));
     }

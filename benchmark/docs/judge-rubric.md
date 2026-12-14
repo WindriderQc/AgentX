@@ -167,7 +167,11 @@ tiebreaker never resolves a disagreement.
 - The generalist leaderboard attaches `graderQualification` to every row. A
   comparable verdict orders models judged on the same terms; it is
   **authoritative** only when every judge behind the row is qualified for the
-  row's scorer version. Otherwise the rank is shown as provisional, carries no
+  row's scorer version and independent of the candidate. A contributing judge
+  identified as the same model (`self_judged`) or sharing a model family by
+  name (`judge_same_family`) makes the verdict provisional. Family detection
+  is a name heuristic and cannot establish shared weights across aliases.
+  A provisional rank carries no
   medal, and `verdict.authorityReasons` / `graderCauses` say why. Scores stay
   visible either way. The deterministic axis does not depend on a judge.
 - `GET /api/benchmark/results/:id` returns a `qualification_card` that answers
