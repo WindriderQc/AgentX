@@ -294,7 +294,12 @@ describe('backupService durable storage behavior', () => {
     expect(fs.readFileSync(old, 'utf8')).toBe('recovery');
   });
 
-  test('retention resumes after a size and digest verified transfer', async () => {
+  test.each([
+    ['older RAG without a profile', undefined, undefined, true],
+    ['profile changed before listing', 'a'.repeat(64), 'b'.repeat(64), true],
+    ['new snapshot missing in inventory', 'a'.repeat(64), 'a'.repeat(64), false],
+    ['profile changed before deletion', 'a'.repeat(64), 'a'.repeat(64), true]
+  ])('retention preserves prior recovery copies for %s', async (reason, created, listed, includesNew) => {
     process.env.BACKUP_RETENTION_DAYS = '30';
     const service = require('../../src/services/backupService');
     const dir = path.join(backupDir, 'qdrant');
@@ -302,16 +307,55 @@ describe('backupService durable storage behavior', () => {
     const old = path.join(dir, 'old.snapshot');
     fs.writeFileSync(old, 'recovery');
     fs.utimesSync(old, new Date(0), new Date(0));
+    const data = { name: 'new.snapshot', size: 4 };
+    const inventory = [{ name: 'old.snapshot', creation_time: 0 }];
+    if (includesNew) inventory.push(data);
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ data, meta: { snapshotProfile: created } }) })
+      .mockResolvedValueOnce({ ok: true, body: Readable.from([Buffer.from('data')]) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: inventory, meta: { snapshotProfile: listed } }) })
+      .mockResolvedValueOnce({ ok: false, status: 409, json: async () => ({ error: 'profile changed' }) });
+    await expect(service.createQdrantBackup()).resolves.toMatchObject({
+      localPath: path.join(dir, data.name), prunedLocal: [], prunedServer: []
+    });
+    expect(fs.readFileSync(old, 'utf8')).toBe('recovery');
+    const methods = fetchMock.mock.calls.map(([, options]) => options.method || 'GET');
+    expect(methods).toEqual(!created ? ['POST', 'GET'] : created !== listed || !includesNew
+      ? ['POST', 'GET', 'GET'] : ['POST', 'GET', 'GET', 'DELETE']);
+    if (created) {
+      for (const [, options] of fetchMock.mock.calls.slice(1)) {
+        expect(options.headers['X-AgentX-Snapshot-Profile']).toBe(created);
+      }
+    }
+  });
+
+  test('verified same-profile transfer retires only old snapshots present in the bound inventory', async () => {
+    process.env.BACKUP_RETENTION_DAYS = '30';
+    const service = require('../../src/services/backupService');
+    const dir = path.join(backupDir, 'qdrant');
+    fs.mkdirSync(dir, { recursive: true });
+    for (const name of ['old.snapshot', 'other-profile.snapshot', 'local-only.snapshot']) {
+      const old = path.join(dir, name);
+      fs.writeFileSync(old, 'recovery');
+      fs.utimesSync(old, new Date(0), new Date(0));
+    }
     const checksum = require('node:crypto').createHash('sha256').update('data').digest('hex');
     const data = { name: 'new.snapshot', size: 4, checksum };
-    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ data }) })
+    const meta = { snapshotProfile: 'a'.repeat(64) };
+    const inventory = [{ ...data, creation_time: 0 }, { name: 'old.snapshot', creation_time: 0 },
+      { name: 'recent.snapshot', creation_time: new Date().toISOString() }];
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ data, meta }) })
       .mockResolvedValueOnce({ ok: true, body: Readable.from([Buffer.from('data')]) })
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: [{ ...data, creation_time: 0 }] }) });
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: inventory, meta }) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: { name: 'old.snapshot', deleted: true } }) });
     await expect(service.createQdrantBackup()).resolves.toMatchObject({
-      localPath: path.join(dir, data.name), prunedLocal: ['old.snapshot'], prunedServer: []
+      localPath: path.join(dir, data.name), prunedLocal: ['old.snapshot'], prunedServer: ['old.snapshot']
     });
-    expect(fs.readdirSync(dir)).toEqual([data.name]);
-    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fs.readdirSync(dir).sort()).toEqual(['local-only.snapshot', 'new.snapshot', 'other-profile.snapshot']);
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+    expect(fetchMock).toHaveBeenLastCalledWith(expect.stringMatching(/\/snapshots\/old.snapshot$/),
+      expect.objectContaining({ method: 'DELETE', headers: {
+        'X-AgentX-Confirm': 'DELETE old.snapshot', 'X-AgentX-Snapshot-Profile': meta.snapshotProfile
+      } }));
   });
 
   test('accepts only non-negative integer ownership ids', () => {

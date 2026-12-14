@@ -43,7 +43,7 @@
     const outcomeApi = window.PipelineWorkerOutcome;
     const workerControl = state.drawer.workerError ? null : state.drawer.workerControl || (state.launchController?.error ? null : state.launchController?.control);
     const workerOutcome = !qualification && (outcomeApi?.latest(task) || outcomeApi?.native(task, workerControl));
-    const stopped = task.status === 'blocked' ? outcomeApi?.describe(workerOutcome) : null;
+    const stopped = task.status === 'blocked' ? outcomeApi?.describe(workerOutcome, task) : null;
     const resumeWorker = outcomeApi?.canResume(task, workerControl);
     const managed = Boolean(task.codingAutonomy || task.automation?.mode === 'review_only' || task.automationAttemptCount > 0 || task.automationAttempts?.length);
     const intakeReady = task.intakeView?.claimGate !== 'decision_required';

@@ -56,3 +56,25 @@ test('failure to read the profile never backs up the seed collection by mistake'
   await request(app).get('/snapshots').expect(502);
   expect(outbound).not.toHaveBeenCalled();
 });
+
+test('retention is fenced to one collection and revision, even if the collection comes back', async () => {
+  read.mockResolvedValue({ active: { collection: 'first_build' }, revision: 1 });
+  const created = await request(app).post('/snapshots').expect(200);
+  const scope = created.body.meta.snapshotProfile;
+  expect(scope).toMatch(/^[a-f0-9]{64}$/);
+  const list = await request(app).get('/snapshots').set('X-AgentX-Snapshot-Profile', scope).expect(200);
+  expect(list.body.meta.snapshotProfile).toBe(scope);
+  await request(app).get('/snapshots/current.snapshot/download').set('X-AgentX-Snapshot-Profile', scope).expect(200);
+  for (const [collection, revision] of [['next_build', 1], ['first_build', 3]]) {
+    read.mockResolvedValue({ active: { collection }, revision });
+    await request(app).get('/snapshots').set('X-AgentX-Snapshot-Profile', scope).expect(409);
+    await request(app).get('/snapshots/current.snapshot/download').set('X-AgentX-Snapshot-Profile', scope).expect(409);
+    await request(app).delete('/snapshots/old.snapshot').set('X-AgentX-Confirm', 'DELETE old.snapshot')
+      .set('X-AgentX-Snapshot-Profile', scope).expect(409);
+  }
+  expect(outbound).toHaveBeenCalledTimes(3);
+  read.mockResolvedValue({ active: { collection: 'first_build' }, revision: 1 });
+  await request(app).delete('/snapshots/old.snapshot').set('X-AgentX-Confirm', 'DELETE old.snapshot')
+    .set('X-AgentX-Snapshot-Profile', scope).expect(200);
+  expect(outbound).toHaveBeenCalledTimes(4);
+});

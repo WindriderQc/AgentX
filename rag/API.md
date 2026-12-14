@@ -610,8 +610,12 @@ curl -X POST http://127.0.0.1:3182/api/rag/cache/clear
 Each request uses the active embedding profile's collection. The environment
 seeds the initial profile only. After a switch, snapshots from the previous
 collection stay on that collection. Keep verified local copies before retiring
-it. If the profile changes between creation and download, check the profile
-and create a fresh snapshot there before relying on retention.
+it. Creation and listing return an opaque `meta.snapshotProfile` derived from
+the collection and profile revision. Core echoes it as
+`X-AgentX-Snapshot-Profile` for download, inventory and automatic deletion.
+RAG rejects a mismatched value with HTTP 409 before contacting Qdrant.
+If the profile changes, reconcile the original operation first. Retention
+requires a verified local copy and a matching inventory on the same profile.
 
 Snapshot names may
 contain letters, numbers, dots, underscores, and hyphens only.
