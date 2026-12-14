@@ -117,3 +117,96 @@ test('recovery reads only the original personal OpenCode identity, without a scr
   assert.equal(await replay.recover({ ...options, session: { ...options.session, ephemeral: true } }), null);
   assert.deepEqual(calls, ['/sessions/personal-session/history?turnId=original-turn']);
 });
+
+function lostResponse(lookup) {
+  const calls = [], events = [], noOp = () => {};
+  const turn = { sessionId: session.sessionId, clientTurnId: 'original-turn', outcome: 'completed',
+    traceId: 'trace', replyText: 'Saved answer', speechLanguage: 'en' };
+  const options = { session: { ...session, backend: 'agentx' }, turnId: turn.clientTurnId,
+    current: () => true, sessionBase: '/sessions', signal: new AbortController().signal, turnLanguage: 'fr',
+    api: async (path, init) => {
+      calls.push(path);
+      assert.equal(init.method, undefined);
+      assert.equal(init.body, undefined);
+      return lookup(turn);
+    },
+    showPageBlocks: noOp, showTools: noOp, showExecution: noOp, showWritten: row => events.push(row.outcome),
+    activity: state => events.push(state), status: {} };
+  return { options, calls, events };
+}
+
+test('any retained personal conversation can recover a lost reply with just its exact read', async () => {
+  for (const backend of ['agentx', 'openclaw', 'hermes', 'opencode']) {
+    const { calls, events, options } = lostResponse(turn => ({ turn }));
+    options.session.backend = backend;
+    assert.deepEqual(await replay.recover(options), { text: 'Saved answer', language: 'en' }, backend);
+    assert.deepEqual(events, ['done']);
+    assert.deepEqual(calls, ['/sessions/personal-session/history?turnId=original-turn']);
+  }
+});
+
+test('a mismatched or inaccessible receipt never completes the turn or invites a resend', async () => {
+  for (const lookup of [
+    turn => ({ turn: { ...turn, clientTurnId: 'different' } }),
+    turn => ({ turn: { ...turn, sessionId: 'different' } }),
+    turn => ({ turn: { ...turn, interrupted: true } }),
+    turn => ({ turn: { ...turn, textRetention: 'preview' } }),
+    () => { throw Object.assign(new Error('Unavailable'), { status: 404 }); }
+  ]) {
+    const { calls, events, options } = lostResponse(lookup);
+    const answer = await replay.recover(options);
+    assert.equal(answer.awaitingOriginalReply, true);
+    assert.match(answer.text, /historique/);
+    assert.equal(events.includes('done'), false);
+    assert.equal(calls.length, 1);
+  }
+});
+
+test('a failed retained outcome is marked failed without speaking its body as an answer', async () => {
+  const { options, events } = lostResponse(turn => ({ turn: { ...turn, outcome: 'failed' } }));
+  const answer = await replay.recover(options);
+  assert.equal(answer.awaitingOriginalReply, true);
+  assert.doesNotMatch(answer.text, /Saved answer/);
+  assert.match(answer.text, /Échec/);
+  assert.ok(events.includes('failed'));
+  assert.equal(events.includes('done'), false);
+});
+
+test('changing sessions while reading a receipt discards the old result', async () => {
+  let current = true;
+  const { options, events, calls } = lostResponse(turn => { current = false; return { turn }; });
+  assert.equal(await replay.recover({ ...options, current: () => current }), null);
+  assert.equal(calls.length, 1);
+  assert.deepEqual(events, []);
+});
+
+test('a transient history failure and a pending receipt retry only the original read', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { options, calls } = lostResponse(turn => {
+    if (calls.length === 1) throw new Error('Disconnected');
+    return calls.length === 2 ? { turn: null } : { turn };
+  });
+  const recovery = replay.recover(options);
+  for (let attempt = 1; attempt <= 2; ++attempt) {
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(calls.length, attempt);
+    t.mock.timers.tick(1600);
+  }
+  assert.equal((await recovery).text, 'Saved answer');
+  assert.deepEqual(calls, Array(3).fill('/sessions/personal-session/history?turnId=original-turn'));
+});
+
+test('an explicit rejection is preserved when no retained turn exists', async () => {
+  const { options, calls } = lostResponse(() => ({ turn: null }));
+  assert.equal(await replay.recover({ ...options, reportedError: true }), null);
+  assert.equal(calls.length, 1);
+});
+
+test('invalid, failed or unrelated 202 receipts cannot display a reply', async () => {
+  const { options, calls } = lostResponse(() => assert.fail('Unexpected history lookup'));
+  const reply = { text: 'Unrelated answer' };
+  for (const saved of [undefined, { reply, turnId: 'different' }, { reply, sessionId: 'different' }, { reply, outcome: 'failed' }]) {
+    assert.equal(await replay.savedReply({ ...options, saved }), null);
+  }
+  assert.deepEqual(calls, []);
+});
