@@ -242,7 +242,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   });
   const stopPreview = () => { stopSound(); replyReplay?.stop(); };
   let enteringSpace = autoStart;
-  let textBusy = false, partial = null, previewAbort = null, activeBrowserTurn = null, degradedReply = false, quickAgents;
+  let textBusy = false, partial = null, previewAbort = null, activeBrowserTurn = null, displayedTurn = null, silentTurn = null, degradedReply = false, quickAgents;
   const drafts = family ? { hasFiles: () => false, render() {}, clear() {}, upload: async () => [] }
     : window.NestorConversationAttachments.mount({ el, api, base: sessionBase,
       allowed: session => engines.attachments(runtime, session), busy: () => textBusy || el('conversationText').querySelector('button').disabled });
@@ -345,6 +345,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     let row = role === 'assistant' ? partial : null;
     if (!row) { row = document.createElement('div'); row.className = `conversation-message ${role}`; transcript.append(row); }
     if (turnId) row.dataset.turn = turnId;
+    if (role === 'assistant' && turnId) displayedTurn = turnId;
     const writtenTurn = role === 'assistant' && row._writtenTurn;
     row.textContent = role === 'assistant' && sound ? NestorSpeech.withoutMediaReferences(text) : text; partial = null;
     if (writtenTurn) WrittenReply.render(row, writtenTurn, { language: language.value });
@@ -411,6 +412,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     const showWritten = turn => {
       if (!current()) return;
       if (!partial) { partial = document.createElement('div'); partial.className = 'conversation-message assistant'; partial.dataset.turn = turnId; transcript.append(partial); }
+      if (turn.outcome === 'failed' && !partial.hasChildNodes()) partial.textContent = turn.replyText || '';
       WrittenReply.render(partial, turn, { language: turnLanguage }); transcript.scrollTop = transcript.scrollHeight;
     };
     const showPageBlocks = blocks => {
@@ -421,35 +423,31 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
         show(block);
       }
     };
-    const recoverReply = () => window.NestorReplyReplay.recover({ session, turnId, family, current, signal, api,
-      sessionBase, status: el('conversationStatus'), turnLanguage, showPageBlocks, showWritten, showTools, showExecution, workflow, activity });
+    const recoverReply = async reportedError => {
+      const reply = await window.NestorReplyReplay.recover({ session, turnId, family, current, signal, api, reportedError,
+        sessionBase, status: el('conversationStatus'), turnLanguage, showPageBlocks, showWritten, showTools, showExecution, workflow, activity });
+      if (reply?.awaitingOriginalReply && current()) {
+        if (reply.cancelled || partial) silentTurn = turnId; // Do not flush unsaid fragments after a terminal receipt.
+        partial = null;
+      }
+      return reply;
+    };
     let response;
     try {
       response = await fetch(`${sessionBase}/${encodeURIComponent(session.sessionId)}/turns/text`, {
         method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, turnId, attachmentIds, screen: board.context(), ...(ambient?.context() && { artx: ambient.context() }), ...(!family && { ephemeral: session.ephemeral, presentationCompanion, presentationPinned: companion?.pinned() === true }), language: preference, channel: inputChannel, stream: true, soundPlayback: true }) });
       if (!response.ok) { const body = await response.json().catch(() => ({})); throw new Error(body.message || 'Conversation unavailable'); }
     } catch (error) {
-      const saved = (!response || session.backend === 'opencode' && response.status >= 500) && await recoverReply();
+      const saved = (!response || response.status >= 500) && await recoverReply();
       if (saved) return saved;
       activity('execution-interrupted'); workflow?.stream(turnId, { type: signal.aborted ? 'interrupted' : 'error' }); throw error;
     }
     if (!session.ephemeral) { work?.follow(session.sessionId); companion?.follow(); }
-    if (response.status === 202) {
+    if (response.status === 202 || !response.body) {
       workflow?.stream(turnId, { type: 'deferred' });
-      const body = await response.json();
-      const saved = body.data;
-      if (saved?.reply) {
-        let source = saved;
-        if (!ConversationWritten.valid(source.written)) {
-          const history = await api(`${sessionBase}/${encodeURIComponent(session.sessionId)}/history`, { signal }).catch(() => null);
-          source = history?.turns?.find(turn => saved.traceId && turn.traceId === saved.traceId || turn.clientTurnId === turnId);
-        }
-        showPageBlocks(source?.display || saved.display);
-        if (ConversationWritten.valid(source?.written)) showWritten(source);
-        return saved.reply;
-      }
-      if (saved?.outcome === 'failed') throw new Error('Cette demande a échoué. Consulte son état dans l’historique.');
-      const recovered = await recoverReply();
+      const saved = (await response.json().catch(() => null))?.data;
+      const recovered = await window.NestorReplyReplay.savedReply({ saved, session, turnId, signal, api,
+        sessionBase, current, showPageBlocks, showWritten }) || await recoverReply();
       if (recovered) return recovered;
       return { text: turnLanguage === 'en' ? 'Your request is saved. I’m checking its result without running it again.'
         : 'Ta demande est enregistrée. Je vérifie son résultat sans la relancer.', language: turnLanguage, awaitingOriginalReply: true };
@@ -476,7 +474,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       workflow?.stream(turnId, event);
       if (event.type === 'timer') kitchenTimer?.apply(event.timer);
       if (event.type === 'accepted') { workAccepted = true; void work?.poll(); }
-      if (event.type === 'error') throw new Error(event.message);
+      if (event.type === 'error') throw Object.assign(new Error(event.message), { reportedError: true });
       if (event.type === 'written' && !interruptedTurns.has(turnId) && writing.push(event)) showWritten(writing.snapshot());
       if (event.type === 'execution' && !interruptedTurns.has(turnId)) activity('execution', { data: { execution: event.evidence }, completed: false });
       if (event.type === 'speaker' && current()) {
@@ -542,7 +540,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       return { ...result.reply, sound: result.sound, ...(family && current() && result.handoff === 'forge-3d' && { handoff: result.handoff }) };
     } catch (error) {
       await reader.cancel().catch(() => {});
-      const saved = await recoverReply();
+      const saved = await recoverReply(error.reportedError);
       if (saved) return saved;
       activity('execution-interrupted'); workflow?.stream(turnId, { type: signal.aborted ? 'interrupted' : 'error' }); throw error;
     }
@@ -645,6 +643,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     readyToSpeak: () => avatar?.ready,
     openAudio: (signal, onError, options) => NestorConversation.openAudio(signal, onError, { ...options, captureScope: family ? 'family' : 'personal', observeSpeech: true,
       onPlaybackMetrics: metrics => { lastPlaybackMetrics = metrics; voiceHealth.segment(metrics); renderVoiceNotice(); } }).then(audio => speechFallback.wrapAudio(audio)), createSession, message, turn: streamedTurn,
+    speechText: (...args) => silentTurn === conversation.activeTurn?.id ? '' : NestorSpeech.speechText(...args),
     async interrupt(session, turnId, signal, { stop = false } = {}) {
       let result;
       do {
@@ -700,14 +699,9 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       const persona = member || conversation.session?.persona || selected();
       return synthesize(reply.text, lang, persona, member ? {} : conversation.session?.voice || {}, signal, 'Conversation', reply.after);
     },
-    // The household speaks French unless English was chosen; the browser's own
-    // locale greeted a French family in English. The line
-    // shows in the transcript too, and the face opens its eyes as it is spoken.
     async greet(session, signal) {
       const lang = NestorSpeech.explicitSpeechLanguage(language.value) || conversation.session?.defaultLanguage || NestorSpeech.DEFAULT_LANGUAGE;
       const text = lastGreeting = NestorGreetings.greetingFor({ space, language: lang, wakeWord: !!conversation.selection?.wakeWord, previous: lastGreeting });
-      // While the greeting is spoken, Core warms this conversation's own prompt (voice-warmup.js),
-      // so the first question is not preceded by a full prompt read. Best effort.
       if (!family && session?.sessionId) void api(`${sessionBase}/${encodeURIComponent(session.sessionId)}/warm`,
         { method: 'POST', body: JSON.stringify({ greeting: text }) }).catch(() => {});
       const speech = await synthesize(text, lang, session?.persona || selected(), session?.voice || {}, signal, 'Greeting');
@@ -967,8 +961,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       const reply = await streamedTurn(conversation.session, text, conversation.abort.signal, undefined, { attachmentIds: attachments.map(item => item.id), requestPolicy: submittedPrivacy });
       if (conversation.current(epoch)) { drafts.clear(); message('assistant', reply.text, false, reply.sound); if (!openFamilyForge(reply)) conversation.show('paused'); }
     } catch (error) {
-      // A failed send gives the text back so it can be sent again.
-      if (shown && !input.value.trim()) input.value = text;
+      if (shown && conversation.current(epoch) && !input.value.trim()) input.value = text;
       if (conversation.current(epoch)) conversation.fail(error, epoch);
     }
     finally {
@@ -979,14 +972,20 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   async function typedDuringVoice() {
     const input = el('conversationMessage'), text = input.value.trim(); if (!text) return;
     textBusy = true; conversation.show(conversation.state);
-    const submittedPrivacy = requestPrivacy();
+    const submittedPrivacy = requestPrivacy(), epoch = conversation.epoch;
     let attachments = null, failure = '';
     try { conversation.session = await preparePrivacy(conversation.session, submittedPrivacy, conversation.abort.signal); attachments = await uploadDraftFiles(conversation.session, conversation.abort.signal); }
     catch (error) { failure = error.message; }
     textBusy = false;
-    if (!attachments) { conversation.show(conversation.state, failure); return; }
+    if (!conversation.current(epoch)) { conversation.show(conversation.state, el('conversationStatus').textContent); return; }
+    if (!conversation.canType() || !attachments) { conversation.show(conversation.state, failure); return; }
     if (input.value.trim() === text) input.value = '';
-    if (await conversation.typed(text, { attachments, requestPolicy: submittedPrivacy })) drafts.clear();
+    const sessionId = conversation.session.sessionId;
+    const pending = conversation.typed(text, { attachments, requestPolicy: submittedPrivacy });
+    const turnId = conversation.activeTurn?.id, completed = await pending;
+    if (conversation.session?.sessionId !== sessionId) return;
+    // Playback may fail after the answer has already been displayed.
+    if (completed || turnId && displayedTurn === turnId) drafts.clear();
     else if (!input.value.trim()) input.value = text;
     composer.sync();
   }
@@ -1057,6 +1056,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       transcript.replaceChildren(); partial = null; clearBoard(); brain.reset();
       (data.turns || []).forEach(turn => {
         if (turn.inputText) { const asked = message('user', turn.inputText, false, null, turn.attachments); const id = turn.clientTurnId || turn.traceId; if (id && !family) asked.dataset.turn = id; }
+        if (turn.outcome === 'cancelled') { message('assistant', window.NestorReplyReplay.cancelledText(language.value), true, null, [], '', turn.clientTurnId); return; }
         if (turn.replyText || ConversationWritten.valid(turn.written) || turn.outcome === 'failed') {
           const name = turn.speakerAgentId ? ConversationTeam.memberName(team, agents, turn.speakerAgentId) : '';
           const row = message('assistant', turn.replyText, turn.interrupted, null, [], name, turn.clientTurnId);
