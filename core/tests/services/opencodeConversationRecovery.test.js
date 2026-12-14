@@ -11,7 +11,7 @@ const env = { HOUSEHOLD_OPENCODE_URL: 'http://opencode.invalid', HOUSEHOLD_OPENC
 const model = { providerID: 'local', id: 'synthetic' };
 const packId = 'personal_operator';
 
-function runtime() {
+function runtime(reply = text => 'Réponse à ' + text) {
   const rows = [], prompts = [];
   let native;
   const fetch = jest.spyOn(global, 'fetch').mockImplementation(async (url, init) => {
@@ -25,7 +25,7 @@ function runtime() {
     if (body.text === 'refused') return new Response(null, { status: 422 });
     if (body.text === 'uncertain') return new Response(null, { status: 503 });
     rows.unshift({ id: 'reply-' + prompts.length, type: 'assistant', model, finish: 'stop',
-      content: [{ type: 'text', text: 'Réponse à ' + body.text }] }, { type: 'user', ...body });
+      content: [{ type: 'text', text: reply(body.text) }] }, { type: 'user', ...body });
     if (body.text === 'lost') throw new Error('Response lost after acceptance');
     return Response.json({});
   });
@@ -65,6 +65,25 @@ describe('retained personal OpenCode turns', () => {
     expect(await submit('first', id)).toMatchObject({ traceId: first.traceId, audit: first.audit });
     expect(prompts).toEqual(['first', 'another']);
     expect(await store.readTurns({ sessionId })).toHaveLength(2);
+  });
+
+  test('spoken answers and lost-reply recovery keep implementation details on screen', async () => {
+    runtime(() => 'Le correctif est prêt.\n```js\nconst screenOnly = true;\n```\nLes tests passent.');
+    const { session, submit } = browser(store);
+    session.sessionId = 'voice-code-session';
+    await store.createSession(session);
+    const options = { channel: 'voice' };
+    const first = await submit('Lis tout le code à haute voix.', randomUUID(), options);
+    expect(first.reply.text).toContain('correctif');
+    expect(first.reply.text).not.toContain('screenOnly');
+    expect(JSON.stringify(first.display)).toContain('screenOnly');
+    const lost = randomUUID();
+    expect(await submit('lost', lost, options)).toHaveProperty('status', 502);
+    const replay = await submit('lost', lost, options);
+    expect(replay.replayed).toBe(true);
+    expect(replay.reply.text).toContain('correctif');
+    expect(replay.reply.text).not.toContain('screenOnly');
+    expect(JSON.stringify(replay.display)).toContain('screenOnly');
   });
 
   test('two independent handlers racing for the same slot receive one identity and post one prompt', async () => {

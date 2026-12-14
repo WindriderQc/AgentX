@@ -753,7 +753,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   const onRecognitionOnline = () => { if (voiceHost.isConnected) conversation.retryRecognition(); };
   const onVoiceIntent = event => { if (voiceHost.isConnected && event.key === voiceIntentKey && event.newValue === 'off') { microphoneWanted = false; conversation.stop(true); } };
   const voiceEvents = new AbortController();
-  if (!family) followDesktop = window.OpenCodeDesktop.mount({ api, sessionBase, transcript, signal: voiceEvents.signal });
+  if (!family) followDesktop = window.OpenCodeDesktop.mount({ api, sessionBase, transcript, avatar, signal: voiceEvents.signal });
   window.addEventListener('online', onRecognitionOnline, { signal: voiceEvents.signal }); window.addEventListener('storage', onVoiceIntent, { signal: voiceEvents.signal });
   const voiceLifetime = new MutationObserver(() => {
     if (voiceHost.isConnected) return;

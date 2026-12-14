@@ -429,6 +429,10 @@
       setMode,
       setVisual,
       agentSwitcherHost: sceneBar.querySelector('.avatar-scene-agent-switch'),
+      sceneBar,
+      showTranscript() {
+        if (mode === 'scene' && view !== 'menu') sceneEvent('tap');
+      },
       hasDraft: () => Boolean(sceneInput.value.trim()),
       // Nestor's last reply, written under him while he fills the screen.
       reply: showReply,

@@ -10,7 +10,7 @@ window.OpenCodeDesktop = {
     return link;
   },
 
-  mount({ api, sessionBase, transcript, signal }) {
+  mount({ api, sessionBase, transcript, avatar, signal }) {
     const host = document.createElement('div');
     host.id = 'ocDesktop';
     host.hidden = true;
@@ -18,6 +18,18 @@ window.OpenCodeDesktop = {
     status.className = 'muted';
     status.setAttribute('role', 'status');
     document.getElementById('conversationHistoryToggle').after(host);
+    const scene = document.createElement('div');
+    scene.className = 'oc-scene-links';
+    scene.hidden = true;
+    avatar?.sceneBar?.querySelector('.avatar-scene-actions')?.before(scene);
+    const show = document.createElement('button');
+    show.type = 'button';
+    show.className = 'button';
+    show.textContent = 'Afficher le fil';
+    show.onclick = () => {
+      avatar.showTranscript();
+      transcript.scrollIntoView({ block: 'center' });
+    };
     let current, revision, timer, pending, nativeId;
 
     function place(turns) {
@@ -51,6 +63,10 @@ window.OpenCodeDesktop = {
       const link = window.OpenCodeDesktop.link(id);
       host.replaceChildren(...(link ? [link] : []), status);
       host.hidden = !link && !status.textContent;
+      scene.hidden = host.hidden;
+      scene.replaceChildren(show);
+      if (link) scene.append(link.cloneNode(true));
+      if (status.textContent) scene.append(status.cloneNode(true));
       nativeId = id;
     }
 
@@ -88,7 +104,11 @@ window.OpenCodeDesktop = {
       status.textContent = '';
       connect(null);
     }
-    signal.addEventListener('abort', reset, { once: true });
+    signal.addEventListener('abort', () => {
+      reset();
+      scene.remove();
+      host.remove();
+    }, { once: true });
     document.addEventListener('visibilitychange', refresh, { signal });
     window.addEventListener('focus', refresh, { signal });
     return session => {
