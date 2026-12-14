@@ -2674,14 +2674,20 @@ model can resume its cache only when the prompt changes near its end, and a
 call that reaches Ollama without Core (another client on the host) is not
 seen. A call that would be `warm` is therefore checked against its own
 `promptEvalMs`. Core learns how fast each host and model reads a prompt, in
-milliseconds per character, from its last five calls that had nothing to reuse
-(`cold` or `reload`, prompts of 2,000 characters or more). When the prefill
+milliseconds per character, from its last 32 calls that had nothing to reuse
+(`cold`, prompts of 2,000 characters or more, the model not loading). Such a
+call is not always a whole read: the model can still hold a prompt that Core no
+longer follows, or one sent before Core started, and the call then looks many
+times faster than a read. The speed is therefore the median of the slowest
+samples that agree within a factor of two, at least three of them, and after a
+restart Core takes its samples back from the last 14 days of the inference
+log, on the first call it records for that host and model. When the prefill
 is past the midpoint between the time expected for the new part alone and the
 time expected for the whole prompt, the verdict is `reread`: `lostChars` is
 the whole shared prefix and `lostPrefillMs` its share of `promptEvalMs`.
-The check is skipped, and the verdict stays `warm`, while Core has seen no
-whole-prompt read on that host and model since it started, for a prompt under
-2,000 characters, or when less than a quarter of it is shared.
+The check is skipped, and the verdict stays `warm`, while fewer than three
+whole-prompt reads agree on that host and model, for a prompt under 2,000
+characters, or when less than a quarter of it is shared.
 
 `GET /api/analytics/inference/prompt-cache` adds these rows up per group: the
 calls under each verdict, `lostChars`, `lostPrefillMs` against the

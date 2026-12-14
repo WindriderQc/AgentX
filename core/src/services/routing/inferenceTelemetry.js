@@ -23,6 +23,7 @@ const {
 } = require('./routeDecision');
 const { sanitizePromptPrefix } = require('./promptPrefixFingerprint');
 const { promptCacheVerdict } = require('./promptCacheAttribution');
+const { restorePromptCacheReads } = require('./promptCacheReadHistory');
 const { inferenceWaitFields } = require('./inferenceWaitTelemetry');
 
 const PHASE_TIMING_FIELDS = ['loadMs', 'promptEvalMs', 'evalMs', 'firstTokenMs'];
@@ -463,6 +464,7 @@ async function recordInference(data) {
         const routedHost = data.routedHost || resolveHostKey(data.routedHostUrl || data.host);
         const promptPrefix = sanitizePromptPrefix(data.promptPrefix);
         const phases = phaseTimingFields(data);
+        await restorePromptCacheReads(data.promptCache, { InferenceLog });
         const promptCache = promptCacheVerdict(data.promptCache, phases);
         const row = await InferenceLog.create({
             host,

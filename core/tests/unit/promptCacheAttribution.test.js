@@ -1,6 +1,7 @@
 'use strict';
 
 const {
+  READ_SAMPLES,
   RELOAD_LOAD_MS,
   createPromptCacheTracker,
   promptCacheVerdict,
@@ -114,9 +115,12 @@ describe('prompt cache attribution', () => {
     expect(next.sharedChars).toBeGreaterThan(next.chars * 0.8);
     // No whole-prompt read seen yet on this host and model: the timing cannot be judged.
     expect(verdictOf(next, 9_000)).toMatchObject({ verdict: 'warm', lostChars: 0 });
-    // A call with nothing to reuse reads 4,000 characters in 2,000 ms.
-    const unrelated = call({ model: MODEL, prompt: 'z'.repeat(4_000) }, { kind: 'prompt-analysis' });
-    expect(verdictOf(unrelated, 2_000)).toMatchObject({ verdict: 'cold', lostChars: 0 });
+    // Calls with nothing to reuse read 4,000 characters in 2,000 ms; the third one settles the speed.
+    for (const letter of ['z', 'q', 'w']) {
+      expect(verdictOf(next, 9_000)).toMatchObject({ verdict: 'warm' });
+      const unrelated = call({ model: MODEL, prompt: letter.repeat(4_000) }, { kind: 'prompt-analysis' });
+      expect(verdictOf(unrelated, 2_000)).toMatchObject({ verdict: 'cold', lostChars: 0 });
+    }
     call(conversation('coder', 6));
     const turn = call(conversation('coder', 7));
     expect(turn).toMatchObject({ tracked: true, interleaved: 0 });
@@ -134,6 +138,70 @@ describe('prompt cache attribution', () => {
     expect(verdictOf({ ...turn, sharedChars: 100, reusableChars: 100 }, wholeRead)).toMatchObject({ verdict: 'warm' });
     expect(sanitizePromptCache({ verdict: 'reread', chars: 10, sharedChars: 8, reusableChars: 8, lostChars: 8, lostPrefillMs: 4 }))
       .toMatchObject({ verdict: 'reread', lostChars: 8 });
+  });
+
+  test('a cache hit taken for a whole read does not set the reading speed', () => {
+    const { call, tracker } = setup();
+    const TARGET = `${HOST}\n${MODEL}`;
+    const cold = (letter, promptEvalMs, loadMs = 30) => promptCacheVerdict(
+      call({ model: MODEL, prompt: letter.repeat(20_000) }, { kind: 'prompt-analysis' }), { loadMs, promptEvalMs }, tracker,
+    );
+    call(conversation('coder', 1));
+    // The model still held these prompts: 20,000 characters "read" in 250 ms.
+    for (const letter of ['a', 'b', 'c', 'd', 'e', 'f']) expect(cold(letter, 250)).toMatchObject({ verdict: 'cold' });
+    // Two whole reads (2,000 ms) among them are not yet enough to say so.
+    cold('g', 2_000);
+    cold('h', 1_800);
+    expect(tracker.readMsPerChar(TARGET)).toBeCloseTo(250 / 20_000);
+    // The third one is: the speed is theirs, whatever the number of hits around.
+    cold('i', 2_200);
+    for (const letter of ['j', 'k', 'l', 'm']) cold(letter, 250);
+    expect(tracker.readMsPerChar(TARGET)).toBeCloseTo(2_000 / 20_000);
+    // One call slowed by something else, or read while the model loaded, does not move it.
+    cold('n', 30_000);
+    cold('o', 30_000, RELOAD_LOAD_MS + 5_000);
+    expect(tracker.readMsPerChar(TARGET)).toBeCloseTo(2_000 / 20_000);
+
+    call(conversation('coder', 40));
+    const turn = call(conversation('coder', 41));
+    expect(turn.sharedChars).toBeGreaterThan(turn.chars * 0.9);
+    const hit = Math.round(turn.chars * 0.02);
+    const wholeRead = Math.round(turn.chars * 0.09);
+    expect(promptCacheVerdict(turn, { loadMs: 30, promptEvalMs: hit }, tracker)).toMatchObject({ verdict: 'warm' });
+    expect(promptCacheVerdict(turn, { loadMs: 30, promptEvalMs: wholeRead }, tracker)).toMatchObject({ verdict: 'reread' });
+  });
+
+  test('a call recorded twice teaches its speed once, and a reload teaches none', () => {
+    const { call, tracker } = setup();
+    const TARGET = `${HOST}\n${MODEL}`;
+    call(conversation('coder', 1));
+    const first = call({ model: MODEL, prompt: 'a'.repeat(4_000) });
+    for (let times = 0; times < 4; times += 1) promptCacheVerdict(first, { loadMs: 30, promptEvalMs: 400 }, tracker);
+    expect(tracker.readMsPerChar(TARGET)).toBeNull();
+    promptCacheVerdict(call({ model: MODEL, prompt: 'b'.repeat(4_000) }), { loadMs: 30, promptEvalMs: 400 }, tracker);
+    const reloaded = call(conversation('coder', 2));
+    expect(promptCacheVerdict(reloaded, { loadMs: RELOAD_LOAD_MS, promptEvalMs: 400 }, tracker)).toMatchObject({ verdict: 'reload' });
+    expect(tracker.readMsPerChar(TARGET)).toBeNull();
+    promptCacheVerdict(call({ model: MODEL, prompt: 'c'.repeat(4_000) }), { loadMs: 30, promptEvalMs: 400 }, tracker);
+    expect(tracker.readMsPerChar(TARGET)).toBeCloseTo(0.1);
+  });
+
+  test('samples from before a restart are taken back once, ahead of the new ones', () => {
+    const { tracker } = setup();
+    const TARGET = `${HOST}\n${MODEL}`;
+    expect(tracker.readsRestored(TARGET)).toBe(false);
+    tracker.learnRead(TARGET, 20_000, 250); // a hit, right after the restart
+    tracker.restoreReads(TARGET, [0.09, Number.NaN, 0.1, -1, 0.11]);
+    expect(tracker.readsRestored(TARGET)).toBe(true);
+    expect(tracker.readMsPerChar(TARGET)).toBeCloseTo(0.1);
+    tracker.restoreReads(TARGET, [5, 5, 5]);
+    expect(tracker.readMsPerChar(TARGET)).toBeCloseTo(0.1);
+    // Only the last READ_SAMPLES samples count: older ones leave as new ones arrive.
+    for (let index = 0; index < READ_SAMPLES; index += 1) tracker.learnRead(TARGET, 10_000, 5_000);
+    expect(tracker.readMsPerChar(TARGET)).toBeCloseTo(0.5);
+    tracker.restoreReads('elsewhere', null);
+    expect(tracker.readsRestored('elsewhere')).toBe(true);
+    expect(tracker.readMsPerChar('elsewhere')).toBeNull();
   });
 
   test('nothing reusable is cold, and an unmeasured prefill leaves the lost time unknown', () => {
