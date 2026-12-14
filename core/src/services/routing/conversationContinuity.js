@@ -9,7 +9,7 @@ const { safeOccupation } = require('./conversationRelayContinuation');
 const familyPreference = require('./familyPrimaryPreference');
 const familyHandoff = require('../conversations/familyHandoff');
 const { remoteModel } = require('./localToolOffer');
-const { activeRun, sameActiveRun } = require('./conversationIntent');
+const { activeRun, sameActiveRun, interactiveRequest } = require('./conversationIntent');
 
 const ENV = 'AGENTX_CONVERSATION_CONTINUITY_JSON';
 const SAFE_REFUSALS = new Set(['PRINCIPAL_MODEL_UNAVAILABLE', 'BENCHMARK_CLAIM_ACTIVE',
@@ -51,7 +51,7 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
     try { policy = parse(readPolicy()); } catch {
       log.warn('Conversation continuity policy is invalid; strict routing retained'); return null;
     }
-    if (!policy || (!options.taskRoute && !policy.models.includes(request.model)) || !['chat', 'generate'].includes(request.mode)
+    if (!policy || (!options.taskRoute && !policy.models.includes(request.model)) || !interactiveRequest(request)
       || options.benchmarkClaims || options.codingCapacity || options.reportAuthority || options.reportEscalation
       || options.contentRetention === 'ephemeral' || request.exclusiveHost || options.exclusiveHost) return null;
     const signal = options.signal;
@@ -71,15 +71,16 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
     let occupation = null;
     if (typeof options.observeOccupation === 'function') {
       occupation = { ...await options.observeOccupation() };
-      if (!activeRun(occupation, options.occupationAuthority)) {
+      if (!activeRun(occupation, options.occupationAuthority, options.followUpTurnId)
+          || (options.origin && !sameActiveRun(occupation, options.origin))) {
         return statusResult(request, 'Le travail natif attend une réconciliation; son occupation n’est pas prouvée.', 'occupation_unknown');
       }
     }
     try {
       target = options.taskRoute ? snapshot.tasks?.[request.taskType] : resolvePrincipalAlias(snapshot, request.model) || target;
       if (options.taskRoute) {
-        // In this trusted surface path the selected task is Family's principal.
-        // Its pinned route does not depend on the adult daily_operator route.
+        // The selected surface task owns its own pin and context. In particular,
+        // Family does not depend on the personal daily_operator route.
         if (!target?.model || !target.pinAligned || !(target.contextSize > 0) || !target.hostUrl
             || (!policy.models.includes(target.model) && !policy.models.includes(PRINCIPAL_MODEL_ALIAS))) return null;
         target = { ...target, numCtx: target.contextSize };
@@ -217,7 +218,8 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
           requireOccupation: occupied });
         return received;
       } catch (error) {
-        if (signal?.aborted || (!safeRefusal(error) && error.code !== 'LANE_CONTEXT_EXCEEDED')) throw error;
+        const contextRefusal = error?.code === 'LANE_CONTEXT_EXCEEDED' && error.failure?.safeToRetry !== false;
+        if (signal?.aborted || (!safeRefusal(error) && !contextRefusal)) throw error;
       }
     }
     return statusResult(request, status, reason, primaryRefusal);

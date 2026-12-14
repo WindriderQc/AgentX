@@ -82,6 +82,15 @@ test.each(['hermes', 'openclaw'])('only a proven active run on the %s adapter pe
   expect((await w.run(request(backend))).text).toBe('native');
 });
 
+test.each([undefined, 'second-turn'])('an unproven or repeated native turn (%s) cannot become its own follow-up', async turnId => {
+  const w = setup();
+  w.native.occupation = async () => ({ state: 'running', authority: 'openclaw', sessionKey: 'fixture', runId: 'exact', turnId });
+  const result = await w.run(request('openclaw'));
+  expect(result.metadata.conversationContinuity.state).toBe('status_only');
+  expect(w.execute).not.toHaveBeenCalled();
+  expect(w.native).not.toHaveBeenCalled();
+});
+
 test.each(['authority', 'sessionKey', 'runId', 'turnId'])('a changed %s cancels the relay before generation and before further reads', async field => {
   const w = setup();
   const proof = { state: 'running', authority: 'hermes', sessionKey: 'fixture', runId: 'exact', turnId: 'first-turn' };
@@ -133,4 +142,29 @@ test('a named cloud pin or remote proxy is not an automatic guardian', async () 
   w.primaryPin.model = 'openrouter/provider';
   await expect(w.run(request())).rejects.toMatchObject({ code: 'INFERENCE_HOST_INVALID' });
   expect(w.execute).toHaveBeenCalledTimes(2);
+});
+
+test.each(['agentx', 'hermes', 'openclaw'])('a repeated %s personal turn keeps the original receipt', async backend => {
+  const { prepare } = require('../../surfaces/household/persona-relay-turn');
+  const { session, text, turnId } = request(backend);
+  const conversations = { acceptTurn: jest.fn().mockResolvedValueOnce({ duplicate: false }).mockResolvedValueOnce({ duplicate: true }) };
+  const options = { session, backend, conversationEnv: env, clientTurnId: turnId, userText: text, channel: 'text', conversations };
+  const first = {}, second = {};
+  await prepare({ ...options, entry: first });
+  await prepare({ ...options, entry: second });
+  expect(conversations.acceptTurn.mock.calls[1]).toEqual(conversations.acceptTurn.mock.calls[0]);
+  expect(first).toMatchObject({ relayIntake: true, relayDuplicate: false });
+  expect(second).toMatchObject({ relayIntake: true, relayDuplicate: true, auditWritten: true });
+});
+
+test('reserved work, explicit selections and native OpenCode journals retain their own intake', async () => {
+  const { prepare } = require('../../surfaces/household/persona-relay-turn');
+  const { session, text, turnId } = request();
+  const conversations = { acceptTurn: jest.fn() };
+  for (const overrides of [{ entry: { workId: 'accepted' } }, { session: { ...session, modeId: 'open' } },
+    { session: { ...session, ephemeral: true } }, { backend: 'opencode' }]) {
+    await prepare({ entry: {}, session, backend: 'agentx', conversationEnv: env, clientTurnId: turnId,
+      userText: text, channel: 'text', conversations, ...overrides });
+  }
+  expect(conversations.acceptTurn).not.toHaveBeenCalled();
 });

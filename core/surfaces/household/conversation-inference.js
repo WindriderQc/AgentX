@@ -46,7 +46,8 @@ function relayOptions(request, env, body, taskRequiresPrimary, usePrincipal = fa
         windowMs: Number(env.HOUSEHOLD_PRIMARY_RELEASE_GRACE_MS) || 1500 },
       onPrimaryWait: () => request.onWaiting?.({ reason: 'primary_active' })
     }),
-    ...(request.relayOccupation && { observeOccupation: request.relayOccupation, occupationAuthority: request.backend }),
+    ...(request.relayOccupation && { observeOccupation: request.relayOccupation, occupationAuthority: request.backend,
+      origin: request.relayOrigin, followUpTurnId: request.turnId }),
     ...(familyInstructions && { familyInstructions }),
     ...(usePrincipal && { relayHostKey: env.HOUSEHOLD_SPOKEN_RELAY_HOST }),
     relayRequest: { ...body, messages: usePrincipal ? body.messages.slice(1) : [...(request.history || []), { role: 'user', content: request.text }] }

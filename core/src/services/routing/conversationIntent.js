@@ -4,8 +4,9 @@
 // the mere presence of a session do not make an automation interactive.
 const { PRINCIPAL_MODEL_ALIAS } = require('./principalAlias');
 
-function interactiveRequest({ mode, model, messages, prompt, tools, tool_choice, format, response_format, n }) {
-  if (model === 'agentx-pipeline' || format || (response_format && response_format.type !== 'text')
+function interactiveRequest({ mode, model, messages, prompt, images, suffix, raw, context, tools, tool_choice, format, response_format, n }) {
+  if (model === 'agentx-pipeline' || images?.length || suffix || raw || context?.length
+      || format || (response_format && response_format.type !== 'text')
       || (n != null && n !== 1) || (tool_choice != null && !['auto', 'none'].includes(tool_choice))) return false;
   if (mode === 'generate') return typeof prompt === 'string' && Boolean(prompt.trim()) && !tools?.length;
   if (mode !== 'chat' || !Array.isArray(messages)) return false;
@@ -32,10 +33,11 @@ function surfaceDialogue(request, env) {
 
 // An observer is a trusted, in-process capability. It must identify the same
 // active native run at selection, immediately before dispatch and before reads.
-function activeRun(observation, authority) {
+function activeRun(observation, authority, followUpTurnId) {
   const key = value => typeof value === 'string' && value.trim().length > 0;
   return Boolean(observation?.state === 'running' && key(authority) && observation.authority === authority
-    && key(observation.runId) && key(observation.sessionKey));
+    && key(observation.runId) && key(observation.sessionKey)
+    && (followUpTurnId === undefined || (key(followUpTurnId) && key(observation.turnId) && observation.turnId !== followUpTurnId)));
 }
 
 function sameActiveRun(current, initial) {

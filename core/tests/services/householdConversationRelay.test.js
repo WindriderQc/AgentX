@@ -18,8 +18,8 @@ const PRIMARY = 'http://127.0.0.1:11434', GUARDIAN = 'http://127.0.0.2:11434';
 const tick = () => new Promise(resolve => setTimeout(resolve, 5));
 async function until(fn) { for (let i = 0; i < 400; i++) { if (await fn()) return; await tick(); } throw Error('Fixture did not reach its expected boundary'); }
 let world, originalFetch;
-async function fixture(backend = 'hermes', enabled = true, { richFamilyPresentation = false, guardianTools = '' } = {}) {
-  const pack = packs.packById(backend === 'hermes' ? 'personal_operator' : 'kidx_nestor');
+async function fixture(backend = 'hermes', enabled = true, { richFamilyPresentation = false, guardianTools = '', personal = false } = {}) {
+  const pack = packs.packById(backend === 'hermes' || personal ? 'personal_operator' : 'kidx_nestor');
   const session = await conversations.createSession({ sessionId: randomUUID(), packId: pack.id, scopeId: pack.defaultScopeId,
     modeId: pack.defaultMode, backend, status: 'active', agentId: pack.childSafe ? 'family' : 'main', turnCount: 0,
     persona: { id: 'nestor', version: 1, name: 'Nestor', identity: 'Synthetic personality.', voice: {} }, voice: { language: 'fr' } });
@@ -85,7 +85,7 @@ async function fixture(backend = 'hermes', enabled = true, { richFamilyPresentat
   });
   const continuity = createConversationContinuity({ execute: local, readPolicy: () => JSON.stringify({ hosts: ['guardian'] }),
     readSnapshot: async () => ({ hosts: { primary: PRIMARY, guardian: GUARDIAN }, tasks: Object.fromEntries(
-      ['daily_operator', 'voice_persona_chat', 'nestor_answer_light'].filter(name => !state.familyOnly || name !== 'daily_operator').map(name => [name,
+      ['daily_operator', 'general_chat', 'voice_persona_chat', 'nestor_answer_light'].filter(name => !state.familyOnly || name !== 'daily_operator').map(name => [name,
         { model: 'synthetic-main', hostUrl: PRIMARY, pinAligned: true, contextSize: 32768 }])) }),
     deps: { hostPreferenceService: { getByHost: async () => ({ pinnedModels: state.backup ? [{ model: 'synthetic-guardian', contextSize: 8192 }] : [] }) },
       assertHostAvailableForConsumer: async () => {}, modelsMatch: (a, b) => a === b,
@@ -132,6 +132,27 @@ const done = response => events(response).find(event => event.type === 'done')?.
 beforeEach(() => { originalFetch = global.fetch; });
 afterEach(async () => { world?.release(); await until(() => !world || world.activePersonaTurns.size === 0
   && world.memberWork.active(world.session.sessionId).length === 0); global.fetch = originalFetch; });
+
+test.each(['voice', 'text'])('direct personal %s returns to its original task with one attributed exchange and no replay', async channel => {
+  world = await fixture('agentx', true, { personal: true });
+  world.state.unreachable = true;
+  const id = randomUUID(), question = 'Explique les nuages.';
+  const first = await world.send(question, id, channel).expect(200);
+  expect(done(first).reply.text).toContain('Je peux continuer la discussion.');
+  expect(world.state.inference.map(call => call.model)).toEqual(['synthetic-main', 'synthetic-guardian']);
+  expect(world.state.inference[1].tools).toBeUndefined();
+  await world.send(question, id, channel).expect(202);
+  expect(world.state.inference).toHaveLength(2);
+  world.state.busy = false;
+  const next = await world.send('Continuons.', randomUUID(), channel).expect(200);
+  expect(done(next).reply.text).toBe('Réponse du principal.');
+  const resumed = world.state.inference.at(-1);
+  expect(resumed.taskType).toBe(channel === 'voice' ? 'voice_persona_chat' : 'general_chat');
+  expect(resumed.messages[0].content).toContain('explicitly identify any necessary correction');
+  expect(JSON.stringify(resumed.messages).match(/Temporary relay reply/g)).toHaveLength(1);
+  expect(JSON.stringify(resumed.messages)).toContain(question);
+  expect(world.state.runs).toHaveLength(0);
+});
 
 test.each(['voice', 'text'])('Family %s relays on a real admission conflict, retains child safety and returns to its unchanged primary route', async channel => {
   world = await fixture('agentx');

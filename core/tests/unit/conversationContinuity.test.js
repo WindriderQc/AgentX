@@ -153,6 +153,14 @@ describe('local conversation continuity', () => {
     expect(w.deps.fetch).not.toHaveBeenCalled();
   });
 
+  it('honors explicit uncertainty even when a backup reports a context refusal', async () => {
+    const w = world();
+    const uncertain = Object.assign(new Error('unknown'), { code: 'LANE_CONTEXT_EXCEEDED', failure: { safeToRetry: false } });
+    w.run.mockRejectedValueOnce(busy()).mockRejectedValueOnce(uncertain);
+    await expect(w.service(request())).rejects.toBe(uncertain);
+    expect(w.run).toHaveBeenCalledTimes(2);
+  });
+
   it('never replays an uncertain backup call', async () => {
     const w = world();
     w.run.mockRejectedValueOnce(busy()).mockRejectedValueOnce(Object.assign(new Error('unknown'), { code: 'INFERENCE_TIMEOUT' }));
@@ -229,20 +237,37 @@ describe('local conversation continuity', () => {
     expect(w.deps.fetch).not.toHaveBeenCalled();
   });
 
-  it('does not truncate the current user turn or continue a pending tool loop on the backup', async () => {
-    for (const messages of [[{ role: 'user', content: 'x'.repeat(13000) }],
-      [{ role: 'user', content: 'hello' }, { role: 'tool', content: 'an existing action result' }]]) {
-      const w = world();
-      const result = await w.service({ ...request(), messages });
-      expect(result.metadata.conversationContinuity.reason).toBe('backup_context_unavailable');
-      expect(w.run).toHaveBeenCalledTimes(1);
-    }
+  it('does not truncate the current user turn to fit a backup', async () => {
+    const w = world();
+    const messages = [{ role: 'user', content: 'x'.repeat(13000) }];
+    const result = await w.service({ ...request(), messages });
+    expect(result.metadata.conversationContinuity.reason).toBe('backup_context_unavailable');
+    expect(w.run).toHaveBeenCalledTimes(1);
+    expect(w.run.mock.calls[0][0].messages).toEqual(messages);
+  });
+
+  it('leaves a pending tool loop to its strict caller without dispatching either model', async () => {
+    const w = world();
+    const messages = [{ role: 'user', content: 'hello' }, { role: 'tool', content: 'an existing action result' }];
+    expect(await w.service({ ...request(), messages })).toBeNull();
+    expect(w.run).not.toHaveBeenCalled();
+    expect(w.deps.fetch).not.toHaveBeenCalled();
   });
 
   it('does not opt cron, embeddings, arbitrary models or reserved coding/Benchmark requests into continuity', async () => {
     const w = world();
     for (const [input, options] of [[{ ...request(), mode: 'embed' }, {}], [{ ...request(), model: 'other' }, {}],
       [request(), { benchmarkClaims: [] }], [request(), { codingCapacity: {} }]]) expect(await w.service(input, options)).toBeNull();
+    expect(w.run).not.toHaveBeenCalled();
+  });
+
+  it('enforces plain dialogue even for a direct in-process adapter', async () => {
+    const w = world();
+    for (const change of [{ tool_choice: 'required' }, { messages: [{ role: 'tool', content: 'receipt' }] },
+      { response_format: { type: 'json_schema' } }, { mode: 'generate', tools: [], prompt: 'hello', images: ['image'] },
+      { mode: 'generate', tools: [], prompt: 'code', suffix: 'completion' }]) {
+      expect(await w.service({ ...request(), ...change })).toBeNull();
+    }
     expect(w.run).not.toHaveBeenCalled();
   });
 });
