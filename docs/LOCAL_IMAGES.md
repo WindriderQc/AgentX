@@ -32,7 +32,21 @@ identities, spelling and nonempty placements. Applying the proposal fills these
 controls. Changes to lettering choices invalidate a stale proposal.
 
 One pass asks the image model to draw the exact words; spelling still needs
-review. Two passes render blank label areas, then offer **Deuxième passe :
+review. Rendering uses scene instructions without document headings, numbered
+constraint lists or end markers. Only the requested inscriptions are quoted as
+visible writing. Two passes withhold the label strings from the lettering
+instructions and ask for blank areas, even when the visual brief mentions titles.
+The structured constraints, label spelling and placements remain in the recipe;
+the visible preview and counter use the exact new renderer prompt. This reduces
+instruction lettering; generation still requires visual review.
+
+Historical rendering envelopes remain readable and exportable without rewriting
+their graph. Stable request identities use their original serialization, so a
+pre-fix action replays its saved operation rather than rendering again. Planning
+keeps its separate 32,000-unit envelope; every new render remains within 8,000
+UTF-16 units including all added instructions.
+
+Two passes render blank label areas, then offer **Deuxième passe :
 préparer les textes prévus** on the archived result. This opens verified Canvas
 layers with exact labels prefilled at provisional positions. Placement hints
 remain visible while the user clicks to position each label before PNG, SVG or

@@ -9,7 +9,7 @@ const constraints = { version: 1, items: [
 
 test('unchecked choices add a no-text instruction without rewriting the visual brief', () => {
   const disabled = { version: 1, enabled: false, strategy: 'auto', labels: [] };
-  expect(policy.compose('A scene', undefined, disabled)).toMatch(/^A scene\n\nGESTION/);
+  expect(policy.compose('A scene', undefined, disabled)).toMatch(/^A scene\n\nAucun texte/);
   expect(policy.compose('A scene', undefined, disabled)).toContain('Aucun texte');
   expect(() => policy.compose('A scene', constraints, disabled)).toThrow(/Check "Text in the image"/);
   expect(() => policy.validatePlan({ version: 1 }, disabled)).toThrow(/turned off/);

@@ -392,3 +392,18 @@ test('two-pass exports retain exact text metadata and validate their actual text
   expect(exported.request.prompt).not.toContain('École 💡');
   await exactParts(f, exported); expect(await fingerprint()).toEqual(before);
 });
+
+test.each([undefined, 'single-pass', 'two-pass'])('historical %s instruction envelopes remain exportable without rebuilding their graph', async strategy => {
+  const policy = require('../../public/js/image-text-policy');
+  const constraints = { version: 1, items: [{ id: 'protected-title', kind: 'exact-text', text: 'Historical title' }] };
+  const textPolicy = strategy && { version: 1, enabled: true, strategy,
+    labels: [{ id: 'title', text: 'Historical title', placement: 'on the plaque' }] };
+  const visualPrompt = 'SYNTHETIC_EXPORT_BRIEF_MARKER';
+  const prompt = policy.identityPrompt(visualPrompt, constraints, textPolicy);
+  const f = await fixture({ request: { visualPrompt, constraints, ...(textPolicy && { textPolicy }), prompt } });
+  const before = await fingerprint(); forbidWrites();
+  const exported = await manifest(f.id);
+  expect(exported.request.prompt).toBe(prompt);
+  expect(exported.request.constraints).toEqual(constraints);
+  await exactParts(f, exported); expect(await fingerprint()).toEqual(before);
+});
