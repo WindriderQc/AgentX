@@ -3169,7 +3169,13 @@ snapshot into a temporary file, checks nonzero length and advertised sizes
 and verifies SHA-256 when supplied. If the local copy fails, remote creation
 can still succeed. A missing `localPath` means Core skipped local and server
 pruning for this occurrence. Check available space and the transfer error.
-A verified transfer still needs an independent restore test.
+Automatic Qdrant retention also checks the collection and profile revision
+from creation through deletion. The new snapshot must appear in that same
+inventory. A switch, an unscoped RAG response or an uncertain deletion stops
+cleanup. Only expired names confirmed deleted from that inventory qualify
+for local pruning. Copies absent from the inventory, including snapshots of
+retired collections, remain for explicit review. A verified transfer still
+needs an independent restore test.
 
 [Native recovery sets](RECOVERY_SETS.md) extend these Core backups with native
 agent homes, private parameters and full Qdrant storage. Their existing operations

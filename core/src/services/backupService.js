@@ -11,8 +11,6 @@ const { execFile } = require('child_process');
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { publishSnapshot } = require('./snapshotCopy');
-const fetch = require('node-fetch');
 const logger = require('../../config/logger');
 
 const DEFAULT_BACKUP_DIR = path.resolve(__dirname, '..', '..', '..', 'backups');
@@ -26,7 +24,6 @@ const ECOSYSTEM_ROOT = process.env.BACKUP_CONFIG_ROOT
   : DEFAULT_ECOSYSTEM_ROOT;
 const MONGO_URI = process.env.MONGODB_URI || 'mongodb://mongo:27017/agentx';
 const RAG_URL = process.env.RAG_SERVICE_URL || 'http://localhost:3082';
-const QDRANT_FETCH_TIMEOUT = Number(process.env.QDRANT_SNAPSHOT_TIMEOUT_MS) || 120000;
 const DEFAULT_RETENTION_DAYS = Number(process.env.BACKUP_RETENTION_DAYS || 30); // 0 = keep forever
 const RUNTIME_CONFIG_FILE = path.join(BACKUP_DIR, '.backup-config.json');
 const OFFLINE_RESTORE_REQUIRED = 'OFFLINE_RESTORE_REQUIRED';
@@ -457,143 +454,10 @@ function deleteConfigBackup(name) {
 // Qdrant — snapshots proxied through the RAG service
 // ============================================================
 
-async function ragFetch(pathSuffix, options = {}) {
-  const url = `${RAG_URL}/api/rag${pathSuffix}`;
-  const resp = await fetch(url, {
-    timeout: QDRANT_FETCH_TIMEOUT,
-    ...options,
-    headers: { ...(options.headers || {}) }
+const { createQdrantBackup, listQdrantBackups, restoreQdrantBackup, deleteQdrantBackup } =
+  require('./qdrantBackupService').createQdrantBackups({
+    getConfig, ensureBackupDir, secureBackupPath, validateQdrantSnapshotName, assertRestoreRehearsalEnabled
   });
-  const body = await resp.json().catch(() => ({}));
-  if (!resp.ok || body.ok === false) {
-    const msg = body.error || `RAG ${options.method || 'GET'} ${pathSuffix} failed (${resp.status})`;
-    const err = new Error(msg);
-    err.code = resp.status === 404 ? 'NOT_FOUND' : 'RAG_ERROR';
-    err.detail = body.detail;
-    throw err;
-  }
-  return { data: body.data, meta: body.meta || {} };
-}
-
-async function downloadQdrantSnapshot(snapshotName) {
-  const resp = await fetch(`${RAG_URL}/api/rag/snapshots/${encodeURIComponent(snapshotName)}/download`, {
-    timeout: QDRANT_FETCH_TIMEOUT
-  });
-  if (!resp.ok) {
-    const body = await resp.json().catch(() => ({}));
-    throw Object.assign(new Error(body.error || 'RAG snapshot download failed'), {
-      code: resp.status === 404 ? 'NOT_FOUND' : 'RAG_ERROR'
-    });
-  }
-  return resp;
-}
-
-async function createQdrantBackup() {
-  ensureBackupDir();
-  logger.info('Starting Qdrant snapshot via RAG');
-  const { data } = await ragFetch('/snapshots', { method: 'POST' });
-
-  let localPath = null;
-  if (data?.name && validateQdrantSnapshotName(data.name).valid) {
-    try {
-      const response = await downloadQdrantSnapshot(data.name);
-      localPath = await publishSnapshot(QDRANT_LOCAL_DIR, data, response, secureBackupPath);
-    } catch (err) {
-      logger.warn('Qdrant copy failed, preserving previous snapshots', { error: err.message });
-    }
-  }
-  if (!localPath) return { ...data, localPath, prunedLocal: [], prunedServer: [] };
-
-  const prunedLocal = pruneOld(QDRANT_LOCAL_DIR, e =>
-    e.name !== data.name && e.isFile() && e.name.endsWith('.snapshot'));
-  const prunedServer = await pruneQdrantServer(data.name);
-  return { ...data, localPath, prunedLocal, prunedServer };
-}
-
-/**
- * Prune Qdrant server-side snapshots past the retention window.
- * Returns array of deleted snapshot names.
- */
-async function pruneQdrantServer(publishedName) {
-  const { retentionDays } = getConfig();
-  if (!retentionDays || retentionDays <= 0) return [];
-  try {
-    const { snapshots } = await listQdrantBackups();
-    const cutoff = Date.now() - retentionDays * 86400 * 1000;
-    const deleted = [];
-    for (const s of snapshots) {
-      if (s.name === publishedName) continue;
-      const created = new Date(s.creation_time).getTime();
-      if (!isNaN(created) && created < cutoff) {
-        try {
-          await deleteQdrantBackup(s.name);
-          deleted.push(s.name);
-        } catch (err) {
-          logger.warn('Qdrant server-side prune failed for snapshot', { name: s.name, error: err.message });
-        }
-      }
-    }
-    if (deleted.length) logger.info('Pruned Qdrant server-side snapshots', { count: deleted.length });
-    return deleted;
-  } catch (err) {
-    logger.warn('Qdrant server-side prune skipped', { error: err.message });
-    return [];
-  }
-}
-
-async function listQdrantBackups() {
-  const { data, meta } = await ragFetch('/snapshots');
-  return { snapshots: data, meta };
-}
-
-async function restoreQdrantBackup(snapshotName) {
-  assertRestoreRehearsalEnabled();
-  if (!snapshotName || !/^[a-zA-Z0-9._-]+$/.test(snapshotName)) {
-    throw Object.assign(new Error('Invalid snapshot name'), { code: 'INVALID_NAME' });
-  }
-  logger.info('Starting Qdrant restore', { snapshotName });
-  const { data } = await ragFetch(`/snapshots/${encodeURIComponent(snapshotName)}/restore`, {
-    method: 'POST',
-    headers: { 'X-AgentX-Confirm': `RESTORE ${snapshotName}` }
-  });
-  logger.info('Qdrant snapshot restored', { snapshotName });
-  return data;
-}
-
-async function deleteQdrantBackup(snapshotName) {
-  if (!snapshotName || !/^[a-zA-Z0-9._-]+$/.test(snapshotName)) {
-    throw Object.assign(new Error('Invalid snapshot name'), { code: 'INVALID_NAME' });
-  }
-
-  // Best-effort server-side delete (may already be gone)
-  let serverDeleted = false;
-  try {
-    await ragFetch(`/snapshots/${encodeURIComponent(snapshotName)}`, {
-      method: 'DELETE',
-      headers: { 'X-AgentX-Confirm': `DELETE ${snapshotName}` }
-    });
-    serverDeleted = true;
-  } catch (err) {
-    if (err.code !== 'NOT_FOUND') throw err;
-    logger.info('Qdrant server-side snapshot already gone', { snapshotName });
-  }
-
-  // Remove local copy if present
-  let localDeleted = false;
-  const localPath = path.join(QDRANT_LOCAL_DIR, snapshotName);
-  const resolved = path.resolve(localPath);
-  if (resolved.startsWith(QDRANT_LOCAL_DIR + path.sep) && fs.existsSync(resolved)) {
-    fs.rmSync(resolved, { force: true });
-    localDeleted = true;
-  }
-
-  if (!serverDeleted && !localDeleted) {
-    throw Object.assign(new Error(`Snapshot not found: ${snapshotName}`), { code: 'NOT_FOUND' });
-  }
-
-  logger.info('Qdrant snapshot deleted', { snapshotName, serverDeleted, localDeleted });
-  return { name: snapshotName, serverDeleted, localDeleted };
-}
 
 /**
  * List MongoDB backups. Supports both new tarballs (`agentx-*.tar.gz`)
