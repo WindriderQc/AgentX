@@ -278,6 +278,10 @@ async function open(page, id) { const selector = ['seed-settings', 'brief-plan-i
     await page.locator('#imagex-apply').click(); await enabled(page, 'image-create');
     assert.equal(await page.locator('#image-text-strategy').inputValue(), 'two-pass');
     assert.equal((await page.locator('#image-render-prompt').textContent()).includes('École & façade 💡'), false);
+    assert.equal((await page.locator('#image-render-prompt').textContent()).includes('cartouche central'), false);
+    assert.match(await page.locator('#image-render-prompt').textContent(), /^Wordless pictorial illustration/);
+    assert.equal(await page.locator('#image-text-background-help').isVisible(), true);
+    assert.match(await page.locator('#image-text-policy-status').textContent(), /check the raw background/);
     await page.locator('#image-create').click(); await page.locator('#image-text-planned').waitFor({ state: 'visible' });
     const twoPassCount = generation.length;
     await open(page, 'image-text-editor');

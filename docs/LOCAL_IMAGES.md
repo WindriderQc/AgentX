@@ -36,8 +36,13 @@ review. Rendering uses scene instructions without document headings, numbered
 constraint lists or end markers. Only the requested inscriptions are quoted as
 visible writing. Lettering mode comes first in the renderer prompt, before the
 visual description, so a dense brief's title requests do not establish the
-mode before the no-text rule. Two passes withhold the label strings from the lettering
-instructions and ask for blank areas, even when the visual brief mentions titles.
+mode before the no-text rule. Two passes withhold both the label strings and
+their caption-placement directions from the renderer. A short wordless-scene
+instruction replaces the repeated title, signature and cartouche requests;
+placements belong to browser typography. The adjacent two-pass guidance asks
+for a pictorial brief and keeps titles, captions and signatures in the exact
+text controls. Before opening the planned layers, review the raw image and
+reject a background that contains writing.
 The structured constraints, label spelling and placements remain in the recipe;
 the visible preview and counter use the exact new renderer prompt. This reduces
 instruction lettering; generation still requires visual review.

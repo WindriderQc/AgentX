@@ -31,13 +31,42 @@ test.each(['single-pass', 'two-pass'])('%s sends scene rules to both graph famil
       expect(rendered).toContain('ne sont jamais imprimées');
     } else {
       expect(rendered).not.toContain('École 💡');
-      expect(rendered).toContain('sans aucune lettre ni chiffre');
-      expect(rendered).toContain('above the sphere');
+      expect(rendered).toContain('Wordless pictorial illustration');
+      expect(rendered).not.toContain('above the sphere');
     }
   }
   expect(input.request.constraints).toEqual(items);
   expect(input.request.textPolicy).toEqual(choice(strategy));
   expect(input.request.visualPrompt).toBe('A glass scene.');
+});
+
+test('two-pass title, signature and caption directions stay in typography metadata, not the image graph', () => {
+  const selected = { ...choice('two-pass'), labels: [
+    { id: 'title', text: 'EXACT TITLE', placement: 'Write a giant title across the upper margin' },
+    { id: 'signature', text: 'Exact signature', placement: 'Print a footer and signature below the illustration' }
+  ] };
+  const input = validate(request(selected), config);
+  expect(input.request.textPolicy).toEqual(selected);
+  for (const label of selected.labels) {
+    expect(input.request.prompt).not.toContain(label.text);
+    expect(input.request.prompt).not.toContain(label.placement);
+  }
+  expect(input.request.prompt).toContain(items.items[0].text);
+  expect(input.request.prompt).toContain(items.items[1].text);
+});
+
+test('historical two-pass prefix and compact formats retain their graph validation and request identity', () => {
+  const selected = choice('two-pass');
+  const oldLead = 'Illustration sans aucune lettre ni chiffre, même si la description mentionne des titres. Tous les textes seront posés ensuite en calques. Réserver des surfaces vides sobres, contrastées et assez larges, sans masquer les objets. Marges, panneaux, papiers et écrans sans écriture. Cartouche vierge above the sphere.';
+  const active = { version: 1, items: items.items.filter(item => item.kind !== 'exact-text') };
+  const rules = constraints.renderBlock(active);
+  const first = validate(request(selected), config);
+  for (const saved of [oldLead + '\n\nA glass scene.\n\n' + rules, 'A glass scene.\n\n' + rules + '\n\n' + oldLead]) {
+    expect(policy.visual(saved, items, selected)).toBe('A glass scene.');
+    expect(policy.matchesSavedPrompt(saved, 'A glass scene.', items, selected)).toBe(true);
+    expect(policy.matchesSavedPrompt(saved + 'forged', 'A glass scene.', items, selected)).toBe(false);
+    expect(validate({ ...request(selected), prompt: saved }, config).requestHash).toBe(first.requestHash);
+  }
 });
 
 test('constraints-only and no-text consumers also receive no documentary headings', () => {
