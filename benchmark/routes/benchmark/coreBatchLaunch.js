@@ -11,7 +11,7 @@ const benchmarkService = require('../../src/services/benchmark');
 const BenchmarkBatch = require('../../models/BenchmarkBatch');
 const { validateJudgeModel } = require('../../src/services/benchmark/judgeModelValidator');
 const { validateExecutionHost } = require('../../src/services/benchmark/executionHostValidator');
-const { validatePromptSuite } = require('../../src/services/benchmark/fixedCore');
+const { validatePromptSuite } = require('../../src/services/benchmark/promptSuites');
 const { runPreflight } = require('../../src/services/benchmark/preflight');
 const {
     resolveReadyJudgeTarget,

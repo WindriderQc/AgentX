@@ -7,6 +7,7 @@
  * generalist leaderboard lives here.
  */
 
+const { generalPromptFilter } = require('../../../../shared/benchmarkQualification');
 const BenchmarkResult = require('../../../models/BenchmarkResult');
 const BenchmarkPrompt = require('../../../models/BenchmarkPrompt');
 const { GENERALIST_CATEGORY_WEIGHTS } = require('../../../config/categories');
@@ -67,7 +68,7 @@ async function getActiveCategoryWeights() {
     }
 
     try {
-        const promptCategories = await BenchmarkPrompt.distinct('category');
+        const promptCategories = await BenchmarkPrompt.distinct('category', generalPromptFilter());
         const available = new Set(
             (Array.isArray(promptCategories) ? promptCategories : [])
                 .map(normalizeCategoryKey)
@@ -574,6 +575,7 @@ async function calculateAllGeneralistScores(
         categoryMap: preparedCategories = null
     } = {}
 ) {
+    matchQuery = generalPromptFilter('prompt_name', matchQuery);
     // Load profile generalist params (60s cached)
     const activeProfileParams = await getProfileGeneralistParams();
     const profileParams = generalistProfileOverrides

@@ -3,6 +3,7 @@
  * Dashboard, statistics, and model comparison
  */
 
+const { generalPromptFilter } = require('../../../../shared/benchmarkQualification');
 const BenchmarkResult = require('../../../models/BenchmarkResult');
 const BenchmarkBatch = require('../../../models/BenchmarkBatch');
 const JudgeGroundTruth = require('../../../models/JudgeGroundTruth');
@@ -136,15 +137,15 @@ async function getResults({ page = 1, limit = 50 } = {}) {
  */
 async function getSummary() {
     const successMatch = {
+        ...generalPromptFilter('prompt_name'),
         success: true,
-        // Defense in depth per scoring-contract-v1 §2.7: infra-failed rows never surface
-        // in a leaderboard, even though success:true already excludes them.
         infra_error: { $ne: true },
         needs_review: { $ne: true },
         excluded_from_leaderboard: { $ne: true },
         model: { $not: /diagnostic/i } // Exclude diagnostic models
     };
     const failureMatch = {
+        ...generalPromptFilter('prompt_name'),
         success: false,
         model: { $not: /diagnostic/i } // Exclude diagnostic models
     };
@@ -211,9 +212,8 @@ async function getSummary() {
  */
 async function getDashboard({ sortBy = 'latency', modelCategory, promptCategory, tag, includeUnavailableModels = false, includeCloud = true } = {}) {
     // Build match query for filtering.
-    // Defense in depth per scoring-contract-v1 §2.7: infra-failed rows never surface
-    // in a leaderboard, even though success:true already excludes them.
     const matchQuery = {
+        ...generalPromptFilter('prompt_name'),
         success: true,
         infra_error: { $ne: true },
         needs_review: { $ne: true },

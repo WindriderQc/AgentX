@@ -3,6 +3,7 @@
  * Individual benchmark test results with quality scoring
  */
 
+const { generalPromptFilter } = require('../../shared/benchmarkQualification');
 const mongoose = require('mongoose');
 const { promptSnapshotFields } = require('./fields/promptSnapshotFields');
 const { scoreProvenanceFields } = require('./fields/scoreProvenanceFields');
@@ -499,7 +500,7 @@ BenchmarkResultSchema.statics.getModelStats = async function(model) {
         ]
     };
     const agg = await this.aggregate([
-        { $match: { model, success: true } },
+        { $match: { model, success: true, ...generalPromptFilter('prompt_name') } },
         {
             $group: {
                 _id: null,
@@ -554,6 +555,7 @@ BenchmarkResultSchema.statics.getModelStats = async function(model) {
 
 BenchmarkResultSchema.statics.getQualityBreakdown = async function(model = null, host = null) {
     const matchStage = {
+        ...generalPromptFilter('prompt_name'),
         success: true,
         infra_error: { $ne: true },
         needs_review: { $ne: true },

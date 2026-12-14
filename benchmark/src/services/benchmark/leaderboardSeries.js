@@ -1,5 +1,6 @@
 'use strict';
 
+const { generalPromptFilter } = require('../../../../shared/benchmarkQualification');
 const BenchmarkResult = require('../../../models/BenchmarkResult');
 const { GENERALIST_AGGREGATION_OPTIONS } = require('./generalistScoreConstants');
 const { groupLeaderboard } = require('./leaderboardGrouping');
@@ -98,7 +99,7 @@ async function allSeriesScope(base, scoreField) {
     // A cohort which predates per-prompt fingerprints pinned the entire catalog.
     // Its identity is global, even if this view filters out its fingerprinted rows.
     const pinned = await BenchmarkResult.distinct('quality_cohort_fingerprint', {
-        ...hasCohort, prompt_fingerprint: { $type: 'string' }
+        ...hasCohort, ...generalPromptFilter('prompt_name'), prompt_fingerprint: { $type: 'string' }
     });
     const catalog = pinned.length ? await loadCatalogPrompts() : new Map();
     const promptScope = { pinned: pinned.length > 0, cohorts: new Set(pinned), catalog, fingerprints: [...catalog.keys()] };
@@ -122,7 +123,8 @@ async function allSeriesScope(base, scoreField) {
 }
 
 function leaderboardScope(base, allSeries, scoreField) {
-    return allSeries ? allSeriesScope(base, scoreField) : selectedScope(base);
+    const general = generalPromptFilter('prompt_name', base);
+    return allSeries ? allSeriesScope(general, scoreField) : selectedScope(general);
 }
 
 // All rows have already passed the caller's host, availability, residency,

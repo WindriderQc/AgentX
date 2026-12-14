@@ -3,6 +3,7 @@
  * Stores benchmark test prompts with level classification
  */
 
+const { generalPromptFilter } = require('../../shared/benchmarkQualification');
 const mongoose = require('mongoose');
 const { BENCHMARK_CATEGORY_KEYS } = require('../config/categories');
 
@@ -217,15 +218,15 @@ BenchmarkPromptSchema.index({ custom: 1, created_at: -1 });
 
 // Static helper methods
 BenchmarkPromptSchema.statics.getByLevel = function(level) {
-    return this.find({ level }).sort({ category: 1, name: 1 });
+    return this.find({ ...generalPromptFilter(), level }).sort({ category: 1, name: 1 });
 };
 
 BenchmarkPromptSchema.statics.getByLevels = function(levels) {
-    return this.find({ level: { $in: levels } }).sort({ level: 1, category: 1 });
+    return this.find({ ...generalPromptFilter(), level: { $in: levels } }).sort({ level: 1, category: 1 });
 };
 
 BenchmarkPromptSchema.statics.getByCategory = function(category) {
-    return this.find({ category }).sort({ level: 1, name: 1 });
+    return this.find({ ...generalPromptFilter(), category }).sort({ level: 1, name: 1 });
 };
 
 BenchmarkPromptSchema.statics.getAllGroupedByLevel = async function() {

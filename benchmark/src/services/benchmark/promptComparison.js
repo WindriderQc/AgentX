@@ -24,6 +24,7 @@
  * comparison on a subset is explicit.
  */
 
+const { generalPromptFilter } = require('../../../../shared/benchmarkQualification');
 const BenchmarkPrompt = require('../../../models/BenchmarkPrompt');
 const BenchmarkResult = require('../../../models/BenchmarkResult');
 const { GENERALIST_AGGREGATION_OPTIONS } = require('./generalistScoreConstants');
@@ -32,10 +33,10 @@ const { buildPromptFingerprint } = require('../../../../shared/benchmarkTargetCo
 
 const MISSING_PROMPTS_LISTED = 25;
 
-/** fingerprint -> { id, name, category, level } for every catalog prompt as it is today. */
+/** fingerprint -> { id, name, category, level } for every general benchmark prompt as it is today. */
 async function loadCatalogPrompts() {
     const catalog = new Map();
-    for (const prompt of await BenchmarkPrompt.find({}).lean()) {
+    for (const prompt of await BenchmarkPrompt.find(generalPromptFilter()).lean()) {
         catalog.set(buildPromptFingerprint(prompt), {
             id: String(prompt._id),
             name: prompt.name,
@@ -55,6 +56,7 @@ async function loadCatalogPrompts() {
 async function promptScopeFor(cohort) {
     if (!cohort) return { pinned: false, catalog: null, fingerprints: [] };
     const pinned = Boolean(await BenchmarkResult.exists({
+        ...generalPromptFilter('prompt_name'),
         quality_cohort_fingerprint: cohort,
         prompt_fingerprint: { $type: 'string' }
     }));

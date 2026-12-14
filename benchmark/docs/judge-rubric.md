@@ -204,25 +204,34 @@ the native generation has stopped or that recovery has completed.
 ## Comparing a fixed set of questions
 
 Difficulty runs from 1 to 5. Each response earns a quality score from 0 to 10.
-Custom test depth remains the default. Light depth samples a prompt per category
-and selected level. Full depth uses the current library.
+Custom depth remains the default. Full depth uses the general library. Light
+depth samples a prompt per category and selected level from that library.
 
-Choose **Fixed core v1** under **Prompt selection** for the same 24 questions
-in the same order across batches. The suite spans all five levels, with 18
-prompts using deterministic checks and six using executable reference tests.
-Ten French-language tasks exercise evidence, scheduling, intent, permission
-and data handling with synthetic inputs. They measure stated decisions. Run
-the dedicated tool qualification harness for proof of real calls. The subset
-does not measure translation or creative writing.
+**Ranking core v1** (`ranking-v1`) fixes 24 questions across eight categories.
+Each category contributes one question from levels 1–3, one from level 4 and
+one from level 5. Selection favors agreement with pairwise order in broad
+historical evaluations. The short run estimates order, and its scores can
+differ from full scores. Use the full library to investigate close results.
+The usual coverage and calibration rules still apply.
 
-Use `data.fixed_core` from `GET /api/benchmark/prompts`. When available, send
-its `id` as `prompt_suite`, its exact `levels` and ordered `prompt_ids` to
-preflight and batch launch. Omit `depth_config`. A missing, duplicated or
-changed library member makes the suite unavailable. The server validates the
-same selection after library synchronization. Installation-specific document
-IDs do not enter the suite digest. When changing a contract, give the revised
-suite a new ID and digest. Keep the question's text or reference aligned with
-its checks so earlier results remain distinguishable.
+**Nestor qualification v1** (`nestor-v1`) isolates ten French-language tasks
+on evidence, scheduling, intent, permission and data handling. These tasks
+use synthetic inputs and measure stated decisions. Use the dedicated tool
+qualification harness to verify real calls. Results remain available in
+batch history. General sampling and leaderboard scores exclude these tasks.
+
+Read `data.prompt_suites` from `GET /api/benchmark/prompts`. General prompts
+are in `data.prompts` and qualification prompts in `data.qualification_prompts`.
+For an available suite, send its `id` as `prompt_suite`, its exact `levels` and
+ordered `prompt_ids` to preflight and batch launch. Omit `depth_config`.
+Select a current suite when reopening a template saved with the retired
+mixed `core-v1`. Explicit selections must also stay within one scope.
+
+A missing, duplicated or changed member makes the suite unavailable. The
+server validates the selection again after library synchronization. Local
+document IDs stay outside the digest. Publish a new suite ID and digest
+when revising the contract. Keep the question's text or reference aligned
+with its checks so earlier results remain distinguishable.
 
 Fixed selection controls only the questions. Compare the scorer, judge and
 generation settings independently. On the strict tasks a conclusive mismatch

@@ -118,8 +118,8 @@ async function startBatch({
         selectedPrompts = await BenchmarkPrompt.getByLevels(levels);
     }
 
-    if (prompt_suite != null) {
-        await require('./fixedCore').validatePromptSuite({ prompt_suite, prompt_ids, levels, depth_config }, selectedPrompts);
+    if (prompt_suite != null || explicitPromptIds.length > 0) {
+        await require('./promptSuites').validatePromptSuite({ prompt_suite, prompt_ids, levels, depth_config }, selectedPrompts);
     }
     if (explicitPromptIds.length === 0 && depth_config && typeof depth_config === 'object') {
         selectedPrompts = samplePromptsByDepth(selectedPrompts, depth_config);

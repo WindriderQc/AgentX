@@ -15,6 +15,7 @@
  *     /dimension-breakdown, /elite-scores
  */
 
+const { generalPromptFilter } = require('../../../../shared/benchmarkQualification');
 const BenchmarkResult = require('../../../models/BenchmarkResult');
 const { GENERALIST_CATEGORY_WEIGHTS } = require('../../../config/categories');
 
@@ -68,7 +69,7 @@ async function getCategoryHeatmap(matchQuery = { success: true }) {
         // Defense in depth per scoring-contract-v1 §2.7: exclude infra-failed rows.
         {
             $match: {
-                ...matchQuery,
+                ...generalPromptFilter('prompt_name', matchQuery),
                 quality_score: { $ne: null },
                 infra_error: { $ne: true },
                 needs_review: { $ne: true },
@@ -133,7 +134,7 @@ async function getDimensionBreakdown(matchQuery = { success: true }) {
     const results = await BenchmarkResult.aggregate([
         {
             $match: {
-                ...matchQuery,
+                ...generalPromptFilter('prompt_name', matchQuery),
                 quality_score: { $ne: null },
                 quality_breakdown: { $ne: null },
                 // Defense in depth per scoring-contract-v1 §2.7: exclude infra-failed rows.
@@ -190,7 +191,7 @@ async function calculateEliteScores(matchQuery = { success: true }) {
     const stats = await BenchmarkResult.aggregate([
         {
             $match: {
-                ...matchQuery,
+                ...generalPromptFilter('prompt_name', matchQuery),
                 quality_score: { $ne: null },
                 prompt_level: { $gte: 4 },
                 // Defense in depth per scoring-contract-v1 §2.7: exclude infra-failed rows.
