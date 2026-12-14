@@ -84,6 +84,56 @@ repositories, external links, service settings and credentials separately
 using the packaged restore instructions. A successful drill starts no agents
 and makes no claim about provider access or delivery of external messages.
 
+## Starting a disposable full profile
+
+Use `recovery_set.boot` on a trusted Linux spare with an existing released
+replica, the offline Hermes dependency kit, the native runtime packages and
+local images for both databases. The host needs a local Docker daemon, Python
+3.11+, Node, bubblewrap, Git, tar and permission to enter the Docker network
+namespace using non-interactive sudo. Only the namespace transition is privileged.
+Build from a reviewed Git commit while dependency sources are available.
+The build uses the product archive alone. The five image digests are published
+as a set under the private state directory after a successful build.
+
+The instance supplies a JSON configuration outside the product tree. Set
+`spareHost` to the local hostname, `resource` to the normalized host URL with
+port used by Cluster Schedule, `coreOrigin` to the operator origin, `replica`
+and `state` to distinct private directories and `hermesKit` to the archived
+absolute directory containing profile.json and the two hashed dependencies.
+Set `stores.mongo` and `stores.qdrant` to local image IDs including the sha256
+prefix, `staleAfterSeconds` to the allowed age from capture start and
+`minimumFreeBytes` to the scratch space threshold. From integrations/operations run
+
+```sh
+python3 -B -m recovery_set.boot --config "$SPARE" build "$PRODUCT_SHA"
+python3 -B -m recovery_set.boot --config "$SPARE" status
+python3 -B -m recovery_set.boot --config "$SPARE" run "$QUEUE_REQUEST_ID" "$DISPATCH_ID"
+```
+
+Status reads local readiness and the source release. Only the run verifies
+every sealed artifact. The run needs a current diagnostic operator dispatch
+for the spare in [Cluster Schedule](HEAVY_WORK_QUEUE.md). An expired grant or
+a reused dispatch stops the exercise. Collect the private result under
+`state/dispatches/<dispatch>/result.json` and finish the operator request
+with the same identity after confirming removal. Reconcile an incomplete
+shutdown under that identity. Never repeat an ambiguous invocation.
+
+The exercise reconstructs the repositories, imports the two Hermes profiles
+and starts Mongo, Qdrant, Core, RAG, Data, Benchmark, its empty runner, two
+Hermes read APIs and an OpenClaw gateway. Only opaque session references enter
+the gateway. No production channels, scheduled workers or inference providers
+are enabled. The HTTP services use `AGENTX_ISOLATED_BOOT=1` inside a Docker
+network namespace with only loopback. This flag suppresses background recovery
+and schedules. The applications can write to their copies, so the launcher
+must supply fresh stores and keep every live volume out of the namespace.
+
+The smoke test checks the personal page, catalog, profile, native histories
+and vector-backed status, kills the disposable Core and reads the same empty
+personal session after restart. It checks queue fingerprints and container
+removal. It does not qualify inference, live tools, model-assisted RAG,
+external delivery or promotion. The exercised image revisions can differ
+from the captured sources. Check both revisions before a real cutover.
+
 ## Publication, transfer and retention
 
 Only a fully verified generation is renamed into `generations/<UUID>` and made
