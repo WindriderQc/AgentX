@@ -242,6 +242,20 @@ const server = http.createServer(async (req, res) => {
     // must not put the already answered request back in the composer.
     await page.locator('#conversationStart').click();
     await page.waitForFunction(() => document.getElementById('conversationPresence').dataset.state === 'listening');
+    for (const outcome of ['cancelled', 'failed']) {
+      const previous = speech.length;
+      await page.route('**/turns/text', async route => {
+        const response = await route.fetch();
+        turns.at(-1).outcome = outcome;
+        await route.fulfill({ response, body: JSON.stringify({ type: 'delta', delta: 'UNSPOKEN_FRAGMENT' }) + '\n' });
+      }, { times: 1 });
+      await input.fill('Fixture interrupted ' + outcome); await input.press('Enter');
+      await transcript.getByText(outcome === 'cancelled' ? /Demande annulée|Request cancelled/ :
+        /Échec de la réponse\. Consulte|Response failed\. Check/).last().waitFor();
+      await page.waitForFunction(() => document.getElementById('conversationPresence').dataset.state === 'listening');
+      assert.deepEqual(speech.slice(previous), [], 'never synthesize an interrupted fragment or a terminal receipt');
+      assert.equal(await input.inputValue(), '');
+    }
     await page.route('**/synthesize/stream', route => route.fulfill({ status: 503, body: 'Synthetic audio outage' }));
     await input.fill('Fixture failed playback'); await input.press('Enter');
     await page.waitForFunction(() => document.getElementById('conversationPresence').dataset.state === 'error');
@@ -271,7 +285,8 @@ const server = http.createServer(async (req, res) => {
     fs.writeFileSync(report + '/result.json', JSON.stringify({ passed: true, mode: 'synthetic CPU browser',
       checks: ['typed complete answer', 'late fragment refused', 'playback interruption preserves source', 'copy and collapse', 'history reload', 'typed while listening', 'microphone channel', 'voice projection', '202 recovery without generation', 'mobile layout', 'exact interrupted answer replay with microphone closed', 'failed and empty answers visible without playback after reload'],
       recovery: ['lost gateway response', 'truncated stream', 'empty response', 'broken 202 receipt', 'reload without another send',
-        'typed message retained after audio failure', 'unconfirmed result visible', 'no stale draft after leaving during recovery'],
+        'typed message retained after audio failure', 'unconfirmed result visible', 'no stale draft after leaving during recovery',
+        'confirmed cancellation', 'unsaid fragments suppressed after a failed or cancelled turn'],
       calls, speech, errors }, null, 2));
     console.log(JSON.stringify({ passed: true, report }));
   } catch (error) {

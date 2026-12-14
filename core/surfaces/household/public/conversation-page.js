@@ -242,7 +242,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   });
   const stopPreview = () => { stopSound(); replyReplay?.stop(); };
   let enteringSpace = autoStart;
-  let textBusy = false, partial = null, previewAbort = null, activeBrowserTurn = null, displayedTurn = null, degradedReply = false, quickAgents;
+  let textBusy = false, partial = null, previewAbort = null, activeBrowserTurn = null, displayedTurn = null, silentTurn = null, degradedReply = false, quickAgents;
   const drafts = family ? { hasFiles: () => false, render() {}, clear() {}, upload: async () => [] }
     : window.NestorConversationAttachments.mount({ el, api, base: sessionBase,
       allowed: session => engines.attachments(runtime, session), busy: () => textBusy || el('conversationText').querySelector('button').disabled });
@@ -426,7 +426,10 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     const recoverReply = async reportedError => {
       const reply = await window.NestorReplyReplay.recover({ session, turnId, family, current, signal, api, reportedError,
         sessionBase, status: el('conversationStatus'), turnLanguage, showPageBlocks, showWritten, showTools, showExecution, workflow, activity });
-      if (reply?.awaitingOriginalReply && current()) partial = null; // Keep partial text separate from the receipt.
+      if (reply?.awaitingOriginalReply && current()) {
+        if (reply.cancelled || partial) silentTurn = turnId; // Do not flush unsaid fragments after a terminal receipt.
+        partial = null;
+      }
       return reply;
     };
     let response;
@@ -640,6 +643,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     readyToSpeak: () => avatar?.ready,
     openAudio: (signal, onError, options) => NestorConversation.openAudio(signal, onError, { ...options, captureScope: family ? 'family' : 'personal', observeSpeech: true,
       onPlaybackMetrics: metrics => { lastPlaybackMetrics = metrics; voiceHealth.segment(metrics); renderVoiceNotice(); } }).then(audio => speechFallback.wrapAudio(audio)), createSession, message, turn: streamedTurn,
+    speechText: (...args) => silentTurn === conversation.activeTurn?.id ? '' : NestorSpeech.speechText(...args),
     async interrupt(session, turnId, signal, { stop = false } = {}) {
       let result;
       do {
@@ -695,14 +699,9 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       const persona = member || conversation.session?.persona || selected();
       return synthesize(reply.text, lang, persona, member ? {} : conversation.session?.voice || {}, signal, 'Conversation', reply.after);
     },
-    // The household speaks French unless English was chosen; the browser's own
-    // locale greeted a French family in English. The line
-    // shows in the transcript too, and the face opens its eyes as it is spoken.
     async greet(session, signal) {
       const lang = NestorSpeech.explicitSpeechLanguage(language.value) || conversation.session?.defaultLanguage || NestorSpeech.DEFAULT_LANGUAGE;
       const text = lastGreeting = NestorGreetings.greetingFor({ space, language: lang, wakeWord: !!conversation.selection?.wakeWord, previous: lastGreeting });
-      // While the greeting is spoken, Core warms this conversation's own prompt (voice-warmup.js),
-      // so the first question is not preceded by a full prompt read. Best effort.
       if (!family && session?.sessionId) void api(`${sessionBase}/${encodeURIComponent(session.sessionId)}/warm`,
         { method: 'POST', body: JSON.stringify({ greeting: text }) }).catch(() => {});
       const speech = await synthesize(text, lang, session?.persona || selected(), session?.voice || {}, signal, 'Greeting');
@@ -1057,6 +1056,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       transcript.replaceChildren(); partial = null; clearBoard(); brain.reset();
       (data.turns || []).forEach(turn => {
         if (turn.inputText) { const asked = message('user', turn.inputText, false, null, turn.attachments); const id = turn.clientTurnId || turn.traceId; if (id && !family) asked.dataset.turn = id; }
+        if (turn.outcome === 'cancelled') { message('assistant', window.NestorReplyReplay.cancelledText(language.value), true, null, [], '', turn.clientTurnId); return; }
         if (turn.replyText || ConversationWritten.valid(turn.written) || turn.outcome === 'failed') {
           const name = turn.speakerAgentId ? ConversationTeam.memberName(team, agents, turn.speakerAgentId) : '';
           const row = message('assistant', turn.replyText, turn.interrupted, null, [], name, turn.clientTurnId);

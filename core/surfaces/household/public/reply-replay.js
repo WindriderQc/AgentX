@@ -16,6 +16,8 @@
     return ['user_paused', 'interrupted'].includes(timings?.playbackOutcome);
   }
 
+  const cancelledText = language => language === 'en' ? 'Request cancelled.' : 'Demande annulée.';
+
   function savedAnswer(turn, session) {
     if (!session?.sessionId || session.ephemeral || turn?.sessionId !== session.sessionId || !turn.clientTurnId
       || turn.channel !== 'voice' || turn.outcome !== 'completed' || turn.interrupted || turn.textRetention !== 'full'
@@ -141,6 +143,11 @@
       pending ||= data?.pending === true;
       if (turn) {
         if (turn.clientTurnId !== turnId || turn.sessionId !== session.sessionId) break;
+        if (turn.outcome === 'cancelled') {
+          workflow?.stream(turnId, { type: 'interrupted' });
+          activity('execution-interrupted');
+          return { text: cancelledText(turnLanguage), language: turnLanguage, cancelled: true, awaitingOriginalReply: true };
+        }
         if (turn.outcome === 'failed') {
           showWritten(turn);
           workflow?.stream(turnId, { type: 'error' });
@@ -169,7 +176,7 @@
     return { text, language: turnLanguage, awaitingOriginalReply: true };
   }
 
-  const api = Object.freeze({ create, savedAnswer, recover, savedReply });
+  const api = Object.freeze({ create, savedAnswer, recover, savedReply, cancelledText });
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.NestorReplyReplay = api;
 }(typeof window !== 'undefined' ? window : globalThis));
