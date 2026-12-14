@@ -7,7 +7,7 @@
   const spokenPresentation = typeof module !== 'undefined' && module.exports ? require('./spoken-presentation') : root.AgentXSpokenPresentation;
   const PlaybackHold = (typeof module !== 'undefined' && module.exports ? require('./playback-hold') : root.NestorPlaybackHold)?.PlaybackHold;
   const VoiceTimeline = (typeof module !== 'undefined' && module.exports ? require('./voice-timeline') : root.AgentXVoiceTimeline)?.VoiceTimeline;
-  const { WakeWindow, controlWords, isStopControl, isSubtitleArtifact, Endpoint, SilenceGate, SpeculativeRecognition, TURN_END_SILENCE_MS, INTERRUPTION_END_SILENCE_MS, MINIMUM_VOICE_MS,
+  const { WakeWindow, controlWords, isStopControl, isStandbyControl, isSubtitleArtifact, Endpoint, SilenceGate, SpeculativeRecognition, TURN_END_SILENCE_MS, INTERRUPTION_END_SILENCE_MS, MINIMUM_VOICE_MS,
     EARLY_RECOGNITION_SILENCE_MS, RECOGNITION_WARM_INTERVAL_MS, MAX_CAPTURE_BYTES } =
     typeof module !== 'undefined' && module.exports ? require('./voice-capture') : root.AgentXVoiceCapture;
   // Capture while this script is evaluating; currentScript is null once the user opens the microphone.
@@ -597,9 +597,9 @@
             captureBytes: blob.size, recognitionMode: offered ? early.progressive ? 'progressive' : 'early' : 'complete' });
         if (!stopControl && isSubtitleArtifact(text)) { text = ''; captureOutcome = 'subtitle_artifact'; }
         if (previous?.candidate && !stopControl && isSpokenEcho(text, previous.spoken)) { text = ''; captureOutcome = 'echo'; }
-        // A local command stays on this surface. Only commands that change the
-        // conversation settle the current reply before running.
-        const local = !stopControl && text.trim()
+        // Reserve the complete farewell before screen aliases or agent handoffs.
+        const standby = !stopControl && isStandbyControl(text);
+        const local = !stopControl && !standby && text.trim()
           ? this.io.localControl?.(text, { followup: !this.selection.wakeWord || wakeFollowup }) : null;
         if (local) {
           captureOutcome = 'local';
@@ -607,7 +607,7 @@
         }
         if (previous?.candidate && this.owns(previous)) {
           if ((local && !local.afterListening) || (!text.trim() && !stopControl)) { this.resumeCandidate(previous); return; }
-          this.interrupt(previous, { stop: stopControl || isStopControl(text) });
+          this.interrupt(previous, { stop: stopControl });
           this.releaseCandidate(previous);
         }
         if (previous?.interruption) {
@@ -615,11 +615,8 @@
           await previous.interruption;
         }
         if (!this.current(epoch)) return;
-        if (stopControl || isStopControl(text) || local) {
-          this.repairs?.reset();
-          // A confirmed stop is a local control in every listening phase,
-          // before wake acknowledgement. Never start a model turn to say
-          // speech has stopped. A correction/question still runs below.
+        if (standby || stopControl || local) this.repairs?.reset();
+        if (stopControl || local) {
           this.activeTurn = null; this.turnPending = false;
           this.listen(epoch, local?.status);
           if (local?.action === 'wake') {
@@ -629,10 +626,13 @@
           afterListening = local?.afterListening;
           return;
         }
-        if (text.trim() && (this.selection.wakeWord || (this.io.wakeReply && WakeWindow.standalone(text)))) {
+        if (text.trim() && (standby || this.selection.wakeWord || (this.io.wakeReply && WakeWindow.standalone(text)))) {
           const accepted = this.wake.accept(text, wakeFollowup);
           captureOutcome = accepted.standby ? 'local' : accepted.activated ? 'activation' : accepted.text ? 'recognized' : 'not_addressed';
-          if (accepted.standby) this.io.enteredStandby?.();
+          if (accepted.standby) {
+            if (!this.selection.wakeWord) this.selection = { ...this.selection, wakeWord: true };
+            this.io.enteredStandby?.();
+          }
           text = accepted.text;
           if (accepted.activated) this.wake.record(text ? 'joined' : 'separate', capture.speechOnsetAt);
           if (accepted.activated && !text) {

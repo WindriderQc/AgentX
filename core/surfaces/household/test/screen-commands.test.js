@@ -76,11 +76,12 @@ test('own phrases are short, new, never built-in and never name Nestor', () => {
 });
 
 test('custom screen phrases cannot intercept a complete sleep control', () => {
-  const aliases = ['dornestor', 'dorsnestor', 'dor', 'dors', 'bonne nuit'].map(phrase => ({ phrase, action: 'close' }));
-  for (const control of ['Dornestor', 'DorsNestor.', 'Dor, Nestor', 'Dors Nestor', 'Bonne nuit, Nestor.']) {
+  const aliases = ['dornestor', 'dorsnestor', 'dor', 'dors', 'bonne nuit', 'bye bye', 'byebyenestor', 'ciao', 'tchao'].map(phrase => ({ phrase, action: 'close' }));
+  for (const control of ['Dornestor', 'DorsNestor.', 'Dor, Nestor', 'Dors Nestor', 'Bonne nuit, Nestor.',
+    'Bye-bye, Nestor', 'ByeByeNestor', 'Ciao Nestor', 'Tchao Nestor']) {
     assert.equal(parse(control, aliases), null, control);
   }
-  assert.ok(validate([aliases[0]]).error);
+  for (const phrase of ['dornestor', 'byebyenestor', 'ciaonestor']) assert.ok(validate([{ phrase, action: 'close' }]).error, phrase);
   assert.equal(parse('dors', aliases).action, 'close');
 });
 

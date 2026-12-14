@@ -22,9 +22,14 @@
       .toLowerCase().replace(/[\p{P}\p{S}]/gu, ' ').replace(/\s+/g, ' ').trim();
   }
 
-  // Local STT can fuse « dors Nestor » and omit the silent s. Match the whole utterance only.
+  const STANDBY_PHRASES = Object.freeze(['Dors Nestor', 'Bonne nuit Nestor', 'Bye-bye Nestor', 'Ciao Nestor']);
+  // STT may join words, drop the silent s or spell « ciao » phonetically.
+  // Only the spaces between known words are optional. Match the whole utterance.
+  const standbyPatterns = [...STANDBY_PHRASES, 'Dor Nestor', 'Tchao Nestor']
+    .map(phrase => controlWords(phrase).replace(/ /g, ' ?'));
+  const standbyControl = new RegExp('^(?:' + standbyPatterns.join('|') + ')$');
   function isStandbyControl(text) {
-    return /^(?:dors? ?nestor|bonne nuit nestor)$/.test(controlWords(text));
+    return standbyControl.test(controlWords(text));
   }
 
   function addressedText(text) {
@@ -207,7 +212,7 @@
     return /^(?:sous(?:titrage|titres?)(?:st501|(?:societe)?radiocanada))+$/.test(value);
   }
 
-  const api = { WakeWindow, addressedText, controlWords, isStopControl, isStandbyControl, isSubtitleArtifact, Endpoint, SilenceGate, SpeculativeRecognition, TURN_END_SILENCE_MS, INTERRUPTION_END_SILENCE_MS,
+  const api = { STANDBY_PHRASES, WakeWindow, addressedText, controlWords, isStopControl, isStandbyControl, isSubtitleArtifact, Endpoint, SilenceGate, SpeculativeRecognition, TURN_END_SILENCE_MS, INTERRUPTION_END_SILENCE_MS,
     MINIMUM_VOICE_MS, EARLY_RECOGNITION_SILENCE_MS, RECOGNITION_WARM_INTERVAL_MS, MAX_CAPTURE_BYTES };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.AgentXVoiceCapture = api;
