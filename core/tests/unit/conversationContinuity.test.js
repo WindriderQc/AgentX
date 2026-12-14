@@ -174,13 +174,14 @@ describe('local conversation continuity', () => {
     expect(w.deps.fetch).not.toHaveBeenCalled();
   });
 
-  it('honors explicit uncertainty even when a backup reports a context refusal', async () => {
-    const w = world();
-    const uncertain = Object.assign(new Error('unknown'), { code: 'LANE_CONTEXT_EXCEEDED', failure: { safeToRetry: false } });
-    w.run.mockRejectedValueOnce(busy()).mockRejectedValueOnce(uncertain);
-    await expect(w.service(request())).rejects.toBe(uncertain);
-    expect(w.run).toHaveBeenCalledTimes(2);
-  });
+  it.each(['LANE_CONTEXT_EXCEEDED', 'INFERENCE_CONTEXT_POLICY_UNAVAILABLE'])(
+    'honors explicit uncertainty even when a backup reports %s', async code => {
+      const w = world();
+      const uncertain = Object.assign(new Error('unknown'), { code, failure: { safeToRetry: false } });
+      w.run.mockRejectedValueOnce(busy()).mockRejectedValueOnce(uncertain);
+      await expect(w.service(request())).rejects.toBe(uncertain);
+      expect(w.run).toHaveBeenCalledTimes(2);
+    });
 
   it('never replays an uncertain backup call', async () => {
     const w = world();

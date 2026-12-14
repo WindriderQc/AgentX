@@ -1884,6 +1884,22 @@ under their existing authority. Disabling context shifting can reload an
 already resident runner, so qualify startup latency on the instance. A direct
 lane does not opt out. Benchmark/Profiler probes require an exact Core workload
 reservation to retain their boundary-testing behavior.
+
+A version refusal happens before admission. An opted-in conversation may
+proceed to the next eligible host. The refused host gets no generation or
+automatic retry. An explicitly uncertain result still stops the turn.
+
+Core rejects downstream builds by default. After checking the build's source,
+verifying both overflow controls and confirming the installed binary, an
+operator can set `AGENTX_OLLAMA_QUALIFIED_BUILDS_JSON` on Core. Use a JSON
+object mapping each exact runtime URL without a trailing slash to its full
+version, for example `{"http://inference.local:11434":"0.31.5+transport.42"}`.
+The value must be a qualified stable version with build metadata. The minimum
+version, input preservation and refusal flags still apply. Missing evidence,
+a changed build or host, a prerelease or malformed configuration cannot qualify
+a downstream build. Remove the entry when replacing that binary and reassess
+any replacement. The version check alone cannot attest a binary's contents.
+
 Resident pin warmups, session warmups, model starts, pin speed checks and
 watchdog probes/restores carry the same refusal flags. This keeps periodic
 maintenance from reloading the runner merely to re-enable context shifting.

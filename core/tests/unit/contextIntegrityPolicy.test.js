@@ -92,7 +92,8 @@ test.each([false, true])('an unqualified runtime refuses before admission or inf
   const { dependencies } = scope();
   const execute = stream ? executeAdmittedOllamaStream : executeAdmittedOllamaAttempt;
   const error = await execute(request({ payload: { model: 'exact-artifact', prompt: 'hello' }, stream }), dependencies).catch(e => e);
-  expect(error).toMatchObject({ code: 'INFERENCE_CONTEXT_POLICY_UNAVAILABLE', statusCode: 503 });
+  expect(error).toMatchObject({ code: 'INFERENCE_CONTEXT_POLICY_UNAVAILABLE', statusCode: 503,
+    failure: { cause: 'INFERENCE_CONTEXT_POLICY_UNAVAILABLE', safeToRetry: true, retryable: false } });
   expect(settleAdmissionFailure(error).response).toMatchObject({ status: 503, body: { code: error.code } });
   expect(dependencies.beginInferenceAdmission).not.toHaveBeenCalled();
   expect(wire).toEqual([]);
@@ -214,4 +215,46 @@ test('a stalled version read has its own bounded timeout', async () => {
     expect(await pending).toBeNull();
     expect(jest.getTimerCount()).toBe(0);
   } finally { jest.useRealTimers(); }
+});
+
+test('does not coerce malformed version responses to a stable release', () => {
+  expect(supportsRefusal(['0.31.5'])).toBe(false);
+});
+
+describe('operator-qualified local builds', () => {
+  const key = 'AGENTX_OLLAMA_QUALIFIED_BUILDS_JSON';
+  const original = process.env[key];
+  afterEach(() => {
+    if (original === undefined) delete process.env[key];
+    else process.env[key] = original;
+  });
+
+  test.each([false, true])('the exact qualified build preserves both refusal flags (stream=%s)', async stream => {
+    version = '0.31.5+transport.42';
+    process.env[key] = JSON.stringify({ [hostUrl]: version });
+    const { dependencies } = scope();
+    const execute = stream ? executeAdmittedOllamaStream : executeAdmittedOllamaAttempt;
+    const payload = { model: 'exact-artifact', stream, prompt: 'test', truncate: true, shift: true };
+    await execute(request({ payload, stream, useChat: false }), dependencies);
+    expect(wire).toEqual([{ url: '/api/generate', payload: { ...payload, truncate: false, shift: false } }]);
+  });
+
+  test.each(['0.30.9+fix', '0.31.5-rc1+fix', '0.31.5+', '0.31.5+v..2', 'custom', '0.31.5+invalid *', null])(
+    'qualification cannot enable %s', async value => {
+      process.env[key] = JSON.stringify({ [hostUrl]: value });
+      await expect(protectContext(request({}), { readRuntimeVersion: async () => value }))
+        .rejects.toMatchObject({ code: 'INFERENCE_CONTEXT_POLICY_UNAVAILABLE' });
+    });
+
+  test('requires the exact host and build, and defaults to refusal on bad configuration', async () => {
+    const build = '0.31.5+fix.1';
+    for (const config of ['', 'null', '[]', '{', JSON.stringify({ [hostUrl + '1']: build }),
+      JSON.stringify({ [hostUrl]: '0.31.5+fix.2' }), JSON.stringify({ [hostUrl]: '*' })]) {
+      process.env[key] = config;
+      await expect(protectContext(request({}), { readRuntimeVersion: async () => build }))
+        .rejects.toMatchObject({ code: 'INFERENCE_CONTEXT_POLICY_UNAVAILABLE' });
+      await expect(protectContext(request({}), { readRuntimeVersion: async () => '0.30.10' }))
+        .resolves.toMatchObject({ truncate: false, shift: false });
+    }
+  });
 });
