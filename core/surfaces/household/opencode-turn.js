@@ -3,7 +3,23 @@
 const { createHash } = require('node:crypto');
 const { observedTurnPhases } = require('./turn-phase-evidence');
 const { createReplyChannels, plainReply, storedDisplay } = require('./reply-channels');
-const { readingRequested } = require('../../src/services/voice/presentation');
+
+// OpenCode replies can mix prose, commands and raw patches. The generic
+// channels keep the full written presentation. Speak only short prose after
+// the entire answer has arrived, including when recovering a lost response.
+function speechOptions(language) {
+  const fallback = language === 'en' ? 'The details are on screen.' : 'Les détails sont à l’écran.';
+  const technical = /[{}`=<>|;$\\]|(?:^|\s)(?:[-+@#]|\/\/)|\w+\(|\b(?:const|let|var|def|function|import|export|return|class|SELECT|FROM|INSERT|UPDATE|DELETE)\s|^(?:git|npm|npx|node|python3?|curl|sudo|docker|cd|echo|pip|bash|ssh|pwsh)\s/;
+  function projectCompletedSpeech(text) {
+    const prose = text.replace(/\x60[^\x60\n]+\x60/g, '').replace(/\((?:à l’écran|on screen)\)/gi, '')
+      .split(/\n+|(?<=[.!?])\s+/).map(line => line.trim())
+      .filter(line => line && line.length <= 220 && !technical.test(line));
+    const question = prose.findLast(line => line.endsWith('?'));
+    const summary = [prose[0], question || prose[1]].filter(Boolean);
+    return [...new Set(summary)].join(' ').slice(0, 360) || fallback;
+  }
+  return { readAloud: false, projectCompletedSpeech };
+}
 
 const scope = ({ sessionId, packId, scopeId }) => ({ sessionId, packId, scopeId });
 // Core turn identities are unique across the surface. Browser identities belong
@@ -39,9 +55,9 @@ function journal(conversations) {
     if (!previous || previous.clientTurnId !== state.turnId || previous.inputSha256 !== state.inputSha256) throw conflict();
     if (previous.outcome !== 'pending') return;
     const failed = state.state === 'failed';
-    const channels = createReplyChannels({ allowSecrets: true, readAloud: readingRequested(previous.inputText) });
+    const channels = createReplyChannels({ allowSecrets: true, language: previous.speechLanguage, ...speechOptions(previous.speechLanguage) });
     channels.push(failed ? '' : state.replyText);
-    const parsed = channels.end();
+    const parsed = channels.end({ completed: true });
     const settled = await conversations.settleTurn({ ...query, inputText: previous.inputText, speechLanguage: previous.speechLanguage,
       outcome: failed ? 'failed' : 'completed', replyText: failed ? '' : plainReply(parsed.say),
       written: parsed.written, display: storedDisplay(parsed.display), model: failed ? '' : state.model,
@@ -74,4 +90,4 @@ function receipt(turn) {
     phaseEvidence: turn.phaseEvidence, written: turn.written, display: turn.display };
 }
 
-module.exports = { journal, traceFor, replay };
+module.exports = { journal, traceFor, replay, speechOptions };

@@ -204,6 +204,7 @@ function createConversationExecutor({ agentClient, inference, routing, consumerC
     }
   };
   Object.defineProperty(execute, 'familyPrimaryConfigured', { value: env.HOUSEHOLD_CONVERSATION_RELAY_ENABLED === 'true' && typeof inference?.conversation === 'function' });
+  execute.desktopHistory = (...args) => opencode.desktopHistory(...args);
   execute.openCodeCatalog = signal => opencode.catalog(signal);
   execute.personalModelProfile = signal => {
     requireProtectedBackend('hermes', env);

@@ -173,5 +173,21 @@
     el('conversationSettingsSummary').textContent = parts.join(' · ');
     el('conversationSettingsToggle').dataset.abliterated = String(!family && open.checked && backend !== 'hermes');
   }
-  window.ConversationSettings = { summary, describeListening, mount, voiceStatus, renderMicrophone, startVoiceOnArrival, watchVisibility, canReopenFamilyDevice };
+  function historyButton(session, family) {
+    const personaName = session.persona?.name || "Nestor";
+    const button = document.createElement('button'); button.type = 'button'; button.className = 'button conversation-history-item';
+    const preview = session.lastTurn?.inputPreview || session.lastTurn?.replyPreview || '';
+    const customLabel = session.label && session.label !== personaName ? session.label : '';
+    button.innerHTML = '<strong></strong><span class="conversation-history-preview"></span><span class="conversation-history-meta"></span><span class="conversation-history-date"></span>';
+    button.querySelector('strong').textContent = customLabel || preview || personaName;
+    const previewNode = button.querySelector('.conversation-history-preview');
+    previewNode.textContent = preview; previewNode.hidden = !customLabel || !preview;
+    button.querySelector('.conversation-history-meta').textContent = (family ? 'Family' : 'Super Dad') + ' · ' + personaName.split(' ·')[0] + (session.backend === 'opencode' ? ' · OpenCode · ' + (session.openCodeModel || 'ancien fil') + ' · ' + session.sessionId.slice(-8) : '');
+    const stamp = session.lastTurnAt || session.createdAt, date = stamp ? new Date(stamp) : null;
+    const when = date && Number.isFinite(date.getTime()) ? date.toLocaleString('en-CA', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Date unavailable';
+    const count = Number.isFinite(session.turnCount) ? ' · ' + session.turnCount + (session.turnCount === 1 ? ' message' : ' messages') : '';
+    button.querySelector('.conversation-history-date').textContent = when + count;
+    return button;
+  }
+  window.ConversationSettings = { historyButton, summary, describeListening, mount, voiceStatus, renderMicrophone, startVoiceOnArrival, watchVisibility, canReopenFamilyDevice };
 }());
