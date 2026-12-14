@@ -4,6 +4,7 @@ const spoken = require('./spoken-consultation');
 const { readReplyFrames, replyLimitError } = require('./persona-catalog');
 const { sumUsage } = require('../../src/services/conversations/turnAccounting');
 const { fingerprint, isFamily } = require('../../src/services/conversations/relayContext');
+const { surfaceDialogue } = require('../../src/services/routing/conversationIntent');
 
 // Router task of a spoken turn on Core inference; typed turns keep the pack's task.
 function voiceTask(env = process.env) {
@@ -35,7 +36,9 @@ function relayOptions(request, env, body, taskRequiresPrimary, usePrincipal = fa
     familyHandoffOnly: request.session.packId === 'kidx_nestor' && request.session.scopeId === 'family',
     previousFamilyRelay: request.previousFamilyRelay,
     relayGreeting: env[request.speechLanguage === 'en' ? 'HOUSEHOLD_RELAY_GREETING_EN' : 'HOUSEHOLD_RELAY_GREETING_FR'],
-    taskRoute: !usePrincipal && !request.relayOccupation, requireOccupied: true, relayTools: request.guardianTools,
+    taskRoute: !usePrincipal && !request.relayOccupation && !request.model,
+    requireOccupied: Boolean(usePrincipal || request.pack.childSafe || request.relayOccupation),
+    relayTools: request.pack.childSafe || request.relayOccupation ? request.guardianTools : null,
     allowUnavailable: !request.relayOccupation && request.pack.childSafe, requiresFamilyPrimary: taskRequiresPrimary,
     ...(env.HOUSEHOLD_PRIMARY_RELEASE_GRACE_ENABLED === 'true' && !request.relayOccupation && request.streaming === true && request.channel === 'voice'
       && request.session.packId === 'kidx_nestor' && request.session.scopeId === 'family' && request.pack.childSafe && {
@@ -43,7 +46,7 @@ function relayOptions(request, env, body, taskRequiresPrimary, usePrincipal = fa
         windowMs: Number(env.HOUSEHOLD_PRIMARY_RELEASE_GRACE_MS) || 1500 },
       onPrimaryWait: () => request.onWaiting?.({ reason: 'primary_active' })
     }),
-    ...(request.relayOccupation && { observeOccupation: request.relayOccupation }),
+    ...(request.relayOccupation && { observeOccupation: request.relayOccupation, occupationAuthority: request.backend }),
     ...(familyInstructions && { familyInstructions }),
     ...(usePrincipal && { relayHostKey: env.HOUSEHOLD_SPOKEN_RELAY_HOST }),
     relayRequest: { ...body, messages: usePrincipal ? body.messages.slice(1) : [...(request.history || []), { role: 'user', content: request.text }] }
@@ -106,7 +109,7 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
   let relay = null, relaySource = null, emittedModelChars = 0, relayContinuation = null, relayEndReason = null;
   const fragment = () => ({ ...relaySource, completed: false,
     fragment: { observation: 'reply_parser_input', modelChars: emittedModelChars, playback: 'unverified' } });
-  let emittedText = false;
+  let emittedText = false, continuityConsidered = false;
   const emit = delta => {
     if (delta) emittedText = true;
     onDelta?.(delta);
@@ -149,15 +152,18 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
       if (localToolOffer) options.localToolOffer = localToolOffer;
       if (containsTimerResult) options.sourcePolicy = 'local-only';
       if (primed && !rounds && !thinker) primeBase ??= { body, localToolOffer };
-      const eligible = !thinker && env.HOUSEHOLD_CONVERSATION_RELAY_ENABLED === 'true' && !session.ephemeral && !session.llmx && !request.openTarget
-        && !rounds && !receipts.length && (pack.childSafe && session.packId === 'kidx_nestor' || request.relayOccupation);
+      const eligible = !continuityConsidered && !thinker && !rounds && !receipts.length
+        && (backend === 'agentx' || request.relayOccupation) && surfaceDialogue(request, env);
+      continuityConsidered = true;
       if (request.relayOccupation && request.attachments?.length) return require('../../src/services/routing/conversationContinuityContext')
         .statusResult(body, 'Le relais sans outils ne peut pas analyser ces pièces jointes. La demande native d’origine est conservée.', 'relay_attachments_unavailable');
       if (eligible && inference.conversation) {
         const continued = await inference.conversation({ ...body, ...(request.relayOccupation ? { model: 'agentx-primary' } : {}) }, {
           ...options, ...relayOptions(request, env, body, taskRequiresPrimary)
         });
-        if (continued) {
+        if (continued !== null) {
+          if (typeof continued?.ok !== 'boolean') throw Object.assign(new Error('Conversation outcome unverified'),
+            { code: 'RUNTIME_INFERENCE_COMPLETION_FAILED' });
           if (localToolOffer) toolset = localToolOffer.granted ? combined : baseTools;
           return continued;
         }
