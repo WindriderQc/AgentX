@@ -89,6 +89,9 @@
     host.append(toggle); region.append(image, actions); document.body.append(region);
     function activity(event) {
       if (event?.detail?.space && event.detail.space !== space) return;
+      // Workflow snapshots also fire for a local command or ambient speech.
+      // Let the recognizer decide. Actual turns announce their own activity.
+      if (event?.type === 'persona-activity' && event.detail?.kind === 'work') return;
       if (active && event?.type === 'keydown') {
         // Modifiers arrive as separate keydowns before the avatar shortcut.
         // Leave the frame in charge; the avatar action is unavailable over photos.
@@ -108,7 +111,7 @@
         actions.querySelector('button').focus({ preventScroll: true }); return;
       }
       // Keep controls focusable/clickable until their own handler performs the action.
-      if (active && actions.contains(event?.target) && !(event.type === 'keydown' && event.key === 'Escape')) {
+      if (active && event?.type !== 'persona-activity' && actions.contains(event?.target) && !(event.type === 'keydown' && event.key === 'Escape')) {
         if (event.type === 'keydown') { keyboardControls = true; revealControls(); }
         return;
       }
