@@ -48,7 +48,10 @@ const fakeAudio = `window.NestorConversation.openAudio = async (_signal, onError
       .replace('<!-- product-navigation -->', '<span id="runtimePill"></span>')
       .replace(/  <script src="\/assets\/household\/app.js[^\n]+/, '')
       .replace('</body>', `<script>document.addEventListener('DOMContentLoaded', async () => {
-        window.AvatarDock = undefined;
+        if (location.search !== '?scene') window.AvatarDock = undefined;
+        else customElements.define('llmx-face', class extends HTMLElement {
+          connectedCallback() { this.dispatchEvent(new Event('llmx-face-ready')); }
+        });
         ${fakeAudio}
         const api = async (url, options={}) => { const response=await fetch(url,{...options,headers:{'Content-Type':'application/json',...options.headers}}); const body=await response.json(); if(!response.ok)throw Error(body.message||'fixture request failed'); return body.data; };
         try { await mountConversation({app:document.getElementById('app'),api,esc:value=>String(value??''),space:"family",autoStart:true});window.fixtureReady=true; }
@@ -108,6 +111,19 @@ const fakeAudio = `window.NestorConversation.openAudio = async (_signal, onError
   await listening();
   assert.equal([...sessions.values()].at(-1).agentId, 'family');
   assert.equal([...sessions.values()].at(-1).backend, 'openclaw');
+  const helpButton = page.locator('.conversation-toolbar .voice-help-trigger');
+  const help = page.locator('#voiceCommandHelp');
+  await helpButton.click();
+  assert.equal(await help.isVisible(), true);
+  assert.equal(await help.locator('section').count(), 2, 'no team, personal shortcuts or private screen controls');
+  const examples = await help.locator('dd span').allTextContents();
+  for (const phrase of ['Hey Nestor', 'Arrête', 'Recule', 'Avance', 'Garde cette image',
+    'Dors Nestor', 'Bonne nuit Nestor', 'Bye-bye Nestor', 'Ciao Nestor']) assert.ok(examples.includes(phrase), phrase);
+  await page.screenshot({ path: path.join(output, 'voice-help-family.png') });
+  await page.keyboard.press('Escape');
+  assert.equal(await help.isVisible(), false);
+  assert.equal(await helpButton.evaluate(el => el === document.activeElement), true);
+  assert.equal(submissions.length, 0);
   await page.clock.install();
   const enter = async () => {
     await page.evaluate(() => { document.activeElement?.blur(); document.getElementById('conversationSettings').hidden = true; });
@@ -193,6 +209,18 @@ const fakeAudio = `window.NestorConversation.openAudio = async (_signal, onError
   heard = 'Discussion dans la pièce';
   await page.evaluate(() => say()); await listening();
   assert.equal(submissions.length, 2, 'ambient speech remains outside the session');
+  for (const phrase of ['Bye-bye Nestor', 'Ciao Nestor', 'Bonne nuit Nestor']) {
+    heard = 'Hey Nestor, aide vocale';
+    await page.evaluate(() => say()); await listening();
+    assert.equal(await help.isVisible(), true);
+    heard = phrase;
+    await page.evaluate(() => say()); await listening();
+    assert.equal(await help.isVisible(), false);
+    assert.match(await page.locator('#conversationStatus').textContent(), /En veille|Standby/);
+    heard = 'Discussion dans la pièce';
+    await page.evaluate(() => say()); await listening();
+    assert.equal(submissions.length, 2, 'help, farewell and background speech leave the session alone');
+  }
   await page.locator('#conversationStart').click();
   await visibility(true); await visibility(false); await page.clock.runFor(100);
   assert.equal(await page.evaluate(() => captureActive()), false, 'explicit pause survives visibility changes');
@@ -250,6 +278,15 @@ const fakeAudio = `window.NestorConversation.openAudio = async (_signal, onError
   }
   await require('./fixtures/familyDeviceVisibility.cjs')({ context, origin, sessions, submissions,
     ask: (fixture, text) => { heard = text; return fixture.evaluate(() => say()); } });
+  const scene = await context.newPage();
+  scene.on('pageerror', error => errors.push(error.message));
+  await scene.setViewportSize({ width: 390, height: 844 });
+  await scene.goto(origin + '/fixture?scene');
+  await scene.locator('.avatar-scene-actions .voice-help-trigger').click({ timeout: 6000 });
+  assert.equal(await scene.locator('#voiceCommandHelp').isVisible(), true);
+  await scene.keyboard.press('Escape');
+  assert.equal(await scene.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await scene.close();
   assert.deepEqual(errors,[]);
   console.log(JSON.stringify({ok:true,scope:'family',backend:'openclaw',liveModelCalls:0,submissions:submissions.length,errors}));
 })().catch(error => { console.error(error.stack); process.exitCode=1; })
