@@ -5,7 +5,7 @@
 const { applyRoutingHeaders, pipeRuntimeStream, publicError } = require('../common');
 const { settledStream } = require('./settled-stream');
 
-async function serveContinuity(req, res, { body = req.body || {}, mode, runtimeServices, signal, resolveConversationTarget, noThinkModels }) {
+async function serveContinuity(req, res, { body = req.body || {}, mode, runtimeServices, signal, resolveConversationTarget, noThinkModels, onStreamFailure }) {
   if (!['chat', 'generate'].includes(mode) || req.get('x-agentx-continuity') !== 'conversation'
     || req.get('x-agentx-busy-reply') !== 'conversation' || req.get('x-agentx-benchmark-claims')
     || body.model === 'agentx-pipeline' || typeof runtimeServices.inference.conversation !== 'function') return false;
@@ -46,13 +46,28 @@ async function serveContinuity(req, res, { body = req.body || {}, mode, runtimeS
   }
   if (result.stream) {
     res.status(result.status).type('application/x-ndjson');
+    const delivery = settledStream(result.stream, result.completion);
+    delivery.once('error', error => {
+      if (signal?.aborted || res.destroyed) return;
+      // A server-initiated reset is not a caller cancellation. Keep the
+      // upstream failure visible while Core finishes quarantining this turn.
+      onStreamFailure?.();
+      if (res.headersSent) return res.destroy(error);
+      res.status(409).type('application/json').json({
+        error: 'Inference stream completion is unverified.',
+        code: 'RUNTIME_INFERENCE_COMPLETION_FAILED', executionState: 'unknown'
+      });
+    });
     if (result.conversationNotice) {
       const text = `${result.conversationNotice}\n\n`;
-      res.write(JSON.stringify({ model: result.metadata.model, created_at: new Date().toISOString(), done: false,
-        ...(mode === 'generate' ? { response: text } : { message: { role: 'assistant', content: text } }) }) + '\n');
+      // Do not commit HTTP 200 solely for a notice. A failure before the
+      // first complete frame must still be able to return a non-retryable 409.
+      delivery.once('data', () => {
+        if (signal?.aborted || res.destroyed) return;
+        res.write(JSON.stringify({ model: result.metadata.model, created_at: new Date().toISOString(), done: false,
+          ...(mode === 'generate' ? { response: text } : { message: { role: 'assistant', content: text } }) }) + '\n');
+      });
     }
-    const delivery = settledStream(result.stream, result.completion);
-    delivery.once('error', error => res.destroy(error));
     pipeRuntimeStream(delivery, res, signal);
   } else if (body.stream === true) {
     // A status-only response needs no model and preserves Ollama's terminal shape.
