@@ -21,7 +21,13 @@ An instance can set `queue.archiveTerminalAtCount` below Core's queue capacity.
 At that threshold, Core's native archive preserves/verifies terminal receipts
 and keeps original IDs/keys readable; active or uncertain work is never cleared.
 
-Hermes owns backup/import and process-marker exclusions. OpenClaw receives a
+Hermes owns backup/import and process-marker exclusions. A failed backup can be
+recreated once within the original admission if Hermes reports only the loss
+of its own temporary gateway heartbeat during the read. The rejected ZIP is
+discarded, both logs are retained and the replacement must pass all normal
+archive and import checks. Missing durable files still fail the capture.
+
+OpenClaw receives a
 separate private source copy with coherent online SQLite snapshots, relocation
 metadata and separately preserved historical trees. Its own backup/verify/restore
 commands own cache and transient-state exclusions; originals remain untouched.

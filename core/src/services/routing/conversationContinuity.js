@@ -1,6 +1,7 @@
 'use strict';
 
 const { localUrl } = require('../images/config');
+const { getPinnedEntries, isEmbeddingModelName } = require('../hostPinPrimitives');
 const { hostUrlKey } = require('../../../../shared/ollamaHostConfig');
 const { resolvePrincipalAlias, PRINCIPAL_MODEL_ALIAS } = require('./principalAlias');
 const { reducedRequest, decorate, statusResult } = require('./conversationContinuityContext');
@@ -165,6 +166,7 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
       : familyCategory ? familyHandoff.description(familyCategory, options.speechLanguage)
         : describe(failure, principalEndpoints, work);
     const visited = new Set(principalEndpoints.map(hostUrlKey));
+    let contextUnavailable = false;
     for (const hostKey of policy.hosts) {
       if (options.relayHostKey && options.relayHostKey !== hostKey) continue;
       signal?.throwIfAborted();
@@ -179,7 +181,9 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
       let pref, pin;
       try {
         pref = await boundedRead(() => deps.hostPreferenceService.getByHost(hostUrl), 1500, signal);
-        pin = pref?.pinnedModels?.[0];
+        // Embedding pins can precede the conversation pin on a shared host.
+        // Preserve pin order and require residency of that exact first chat pin.
+        pin = getPinnedEntries(pref).find(entry => !isEmbeddingModelName(entry.model));
         if (!pin?.model || remoteModel(pin.model) || !(pin.contextSize > 0)) continue;
         await deps.assertHostAvailableForConsumer(hostUrl, { model: pin.model,
           callerDetail: 'conversation-continuity', path: 'conversation-continuity' });
@@ -201,7 +205,8 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
       const reduced = reducedRequest(dialogue, { ...policy, model: pin.model,
         contextSize: Number(pin.contextSize), notice, status, presentation: options.relayPresentation, familyInstructions: options.familyInstructions,
         familyDialogue: options.familyHandoffOnly, relayTools: options.relayTools });
-      if (!reduced) return statusResult(request, status, 'backup_context_unavailable', primaryRefusal);
+      // A later resident pin can have a larger window. No call has been sent.
+      if (!reduced) { contextUnavailable = true; continue; }
       const continuity = { state: 'backup', reason, limited: true, contextReduced: true,
         model: pin.model, hostKey, ...(familyCategory && { handoffCategory: familyCategory }), ...(primaryRefusal && { primaryRefusal }),
         ...(occupation && { relayFor: { authority: occupation.authority, runId: occupation.runId, sessionKey: occupation.sessionKey, turnId: occupation.turnId } }) };
@@ -228,7 +233,7 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
         if (signal?.aborted || (!safeRefusal(error) && !contextRefusal)) throw error;
       }
     }
-    return statusResult(request, status, reason, primaryRefusal);
+    return statusResult(request, status, contextUnavailable ? 'backup_context_unavailable' : reason, primaryRefusal);
   };
 }
 

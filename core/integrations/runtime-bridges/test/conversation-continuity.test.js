@@ -63,6 +63,47 @@ test('the real protocol delegates original text and server-selected target witho
   assert.deepEqual(seen.input.messages, [{ role: 'user', content: 'bonjour' }]);
 });
 
+test('a local backup sees the current request and supplied dialogue without gaining owner memory or tools', async () => {
+  const { createConversationContinuity } = require('../../../src/services/routing/conversationContinuity');
+  const backup = { model: 'synthetic-relay', contextSize: 4096 };
+  const attempts = [];
+  const runtimeServices = services(createConversationContinuity({
+    readPolicy: () => JSON.stringify({ hosts: ['backup'] }),
+    readSnapshot: async () => ({ tasks: { daily_operator: primary() }, hosts: { backup: 'http://127.0.0.2:11434' } }),
+    readWork: async () => null, log: {},
+    deps: { hostPreferenceService: { getByHost: async () => ({ pinnedModels: [backup] }) },
+      modelsMatch: (left, right) => left === right, assertHostAvailableForConsumer: async () => {},
+      fetch: async () => ({ ok: true, json: async () => ({ models: [{ name: backup.model, context_length: backup.contextSize }] }) }) },
+    execute: async input => {
+      attempts.push(input);
+      if (input.model === primary().model) throw Object.assign(Error('refused'), { code: 'BENCHMARK_CLAIM_ACTIVE' });
+      return { ok: true, status: 200, body: { message: { role: 'assistant', content: 'Synthetic model output' }, done: true },
+        metadata: { model: input.model } };
+    }
+  }));
+  const submit = async messages => {
+    const res = new Response();
+    await protocol(runtimeServices)('/api/chat')(request({ messages, tools: [{ type: 'function', function: { name: 'owner_read' } }] }), res);
+    assert.equal(res.headers['X-AgentX-Conversation-State'], 'backup');
+    assert.match(res.jsonBody.message.content, /^Message automatique d’AgentX .*\n\nSynthetic model output$/);
+    const reduced = attempts.at(-1);
+    assert.equal(reduced.tools, undefined);
+    assert.doesNotMatch(JSON.stringify(reduced), /Synthetic private notes|private result|owner_read/);
+    assert.match(reduced.messages[0].content, /format demandé/);
+    assert.match(reduced.messages[0].content, /message actuel et du dialogue fourni/);
+    assert.match(reduced.messages[0].content, /ni lire ni écrire en mémoire durable/);
+    return reduced.messages.slice(1);
+  };
+  const first = { role: 'user', content: 'Retiens « les iris bleus » pour ce dialogue. Réponds avec cette expression uniquement.' };
+  const next = { role: 'user', content: 'Quelle expression viens-je de donner ?' };
+  assert.deepEqual(await submit([{ role: 'system', content: 'Synthetic private notes and tool instructions.' }, first]), [first]);
+  const history = [first, { role: 'assistant', content: 'Lecture', tool_calls: [{ id: 'read' }] },
+    { role: 'tool', content: 'private result' }, { role: 'assistant', content: 'Réponse récente.' }, next];
+  assert.deepEqual(await submit(history), [first, history[3], next]);
+  assert.deepEqual(await submit([next]), [next]); // no durable or implicit cross-request recall
+  assert.equal(attempts.length, 6);
+});
+
 test('a model-free reply preserves the native stream shape with a terminal frame', async () => {
   const runtimeServices = services(async () => ({ ok: true, status: 200, body: { model: 'agentx-status',
     message: { role: 'assistant', content: 'Travail en cours, durée inconnue.' }, done: true },
