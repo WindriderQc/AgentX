@@ -288,3 +288,18 @@ test('reply text that is already there, or a service notice, takes the place of 
   assert.deepEqual(shown, []);
   fast.conversation.stop(); busy.conversation.stop();
 });
+
+test('vectors refused while Core starts are asked again without waiting for a turn', async () => {
+  const catalog = { version: 1, thresholds: { score: 0.5, margin: 0.05 }, categories: [
+    { id: 'story', examples: ['raconte une histoire'], reactions: { fr: ['Oh, une histoire.'], en: ['Oh, a story.'] } },
+    { id: 'none', examples: ['bonjour'] }] };
+  let calls = 0, clock = 0;
+  const embed = async text => { calls += 1; if (calls === 1) throw new Error('connect ECONNREFUSED'); return text.includes('histoire') ? [1, 0] : [0, 1]; };
+  const reactions = createWaitingReactions({ catalog, embed, model: () => 'm', now: () => clock, retryMs: 20, logger: null });
+  assert.equal(await reactions.prepare(), false);
+  clock = 25;
+  await new Promise(resolve => setTimeout(resolve, 60));
+  const result = await reactions.classify({ text: 'raconte moi une histoire', language: 'fr', sessionId: 's' });
+  assert.equal(result.status, 'chosen');
+  assert.equal(result.category, 'story');
+});
