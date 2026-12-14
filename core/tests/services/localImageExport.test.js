@@ -407,3 +407,17 @@ test.each([undefined, 'single-pass', 'two-pass'])('historical %s instruction env
   expect(exported.request.constraints).toEqual(constraints);
   await exactParts(f, exported); expect(await fingerprint()).toEqual(before);
 });
+
+test.each(['single-pass', 'two-pass'])('the compact %s format exports its saved graph after lettering moves before the scene', async strategy => {
+  const policy = require('../../public/js/image-text-policy');
+  const contract = require('../../public/js/image-brief-constraints');
+  const constraints = { version: 1, items: [{ id: 'shape', kind: 'required-element', text: 'One sphere' }] };
+  const textPolicy = { version: 1, enabled: true, strategy, labels: [{ id: 'title', text: 'SPHERE', placement: 'above the sphere' }] };
+  const visualPrompt = 'SYNTHETIC_EXPORT_BRIEF_MARKER';
+  const prompt = visualPrompt + '\n\n' + contract.renderBlock(constraints) + '\n\n' + policy.block(textPolicy, constraints);
+  const f = await fixture({ request: { visualPrompt, constraints, textPolicy, prompt } });
+  const before = await fingerprint(); forbidWrites();
+  const exported = await manifest(f.id);
+  expect(exported.request.prompt).toBe(prompt);
+  await exactParts(f, exported); expect(await fingerprint()).toEqual(before);
+});

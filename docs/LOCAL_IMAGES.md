@@ -34,7 +34,9 @@ controls. Changes to lettering choices invalidate a stale proposal.
 One pass asks the image model to draw the exact words; spelling still needs
 review. Rendering uses scene instructions without document headings, numbered
 constraint lists or end markers. Only the requested inscriptions are quoted as
-visible writing. Two passes withhold the label strings from the lettering
+visible writing. Lettering mode comes first in the renderer prompt, before the
+visual description, so a dense brief's title requests do not establish the
+mode before the no-text rule. Two passes withhold the label strings from the lettering
 instructions and ask for blank areas, even when the visual brief mentions titles.
 The structured constraints, label spelling and placements remain in the recipe;
 the visible preview and counter use the exact new renderer prompt. This reduces

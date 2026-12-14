@@ -21,6 +21,7 @@ test.each(['single-pass', 'two-pass'])('%s sends scene rules to both graph famil
     const graph = workflow({ family, steps: 25 }, input.request, [], 'synthetic-operation');
     const rendered = family === 'klein' ? graph.text.inputs.text : graph.text.inputs.prompt;
     expect(rendered).toBe(input.request.prompt);
+    expect(rendered.startsWith(policy.block(choice(strategy), items) + '\n\nA glass scene.')).toBe(true);
     expect(rendered).not.toMatch(/CONTRAINTES EXPLICITES|GESTION DES TEXTES|FIN DES|Surface vierge \d|Élément obligatoire|Composition ou relation/);
     expect(rendered).toContain(items.items[0].text);
     expect(rendered).toContain(items.items[1].text);
@@ -76,6 +77,18 @@ test('ordinary user prose ending in a constraint remains the complete visual bri
   const visual = 'A glass scene.\n\n' + items.items[0].text;
   expect(constraints.visual(visual, subset)).toBe(visual);
   expect(constraints.visual(constraints.compose(visual, subset), subset)).toBe(visual);
+});
+
+test.each(['single-pass', 'two-pass'])('the previous compact %s format keeps its identity, exact budget and export validation', strategy => {
+  const selected = choice(strategy), active = { version: 1, items: items.items.filter(item => item.kind !== 'exact-text') };
+  const previous = 'A glass scene.\n\n' + constraints.renderBlock(active) + '\n\n' + policy.block(selected, items);
+  const current = policy.compose('A glass scene.', items, selected);
+  expect(current.length).toBe(previous.length);
+  expect(current).not.toBe(previous);
+  expect(policy.visual(previous, items, selected)).toBe('A glass scene.');
+  expect(policy.compose(previous, items, selected)).toBe(current);
+  expect(policy.matchesSavedPrompt(previous, 'A glass scene.', items, selected)).toBe(true);
+  expect(validate({ ...request(selected), prompt: previous }, config).requestHash).toBe(validate(request(selected), config).requestHash);
 });
 
 test('accepted legacy budgets cannot become too large merely because rendering instructions changed', () => {
