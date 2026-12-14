@@ -542,7 +542,7 @@ envelope, so a 2400 × 1792 creation can be retouched without reducing its
 original. Uploaded references retain their 4,194,304-pixel limit. Parent
 references retain the original framing, ordered lineage and source/worker hashes.
 
-### Immediate admission without evicting residents
+### Immediate admission
 
 Server-side consumers can call `imageService.acceptOpportunistic(body,
 { workerId, conversation, signal })` to attempt an image on exactly one
@@ -551,8 +551,9 @@ the caller chooses a deployment-qualified worker; this method does not establish
 physical separation from the devices serving conversation. For admission,
 the worker must answer, accept the selected profile, have verified free VRAM,
 have an empty native image queue and have no Ollama residents on its declared
-hosts. An unavailable queue observation also refuses the attempt. Core never
-falls back to another worker for this policy.
+hosts, other than those its worker entry allows (`keepResidents` and
+`immediateUnloadsResidents`, below). An unavailable queue observation also
+refuses the attempt. Core never falls back to another worker for this policy.
 The canonical Core queue must already exist; a missing queue is a refusal,
 including when the instance has not completed its legacy queue migration.
 
@@ -565,18 +566,51 @@ bound to that original receipt; it never creates a replacement request.
 
 Runtime admission makes one acquisition attempt without draining or waiting.
 Under that native ownership, Core captures the exact resident snapshots again
-and refuses before mutation if any resident appeared. No resident is unloaded
-for this policy. A completed render still requires the existing verification,
-worker memory release and runtime restoration receipts. The policy and selected
-worker participate in request identity, so the same action cannot be replayed
-with normal drawing admission or a different worker.
+and refuses before mutation if any resident appeared. By default no resident is
+unloaded for this policy. A completed render still requires the existing
+verification, worker memory release and runtime restoration receipts. The policy
+and selected worker participate in request identity, so the same action cannot
+be replayed with normal drawing admission or a different worker.
 
 A worker may list `keepResidents`: Ollama model names, at most 8, that may stay
 loaded during an immediate image, such as a small pinned embedding model that
-leaves enough room. They are never unloaded; restoration only verifies that they
-are still exactly as captured. Any other resident still refuses the attempt, so
-loading another model on that card (a text model for a heavy phase) pauses
-immediate images without an error.
+leaves enough room. An immediate image never unloads them; restoration only
+verifies that they are still exactly as captured. By default any other resident
+refuses the attempt, so loading another model on that card (a text model for a
+heavy phase) pauses immediate images without an error. A normal drawing still
+unloads and restores every resident, listed or not.
+
+A worker may instead set `"immediateUnloadsResidents": true` (default off, one
+worker at a time). An immediate image on that worker then treats the residents
+outside `keepResidents` as a normal drawing does: under the same reservation
+Core records the exact snapshot, unloads them, observes that they left the
+card, renders, releases worker memory and restores the original digests,
+contexts, lifetime policy and GPU placement before it releases the host.
+Preflight counts their memory as room; residents in `keepResidents` stay loaded
+and give nothing back. A snapshot that is not exact refuses the attempt before
+any unload.
+
+```json
+{ "id": "desk", "url": "http://192.168.1.20:8189", "ollamaHosts": ["http://192.168.1.20:11434"],
+  "keepResidents": ["<embedding model>"], "immediateUnloadsResidents": true }
+```
+
+The rest of the immediate policy is unchanged with the opt-in: one named
+worker, no fallback, one acquisition attempt without draining or waiting, and
+refusal when other heavy work holds the host or when the queue or the worker's
+memory cannot be observed. A worker without the setting behaves as described
+above, so enabling it on one worker never unloads another worker's models.
+
+Restoration follows every immediate image; nothing stays unloaded until a later
+request. While the image holds the reservation, Core refuses inference on that
+worker's Ollama hosts, as it does during a normal drawing. A resident is
+therefore away from the card for the whole unload, render and reload of each
+image. With the illustrated mode's interval close to the render time, a text
+model on that worker spends most of an illustrated conversation unloaded or
+reloading: enable the setting only where that model is not needed promptly
+during such conversations. An unload or restoration that cannot be verified
+leaves the operation `unknown` and the host fenced until the same explicit
+recovery as a normal drawing.
 
 This admission keeps no image model warm and itself provides no ephemeral
 storage. Generic opportunistic images retain the ordinary archive behavior.
@@ -613,8 +647,9 @@ never spoken, shown as a card or stored with the turn. After the reply, Core
 applies Family's drawing safety filter to it and makes one immediate attempt on
 that worker only. The turn waits at most 3 seconds for that admission; past it,
 the attempt stops before creating an operation. A drawing requested in the same turn, a refusal, a busy or
-stopped worker, or a second subject inside the interval simply leaves the
-previous picture; nothing waits or falls back to another worker. The page shows
+stopped worker, a worker holding models it may not unload, or a second subject
+inside the interval simply leaves the previous picture; nothing waits or falls
+back to another worker. The page shows
 the verified result in a corner frame with a short fade, reads its status only
 while it is being prepared (not while the page is hidden), and does not replay
 illustrations when a conversation is reopened.

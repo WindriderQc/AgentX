@@ -127,6 +127,68 @@ describe('image GPU handoff and original-job recovery', () => {
     expect(unloadModel).not.toHaveBeenCalled();
     expect((await RuntimeCoordination.findById('runtime').lean()).workloads).toHaveLength(0);
   });
+  test.each([[undefined], [false], ['true']])(
+    'opportunistic admission refuses an undeclared resident while its worker opt-in is %p', async immediateUnloadsResidents => {
+      const op = { _id: 'opportunistic-no-opt-in', admissionPolicy: 'opportunistic' };
+      const config = { ollamaHosts: [host], worker: { id: 'desk', keepResidents: ['qllama/bge-m3:f16'], immediateUnloadsResidents } };
+      await expect(reserve(config, op, jest.fn(async changes => Object.assign(op, changes)), async () => false))
+        .rejects.toMatchObject({ message: expect.stringContaining('never unload'), runtimeUnknown: false });
+      expect(unloadModel).not.toHaveBeenCalled();
+      expect(running).toEqual(snap.residents.map(runningInfo));
+      expect((await RuntimeCoordination.findById('runtime').lean()).workloads).toHaveLength(0);
+    });
+  test.each([
+    ['its other residents, leaving the kept one loaded', ['qllama/bge-m3:f16'], ['gemma:12b']],
+    ['every resident when none is kept', undefined, ['qllama/bge-m3:f16', 'gemma:12b']]
+  ])('an opted-in worker lets an immediate image unload %s, then restores the exact snapshot', async (_name, keepResidents, unloaded) => {
+    const op = { _id: 'opportunistic-opt-in-' + unloaded.length, admissionPolicy: 'opportunistic' };
+    const persist = jest.fn(async changes => Object.assign(op, changes));
+    const config = { ollamaHosts: [host], worker: { id: 'desk', immediateUnloadsResidents: true, ...(keepResidents && { keepResidents }) } };
+    const reservation = await reserve(config, op, persist, async () => false);
+    expect(unloadModel.mock.calls.map(c => c[1])).toEqual(unloaded);
+    expect(running.map(r => r.name)).toEqual(keepResidents || []);
+    expect(op.snapshot[host].residents.map(r => r.model)).toEqual(['qllama/bge-m3:f16', 'gemma:12b']);
+    expect((await coordination.acquireInference({ principal: 'chat', requestId: 'during-immediate', host, model: 'gemma:12b' })).acquired).toBe(false);
+    await reservation.verified({ jobTerminal: true });
+    await reservation.restore();
+    expect(unloadModel).toHaveBeenCalledTimes(unloaded.length);
+    expect(warmDefaultModel.mock.calls.map(c => c[1])).toEqual(['gemma:12b', 'qllama/bge-m3:f16']);
+    expect(warmDefaultModel.mock.calls[0][2]).toMatchObject({ contextSize: 114688, keepAlive: -1 });
+    expect(running).toHaveLength(2);
+    expect(running).toEqual(expect.arrayContaining(snap.residents.map(runningInfo)));
+    expect((await RuntimeCoordination.findById('runtime').lean()).workloads).toHaveLength(0);
+  });
+  test('an opted-in immediate image still makes one acquisition attempt and never waits for a busy host', async () => {
+    const acquire = jest.spyOn(coordination, 'acquireWorkload');
+    try {
+      expect(await coordination.acquireInference({ principal: 'chat', requestId: 'busy-host', host, model: 'agentx-primary' })).toMatchObject({ acquired: true });
+      await expect(reserve({ ollamaHosts: [host], drainMs: 60000, worker: { id: 'desk', immediateUnloadsResidents: true } },
+        { _id: 'opportunistic-opt-in-busy', admissionPolicy: 'opportunistic' }, jest.fn(), async () => false)).rejects.toThrow('GPU busy');
+      expect(acquire).toHaveBeenCalledTimes(1);
+      expect(captureBenchmarkRuntime).not.toHaveBeenCalled();
+      expect(unloadModel).not.toHaveBeenCalled();
+    } finally { acquire.mockRestore(); }
+  });
+  test('an opted-in immediate image refuses an inexact snapshot before any unload', async () => {
+    captureBenchmarkRuntime.mockResolvedValue({ ...snap, exact: false });
+    const op = { _id: 'opportunistic-opt-in-inexact', admissionPolicy: 'opportunistic' };
+    await expect(reserve({ ollamaHosts: [host], worker: { id: 'desk', immediateUnloadsResidents: true } }, op,
+      jest.fn(async changes => Object.assign(op, changes)), async () => false))
+      .rejects.toMatchObject({ message: expect.stringContaining('exact GPU resident snapshot'), runtimeUnknown: false });
+    expect(unloadModel).not.toHaveBeenCalled();
+    expect((await RuntimeCoordination.findById('runtime').lean()).workloads).toHaveLength(0);
+  });
+  test('an opted-in immediate image stays fenced when a resident outside its snapshot appears during the unload', async () => {
+    unloadModel.mockImplementation(async (_host, name) => {
+      running = [...running.filter(r => r.name !== name), runningInfo(resident('stranger:1b', 2048))];
+      return { status: 'ok' };
+    });
+    const op = { _id: 'opportunistic-opt-in-stranger', admissionPolicy: 'opportunistic' };
+    await expect(reserve({ ollamaHosts: [host], worker: { id: 'desk', keepResidents: ['qllama/bge-m3:f16'], immediateUnloadsResidents: true } }, op,
+      jest.fn(async changes => Object.assign(op, changes)), async () => false))
+      .rejects.toMatchObject({ message: 'GPU residents were not unloaded', runtimeUnknown: true });
+    expect((await RuntimeCoordination.findById('runtime').lean()).workloads).toHaveLength(1);
+  });
   test('the bound image executor reserves its physical aliases before Ollama unload', async () => {
     const original = process.env.AGENTX_RUNTIME_RESOURCES_JSON;
     const workerUrl = 'http://image-worker:8188', alias = 'http://image-gpu:11435';
