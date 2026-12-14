@@ -201,6 +201,23 @@ describe('trusted runtime services', () => {
     expect(deps.fetch).toHaveBeenCalledTimes(1);
   });
 
+  test.each(['medium', 'max'])('keeps an advertised %s gateway effort even when the picker groups it', async effort => {
+    const { describeGenerationControls } = require('../../src/services/modelGenerationControls');
+    const manifest = { renderer: 'qwen4', thinking: { values: [false, 'low', 'medium', 'high', 'xhigh', 'max'], default: 'high' } };
+    const getModelGenerationControls = jest.fn(async () => describeGenerationControls(manifest));
+    const deps = inferenceDeps({ getModelGenerationControls });
+    const request = { mode: 'chat', model: 'model-a', messages: [{ role: 'user', content: 'Explain.' }],
+      think: effort, reasoning_effort: effort };
+    const result = await executeRoutedInference(deps, request);
+    expect(JSON.parse(deps.fetch.mock.calls[0][1].body).think).toBe(effort);
+    expect(result.metadata.thinkingPolicy).toMatchObject({ mode: effort, think: effort, source: 'explicit' });
+
+    manifest.thinking.values = [false, 'low', 'high', 'xhigh'];
+    await expect(executeRoutedInference(deps, request))
+      .rejects.toMatchObject({ code: 'UNSUPPORTED_THINKING_LEVEL', statusCode: 400 });
+    expect(deps.fetch).toHaveBeenCalledTimes(1);
+  });
+
   test('vision is verified on the exact routed model and images reach the same admitted request', async () => {
     const deps = inferenceDeps();
     deps.fetch.mockResolvedValueOnce(response({ body: { capabilities: ['completion', 'vision'] } }));
@@ -443,6 +460,88 @@ describe('trusted runtime services', () => {
     expect(admission.abandon).toHaveBeenCalledTimes(1);
     expect(release).toHaveBeenCalledTimes(1);
     expect(deps.recordInference).toHaveBeenCalledWith(expect.objectContaining({ status: 'error', error: 'cancelled' }));
+  });
+
+  test.each(['partial response', 'no complete frame'])('OpenClaw receives one interrupted attempt after %s', async failure => {
+    const http = require('node:http');
+    const express = require('express');
+    const { once } = require('node:events');
+    const { registerOpenClawProtocol } = require('../../integrations/runtime-bridges/openclaw/protocol');
+    const { createConversationContinuity } = require('../../src/services/routing/conversationContinuity');
+    const partial = failure === 'partial response';
+    const sent = '{"message":{"content":"partiel"},"done":false}\n';
+    const quarantine = deferred(), recorded = deferred(), disconnected = deferred();
+    let socket, invocations = 0;
+    const provider = http.createServer((req, res) => {
+      invocations++;
+      req.resume();
+      socket = res.socket;
+      res.writeHead(200, { 'content-type': 'application/x-ndjson' });
+      if (partial) res.write(sent);
+      else res.end('{"message":{"content":"unfinished');
+    });
+    const app = express();
+    const bridge = http.createServer(app);
+    bridge.once('request', (_req, res) => res.once('close', disconnected.resolve));
+    const listen = async server => {
+      server.listen(0, '127.0.0.1');
+      await once(server, 'listening');
+      return 'http://127.0.0.1:' + server.address().port;
+    };
+    try {
+      const hostUrl = await listen(provider);
+      const deps = inferenceDeps({
+        fetch: jest.fn(require('node-fetch')),
+        recordInference: jest.fn(async entry => recorded.resolve(entry))
+      });
+      const admission = await deps.beginInferenceAdmission();
+      deps.beginInferenceAdmission.mockClear().mockResolvedValue(admission);
+      admission.abandon.mockImplementation(() => quarantine.promise);
+      const conversation = createConversationContinuity({ deps,
+        execute: (input, options) => executeRoutedInference(deps, input, options),
+        readPolicy: () => JSON.stringify({ hosts: ['backup'] }),
+        readSnapshot: async () => ({ hosts: { primary: hostUrl, backup: hostUrl },
+          tasks: { daily_operator: { model: 'model-a', hostUrl, hostKey: 'primary', contextSize: 32768, pinAligned: true } } })
+      });
+      app.use(express.json(), registerOpenClawProtocol({ express, runtimeServices: { inference: { conversation } } }));
+      const url = await listen(bridge);
+      const deadline = AbortSignal.timeout(5000);
+      const client = await fetch(url + '/api/chat', { method: 'POST', signal: deadline,
+        headers: { 'content-type': 'application/json', 'x-agentx-continuity': 'conversation', 'x-agentx-busy-reply': 'conversation' },
+        body: JSON.stringify({ model: 'agentx-primary', stream: true, messages: [{ role: 'user', content: 'synthetic' }] })
+      });
+      if (partial) {
+        expect(client.status).toBe(200);
+        const reader = client.body.getReader();
+        let text = '';
+        while (text.length < sent.length) {
+          const { done, value } = await reader.read();
+          expect(done).toBe(false);
+          text += Buffer.from(value).toString();
+        }
+        expect(text).toBe(sent);
+        socket.destroy();
+        await expect(reader.read()).rejects.toThrow();
+        expect(deadline.aborted).toBe(false);
+      } else {
+        expect(client.status).toBe(409);
+        expect(await client.json()).toMatchObject({ executionState: 'unknown', code: 'RUNTIME_INFERENCE_COMPLETION_FAILED' });
+      }
+      await disconnected.promise;
+      quarantine.resolve({ quarantined: true });
+      expect(await recorded.promise).toMatchObject({ status: 'error', outcomeReasonCode: 'terminal_record_unverified',
+        routingTrace: { continuity: { state: 'primary' } } });
+      expect(invocations).toBe(1);
+      expect(deps.fetch).toHaveBeenCalledTimes(1);
+      expect(admission.abandon).toHaveBeenCalledTimes(1);
+      expect(admission.complete).not.toHaveBeenCalled();
+    } finally {
+      quarantine.resolve({ quarantined: true });
+      for (const server of [bridge, provider]) {
+        server.closeAllConnections();
+        await new Promise(resolve => server.close(resolve));
+      }
+    }
   });
 
   test('caller cancellation after admission drains through EOF and releases without quarantine', async () => {

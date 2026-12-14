@@ -8,7 +8,6 @@ const { StringDecoder } = require('node:string_decoder');
 // Ordinary content still streams; failed settlement never acknowledges success.
 function settledStream(source, completion) {
   if (!completion) return source;
-  void completion.catch(() => {});
   const decoder = new StringDecoder('utf8');
   let pending = '';
   let terminal = '';
@@ -35,6 +34,9 @@ function settledStream(source, completion) {
       completion.then(() => { this.push(terminal); callback(); }, callback);
     }
   });
+  // An interrupted readable need not reach flush. Core still settles its
+  // admission and rejects completion, even if the source already closed.
+  void completion.catch(error => relay.destroy(error));
   source.once('error', error => relay.destroy(error));
   relay.once('close', () => { if (!source.readableEnded) source.resume(); });
   source.pipe(relay);

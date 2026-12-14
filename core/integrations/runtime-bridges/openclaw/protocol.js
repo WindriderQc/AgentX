@@ -147,7 +147,8 @@ function registerOpenClawProtocol({
     let cellTurn = null;
     try {
       const body = mode === 'chat' ? currentMemoryInput(req.body || {}) : req.body || {};
-      if (await serveContinuity(req, res, { body, mode, runtimeServices, signal: abort.signal, resolveConversationTarget, noThinkModels })) {
+      if (await serveContinuity(req, res, { body, mode, runtimeServices, signal: abort.signal,
+        onStreamFailure: abort.cleanup, resolveConversationTarget, noThinkModels })) {
         streaming = body.stream === true;
         return;
       }
@@ -262,6 +263,7 @@ function registerOpenClawProtocol({
         const settled = settledStream(result.stream, result.completion);
         const delivery = cellTurn ? meteredStream(settled, cellTurn) : settled;
         delivery.once('error', (error) => {
+          abort.cleanup();
           if (pipeline) pipelineAttribution.progress(leaseId, { state: 'recovery_required',
             cause: 'stream_interrupted', attempts: result.retry?.attempts || 1 });
           if (!abort.signal.aborted) logger?.warn?.('OpenClaw inference stream failed', { code: error.code || 'STREAM_ERROR' });

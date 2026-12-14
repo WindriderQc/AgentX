@@ -2537,6 +2537,15 @@ checked before dispatch and its native terminal/release receipt stays required.
 Timeouts, partial output and uncertain attempts never launch another model.
 The next human turn tries the principal again.
 
+The OpenClaw continuity bridge reports an unverified streaming completion as
+HTTP 409 with `executionState: unknown` if the response has not started.
+Once headers or a backup notice have been sent, it closes the incomplete
+stream without a success frame. HTTP 200 alone never proves completion.
+Retain the original admission and inspect its terminal evidence. An upstream
+closure can quarantine that inference even when the caller stayed connected.
+Use the native recovery procedure with the exact admission and generation.
+Never replay partial text to determine whether the runtime is back.
+
 An automatic AgentX notice explicitly announces the local backup and reduced context. Its
 operational explanation comes from Core's actual refusal and matching active
 heavy-work records, not the model. Planned jobs are not described as running;
