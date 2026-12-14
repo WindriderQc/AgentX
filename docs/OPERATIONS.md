@@ -1609,8 +1609,9 @@ their load appears in admission, the cluster view and analytics under the
 client's name. Each client authenticates with the standard OpenAI API key
 header; its token, declared in the secret `AGENTX_LLM_GATEWAY_CLIENTS`, names
 it. Model `agentx-primary` follows the principal route with its pinned
-context; the gateway never degrades it (the `daily_operator` ladder serves
-OpenClaw conversations only). Hermes, the Coding Team, the memory review and DSH Studio each have
+context. The gateway keeps that selection strict by default. Interactive
+clients can opt into [local continuity](#local-conversation-continuity).
+Hermes, the Coding Team, the memory review and DSH Studio each have
 a gateway client; the former tokenless `/api/hermes-openai` is removed. OpenAI Codex uses the `responses`
 door; its configuration is in `core/integrations/runtime-bridges/README.md`.
 Inline images go to a model that reads them; a model that does not receives
@@ -1740,9 +1741,10 @@ AGENTX_TASK_FALLBACKS_JSON='{…,"daily_operator":[{"model":"gemma4:12b-it-qat",
 ```
 
 - Only OpenClaw turns carrying `x-agentx-busy-reply: conversation` read it.
-  Task routing never degrades `daily_operator`, and the gateway
-  (`/api/llm/v1`), Pipeline (`agentx-pipeline`), cron turns on the plain
-  provider and exact-model turns keep their route and refusals.
+  Task routing never degrades `daily_operator`. The gateway (`/api/llm/v1`),
+  Pipeline (`agentx-pipeline`), cron turns on the plain provider and exact-model
+  selections do not borrow this ladder. The gateway supports the separate
+  [interactive conversation contract](#local-conversation-continuity).
 - The principal degrades only when its host is held or unavailable: down,
   quarantined, VRAM-spilled, or refusing before any output because of a
   benchmark or Profiler claim, a workload admission or a recovery. A claim or
@@ -2498,10 +2500,15 @@ group is parked until it ends.
 An instance can retain a limited local conversation while the principal is
 unavailable without changing `agentx-primary`'s strict resolution contract.
 Core exposes this shared capability as `runtimeServices.inference.conversation`.
-The OpenClaw transport opts in only when both `x-agentx-continuity: conversation`
-and `x-agentx-busy-reply: conversation` are present. Plain providers, family
-providers without these headers, reserved Benchmark turns and Pipeline keep
-their existing behavior. The OpenAI coding gateway remains strict.
+The Ollama chat and generate bridge and the OpenAI-compatible chat completions
+and Responses endpoints accept the same per-turn opt-in. Send both
+`x-agentx-continuity: conversation` and `x-agentx-busy-reply: conversation`.
+The authenticated gateway also supports a [dedicated conversation client](../core/integrations/runtime-bridges/README.md#interactive-clients).
+Its opt-in applies only to the moving principal alias. Exact session pins,
+host aliases, structured output, tool results, protected current-memory reads,
+Benchmark and attributed coding or report execution retain strict handling.
+Keep mixed automation clients on per-turn opt-in. A failure after dispatch
+does not authorize another provider call.
 
 Set `AGENTX_CONVERSATION_CONTINUITY_JSON` to a bounded policy, for example:
 
@@ -2509,14 +2516,16 @@ Set `AGENTX_CONVERSATION_CONTINUITY_JSON` to a bounded policy, for example:
 {"hosts":["secondary","tertiary"],"models":["agentx-primary"],"maxOutputTokens":384,"maxInputChars":12000}
 ```
 
-Household can opt its Family and personal Hermes surfaces into this same local
-guardian capability with `HOUSEHOLD_CONVERSATION_RELAY_ENABLED=true`. The flag
+Household opts into this capability with `HOUSEHOLD_CONVERSATION_RELAY_ENABLED=true`.
+Core personal text and voice use their own task routes. Family retains
+the child-safe task and guardian rules. A native adapter can observe a separate
+active run and offer a new follow-up to Core. The flag
 does not enable the second-brain reviewer or change any pin. Family requires a
 proven pre-dispatch refusal; it distinguishes a verified busy holder from other
 unavailability without inferring occupation. Hermes requires the exact
 detached native run, fresh native status and its still-active transport. Both
 settings remain off/absent by default. See the
-[surface relay contract](NESTOR_CONVERSATION_WORK.md#optional-family-and-hermes-conversational-relay)
+[surface relay contract](NESTOR_CONVERSATION_WORK.md#local-conversation-relay)
 for intake, permissions, interruption, attribution and return behavior.
 
 `hosts` lists one to four registered local/LAN host keys. The first pin of
@@ -2527,19 +2536,23 @@ remain authoritative. The policy is absent by default; invalid policies retain
 strict routing. Add an existing guardian model to `models` only when that
 consumer should receive the same continuity service.
 
-Each turn tries the normal principal first, without asking active workloads to
-yield. A proven refusal before dispatch may use a resident backup. The backup
-receives a bounded recent text-only dialogue with no tools, tool results or
-full memory envelope, and a limited output budget. Core preserves the current
+An ordinary interactive turn tries the normal principal first. A proven
+refusal before dispatch may use a resident backup. A separate follow-up to
+verified native work can go directly to that backup. The backup receives a
+bounded recent text-only dialogue and a limited output budget. Core excludes
+prior tool results, action tools and the full memory envelope. It preserves the current
 human message in full or returns a status reply; it never clips it to make it
 fit. The canonical conversation remains intact. The backup's pin context is
 checked before dispatch and its native terminal/release receipt stays required.
 Timeouts, partial output and uncertain attempts never launch another model.
-The next human turn tries the principal again.
+The next human turn tries the principal again. Household may separately grant
+only its scoped guardian reads with revalidation before each operation.
 
-The OpenClaw continuity bridge reports an unverified streaming completion as
-HTTP 409 with `executionState: unknown` if the response has not started.
-Once headers or a backup notice have been sent, it closes the incomplete
+Both bridges report unverified streaming completion as HTTP 409 if the
+response has not started. Look for `executionState: unknown` on the Ollama
+bridge and `error.executionState: unknown` on the OpenAI-compatible gateway.
+Both wait for a first complete frame before sending a backup notice.
+Once the response has begun, the bridge closes the incomplete
 stream without a success frame. HTTP 200 alone never proves completion.
 Retain the original admission and inspect its terminal evidence. An upstream
 closure can quarantine that inference even when the caller stayed connected.
