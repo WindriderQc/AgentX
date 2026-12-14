@@ -45,6 +45,39 @@ not a cross-store transaction or continuous replication. Histories, forgotten st
 and IDs stay in the original stores instead of being reimported as new memory.
 No receipt claims a fresh conversation/model-turn acceptance.
 
+## Rehearsing a sealed generation
+
+Use the operator queue before running a rehearsal on shared resources.
+Obtain the manifest SHA-256 independently from the source receipt or the
+verified replica pointer. Use the original generation UUID, a fresh dispatch
+UUID for the work directory and a trusted local configuration. Keep the work
+directory outside the archive. From `integrations/operations`, run
+
+```sh
+python3 -B -m recovery_set.drill --config "$TRUSTED_CONFIG" \
+  --generation "$RECOVERY_ROOT/generations/$GENERATION" \
+  --manifest-sha256 "$MANIFEST_SHA256" --work "$PRIVATE_STAGING/$DISPATCH_ID"
+```
+
+The command verifies the generation, stages the required archives privately
+and recovers the comparison baselines from the sealed native receipts. It
+uses the locally configured native importers and Docker image references.
+Provision their dependencies before cutting network access. An empty Hermes
+home can trigger an installer even on a machine with a working gateway.
+For an offline rehearsal, supply an already provisioned native import command
+in the trusted rehearsal configuration and isolate its network separately.
+Allow space for the archives and expanded databases. The database containers
+have no network access. Each receives only its own read-only archive.
+
+Check `drill.private.json`, native import results and container removal before
+finishing the operator request. Exit 3 requires reconciliation under the same
+identity. Keep failed evidence private. Mongo restores the full database
+with stop-on-error, compares the configured critical collections and reports
+an estimated total document count. Qdrant compares every point. Reconstruct
+repositories, external links, service settings and credentials separately
+using the packaged restore instructions. A successful drill starts no agents
+and makes no claim about provider access or delivery of external messages.
+
 ## Publication, transfer and retention
 
 Only a fully verified generation is renamed into `generations/<UUID>` and made
