@@ -144,11 +144,13 @@ or requesting review does not prove that a review occurred or that its result wa
 displayed or spoken. Those observations retain their own receipts.
 
 This native attribution applies to the optional personal OpenClaw Main/guardian
-path, including its retained guardian-first records. Family and Hermes compose
-the same tool-free local conversation continuity capability as described below.
+path, including its retained guardian-first records. Interactive surfaces
+share the local conversation continuity capability described below.
 Family remains excluded from personal work and the owner bus.
 
-### Optional Family and Hermes conversational relay
+<a id="optional-family-and-hermes-conversational-relay"></a>
+
+### Local conversation relay
 
 `HOUSEHOLD_CONVERSATION_RELAY_ENABLED=true` opts these surfaces into the existing
 `runtimeServices.inference.conversation` capability. It also requires the existing
@@ -156,6 +158,24 @@ server-owned `AGENTX_CONVERSATION_CONTINUITY_JSON` policy with a resident guardi
 pin on a different local host. Both settings are absent by default. The relay
 changes no pin, model context, route or installed agent permission. This mode is
 independent of the optional second-brain/reviewer scheduling preferences.
+
+The personal and family engines are independent choices at session creation.
+Direct AgentX personal text and voice use their respective configured tasks.
+After a verified pre-dispatch refusal the local backup can answer with recent
+dialogue and the current question, without action tools. Explicit model
+selections, attachments and ephemeral sessions keep their own path.
+On the optional compact voice path the primary alone chooses whether to
+speak or consult. The guardian receives a plain dialogue without that
+decision schema. An unverified decision never starts a second inference.
+OpenCode retains its native journal and model binding. External engines can
+select the same [gateway contract](../core/integrations/runtime-bridges/README.md#interactive-clients)
+on interactive turns independently of the Household switch.
+
+An adapter offering a separate reply during an existing job must observe
+the original running job. Core rechecks the native authority, session key,
+run and turn before dispatch and any permitted guardian read. A changed or
+missing observation stops the relay. Only the original engine can settle
+its job. Hermes implements this observation for detached personal work.
 
 Family first tries its exact configured voice/text task route and pinned context.
 It does not require the personal `daily_operator` route to exist.
@@ -171,7 +191,7 @@ instructions and bounded recent text dialogue, with the complete current human
 message. Its instructions reuse the complete canonical family/mode policy and
 the read-only reply format, without the principal's tool, navigation or image
 action contracts. These extra contracts cannot consume the relay's existing
-input budget. It receives no selected private memory, tools or owner bus. Deterministic
+input budget. It receives no selected private memory, action tools or owner bus. Deterministic
 child safety runs before this path. The next turn tries the unchanged main route.
 
 Hermes initially owns its ordinary native run and tools. Speaking again can detach

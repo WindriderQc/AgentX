@@ -105,8 +105,10 @@ async function decide(request, inference, consumerContract, env, targetFor = pin
     // The ordinary reply loop owns the original admitted relay stream, tools and receipts.
     return { mode: 'relay', result: routed };
   }
-  const result = routed ?? await inference.execute(body, { ...(target && { hostUrl: target.hostUrl }),
-    consumerContract, dialogueHistory, signal: request.signal, retry: { enabled: false } });
+  // Only an explicit opt-out is known to precede dispatch. A lost result
+  // must not start a second voice inference.
+  const result = routed === null ? await inference.execute(body, { ...(target && { hostUrl: target.hostUrl }),
+    consumerContract, dialogueHistory, signal: request.signal, retry: { enabled: false } }) : routed;
   if (!result?.ok || !result.stream || !result.completion?.then) throw failure('The local voice stream is unavailable.');
   // A second utterance can stop delivery during generation. Core drains
   // the admitted stream and verifies its release before we acknowledge the stop.

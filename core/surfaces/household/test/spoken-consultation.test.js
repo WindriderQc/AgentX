@@ -148,6 +148,14 @@ test('the spoken screen context keeps complete scoped facts and defers large pan
   assert.ok(!large.includes('x'.repeat(20))); assert.equal(spoken.screenReference({ status: 'none' }), '');
 });
 
+test('an unverified spoken principal outcome does not trigger another dispatch', async () => {
+  let calls = 0;
+  const inference = { execute: async () => { calls++; } };
+  await assert.rejects(spoken.decide(request(), inference, {}, { ...env, HOUSEHOLD_SPOKEN_HOST: 'agentx-primary' },
+    undefined, async () => undefined), /voice stream is unavailable/);
+  assert.equal(calls, 0);
+});
+
 test('the principal handles scoped speech and the admitted guardian reply keeps its evidence', async () => {
   for (const session of [family, personal]) {
     const req = { ...request(), session, pack: { ...pack, childSafe: session === family } };
@@ -158,6 +166,8 @@ test('the principal handles scoped speech and the admitted guardian reply keeps 
         assert.equal(body.model, 'agentx-primary'); assert.equal(body.think, false);
         assert.equal(options.requireOccupied, true); assert.equal(options.relayHostKey, 'guardian');
         assert.equal(Boolean(options.familyInstructions), session === family);
+        assert.deepEqual(body.format.properties.mode.enum, ['parler', 'consulter']);
+        assert.equal(options.relayRequest.format, undefined);
         assert.ok(options.relayRequest.messages.every(m => m.role !== 'system'));
         if (!relay) return result('principal', '{"mode":"parler","texte":"Bonjour !"}');
         const reply = result('backup', 'À toi de deviner !');

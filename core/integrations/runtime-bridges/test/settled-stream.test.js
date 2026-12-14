@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { PassThrough } = require('node:stream');
 const { setImmediate: tick } = require('node:timers/promises');
-const { settledStream } = require('../openclaw/settled-stream');
+const { settledStream } = require('../settled-stream');
 
 test('ordinary content streams but the terminal/tool turn waits for durable release', async () => {
   const source = new PassThrough();

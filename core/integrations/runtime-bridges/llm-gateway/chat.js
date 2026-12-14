@@ -5,7 +5,9 @@
 // the attested caller and consumer contract. Protocol front-ends (chat
 // completions, responses) render the same result in their own shape.
 const { randomUUID } = require('crypto');
-const { Transform } = require('stream');
+const { Readable, Transform } = require('stream');
+const { StringDecoder } = require('string_decoder');
+const { conversationRequested, continuityHeaders, uncertainInference, unverifiedStream } = require('../conversation');
 const { setTimeout: delay } = require('node:timers/promises');
 const {
   applyRoutingHeaders,
@@ -15,7 +17,7 @@ const {
   sendRuntimeError
 } = require('../common');
 const { imageMediaType, ollamaMessages } = require('./messages');
-const { settledStream } = require('../openclaw/settled-stream');
+const { settledStream } = require('../settled-stream');
 const { isPreRoutingValidationRefusal } = require('../../../src/extensions/trustedRuntimeServices');
 const { approvedModels, modelCatalog, resolveGatewayTarget } = require('./model-catalog');
 const { PRINCIPAL_MODEL_ALIAS } = require('../principal-model');
@@ -86,11 +88,13 @@ function openAiCompletion(body, requestedModel) {
 }
 
 class OllamaToOpenAiSse extends Transform {
-  constructor(requestedModel) {
+  constructor(requestedModel, requireTerminal = false) {
     super();
+    this.requireTerminal = requireTerminal;
     this.requestedModel = requestedModel;
     this.id = `chatcmpl-agentx-${randomUUID()}`;
     this.buffer = '';
+    this.decoder = new StringDecoder('utf8');
     this.sentRole = false;
     this.sentDone = false;
   }
@@ -138,13 +142,15 @@ class OllamaToOpenAiSse extends Transform {
   }
 
   _transform(chunk, _encoding, callback) {
-    this.buffer += chunk.toString('utf8');
+    this.buffer += this.decoder.write(chunk);
     this._drain(false);
     callback();
   }
 
   _flush(callback) {
+    this.buffer += this.decoder.end();
     this._drain(true);
+    if (!this.sentDone && this.requireTerminal) return callback(new Error('Missing terminal conversation frame'));
     if (!this.sentDone) this.push('data: [DONE]\n\n');
     callback();
   }
@@ -219,6 +225,7 @@ async function handleChat(req, res, { runtimeServices, logger, client, body: pay
   let streaming = false;
   let coding;
   let inferenceOptions;
+  let interactive = false;
   let settling = false;
   const settleCoding = async state => {
     settling = true;
@@ -241,14 +248,25 @@ async function handleChat(req, res, { runtimeServices, logger, client, body: pay
       principalOnly: body.model === PRINCIPAL_MODEL_ALIAS || String(body.model).startsWith(PRINCIPAL_MODEL_ALIAS + '@'),
       signal: abort.signal
     });
-    const gatewayTarget = resolveGatewayTarget(snapshot, body.model);
+    let messages = ollamaMessages(body.messages);
+    // Native clients share this transport with workers. Only an interactive
+    // request for the moving alias accepts a limited conversational reply.
+    const eligible = body === payload && typeof runtimeServices.inference.conversation === 'function'
+      && conversationRequested(req, { ...body, mode: 'chat', messages }, {
+        dedicated: client.continuity === 'conversation', aliasOnly: true
+      });
+    let gatewayTarget, principalRefusal;
+    try { gatewayTarget = resolveGatewayTarget(snapshot, body.model); }
+    catch (error) {
+      if (!eligible || error.code !== 'PRINCIPAL_MODEL_UNAVAILABLE') throw error;
+      principalRefusal = error;
+    }
     const toolExecution = qualifiedToolExecution(body, gatewayTarget);
     if (toolExecution) res.set('X-AgentX-Tool-Execution-Profile', 'greedy-off');
     // A report escalation call is authorized by its report execution's own
     // recorded models (#835), checked in prepare(); not by the routing table.
     const escalating = req.headers['x-agentx-report-escalation'] !== undefined && req.headers['x-agentx-report-request'] !== undefined;
-    const model = escalating ? String(body.model || '') : requireApprovedModel(snapshot, gatewayTarget?.model || body.model);
-    let messages = ollamaMessages(body.messages);
+    const model = escalating || principalRefusal ? String(body.model || '') : requireApprovedModel(snapshot, gatewayTarget?.model || body.model);
     coding = await require('../../../src/services/pipelineCodingInferenceService').prepare(req.headers, model, abort.signal);
     if (coding?.options?.reportEscalation) {
       const escalation = coding.options.reportEscalation;
@@ -277,7 +295,7 @@ async function handleChat(req, res, { runtimeServices, logger, client, body: pay
       ...(gatewayTarget?.topology && { topology: gatewayTarget.topology }),
       ...(coding?.options || {})
     };
-    const execute = () => runtimeServices.inference.execute({
+    const input = () => ({
       mode: 'chat',
       model,
       ...(gatewayTarget && { options: { num_ctx: gatewayTarget.numCtx, ...(toolExecution?.options || {}) } }),
@@ -300,8 +318,22 @@ async function handleChat(req, res, { runtimeServices, logger, client, body: pay
       user: body.user,
       callerDetail: client.callerDetail,
       timeoutMs: Number(process.env.HERMES_OPENAI_TIMEOUT_MS || 0) || undefined
-    }, inferenceOptions);
-    const result = await whenAdmitted(async () => {
+    });
+    const execute = () => runtimeServices.inference.execute(input(), inferenceOptions);
+    let result;
+    if (eligible && !coding) {
+      interactive = true;
+      // No patient retry or image-description retry around a dispatched turn.
+      // null is Core's explicit signal that no continuity policy applied.
+      result = await runtimeServices.inference.conversation({ ...input(), model: PRINCIPAL_MODEL_ALIAS }, {
+        signal: abort.signal, consumerContract: client.consumerContract, observePromptPrefix: true, routingSnapshot: snapshot
+      });
+      if (result === null) interactive = false;
+      else if (!result || typeof result.ok !== 'boolean') throw Object.assign(new Error('Unverified conversation outcome'),
+        { code: 'RUNTIME_INFERENCE_COMPLETION_FAILED' });
+    }
+    if (!interactive && principalRefusal) throw principalRefusal;
+    if (!interactive) result = await whenAdmitted(async () => {
       try { return await execute(); }
       catch (error) {
         if (error?.code !== VISION_REQUIRED || !messages.some(message => message.images?.length)) throw error;
@@ -319,20 +351,31 @@ async function handleChat(req, res, { runtimeServices, logger, client, body: pay
       } else await settleCoding(result.ok ? 'completed' : 'refused');
     }
     applyRoutingHeaders(res, result.metadata);
+    continuityHeaders(res, result.metadata);
     const policy = result.metadata?.thinkingPolicy;
     if (policy?.source) res.set('X-AgentX-Thinking-Source', policy.source);
     if (policy?.think !== undefined) res.set('X-AgentX-Think', String(policy.think));
     const resolvedModel = String(result.metadata?.model || '').trim();
-    res.set('X-AgentX-Fallback-Used', resolvedModel ? String(resolvedModel !== model) : 'unknown');
+    res.set('X-AgentX-Fallback-Used', result.metadata?.conversationContinuity
+      ? String(result.metadata.conversationContinuity.state === 'backup') : resolvedModel ? String(resolvedModel !== model) : 'unknown');
     res.set('X-AgentX-Resolved-Provider', String(result.metadata?.provider || 'unknown'));
     res.set('X-AgentX-Resolved-Model-Version', String(result.metadata?.modelVersion || resolvedModel || 'unknown'));
     res.set('X-AgentX-Harness-Version', HARNESS_VERSION);
     if (!result.ok) {
       const upstream = result.body?.error;
       const message = typeof upstream === 'string' ? upstream : upstream?.message;
-      return res.status(result.status).json({
+      return res.status(interactive && result.status >= 500 ? 409 : result.status).json({
         error: { message: message || 'AgentX inference failed', type: 'upstream_error' }
       });
+    }
+    // An automatic notice has no upstream stream. Render it through the
+    // same native SSE serializer, including the terminal and zero usage.
+    if (interactive && unverifiedStream(result, body.stream)) {
+      result.stream?.resume();
+      throw Object.assign(new Error('Missing native stream settlement'), { code: 'RUNTIME_INFERENCE_COMPLETION_FAILED' });
+    }
+    if (interactive && body.stream === true && result.metadata?.conversationContinuity?.state === 'status_only') {
+      result = { ...result, stream: Readable.from([Buffer.from(JSON.stringify(result.body) + '\n')]) };
     }
     if (result.stream) {
       streaming = true;
@@ -343,27 +386,46 @@ async function handleChat(req, res, { runtimeServices, logger, client, body: pay
         Connection: 'keep-alive'
       });
       const completion = codingCompletion || result.completion;
-      const admitted = completion ? settledStream(result.stream, completion) : result.stream;
-      const chatSse = result.metadata.upstreamProtocol === 'openai' ? admitted : new OllamaToOpenAiSse(model);
+      const admitted = completion ? settledStream(result.stream, completion, { requireTerminal: interactive }) : result.stream;
+      const chatSse = result.metadata.upstreamProtocol === 'openai' ? admitted : new OllamaToOpenAiSse(model, interactive);
       if (chatSse !== admitted) {
+        // Keep HTTP status mutable until Core has a complete frame to deliver.
+        if (interactive && result.conversationNotice) admitted.once('data', () => {
+          if (abort.signal.aborted || chatSse.destroyed) return;
+          chatSse.write(JSON.stringify({
+            model: resolvedModel, message: { role: 'assistant', content: result.conversationNotice + '\n\n' }, done: false
+          }) + '\n');
+        });
         admitted.once('error', error => chatSse.destroy(error));
         admitted.pipe(chatSse);
       }
-      const stream = render.stream(chatSse, model);
+      const stream = render.stream(chatSse, (interactive && resolvedModel) || model, interactive);
       if (stream !== chatSse) {
         chatSse.once('error', error => stream.destroy(error));
         chatSse.pipe(stream);
       }
       stream.once('error', (error) => {
         if (!abort.signal.aborted) logger?.warn?.('Gateway inference stream failed', { client: client.id, code: error.code || 'STREAM_ERROR' });
+        // A server reset is not a client cancellation. Core still owns the
+        // native completion and the admission for this exact stream.
+        if (interactive) abort.cleanup();
+        if (interactive && !abort.signal.aborted && !res.headersSent && !res.destroyed) {
+          res.set('Content-Type', 'application/json');
+          return res.status(409).json({ error: { message: 'Conversation completion is unverified.',
+            type: 'upstream_error', code: 'RUNTIME_INFERENCE_COMPLETION_FAILED', executionState: 'unknown' } });
+        }
         if (!res.destroyed) res.destroy(error);
       });
       pipeRuntimeStream(stream, res, abort.signal);
       return undefined;
     }
     const chat = result.metadata.upstreamProtocol === 'openai' ? result.body : openAiCompletion(result.body, model);
-    return res.status(result.status).json(render.json(chat, model));
+    return res.status(result.status).json(render.json(chat, (interactive && resolvedModel) || model));
   } catch (error) {
+    if (interactive && !res.headersSent && !abort.signal.aborted && uncertainInference(error)) {
+      return res.status(409).json({ error: { message: 'Conversation completion is unverified.',
+        type: 'upstream_error', code: error.code || 'RUNTIME_INFERENCE_COMPLETION_FAILED', executionState: 'unknown' } });
+    }
     if (coding && !settling) {
       const interrupted = abort.signal.aborted || coding.options.signal?.aborted
         || ['INFERENCE_TIMEOUT', 'INFERENCE_CANCELLED'].includes(error.code);
@@ -371,9 +433,7 @@ async function handleChat(req, res, { runtimeServices, logger, client, body: pay
       try { await settleCoding(refused ? 'refused' : 'unknown'); }
       catch (persistenceError) { error = persistenceError; }
     }
-    // No fallback serves gateway clients: say who holds the host and until when,
-    // or that it awaits recovery, as a final refusal (409) so the client does
-    // not retry in a loop.
+    // Keep a final host refusal non-retryable even for patient clients.
     if (!res.headersSent && (HOST_BUSY_CODES.has(error?.code) || error?.code === 'RUNTIME_INFERENCE_RECOVERY_REQUIRED')) {
       res.set('x-agentx-inference-outcome', 'host-busy');
       return res.status(409).json({ error: { message: busyMessage(error), type: 'host_busy', code: error.code } });

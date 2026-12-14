@@ -176,7 +176,7 @@ function sanitizeScoredCandidates(value) {
 // reasonOf() prefixes the topology resolver's own codes with "topology_".
 // Keep an explicit vocabulary: arbitrary reason strings may carry private text.
 const BACKUP_REASONS = new Set([
-    'hermes_active', 'benchmark_claim', 'quarantined', 'session_hold',
+    'hermes_active', 'native_active', 'benchmark_claim', 'quarantined', 'session_hold',
     'primary_busy', 'host_down', 'admission_blocked',
     ...[
         'unavailable', 'unresolved', 'endpoint_has_no_pin_context', 'endpoint_has_no_pin',

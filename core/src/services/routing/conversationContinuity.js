@@ -8,6 +8,8 @@ const { reasonOf, primaryHosts, describe, readQueue, boundedRead } = require('./
 const { safeOccupation } = require('./conversationRelayContinuation');
 const familyPreference = require('./familyPrimaryPreference');
 const familyHandoff = require('../conversations/familyHandoff');
+const { remoteModel } = require('./localToolOffer');
+const { activeRun, sameActiveRun, interactiveRequest } = require('./conversationIntent');
 
 const ENV = 'AGENTX_CONVERSATION_CONTINUITY_JSON';
 const SAFE_REFUSALS = new Set(['PRINCIPAL_MODEL_UNAVAILABLE', 'BENCHMARK_CLAIM_ACTIVE',
@@ -23,7 +25,7 @@ function parse(raw) {
     || value.hosts.some(host => !/^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/.test(host))) throw new Error('Continuity needs registered host keys');
   const models = value.models || [PRINCIPAL_MODEL_ALIAS];
   if (!Array.isArray(models) || !models.length || models.length > 8 || models.some(model => typeof model !== 'string'
-    || !model.trim() || model.length > 200 || /^(?:openrouter[/:]|openclaw:|https?:)/i.test(model))) throw new Error('Invalid local conversation models');
+    || !model.trim() || model.length > 200 || remoteModel(model))) throw new Error('Invalid local conversation models');
   const maxOutputTokens = value.maxOutputTokens ?? 384;
   const maxInputChars = value.maxInputChars ?? 12000;
   if (!Number.isInteger(maxOutputTokens) || maxOutputTokens < 128 || maxOutputTokens > 1024
@@ -49,13 +51,21 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
     try { policy = parse(readPolicy()); } catch {
       log.warn('Conversation continuity policy is invalid; strict routing retained'); return null;
     }
-    if (!policy || (!options.taskRoute && !policy.models.includes(request.model)) || !['chat', 'generate'].includes(request.mode)
-      || options.benchmarkClaims || options.codingCapacity || options.reportAuthority) return null;
+    // A trusted surface can supply the human dialogue separately from a
+    // structured decision made only by its primary. HTTP clients cannot
+    // set this option. Both paths still need an interactive final message.
+    const dialogue = options.relayRequest || request;
+    if (!policy || (!options.taskRoute && !policy.models.includes(request.model))
+      || !interactiveRequest(dialogue) || (dialogue !== request && (dialogue.mode !== request.mode
+        || !interactiveRequest({ ...request, format: dialogue.format })))
+      || options.benchmarkClaims || options.codingCapacity || options.reportAuthority || options.reportEscalation
+      || options.contentRetention === 'ephemeral' || request.exclusiveHost || options.exclusiveHost) return null;
     const signal = options.signal;
     signal?.throwIfAborted();
     validate?.(request);
     let snapshot;
-    try { snapshot = await boundedRead(() => readSnapshot({ includeCatalog: false,
+    // The gateway already resolved and authorized this exact routing snapshot.
+    try { snapshot = options.routingSnapshot || await boundedRead(() => readSnapshot({ includeCatalog: false,
       signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(3000)]) : AbortSignal.timeout(3000) }), 3000, signal);
       if (!snapshot) throw new Error('routing read unavailable'); }
     catch (error) {
@@ -66,16 +76,17 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
     let failure, executePrimary;
     let occupation = null;
     if (typeof options.observeOccupation === 'function') {
-      occupation = await options.observeOccupation();
-      if (occupation?.state !== 'running' || occupation.authority !== 'hermes' || !occupation.runId || !occupation.sessionKey) {
+      occupation = { ...await options.observeOccupation() };
+      if (!activeRun(occupation, options.occupationAuthority, options.followUpTurnId)
+          || (options.origin && !sameActiveRun(occupation, options.origin))) {
         return statusResult(request, 'Le travail natif attend une réconciliation; son occupation n’est pas prouvée.', 'occupation_unknown');
       }
     }
     try {
       target = options.taskRoute ? snapshot.tasks?.[request.taskType] : resolvePrincipalAlias(snapshot, request.model) || target;
       if (options.taskRoute) {
-        // In this trusted surface path the selected task is Family's principal.
-        // Its pinned route does not depend on the adult daily_operator route.
+        // The selected surface task owns its own pin and context. In particular,
+        // Family does not depend on the personal daily_operator route.
         if (!target?.model || !target.pinAligned || !(target.contextSize > 0) || !target.hostUrl
             || (!policy.models.includes(target.model) && !policy.models.includes(PRINCIPAL_MODEL_ALIAS))) return null;
         target = { ...target, numCtx: target.contextSize };
@@ -88,14 +99,17 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
       try { localUrl(target.hostUrl); } catch {
         throw Object.assign(new Error('Conversation continuity requires local/LAN inference'), { code: 'INFERENCE_HOST_INVALID', statusCode: 409 });
       }
+      if (remoteModel(target.model)) throw Object.assign(new Error('Conversation continuity requires a local principal'), {
+        code: 'INFERENCE_HOST_INVALID', statusCode: 409 });
       if (typeof options.observeOccupation === 'function') {
-        failure = { code: 'HERMES_WORK_ACTIVE' };
+        failure = { code: 'NATIVE_WORK_ACTIVE' };
       } else {
         // Reserve an idle primary atomically. Its other resident models can
         // stay loaded between turns, including the document search model.
         executePrimary = (extraRetry = {}) => execute({ ...request, model: target.model, exclusiveHost: false,
           options: { ...request.options, ...(target.numCtx && { num_ctx: target.numCtx }) } }, {
           signal, consumerContract: options.consumerContract, hostUrl: target.hostUrl,
+          ...(options.observePromptPrefix && { observePromptPrefix: true }),
           ...(options.localToolOffer && { localToolOffer: options.localToolOffer }),
           ...(options.dialogueHistory && { dialogueHistory: { ...options.dialogueHistory, laneContext: target.topology?.laneContext } }),
           requireIdleHost: Boolean(options.requireOccupied && !options.observeOccupation),
@@ -127,8 +141,8 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
     const occupied = Boolean(occupation || safeOccupation(failure?.failure));
     const primaryRefusal = occupation ? null : { code: failure.code,
       ...(failure.failure?.cause && { cause: failure.failure.cause }) };
-    // Only Family opts into availability fallback. The refusal above proves
-    // this turn was not dispatched; another owner's uncertain run stays intact.
+    // The refusal proves this turn was not dispatched. Other owners retain
+    // their original in-flight work, including an uncertain outcome.
     if (options.requireOccupied && !occupied && !unavailableRelay) {
       return statusResult(request, 'Le cerveau principal est indisponible; aucune occupation active n’est prouvée.', 'occupation_unknown', primaryRefusal);
     }
@@ -137,7 +151,7 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
       signal?.throwIfAborted();
       return statusResult(request, '', 'family_weather', primaryRefusal, options.busyWeatherReply);
     }
-    const reason = occupation ? 'hermes_active' : reasonOf(failure);
+    const reason = occupation ? (occupation.authority === 'hermes' ? 'hermes_active' : 'native_active') : reasonOf(failure);
     if (options.requiresFamilyPrimary === true && options.taskRoute === true && options.requireOccupied === true
         && options.allowUnavailable === true && !options.observeOccupation) {
       return statusResult(request, "Le dessin n’a pas été lancé.", 'family_primary_required', primaryRefusal);
@@ -147,7 +161,7 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
     const work = options.requireOccupied ? null : await boundedRead(readWork, 1500, signal).catch(() => null);
     signal?.throwIfAborted();
     const principalEndpoints = primaryHosts(snapshot, target);
-    const status = occupation ? 'Le travail demandé continue dans son exécution Hermes d’origine. Sa durée restante est inconnue.'
+    const status = occupation ? 'Le travail demandé continue dans son exécution d’origine. Sa durée restante est inconnue.'
       : familyCategory ? familyHandoff.description(familyCategory, options.speechLanguage)
         : describe(failure, principalEndpoints, work);
     const visited = new Set(principalEndpoints.map(hostUrlKey));
@@ -167,14 +181,15 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
       try {
         pref = await boundedRead(() => deps.hostPreferenceService.getByHost(hostUrl), 1500, signal);
         pin = pref?.pinnedModels?.[0];
-        if (!pin?.model || !(pin.contextSize > 0)) continue;
+        if (!pin?.model || remoteModel(pin.model) || !(pin.contextSize > 0)) continue;
         await deps.assertHostAvailableForConsumer(hostUrl, { model: pin.model,
           callerDetail: 'conversation-continuity', path: 'conversation-continuity' });
         const probe = await deps.fetch(`${hostUrl}/api/ps`, { signal: signal
           ? AbortSignal.any([signal, AbortSignal.timeout(1500)]) : AbortSignal.timeout(1500) });
         if (!probe.ok) continue;
         const resident = (await probe.json()).models?.find(row => deps.modelsMatch(row.name || row.model, pin.model));
-        if (!resident || Number(resident.context_length) !== Number(pin.contextSize)) continue;
+        if (!resident || resident.remote_model || resident.remote_host || remoteModel(resident.name || resident.model)
+            || Number(resident.context_length) !== Number(pin.contextSize)) continue;
       } catch { if (signal?.aborted) signal.throwIfAborted(); continue; }
       const sameFamilyRelay = options.familyHandoffOnly && options.previousFamilyRelay?.hostKey === hostKey
         && options.previousFamilyRelay.model === pin.model;
@@ -184,20 +199,20 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
           : options.speechLanguage === 'en' ? `The guardian is answering while Nestor is ${occupied ? 'busy' : 'unavailable'}.`
             : `Le gardien prend le relais. Nestor est ${occupied ? 'occupé' : 'indisponible'}.`].filter(Boolean).join(' ')
         : `Message automatique d’AgentX — Petit contretemps : Nestor passe en mode de secours local avec son gardien, avec un contexte récent réduit et sans outils d’action. ${status}`;
-      const reduced = reducedRequest(options.relayRequest || request, { ...policy, model: pin.model,
+      const reduced = reducedRequest(dialogue, { ...policy, model: pin.model,
         contextSize: Number(pin.contextSize), notice, status, presentation: options.relayPresentation, familyInstructions: options.familyInstructions,
         familyDialogue: options.familyHandoffOnly, relayTools: options.relayTools });
       // A later resident pin can have a larger window. No call has been sent.
       if (!reduced) { contextUnavailable = true; continue; }
       const continuity = { state: 'backup', reason, limited: true, contextReduced: true,
         model: pin.model, hostKey, ...(familyCategory && { handoffCategory: familyCategory }), ...(primaryRefusal && { primaryRefusal }),
-        ...(occupation && { relayFor: { authority: 'hermes', runId: occupation.runId, sessionKey: occupation.sessionKey, turnId: occupation.turnId } }) };
+        ...(occupation && { relayFor: { authority: occupation.authority, runId: occupation.runId, sessionKey: occupation.sessionKey, turnId: occupation.turnId } }) };
       const routing = { degraded: true, reason, fallbackFrom: { model: target?.model || null, host: target?.hostKey || null },
         fallbackTo: { model: pin.model, host: hostKey } };
       try {
         if (occupation) {
           const current = await options.observeOccupation();
-          if (current?.state !== 'running' || current.runId !== occupation.runId || current.sessionKey !== occupation.sessionKey) {
+          if (!sameActiveRun(current, occupation)) {
             return statusResult(request, 'Le travail natif a changé; reprends avec Nestor au prochain tour.', 'occupation_changed');
           }
         }
@@ -211,7 +226,8 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
           requireOccupation: occupied });
         return received;
       } catch (error) {
-        if (signal?.aborted || (!safeRefusal(error) && error.code !== 'LANE_CONTEXT_EXCEEDED')) throw error;
+        const contextRefusal = error?.code === 'LANE_CONTEXT_EXCEEDED' && error.failure?.safeToRetry !== false;
+        if (signal?.aborted || (!safeRefusal(error) && !contextRefusal)) throw error;
       }
     }
     return statusResult(request, status, contextUnavailable ? 'backup_context_unavailable' : reason, primaryRefusal);
