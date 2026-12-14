@@ -151,6 +151,7 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
       : familyCategory ? familyHandoff.description(familyCategory, options.speechLanguage)
         : describe(failure, principalEndpoints, work);
     const visited = new Set(principalEndpoints.map(hostUrlKey));
+    let contextUnavailable = false;
     for (const hostKey of policy.hosts) {
       if (options.relayHostKey && options.relayHostKey !== hostKey) continue;
       signal?.throwIfAborted();
@@ -186,7 +187,8 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
       const reduced = reducedRequest(options.relayRequest || request, { ...policy, model: pin.model,
         contextSize: Number(pin.contextSize), notice, status, presentation: options.relayPresentation, familyInstructions: options.familyInstructions,
         familyDialogue: options.familyHandoffOnly, relayTools: options.relayTools });
-      if (!reduced) return statusResult(request, status, 'backup_context_unavailable', primaryRefusal);
+      // A later resident pin can have a larger window. No call has been sent.
+      if (!reduced) { contextUnavailable = true; continue; }
       const continuity = { state: 'backup', reason, limited: true, contextReduced: true,
         model: pin.model, hostKey, ...(familyCategory && { handoffCategory: familyCategory }), ...(primaryRefusal && { primaryRefusal }),
         ...(occupation && { relayFor: { authority: 'hermes', runId: occupation.runId, sessionKey: occupation.sessionKey, turnId: occupation.turnId } }) };
@@ -212,7 +214,7 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
         if (signal?.aborted || (!safeRefusal(error) && error.code !== 'LANE_CONTEXT_EXCEEDED')) throw error;
       }
     }
-    return statusResult(request, status, reason, primaryRefusal);
+    return statusResult(request, status, contextUnavailable ? 'backup_context_unavailable' : reason, primaryRefusal);
   };
 }
 

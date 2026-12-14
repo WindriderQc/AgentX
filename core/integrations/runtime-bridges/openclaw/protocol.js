@@ -296,6 +296,12 @@ function registerOpenClawProtocol({
         // transport rotation from replaying this uncertain logical turn.
         return res.status(409).json({ error: safe.message, code: safe.code, inference: progress });
       }
+      // An explicit uncertain outcome overrides the apparent host conflict.
+      // Never turn it into a successful busy message or trigger provider rotation.
+      if (error?.failure?.safeToRetry === false && wantsBusyReply(req, mode) && !res.headersSent) {
+        const safe = publicError(error);
+        return res.status(409).json({ error: safe.message, code: safe.code, executionState: 'unknown' });
+      }
       // These requests were refused before generation because of host state.
       // Native Ollama 5xx responses trigger profile rotation and another call
       // to the same host. A state conflict leaves configured model fallback to
