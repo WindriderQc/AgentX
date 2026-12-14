@@ -72,10 +72,9 @@ const BenchmarkBatchSchema = new mongoose.Schema({
         }
     },
     prompt_suite: { type: String, default: undefined },
-    prompt_ids: {
-        type: [String],
-        default: []
-    },
+    prompt_ids: { type: [String], default: [] },
+    // Only the selected model runs. Revalidate the complete original roster for series identity.
+    catalog_completion: { type: mongoose.Schema.Types.Mixed, default: undefined },
     prompt_manifest: {
         type: [{ _id: false, id: String, fingerprint: String }],
         default: undefined

@@ -25,7 +25,7 @@ import {
 } from './batch-config-advanced.js';
 import { _buildMultiJudgeCard, _wireMultiJudgeCard } from './batch-config-multijudge.js';
 import { _wireSubmit } from './batch-config-launch.js';
-import { SK_SUITE, buildSuiteSelect, resolvePromptSuites, selectedPromptSuite } from './batch-config-suite.js';
+import { SK_SUITE, buildSuiteSelect, initialPromptSelection, resolvePromptSuites, selectedPromptSuite, suiteRequest } from './batch-config-suite.js';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -95,7 +95,7 @@ export function renderBatchConfig(container, options) {
     const updateSuite = () => {
         const suite = _selectedSuite(container);
         depthControls.disabled = depthControls.hidden = Boolean(suite);
-        container.querySelector('#bv2-prompt-suite-status').textContent = suite?.error || '';
+        container.querySelector('#bv2-prompt-suite-status').textContent = suite?.error || suite?.hint || '';
     };
     updateSuite();
     selector.addEventListener('change', () => {
@@ -284,7 +284,7 @@ function _buildForm(host, config, judgeRoster, onlineHosts, harnessTargets = [],
 
       <!-- Level depth -->
       <div class="bf-field">
-        ${buildSuiteSelect(_promptSuites, load(SK_SUITE))}
+        ${buildSuiteSelect(_promptSuites, initialPromptSelection(load(SK_SUITE), load(SK_DEPTH)))}
         <fieldset id="bv2-custom-prompt-controls" style="border:0;padding:0;margin:0;min-width:0">
           ${buildQuickComparison()}
           <details class="bf-custom-depth">
@@ -851,7 +851,7 @@ function _wirePersistenceUI(container, rerender) {
                         : LEVELS,
                     judge_config: loadObj(SK_JUDGE) || {},
                     execution_config: { ...(loadObj(SK_ADVANCED) || {}), think: load(SK_THINK) || 'best_qualified' },
-                    ...(suite ? { prompt_suite: suite.id, prompt_ids: suite.prompt_ids } : { depth_config: loadObj(SK_DEPTH) || null }),
+                    ...(suite ? suiteRequest(suite) : { depth_config: loadObj(SK_DEPTH) || null }),
                     execution_mode: loadObj(SK_ADVANCED)?.execution_mode || 'latency'
                 };
                 await saveTemplate({ name: name.trim(), config });

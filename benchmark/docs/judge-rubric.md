@@ -204,15 +204,18 @@ the native generation has stopped or that recovery has completed.
 ## Comparing a fixed set of questions
 
 Difficulty runs from 1 to 5. Each response earns a quality score from 0 to 10.
-Custom depth remains the default. Full depth uses the general library. Light
-depth samples a prompt per category and selected level from that library.
 
-**Ranking core v1** (`ranking-v1`) fixes 24 questions across eight categories.
-Each category contributes one question from levels 1–3, one from level 4 and
-one from level 5. Selection favors agreement with pairwise order in broad
-historical evaluations. The short run estimates order, and its scores can
-differ from full scores. Use the full library to investigate close results.
+**Quick ranking** (`ranking-v2`) is the initial choice on a new browser.
+It fixes 64 questions across eight categories and all five levels. Selection
+favors agreement with pairwise order in broad historical evaluations. The
+short run estimates order, and its scores can differ from full scores.
 The usual coverage and calibration rules still apply.
+
+**Full ranking** starts a fresh run of every general prompt across all five
+levels. It uses full depth without a suite ID or an explicit list of IDs.
+To reuse existing answers, choose completion on the leaderboard instead.
+The launcher preserves previous selections, including custom test depth.
+Light depth samples a prompt per category and selected level.
 
 **Nestor qualification v1** (`nestor-v1`) isolates ten French-language tasks
 on evidence, scheduling, intent, permission and data handling. These tasks
@@ -225,7 +228,7 @@ are in `data.prompts` and qualification prompts in `data.qualification_prompts`.
 For an available suite, send its `id` as `prompt_suite`, its exact `levels` and
 ordered `prompt_ids` to preflight and batch launch. Omit `depth_config`.
 Select a current suite when reopening a template saved with the retired
-mixed `core-v1`. Explicit selections must also stay within one scope.
+`core-v1` or `ranking-v1`. Explicit selections must also stay within one scope.
 
 A missing, duplicated or changed member makes the suite unavailable. The
 server validates the selection again after library synchronization. Local
@@ -238,3 +241,32 @@ generation settings independently. On the strict tasks a conclusive mismatch
 is terminal. Other deterministic checks may defer to a judge, and executed
 code still receives secondary grades. Inspect both fully solved exercises
 and passed cases when comparing code.
+
+## Completing a ranked model
+
+Each scored entry with prompt fingerprints shows its distinct general
+questions with a valid quality score against the current catalog. This
+count spans all levels, even in a filtered view. It belongs to one model,
+one host and one quality cohort. Duplicate answers count once. Failed,
+excluded, obsolete and ungraded results provide no coverage. Coverage and
+grader qualification are independent. The peer comparison still reports
+the prompts in common with other models.
+
+Use **Complete** on a partial row to review the number of missing prompts
+before starting a live batch. A current local campaign with a reproducible
+roster, judge and execution settings is required. Benchmark rechecks all
+candidate contracts but executes only the selected model and host. It
+generates one answer per missing prompt. The ranking presets and completion
+disable early stopping for low scores. A question awaiting grading blocks
+completion until the answer has been graded. After scoring, refresh the
+leaderboard to see cumulative coverage. Use **Full ranking** for a fresh run.
+
+The read-only `GET /api/benchmark/completion` preview takes `model`, `host`
+and `cohort`. To confirm, send only `completion` containing these fields and
+the returned `token` to `POST /api/benchmark/batch`. Benchmark derives the IDs
+from the current catalog and repeats the check after synchronization.
+A changed preview requires a new review. A 64-question sample of a
+165-question catalog yields one batch of 101 when all 64 have valid scores.
+The 100-ID limit still applies to caller-supplied lists. The original
+preflight, single active batch rule, workload admission and host claims
+also apply to completion.

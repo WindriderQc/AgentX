@@ -34,6 +34,7 @@ const {
 const { getLeaderboardPerformanceSummary, scorerVersionsByEntry, entryKey } = require('./leaderboardPerformance');
 const { voiceByEntry, voiceKey } = require('./leaderboardVoice');
 const { groupLeaderboard } = require('./leaderboardGrouping');
+const { annotateCatalogProgress } = require('./catalogProgress');
 const { assessLeaderboardRows } = require('./judgeQualification');
 const { leaderboardScope, groupSeries, observationDetails } = require('./leaderboardSeries');
 const {
@@ -362,6 +363,7 @@ class BenchmarkService {
             return (b.generalistScore ?? -Infinity) - (a.generalistScore ?? -Infinity);
         });
 
+        await annotateCatalogProgress(leaderboard, promptScope);
         const metadata = {
             categoryWeights,
             confidenceWeighted: leaderboard.some(row => row.confidenceWeighted),

@@ -69,3 +69,12 @@ export function fetchResults(params = {}) {
     const qs = new URLSearchParams(params).toString();
     return apiFetch(`${BASE}/results/advanced?${qs}`);
 }
+
+export function previewCompletion({ model, host, cohort }) {
+    const query = new URLSearchParams({ model, host, cohort });
+    return apiFetch(`${BASE}/completion?${query}`, { cache: 'no-store' });
+}
+
+export function startCompletion({ model, host, cohort, token }) {
+    return apiFetch(`${BASE}/batch`, { method: 'POST', body: { completion: { model, host, cohort, token } } });
+}

@@ -17,6 +17,7 @@ import { renderCategoryMap }       from './category-map.js';
 import { renderScoringSystem }     from './scoring-system.js';
 import { groupsFromResponse }      from './view-model.js';
 import { comparisonSeries }        from './comparison-series.js';
+import { wireCatalogCompletion } from './catalog-completion.js';
 import { renderTestedModels }      from './tested-models.js';
 import { esc }                     from './verdict.js';
 import { initSectionCollapse }    from '../components/section-collapse.js';
@@ -390,6 +391,7 @@ export async function renderLeaderboardPage(main, { dashboardRes, generalistRes,
     if (filtersOpen !== undefined) main.querySelector('#filter-bar').open = filtersOpen;
     if (triageMode) main.querySelector('#leaderboard').dataset.triageMode = triageMode;
     wireAxisChip(main, board, coverageRes);
+    wireCatalogCompletion(main);
     for (const id of ['test-series', 'series-model']) {
         main.querySelector('#' + id)?.addEventListener('change', event => {
             const value = event.target.value;

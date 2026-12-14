@@ -291,30 +291,34 @@ describe('Ranking and qualification suites on the persisted library', () => {
         await seedPrompts();
         const { prompts, qualification_prompts: qualification, prompt_suites: suites, by_level: byLevel } = await getPrompts();
         const [core, nestor] = suites;
-        expect(core).toMatchObject({ id: 'ranking-v1', count: 24, available: true, levels: [1, 2, 3, 4, 5] });
+        expect(core).toMatchObject({ id: 'ranking-v2', count: 64, available: true, levels: [1, 2, 3, 4, 5] });
         expect(nestor).toMatchObject({ id: 'nestor-v1', count: 10, available: true, levels: [3, 4, 5] });
         expect(qualification.map(p => String(p._id)).sort()).toEqual([...nestor.prompt_ids].sort());
         expect(Object.values(byLevel).flat().length).toBe(prompts.length);
         expect([...prompts, ...Object.values(byLevel).flat()].some(p => nestor.prompt_ids.includes(String(p._id)))).toBe(false);
         const fixedCore = docs => promptSuites(docs)[0];
         const ids = core.prompt_ids;
-        expect(new Set(ids).size).toBe(24);
+        expect(new Set(ids).size).toBe(64);
         const members = ids.map(id => prompts.find(p => String(p._id) === id));
-        expect(members.filter(p => p.reference_tests)).toHaveLength(2);
-        expect(members.filter(p => p.deterministic_scoring?.type)).toHaveLength(7);
+        expect(members.filter(p => p.reference_tests)).toHaveLength(6);
+        expect(members.filter(p => p.deterministic_scoring?.type)).toHaveLength(22);
+        expect(members[0].name).toBe('Redis Race Condition');
+        expect(members.at(-1).name).toBe('Trace Aliased Nested Lists');
+        expect(prompts.filter(p => !ids.includes(String(p._id)))).toHaveLength(101);
         const categories = new Set(members.map(p => p.category));
         expect(categories.size).toBe(8);
         for (const category of categories) {
             const levels = members.filter(p => p.category === category).map(p => p.level);
-            expect(levels).toEqual([expect.any(Number), 4, 5]);
-            expect(levels[0]).toBeLessThan(4);
+            expect(levels).toEqual(expect.arrayContaining([4, 5]));
+            expect(Math.min(...levels)).toBeLessThan(4);
         }
         const request = { prompt_suite: core.id, prompt_ids: ids, levels: core.levels };
         expect(new BenchmarkTemplate({ config: request }).toObject().config).toMatchObject(request);
         await expect(validatePromptSuite(request)).resolves.toBeUndefined();
         await expect(validatePromptSuite({ levels: [1] })).resolves.toBeUndefined();
         for (const change of [{ prompt_ids: ids.slice(1) }, { prompt_ids: [...ids].reverse() },
-            { levels: [1, 2] }, { depth_config: {} }, { prompt_suite: 'unknown' }, { prompt_suite: 'core-v1' }, { prompt_suite: nestor.id }]) {
+            { levels: [1, 2] }, { depth_config: {} }, { prompt_suite: 'unknown' }, { prompt_suite: 'core-v1' },
+            { prompt_suite: 'ranking-v1' }, { prompt_suite: nestor.id }]) {
             await expect(validatePromptSuite({ ...request, ...change }, members)).rejects.toMatchObject({ code: 'BENCHMARK_PROMPT_SUITE' });
         }
         expect(fixedCore([...members].reverse())).toEqual(core);
