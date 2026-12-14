@@ -3,8 +3,8 @@
 // Transport only. Core owns selection, refusal evidence, reduced context and
 // the admission/settlement of every attempted inference.
 const { applyRoutingHeaders, pipeRuntimeStream, publicError } = require('../common');
-const { settledStream } = require('./settled-stream');
-const { conversationRequested, continuityHeaders, uncertainInference } = require('../conversation');
+const { settledStream } = require('../settled-stream');
+const { conversationRequested, continuityHeaders, uncertainInference, unverifiedStream } = require('../conversation');
 
 async function serveContinuity(req, res, { body = req.body || {}, mode, runtimeServices, signal, resolveConversationTarget, noThinkModels, onStreamFailure }) {
   if (!conversationRequested(req, { ...body, mode }) || typeof runtimeServices.inference.conversation !== 'function') return false;
@@ -43,9 +43,15 @@ async function serveContinuity(req, res, { body = req.body || {}, mode, runtimeS
   if (!result.ok) {
     res.status(result.status >= 500 ? 409 : result.status).json(result.body); return true;
   }
+  if (unverifiedStream(result, body.stream)) {
+    result.stream?.resume();
+    res.status(409).json({ error: 'Missing native stream settlement.',
+      code: 'RUNTIME_INFERENCE_COMPLETION_FAILED', executionState: 'unknown' });
+    return true;
+  }
   if (result.stream) {
     res.status(result.status).type('application/x-ndjson');
-    const delivery = settledStream(result.stream, result.completion);
+    const delivery = settledStream(result.stream, result.completion, { requireTerminal: true });
     delivery.once('error', error => {
       if (signal?.aborted || res.destroyed) return;
       // A server-initiated reset is not a caller cancellation. Keep the

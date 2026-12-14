@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const { once } = require('node:events');
-const { Readable } = require('node:stream');
+const { PassThrough, Readable } = require('node:stream');
 const test = require('node:test');
 const express = require('express');
 const { registerLlmGateway } = require('../llm-gateway/router');
@@ -65,11 +65,12 @@ async function setup(t, { dedicated = false, policy = true, unavailable = false 
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
   t.after(() => { server.closeAllConnections(); server.close(); });
+  state.open = (body, extra, path) => fetch(`http://127.0.0.1:${server.address().port}/v1/${path}`, {
+    method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token, ...extra },
+    body: JSON.stringify(body), signal: AbortSignal.timeout(4000)
+  });
   state.post = async (body = chat, extra = headers, path = 'chat/completions') => {
-    const response = await fetch(`http://127.0.0.1:${server.address().port}/v1/${path}`, {
-      method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer ' + token, ...extra },
-      body: JSON.stringify(body), signal: AbortSignal.timeout(4000)
-    });
+    const response = await state.open(body, extra, path);
     const text = await response.text();
     return { status: response.status, text, json: response.headers.get('content-type')?.includes('application/json') && JSON.parse(text),
       state: response.headers.get('x-agentx-conversation-state'), limited: response.headers.get('x-agentx-degraded'),
@@ -102,6 +103,50 @@ test('a local interactive client uses a resident backup and tries the principal 
 });
 
 for (const endpoint of ['chat/completions', 'responses']) {
+  test(endpoint + ' defers the backup notice until a complete frame arrives', async t => {
+    const w = await setup(t);
+    w.override = () => ({ ok: true, status: 200, conversationNotice: 'backup notice',
+      metadata: { model: 'spare', conversationContinuity: { state: 'backup' } },
+      stream: Readable.from([]), completion: Promise.reject(new Error('lost provider')) });
+    const body = endpoint === 'responses' ? { model: chat.model, input: 'Hello' } : chat;
+    const result = await w.post({ ...body, stream: true }, headers, endpoint);
+    assert.equal(result.status, 409);
+    assert.equal(result.json.error.executionState, 'unknown');
+    assert.doesNotMatch(result.text, /backup notice/);
+    assert.equal(w.calls.length, 0);
+  });
+
+  test(endpoint + ' interrupts a partial reply without confirming success or dispatching again', async t => {
+    const w = await setup(t);
+    const source = new PassThrough();
+    const { promise: completion, reject } = Promise.withResolvers();
+    let attempts = 0;
+    w.override = () => {
+      attempts++;
+      source.write(JSON.stringify({ message: { role: 'assistant', content: 'Partiel' }, done: false }) + '\n');
+      return { ok: true, status: 200, metadata: { model: 'local-main', conversationContinuity: { state: 'primary' } },
+        stream: source, completion };
+    };
+    const body = endpoint === 'responses' ? { model: chat.model, input: 'Hello' } : chat;
+    const response = await w.open({ ...body, stream: true }, headers, endpoint);
+    assert.equal(response.status, 200);
+    const reader = response.body.getReader();
+    let text = '';
+    const read = async () => {
+      const { done, value } = await reader.read();
+      if (!done) text += Buffer.from(value).toString();
+      return !done;
+    };
+    while (!text.includes('Partiel') && await read()) { /* wait for the observed first delta */ }
+    assert.match(text, /Partiel/);
+    source.end('{"done":true}\n');
+    reject(new Error('lost settlement'));
+    await assert.rejects(async () => { while (await read()) { /* drain */ } }, { name: 'TypeError' });
+    assert.doesNotMatch(text, /response\.completed|\[DONE\]/);
+    assert.equal(attempts, 1);
+    assert.equal(w.calls.length, 0);
+  });
+
   test(endpoint + ' preserves notice, Unicode, terminal state and model-free status in SSE', async t => {
     const w = await setup(t, { dedicated: true });
     const body = { stream: true, ...(endpoint === 'responses' ? { model: chat.model, input: 'Une question' } : chat) };
@@ -156,4 +201,52 @@ test('only an explicit no-policy result permits the strict path. An uncertain ca
   w.override = () => { throw Object.assign(new Error('lost'), { code: 'INFERENCE_TIMEOUT' }); };
   assert.equal((await w.post()).status, 409);
   assert.equal(w.calls.length, 1);
+});
+
+test('an explicit primary pin and a guarded current-memory request stay strict on dedicated clients', async t => {
+  const w = await setup(t, { dedicated: true });
+  const guarded = { ...chat, messages: [{ role: 'system', content: '[agentx:owner-memory-current-turn/v1]\nProtected' },
+    { role: 'assistant', content: 'Stale value' }, message] };
+  const answer = await w.post(guarded, {});
+  assert.equal(answer.state, null);
+  assert.equal(answer.json.choices[0].message.content, 'strict');
+  assert.equal(w.calls[0].request.messages.length, 2);
+  const locked = await w.post({ ...chat, model: 'agentx-primary@other' }, {});
+  assert.equal(locked.status, 409);
+  assert.equal(locked.json.error.code, 'SESSION_MODEL_UNAVAILABLE');
+  assert.equal(w.calls.length, 1);
+});
+
+test('loss before the first byte keeps an unknown outcome and no client retry signal', async t => {
+  const w = await setup(t);
+  let count = 0;
+  w.override = () => {
+    count++;
+    return { ok: true, status: 200, metadata: { model: 'local-main',
+      conversationContinuity: { state: 'primary' } }, stream: Readable.from([]),
+      completion: Promise.reject(new Error('terminal unverified')) };
+  };
+  const result = await w.post({ ...chat, stream: true });
+  assert.equal(result.status, 409);
+  assert.equal(result.json.error.executionState, 'unknown');
+  assert.equal(count, 1);
+  assert.equal(w.calls.length, 0);
+});
+
+test('EOF without a terminal frame does not forge a completion on either protocol', async t => {
+  const w = await setup(t);
+  let count = 0;
+  w.override = () => {
+    count++;
+    return { ok: true, status: 200, metadata: { model: 'local-main',
+      conversationContinuity: { state: 'primary' } }, stream: Readable.from([]), completion: Promise.resolve({}) };
+  };
+  for (const path of ['chat/completions', 'responses']) {
+    const body = path === 'responses' ? { model: chat.model, input: 'Hello' } : chat;
+    const result = await w.post({ ...body, stream: true }, headers, path);
+    assert.equal(result.status, 409);
+    assert.doesNotMatch(result.text, /response.completed|\[DONE\]/);
+  }
+  assert.equal(count, 2);
+  assert.equal(w.calls.length, 0);
 });

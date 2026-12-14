@@ -94,6 +94,21 @@ test('backup streaming preserves Core terminal settlement and states its limitat
   assert.match(res.text, /"done":true/);
 });
 
+test('native streaming requires a settlement receipt and a terminal frame', async () => {
+  for (const completion of [undefined, Promise.resolve({})]) {
+    const stream = new PassThrough();
+    const runtimeServices = services(async () => ({ ok: true, status: 200, stream, completion,
+      metadata: { model: 'main', conversationContinuity: { state: 'primary' } } }));
+    const res = new Response();
+    const ended = once(res, 'end');
+    await protocol(runtimeServices)('/api/chat')(request({ stream: true }), res);
+    stream.end();
+    await ended;
+    assert.equal(res.statusCode, 409);
+    assert.equal(JSON.parse(res.text).executionState, 'unknown');
+  }
+});
+
 test('a backup notice cannot commit HTTP 200 when the provider fails before a complete frame', async () => {
   const stream = new PassThrough();
   let reject;
@@ -150,4 +165,21 @@ test('the existing server no-thinking policy survives the opt-in transport', asy
   await serveContinuity(request({ think: false }, { 'x-agentx-think': 'on' }), new Response(), { mode: 'chat', runtimeServices,
     noThinkModels: new Set(['agentx-primary']) });
   assert.equal(seen.think, true);
+});
+
+test('a protected memory turn or tool result cannot silently invoke a legacy conversation fallback', async () => {
+  const runtimeServices = services(async () => assert.fail('restricted turn must not use a conversational backup'));
+  let calls = 0;
+  runtimeServices.inference.execute = async () => {
+    calls++;
+    throw Object.assign(new Error('primary busy'), { statusCode: 409, code: 'RUNTIME_INFERENCE_ADMISSION_DENIED' });
+  };
+  for (const messages of [[{ role: 'user', content: 'initial' }, { role: 'tool', content: 'action receipt' }],
+    [{ role: 'system', content: '[agentx:owner-memory-current-turn/v1]\nProtected' }, { role: 'user', content: 'current' }]]) {
+    const res = new Response();
+    await protocol(runtimeServices)('/api/chat')(request({ messages }), res);
+    assert.equal(res.statusCode, 409);
+    assert.equal(res.headers['X-AgentX-Conversation-State'], undefined);
+  }
+  assert.equal(calls, 2);
 });

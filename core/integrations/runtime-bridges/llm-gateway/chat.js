@@ -7,7 +7,7 @@
 const { randomUUID } = require('crypto');
 const { Readable, Transform } = require('stream');
 const { StringDecoder } = require('string_decoder');
-const { conversationRequested, continuityHeaders, uncertainInference } = require('../conversation');
+const { conversationRequested, continuityHeaders, uncertainInference, unverifiedStream } = require('../conversation');
 const { setTimeout: delay } = require('node:timers/promises');
 const {
   applyRoutingHeaders,
@@ -17,7 +17,7 @@ const {
   sendRuntimeError
 } = require('../common');
 const { imageMediaType, ollamaMessages } = require('./messages');
-const { settledStream } = require('../openclaw/settled-stream');
+const { settledStream } = require('../settled-stream');
 const { isPreRoutingValidationRefusal } = require('../../../src/extensions/trustedRuntimeServices');
 const { approvedModels, modelCatalog, resolveGatewayTarget } = require('./model-catalog');
 const { PRINCIPAL_MODEL_ALIAS } = require('../principal-model');
@@ -370,13 +370,12 @@ async function handleChat(req, res, { runtimeServices, logger, client, body: pay
     }
     // An automatic notice has no upstream stream. Render it through the
     // same native SSE serializer, including the terminal and zero usage.
-    if (interactive && body.stream === true) {
-      if (result.metadata?.conversationContinuity?.state === 'status_only') {
-        result = { ...result, stream: Readable.from([Buffer.from(JSON.stringify(result.body) + '\n')]) };
-      } else if (!result.stream || typeof result.completion?.then !== 'function') {
-        result.stream?.resume();
-        throw Object.assign(new Error('Missing native stream settlement'), { code: 'RUNTIME_INFERENCE_COMPLETION_FAILED' });
-      }
+    if (interactive && unverifiedStream(result, body.stream)) {
+      result.stream?.resume();
+      throw Object.assign(new Error('Missing native stream settlement'), { code: 'RUNTIME_INFERENCE_COMPLETION_FAILED' });
+    }
+    if (interactive && body.stream === true && result.metadata?.conversationContinuity?.state === 'status_only') {
+      result = { ...result, stream: Readable.from([Buffer.from(JSON.stringify(result.body) + '\n')]) };
     }
     if (result.stream) {
       streaming = true;
@@ -387,23 +386,29 @@ async function handleChat(req, res, { runtimeServices, logger, client, body: pay
         Connection: 'keep-alive'
       });
       const completion = codingCompletion || result.completion;
-      const admitted = completion ? settledStream(result.stream, completion) : result.stream;
+      const admitted = completion ? settledStream(result.stream, completion, { requireTerminal: interactive }) : result.stream;
       const chatSse = result.metadata.upstreamProtocol === 'openai' ? admitted : new OllamaToOpenAiSse(model, interactive);
-      if (interactive && completion) void completion.catch(error => admitted.destroy(error));
       if (chatSse !== admitted) {
-        if (interactive && result.conversationNotice) chatSse.write(JSON.stringify({
-          model: resolvedModel, message: { role: 'assistant', content: result.conversationNotice + '\n\n' }, done: false
-        }) + '\n');
+        // Keep HTTP status mutable until Core has a complete frame to deliver.
+        if (interactive && result.conversationNotice) admitted.once('data', () => {
+          if (abort.signal.aborted || chatSse.destroyed) return;
+          chatSse.write(JSON.stringify({
+            model: resolvedModel, message: { role: 'assistant', content: result.conversationNotice + '\n\n' }, done: false
+          }) + '\n');
+        });
         admitted.once('error', error => chatSse.destroy(error));
         admitted.pipe(chatSse);
       }
-      const stream = render.stream(chatSse, (interactive && resolvedModel) || model);
+      const stream = render.stream(chatSse, (interactive && resolvedModel) || model, interactive);
       if (stream !== chatSse) {
         chatSse.once('error', error => stream.destroy(error));
         chatSse.pipe(stream);
       }
       stream.once('error', (error) => {
         if (!abort.signal.aborted) logger?.warn?.('Gateway inference stream failed', { client: client.id, code: error.code || 'STREAM_ERROR' });
+        // A server reset is not a client cancellation. Core still owns the
+        // native completion and the admission for this exact stream.
+        if (interactive) abort.cleanup();
         if (interactive && !abort.signal.aborted && !res.headersSent && !res.destroyed) {
           res.set('Content-Type', 'application/json');
           return res.status(409).json({ error: { message: 'Conversation completion is unverified.',
@@ -428,9 +433,7 @@ async function handleChat(req, res, { runtimeServices, logger, client, body: pay
       try { await settleCoding(refused ? 'refused' : 'unknown'); }
       catch (persistenceError) { error = persistenceError; }
     }
-    // No fallback serves gateway clients: say who holds the host and until when,
-    // or that it awaits recovery, as a final refusal (409) so the client does
-    // not retry in a loop.
+    // Keep a final host refusal non-retryable even for patient clients.
     if (!res.headersSent && (HOST_BUSY_CODES.has(error?.code) || error?.code === 'RUNTIME_INFERENCE_RECOVERY_REQUIRED')) {
       res.set('x-agentx-inference-outcome', 'host-busy');
       return res.status(409).json({ error: { message: busyMessage(error), type: 'host_busy', code: error.code } });

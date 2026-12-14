@@ -12,10 +12,11 @@ const {
 const { PIPELINE_MODEL_ALIAS } = require('../pipeline-attribution');
 const { PRINCIPAL_MODEL_ALIAS, resolvePrincipalAlias } = require('../principal-model');
 const { currentMemoryInput } = require('../../../src/services/ownerMemoryTurn');
-const { settledStream } = require('./settled-stream');
+const { settledStream } = require('../settled-stream');
 const { admitCellCall, isCellBudgetRefusal, meteredStream, responseCounts } = require('./cell-budget');
 const { sendBusyReply, wantsBusyReply } = require('./busy-reply');
 const { serveContinuity } = require('./conversation-continuity');
+const { conversationRequested } = require('../conversation');
 const {
   LOCAL_INFERENCE_CONFLICTS, PRIMARY_WAIT_WITH_FALLBACK_MS, applyDegradedHeaders, conversationFallbackTask,
   markBody, noticeFrame, principalFallbackTask, runWithConversationFallback
@@ -145,9 +146,15 @@ function registerOpenClawProtocol({
     let streaming = false;
     let pipeline = null;
     let cellTurn = null;
+    let allowBusyReply = false;
     try {
-      const body = mode === 'chat' ? currentMemoryInput(req.body || {}) : req.body || {};
-      if (await serveContinuity(req, res, { body, mode, runtimeServices, signal: abort.signal,
+      const payload = req.body || {};
+      const body = mode === 'chat' ? currentMemoryInput(payload) : payload;
+      // A protected recall or a tool continuation must not fall back to
+      // the older conversational ladder after declining the shared policy.
+      const eligible = body === payload && conversationRequested(req, { ...body, mode });
+      allowBusyReply = body === payload && wantsBusyReply(req, mode) && (!req.get('x-agentx-continuity') || eligible);
+      if (eligible && await serveContinuity(req, res, { body, mode, runtimeServices, signal: abort.signal,
         onStreamFailure: abort.cleanup, resolveConversationTarget, noThinkModels })) {
         streaming = body.stream === true;
         return;
@@ -214,7 +221,7 @@ function registerOpenClawProtocol({
       // call, and a refusal here reaches no host.
       if (benchmarkClaims) cellTurn = admitCellCall(runtimeServices, benchmarkClaims, request, mode);
       const fallbackTask = !pipeline && !benchmarkClaims && !principalTarget?.topology
-        && (!conversationTarget || principalTarget) && wantsBusyReply(req, mode)
+        && (!conversationTarget || principalTarget) && allowBusyReply
         && typeof runtimeServices.routing.planFallback === 'function'
         ? (principalTarget ? principalFallbackTask(runtimeServices.routing) : conversationFallbackTask()) : null;
       const primaryRun = () => runtimeServices.inference.execute(request, {
@@ -229,7 +236,7 @@ function registerOpenClawProtocol({
         // A conversational provider (e.g. Telegram) outranks evaluation work,
         // like a household turn. The wait stays under the gateway's provider
         // timeout (~50 s observed), so a still-busy host gets the busy reply.
-        ...(!pipeline && wantsBusyReply(req, mode) && { retry: { interactive: true,
+        ...(!pipeline && allowBusyReply && { retry: { interactive: true,
           interactiveWaitMs: fallbackTask ? PRIMARY_WAIT_WITH_FALLBACK_MS : 45000 } }),
         ...(pipeline && { attribution: pipeline.attribution,
           ...(pipeline.codingCapacity && { codingCapacity: pipeline.codingCapacity, hostUrl: pipeline.hostUrl }),
@@ -301,7 +308,7 @@ function registerOpenClawProtocol({
       // to the same host. A state conflict leaves configured model fallback to
       // OpenClaw without pretending the provider transport failed.
       if (LOCAL_INFERENCE_CONFLICTS.has(error?.code)) {
-        if (wantsBusyReply(req, mode) && !res.headersSent) {
+        if (allowBusyReply && !res.headersSent) {
           logger?.info?.('OpenClaw conversation told the local host is busy', { code: error.code, cause: error.failure?.cause || null });
           return sendBusyReply(res, { mode, model: req.body?.model, stream: req.body?.stream === true, error });
         }

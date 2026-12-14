@@ -22,9 +22,17 @@ function continuityHeaders(res, metadata) {
   if (continuity.limited) res.set('X-AgentX-Degraded', 'true');
 }
 
+// Status notices are synthesized by Core. Every generated stream needs
+// both a native readable and an independent completion receipt.
+function unverifiedStream(result, requested) {
+  if (!result.stream && requested !== true) return false;
+  if (result.metadata?.conversationContinuity?.state === 'status_only') return Boolean(result.stream) || result.body?.done !== true;
+  return !result.stream || typeof result.completion?.then !== 'function';
+}
+
 function uncertainInference(error) {
   return error?.failure?.safeToRetry === false || ['INFERENCE_TIMEOUT', 'INFERENCE_UPSTREAM_UNAVAILABLE',
     'RUNTIME_INFERENCE_COMPLETION_FAILED'].includes(error?.code);
 }
 
-module.exports = { conversationRequested, continuityHeaders, uncertainInference };
+module.exports = { conversationRequested, continuityHeaders, uncertainInference, unverifiedStream };
