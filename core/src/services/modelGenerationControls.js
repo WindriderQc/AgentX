@@ -27,20 +27,24 @@ function samplingParameters(parameters) {
 
 function describeGenerationControls(show) {
   const qwen4 = show?.renderer === 'qwen4';
-  const normalize = value => {
-    if (value === 'off') return false;
-    if (qwen4 && value === 'medium') return 'high';
-    if (qwen4 && value === 'max') return 'xhigh';
-    return value;
-  };
   const advertised = Array.isArray(show?.thinking?.values) ? show.thinking.values : null;
   const legacyThinking = !advertised && Array.isArray(show?.capabilities) && show.capabilities.includes('thinking');
-  const thinkingValues = [...new Set((advertised || []).filter(value => typeof value === 'boolean'
-    || (typeof value === 'string' && /^[a-z][a-z0-9_-]{0,31}$/.test(value))).map(normalize))];
+  const nativeValues = (advertised || []).filter(value => typeof value === 'boolean'
+    || (typeof value === 'string' && /^[a-z][a-z0-9_-]{0,31}$/.test(value)));
+  // The picker groups equivalent levels. Clients can still submit every
+  // exact name advertised by this host, including the grouped aliases.
+  const normalize = value => {
+    if (value === 'off') return false;
+    if (qwen4 && value === 'medium' && nativeValues.includes('high')) return 'high';
+    if (qwen4 && value === 'max' && nativeValues.includes('xhigh')) return 'xhigh';
+    return value;
+  };
+  const thinkingValues = [...new Set(nativeValues.map(normalize))];
   const defaultValue = normalize(show?.thinking?.default);
   return {
     source: show ? 'ollama_show' : 'unavailable', legacyThinking: Boolean(legacyThinking),
     thinkingValues,
+    advertisedThinkingLevels: [...new Set(nativeValues.filter(value => typeof value === 'string' && value !== 'off'))],
     thinkingLevels: thinkingValues.filter(value => typeof value === 'string'),
     defaultThink: thinkingValues.includes(defaultValue) ? defaultValue : null,
     samplingDefaults: samplingParameters(show?.parameters),

@@ -9,11 +9,20 @@ const manifest = { renderer: 'qwen4', thinking: { values: [false, 'low', 'medium
 test('reports native sampling values and the distinct efforts of the installed renderer', () => {
   const values = describeGenerationControls(manifest);
   expect(values.thinkingValues).toEqual([false, 'low', 'high', 'xhigh']);
+  expect(values.advertisedThinkingLevels).toEqual(['low', 'medium', 'high', 'xhigh', 'max']);
   expect(values.defaultThink).toBe('high');
   expect(values.samplingDefaults).toEqual({ temperature: 1, top_k: 20, presence_penalty: 0 });
   expect(describeGenerationControls({ ...manifest, renderer: 'another' }).thinkingLevels).toContain('medium');
   expect(describeGenerationControls({ capabilities: ['thinking'] }).thinkingLevels).toEqual([]);
   expect(describeGenerationControls(null).source).toBe('unavailable');
+});
+
+test('does not introduce a display level absent from a shorter native manifest', () => {
+  const values = describeGenerationControls({ renderer: 'qwen4', thinking: { values: [false, 'medium'], default: 'medium' } });
+  expect(values.thinkingValues).toEqual([false, 'medium']);
+  expect(values.defaultThink).toBe('medium');
+  expect(values.advertisedThinkingLevels).toEqual(['medium']);
+  expect(describeGenerationControls(null).advertisedThinkingLevels).toEqual([]);
 });
 
 test('reads only the selected manifest and reports absence on transport failure', async () => {
