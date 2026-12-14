@@ -709,6 +709,7 @@ test('Family can supply more than nine short exchanges to direct speech and its 
   const followup = 'Et qu’est-ce qu’on disait à ce sujet ?';
   const next = await world.send(followup).expect(200);
   expect(done(next).tools.conversationRelay).toMatchObject({ role: 'relay', completed: true });
+  expect(world.state.inference.at(-1).format).toBeUndefined();
   expect(world.state.inference.at(-1).messages.slice(1)).toEqual([
     ...dialogue,
     { role: 'user', content: first },

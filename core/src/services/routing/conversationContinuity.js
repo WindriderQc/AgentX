@@ -51,7 +51,13 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
     try { policy = parse(readPolicy()); } catch {
       log.warn('Conversation continuity policy is invalid; strict routing retained'); return null;
     }
-    if (!policy || (!options.taskRoute && !policy.models.includes(request.model)) || !interactiveRequest(request)
+    // A trusted surface can supply the human dialogue separately from a
+    // structured decision made only by its primary. HTTP clients cannot
+    // set this option. Both paths still need an interactive final message.
+    const dialogue = options.relayRequest || request;
+    if (!policy || (!options.taskRoute && !policy.models.includes(request.model))
+      || !interactiveRequest(dialogue) || (dialogue !== request && (dialogue.mode !== request.mode
+        || !interactiveRequest({ ...request, format: dialogue.format })))
       || options.benchmarkClaims || options.codingCapacity || options.reportAuthority || options.reportEscalation
       || options.contentRetention === 'ephemeral' || request.exclusiveHost || options.exclusiveHost) return null;
     const signal = options.signal;
@@ -192,7 +198,7 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
           : options.speechLanguage === 'en' ? `The guardian is answering while Nestor is ${occupied ? 'busy' : 'unavailable'}.`
             : `Le gardien prend le relais. Nestor est ${occupied ? 'occupé' : 'indisponible'}.`].filter(Boolean).join(' ')
         : `Message automatique d’AgentX — Petit contretemps : Nestor passe en mode de secours local avec son gardien, avec un contexte récent réduit et sans outils d’action. ${status}`;
-      const reduced = reducedRequest(options.relayRequest || request, { ...policy, model: pin.model,
+      const reduced = reducedRequest(dialogue, { ...policy, model: pin.model,
         contextSize: Number(pin.contextSize), notice, status, presentation: options.relayPresentation, familyInstructions: options.familyInstructions,
         familyDialogue: options.familyHandoffOnly, relayTools: options.relayTools });
       if (!reduced) return statusResult(request, status, 'backup_context_unavailable', primaryRefusal);

@@ -50,7 +50,10 @@ function relayOptions(request, env, body, taskRequiresPrimary, usePrincipal = fa
       origin: request.relayOrigin, followUpTurnId: request.turnId }),
     ...(familyInstructions && { familyInstructions }),
     ...(usePrincipal && { relayHostKey: env.HOUSEHOLD_SPOKEN_RELAY_HOST }),
-    relayRequest: { ...body, messages: usePrincipal ? body.messages.slice(1) : [...(request.history || []), { role: 'user', content: request.text }] }
+    // Only the spoken principal chooses between speaking and consulting.
+    // Its guardian answers the dialogue in ordinary text.
+    relayRequest: usePrincipal ? { ...body, format: undefined, messages: body.messages.slice(1) }
+      : { ...body, messages: [...(request.history || []), { role: 'user', content: request.text }] }
   };
 }
 

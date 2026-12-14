@@ -164,6 +164,9 @@ Direct AgentX personal text and voice use their respective configured tasks.
 After a verified pre-dispatch refusal the local backup can answer with recent
 dialogue and the current question, without action tools. Explicit model
 selections, attachments and ephemeral sessions keep their own path.
+On the optional compact voice path the primary alone chooses whether to
+speak or consult. The guardian receives a plain dialogue without that
+decision schema. An unverified decision never starts a second inference.
 OpenCode retains its native journal and model binding. External engines can
 select the same [gateway contract](../core/integrations/runtime-bridges/README.md#interactive-clients)
 on interactive turns independently of the Household switch.
