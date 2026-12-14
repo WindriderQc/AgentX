@@ -282,26 +282,39 @@ describe('BenchmarkResult — format_gated field (sibling fix)', () => {
     });
 });
 
-describe('Fixed core v1 on the persisted library', () => {
+describe('Ranking and qualification suites on the persisted library', () => {
     const { getPrompts } = require('../../src/services/benchmark/init');
-    const { fixedCore, validatePromptSuite } = require('../../src/services/benchmark/fixedCore');
+    const { promptSuites, validatePromptSuite } = require('../../src/services/benchmark/promptSuites');
     const BenchmarkTemplate = require('../../models/BenchmarkTemplate');
 
     test('binds prompt IDs for this installation and verifies the exact grading contracts', async () => {
         await seedPrompts();
-        const { prompts, fixed_core: core } = await getPrompts();
-        expect(core).toMatchObject({ id: 'core-v1', count: 24, available: true, levels: [1, 2, 3, 4, 5] });
+        const { prompts, qualification_prompts: qualification, prompt_suites: suites, by_level: byLevel } = await getPrompts();
+        const [core, nestor] = suites;
+        expect(core).toMatchObject({ id: 'ranking-v1', count: 24, available: true, levels: [1, 2, 3, 4, 5] });
+        expect(nestor).toMatchObject({ id: 'nestor-v1', count: 10, available: true, levels: [3, 4, 5] });
+        expect(qualification.map(p => String(p._id)).sort()).toEqual([...nestor.prompt_ids].sort());
+        expect(Object.values(byLevel).flat().length).toBe(prompts.length);
+        expect([...prompts, ...Object.values(byLevel).flat()].some(p => nestor.prompt_ids.includes(String(p._id)))).toBe(false);
+        const fixedCore = docs => promptSuites(docs)[0];
         const ids = core.prompt_ids;
         expect(new Set(ids).size).toBe(24);
         const members = ids.map(id => prompts.find(p => String(p._id) === id));
-        expect(members.filter(p => p.reference_tests)).toHaveLength(6);
-        expect(members.filter(p => p.deterministic_scoring?.type)).toHaveLength(18);
+        expect(members.filter(p => p.reference_tests)).toHaveLength(2);
+        expect(members.filter(p => p.deterministic_scoring?.type)).toHaveLength(7);
+        const categories = new Set(members.map(p => p.category));
+        expect(categories.size).toBe(8);
+        for (const category of categories) {
+            const levels = members.filter(p => p.category === category).map(p => p.level);
+            expect(levels).toEqual([expect.any(Number), 4, 5]);
+            expect(levels[0]).toBeLessThan(4);
+        }
         const request = { prompt_suite: core.id, prompt_ids: ids, levels: core.levels };
         expect(new BenchmarkTemplate({ config: request }).toObject().config).toMatchObject(request);
         await expect(validatePromptSuite(request)).resolves.toBeUndefined();
         await expect(validatePromptSuite({ levels: [1] })).resolves.toBeUndefined();
         for (const change of [{ prompt_ids: ids.slice(1) }, { prompt_ids: [...ids].reverse() },
-            { levels: [1, 2] }, { depth_config: {} }, { prompt_suite: 'unknown' }]) {
+            { levels: [1, 2] }, { depth_config: {} }, { prompt_suite: 'unknown' }, { prompt_suite: 'core-v1' }, { prompt_suite: nestor.id }]) {
             await expect(validatePromptSuite({ ...request, ...change }, members)).rejects.toMatchObject({ code: 'BENCHMARK_PROMPT_SUITE' });
         }
         expect(fixedCore([...members].reverse())).toEqual(core);
@@ -310,11 +323,17 @@ describe('Fixed core v1 on the persisted library', () => {
         const altered = members.map(p => p.toObject());
         altered.find(p => p.reference_tests).reference_tests.cases.pop();
         expect(fixedCore(altered).available).toBe(false);
-        const target = members.find(p => p.deterministic_scoring?.strict);
-        target.deterministic_scoring.strict = false;
-        await expect(validatePromptSuite(request, members)).rejects.toMatchObject({ statusCode: 409 });
+        const qualificationRequest = { prompt_suite: nestor.id, levels: nestor.levels, prompt_ids: nestor.prompt_ids };
+        await expect(validatePromptSuite(qualificationRequest)).resolves.toBeUndefined();
+        const mixed = { prompt_ids: [ids[0], nestor.prompt_ids[0]] };
+        await expect(validatePromptSuite(mixed)).rejects.toMatchObject({ statusCode: 400 });
+        await expect(validatePromptSuite({ prompt_ids: ids.slice(0, 2) })).resolves.toBeUndefined();
+        qualification[0].deterministic_scoring.strict = false;
+        const changed = [...members, ...qualification];
+        expect(promptSuites(changed)[0]).toEqual(core);
+        await expect(validatePromptSuite(qualificationRequest, changed)).rejects.toMatchObject({ statusCode: 409 });
         await seedPrompts();
-        expect((await getPrompts()).fixed_core).toEqual(core);
+        expect((await getPrompts()).prompt_suites).toEqual(suites);
     });
 });
 

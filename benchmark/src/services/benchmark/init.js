@@ -8,6 +8,8 @@ const path = require('path');
 const logger = require('../../../config/logger');
 const BenchmarkPrompt = require('../../../models/BenchmarkPrompt');
 const BenchmarkBatch = require('../../../models/BenchmarkBatch');
+const { isQualificationPrompt } = require('../../../../shared/benchmarkQualification');
+const { promptSuites } = require('./promptSuites');
 const { validateCategoryParity } = require('./categoryParity');
 const { validateReferenceTests } = require('../scoring/referenceTests');
 
@@ -267,12 +269,15 @@ async function cleanupStaleBatches() {
  * Get all prompts grouped by level
  */
 async function getPrompts() {
-    const { prompts, byLevel } = await BenchmarkPrompt.getAllGroupedByLevel();
-
+    const { prompts: catalog } = await BenchmarkPrompt.getAllGroupedByLevel();
+    const prompts = catalog.filter(p => !isQualificationPrompt(p));
+    const byLevel = {};
+    for (const prompt of prompts) (byLevel[prompt.level] ??= []).push(prompt);
     return {
         prompts,
         by_level: byLevel,
-        fixed_core: require('./fixedCore').fixedCore(prompts),
+        qualification_prompts: catalog.filter(isQualificationPrompt),
+        prompt_suites: promptSuites(catalog),
         total: prompts.length
     };
 }

@@ -724,8 +724,8 @@ describe('Benchmark System - Integration Tests', () => {
         it('refuses stale fixed selections on both routes before any model preflight', async () => {
             await api.post('/api/benchmark/prompts/sync').expect(200);
             const { body } = await api.get('/api/benchmark/prompts').expect(200);
-            const suite = body.data.fixed_core;
-            expect(suite).toMatchObject({ id: 'core-v1', available: true, count: 24 });
+            const [suite, qualification] = body.data.prompt_suites;
+            expect(suite).toMatchObject({ id: 'ranking-v1', available: true, count: 24 });
             const request = {
                 host: 'http://localhost:11434', models: ['candidate'], levels: suite.levels,
                 prompt_suite: suite.id, prompt_ids: suite.prompt_ids.slice(1)
@@ -735,6 +735,14 @@ describe('Benchmark System - Integration Tests', () => {
                 const reply = await api.post('/api/benchmark/' + path).send(request);
                 expect(reply.status).toBe(409);
                 expect(reply.body.code).toBe('BENCHMARK_PROMPT_SUITE');
+                for (const selection of [
+                    { prompt_suite: 'core-v1' },
+                    { prompt_suite: null, prompt_ids: [suite.prompt_ids[0], qualification.prompt_ids[0]] }
+                ]) {
+                    const rejected = await api.post('/api/benchmark/' + path).send({ ...request, ...selection });
+                    expect(rejected.status).toBe(400);
+                    expect(rejected.body.code).toBe('BENCHMARK_PROMPT_SUITE');
+                }
             }
             expect(runPreflight).toHaveBeenCalledTimes(calls);
         });
@@ -946,8 +954,25 @@ describe('Benchmark System - Integration Tests', () => {
                 });
 
             expect(response.status).toBe(200);
-            const promptsAtLevels = await BenchmarkPrompt.countDocuments({ level: { $in: [1, 3] } });
+            const allAtLevels = await BenchmarkPrompt.countDocuments({ level: { $in: [1, 3] } });
+            const qualificationAtLevels = require('../../data/benchmark-prompts-focused.json')
+                .filter(p => [1, 3].includes(p.level)).length;
+            const promptsAtLevels = allAtLevels - qualificationAtLevels;
             expect(response.body.data.total_tests).toBe(2 * promptsAtLevels);
+        });
+
+        it.each([['ranking-v1', 24], ['nestor-v1', 10]])('freezes only the %s manifest at launch', async (id, count) => {
+            const { body } = await api.post('/api/benchmark/prompts/sync').expect(200);
+            const suite = body.data.prompt_suites.find(item => item.id === id);
+            const { body: launch } = await api.post('/api/benchmark/batch').send({
+                host: 'http://localhost:11434', models: ['ax/model-a'],
+                prompt_suite: id, levels: suite.levels, prompt_ids: suite.prompt_ids,
+                judge_config: { host: 'http://localhost:11434', model: 'judge-model' }
+            }).expect(200);
+            const batch = await BenchmarkBatch.findById(launch.data.batch_id).lean();
+            expect(batch.prompt_suite).toBe(id);
+            expect(batch.total_tests).toBe(count);
+            expect(batch.prompt_manifest.map(item => item.id)).toEqual(suite.prompt_ids);
         });
 
         it('should create a batch from exact prompt IDs when provided', async () => {

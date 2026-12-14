@@ -25,7 +25,7 @@ import {
 } from './batch-config-advanced.js';
 import { _buildMultiJudgeCard, _wireMultiJudgeCard } from './batch-config-multijudge.js';
 import { _wireSubmit } from './batch-config-launch.js';
-import { CORE_SUITE, SK_SUITE, buildSuiteSelect, resolveFixedCore } from './batch-config-suite.js';
+import { SK_SUITE, buildSuiteSelect, resolvePromptSuites, selectedPromptSuite } from './batch-config-suite.js';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -48,7 +48,7 @@ const LEVEL_LABELS = { 1: 'L1', 2: 'L2', 3: 'L3', 4: 'L4', 5: 'L5' };
 const LEVEL_COLORS = { 1: '#66bb6a', 2: '#a0d468', 3: '#f6bb42', 4: '#e9573f', 5: '#da4453' };
 
 let _promptCatalog = [];
-let _fixedCore = null;
+let _promptSuites = new Map();
 
 const DEPTH_PRESETS = {
     smoke:    { 1: 'single', 2: 'single', 3: 'off', 4: 'off', 5: 'off' },
@@ -74,10 +74,10 @@ let _harnessCatalogEnabled = false;
  * @param {Array}       opts.benchmarkedModels — base model names with successful benchmark history
  */
 export function renderBatchConfig(container, options) {
-    const { host = null, modelProfiles = [], benchmarkedModels = [], prompts = [], fixedCore = null, config = {}, judgeRoster = null, harnessTargets = [], harnessCatalogEnabled = false, harnessCatalogMeta = {}, lastBatch = null, onLaunch } = options;
+    const { host = null, modelProfiles = [], benchmarkedModels = [], prompts = [], qualificationPrompts = [], promptSuites = [], config = {}, judgeRoster = null, harnessTargets = [], harnessCatalogEnabled = false, harnessCatalogMeta = {}, lastBatch = null, onLaunch } = options;
     _lastBatch = lastBatch;
     _promptCatalog = Array.isArray(prompts) ? prompts : [];
-    _fixedCore = resolveFixedCore(fixedCore, _promptCatalog);
+    _promptSuites = resolvePromptSuites(promptSuites, _promptCatalog, qualificationPrompts);
     _currentHost = host;
     _modelProfiles = modelProfiles;
     _benchmarkedModelSet = new Set((benchmarkedModels || []).map(normModel).filter(Boolean));
@@ -93,7 +93,9 @@ export function renderBatchConfig(container, options) {
     const selector = container.querySelector('#bv2-prompt-suite');
     const depthControls = container.querySelector('#bv2-custom-prompt-controls');
     const updateSuite = () => {
-        depthControls.disabled = depthControls.hidden = selector.value === CORE_SUITE;
+        const suite = _selectedSuite(container);
+        depthControls.disabled = depthControls.hidden = Boolean(suite);
+        container.querySelector('#bv2-prompt-suite-status').textContent = suite?.error || '';
     };
     updateSuite();
     selector.addEventListener('change', () => {
@@ -138,8 +140,11 @@ export function renderBatchConfig(container, options) {
     }
 
     _updateModelSelectionBasket(container);
-    wireContextBudget(container, () => _selectedCore(container)?.prompts ?? _promptCatalog,
-        () => _selectedCore(container) ? DEFAULT_LEVEL_DEPTH : _readLevelDepth(container),
+    wireContextBudget(container, () => _selectedSuite(container)?.prompts ?? _promptCatalog,
+        () => {
+            const suite = _selectedSuite(container);
+            return suite ? Object.fromEntries(LEVELS.map(level => [level, suite.levels.includes(level) ? 'full' : 'off'])) : _readLevelDepth(container);
+        },
         () => _readAdvancedSettings(container));
 }
 
@@ -279,7 +284,7 @@ function _buildForm(host, config, judgeRoster, onlineHosts, harnessTargets = [],
 
       <!-- Level depth -->
       <div class="bf-field">
-        ${buildSuiteSelect(_fixedCore, load(SK_SUITE) === CORE_SUITE)}
+        ${buildSuiteSelect(_promptSuites, load(SK_SUITE))}
         <fieldset id="bv2-custom-prompt-controls" style="border:0;padding:0;margin:0;min-width:0">
           ${buildQuickComparison()}
           <details class="bf-custom-depth">
@@ -519,8 +524,8 @@ function _updateModelSelectionBasket(container) {
 
 // ── Level depth (off / single / light / full per level) ───────────────────────
 
-function _selectedCore(container) {
-    return container.querySelector('#bv2-prompt-suite')?.value === CORE_SUITE ? _fixedCore : null;
+function _selectedSuite(container) {
+    return selectedPromptSuite(_promptSuites, container.querySelector('#bv2-prompt-suite')?.value);
 }
 
 function _levelCounts(level) {
@@ -623,11 +628,18 @@ function _wireDepthPersist(container) {
             const key = btn.dataset.dpreset;
             let presetCfg;
             if (key === 'lastbatch') {
-                if (_lastBatch?.prompt_suite === CORE_SUITE) {
-                    const suite = container.querySelector('#bv2-prompt-suite');
+                if (_lastBatch?.prompt_suite && _lastBatch.prompt_suite !== 'custom') {
+                    const selector = container.querySelector('#bv2-prompt-suite');
+                    const id = _lastBatch.prompt_suite;
+                    if (!Array.from(selector.options).some(option => option.value === id)) {
+                        const previous = selectedPromptSuite(_promptSuites, id);
+                        const option = new Option(`${previous.label} (unavailable)`, id);
+                        option.disabled = true;
+                        selector.add(option);
+                    }
                     _applyLastBatchAdvancedSettings(container, _lastBatch);
-                    suite.value = CORE_SUITE;
-                    suite.dispatchEvent(new Event('change', { bubbles: true }));
+                    selector.value = id;
+                    selector.dispatchEvent(new Event('change', { bubbles: true }));
                     return;
                 }
                 if (!_lastBatch?.depth_config) return;
@@ -807,7 +819,7 @@ function _wirePersistenceUI(container, rerender) {
                 const text = await file.text();
                 const data = JSON.parse(text);
                 if (data.version !== 1) throw new Error('Unsupported config version');
-                if (!['custom', CORE_SUITE].includes(data.promptSuite ?? 'custom')) throw new Error('Unknown prompt suite');
+                if (data.promptSuite != null && typeof data.promptSuite !== 'string') throw new Error('Invalid prompt suite');
                 if (data.execHost) save(SK_HOST, data.execHost);
                 if (data.selectedModels) save(SK_MODELS, JSON.stringify(data.selectedModels));
                 if (data.judgeConfig) save(SK_JUDGE, JSON.stringify(data.judgeConfig));
@@ -829,17 +841,17 @@ function _wirePersistenceUI(container, rerender) {
             const name = prompt('Template name:');
             if (!name || !name.trim()) return;
             try {
-                const core = _selectedCore(container);
-                if (core && !core.available) { showToast(core.error, 'error'); return; }
+                const suite = _selectedSuite(container);
+                if (suite && !suite.available) { showToast(suite.error, 'error'); return; }
                 const config = {
                     host: load(SK_HOST) || '',
                     models: loadArr(SK_MODELS),
-                    levels: core ? core.levels : loadObj(SK_DEPTH)
+                    levels: suite ? suite.levels : loadObj(SK_DEPTH)
                         ? Object.entries(loadObj(SK_DEPTH)).filter(([, v]) => v !== 'off').map(([k]) => Number(k))
                         : LEVELS,
                     judge_config: loadObj(SK_JUDGE) || {},
                     execution_config: { ...(loadObj(SK_ADVANCED) || {}), think: load(SK_THINK) || 'best_qualified' },
-                    ...(core ? { prompt_suite: core.id, prompt_ids: core.prompt_ids } : { depth_config: loadObj(SK_DEPTH) || null }),
+                    ...(suite ? { prompt_suite: suite.id, prompt_ids: suite.prompt_ids } : { depth_config: loadObj(SK_DEPTH) || null }),
                     execution_mode: loadObj(SK_ADVANCED)?.execution_mode || 'latency'
                 };
                 await saveTemplate({ name: name.trim(), config });
@@ -887,7 +899,6 @@ function _wirePersistenceUI(container, rerender) {
                         const tpl = templates.find(t => t._id === pickBtn.dataset.id);
                         if (!tpl) return;
                         const c = tpl.config || {};
-                        if (c.prompt_suite && c.prompt_suite !== CORE_SUITE) { showToast('Unknown prompt suite', 'error'); return; }
                         save(SK_SUITE, c.prompt_suite || 'custom');
                         if (c.host) save(SK_HOST, c.host);
                         if (c.models?.length) save(SK_MODELS, JSON.stringify(c.models));
@@ -942,4 +953,4 @@ function _saveSelectedModels(container) {
 function _isOnline(h)   { return h.available === true || h.status === 'online' || h.online === true; }
 
 // Form state and depth helpers read by batch-config-launch.js inside its functions.
-export { _currentHost, _selectedCore, _deriveLevels, _estimateCount, _harnessTargetMap, _readLevelDepth, LEVELS };
+export { _currentHost, _selectedSuite, _deriveLevels, _estimateCount, _harnessTargetMap, _readLevelDepth, LEVELS };
