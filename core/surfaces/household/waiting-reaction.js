@@ -53,14 +53,14 @@ function contextNote(text, language) {
 
 function createWaitingReactions({
   catalog = defaultCatalog, embed = embedForReaction, model = embeddingModel, now = Date.now,
-  deadlineMs = DEADLINE_MS, minWords = MIN_WORDS, quietMs = QUIET_MS, retryMs = BUILD_RETRY_MS, logger = null
+  deadlineMs = DEADLINE_MS, minWords = MIN_WORDS, quietMs = QUIET_MS, retryMs = BUILD_RETRY_MS, autoRetries = 10, logger = null
 } = {}) {
   const categories = catalog.categories.map(category => ({
     id: category.id, examples: category.examples.slice(), reactions: category.reactions || null
   }));
   const thresholds = { score: Number(catalog.thresholds?.score) || 0, margin: Number(catalog.thresholds?.margin) || 0 };
   const fingerprint = createHash('sha256').update(JSON.stringify(categories.map(c => [c.id, c.examples]))).digest('hex').slice(0, 16);
-  let index = null, building = null, failedAt = null;
+  let index = null, building = null, failedAt = null, retries = 0, retryTimer = null;
   const sessions = new Map(); // sessionId -> { at, turns: { [category]: count }, last }
 
   // Vectors of one model and one catalogue only; a changed pin rebuilds them.
@@ -78,11 +78,18 @@ function createWaitingReactions({
         }
       }
       index = { model: wanted, rows };
-      failedAt = null;
+      failedAt = null; retries = 0;
       return true;
     })().catch(error => {
       failedAt = now();
       logger?.warn?.('Waiting reactions: example vectors unavailable', { error: error.message });
+      // Core asks for the vectors while it starts, before its own embeddings route
+      // answers. Ask again by itself a few times, so the first turn finds them.
+      if (retries < autoRetries && !retryTimer) {
+        retries += 1;
+        retryTimer = setTimeout(() => { retryTimer = null; void prepare(); }, retryMs);
+        retryTimer.unref?.();
+      }
       return false;
     }).finally(() => { if (building === job) building = null; });
     building = job;
