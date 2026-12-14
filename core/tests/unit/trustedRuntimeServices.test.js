@@ -71,6 +71,40 @@ async function drain(stream) {
 }
 
 describe('trusted runtime services', () => {
+  test('a resident conversation pin after an embedder reaches native admission with its own load options', async () => {
+    const { createConversationContinuity } = require('../../src/services/routing/conversationContinuity');
+    const main = 'http://127.0.0.1:11434', backup = 'http://127.0.0.2:11434';
+    const pins = Object.freeze([{ model: 'synthetic-embed', contextSize: 0 },
+      { model: 'model-b', contextSize: 8192, keepAlive: -1, numThread: 6 }]);
+    const deps = inferenceDeps({ resolveHostKey: host => host === main ? 'primary' : 'backup' });
+    deps.hostPreferenceService.getByHost.mockImplementation(async host => ({
+      pinnedModels: host === main ? [{ model: 'model-a', contextSize: 32768 }] : pins
+    }));
+    deps.assertHostAvailableForConsumer.mockRejectedValueOnce(Object.assign(Error('reserved'), { code: 'BENCHMARK_CLAIM_ACTIVE' }));
+    deps.fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ models: [
+      { name: pins[0].model, context_length: 2048 }, { name: pins[1].model, context_length: 8192 }
+    ] }) }).mockResolvedValueOnce(response({ body: { model: 'model-b', message: { role: 'assistant', content: 'OK' }, done: true } }));
+    const conversation = createConversationContinuity({ deps, readWork: async () => null,
+      execute: (input, options) => executeRoutedInference(deps, input, options),
+      readPolicy: () => JSON.stringify({ hosts: ['backup'] }),
+      readSnapshot: async () => ({ hosts: { primary: main, backup },
+        tasks: { daily_operator: { model: 'model-a', hostUrl: main, hostKey: 'primary', contextSize: 32768, pinAligned: true } } })
+    });
+    const result = await conversation({ mode: 'chat', model: 'agentx-primary', messages: [{ role: 'user', content: 'Bonjour' }] });
+    expect(result.metadata.conversationContinuity).toMatchObject({ state: 'backup', hostKey: 'backup', model: 'model-b' });
+    expect(deps.fetch.mock.calls.map(([url]) => url)).toEqual([backup + '/api/ps', backup + '/api/chat']);
+    const payload = JSON.parse(deps.fetch.mock.calls[1][1].body);
+    expect(payload).toMatchObject({ model: 'model-b', keep_alive: -1, options: { num_ctx: 8192, num_thread: 6 } });
+    expect(deps.beginInferenceAdmission).toHaveBeenCalledTimes(1);
+    expect(deps.beginInferenceAdmission).toHaveBeenCalledWith(expect.objectContaining({
+      host: backup, model: 'model-b', runtimeOptions: payload.options, keepAlive: -1
+    }));
+    const admission = await deps.beginInferenceAdmission.mock.results[0].value;
+    expect(admission.markDispatched).toHaveBeenCalledTimes(1);
+    expect(admission.complete).toHaveBeenCalledTimes(1);
+    expect(deps.hostPreferenceService.prepareExclusiveModel).not.toHaveBeenCalled();
+  });
+
   test('selects whole history after reserving the pinned context for current sources, tools and output', async () => {
     const { estimateInputTokens } = require('../../src/services/inferenceContractService');
     const required = [{ role: 'system', content: 'Family policy' }, { role: 'user', content: 'Current source material' }];

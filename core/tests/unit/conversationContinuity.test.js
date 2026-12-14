@@ -110,6 +110,15 @@ describe('local conversation continuity', () => {
     expect((await w.service(request())).body.model).toBe('primary');
   });
 
+  it('never treats an embedding-only pin with a positive context as a conversation backup', async () => {
+    const w = world();
+    w.deps.hostPreferenceService.getByHost.mockResolvedValue({ pinnedModels: [{ model: 'synthetic-embedding', contextSize: 8192 }] });
+    expect((await w.service(request())).metadata.conversationContinuity.state).toBe('status_only');
+    expect(w.deps.assertHostAvailableForConsumer).not.toHaveBeenCalled();
+    expect(w.deps.fetch).not.toHaveBeenCalled();
+    expect(w.run).toHaveBeenCalledTimes(1);
+  });
+
   it('skips claimed, nonresident and context-mismatched backup pins without loading anything', async () => {
     const w = world();
     w.deps.assertHostAvailableForConsumer.mockRejectedValueOnce(busy());

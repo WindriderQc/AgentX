@@ -1,6 +1,7 @@
 'use strict';
 
 const { localUrl } = require('../images/config');
+const { getPinnedEntries, isEmbeddingModelName } = require('../hostPinPrimitives');
 const { hostUrlKey } = require('../../../../shared/ollamaHostConfig');
 const { resolvePrincipalAlias, PRINCIPAL_MODEL_ALIAS } = require('./principalAlias');
 const { reducedRequest, decorate, statusResult } = require('./conversationContinuityContext');
@@ -180,7 +181,9 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
       let pref, pin;
       try {
         pref = await boundedRead(() => deps.hostPreferenceService.getByHost(hostUrl), 1500, signal);
-        pin = pref?.pinnedModels?.[0];
+        // Embedding pins can precede the conversation pin on a shared host.
+        // Preserve pin order and require residency of that exact first chat pin.
+        pin = getPinnedEntries(pref).find(entry => !isEmbeddingModelName(entry.model));
         if (!pin?.model || remoteModel(pin.model) || !(pin.contextSize > 0)) continue;
         await deps.assertHostAvailableForConsumer(hostUrl, { model: pin.model,
           callerDetail: 'conversation-continuity', path: 'conversation-continuity' });
