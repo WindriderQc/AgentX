@@ -165,6 +165,19 @@
       "secret": false,
       "description": "Île tab: JSON list of the terrains Lancer offers, each {id, label, live?}: id is the runner's world directory, live the origin of a world service's stream (e.g. https://host:18794) for a terrain that runs on its own, watched through AGENTX_ISLAND_GRAPHYSX_URL. Unset: the single terrain mesa-island."
     },
+    "AGENTX_ISOLATED_BOOT": {
+      "services": [
+        "benchmark",
+        "core",
+        "data",
+        "rag"
+      ],
+      "forwarded": false,
+      "default": null,
+      "category": "other",
+      "secret": false,
+      "description": "1 suppresses startup workers in isolated recovery exercises. Requires a loopback-only network and disposable databases. Unset or 0 runs normal startup."
+    },
     "AGENTX_LLM_GATEWAY_CLIENTS": {
       "services": [
         "core"
