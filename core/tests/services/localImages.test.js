@@ -52,6 +52,23 @@ describe('durable local image operations', () => {
     expect(client.submit).toHaveBeenCalledTimes(1);
     await expect(service.accept({ ...body, prompt: 'A mountain' })).rejects.toMatchObject({ statusCode: 409 });
   });
+  test('a pre-fix completed request replays its original operation without another worker call', async () => {
+    const policy = require('../../public/js/image-text-policy');
+    const body = { actionKey: 'historical-instruction-envelope', prompt: 'A glass sphere', seed: 42,
+      constraints: { version: 1, items: [{ id: 'sphere', kind: 'required-element', text: 'One sphere' }] },
+      textPolicy: { version: 1, enabled: true, strategy: 'single-pass', labels: [{ id: 'title', text: 'SPHERE', placement: 'above the sphere' }] } };
+    const prepared = service.validate(body, loadConfig());
+    const historical = policy.identityPrompt(body.prompt, body.constraints, body.textPolicy);
+    const id = require('node:crypto').randomUUID();
+    await ImageOperation.create({ _id: id, actionKey: body.actionKey, requestHash: prepared.requestHash,
+      state: 'completed', runtimeRestored: true, profile: prepared.profile, request: { ...prepared.request, prompt: historical } });
+    expect(historical).toContain('CONTRAINTES EXPLICITES');
+    expect(prepared.request.prompt).not.toContain('CONTRAINTES EXPLICITES');
+    expect(await service.accept(body)).toMatchObject({ id, state: 'completed' });
+    expect(client.ready).not.toHaveBeenCalled(); expect(client.submit).not.toHaveBeenCalled(); expect(reserve).not.toHaveBeenCalled();
+    await expect(service.accept({ ...body, seed: 43 })).rejects.toMatchObject({ statusCode: 409 });
+    expect((await ImageOperation.findById(id).select('+request').lean()).request.prompt).toBe(historical);
+  });
   test('Nestor requests a preview stream only on the admitted job and an interrupted stream still delivers the verified PNG', async () => {
     const conversation = { surface: 'household', sessionId: 'synthetic-personal', packId: 'personal_operator', scopeId: 'personal' };
     client.json.mockResolvedValue({ devices: [{ vram_total: 12e9, vram_free: 11e9 }], previews: { contract: 'agentx.image-previews/v1' } });

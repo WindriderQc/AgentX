@@ -70,7 +70,7 @@
     var policy = validate(requested), plan = validatePlan(value, policy, protectedItems);
     return plan ? { version: 1, enabled: true, strategy: plan.strategy, labels: plan.labels } : policy;
   }
-  function letteringBlock(policy, items) {
+  function legacyLetteringBlock(policy, items) {
     var lines;
     if (!policy.enabled) lines = ['Aucun texte dans l’image : aucune lettre, aucun chiffre, aucune étiquette, aucun logo contenant du texte. Utiliser des objets et pictogrammes pour expliquer la scène.', 'Les marges restent sans légendes ni traits d’annotation. Les papiers, panneaux et écrans sont unis ou portent des pictogrammes sans écriture.'];
     else {
@@ -78,6 +78,15 @@
       else lines = ['Première passe : illustration sans aucun texte, lettre ou chiffre. Les libellés seront ajoutés ensuite en calques typographiques.', 'Réserver des surfaces vides, sobres, contrastées et assez larges pour les libellés. Préférer des cartouches horizontaux vus de face, près des zones concernées, sans masquer les objets.', 'Les marges restent sans légendes ni traits d’annotation. Les panneaux, papiers et écrans restent vierges ou pictographiques.'].concat(items.map(function (item, index) { return '- Surface vierge ' + (index + 1) + ' : ' + (item.placement || 'près de la zone correspondante décrite dans le brief') + '.'; }));
     }
     return 'GESTION DES TEXTES DANS L’IMAGE\n' + lines.join('\n') + '\nFIN DE LA GESTION DES TEXTES';
+  }
+  function letteringBlock(policy, items) {
+    if (!policy.enabled) return 'Aucun texte dans l’image : aucune lettre, aucun chiffre, aucune étiquette, aucun logo contenant du texte. Utiliser des objets et pictogrammes pour expliquer la scène. Les marges, papiers, panneaux et écrans restent sans écriture.';
+    if (policy.strategy === 'single-pass') return 'Les seules inscriptions visibles sont ' + items.map(function (item) {
+      return '«' + item.text + '»' + (item.placement ? ' (' + item.placement + ')' : '');
+    }).join(' ; ') + '. Aucune autre phrase ni légende. Les règles de composition ne sont jamais imprimées.';
+    return 'Illustration sans aucune lettre ni chiffre, même si la description mentionne des titres. Tous les textes seront posés ensuite en calques. Réserver des surfaces vides sobres, contrastées et assez larges, sans masquer les objets. Marges, panneaux, papiers et écrans sans écriture. ' + items.map(function (item) {
+      return 'Cartouche vierge ' + (item.placement || 'près de la zone correspondante décrite dans le brief') + '.';
+    }).join(' ');
   }
   function block(value, protectedItems) {
     var policy = validate(value);
@@ -87,9 +96,11 @@
     if (policy.enabled && !items.length) fail('Enter the exact text, or ask Hermes to propose it.');
     return letteringBlock(policy, items);
   }
-  function suffix(protectedItems, policy, labels) {
+  function suffix(protectedItems, policy, labels, legacy) {
     var active = policy?.enabled && policy.strategy === 'two-pass' && protectedItems ? { version: 1, items: protectedItems.items.filter(function (item) { return item.kind !== 'exact-text'; }) } : protectedItems;
-    return [constraints.block(active), policy ? letteringBlock(policy, labels) : ''].filter(Boolean).join('\n\n');
+    // Exact-text constraints are already present in the single-pass label list.
+    if (!legacy && policy?.enabled && active) active = { version: 1, items: active.items.filter(function (item) { return item.kind !== 'exact-text'; }) };
+    return [(legacy ? constraints.block : constraints.renderBlock)(active), policy ? (legacy ? legacyLetteringBlock : letteringBlock)(policy, labels) : ''].filter(Boolean).join('\n\n');
   }
   function planningBudget(protectedItems, value) {
     var policy = validate(value), items = constraints.validate(protectedItems), labels = known(policy, items);
@@ -105,8 +116,24 @@
     var policy = validate(value), items = constraints.validate(protectedItems), labels = known(policy, items);
     var text = constraints.visual(prompt, items);
     if (!policy || (policy.enabled && (policy.strategy === 'auto' || !labels.length))) return text;
-    var tail = suffix(items, policy, labels), original = prompt.trim();
-    return tail && original.endsWith('\n\n' + tail) ? original.slice(0, -tail.length - 2).trim() : text;
+    var original = prompt.trim();
+    for (var tail of [suffix(items, policy, labels), suffix(items, policy, labels, true)]) {
+      if (tail && original.endsWith('\n\n' + tail)) return original.slice(0, -tail.length - 2).trim();
+    }
+    return text;
+  }
+  // The legacy envelope remains the identity serialization for accepted requests.
+  // It is not a renderer entry point and must not apply the new render budget.
+  function identityPrompt(prompt, protectedItems, value) {
+    if (value === undefined) return constraints.identityPrompt(prompt, protectedItems);
+    var policy = validate(value), items = constraints.validate(protectedItems), labels = known(policy, items);
+    var tail = suffix(items, policy, labels, true);
+    return visual(prompt, items, policy) + (tail ? '\n\n' + tail : '');
+  }
+  function matchesSavedPrompt(rendered, description, protectedItems, value) {
+    if (typeof rendered !== 'string' || rendered.length > constraints.MAX_PROMPT) return false;
+    var current = inspect(description, protectedItems, value);
+    return !current.needsPlan && (rendered === current.prompt || rendered === identityPrompt(description, protectedItems, value));
   }
   function inspect(prompt, protectedItems, value) {
     var policy = validate(value), items = constraints.validate(protectedItems), description = visual(prompt, items, policy), labels = known(policy, items);
@@ -124,5 +151,6 @@
     if (result.renderUnits > constraints.MAX_PROMPT) fail('Final render: ' + result.renderUnits + ' / 8,000 characters, including ' + result.overheadUnits + ' of instructions. Shorten the description to at most ' + result.maxVisualUnits + ' characters or refine the brief with Hermes.');
     return result.prompt;
   }
-  return { MAX_LABELS: MAX_LABELS, STRATEGIES: Object.freeze(STRATEGIES), validate: validate, known: known, validatePlan: validatePlan, applyPlan: applyPlan, block: block, visual: visual, inspect: inspect, planningBudget: planningBudget, compose: compose };
+  return { MAX_LABELS: MAX_LABELS, STRATEGIES: Object.freeze(STRATEGIES), validate: validate, known: known, validatePlan: validatePlan, applyPlan: applyPlan, block: block, visual: visual, inspect: inspect, planningBudget: planningBudget, compose: compose,
+    identityPrompt: identityPrompt, matchesSavedPrompt: matchesSavedPrompt };
 });
