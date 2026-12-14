@@ -69,13 +69,15 @@ function createConversationExecutor({ agentClient, inference, routing, consumerC
   const hermes = hermesClient || createHermesTransport({ env,
     recordUsage: recordRuntimeUsage || (receipt => require('../../src/services/runtimeUsageService').ingestRuntimeUsage(receipt)),
     archive: conversations ? async (session, state) => {
-    if (state.receipt?.partial === true || state.receipt?.completed === false
-        || typeof state.receipt?.output !== 'string' || !state.receipt.output.trim()) throw new Error('The original Hermes result is not fully verified. Native reconciliation is required.');
+    const unsuccessful = ['failed', 'cancelled', 'interrupted'].includes(state.receipt?.status);
+    if (!unsuccessful && (state.receipt?.partial === true || state.receipt?.completed === false
+        || typeof state.receipt?.output !== 'string' || !state.receipt.output.trim())) throw new Error('The original Hermes result is not fully verified. Native reconciliation is required.');
     const scope = { sessionId: session.sessionId, packId: session.packId, scopeId: session.scopeId };
     const previous = await conversations.getTurn({ ...scope, 'toolEvidence.runId': state.runId })
       || (state.turnId ? await conversations.getTurn({ ...scope, traceId: state.turnId }) : null);
     if ((previous?.toolEvidence?.runId && previous.toolEvidence.runId !== state.runId)
-        || (previous?.outcome === 'pending' && (previous.traceId !== state.turnId || previous.inputText !== state.requestText))) {
+        || (previous?.outcome === 'pending' && (previous.traceId !== state.turnId || previous.inputText !== state.requestText
+          || !state.runId || state.receipt.run_id !== state.runId || state.sessionKey !== 'agentx:personal:' + session.sessionId))) {
       throw new Error('The native receipt does not match its canonical request.');
     }
     // A native completion describes the run. A settled Household turn owns
@@ -83,6 +85,16 @@ function createConversationExecutor({ agentClient, inference, routing, consumerC
     if (previous?.outcome && !['pending', 'not_recorded'].includes(previous.outcome)) return { state: previous.outcome };
     const sessionKey = state.sessionKey || previous?.toolEvidence?.sessionKey;
     const identity = { authority: 'hermes', runId: state.runId, ...(sessionKey && { sessionKey }) };
+    const receipts = state.toolReceipts || previous?.toolEvidence?.receipts || [];
+    // Core may have exited before the live handler settled its accepted slot.
+    // Preserve the exact native failure without exposing private diagnostics.
+    if (unsuccessful) {
+      if (previous?.outcome !== 'pending') return { state: state.receipt.status };
+      const outcome = state.receipt.status === 'cancelled' ? 'cancelled' : 'failed';
+      const saved = await conversations.settleTurn({ ...scope, traceId: state.turnId, replyText: '', outcome,
+        toolEvidence: { ...identity, status: 'failed', error: 'HERMES_RUN_' + state.receipt.status.toUpperCase(), receipts, recovered: true } });
+      return { state: saved.outcome };
+    }
     if (state.deliveryError) {
       if (previous?.outcome === 'pending') {
         const saved = await conversations.settleTurn({ ...scope, traceId: state.turnId, replyText: '', outcome: 'failed',
@@ -98,7 +110,6 @@ function createConversationExecutor({ agentClient, inference, routing, consumerC
       pageTarget: target?.force ? fallbackPage : null });
     channels.push(state.receipt.output || '');
     const parsed = channels.end({ fallbackPage }), replyText = presentation.plainReply(parsed.say);
-    const receipts = state.toolReceipts || previous?.toolEvidence?.receipts || [];
     const recovered = { replyText, written: parsed.written, display: presentation.storedDisplay(parsed.display), outcome: 'completed',
       model: state.receipt.runtime?.model || '', routingSource: 'hermes/nestor', routeTier: 'agent',
       usage: state.receipt.usage, modelProvider: state.receipt.runtime?.provider,
