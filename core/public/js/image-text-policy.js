@@ -96,11 +96,14 @@
     if (policy.enabled && !items.length) fail('Enter the exact text, or ask Hermes to propose it.');
     return letteringBlock(policy, items);
   }
-  function suffix(protectedItems, policy, labels, legacy) {
+  function sceneRules(protectedItems, policy, legacy) {
     var active = policy?.enabled && policy.strategy === 'two-pass' && protectedItems ? { version: 1, items: protectedItems.items.filter(function (item) { return item.kind !== 'exact-text'; }) } : protectedItems;
     // Exact-text constraints are already present in the single-pass label list.
     if (!legacy && policy?.enabled && active) active = { version: 1, items: active.items.filter(function (item) { return item.kind !== 'exact-text'; }) };
-    return [(legacy ? constraints.block : constraints.renderBlock)(active), policy ? (legacy ? legacyLetteringBlock : letteringBlock)(policy, labels) : ''].filter(Boolean).join('\n\n');
+    return (legacy ? constraints.block : constraints.renderBlock)(active);
+  }
+  function suffix(protectedItems, policy, labels, legacy) {
+    return [sceneRules(protectedItems, policy, legacy), policy ? (legacy ? legacyLetteringBlock : letteringBlock)(policy, labels) : ''].filter(Boolean).join('\n\n');
   }
   function planningBudget(protectedItems, value) {
     var policy = validate(value), items = constraints.validate(protectedItems), labels = known(policy, items);
@@ -117,6 +120,12 @@
     var text = constraints.visual(prompt, items);
     if (!policy || (policy.enabled && (policy.strategy === 'auto' || !labels.length))) return text;
     var original = prompt.trim();
+    var lead = letteringBlock(policy, labels), rules = sceneRules(items, policy);
+    if (original.startsWith(lead + '\n\n')) {
+      var body = original.slice(lead.length + 2);
+      if (!rules) return body.trim();
+      if (body.endsWith('\n\n' + rules)) return body.slice(0, -rules.length - 2).trim();
+    }
     for (var tail of [suffix(items, policy, labels), suffix(items, policy, labels, true)]) {
       if (tail && original.endsWith('\n\n' + tail)) return original.slice(0, -tail.length - 2).trim();
     }
@@ -133,14 +142,20 @@
   function matchesSavedPrompt(rendered, description, protectedItems, value) {
     if (typeof rendered !== 'string' || rendered.length > constraints.MAX_PROMPT) return false;
     var current = inspect(description, protectedItems, value);
-    return !current.needsPlan && (rendered === current.prompt || rendered === identityPrompt(description, protectedItems, value));
+    if (current.needsPlan) return false;
+    var policy = validate(value), items = constraints.validate(protectedItems), labels = known(policy, items);
+    var tail = suffix(items, policy, labels), previous = visual(description, items, policy) + (tail ? '\n\n' + tail : '');
+    return rendered === current.prompt || rendered === previous || rendered === identityPrompt(description, protectedItems, value);
   }
   function inspect(prompt, protectedItems, value) {
     var policy = validate(value), items = constraints.validate(protectedItems), description = visual(prompt, items, policy), labels = known(policy, items);
     var needsPlan = !!policy?.enabled && (policy.strategy === 'auto' || !labels.length);
     if (needsPlan) return { needsPlan: true, prompt: null, renderUnits: null, visualUnits: description.length, overheadUnits: null, maxVisualUnits: null, remainingUnits: null };
     var tail = suffix(items, policy, labels), overhead = tail ? tail.length + 2 : 0;
-    var composed = description + (tail ? '\n\n' + tail : '');
+    // Establish lettering mode before a dense visual description can request titles.
+    // Reordering keeps the exact instruction budget of the previous format.
+    var lead = policy ? letteringBlock(policy, labels) : '', rules = sceneRules(items, policy);
+    var composed = (lead ? lead + '\n\n' : '') + description + (rules ? '\n\n' + rules : '');
     return { needsPlan: false, prompt: composed, renderUnits: composed.length, visualUnits: description.length, overheadUnits: overhead,
       maxVisualUnits: Math.max(0, constraints.MAX_PROMPT - overhead), remainingUnits: constraints.MAX_PROMPT - composed.length };
   }

@@ -256,7 +256,8 @@ async function open(page, id) { const selector = ['seed-settings', 'brief-plan-i
     await page.locator('#image-prompt').fill('v'.repeat(7987));
     assert.equal(await page.locator('#image-create').isDisabled(), true);
     const completePrompt = await page.locator('#image-render-prompt').textContent();
-    assert.equal(completePrompt.startsWith('v'.repeat(7987)), true);
+    assert.equal(completePrompt.startsWith('Aucun texte'), true);
+    assert.equal(completePrompt.endsWith('v'.repeat(7987)), true);
     assert.equal(completePrompt.length > 8000, true);
     assert.match(await page.locator('#image-brief-counter').textContent(), /final render: 8,?\d{3}/);
     assert.match(await page.locator('#image-brief-counter').textContent(), /Added instructions.*room for the description/);
