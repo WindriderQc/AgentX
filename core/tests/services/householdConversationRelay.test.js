@@ -44,6 +44,7 @@ async function fixture(backend = 'hermes', enabled = true, { richFamilyPresentat
         state.releases.push(resolve); options.signal?.addEventListener('abort', resolve, { once: true });
       });
       options.signal?.throwIfAborted();
+      if (state.streamedText) yield Buffer.from('data: ' + JSON.stringify({ event: 'message.delta', run_id: id, delta: state.streamedText }) + '\n\n');
       run.done = true;
       yield Buffer.from('data: ' + JSON.stringify({ event: run.cancelled ? 'run.cancelled' : 'run.completed', run_id: id }) + '\n\n');
     })() };
@@ -121,9 +122,11 @@ async function fixture(backend = 'hermes', enabled = true, { richFamilyPresentat
   const app = express(); app.use(express.json());
   app.post('/sessions/:sessionId/turns/text', (req, res) => handler(req, res, pack.childSafe ? 'child' : 'private',
     pack.childSafe ? { browser: true, packId: pack.id, modeId: pack.defaultMode, scopeId: pack.defaultScopeId } : null));
-  require('../../surfaces/household/browser-session-controls').createBrowserSessionControls({ personas: app, conversations,
+  const mountControls = require('../../surfaces/household/browser-session-controls').createBrowserSessionControls({ personas: app, conversations,
     activePersonaTurns, envelope, fail, cleanText: value => String(value || ''), validClientTurnId: () => true, memberWork,
-    reconcileConversation: execute.reconcile })('', pack.id, pack.defaultScopeId);
+    reconcileConversation: execute.reconcile });
+  mountControls('', pack.id, pack.defaultScopeId);
+  if (!pack.childSafe) mountControls('/private', pack.id, pack.defaultScopeId);
   const send = (text, id = randomUUID(), channel = 'voice', stream = true) => request(app).post(`/sessions/${session.sessionId}/turns/text`).send({ text, turnId: id, channel, stream });
   return { ...state, state, session, app, send, execute, local, env, activePersonaTurns, memberWork, release: () => { state.held = false; state.releases.forEach(resolve => resolve()); } };
 }
@@ -421,6 +424,66 @@ test('Family deterministic danger protection still precedes primary and guardian
   expect(world.state.runs).toHaveLength(0);
 });
 
+test.each([true, false])('a divergent Hermes reply stays failed after return and history reads (reconnect first: %s)', async reconnectFirst => {
+  world = await fixture();
+  world.release();
+  const id = randomUUID(), url = '/private/sessions/' + world.session.sessionId + '/history';
+  const question = 'Raconte une histoire.';
+  world.state.streamedText = 'Le début réellement reçu.';
+  world.state.nativeOutput = 'Une réponse différente.';
+  const interrupted = await world.send(question, id, 'text').expect(200);
+  expect(events(interrupted)).toContainEqual(expect.objectContaining({ type: 'error', code: 'HERMES_OUTPUT_MISMATCH' }));
+  expect(done(interrupted)).toBeUndefined();
+  // The HTTP error ends the stream before the handler's finally settles the turn.
+  await until(() => world.activePersonaTurns.size === 0);
+  const saved = await conversations.getSession({ sessionId: world.session.sessionId });
+  expect(saved.hermesRuntime.deliveryError).toBe('HERMES_OUTPUT_MISMATCH');
+  const read = async turnId => (await request(world.app).get(url).query({ turnId }).expect(200)).body.data.turn;
+  const first = await read(id);
+  const key = 'agentx:personal:' + world.session.sessionId;
+  expect(first).toMatchObject({ outcome: 'failed', replyText: world.state.streamedText,
+    toolEvidence: { runId: world.state.runs[0].id, sessionKey: key } });
+  const history = async () => (await request(world.app).get(url).expect(200)).body.data;
+  if (reconnectFirst) {
+    const reconnect = await history();
+    expect(reconnect.turns).toEqual([first]);
+    expect(reconnect.policy.nativeRecovery.state).toBe('failed');
+    await world.send(question, id, 'text').expect(202);
+    expect(world.state.runs).toHaveLength(1);
+  } else {
+    // A receipt written before the upgrade has no delivery marker.
+    await conversations.updateSession({ sessionId: world.session.sessionId }, { $unset: { 'hermesRuntime.deliveryError': 1 } });
+  }
+  world.state.streamedText = '';
+  world.state.nativeOutput = 'Le retour est confirmé.';
+  const nextId = randomUUID();
+  await world.send('Continue le jeu.', nextId, 'text').expect(200);
+  await until(() => world.activePersonaTurns.size === 0);
+  const returned = await read(nextId);
+  expect(returned).toMatchObject({ outcome: 'completed', replyText: world.state.nativeOutput,
+    toolEvidence: { runId: world.state.runs[1].id, sessionKey: key } });
+  for (let i = 0; i < 2; i++) expect((await history()).turns).toEqual([first, returned]);
+  expect(await read(id)).toEqual(first);
+  expect(world.state.runs).toHaveLength(2);
+});
+
+test('a restart between a mismatched receipt and settlement cannot publish the divergent answer', async () => {
+  world = await fixture();
+  const { sessionId, packId, scopeId, modeId } = world.session;
+  const id = randomUUID(), runId = 'run_diverged', sessionKey = 'agentx:personal:' + sessionId;
+  const inputText = 'Demande originale.';
+  await conversations.acceptTurn({ sessionId, packId, scopeId, modeId, traceId: id, clientTurnId: id, inputText, channel: 'text' });
+  await conversations.updateSession({ sessionId }, { $set: { hermesRuntime: {
+    state: 'completed', runId, sessionKey, turnId: id, requestText: inputText, deliveryError: 'HERMES_OUTPUT_MISMATCH',
+    receipt: { status: 'completed', run_id: runId, output: 'Texte contradictoire.' } } } });
+  for (let i = 0; i < 2; i++) {
+    const { body } = await request(world.app).get(`/private/sessions/${sessionId}/history`).expect(200);
+    expect(body.data.policy.nativeRecovery.state).toBe('failed');
+    expect(body.data.turns).toMatchObject([{ traceId: id, outcome: 'failed', replyText: '', toolEvidence: { runId, sessionKey } }]);
+  }
+  expect(world.state.runs).toHaveLength(0);
+});
+
 test('history reconnect recovers the original completed Hermes receipt after restart without launching or replaying anything', async () => {
   world = await fixture(); const id = randomUUID(), nativeId = 'run_retained';
   await conversations.acceptTurn({ sessionId: world.session.sessionId, packId: world.session.packId, scopeId: world.session.scopeId,
@@ -433,7 +496,7 @@ test('history reconnect recovers the original completed Hermes receipt after res
   expect(history.body.data.policy.nativeRecovery).toEqual({ state: 'completed' });
   expect(history.body.data.turns).toHaveLength(1);
   expect(history.body.data.turns[0]).toMatchObject({ traceId: id, inputText: 'Demande originale.', replyText: 'Résultat natif original vérifié.', outcome: 'completed',
-    toolEvidence: { runId: nativeId } });
+    toolEvidence: { runId: nativeId, sessionKey: 'agentx:personal:' + world.session.sessionId } });
   await request(world.app).get(`/sessions/${world.session.sessionId}/history`).expect(200);
   expect((await conversations.readTurns({ sessionId: world.session.sessionId, packId: world.session.packId, scopeId: world.session.scopeId }))).toHaveLength(1);
   expect(world.state.runs).toHaveLength(0); expect(world.state.inference).toHaveLength(0);

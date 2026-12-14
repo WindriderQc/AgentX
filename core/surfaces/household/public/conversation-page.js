@@ -1057,10 +1057,10 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       transcript.replaceChildren(); partial = null; clearBoard(); brain.reset();
       (data.turns || []).forEach(turn => {
         if (turn.inputText) { const asked = message('user', turn.inputText, false, null, turn.attachments); const id = turn.clientTurnId || turn.traceId; if (id && !family) asked.dataset.turn = id; }
-        if (turn.replyText || ConversationWritten.valid(turn.written)) {
+        if (turn.replyText || ConversationWritten.valid(turn.written) || turn.outcome === 'failed') {
           const name = turn.speakerAgentId ? ConversationTeam.memberName(team, agents, turn.speakerAgentId) : '';
           const row = message('assistant', turn.replyText, turn.interrupted, null, [], name, turn.clientTurnId);
-          WrittenReply.render(row, turn, { language: language.value }); replyReplay?.bind(row, turn);
+          WrittenReply.render(row, turn, { language: language.value }); if (turn.outcome !== 'failed') replyReplay?.bind(row, turn);
         }
         board.restore((turn.display || []).map(block => {
           const card = mathCard(block, data.session, turn.clientTurnId);

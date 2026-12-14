@@ -150,8 +150,13 @@ An interruption requests the native run's stop and waits for terminal status.
 An uncertain result retains its fence and blocks replacement. A lost acceptance
 is reconciled using exactly the stored body and key, for at most fifteen minutes;
 older uncertainty requires native-owner reconciliation before any new launch.
-A completed turn whose stream was lost is recoverable from its terminal receipt.
-Repeating the same latest browser identity returns the saved terminal result.
+A pending turn whose stream was lost can be recovered from a matching terminal
+receipt. If the final answer diverges from the streamed text, Core records
+`HERMES_OUTPUT_MISMATCH`. The delivered turn remains failed and its fragment
+stays visible. A native completion cannot replace a settled answer, failure
+or cancellation on reconnect, history reads or the next request. Reads defer
+recovery while a live turn is still settling. Repeating the latest browser
+identity retains its delivery outcome.
 No Core-level retry through a different agent loop occurs.
 
 An optional [conversation relay](NESTOR_CONVERSATION_WORK.md#local-conversation-relay)

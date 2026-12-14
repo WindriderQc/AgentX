@@ -9,7 +9,18 @@ const { setTimeout: delay } = require('node:timers/promises');
 const { hermesUsageReceipt } = require('../../../../shared/runtimeUsageReceipts.cjs');
 
 const TERMINAL = new Set(['completed', 'failed', 'cancelled', 'interrupted']);
+const MISMATCH = 'HERMES_OUTPUT_MISMATCH';
 const fault = (message, code = 'HERMES_UNCONFIRMED', statusCode = 503) => Object.assign(new Error(message), { code, statusCode });
+
+// Only confirmed commentary and boundary whitespace can differ between a
+// streamed prefix and the native receipt. An empty prefix is a valid match.
+function matchingPrefix(text, streamed, interimEnd) {
+  const canonical = text.trimStart();
+  const matches = prefix => canonical.startsWith(prefix) || canonical.trimEnd() === prefix.trimEnd();
+  let prefix = streamed.trimStart();
+  if (interimEnd && !matches(prefix)) prefix = streamed.slice(interimEnd).trimStart();
+  return matches(prefix) ? prefix : null;
+}
 
 function configuration(env) {
   if (!env.HOUSEHOLD_HERMES_URL || !env.HOUSEHOLD_HERMES_TOKEN) return null;
@@ -91,10 +102,16 @@ function createHermesTransport({ env = process.env, fetchImpl = globalThis.fetch
     if (observed.run_id && observed.run_id !== state.runId) throw fault('Hermes returned another run identity.', 'HERMES_RUN_MISMATCH');
     return observed;
   }
-  async function terminal(request, state, observed, notify = true) {
+  async function terminal(request, state, observed, notify = true, delivery) {
     if (!TERMINAL.has(observed.status)) throw fault('The previous Hermes turn has not finished.');
     const { body, ...receipt } = state;
     const completed = { ...receipt, state: observed.status, receipt: observed, settledAt: new Date().toISOString() };
+    // Persist the delivery verdict with the native receipt, before a duplicate
+    // request or a restart can mistake a divergent result for a clean reply.
+    if (delivery && observed.status === 'completed' && typeof observed.output === 'string'
+        && matchingPrefix(observed.output, delivery.streamed, delivery.interimEnd) === null) {
+      completed.deliveryError = MISMATCH;
+    }
     const usage = recordUsage && hermesUsageReceipt(completed, config.url);
     if (usage) completed.pendingUsage = [...(completed.pendingUsage || []), usage];
     await save(request, completed);
@@ -114,7 +131,7 @@ function createHermesTransport({ env = process.env, fetchImpl = globalThis.fetch
       try { await save(request, { ...state, pendingUsage }); } catch { /* the old durable outbox is safe to replay */ }
     }
   }
-  async function stop(request, state) {
+  async function stop(request, state, delivery) {
     const signal = AbortSignal.timeout(stopMs);
     // Reconcile exactly the saved idempotency key after a lost acceptance.
     if (!state.runId) state = await accept(request, state, signal);
@@ -125,13 +142,13 @@ function createHermesTransport({ env = process.env, fetchImpl = globalThis.fetch
         // A lost stop response is not proof of termination. A fresh, read-only
         // observation can confirm the original run; never send a second stop.
         const observed = await status(state, AbortSignal.timeout(stopMs));
-        if (TERMINAL.has(observed.status)) return terminal(request, state, observed);
+        if (TERMINAL.has(observed.status)) return terminal(request, state, observed, true, delivery);
         throw error;
       }
       do { await delay(pollMs, undefined, { signal }); observed = await status(state, signal); }
       while (!TERMINAL.has(observed.status));
     }
-    return terminal(request, state, observed);
+    return terminal(request, state, observed, true, delivery);
   }
   const run = async request => {
     requireProtectedBackend('hermes', env);
@@ -165,15 +182,10 @@ function createHermesTransport({ env = process.env, fetchImpl = globalThis.fetch
       // The terminal receipt is authoritative after a disconnected/truncated
       // stream. Feed the missing suffix through the same show/speech parser;
       // returning text alone leaves its already-open display block incomplete.
-      // Hermes may emit blank lines between tool phases, then trim them in
-      // its final output. Ignore boundary whitespace for prefix matching only;
-      // keep interior text/Markdown exact and never repeat streamed words.
       const canonical = text.trimStart();
-      const matches = prefix => canonical.startsWith(prefix) || canonical.trimEnd() === prefix.trimEnd();
-      let prefix = streamed.trimStart();
-      if (interimEnd && !matches(prefix)) prefix = streamed.slice(interimEnd).trimStart();
-      if (!matches(prefix)) {
-        throw fault('Hermes returned a final answer inconsistent with its stream. Its receipt was retained.', 'HERMES_OUTPUT_MISMATCH');
+      const prefix = matchingPrefix(text, streamed, interimEnd);
+      if (state.deliveryError === MISMATCH || prefix === null) {
+        throw fault('Hermes returned a final answer inconsistent with its stream. Its receipt was retained.', MISMATCH);
       }
       const suffix = streamed ? canonical.slice(prefix.length) : text;
       if (suffix) publishDelta(suffix, streamed);
@@ -256,12 +268,12 @@ function createHermesTransport({ env = process.env, fetchImpl = globalThis.fetch
         if (['run.completed', 'run.failed', 'run.cancelled', 'run.interrupted'].includes(type)) return false;
       }, request.signal);
       const observed = await status(state, request.signal);
-      await terminal(request, state, observed); settled = true;
-      return result(observed, state, streamed, receipts);
+      await terminal(request, state, observed, true, { streamed, interimEnd }); settled = true;
+      return result(observed, request.session.hermesRuntime, streamed, receipts);
     } catch (error) {
       if (!settled) {
         let observed;
-        try { observed = await stop(request, request.session.hermesRuntime || state); }
+        try { observed = await stop(request, request.session.hermesRuntime || state, { streamed, interimEnd }); }
         catch (reconciliationError) {
           const unconfirmed = fault('L’arrêt de Hermes n’est pas encore confirmé. La demande est conservée; la conversation attend sa réconciliation native.');
           // Content-free diagnostics survive the generic user-facing message.
@@ -329,7 +341,9 @@ function createHermesTransport({ env = process.env, fetchImpl = globalThis.fetch
       if (received.state === 'completed') {
         if (received.receipt?.status !== 'completed' || received.receipt.partial === true || received.receipt.completed === false
             || typeof received.receipt.output !== 'string' || !received.receipt.output.trim()) return { state: 'unconfirmed' };
-        if (archive) await archive(session, received);
+        const archived = await archive?.(session, received);
+        if (archived?.state) return { state: archived.state };
+        if (received.deliveryError === MISMATCH) return { state: 'failed' };
       }
       return { state: received.state };
     } finally { if (active.get(session.sessionId) === reader) active.delete(session.sessionId); }

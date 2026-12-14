@@ -74,8 +74,22 @@ function createConversationExecutor({ agentClient, inference, routing, consumerC
     const scope = { sessionId: session.sessionId, packId: session.packId, scopeId: session.scopeId };
     const previous = await conversations.getTurn({ ...scope, 'toolEvidence.runId': state.runId })
       || (state.turnId ? await conversations.getTurn({ ...scope, traceId: state.turnId }) : null);
-    if (previous?.outcome === 'pending' && previous.traceId === state.turnId && previous.inputText !== state.requestText) {
+    if ((previous?.toolEvidence?.runId && previous.toolEvidence.runId !== state.runId)
+        || (previous?.outcome === 'pending' && (previous.traceId !== state.turnId || previous.inputText !== state.requestText))) {
       throw new Error('The native receipt does not match its canonical request.');
+    }
+    // A native completion describes the run. A settled Household turn owns
+    // what was delivered, including partial text, cancellation and failures.
+    if (previous?.outcome && !['pending', 'not_recorded'].includes(previous.outcome)) return { state: previous.outcome };
+    const sessionKey = state.sessionKey || previous?.toolEvidence?.sessionKey;
+    const identity = { authority: 'hermes', runId: state.runId, ...(sessionKey && { sessionKey }) };
+    if (state.deliveryError) {
+      if (previous?.outcome === 'pending') {
+        const saved = await conversations.settleTurn({ ...scope, traceId: state.turnId, replyText: '', outcome: 'failed',
+          writtenStatus: 'partial', toolEvidence: { ...identity, status: 'failed', error: state.deliveryError } });
+        return { state: saved.outcome };
+      }
+      return { state: 'failed' };
     }
     const presentation = require('./reply-channels');
     const target = screenPages?.automaticPage?.(state.requestText);
@@ -89,11 +103,14 @@ function createConversationExecutor({ agentClient, inference, routing, consumerC
       model: state.receipt.runtime?.model || '', routingSource: 'hermes/nestor', routeTier: 'agent',
       usage: state.receipt.usage, modelProvider: state.receipt.runtime?.provider,
       knowledgeStatus: 'agent-managed', knowledgeUsed: receipts.some(row => /rag_search|memory_search|wiki_search/.test(row.tool)),
-      toolEvidence: { authority: 'hermes', status: 'observed', runId: state.runId, receipts, recovered: true } };
+      toolEvidence: { ...identity, status: 'observed', receipts, recovered: true } };
     if (previous?.outcome === 'pending' && previous.traceId === state.turnId) {
-      await conversations.settleTurn({ ...scope, traceId: previous.traceId, ...recovered });
+      const saved = await conversations.settleTurn({ ...scope, traceId: previous.traceId, ...recovered });
+      return { state: saved.outcome };
     } else if (previous) {
-      const updated = await conversations.updateTurn({ ...scope, traceId: previous.traceId }, { $set: recovered });
+      // Legacy rows can lack an outcome. Only repair that exact state.
+      const updated = await conversations.updateTurn({ ...scope, traceId: previous.traceId,
+        outcome: previous.outcome ?? { $exists: false } }, { $set: recovered });
       if (!updated) throw new Error('The recovered Hermes answer could not be saved.');
     }
     else await conversations.recordTurn({ ...scope, ...recovered, traceId: 'hermes-' + state.runId,
