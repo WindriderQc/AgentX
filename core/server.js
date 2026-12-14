@@ -4,6 +4,9 @@
  * @service core
  */
 require('dotenv').config();
+const { isolatedBoot } = require('../shared/isolatedBoot');
+const ISOLATED_BOOT = isolatedBoot('core', process.env.AGENTX_ISOLATED_BOOT);
+const { resumePendingErasures, seedCoreDefaults, syncRegisteredModels } = require('./src/serverStartupMaintenance');
 const connectDB = require('./config/db');
 const logger = require('./config/logger');
 const { app } = require('./src/app');
@@ -95,6 +98,7 @@ const shutdown = createServerShutdown({
   logger,
   stop: async () => {
     clearInterval(healthRefreshTimer);
+    if (!ISOLATED_BOOT) require('./src/services/heavyWorkQueueMonitor').stop();
     const results = await Promise.allSettled(singletonDaemonControllers.map(async controller => controller.stop()));
     const failures = results.filter(result => result.status === 'rejected');
     if (failures.length) throw new AggregateError(failures.map(result => result.reason), 'Daemon shutdown failed');
@@ -178,7 +182,6 @@ app.get('/health/detailed', async (_req, res) => {
   res.status(statusCode).json(health);
 });
 
-
 // Startup initialization - perform health checks before starting server
 async function startServer() {
   const packageJson = require('./package.json');
@@ -191,22 +194,12 @@ async function startServer() {
   try {
     await connectDB();
     await require('./src/services/conversations/infrastructure').ensureInfrastructure();
-    try { await require('./src/services/conversations/exchangeReceipts').resumeErasure(); }
-    catch { logger.warn('Pending exchange erasure has not completed and remains fenced.'); }
-    // Resume only previously requested erasures after an interrupted shutdown.
-    try { await require('./src/services/surfaceConversationService').resumeDeletedSessionCleanup(); }
-    catch { logger.warn('Pending attachment erasure remains hidden and will be retried at the next start.'); }
+    if (!ISOLATED_BOOT) await resumePendingErasures();
     systemHealth.mongodb = { status: 'connected', lastCheck: new Date().toISOString(), error: null };
     console.log(`   ✓ MongoDB:  Connected`);
     logger.info('MongoDB connected successfully');
 
-    // Seed default data
-    try {
-      const seedDefaultData = require('./src/helpers/initDb');
-      await seedDefaultData();
-    } catch (seedErr) {
-      logger.warn('Failed to seed default data', { error: seedErr.message });
-    }
+    await seedCoreDefaults();
 
     // Registered inference hosts join the env bootstrap before routing loads.
     try {
@@ -235,22 +228,7 @@ async function startServer() {
     const envStatus = require('../shared/envStatus');
     logger.info(envStatus.summarizeForLog(envStatus.buildEnvStatus({ service: 'core' })));
 
-    // Sync model registry from Ollama hosts
-    try {
-      const { syncAllHosts } = require('./src/services/modelSync/syncOrchestrator');
-      const syncResult = await syncAllHosts();
-      const syncParts = [];
-      if (syncResult.created) syncParts.push(`${syncResult.created} new`);
-      if (syncResult.updated) syncParts.push(`${syncResult.updated} updated`);
-      if (syncResult.retired) syncParts.push(`${syncResult.retired} retired`);
-      if (syncParts.length > 0) {
-        console.log(`   ✓ Registry: Synced ${syncParts.join(', ')}`);
-      } else {
-        console.log(`   ✓ Registry: ${syncResult.unchanged} models up to date`);
-      }
-    } catch (syncErr) {
-      logger.warn('Model registry sync failed (non-fatal)', { error: syncErr.message });
-    }
+    if (!ISOLATED_BOOT) await syncRegisteredModels();
 
   } catch (err) {
     systemHealth.mongodb = { status: 'error', lastCheck: new Date().toISOString(), error: err.message };
@@ -270,7 +248,7 @@ async function startServer() {
 
       // Full-profile operators may explicitly prewarm configured defaults.
       // The demo only discovers models; it never consumes VRAM implicitly.
-      if (!DEMO_RUNTIME) {
+      if (!DEMO_RUNTIME && !ISOLATED_BOOT) {
         try {
           const hostPrefService = require('./src/services/hostPreferenceService');
           const prefs = await hostPrefService.getAll();
@@ -306,7 +284,7 @@ async function startServer() {
         } catch (warmErr) {
           console.log(`   ⚠ Host Preferences: ${warmErr.message}`);
         }
-      } else {
+      } else if (DEMO_RUNTIME) {
         console.log('   ⓘ Model prewarm and host health polling: Disabled in demo profile');
       }
     } else {
@@ -342,7 +320,47 @@ async function startServer() {
   }, HEALTH_REFRESH_MS);
   if (typeof healthRefreshTimer.unref === 'function') healthRefreshTimer.unref();
 
-  // Full-profile operational daemons never run in the product demo.
+  if (!ISOLATED_BOOT) await startOperationalDaemons();
+
+  // Start Express server
+  if (shutdown.stopping) return;
+  httpServer = app.listen(PORT, HOST, () => {
+    console.log(`\n${'─'.repeat(58)}`);
+    console.log(`🚀 Server:    http://${HOST}:${PORT}`);
+    console.log(`💚 Health:    http://${HOST}:${PORT}/health`);
+    console.log(`📚 Docs:      /docs folder`);
+    console.log(`📋 Logs:      logs/combined.log & logs/error.log`);
+    console.log(`${'─'.repeat(58)}\n`);
+
+    const isHealthy = systemHealth.mongodb.status === 'connected';
+
+    if (isHealthy) {
+      console.log(`✅ Required product services are ready\n`);
+      if (systemHealth.ollama.status !== 'connected') {
+        console.log(`   ⓘ Ollama is optional and currently unavailable: ${systemHealth.ollama.error}\n`);
+      }
+    } else {
+      console.log(`⚠️  WARNING: Running in degraded mode\n`);
+      if (systemHealth.mongodb.status !== 'connected') {
+        console.log(`   MongoDB Issue: ${systemHealth.mongodb.error}`);
+      }
+      console.log(`\n   Restore required dependencies before using the product.\n`);
+    }
+
+    logger.info('AgentX Core server started', {
+      port: PORT,
+      host: HOST,
+      environment: process.env.NODE_ENV || 'development',
+      mongodb: systemHealth.mongodb.status,
+      ollama: systemHealth.ollama.status,
+      healthy: isHealthy
+    });
+
+  });
+}
+
+async function startOperationalDaemons() {
+  // The claim reaper also runs in the demo profile.
   if (!DEMO_RUNTIME) {
   // Auto-resolve stale alerts. Event-driven alerts have no "cleared"
   // signal, so a condition that stops recurring (e.g. a host recovered) would
@@ -671,45 +689,10 @@ async function startServer() {
   } else {
     console.log('   ⓘ Alerts, lane monitoring, and backups: Disabled in demo profile');
   }
-
-  // Start Express server
-  if (shutdown.stopping) return;
-  httpServer = app.listen(PORT, HOST, () => {
-    console.log(`\n${'─'.repeat(58)}`);
-    console.log(`🚀 Server:    http://${HOST}:${PORT}`);
-    console.log(`💚 Health:    http://${HOST}:${PORT}/health`);
-    console.log(`📚 Docs:      /docs folder`);
-    console.log(`📋 Logs:      logs/combined.log & logs/error.log`);
-    console.log(`${'─'.repeat(58)}\n`);
-
-    const isHealthy = systemHealth.mongodb.status === 'connected';
-
-    if (isHealthy) {
-      console.log(`✅ Required product services are ready\n`);
-      if (systemHealth.ollama.status !== 'connected') {
-        console.log(`   ⓘ Ollama is optional and currently unavailable: ${systemHealth.ollama.error}\n`);
-      }
-    } else {
-      console.log(`⚠️  WARNING: Running in degraded mode\n`);
-      if (systemHealth.mongodb.status !== 'connected') {
-        console.log(`   MongoDB Issue: ${systemHealth.mongodb.error}`);
-      }
-      console.log(`\n   Restore required dependencies before using the product.\n`);
-    }
-
-    logger.info('AgentX Core server started', {
-      port: PORT,
-      host: HOST,
-      environment: process.env.NODE_ENV || 'development',
-      mongodb: systemHealth.mongodb.status,
-      ollama: systemHealth.ollama.status,
-      healthy: isHealthy
-    });
-
-  });
 }
 
-// Start the server
+// Start the queue monitor before Mongo connects, without import-time dispatch from routes.
+if (!ISOLATED_BOOT) require('./src/services/heavyWorkQueueMonitor').start();
 startupPromise = startServer().catch(err => {
   logger.error('Failed to start server', { error: err.message, stack: err.stack });
   console.error(`\n❌ Fatal Error: ${err.message}\n`);

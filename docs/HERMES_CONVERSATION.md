@@ -157,7 +157,17 @@ stays visible. A native completion cannot replace a settled answer, failure
 or cancellation on reconnect, history reads or the next request. Reads defer
 recovery while a live turn is still settling. Repeating the latest browser
 identity retains its delivery outcome.
-No Core-level retry through a different agent loop occurs.
+A provisional completion is rechecked against the same native run. A confirmed
+failure, interruption or cancellation closes the original pending turn before
+another request can replace its journal. A late read cannot replace a newer
+receipt. No Core-level retry through a different agent loop occurs.
+
+On a lost delivery the browser reads the exact retained personal turn by
+session and client turn ID. It never resubmits that prompt automatically.
+A confirmed cancellation stops pending speech. An unresolved result directs
+the user to the original history. A voice playback error after successful
+delivery leaves the written answer in place. Family and ephemeral conversations
+do not use this retained-history recovery path.
 
 An optional [conversation relay](NESTOR_CONVERSATION_WORK.md#local-conversation-relay)
 lets a new spoken turn use the existing local guardian while an exact
