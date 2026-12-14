@@ -25,14 +25,14 @@ const textMark = text => createHash('sha256').update(String(text)).digest('hex')
 
 // Core's own embedding route chooses the host, admits the call and refuses an
 // input the model would cut, exactly as it does for the document store.
-async function embedThroughCore(text, { model = embeddingModel(), timeoutMs = EMBED_TIMEOUT_MS } = {}) {
+async function embedThroughCore(text, { model = embeddingModel(), timeoutMs = EMBED_TIMEOUT_MS, serviceCaller = 'memory-notes' } = {}) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const response = await fetch(`http://127.0.0.1:${process.env.PORT || 3080}/api/inference/embed`, {
       method: 'POST', signal: controller.signal,
       // x-agentx-caller binds the call to Core's memory contract in inference telemetry.
-      headers: { 'Content-Type': 'application/json', 'x-service-caller': 'memory-notes', 'x-agentx-caller': 'core-memory' },
+      headers: { 'Content-Type': 'application/json', 'x-service-caller': serviceCaller, 'x-agentx-caller': 'core-memory' },
       body: JSON.stringify({ model, prompt: String(text).slice(0, EMBED_TEXT_MAX) }),
     });
     const body = await response.json().catch(() => ({}));
