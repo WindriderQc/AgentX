@@ -11,6 +11,7 @@ const benchmarkService = require('../../src/services/benchmark');
 const BenchmarkBatch = require('../../models/BenchmarkBatch');
 const { validateJudgeModel } = require('../../src/services/benchmark/judgeModelValidator');
 const { validateExecutionHost } = require('../../src/services/benchmark/executionHostValidator');
+const { validatePromptSuite } = require('../../src/services/benchmark/fixedCore');
 const { runPreflight } = require('../../src/services/benchmark/preflight');
 const {
     resolveReadyJudgeTarget,
@@ -133,8 +134,9 @@ router.post('/batch', batchBoundary(async (req, res) => {
 
     try {
         validateExecutionPolicy(execution_config);
+        await validatePromptSuite(req.body || {});
     } catch (error) {
-        return res.status(error.statusCode).json({ status: 'error', code: error.code, error: error.message });
+        return res.status(error.statusCode || 500).json({ status: 'error', code: error.code, error: error.message });
     }
     // Validate advanced execution_config fields if provided
     if (execution_config && typeof execution_config === 'object') {
@@ -372,6 +374,7 @@ router.post('/batch', batchBoundary(async (req, res) => {
             targets: normalizedTargets,
             levels,
             prompt_ids,
+            prompt_suite: req.body.prompt_suite,
             run_name,
             judge_config: normalizedJudgeConfig,
             execution_config,

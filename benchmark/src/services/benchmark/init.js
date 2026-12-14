@@ -272,6 +272,7 @@ async function getPrompts() {
     return {
         prompts,
         by_level: byLevel,
+        fixed_core: require('./fixedCore').fixedCore(prompts),
         total: prompts.length
     };
 }

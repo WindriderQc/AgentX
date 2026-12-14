@@ -282,6 +282,42 @@ describe('BenchmarkResult — format_gated field (sibling fix)', () => {
     });
 });
 
+describe('Fixed core v1 on the persisted library', () => {
+    const { getPrompts } = require('../../src/services/benchmark/init');
+    const { fixedCore, validatePromptSuite } = require('../../src/services/benchmark/fixedCore');
+    const BenchmarkTemplate = require('../../models/BenchmarkTemplate');
+
+    test('binds prompt IDs for this installation and verifies the exact grading contracts', async () => {
+        await seedPrompts();
+        const { prompts, fixed_core: core } = await getPrompts();
+        expect(core).toMatchObject({ id: 'core-v1', count: 24, available: true, levels: [1, 2, 3, 4, 5] });
+        const ids = core.prompt_ids;
+        expect(new Set(ids).size).toBe(24);
+        const members = ids.map(id => prompts.find(p => String(p._id) === id));
+        expect(members.filter(p => p.reference_tests)).toHaveLength(6);
+        expect(members.filter(p => p.deterministic_scoring?.type)).toHaveLength(18);
+        const request = { prompt_suite: core.id, prompt_ids: ids, levels: core.levels };
+        expect(new BenchmarkTemplate({ config: request }).toObject().config).toMatchObject(request);
+        await expect(validatePromptSuite(request)).resolves.toBeUndefined();
+        await expect(validatePromptSuite({ levels: [1] })).resolves.toBeUndefined();
+        for (const change of [{ prompt_ids: ids.slice(1) }, { prompt_ids: [...ids].reverse() },
+            { levels: [1, 2] }, { depth_config: {} }, { prompt_suite: 'unknown' }]) {
+            await expect(validatePromptSuite({ ...request, ...change }, members)).rejects.toMatchObject({ code: 'BENCHMARK_PROMPT_SUITE' });
+        }
+        expect(fixedCore([...members].reverse())).toEqual(core);
+        expect(fixedCore(members.slice(1)).available).toBe(false);
+        expect(fixedCore([...members, members[0]]).available).toBe(false);
+        const altered = members.map(p => p.toObject());
+        altered.find(p => p.reference_tests).reference_tests.cases.pop();
+        expect(fixedCore(altered).available).toBe(false);
+        const target = members.find(p => p.deterministic_scoring?.strict);
+        target.deterministic_scoring.strict = false;
+        await expect(validatePromptSuite(request, members)).rejects.toMatchObject({ statusCode: 409 });
+        await seedPrompts();
+        expect((await getPrompts()).fixed_core).toEqual(core);
+    });
+});
+
 test('an empty object remains a required expected answer from library to stored result', async () => {
     const { executionApplies } = require('../../src/services/scoring/executionScoring');
     const { getPrompts } = require('../../src/services/benchmark/init');
