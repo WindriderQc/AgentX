@@ -434,6 +434,10 @@ test.each([true, false])('a divergent Hermes reply stays failed after return and
   const interrupted = await world.send(question, id, 'text').expect(200);
   expect(events(interrupted)).toContainEqual(expect.objectContaining({ type: 'error', code: 'HERMES_OUTPUT_MISMATCH' }));
   expect(done(interrupted)).toBeUndefined();
+  // The HTTP error ends the stream before the handler's finally settles the turn.
+  await until(() => world.activePersonaTurns.size === 0);
+  const saved = await conversations.getSession({ sessionId: world.session.sessionId });
+  expect(saved.hermesRuntime.deliveryError).toBe('HERMES_OUTPUT_MISMATCH');
   const read = async turnId => (await request(world.app).get(url).query({ turnId }).expect(200)).body.data.turn;
   const first = await read(id);
   const key = 'agentx:personal:' + world.session.sessionId;
@@ -454,12 +458,30 @@ test.each([true, false])('a divergent Hermes reply stays failed after return and
   world.state.nativeOutput = 'Le retour est confirmé.';
   const nextId = randomUUID();
   await world.send('Continue le jeu.', nextId, 'text').expect(200);
+  await until(() => world.activePersonaTurns.size === 0);
   const returned = await read(nextId);
   expect(returned).toMatchObject({ outcome: 'completed', replyText: world.state.nativeOutput,
     toolEvidence: { runId: world.state.runs[1].id, sessionKey: key } });
   for (let i = 0; i < 2; i++) expect((await history()).turns).toEqual([first, returned]);
   expect(await read(id)).toEqual(first);
   expect(world.state.runs).toHaveLength(2);
+});
+
+test('a restart between a mismatched receipt and settlement cannot publish the divergent answer', async () => {
+  world = await fixture();
+  const { sessionId, packId, scopeId, modeId } = world.session;
+  const id = randomUUID(), runId = 'run_diverged', sessionKey = 'agentx:personal:' + sessionId;
+  const inputText = 'Demande originale.';
+  await conversations.acceptTurn({ sessionId, packId, scopeId, modeId, traceId: id, clientTurnId: id, inputText, channel: 'text' });
+  await conversations.updateSession({ sessionId }, { $set: { hermesRuntime: {
+    state: 'completed', runId, sessionKey, turnId: id, requestText: inputText, deliveryError: 'HERMES_OUTPUT_MISMATCH',
+    receipt: { status: 'completed', run_id: runId, output: 'Texte contradictoire.' } } } });
+  for (let i = 0; i < 2; i++) {
+    const { body } = await request(world.app).get(`/private/sessions/${sessionId}/history`).expect(200);
+    expect(body.data.policy.nativeRecovery.state).toBe('failed');
+    expect(body.data.turns).toMatchObject([{ traceId: id, outcome: 'failed', replyText: '', toolEvidence: { runId, sessionKey } }]);
+  }
+  expect(world.state.runs).toHaveLength(0);
 });
 
 test('history reconnect recovers the original completed Hermes receipt after restart without launching or replaying anything', async () => {
