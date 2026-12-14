@@ -24,7 +24,7 @@ async function publishTurn({ conversations, entry, backend, traceId, speechLangu
     channel: channel === 'voice' ? 'voice' : 'text',
     inputText: userText,
     attachments: entry.attachments,
-    replyText: replyText, ...(entry.channels ? { written: entry.channels.end().written, speechProjection: { method: readingRequested(userText) ? 'full-reading' : 'reply-channels' } } : {}),
+    replyText: replyText, ...(entry.channels ? { written: entry.channels.end().written, speechProjection: { method: backend !== 'opencode' && readingRequested(userText) ? 'full-reading' : 'reply-channels' } } : {}),
     inputSha256: crypto.createHash('sha256').update(userText).digest('hex'),
     replySha256: crypto.createHash('sha256').update(replyText).digest('hex'),
     safetyFlags: safety.flagIds,

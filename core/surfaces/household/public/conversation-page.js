@@ -188,6 +188,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   });
   const backendPicker = el('conversationBackend');
   backendPicker.value = engines.choose(runtime, family);
+  let followDesktop;
   const ocPicker = !family && window.OpenCodeModelPicker.mount(el, api);
   const agentPicker = el('conversationAgent');
   agentPicker.disabled = family || !agentCatalog;
@@ -752,6 +753,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   const onRecognitionOnline = () => { if (voiceHost.isConnected) conversation.retryRecognition(); };
   const onVoiceIntent = event => { if (voiceHost.isConnected && event.key === voiceIntentKey && event.newValue === 'off') { microphoneWanted = false; conversation.stop(true); } };
   const voiceEvents = new AbortController();
+  if (!family) followDesktop = window.OpenCodeDesktop.mount({ api, sessionBase, transcript, avatar, signal: voiceEvents.signal });
   window.addEventListener('online', onRecognitionOnline, { signal: voiceEvents.signal }); window.addEventListener('storage', onVoiceIntent, { signal: voiceEvents.signal });
   const voiceLifetime = new MutationObserver(() => {
     if (voiceHost.isConnected) return;
@@ -831,6 +833,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   // Why the model switch is fixed, or what it will do.
   function renderModel() {
     const backend = conversation.session?.backend || backendPicker.value, hint = el('conversationModelHint');
+    followDesktop?.(conversation.session);
     if (ocPicker) ocPicker.render(backend, conversation.session, backendPicker.disabled, summarize);
     el('conversationModelRow').hidden = family || backend === 'opencode';
     if (backend === 'hermes') { open.disabled = true; hint.textContent = 'Hermes uses its own model; Abliterated does not apply.'; }
@@ -1094,24 +1097,14 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       if (request !== historyRequest) return;
       recent.replaceChildren();
       for (const session of (sessions || [])) {
-        const personaName = session.persona?.name || "Nestor";
-        const button = document.createElement('button'); button.type = 'button'; button.className = 'button conversation-history-item';
-        const preview = session.lastTurn?.inputPreview || session.lastTurn?.replyPreview || '';
-        const customLabel = session.label && session.label !== personaName ? session.label : '';
-        button.innerHTML = '<strong></strong><span class="conversation-history-preview"></span><span class="conversation-history-meta"></span><span class="conversation-history-date"></span>';
-        button.querySelector('strong').textContent = customLabel || preview || personaName;
-        const previewNode = button.querySelector('.conversation-history-preview');
-        previewNode.textContent = preview; previewNode.hidden = !customLabel || !preview;
-        button.querySelector('.conversation-history-meta').textContent = (family ? 'Family' : 'Super Dad') + ' · ' + personaName.split(' ·')[0] + (session.backend === 'opencode' ? ' · OpenCode · ' + (session.openCodeModel || 'ancien fil') + ' · ' + session.sessionId.slice(-8) : '');
-        const stamp = session.lastTurnAt || session.createdAt, date = stamp ? new Date(stamp) : null;
-        const when = date && Number.isFinite(date.getTime()) ? date.toLocaleString('en-CA', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Date unavailable';
-        const count = Number.isFinite(session.turnCount) ? ' · ' + session.turnCount + (session.turnCount === 1 ? ' message' : ' messages') : '';
-        button.querySelector('.conversation-history-date').textContent = when + count;
+        const button = ConversationSettings.historyButton(session, family);
         button.onclick = () => resumeSession(session, button);
         const item = document.createElement('div'); item.className = 'conversation-history-entry';
         item.append(button);
         if (!family) {
           const actions = document.createElement('div'); actions.className = 'conversation-history-actions';
+          const desktop = session.backend === 'opencode' && window.OpenCodeDesktop.link(session.openCodeSessionId);
+          if (desktop) actions.append(desktop);
           const download = document.createElement('a'); download.className = 'button'; download.textContent = 'Export';
           download.href = `${sessionBase}/${encodeURIComponent(session.sessionId)}/export`; download.download = 'agentx-conversation.json';
           const erase = document.createElement('button'); erase.type = 'button'; erase.className = 'button'; erase.textContent = 'Delete';

@@ -60,6 +60,10 @@ function assistantText(messages) {
   return '';
 }
 
+function nativeMessageId(sessionId, turnId) {
+  return 'msg_' + createHash('sha256').update(sessionId + '/' + turnId).digest('hex').slice(0, 24);
+}
+
 function nativeTitle(session) {
   return 'Nestor · ' + (session.label || 'Conversation') + ' · ' + session.sessionId.slice(-8);
 }
@@ -164,7 +168,7 @@ function createOpenCodeTransport({ env = process.env, fetchImpl = globalThis.fet
     const ready = await ensureSession(request, state);
     // The native API returns a newest-first page. Its length can stay constant across turns.
     const before = new Set((await getMessages(ready.sessionId, signal)).map(row => row.id));
-    const messageId = 'msg_' + createHash('sha256').update(ready.sessionId + '/' + (request.turnId || randomUUID())).digest('hex').slice(0, 24);
+    const messageId = nativeMessageId(ready.sessionId, request.turnId || randomUUID());
     signal.throwIfAborted();
     // Household saves the pending transcript slot and this dispatch fence in
     // one conditional write. A second writer never owns the same prompt.
@@ -269,6 +273,19 @@ function createOpenCodeTransport({ env = process.env, fetchImpl = globalThis.fet
 
   return Object.assign(run, {
     configured: Boolean(config), catalog,
+    async desktopHistory(session, revision, loadTurns) {
+      requireProtectedBackend('opencode', env);
+      const id = session.openCodeRuntime?.sessionId;
+      if (!id || session.ephemeral || session.backend !== 'opencode' || session.packId !== 'personal_operator') return null;
+      const signal = AbortSignal.timeout(8000);
+      const page = async query => {
+        const response = await http('/api/session/' + encodeURIComponent(id) + '/message?' + new URLSearchParams(query), { signal });
+        const body = await response.json();
+        if (!Array.isArray(body?.data)) throw fault('Invalid OpenCode history.');
+        return body;
+      };
+      return require('./opencodeHistory').readHistory({ id, revision, page, loadTurns, nativeMessageId, assistantText });
+    },
     // Native reads only. Publish by the original identity, never by recency.
     reconcile: (session, signal) => bounded({ session, signal }, async request => {
       requireProtectedBackend('opencode', env);

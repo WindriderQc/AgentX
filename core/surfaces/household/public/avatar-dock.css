@@ -129,6 +129,9 @@ body[data-avatar-view=montre] :is(.avatar-scene-status, .avatar-scene-reply) { d
 .avatar-scene-input button { background: #2d3023; }
 .avatar-scene-actions { gap: 6px; }
 .avatar-scene-agent-switch { min-width: 0; }
+.oc-scene-links { display: flex; gap: 8px; align-items: center; justify-content: center; flex-wrap: wrap; pointer-events: auto; }
+.oc-scene-links .button { background: var(--panel); min-height: 44px; }
+.oc-scene-links [role=status] { background: var(--panel); padding: 6px 10px; border-radius: 8px; }
 .avatar-scene-agent-switch:empty, #conversationAgentQuick:empty { display: none; }
 .conversation-agent-switch { position: relative; color: var(--text); }
 .conversation-agent-switch summary {
