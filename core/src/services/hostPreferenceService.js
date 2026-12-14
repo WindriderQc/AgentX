@@ -52,6 +52,7 @@ const {
   getWarmOrder,
   getLoadedEntryStatus,
   entrySatisfiedByLoadedModel,
+  allPinnedEntriesLoaded,
   fetchRunningModelInfos,
   fetchRunningModelInfosStrict,
   sleep,
@@ -432,9 +433,7 @@ async function restorePinnedModelsInternal(hostUrl, options = {}) {
   if (options.forceWarmModel && !forcedEntry) {
     return { host: hostUrl, status: 'error', error: 'Model to reload is no longer pinned', verified: false };
   }
-  const allAlreadyLoaded = !forcedEntry && entries.every(entry => entrySatisfiedByLoadedModel(entry, runningModelInfos)
-    && !getLoadedEntryStatus(entry, runningModelInfos).vramSpill);
-  if (allAlreadyLoaded) {
+  if (!forcedEntry && allPinnedEntriesLoaded(hostUrl, entries, runningModelInfos)) {
     await updateLoadedModel(hostUrl, entries[0].model, { benchmarkClaim: fencedClaim ? claim : null });
     return {
       host: hostUrl,

@@ -243,6 +243,19 @@ function entrySatisfiedByLoadedModel(entry, runningModelInfos) {
   return status.loaded && !status.contextMismatch && !status.residencyMismatch;
 }
 
+// Reporting and restore verification also check the endpoint's placement.
+// The warmup decision above deliberately ignores spills to avoid reload loops.
+function matchesPin(status) {
+  return status.loaded && !status.contextMismatch && !status.residencyMismatch && !status.vramSpill;
+}
+
+function allPinnedEntriesLoaded(hostUrl, entries, runningModelInfos) {
+  const residency = hostResidency(hostUrl);
+  const nowMs = Date.now();
+  return entries.length > 0 && entries.every(entry =>
+    matchesPin(getLoadedEntryStatus(entry, runningModelInfos, nowMs, residency)));
+}
+
 // A pin restore whose warms all completed and whose pins all loaded with their
 // context and keep-alive, but with one partly off the GPU: reduced capacity,
 // already reported by the reconciler's spill alert, not a lost runtime to
@@ -297,8 +310,7 @@ async function verifyPinnedEntriesLoaded(hostUrl, entries, timeoutMs = pinRestor
 
     // Missing legacy metadata can verify loading without proving placement.
     // gpuVerified means "placed as the host declares": VRAM on a GPU host, none on a CPU host.
-    if (statuses.every(status => status.loaded && !status.contextMismatch && !status.residencyMismatch
-      && !status.vramSpill)) {
+    if (statuses.every(matchesPin)) {
       return {
         verified: true,
         residency,
@@ -341,6 +353,7 @@ module.exports = {
   getWarmOrder,
   getLoadedEntryStatus,
   entrySatisfiedByLoadedModel,
+  allPinnedEntriesLoaded,
   isSpillOnlyRestore,
   fetchRunningModelInfos,
   fetchRunningModelInfosStrict,

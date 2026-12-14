@@ -919,6 +919,36 @@ describe('hostPreferenceService', () => {
       }
     });
 
+    it.each([0, 100])('the restore shortcut respects CPU placement with %i VRAM bytes', async sizeVram => {
+      const hostUrl = 'http://synthetic-cpu:11435';
+      const model = 'synthetic-chat';
+      const { setRegisteredHosts } = require('../../src/helpers/ollamaHostConfig');
+      await HostPreference.create({ hostUrl, hostKey: 'synthetic-cpu', status: 'ready',
+        pinnedModels: [{ model, contextSize: 2048 }] });
+      const originalFetch = global.fetch;
+      setRegisteredHosts([{ id: 'synthetic-cpu', url: hostUrl, residency: 'cpu' }]);
+      global.fetch = jest.fn(async () => ({ ok: true, json: async () => ({ models: [
+        { name: model, size: 100, size_vram: sizeVram, context_length: 2048 }
+      ] }) }));
+      let now = Date.now();
+      const clock = jest.spyOn(Date, 'now').mockImplementation(() => (now += 20_000));
+      try {
+        const result = await service.restorePinnedModels(hostUrl);
+        if (sizeVram === 0) {
+          expect(result).toMatchObject({ verified: true, status: 'ready', results: [{ status: 'already_loaded' }] });
+          expect(global.fetch).toHaveBeenCalledTimes(1);
+        } else {
+          expect(result).toMatchObject({ verified: false, status: 'error',
+            verification: { statuses: [{ vramSpill: { expected: 'cpu', sizeVram } }] } });
+        }
+        expect(global.fetch.mock.calls.every(([url]) => url === hostUrl + '/api/ps')).toBe(true);
+      } finally {
+        clock.mockRestore();
+        global.fetch = originalFetch;
+        setRegisteredHosts([]);
+      }
+    });
+
     it('restorePinnedModels does not report success when all names are loaded but the embedding spills', async () => {
       const hostUrl = 'http://spill-restore-host:11434';
       await HostPreference.create({ hostUrl, hostKey: 'primary', status: 'ready', pinnedModels: [
