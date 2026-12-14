@@ -6,6 +6,8 @@ const BenchmarkTemplateSchema = new mongoose.Schema({
     config: {
         host: { type: String },
         models: { type: [String], default: [] },
+        prompt_suite: { type: String, default: undefined },
+        prompt_ids: { type: [String], default: undefined },
         levels: { type: [Number], default: [] },
         judge_config: { type: Object, default: {} },
         execution_config: { type: Object, default: {} },

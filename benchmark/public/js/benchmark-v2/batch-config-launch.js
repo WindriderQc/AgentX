@@ -5,7 +5,7 @@
 
 import { esc } from './helpers.js';
 import {
-    _currentHost, _deriveLevels, _estimateCount, _harnessTargetMap, _readLevelDepth, LEVELS
+    _currentHost, _selectedCore, _deriveLevels, _estimateCount, _harnessTargetMap, _readLevelDepth, LEVELS
 } from './batch-config.js';
 import {
     fetchActiveProfilingState, findProfilingForHost, formatProfilingLockout
@@ -238,8 +238,15 @@ async function _launchBatch(container, host, onLaunch) {
     }
 
     // 4. Level depth
-    const depthConfig = _readLevelDepth(container);
-    const levels      = _deriveLevels(depthConfig);
+    const core = _selectedCore(container);
+    if (core && !core.available) {
+        showErr(core.error);
+        _publishLaunchStatus(container, 'blocked', 'Fixed core v1 unavailable', core.error);
+        return;
+    }
+    const depthConfig = core ? null : _readLevelDepth(container);
+    const levels = core ? core.levels : _deriveLevels(depthConfig);
+    const promptSelection = core ? { levels, prompt_ids: core.prompt_ids, prompt_suite: core.id } : { levels };
     if (!levels.length) {
         const message = 'All levels are Off — enable at least one.';
         showErr(message);
@@ -277,7 +284,7 @@ async function _launchBatch(container, host, onLaunch) {
                 voting_count: advSettings.voting_count,
                 think: advSettings.think
             },
-            levels,
+            ...promptSelection,
             execution_config: {
                 force_num_ctx: advSettings.force_num_ctx,
                 response_max_tokens: advSettings.response_max_tokens,
@@ -324,7 +331,7 @@ async function _launchBatch(container, host, onLaunch) {
 
     // 6. Build payload — merge advanced settings into judge_config and execution_config
     const think = container.querySelector('#bv2-think')?.value || 'best_qualified';
-    const selectedPromptCount = LEVELS.reduce((sum, level) => sum + _estimateCount(level, depthConfig[level] || 'off'), 0);
+    const selectedPromptCount = core ? core.count : LEVELS.reduce((sum, level) => sum + _estimateCount(level, depthConfig[level] || 'off'), 0);
     const repeats = Math.max(1, Math.min(5, Number(advSettings.exec_repeats) || 1));
     const paidCandidateTargets = targets.filter((target) => target?.tier === 'paid_cloud');
     const callsPerCandidate = selectedPromptCount * repeats;
@@ -361,8 +368,8 @@ async function _launchBatch(container, host, onLaunch) {
         host: execHostUrl || 'harness',
         models,
         targets,
-        levels,
-        depth_config: depthConfig,
+        ...promptSelection,
+        ...(core ? {} : { depth_config: depthConfig }),
         judge_config: {
             model: judge.model,
             host: judge.host,

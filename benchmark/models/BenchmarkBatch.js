@@ -71,6 +71,7 @@ const BenchmarkBatchSchema = new mongoose.Schema({
             message: 'Levels must be between 1 and 5'
         }
     },
+    prompt_suite: { type: String, default: undefined },
     prompt_ids: {
         type: [String],
         default: []

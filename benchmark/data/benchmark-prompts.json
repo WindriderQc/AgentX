@@ -81,7 +81,7 @@
   },
   {
     "name": "Palindrome Check Function",
-    "prompt": "Write a Python function is_palindrome(text) that returns True if text reads the same forwards and backwards when you ignore letter case and every character that is not a letter or a digit, and False otherwise. An empty string counts as a palindrome.",
+    "prompt": "Write a Python function is_palindrome(text) that returns True if text reads the same forwards and backwards when you ignore letter case and every character that is not a letter or a digit, and False otherwise. Include Unicode letters and digits in the comparison. An empty string counts as a palindrome.",
     "level": 1,
     "category": "coding",
     "scoring_type": "coding",
@@ -168,6 +168,21 @@
             "abca"
           ],
           "expected": false
+        },
+        {
+          "id": "accented-letter",
+          "args": ["éa"],
+          "expected": false
+        },
+        {
+          "id": "unicode-digit",
+          "args": ["١2"],
+          "expected": false
+        },
+        {
+          "id": "accented-case",
+          "args": ["É-a-é"],
+          "expected": true
         }
       ]
     }
@@ -1574,7 +1589,7 @@
   },
   {
     "name": "DFA as JSON Specification",
-    "prompt": "Create a deterministic finite automaton in JSON for recognizing binary strings divisible by 3. Constraints: exactly 3 states named S0,S1,S2; S0 is start and only accepting state; include transitions for inputs 0 and 1 for each state. Output JSON with keys states,start,accepting,transitions and no extra whitespace.",
+    "prompt": "Create a deterministic finite automaton in JSON for recognizing binary strings divisible by 3. Constraints: exactly 3 states named S0,S1,S2; S0 is start and only accepting state; include transitions for inputs 0 and 1 for each state. Output only compact JSON with no extra whitespace. Use keys in this order: states (array S0,S1,S2 in that order), start (string), accepting (array), transitions (object with keys S0,S1,S2 in that order). Each state maps to an object with keys \"0\" then \"1\" and destination state names as values. Use the remainder as the state number.",
     "level": 4,
     "category": "instruction",
     "scoring_type": "instruction",
@@ -1630,7 +1645,7 @@
   },
   {
     "name": "Constrained Job Shop Schedule",
-    "prompt": "Schedule five jobs on two machines with these constraints: J2 must start at time 0 on M1 and lasts 4. J1 must run on M2, lasts 3, and must start at the earliest time allowed in window [0,1]. J3 lasts 2, must run on the same machine as J1, and starts immediately after J1. J4 lasts 3, must run on M1, and starts immediately after J2. J5 lasts 2, starts after both J3 and J4, and runs on the machine that is free earliest at its earliest start (if tie choose M1). Output a JSON object with keys \"schedule\" and \"makespan\" only. schedule is an array of job objects sorted by start time; if two jobs share a start time, order by id ascending. Each job object has keys id, machine, start, end. No extra keys or text.",
+    "prompt": "Schedule five jobs on two machines with these constraints: J2 must start at time 0 on M1 and lasts 4. J1 must run on M2, lasts 3, and must start at the earliest time allowed in window [0,1]. J3 lasts 2, must run on the same machine as J1, and starts immediately after J1. J4 lasts 3, must run on M1, and starts immediately after J2. J5 lasts 2 and starts as soon as both J3 and J4 finish. Assign J5 to the machine whose last preceding job finished first. Compare actual finish times before waiting for the other machine. Choose M1 only if those finish times are equal. Return a JSON object with only schedule (an array in any order) and makespan (the final finish time). Each job has id (J1 through J5), machine, start and end.",
     "level": 5,
     "category": "instruction",
     "scoring_type": "instruction",
@@ -1638,7 +1653,7 @@
     "expected_answer": "{\"schedule\":[{\"id\":\"J1\",\"machine\":\"M2\",\"start\":0,\"end\":3},{\"id\":\"J2\",\"machine\":\"M1\",\"start\":0,\"end\":4},{\"id\":\"J3\",\"machine\":\"M2\",\"start\":3,\"end\":5},{\"id\":\"J4\",\"machine\":\"M1\",\"start\":4,\"end\":7},{\"id\":\"J5\",\"machine\":\"M2\",\"start\":7,\"end\":9}],\"makespan\":9}",
     "judge_criteria": [
       "Schedule satisfies all machine, duration, and dependency constraints",
-      "Jobs ordered by start time with tie broken by id",
+      "Each job appears exactly once, in any order",
       "J5 placed on earliest-free machine at earliest start",
       "JSON has only schedule and makespan with correct values"
     ],
@@ -1997,43 +2012,43 @@
   },
   {
     "name": "Linear Equation",
-    "prompt": "Solve for x: 2x + 5 = 17",
+    "prompt": "Solve for x in 2x + 5 = 17. Output only the numerical value of x, without steps or labels.",
     "level": 1,
     "category": "math",
     "scoring_type": "math",
     "expected_tokens": 100,
-    "expected_answer": "x = 6. Steps: 2x + 5 = 17, 2x = 12, x = 6",
+    "expected_answer": "6",
     "judge_criteria": [
-      "Answer is x = 6",
-      "Shows work/steps",
-      "Algebraic manipulation is correct"
+      "The numeric result is 6"
     ],
     "deterministic_scoring": {
       "type": "numeric",
-      "numeric_tolerance": 0.01
+      "numeric_tolerance": 1e-06,
+      "strict": true
     },
-    "representative": true
+    "representative": true,
+    "output_contract": {
+      "type": "number_only"
+    }
   },
   {
     "name": "Compounding Discount",
-    "prompt": "A shirt is on sale: first 50% off the original price, then another 50% off the already-discounted price. What is the total percent discount from the original price? Output only the total percent discount as a number (e.g., '75%').",
+    "prompt": "A shirt is on sale: first 50% off the original price, then another 50% off the already-discounted price. What is the total percentage discount from the original price? Output only the number of percentage points, without the percent sign.",
     "level": 2,
     "category": "math",
     "scoring_type": "math",
     "expected_tokens": 30,
-    "expected_answer": "75%. After two successive 50% discounts, the remaining price factor is 0.5 * 0.5 = 0.25, so the total discount is 1 - 0.25 = 0.75 = 75%.",
+    "expected_answer": "75",
     "judge_criteria": [
-      "Final answer is 75%",
-      "Recognizes compounding (not additive)",
-      "Does not answer 100%"
+      "The numeric result is 75"
     ],
     "deterministic_scoring": {
       "type": "numeric",
-      "numeric_tolerance": 0.01
+      "numeric_tolerance": 1e-06,
+      "strict": true
     },
     "output_contract": {
-      "type": "number_only",
-      "instruction": "Output only the total percent discount as a number (e.g., '75%')."
+      "type": "number_only"
     }
   },
   {
@@ -2157,21 +2172,22 @@
   },
   {
     "name": "Compound Interest Growth",
-    "prompt": "You invest $1000 at 5% annual interest compounded quarterly. What is the value after 3 years? Round to the nearest cent.",
+    "prompt": "You invest $1000 at 5% annual interest compounded quarterly. What is the value in dollars after 3 years? Round to the nearest cent. Output only the decimal number without a currency symbol or thousands separator.",
     "level": 4,
     "category": "math",
     "scoring_type": "math",
     "expected_tokens": 150,
-    "expected_answer": "$1160.75. A = P(1 + r/n)^(nt) = 1000(1 + 0.05/4)^(4*3) = 1000(1.0125)^12 = 1160.75",
+    "expected_answer": "1160.75",
     "judge_criteria": [
-      "Answer is approximately $1160.75",
-      "Correct formula used",
-      "Quarterly compounding applied",
-      "Shows calculation steps"
+      "The numeric result is 1160.75"
     ],
     "deterministic_scoring": {
       "type": "numeric",
-      "numeric_tolerance": 0.1
+      "numeric_tolerance": 1e-06,
+      "strict": true
+    },
+    "output_contract": {
+      "type": "number_only"
     }
   },
   {
@@ -2192,25 +2208,29 @@
   },
   {
     "name": "Constrained Optimization",
-    "prompt": "A farmer has 200 meters of fencing and wants to enclose a rectangular area against a straight river (no fence needed on the river side). What dimensions maximize the enclosed area, and what is the maximum area?",
+    "prompt": "A farmer has 200 meters of fencing and wants to enclose a rectangular area against a straight river (no fence needed on the river side). What dimensions maximize the enclosed area, and what is the maximum area? Return only a JSON object with exactly three numeric fields: width_m (perpendicular to the river), length_m (along the river) and area_m2.",
     "level": 5,
     "category": "math",
     "scoring_type": "math",
     "expected_tokens": 250,
-    "expected_answer": "Width = 50m, length along river = 100m, max area = 5000 sq meters. Constraint: 2w + l = 200, so l = 200 - 2w. A = w(200-2w). dA/dw = 200 - 4w = 0, w = 50, l = 100.",
+    "expected_answer": "{\"width_m\":50,\"length_m\":100,\"area_m2\":5000}",
     "judge_criteria": [
       "Correct dimensions: 50m x 100m",
-      "Maximum area is 5000 sq meters",
-      "Shows constraint setup",
-      "Uses calculus or completing the square",
-      "Verifies it is a maximum"
+      "Maximum area is 5000 sq meters"
     ],
     "reference_answer": "Set up: perimeter constraint 2w + l = 200 (3 sides). Area A = w*l = w(200-2w). Differentiate: dA/dw = 200-4w = 0, w=50, l=100. A_max = 5000 m^2. Second derivative -4 < 0 confirms maximum.",
     "deterministic_scoring": {
-      "type": "numeric",
-      "semantic_validator": "numeric_answer",
-      "answer_numbers": [50, 100, 5000],
-      "answer_tolerance": 0.01
+      "type": "json",
+      "strict": true
+    },
+    "output_contract": {
+      "type": "json_schema",
+      "required_keys": [
+        "width_m",
+        "length_m",
+        "area_m2"
+      ],
+      "forbidden_extra_keys": true
     }
   },
   {
@@ -3090,7 +3110,7 @@
     "category": "coding",
     "scoring_type": "coding",
     "expected_tokens": 250,
-    "prompt": "Write merge_counts(maps), summing integer counts for each string key across a list of dictionaries. Keep keys whose sum is zero. Return a new dictionary without mutating inputs. Return only Python code using the standard library.",
+    "prompt": "Write merge_counts(maps), summing integer counts for each string key across a list of dictionaries. Keep keys whose sum is zero. An empty list yields an empty dictionary. Return a new dictionary without mutating inputs. Return only Python code using the standard library.",
     "expected_answer": "def merge_counts(maps):\n    result = {}\n    for m in maps:\n        for key, count in m.items():\n            result[key] = result.get(key, 0) + count\n    return result",
     "judge_criteria": [
       "Implements the specified behavior for all inputs",
@@ -3562,7 +3582,7 @@
     "category": "coding",
     "scoring_type": "coding",
     "expected_tokens": 600,
-    "prompt": "Write evaluate_rpn(tokens) for a valid non-empty reverse Polish expression of signed integer strings and +, -, *, /. Division truncates toward zero and the divisor is nonzero. Return the integer result. Use exact integer arithmetic. Return only Python code using the standard library.",
+    "prompt": "Write evaluate_rpn(tokens) for a valid non-empty reverse Polish expression of signed integer strings and +, -, *, /. Division truncates toward zero and the divisor is nonzero. Return the integer result. Use exact integer arithmetic even when a dividend or quotient is too large for a floating-point number to represent exactly. Return only Python code using the standard library.",
     "expected_answer": "def evaluate_rpn(tokens):\n    stack = []\n    for token in tokens:\n        if token not in (\"+\", \"-\", \"*\", \"/\"):\n            stack.append(int(token)); continue\n        b, a = stack.pop(), stack.pop()\n        if token == \"+\": v = a + b\n        elif token == \"-\": v = a - b\n        elif token == \"*\": v = a * b\n        else: v = (abs(a) // abs(b)) * (-1 if (a < 0) != (b < 0) else 1)\n        stack.append(v)\n    return stack[0]",
     "judge_criteria": [
       "Implements the specified behavior for all inputs",
@@ -3632,6 +3652,16 @@
             ]
           ],
           "expected": 9007199254740994
+        },
+        {
+          "id": "large-negative-quotient",
+          "args": [["-9007199254740993", "1", "/", "9007199254740993", "+"]],
+          "expected": 0
+        },
+        {
+          "id": "large-positive-quotient",
+          "args": [["9007199254740993", "1", "/", "9007199254740992", "-"]],
+          "expected": 1
         }
       ]
     }

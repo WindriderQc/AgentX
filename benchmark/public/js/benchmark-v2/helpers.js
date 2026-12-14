@@ -44,8 +44,10 @@ export function fmtNum(n)         { return n >= 1000 ? `${(n / 1000).toFixed(1)}
 export function readComparisonWorkload(container) {
     const modelCount = container?.querySelectorAll('.bv2-model-cb:checked').length || 0;
     const depths = Array.from(container?.querySelectorAll('.bv2-depth-radio:checked') || []);
-    const promptCount = depths.reduce((sum, radio) => sum + (Number(radio.dataset.promptCount) || 0), 0);
-    const activeLevels = depths.filter(radio => radio.dataset.depth !== 'off').length;
+    const suite = container?.querySelector('#bv2-prompt-suite');
+    const fixed = suite?.value === 'core-v1';
+    const promptCount = fixed ? Number(suite.dataset.coreCount) : depths.reduce((sum, radio) => sum + (Number(radio.dataset.promptCount) || 0), 0);
+    const activeLevels = fixed ? Number(suite.dataset.coreLevelCount) : depths.filter(radio => radio.dataset.depth !== 'off').length;
     const repeats = Math.max(1, Math.min(5, parseInt(container?.querySelector('#bv2-adv-exec_repeats')?.value, 10) || 1));
     const testCount = promptCount * modelCount * repeats;
     const estimatedMinutes = Math.ceil(testCount * 30 / 60); // Rough 30 seconds per test, not measured runtime.

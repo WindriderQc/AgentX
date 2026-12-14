@@ -21,6 +21,16 @@ test('shows every model and host once and uses the newest eligible score, includ
     expect(rows[0].seriesCount).toBe(2);
 });
 
+test('the all-model index flags the scored series when the candidate judged its answers', () => {
+    const mount = {};
+    const row = group('Candidate', 'east', 8, '2026-12-01', {
+        verdict: { authoritative: false, authorityReasons: ['self_judged'] }
+    });
+    renderTestedModels(mount, [{ key: 'judged', groups: [row] }]);
+    expect(mount.innerHTML).toContain('provisional · Self-judged score');
+    expect(mount.innerHTML).toContain('<strong>8.00</strong>');
+});
+
 test('an unscored or withheld observation stays visible with no zero or rank', () => {
     const mount = {};
     const failed = group('<attempt>', 'archived & offline', null, '2026-12-02', { filterReason: 'no_score' });

@@ -37,6 +37,8 @@ export const REASON_TEXT = Object.freeze({
     unversioned_scorer: 'Unversioned scorer: its rows carry no scorer version, so they cannot be placed on a scorer generation.',
     scorer_version_family_mismatch: 'Other scorer generation: it was scored by a different scorer generation than the one the board compares.',
     partial_scope: 'Partial coverage: some category or required hard level lacks enough scored results. It still ranks; its score carries the coverage and hard-level penalties.',
+    self_judged: 'Self-judged score: this model graded at least one answer that contributes to its score. Its result is provisional.',
+    judge_same_family: 'Same-family judge: the model name indicates that a judge involved in this score belongs to the candidate’s family. Its result is provisional.',
     grader_unqualified: 'Grader not qualified: a judge behind these results failed its calibration for this scorer version or is not recorded, so this order is provisional and carries no medal.',
     grader_qualification_unknown: 'Grader qualification unknown: no complete calibration record covers this judge and scorer version, so this order is provisional and carries no medal.'
 });
@@ -203,7 +205,7 @@ export function reasonLegendHtml(codes, withinSeries = false) {
     const items = (codes || []).map(code => `<dt data-reason="${esc(code)}">${esc(reasonLabel(code))}</dt><dd>${esc(humanizeReason(code))}</dd>`).join('');
     return `<details class="cb-legend">
     <summary>How to read verdicts and ranks</summary>
-    <p>The score is the average judged quality over every category and level, minus a penalty for missing coverage and hard levels. A rank (#1, #2, …) orders the models judged on the same terms: one judge, one scorer generation and one prompt catalog. A model with partial coverage still ranks, with its gaps shown on the row. ${withinSeries ? 'Each series has its own ranks. A lone model shows its measured score.' : 'Results judged on other terms are listed apart, without a rank.'} A rank is authoritative only when the judge behind it passed calibration for the exact scorer version, artifact, runtime and execution settings; otherwise it is marked provisional, carries no medal, and the causes are listed on the row. A rank measures benchmark results; it never changes routing.</p>
+    <p>The score is the average judged quality over every category and level, minus a penalty for missing coverage and hard levels. A rank (#1, #2, …) orders the models judged on the same terms: one judge, one scorer generation and one prompt catalog. A model with partial coverage still ranks, with its gaps shown on the row. ${withinSeries ? 'Each series has its own ranks. A lone model shows its measured score.' : 'Results judged on other terms are listed apart, without a rank.'} A rank is authoritative only when the judge behind it passed calibration for the exact scorer version, artifact, runtime and execution settings and comes from a different model family. Deterministic checks run independently. Each provisional row lists the reasons. A rank measures benchmark results; it never changes routing.</p>
     ${items ? `<dl>${items}</dl>` : withinSeries ? '' : '<p>Every row on this board is ranked.</p>'}
   </details>`;
 }

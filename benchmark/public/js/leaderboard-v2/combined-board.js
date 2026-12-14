@@ -298,10 +298,11 @@ function thinkingLabel(entry) {
   return `${scope} · ${thinking.rows}/${entry.resultCount ?? entry.testCount ?? '?'} answers with thinking`;
 }
 
-/**
- * A row's own notes. A condition every ranked row shares (`boardTerms`) is
- * stated once in the board header instead of on each row.
- */
+function isCalibrationReason(code) {
+  return code === 'grader_unqualified' || code === 'grader_qualification_unknown';
+}
+
+/** Keep judge-independence warnings next to the model even if every rank is provisional. */
 function rowState(entry, comparable, boardTerms = {}) {
   const notes = [];
   if (!comparable) {
@@ -309,7 +310,8 @@ function rowState(entry, comparable, boardTerms = {}) {
     notes.push(`Not ranked: ${reasons.length ? reasons.map(reasonLabel).join(', ') : 'no reason recorded'}`);
   } else {
     const authority = authorityReasons(entry);
-    if (authority.length && !boardTerms.provisional) notes.push('Provisional · grading not calibrated');
+    if (authority.some(isCalibrationReason) && !boardTerms.provisional) notes.push('Provisional · grading not calibrated');
+    notes.push(...authority.filter(code => !isCalibrationReason(code)).map(reasonLabel));
     if (isPartialCoverage(entry) && !boardTerms.partial) {
       notes.push('Partial coverage');
     }
@@ -708,7 +710,7 @@ function boardSubtitle(groups) {
     mode,
     ranked?.judgeModel ? `Judged by ${ranked.judgeModel}` : null,
     ranked?.verdict?.scorerFamily ? `scorer ${ranked.verdict.scorerFamily}` : null,
-    provisional ? 'Ranks provisional where the grader is not qualified' : null
+    provisional ? 'Provisional ranks list the reason on each row' : null
   ].filter(Boolean);
   return [...terms, 'Open a row for its full evidence'].join(' · ');
 }
@@ -757,7 +759,7 @@ function renderGroupSections(groups, mode, championMap, readinessMap, options = 
   if (series) {
     const ranked = comparable.filter(group => group.displayedRank != null);
     const count = ranked.length ? `${ranked.length} ranked` : comparable.length ? 'No comparable opponent' : 'Unranked';
-    const authority = comparable.some(group => !isAuthoritative(group.headline)) ? 'provisional grading' : '';
+    const authority = comparable.some(group => !isAuthoritative(group.headline)) ? 'provisional result' : '';
     const coverage = boardTerms.partial ? 'partial coverage' : '';
     const byCategory = scope === 'generalist' ? '' : `by ${CATEGORY_META[scope]?.label || scope}`;
     const comparison = [count, byCategory, authority, coverage].filter(Boolean).join(' · ');
@@ -847,9 +849,11 @@ export async function renderCombinedBoard(container, input, series = null) {
   const comparableCount = groups.filter(group => group.comparable).length;
   const authoritativeCount = groups.filter(group => group.comparable && isAuthoritative(group.headline)).length;
   const boardTerms = sharedBoardTerms(groups);
+  const allLackCalibration = comparableCount > 0 && groups.filter(group => group.comparable)
+    .every(group => authorityReasons(group.headline).some(isCalibrationReason));
   const rankingKind = authoritativeCount === comparableCount
     ? 'validated ranking'
-    : boardTerms.provisional ? 'provisional ranking (grading not calibrated)' : 'provisional ranking';
+    : allLackCalibration ? 'provisional ranking (grading not calibrated)' : 'provisional ranking';
   const sharedNotes = boardTerms.partial ? ' · partial coverage for every model' : '';
 
   // Persist active triage on the container so re-renders preserve user choice.

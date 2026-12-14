@@ -41,6 +41,7 @@ async function startBatch({
     targets = null,
     levels,
     prompt_ids = null,
+    prompt_suite = null,
     run_name,
     judge_config = {},
     execution_config = {},
@@ -117,6 +118,9 @@ async function startBatch({
         selectedPrompts = await BenchmarkPrompt.getByLevels(levels);
     }
 
+    if (prompt_suite != null) {
+        await require('./fixedCore').validatePromptSuite({ prompt_suite, prompt_ids, levels, depth_config }, selectedPrompts);
+    }
     if (explicitPromptIds.length === 0 && depth_config && typeof depth_config === 'object') {
         selectedPrompts = samplePromptsByDepth(selectedPrompts, depth_config);
     }
@@ -174,6 +178,7 @@ async function startBatch({
         campaign_kind,
         levels: persistedLevels,
         prompt_ids: explicitPromptIds,
+        ...(prompt_suite ? { prompt_suite } : {}),
         prompt_manifest: require('./batchResumeEvidence').promptManifest(selectedPrompts),
         judge_config,
         execution_config: normalizedExecutionConfig,

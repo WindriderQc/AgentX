@@ -721,6 +721,24 @@ describe('Benchmark System - Integration Tests', () => {
     });
 
     describe('POST /api/benchmark/batch', () => {
+        it('refuses stale fixed selections on both routes before any model preflight', async () => {
+            await api.post('/api/benchmark/prompts/sync').expect(200);
+            const { body } = await api.get('/api/benchmark/prompts').expect(200);
+            const suite = body.data.fixed_core;
+            expect(suite).toMatchObject({ id: 'core-v1', available: true, count: 24 });
+            const request = {
+                host: 'http://localhost:11434', models: ['candidate'], levels: suite.levels,
+                prompt_suite: suite.id, prompt_ids: suite.prompt_ids.slice(1)
+            };
+            const calls = runPreflight.mock.calls.length;
+            for (const path of ['preflight', 'batch']) {
+                const reply = await api.post('/api/benchmark/' + path).send(request);
+                expect(reply.status).toBe(409);
+                expect(reply.body.code).toBe('BENCHMARK_PROMPT_SUITE');
+            }
+            expect(runPreflight).toHaveBeenCalledTimes(calls);
+        });
+
         beforeEach(async () => {
             // Seed prompts for batch tests
             await BenchmarkPrompt.create([

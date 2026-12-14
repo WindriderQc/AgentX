@@ -167,7 +167,11 @@ tiebreaker never resolves a disagreement.
 - The generalist leaderboard attaches `graderQualification` to every row. A
   comparable verdict orders models judged on the same terms; it is
   **authoritative** only when every judge behind the row is qualified for the
-  row's scorer version. Otherwise the rank is shown as provisional, carries no
+  row's scorer version and independent of the candidate. A contributing judge
+  identified as the same model (`self_judged`) or sharing a model family by
+  name (`judge_same_family`) makes the verdict provisional. Family detection
+  is a name heuristic and cannot establish shared weights across aliases.
+  A provisional rank carries no
   medal, and `verdict.authorityReasons` / `graderCauses` say why. Scores stay
   visible either way. The deterministic axis does not depend on a judge.
 - `GET /api/benchmark/results/:id` returns a `qualification_card` that answers
@@ -196,3 +200,32 @@ Disconnecting the calibration caller aborts its shared judge signal. The owner
 hands uncertain admission to durable recovery and drains its heartbeat rather
 than releasing the admission without proof. This handoff is not evidence that
 the native generation has stopped or that recovery has completed.
+
+## Comparing a fixed set of questions
+
+Difficulty runs from 1 to 5. Each response earns a quality score from 0 to 10.
+Custom test depth remains the default. Light depth samples a prompt per category
+and selected level. Full depth uses the current library.
+
+Choose **Fixed core v1** under **Prompt selection** for the same 24 questions
+in the same order across batches. The suite spans all five levels, with 18
+prompts using deterministic checks and six using executable reference tests.
+Ten French-language tasks exercise evidence, scheduling, intent, permission
+and data handling with synthetic inputs. They measure stated decisions. Run
+the dedicated tool qualification harness for proof of real calls. The subset
+does not measure translation or creative writing.
+
+Use `data.fixed_core` from `GET /api/benchmark/prompts`. When available, send
+its `id` as `prompt_suite`, its exact `levels` and ordered `prompt_ids` to
+preflight and batch launch. Omit `depth_config`. A missing, duplicated or
+changed library member makes the suite unavailable. The server validates the
+same selection after library synchronization. Installation-specific document
+IDs do not enter the suite digest. When changing a contract, give the revised
+suite a new ID and digest. Keep the question's text or reference aligned with
+its checks so earlier results remain distinguishable.
+
+Fixed selection controls only the questions. Compare the scorer, judge and
+generation settings independently. On the strict tasks a conclusive mismatch
+is terminal. Other deterministic checks may defer to a judge, and executed
+code still receives secondary grades. Inspect both fully solved exercises
+and passed cases when comparing code.
