@@ -3,10 +3,14 @@
 const { localUrl } = require('../images/config');
 const { isCloudModel } = require('../budgetAccountingService');
 
+function remoteModel(model) {
+  return isCloudModel(model) || /(?:^openclaw:|^openrouter[/:]|^https?:|-cloud(?::|$)|:cloud(?::|$))/i.test(model);
+}
+
 // A LAN Ollama server can proxy a cloud model, even under a local alias.
 // Inspect only the selected model. Never send messages in the capability check.
 async function hasLocalWeights({ model, hostUrl, fetch }, signal) {
-  if (isCloudModel(model) || /(?:^openclaw:|^openrouter[/:]|^https?:|-cloud(?::|$)|:cloud(?::|$))/i.test(model)) return false;
+  if (remoteModel(model)) return false;
   try {
     const timeout = AbortSignal.timeout(2500);
     const response = await fetch(localUrl(hostUrl) + '/api/show', { method: 'POST', redirect: 'error',
@@ -39,4 +43,4 @@ async function forTarget(request, options, target) {
   return { ...request, messages, tools: [...offer.definitions, ...(request.tools || [])] };
 }
 
-module.exports = { forTarget };
+module.exports = { forTarget, remoteModel };

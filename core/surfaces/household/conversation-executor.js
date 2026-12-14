@@ -147,13 +147,14 @@ function createConversationExecutor({ agentClient, inference, routing, consumerC
       }
       if (env.HOUSEHOLD_CONVERSATION_RELAY_ENABLED === 'true' && conversations?.readTurns && !request.session?.ephemeral
           && !request.session?.llmx && request.conversationFeatures?.historyContext !== false
-          && (request.backend === 'hermes' || request.backend === 'agentx' && request.pack?.childSafe)) {
+          && (request.backend === 'hermes' || request.backend === 'agentx'
+            && (request.pack?.childSafe || request.session?.packId === 'personal_operator' && request.session.scopeId === 'personal'))) {
         const relay = require('../../src/services/conversations/relayContext');
-        // Family's past relay replies are already attributed inside its
-        // budgeted dialogue. Native Hermes needs the separate return record.
-        const family = relay.isFamily(request.session);
-        const context = family ? '' : await relay.relayContext(conversations, request.session);
-        if (family || context) {
+        // Direct Core dialogue already attributes relay replies in the history
+        // window. A native session needs a separate return record.
+        const direct = request.backend === 'agentx';
+        const context = direct ? '' : await relay.relayContext(conversations, request.session);
+        if (direct || context) {
           const selected = [request.turnContext, context].filter(Boolean).join('\n\n');
           // References sent before the transcript still consume selected-context space.
           const completeSelection = [request.bulletin, request.artxReference, selected].filter(Boolean).join('\n\n');
@@ -204,13 +205,16 @@ function runTurn({ agentClient, hermesClient, opencodeClient, inference, consume
       ? `${framed.join('\n\n')}\n\n${CURRENT_REQUEST_LABEL}\n${input}` : input;
     const messages = [...history, { role: 'user', content, attachments: request.attachments || [] }];
     const prepared = request.attachmentStore ? await request.attachmentStore.prepare(messages, backend === 'hermes' ? 'openclaw' : backend) : messages;
+    // Native work remains with its original owner. Only an adapter able to
+    // observe that work can offer a distinct follow-up to the local relay.
+    const transport = backend === 'hermes' ? hermesClient : backend === 'openclaw' ? agentClient : null;
+    if (env.HOUSEHOLD_CONVERSATION_RELAY_ENABLED === 'true' && typeof transport?.occupation === 'function') {
+      const occupied = await transport.occupation(request);
+      if (occupied) return require('./conversation-inference').runLocalConversation({
+        request: { ...request, relayOccupation: () => transport.occupation(request), relayOrigin: { ...occupied }, familyTools: null },
+        prepared, inference, consumerContract, env });
+    }
     if (backend === 'hermes') {
-      if (env.HOUSEHOLD_CONVERSATION_RELAY_ENABLED === 'true' && typeof hermesClient.occupation === 'function') {
-        const occupied = await hermesClient.occupation(request);
-        if (occupied) return require('./conversation-inference').runLocalConversation({
-          request: { ...request, relayOccupation: () => hermesClient.occupation(request), familyTools: null },
-          prepared, inference, consumerContract, env });
-      }
       const convert = message => ({ role: message.role, content: Array.isArray(message.content) ? message.content.map(part =>
         part.type === 'input_text' ? { type: 'text', text: part.text } : part.type === 'input_image' && part.source
           ? { type: 'image_url', image_url: { url: `data:${part.source.media_type};base64,${part.source.data}` } } : part) : message.content });

@@ -161,11 +161,12 @@ is strict and never changes model
 
 ### Fallback matrix
 
-Four mechanisms may retry or substitute a model call. None escalates to cloud.
+Five mechanisms may retry or substitute a model call. None escalates to cloud.
 Cloud execution requires an explicitly configured and selected consumer lane.
 
 | Mechanism | Applies to | Trigger | Requested vs used | Replay of an executed request | Control |
 | --- | --- | --- | --- | --- | --- |
+| [Local conversation continuity](OPERATIONS.md#local-conversation-continuity) | Interactive text and voice, independent of the engine | Proven refusal before dispatch or a separate follow-up during verified native work | Principal, bounded resident backup or automatic notice without inference | Never moves an in-flight turn or repeats an action | Core policy and explicit surface, request or client opt-in |
 | Transport retry (`core/src/services/routing/inferenceRetry.js`) | Trusted-runtime inference (`runtimeServices.inference.execute`) whose caller opts in; today OpenClaw pipeline turns. Household turns and OpenClaw conversations only wait for a reserved host to yield. | Failure marked `retryable` and `safeToRetry`: workload reservation or transient admission conflict, request not sent, provider 429/503. Up to 6 attempts within 120 s, exponential backoff. | Same model and host; attempts and causes reported as `retry` progress. | No. An unknown outcome is not retryable, and a returned stream is never re-entered. | Caller option `retry.enabled`; interactive wait at most 60 s. |
 | Task fallback ladder (`core/src/services/routing/taskFallbackLadder.js`) | Seven light tasks with a configured ladder; strict tasks never degrade. | Before dispatch: primary unconfigured, down, claimed, held, blocked, quarantined, busy or VRAM-spilled. After dispatch: one move to the next rung on a refusal proven before output. | `fallbackFrom` / `fallbackTo` marker, `X-AgentX-Degraded*` headers, `routing.degraded` on chat. | No. Only pre-dispatch refusal codes or `ollamaRequestNotSent` move the request (`refusedBeforeDispatch`). | `AGENTX_TASK_FALLBACKS_JSON`, `AGENTX_TASK_FALLBACK_WAIT_MS`. |
 | Degraded fallback (`core/src/services/routing/degradedFallback.js`) | `/api/inference/generate` and Core inference for `quick_chat`, `buddy_reaction`, `nestor_answer_light`, or a route-managed request with `allowCrossModelFallback`. | Connection failure, pre-response timeout, HTTP 502/503/504, verified missing model. Same model on another approved host, or an operator-pinned qualified model. | `agentx_degraded` (`requested`, `primary`, `actual`, `modelChanged`) and `X-AgentX-Degraded-Primary-Model` / `-Actual-Model`. | Possibly: a non-streamed request that timed out or lost its connection may have run on the first host. Nothing reached the client: streaming requests are never retried, and only one retry happens. | `DEGRADED_FALLBACK=true`. |
@@ -916,6 +917,22 @@ A person using an allowed device can reach personal pages. A request without
 browser headers cannot rely on browser-origin checks for isolation.
 
 ### Personal conversation backends
+
+**The conversation scope, session engine and inference route are separate choices.**
+Core owns the decision to use a limited local reply in
+[`conversationContinuity.js`](../core/src/services/routing/conversationContinuity.js).
+The [intent checks](../core/src/services/routing/conversationIntent.js) constrain
+the current human request. An adapter supplies protocol translation and evidence
+for work it actually owns. A new engine can use the shared HTTP contract without
+implementing a fallback ladder. It needs a native observer to offer a distinct
+follow-up during a running job. The original job and its receipt stay with that
+observer. An engine change does not migrate a native session.
+
+The local default follows Core's pinned route through `agentx-primary` or a
+surface's configured task. A cloud specialist requires a separate explicit
+delegation with its own scope, cost and result tracking. It is never an
+automatic response to an unavailable local model. Family has its own backend,
+task, child policy and read permissions regardless of the personal default.
 
 `core/surfaces/household/conversation-executor.js` resolves `auto` to
 configured OpenClaw or Core. Hermes and OpenCode require explicit configuration
