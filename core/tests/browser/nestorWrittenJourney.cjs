@@ -281,13 +281,43 @@ const server = http.createServer(async (req, res) => {
     assert.equal(await input.inputValue(), '', 'no old message in the new conversation');
     assert.equal(await transcript.locator('.conversation-message').count(), 0);
 
+    // Only the synthetic browser goes offline. Keep the real transport, fallback ladder
+    // and device speech adapter, with synthetic voices and no audible output.
+    await context.setOffline(true);
+    const deviceSpeech = await page.evaluate(async () => {
+      const supportsLocalFlag = typeof SpeechSynthesisVoice === 'function' && 'localService' in SpeechSynthesisVoice.prototype;
+      const native = speechSynthesis.getVoices();
+      const flags = native.map(voice => typeof voice.localService);
+      const calls = [];
+      const voices = [{ lang: 'fr-CA', localService: false }, { lang: 'fr-FR', localService: true }];
+      Object.defineProperty(window, 'speechSynthesis', { value: {
+        getVoices: () => voices,
+        speak(item) {
+          calls.push({ lang: item.voice?.lang, localService: item.voice?.localService });
+          item.onstart();
+          item.onend();
+        }
+      } });
+      window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+      const transport = AgentXVoiceTransport.create();
+      const ladder = AgentXSpeechLadder.createSpeechLadder({ request: transport.requestSpeech, deviceVoice: () => true });
+      const signal = new AbortController().signal;
+      const result = await ladder.speak({ text: 'Bonjour.', language: 'fr', choices: [{ provider: 'fixture' }] }, signal);
+      await NestorConversation.speakWithBrowser(result.browserSpeech, signal);
+      return { offline: !navigator.onLine, supportsLocalFlag, flags, calls };
+    });
+    assert.equal(deviceSpeech.offline, true);
+    assert.equal(deviceSpeech.supportsLocalFlag, true);
+    assert.ok(deviceSpeech.flags.every(type => type === 'boolean'));
+    assert.deepEqual(deviceSpeech.calls, [{ lang: 'fr-FR', localService: true }]);
+
     assert.deepEqual(errors, []);
     fs.writeFileSync(report + '/result.json', JSON.stringify({ passed: true, mode: 'synthetic CPU browser',
       checks: ['typed complete answer', 'late fragment refused', 'playback interruption preserves source', 'copy and collapse', 'history reload', 'typed while listening', 'microphone channel', 'voice projection', '202 recovery without generation', 'mobile layout', 'exact interrupted answer replay with microphone closed', 'failed and empty answers visible without playback after reload'],
       recovery: ['lost gateway response', 'truncated stream', 'empty response', 'broken 202 receipt', 'reload without another send',
         'typed message retained after audio failure', 'unconfirmed result visible', 'no stale draft after leaving during recovery',
         'confirmed cancellation', 'unsaid fragments suppressed after a failed or cancelled turn'],
-      calls, speech, errors }, null, 2));
+      calls, speech, deviceSpeech, errors }, null, 2));
     console.log(JSON.stringify({ passed: true, report }));
   } catch (error) {
     const state = page && await page.evaluate(() => ({ state: document.getElementById('conversationPresence')?.dataset.state,

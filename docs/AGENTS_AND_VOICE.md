@@ -905,7 +905,10 @@ scheduling and nonzero-signal scheduling are distinct browser observations.
 Pocket workers declare the language of their loaded model in health. A French
 worker is not advertised or dispatched as English; missing language evidence is
 unavailable rather than guessed. Household can use an explicitly matching English
-browser voice through its existing final fallback. Voice discovery waits briefly
+browser voice through its existing final fallback. For either supported language,
+the picker prefers a voice marked local on the device, then the exact locale
+within that group. When no local voice matches, a matching network voice remains
+eligible only if the caller allows it. Voice discovery waits briefly
 for Chrome and cancellation also cancels that wait. Fluency and speaker delivery
 still require device acceptance. Deploy the speech service and worker together
 before relying on these capabilities in a new Core build.
