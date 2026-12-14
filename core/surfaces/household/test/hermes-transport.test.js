@@ -314,6 +314,11 @@ test('inconsistent final output refuses success without repeating already stream
   await assert.rejects(f.run(f.request), { code: 'HERMES_OUTPUT_MISMATCH' });
   assert.deepEqual(f.deltas, ['Bonjour!']);
   assert.equal(f.saved().receipt.output, 'Another answer');
+  assert.equal(f.saved().deliveryError, 'HERMES_OUTPUT_MISMATCH');
+  const count = f.calls.length;
+  await assert.rejects(f.run(f.request), { code: 'HERMES_OUTPUT_MISMATCH' });
+  assert.deepEqual(f.deltas, ['Bonjour!']);
+  assert.equal(f.calls.length, count);
 });
 
 test('native boundary whitespace normalization still delivers the complete final suffix', async () => {

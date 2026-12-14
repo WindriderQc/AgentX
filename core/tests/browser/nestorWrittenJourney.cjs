@@ -194,9 +194,21 @@ const server = http.createServer(async (req, res) => {
     assert.equal(await page.evaluate(() => window.captureCalls), 0, 'replay leaves the microphone closed');
     assert.equal(await page.locator('#conversationPresence').getAttribute('data-state'), 'paused');
 
+    const failed = { ...turns.at(-1), outcome: 'failed', traceId: crypto.randomUUID(), clientTurnId: crypto.randomUUID() };
+    turns.push(failed, { ...failed, written: undefined, replyText: '', traceId: crypto.randomUUID(), clientTurnId: crypto.randomUUID() });
+    await page.reload();
+    await page.locator('#conversationResume button').first().click();
+    const failures = transcript.locator('[data-outcome="failed"]');
+    await failures.nth(1).waitFor();
+    assert.deepEqual(await failures.getByText('Échec de la réponse', { exact: true }).allTextContents(),
+      ['Échec de la réponse', 'Échec de la réponse']);
+    assert.equal(await failures.first().locator('summary').innerText(), 'Échec de la réponse');
+    assert.equal(await failures.first().locator('.written-reply-body').innerText(), pauseAnswer);
+    assert.equal(await failures.getByRole('button', { name: 'Réécouter cette réponse' }).count(), 0);
+
     assert.deepEqual(errors, []);
     fs.writeFileSync(report + '/result.json', JSON.stringify({ passed: true, mode: 'synthetic CPU browser',
-      checks: ['typed complete answer', 'late fragment refused', 'playback interruption preserves source', 'copy and collapse', 'history reload', 'typed while listening', 'microphone channel', 'voice projection', '202 recovery without generation', 'mobile layout', 'exact interrupted answer replay with microphone closed'],
+      checks: ['typed complete answer', 'late fragment refused', 'playback interruption preserves source', 'copy and collapse', 'history reload', 'typed while listening', 'microphone channel', 'voice projection', '202 recovery without generation', 'mobile layout', 'exact interrupted answer replay with microphone closed', 'failed and empty answers visible without playback after reload'],
       calls, speech, errors }, null, 2));
     console.log(JSON.stringify({ passed: true, report }));
   } catch (error) {

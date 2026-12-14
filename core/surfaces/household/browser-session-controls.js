@@ -72,7 +72,7 @@ function createBrowserSessionControls({
         if (!pack.modes.some((mode) => mode.id === session.modeId)) {
           return fail(res, 409, 'This session uses a retired mode and cannot be resumed.', 'VOICE_PERSONA_SESSION_MODE_UNAVAILABLE');
         }
-        const recoverable = reconcileConversation && !(session.backend === 'opencode' && activePersonaTurns?.has(session.sessionId));
+        const recoverable = reconcileConversation && !(['opencode', 'hermes'].includes(session.backend) && activePersonaTurns?.has(session.sessionId));
         if (req.query?.turnId !== undefined) {
           const { turnId } = req.query;
           if (prefix !== '/private' || consumer || session.scopeId !== 'personal' || !validClientTurnId(turnId)) {
