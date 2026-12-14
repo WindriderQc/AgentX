@@ -172,6 +172,16 @@ test('a failed retained outcome is marked failed without speaking its body as an
   assert.equal(events.includes('done'), false);
 });
 
+test('a confirmed Hermes cancellation closes the turn without presenting its partial answer', async () => {
+  const { options, events } = lostResponse(turn => ({ turn: { ...turn, interrupted: true, outcome: 'cancelled' } }));
+  options.session.backend = 'hermes';
+  options.workflow = { stream: (id, event) => events.push(event.type) };
+  assert.deepEqual(await replay.recover(options), {
+    text: 'Demande annulée.', language: 'fr', cancelled: true, awaitingOriginalReply: true
+  });
+  assert.deepEqual(events, ['interrupted', 'execution-interrupted']);
+});
+
 test('changing sessions while reading a receipt discards the old result', async () => {
   let current = true;
   const { options, events, calls } = lostResponse(turn => { current = false; return { turn }; });
