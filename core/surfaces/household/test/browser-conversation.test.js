@@ -2345,6 +2345,38 @@ test('an asynchronously discovered English voice is awaited and voice discovery 
   } finally { globalThis.speechSynthesis = previous.synth; globalThis.SpeechSynthesisUtterance = previous.utterance; }
 });
 
+test('first French local playback waits for device voices and respects cancellation and timeout', async (t) => {
+  const { speakWithBrowser } = require('../public/browser-conversation');
+  const previous = { synth: globalThis.speechSynthesis, utterance: globalThis.SpeechSynthesisUtterance };
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const spoken = [], voices = [], synth = new EventTarget();
+  const change = () => synth.dispatchEvent(new Event('voiceschanged'));
+  const play = (signal = new AbortController().signal) =>
+    speakWithBrowser({ text: 'Bonjour.', language: 'fr', localOnly: true }, signal);
+  globalThis.SpeechSynthesisUtterance = function (text) { this.text = text; };
+  globalThis.speechSynthesis = Object.assign(synth, { getVoices: () => voices,
+    speak(item) { spoken.push(item.voice); item.onend(); } });
+  try {
+    const pending = play();
+    voices.push({ lang: 'fr-CA', localService: false }, { lang: 'en-US', localService: true });
+    change(); await tick();
+    assert.equal(spoken.length, 0);
+    const local = { lang: 'fr-BE', localService: true };
+    voices.push(local); change(); await pending;
+    assert.deepEqual(spoken, [local]);
+    voices.length = 0;
+    const abort = new AbortController(), cancelled = play(abort.signal);
+    abort.abort(); await cancelled;
+    voices.push(local); change(); await tick();
+    assert.equal(spoken.length, 1);
+    voices.length = 0;
+    const missing = play();
+    t.mock.timers.tick(1500);
+    await assert.rejects(missing, /No local French/);
+    assert.equal(spoken.length, 1);
+  } finally { globalThis.speechSynthesis = previous.synth; globalThis.SpeechSynthesisUtterance = previous.utterance; }
+});
+
 test('private device playback selects local voices and applies French clock pronunciation', async () => {
   const { speakWithBrowser } = require('../public/browser-conversation');
   const previous = { synth: globalThis.speechSynthesis, utterance: globalThis.SpeechSynthesisUtterance };
