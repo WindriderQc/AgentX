@@ -94,6 +94,30 @@ test('backup streaming preserves Core terminal settlement and states its limitat
   assert.match(res.text, /"done":true/);
 });
 
+test('a backup notice cannot commit HTTP 200 when the provider fails before a complete frame', async () => {
+  const stream = new PassThrough();
+  let reject;
+  const completion = new Promise((_resolve, fail) => { reject = fail; });
+  let calls = 0;
+  const runtimeServices = services(async () => {
+    calls++;
+    return { ok: true, status: 200, stream, completion, conversationNotice: 'Mode de secours local',
+      metadata: { model: 'small', conversationContinuity: { state: 'backup', reason: 'busy', limited: true } } };
+  });
+  const res = new Response();
+  await protocol(runtimeServices)('/api/chat')(request({ stream: true }), res);
+  const ended = once(res, 'end');
+  stream.write('{"message":');
+  stream.destroy(new Error('provider interrupted'));
+  reject(new Error('unverified'));
+  await ended;
+  assert.equal(calls, 1);
+  assert.equal(res.statusCode, 409);
+  assert.equal(res.headers['Content-Type'], 'application/json');
+  assert.equal(JSON.parse(res.text).executionState, 'unknown');
+  assert.doesNotMatch(res.text, /Mode de secours local|provider interrupted/);
+});
+
 test('plain providers keep the existing principal refusal instead of opting automations into a successful status reply', async () => {
   let calls = 0;
   const runtimeServices = services(async () => { calls++; });
