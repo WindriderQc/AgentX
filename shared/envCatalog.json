@@ -185,6 +185,16 @@
       "secret": false,
       "description": "Comma-separated extra Ollama origins on non-standard ports that the Benchmark setup and profiler may target. Unset: only port 11434 or already configured targets are admitted."
     },
+    "AGENTX_OLLAMA_QUALIFIED_BUILDS_JSON": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": null,
+      "category": "inference",
+      "secret": false,
+      "description": "Optional JSON map of exact runtime URLs to independently qualified stable Ollama versions with build metadata. Unlisted builds remain ineligible."
+    },
     "AGENTX_OPENCLAW_MANIFEST_MAX_AGE_MS": {
       "services": [
         "core"

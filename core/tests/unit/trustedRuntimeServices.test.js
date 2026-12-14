@@ -71,6 +71,32 @@ async function drain(stream) {
 }
 
 describe('trusted runtime services', () => {
+  test('a refused version check before backup admission reaches the next resident host once', async () => {
+    const { createConversationContinuity } = require('../../src/services/routing/conversationContinuity');
+    const hosts = { primary: 'http://127.0.0.1:11434', second: 'http://127.0.0.2:11434', third: 'http://127.0.0.3:11434' };
+    const deps = inferenceDeps({
+      resolveHostKey: url => Object.keys(hosts).find(key => hosts[key] === url),
+      readRuntimeVersion: jest.fn(async url => url === hosts.second ? null : '0.30.10')
+    });
+    deps.assertHostAvailableForConsumer.mockRejectedValueOnce(Object.assign(Error('reserved'), { code: 'BENCHMARK_CLAIM_ACTIVE' }));
+    const resident = { ok: true, json: async () => ({ models: [{ name: 'model-a', context_length: 32768 }] }) };
+    deps.fetch.mockResolvedValueOnce(resident).mockResolvedValueOnce(resident)
+      .mockResolvedValueOnce(response({ body: { model: 'model-a', message: { role: 'assistant', content: 'OK' }, done: true } }));
+    const conversation = createConversationContinuity({ deps, readWork: async () => null,
+      execute: (input, options) => executeRoutedInference(deps, input, options),
+      readPolicy: () => JSON.stringify({ hosts: ['second', 'third'] }),
+      readSnapshot: async () => ({ hosts,
+        tasks: { daily_operator: { model: 'model-a', hostUrl: hosts.primary, hostKey: 'primary', contextSize: 32768, pinAligned: true } } })
+    });
+    const result = await conversation({ mode: 'chat', model: 'agentx-primary', messages: [{ role: 'user', content: 'Bonjour' }] });
+    expect(result.metadata.conversationContinuity).toMatchObject({ state: 'backup', hostKey: 'third' });
+    expect(deps.fetch.mock.calls.map(([url]) => url)).toEqual([
+      hosts.second + '/api/ps', hosts.third + '/api/ps', hosts.third + '/api/chat'
+    ]);
+    expect(deps.beginInferenceAdmission).toHaveBeenCalledTimes(1);
+    expect(deps.beginInferenceAdmission).toHaveBeenCalledWith(expect.objectContaining({ host: hosts.third }));
+  });
+
   test('a resident conversation pin after an embedder reaches native admission with its own load options', async () => {
     const { createConversationContinuity } = require('../../src/services/routing/conversationContinuity');
     const main = 'http://127.0.0.1:11434', backup = 'http://127.0.0.2:11434';
