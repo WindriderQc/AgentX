@@ -154,6 +154,10 @@ Supported executors:
   serializes gallery projection, Immich indexing and routed image analysis.
   Lost outcomes retain their original fences; upstream queues and runtime
   admission must release before completion. See [phone processing](PHOTO_PROCESSING.md).
+- **Pipeline report** campaigns use `other` with `{mode: "pipeline-report", pipelineId}`.
+  Core schedules the campaign from the task's report controls, checks its
+  budget and starts the worker in the admitted window. Core owns settlement
+  and the release receipt. See [private report authority](CODING_AUTONOMY.md#private-report-authority).
 - **Diagnostic/other** requests may be planned without an executor or may use
   `{mode: "operator", receiptRef: "<out-of-Git receipt reference>"}` for custom
   coding checks. The explicit operator protocol below starts no command.
