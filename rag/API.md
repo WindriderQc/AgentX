@@ -3,7 +3,6 @@ doc_type: permanent
 authority: canonical
 status: active
 owner: rag
-last_verified: 2026-10-01
 ---
 
 # AgentX RAG — API Contract
@@ -34,7 +33,14 @@ curl http://127.0.0.1:3182/health
 
 ### GET /api/rag/status
 
-Full health with dependency matrix and cache stats.
+Read dependency evidence and cache statistics without running an embedding
+probe. `serviceReady` covers MongoDB and the vector store. `queryReady` and
+`healthy` additionally require healthy embedding evidence. Check the observation
+time and the embedding evidence's `stale` flag separately. Corpus `freshness`
+tracks the last recorded successful ingest that changed at least one document.
+A repeat, an incomplete batch and a failed attempt do not advance the date.
+Older successful receipts without document counters retain their original
+meaning. Freshness can be stale or unknown while queries still work.
 
 ```bash
 curl http://127.0.0.1:3182/api/rag/status
@@ -56,6 +62,12 @@ curl http://127.0.0.1:3182/api/rag/status
   }
 }
 ```
+
+### POST /api/rag/status/refresh
+
+Refresh the connection evidence and return the same status fields. This can
+invoke the embedding provider. Use the [heavy-work procedure](../docs/HEAVY_WORK_QUEUE.md)
+for live model checks. Use GET for routine observation.
 
 ## Ingestion
 
@@ -86,9 +98,17 @@ explicit `null` clears them. Repeating the same text with a changed value
 rewrites the document and keeps its first recording time. `invalidatedAt` may
 not precede `validFrom`.
 
-Re-ingesting an existing identity with a different classification returns
-409 `MEMORY_CLASSIFICATION_CONFLICT`; ingestion does not implicitly relabel it.
-These labels describe content, not authentication or an access grant.
+An explicit `documentId` matching the stored document lets the caller update
+both labels, even with unchanged text. Omitting the pair on a later rewrite
+preserves that document's classification. Automatic deduplication refuses a
+classification change with 409 `MEMORY_CLASSIFICATION_CONFLICT`. Changing fact
+dates or provenance during automatic deduplication can return 409
+`MEMORY_FACT_METADATA_CONFLICT`. These labels describe content. They grant no access.
+
+Concurrent publications of one document may return 409
+`RAG_DOCUMENT_CHANGED`. Read the current revision before retrying. Qdrant
+stores the original text on the first point of each revision. Readers skip
+staged points until the complete batch is published.
 
 An explicit `chunkOverlap: 0` disables overlap. If you reduce `chunkSize`
 below 100, also supply an overlap no greater than half that size.
@@ -96,9 +116,10 @@ below 100, also supply an overlap no greater than half that size.
 Ingestion is idempotent at the source/content boundary:
 
 - A supplied `documentId` is an opaque, caller-owned source identity. Repeating
-  that ID with unchanged content returns `status: "unchanged"` without another
-  embedding pass. Changed content replaces that ID; distinct supplied IDs are
-  never collapsed, even when their content matches.
+  that ID with unchanged content, classification, format and fact metadata
+  normally returns `status: "unchanged"` without another embedding pass.
+  Replacement receipts also bind source, tags, chunking settings and hash.
+  Changed content replaces that ID. Distinct supplied IDs stay separate.
 - Without `documentId`, the backward-compatible automatic ID is derived from
   the supplied source spelling plus exact extracted text. Source-label identity
   additionally trims surrounding whitespace and applies Unicode NFC so an
@@ -127,7 +148,7 @@ An exact repeat returns the existing document and its passage count:
 { "ok": true, "data": { "documentId": "abc123", "chunkCount": 7, "status": "unchanged", "unchanged": true, "deduplicated": false } }
 ```
 
-**Errors:** 400 (validation), 409 `MEMORY_CLASSIFICATION_CONFLICT`, 503 `VECTOR_STORE_UNAVAILABLE`, 503 `EMBEDDING_SERVICE_UNAVAILABLE`
+**Errors:** 400 (validation), 409 `MEMORY_CLASSIFICATION_CONFLICT` or `MEMORY_FACT_METADATA_CONFLICT`, 503 `VECTOR_STORE_UNAVAILABLE`, 503 `EMBEDDING_SERVICE_UNAVAILABLE`
 
 ### POST /api/rag/ingest/batch
 
@@ -289,7 +310,13 @@ provenance label.
 | source | string | -- | Exact provenance-label filter |
 | tags | string | -- | Comma-separated |
 | limit | int | 50 | Max 200 |
-| offset | int | 0 | |
+| offset | int | 0 | Used when no cursor is supplied |
+| cursor | string | -- | Opaque `nextCursor` from the previous page, with the same collection and filters |
+
+Qdrant listings return `nextCursor` when more documents follow in source and
+document ID order. An invalid cursor returns 400. Listings can reuse one
+metadata projection per collection for up to a minute. Writes invalidate the
+projection across processes. Cleanup always reads the index directly.
 
 ```bash
 curl "http://127.0.0.1:3182/api/rag/documents?source=docs&limit=20"
@@ -313,6 +340,21 @@ All chunks for a document. **Errors:** 404
 curl http://127.0.0.1:3182/api/rag/documents/abc123/chunks
 # => { "ok": true, "data": { "documentId": "abc123", "chunks": [{ "chunkIndex": 0, "text": "...", "metadata": {} }] } }
 ```
+
+### POST /api/rag/documents/:id/validity
+
+Submit `invalidatedAt`, `supersededBy` and the reviewed document's
+`revisionFingerprint` as `expectedFingerprint` (64 lowercase hex digits).
+Include both validity fields even when clearing them with null. The store
+checks the revision before rewriting from the stored original text. Reopen
+the review on conflict. The response includes the new fingerprint.
+
+### POST and DELETE /api/rag/documents/:id/replacement
+
+Core uses these operations to create or resume a reviewed replacement and
+conditionally remove that same write. They use the
+[replacement proof](src/services/replacementDocument.js) retained by RAG.
+A normal ingest or delete does not implement this recovery protocol.
 
 ### DELETE /api/rag/documents/:id
 
@@ -409,7 +451,9 @@ curl "http://127.0.0.1:3182/api/rag/manifests/latest?source=local-import"
 
 ### GET /api/rag/deletion-preview
 
-Compare manifest vs indexed docs. Omit `source` for multi-source aggregate.
+Compare indexed documents with the union of all manifest roots for a source.
+Omit `source` for one summary per source. The single-source response includes
+`roots` and a `previewToken` bound to the manifests and indexed revisions.
 
 ```bash
 curl "http://127.0.0.1:3182/api/rag/deletion-preview?source=local-import"
@@ -418,13 +462,18 @@ curl "http://127.0.0.1:3182/api/rag/deletion-preview?source=local-import"
 
 ### POST /api/rag/cleanup
 
-Delete stale documents. Dry-run by default.
+Dry-run by default. Review the stale set across all roots and pass its token
+to confirm. If the source inventory or manifests change, review a new preview.
+Avoid publishing a new manifest during a confirmed cleanup. Each deletion
+checks the document source and revision, but the batch has no cross-store
+transaction. Inspect individual errors before retrying.
 
 | Field | Type | Required | Default | Notes |
 |-------|------|----------|---------|-------|
 | source | string | yes | -- | Source to clean |
 | dryRun | bool | no | true | Set false to delete |
-| manifestId | string | no | latest | Specific manifest |
+| manifestId | string | no | latest | Must belong to this source. All its roots remain in scope. |
+| previewToken | string | when dryRun is false | -- | From the single-source preview or dry run. A missing or changed token returns 409. |
 | maxDeletes | int | no | 100 | Safety cap (max 500) |
 | confirmation | string | when dryRun is false | -- | Exact phrase: `DELETE STALE DOCUMENTS FROM <trimmed source>` |
 
@@ -442,7 +491,7 @@ After reviewing that result, an explicitly confirmed deletion uses:
 ```bash
 curl -X POST http://127.0.0.1:3182/api/rag/cleanup \
   -H 'Content-Type: application/json' \
-  -d '{ "source": "local-import", "dryRun": false, "maxDeletes": 100, "confirmation": "DELETE STALE DOCUMENTS FROM local-import" }'
+  -d '{ "source": "local-import", "dryRun": false, "maxDeletes": 100, "previewToken": "<reviewed token>", "confirmation": "DELETE STALE DOCUMENTS FROM local-import" }'
 # => { "ok": true, "data": { "dryRun": false, "deleted": ["doc1"], "errors": [], "filesReset": 1, "stats": { "attempted": 1, "succeeded": 1, "failed": 0, "elapsedMs": 150 } } }
 ```
 
@@ -504,16 +553,30 @@ with 409 `EMBEDDING_BUILD_FINALIZING` during the switch.
 
 ### GET /api/rag/metrics
 
-Totals, per-source breakdown, last ingest timestamp.
+Totals, per-source breakdown and last ingest timestamp. The breakdown reads
+up to 10,000 documents. Above that limit it can omit sources and need not
+sum to the reported totals.
 
 ```bash
 curl http://127.0.0.1:3182/api/rag/metrics
 # => { "ok": true, "data": { "totals": { "documents": 12, "chunks": 340 }, "bySource": [...], "lastIngest": { "timestamp": "...", "source": "docs" } } }
 ```
 
+### GET /api/rag/telemetry/search/summary
+
+Aggregate search events for `?window=24h`, `7d` (default) or `30d`. The
+response includes the window bounds and counts of searches and empty results.
+
 ### GET /api/rag/telemetry/ingest
 
-Recent ingest telemetry. Params: `?limit=50&source=X&status=success|failed`
+Recent ingest telemetry supports `?limit=50&source=X&status=success|partial|failed`.
+A single request or a validated batch records one best-effort receipt. Batch
+receipts use source `ingest-batch` and omit document contents and individual
+errors. The counters `documentsChanged`, `documentsUnchanged`,
+`documentsFailed` and `documentsNotAttempted` account for every input.
+`chunksCreated` counts chunks published by the request. A successful repeat
+keeps its existing chunks and records zero created. If the telemetry store
+is unavailable, use the response to determine the document outcome.
 
 ```bash
 curl "http://127.0.0.1:3182/api/rag/telemetry/ingest?limit=10"
@@ -522,7 +585,9 @@ curl "http://127.0.0.1:3182/api/rag/telemetry/ingest?limit=10"
 
 ### GET /api/rag/telemetry/ingest/summary
 
-Aggregate ingest stats (all-time + last 24h).
+Aggregate ingest stats cover recorded attempts, including successful repeats.
+`last24h.partial` counts mixed outcomes. `lastAttemptAt` reports the newest
+receipt of any kind. `lastIngestAt` follows the same rule as corpus freshness.
 
 ```bash
 curl http://127.0.0.1:3182/api/rag/telemetry/ingest/summary
@@ -542,14 +607,20 @@ curl -X POST http://127.0.0.1:3182/api/rag/cache/clear
 
 ## Qdrant Snapshots
 
-These endpoints proxy collection-level Qdrant snapshots. Snapshot names may
+Each request uses the active embedding profile's collection. The environment
+seeds the initial profile only. After a switch, snapshots from the previous
+collection stay on that collection. Keep verified local copies before retiring
+it. If the profile changes between creation and download, check the profile
+and create a fresh snapshot there before relying on retention.
+
+Snapshot names may
 contain letters, numbers, dots, underscores, and hyphens only.
 
 | Endpoint | Method | Description |
 |----------|--------|-------------|
-| `/api/rag/snapshots` | POST | Create a snapshot of the configured collection |
+| `/api/rag/snapshots` | POST | Create a snapshot of the serving collection |
 | `/api/rag/snapshots` | GET | List collection snapshots |
-| `/api/rag/snapshots/:name/download` | GET | Stream snapshot bytes to Core |
+| `/api/rag/snapshots/:name/download` | GET | Download snapshot bytes to Core |
 | `/api/rag/snapshots/:name` | DELETE | Delete a named snapshot |
 | `/api/rag/snapshots/:name/restore` | POST | Controlled offline rehearsal only |
 
@@ -567,7 +638,8 @@ returns 404 when Qdrant reports that the named snapshot does not exist.
 | `VECTOR_STORE_UNAVAILABLE` | 503 | Qdrant unreachable |
 | `EMBEDDING_SERVICE_UNAVAILABLE` | 503 | Embedding provider (Ollama) down |
 | `SCAN_ALREADY_RUNNING` | 409 | Ingest-scan already in progress |
-| `REINDEX_ALREADY_RUNNING` | 409 | Reindex migration in progress |
+| `EMBEDDING_BUILD_ACTIVE` | 409 | An embedding build is already active |
+| `IN_PLACE_REINDEX_RETIRED` | 410 | Use a dispatched embedding build |
 | `CONFIRMATION_REQUIRED` | 400 | Endpoint-specific destructive confirmation is missing or invalid |
 | `MONGODB_UNAVAILABLE` | 503 | MongoDB not connected |
 | `INVALID_ROOTS` | 400 | Scan roots outside configured paths |

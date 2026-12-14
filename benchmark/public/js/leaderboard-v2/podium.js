@@ -262,7 +262,7 @@ function podCard(entry, medalIdx, opts = {}) {
     const hostDisplay = entry.hostName || _shortHost(entry.host);
     const hostBits = [];
     if (hostDisplay) hostBits.push(`<span class="pod-host-bit"><span class="pod-host-ico">🖥️</span>${esc(hostDisplay)}</span>`);
-    if (entry.host_available === false) hostBits.push(`<span class="pod-host-bit pod-host-gone">deleted model</span>`);
+    if (entry.host_available === false) hostBits.push(`<span class="pod-host-bit pod-host-gone">unavailable model</span>`);
 
     const accentColor = provisional ? color : MEDAL_COLORS[medalIdx];
     const posClass = MEDAL_LABELS[medalIdx].toLowerCase();

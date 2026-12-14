@@ -1,0 +1,59 @@
+'use strict';
+
+const crypto = require('node:crypto');
+const { readingRequested } = require('../../src/services/voice/presentation');
+const { turnUsage } = require('../../src/services/conversations/turnAccounting');
+const replyChannels = require('./reply-channels');
+const { observedTurnPhases } = require('./turn-phase-evidence');
+
+// Publish deterministic and native replies through the same canonical writer.
+async function publishTurn({ conversations, entry, backend, traceId, speechLanguage, relayStopped, isLlmX,
+    isOpening, sceneProposal, display, mathTurn, clientTurnId, session, pack, channel, userText, replyText, safety,
+    childBoundary, sound, metadata, routeTier, fallbackUsed, fallbackReason, knowledge, continuity, toolEvidence,
+    speaker, memberPersona, adviceRefs, serverPhases, startedAt }) {
+  return conversations[entry.workId || entry.relayIntake || backend === 'opencode' ? 'settleTurn' : 'recordTurn']({
+    traceId, speechLanguage, ...(relayStopped && { writtenStatus: 'partial', outcome: 'failed' }),
+    ...(isLlmX ? { source: 'graphysx-llmx', origin: isOpening ? 'application_opening' : 'human', outcome: 'completed', applicationEvent: entry.applicationEvent || null } : {}),
+    ...(sceneProposal ? { sceneProposal } : {}), ...(display.length ? { display: replyChannels.storedDisplay(display) } : {}),
+    ...(mathTurn?.scene.kind === 'subtract' ? { familyMathPicture: mathTurn.scene } : {}),
+    ...(clientTurnId ? { clientTurnId, interrupted: entry.interrupted } : {}),
+    sessionId: session.sessionId,
+    packId: pack.id,
+    modeId: session.modeId,
+    scopeId: session.scopeId,
+    channel: channel === 'voice' ? 'voice' : 'text',
+    inputText: userText,
+    attachments: entry.attachments,
+    replyText: replyText, ...(entry.channels ? { written: entry.channels.end().written, speechProjection: { method: readingRequested(userText) ? 'full-reading' : 'reply-channels' } } : {}),
+    inputSha256: crypto.createHash('sha256').update(userText).digest('hex'),
+    replySha256: crypto.createHash('sha256').update(replyText).digest('hex'),
+    safetyFlags: safety.flagIds,
+    parentAttention: safety.requiresParentAttention,
+    ...(safety.deterministicEscalation ? { safetyReply: 'escalation' } : childBoundary ? { safetyReply: 'child_boundary' } : {}),
+    soundId: sound?.id || '',
+    model: metadata.model || '',
+    hostKey: metadata.hostKey || '',
+    routingSource: metadata.routingSource || '',
+    ...turnUsage(metadata),
+    routeTier,
+    fallbackUsed,
+    fallbackReason,
+    knowledgeStatus: knowledge.status,
+    knowledgeSourceCount: knowledge.sourceCount,
+    knowledgeUsed: knowledge.used === true,
+    knowledgeCorpusFingerprint: knowledge.corpusFingerprint,
+    personalContinuity: continuity.personal || null, toolEvidence,
+    ...(entry.presentationContext && { presentationContext: entry.presentationContext }),
+    speakerAgentId: speaker?.agentId || '',
+    ...(adviceRefs.length ? { adviceRefs } : {}),
+    ...(entry.waitingReaction ? { waitingReaction: entry.waitingReaction } : {}),
+    ...(speaker ? { speaker: { ...speaker, personaVersion: memberPersona?.version ?? null } } : {}),
+    ...observedTurnPhases(serverPhases, { metadata, toolEvidence, session, channel: channel }),
+    durationMs: Date.now() - startedAt
+  }, { sessionPatch: isOpening ? {
+    'llmx.opening.status': 'completed', 'llmx.opening.completedAt': new Date(),
+    'llmx.opening.traceId': traceId, 'llmx.opening.replyText': replyText
+  } : {} });
+}
+
+module.exports = { publishTurn };

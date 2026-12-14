@@ -1,5 +1,7 @@
 # Operations
 
+[Foundation](#local-foundation) · [Tests](#tests) · [Integrations](#optional-surface-integrations) · [Inference hosts](#inference-hosts) · [Model pins](#resident-model-pins) · [Embeddings](#switching-the-embedding-model) · [Backups](#backup-schedule) · [Profiler recovery](#profiler-restoration-and-unknown-recovery)
+
 The conversation storage primitives retain a durable writer token
 when a worker dies or a Mongo mutation has an unknown outcome. An erasure call
 then reports `CONVERSATION_ERASURE_PENDING` or
@@ -574,30 +576,23 @@ Do not add forceExit to hide open resources or use application MongoDB for tests
 The disposable MongoDB binary is prepared locally. Tests do not prove inference
 against real Ollama, Qdrant ingestion, browser rendering or device audio.
 
-`npm run test:surfaces --prefix core` runs the portable Household tests, then
-the root `test:integrations` and `test:shared` contract tests; CI includes them
-in the existing Core job, which runs for changes under `shared/`, `scripts/` and
-`skills/`. HTTP/Mongo surface integration tests
-run in the normal Core suite. The Compose smoke uses the full profile to verify
-the built-in Nestor page and family API inside the production image.
+`npm run test:surfaces --prefix core` covers Household, Data toolbox, DiskX,
+GraphysX and runtime bridges, then the root integration and shared tests.
+Core's regular suite also covers HTTP/Mongo integration. The Compose smoke
+checks the built application. Read the assertions and job selection before
+attributing a result to a specific surface.
 
-For a private repository, CI uses `AGENTX_CI_RUNNER` when set, otherwise
-GitHub's `ubuntu-latest`. For a public repository, both jobs always use
-`ubuntu-latest`, regardless of that variable. Detach private self-hosted runners
-before publishing: an untrusted pull request can change the workflow itself.
-See [GitHub's runner security guidance](https://docs.github.com/en/actions/reference/security/secure-use).
-The self-hosted runner is installed
-outside Git: a dedicated system user in the `docker` group (the Compose smoke
-needs Docker), and a systemd drop-in that limits the runner to half the CPU
-threads, `Nice=10`, idle IO and a memory cap, so it does not compete with
-inference. If that host is off, unset the variable to fall back to GitHub.
-Run the relevant tests locally before pushing: every push to a pull request
-starts a run.
+`.github/workflows/ci.yml` runs on selected pull request events targeting
+`main` and on manual dispatch. Drafts generally skip jobs except for branches
+starting with `agentx/coding-task-`. File selection in `scripts/ci-scope.cjs`
+excludes ordinary documentation. Bundled `skills/agentx/` references and
+Obsidian vault templates trigger service checks even for Markdown changes.
+Core and Data changes run `node --test test/prepared-weather-journey.test.cjs`.
+Public jobs use `ubuntu-latest`. Private repositories may select `AGENTX_CI_RUNNER`.
 
-A pull request run tests only the services its files touch, and a merge starts
-no run. `main` is therefore validated as a whole only by a manual run, in which
-every job runs: `gh workflow run agentx-ci --ref main`. Start one after a batch
-of merges and wait for its result before deploying.
+A merge does not trigger this workflow. To request all workflow scopes, use
+`gh workflow run agentx-ci --ref main` and check the revision, job results
+and skipped steps.
 
 ## Optional surface integrations
 
@@ -1463,9 +1458,10 @@ Every Super Dad turn also receives the active child profiles of the Family page
 do not depend on which notes a search selects. Famille turns do not.
 A parent may record an optional birth date (`YYYY-MM-DD`, from 1900 to today)
 for each profile on `/dad/family`. It is stored with the profile in
-`household_profiles` and travels with the MongoDB backup. Only the adult
+`household_profiles` and travels with the MongoDB backup. The management
 routes `GET /api/family/profiles/details` and `POST /api/family/profiles/birth-date`
-read or change it; both stay behind the parental gate. Super Dad receives the
+read and update this information. The [LAN gateway](PARENTAL_ACCESS.md)
+does not verify the age or identity of the operator. Super Dad receives the
 age in years, computed for the turn's date (`PLANNING_TIME_ZONE` when set,
 otherwise the server's local date), and the birthday as day and month, never
 the stored date. Without a birth date it keeps the age band. Famille turns, the
@@ -2021,6 +2017,8 @@ campaigns persist each repetition and finalize supported, qualified or failed
 states; missing, stale or interrupted evidence cannot qualify an artifact. A
 single repository fixture attempt does not publish a tool qualification.
 
+### Paired artifact comparison
+
 `POST /api/benchmark/comparison/paired` compares two artifacts prompt by
 prompt, for example one model at Q8 on two GPUs and at Q4 on one. The body
 names two arms, `a` and `b`, each `{ batch_id, model, host? }`. It also takes an
@@ -2037,7 +2035,8 @@ default 2000; `seed`, default 1).
   A campaign freezes the complete candidate set, including each digest, runtime
   and effective context/output budget. Both arms in that campaign share its
   cohort; replacing a tag's installed artifact or changing its context creates
-  another cohort. Unrelated contender sets are reported as non-authoritative.
+  another cohort. For separate cohorts the comparison checks the saved judge
+  and generation settings and the effective requests on shared prompts.
 - **Overall and per category.** The response gives `B − A` in points (0–100)
   with a paired t interval and a seeded bootstrap interval; `significant` means
   the bootstrap interval excludes zero. `minimumDetectableDelta` is the smallest
@@ -2047,7 +2046,8 @@ default 2000; `seed`, default 1).
   prompt's score moves between repeats. The response also counts the prompts
   only one arm ran and those left out because they changed.
 - **Authority.** `comparability.authoritative` is false when any of these holds:
-  - the arms were scored in different quality cohorts or scorer versions;
+  - the scorer versions are incompatible or the saved evidence cannot establish
+    a common comparison contract;
   - a judge is one of the contenders (`self`), or shares their model family
     by name (`same_family`).
 
@@ -2056,6 +2056,8 @@ default 2000; `seed`, default 1).
 To know a model's run-to-run noise, compare two batches of the same artifact;
 the response says so (`sameArtifact`). `POST /api/benchmark/regression/compare`
 keeps comparing batches of the same model and host.
+
+### Output token budget
 
 Core's default output reserve is configurable with
 `AGENTX_DEFAULT_MAX_OUTPUT_TOKENS` (4,096 when unset). A resolved context window
@@ -2545,8 +2547,13 @@ original refusal code/cause in `primaryRefusal` when available; Household tool
 evidence uses `not_run` and never describes this notice as a model tool refusal. It also
 works when routing reads are unavailable. `X-AgentX-Conversation-State` is
 `primary`, `backup` or `status_only`; degraded responses also carry
-`X-AgentX-Degraded: true`. Core telemetry retains the continuity state beside
-the usual fallback marker. This feature sends nothing to a cloud provider.
+`X-AgentX-Degraded: true`. For each recorded inference attempt, the analytics
+and Nerve Center logs expose `routingTrace.continuity` when present. Its fields
+are the attempted route (`state` of `primary` or `backup`), a recognized backup
+`reason` or `null`, and the `limited` and `contextReduced` flags. Check the row's
+`status` for the outcome. A `status_only` reply creates no additional inference
+row. Earlier rows may lack continuity evidence. This feature sends nothing to
+a cloud provider.
 
 ### Inference log timings and prompt cache
 
@@ -2865,19 +2872,12 @@ notes (source `memory-review`, kind from the candidate type, the stricter
 `highly_private` label kept), so the agents read it and the owner can correct
 or forget it in the memory editor.
 
-Similarity floors are `MEMORY_REVIEW_RAG_MIN_SCORE` and
-`MEMORY_REVIEW_DUPLICATE_SCORE`; their defaults were measured for another
-embedding model. Measured with `qllama/bge-m3:f16` on review statements
-(2026-10-09, 635 pairs of different facts, 6 restatements, 2 contradictions):
-different facts reach 0.68 at most (1 % above 0.62), same-language
-restatements score 0.72 to 0.91, a restatement in another language 0.68, and
-a direct contradiction 0.70 to 0.96. A score above 0.70 therefore says "same
-subject", never "same statement": the reviewer decides whether it repeats or
-contradicts the note. With that model, 0.70 is the working value of
-`MEMORY_REVIEW_DUPLICATE_SCORE`, which compares a final statement with a note.
-`MEMORY_REVIEW_RAG_MIN_SCORE` compares a raw observation, often a short
-question, with a note: there a true match scored 0.47 to 0.52 and an unrelated
-one up to 0.48, so that floor only trims context and cannot decide relevance.
+`core/src/services/memoryReview/dedupService.js` defaults to
+`MEMORY_REVIEW_RAG_MIN_SCORE=0.55` for context retrieval and
+`MEMORY_REVIEW_DUPLICATE_SCORE=0.8` for duplicate candidates.
+A high similarity can also mean a contradiction. Review the statements
+themselves. Recalibrate on representative local examples after a model
+change, including paraphrases, unrelated statements and contradictions.
 
 ### Recall by meaning
 
@@ -2888,14 +2888,9 @@ topic word still recalls nothing, and without an index or an embedding host
 the result is the word search alone. The embedding call has a 1.5 s budget.
 
 `MEMORY_NOTE_MEANING_MIN_SCORE` is the similarity from which a note counts as
-close (default 0.5; 1 switches recall by meaning off). Measured with
-`qllama/bge-m3:f16` on 24 owner questions against 16 notes (2026-10-12): the
-right note scored 0.47 to 0.67 and came first every time, the closest note to
-an off-topic request scored 0.47 at most. At 0.5, the explicit search found
-the right note for 13 of 14 questions (11 with words alone) and the automatic
-spoken recall for 12 of 14 (6 with words alone), with nothing recalled for the
-10 off-topic requests. The embedding added 33 ms at the median, 80 ms at most.
-Measure again after changing the embedding model.
+close (default 0.5; 1 switches recall by meaning off). Check recall and false matches on
+the target corpus after changing the embedding model. Record local timing
+and accuracy with the instance's evaluation evidence.
 
 ## Completed coding task replay
 
@@ -3028,6 +3023,16 @@ a CPU host and register it. A CPU host answers a short query almost as fast as
 a GPU, but ingests documents several times slower. An explicit `ollamaHost` in
 the request disables the chain.
 
+### Document writers and recovery
+
+Update RAG readers, writers and migration tools together. MongoDB's
+`rag_document_writers` coordinates publication per collection and document
+and invalidates listing caches. Qdrant holds the documents. New points stay
+hidden while staged. If publication succeeds and retirement is interrupted,
+readers may still encounter two revisions. Inspect `mixedRevision` and the
+source before retrying. A live copy with the migration script needs MongoDB.
+For deletion previews and confirmation tokens see the [RAG API](../rag/API.md#post-apiragcleanup).
+
 ## Switching the embedding model
 
 RAG serves one embedding profile: a model, its vector dimension and the Qdrant
@@ -3050,13 +3055,15 @@ withdraws it.
    `originalText` on its first chunk. Search keeps the serving collection the
    whole time, and ingestion keeps writing to it. **Stop rebuild** ends the
    copy between two documents.
-3. RAG then freezes writes for the switch, copies what changed meanwhile and
-   removes what was deleted, and swaps the profile. A write that the freeze
-   held, or that the switch overtook, is written again to the new collection.
-4. A document without `originalText`, a failed document, a cancellation or a
-   RAG restart before the swap fails the build; the previous profile keeps
-   serving and the request records RAG's reason. Re-ingest such documents from
-   their source before trying again.
+3. During cutover RAG freezes writes and compares the inventories including
+   classification, source metadata and validity. Activation checks the freeze
+   deadline in MongoDB and records the build ID with the profile revision.
+   A query keeps its original encoder and collection through all search stages.
+4. After a restart or lost response, recovery checks the active revision,
+   build ID, model, dimension and collection. A mismatch can leave the build
+   in `finalizing`. Reconcile these records before another build or cleanup.
+   Re-ingest missing source text from the authoritative documents.
+
 5. After the switch the previous collection stays in Qdrant, named in the
    section. Recalibrate the similarity floors above for the new model, and
    keep the previous collection until retrieval on the new one is verified.
@@ -3104,6 +3111,13 @@ path is deployment-owned: verify the actual mount, and update backup supervisors
 and off-host replication together.
 
 ### Backup schedule
+
+Check the Qdrant result's `localPath` and the actual file. Core streams the
+snapshot into a temporary file, checks nonzero length and advertised sizes
+and verifies SHA-256 when supplied. If the local copy fails, remote creation
+can still succeed. A missing `localPath` means Core skipped local and server
+pruning for this occurrence. Check available space and the transfer error.
+A verified transfer still needs an independent restore test.
 
 [Native recovery sets](RECOVERY_SETS.md) extend these Core backups with native
 agent homes, private parameters and full Qdrant storage. Their existing operations

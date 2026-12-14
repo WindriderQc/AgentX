@@ -1,12 +1,16 @@
 const mongoose = require('mongoose');
 const logger = require('./logger');
 
+function databaseUri() {
+  return process.env.NODE_ENV === 'test'
+    ? (process.env.MONGODB_URI_TEST || 'mongodb://mongo:27017/agentx_test')
+    : (process.env.MONGODB_URI || 'mongodb://mongo:27017/agentx');
+}
+
 const connectDB = async () => {
   try {
     const isTest = process.env.NODE_ENV === 'test';
-    const mongoUri = isTest
-      ? (process.env.MONGODB_URI_TEST || 'mongodb://mongo:27017/agentx_test')
-      : (process.env.MONGODB_URI || 'mongodb://mongo:27017/agentx');
+    const mongoUri = databaseUri();
 
     const conn = await mongoose.connect(mongoUri, {
       serverSelectionTimeoutMS: isTest ? 1000 : 2000,
@@ -31,3 +35,4 @@ const connectDB = async () => {
 };
 
 module.exports = connectDB;
+module.exports.databaseUri = databaseUri;

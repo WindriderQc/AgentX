@@ -16,6 +16,8 @@ import { renderCombinedBoard }    from './combined-board.js';
 import { renderCategoryMap }       from './category-map.js';
 import { renderScoringSystem }     from './scoring-system.js';
 import { groupsFromResponse }      from './view-model.js';
+import { comparisonSeries }        from './comparison-series.js';
+import { renderTestedModels }      from './tested-models.js';
 import { esc }                     from './verdict.js';
 import { initSectionCollapse }    from '../components/section-collapse.js';
 import { showFatalError, showSectionError } from '../components/error-banner.js';
@@ -79,7 +81,7 @@ function hostSelectOptionsHtml(hosts) {
 }
 
 /** Restore the section containers after a successful initial fetch */
-function restoreShell(main, hosts = []) {
+function restoreShell(main, hosts = [], { series, selectedSeries, models, selectedModel } = {}) {
     main.innerHTML = `
         <details id="filter-bar" class="r-filterbar" aria-label="Leaderboard filters" open>
             <summary class="r-filter-summary">
@@ -97,6 +99,20 @@ function restoreShell(main, hosts = []) {
                 </div>
                 <small class="r-axis-help" id="rank-axis-help">Composite combines quality, speed and latency. Selecting it shows local models only.</small>
             </div>
+            ${models?.length ? `<label class="r-fgroup cb-series-filter">
+                <span class="r-fgroup-label">Series containing</span>
+                <select id="series-model">
+                    <option value="">Any model</option>
+                    ${models.map(model => `<option value="${esc(model)}"${model === selectedModel ? ' selected' : ''}>${esc(model)}</option>`).join('')}
+                </select>
+            </label>` : ''}
+            ${series?.length ? `<label class="r-fgroup cb-series-filter">
+                <span class="r-fgroup-label">Test series</span>
+                <select id="test-series">
+                    <option value="">All series (${series.length})</option>
+                    ${series.map(item => `<option value="${esc(item.key)}"${item.key === selectedSeries ? ' selected' : ''}>${esc(item.label)}</option>`).join('')}
+                </select>
+            </label>` : ''}
             <div class="r-fgroup r-fgroup-hosts">
                 <span class="r-fgroup-label"><i class="fas fa-server" aria-hidden="true"></i> Hosts</span>
                 <div class="r-host-select">${hostSelectOptionsHtml(hosts)}</div>
@@ -118,19 +134,20 @@ function restoreShell(main, hosts = []) {
             </div>
             <div class="r-fgroup">
                 <span class="r-fgroup-label"><i class="fas fa-box-archive" aria-hidden="true"></i> Archive</span>
-                <label class="r-archive-toggle" title="Show registered benchmark rows for models no longer present on their Ollama host">
+                <label class="r-archive-toggle" title="Include tested models currently unavailable on their host">
                     <input type="checkbox" id="include-unavailable-models">
-                    <span>Show deleted</span>
+                    <span>Include unavailable models</span>
                 </label>
             </div>
             <p class="r-view-summary" id="view-summary" aria-live="polite"></p>
             </div>
         </details>
+        ${series ? '<div id="tested-models" class="r-section"></div>' : ''}
         <div id="leaderboard" class="r-section"></div>
         <details id="leaderboard-cohort-overview" class="r-cohort-lab">
             <summary>
                 <span><i class="fas fa-layer-group" aria-hidden="true"></i> Cohort visuals & scoring</span>
-                <small>Podium view, fleet summary, scoring method and category heatmap</small>
+                <small>Fleet summary and scoring method. Choose one series for its podium and category heatmap.</small>
             </summary>
             <div class="r-cohort-lab-body">
                 <section id="hero"></section>
@@ -143,10 +160,12 @@ function restoreShell(main, hosts = []) {
     // is hidden on a wide screen, so a bar folded there could never reopen:
     // follow the viewport as it changes, not only at load.
     const filterBar = main.querySelector('#filter-bar');
+    main._filterViewport?.abort();
     if (filterBar && typeof window.matchMedia === 'function') {
         const narrow = window.matchMedia('(max-width: 700px)');
         filterBar.open = !narrow.matches;
-        narrow.addEventListener?.('change', event => { filterBar.open = !event.matches; });
+        main._filterViewport = new AbortController();
+        narrow.addEventListener?.('change', event => { filterBar.open = !event.matches; }, { signal: main._filterViewport.signal });
     }
 }
 
@@ -160,11 +179,11 @@ let _currentAxis = 'composite';
 let _hostScope = 'all';
 let _selectedHost = null;
 let _challengeScope = 'all';
-let _includeUnavailableModels = false;
+let _includeUnavailableModels = true;
 let _includeCloud = true;
 
 try {
-    _includeUnavailableModels = localStorage.getItem('leaderboardIncludeUnavailableModels') === 'true';
+    _includeUnavailableModels = localStorage.getItem('leaderboardIncludeUnavailableModels') !== 'false';
     _includeCloud = localStorage.getItem('leaderboardIncludeCloud') !== 'false';
     const savedHostScope = localStorage.getItem('leaderboardHostScope');
     if (savedHostScope === 'current' || savedHostScope === 'all') _hostScope = savedHostScope;
@@ -281,7 +300,7 @@ function wireAxisChip(main, leaderboardMeta = {}, coverageRes = null) {
                 ? 'all difficulty levels'
                 : 'hard prompts (L4–L5)';
         const archiveNote = _includeUnavailableModels
-            ? ' <span class="r-vs-dot">·</span> including deleted models'
+            ? ' <span class="r-vs-dot">·</span> including unavailable models'
             : '';
         const cloudNote = _includeCloud ? ' <span class="r-vs-dot">·</span> cloud included' : ' <span class="r-vs-dot">·</span> local only';
         // Hard-level judge scores are not human-calibrated until every L4–L5
@@ -290,7 +309,7 @@ function wireAxisChip(main, leaderboardMeta = {}, coverageRes = null) {
         const hardNote = _challengeScope === 'advanced' && _currentAxis !== 'deterministic' && hard?.ready !== true
             ? ` <span class="r-vs-dot">·</span> Hard L4–L5 judge evidence is provisional: ${hard ? `${hard.cells_meeting_target || 0}/${hard.total_cells || 14} cells meet the human calibration target` : 'human calibration coverage unknown'}`
             : '';
-        summaryEl.innerHTML = `<i class="fas fa-eye" aria-hidden="true"></i> <span class="r-vs-text">Showing the <b>${axisLabel}</b> ranking across <b>${hostLabel}</b>, scored on <b>${diffLabel}</b>${cloudNote}${archiveNote}.${hardNote}</span>`;
+        summaryEl.innerHTML = `<i class="fas fa-eye" aria-hidden="true"></i> <span class="r-vs-text">Showing <b>${axisLabel}</b> results across <b>${hostLabel}</b>, scored on <b>${diffLabel}</b>${cloudNote}${archiveNote}.${hardNote}</span>`;
         const compactSummary = bar.querySelector('#filter-summary-value');
         if (compactSummary) compactSummary.textContent = `${axisLabel} · ${diffLabel}`;
     }
@@ -329,14 +348,14 @@ async function init() {
  * Render the page from already-fetched responses. `init()` calls this after
  * its fetch; the static fixture page under tests/fixtures calls it directly.
  */
-export async function renderLeaderboardPage(main, { dashboardRes, generalistRes, hostsRes, coverageRes }) {
+export async function renderLeaderboardPage(main, { dashboardRes, generalistRes, hostsRes, coverageRes }, { selectedSeries = '', selectedModel = '' } = {}) {
     const dashboard = dashboardRes?.data;
     const board = generalistRes?.data;
     if (dashboardRes?.status !== 'success' || generalistRes?.status !== 'success'
         || !Number.isSafeInteger(dashboard?.overview?.total_tests)
         || dashboard.overview.total_tests < 0
         || !Array.isArray(dashboard.model_stats)
-        || !(Array.isArray(board?.groups) || Array.isArray(board?.leaderboard))) {
+        || !(Array.isArray(board?.series) || Array.isArray(board?.groups) || Array.isArray(board?.leaderboard))) {
         showErrorState(main, new Error('Unexpected leaderboard response. Refresh and try again.'));
         return;
     }
@@ -359,16 +378,34 @@ export async function renderLeaderboardPage(main, { dashboardRes, generalistRes,
         try { localStorage.removeItem('leaderboardSelectedHost'); } catch (_) {}
     }
 
-    // Restore section containers (the Hosts selector renders from hostsList)
-    restoreShell(main, Array.isArray(hostsList) ? hostsList : []);
-    wireAxisChip(main, generalistRes?.data || {}, coverageRes);
-
-    // One board group per model and host, as the server grouped them. When a
-    // single host is selected, narrow to it (the server returns the whole
-    // configured fleet under 'current' scope).
-    const boardGroups = groupsFromResponse(generalistRes?.data, {
-        scoreAxis: _currentAxis, hostNameMap, selectedHost: _selectedHost
-    });
+    const options = { scoreAxis: board.axis || _currentAxis, hostNameMap, selectedHost: _selectedHost };
+    const allSeries = Array.isArray(board.series) ? comparisonSeries(board, options) : null;
+    const models = allSeries && [...new Set(allSeries.flatMap(item => item.groups.map(group => group.model)))].sort();
+    const series = selectedModel ? allSeries.filter(item => item.groups.some(group => group.model === selectedModel)) : allSeries;
+    const visibleSeries = selectedSeries ? series.filter(item => item.key === selectedSeries) : series;
+    const filtersOpen = main.querySelector('#filter-bar')?.open;
+    const triageMode = main.querySelector('#leaderboard')?.dataset.triageMode;
+    restoreShell(main, Array.isArray(hostsList) ? hostsList : [], { series, selectedSeries, models, selectedModel });
+    const scopeElement = main.querySelector('#filter-bar');
+    if (filtersOpen !== undefined) main.querySelector('#filter-bar').open = filtersOpen;
+    if (triageMode) main.querySelector('#leaderboard').dataset.triageMode = triageMode;
+    wireAxisChip(main, board, coverageRes);
+    for (const id of ['test-series', 'series-model']) {
+        main.querySelector('#' + id)?.addEventListener('change', event => {
+            const value = event.target.value;
+            const selection = id === 'series-model' ? { selectedModel: value } : { selectedModel, selectedSeries: value };
+            renderLeaderboardPage(main, { dashboardRes, generalistRes, hostsRes, coverageRes }, selection);
+            main.querySelector('#' + id)?.focus();
+        });
+    }
+    const boardGroups = visibleSeries
+        ? visibleSeries.flatMap(item => item.groups)
+        : groupsFromResponse(board, options);
+    // Charts compare entries only within one selected protocol.
+    const showSeriesCharts = !series || visibleSeries.length === 1;
+    const testedModels = main.querySelector('#tested-models');
+    if (testedModels && visibleSeries.length) renderTestedModels(testedModels, visibleSeries);
+    else hideInactiveSurface(testedModels);
     // Headline rows in the server's own shape (podium and hero read those
     // fields), and their board entries (category map and the model board).
     const rawHeadlines = boardGroups.map(group => group.raw);
@@ -386,6 +423,7 @@ export async function renderLeaderboardPage(main, { dashboardRes, generalistRes,
                 challengeScope: _challengeScope,
                 challengeLevelRange: generalistRes?.data?.challengeLevelRange || null,
                 rankings: heroRows,
+                useSeriesRows: Boolean(series),
                 hostsRes
             });
         } catch (err) {
@@ -394,8 +432,10 @@ export async function renderLeaderboardPage(main, { dashboardRes, generalistRes,
         }
     }
 
+    // A filter change can replace the page while readiness is loading.
+    if (scopeElement !== main.querySelector('#filter-bar')) return;
     const historicalCount = Number(dashboardRes?.data?.overview?.total_tests || 0);
-    const hasHistoricalEvidence = historicalCount > 0
+    const hasHistoricalEvidence = boardGroups.length > 0 || historicalCount > 0
         || (Array.isArray(dashboardRes?.data?.model_stats) && dashboardRes.data.model_stats.length > 0);
     if (!hasHistoricalEvidence) {
         const filterBar = main.querySelector('#filter-bar');
@@ -424,7 +464,8 @@ export async function renderLeaderboardPage(main, { dashboardRes, generalistRes,
     // --- Step 3: podium (comparable verdicts only; performance already on the rows) ---
     const podiumEl = main.querySelector('#podium');
     const categoryWeights = generalistRes?.data?.categoryWeights || null;
-    if (podiumEl) {
+    if (series && (!showSeriesCharts || !boardGroups.some(group => group.rank != null))) hideInactiveSurface(podiumEl);
+    else if (podiumEl) {
         try {
             renderPodium(podiumEl, rawHeadlines, { categoryWeights });
         } catch (err) {
@@ -447,16 +488,15 @@ export async function renderLeaderboardPage(main, { dashboardRes, generalistRes,
     const leaderboardEl = main.querySelector('#leaderboard');
     if (leaderboardEl) {
         try {
-            await renderCombinedBoard(leaderboardEl, boardGroups);
+            await renderCombinedBoard(leaderboardEl, boardGroups, visibleSeries);
         } catch (err) {
             console.warn('[leaderboard] initial render failed:', err);
             showSectionError(leaderboardEl, 'Could not render Model Leaderboard.');
         }
 
-        // Judge calibration is the only enrichment still fetched separately;
-        // re-render once it is known. Category values already come from the
-        // exact filtered leaderboard cohort and must not be overwritten.
-        (async () => {
+        // Older responses may lack exact grader qualifications. The all-series
+        // API already includes them on each row.
+        if (!series && rankings.some(entry => !entry.graderQualification)) (async () => {
             try {
                 const calRes = await fetch('/benchmark/api/benchmark/judge/calibration-status').then(r => r.json());
                 const targetKey = (host, model) => `${String(host || '').trim().replace(/\/+$/, '').toLowerCase()}@@${String(model || '').trim().toLowerCase()}`;
@@ -476,9 +516,11 @@ export async function renderLeaderboardPage(main, { dashboardRes, generalistRes,
         })();
     }
 
+    if (scopeElement !== main.querySelector('#filter-bar')) return;
     // --- Step 7: category map (headline entries only, one per model and host) ---
     const categoryMapEl = main.querySelector('#category-map');
-    if (categoryMapEl) {
+    if (!showSeriesCharts) hideInactiveSurface(categoryMapEl);
+    else if (categoryMapEl) {
         try {
             renderCategoryMap(categoryMapEl, rankings.filter(e => !e.filtered && e.rankable !== false));
         } catch (err) {

@@ -192,3 +192,29 @@ describe('a date-only deadline lands in its household day and morning briefing (
     expect(after).toMatchObject({ expired: true, dueToday: false, overdue: false, lane: 'expired' });
   });
 });
+
+describe('household dates at the input and display boundaries', () => {
+  test.each(['12', 12, true, '2026-02-30T12:00:00Z', '2026-04-31T12:00:00-04:00',
+    '2026-03-08T02:30:00', '2026-11-01T01:30', '2026-10-30T24:00:00Z', '2026-10-30T12:00+25:30'
+  ])('rejects ambiguous or impossible deadline %p', value => {
+    expect(() => parseDueAt(value)).toThrow(expect.objectContaining({ code: 'SECRETARY_BAD_DUE_DATE' }));
+  });
+
+  test('a leap day with an explicit offset keeps its instant', () => {
+    expect(parseDueAt('2028-02-29T23:25-05:00').toISOString()).toBe('2028-03-01T04:25:00.000Z');
+  });
+
+  test.each([
+    ['2026-03-08', '2026-03-08T05:00Z', '2026-03-09T04:00Z'],
+    ['2026-10-04', '2026-10-04T04:00Z', '2026-10-05T04:00Z'],
+    ['2026-11-01', '2026-11-01T04:00Z', '2026-11-02T05:00Z'],
+    ['2026-12-01', '2026-12-01T05:00Z', '2026-12-02T05:00Z']
+  ])('activity %s expires only after the household evening', (day, start, end) => {
+    const zone = 'America/Toronto';
+    for (const relevantUntil of [new Date(day), new Date(start)]) {
+      const task = { title: 'Test', dueAt: endOfHouseholdDay(day, zone), relevantUntil };
+      expect(publicTask(task, new Date(Date.parse(end) - 1), zone)).toMatchObject({ expired: false, lane: 'today' });
+      expect(publicTask(task, new Date(end), zone)).toMatchObject({ expired: true, lane: 'expired' });
+    }
+  });
+});

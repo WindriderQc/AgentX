@@ -157,7 +157,9 @@ const server = http.createServer(async (req, res) => {
     await page.locator('#conversationMessage').fill('Fixture request during voice'); await page.locator('#conversationMessage').press('Enter');
     await page.waitForFunction(() => document.querySelectorAll('.written-reply-body').length === 2);
     await page.waitForFunction(() => document.getElementById('conversationPresence').dataset.state === 'listening');
-    assert.ok(calls.some(call => call.channel === 'voice'));
+    const turns = [...sessions.values()][0].turns;
+    assert.deepEqual(turns.map(turn => turn.channel), ['text', 'text'],
+      'typing while listening stays a text input even when the answer is spoken');
     assert.ok(speech.some(text => text?.includes('points essentiels')));
     assert.ok(speech.every(text => !text?.includes('DERNIER_DETAIL_UNIQUE')));
     await page.locator('#conversationStart').click();
@@ -175,6 +177,8 @@ const server = http.createServer(async (req, res) => {
     await page.evaluate(() => window.fixtureSay());
     await page.waitForFunction(() => document.getElementById('conversationPresence').dataset.state === 'speaking');
     await page.locator('#conversationStart').click();
+    assert.equal(turns.at(-1).inputText, pauseRequest);
+    assert.equal(turns.at(-1).channel, 'voice', 'a microphone transcription is a voice input');
     const replay = transcript.getByRole('button', { name: 'Réécouter cette réponse', exact: true });
     await replay.waitFor();
     await page.reload();
@@ -192,7 +196,7 @@ const server = http.createServer(async (req, res) => {
 
     assert.deepEqual(errors, []);
     fs.writeFileSync(report + '/result.json', JSON.stringify({ passed: true, mode: 'synthetic CPU browser',
-      checks: ['typed complete answer', 'late fragment refused', 'playback interruption preserves source', 'copy and collapse', 'history reload', 'voice projection', '202 recovery without generation', 'mobile layout', 'exact interrupted answer replay with microphone closed'],
+      checks: ['typed complete answer', 'late fragment refused', 'playback interruption preserves source', 'copy and collapse', 'history reload', 'typed while listening', 'microphone channel', 'voice projection', '202 recovery without generation', 'mobile layout', 'exact interrupted answer replay with microphone closed'],
       calls, speech, errors }, null, 2));
     console.log(JSON.stringify({ passed: true, report }));
   } catch (error) {

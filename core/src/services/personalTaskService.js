@@ -25,44 +25,28 @@ function boundedText(value, max) {
   return String(value || '').trim().slice(0, max);
 }
 
+// Reject calendar overflow and implicit process-local offsets at the shared
+// task boundary. Tool calls, dossier updates and HTTP use this same parser.
+const CALENDAR_INPUT = /^(\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01]))(?:T(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,9})?)?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d))?$/;
+
 function parseDate(value, field, code) {
   if (value === undefined || value === null || value === '') return null;
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) {
-    throw new PersonalTaskError(`${field} must be null or an ISO date or datetime`, { code });
+  if (value instanceof Date && Number.isFinite(value.getTime())) return new Date(value);
+  const text = typeof value === 'string' ? value.trim() : '';
+  const day = CALENDAR_INPUT.exec(text)?.[1];
+  if (!day || Number(day.slice(0, 4)) < 100 || new Date(day).toISOString().slice(0, 10) !== day) {
+    throw new PersonalTaskError(field + ' must be a real ISO date or datetime with offset', { code });
   }
-  return date;
+  if (day === text && field === 'dueAt') {
+    const { endOfHouseholdDay, familyTimeZone } = require('../domains/household/family');
+    return endOfHouseholdDay(day, familyTimeZone());
+  }
+  // Existing date-only activity values use UTC midnight as a civil date.
+  return new Date(text);
 }
 
-// #287 — dueAt accepts a date (YYYY-MM-DD) or a full ISO datetime.
-// A full ISO datetime keeps its explicit instant, offset or Z included. A
-// date-only value names the household calendar day in the configured
-// household time zone (PLANNING_TIME_ZONE, default America/Toronto): it means
-// the end of that day, 23:59:59.999 local — never midnight of the UTC day,
-// which lands on the previous household evening when the household is west of
-// UTC.
-//
-// The date is validated, not trusted: '2026-10-04' parses, but '2026-13-40'
-// or '2026-10-04extra' do not.
-const DATE_ONLY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
-
 function parseDueAt(value) {
-  if (value === undefined || value === null || value === '') return null;
-  const text = String(value).trim();
-  const dateOnly = DATE_ONLY_PATTERN.exec(text);
-  if (dateOnly) {
-    const { endOfHouseholdDay, familyTimeZone } = require('../domains/household/family');
-    const year = Number(dateOnly[1]);
-    const month = Number(dateOnly[2]);
-    const day = Number(dateOnly[3]);
-    if (month < 1 || month > 12 || day < 1 || day > 31
-      || new Date(Date.UTC(year, month - 1, day)).getUTCMonth() !== month - 1
-      || new Date(Date.UTC(year, month - 1, day)).getUTCDate() !== day) {
-      throw new PersonalTaskError('dueAt date is not a real calendar day', { code: 'SECRETARY_BAD_DUE_DATE' });
-    }
-    return endOfHouseholdDay(text, familyTimeZone());
-  }
-  return parseDate(text, 'dueAt', 'SECRETARY_BAD_DUE_DATE');
+  return parseDate(value, 'dueAt', 'SECRETARY_BAD_DUE_DATE');
 }
 
 function parseRelevantUntil(value) {

@@ -222,7 +222,7 @@ app.get('/profiler', require('./routes/profiler-screen-page'), (req, res) => {
       '<link rel="stylesheet" href="/benchmark/css/context-proposal.css">',
       '<link rel="stylesheet" href="/benchmark/css/profiler-lanes.css?v=compact-lane-badges">'
     ].join('\n'),
-    footerJs: '<script type="module" src="/benchmark/js/model-profiler/index.js?v=compact-lane-badges"></script>\n<script src="/benchmark/js/model-profiler/recovery.js"></script><script src="/benchmark/js/model-profiler/experience.js"></script><script src="/benchmark/js/model-profiler/coverage.js"></script>'
+    footerJs: '<script type="module" src="/benchmark/js/model-profiler/index.js?v=campaign-confirmation"></script>\n<script src="/benchmark/js/model-profiler/recovery.js"></script><script src="/benchmark/js/model-profiler/experience.js"></script><script src="/benchmark/js/model-profiler/coverage.js"></script>'
   });
 });
 

@@ -31,7 +31,7 @@ jest.mock('../../services/storageAgentService', () => ({
   enqueueScan: jest.fn(),
   registerScanner: jest.fn().mockResolvedValue('scanner-1'),
   claimNextScan: jest.fn().mockResolvedValue(null),
-  findOverlappingScan: jest.fn().mockResolvedValue(null),
+  reserveLocalScan: jest.fn().mockResolvedValue(null),
   expireStaleScans: jest.fn().mockResolvedValue({ running: 0, queued: 0 }),
   touchScanHeartbeat: jest.fn().mockResolvedValue(true),
   listMetadataProbePaths: jest.fn().mockResolvedValue([])
@@ -90,7 +90,7 @@ function buildApp(overrides = {}) {
 describe('Storage Scanner Routes', () => {
   beforeEach(() => {
     jest.clearAllMocks();
-    storageAgentService.findOverlappingScan.mockResolvedValue(null);
+    storageAgentService.reserveLocalScan.mockResolvedValue(null);
     storageAgentService.touchScanHeartbeat.mockResolvedValue(true);
   });
 
@@ -142,13 +142,13 @@ describe('Storage Scanner Routes', () => {
 
     test('refuses a scan whose root overlaps a queued or running scan', async () => {
       resolveAllowedPath.mockResolvedValue({ ok: true, realPath: '/mnt/media/Videos' });
-      storageAgentService.findOverlappingScan.mockResolvedValue({ _id: 'scan-media', status: 'running' });
+      storageAgentService.reserveLocalScan.mockResolvedValue({ _id: 'scan-media', status: 'running' });
       const res = await request(buildApp())
         .post('/api/v1/storage/scan')
         .send({ roots: ['/mnt/media/Videos'] });
       expect(res.status).toBe(409);
       expect(res.body.data.scan_id).toBe('scan-media');
-      expect(storageAgentService.findOverlappingScan).toHaveBeenCalledWith(expect.any(Object), ['/mnt/media/Videos']);
+      expect(storageAgentService.reserveLocalScan).toHaveBeenCalledWith(expect.any(Object), ['/mnt/media/Videos'], expect.any(String));
       expect(Scanner).not.toHaveBeenCalled();
     });
 
@@ -822,6 +822,12 @@ describe('Storage Scanner Routes', () => {
       expect(res.body.data.scan_id).toBe('scan1');
     });
 
+    test('a collector cannot release an active in-container scan', async () => {
+      const app = buildApp({ scanDoc: { _id: 'local', status: 'running', config: { roots: ['/mnt/media'] } } });
+      await request(app).patch('/api/v1/storage/scan/local').send({ status: 'complete' }).expect(409);
+      expect(app.locals.db.collection('nas_scans').updateOne).not.toHaveBeenCalled();
+    });
+
     test('scopes external directory rollups to the completed root', async () => {
       const app = buildApp({ scanDoc: { _id: 'scan-external',
         config: { external: true, roots: ['/mnt/media'] } } });
@@ -829,6 +835,15 @@ describe('Storage Scanner Routes', () => {
         .send({ status: 'completed', stats: { files_seen: 10 } }).expect(200);
       expect(rebuildDirectoryRollups).toHaveBeenCalledWith(
         expect.any(Object), expect.any(Object), ['/mnt/media']);
+    });
+
+    test('a completion that lost the active scan cannot prune any files', async () => {
+      const app = buildApp({ scanDoc: { _id: 'retired', status: 'running',
+        config: { external: true, roots: ['/mnt/media'] } } });
+      app.locals.db.collection('nas_scans').updateOne.mockResolvedValueOnce({ matchedCount: 0 });
+      await request(app).patch('/api/v1/storage/scan/retired').send({ status: 'complete' }).expect(409);
+      expect(app.locals.db._collections.nas_files).toBeUndefined();
+      expect(rebuildDirectoryRollups).not.toHaveBeenCalled();
     });
 
     test('external completion prunes rows the scan did not see', async () => {

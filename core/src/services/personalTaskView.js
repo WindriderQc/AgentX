@@ -32,13 +32,16 @@ const RECHECK_AFTER_DAYS = 14;
 // calendar, not the process: a late local evening is still "today" even when its
 // UTC date is the next day. The overdue/recheck/late flags keep the explicit
 // dueAt instant, independent of this day window.
-function zonedDayKeys(now, dueAt, timeZone) {
+function zonedDayKeys(now, dueAt, relevantUntil, timeZone) {
   // Lazy require: family.js imports this module, so resolving it at load time
   // would hit the circular import before its exports are populated.
   const { familyTimeZone, calendarDayKey } = require('../domains/household/family');
   const zone = familyTimeZone(timeZone);
+  // Preserve civil dates stored as midnight UTC, even west of UTC.
+  const activityKey = relevantUntil && (relevantUntil.getTime() % 86400000 === 0
+    ? relevantUntil.toISOString().slice(0, 10) : calendarDayKey(relevantUntil, zone));
   return {
-    todayKey: calendarDayKey(now, zone),
+    todayKey: calendarDayKey(now, zone), activityKey,
     dueKey: dueAt ? calendarDayKey(dueAt, zone) : null, zone
   };
 }
@@ -49,15 +52,13 @@ function publicTask(task, now = new Date(), timeZone) {
   const dueAt = validDate(task?.dueAt);
   const createdAt = validDate(task?.createdAt);
   const relevantUntil = validDate(task?.relevantUntil);
-  const today = new Date(now);
-  today.setHours(0, 0, 0, 0);
   const open = !['done', 'cancelled'].includes(task?.status) && review.state !== 'dismissed';
   const actionable = open && !needsReview;
-  const { todayKey, dueKey, zone } = zonedDayKeys(now, dueAt, timeZone);
+  const { todayKey, dueKey, activityKey, zone } = zonedDayKeys(now, dueAt, relevantUntil, timeZone);
   const ageDays = createdAt ? Math.max(0, Math.floor((now - createdAt) / 86400000)) : null;
   // A passed activity date is a reason to review sources. It does not prove
   // completion, cancellation or that preparation/follow-up is no longer needed.
-  const expired = Boolean(actionable && relevantUntil && relevantUntil < today);
+  const expired = Boolean(actionable && activityKey && activityKey < todayKey);
   const late = Boolean(dueAt && dueAt < now && actionable && !expired);
   // Without a known activity date, a task captured already late (an old email)
   // or late for weeks is a question for Dad rather than an emergency.

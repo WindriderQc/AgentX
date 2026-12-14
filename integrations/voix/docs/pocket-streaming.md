@@ -21,7 +21,10 @@ python -m app.tts.pocket_server --voices-dir /path/to/voices --voice narrator \
 The worker reads `<id>.wav` references and optional `<id>.name` display labels.
 Transcripts beside a reference are ignored. `--voice` names the default;
 `/health` lists all served voices. Adding a reference requires a worker restart.
-The model and reference states load once, and each voice warms before readiness.
+Use `--language french` (default), `english` or `both`. The worker loads one
+model per language, prepares the reference states once and warms each voice
+in each loaded language before readiness. Schedule a live start through the
+[heavy-work queue](../../../docs/HEAVY_WORK_QUEUE.md).
 Reference audio, transcripts, credentials and model files stay outside Git.
 
 `--eos-threshold` defaults to 0. The model's lower default ended some cloned

@@ -370,21 +370,29 @@ export function measurementOpen(m) {
 /** The night plan, before anything is recorded. */
 export function renderCampaignPlan(plan, targets = []) {
   const slots = Array.isArray(plan?.slots) ? plan.slots : [];
-  if (!slots.length) return '';
+  const existing = (plan?.existing || []).map(row =>
+    `<p class="lc-plan-note">${escAttr(row.model)} · ${escAttr(row.hostName || row.hostId)} · ${escAttr(row.job.state)} ${row.start ? clock(row.start) + '–' + clock(row.end) : ''} ${row.job.state === 'reserved' ? (row.autoStart ? 'automatic' : 'manual') : ''} · ${escAttr(row.job.id)}</p>`).join('');
+  if (!slots.length) return existing;
   const name = slot => targets.find(lane => lane.capability?.hostId === slot.hostId && lane.capability?.model === slot.model)?.hostName || slot.hostName || slot.hostId;
-  const late = slots.filter(slot => !slot.fits).length;
+  const late = slots.filter(slot => !slot.fits && !slot.blockedBy?.length).length;
+  const waiting = slots.filter(slot => slot.blockedBy?.length).length;
   const machines = Array.isArray(plan.machines) ? plan.machines : [];
   const lastEnd = slots.filter(slot => slot.fits).reduce((last, slot) => (slot.end > last ? slot.end : last), '');
+  const hold = waiting ? `<p class="lc-plan-note is-warn">${waiting} waiting for native release. These lanes will stay out of the campaign.</p>` : '';
   const summary = late
     ? `<p class="lc-plan-note is-warn" role="note"><i class="fas fa-triangle-exclamation" aria-hidden="true"></i> ${late} of ${slots.length} would end after ${clock(plan.windowEnd)}. They are recorded but not planned; choose another night for them in ${calendarLink('Automations → Calendar')}.</p>`
-    : `<p class="lc-plan-note">${slots.length} ${slots.length === 1 ? 'lane' : 'lanes'} on ${machines.length} ${machines.length === 1 ? 'machine' : 'machines'}: one lane at a time per machine, machines in parallel. Done by about ${clock(lastEnd)}.</p>`;
+    : waiting ? '' : `<p class="lc-plan-note">${slots.length} ${slots.length === 1 ? 'lane' : 'lanes'} on ${machines.length} ${machines.length === 1 ? 'machine' : 'machines'}: one lane at a time per machine, machines in parallel. Done by about ${clock(lastEnd)}.</p>`;
+  const state = slot => {
+    if (slot.blockedBy?.length) return `Waiting for ${slot.blockedBy.map(job => escAttr(job.title || job.id) + ' (' + escAttr(job.state) + ')').join(', ')}`;
+    return slot.fits ? '<span class="lc-plan-fit">Fits</span>' : `<span class="lc-plan-late">Ends after ${clock(plan.windowEnd)}</span>`;
+  };
   const rows = slots.map(slot => `<tr class="${slot.fits ? '' : 'is-late'}">
       <th scope="row"><span class="lc-plan-model">${escAttr(slot.model)}</span><span class="lc-plan-host">${escAttr(name(slot))}</span></th>
       <td>${escAttr(slot.machine)}</td>
-      <td>${clock(slot.start)}–${clock(slot.end)}</td>
-      <td>${slot.fits ? '<span class="lc-plan-fit">Fits</span>' : `<span class="lc-plan-late">Ends after ${clock(plan.windowEnd)}</span>`}</td>
+      <td>${slot.start ? clock(slot.start) + '–' + clock(slot.end) : '—'}</td>
+      <td>${state(slot)}</td>
     </tr>`).join('');
-  return `${summary}
+  return `${existing}${hold}${summary}
     <div class="lc-plan-scroll"><table class="lc-plan"><caption class="lc-sr">Night plan</caption>
       <thead><tr><th scope="col">Lane</th><th scope="col">Machine</th><th scope="col">Time</th><th scope="col">Window</th></tr></thead>
       <tbody>${rows}</tbody></table></div>`;
@@ -393,10 +401,11 @@ export function renderCampaignPlan(plan, targets = []) {
 /** What was recorded and planned, one line per lane. */
 export function campaignResultText(result) {
   const rows = Array.isArray(result?.results) ? result.results : [];
-  const failed = rows.filter(row => row.error).length;
-  const unplanned = rows.filter(row => !row.error && !row.planned).length;
+  const unknown = rows.filter(row => row.unconfirmed).length;
+  const failed = rows.filter(row => row.error && !row.unconfirmed).length;
+  const unplanned = rows.filter(row => !row.error && !row.planned && !row.unconfirmed).length;
   const head = result.autoStart
     ? `${result.planned} planned; Core starts each one at its time.`
     : `${result.planned} planned; start each from Automations → Calendar at its time.`;
-  return [head, unplanned ? `${unplanned} recorded without a slot.` : '', failed ? `${failed} not recorded.` : ''].filter(Boolean).join(' ');
+  return [head, unknown ? `${unknown} unconfirmed. Reopen the plan to check the queue.` : '', unplanned ? `${unplanned} recorded without a slot.` : '', failed ? `${failed} not recorded.` : ''].filter(Boolean).join(' ');
 }

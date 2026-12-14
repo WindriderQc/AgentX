@@ -26,6 +26,13 @@ export const REASON_TEXT = Object.freeze({
     mixed_judge_target: 'Mixed judge targets: its harness-judged rows came from more than one judge fingerprint.',
     incomplete_harness_judge_receipt: 'Incomplete judge receipt: a harness-judged row lacks the complete worker receipt for its judging.',
     not_rankable: 'Unranked by the server: the server excluded it from ranking without recording a reason.',
+    failed_attempts: 'Failed attempts: execution or infrastructure failures left no answer eligible for a score.',
+    excluded_results: 'Excluded results: these measurements were excluded from the leaderboard.',
+    pending_score: 'Awaiting grading: these completed attempts still need a score.',
+    axis_score_missing: 'Axis unavailable: the recorded score uses a different scoring axis.',
+    unscored_results: 'Unscored results: these attempts have no recorded score.',
+    no_eligible_score: 'No eligible score: the available attempts do not establish a score on this axis.',
+    missing_quality_cohort: 'Unknown test conditions: the results lack the identity needed to compare them within a series.',
     no_score: 'No score: no generalist score was computed for these results.',
     unversioned_scorer: 'Unversioned scorer: its rows carry no scorer version, so they cannot be placed on a scorer generation.',
     scorer_version_family_mismatch: 'Other scorer generation: it was scored by a different scorer generation than the one the board compares.',
@@ -159,6 +166,11 @@ export function coverageGaps(entry) {
 export function describeHeadline(group) {
     const headline = group?.headline || group || {};
     const cohort = shortCohort(headline.qualityCohortFingerprint);
+    if (group?.withinSeries) {
+        return headline.qualityCohortFingerprint
+            ? `Results for this model and host in series ${cohort}.`
+            : 'The test series for these results is unknown.';
+    }
     const reason = group?.headlineReason || null;
     if (!reason) {
         return `Headline: cohort ${cohort} — the only cohort of this model and host in view.`;
@@ -187,11 +199,11 @@ export function collectReasonCodes(groups) {
 }
 
 /** Legend for the reason codes on the board, plus what a rank means here. */
-export function reasonLegendHtml(codes) {
+export function reasonLegendHtml(codes, withinSeries = false) {
     const items = (codes || []).map(code => `<dt data-reason="${esc(code)}">${esc(reasonLabel(code))}</dt><dd>${esc(humanizeReason(code))}</dd>`).join('');
     return `<details class="cb-legend">
     <summary>How to read verdicts and ranks</summary>
-    <p>The score is the average judged quality over every category and level, minus a penalty for missing coverage and hard levels. A rank (#1, #2, …) orders the models judged on the same terms: one judge, one scorer generation and one prompt catalog. A model with partial coverage still ranks, with its gaps shown on the row. Results judged on other terms are listed apart, without a rank. A rank is authoritative only when the judge behind it passed calibration for the exact scorer version, artifact, runtime and execution settings; otherwise it is marked provisional, carries no medal, and the causes are listed on the row. A rank measures benchmark results; it never changes routing.</p>
-    ${items ? `<dl>${items}</dl>` : '<p>Every row on this board is ranked.</p>'}
+    <p>The score is the average judged quality over every category and level, minus a penalty for missing coverage and hard levels. A rank (#1, #2, …) orders the models judged on the same terms: one judge, one scorer generation and one prompt catalog. A model with partial coverage still ranks, with its gaps shown on the row. ${withinSeries ? 'Each series has its own ranks. A lone model shows its measured score.' : 'Results judged on other terms are listed apart, without a rank.'} A rank is authoritative only when the judge behind it passed calibration for the exact scorer version, artifact, runtime and execution settings; otherwise it is marked provisional, carries no medal, and the causes are listed on the row. A rank measures benchmark results; it never changes routing.</p>
+    ${items ? `<dl>${items}</dl>` : withinSeries ? '' : '<p>Every row on this board is ranked.</p>'}
   </details>`;
 }

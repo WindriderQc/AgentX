@@ -1784,6 +1784,7 @@ test('a message typed while voice waits is a spoken turn on the same session, th
   assert.equal(h.conversation.canType(), true);
   assert.equal(await h.conversation.typed('  Bonjour par écrit  '), true);
   assert.deepEqual(turns.map(t => [t.session, t.text]), [['private-1', 'Bonjour par écrit']]);
+  assert.equal(turns[0].options.inputChannel, 'text');
   assert.equal(turns[0].options.attachmentIds, undefined);
   assert.deepEqual(h.messages, [{ role: 'user', text: 'Bonjour par écrit' }, { role: 'assistant', text: 'Réponse écrite et dite.' }]);
   assert.ok(h.calls.includes('play'));

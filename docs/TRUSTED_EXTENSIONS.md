@@ -2,7 +2,6 @@
 
 Core can load explicitly configured local extension modules through
 `trustedExtensionLoader` and its injected contracts. It is disabled by default.
-The built-in surfaces (Household, Data Toolbox) do not depend on it: Core
-registers them directly for the `full` profile. The loader is a seam for
-instance-specific modules, not a reason to keep product code in another
-repository. See [ARCHITECTURE.md](ARCHITECTURE.md) for ownership.
+Core registers Household, Data Toolbox, DiskX and GraphysX directly for the
+`full` profile. Runtime bridges and printer vision have separate feature flags.
+Use the loader for instance modules and keep reusable code in AgentX. See [ARCHITECTURE.md](ARCHITECTURE.md) for ownership.

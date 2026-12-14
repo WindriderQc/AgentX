@@ -21,6 +21,7 @@ module.exports = new Schema({
     ephemeralExplicit: { type: Boolean, default: false },
     // Native Hermes dispatch identity and terminal receipt; unresolved work fences new turns.
     hermesRuntime: { type: Object, default: undefined },
+    openCodeModel: { type: String, default: undefined },
     openCodeRuntime: { type: Object, default: undefined },
     // Core-owned asynchronous collaborator request, dispatch fence and native identity.
     consultation: { type: Object, default: undefined },

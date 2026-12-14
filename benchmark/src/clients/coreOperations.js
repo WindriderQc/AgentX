@@ -108,7 +108,7 @@ const CORE_OPERATION_SPECS = Object.freeze({
   }),
   // Reads planned work so lane slots avoid it and lane cards show their state.
   [CORE_OPERATIONS.HEAVY_QUEUE_LIST]: operation('GET', '^/api/cluster/schedule/work-queue$', {
-    maxResponseBytes: 16 * 1024 * 1024,
+    allowSearch: true, maxResponseBytes: 16 * 1024 * 1024,
   }),
   // The Île tab asks Core to place an island request it just recorded (tonight
   // or as soon as possible); Core picks the slot, the start stays the owner's.

@@ -15,7 +15,7 @@ describe('backupService durable storage behavior', () => {
   let fetchMock;
   const originalEnv = {};
   const envNames = [
-    'BACKUP_DIR', 'BACKUP_CONFIG_ROOT', 'BACKUP_OWNER_UID', 'BACKUP_OWNER_GID',
+    'BACKUP_RETENTION_DAYS', 'BACKUP_DIR', 'BACKUP_CONFIG_ROOT', 'BACKUP_OWNER_UID', 'BACKUP_OWNER_GID',
     'AGENTX_RESTORE_REHEARSAL_ENABLED'
   ];
 
@@ -265,6 +265,53 @@ describe('backupService durable storage behavior', () => {
     expect(completed.localPath).toBe(path.join(qdrantDir, 'atomic.snapshot'));
     expect(fs.readFileSync(completed.localPath, 'utf8')).toBe('complete snapshot');
     expect(fs.readdirSync(qdrantDir)).toEqual(['atomic.snapshot']);
+  });
+
+  test.each([
+    ['HTTP failure', { name: 'new.snapshot' }, null],
+    ['empty file', { name: 'new.snapshot' }, ''],
+    ['truncated file', { name: 'new.snapshot', size: 90 }, 'short'],
+    ['incorrect digest', { name: 'new.snapshot', checksum: 'f'.repeat(64) }, 'short'],
+    ['immutable collision', { name: 'old.snapshot' }, 'new data']
+  ])('a %s preserves all prior copies and defers retention', async (_, data, body) => {
+    process.env.BACKUP_RETENTION_DAYS = '30';
+    const service = require('../../src/services/backupService');
+    const dir = path.join(backupDir, 'qdrant');
+    fs.mkdirSync(dir, { recursive: true });
+    const old = path.join(dir, 'old.snapshot');
+    fs.writeFileSync(old, 'recovery');
+    fs.utimesSync(old, new Date(0), new Date(0));
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ data }) })
+      .mockResolvedValueOnce(body === null
+        ? { ok: false, status: 503, json: async () => ({}) }
+        : { ok: true, body: Readable.from([Buffer.from(body)]) });
+
+    await expect(service.createQdrantBackup()).resolves.toMatchObject({
+      localPath: null, prunedLocal: [], prunedServer: []
+    });
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(fs.readdirSync(dir)).toEqual(['old.snapshot']);
+    expect(fs.readFileSync(old, 'utf8')).toBe('recovery');
+  });
+
+  test('retention resumes after a size and digest verified transfer', async () => {
+    process.env.BACKUP_RETENTION_DAYS = '30';
+    const service = require('../../src/services/backupService');
+    const dir = path.join(backupDir, 'qdrant');
+    fs.mkdirSync(dir, { recursive: true });
+    const old = path.join(dir, 'old.snapshot');
+    fs.writeFileSync(old, 'recovery');
+    fs.utimesSync(old, new Date(0), new Date(0));
+    const checksum = require('node:crypto').createHash('sha256').update('data').digest('hex');
+    const data = { name: 'new.snapshot', size: 4, checksum };
+    fetchMock.mockResolvedValueOnce({ ok: true, json: async () => ({ data }) })
+      .mockResolvedValueOnce({ ok: true, body: Readable.from([Buffer.from('data')]) })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ data: [{ ...data, creation_time: 0 }] }) });
+    await expect(service.createQdrantBackup()).resolves.toMatchObject({
+      localPath: path.join(dir, data.name), prunedLocal: ['old.snapshot'], prunedServer: []
+    });
+    expect(fs.readdirSync(dir)).toEqual([data.name]);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
   });
 
   test('accepts only non-negative integer ownership ids', () => {

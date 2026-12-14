@@ -91,7 +91,11 @@ function bracketPair(a, b) {
   return require('./runtimeTopologyWindow').bracketPair(a, b);
 }
 function conflicts(state, proposed, start, end) {
-  return state.jobs.filter(job => job.id !== proposed.id && !bracketPair(job, proposed) && sameResources(job, proposed) && (
+  // Direct reservations can share independent devices. Honor a whole-machine
+  // slot already promised by placement, whichever request was booked first.
+  const overlaps = job => sameResources(job, proposed)
+    || ((job.reservation?.when || proposed.reservation?.when) && placement.sharesMachine(proposed, job));
+  return state.jobs.filter(job => job.id !== proposed.id && !bracketPair(job, proposed) && overlaps(job) && (
     ACTIVE.includes(job.state) || (job.state === 'reserved' && job.reservation.start < end && job.reservation.end > start)
   )).map(job => ({ id: job.id, title: job.title, state: job.state, reservation: job.reservation }));
 }
@@ -138,72 +142,57 @@ function slotFor(state, job, when, at, now = Date.now()) {
   if (!WHEN.includes(when)) throw fail('when needs asap, tonight or at');
   const notBefore = job.notBefore ? Date.parse(job.notBefore) : -Infinity;
   const startBefore = job.startBefore ? Date.parse(job.startBefore) : Infinity;
-  const machines = new Set(job.hosts.map(placement.machineOf));
-  // An active dispatch holds its resources until native release is recorded.
-  // Its estimated end cannot promise a future reservable slot.
-  const related = state.jobs.filter(other => other.id !== job.id && !bracketPair(other, job) && placement.BUSY_STATES.includes(other.state)
-    && ((other.hosts || []).some(host => machines.has(placement.machineOf(host))) || sameResources(other, job)));
-  // Inside a window, the slot is searched within the window's own reservation.
+  const { blockedBy, taken } = placement.availability(job, state.jobs.filter(other => !bracketPair(other, job)));
+  if (blockedBy.length) throw fail('Heavy-work placement waits for active requests to release their resources',
+    409, 'HEAVY_QUEUE_CONFLICT', { conflicts: blockedBy });
   const window = job.withinWindow ? state.jobs.find(other => other.id === job.withinWindow) : null;
-  const active = related.filter(other => ACTIVE.includes(other.state));
-  if (active.length) throw fail('Heavy-work placement waits for active requests to release their resources',
-    409, 'HEAVY_QUEUE_CONFLICT', { conflicts: active.map(({ id, title, state: status, reservation }) =>
-      ({ id, title, state: status, reservation })) });
-  if (when === 'at') {
-    const start = Date.parse(instant(at, 'at'));
-    return { start, end: start + job.estimatedMinutes * MINUTE, when };
-  }
   const night = when === 'tonight' ? nightOf(now) : null;
   const windowStart = window?.reservation ? Date.parse(window.reservation.start) : -Infinity;
   const windowEnd = window?.reservation ? Date.parse(window.reservation.end) : Infinity;
   const from = Math.ceil(Math.max(now + MINUTE, notBefore, night ? night.start : -Infinity, windowStart) / MINUTE) * MINUTE;
-  // Work on the same machine or the same physical device holds the slot.
-  const [slot] = placement.planSlots([{ hosts: job.hosts, minutes: job.estimatedMinutes }],
-    { windowStart: from, windowEnd: Math.min(night ? night.end : Infinity, windowEnd), minutes: job.estimatedMinutes,
-      jobs: related.map(other => ({ ...other, hosts: job.hosts })), now });
-  const start = Date.parse(slot.start), end = Date.parse(slot.end);
-  const fits = start < startBefore && (!night || end <= night.end) && end <= windowEnd;
+  const start = when === 'at' ? Date.parse(instant(at, 'at')) : placement.firstFree(from, job.estimatedMinutes, taken);
+  const end = start + job.estimatedMinutes * MINUTE;
+  const collisions = taken.filter(slot => slot.start < end && slot.end > start).map(slot => slot.job);
+  if (collisions.length) throw fail('Heavy-work reservation overlaps another request', 409, 'HEAVY_QUEUE_CONFLICT', { conflicts: collisions });
+  const fits = end > now && start >= notBefore && start < startBefore && (!night || end <= night.end)
+    && start >= windowStart && end <= windowEnd;
+  if (fits) checkWindows(state, job, new Date(start).toISOString(), new Date(end).toISOString());
   return { start, end, when, fits, ...(night && { night: { start: new Date(night.start).toISOString(), end: new Date(night.end).toISOString() } }) };
 }
 async function preview(id, body = {}) {
   const state = await Queue.findById('heavy-work').lean();
   const job = jobIn(state || { jobs: [] }, id);
-  const slot = slotFor(state, job, body.when, body.at);
+  const topology = resourceTopology();
+  assertTopology(state, topology);
+  const slot = slotFor(state, { ...job, resourceIds: resourcesFor(topology, job.hosts) }, body.when, body.at);
   return { ...slot, start: new Date(slot.start).toISOString(), end: new Date(slot.end).toISOString() };
 }
-/** Reserve the slot `when` names; Core picks the time (#878). */
-async function place(id, body, actor) {
-  revision(body);
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    const state = await Queue.findById('heavy-work').lean();
-    const job = jobIn(state || { jobs: [] }, id, attempt ? undefined : body.expectedRevision);
-    if (!['requested', 'reserved'].includes(job.state)) throw fail('Only unstarted requests can be planned', 409);
-    const slot = slotFor(state, job, body.when, body.at);
-    if (slot.fits === false) {
-      throw fail(body.when === 'tonight' ? 'No free slot long enough tonight; choose As soon as possible or a time'
-        : 'No free slot before this request\'s start limit', 409, 'HEAVY_QUEUE_NO_SLOT',
-      { earliest: new Date(slot.start).toISOString(), estimatedEnd: new Date(slot.end).toISOString(), night: slot.night || null });
-    }
-    try {
-      return await reserve(id, { expectedRevision: job.revision, start: new Date(slot.start).toISOString(),
-        priority: body.priority ?? job.priority, autoStart: body.autoStart, when: body.when }, actor);
-    } catch (error) {
-      // Another session took the slot between our read and the booking.
-      if (error.code !== 'HEAVY_QUEUE_CONFLICT' && error.code !== 'HEAVY_QUEUE_STALE') throw error;
-      if (attempt === 2) throw error;
-    }
+function checkWindows(state, job, start, end) {
+  if (job.withinWindow) require('./runtimeTopologyWindow').checkBracket(state, job, start, end);
+  if (job.kind === 'topology' && state.jobs.some(other => other.withinWindow === job.id && BRACKET_HELD.includes(other.state)
+    && other.reservation && (other.reservation.start < start || other.reservation.end > end))) {
+    throw fail('Requests reserved inside this window must stay inside it; move them first', 409, 'HEAVY_QUEUE_WINDOW_INVALID');
   }
-  throw fail('Queue changed concurrently; read it before trying again', 409, 'HEAVY_QUEUE_BUSY');
 }
-async function reserve(id, body, actor) {
+
+function place(id, body, actor) {
+  return book(id, body, actor, true);
+}
+function reserve(id, body, actor) {
+  return book(id, body, actor, false);
+}
+
+// Recompute placement inside the queue CAS. A competing booking can move an
+// automatic slot, but no retry may advance the caller's request revision.
+async function book(id, body, actor, chooseSlot) {
   revision(body);
-  const start = instant(body.start, 'start');
-  const priority = body.priority ?? 5;
-  if (!Number.isInteger(priority) || priority < 1 || priority > 9) throw fail('priority needs 1 to 9');
+  const { expectedRevision } = body;
   if (body.autoStart !== undefined && typeof body.autoStart !== 'boolean') throw fail('autoStart needs true or false');
   return mutate(state => {
-    const job = jobIn(state, id, body.expectedRevision);
+    const job = jobIn(state, id, expectedRevision);
     if (!['requested', 'reserved'].includes(job.state)) throw fail('Only unstarted requests can be reserved', 409);
+    const priority = body.priority ?? (chooseSlot ? job.priority : 5);
+    if (!Number.isInteger(priority) || priority < 1 || priority > 9) throw fail('priority needs 1 to 9');
     if (body.autoStart === true && !autoStartable(job)) {
       throw fail('Only Profiler, embedding reindex, topology and report campaign requests can start automatically', 409, 'HEAVY_QUEUE_AUTO_START_UNSUPPORTED');
     }
@@ -211,18 +200,25 @@ async function reserve(id, body, actor) {
     assertTopology(state, topology);
     if (!job.hosts.length) throw fail('Legacy request needs explicit hosts and an executor in a new linked request', 409);
     job.resourceIds = resourcesFor(topology, job.hosts); job.topologyHash = topology.hash;
-    const end = new Date(Date.parse(start) + job.estimatedMinutes * 60000).toISOString();
-    if (Date.parse(end) <= Date.now() || (job.notBefore && start < job.notBefore) || (job.startBefore && start >= job.startBefore)) throw fail('Reservation is outside the permitted start window', 409);
-    if (job.withinWindow) require('./runtimeTopologyWindow').checkBracket(state, job, start, end);
-    if (job.kind === 'topology' && state.jobs.some(other => other.withinWindow === job.id && BRACKET_HELD.includes(other.state)
-      && other.reservation && (other.reservation.start < start || other.reservation.end > end))) {
-      throw fail('Requests reserved inside this window must stay inside it; move them first', 409, 'HEAVY_QUEUE_WINDOW_INVALID');
+    let start, end;
+    if (chooseSlot) {
+      const slot = slotFor(state, job, body.when, body.at);
+      start = new Date(slot.start).toISOString();
+      end = new Date(slot.end).toISOString();
+      if (!slot.fits) throw fail(body.when === 'tonight' ? 'No free slot long enough tonight; choose As soon as possible or a time'
+        : 'Reservation is outside the permitted window', 409, 'HEAVY_QUEUE_NO_SLOT',
+      { earliest: start, estimatedEnd: end, night: slot.night || null });
+    } else {
+      start = instant(body.start, 'start');
+      end = new Date(Date.parse(start) + job.estimatedMinutes * MINUTE).toISOString();
+      if (Date.parse(end) <= Date.now() || (job.notBefore && start < job.notBefore) || (job.startBefore && start >= job.startBefore)) throw fail('Reservation is outside the permitted start window', 409);
+      checkWindows(state, job, start, end);
+      const collisions = conflicts(state, job, start, end);
+      if (collisions.length) throw fail('Heavy-work reservation overlaps another request', 409, 'HEAVY_QUEUE_CONFLICT', { conflicts: collisions });
     }
-    const collisions = conflicts(state, job, start, end);
-    if (collisions.length) throw fail('Heavy-work reservation overlaps another request', 409, 'HEAVY_QUEUE_CONFLICT', { conflicts: collisions });
     job.state = 'reserved'; job.priority = priority;
     job.reservation = { start, end, estimated: true, autoStart: body.autoStart === true,
-      ...(WHEN.includes(body.when) && { when: body.when }) };
+      ...(chooseSlot && { when: body.when }) };
     return event(job, actor, 'reserved', job.reservation);
   });
 }
@@ -315,6 +311,14 @@ async function get(id) {
     if (archived) return { ...archived.job, archived: true };
   }
   return jobIn(state || { jobs: [] }, id);
+}
+// Expose aliases only for the endpoints in this placement preview. No host
+// inventory or lease is exported, and an obsolete mapping cannot promise a slot.
+function placementResources(jobs, endpoints) {
+  if (!Array.isArray(endpoints) || endpoints.length > 128) throw fail('Invalid placement host list');
+  const topology = resourceTopology();
+  assertTopology({ jobs }, topology);
+  return Object.fromEntries(endpoints.map(endpoint => [endpoint, resourcesFor(topology, hosts([endpoint]))]));
 }
 async function list() {
   const state = await Queue.findById('heavy-work').lean();
@@ -486,4 +490,4 @@ async function migrate(body, actor, { file = FILE } = {}) {
   return list();
 }
 
-module.exports = { AUTO_START_KINDS, autoStartable, submit, reserve, place, preview, slotFor, begin, assertDispatch, record, cancel, settle, prepared, refused, get, list, migrate, legacySnapshot, sameResources, runtimeOverlaps, archive, archived, recover, operatorRelease, operatorFinish, MAX_JOBS };
+module.exports = { placementResources, AUTO_START_KINDS, autoStartable, submit, reserve, place, preview, slotFor, begin, assertDispatch, record, cancel, settle, prepared, refused, get, list, migrate, legacySnapshot, sameResources, runtimeOverlaps, archive, archived, recover, operatorRelease, operatorFinish, MAX_JOBS };

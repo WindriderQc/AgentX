@@ -15,10 +15,15 @@ runtime configuration, accounts, histories and catalog files stay external.
 `/api/llm/v1` is one OpenAI-compatible door for any client: `models`,
 `chat/completions` and `responses`. A client sends the standard OpenAI API key
 header, `Authorization: Bearer <token>`, and the token alone says which client
-it is; a request without a known token gets 401. Every request then takes
-Hermes's path through Core: the effective model policy, the `agentx-primary`
-alias (the principal model with its host and pinned context, so a client never
-loads a second copy), admission and InferenceLog. The client id is the caller
+it is. A request without a known token gets 401. Generation requests use
+Core's effective model policy, admission and InferenceLog. Configure clients
+with `agentx-primary` to follow the principal model, host and pinned context.
+The `models` catalog also exposes `agentx-host/<key>` when the host's eligible
+pinned chat routes agree on model, URL and context. Selectors should respect
+`agentx.selectable` to avoid duplicates of the principal. For a persisted
+session, a qualified alias must still resolve to the expected model.
+
+The client id is the caller
 (`llm-gateway/<id>`) and the consumer contract (`<id>-gateway-v1`) that
 analytics group by. Gateway clients never request household priority: Nestor's
 conversations go first.

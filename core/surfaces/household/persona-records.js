@@ -78,6 +78,10 @@ function publicSession(doc) {
     visual: value?.visual || null,
     agentId: agentIdFor(value || {}),
     backend: value?.backend || null,
+    ...(value?.backend === 'opencode' ? {
+      openCodeModel: value.openCodeModel || value.openCodeRuntime?.model || null,
+      openCodeSessionId: value.openCodeRuntime?.sessionId || null,
+    } : {}),
     ephemeral: value?.ephemeral === true,
     ephemeralExplicit: value?.ephemeralExplicit === true,
     agentSessionKey: value?.agentSessionKey || null,

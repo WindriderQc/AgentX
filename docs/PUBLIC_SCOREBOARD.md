@@ -44,10 +44,13 @@ Benchmark's `/api/benchmark/host-names` gives the registry name of each host URL
 - An agent harness (`harness:<kind>:…`) publishes `<kind> agent`; a cloud target its provider.
 - Anything else publishes `unlisted host`. A registry name that looks like an address is not used.
 
-Before anything is written, every key and string of every file is scanned. Any
-URL, IPv4 or IPv6 address, 4–5 digit port, `localhost`, server path or registered
-host address refuses the whole publication (`PUBLIC_PAYLOAD_UNSAFE`). A row whose
-model name would trip the scan is dropped first and counted in the report.
+Before writing, the publisher checks keys and strings against
+[location patterns](../integrations/operations/benchmark-public/projection.js)
+and registered address tokens. A match in the final payload refuses publication
+(`PUBLIC_PAYLOAD_UNSAFE`). Rows with a model name that matches are dropped
+earlier and counted in the report. These checks detect common addresses and
+path formats. Inspect the staged files and registry labels for private names
+and locations before sending them.
 
 ## Snapshots
 

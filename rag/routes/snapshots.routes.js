@@ -15,13 +15,20 @@ const {
 const { sendOk, sendError } = require('../src/utils/response');
 
 const QDRANT_URL = configuredServiceOrigin(process.env.QDRANT_URL || 'http://localhost:6333');
-const QDRANT_COLLECTION = process.env.QDRANT_COLLECTION || 'agentx_embeddings';
+const { getProfileService } = require('../src/services/embeddingProfile');
 const SNAPSHOT_TIMEOUT = SERVICE_OUTBOUND_TIMEOUTS[
   SERVICE_OUTBOUND_OPERATION_IDS.QDRANT_SNAPSHOT_LIST
 ];
 const OFFLINE_RESTORE_REQUIRED = 'OFFLINE_RESTORE_REQUIRED';
 
-const baseUrl = () => `${QDRANT_URL}/collections/${QDRANT_COLLECTION}/snapshots`;
+// The environment seeds the first profile only. Capture the serving
+// collection for each operation, including both URLs of a rehearsal.
+async function snapshotBase() {
+  const { active } = await getProfileService().read();
+  if (!isSafeName(active?.collection)) throw new Error('No active snapshot collection');
+  return `${QDRANT_URL}/collections/${active.collection}/snapshots`;
+}
+
 const outboundContext = (operationId) => ({
   expectedOrigins: [QDRANT_URL],
   operationId
@@ -57,7 +64,7 @@ function projectSnapshot(value) {
 router.post('/snapshots', async (req, res) => {
   try {
     const qres = await fetchWithTimeout(
-      baseUrl(),
+      await snapshotBase(),
       { method: 'POST' },
       SNAPSHOT_TIMEOUT,
       outboundContext(SERVICE_OUTBOUND_OPERATION_IDS.QDRANT_SNAPSHOT_CREATE)
@@ -79,7 +86,7 @@ router.post('/snapshots', async (req, res) => {
 router.get('/snapshots', async (req, res) => {
   try {
     const qres = await fetchWithTimeout(
-      baseUrl(),
+      await snapshotBase(),
       {},
       SNAPSHOT_TIMEOUT,
       outboundContext(SERVICE_OUTBOUND_OPERATION_IDS.QDRANT_SNAPSHOT_LIST)
@@ -100,7 +107,7 @@ router.get('/snapshots/:name/download', async (req, res) => {
 
   try {
     const qres = await fetchWithTimeout(
-      `${baseUrl()}/${encodeURIComponent(name)}`,
+      `${await snapshotBase()}/${encodeURIComponent(name)}`,
       {},
       SNAPSHOT_TIMEOUT,
       outboundContext(SERVICE_OUTBOUND_OPERATION_IDS.QDRANT_SNAPSHOT_DOWNLOAD)
@@ -138,7 +145,7 @@ router.delete('/snapshots/:name', async (req, res) => {
   }
   try {
     const qres = await fetchWithTimeout(
-      `${baseUrl()}/${encodeURIComponent(name)}`,
+      `${await snapshotBase()}/${encodeURIComponent(name)}`,
       { method: 'DELETE' },
       SNAPSHOT_TIMEOUT,
       outboundContext(SERVICE_OUTBOUND_OPERATION_IDS.QDRANT_SNAPSHOT_DELETE)
@@ -174,9 +181,10 @@ router.post('/snapshots/:name/restore', async (req, res) => {
     });
   }
 
-  const snapshotUrl = `${baseUrl()}/${encodeURIComponent(name)}`;
-  const recoverUrl = `${baseUrl()}/recover`;
   try {
+    const base = await snapshotBase();
+    const snapshotUrl = `${base}/${encodeURIComponent(name)}`;
+    const recoverUrl = `${base}/recover`;
     const qres = await fetchWithTimeout(
       recoverUrl,
       {

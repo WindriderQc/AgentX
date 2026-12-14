@@ -9,7 +9,9 @@ const tag = (value, pattern) => typeof value === 'string' && pattern.test(value)
 const label = value => tag(value, /^[a-zA-Z0-9][a-zA-Z0-9_.:+-]{0,199}$/);
 const sourceTag = value => tag(value, /^[a-zA-Z0-9][a-zA-Z0-9_.\/+~-]{0,199}$/);
 const providerTag = value => tag(value, /^[a-z][a-z0-9_-]{0,63}$/);
-const modelTag = value => typeof value === 'string' && !value.includes('://') && tag(value, /^[a-zA-Z0-9][a-zA-Z0-9_.:\/+~-]{0,199}$/);
+const modelTag = value => typeof value === 'string' && value.length <= 200 && !value.includes('://')
+  && tag(value, /^[a-zA-Z0-9][a-zA-Z0-9_.:\/+~-]{0,199}$/)
+  || tag(value, /^[a-zA-Z0-9_.-]{1,63}\/agentx-(?:primary|host\/[a-zA-Z0-9_.-]{1,64})@[a-zA-Z0-9_.:+~-]{1,64}$/);
 function observedTurnPhases(phases, { metadata = {}, toolEvidence, session = {}, channel } = {}) {
   const acknowledgment = toolEvidence?.authority === 'core.conversation-works';
   const relay = ['answered', 'awaiting_main'].includes(metadata.guardianDisposition);
@@ -25,7 +27,7 @@ function observedTurnPhases(phases, { metadata = {}, toolEvidence, session = {},
     schema: 1, provenance: 'Core-observed',
     consumer: 'household', ...(label(session.packId) && { packId: session.packId }),
     ...(['voice', 'text'].includes(channel) && { inputChannel: channel, inputChannelProvenance: 'browser-reported' }),
-    ...(['auto', 'agentx', 'openclaw', 'hermes'].includes(session.backend) && { selectedBackend: session.backend }),
+    ...(['auto', 'agentx', 'openclaw', 'hermes', 'opencode'].includes(session.backend) && { selectedBackend: session.backend }),
     responseKind: acknowledgment ? 'work_acknowledgment' : relay ? 'guardian_relay' : 'conversation_reply',
     ...(acknowledgment && label(work?.id) && { workId: work.id }),
     execution,

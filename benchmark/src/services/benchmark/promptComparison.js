@@ -27,6 +27,7 @@
 const BenchmarkPrompt = require('../../../models/BenchmarkPrompt');
 const BenchmarkResult = require('../../../models/BenchmarkResult');
 const { GENERALIST_AGGREGATION_OPTIONS } = require('./generalistScoreConstants');
+const { entryGroupId } = require('./leaderboardPerformance');
 const { buildPromptFingerprint } = require('../../../../shared/benchmarkTargetContract');
 
 const MISSING_PROMPTS_LISTED = 25;
@@ -81,13 +82,24 @@ function stalePromptExpression(cohort, scope) {
     };
 }
 
-/** model@@host -> Set of prompt fingerprints the compared results cover. */
-async function promptSetsByEntry(match) {
+/** Each model/host has a set of covered prompts. Series mode partitions these maps by cohort. */
+async function promptSetsByEntry(match, { groupByCohort = false } = {}) {
     const rows = await BenchmarkResult.aggregate([
         { $match: match },
-        { $group: { _id: { model: '$model', host: '$host' }, prompts: { $addToSet: '$prompt_fingerprint' } } }
+        { $group: { _id: entryGroupId(groupByCohort), prompts: { $addToSet: '$prompt_fingerprint' } } }
     ], GENERALIST_AGGREGATION_OPTIONS);
-    return new Map(rows.map(row => [`${row._id.model}@@${row._id.host}`, new Set(row.prompts.filter(Boolean))]));
+    const sets = new Map();
+    for (const row of rows) {
+        const key = `${row._id.model}@@${row._id.host || ''}`;
+        const prompts = new Set(row.prompts.filter(Boolean));
+        if (groupByCohort) {
+            if (!sets.has(row._id.cohort)) sets.set(row._id.cohort, new Map());
+            sets.get(row._id.cohort).set(key, prompts);
+        } else {
+            sets.set(key, prompts);
+        }
+    }
+    return sets;
 }
 
 function describePrompt(catalog, fingerprint) {
@@ -104,7 +116,7 @@ function describePrompt(catalog, fingerprint) {
  * @param {Map} catalog - from loadCatalogPrompts
  */
 function annotatePromptCoverage(rows, promptSets, catalog) {
-    const sets = rows.map(row => promptSets.get(`${row.model}@@${row.host}`) || new Set());
+    const sets = rows.map(row => promptSets.get(`${row.model}@@${row.host || ''}`) || new Set());
     const board = new Set(sets.flatMap(set => [...set]));
     const sharedByAll = [...board].filter(fingerprint => sets.every(set => set.has(fingerprint)));
     rows.forEach((row, index) => {
@@ -128,10 +140,10 @@ function annotatePromptCoverage(rows, promptSets, catalog) {
 /** Record on each covered row how many prompts it shares with `leader`. */
 function annotateSharedWithLeader(rows, promptSets, leader) {
     if (!leader) return;
-    const leaderSet = promptSets.get(`${leader.model}@@${leader.host}`) || new Set();
+    const leaderSet = promptSets.get(`${leader.model}@@${leader.host || ''}`) || new Set();
     for (const row of rows) {
         if (!row.promptCoverage) continue;
-        const set = promptSets.get(`${row.model}@@${row.host}`) || new Set();
+        const set = promptSets.get(`${row.model}@@${row.host || ''}`) || new Set();
         row.promptCoverage.sharedWithLeader = [...set].filter(fingerprint => leaderSet.has(fingerprint)).length;
     }
 }
