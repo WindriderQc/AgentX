@@ -46,6 +46,7 @@ async function publishTurn({ conversations, entry, backend, traceId, speechLangu
     ...(entry.presentationContext && { presentationContext: entry.presentationContext }),
     speakerAgentId: speaker?.agentId || '',
     ...(adviceRefs.length ? { adviceRefs } : {}),
+    ...(entry.waitingReaction ? { waitingReaction: entry.waitingReaction } : {}),
     ...(speaker ? { speaker: { ...speaker, personaVersion: memberPersona?.version ?? null } } : {}),
     ...observedTurnPhases(serverPhases, { metadata, toolEvidence, session, channel: channel }),
     durationMs: Date.now() - startedAt

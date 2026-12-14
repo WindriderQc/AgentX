@@ -2,7 +2,7 @@
    person's speech was decided. Browser timing, not an acoustic measurement. */
 (function (root) {
   'use strict';
-  const MARKS = Object.freeze(['sttDone', 'requestSent', 'firstDelta', 'holdingPhrase', 'firstAudio',
+  const MARKS = Object.freeze(['sttDone', 'requestSent', 'firstDelta', 'holdingPhrase', 'holdingEnd', 'firstAudio',
     'firstFrameScheduled', 'firstSignalScheduled', 'firstClause', 'ttsRequested', 'ttsReady', 'firstAudioBytes', 'firstSignalOutput', 'clipRequested', 'clipStarted', 'clipEnded']);
   const OUTCOMES = Object.freeze(['completed', 'user_paused', 'interrupted', 'playback_error']);
   const STOP_REASONS = Object.freeze(['user_pause', 'barge_in', 'spoken_stop', 'button_stop', 'suspended', 'session_ended', 'request_error', 'synthesis_error', 'playback_error', 'clip_error', 'device_disconnected']);

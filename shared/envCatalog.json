@@ -1835,6 +1835,16 @@
       "secret": false,
       "description": "Comma-separated names from the Core Family tool registry offered to a Famille conversation on the AgentX engine. Unset: Famille is offered no tool."
     },
+    "HOUSEHOLD_FAMILY_WAITING_REACTIONS": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": null,
+      "category": "household",
+      "secret": false,
+      "description": "Waiting reaction on a Famille voice turn: one short fixed phrase from the written catalogue, spoken while the reply is prepared. off: never asked. observe: the choice is made and recorded on the turn, nothing is spoken. on: the phrase is spoken. Unset: off."
+    },
     "HOUSEHOLD_GUARDIAN_TOOLS": {
       "services": [
         "core"
