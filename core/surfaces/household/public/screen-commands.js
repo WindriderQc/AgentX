@@ -7,6 +7,8 @@
 // command is better than taking a real request away from the model.
 // The owner may add exact phrases of their own; Core keeps them (personal only).
 (function exposeScreenCommands(root) {
+  const capture = typeof module === 'object' && module.exports
+    ? require('../../../public/js/voice/voice-capture') : root.AgentXVoiceCapture;
   const NAME = 'nestor';
   // A wake phrase or the name makes the command addressed while Nestor waits for "Hey Nestor".
   const ADDRESS = `(?:(?:eille|heille|hey|hei|he|eh|ey|oh|ah|ok|okay) )?${NAME}`;
@@ -117,7 +119,8 @@
   // { action, addressed } for a complete screen command, otherwise null.
   function parse(text, phrases = []) {
     const normalized = normalize(text);
-    if (!normalized || normalized.length > 80) return null;
+    // An existing alias such as "dors" can also match a trailing name. Leave standby to the voice loop.
+    if (!normalized || normalized.length > 80 || capture?.isStandbyControl?.(text)) return null;
     const found = builtIn(normalized);
     if (found) return found;
     for (const [action, pattern] of customPatterns(phrases)) {
@@ -140,7 +143,7 @@
       const normalized = normalize(phrase);
       if (!/[a-z]/.test(normalized) || normalized.length < 2 || normalized.length > MAX_PHRASE || phrase.length > MAX_PHRASE * 2
         || normalized.split(' ').length > MAX_WORDS) return { error: `« ${phrase || '…'} » : entre 2 et ${MAX_PHRASE} caractères, ${MAX_WORDS} mots au plus.`, phrase };
-      if (normalized.split(' ').includes(NAME)) return { error: `« ${phrase} » : sans le nom Nestor, il est déjà accepté autour de la commande.`, phrase };
+      if (normalized.split(' ').includes(NAME) || capture?.isStandbyControl?.(phrase)) return { error: `« ${phrase} » : sans le nom Nestor, il est déjà accepté autour de la commande.`, phrase };
       const existing = builtIn(normalized);
       if (existing) return { error: `« ${phrase} » est déjà reconnu (${ACTIONS[existing.action].label}).`, phrase };
       if (seen.has(normalized)) return { error: `« ${phrase} » est en double.`, phrase };

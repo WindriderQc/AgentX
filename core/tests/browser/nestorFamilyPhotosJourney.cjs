@@ -186,6 +186,13 @@ const fakeAudio = `window.NestorConversation.openAudio = async (_signal, onError
   heard='avance le rendez-vous'; await enter(); await page.evaluate(() => say()); await listening();
   assert.equal(await frame.isVisible(),false,'a real request leaves photos for Nestor');
   assert.deepEqual(submissions,['Quelle est la météo dehors ?', 'avance le rendez-vous']);
+  heard = 'Dornestor';
+  await page.evaluate(() => say()); await listening();
+  assert.equal(submissions.length, 2, 'a fused sleep transcript after two answers never starts a third turn');
+  assert.match(await page.locator('#conversationStatus').textContent(), /En veille|Standby/);
+  heard = 'Discussion dans la pièce';
+  await page.evaluate(() => say()); await listening();
+  assert.equal(submissions.length, 2, 'ambient speech remains outside the session');
   await page.locator('#conversationStart').click();
   await visibility(true); await visibility(false); await page.clock.runFor(100);
   assert.equal(await page.evaluate(() => captureActive()), false, 'explicit pause survives visibility changes');
