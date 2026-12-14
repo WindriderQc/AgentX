@@ -79,7 +79,8 @@
     }
     return 'GESTION DES TEXTES DANS L’IMAGE\n' + lines.join('\n') + '\nFIN DE LA GESTION DES TEXTES';
   }
-  function letteringBlock(policy, items) {
+  // Exact historical render envelopes remain verifiable without rewriting saved graphs.
+  function previousLetteringBlock(policy, items) {
     if (!policy.enabled) return 'Aucun texte dans l’image : aucune lettre, aucun chiffre, aucune étiquette, aucun logo contenant du texte. Utiliser des objets et pictogrammes pour expliquer la scène. Les marges, papiers, panneaux et écrans restent sans écriture.';
     if (policy.strategy === 'single-pass') return 'Les seules inscriptions visibles sont ' + items.map(function (item) {
       return '«' + item.text + '»' + (item.placement ? ' (' + item.placement + ')' : '');
@@ -87,6 +88,12 @@
     return 'Illustration sans aucune lettre ni chiffre, même si la description mentionne des titres. Tous les textes seront posés ensuite en calques. Réserver des surfaces vides sobres, contrastées et assez larges, sans masquer les objets. Marges, panneaux, papiers et écrans sans écriture. ' + items.map(function (item) {
       return 'Cartouche vierge ' + (item.placement || 'près de la zone correspondante décrite dans le brief') + '.';
     }).join(' ');
+  }
+  function letteringBlock(policy, items) {
+    if (!policy.enabled || policy.strategy !== 'two-pass') return previousLetteringBlock(policy, items);
+    // Caption placements ("title", "signature", etc.) belong to browser typography.
+    // Feeding those requests back into the image model encourages it to draw writing.
+    return 'Wordless pictorial illustration. Communicate through objects, shapes, colors and connections. All surfaces are plain and unmarked. Leave generous open space around the objects. No writing, letters, numbers, captions, logos or watermarks.';
   }
   function block(value, protectedItems) {
     var policy = validate(value);
@@ -120,13 +127,16 @@
     var text = constraints.visual(prompt, items);
     if (!policy || (policy.enabled && (policy.strategy === 'auto' || !labels.length))) return text;
     var original = prompt.trim();
-    var lead = letteringBlock(policy, labels), rules = sceneRules(items, policy);
-    if (original.startsWith(lead + '\n\n')) {
-      var body = original.slice(lead.length + 2);
-      if (!rules) return body.trim();
-      if (body.endsWith('\n\n' + rules)) return body.slice(0, -rules.length - 2).trim();
+    var rules = sceneRules(items, policy);
+    for (var lead of [letteringBlock(policy, labels), previousLetteringBlock(policy, labels)]) {
+      if (original.startsWith(lead + '\n\n')) {
+        var body = original.slice(lead.length + 2);
+        if (!rules) return body.trim();
+        if (body.endsWith('\n\n' + rules)) return body.slice(0, -rules.length - 2).trim();
+      }
     }
-    for (var tail of [suffix(items, policy, labels), suffix(items, policy, labels, true)]) {
+    var previousTail = [rules, previousLetteringBlock(policy, labels)].filter(Boolean).join('\n\n');
+    for (var tail of [suffix(items, policy, labels), previousTail, suffix(items, policy, labels, true)]) {
       if (tail && original.endsWith('\n\n' + tail)) return original.slice(0, -tail.length - 2).trim();
     }
     return text;
@@ -145,7 +155,11 @@
     if (current.needsPlan) return false;
     var policy = validate(value), items = constraints.validate(protectedItems), labels = known(policy, items);
     var tail = suffix(items, policy, labels), previous = visual(description, items, policy) + (tail ? '\n\n' + tail : '');
-    return rendered === current.prompt || rendered === previous || rendered === identityPrompt(description, protectedItems, value);
+    var rules = sceneRules(items, policy), lead = policy ? previousLetteringBlock(policy, labels) : '';
+    var body = visual(description, items, policy), oldTail = [rules, lead].filter(Boolean).join('\n\n');
+    var oldPrefix = (lead ? lead + '\n\n' : '') + body + (rules ? '\n\n' + rules : '');
+    return rendered === current.prompt || rendered === previous || rendered === oldPrefix
+      || rendered === body + (oldTail ? '\n\n' + oldTail : '') || rendered === identityPrompt(description, protectedItems, value);
   }
   function inspect(prompt, protectedItems, value) {
     var policy = validate(value), items = constraints.validate(protectedItems), description = visual(prompt, items, policy), labels = known(policy, items);

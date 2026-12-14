@@ -22,8 +22,8 @@ test('single pass carries exact words and two passes retain them only in metadat
   const rendered = policy.compose('A scene', constraints, choice());
   expect(rendered).not.toContain(label.text);
   expect(rendered).toContain('A central owl');
-  expect(rendered).toContain('sur le cartouche central');
-  expect(rendered).toContain('surfaces vides');
+  expect(rendered).not.toContain('sur le cartouche central');
+  expect(rendered).toContain('All surfaces are plain and unmarked');
   expect(policy.known(choice(), constraints)).toEqual([label]);
 });
 
