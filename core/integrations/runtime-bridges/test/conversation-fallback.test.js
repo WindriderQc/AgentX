@@ -126,6 +126,8 @@ test('a busy primary sends the turn to the always-on brain, marked and without t
   assert.equal(request.messages.length, 2);
   assert.match(request.messages[0].content, /^Tu es Nestor\.\n\nContexte AgentX : ce tour est servi par le cerveau léger gemma4:12b-it-qat/);
   assert.match(request.messages[0].content, /qwen3\.8:27b est occupé par une autre requête/);
+  assert.match(request.messages[0].content, /message actuel et du dialogue fourni/);
+  assert.match(request.messages[0].content, /ni lire ni écrire en mémoire durable/);
   assert.equal(res.headers['X-AgentX-Degraded'], 'true');
   assert.equal(res.headers['X-AgentX-Degraded-Reason'], 'primary_busy');
   assert.equal(res.headers['X-AgentX-Degraded-Primary-Model'], PRIMARY);

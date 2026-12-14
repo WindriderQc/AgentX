@@ -2519,6 +2519,13 @@ settings remain off/absent by default. See the
 [surface relay contract](NESTOR_CONVERSATION_WORK.md#optional-family-and-hermes-conversational-relay)
 for intake, permissions, interruption, attribution and return behavior.
 
+The backup can use information in the current message and the recent dialogue
+provided with this turn. It cannot read or write durable memory. Core reserves
+room for the complete current request, system instructions and any granted read
+tools before adding recent exchanges in pairs. The serialized input stays within
+`maxInputChars`. The estimated input plus `maxOutputTokens` must fit the pin.
+A later eligible resident pin can take the turn if the first window is too small.
+
 `hosts` lists one to four registered local/LAN host keys. The first pin of
 each candidate must already be resident at its pinned context. Unregistered,
 cloud, unpinned or context-mismatched candidates are skipped; nothing downloads,
