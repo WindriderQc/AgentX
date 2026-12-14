@@ -429,7 +429,7 @@ test('wake requires an interjection and stays active until explicitly paused or 
   assert.equal(wake.active(), false);
 });
 
-for (const sleep of ['Dors, Nestor !', '« Bonne nuit, Nestor. »']) {
+for (const sleep of ['Dors, Nestor !', '« Bonne nuit, Nestor. »', 'Dornestor', 'DorsNestor.', 'Dor-Nestor !']) {
   test(`punctuated sleep control requires a fresh wake without another reply: ${sleep}`, async () => {
     let phrase = 'Hey Nestor, bonjour', turns = 0;
     const standbys = [];
@@ -453,10 +453,14 @@ for (const sleep of ['Dors, Nestor !', '« Bonne nuit, Nestor. »']) {
 }
 
 test('sleep words inside a request preserve the active conversation', () => {
-  for (const phrase of ['Dis bonne nuit à Nestor.', 'Dors Nestor, puis raconte une histoire.', 'Pourquoi dit-on « Bonne nuit, Nestor » ?']) {
+  for (const phrase of ['Dis bonne nuit à Nestor.', 'Dors Nestor, puis raconte une histoire.', 'Pourquoi dit-on « Bonne nuit, Nestor » ?',
+    'Répète « Dornestor ».', 'Dornestor demain.', 'Dornestorius', 'Il dort, Nestor.', 'Dors', 'Dornesto']) {
     const wake = new WakeWindow(() => 1000); wake.extend();
     assert.deepEqual(wake.accept(phrase), { text: phrase, activated: false });
     assert.equal(wake.active(), true);
+    wake.arm();
+    assert.deepEqual(wake.accept(phrase), { text: '', activated: false });
+    assert.equal(wake.active(), false);
   }
 });
 

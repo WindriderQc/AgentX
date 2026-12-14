@@ -75,6 +75,15 @@ test('own phrases are short, new, never built-in and never name Nestor', () => {
   ]) assert.ok(validate(list).error, reason);
 });
 
+test('custom screen phrases cannot intercept a complete sleep control', () => {
+  const aliases = ['dornestor', 'dorsnestor', 'dor', 'dors', 'bonne nuit'].map(phrase => ({ phrase, action: 'close' }));
+  for (const control of ['Dornestor', 'DorsNestor.', 'Dor, Nestor', 'Dors Nestor', 'Bonne nuit, Nestor.']) {
+    assert.equal(parse(control, aliases), null, control);
+  }
+  assert.ok(validate([aliases[0]]).error);
+  assert.equal(parse('dors', aliases).action, 'close');
+});
+
 test('the name or a wake phrase marks the command as addressed', () => {
   assert.deepEqual(parse('agrandis'), { action: 'expand', addressed: false });
   assert.deepEqual(parse('Nestor, agrandis'), { action: 'expand', addressed: true });
