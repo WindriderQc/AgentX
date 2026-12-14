@@ -1,5 +1,6 @@
 // One entry per model and host across the series in view. Keep the latest
 // eligible score, including zero, and its own date and protocol.
+import { catalogProgressHtml } from './catalog-completion.js';
 import { formatDate } from './cohort-history.js';
 import { esc, reasonLabel } from './verdict.js';
 
@@ -32,9 +33,10 @@ function testedRow(row) {
     const margin = row.scored && Number.isFinite(entry.confidence) ? ` ±${entry.confidence.toFixed(2)}` : '';
     const version = entry.verdict?.scorerVersion;
     const seriesLabel = [formatDate(entry.latestTimestamp), version && `scorer ${version}`].filter(Boolean).join(' · ');
+    const progress = entry.catalogProgress ? catalogProgressHtml(entry) : '';
     const evidence = [];
     if (row.scored) {
-        evidence.push(entry.promptCoverage ? `${entry.promptCoverage.covered} prompts` : `${entry.testCount} scored results`);
+        if (!progress) evidence.push(entry.promptCoverage ? `${entry.promptCoverage.covered} prompts` : `${entry.testCount} scored results`);
         if (!entry.fullScopeEligible) evidence.push('partial coverage');
         if (!entry.verdict?.authoritative) {
             evidence.push('provisional', ...(entry.verdict?.authorityReasons || []).map(reasonLabel));
@@ -46,7 +48,7 @@ function testedRow(row) {
         <td><strong>${score}</strong>${margin ? `<small>${margin}</small>` : ''}</td>
         <td><a href="#cb-series-${esc(encodeURIComponent(seriesKey))}">${esc(seriesLabel || 'View series')}</a>
         <small>${row.seriesCount} series</small></td>
-        <td>${esc(evidence.join(' · '))}</td></tr>`;
+        <td>${progress}${esc(evidence.join(' · '))}</td></tr>`;
 }
 
 export function renderTestedModels(container, series) {

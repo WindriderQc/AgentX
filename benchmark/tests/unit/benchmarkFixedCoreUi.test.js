@@ -3,19 +3,19 @@ const path = require('path');
 const vm = require('vm');
 const { batchConfigScript } = require('../helpers/batchConfigSource');
 
-const catalog = Array.from({ length: 30 }, (_, i) => ({
+const catalog = Array.from({ length: 165 }, (_, i) => ({
     _id: i.toString(16).padStart(24, '0'), level: i % 5 + 1, category: 'test'
 }));
 const qualification = Array.from({ length: 10 }, (_, i) => ({
-    _id: (i + 100).toString(16).padStart(24, '0'), level: i % 2 + 4, category: 'agent'
+    _id: (i + 200).toString(16).padStart(24, '0'), level: i % 2 + 4, category: 'agent'
 }));
 const ranking = {
-    id: 'ranking-v1', available: true, count: 24, levels: [1, 2, 3, 4, 5],
-    prompt_ids: catalog.slice(2, 26).reverse().map(p => p._id)
+    id: 'ranking-v2', available: true, count: 64, levels: [1, 2, 3, 4, 5],
+    prompt_ids: catalog.slice(2, 66).reverse().map(p => p._id)
 };
 
 const nestor = { id: 'nestor-v1', available: true, count: 10, levels: [4, 5], prompt_ids: qualification.map(p => p._id) };
-function setup(meta = [ranking, nestor], mode = 'ranking-v1') {
+function setup(meta = [ranking, nestor], mode = 'ranking-v2') {
     const preflight = jest.fn().mockResolvedValue({ data: { ready: true, checks: {} } });
     const onLaunch = jest.fn();
     const error = { style: {} };
@@ -57,6 +57,7 @@ test.each([ranking, nestor])('$id sends only its own ordered catalog selection t
     });
     expect(ui.ctx.choice.prompts.map(p => p._id)).toEqual(suite.prompt_ids);
     await ui.launch();
+    if (suite.id === 'ranking-v2') expect(ui.onLaunch.mock.calls[0][0].execution_config.early_stop_enabled).toBe(false);
     const expected = { levels: suite.levels, prompt_ids: suite.prompt_ids, prompt_suite: suite.id };
     for (const send of [ui.preflight, ui.onLaunch]) {
         expect(send).toHaveBeenCalledTimes(1);
@@ -81,7 +82,35 @@ test.each([
     expect(ui.error.textContent).toBe(ui.ctx.choice.error);
 });
 
-test('custom depth remains the default and preserves its original request shape', async () => {
+test('quick ranking is the first-run selection and preserves saved choices including legacy custom depth', () => {
+    const { ctx } = setup();
+    expect(ctx.initialPromptSelection(null, null)).toBe('ranking-v2');
+    expect(ctx.initialPromptSelection('custom', null)).toBe('custom');
+    expect(ctx.initialPromptSelection(null, '{"1":"single"}')).toBe('custom');
+    expect(ctx.initialPromptSelection('general-full', '{"1":"off"}')).toBe('general-full');
+    expect(ctx.initialPromptSelection('ranking-v1', null)).toBe('ranking-v1');
+    expect(ctx.picker).toContain('Quick ranking (64 prompts)');
+    expect(ctx.picker).toContain('Full ranking (165 prompts)');
+});
+
+test('full ranking runs all general levels without an explicit ID list, even if quick ranking is unavailable', async () => {
+    const ui = setup([nestor], 'general-full');
+    expect(ui.ctx.choice.prompts).toEqual(catalog);
+    expect(ui.ctx.readComparisonWorkload(ui.container)).toMatchObject({ promptCount: 165, activeLevels: 5, testCount: 990 });
+    await ui.launch();
+    for (const send of [ui.preflight, ui.onLaunch]) {
+        expect(send).toHaveBeenCalledTimes(1);
+        const payload = send.mock.calls[0][0];
+        expect(payload.levels).toEqual([1, 2, 3, 4, 5]);
+        expect(Object.values(payload.depth_config)).toEqual(Array(5).fill('full'));
+        expect(payload).not.toHaveProperty('prompt_ids');
+        expect(payload).not.toHaveProperty('prompt_suite');
+    }
+    expect(ui.onLaunch.mock.calls[0][0].execution_config.early_stop_enabled).toBe(false);
+    expect(ui.ctx.resolvePromptSuites([], [], []).get('general-full').available).toBe(false);
+});
+
+test('custom depth preserves its original request shape', async () => {
     const ui = setup([ranking, nestor], 'custom');
     expect(ui.ctx.picker).not.toContain('selected');
     expect(ui.ctx.picker).not.toContain('core-v1');
@@ -92,9 +121,9 @@ test('custom depth remains the default and preserves its original request shape'
     expect(ui.onLaunch.mock.calls[0][0]).not.toHaveProperty('prompt_suite');
 });
 
-test('a retired suite restored from the browser or a template requires an explicit new selection', async () => {
-    const ui = setup([ranking, nestor], 'core-v1');
-    expect(ui.ctx.picker).toMatch(/value="core-v1"[^>]*selected[^>]*disabled/);
+test.each(['core-v1', 'ranking-v1'])('retired %s restored from the browser or a template requires an explicit new selection', async id => {
+    const ui = setup([ranking, nestor], id);
+    expect(ui.ctx.picker).toMatch(new RegExp(`value="${id}"[^>]*selected[^>]*disabled`));
     expect(ui.ctx.choice.error).toContain('Choose a new prompt selection');
     expect(ui.ctx.readComparisonWorkload(ui.container).testCount).toBe(0);
     await ui.launch();

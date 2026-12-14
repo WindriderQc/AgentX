@@ -34,6 +34,7 @@ const { resolveJudgeConfig } = require('../scoring/resolveJudgeConfig');
 const { freezeJudgeConfig } = require('./judgeExecutionContract');
 
 async function startBatch({
+    completion = null,
     coverage_request_id,
     coverageBatchId,
     host,
@@ -151,7 +152,10 @@ async function startBatch({
     plan.targets = normalizedTargets;
 
     const repeats = Math.max(1, Math.min(5, Number(normalizedExecutionConfig.repeats) || 1));
-    const qualityCohortFingerprint = buildQualityCohortFingerprint({
+    const catalogCompletion = completion && await require('./catalogCompletion').freezeCompletion(
+        completion, normalizedTargets, selectedPrompts, normalizedExecutionConfig, judge_config
+    );
+    const qualityCohortFingerprint = catalogCompletion?.cohort || buildQualityCohortFingerprint({
         scorerVersion: SCORER_VERSION,
         judgeTarget,
         judgeThink: judge_config.think,
@@ -178,6 +182,7 @@ async function startBatch({
         campaign_kind,
         levels: persistedLevels,
         prompt_ids: explicitPromptIds,
+        ...(catalogCompletion && { catalog_completion: catalogCompletion }),
         ...(prompt_suite ? { prompt_suite } : {}),
         prompt_manifest: require('./batchResumeEvidence').promptManifest(selectedPrompts),
         judge_config,

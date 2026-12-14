@@ -2,10 +2,25 @@
 import { esc } from './helpers.js';
 
 export const SK_SUITE = 'bv2_promptSuite';
+const QUICK = 'ranking-v2';
+const FULL = 'general-full';
 const SUITE_LABELS = new Map([
-    ['ranking-v1', 'Ranking core v1'],
+    [QUICK, 'Quick ranking'],
+    [FULL, 'Full ranking'],
     ['nestor-v1', 'Nestor qualification v1']
 ]);
+
+export function initialPromptSelection(savedSuite, savedDepth) {
+    return savedSuite || (savedDepth ? 'custom' : QUICK);
+}
+
+export function suiteRequest(suite) {
+    const levels = suite.levels;
+    // Full is a live catalog preset. Only the fixed suites carry an explicit manifest.
+    return suite.id === FULL
+        ? { levels, depth_config: Object.fromEntries(levels.map(level => [level, 'full'])) }
+        : { levels, prompt_suite: suite.id, prompt_ids: suite.prompt_ids };
+}
 
 function unavailableSuite(id, label, error) {
     return { id, label, available: false, count: 0, levels: [], prompts: [], error };
@@ -29,9 +44,20 @@ function resolveSuite(id, label, manifest, catalog) {
 export function resolvePromptSuites(manifests, generalPrompts, qualificationPrompts) {
     const advertised = Array.isArray(manifests) ? manifests : [];
     return new Map(Array.from(SUITE_LABELS, ([id, label]) => {
+        if (id === FULL) {
+            const prompts = Array.isArray(generalPrompts) ? generalPrompts : [];
+            const levels = [1, 2, 3, 4, 5];
+            const available = levels.every(level => prompts.some(p => Number(p.level) === level));
+            return [id, available
+                ? { id, label, available, count: prompts.length, levels, prompts,
+                    hint: 'Starts a fresh run of every general prompt. To run only the missing prompts, use the leaderboard.' }
+                : unavailableSuite(id, label, 'The full general catalog is unavailable.')];
+        }
         const candidates = advertised.filter(suite => suite?.id === id);
         const catalog = id === 'nestor-v1' ? qualificationPrompts : generalPrompts;
-        return [id, resolveSuite(id, label, candidates.length === 1 ? candidates[0] : null, catalog)];
+        const suite = resolveSuite(id, label, candidates.length === 1 ? candidates[0] : null, catalog);
+        if (id === QUICK) suite.hint = 'Runs a fixed sample. Complete the remaining prompts from the leaderboard.';
+        return [id, suite];
     }));
 }
 
@@ -39,9 +65,9 @@ export function selectedPromptSuite(suites, id) {
     if (!id || id === 'custom') return null;
     const active = suites.get(id);
     if (active) return active;
-    const retired = id === 'core-v1';
-    const message = retired ? 'Fixed core v1 was retired.' : 'This prompt suite is unavailable.';
-    return unavailableSuite(id, retired ? 'Fixed core v1' : id, `${message} Choose a new prompt selection to launch a batch.`);
+    const retired = id === 'core-v1' ? 'Fixed core v1' : id === 'ranking-v1' ? 'Ranking core v1' : null;
+    const message = retired ? `${retired} was retired.` : 'This prompt suite is unavailable.';
+    return unavailableSuite(id, retired || id, `${message} Choose a new prompt selection to launch a batch.`);
 }
 
 export function buildSuiteSelect(suites, selected) {

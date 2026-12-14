@@ -10,6 +10,7 @@
 import { getReadinessMap, getBadgeHtml } from '../model-profiler/components/readiness-cache.js';
 import { speedometer, formatMs, valColor, shortHost } from './unified-board.js';
 import { scoreColor } from '../components/score-color.js';
+import { catalogProgressHtml } from './catalog-completion.js';
 import { voiceTimingItem } from './voice-badge.js';
 import {
   authorityReasons, collectReasonCodes, coverageGaps, describeHeadline, graderSummary, humanizeReason,
@@ -514,8 +515,9 @@ function renderRow(entry, index, championMap, readinessMap, { provisional = fals
   // The score is this raw quality minus the adjustments listed under it.
   const partsStrong = parts ? `raw quality ${parts.quality != null ? parts.quality.toFixed(2) : '—'}` : `${tests} results`;
   const scoreMargin = comparable && entry.confidence != null ? ` ±${entry.confidence.toFixed(2)}` : '';
+  const progress = entry.catalogProgress ? catalogProgressHtml(entry) : '';
   const coverageLabel = entry.promptCoverage ? `${entry.promptCoverage.covered}/${entry.promptCoverage.boardPrompts} prompts` : `${tests} results`;
-  const partsSmall = parts ? `${coverageLabel} · ${scoreAdjustments(parts)}` : (confidence === '—' ? 'uncertainty unknown' : `${confidence} uncertainty`);
+  const partsSmall = parts ? [progress ? '' : coverageLabel, scoreAdjustments(parts)].filter(Boolean).join(' · ') : (confidence === '—' ? 'uncertainty unknown' : `${confidence} uncertainty`);
   const summary = `<button type="button" class="cb-row-open" data-detail-key="${key}"
       aria-haspopup="dialog" aria-controls="cb-model-dialog" aria-label="Open full evidence sheet for ${esc(model)}">
     <span class="cb-rank">${rank}</span>
@@ -554,6 +556,7 @@ function renderRow(entry, index, championMap, readinessMap, { provisional = fals
       </div>
     </header>
 
+    ${progress}
     <section class="cb-detail-provenance" aria-label="Execution provenance">
       <div><span>Host</span><strong>${esc(hostName)}</strong><small>${esc(entry.host || 'Host identity unavailable')}</small></div>
       <div><span>Source</span><strong>${esc(entry.provider || 'ollama')} · ${esc(tierLabel)}</strong><small>${esc(`${agentTarget ? `agent · ${agentConfig}` : harnessLabel ? harnessLabel.replace(/^ · /, '') : 'direct model'}${pricingLabel}`)}</small></div>
@@ -608,7 +611,7 @@ function renderRow(entry, index, championMap, readinessMap, { provisional = fals
     </footer>
   </div>`;
 
-  return `<article class="cb-row${leaderCls}${comparable ? ' cb-comparable' : ' cb-not-comparable'}" data-group-key="${esc(rowGroup.key || '')}">${summary}<template data-cb-detail="${key}">${detail}</template></article>`;
+  return `<article class="cb-row${leaderCls}${comparable ? ' cb-comparable' : ' cb-not-comparable'}" data-group-key="${esc(rowGroup.key || '')}">${summary}${progress}<template data-cb-detail="${key}">${detail}</template></article>`;
 }
 
 // ---------------------------------------------------------------------------

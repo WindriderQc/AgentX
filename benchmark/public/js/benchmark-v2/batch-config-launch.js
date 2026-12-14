@@ -4,6 +4,7 @@
 // inside its functions, so the import cycle is safe at load.
 
 import { esc } from './helpers.js';
+import { suiteRequest } from './batch-config-suite.js';
 import {
     _currentHost, _selectedSuite, _deriveLevels, _estimateCount, _harnessTargetMap, _readLevelDepth, LEVELS
 } from './batch-config.js';
@@ -246,7 +247,7 @@ async function _launchBatch(container, host, onLaunch) {
     }
     const depthConfig = suite ? null : _readLevelDepth(container);
     const levels = suite ? suite.levels : _deriveLevels(depthConfig);
-    const promptSelection = suite ? { levels, prompt_ids: suite.prompt_ids, prompt_suite: suite.id } : { levels };
+    const promptSelection = suite ? suiteRequest(suite) : { levels };
     if (!levels.length) {
         const message = 'All levels are Off — enable at least one.';
         showErr(message);
@@ -384,6 +385,7 @@ async function _launchBatch(container, host, onLaunch) {
         },
         multi_judge:  _readMultiJudgeFromUI(container),
         execution_config: {
+            ...(suite && suite.id !== 'nestor-v1' ? { early_stop_enabled: false } : {}),
             think,
             response_max_tokens: advSettings.response_max_tokens,
             per_test_timeout_ms: advSettings.per_test_timeout_ms,
