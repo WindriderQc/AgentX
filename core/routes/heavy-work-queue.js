@@ -5,7 +5,6 @@ const queue = require('../src/services/heavyWorkQueueService');
 const evidence = require('../src/services/heavyWorkQueueEvidence');
 const { getHeavyQueue } = require('../src/services/heavyQueueProjectionService');
 const { requestPrincipal } = require('../src/helpers/requestCaller');
-require('../src/services/heavyWorkQueueMonitor').start();
 
 const router = express.Router();
 const wrap = fn => async (req, res) => {

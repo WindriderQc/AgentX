@@ -5,13 +5,14 @@ const request = require('supertest');
 describe('Data service with its disposable MongoDB', () => {
   let runtime;
   let server;
+  // A fresh database builds the complete set of indexes before listening.
   beforeAll(async () => {
     process.env.PORT = '0';
     process.env.HOST = '127.0.0.1';
     runtime = require('../../server');
     await request(runtime.app).get('/health').expect(503);
     server = await runtime.start();
-  });
+  }, 30_000);
   afterAll(async () => { if (runtime) await runtime.shutdown(); });
 
   test('serves every read-only Toolbox capability from a clean database', async () => {
