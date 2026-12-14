@@ -201,6 +201,23 @@ describe('trusted runtime services', () => {
     expect(deps.fetch).toHaveBeenCalledTimes(1);
   });
 
+  test.each(['medium', 'max'])('keeps an advertised %s gateway effort even when the picker groups it', async effort => {
+    const { describeGenerationControls } = require('../../src/services/modelGenerationControls');
+    const manifest = { renderer: 'qwen4', thinking: { values: [false, 'low', 'medium', 'high', 'xhigh', 'max'], default: 'high' } };
+    const getModelGenerationControls = jest.fn(async () => describeGenerationControls(manifest));
+    const deps = inferenceDeps({ getModelGenerationControls });
+    const request = { mode: 'chat', model: 'model-a', messages: [{ role: 'user', content: 'Explain.' }],
+      think: effort, reasoning_effort: effort };
+    const result = await executeRoutedInference(deps, request);
+    expect(JSON.parse(deps.fetch.mock.calls[0][1].body).think).toBe(effort);
+    expect(result.metadata.thinkingPolicy).toMatchObject({ mode: effort, think: effort, source: 'explicit' });
+
+    manifest.thinking.values = [false, 'low', 'high', 'xhigh'];
+    await expect(executeRoutedInference(deps, request))
+      .rejects.toMatchObject({ code: 'UNSUPPORTED_THINKING_LEVEL', statusCode: 400 });
+    expect(deps.fetch).toHaveBeenCalledTimes(1);
+  });
+
   test('vision is verified on the exact routed model and images reach the same admitted request', async () => {
     const deps = inferenceDeps();
     deps.fetch.mockResolvedValueOnce(response({ body: { capabilities: ['completion', 'vision'] } }));
