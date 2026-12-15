@@ -33,6 +33,7 @@ const mongoose = require('mongoose');
 const BenchmarkResult = require('../../../models/BenchmarkResult');
 const BenchmarkBatch = require('../../../models/BenchmarkBatch');
 const { assessComparability } = require('./regressionDetector');
+const { modelFamily, assessJudgeModels } = require('./judgeIndependence');
 const { mean, sampleStdDev, normalizeBootstrapOptions, summarizePairedDeltas } = require('./pairedStatistics');
 const { coverageForArm } = require('./artifactComparisonCoverage');
 const { buildComparisonContract } = require('./artifactComparisonContract');
@@ -54,22 +55,6 @@ const BATCH_FIELDS = [
 
 const distinct = (values) => [...new Set(values.filter((value) => value !== null && value !== undefined && value !== ''))];
 const round1 = (value) => (Number.isFinite(value) ? Math.round(value * 10) / 10 : null);
-
-/** The model name lowercased, without `:latest`: equal names are one model. */
-function baseModelName(name) {
-    return String(name || '').trim().toLowerCase().replace(/:latest$/, '');
-}
-
-/**
- * The leading alphabetic run of the model's base name: `qwen` for
- * `qwen3.8:27b-mtp-q8_0` and for `hf.co/unsloth/Qwen3.6-27B-GGUF:UD-Q4_K_XL`.
- * A name-based heuristic, stated as such in the result.
- */
-function modelFamily(name) {
-    const lastSegment = baseModelName(name).split('/').pop().split(':')[0];
-    const match = lastSegment.match(/^[a-z]+/);
-    return match ? match[0] : null;
-}
 
 /**
  * Group one arm's eligible rows by prompt; repeats of a prompt are averaged.
@@ -166,27 +151,8 @@ function summarizePairs(pairs, bootstrap) {
  * deterministic checks have no judge and do not count.
  */
 function assessJudgeIndependence(armA, armB) {
-    const contenders = distinct([...armA.models, ...armB.models]);
-    const judges = distinct([...armA.judges, ...armB.judges]);
-    const rank = { independent: 0, same_family: 1, self: 2 };
-    let verdict = 'independent';
-    const relations = judges.map((judge) => {
-        let relation = 'independent';
-        for (const contender of contenders) {
-            if (baseModelName(judge) === baseModelName(contender)) relation = 'self';
-            else if (relation !== 'self' && modelFamily(judge) && modelFamily(judge) === modelFamily(contender)) relation = 'same_family';
-        }
-        if (rank[relation] > rank[verdict]) verdict = relation;
-        return { judge, family: modelFamily(judge), relation };
-    });
-    const judgedRows = armA.judgedRows + armB.judgedRows;
-    return {
-        method: 'model_name_family',
-        judgedRows,
-        judges: relations,
-        verdict: judgedRows ? verdict : 'not_applicable',
-        authoritative: !judgedRows || verdict === 'independent'
-    };
+    return assessJudgeModels([...armA.models, ...armB.models], [...armA.judges, ...armB.judges],
+        armA.judgedRows + armB.judgedRows);
 }
 
 function describeArm(spec, arm) {

@@ -63,14 +63,6 @@ function createPhotoFrameService({ client = createImmichClient(), config = () =>
     const items = result?.assets?.items;
     return Array.isArray(items) && items.length === 1 && items[0].id === asset.id && eligible(items[0]);
   }
-  async function readImage(id, value) {
-    if (!UUID.test(String(id))) throw photoError(400, 'PHOTOS_BAD_REQUEST', 'Invalid image');
-    const asset = await client.json('/assets/' + id);
-    if (String(asset?.id).toLowerCase() !== String(id).toLowerCase() || !await allowed(asset, value)) {
-      throw photoError(404, 'PHOTOS_NOT_FOUND', 'Photo frame has no such image');
-    }
-    return client.image('/assets/' + id + '/thumbnail?size=preview');
-  }
   function frameFilter(value) {
     const scope = value.source === 'album' ? { albumIds: { any: [value.albumId] } }
       : value.albumId ? { or: [{ originalPath: { startsWith: value.prefix + '/' } }, { albumIds: { any: [value.albumId] } }] }
@@ -78,7 +70,16 @@ function createPhotoFrameService({ client = createImmichClient(), config = () =>
     return { ...scope, type: { eq: 'IMAGE' },
       visibility: { eq: 'timeline' }, isOffline: { eq: false }, trashedAt: { eq: null } };
   }
+  async function reference(id, value) {
+    if (typeof id !== 'string' || !UUID.test(id)) throw photoError(400, 'PHOTOS_BAD_REQUEST', 'Invalid image');
+    const asset = await client.json('/assets/' + id);
+    if (String(asset?.id).toLowerCase() !== id.toLowerCase() || !await allowed(asset, value)) {
+      throw photoError(404, 'PHOTOS_NOT_FOUND', 'Photo frame has no such image');
+    }
+    return { id, src: '/api/photos/frame/' + id + '/image' };
+  }
   return {
+    reference: id => reference(id, settings()),
     status() {
       try {
         const value = settings();
@@ -133,11 +134,13 @@ function createPhotoFrameService({ client = createImmichClient(), config = () =>
         || !await allowed(current, value)) return null;
       return { id: current.id };
     },
-    image(id) {
-      return readImage(id, settings());
+    async image(id) {
+      await reference(id, settings());
+      return client.image('/assets/' + id + '/thumbnail?size=preview');
     },
     async conversationImage(id) {
-      const preview = await readImage(id, conversationSettings());
+      await reference(id, conversationSettings());
+      const preview = await client.image('/assets/' + id + '/thumbnail?size=preview');
       const clean = await require('./conversationPreview').encode(preview);
       conversationSettings();
       return clean;
@@ -145,4 +148,4 @@ function createPhotoFrameService({ client = createImmichClient(), config = () =>
   };
 }
 
-module.exports = { createPhotoFrameService, loadFrameConfig };
+module.exports = { createPhotoFrameService, loadFrameConfig, FRAME_PHOTO_ID: UUID };

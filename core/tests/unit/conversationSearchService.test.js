@@ -18,45 +18,17 @@ describe('conversationSearchService', () => {
     Conversation.aggregate.mockReset();
   });
 
-  it('keeps $text inside the first $match stage for result and count pipelines', async () => {
-    const aggregatePipelines = [];
-    Conversation.aggregate.mockImplementation(async (pipeline) => {
-      aggregatePipelines.push(pipeline);
-      if (pipeline.some(stage => stage.$count)) {
-        return [{ total: 1 }];
-      }
-      return [{ _id: 'conversation-1' }];
-    });
-
-    const result = await searchConversations({
-      userId: 'default',
-      query: '  smoke test  ',
-      limit: 2
-    });
-
-    expect(result.status).toBe('success');
-    expect(Conversation.aggregate).toHaveBeenCalledTimes(2);
-
-    const [resultPipeline, countPipeline] = aggregatePipelines;
-    expect(resultPipeline[0]).toEqual({
-      $match: expect.objectContaining({
-        userId: 'default',
-        $nor: expect.any(Array),
-        $text: { $search: 'smoke test' }
-      })
-    });
-    expect(countPipeline[0]).toEqual({
-      $match: expect.objectContaining({
-        userId: 'default',
-        $nor: expect.any(Array),
-        $text: { $search: 'smoke test' }
-      })
-    });
-
-    const laterResultTextMatches = resultPipeline.slice(1).filter(stage => stage.$match?.$text);
-    const laterCountTextMatches = countPipeline.slice(1).filter(stage => stage.$match?.$text);
-    expect(laterResultTextMatches).toEqual([]);
-    expect(laterCountTextMatches).toEqual([]);
+  it('keeps $text in the first match and shares the view for pagination and count', async () => {
+    Conversation.aggregate.mockResolvedValue([{ results: [{ _id: 'conversation-1' }], counts: [{ total: 3 }] }]);
+    const result = await searchConversations({ userId: 'default', query: '  smoke test  ', limit: 2, page: 2 });
+    expect(result.data.pagination).toMatchObject({ currentPage: 2, totalPages: 2, totalResults: 3 });
+    expect(result.data.results).toEqual([{ _id: 'conversation-1' }]);
+    expect(Conversation.aggregate).toHaveBeenCalledTimes(1);
+    const [pipeline] = Conversation.aggregate.mock.calls[0];
+    expect(pipeline[0].$match).toMatchObject({ userId: 'default', $nor: expect.any(Array), $text: { $search: 'smoke test' } });
+    expect(pipeline.at(-1).$facet).toMatchObject({ counts: [{ $count: 'total' }],
+      results: [{ $skip: 2 }, { $limit: 2 }, { $project: expect.any(Object) }] });
+    expect(pipeline.slice(1).filter(stage => stage.$match?.$text)).toEqual([]);
   });
 
   it('logs search failures without the query text', async () => {

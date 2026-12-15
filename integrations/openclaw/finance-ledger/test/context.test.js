@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createPurchaseSelection } from '../purchase-selection.js';
 import { financeContext } from '../core-finance.js';
 
 test('only the finance persona, unsandboxed, in its own session sees the ledger', () => {
@@ -15,7 +16,7 @@ test('the plugin entry parses (the OpenClaw SDK import is stubbed)', async () =>
   const { readFile } = await import('node:fs/promises');
   const source = await readFile(new URL('../index.js', import.meta.url), 'utf8');
   const body = source.replace(/^import .*$/gm, '').replace('export default', 'return');
-  assert.doesNotThrow(() => new Function('definePluginEntry', 'createCoreAlertsClient', 'createCoreFinanceClient',
+  assert.doesNotThrow(() => new Function('createPurchaseSelection', 'definePluginEntry', 'createCoreAlertsClient', 'createCoreFinanceClient',
     'createCorePlanClient', 'createCoreRulesClient', 'financeContext', body));
 });
 
@@ -27,7 +28,7 @@ test('every registered finance tool is declared optional in the native manifest 
   const clients = ['createCoreAlertsClient', 'createCoreDocumentLinkClient', 'createCoreFinanceClient',
     'createCorePlanClient', 'createCoreRulesClient', 'createCoreStatementDepositClient'];
   const client = () => () => assert.fail('Discovery cannot invoke a finance operation');
-  const plugin = new Function('definePluginEntry', ...clients, 'financeContext', body)(value => value,
+  const plugin = new Function('createPurchaseSelection', 'definePluginEntry', ...clients, 'financeContext', body)(createPurchaseSelection, value => value,
     ...clients.map(() => client), financeContext);
   const registered = [];
   plugin.register({ config: {}, pluginConfig: { agentxUrl: 'http://core.invalid' },
@@ -55,9 +56,9 @@ test('Core attributes finance decisions to each admitted session agent', async (
     return { ok: true, json: async () => ({ status: 'success', data: { saved: [] } }) };
   };
   const other = () => () => assert.fail('Unexpected finance operation');
-  const plugin = new Function('definePluginEntry', 'createCoreAlertsClient', 'createCoreDocumentLinkClient',
+  const plugin = new Function('createPurchaseSelection', 'definePluginEntry', 'createCoreAlertsClient', 'createCoreDocumentLinkClient',
     'createCoreFinanceClient', 'createCorePlanClient', 'createCoreRulesClient', 'createCoreStatementDepositClient',
-    'financeContext', body)(value => value, other, o => createCoreDocumentLinkClient({ ...o, fetchImpl }),
+    'financeContext', body)(createPurchaseSelection, value => value, other, o => createCoreDocumentLinkClient({ ...o, fetchImpl }),
     other, other, o => createCoreRulesClient({ ...o, fetchImpl }), other, financeContext);
   const factories = {};
   plugin.register({ pluginConfig: { agentxUrl: 'http://core.invalid', agentIds: ['books', 'accounts'] },

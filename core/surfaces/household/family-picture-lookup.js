@@ -145,7 +145,7 @@ async function previousPhoto(conversations, session) {
 
 function requestsFamilyPhotos(text) {
   const value = fold(text);
-  return sourceOnly(text) === 'photos' || /^(?:montre|affiche|retrouve|trouve|cherche|peux|pourrais|est-ce|show|find|can|could)\b/.test(value)
+  return Boolean(householdPicture(text)) || sourceOnly(text) === 'photos' || /^(?:montre|affiche|retrouve|trouve|cherche|peux|pourrais|est-ce|show|find|can|could)\b/.test(value)
     && /\b(?:nos photos|mes photos|immich|our photos|my photos)\b/.test(value);
 }
 

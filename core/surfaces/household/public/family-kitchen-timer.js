@@ -2,7 +2,8 @@
 (function () {
   'use strict';
   const ROOT = '/api/family/kitchen-timer';
-  function mount({ host, api, getLanguage }) {
+  const ALERT_WINDOW_MS = 60_000;
+  function mount({ host, api, getLanguage, surface = 'family' }) {
     const panel = document.createElement('aside');
     panel.className = 'family-kitchen-timer';
     panel.hidden = true;
@@ -29,42 +30,56 @@
     const alive = () => panel.isConnected;
     const events = new AbortController();
     document.addEventListener('pointerdown', unlock, { capture: true, signal: events.signal });
+    document.addEventListener('pointerup', unlock, { capture: true, signal: events.signal });
     document.addEventListener('keydown', unlock, { capture: true, signal: events.signal });
     // An audio-enabled kiosk can play without a gesture. Ordinary browser tabs
     // may need the first pointer/key gesture instead; do not claim until ready.
     void unlock();
 
-    function beep() {
-      const oscillator = audio.createOscillator(), gain = audio.createGain(), at = audio.currentTime;
-      oscillator.frequency.value = 880;
-      gain.gain.setValueAtTime(0, at);
-      gain.gain.linearRampToValueAtTime(.16, at + .02);
-      gain.gain.exponentialRampToValueAtTime(.001, at + .52);
+    function ring() {
+      // Schedule all three pulses on the timer's own audio clock, alongside speech.
+      const oscillator = audio.createOscillator();
+      const gain = audio.createGain();
+      const first = audio.currentTime + 0.02;
+      const spacing = 0.33, duration = 0.19, peak = 0.55;
+      oscillator.type = 'triangle';
+      oscillator.frequency.value = 1320;
+      gain.gain.value = 0;
+      for (const offset of [0, spacing, 2 * spacing]) {
+        const at = first + offset;
+        gain.gain.setValueAtTime(0, at);
+        gain.gain.linearRampToValueAtTime(peak, at + 0.012);
+        gain.gain.setValueAtTime(peak, at + 0.13);
+        gain.gain.linearRampToValueAtTime(0, at + duration);
+      }
       oscillator.connect(gain);
       gain.connect(audio.destination);
       oscillator.onended = () => { oscillator.disconnect(); gain.disconnect(); };
-      oscillator.start(at);
-      oscillator.stop(at + .53);
+      oscillator.start(first);
+      oscillator.stop(first + 2 * spacing + duration);
     }
     async function alertOnce() {
+      const priority = timer.alertPriority;
+      if (priority && priority.surface !== surface && timer.serverNow < priority.until) return;
       if (alerting || !ready() || document.hidden || timer.alertClaimed
-        || timer.serverNow - timer.endsAt > 60_000 || lastAlertAttempt === timer.id) return;
+        || timer.serverNow - timer.endsAt > ALERT_WINDOW_MS || lastAlertAttempt === timer.id) return;
       alerting = true;
       const id = timer.id;
       try {
-        const { claimed } = await api(ROOT + '/alert', { method: 'POST', body: JSON.stringify({ id }) });
+        const { claimed } = await api(ROOT + '/alert', { method: 'POST', body: JSON.stringify({ id, surface }) });
         lastAlertAttempt = id;
-        if (claimed && alive() && timer.id === id && ready()) beep();
+        if (claimed && alive() && timer.id === id && ready()) ring();
       } catch { /* Never ring unless Core confirmed the one-time claim. */ }
       finally { alerting = false; }
     }
     function draw() {
       if (!timer || timer.state === 'idle') { panel.hidden = true; return; }
-      const finished = timer.state === 'finished', expired = estimatedNow() >= timer.endsAt;
+      const now = estimatedNow(), finished = timer.state === 'finished', expired = now >= timer.endsAt;
+      if (finished && now - timer.endsAt > ALERT_WINDOW_MS) { panel.hidden = true; return; }
       const en = english();
       panel.hidden = false;
       label.textContent = en ? 'Kitchen timer' : 'Minuterie';
-      const remainingMs = Math.max(0, timer.endsAt - estimatedNow());
+      const remainingMs = Math.max(0, timer.endsAt - now);
       const left = Math.ceil(remainingMs / 1000);
       const percent = Math.min(100, remainingMs / (timer.durationSeconds * 10));
       panel.style.setProperty('--timer-remaining', Number.isFinite(percent) ? percent.toFixed(2) + '%' : '0%');

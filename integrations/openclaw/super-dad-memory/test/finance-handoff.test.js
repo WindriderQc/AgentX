@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { registerFinanceHandoff } from '../finance-handoff.js';
+import { registerFinanceHandoff, registerSecretaryHandoff } from '../finance-handoff.js';
 
 const child = { agentId: 'books', sessionKey: 'agent:books:subagent:example' };
 function hooks(plugins = { entries: { 'finance-ledger': { config: { agentIds: ['books'] } } } }) {
@@ -31,4 +31,18 @@ test('an overlong handoff gets a bounded revision before SDK escaping and trunca
   assert.equal(result.retry.maxAttempts, 1);
   assert.match(result.retry.instruction, /existing evidence only/);
   assert.equal(finalize({ ...long, sessionKey: 'agent:books:main' }, child), undefined);
+});
+
+test('a delegated mail reader leads with exact requested facts and revises an oversized reply', () => {
+  const hooks = {};
+  const api = { config: { plugins: { entries: { 'gmail-secretary': { config: { agentIds: ['reader'] } } } } },
+    on(name, fn) { hooks[name] = fn; } };
+  registerSecretaryHandoff(api);
+  const ctx = { agentId: 'reader', sessionKey: 'agent:reader:subagent:child' };
+  assert.match(hooks.before_prompt_build({}, ctx).appendSystemContext, /reference, amount and merchant/);
+  assert.equal(hooks.before_prompt_build({}, { ...ctx, sessionKey: 'agent:reader:main' }), undefined);
+  const retry = hooks.before_agent_finalize({ lastAssistantMessage: 'x'.repeat(513) }, ctx).retry;
+  assert.match(retry.instruction, /existing evidence only/);
+  assert.equal(retry.maxAttempts, 1);
+  assert.equal(hooks.before_agent_finalize({ lastAssistantMessage: 'Ref ABC. Total $10.' }, ctx), undefined);
 });

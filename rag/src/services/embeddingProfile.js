@@ -35,6 +35,7 @@ function plain(doc) {
     previous: pick(doc.previous),
     revision: doc.revision || 0,
     freeze: doc.freeze ? { buildId: doc.freeze.buildId, since: new Date(doc.freeze.since).toISOString(), until: new Date(doc.freeze.until).toISOString() } : null,
+    activatedBuildId: doc.activatedBuildId || null,
     activatedAt: doc.activatedAt ? new Date(doc.activatedAt).toISOString() : null,
     activatedBy: doc.activatedBy || null
   };
@@ -69,8 +70,9 @@ function mongoRepository() {
       const current = await Model.findById(PROFILE_ID).lean();
       if (!current || current.revision !== expectedRevision || current.freeze?.buildId !== buildId) return null;
       const doc = await Model.findOneAndUpdate(
-        { _id: PROFILE_ID, revision: expectedRevision, 'freeze.buildId': buildId },
-        { $set: { previous: current.active, active: next, freeze: null, activatedAt: now, activatedBy: actor }, $inc: { revision: 1 } },
+        { _id: PROFILE_ID, revision: expectedRevision, 'freeze.buildId': buildId,
+          'freeze.until': { $gt: now }, $expr: { $gt: ['$freeze.until', '$$NOW'] } },
+        { $set: { previous: current.active, active: next, freeze: null, activatedBuildId: buildId, activatedAt: now, activatedBy: actor }, $inc: { revision: 1 } },
         { new: true }
       ).lean();
       return plain(doc);
@@ -91,7 +93,7 @@ function createProfileService({ repository = mongoRepository(), env = process.en
 
   // Point the serving RagStore and the shared embeddings service at the profile.
   function apply(ragStore, profile) {
-    if (ragStore.profileRevision === profile.revision) return;
+    if (ragStore.profileRevision != null && ragStore.profileRevision >= profile.revision) return;
     const { model, dimension, collection } = profile.active;
     resetEmbeddingsService();
     ragStore.useProfile({
@@ -120,7 +122,7 @@ function createProfileService({ repository = mongoRepository(), env = process.en
         const result = await work();
         const after = await read();
         // A freeze or switch that began during this write may have missed it: write again.
-        if (after.revision === before.revision && !after.freeze) return result;
+        if (after.revision === before.revision && !frozen(after)) return result;
         if (attempt >= MAX_WRITE_ATTEMPTS) {
           throw Object.assign(new Error('The embedding collection changed during this write; retry it'), { code: 'EMBEDDING_PROFILE_CHANGED', statusCode: 409 });
         }

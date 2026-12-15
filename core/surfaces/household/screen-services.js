@@ -20,11 +20,23 @@ function loadServices(env, logger) {
     if (fs.statSync(file).size > 32768) throw new Error('Screen services file is too large');
     const data = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (data.version !== 1 || !Array.isArray(data.services) || data.services.length > 32) throw new Error('Invalid screen services schema');
-    return data.services.map(value => {
+    return data.services.flatMap(value => {
       const row = pages.destination(value);
-      if (!row || !/^https?:\/\//.test(row.href) || new URL(row.href).search) throw new Error('Invalid service destination');
+      if (!row || !/^https?:\/\//.test(row.href)) {
+        if (value?.id === 'math-lab') return [];
+        throw new Error('Invalid service destination');
+      }
+      const url = new URL(row.href);
+      // Store a plain URL so older Core can read the same catalogue. Only Core
+      // builds the fixed query for the configured Math Lab numbers level.
+      const numbersEntry = row.id === 'math-lab' && value.family === true && row.mode === 'frame'
+        && url.protocol === 'https:' && /\/math-lab\.html$/.test(url.pathname)
+        && value.level === 'numbers' && !url.search && !url.hash;
+      if (row.id === 'math-lab' && !numbersEntry) return [];
+      if (url.search) throw new Error('Invalid service destination');
       // Mixed-content HTTP cannot be framed from the private HTTPS entry.
-      return { ...row, ...(value.family === true && { family: true }), mode: row.mode === 'frame' && row.href.startsWith('https://') ? 'frame' : 'link' };
+      if (numbersEntry) url.searchParams.set('level', 'numbers');
+      return [{ ...row, ...(numbersEntry && { href: url.href }), ...(value.family === true && { family: true }), mode: row.mode === 'frame' && row.href.startsWith('https://') ? 'frame' : 'link' }];
     });
   } catch (error) {
     if (error.code !== 'ENOENT') logger?.warn?.('Screen services unavailable: invalid instance configuration');
@@ -35,7 +47,7 @@ function loadServices(env, logger) {
 function createScreenServices({ app, env = process.env, logger, services = loadServices(env, logger) } = {}) {
   const home = configuration(env);
   const infrastructure = home && readHouseLayout(env) && readHouseEcosystem(env);
-  let signature, catalog;
+  let signature, catalog, familyCatalog;
   function current() {
     // Household registers before optional runtime bridges. Resolve their
     // validated launchers after bootstrap rather than freezing an empty list.
@@ -44,7 +56,6 @@ function createScreenServices({ app, env = process.env, logger, services = loadS
     const next = JSON.stringify(options);
     if (next !== signature) {
       const menu = screenDestinations(options);
-      if (menu.some(row => row.id === 'kids')) menu.push({ id: 'kids-tasks', label: 'Tâches des enfants · lecture seule', href: '/kids', mode: 'frame' });
       if (home && options.agentxProfile !== 'demo') {
         menu.push({ id: HOME_PANEL, label: 'Home Assistant · Maison', href: '/dad/home-assistant', mode: 'frame' });
         if (infrastructure && menu.some(row => row.id === 'ecosystem')) {
@@ -54,14 +65,19 @@ function createScreenServices({ app, env = process.env, logger, services = loadS
           menu.push({ id: homeDevicePage(plug.id), label: plug.label, href: '/dad/home-assistant?device=' + plug.id, mode: 'frame' });
         }
       }
-      catalog = pages.createCatalog([...menu, ...services]);
+      const registry = [...menu, ...services];
+      catalog = pages.createCatalog(registry);
+      // Project the grants onto the winning records. A duplicate service must
+      // neither substitute another frame nor make a private entry shareable.
+      familyCatalog = pages.createCatalog(catalog.entries.filter(row =>
+        ['ecosystem', 'kids-tasks'].includes(row.id) || pages.FAMILY_FRAME_IDS.includes(row.id)
+          && registry.find(source => source?.id === row.id && pages.destination(source))?.family === true));
       signature = next;
     }
     return catalog;
   }
   return Object.freeze({
-    get family() { return pages.createCatalog([...current().entries.filter(row => ['ecosystem', 'kids-tasks'].includes(row.id)),
-      ...services.filter(row => row.family === true && ['earth', 'iss'].includes(row.id))]); },
+    get family() { current(); return familyCatalog; },
     get entries() { return current().entries; }, get PAGES() { return current().PAGES; },
     parse: value => current().parse(value), canonical: pages.canonical,
     automaticPage: text => automaticPage(text, current(), home),

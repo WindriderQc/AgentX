@@ -55,7 +55,10 @@ async function prepareLivingSourceContext({ pack, session, familyPackId, isLlmX 
         && requestsWeather(weatherQuestionWords(history?.findLast(message => message.role === 'user')?.content))) {
       busyWeather = { windKmh: freshWindSpeed(prepared.observation, requestAt) };
     }
-    return { text: prepared.text, preparedRelayContext: prepared.relay, coveredWeather: null, busyWeather };
+    // The principal can reuse a dated bulletin across successive questions. Only
+    // the full local Family voice path puts it before the transcript, as user data.
+    const bulletin = channel === 'voice' && session?.scopeId === 'family' ? prepared.text : '';
+    return { text: bulletin ? '' : prepared.text, bulletin, preparedRelayContext: prepared.relay, coveredWeather: null, busyWeather };
   }
   const service = sources || require('../../src/services/livingSourceService');
   const fullCatalogue = service.forAudience(audience, { ambient }).catalogue();
@@ -125,6 +128,9 @@ async function prepareLivingSourceContext({ pack, session, familyPackId, isLlmX 
   return { text, relayForecastContext, relayWeatherContext, coveredWeather };
 }
 
-async function livingSourceContext(options) { return (await prepareLivingSourceContext(options)).text; }
+async function livingSourceContext(options) {
+  const { text, bulletin } = await prepareLivingSourceContext(options);
+  return bulletin || text;
+}
 
 module.exports = { livingSourceContext, prepareLivingSourceContext, MAX_CONTEXT_CHARS };

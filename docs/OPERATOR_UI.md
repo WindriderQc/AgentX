@@ -232,7 +232,13 @@ host, then where to change it:
 - **Status line**: machines up, and what to check in plain words (an
   unreachable endpoint, a pin not loaded, stale GPU readings). A pin unloaded
   while reserved heavy work or a Benchmark claim holds the machine is shown as
-  held, not as a problem.
+  held, not as a problem. An inference whose terminal outcome Core cannot
+  prove is shown as **AgentX recovery required** on the affected endpoint
+  even when Ollama responds. The card shows the prior model operation and
+  last observed activity rather than a second "pin not loaded" warning for
+  that endpoint. An unavailable coordination read is shown as unknown, not
+  as all clear. This is read-only; see [Operations](OPERATIONS.md) for the
+  supported recovery and restart evidence.
 - **Machines right now**: one read-only, full-width card per machine, grouping
   the Ollama endpoints that share its address (GPU engine, CPU engine, topology
   lanes). Each card shows a power gauge per GPU (draw as a share of that card's
@@ -263,13 +269,18 @@ host, then where to change it:
   `GET /api/nerve-center/live-activity` (read-only; admission proofs are never
   returned).
 - **Principal model and topology**: Core keeps one principal choice
-  (Standard or Abliterated, served as `agentx-primary`) on one host. Its card,
-  the only place that changes the principal model, and the **Runtime
-  topology** card sit inside the live card of the machine that hosts it. The
-  other machine cards name their main pin. If no machine card matches the
-  principal host, both cards show in their own section instead. A live refresh
-  moves the panel without rebuilding it, and skips while a control in it has
-  focus, so a choice in progress is kept.
+  (Standard or Abliterated, served as `agentx-primary`) on one host. Two icons
+  in the header of that machine's live card open compact cards over the page:
+  the brain icon the **Principal model** card, the only place that changes the
+  principal model, and the mode icon the **Runtime mode** card. Picking an
+  option or a mode asks for a confirmation first. An amber dot marks an icon
+  that needs attention; the mode icon pulses during a switch. The other machine
+  cards name their main pin. If no machine card matches the principal host, the
+  icons show in their own section instead. A live refresh moves the icons
+  without rebuilding them, and skips while one of their cards is open or a
+  control in them has focus, so a choice in progress is kept. While their cards
+  are closed, the icons and cards reread their data at most once a minute, so a
+  page left open never shows an old mode or choice.
 - **Attention**: the operations watch report and the alert feed. The feed lists
   alerts that need action first; completed-work receipts and history fold below.
 - **Host settings**, folded by default: **Pins and models** (the per-endpoint
@@ -338,6 +349,29 @@ In the task routing table, a host tagged **CPU** is a slow background host, and
 host: when that host is busy the task waits. Every task routed to a CPU host
 stays there. The light tasks of the fallback ladder may still step down when
 their host is unavailable.
+
+## Benchmark leaderboard
+
+Open `/benchmark/leaderboard`. **All tested models** lists every model and
+host with recorded results in the selected scope. It orders entries by their
+most recent eligible score, links each score to its series, and shows the
+evidence for entries with no eligible score. The initial view includes
+archived models. The series below group runs by their recorded conditions. Ranks, coverage and ties belong to their series. A model
+tested alone has a measured score and an empty rank. Compatible batches in
+the same series contribute as their results arrive. A change of judge,
+scoring version or campaign contract can put a model in another series.
+
+When interpreting a success rate, check the attempt and infrastructure-error
+counts. The performance aggregation counts all successful attempts but removes
+infrastructure errors from its denominator. A record carrying both flags can
+inflate the displayed rate above 100%. Inspect the underlying records before
+using that rate to compare runs.
+The page reads `GET /api/benchmark/generalist-leaderboard?series=all`. The
+same endpoint without that option retains its single-cohort response.
+For a head-to-head across two different series, the
+[paired comparison](OPERATIONS.md#paired-artifact-comparison) reads the saved
+answers to the prompts the two models share. Its report identifies differences
+in settings and the evidence behind the verdict.
 
 ## Profiler
 

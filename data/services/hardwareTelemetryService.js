@@ -6,6 +6,7 @@
  * - `hardware_collectors`: one row per collector (heartbeat, interval, declared hosts)
  * - `hardware_hosts`: latest snapshot and error/staleness state per GPU host,
  *   with the latest observation of its Ollama service settings when collected
+ *   and its latest processor, memory and uptime reading
  * - `hardware_gpu_samples`: per-GPU history, expired by a TTL index
  */
 
@@ -30,6 +31,11 @@ const NUMERIC_FIELDS = [
   'utilizationPct', 'memoryUtilizationPct', 'memoryUsedMiB', 'memoryTotalMiB',
   'temperatureC', 'powerDrawW', 'powerLimitW', 'smClockMHz', 'smClockMaxMHz',
   'pcieGen', 'pcieGenMax', 'pcieWidth', 'pcieWidthMax'
+];
+
+const SYSTEM_NUMERIC_FIELDS = [
+  'cpuPct', 'cores', 'load1', 'load5', 'load15', 'memoryTotalMiB', 'memoryAvailableMiB',
+  'swapTotalMiB', 'swapUsedMiB', 'uptimeSec'
 ];
 
 function historyTtlSeconds(env = process.env) {
@@ -77,6 +83,18 @@ function normalizeGpu(raw, position) {
   };
   for (const field of NUMERIC_FIELDS) gpu[field] = finiteOrNull(raw?.[field]);
   return gpu;
+}
+
+/**
+ * The host's processor, memory and uptime reading, or its error. A result
+ * without one (an older collector) keeps no system figures.
+ */
+function normalizeSystem(raw, fallbackAt) {
+  if (!raw || typeof raw !== 'object') return null;
+  const system = { ok: raw.ok === true, os: text(raw.os, 20) || null, sampledAt: validDate(raw.sampledAt, fallbackAt) };
+  if (!system.ok) return { ...system, error: text(raw.error, 300) || 'reading failed' };
+  for (const field of SYSTEM_NUMERIC_FIELDS) system[field] = finiteOrNull(raw[field]);
+  return system;
 }
 
 function normalizeDeclaredHost(raw) {
@@ -154,6 +172,7 @@ async function ingestSamples(db, body = {}, now = new Date()) {
     // Ollama settings are read less often than GPUs: a result without them keeps
     // the previous observation, which carries its own observedAt.
     const ollamaEnvironment = normalizeOllamaEnvironment(raw.ollamaEnvironment);
+    const system = normalizeSystem(raw.system, sampledAt);
     const common = {
       collectorId: collector.collectorId,
       name: base.name,
@@ -161,7 +180,8 @@ async function ingestSamples(db, body = {}, now = new Date()) {
       local: base.local,
       intervalMs: collector.intervalMs,
       lastAttemptAt: sampledAt,
-      ...(ollamaEnvironment && { ollamaEnvironment })
+      ...(ollamaEnvironment && { ollamaEnvironment }),
+      system
     };
     if (raw.ok === true) {
       const gpus = (Array.isArray(raw.gpus) ? raw.gpus : []).slice(0, MAX_GPUS).map(normalizeGpu);
@@ -296,6 +316,7 @@ module.exports = {
   historyTtlSeconds,
   staleAfterMs,
   normalizeGpu,
+  normalizeSystem,
   registerCollector,
   ingestSamples,
   latest,

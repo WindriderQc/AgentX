@@ -6,14 +6,14 @@ function request(id,state,extra={}) {
   return {id,title:id,state,priority:5,kind:'diagnostic',hosts:['native-host'],source:{type:'coding'},
     createdAt:'2026-10-01T00:00:00Z',...extra};
 }
-async function ui(jobs) {
+async function ui(jobs,runtime=null,native=null) {
   let click;const container={innerHTML:'',addEventListener:(_name,handler)=>{click=handler;}};
   const writes=jest.fn(()=>{throw Error('Presentation must never launch a native write');});
   const now=Date.now();
   const queue={authority:'core.heavy-work-queue',jobs:jobs.map(job=>readModel.project(job,{now})),
     summary:readModel.summarize(jobs,{now}),archivedCount:4};
   const context=vm.createContext({document:{getElementById:id=>id==='heavyQueueList'?container:null,querySelector:()=>null},
-    fetchJSON:async()=>queue,fetch:writes,formatEvidenceTime:value=>value,
+    fetchJSON:async url=>{if(url.endsWith('/runtime-coordination/active')){if(!runtime)throw Error('Unavailable');return runtime;}if(native && (url.includes('/api/pipeline/tasks/') || url.includes('/coding-dispatch/status')))return native(url);return queue;},fetch:writes,formatEvidenceTime:value=>value,
     esc:value=>String(value??'').replaceAll('&','&amp;').replaceAll('"','&quot;').replaceAll('<','&lt;'),console});
   vm.runInContext(source,context);await context.loadHeavyQueue();
   return {container,writes,ids:()=>[...container.innerHTML.matchAll(/data-queue-id="([^"]+)"/g)].map(match=>match[1]),
@@ -106,4 +106,69 @@ test("a card names known hosts instead of raw Ollama URLs and keeps the URLs in 
   const card=container.innerHTML.split("<details")[0];
   expect(card).toContain("GPU A, 10.0.0.9:3180");
   expect(container.innerHTML).toContain("Hôtes : http://10.0.0.2:11434, http://10.0.0.9:3180");
+});
+
+test('en cours stays above the two views; a reserved slot and a dispatch are not activity',async()=>{
+  const now=Date.now();
+  const view=await ui([request('reserved-future','reserved',{
+    reservation:{start:new Date(now+30000).toISOString(),end:new Date(now+3600000).toISOString()}}),
+  request('dispatch-no-receipt','dispatching')]);
+  const current=view.container.innerHTML.match(/<section class="cs-heavy-current"[\s\S]*?<\/section>/)[0];
+  expect(view.container.innerHTML.indexOf('En cours maintenant')).toBeLessThan(view.container.innerHTML.indexOf('À traiter'));
+  expect(current).toContain('Aucun travail lourd en cours confirmé');
+  expect(current).toContain('1 départ en attente de confirmation');
+  expect(current).not.toContain('reserved-future');
+  expect(current).not.toContain('dispatch-no-receipt');
+  await view.click('finished');
+  expect(view.container.innerHTML).toContain('En cours maintenant');
+  expect(view.writes).not.toHaveBeenCalled();
+});
+test('current activity requires the exact fresh runtime identity, never host or reservation alone',async()=>{
+  const now=Date.now(),d=x=>new Date(now+x).toISOString();
+  const rows=[
+    request('native-pair','running',{operation:{id:'op-prod-1'},hosts:['wrong-host'],dispatchedAt:d(-61000)}),
+    request('same-host-only','running',{operation:{id:'op-old'},hosts:['actual-host'],dispatchedAt:d(-46000)}),
+    request('stale-pair','running',{operation:{id:'op-stale'},hosts:['actual-host']})];
+  const runtime={workloads:[{workloadId:'op-prod-1',hosts:['actual-host'],acquiredAt:d(-60000),heartbeatAt:d(-1000),expiresAt:d(50000)},
+    {workloadId:'op-stale',hosts:['actual-host'],acquiredAt:d(-600000),heartbeatAt:d(-240000),expiresAt:d(20000)}]};
+  const view=await ui(rows,runtime);
+  const panel=view.container.innerHTML.match(/<section class="cs-heavy-current"[\s\S]*?<\/section>/)[0];
+  expect(panel).toContain('Hôtes actifs : actual-host');
+  expect(panel).toContain('Ressources prises :');
+  expect(panel).toContain('Départ demandé :');
+  expect((panel.match(/Activité confirmée/g)||[])).toHaveLength(1);
+  expect((panel.match(/activité non confirmée/g)||[])).toHaveLength(2);
+  expect(view.writes).not.toHaveBeenCalled();
+});
+test('an unreachable live source leaves the queue and does not label recorded work live',async()=>{
+  const view=await ui([request('record-without-live','running',{operation:{id:'unreachable'}})],null);
+  expect(view.container.innerHTML).toContain('Activité en direct indisponible');
+  expect(view.container.innerHTML).toContain('Exécution enregistrée, activité non confirmée');
+  expect(view.ids()).toEqual(['record-without-live']);
+  expect(view.writes).not.toHaveBeenCalled();
+});
+
+test('an exact native report can be running while the heavy-work row still says dispatching',async()=>{
+  const ago=n=>new Date(Date.now()-n).toISOString();
+  const r=request('rapport-vérifié','dispatching',{executor:{mode:'operator'},source:{type:'coding',taskId:'0482'},dispatchId:'dispatch-fixture'});
+  const r2=request('rapport-ancien','dispatching',{executor:{mode:'operator'},source:{type:'coding',taskId:'0483'},dispatchId:'d-ancien'});
+  const id='1ad8ecbe-19e1-47ee-8e19-06333bc9bc01';
+  const taskFor=(pipelineId,queueRequestId,dispatchId)=>({pipelineId,status:'in_progress',codingResult:{profile:'report'},
+    codingReportAuthority:{bindings:[{queueRequestId,dispatchId,requestId:id}]}});
+  const calls=[];
+  const view=await ui([r,r2],null,async url=>{
+    calls.push(url);
+    if(url.endsWith('/0482'))return {task:taskFor('0482',r.id,'dispatch-fixture')};
+    if(url.endsWith('/0483'))return {task:taskFor('0483',r2.id,'incorrect')};
+    return {observedAt:ago(1000),run:{requestId:id,pipelineId:'0482',phase:'running',executorLabel:'Executor vérifié',
+      progress:{phase:'running',heartbeatAt:ago(2000),startedAt:ago(20000)}}};
+  });
+  const panel=view.container.innerHTML.match(/<section class="cs-heavy-current"[\s\S]*?<\/section>/)[0];
+  expect(panel).toContain('rapport-vérifié');
+  expect(panel).toContain('Hôtes actifs : Executor vérifié');
+  expect(panel).toContain('Début enregistré :');
+  expect(panel).not.toContain('rapport-ancien');
+  expect(panel).toContain('1 départ en attente de confirmation');
+  expect(calls).toHaveLength(3);
+  expect(view.writes).not.toHaveBeenCalled();
 });

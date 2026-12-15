@@ -37,6 +37,7 @@ function registerPrivacyRoutes(router, { conversations, activePersonaTurns, enve
       const fields = ['packId', 'modeId', 'scopeId', 'label', 'persona', 'inference', 'voice', 'visual', 'agentId', 'backend'];
       const input = Object.fromEntries(fields.filter(key => session[key] !== undefined).map(key => [key, session[key]]));
       if (req.body.backend) input.backend = req.body.backend;
+      if (input.backend === 'opencode') input.openCodeModel = session.openCodeModel || session.openCodeRuntime?.model;
       // Resolve and read the durable source before allocating the transient
       // successor. No transient content is ever copied in the other direction.
       const earlier = req.body.ephemeral ? await loadSessionAuditRows(conversations, session, packById(session.packId)) : [];

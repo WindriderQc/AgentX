@@ -6,7 +6,7 @@ jest.mock('../../src/extensions/trustedRuntimeServices', () => {
   const actual = jest.requireActual('../../src/extensions/trustedRuntimeServices');
   const execute = jest.fn(async () => ({ ok: true, body: { response: 'Synthetic response' }, metadata: { model: 'synthetic' } }));
   return { ...actual, executeForTest: execute,
-    createTrustedRuntimeServices: (...args) => ({ ...actual.createTrustedRuntimeServices(...args), inference: { execute } }) };
+    createTrustedRuntimeServices: (...args) => ({ ...actual.createTrustedRuntimeServices(...args), inference: require('../fixtures/local-model-offer.cjs').localInference(execute) }) };
 });
 
 jest.mock('../../surfaces/household/conversation-agent', () => {
@@ -39,6 +39,75 @@ const { ageInYears, instanceToday } = require('../../src/domains/household/famil
 const KNOWN_UNKNOWN = 'dis simplement ce que tu ne sais pas; ne devine jamais un âge exact';
 
 describe('built-in Household surface on Core', () => {
+  test('Family Forge auto-selection sends the scene only to local inference and scopes the receipt', async () => {
+    const env = { HOUSEHOLD_PROTECTED_SOURCES_LOCAL_ONLY: 'false', HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY: 'true',
+      HOUSEHOLD_FAMILY_CONVERSATION_BACKEND: 'agentx', HOUSEHOLD_CONVERSATION_BACKEND: 'auto',
+      OPENCLAW_GATEWAY_URL: 'http://127.0.0.1:1', OPENCLAW_GATEWAY_TOKEN: 'fixture' };
+    const saved = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+    Object.assign(process.env, env);
+    try {
+      const family = '/api/consumers/nestor/v1/llmx/family/sessions';
+      const created = await request(app).post(family).send({ language: 'fr' }).expect(201);
+      const session = created.body.data.session;
+      expect(session).toMatchObject({ backend: 'agentx', packId: 'kidx_nestor', scopeId: 'family' });
+      const turnId = 'synthetic-family-forge-box';
+      const sceneContext = { schemaVersion: 1, environment: { id: 'fixture-room', name: 'Test room' }, revision: '1',
+        capabilities: { commandsVersion: 2 }, buildZone: { center: [0, 0, 0], radius: 4 } };
+      const scene = { schemaVersion: 1, intent: 'One box', commands: [{ op: 'spawn', entity: { id: 'test-box', type: 'box' } }] };
+      executeForTest.mockResolvedValueOnce({ ok: true, body: { response: JSON.stringify({ reply: 'One box.', scene }) } });
+      const body = { channel: 'text', text: 'Create one box.', turnId, sceneContext };
+      const url = family + '/' + session.sessionId;
+      const calls = agentForTest.mock.calls.length;
+      const result = await request(app).post(url + '/turns/text').send(body).expect(200);
+      expect(result.body.data.sceneProposal).toMatchObject({ commands: scene.commands, environmentId: 'fixture-room' });
+      const receipt = { turnId, status: 'applied', entityIds: ['test-box'] };
+      expect((await request(app).post(url + '/scene-receipts').send(receipt).expect(200)).body.data.receipt).toMatchObject(receipt);
+      const privateUrl = url.replace('/llmx/family/', '/llmx/');
+      const count = executeForTest.mock.calls.length;
+      await request(app).post(privateUrl + '/turns/text').send(body).expect(404);
+      await request(app).post(privateUrl + '/scene-receipts').send(receipt).expect(404);
+      expect(executeForTest).toHaveBeenCalledTimes(count);
+      expect(agentForTest).toHaveBeenCalledTimes(calls);
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  });
+
+  test('Personal Forge auto opens on the scene-capable engine and an explicit native session keeps its source guard', async () => {
+    const env = { HOUSEHOLD_CONVERSATION_BACKEND: 'auto', HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY: 'true',
+      HOUSEHOLD_PROTECTED_SOURCES_LOCAL_ONLY: 'false', OPENCLAW_GATEWAY_URL: 'http://127.0.0.1:1', OPENCLAW_GATEWAY_TOKEN: 'fixture' };
+    const saved = Object.fromEntries(Object.keys(env).map(key => [key, process.env[key]]));
+    Object.assign(process.env, env);
+    try {
+      const sessions = '/api/consumers/nestor/v1/llmx/sessions';
+      const sceneContext = { schemaVersion: 1, environment: { id: 'fixture-room', name: 'Test room' } };
+      const opening = { requestId: 'synthetic-personal-scene-opening', openingVersion: 1, channel: 'text', sceneContext };
+      const create = async body => (await request(app).post(sessions).send(body).expect(201)).body.data.session;
+      const nativeCalls = agentForTest.mock.calls.length, localCalls = executeForTest.mock.calls.length;
+      const native = await create({ backend: 'openclaw' });
+      expect(native.backend).toBe('openclaw');
+      const blocked = await request(app).post(sessions + '/' + native.sessionId + '/opening').send(opening).expect(409);
+      expect(blocked.body.code).toBe('HOUSEHOLD_NATIVE_SOURCE_TRANSFER_BLOCKED');
+      expect(executeForTest).toHaveBeenCalledTimes(localCalls);
+      expect(agentForTest).toHaveBeenCalledTimes(nativeCalls);
+
+      const session = await create({ language: 'fr' });
+      executeForTest.mockResolvedValueOnce({ ok: true, body: { response: 'Hello, synthetic visitor.' }, metadata: { model: 'synthetic' } });
+      await request(app).post(sessions + '/' + session.sessionId + '/opening').send(opening).expect(200);
+      expect(session).toMatchObject({ backend: 'agentx', packId: 'personal_operator', scopeId: 'personal' });
+      expect(executeForTest).toHaveBeenCalledTimes(localCalls + 1);
+      expect(agentForTest).toHaveBeenCalledTimes(nativeCalls);
+    } finally {
+      for (const [key, value] of Object.entries(saved)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    }
+  });
+
   test('a household with local-only sources admits ordinary Personal locally before preparing native data', async () => {
     const policy = process.env.HOUSEHOLD_PROTECTED_SOURCES_LOCAL_ONLY, engine = process.env.HOUSEHOLD_PERSONAL_CONVERSATION_BACKEND;
     const workToken = process.env.PERSONAL_CONVERSATION_WORK_TOKEN;
@@ -1218,7 +1287,7 @@ describe('built-in Household surface on Core', () => {
       const spoken = await turn({ text: 'Pourquoi le ciel est bleu?', channel: 'voice', stream: true }).buffer(true).parse(ndjson).expect(200);
       expect(lastInference()).toMatchObject({ taskType: 'voice_persona_chat', think: false, stream: true, callerDetail: 'agentx-household/kidx_nestor/family' });
       expect(spoken.body.split('\n').filter(Boolean).map(line => JSON.parse(line)).at(-1).data)
-        .toMatchObject({ routing: { tier: 'router' }, tools: { status: 'observed', offered: ['family_kitchen_timer'], receipts: [] }, session: { backend: 'agentx' } });
+        .toMatchObject({ routing: { tier: 'router' }, tools: { status: 'observed', offered: ['family_kitchen_timer', 'family_open_view'], receipts: [] }, session: { backend: 'agentx' } });
       await turn({ text: 'Pourquoi la mer est salée?' }).expect(200);
       expect(lastInference()).toMatchObject({ taskType: 'nestor_answer_light', think: false, stream: false });
       process.env.HOUSEHOLD_VOICE_TASK = 'quick_chat';
@@ -1337,18 +1406,21 @@ describe('built-in Household surface on Core', () => {
     const recognition = { schema: 1, recognitionId: '19b98eab-7a12-4a31-8d40-8802ec82da11', mode: 'early',
       submittedBytes: 64044, captureBytes: 96044, requestedLanguage: 'fr', decodedLanguage: 'fr',
       languageSource: 'requested', queueMs: 0, decodeMs: 400, audioSeconds: 2, speechSeconds: 1.6 };
-    const timings = { sttDone: 640, requestSent: 655.4, firstDelta: 4200, firstAudio: 5100, interrupted: false, note: 'never stored',
+    const wake = { mode: 'separate', onsetToRecognitionMs: 1500, onsetToAckSignalScheduledMs: 2000, onsetToEndpointMs: 4500 };
+    const timings = { sttDone: 640, requestSent: 655.4, firstDelta: 4200, firstAudio: 5100, firstSignalOutput: 5500, wake: { ...wake, text: 'never stored' }, interrupted: false, note: 'never stored',
       recognition: { ...recognition, text: 'never stored', audio: 'never stored', model: '/private/model', confidence: 1 } };
     const stored = (await request(app).post(`${base}/${id}/voice-timings`).send({ turnId, timings }).expect(200)).body.data;
-    expect(stored.voiceTimings).toEqual({ sttDone: 640, requestSent: 655, firstDelta: 4200, firstAudio: 5100, interrupted: false, recognition });
+    expect(stored.voiceTimings).toEqual({ sttDone: 640, requestSent: 655, firstDelta: 4200, firstAudio: 5100, firstSignalOutput: 5500, wake, interrupted: false, recognition });
     // Another space, another turn and unbounded values never reach the record.
     expect((await request(app).post(`/api/voice-personas/private/sessions/${id}/voice-timings`).send({ turnId, timings }).expect(404)).body.code).toBe('VOICE_TIMINGS_TURN_NOT_RECORDED');
     expect((await request(app).post(`${base}/${id}/voice-timings`).send({ turnId: other, timings }).expect(404)).body.code).toBe('VOICE_TIMINGS_TURN_NOT_RECORDED');
     expect((await request(app).post(`${base}/${id}/voice-timings`).send({ turnId, timings: { firstAudio: 1e12 } }).expect(400)).body.code).toBe('VOICE_TIMINGS_INVALID');
     const journal = (await request(app).get('/api/voice-personas/audit/recent?childSafe=true&limit=10').expect(200)).body.data.audit;
-    expect(journal.find(row => row.clientTurnId === turnId).voiceTimings).toEqual(stored.voiceTimings);
+    const projected = { ...stored.voiceTimings, wakeReply: {
+      origin: 'browser_vad_onset', end: 'browser_first_signal_output_estimate', status: 'estimated', ms: 10000 } };
+    expect(journal.find(row => row.clientTurnId === turnId).voiceTimings).toEqual(projected);
     const resumed = (await request(app).get(`${base}/${id}/history`).expect(200)).body.data;
-    expect(resumed.turns[0].voiceTimings).toEqual(stored.voiceTimings);
+    expect(resumed.turns[0].voiceTimings).toEqual(projected);
     expect((await Conversation.findOne({ 'messages.turn.clientTurnId': turnId }).lean()).messages.at(-1).turn.voiceTimings).toEqual(stored.voiceTimings);
   });
 
@@ -1622,5 +1694,14 @@ describe('built-in Household surface on Core', () => {
     expect(identify).toMatchObject({ state: 'failed', error: expect.stringContaining('PLANT_PHOTO_REQUIRED') });
     const listed = await request(app).post('/mcp').send({ jsonrpc: '2.0', id: 30, method: 'tools/list' }).expect(200);
     expect(listed.body.result.tools.map(tool => tool.name)).toContain('draft_plant_card');
+  });
+
+  test('plant illustrations report their availability and refuse cleanly without local images (#1707)', async () => {
+    expect((await request(app).get('/api/family/plants/illustrations/status').expect(200)).body.data).toEqual({ available: false });
+    const created = (await request(app).post('/api/family/plants').send({ nickname: 'Synthetic drawn plant' }).expect(201)).body.data.plant;
+    expect(created.illustration).toBeNull();
+    expect((await request(app).post(`/api/family/plants/${created.id}/illustration`).send({}).expect(503)).body.code).toBe('PLANT_ILLUSTRATION_UNAVAILABLE');
+    expect((await request(app).get(`/api/family/plants/${created.id}/illustration?view=manage`).expect(404)).body.code).toBe('PLANT_ILLUSTRATION_NOT_READY');
+    expect((await request(app).post(`/api/family/plants/${created.id}/illustration/remove`).send({}).expect(200)).body.data.plant.illustration).toBeNull();
   });
 });

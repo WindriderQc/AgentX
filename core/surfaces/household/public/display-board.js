@@ -112,18 +112,39 @@
 
   // A picture Core found; the model never supplied its address. Web images load
   // directly over https without a referrer, household files through Core.
+  function isFramePhoto(block) {
+    return block.source === 'photos' && (block.key?.startsWith('family-picture:') || block.image?.url?.startsWith('/api/photos/frame/'));
+  }
+  function pictureUrl(block, space) {
+    const url = block.status === 'found' && block.image?.url;
+    if (!url) return '';
+    if (isFramePhoto(block)) {
+      return space === 'family' && /^\/api\/photos\/frame\/lookup\/[A-Za-z0-9_-]{43}\/image$/.test(url) ? url : '';
+    }
+    if (block.source === 'family-task') {
+      const frame = /^\/api\/photos\/frame\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\/image$/i;
+      return space === 'family' && frame.test(url) ? url : '';
+    }
+    // A published family plant card (#1707): its photo or illustration, served by Core.
+    if (block.source === 'family-plant') {
+      return space === 'family' && /^\/api\/family\/plants\/[a-f0-9]{24}\/(?:photos\/[a-f0-9]{24}|illustration)$/.test(url) ? url : '';
+    }
+    return /^\/api\/voice-personas\/(?:family|private)\/visuals\/(?:file|generated)\?/.test(url) ? url : safeUrl(url);
+  }
   function imageBody(block, space, language) {
     if (block.source === 'local' && root.ConversationImages) return root.ConversationImages.create(block, { space, language });
-    const image = block.status === 'found' ? block.image : null;
-    const framePhoto = block.source === 'photos' && (block.key?.startsWith('family-picture:') || image?.url?.startsWith('/api/photos/frame/'));
-    const validPhoto = framePhoto && space === 'family' && /^\/api\/photos\/frame\/lookup\/[A-Za-z0-9_-]{43}\/image$/.test(image?.url || '');
-    const href = framePhoto ? (validPhoto && image.url) : image && (/^\/api\/voice-personas\/(?:family|private)\/visuals\/(?:file|generated)\?/.test(image.url) ? image.url : safeUrl(image.url));
+    const image = block.image;
+    const taskPhoto = block.source === 'family-task' || block.source === 'family-plant';
+    const framePhoto = isFramePhoto(block);
     const missing = language === 'en' ? 'This photo is no longer available.' : 'Cette photo n’est plus disponible.';
+    const href = pictureUrl(block, space);
+    if (taskPhoto && !href) return node('p', 'display-block-note', block.body);
     if (!href) return node('p', 'display-block-note', framePhoto ? missing : 'No image found for “' + block.body + '”.');
     const figure = node('figure', 'display-block-figure');
     const img = node('img');
     img.src = href; img.alt = block.title || block.body; img.loading = 'lazy'; img.decoding = 'async'; img.referrerPolicy = 'no-referrer';
-    img.addEventListener('error', () => figure.replaceChildren(node('p', 'display-block-note', framePhoto ? missing : 'This image is no longer available.')), { once: true });
+    img.addEventListener('error', () => figure.replaceChildren(node('p', 'display-block-note', framePhoto ? missing : taskPhoto && language !== 'en'
+      ? (block.source === 'family-plant' ? 'L’image de cette plante est indisponible.' : 'La photo de cette tâche est indisponible.') : 'This image is no longer available.')), { once: true });
     const caption = node('figcaption', 'display-block-caption');
     caption.append(node('span', '', image.sourceLabel || block.source || ''));
     const origin = safeUrl(image.origin);
@@ -177,15 +198,41 @@
     return holder;
   }
 
-  // Registered pages; Family receives only its curated educational views. Rebuild
-  // the page name and focus, never taken from the model or a stored turn.
+  // Rebuild destinations from the active catalogue and the same Family page
+  // allowlist Core uses to validate reply blocks.
   function pageTarget(block, space) {
     const pages = root.AgentXScreenPages;
     const target = pages?.parse(block.body);
-    return target && (space === 'personal' || ['ecosystem', 'earth', 'iss'].includes(target.page)) ? target : null;
+    return target && (space === 'personal' || pages.FAMILY_PAGE_IDS.includes(target.page)) ? target : null;
   }
 
-  function pageBody(block, target, actions, presentationId) {
+  // In Family the avatar can cover the visual board while leaving the frame
+  // mounted. Like the personal workspace, send only its presentation visibility.
+  function watchFamilyTaskFrame(frame) {
+    const doc = frame.ownerDocument;
+    const view = doc?.defaultView;
+    if (!view) return;
+    const events = new AbortController();
+    const options = { signal: events.signal };
+    const update = () => {
+      if (!frame.isConnected) return stop();
+      const visible = !doc.hidden && doc.body.dataset.avatarView !== 'plein'
+        && !doc.querySelector('.nestor-idle-photos:not([hidden])');
+      frame.contentWindow?.postMessage({ type: 'agentx.page-visibility', visible }, view.location.origin);
+    };
+    const observer = new view.MutationObserver(update);
+    const stop = () => { events.abort(); observer.disconnect(); };
+    observer.observe(doc.body, { attributes: true, attributeFilter: ['data-avatar-view'] });
+    const app = doc.getElementById('app');
+    if (app) observer.observe(app, { childList: true });
+    frame.addEventListener('load', update, options);
+    doc.addEventListener('visibilitychange', update, options);
+    view.addEventListener('nestor-idle-photos-visibility', update, options);
+    view.addEventListener('pageshow', update, options);
+    return stop;
+  }
+
+  function pageBody(block, target, actions, presentationId, space) {
     const pages = root.AgentXScreenPages;
     const href = pages.url(target);
     const holder = node('div', 'display-page-holder');
@@ -247,7 +294,9 @@
     holder.append(frame);
     holder._screenFrame = frame;
     holder._screenTarget = target;
-    holder._dispose = () => { stopTimings?.(); frame.src = 'about:blank'; };
+    const stopVisibility = space === 'family' && target.page === 'kids-tasks' && href.startsWith('/')
+      ? watchFamilyTaskFrame(frame) : null;
+    holder._dispose = () => { stopVisibility?.(); stopTimings?.(); frame.src = 'about:blank'; };
     return holder;
   }
 
@@ -276,7 +325,7 @@
     else if (block.kind === 'page') content = history
       ? root.NestorPageHistory?.create({ block, target, turn: history, onOpen })
         || node('p', 'display-block-note', 'Référence historique. Cette référence ne charge pas la page actuelle.')
-      : pageBody(block, target, actions, card.dataset.presentationId);
+      : pageBody(block, target, actions, card.dataset.presentationId, space);
     else if (block.kind === 'math') {
       // #1270: drawn from its validated formula; without the plotter the formula stays readable.
       content = root.NestorMathPlot ? root.NestorMathPlot.create(block) : node('pre', 'display-block-code', block.body);
@@ -314,7 +363,7 @@
     container.replaceChildren(node('h2', 'display-board-heading', heading), list);
     const update = () => { container.hidden = !list.childElementCount; onChange?.(Array.from(list.children)); };
     const board = {
-      add(block, { restoring = false, turn = {}, requestedAt = null } = {}) {
+      add(block, { restoring = false, recovered = false, turn = {}, requestedAt = null } = {}) {
         if (kinds && !kinds.includes(block?.kind)) return false;
         if (!restoring && !requestedAt && space === 'personal' && block?.kind === 'page') {
           const existing = Array.from(list.children).find(card => card.dataset.selected === 'true' && root.AgentXScreenPageFocus?.present(card, block));
@@ -341,7 +390,10 @@
           card.dataset.key = key;
           Array.from(list.children).filter(child => child.dataset?.key === key).forEach(child => { child._dispose?.(); child.remove(); });
         }
-        list.prepend(card);
+        // A drawing rediscovered on reconnect may predate the visible resumed task.
+        if (recovered && space === 'family' && list.children[0]?.dataset.key === 'family-tidy-photo') {
+          list.insertBefore(card, list.children[1] || null);
+        } else list.prepend(card);
         while (list.childElementCount > MAX_BLOCKS) { list.lastElementChild._dispose?.(); list.lastElementChild.remove(); }
         update();
         return true;
@@ -403,15 +455,15 @@
     // The zone that drew last holds what is "shown" now, so Nestor reads a math card's
     // sliders even when an older note is still in the text zone.
     let latest = null;
-    const add = block => {
-      const drawn = boards.filter(board => board.add(block));
+    const add = (block, options) => {
+      const drawn = boards.filter(board => board.add(block, options));
       if (drawn.length) latest = drawn[0];
       return drawn.length > 0;
     };
     return {
       // True when one of the zones drew the block.
       add,
-      restore: blocks => (Array.isArray(blocks) ? blocks : []).forEach(add),
+      restore: blocks => (Array.isArray(blocks) ? blocks : []).forEach(block => add(block)),
       has: key => boards.some(board => board.has(key)),
       context: () => (latest ? [latest, ...boards.filter(board => board !== latest)] : boards).flatMap(board => board.context()).slice(0, 3),
       clear: () => { latest = null; boards.forEach(board => board.clear()); }

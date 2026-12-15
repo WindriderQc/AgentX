@@ -7,7 +7,7 @@ jest.mock('../../src/helpers/ollamaHostConfig', () => ({ getConfiguredHosts: () 
 jest.mock('../../config/logger', () => ({ debug: jest.fn(), info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
 const { ollamaFetch } = require('../../src/clients/ollamaClient');
-const { destroyAgents } = require('../../src/helpers/httpAgent');
+const { destroyAgents, getAgent } = require('../../src/helpers/httpAgent');
 
 async function withServer(handler, run) {
     const timers = [];
@@ -31,6 +31,49 @@ test('delayed headers use the configured transport, not native fetch', async () 
             expect(native).not.toHaveBeenCalled();
         });
     } finally { native.mockRestore(); }
+});
+
+test('reads each complete chunked generation once when more requests are waiting for sockets', async () => {
+    let received = 0;
+    const sockets = new Set();
+    const result = { response: 'sample'.repeat(1400), done: true };
+    const json = JSON.stringify(result);
+    await withServer((req, res) => {
+        received++;
+        sockets.add(req.socket);
+        req.resume();
+        req.on('end', () => {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.write(json.slice(0, 4096));
+            setImmediate(() => res.end(json.slice(4096)));
+        });
+    }, async url => {
+        const count = getAgent(url).maxSockets * 2;
+        const requests = Array.from({ length: count }, () => ollamaFetch(url, '/api/generate', {
+            method: 'POST', body: { prompt: 'sample', stream: false }, timeoutMs: 3000
+        }));
+        const replies = await Promise.allSettled(requests);
+        expect(replies.filter(item => item.status === 'rejected').map(item => item.reason.message)).toEqual([]);
+        expect(replies.every(item => item.value.done === true && item.value.response === result.response)).toBe(true);
+        expect(received).toBe(count);
+        expect(sockets.size).toBe(count);
+    });
+});
+
+test('a genuinely incomplete chunked generation still fails without repeating the request', async () => {
+    let received = 0;
+    await withServer((req, res) => {
+        received++;
+        req.resume();
+        req.on('end', () => {
+            res.writeHead(200, { 'Content-Type': 'application/json' });
+            res.write('{"response":"incomplete');
+            setImmediate(() => res.destroy());
+        });
+    }, async url => {
+        await expect(ollamaFetch(url, '/api/generate', { method: 'POST', body: { stream: false } })).rejects.toThrow();
+        expect(received).toBe(1);
+    });
 });
 
 test.each(['headers', 'body'])('deadline still bounds stalled %s', async phase => {

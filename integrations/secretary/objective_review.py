@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import copy
 from collections import Counter
 import hashlib
 import json
@@ -39,7 +38,7 @@ from review_attempts import ReviewUncertain, durable, extract_once, hashed, unse
 from review_response import ReviewInvalidOutput
 from secretary_evidence import DEFAULT_ROOT
 
-CONTRACT = "secretary.objective-review/v1"
+from objective_source_record import CONTRACT, source_record as _source_record
 KEY = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}")
 UUID = re.compile(r"[a-f0-9-]{36}")
 
@@ -105,6 +104,12 @@ def prepare(root, config, *, create=True):
         identity['actorReadingContract'] = actors
     if scope is not None:
         identity['inputReadingContract'] = input_scope.CONTRACT
+    if grounded == grounding.CURRENT_CONTRACT:
+        anchor_policy = previous.get("primaryAnchorPolicy") if previous is not None else grounding.primary_reading.ANCHOR_POLICY
+        if anchor_policy is not None:
+            if anchor_policy != grounding.primary_reading.ANCHOR_POLICY:
+                raise ValueError("Unsupported retained primary anchor policy")
+            identity["primaryAnchorPolicy"] = anchor_policy
     objective_sha = hashed(identity)
     if file.exists():
         manifest = previous
@@ -116,6 +121,8 @@ def prepare(root, config, *, create=True):
     manifest = {"schema": CONTRACT, "createdAt": now(), "objectiveSha256": objective_sha,
                 "config": config, "sources": inventory(root, config["selection"]),
                 "systemSha256": hashed(system), "responseSchemaSha256": hashed(template)}
+    if "primaryAnchorPolicy" in identity:
+        manifest["primaryAnchorPolicy"] = identity["primaryAnchorPolicy"]
     manifest["attributionContract"] = contract
     if actors:
         manifest['actorReadingContract'] = actors
@@ -250,27 +257,6 @@ def coverage(objective, manifest, *, include_annual=False):
                        "Related and third-party events remain attributed; no user confirmation is inferred.",
                        "Visual/OCR quality, nested attachments, omitted HTML data and linked documents retain explicit gaps.",
                        "Repeated MIME parts, RFC Message-IDs and quoted chains are not independent testimony."]}
-
-
-def _source_record(page, manifest=None):
-    source = page["source"]
-    sid = "objective-" + page["pageId"]
-    native = {"system": source["system"], "messageId": source["id"], "threadId": source["threadId"],
-              "sourceSha256": source["sha256"], "rfc822MessageId": source.get("rfc822MessageId"),
-              "direction": source.get("direction", "unknown"),
-              "readerContract": CONTRACT, "representation": page["representation"],
-              "offset": page["offset"], "end": page["end"], "totalChars": page["totalChars"]}
-    attribution.record_context(page, native)
-    if manifest and grounding.contract_for(manifest) in grounding.SOURCE_SELECTION_CONTRACTS:
-        native['primarySource'] = {'identity': {k: native[k] for k in ('system', 'messageId', 'threadId', 'sourceSha256')},
-            'headers': source['headers'], 'attachmentMetadata': source.get('attachmentMetadata', [])
-            if 'inputContext' in page and page['representation']['representation'] == 'mime-text' else []}
-    if manifest and grounding.contract_for(manifest) == grounding.CURRENT_CONTRACT:
-        native['selectedInputContext'] = copy.deepcopy(page.get('inputContext'))
-    return {"id": sid, "kind": "mail", "body": page["content"],
-            "bodySha256": hashlib.sha256(page["content"].encode()).hexdigest(), "subject": source["headers"].get("subject", ""),
-            "mailDate": source.get("mailDate"), "nativeRef": native,
-            "authority": "secretary-native-objective-review", "bodyScope": "exact-reviewed-passage"}
 
 
 def export(objective, manifest):

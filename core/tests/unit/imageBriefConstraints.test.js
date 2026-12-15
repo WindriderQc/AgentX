@@ -45,9 +45,10 @@ test('planning keeps a long original brief and the same exact suffix within a se
 test('planning and rendering limits count UTF-16 units, including the protected suffix, without cutting text', () => {
   expect(constraints.composeBrief('💡'.repeat(16000))).toHaveLength(32000);
   expect(() => constraints.composeBrief('💡'.repeat(16000) + 'x')).toThrow('32,000');
-  const value = manifest(), suffixLength = constraints.block(value).length + 2;
-  expect(constraints.composeBrief('x'.repeat(32000 - suffixLength), value)).toHaveLength(32000);
-  expect(() => constraints.composeBrief('x'.repeat(32001 - suffixLength), value)).toThrow('32,000');
+  const value = manifest(), suffixLength = constraints.renderBlock(value).length + 2;
+  const planningLength = constraints.block(value).length + 2;
+  expect(constraints.composeBrief('x'.repeat(32000 - planningLength), value)).toHaveLength(32000);
+  expect(() => constraints.composeBrief('x'.repeat(32001 - planningLength), value)).toThrow('32,000');
   expect(constraints.compose('x'.repeat(8000 - suffixLength), value)).toHaveLength(8000);
   expect(() => constraints.compose('x'.repeat(8001 - suffixLength), value)).toThrow('8,000');
 });

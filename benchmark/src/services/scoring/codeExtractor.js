@@ -182,10 +182,14 @@ function commonJsModuleBlocks(blocks) {
     const commentsAndStrings = /\/\*[\s\S]*?\*\/|\/\/[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`/g;
     const hasExport = block => exportsModule.test(block.code.replace(commentsAndStrings, ''));
     const exampleContext = /(?:^|\n)\s*(?:[#>*-]\s*)*(?:examples?\s+)?(?:usage|(?:production\s+)?wiring)\b|\bcallers?\s*(?:\([^)]*\)\s*)?(?:inject|use|pass)\b|\b(?:in\s+tests|tests?\s+like|pass\s+stubs|adapter\s+can\s+wrap)\b/i;
+    const testExampleHeading = /^\s*(?:[#>*_-]\s*)*(?:examples?\s+(?:unit\s+)?tests?|(?:unit\s+)?test\s+examples?|testing\s+with\s+(?:stubs|mocks|fakes))\b/i;
     const moduleIndex = blocks.findIndex(hasExport);
     if (moduleIndex === -1) return blocks;
-    return blocks.filter((block, index) => index <= moduleIndex
-        || hasExport(block) || !exampleContext.test(block.context));
+    return blocks.filter((block, index) => {
+        if (index <= moduleIndex || hasExport(block)) return true;
+        const heading = block.context.trimEnd().split('\n').pop();
+        return !exampleContext.test(block.context) && !testExampleHeading.test(heading);
+    });
 }
 
 /**

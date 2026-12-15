@@ -93,6 +93,30 @@ describe('POST /api/chat/stream - Streaming SSE Endpoint', () => {
             expect(chatService.handleChatRequestStream).toHaveBeenCalledWith(expect.objectContaining({ useRag: expected }));
         });
 
+        it('keeps the Playground spoken projection separate in SSE and JSON responses', async () => {
+            const input = { model: 'fixture', message: 'Explain', channel: 'voice', voiceLanguage: 'en' };
+            const result = { response: 'Summary.\nDetails.', speech: 'Summary.' };
+            chatService.handleChatRequestStream = jest.fn(async ({ onToken, onSpeech, onComplete }) => {
+                onSpeech({ content: result.speech });
+                onSpeech({ end: true });
+                onToken(result.response);
+                onComplete(result);
+            });
+            const stream = await request(app).post('/api/chat/stream').send(input).expect(200);
+            expect(chatService.handleChatRequestStream.mock.calls[0][0].conversationFeatures.playgroundVoice).toBe('en');
+            const events = [];
+            createSSEParser({ onAny: (kind, data) => events.push([kind, data]) }).processEvents(stream.text);
+            expect(events.filter(([kind]) => kind === 'speech')).toEqual([
+                ['speech', { content: result.speech }], ['speech', { end: true }]
+            ]);
+            expect(events).toContainEqual(['token', { content: result.response }]);
+            expect(events.at(-1)).toEqual(['done', expect.objectContaining(result)]);
+            chatService.handleChatRequest = jest.fn(async () => result);
+            const json = await request(app).post('/api/chat').send(input).expect(200);
+            expect(chatService.handleChatRequest.mock.calls[0][0].conversationFeatures.playgroundVoice).toBe('en');
+            expect(json.body.data).toMatchObject(result);
+        });
+
         it('should return SSE headers', async () => {
             chatService.handleChatRequestStream = jest.fn(async ({ onComplete }) => {
                 onComplete({ response: 'Test', conversationId: 'conv123' });
@@ -159,6 +183,32 @@ describe('POST /api/chat/stream - Streaming SSE Endpoint', () => {
                 .end((err, res) => {
                     if (err) return done(err);
                     expect(tokens).toEqual(['Hello', ' world', '!']);
+                    done();
+                });
+        }, 10000);
+
+        it('should relay the settled route before the tokens', (done) => {
+            const route = { model: 'fixture-deep', target: 'http://192.0.2.66:11434', routing: { routedModel: 'fixture-deep', routedHost: 'primary', taskType: 'deep_reasoning' } };
+            chatService.handleChatRequestStream = jest.fn(async ({ onRoute, onToken, onComplete }) => {
+                onRoute(route);
+                onToken('Hello');
+                onComplete({ response: 'Hello', conversationId: 'conv123' });
+            });
+
+            request(app)
+                .post('/api/chat/stream')
+                .send({ model: 'auto', taskType: 'deep_reasoning', message: 'Test' })
+                .buffer(true)
+                .parse((res, callback) => {
+                    let text = '';
+                    res.on('data', (chunk) => { text += chunk.toString(); });
+                    res.on('end', () => callback(null, text));
+                })
+                .end((err, res) => {
+                    if (err) return done(err);
+                    const frames = res.body.split('\n\n').filter(frame => frame.startsWith('event: '));
+                    expect(frames.map(frame => frame.match(/event: ([\w-]+)/)[1])).toEqual(['route', 'token', 'done']);
+                    expect(JSON.parse(frames[0].match(/data: (.*)/)[1])).toEqual(route);
                     done();
                 });
         }, 10000);

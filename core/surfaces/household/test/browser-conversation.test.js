@@ -63,6 +63,74 @@ test('live STT callbacks precede the model request and settle after recognition'
   h.conversation.stop();
 });
 
+test('a spoken handoff finishes the local capture and wakes the new conversation without a model turn', async () => {
+  const seen = [];
+  let text = 'Nestor, passe-moi SpécialistX.';
+  const h = harness({
+    createSession: async selection => ({ sessionId: selection.agentId }),
+    transcribe: async () => text,
+    transcriptionEnded: (_id, receipt) => seen.push(receipt.outcome),
+    turn: async (session, input) => { seen.push([session.sessionId, input]); return { text: 'Salut.' }; },
+    localControl: input => input === 'Nestor, passe-moi SpécialistX.' ? {
+      addressed: true,
+      async afterListening() {
+        assert.equal(h.conversation.state, 'listening');
+        assert.deepEqual(seen, ['local']);
+        h.conversation.stop();
+        await h.conversation.start({ language: 'fr', wakeWord: true, agentId: 'specialistx' }, { wakeOnStart: true });
+      }
+    } : null
+  });
+  try {
+    await h.conversation.start({ language: 'fr', wakeWord: true, agentId: 'main' });
+    assert.equal(h.conversation.wake.active(), false);
+    await h.say();
+    assert.equal(h.conversation.session.sessionId, 'specialistx');
+    assert.equal(h.conversation.wake.active(), true);
+    assert.deepEqual(h.messages, []);
+    text = 'Un suivi dans la nouvelle conversation.';
+    await h.say();
+    assert.deepEqual(seen, ['local', ['specialistx', text], 'recognized']);
+  } finally { h.conversation.stop(); }
+});
+
+test('a spoken handoff waits for the interrupted reply to settle', async () => {
+  const started = deferred(), acknowledged = deferred(), events = [];
+  let text = 'Une question.';
+  const h = harness({
+    transcribe: async () => text,
+    turn: (_session, input, signal) => new Promise(resolve => {
+      events.push(input);
+      signal.addEventListener('abort', () => resolve({ text: 'Ancienne réponse.' }), { once: true });
+      started.resolve();
+    }),
+    interrupt: async (_session, _id, _signal, { stop }) => {
+      assert.equal(stop, false);
+      events.push('interrupted');
+      return acknowledged.promise;
+    },
+    localControl: input => input === 'Bonne nuit SpécialistX.' ? {
+      addressed: true,
+      afterListening() { events.push(h.conversation.state); }
+    } : null
+  });
+  h.audio.canInterrupt = true;
+  try {
+    await h.conversation.start({ language: 'fr', interruption: true });
+    const pending = h.say();
+    await started.promise;
+    text = 'Bonne nuit SpécialistX.';
+    h.beginSpeech();
+    const handoff = h.say();
+    await tick();
+    assert.deepEqual(events, ['Une question.', 'interrupted']);
+    acknowledged.resolve();
+    await Promise.all([pending, handoff]);
+    assert.deepEqual(events, ['Une question.', 'interrupted', 'listening']);
+    assert.deepEqual(h.messages, [{ role: 'user', text: 'Une question.' }]);
+  } finally { h.conversation.stop(); }
+});
+
 test('voice preparation freezes the submitted privacy choice and keeps earlier timing callbacks on their original context', async () => {
   let choice = true;
   const gate = deferred(), prepared = deferred(), sent = [], timingSessions = [];
@@ -361,10 +429,20 @@ test('wake requires an interjection and stays active until explicitly paused or 
   assert.equal(wake.active(), false);
 });
 
-for (const sleep of ['Dors, Nestor !', '« Bonne nuit, Nestor. »']) {
+const sleepPhrases = ['Dors Nestor', 'Bonne nuit Nestor', 'Bye-bye Nestor', 'Ciao Nestor'];
+
+test('the voice help lists the canonical standby controls', () => {
+  const { STANDBY_PHRASES } = require('../../../public/js/voice/voice-capture');
+  assert.deepEqual(STANDBY_PHRASES, sleepPhrases);
+  assert.ok(Object.isFrozen(STANDBY_PHRASES));
+});
+
+for (const sleep of [...sleepPhrases, 'Dors, Nestor !', '« Bonne nuit, Nestor. »', 'Dornestor', 'DorsNestor.', 'Dor-Nestor !',
+  'BonneNuitNestor.', 'BYE  BYE, Nestor !', 'Bye‑bye Nestor', 'ByebyeNestor', 'Ciao, Nestor.', 'Tchao Nestor !', 'CiaoNestor']) {
   test(`punctuated sleep control requires a fresh wake without another reply: ${sleep}`, async () => {
     let phrase = 'Hey Nestor, bonjour', turns = 0;
-    const h = harness({ transcribe: async () => phrase,
+    const standbys = [];
+    const h = harness({ transcribe: async () => phrase, enteredStandby: (...args) => standbys.push(args),
       turn: async () => { turns++; return { text: 'Bonjour.' }; } });
     await h.conversation.start({ wakeWord: true, language: 'fr' });
     await h.say();
@@ -372,8 +450,10 @@ for (const sleep of ['Dors, Nestor !', '« Bonne nuit, Nestor. »']) {
     phrase = sleep; await h.say();
     assert.equal(h.conversation.wake.active(), false);
     assert.equal(turns, 1, 'sleep is local, without a model acknowledgement');
+    assert.deepEqual(standbys, [[]], 'a local standby event carries no speech or transcript');
     phrase = 'Combien font trois plus trois ?'; await h.say();
     assert.equal(turns, 1, 'unaddressed speech stays out of the conversation');
+    assert.equal(standbys.length, 1);
     phrase = 'Hey Nestor, combien font trois plus trois ?'; await h.say();
     assert.equal(turns, 2);
     assert.equal(h.conversation.session.sessionId, 'private-1');
@@ -381,11 +461,77 @@ for (const sleep of ['Dors, Nestor !', '« Bonne nuit, Nestor. »']) {
   });
 }
 
+test('standby takes precedence over screen and handoff aliases even with an open mic', async () => {
+  for (const phrase of sleepPhrases) {
+    const selection = Object.freeze({ wakeWord: false, language: 'fr' });
+    let text = phrase;
+    const seen = [];
+    const h = harness({ transcribe: async () => text,
+      localControl: input => { if (input === phrase) { seen.push('alias'); return { addressed: true }; } },
+      enteredStandby: () => seen.push(h.conversation.selection.wakeWord),
+      transcriptionEnded: (_id, { outcome }) => seen.push(outcome) });
+    try {
+      await h.conversation.start(selection);
+      await h.say();
+      assert.deepEqual(seen, [true, 'local'], phrase);
+      assert.equal(selection.wakeWord, false);
+      text = 'Discussion autour de la table.'; h.beginSpeech(); await h.say();
+      assert.deepEqual(h.messages, []);
+      assert.equal(h.calls.includes('play'), false);
+      text = 'Hey Nestor, bonjour.'; h.beginSpeech(); await h.say();
+      assert.equal(h.calls.filter(call => call === 'private-1').length, 1);
+    } finally { h.conversation.stop(); }
+  }
+});
+
+test('a farewell during speech waits for the interruption, then sleeps without another turn', async () => {
+  const ack = deferred(), events = [];
+  let phrase = 'Bonjour';
+  const h = harness({ transcribe: async () => phrase, enteredStandby: () => events.push('standby'),
+    interrupt: async (_session, _turn, _signal, { stop }) => { events.push({ stop }); return ack.promise; } });
+  h.audio.canInterrupt = true;
+  h.audio.play = (_bytes, signal) => phrase === 'Bonjour'
+    ? new Promise(resolve => signal.addEventListener('abort', resolve, { once: true })) : Promise.resolve();
+  try {
+    await h.conversation.start({ wakeWord: false, interruption: true });
+    const first = h.say(); await tick();
+    assert.equal(h.conversation.state, 'speaking');
+    phrase = 'Bye-bye, Nestor !'; h.beginSpeech();
+    const farewell = h.say(); await tick();
+    assert.deepEqual(events, [{ stop: false }]);
+    ack.resolve(); await Promise.all([first, farewell]);
+    assert.deepEqual(events, [{ stop: false }, 'standby']);
+    assert.equal(h.conversation.state, 'listening');
+    assert.equal(h.calls.filter(call => call === 'private-1').length, 1);
+    assert.equal(h.conversation.wake.active(), false);
+  } finally { ack.resolve(); h.conversation.stop(); }
+});
+
+test('standby discards a pending spoken correction', async () => {
+  let phrase = 'Je voulais dire';
+  const h = harness({ repairConversation: true, transcribe: async () => phrase });
+  try {
+    await h.conversation.start({ wakeWord: false });
+    const first = h.say(); await tick();
+    assert.ok(h.conversation.repairs.pending);
+    phrase = 'Ciao Nestor'; h.beginSpeech(); await h.say();
+    assert.equal(h.conversation.repairs.pending, null);
+    await first;
+    assert.deepEqual(h.messages, []);
+  } finally { h.conversation.stop(); }
+});
+
 test('sleep words inside a request preserve the active conversation', () => {
-  for (const phrase of ['Dis bonne nuit à Nestor.', 'Dors Nestor, puis raconte une histoire.', 'Pourquoi dit-on « Bonne nuit, Nestor » ?']) {
+  for (const phrase of ['Dis bonne nuit à Nestor.', 'Dors Nestor, puis raconte une histoire.', 'Pourquoi dit-on « Bonne nuit, Nestor » ?',
+    'Répète « Dornestor ».', 'Dornestor demain.', 'Dornestorius', 'Il dort, Nestor.', 'Dors', 'Dornesto',
+    'Ciao', 'Ciao Nestor et merci.', 'Bye bye', 'Bye-bye Nestorius', 'Répète « bye-bye Nestor ».', 'Bye-bye Paul',
+    'Bonne nuit Alice.', 'Ciao Nesta', 'Ça veut dire quoi, ciao Nestor ?']) {
     const wake = new WakeWindow(() => 1000); wake.extend();
     assert.deepEqual(wake.accept(phrase), { text: phrase, activated: false });
     assert.equal(wake.active(), true);
+    wake.arm();
+    assert.deepEqual(wake.accept(phrase), { text: '', activated: false });
+    assert.equal(wake.active(), false);
   }
 });
 
@@ -1274,6 +1420,26 @@ test('disabled interruption retains the existing playback-then-listening behavio
   h.conversation.stop();
 });
 
+test('the switch enables and disables listening during the current reply without pausing playback', async () => {
+  let recognitions = 0, stops = 0;
+  const h = harness({ interrupt: async () => { stops++; }, transcribe: async () => ++recognitions === 1 ? 'Bonjour' : { control: 'stop' } });
+  h.audio.canInterrupt = true;
+  h.audio.play = (_bytes, signal) => new Promise(resolve => signal.addEventListener('abort', resolve, { once: true }));
+  await h.conversation.start({ interruption: false });
+  const first = h.say(); await tick();
+  assert.equal(h.conversation.state, 'speaking');
+  h.conversation.setInterruption(true);
+  assert.equal(h.calls.at(-1), 'listen');
+  h.conversation.setInterruption(false);
+  assert.equal(h.calls.at(-1), 'quiet');
+  assert.equal(h.conversation.state, 'speaking');
+  h.conversation.setInterruption(true);
+  h.beginSpeech(); await h.say(); await first;
+  assert.equal(stops, 1);
+  assert.equal(h.conversation.state, 'listening');
+  h.conversation.stop();
+});
+
 // Recording lifecycle regressions retained from the Conversation rework.
 const elephant = { id: 'elephant', url: '/assets/household/sounds/elephant-reviewed.ogg', gain: 2.7 };
 
@@ -1428,6 +1594,23 @@ for (const phrase of ['Hey Nestor', 'Yo Nestor']) test(`"${phrase}" is answered 
   h.conversation.stop();
 });
 
+test('a standalone address in open listening acknowledges locally and keeps the next question in the same conversation', async t => {
+  let heard = 'Hé, Nestor !';
+  const spoken = [], submitted = [];
+  const h = harness({ transcribe: async () => heard, wakeReply: () => ({ text: 'Oui ?', language: 'fr' }),
+    synthesize: async reply => { spoken.push(reply.text); return new ArrayBuffer(10); },
+    turn: async (session, text) => { submitted.push([session.sessionId, text]); return { text: 'Compris.' }; } });
+  t.after(() => h.conversation.stop());
+  await h.conversation.start({ wakeWord: false, language: 'fr' });
+  h.beginSpeech(); await h.say(); await nextTimer();
+  assert.deepEqual(spoken, ['Oui ?']); assert.deepEqual(submitted, []); assert.deepEqual(h.messages, []);
+  for (const words of ['Comment ça marche ?', 'Hey Nestor, explique.', 'On parle de Nestor.', 'Nestor']) {
+    heard = words; h.beginSpeech(); await h.say();
+  }
+  assert.deepEqual(submitted, ['Comment ça marche ?', 'Hey Nestor, explique.', 'On parle de Nestor.', 'Nestor']
+    .map(text => [h.conversation.session.sessionId, text]));
+});
+
 test('the brain speaks one remark only at a pause, then listens again (#169)', async () => {
   const h = harness();
   await h.conversation.start({ wakeWord: false, language: 'fr' });
@@ -1550,6 +1733,8 @@ test('a transcript made of the words the reply just spoke is echo; other words a
   assert.equal(isSpokenEcho('Attends, peux-tu répéter la météo?', spoken), false);
   assert.equal(isSpokenEcho('', spoken), false);
   assert.equal(isSpokenEcho('le build a passé', ''), false);
+  assert.equal(isSpokenEcho('Hey, Nestor !', 'Dis « Hey Nestor » pour commencer.'), true);
+  assert.equal(isSpokenEcho('Hey, Nestor !', 'Voici le résumé.'), false);
 });
 
 test('short choices and a changed negation keep their meaning during playback', () => {
@@ -1674,6 +1859,7 @@ test('a message typed while voice waits is a spoken turn on the same session, th
   assert.equal(h.conversation.canType(), true);
   assert.equal(await h.conversation.typed('  Bonjour par écrit  '), true);
   assert.deepEqual(turns.map(t => [t.session, t.text]), [['private-1', 'Bonjour par écrit']]);
+  assert.equal(turns[0].options.inputChannel, 'text');
   assert.equal(turns[0].options.attachmentIds, undefined);
   assert.deepEqual(h.messages, [{ role: 'user', text: 'Bonjour par écrit' }, { role: 'assistant', text: 'Réponse écrite et dite.' }]);
   assert.ok(h.calls.includes('play'));
@@ -1879,6 +2065,37 @@ test('an accepted voice stream that fails while it plays is retried once, for th
   h.conversation.stop();
 });
 
+test('the turn identifies the adopted recognizer and first scheduled reply voice even if a stream failed before playback', async () => {
+  const snapshots = [];
+  const h = harness({
+    transcribe: async () => ({ text: 'Bonjour', effectiveModel: 'decoder-a', model: 'alias', requestedModel: 'requested',
+      recognitionId: 'fdf7897b-36ae-4651-9188-84b65fcc66a5' }),
+    synthesize: async ({ after }) => ({ retry: Boolean(after) }),
+    timings: async (_session, _id, values) => { snapshots.push(values); }
+  });
+  h.audio.play = async (stream, _signal, _review, _gain, callbacks) => {
+    callbacks.onReceipt({ voice: stream.retry ? 'backup' : 'failed', language: 'fr', provider: 'voxcpm', text: 'private' });
+    if (!stream.retry) throw new Error('Connection ended before the first frame');
+    callbacks.onScheduled();
+    callbacks.onSignalScheduled();
+  };
+  await h.conversation.start({ language: 'fr' });
+  try {
+    await h.say();
+    await tick();
+    assert.ok(snapshots.length);
+    for (const values of snapshots) {
+      assert.equal(values.sttModel, 'decoder-a');
+      assert.equal(values.recognition.mode, 'complete');
+      assert.equal(values.ttsProvider, 'voxcpm');
+      assert.equal(values.ttsVoice, 'backup');
+      assert.deepEqual(values.playbackCounts, { replySegments: 1, repeatedReplySegments: 0, noticeSegments: 0 });
+      assert.equal(values.ttsLanguage, 'fr');
+      assert.doesNotMatch(JSON.stringify(values), /private|requestedModel|failed/);
+    }
+  } finally { h.conversation.stop(); }
+});
+
 test('a clause prepared ahead with the voice that then failed is prepared again before it is heard', async () => {
   const requests = [], played = [], first = 'Voici la première phrase de la réponse.', second = 'Voici la deuxième phrase de la réponse.';
   let breakStream;
@@ -1945,6 +2162,38 @@ test('recognition started during the pause that ends the turn is the turn\'s tra
   assert.deepEqual(heard, ['Quel temps fait-il ?']);
   assert.equal(whole, 0, 'the whole clip is not transcribed a second time');
   h.conversation.stop();
+});
+
+test('an expired wake capture cannot reach recognition after Pause and resume', async () => {
+  const early = deferred(), requests = [], outcomes = [], replies = [];
+  const h = harness({
+    transcribeEarly: () => early.promise,
+    transcribe: async (_clip, _lang, signal) => { requests.push(signal); return 'Hey Nestor'; },
+    wakeReply: () => ({ text: 'Oui ?', language: 'fr' }),
+    synthesize: async (reply) => { replies.push(reply.text); return new ArrayBuffer(4); },
+    transcriptionEnded: (_id, receipt) => outcomes.push(receipt.outcome)
+  });
+  try {
+    await h.conversation.start({ language: 'fr', wakeWord: true });
+    h.beginSpeech(); h.pause(9);
+    const pending = h.say({ earlyId: 9 }); await tick();
+    h.conversation.stop(true);
+    await h.conversation.start({ language: 'fr', wakeWord: true });
+    early.resolve(null);
+    await pending;
+    assert.equal(requests.length, 0, 'old audio must not reach STT with the resumed session signal');
+    assert.equal(h.conversation.wake.active(), false);
+    assert.deepEqual(outcomes, ['cancelled']);
+    assert.deepEqual(replies, []);
+
+    h.beginSpeech();
+    await h.say();
+    await nextTimer();
+    assert.equal(requests.length, 1, 'fresh wake still reaches the same recognizer once');
+    assert.deepEqual(outcomes, ['cancelled', 'activation']);
+    assert.deepEqual(replies, ['Oui ?']);
+    assert.equal(h.conversation.wake.active(), true);
+  } finally { h.conversation.stop(); }
 });
 
 test('changing the chosen STT language discards an earlier decode in the previous language', async () => {
@@ -2169,6 +2418,38 @@ test('an asynchronously discovered English voice is awaited and voice discovery 
     const cancelled = speakWithBrowser({ text: 'Never spoken', language: 'en' }, abort.signal);
     abort.abort(); await cancelled;
     assert.equal(spoken, 1); assert.equal(listening, 0);
+  } finally { globalThis.speechSynthesis = previous.synth; globalThis.SpeechSynthesisUtterance = previous.utterance; }
+});
+
+test('first French local playback waits for device voices and respects cancellation and timeout', async (t) => {
+  const { speakWithBrowser } = require('../public/browser-conversation');
+  const previous = { synth: globalThis.speechSynthesis, utterance: globalThis.SpeechSynthesisUtterance };
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const spoken = [], voices = [], synth = new EventTarget();
+  const change = () => synth.dispatchEvent(new Event('voiceschanged'));
+  const play = (signal = new AbortController().signal) =>
+    speakWithBrowser({ text: 'Bonjour.', language: 'fr', localOnly: true }, signal);
+  globalThis.SpeechSynthesisUtterance = function (text) { this.text = text; };
+  globalThis.speechSynthesis = Object.assign(synth, { getVoices: () => voices,
+    speak(item) { spoken.push(item.voice); item.onend(); } });
+  try {
+    const pending = play();
+    voices.push({ lang: 'fr-CA', localService: false }, { lang: 'en-US', localService: true });
+    change(); await tick();
+    assert.equal(spoken.length, 0);
+    const local = { lang: 'fr-BE', localService: true };
+    voices.push(local); change(); await pending;
+    assert.deepEqual(spoken, [local]);
+    voices.length = 0;
+    const abort = new AbortController(), cancelled = play(abort.signal);
+    abort.abort(); await cancelled;
+    voices.push(local); change(); await tick();
+    assert.equal(spoken.length, 1);
+    voices.length = 0;
+    const missing = play();
+    t.mock.timers.tick(1500);
+    await assert.rejects(missing, /No local French/);
+    assert.equal(spoken.length, 1);
   } finally { globalThis.speechSynthesis = previous.synth; globalThis.SpeechSynthesisUtterance = previous.utterance; }
 });
 

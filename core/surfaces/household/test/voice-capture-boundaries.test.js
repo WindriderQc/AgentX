@@ -72,6 +72,8 @@ test('periodic noise below onset cannot keep an active microphone turn open', ()
   for (let i = 0; i < 20 && !clip; i++) clip = endpoint.push(block(i % 6 === 5 ? .012 : .001));
   assert.ok(clip instanceof Float32Array);
   assert.equal(endpoint.speaking, false);
+  assert.deepEqual(endpoint.completedBoundary, { reason: 'soft_tail_limit', sinceFullLevelMs: 2000 });
+  assert.ok(endpoint.completedSilenceMs < endpoint.completedBoundary.sinceFullLevelMs);
   for (let i = 0; i < 30; i++) assert.equal(endpoint.push(block(i % 6 === 5 ? .012 : .001)), null);
   assert.equal(endpoint.speaking, false);
 });
@@ -109,7 +111,7 @@ function syntheticBrowser() {
   const tracks = [], contexts = [], nodes = [];
   const connection = () => ({ connect() {}, disconnect() {} });
   const window = {
-    isSecureContext: true,
+    isSecureContext: true, performance: { now: () => time * 1000 },
     crypto: require('node:crypto').webcrypto,
     AgentXVoiceCapture: {
       ...capture,
@@ -142,6 +144,20 @@ function syntheticBrowser() {
     }
   };
 }
+
+test('worklet onset and capture boundary accompany the same complete recording', async t => {
+  const browser = syntheticBrowser(), controller = new AbortController();
+  const audio = await browser.api.openAudio(controller.signal);
+  t.after(() => audio.close());
+  let receipt;
+  audio.listen((_blob, capture) => { receipt = capture; }, () => {});
+  for (let i = 0; i < 10; i++) browser.send(0);
+  for (let i = 0; i < 10; i++) browser.send(.08);
+  for (let i = 0; i < 50; i++) browser.send(0);
+  assert.equal(Math.round(receipt.speechOnsetAt), 300, '100 ms of sustained speech after 200 ms of quiet');
+  assert.equal(receipt.boundary.reason, 'silence');
+  assert.equal(receipt.boundary.sinceFullLevelMs, 1000);
+});
 
 test('the real capture adapter stops on overflow, preserves session, rearms wake and ignores stale worklet callbacks', async t => {
   const browser = syntheticBrowser(), phases = [], messages = [];

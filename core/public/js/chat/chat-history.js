@@ -1,3 +1,4 @@
+import { selectedTurn } from './chat-selection.js';
 /**
  * Chat history — loadHistoryList, loadConversation, search/filters
  */
@@ -216,9 +217,9 @@ function showHistoryContextMenu(btn, item, state, elements) {
  * request keeps running so the server still saves it, but it no longer
  * writes into the new view or holds the Send button as Stop.
  */
-export function detachActiveReply(state, elements) {
+export function detachActiveReply(state, elements, { keepDraft = false } = {}) {
   state.viewEpoch = (state.viewEpoch || 0) + 1;
-  state.screenCapture?.reset();
+  state.screenCapture?.reset({ keepDraft });
   state.preparingAttachments = null;
   if (!state.streamAbortController && !state.sending) return;
   state.streamAbortController = null;
@@ -229,7 +230,9 @@ export function detachActiveReply(state, elements) {
 }
 
 export async function loadConversation(id, state, elements, helpers, preserveModelSelection = false) {
+  const entering = id !== state.conversationId || !preserveModelSelection;
   if (id !== state.conversationId) detachActiveReply(state, elements);
+  const epoch = state.viewEpoch;
   try {
     const res = await fetch(`/api/history/${id}`);
     if (!res.ok) {
@@ -245,6 +248,7 @@ export async function loadConversation(id, state, elements, helpers, preserveMod
       throw new Error(`Failed to load conversation: ${res.status}`);
     }
     const responseData = await res.json();
+    if (state.viewEpoch !== epoch) return false;
     const data = responseData.data || responseData;
     if (!data || !data._id) throw new Error('Invalid conversation data received');
 
@@ -287,6 +291,15 @@ export async function loadConversation(id, state, elements, helpers, preserveMod
       if (modelExists) elements.modelSelect.value = data.model;
     }
 
+    if (entering || !state.threadSelection) {
+      const current = selectedTurn(elements);
+      const last = [...data.messages].reverse().find(turn => turn.role === 'assistant');
+      const model = last?.metadata?.model || data.model || '';
+      const native = model.startsWith('openclaw:agent:') ? model : '';
+      state.threadSelection = { ...current, native,
+        model: native || (current.mode === 'manual' ? model : ''),
+        persona: native ? '' : data.promptName === 'None' ? '__playground_none__' : data.promptName || current.persona };
+    }
     return true;
   } catch (err) {
     console.error('Failed to load conversation', err);

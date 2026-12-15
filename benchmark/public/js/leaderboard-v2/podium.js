@@ -5,6 +5,7 @@
 
 import { scoreColor } from '../components/score-color.js';
 import { esc, isComparable } from './verdict.js';
+import { voiceChip } from './voice-badge.js';
 import { CATEGORY_KEYS, CATEGORY_META } from '../benchmark-categories.js';
 
 function _shortHost(url) {
@@ -218,6 +219,8 @@ function laneChips(entry) {
             <strong>${watch.score.toFixed(1)}</strong>
         </span>`);
     }
+    const voice = voiceChip(entry);
+    if (voice) chips.push(voice);
     if (success != null && success < 100) {
         chips.push(`<span class="pod-chip pod-chip-fail" title="Some benchmark runs failed or returned empty">
             <span class="pod-chip-tag">⚠</span>
@@ -259,7 +262,7 @@ function podCard(entry, medalIdx, opts = {}) {
     const hostDisplay = entry.hostName || _shortHost(entry.host);
     const hostBits = [];
     if (hostDisplay) hostBits.push(`<span class="pod-host-bit"><span class="pod-host-ico">🖥️</span>${esc(hostDisplay)}</span>`);
-    if (entry.host_available === false) hostBits.push(`<span class="pod-host-bit pod-host-gone">deleted model</span>`);
+    if (entry.host_available === false) hostBits.push(`<span class="pod-host-bit pod-host-gone">unavailable model</span>`);
 
     const accentColor = provisional ? color : MEDAL_COLORS[medalIdx];
     const posClass = MEDAL_LABELS[medalIdx].toLowerCase();

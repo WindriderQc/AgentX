@@ -70,7 +70,7 @@ function harness({ storage, space = 'personal' } = {}) {
     emit(events, event); return event;
   };
   h.presence = (state, space = 'personal') => { h.voiceBusy = ['hearing', 'transcribing'].includes(state); emit(listeners, { type: 'persona-presence', detail: { state, space } }); };
-  h.activity = () => emit(listeners, { type: 'persona-activity', detail: { space: 'personal' } });
+  h.activity = kind => emit(listeners, { type: 'persona-activity', detail: { space: 'personal', kind } });
   h.enter = async () => { document.activeElement = document.body; h.clock += 31000; h.frame.tick(); await flush(); };
   h.next = async () => { h.key('ArrowRight'); await flush(); };
   h.back = () => h.key('ArrowLeft');
@@ -235,6 +235,15 @@ test('recognition freezes rotation, admits scoped commands and preserves wake ad
   h.presence('listening');
   assert.equal(h.frame.localControl('avance la tâche de demain', { followup: true }), null); assert.equal(h.frame.active(), false);
   assert.equal(h.frame.localControl('recule'), null); assert.equal(h.frame.localControl('avance'), null);
+  h.frame.dispose();
+});
+
+test('a recognition workflow update keeps the frame open until an actual turn starts', async () => {
+  const h = harness(); await flush(); await h.enter();
+  h.presence('transcribing'); h.activity('work'); h.presence('listening'); h.activity('work');
+  assert.equal(h.frame.active(), true);
+  h.activity('turn');
+  assert.equal(h.frame.active(), false);
   h.frame.dispose();
 });
 

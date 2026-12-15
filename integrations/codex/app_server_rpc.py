@@ -9,7 +9,7 @@ import time
 
 
 class Client:
-    def __init__(self, socket_path, timeout=15):
+    def __init__(self, socket_path, timeout=15, *, client_name='agentx-catalog-watch'):
         self.socket = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.socket.settimeout(timeout)
         self.buffer = b''
@@ -37,7 +37,7 @@ class Client:
             if not headers.startswith(b'HTTP/1.1 101 ') or accept.lower() not in headers.lower():
                 raise RuntimeError('Codex WebSocket handshake refused')
             self.rpc('initialize', {
-                'clientInfo': {'name': 'agentx-catalog-watch', 'version': '1.0.0'},
+                'clientInfo': {'name': client_name, 'version': '1.0.0'},
                 'capabilities': {'experimentalApi': True},
             })
             self.send({'method': 'initialized', 'params': {}})

@@ -392,3 +392,48 @@ test('two-pass exports retain exact text metadata and validate their actual text
   expect(exported.request.prompt).not.toContain('École 💡');
   await exactParts(f, exported); expect(await fingerprint()).toEqual(before);
 });
+
+test.each([undefined, 'single-pass', 'two-pass'])('historical %s instruction envelopes remain exportable without rebuilding their graph', async strategy => {
+  const policy = require('../../public/js/image-text-policy');
+  const constraints = { version: 1, items: [{ id: 'protected-title', kind: 'exact-text', text: 'Historical title' }] };
+  const textPolicy = strategy && { version: 1, enabled: true, strategy,
+    labels: [{ id: 'title', text: 'Historical title', placement: 'on the plaque' }] };
+  const visualPrompt = 'SYNTHETIC_EXPORT_BRIEF_MARKER';
+  const prompt = policy.identityPrompt(visualPrompt, constraints, textPolicy);
+  const f = await fixture({ request: { visualPrompt, constraints, ...(textPolicy && { textPolicy }), prompt } });
+  const before = await fingerprint(); forbidWrites();
+  const exported = await manifest(f.id);
+  expect(exported.request.prompt).toBe(prompt);
+  expect(exported.request.constraints).toEqual(constraints);
+  await exactParts(f, exported); expect(await fingerprint()).toEqual(before);
+});
+
+test.each(['single-pass', 'two-pass'])('the compact %s format exports its saved graph after lettering moves before the scene', async strategy => {
+  const policy = require('../../public/js/image-text-policy');
+  const contract = require('../../public/js/image-brief-constraints');
+  const constraints = { version: 1, items: [{ id: 'shape', kind: 'required-element', text: 'One sphere' }] };
+  const textPolicy = { version: 1, enabled: true, strategy, labels: [{ id: 'title', text: 'SPHERE', placement: 'above the sphere' }] };
+  const visualPrompt = 'SYNTHETIC_EXPORT_BRIEF_MARKER';
+  const prompt = visualPrompt + '\n\n' + contract.renderBlock(constraints) + '\n\n' + policy.block(textPolicy, constraints);
+  const f = await fixture({ request: { visualPrompt, constraints, textPolicy, prompt } });
+  const before = await fingerprint(); forbidWrites();
+  const exported = await manifest(f.id);
+  expect(exported.request.prompt).toBe(prompt);
+  await exactParts(f, exported); expect(await fingerprint()).toEqual(before);
+});
+
+test.each(['prefix', 'suffix'])('historical two-pass %s caption directions export without rewriting the stored graph', async position => {
+  const contract = require('../../public/js/image-brief-constraints');
+  const constraints = { version: 1, items: [{ id: 'shape', kind: 'required-element', text: 'One sphere' }] };
+  const textPolicy = { version: 1, enabled: true, strategy: 'two-pass', labels: [{ id: 'title', text: 'SPHERE', placement: 'above the sphere' }] };
+  const visualPrompt = 'SYNTHETIC_EXPORT_BRIEF_MARKER';
+  const oldLead = 'Illustration sans aucune lettre ni chiffre, même si la description mentionne des titres. Tous les textes seront posés ensuite en calques. Réserver des surfaces vides sobres, contrastées et assez larges, sans masquer les objets. Marges, panneaux, papiers et écrans sans écriture. Cartouche vierge above the sphere.';
+  const rules = contract.renderBlock(constraints);
+  const prompt = position === 'prefix' ? oldLead + '\n\n' + visualPrompt + '\n\n' + rules : visualPrompt + '\n\n' + rules + '\n\n' + oldLead;
+  const f = await fixture({ request: { visualPrompt, constraints, textPolicy, prompt } });
+  const before = await fingerprint(); forbidWrites();
+  const exported = await manifest(f.id);
+  expect(exported.request.prompt).toBe(prompt);
+  expect(exported.request.textPolicy).toEqual(textPolicy);
+  await exactParts(f, exported); expect(await fingerprint()).toEqual(before);
+});

@@ -1,3 +1,4 @@
+import { requesterSettleChild, requesterSettleChildren } from '../../../shared/nativeDelegation.cjs';
 import { createHash } from 'node:crypto';
 import { isNativeToolCallId } from '../../../shared/nativeToolCallId.cjs';
 
@@ -25,13 +26,11 @@ function successful(result, tool) {
   return result.content.length > 0;
 }
 
-// OpenClaw's requester-settle identity names the accepted child run(s), followed
-// by optional yield/retry counters. Attribute only a single, identified child.
-function settledChild(calls, results, sessionKey, deliveredBy) {
-  const prefix = `announce:requester-settle:${sessionKey.split(':')[1]}:${sessionKey}:`;
-  if (typeof deliveredBy !== 'string' || !deliveredBy.startsWith(prefix)) return null;
-  const match = /^([a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})(?::yield-\d+)?(?::retry-\d+)?$/.exec(deliveredBy.slice(prefix.length));
-  if (!match) return null;
+// Every child named by the delivery must have its own accepted spawn in this parent run.
+function settledChildren(calls, results, sessionKey, deliveredBy) {
+  const ids = requesterSettleChildren(sessionKey, deliveredBy);
+  if (!ids) return null;
+  const acceptedChildren = new Map();
   for (const call of calls) {
     if (call.identity !== 'sessions_spawn' && !(call.wrapped && call.identity === 'openclaw:core:sessions_spawn')) continue;
     const result = results.get(call.id);
@@ -39,13 +38,14 @@ function settledChild(calls, results, sessionKey, deliveredBy) {
     const native = call.wrapped ? result.details?.result : result;
     if (call.wrapped && (result.details?.tool?.id !== 'openclaw:core:sessions_spawn' || native?.isError)) continue;
     const accepted = native?.details;
-    if (accepted?.status !== 'accepted' || accepted.runId !== match[1]) continue;
+    if (accepted?.status !== 'accepted' || !ids.includes(accepted.runId)) continue;
     const agent = /^agent:([a-z0-9][a-z0-9_-]{0,63}):subagent:[a-f0-9-]+$/.exec(accepted.childSessionKey || '');
     if (agent && (!call.args?.agentId || call.args.agentId === agent[1])) {
-      return { agentId: agent[1], runId: accepted.runId };
+      if (acceptedChildren.has(accepted.runId)) return null;
+      acceptedChildren.set(accepted.runId, { agentId: agent[1], runId: accepted.runId });
     }
   }
-  return null;
+  return acceptedChildren.size === ids.length ? ids.map(id => acceptedChildren.get(id)) : null;
 }
 
 export function nativeToolChecks(history, sessionKey, runId, deliveredBy) {
@@ -80,6 +80,35 @@ export function nativeToolChecks(history, sessionKey, runId, deliveredBy) {
     previous = key;
     if (!WAIT_TOOLS.has(call.tool) && repeats >= 4 && !loop) loop = { tool: call.tool, repetitions: repeats };
   }
-  return { status: 'observed', runId, completedTools: [...completedTools], loop,
-    ...(deliveredBy?.startsWith('announce:requester-settle:') && { settledChild: settledChild(calls, results, sessionKey, deliveredBy) }) };
+  const checks = { status: 'observed', runId, completedTools: [...completedTools], loop };
+  if (deliveredBy?.startsWith('announce:requester-settle:')) {
+    const children = settledChildren(calls, results, sessionKey, deliveredBy);
+    checks.settledChild = children?.length === 1 ? children[0] : null;
+    if (children?.length > 1) checks.settledChildren = children;
+  }
+  return checks;
+}
+
+// Follow only accepted spawns made by a parent that yielded in this turn.
+// The current continuation can be asking for admission before it is persisted.
+export function nativeSettlementPath(history, sessionKey, rootRunId, continuationId) {
+  if (!requesterSettleChild(sessionKey, continuationId) || history?.sessionKey !== sessionKey
+      || !Array.isArray(history.messages)) return null;
+  const runs = history.messages.filter(row => row?.role === 'assistant').map(row => row.__openclaw?.runId);
+  const start = runs.indexOf(rootRunId);
+  if (start < 0 || runs.slice(start + 1).some(id => id !== rootRunId && id?.startsWith('resp_'))) return null;
+  const parents = new Map([[rootRunId, []]]);
+  for (const id of new Set([...runs.slice(start + 1), continuationId])) {
+    if (!requesterSettleChild(sessionKey, id)) continue;
+    for (const [parentRunId, path] of parents) {
+      const checks = nativeToolChecks(history, sessionKey, parentRunId, id);
+      if (checks.settledChild && checks.completedTools.includes('sessions_yield')) {
+        const next = [...path, { ...checks.settledChild, parentRunId, deliveryRunId: id }];
+        if (id === continuationId) return next;
+        parents.set(id, next);
+        break;
+      }
+    }
+  }
+  return null;
 }

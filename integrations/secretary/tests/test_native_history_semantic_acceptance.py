@@ -96,6 +96,43 @@ class SemanticAcceptanceTests(unittest.TestCase):
         receipt['bindingSha256'] = digest(binding); snapshot['bindingSha256'] = receipt['bindingSha256']
         data['fingerprint'] = digest(snapshot)
 
+    def test_mailbox_binding_matches_verified_semantics_and_exact_ids(self):
+        from native_history_mailbox_approval import capture
+        evidence = self.observed()['semantic']
+        manifest = self.p.fx.manifest
+        scope = manifest['snapshot']
+        binding = {'contract': 'agentx.history-mailbox-approval/v1', 'action': 'trash_selected_messages',
+            'manifestRequestId': MANIFEST_ID, 'semanticRequestId': SEMANTIC_ID,
+            'semanticEvidenceSha256': evidence['fingerprint'], 'manifestSha256': manifest['fingerprint'],
+            'accountSelectionSha256': scope['mailbox'][0]['snapshot']['mailbox']['accountSelectionSha256'],
+            'before': scope['before'],
+            'messages': [{k: ref[k] for k in ('messageId', 'threadId', 'sourceSha256')} for ref in scope['sources']]}
+        value = {**binding, 'bindingSha256': digest(binding), 'approvalBound': True, 'executionAllowed': False,
+            'mailboxEffects': 0, 'authenticatedPerson': None, 'recordedVia': 'private_lan_surface',
+            'decidedAt': evidence['observedAt']}
+        responses = []
+        replay = False
+        def open_(req, timeout):
+            self.assertTrue(req.full_url.endswith('/mailbox-approval/current'))
+            observation_id = json.loads(req.data)['observationId']
+            responses.append(observation_id)
+            reply = {**value, 'observationId': responses[0] if replay else observation_id}
+            return io.BytesIO(json.dumps({'ok': True, 'data': reply}).encode())
+        def run():
+            return capture('http://core.invalid', MANIFEST_ID, SEMANTIC_ID, self.saved, self.checks,
+                self.before, manifest, self.p.fx.restored, evidence, opener=open_)
+        matched = run()
+        self.assertEqual(matched, {**value, 'initialObservationId': responses[0], 'observationId': responses[1]})
+        self.assertNotEqual(*responses)
+        replay = True
+        responses.clear()
+        with self.assertRaises(ValueError): run()
+        self.assertEqual(len(set(responses)), 2)
+        replay = False
+        value['messages'] = [*value['messages'], {'messageId': 'a-new-reply'}]
+        value['bindingSha256'] = digest({**binding, 'messages': value['messages']})
+        with self.assertRaises(ValueError): run()
+
     def test_two_parent_posts_accept_three_contracts_and_keep_mailbox_approval_blocked(self):
         value = self.observed(); observed = value['semantic']
         self.assertEqual(len(self.calls), 2); self.assertEqual(self.parent_calls, 2)

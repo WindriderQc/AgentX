@@ -7,9 +7,10 @@ install or depend on an operating-system agent.
 ## Captured data
 
 - Generation speed, prompt-evaluation speed, TTFT, latency, and token counts.
-- Loaded-model VRAM reported by Ollama `/api/ps`.
-- Total VRAM only when the user explicitly records it in the host profile.
-- VRAM pressure derived when both loaded and configured totals are available.
+- Used VRAM from fresh collector telemetry, falling back to loaded-model VRAM
+  reported by Ollama `/api/ps`.
+- Total VRAM from fresh collector telemetry, falling back to the host profile.
+- VRAM pressure when both used and total VRAM are available.
 
 An explicitly configured Data GPU collector can supply fresh temperature, power,
 clocks, throttling and topology evidence through the existing telemetry contract.

@@ -63,6 +63,49 @@ Nestor page boundary. It has no device controls and is absent from the family
 catalogue. Runtimes use the existing owner tool transport. See
 [Home Assistant's REST state API](https://contributors.home-assistant.io/core/internals/rest-api/#states).
 
+## Lights, switches and sensors
+
+An optional `devices` list in the same `config/home-assistant.json` gives
+personal Nestor the owner tool `home_assistant`. Core reads and operates only
+the entities in this list.
+
+```json
+{
+  "baseUrl": "https://home-assistant.example.invalid",
+  "devices": [
+    { "id": "desk-lamp", "label": "Desk lamp", "room": "Office", "kind": "light",
+      "entity": "light.example_desk_lamp", "aliases": ["lamp"], "control": "direct" },
+    { "id": "office-temperature", "label": "Office temperature", "room": "Office",
+      "kind": "sensor", "entity": "sensor.example_office_temperature" }
+  ]
+}
+```
+
+Each device needs a unique `id` and `entity`, a `label`, a `room` and a `kind`:
+`light`, `switch`, or `sensor` (a `sensor` or `binary_sensor` entity). Up to
+60 devices load; a malformed row is skipped. `control: "direct"` lets the
+tool turn a light or switch on or off when the owner asks. Without it the
+device is read-only. A sensor is always read-only, and so is the switch of a
+plug configured under `plug` or `additionalPlugs`: a metered plug can feed
+the machines that run Core.
+
+The tool has three actions. `list` returns the configured devices without
+contacting Home Assistant. `read` returns the reported state of one device,
+one room or all devices, each with its Home Assistant report time. `command`
+takes one device id, `on` or `off`, and an optional `brightness` percent when
+turning a light on. Core sends the native `turn_on` or `turn_off` service
+call, then reads the device again. The result is `confirmed` only when the
+reported state matches the request. `unconfirmed` means Home Assistant
+accepted the call but the state did not follow, `refused` that it rejected
+the call, and `uncertain` that the call may not have arrived.
+
+Reads use `credentials/home-assistant-nestor.token`. Commands use a separate
+`credentials/home-assistant-nestor-command.token`, from a Home Assistant user
+that is not an administrator. Without that file no command is sent and reads
+keep working. Home Assistant applies user permissions only where its own code
+checks them, so the `devices` list is the boundary that decides what Nestor
+may operate. The tool is absent from the general and family buses.
+
 An optional `config/housex-layout.json` adds the HouseX scene to Maison. Use
 `version: 1`, an `approximate` flag, `boxes` with `position` and `size`
 triples, a six-digit hex `color` and a drawing `layer` (base 0, floor 1,

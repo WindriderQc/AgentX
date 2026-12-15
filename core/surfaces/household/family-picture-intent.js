@@ -11,10 +11,10 @@ const wordsOf = text => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').re
 function explicitCreation({ session, text, backend, available, turnId, safety, channel }) {
   if (!family(session) || backend !== 'agentx' || channel !== 'voice' || available !== true || session.ephemeral || !turnId
       || safety?.flagIds?.length || typeof text !== 'string' || text.length > 220) return false;
-  const words = wordsOf(text).replace(/\b(peux|pourrais)-? tu\b/g, '$1-tu');
-  if (/[\n\r:;<>]/.test(words) || /\b(?:et|puis|and|then|ensuite)\s+(?:donne|ouvre|montre|dessine|cree|genere|trouve|cherche|explique|give|open|draw|create|show|search|explain)\b/.test(words)) return false;
-  return /^(?:dessine(?:(?:-| )moi)?|(?:est-ce que tu peux|peux-tu|pourrais-tu) (?:me )?dessiner) (?:un |une |le |la |des |l')[\p{L}][\p{L} '\-,]*[ ?!.]*$/u.test(words)
-    || /^(?:(?:cree|genere|fais)(?:(?:-| )moi)?|(?:est-ce que tu peux|peux-tu|pourrais-tu) (?:me )?(?:creer|generer|faire)) (?:une (?:belle |jolie )?(?:image|illustration)|un (?:beau |joli )?dessin) (?:de |d')[\p{L}][\p{L} '\-,]*[ ?!.]*$/u.test(words)
+  const words = wordsOf(text).replace(/^est[- ]ce que tu (peux|pourrais) /, '$1-tu ').replace(/\b(peux|pourrais)-? tu\b/g, '$1-tu');
+  if (/[\n\r:;<>]/.test(words) || /\b(?:et|puis|and|then|ensuite)\s+(?:(?:donne|montre|dessine|cree|genere|trouve|cherche|explique)r?|ouvre|ouvrir|give|open|draw|create|show|search|explain)\b/.test(words)) return false;
+  return /^(?:dessine(?:(?:-| )moi)?|(?:peux-tu|pourrais-tu) (?:me )?dessiner) (?:un |une |le |la |des |l')[\p{L}][\p{L} '\-,]*[ ?!.]*$/u.test(words)
+    || /^(?:(?:cree|genere|fais)(?:(?:-| )moi)?|(?:peux-tu|pourrais-tu) (?:me )?(?:creer|generer|faire)) (?:une (?:belle |jolie )?(?:image|illustration)|un (?:beau |joli )?dessin) (?:de |d')[\p{L}][\p{L} '\-,]*[ ?!.]*$/u.test(words)
     || /^(?:(?:can|could) you (?:please )?|please )?(?:draw|(?:create|generate) (?:an image|a drawing|a picture) of) (?:an? |the )?[a-z][a-z '\-,]*[ ?!.]*$/.test(words);
 }
 
@@ -44,6 +44,12 @@ async function completeQualified({ result, session, pack, backend, language, ima
   signal.throwIfAborted();
   await images.complete({ session, pack, backend, display, turnId, signal, qualified: true, onShow() {} });
   const operation = display[0].operation;
+  const reply = operation ? operationNotice(operation, language)
+    : localFailure(language, { primary, uncertain: display[0].status !== 'not_submitted' });
+  return { reply, display };
+}
+
+function operationNotice(operation, language) {
   const en = language === 'en';
   let reply;
   if (operation?.state === 'queued') reply = en ? 'Your drawing is waiting in the queue.' : 'Ton dessin est dans la file d’attente.';
@@ -54,11 +60,8 @@ async function completeQualified({ result, session, pack, backend, language, ima
   else if (operation?.state === 'archive_failed') reply = en ? 'The drawing could not be saved. I cannot confirm an available picture.' : 'Le dessin n’a pas pu être enregistré. Je ne peux pas confirmer qu’une image est disponible.';
   else if (['accepted', 'reserving', 'generating', 'archiving', 'restoring'].includes(operation?.state)) {
     reply = en ? 'Your drawing request was accepted.' : 'Ta demande de dessin a été acceptée.';
-  } else {
-    const uncertain = display[0].status !== 'not_submitted';
-    reply = localFailure(language, { primary, uncertain });
-  }
-  return { reply, display };
+  } else reply = localFailure(language, { primary: true, uncertain: true });
+  return reply;
 }
 
 // The phrase is derived from the native receipt, never from model output.
@@ -75,4 +78,74 @@ function qualificationFailure(error, isPicture, signal) {
   return { text: '', metadata: { model: 'agentx-status', routingSource: 'family-drawing-qualification' } };
 }
 
-module.exports = { qualificationFailure, explicitCreation, qualifierInstruction, completeQualified, publish };
+function admissionNotice(drawings, language) {
+  // If one request was admitted, don't contradict its receipt because the
+  // model also emitted an extra draw block that Core refused.
+  const operation = drawings.find(block => block.operation)?.operation;
+  if (operation) return operationNotice(operation, language);
+  const en = language === 'en';
+  if (drawings.some(block => block.status === 'unknown')) return en
+    ? "I couldn't confirm that the drawing started."
+    : "Je n'ai pas pu confirmer le lancement du dessin.";
+  if (drawings.some(block => block.status === 'failed')) return en
+    ? "I couldn't get the drawing started."
+    : "Je n'ai pas réussi à lancer le dessin.";
+  return '';
+}
+
+// A visual preamble before artx_present can be repeated by the model after the
+// tool call. Once spoken, it cannot be taken back. Only hold a short candidate
+// while the first round can still make that call. Ordinary prose streams as usual.
+const openings = ['je prepare ', 'je te prepare ', 'je dessine ', 'je te dessine ',
+  "i'm preparing ", 'i am preparing ', "i'm drawing ", 'i am drawing '];
+const pictureWord = /\b(?:image|dessin|illustration|picture|drawing)\b/;
+function artxSpeech(emit) {
+  let held = '', preamble = '';
+  return {
+    push(delta) {
+      if (preamble) return; // finish() projects the next round with its draw block.
+      if (held === null) return emit(delta);
+      held += delta;
+      const words = wordsOf(held);
+      if (held.length <= 220 && (held.length < 50 || pictureWord.test(words))
+          && openings.some(start => start.startsWith(words) || words.startsWith(start))) return;
+      emit(held);
+      held = null;
+    },
+    finish(text, calls) {
+      if (held === null) return text;
+      // A repeated scene selection can be refused by Core. Keep the same
+      // preamble through that round, without editing the model's tool messages.
+      if (calls.length === 1 && calls[0]?.function?.name === 'artx_present'
+          && (preamble ? text.trim() === preamble.trim()
+            : pictureWord.test(wordsOf(held)) && /^[^.!?<>\n]+[.!]?$/u.test(held.trim()))) {
+        preamble = held;
+        return '';
+      }
+      const answer = preamble ? afterArtx(preamble, text) : text;
+      held = null;
+      preamble = '';
+      if (answer) emit(answer);
+      return answer;
+    }
+  };
+}
+
+function afterArtx(preamble, text) {
+  // ArtX selects a scene. Only a separate draw block can produce an image
+  // admission receipt. Leave non-drawing responses and their wording alone.
+  const projection = require('./reply-channels').createReplyChannels();
+  projection.push(text);
+  const { display } = projection.end();
+  if (!display.some(block => block.kind === 'image' && block.source === 'draw')) return preamble + text;
+  let remaining = text.trimStart();
+  if (remaining.startsWith(preamble.trim())) remaining = remaining.slice(preamble.trim().length).trimStart();
+  const block = remaining.search(/<show\b/i);
+  const intro = wordsOf(remaining.slice(0, block));
+  if (block > 0 && /^(?:voici (?:une? |le |la |l'|ton |ta )|(?:here is |here's )(?:an? |the |your ))(?:image|dessin|illustration|drawing|picture)\b[^.!?<>\n]*[.!]?$/.test(intro)) {
+    return remaining.slice(block);
+  }
+  return remaining;
+}
+
+module.exports = { qualificationFailure, explicitCreation, qualifierInstruction, completeQualified, publish, admissionNotice, artxSpeech };

@@ -12,6 +12,7 @@
  */
 
 const logger = require('../../../config/logger');
+const { generalPromptFilter } = require('../../../../shared/benchmarkQualification');
 const BenchmarkPrompt = require('../../../models/BenchmarkPrompt');
 const BenchmarkBatch = require('../../../models/BenchmarkBatch');
 const { readCurrentPerformance } = require('../profiler/modelPerformanceProfileService');
@@ -335,11 +336,7 @@ async function checkHostModel(hostUrl, model = null) {
     }
 }
 
-/**
- * Check prompt coverage across categories and levels.
- * @param {number[]} levels - Which levels will be tested
- * @returns {Object} { ok, categories, warnings, blockers }
- */
+/** Check the selected prompts against the visible response budget. */
 function buildPromptAlignmentWarnings(prompts, executionConfig = {}) {
     const config = normalizeExecutionConfig(executionConfig || {});
     const warnings = [];
@@ -435,7 +432,7 @@ async function checkPromptCoverage(levels = [1, 2, 3, 4, 5], promptIds = null, e
     }
 
     const prompts = await BenchmarkPrompt.aggregate([
-        { $match: { level: { $in: levels } } },
+        { $match: { ...generalPromptFilter(), level: { $in: levels } } },
         {
             $group: {
                 _id: '$category',

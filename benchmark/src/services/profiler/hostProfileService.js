@@ -158,7 +158,12 @@ async function writeProfile(data, options = {}) {
   const baseline = input.baseline;
   delete input.baseline;
 
+  // A prepared journal starts a new operation. Retrying a later stage patches
+  // that same journal, but a new one must never inherit an earlier receipt.
+  const preparedJournal = input.reconciliation?.state === 'prepared' ? input.reconciliation : null;
+  if (preparedJournal) delete input.reconciliation;
   const update = flattenToDotPaths(input);
+  if (preparedJournal) update.reconciliation = preparedJournal;
   // A baseline is a complete measurement snapshot. Replace it atomically so
   // legacy baseline:null rows work and omitted fields do not retain old values.
   if (hasBaselineInput) update.baseline = baseline;

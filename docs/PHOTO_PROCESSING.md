@@ -5,6 +5,24 @@ The copy worker remains independent: it never waits for an inference, Immich
 scan or Core deployment. A phone stays read-only until the owner uses its
 separate selected-cleanup confirmation.
 
+
+### Media inventory and analysis coverage
+
+The Photothèque has a separate **Images sur Media** view. It browses the
+configured Media image root using Data’s existing paginated index, including
+files that lack a processing card. The inventory total counts file paths
+(including copies and active exclusions), not distinct content or USB review
+jobs. A current content fingerprint is necessary to credit the file with a
+saved AgentX analysis. Files without a verified fingerprint are marked
+unconfirmed rather than counted as unanalysed. A preview reads one selected
+file locally; it does not register an analysis, change originals or resume work.
+
+The native processing queue below only accepts verified phone imports. Media
+analysis is a separate workflow: reuse current verified content and existing
+metadata before submitting any remaining inference through the heavy-work
+queue. Do not use the Media file count as its backlog or manufacture USB receipts
+for Media. Keep manual review, frame membership and the analysis pause independent.
+
 ## Flow and ownership
 
 ### Global owner photothèque
@@ -348,11 +366,32 @@ At that boundary, reserve the earliest unstarted FIFO photo request in a future
 window, preserving its identity and selection with the current queue revision.
 If the monitor starts another batch first, the reservation refuses: observe that
 batch and wait for its natural boundary instead. After a lost reservation reply,
-read the same request before any retry. Verify the held request remains unstarted,
-later requests stay behind it and no photo worker still owns a claimed/running
-slot, then deploy through the ordinary maintenance gate.
-Keep the future FIFO reservation in place until the new Core is verified; move
-that same reservation back through the native operator to resume processing.
+read the same request before any retry.
+
+The future reservation prevents dispatch, but an older monitor can still claim
+the worker slot before `begin` rejects that reservation. A free-slot snapshot
+therefore does not establish a safe first-install boundary. Also qualify a
+reversible entry fence on the old monitor, under the owner's maintenance scope,
+and prove that any preflight/configuration read already in flight has settled.
+The reservation keeps those older preflights from crossing dispatch while the
+entry fence prevents later claims. A fresh refusal from the same serialized
+native monitor after fence publication, followed by repeated zero-slot,
+zero-analysis-claim and idle-indexing reads, supplies that quiescence evidence.
+Keep the original process identity and native receipts; elapsed time alone
+does not prove it.
+
+An instance using configuration-loader refusal as this temporary fence keeps
+the configuration file present and verifies that private-library access fails
+closed. Removing the file can remove that library's exclusion from family
+reads. Preserve exact original bytes, ownership, mode and extended attributes;
+record any temporary photo-interface unavailability and the restoration plan.
+
+Only after that evidence, deploy through the ordinary maintenance gate. Keep
+both the entry fence and future FIFO reservation until the new Core and the
+deployment's terminal receipt are verified. Restore the temporary fence exactly
+before moving the same reservation back through its native operator, respecting
+other accepted windows. Observe actual progress and a complete resumed batch,
+with prior result identities and human decisions unchanged.
 If any identity or launch is uncertain, stop the installation and observe it.
 
 `GET /api/phone-media/processing` returns configuration availability only.
@@ -381,7 +420,7 @@ can resume it. A changed album/library cannot redirect an uncertain choice.
 
 Unit/integration/browser checks use synthetic media and mocked Immich/inference.
 For a proven `RUNTIME_INFERENCE_ADMISSION_DENIED` before provider dispatch,
-Core's operator `scripts/reconcile-photo-admission.cjs` can close the exact
+Core's operator `core/scripts/reconcile-photo-admission.cjs` can close the exact
 running claim as a failed, **not-attempted** metadata card. It requires the
 original batch/dispatch/analysis identities, operator evidence that the old
 worker terminated, no overlapping runtime authority and settled indexing.

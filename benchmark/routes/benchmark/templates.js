@@ -6,7 +6,7 @@ const { validateObjectId } = require('../../src/helpers/objectIdValidator');
 const { requireExactConfirmation } = require('../../src/helpers/exactConfirmation');
 const logger = require('../../config/logger');
 
-const CONFIG_FIELDS = ['host', 'models', 'levels', 'prompt_ids', 'judge_config', 'execution_config', 'execution_mode', 'depth_config'];
+const CONFIG_FIELDS = ['host', 'models', 'levels', 'prompt_suite', 'prompt_ids', 'judge_config', 'execution_config', 'execution_mode', 'depth_config'];
 
 /**
  * GET /api/benchmark/templates

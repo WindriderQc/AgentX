@@ -127,10 +127,10 @@ for (const { packId, backend } of CASES) {
         assert.ok(!first.prefix.includes(volatile), `the stable prefix does not carry "${volatile}"`);
       }
       assert.ok(first.request.includes('Synthetic first note about the observatory.'));
-      assert.ok(first.request.includes('Réponds en français pour ce tour'));
+      assert.match(first.request, /Réponds en français/);
       assert.ok(!first.request.includes('Synthetic second note'));
       assert.ok(second.request.includes('Synthetic second note about the greenhouse.'));
-      assert.ok(second.request.includes('Selected language: English.'));
+      assert.match(second.request, /Reply in English/);
       assert.ok(second.request.includes('Possible corrections: Synthetic reviewer correction.'));
       assert.ok(!second.request.includes('Synthetic first note'));
       if (pack.childSafe) {

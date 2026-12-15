@@ -3,41 +3,97 @@
 
     // The principal card: the Standard/Abliterated switch and the model each
     // option names. The operator chooses both models here; the product ships none.
+    // It opens as a compact pop-over card from the machine card's brain icon.
     const shared = window.NerveCenterShared;
+    const esc = value => shared.escapeHtml(String(value ?? ''));
+
+    function compactTokens(size) {
+        const value = Number(size);
+        return Number.isFinite(value) && value > 0 ? `${Math.floor(value / 1000)}K ctx` : '';
+    }
+
+    function choiceLabel(principalModel) {
+        return principalModel?.options?.find(option => option.value === principalModel.selected)?.label || '';
+    }
+
+    /** Icon title and attention flag for the dock button. */
+    function summary(principalModel) {
+        if (!principalModel) return null;
+        const label = choiceLabel(principalModel);
+        const attention = !principalModel.available
+            || principalModel.options.some(option => !option.model)
+            || Boolean(principalModel.model && !principalModel.selected)
+            || Boolean(principalModel.divergentRoutes?.length);
+        return {
+            title: `Principal model: ${label || 'none'}${principalModel.model ? ` · ${principalModel.model}` : ''}`,
+            attention
+        };
+    }
 
     function optionRow(option, principalModel) {
         const inUse = option.value === principalModel.selected;
-        return `<div class="nc-principal-option" data-option="${shared.escapeHtml(option.value)}">
-            <strong>${shared.escapeHtml(option.label)}:</strong>
-            <span class="nc-muted">${option.model ? shared.escapeHtml(option.model) : 'Not set'}${inUse ? ' (in use)' : ''}</span>
-            <button type="button" class="nc-btn nc-principal-edit" data-option="${shared.escapeHtml(option.value)}"
-                aria-label="Choose the ${shared.escapeHtml(option.label)} model">Change</button>
+        const pickable = principalModel.available && Boolean(option.model) && !inUse;
+        return `<div class="nc-choice${inUse ? ' is-on' : ''}" data-option="${esc(option.value)}">
+            <button type="button" class="nc-choice-pick nc-principal-pick" role="radio" aria-checked="${inUse}"
+                data-option="${esc(option.value)}" ${pickable ? '' : 'disabled'}>
+                <span class="nc-choice-dot" aria-hidden="true"></span>
+                <span class="nc-choice-name">${esc(option.label)}</span>
+                <code class="nc-choice-model">${option.model ? esc(option.model) : 'Not set'}</code>
+                ${inUse ? '<span class="nc-choice-state">in use</span>' : ''}
+            </button>
+            <button type="button" class="nc-icon-btn nc-principal-edit" data-option="${esc(option.value)}"
+                aria-label="Choose the ${esc(option.label)} model" title="Choose the ${esc(option.label)} model"><i class="fas fa-pen" aria-hidden="true"></i></button>
         </div>`;
+    }
+
+    function notes(principalModel) {
+        const unset = principalModel.options.filter(option => !option.model);
+        const lines = [];
+        if (!principalModel.model) lines.push('Configure the principal pin first.');
+        if (unset.length) {
+            lines.push(`Choose a model installed on ${esc(principalModel.hostUrl || 'the principal host')} for ${unset.map(option => esc(option.label)).join(' and ')}. Nothing loads until you apply a choice.`);
+        }
+        if (principalModel.model && !principalModel.selected) {
+            lines.push(`The pin (${esc(principalModel.model)}) is neither choice; name it as one to use the switch.`);
+        }
+        if (principalModel.divergentRoutes?.length) {
+            lines.push(`Routes on this host that name an unpinned model block the switch: ${principalModel.divergentRoutes.map(task => esc(task)).join(', ')}.`);
+        }
+        return lines.map(line => `<p class="nc-pop-note"><i class="fas fa-circle-exclamation" aria-hidden="true"></i> ${line}</p>`).join('');
     }
 
     function build(principalModel) {
         if (!principalModel) return '';
-        const unset = principalModel.options.filter(option => !option.model);
-        return `<div class="nc-host-card nc-mb-16 nc-td-lg" id="ncPrincipalCard">
-            <h4 class="nc-title">Principal model</h4>
-            <p class="nc-muted">Main, automatic chats and DSH follow this choice. Context: ${shared.escapeHtml(String(principalModel.contextSize || '--'))} tokens.</p>
-            <select id="ncPrincipalChoice" class="nc-inline-select" aria-label="Principal model" ${principalModel.available ? '' : 'disabled'}>
-                ${principalModel.options.map(option => `<option value="${shared.escapeHtml(option.value)}" ${option.value === principalModel.selected ? 'selected' : ''} ${option.model ? '' : 'disabled'}>${shared.escapeHtml(option.label)}</option>`).join('')}
-            </select>
-            <button id="ncPrincipalApply" class="nc-btn" ${principalModel.available ? '' : 'disabled'}>Apply</button>
-            <span class="nc-muted"> ${shared.escapeHtml(principalModel.model || 'Configure the principal pin first')}</span>
-            <p class="nc-muted">The selection persists. A busy host refuses the switch; retry when its work finishes.</p>
-            ${principalModel.options.map(option => optionRow(option, principalModel)).join('')}
-            ${unset.length ? `<p class="nc-muted">Choose a model installed on ${shared.escapeHtml(principalModel.hostUrl || 'the principal host')} for ${unset.map(option => shared.escapeHtml(option.label)).join(' and ')}. Nothing loads until you apply a choice.</p>` : ''}
-            ${principalModel.model && !principalModel.selected ? `<p class="nc-muted">The pin (${shared.escapeHtml(principalModel.model)}) is neither choice; name it as one to use the switch.</p>` : ''}
-            <div id="ncPrincipalEditor" class="nc-principal-editor" hidden>
-                <label for="ncPrincipalModelPick" id="ncPrincipalEditorLabel"></label>
-                <select id="ncPrincipalModelPick" class="nc-inline-select"></select>
-                <button type="button" id="ncPrincipalSave" class="nc-btn">Save</button>
-                <button type="button" id="ncPrincipalCancel" class="nc-btn">Cancel</button>
-                <p class="nc-muted" id="ncPrincipalEditorNote"></p>
+        const context = compactTokens(principalModel.contextSize);
+        return `<div class="nc-pop-card" id="ncPrincipalCard">
+            <header class="nc-pop-head">
+                <span class="nc-pop-icon principal" aria-hidden="true"><i class="fas fa-brain"></i></span>
+                <div class="nc-pop-heading">
+                    <h4 class="nc-pop-title">Principal model</h4>
+                    <span class="nc-pop-sub">Main chats, automatic chats and DSH</span>
+                </div>
+                ${context ? `<span class="nc-pop-meta" title="Context: ${esc(principalModel.contextSize)} tokens">${esc(context)}</span>` : ''}
+            </header>
+            <div class="nc-choice-list" role="radiogroup" aria-label="Principal model">
+                ${principalModel.options.map(option => optionRow(option, principalModel)).join('')}
             </div>
-            ${principalModel.divergentRoutes?.length ? `<p class="nc-muted">Routes on this host that name an unpinned model block the switch: ${principalModel.divergentRoutes.map(task => shared.escapeHtml(task)).join(', ')}.</p>` : ''}
+            <div class="nc-pop-confirm" id="ncPrincipalConfirm" hidden>
+                <span class="nc-pop-confirm-text" id="ncPrincipalConfirmText"></span>
+                <div class="nc-pop-actions">
+                    <button type="button" id="ncPrincipalApply" class="nc-btn nc-btn-go">Load</button>
+                    <button type="button" id="ncPrincipalConfirmCancel" class="nc-btn nc-btn-quiet">Cancel</button>
+                </div>
+            </div>
+            <div id="ncPrincipalEditor" class="nc-pop-confirm nc-principal-editor" hidden>
+                <label for="ncPrincipalModelPick" id="ncPrincipalEditorLabel" class="nc-pop-confirm-text"></label>
+                <select id="ncPrincipalModelPick" class="nc-inline-select"></select>
+                <span class="nc-pop-hint" id="ncPrincipalEditorNote"></span>
+                <div class="nc-pop-actions">
+                    <button type="button" id="ncPrincipalSave" class="nc-btn nc-btn-go">Save</button>
+                    <button type="button" id="ncPrincipalCancel" class="nc-btn nc-btn-quiet">Cancel</button>
+                </div>
+            </div>
+            ${notes(principalModel)}
         </div>`;
     }
 
@@ -50,15 +106,36 @@
         return reply.data;
     }
 
+    // Outline the option waiting for its confirmation (null clears it).
+    function markPicked(card, value) {
+        card.querySelectorAll('.nc-choice').forEach(choice => choice.classList.toggle('is-picked', choice.dataset.option === value));
+    }
+
     function attachSwitch(principalModel, reload) {
+        const card = document.getElementById('ncPrincipalCard');
+        const confirm = document.getElementById('ncPrincipalConfirm');
         const button = document.getElementById('ncPrincipalApply');
-        if (!button) return;
+        if (!card || !confirm || !button) return;
+        card.querySelectorAll('.nc-principal-pick').forEach(pick => pick.addEventListener('click', () => {
+            const option = principalModel.options.find(entry => entry.value === pick.dataset.option);
+            if (!option || option.value === principalModel.selected) return;
+            document.getElementById('ncPrincipalEditor').hidden = true;
+            document.getElementById('ncPrincipalConfirmText').innerHTML = `Switch to <strong>${esc(option.label)}</strong>? It loads <code>${esc(option.model)}</code> now; a busy host refuses.`;
+            button.dataset.option = option.value;
+            markPicked(card, option.value);
+            confirm.hidden = false;
+            button.focus();
+        }));
+        document.getElementById('ncPrincipalConfirmCancel')?.addEventListener('click', () => {
+            confirm.hidden = true;
+            markPicked(card, null);
+        });
         button.addEventListener('click', async () => {
             button.disabled = true;
-            button.textContent = 'Loading model…';
+            button.textContent = 'Loading…';
             try {
                 const data = await putJson('/api/nerve-center/principal-model', {
-                    selected: document.getElementById('ncPrincipalChoice').value, expectedModel: principalModel.model });
+                    selected: button.dataset.option, expectedModel: principalModel.model });
                 Toast.success(`Principal model: ${data.model}`);
                 shared.invalidateEcosystemSnapshot();
             } catch (error) { Toast.error(error.message); }
@@ -71,10 +148,11 @@
         const pick = document.getElementById('ncPrincipalModelPick');
         const save = document.getElementById('ncPrincipalSave');
         const inUse = option.value === principalModel.selected;
-        document.getElementById('ncPrincipalEditorLabel').textContent = `${option.label} model `;
+        document.getElementById('ncPrincipalConfirm').hidden = true;
+        document.getElementById('ncPrincipalEditorLabel').textContent = `${option.label} model`;
         document.getElementById('ncPrincipalEditorNote').textContent = inUse
-            ? 'This option is in use: saving loads the new model on the principal host now.'
-            : 'Saving only names the model; it loads when you apply this option.';
+            ? 'In use: saving loads it on the principal host now.'
+            : 'Saving only names it; it loads when you switch to this option.';
         save.textContent = inUse ? 'Save and load' : 'Save';
         save.dataset.option = option.value;
         pick.innerHTML = '<option value="">Loading installed models…</option>';
@@ -85,7 +163,7 @@
             const reply = await shared.fetchJson('/api/nerve-center/principal-model/installed');
             const models = reply.status === 'success' ? reply.data.models : [];
             if (!models.length) throw new Error(reply.message || 'The principal host lists no model');
-            pick.innerHTML = models.map(name => `<option value="${shared.escapeHtml(name)}" ${name === option.model ? 'selected' : ''}>${shared.escapeHtml(name)}</option>`).join('');
+            pick.innerHTML = models.map(name => `<option value="${esc(name)}" ${name === option.model ? 'selected' : ''}>${esc(name)}</option>`).join('');
             pick.disabled = false;
             save.disabled = false;
             pick.focus();
@@ -128,5 +206,5 @@
         attachEditor(principalModel, reload);
     }
 
-    window.NerveCenterPrincipalModel = { build, attach };
+    window.NerveCenterPrincipalModel = { build, attach, summary, compactTokens };
 })();

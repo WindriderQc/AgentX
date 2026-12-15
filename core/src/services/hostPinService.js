@@ -2,6 +2,7 @@
 
 const HostPreference = require('../../models/HostPreference');
 const { getPinnedEntries, pinNamesMatch } = require('./hostPinPrimitives');
+const { validDraftNumPredict } = require('../../../shared/ollamaDraftOptions');
 const { invalidateRoutingSnapshots } = require('./routing/routingSnapshotCache');
 
 function pinError(message, code = 'HOST_PIN_INVALID', statusCode = 400) {
@@ -28,6 +29,12 @@ function normalizeEntry(entry) {
       throw pinError('numThread is a whole number of CPU threads between 1 and 256');
     }
     normalized.numThread = entry.numThread;
+  }
+  if (entry.draftNumPredict != null) {
+    if (!validDraftNumPredict(entry.draftNumPredict)) {
+      throw pinError('draftNumPredict must be an integer between 0 and 32');
+    }
+    normalized.draftNumPredict = entry.draftNumPredict;
   }
   return normalized;
 }
@@ -113,7 +120,10 @@ async function updatePinnedModel(hostUrl, model, opts = {}) {
   return mutatePins(hostUrl, entries => {
     const found = entries.find(entry => pinNamesMatch(entry.model, model));
     if (!found) throw pinError('Pinned model not found', 'HOST_PIN_NOT_FOUND', 404);
-    const changes = Object.fromEntries(['keepAlive', 'contextSize', 'autoRestore', 'numThread']
+    if (opts.expectedDraftNumPredict !== undefined && opts.expectedDraftNumPredict !== (found.draftNumPredict ?? null)) {
+      throw pinError('Pinned draft length changed; reload and retry', 'HOST_PIN_CONFLICT', 409);
+    }
+    const changes = Object.fromEntries(['keepAlive', 'contextSize', 'autoRestore', 'numThread', 'draftNumPredict']
       .filter(key => opts[key] !== undefined).map(key => [key, opts[key]]));
     return { pinnedModels: entries.map(entry => entry === found ? normalizeEntry({ ...entry, ...changes }) : entry) };
   });
@@ -133,13 +143,18 @@ async function clearPinnedModel(hostUrl) {
 
 // Replace the principal resident without adding a third resident or changing
 // the context/keep-alive contract of any pin.
-async function replacePrimaryPin(hostUrl, expectedModel, model) {
+async function replacePrimaryPin(hostUrl, expectedModel, model, { expectedDraftNumPredict, draftNumPredict } = {}) {
   normalizeEntry({ model });
   return mutatePins(hostUrl, entries => {
-    if (!entries[0] || entries[0].model !== expectedModel) {
+    const current = entries[0];
+    if (!current || current.model !== expectedModel || (expectedDraftNumPredict !== undefined
+      && (current.draftNumPredict ?? null) !== expectedDraftNumPredict)) {
       throw pinError('Principal pin changed; reload and retry', 'HOST_PIN_CONFLICT', 409);
     }
-    return { pinnedModels: [{ ...entries[0], model }, ...entries.slice(1)], status: 'restoring' };
+    const replacement = { ...current, model };
+    if (!pinNamesMatch(current.model, model)) delete replacement.draftNumPredict;
+    if (draftNumPredict != null) replacement.draftNumPredict = draftNumPredict;
+    return { pinnedModels: [replacement, ...entries.slice(1)], status: 'restoring' };
   });
 }
 

@@ -1,8 +1,7 @@
 // Helper to sanitize Ollama options
 function sanitizeOptions(options = {}) {
   // Ollama's native /api/chat accepts Modelfile/runtime parameters.
-  // OpenAI-style penalties are kept in UI state for compatibility, but they
-  // should not be forwarded to Ollama's native endpoint.
+  // chatSamplingOptions handles penalties when the selected manifest declares them.
   const numericKeys = [
     'temperature', 'top_k', 'top_p', 'min_p', 'num_ctx', 'repeat_last_n',
     'repeat_penalty', 'seed', 'num_predict', 'typical_p', 'tfs_z',

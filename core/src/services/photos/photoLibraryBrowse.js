@@ -4,6 +4,8 @@ const Cards = require('../../../models/PhotoProcessingCard');
 const Decisions = require('../../../models/PhotoProcessingDecision');
 const Similarity = require('../../../models/PhotoLibrarySimilarity');
 const suggestions = require('./photoFrameSuggestions');
+const { loadExcludedGalleryContent } = require('./photoLibrarySourceExclusions');
+const { groupPatterns } = require('./photoFolderVisibility');
 const { fail } = require('./importFiles');
 const FILTERS = {
   all: {}, suggested: { _suggestion: 'suggested' },
@@ -24,7 +26,7 @@ function query(input = {}) {
     || !Number.isSafeInteger(offset) || offset < 0 || offset > 1000000
     || !Number.isSafeInteger(limit) || limit < 1 || limit > 60)
     throw fail('INVALID_LIBRARY_QUERY', 'Invalid library filters or page');
-  if (!['grouped', 'all'].includes(similarity) || typeof group !== 'string' || group && !/^[a-f0-9]{64}$/.test(group))
+  if (!['grouped', 'relaxed', 'all'].includes(similarity) || typeof group !== 'string' || group && !/^[a-f0-9]{64}$/.test(group))
     throw fail('INVALID_LIBRARY_QUERY', 'Invalid similarity view');
   const match = { ...FILTERS[filter] };
   if (group) match._group = group;
@@ -42,14 +44,14 @@ const approved = { $eq: ['$review.approved', true] }, selected = { $eq: ['$frame
 const fields = { _id: 1, assetId: 1, metadata: 1, review: 1, frame: 1, pendingDecision: 1,
   'analysis.analysisId': 1, 'analysis.card.proposal': 1, 'analysis.card.provenance.createdAt': 1,
   'projection.relativePath': 1, 'projection.runId': 1, 'projection.requestId': 1 };
-function similarityFields(index) {
-  const entries = index?.version === 1 ? index.entries || [] : [];
-  const keys = entries.map(e => e.sha256+':'+e.assetId), groups = entries.map(e => e.groupId);
+function similarityFields(index, relaxed) {
+  const entries = [1, 2].includes(index?.version) ? index.entries || [] : [];
+  const keys = entries.map(e => e.sha256+':'+e.assetId), groups = entries.map(e => relaxed ? e.relaxedGroupId || e.groupId : e.groupId);
   const position = { $indexOfArray: [{ $literal: keys }, { $concat: ['$_id', ':', '$assetId'] }] };
   return { _indexed: { $gte: [position, 0] },
     _group: { $cond: [{ $gte: [position, 0] }, { $arrayElemAt: [{ $literal: groups }, position] }, { $concat: ['single:', '$_id'] }] } };
 }
-function createPhotoLibraryBrowse({ config, control, cards = Cards, decisions = Decisions, similarity = Similarity } = {}) {
+function createPhotoLibraryBrowse({ config, control, cards = Cards, decisions = Decisions, similarity = Similarity, excludedContent = loadExcludedGalleryContent, hiddenGroups = async () => [] } = {}) {
   return async function browse(input) {
     const q = query(input), fixed = config(), state = await control.status();
     const empty = { total: 0, suggested: 0, frame: 0, review: 0, reviewed: 0, privacy: 0 };
@@ -57,22 +59,37 @@ function createPhotoLibraryBrowse({ config, control, cards = Cards, decisions = 
       results: [], total: 0, offset: q.offset, limit: q.limit };
     const base = { libraryId: fixed.libraryId, 'metadata.type': 'IMAGE', 'analysis.state': 'completed',
       'analysis.card.proposal.description': { $type: 'string' } };
+    const excluded = excludedContent();
+    // Retain explicit frame membership and unfinished choices, but do not
+    // surface these imports in general browsing, review or recommendations.
+    const groups = await hiddenGroups(fixed.libraryId);
+    const relevant = { ...(excluded.length ? { _id: { $nin: excluded } } : {}),
+      ...(groups.length ? { 'projection.relativePath': { $nin: groupPatterns(groups) } } : {}) };
+    const visible = { $and: [
+      excluded.length ? { $not: [{ $in: ['$_id', { $literal: excluded }] }] } : true,
+      groups.length ? { $not: [{ $in: [{ $arrayElemAt: [{ $split: [{ $ifNull: ['$projection.relativePath', ''] }, '/'] }, 1] }, { $literal: groups }] }] } : true,
+    ] };
+    const sourceMatch = q.filter === 'frame' ? {} : relevant;
     const index = await similarity.findById(fixed.libraryId).lean();
-    const grouped = q.similarity === 'grouped' && !q.group;
+    const relaxedAvailable = index?.version === 2;
+    const relaxed = q.similarity === 'relaxed' && relaxedAvailable;
+    const grouped = q.similarity !== 'all' && !q.group;
     const grouping = grouped ? [{ $group: { _id: '$_group', representative: { $first: '$$ROOT' }, size: { $sum: 1 } } },
       { $replaceWith: { $mergeObjects: ['$representative', { _nearSize: '$size' }] } }] : [];
     const [result] = await cards.aggregate([
       { $match: base },
       { $project: { ...fields, createdAt: 1 } },
-      { $addFields: { _suggestion: suggestions.reason, ...similarityFields(index) } },
+      { $addFields: { _suggestion: suggestions.reason, _visible: visible, ...similarityFields(index, relaxed) } },
       { $facet: {
-        summary: [{ $group: { _id: null, total: { $sum: 1 },
-          suggested: countIf({ $eq: ['$_suggestion', 'suggested'] }), indexed: countIf('$_indexed'),
-          frame: countIf(selected), reviewed: countIf(approved), review: countIf({ $not: [approved] }),
-          privacy: countIf({ $eq: ['$analysis.card.proposal.privacyReview', true] }) } }],
-        count: [{ $match: q.match }, ...(grouped ? [{ $group: { _id: '$_group' } }] : []), { $count: 'total' }],
-        images: [{ $match: q.match }, { $count: 'total' }],
-        results: [{ $match: q.match }, { $addFields: {
+        summary: [{ $group: { _id: null, total: countIf('$_visible'),
+          suggested: countIf({ $and: ['$_visible', { $eq: ['$_suggestion', 'suggested'] }] }),
+          indexed: countIf({ $and: ['$_visible', '$_indexed'] }),
+          frame: countIf(selected), reviewed: countIf({ $and: ['$_visible', approved] }),
+          review: countIf({ $and: ['$_visible', { $not: [approved] }] }),
+          privacy: countIf({ $and: ['$_visible', { $eq: ['$analysis.card.proposal.privacyReview', true] }] }) } }],
+        count: [{ $match: { ...q.match, ...sourceMatch } }, ...(grouped ? [{ $group: { _id: '$_group' } }] : []), { $count: 'total' }],
+        images: [{ $match: { ...q.match, ...sourceMatch } }, { $count: 'total' }],
+        results: [{ $match: { ...q.match, ...sourceMatch } }, { $addFields: {
           _analysisDate: { $ifNull: ['$analysis.card.provenance.createdAt', { $dateToString: { date: '$createdAt', onNull: '' } }] },
           _quality: { $switch: { branches: ['bonne', 'moyenne', 'faible'].map((value, index) =>
             ({ case: { $eq: ['$analysis.card.proposal.quality', value] }, then: index })), default: 3 } },
@@ -97,7 +114,7 @@ function createPhotoLibraryBrowse({ config, control, cards = Cards, decisions = 
     });
     const { _id, indexed = 0, ...summary } = result.summary[0] || empty;
     return { configured: true, frameEnabled: Boolean(fixed.frameAlbumId), control: state, summary,
-      similarity: { mode: grouped ? 'grouped' : 'all', indexed, total: summary.total, observedAt: index?.observedAt || null,
+      similarity: { mode: grouped ? 'grouped' : 'all', relaxedAvailable, relaxed, indexed, total: summary.total, observedAt: index?.observedAt || null,
         images: result.images[0]?.total || 0, group: q.group },
       results, total: result.count[0]?.total || 0, offset: q.offset, limit: q.limit };
   };

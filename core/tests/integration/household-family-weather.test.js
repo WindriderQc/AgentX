@@ -8,7 +8,7 @@ jest.mock('../../src/extensions/trustedRuntimeServices', () => {
   const actual = jest.requireActual('../../src/extensions/trustedRuntimeServices');
   const execute = jest.fn(async () => ({ ok: true, body: { response: 'Réponse synthétique.' } }));
   return { ...actual, executeForTest: execute,
-    createTrustedRuntimeServices: (...args) => ({ ...actual.createTrustedRuntimeServices(...args), inference: { execute } }) };
+    createTrustedRuntimeServices: (...args) => ({ ...actual.createTrustedRuntimeServices(...args), inference: require('../fixtures/local-model-offer.cjs').localInference(execute) }) };
 });
 
 const request = require('supertest');
@@ -127,7 +127,7 @@ test.each(['false', 'true'])('the local Family route answers covered weather req
       expect(events.find(row => row.type === 'done').data.reply.text).toContain('14 degrés');
       expect(executeForTest.mock.calls).toHaveLength(before + 1);
       const body = executeForTest.mock.calls.at(-1)[0];
-      expect(body.tools.map(tool => tool.function.name).sort()).toEqual(['family_kitchen_timer', 'iss_passes', 'network_devices']);
+      expect(body.tools.map(tool => tool.function.name).sort()).toEqual(['family_kitchen_timer', 'family_open_view', 'iss_passes', 'network_devices']);
       expect(body.messages[0].content).not.toMatch(/use web_search/i);
       expect(body.messages.at(-1).content).toContain('"temperatureC":14');
       expect(body.messages.at(-1).content).toContain('Answer this request directly');
@@ -137,12 +137,12 @@ test.each(['false', 'true'])('the local Family route answers covered weather req
       { observedAt: new Date(Date.now() - 4 * 3600000).toISOString(), fetchedAt, temperatureC: 14, condition: 'Nuageux' }]) {
       jest.spyOn(ambient, 'weather').mockResolvedValueOnce(reading);
       await voiceTurn(sessionId, 'Quelle météo fait-il dehors ?');
-      expect(executeForTest.mock.calls.at(-1)[0].tools.map(tool => tool.function.name).sort()).toEqual([...grants, 'family_kitchen_timer'].sort());
+      expect(executeForTest.mock.calls.at(-1)[0].tools.map(tool => tool.function.name).sort()).toEqual([...grants, 'family_kitchen_timer', 'family_open_view'].sort());
     }
     for (const text of ['Cherche la météo sur le web.', 'Quelle météo fait-il à Lyon ?', 'Quelle est la météo demain ?',
       'Donne-moi la météo et le prochain passage de la station spatiale.']) {
       await voiceTurn(sessionId, text);
-      expect(executeForTest.mock.calls.at(-1)[0].tools.map(tool => tool.function.name).sort()).toEqual([...grants, 'family_kitchen_timer'].sort());
+      expect(executeForTest.mock.calls.at(-1)[0].tools.map(tool => tool.function.name).sort()).toEqual([...grants, 'family_kitchen_timer', 'family_open_view'].sort());
     }
   } finally {
     if (previousFilter === undefined) delete process.env.HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY;
@@ -208,14 +208,27 @@ test('selecting a prepared Family weather excerpt supplies facts for a paraphras
         privateFixture: 'excluded-from-bulletin'
       } } };
     });
-    const grantNames = () => executeForTest.mock.calls.at(-1)[0].tools.map(tool => tool.function.name);
+    const history = [];
     for (const question of ['Je prends mon imperméable pour la sortie ?', 'Et demain ?', 'Explique-moi les marées.']) {
       const prompt = await voiceTurn(sessionId, question);
+      const { messages, tools } = executeForTest.mock.calls.at(-1)[0];
+      const [instructions, bulletin] = messages;
+      expect(instructions.role).toBe('system');
+      expect(bulletin.role).toBe('user');
+      expect(bulletin.content).toContain('Core reference for the latest request only');
+      expect(bulletin.content).toContain('"temperatureC":0');
+      expect(bulletin.content).toContain('"short":"Pluie intermittente"');
+      expect(messages.slice(2, -1)).toEqual(history);
+      expect(messages.at(-1)).toEqual({ role: 'user', content: prompt });
       expect(prompt).toContain(question);
-      expect(prompt).toContain('"temperatureC":0');
-      expect(prompt).toContain('"short":"Pluie intermittente"');
-      expect(prompt).not.toMatch(/excluded-from-bulletin|Answer this request directly|did not look up weather/);
-      expect(grantNames()).toEqual(expect.arrayContaining(['source_read', 'web_search']));
+      for (const message of [instructions, ...messages.slice(2)]) {
+        expect(message.content).not.toMatch(/"temperatureC":0|Pluie intermittente/);
+      }
+      for (const message of messages) {
+        expect(message.content).not.toMatch(/excluded-from-bulletin|Answer this request directly|did not look up weather/);
+      }
+      expect(tools.map(tool => tool.function.name)).toEqual(expect.arrayContaining(['source_read', 'web_search']));
+      history.push({ role: 'user', content: question }, { role: 'assistant', content: 'Réponse synthétique.' });
     }
     expect(fetchData.mock.calls.slice(dataReads).filter(([path]) => path === '/api/v1/livedata/ec-weather')).toHaveLength(1);
     expect(liveRead).not.toHaveBeenCalled();

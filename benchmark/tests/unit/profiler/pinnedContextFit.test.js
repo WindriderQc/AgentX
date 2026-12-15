@@ -114,6 +114,13 @@ test('concurrent manual starts run once and persist the observation before nativ
   await fit.start(input); expect(ollama.generate).toHaveBeenCalledTimes(1);
   expect(contexts.findContextProfile).toHaveBeenCalledTimes(1); // Historical evidence is read only.
 });
+test('freezes and sends the speculative length of a targeted pin', async () => {
+  prefs.loadHostPreference.mockResolvedValue({ pinnedModels: [{ ...PINS[0], draftNumPredict: 0 }] });
+  const { receipt, input } = await prepare();
+  await fit.start(input);
+  expect(await settled(receipt.id)).toMatchObject({ state: 'completed', pins: [{ ...PINS[0], draftNumPredict: 0 }] });
+  expect(ollama.generate.mock.calls[0][1].options).toMatchObject({ draft_num_predict: 0 });
+});
 test('same id cannot name another host/pin or dispatch', async () => {
   const { receipt, input } = await prepare();
   await expect(fit.request({ requestId: receipt.id, hostId: 'other' })).rejects.toThrow('another intent');

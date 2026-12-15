@@ -255,7 +255,28 @@
 
   function focusComposer() {
     setCollapsed(true);
+    root.closest('.chat-routing-lab')?.removeAttribute('open');
     elements.messageInput?.focus();
+  }
+
+  // The open lab covers the conversation, so Escape and a click outside put it away.
+  function bindRoutingLabDismissal(routingLab) {
+    if (!routingLab) return;
+    const close = (restoreFocus) => {
+      if (!routingLab.open) return;
+      routingLab.open = false;
+      if (restoreFocus) routingLab.querySelector('summary')?.focus({ preventScroll: true });
+    };
+    routingLab.addEventListener('keydown', (event) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      event.stopPropagation();
+      close(true);
+    });
+    document.addEventListener('pointerdown', (event) => {
+      if (!routingLab.open || routingLab.contains(event.target)) return;
+      if (event.target.closest?.('.config-drawer, .config-drawer-backdrop, dialog, .cockpit-guide, [role="dialog"], [role="tooltip"]')) return;
+      close(false);
+    });
   }
 
   function observeRouteState() {
@@ -279,6 +300,8 @@
     if (routingLab && window.matchMedia(COMPACT_DISCLOSURE_QUERY).matches) {
       routingLab.removeAttribute('open');
     }
+
+    bindRoutingLabDismissal(routingLab);
 
     let collapsed = false;
     try { collapsed = window.localStorage.getItem(COLLAPSE_KEY) === '1'; } catch { /* storage is optional */ }

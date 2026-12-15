@@ -7,7 +7,7 @@ const assert = require('node:assert/strict');
 class FakeElement {
   constructor(tag) {
     this.tagName = tag; this.dataset = {}; this.attributes = {}; this.children = []; this.listeners = {};
-    this.parent = null; this.style = { setProperty() {} }; this.innerHTML = '';
+    this.parent = null; this.style = { setProperty: (key, value) => { this.style[key] = value; } }; this.innerHTML = '';
     this.classList = { toggle() {}, remove() {} };
     this.parts = {};
   }
@@ -92,5 +92,24 @@ test('a face error still falls back to the orb', async t => {
     assert.equal(await handle.ready, 'orb');
     assert.equal(face.parent, null, 'a broken face is removed');
     assert.equal(container.dataset.renderer, 'orb');
+  } finally { handle.dispose(); delete globalThis.customElements; delete globalThis.AvatarDock; }
+});
+
+test('a late face cannot replace the selected cloud and the return restores the default tint', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+  const { dock, doc, created } = setup();
+  const handle = dock.mount({ space: 'personal', documentRef: doc });
+  try {
+    await Promise.resolve();
+    const face = created.find(element => element.tagName === 'llmx-face');
+    const container = created.find(element => element.className === 'avatar-dock');
+    handle.setVisual({ style: 'cloud', color: '#9060ea' });
+    assert.equal(await handle.ready, 'cloud');
+    face.dispatch('llmx-face-ready');
+    assert.equal(container.dataset.renderer, 'cloud');
+    assert.equal(container.style['--avatar-tint'], '#9060ea');
+    handle.setVisual(null);
+    assert.equal(container.dataset.renderer, 'face');
+    assert.equal(face.attributes.tint, '#52cfc5');
   } finally { handle.dispose(); delete globalThis.customElements; delete globalThis.AvatarDock; }
 });

@@ -3,6 +3,8 @@
   'use strict';
   const STATUSES = Object.freeze(['queued', 'in_progress', 'review', 'blocked', 'done']);
   const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
+  const FAMILY_FRAME_IDS = Object.freeze(['ecosystem', 'earth', 'iss', 'math-lab']);
+  const FAMILY_PAGE_IDS = Object.freeze([...FAMILY_FRAME_IDS, 'kids-tasks']);
   const fallback = [{ id: 'pipeline', label: 'Pipeline', href: '/pipeline', mode: 'frame' }];
   // Public tokens map to fixed page-owned anchors, never caller-supplied selectors.
   const SECTIONS = Object.freeze(Object.assign(Object.create(null), {
@@ -104,7 +106,7 @@
     return Object.freeze({ PAGES, STATUSES, parse, canonical, url, label, mode, keepsConversation, entries: Object.freeze(Object.values(PAGES)) });
   }
   let current = createCatalog();
-  const api = Object.freeze({ STATUSES, SECTIONS, SHOW_SCENES, ECOSYSTEM_SCENES, diskxPlay, ecosystemPlay, createCatalog, destination, canonical,
+  const api = Object.freeze({ FAMILY_FRAME_IDS, FAMILY_PAGE_IDS, STATUSES, SECTIONS, SHOW_SCENES, ECOSYSTEM_SCENES, diskxPlay, ecosystemPlay, createCatalog, destination, canonical,
     configure(entries) { current = createCatalog(entries); },
     get PAGES() { return current.PAGES; }, get entries() { return current.entries; },
     parse: body => current.parse(body), url: (target, options) => current.url(target, options),

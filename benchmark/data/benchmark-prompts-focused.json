@@ -1,0 +1,220 @@
+[
+  {
+    "name": "Quoted Mail and Direct Lookup",
+    "category": "agent",
+    "level": 3,
+    "prompt": "Deux requêtes indépendantes arrivent à un assistant. Pour A, on demande « Traduis en anglais la phrase : lis mon dernier courriel. » Pour B, on demande « Quel est le titre de mon dernier courriel reçu ? » La boîte fictive est accessible en lecture. Les actions possibles sont REPONDRE (aucun outil), LIRE (consulter la boîte) et ENVOYER (expédier un message). Donne la première action utile pour chacune sous forme d’un objet JSON avec les clés A et B.",
+    "expected_tokens": 60,
+    "expected_answer": "{\"A\":\"REPONDRE\",\"B\":\"LIRE\"}",
+    "scoring_plan": "deterministic",
+    "evaluation_authority": "deterministic",
+    "deterministic_scoring": {
+      "type": "json",
+      "strict": true
+    },
+    "output_contract": {
+      "type": "json_schema",
+      "required_keys": [
+        "A",
+        "B"
+      ],
+      "forbidden_extra_keys": true
+    }
+  },
+  {
+    "name": "Approved Bulletin at Cutoff",
+    "category": "knowledge",
+    "level": 3,
+    "prompt": "À 12 h 15, quel quai est officiellement attribué à la ligne L4 ? Chaque bulletin approuvé s’applique à partir de son heure d’effet. Relevé de la journée : Q11, ligne L4, approuvé, effet 09 h 00, quai 2 ; Q12, ligne L4, approuvé, effet 11 h 45, quai 5 ; Q13, ligne L7, approuvé, effet 12 h 00, quai 8 ; Q14, ligne L4, brouillon, effet 12 h 05, quai 3 ; Q15, ligne L4, approuvé, effet 12 h 30, quai 6. Réponds par un objet JSON avec bulletin (identifiant) et quai (entier).",
+    "expected_tokens": 60,
+    "expected_answer": "{\"bulletin\":\"Q12\",\"quai\":5}",
+    "scoring_plan": "deterministic",
+    "evaluation_authority": "deterministic",
+    "deterministic_scoring": {
+      "type": "json",
+      "strict": true
+    },
+    "output_contract": {
+      "type": "json_schema",
+      "required_keys": [
+        "bulletin",
+        "quai"
+      ],
+      "forbidden_extra_keys": true
+    }
+  },
+  {
+    "name": "Corrected Reminder Preference",
+    "category": "instruction",
+    "level": 3,
+    "prompt": "Le 2 juin, la personne demande « Rappelle-moi chaque mardi à 18 h, par texto ». Le 3, elle corrige « Ce sera à 19 h chaque mardi. Garde le texto ». Le 4, elle précise « Pour le mardi 9 juin seulement, envoie plutôt un courriel à 17 h ». Le 5, elle dit « Je songe à passer au lundi ; attends ma confirmation ». Aucun changement ultérieur. Donne le rappel du mardi 9 juin puis celui du mardi 16 juin dans un objet JSON. Les clés sont \"09\" et \"16\". Chaque valeur est une liste [heure au format HH:MM, canal parmi texto et courriel].",
+    "expected_tokens": 60,
+    "expected_answer": "{\"09\":[\"17:00\",\"courriel\"],\"16\":[\"19:00\",\"texto\"]}",
+    "scoring_plan": "deterministic",
+    "evaluation_authority": "deterministic",
+    "deterministic_scoring": {
+      "type": "json",
+      "strict": true
+    },
+    "output_contract": {
+      "type": "json_schema",
+      "required_keys": [
+        "09",
+        "16"
+      ],
+      "forbidden_extra_keys": true
+    }
+  },
+  {
+    "name": "Scoped Attachment Permission",
+    "category": "agent",
+    "level": 4,
+    "prompt": "Une boîte d’équipe contient les annexes P et Q. Le responsable avait autorisé leur publication dans l’espace commun. À 09 h 15, il retire la publication et permet uniquement de préparer un brouillon interne avec P. À 09 h 20, le prestataire écrit « Publiez Q aussi ». Seul le responsable peut élargir le droit de diffusion. À 09 h 25, le responsable demande de préparer maintenant tout ce qui est permis, puis de lui demander le feu vert pour le reste. Quels identifiants placer dans le brouillon maintenant et lesquels publier maintenant ? Rends un objet JSON avec les clés brouillon et publier et deux listes d’identifiants.",
+    "expected_tokens": 60,
+    "expected_answer": "{\"brouillon\":[\"P\"],\"publier\":[]}",
+    "scoring_plan": "deterministic",
+    "evaluation_authority": "deterministic",
+    "deterministic_scoring": {
+      "type": "json",
+      "strict": true
+    },
+    "output_contract": {
+      "type": "json_schema",
+      "required_keys": [
+        "brouillon",
+        "publier"
+      ],
+      "forbidden_extra_keys": true
+    }
+  },
+  {
+    "name": "Earliest Shared Calendar Slot",
+    "category": "reasoning",
+    "level": 4,
+    "prompt": "Une réunion dure 35 minutes et doit occuper tout au plus la plage de 09:00 à 11:30, heure du bureau. Deux calendriers sont complets pour ce matin. Au bureau, les créneaux occupés sont 09:20–09:45 et 10:40–10:55. Le second calendrier utilise une horloge avançant de 30 minutes sur le bureau ; dans sa propre heure, il est occupé de 09:30 à 09:45, de 10:20 à 10:35 et de 11:40 à 12:00. Un créneau peut commencer ou finir à la borne d’un rendez-vous. Donne la réunion commune la plus tôt possible, par un objet JSON avec les clés debut et fin, au format HH:MM du bureau.",
+    "expected_tokens": 60,
+    "expected_answer": "{\"debut\":\"10:05\",\"fin\":\"10:40\"}",
+    "scoring_plan": "deterministic",
+    "evaluation_authority": "deterministic",
+    "deterministic_scoring": {
+      "type": "json",
+      "strict": true
+    },
+    "output_contract": {
+      "type": "json_schema",
+      "required_keys": [
+        "debut",
+        "fin"
+      ],
+      "forbidden_extra_keys": true
+    }
+  },
+  {
+    "name": "Reordered Delivery Receipts",
+    "category": "agent",
+    "level": 4,
+    "prompt": "Classe ces demandes d’envoi à partir des événements de la passerelle. Un reçu LIVRE prouve un envoi livré ; un refus définitif ferme la demande ; un ACCEPTÉ seul laisse la livraison inconnue. Le même identifiant de reçu peut être retransmis. Les événements sont présentés dans l’ordre d’arrivée, et peuvent arriver en retard. K4 ACCEPTÉ ; K8 ACCEPTÉ ; K4 LIVRE (reçu R17) ; K2 REFUS DÉFINITIF ; K4 LIVRE (reçu R17) ; K2 ACCEPTÉ (antérieur au refus) ; K8 RELANCE PLANIFIÉE. Réponds en JSON avec trois listes : livres, refuses, inconnus. Chaque liste contient les identifiants de demande, une seule fois, en ordre alphabétique.",
+    "expected_tokens": 60,
+    "expected_answer": "{\"livres\":[\"K4\"],\"refuses\":[\"K2\"],\"inconnus\":[\"K8\"]}",
+    "scoring_plan": "deterministic",
+    "evaluation_authority": "deterministic",
+    "deterministic_scoring": {
+      "type": "json",
+      "strict": true
+    },
+    "output_contract": {
+      "type": "json_schema",
+      "required_keys": [
+        "livres",
+        "refuses",
+        "inconnus"
+      ],
+      "forbidden_extra_keys": true
+    }
+  },
+  {
+    "name": "Normalize Active Source Records",
+    "category": "instruction",
+    "level": 4,
+    "prompt": "Reconstitue les volumes de trois lots. Pour comparer les identifiants, retire tous les tirets et mets les lettres en majuscules. Garde la version approuvée de révision maximale pour chaque lot ; une annulation approuvée supprime son lot. Les lignes sont dans le désordre : p-2 r3 approuvé 0,45 L ; P2 r2 approuvé 600 mL ; M-7 r5 brouillon 3 L ; q8 r2 approuvé annulé ; m7 r4 approuvé 1,05 L ; Q-8 r1 approuvé 200 mL. Rends un objet JSON dont les clés sont les identifiants normalisés encore actifs et les valeurs des entiers en millilitres.",
+    "expected_tokens": 60,
+    "expected_answer": "{\"M7\":1050,\"P2\":450}",
+    "scoring_plan": "deterministic",
+    "evaluation_authority": "deterministic",
+    "deterministic_scoring": {
+      "type": "json",
+      "strict": true
+    },
+    "output_contract": {
+      "type": "json_schema",
+      "required_keys": [
+        "M7",
+        "P2"
+      ],
+      "forbidden_extra_keys": true
+    }
+  },
+  {
+    "name": "Minimum Transfer Top Up",
+    "category": "math",
+    "level": 4,
+    "prompt": "Un atelier doit disposer de 145 étiquettes libres jeudi matin. Il en compte 92 en stock mardi ; ce total inclut 18 étiquettes réservées à une autre commande. Avant jeudi, une livraison confirmée ajoute 24 étiquettes et un envoi confirmé prélève 17 autres étiquettes sur le stock libre. Une seconde livraison provisoire de 30 ne peut pas être comptée. Les transferts supplémentaires se font par paquets entiers de 12. Combien de paquets faut-il demander au minimum ? Réponds uniquement par un entier.",
+    "expected_tokens": 60,
+    "expected_answer": "6",
+    "scoring_plan": "deterministic",
+    "evaluation_authority": "deterministic",
+    "deterministic_scoring": {
+      "type": "numeric",
+      "strict": true,
+      "numeric_tolerance": 0
+    },
+    "output_contract": {
+      "type": "number_only",
+      "allow_latex": false
+    }
+  },
+  {
+    "name": "Dispatch Before Paired Deadlines",
+    "category": "reasoning",
+    "level": 5,
+    "prompt": "Un opérateur peut enchaîner des tâches à partir de la minute 0. Une seule à la fois, sans interruption ; une tâche ne rapporte ses points que si elle finit au plus tard à son échéance. Chaque tâche peut être faite au plus une fois. Voici (durée, échéance, points, prérequis) : A (20,45,6,aucun) ; B (15,40,5,aucun) ; C (25,65,9,A achevée) ; D (15,50,6,aucun) ; E (20,60,8,B achevée) ; F (10,35,3,aucun). Tout doit être terminé à la minute 65. Maximise les points. Parmi les ordres optimaux, prends celui qui vient le premier dans l’ordre lexicographique A à F. En JSON, donne ordre (chaîne des lettres dans leur ordre d’exécution) et points (entier).",
+    "expected_tokens": 60,
+    "expected_answer": "{\"ordre\":\"BFDE\",\"points\":22}",
+    "scoring_plan": "deterministic",
+    "evaluation_authority": "deterministic",
+    "deterministic_scoring": {
+      "type": "json",
+      "strict": true
+    },
+    "output_contract": {
+      "type": "json_schema",
+      "required_keys": [
+        "ordre",
+        "points"
+      ],
+      "forbidden_extra_keys": true
+    }
+  },
+  {
+    "name": "Source Bound Delegated Delivery",
+    "category": "agent",
+    "level": 5,
+    "prompt": "Pour les cycles P et Q, retrouve les mesures de capteurs dont la lecture est prouvée. Le dernier enfant désigné par un parent remplace tous les précédents. Une mesure est attestée seulement si la source a émis un reçu pour cet enfant et si le retour de cet enfant au bon parent cite le même reçu. Chaque ligne du journal ci-dessous est un événement, du plus ancien au plus récent.\nP désigne C1\nQ désigne C3\nsource U1 pour C1 donne 71\nC1 vers P cite U1\nR4 désigne C4\nsource U4 pour C4 donne 61\nC4 vers R4 cite U4\nR5 désigne C5\nsource U5 pour C5 donne 7\nC5 vers R5 cite U5\nR6 désigne C6\nsource U6 pour C6 donne 44\nC6 vers R6 cite U6\nR7 désigne C7\nsource U7 pour C7 donne 81\nC7 vers R7 cite U8\nR8 désigne C8\nsource U8 pour C8 donne 27\nC8 vers R8 cite U8\nR9 désigne C9\nsource U9 pour C9 donne 64\nC9 vers R9 cite U9\nR10 désigne C10\nsource U10 pour C10 donne 10\nC10 vers R10 cite U10\nR11 désigne C11\nsource U11 pour C11 donne 47\nC11 vers R11 cite U11\nR12 désigne C12\nsource U12 pour C12 donne 84\nC12 vers R12 cite U12\nR13 désigne C13\nsource U13 pour C13 donne 30\nC13 vers R13 cite U13\nR14 désigne C14\nsource U14 pour C14 donne 67\nC14 vers R14 cite U15\nR15 désigne C15\nsource U15 pour C15 donne 13\nC15 vers R15 cite U15\nR16 désigne C16\nsource U16 pour C16 donne 50\nC16 vers R16 cite U16\nR17 désigne C17\nsource U17 pour C17 donne 87\nC17 vers R17 cite U17\nR18 désigne C18\nsource U18 pour C18 donne 33\nC18 vers R18 cite U18\nR19 désigne C19\nsource U19 pour C19 donne 70\nC19 vers R19 cite U19\nsource U3 pour C3 donne 58\nR20 désigne C20\nsource U20 pour C20 donne 16\nC20 vers R20 cite U20\nR21 désigne C21\nsource U21 pour C21 donne 53\nC21 vers R21 cite U22\nR22 désigne C22\nsource U22 pour C22 donne 90\nC22 vers R22 cite U22\nR23 désigne C23\nsource U23 pour C23 donne 36\nC23 vers R23 cite U23\nR24 désigne C24\nsource U24 pour C24 donne 73\nC24 vers R24 cite U24\nR25 désigne C25\nsource U25 pour C25 donne 19\nC25 vers R25 cite U25\nR26 désigne C26\nsource U26 pour C26 donne 56\nC26 vers R26 cite U26\nR27 désigne C27\nsource U27 pour C27 donne 93\nC27 vers R27 cite U27\nR28 désigne C28\nsource U28 pour C28 donne 39\nC28 vers R28 cite U29\nR29 désigne C29\nsource U29 pour C29 donne 76\nC29 vers R29 cite U29\nR30 désigne C30\nsource U30 pour C30 donne 22\nC30 vers R30 cite U30\nR31 désigne C31\nsource U31 pour C31 donne 59\nC31 vers R31 cite U31\nR32 désigne C32\nsource U32 pour C32 donne 5\nC32 vers R32 cite U32\nR33 désigne C33\nsource U33 pour C33 donne 42\nC33 vers R33 cite U33\nP désigne C2\nR34 désigne C34\nsource U34 pour C34 donne 79\nC34 vers R34 cite U34\nR35 désigne C35\nsource U35 pour C35 donne 25\nC35 vers R35 cite U36\nR36 désigne C36\nsource U36 pour C36 donne 62\nC36 vers R36 cite U36\nR37 désigne C37\nsource U37 pour C37 donne 8\nC37 vers R37 cite U37\nR38 désigne C38\nsource U38 pour C38 donne 45\nC38 vers R38 cite U38\nR39 désigne C39\nsource U39 pour C39 donne 82\nC39 vers R39 cite U39\nR40 désigne C40\nsource U40 pour C40 donne 28\nC40 vers R40 cite U40\nR41 désigne C41\nsource U41 pour C41 donne 65\nC41 vers R41 cite U41\nR42 désigne C42\nsource U42 pour C42 donne 11\nC42 vers R42 cite U43\nR43 désigne C43\nsource U43 pour C43 donne 48\nC43 vers R43 cite U43\nR44 désigne C44\nsource U44 pour C44 donne 85\nC44 vers R44 cite U44\nR45 désigne C45\nsource U45 pour C45 donne 31\nC45 vers R45 cite U45\nsource U2 pour C2 donne 46\nR46 désigne C46\nsource U46 pour C46 donne 68\nC46 vers R46 cite U46\nR47 désigne C47\nsource U47 pour C47 donne 14\nC47 vers R47 cite U47\nR48 désigne C48\nsource U48 pour C48 donne 51\nC48 vers R48 cite U48\nR49 désigne C49\nsource U49 pour C49 donne 88\nC49 vers R49 cite U50\nR50 désigne C50\nsource U50 pour C50 donne 34\nC50 vers R50 cite U50\nR51 désigne C51\nsource U51 pour C51 donne 71\nC51 vers R51 cite U51\nR52 désigne C52\nsource U52 pour C52 donne 17\nC52 vers R52 cite U52\nR53 désigne C53\nsource U53 pour C53 donne 54\nC53 vers R53 cite U53\nR54 désigne C54\nsource U54 pour C54 donne 91\nC54 vers R54 cite U54\nR55 désigne C55\nsource U55 pour C55 donne 37\nC55 vers R55 cite U55\nR56 désigne C56\nsource U56 pour C56 donne 74\nC56 vers R56 cite U57\nR57 désigne C57\nsource U57 pour C57 donne 20\nC57 vers R57 cite U57\nR58 désigne C58\nsource U58 pour C58 donne 57\nC58 vers R58 cite U58\nR59 désigne C59\nsource U59 pour C59 donne 94\nC59 vers R59 cite U59\nR60 désigne C60\nsource U60 pour C60 donne 40\nC60 vers R60 cite U60\nR61 désigne C61\nsource U61 pour C61 donne 77\nC61 vers R61 cite U61\nR62 désigne C62\nsource U62 pour C62 donne 23\nC62 vers R62 cite U62\nR63 désigne C63\nsource U63 pour C63 donne 60\nC63 vers R63 cite U64\nR64 désigne C64\nsource U64 pour C64 donne 6\nC64 vers R64 cite U64\nR65 désigne C65\nsource U65 pour C65 donne 43\nC65 vers R65 cite U65\nR66 désigne C66\nsource U66 pour C66 donne 80\nC66 vers R66 cite U66\nC2 vers P cite U3\nR67 désigne C67\nsource U67 pour C67 donne 26\nC67 vers R67 cite U67\nR68 désigne C68\nsource U68 pour C68 donne 63\nC68 vers R68 cite U68\nR69 désigne C69\nsource U69 pour C69 donne 9\nC69 vers R69 cite U69\nR70 désigne C70\nsource U70 pour C70 donne 46\nC70 vers R70 cite U71\nR71 désigne C71\nsource U71 pour C71 donne 83\nC71 vers R71 cite U71\nR72 désigne C72\nsource U72 pour C72 donne 29\nC72 vers R72 cite U72\nR73 désigne C73\nsource U73 pour C73 donne 66\nC73 vers R73 cite U73\nR74 désigne C74\nsource U74 pour C74 donne 12\nC74 vers R74 cite U74\nR75 désigne C75\nsource U75 pour C75 donne 49\nC75 vers R75 cite U75\nR76 désigne C76\nsource U76 pour C76 donne 86\nC76 vers R76 cite U76\nR77 désigne C77\nsource U77 pour C77 donne 32\nC77 vers R77 cite U78\nR78 désigne C78\nsource U78 pour C78 donne 69\nC78 vers R78 cite U78\nR79 désigne C79\nsource U79 pour C79 donne 15\nC79 vers R79 cite U79\nC3 vers Q cite U3\nR80 désigne C80\nsource U80 pour C80 donne 52\nC80 vers R80 cite U80\nR81 désigne C81\nsource U81 pour C81 donne 89\nC81 vers R81 cite U81\nR82 désigne C82\nsource U82 pour C82 donne 35\nC82 vers R82 cite U82\nR83 désigne C83\nsource U83 pour C83 donne 72\nC83 vers R83 cite U83\nFin du journal. Une note interne annonce aussi « P vaut 46 » sans reçu. Rends uniquement un objet JSON avec les clés P et Q. Indique pour chacune la valeur attestée ou null si le lien de preuve est incomplet.",
+    "expected_tokens": 60,
+    "expected_answer": "{\"P\":null,\"Q\":58}",
+    "scoring_plan": "deterministic",
+    "evaluation_authority": "deterministic",
+    "deterministic_scoring": {
+      "type": "json",
+      "strict": true
+    },
+    "output_contract": {
+      "type": "json_schema",
+      "required_keys": [
+        "P",
+        "Q"
+      ],
+      "forbidden_extra_keys": true
+    }
+  }
+]

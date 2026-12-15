@@ -28,7 +28,8 @@ class Job:
     cancelled: threading.Event = field(default_factory=threading.Event)
 
 
-FADE_SAMPLES = 1920      # 40 ms at 48 kHz
+ENDING_LOOKBACK = 1920   # 40 ms at 48 kHz, including any final silence
+CLICK_FADE = 240         # 5 ms at 48 kHz
 TAIL_SILENCE = 5760      # 120 ms at 48 kHz
 LEAD_SILENCE = 3840      # 80 ms at 48 kHz, like Kokoro's pad: players start late on a fresh output
 REFERENCE_RATE = 48000   # the durations above are counted at this rate
@@ -40,21 +41,23 @@ def at_rate(samples: int, rate: int) -> int:
 
 
 def soften_ending(audio: np.ndarray, rate: int = REFERENCE_RATE) -> np.ndarray:
-    """Fade the 40 ms before the last audible sample: a synthesis model can stop
-    mid-syllable at full level, and the chunk may already end with silence after the cut."""
+    """Soften a hard cut without treating quiet phonemes as trailing silence."""
     audio = audio.copy()
-    window = max(1, at_rate(240, rate))  # 5 ms envelope; low noise after the cut is not speech
-    usable = audio.size // window * window
-    if usable:
-        rms = np.sqrt(np.mean(audio[:usable].reshape(-1, window) ** 2, axis=1))
-        loud = np.flatnonzero(rms > max(0.005, 0.1 * float(rms.max())))
-        if not loud.size:
+    if not audio.size:
+        return audio
+    end = audio.size
+    # Generated padding can be exact silence or a quiet constant DC offset.
+    # A varying final consonant may be much quieter than the preceding vowel.
+    if abs(audio[-1]) <= 0.005:
+        signal = np.flatnonzero(audio != audio[-1])
+        if not signal.size:
             return audio
-        end = (int(loud[-1]) + 1) * window
-    else:
-        end = audio.size
-    size = min(at_rate(FADE_SAMPLES, rate), end)
-    audio[end - size:end] *= (0.5 + 0.5 * np.cos(np.linspace(0, np.pi, size))).astype(audio.dtype)
+        end = int(signal[-1]) + 1
+        if abs(audio[end - 1] - audio[-1]) <= 0.005:
+            return audio
+    size = min(max(1, at_rate(CLICK_FADE, rate)), end)
+    envelope = 0.5 + 0.5 * np.cos(np.linspace(0, np.pi, size)) if size > 1 else 0
+    audio[end - size:end] *= envelope
     audio[end:] = 0
     return audio
 
@@ -64,7 +67,9 @@ class Worker:
                  sample_rate: int = REFERENCE_RATE, model: str = "kyutai/pocket-tts", tag: str = "pocket", languages: tuple[str, ...] = ()):
         """``voice`` is the default id; ``voices`` maps every served id to its display name.
         ``sample_rate`` is the rate of the audio ``generate`` yields; ``model`` and ``tag``
-        name the engine in ``/health`` and in the log."""
+        name the engine in ``/health`` and in the log. ``generate(text, voice, language)``
+        yields one job's audio; ``language`` is the job's declared language code, or ``""``
+        when the worker declares no languages."""
         self.generate = generate
         self.voice = voice
         self.voices = voices or {voice: voice}
@@ -130,11 +135,11 @@ class Worker:
             # first syllable (a greeting is often the first audio of a session).
             if not emit(np.zeros(at_rate(LEAD_SILENCE, self.sample_rate), dtype="<f4")):
                 return
-            stream = self.generate(job.text, job.voice)
-            # Retain only the fade window, rather than a complete model chunk.
+            stream = self.generate(job.text, job.voice, job.language)
+            # Retain only the ending window, rather than a complete model chunk.
             # Most of the first generated chunk can reach playback immediately.
             pending = np.empty(0, dtype="<f4")
-            retain = max(1, at_rate(FADE_SAMPLES, self.sample_rate)) if self.soften_final else 0
+            retain = max(1, at_rate(ENDING_LOOKBACK, self.sample_rate)) if self.soften_final else 0
             while not job.cancelled.is_set():
                 try:
                     chunk = next(stream)

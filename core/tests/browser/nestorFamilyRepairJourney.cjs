@@ -16,6 +16,7 @@ fs.mkdirSync(output,{recursive:true});
 const personas=generatedPersonas().map(row=>snapshot({...row,_id:'synthetic-fixture',version:1})),sessions=new Map(),queue=[],errors=[],synthesis=[];
 const scenario = process.env.FAMILY_REPAIR_BROWSER_SCENARIO;
 const relay = scenario === 'relay-audio' ? require('./fixtures/familyRelayAudio.cjs')
+ : scenario === 'tidy-session' ? require('./fixtures/familyTidySession.cjs')
  : scenario === 'weather-wake' && require('./fixtures/familyWeatherWake.cjs');
 let server,browser,audioOpens=0,checkpoint=null,deliver;
 const completed=new Promise(resolve=>{deliver=resolve;});
@@ -35,6 +36,10 @@ async function journey(){
    return {ok:true,...value.checkpoint,mutedReload:true,finalState:state(),realDevicePermissions:0,liveModelCalls:0};
  }
  await listening();window.playEvents=[];
+ const wakeSwitch=document.getElementById('conversationWake');check(wakeSwitch.checked,'Family starts on wake standby');wakeSwitch.click();
+ await say('Hey, Nestor !');await wait(()=>window.playEvents.some(e=>e.kind==='speech'));await listening();
+ const wakeOnly=latest(await read());check(wakeOnly.modelCalls===0&&wakeOnly.turns.length===0,'Open-listening address is spoken locally');
+ wakeSwitch.click();window.playEvents=[];
  await say('Hey Nestor, fais le bruit du T-Rex.');await listening();
  let value=await settled(v=>last(v)?.voiceTimings?.clipOutcome==='completed');
  check(last(value).soundId==='trex','clip selected');check(last(value).replyText==='Écoute ce T-Rex !','model introduction');check(latest(value).modelCalls===2,'catalogue request and spoken response');
@@ -83,7 +88,7 @@ async function journey(){
  check(last(value).voiceTimings.stopReason==='playback_error','real output failure remains explicit');document.getElementById('conversationStart').click();await listening();
  window.holdNext='clip';const paused=say('Hey Nestor, fais le bruit du T-Rex.');await wait(()=>window.held?.kind==='clip');document.getElementById('conversationStart').click();await paused;
  check(state()==='paused','Pause closes the fake audio');value=await settled(v=>last(v)?.voiceTimings?.playbackOutcome==='user_paused');check(last(value).voiceTimings.stopReason==='user_pause','Pause is not a playback fault');
- const summary={repairLatencyMs,audioOpens:value.audioOpens,sessionCount:value.sessions.length,canonicalTurns:value.sessions.reduce((n,s)=>n+s.turns.length,0),modelBoundaryCalls:value.sessions.reduce((n,s)=>n+s.modelCalls,0),cases:['sound-only','compound','negated-sound','fragments','yes-no','Stop-next','echo','interrupt-before-clip','interrupt-during-clip','new-session','playback-error','Pause-clip','polite-sound','iss-direct','compound-page-canonical','tasks-readonly','French-time-projection','negated-page','home-control']};
+ const summary={repairLatencyMs,audioOpens:value.audioOpens,sessionCount:value.sessions.length,canonicalTurns:value.sessions.reduce((n,s)=>n+s.turns.length,0),modelBoundaryCalls:value.sessions.reduce((n,s)=>n+s.modelCalls,0),cases:['standalone-open-wake','sound-only','compound','negated-sound','fragments','yes-no','Stop-next','echo','interrupt-before-clip','interrupt-during-clip','new-session','playback-error','Pause-clip','polite-sound','iss-direct','compound-page-canonical','tasks-readonly','French-time-projection','negated-page','home-control']};
  await fetch('/fixture/checkpoint',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(summary)});sessionStorage.setItem('familyFixtureStage','muted-reload');location.reload();return null;
 }
 
@@ -98,13 +103,13 @@ window.NestorConversation.openAudio=async()=>{
   if(window.holdNext===kind){window.holdNext=null;return new Promise((resolve,reject)=>{window.held={kind,resolve};signal.addEventListener('abort',()=>{window.held=null;reject(Object.assign(Error('Synthetic cancellation'),{name:'AbortError'}));},{once:true});});}
  }};
  window.playEvents=[];window.beginSpeech=()=>audio.speech?.();window.releasePlayback=()=>{const held=window.held;window.held=null;held?.resolve();};
- window.say=async text=>{window.lastSyntheticText=text;await fetch('/fixture/recognition',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text})});audio.speech?.();return audio.utterance(new Blob(['synthetic PCM']),{audioMs:800,silenceMs:1000});};return audio;
+ window.say=async text=>{window.lastSyntheticText=text;await fetch('/fixture/recognition',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text})});audio.speech?.();return audio.utterance(new Blob(['synthetic PCM']),{speechOnsetAt:performance.now(),audioMs:800,silenceMs:1000});};return audio;
 };`;
 
 (async()=>{
  const app=express();
  app.post('/api/voix/transcribe',(_req,res)=>{const text=queue.shift();if(text===undefined)return res.status(500).json({message:'Synthetic recognition queue empty'});res.json({data:{text,recognitionId:randomUUID(),sttMs:1}});});
- app.use(express.json()); if(relay)relay.install(app);
+ app.use(express.json()); if(relay)relay.install(app, sessions);
  app.use('/assets/household',express.static(publicDir));
  app.use('/js',express.static(path.join(core,'public/js')));
  app.use('/css',express.static(path.join(core,'public/css')));

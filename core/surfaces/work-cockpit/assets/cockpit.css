@@ -2,12 +2,12 @@
 
 :root {
   color-scheme:dark;
-  --bg:#0c111b;
-  --panel:#121b29;
-  --raised:#192536;
-  --line:#344356;
-  --text:#edf2f8;
-  --soft:#b4c2d3;
+  --bg:#14150f;
+  --panel:#1e2017;
+  --raised:#292b1f;
+  --line:#45483a;
+  --text:#f6f4ef;
+  --soft:#cfc9b8;
   --accent:#67e8f9;
   --decision:#f3c778;
   --plan:#bcaffb;
@@ -27,7 +27,7 @@ body {
 
 header {
   border-bottom:1px solid var(--line);
-  background:#101823;
+  background:#1a1c14;
 }
 
 .bar,main,.sources-wrap {
@@ -202,7 +202,7 @@ button:disabled {
 }
 
 .card[aria-current="true"] {
-  background:#152a35;
+  background:#27291c;
   border-color:var(--accent);
 }
 
@@ -415,7 +415,7 @@ input {
   background: var(--panel); line-height: 1.35;
 }
 .row:hover { background: var(--raised); }
-.row[aria-current="true"] { background: #152a35; border-left: 3px solid var(--accent); padding-left: 10px; }
+.row[aria-current="true"] { background: #27291c; border-left: 3px solid var(--accent); padding-left: 10px; }
 .row .ref { color: var(--soft); font-size: .77rem; }
 .row strong { font-size: .96rem; font-weight: 600; }
 #sources { margin-top: 24px; padding: 13px 0; border-top: 1px solid var(--line); }
