@@ -11,8 +11,8 @@
   const optionList = select => Array.from(select?.options || [])
     .map(option => ({ value: option.value, label: option.textContent.trim(), disabled: option.disabled === true }));
 
-  function routeGroups(hosts = [], agents = [], current = '') {
-    const local = hosts.filter(host => host.value && host.value !== 'openclaw');
+  function routeGroups(hosts = [], agents = [], current = '', hermes = []) {
+    const local = hosts.filter(host => host.value && !['openclaw', 'hermes'].includes(host.value));
     const profiles = agents.map(({ agentId, name }) => {
       const label = name || agentId;
       const shared = agents.some(other => other.agentId !== agentId && (other.name || other.agentId) === label);
@@ -23,16 +23,17 @@
       { label: 'Ollama host', options: local.length ? local.map(host => ({ ...host, value: 'host:' + host.value,
         label: host.label.replace(/\s*\(https?:\/\/[^)]*\)/, '') })) : [{ value: '', label: 'No Ollama host available', disabled: true }] },
       { label: 'External agent', options: [...(profiles.length ? profiles : [{ value: '', label: 'OpenClaw · no available profiles', disabled: true }]),
-        { value: '', label: 'Hermes · not connected to Playground', disabled: true }] }
+        ...(hermes.length ? hermes.map(({ agentId, name }) => ({ value: 'hermes:agent:' + agentId, label: 'Hermes · ' + (name || agentId) })) : [{ value: '', label: 'Hermes · not connected to Playground', disabled: true }])] }
     ];
     if (current === 'host:openclaw') groups.push({ label: 'Advanced selection', options: [{ value: current, label: 'OpenClaw · model catalogue' }] });
     return groups;
   }
   function routeValue(mode, host, model = '') {
-    if (mode === 'manual' && host === 'openclaw' && model.startsWith('openclaw:agent:')) return model;
+    if (mode === 'manual' && ['openclaw', 'hermes'].includes(host) && model.startsWith(host + ':agent:')) return model;
     return mode === 'manual' ? 'host:' + (host || '') : 'mode:' + (ROUTED.some(([id]) => id === mode) ? mode : 'standard');
   }
   function routeChange(value) {
+    if (value.startsWith('hermes:agent:')) return { mode: 'manual', host: 'hermes', model: value };
     if (value.startsWith('openclaw:agent:')) return { mode: 'manual', host: 'openclaw', model: value };
     const [kind, ...rest] = String(value || '').split(':'), id = rest.join(':');
     if (kind === 'host' && id) return { mode: 'manual', host: id };
@@ -89,16 +90,17 @@
       const source = Array.from(host.options).find(option => option.value === 'openclaw');
       const agents = source?.dataset.available === 'true' ? JSON.parse(source.dataset.agents || '[]') : [];
       const current = routeValue(routing.value, host.value, model.value);
-      fill(route, routeGroups(optionList(host), agents, current), current);
+      const hermes = Array.from(host.options).find(option => option.value === 'hermes');
+      fill(route, routeGroups(optionList(host), agents, current, JSON.parse(hermes?.dataset.agents || '[]')), current);
       const sources = doc.getElementById('nativeChatSources');
       if (sources && sources.dataset.profile !== current) {
         sources.checked = false;
         sources.dataset.profile = current;
       }
-      const native = current.startsWith('openclaw:agent:');
+      const native = current.startsWith('openclaw:agent:') || host.value === 'hermes';
       const sourceField = doc.getElementById('nativeSourcesField');
-      if (sourceField) sourceField.hidden = !native;
-      const local = manual && Boolean(host.value) && host.value !== 'openclaw';
+      if (sourceField) sourceField.hidden = !current.startsWith('openclaw:agent:');
+      const local = manual && Boolean(host.value) && !['openclaw', 'hermes'].includes(host.value);
       if (local) {
         if (!wasLocal) standardPersona = prompt.value;
         if (!Array.from(prompt.options).some(option => option.value === none)) prompt.prepend(new root.Option('None', none));

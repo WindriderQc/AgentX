@@ -17,6 +17,14 @@ export async function fetchModels(ctx, showStatus = true) {
     const routerMode = isRouterMode(elements, state);
     const host = targetHost(elements, defaults, { includeRouter: true });
     const hostState = getHostChatState(elements, state, defaults);
+    if (host === 'hermes') {
+      const previous = state.requestedRuntime?.model || elements.modelSelect.value;
+      const options = (state.hermesProfiles || []).map(p => new Option(p.name + ' (' + p.agentId + ')', 'hermes:agent:' + p.agentId));
+      elements.modelSelect.replaceChildren(new Option('Choose a native profile', ''), ...options);
+      elements.modelSelect.value = previous || '';
+      syncSourceControls(elements);
+      return;
+    }
     const readinessUi = window.ChatModelReadiness;
     if (!routerMode && !hostState.available) {
       const reason = hostState.reason || 'Chat unavailable for selected host.';
@@ -173,7 +181,7 @@ export function cancelModelWarmup(ctx = {}) {
 
 export async function warmupModelIfNeeded(ctx) {
   const { elements, state, defaults, helpers } = ctx;
-  if (isRouterMode(elements, state) || elements.hostInput?.value === 'openclaw') return;
+  if (isRouterMode(elements, state) || ['openclaw', 'hermes'].includes(elements.hostInput?.value)) return;
   const model = elements.modelSelect.value;
   if (!model) return;
 

@@ -15,11 +15,11 @@ export function trackPlaygroundRequest({ payload, voice, streaming }, now = () =
     ...(payload.useRag && { ragTopK: payload.ragTopK }), systemChars: payload.system?.length || 0, historyMessages: payload.messages?.length || 0,
     useRag: payload.useRag === true, webSearch: payload.enableWebSearch === true, streaming,
     thinkingMode: payload.thinkingMode,
-    ...(payload.model?.startsWith('openclaw:agent:') ? { requestedTarget: payload.model } : { requestedModel: payload.model })
+    ...(/^(openclaw|hermes):agent:/.test(payload.model) ? { requestedTarget: payload.model } : { requestedModel: payload.model })
   };
   let firstTextMs, route, finished = false;
   return {
-    route(value) { if (value?.model) route = value; },
+    route(value) { if (value && (value.model || value.model === null)) route = value; },
     text(content) {
       if (firstTextMs === undefined && typeof content === 'string' && /\S/.test(content)) firstTextMs = Math.round(now() - started);
     },

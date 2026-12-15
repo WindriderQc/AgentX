@@ -6,7 +6,8 @@ const SAMPLING_FIELDS = {
   frequency_penalty: 'frequencyPenalty', seed: 'seed'
 };
 
-function openClawSupport(elements) {
+function nativeSupport(elements) {
+  if (elements.hostInput?.value === 'hermes') return {};
   if (elements.hostInput?.value !== 'openclaw') return null;
   if (elements.modelSelect?.value?.startsWith('openclaw:agent:')) return {};
   try { return JSON.parse(elements.modelSelect?.selectedOptions?.[0]?.dataset.parameterSupport || '{}'); }
@@ -38,8 +39,8 @@ function activeThinking(mode) {
 export function syncGenerationControls(elements) {
   const { thinkingMode, samplingPreset, generationContract } = elements;
   if (!thinkingMode || !samplingPreset) return;
-  const support = openClawSupport(elements);
-  const nativeAgent = elements.modelSelect?.value?.startsWith('openclaw:agent:') && support !== null;
+  const support = nativeSupport(elements);
+  const nativeAgent = elements.hostInput?.value === 'hermes' || (elements.modelSelect?.value?.startsWith('openclaw:agent:') && support !== null);
   const automaticLabel = nativeAgent ? 'Agent profile' : support ? 'Provider default' : 'Auto (Core policy)';
   const thinking = [['auto', automaticLabel]];
   const legacy = generationContract?.source === 'unavailable' || generationContract?.legacyThinking;

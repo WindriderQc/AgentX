@@ -141,6 +141,6 @@ export function initScreenCapture(state, doc = document) {
   const onPageHide = () => reset();
   globalThis.addEventListener('pagehide', onPageHide);
   render();
-  return { upload, reset, clearDraft: () => { items = []; status.textContent = ''; render(); },
+  return { upload, reset, hasDraft: () => items.length > 0, clearDraft: () => { items = []; status.textContent = ''; render(); },
     destroy: () => { reset(); globalThis.removeEventListener('pagehide', onPageHide); } };
 }
