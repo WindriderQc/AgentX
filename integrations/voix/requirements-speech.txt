@@ -1,6 +1,8 @@
 # Lean speech relay: Whisper recognition plus an external Pocket TTS CPU worker.
 # Kokoro and ONNX GPU synthesis are absent. ONNX CPU remains for Whisper's VAD.
 faster-whisper
+# The decoder passes metadata_errors to av.open, removed in PyAV 19.
+av>=11,<19
 fastapi
 httpx
 certifi

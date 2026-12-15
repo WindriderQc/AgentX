@@ -1,5 +1,7 @@
 # Optional Linux CPU speech peer; no speech models, GPU wheels or audio devices.
 faster-whisper
+# The decoder passes metadata_errors to av.open, removed in PyAV 19.
+av>=11,<19
 fastapi
 httpx
 certifi

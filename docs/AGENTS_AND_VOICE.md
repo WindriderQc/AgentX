@@ -438,7 +438,7 @@ does not import a personality, browser preferences or a conversation policy.
 | Personality voice | Core's versioned `PromptConfig`, authored through Team and the Voice workshop. `persona-catalog.js` resolves the saved voice, the optional `HOUSEHOLD_PERSONA_VOICES` instance map and the shared catalog. Existing sessions retain their selected personality snapshot; server speech refreshes the instance map for each reply. |
 | Explicit language, voice and capture choices | Browser storage, through the shared voice settings and presentation modules. Personal, family and reading capture scopes stay distinct; personal and family Nestor share presentation preferences on that browser. Clearing an explicit voice restores personality inheritance. |
 | Recognition model and speech-service defaults | The speech service's external configuration and saved `/config` speech choices. `/api/voix/settings` exposes only a read-only projection of startup settings. Per-request synthesis choices and the service's `native_defaults` option are distinct contracts. |
-| Speech upstream availability | Core's `VOIX_BASE_URL` and optional `VOIX_FALLBACK_URL` transport. This selects a speech peer; it does not select a conversation model or grant browser speech fallback. |
+| Speech upstream availability | Core uses `VOIX_BASE_URL`, optional general backup `VOIX_FALLBACK_URL` and optional recognition-only backup `VOIX_STT_FALLBACK_URL`. This selects a speech peer; it does not select a conversation model or grant browser speech fallback. |
 | Conversation and reviewer models | Core routing and the selected native runtime's model policy. A voice choice does not change models, tools, memory, admission or fallback policy. |
 
 Generic language profiles and the speech service's default voices are defaults
@@ -460,6 +460,31 @@ Browser speech fallback, Core's backup speech peer and a conversation-model
 fallback are separate mechanisms. Sharing one of them does not enable the
 others. The browser ladder below describes presentation only; it does not
 authorize a reduced-capability conversation brain.
+
+A distinct `VOIX_STT_FALLBACK_URL` takes precedence over the general backup
+only for POST `/v1/audio/transcriptions` and `/v1/audio/transcriptions/controls`.
+An empty value preserves the general routing policy. No health, warmup,
+synthesis, catalog, player or session requests target this recognition peer.
+Core tries the primary directly with an eight-second ceiling on that attempt.
+A transport error, timeout or HTTP 502, 503 or 504 sends the same request body
+to the peer once with the normal request timeout. Caller cancellation and 4xx
+responses end the request. Only recognition is retried, never a conversation turn.
+
+While recognition uses the peer, the Core instance checks the primary
+`/health` in the background every 15 seconds, even when the room is silent.
+Activity shares the same probe. Two consecutive successful checks with
+recognition available stop the timer and restore the primary for new requests.
+A transcription already on the peer finishes there. A GPU-only primary may
+report recognition unavailable until its next successful decode. After two
+consecutive checks confirming that GPU backoff expired and no retry is running,
+Core lets one incoming utterance try the primary. Other requests stay on the
+peer until the normal two availability checks succeed. Health checks never
+load a model or initiate transcription. Extension clients check
+for recovery only on demand. `GET /api/voix/upstream` reports
+`stt.active`, `stt.primaryHealthy`, `stt.checkedAt`
+and `stt.recoveryProbes` when configured. A peer reply carries
+`X-Voix-Upstream: stt-fallback`. Household shows the recognition notice until
+a later recognition reply uses the primary, even if synthesis is already primary.
 
 Nerve Center's Diagnostics also reports when recent Core voice and reviewer
 calls share a configured model and endpoint with a recorded one-slot limit.
@@ -675,9 +700,9 @@ the timeline's marks do not.
   phases. A change to the voice path is kept only with a measurement before and
   after on comparable turns.
 - A speech engine that fails during a turn follows the surface's declared
-  fallback policy. An instance with a configured backup speech peer qualifies
-  stateless transcription and synthesis there; without a qualified backup,
-  losing the speech host leaves server voice unavailable.
+  fallback policy. Qualify transcription and synthesis separately on the
+  configured peers. A recognition-only backup cannot provide synthesis or
+  serve the audio player on a fresh page.
 
 ## Recovery on an unattended conversation page
 

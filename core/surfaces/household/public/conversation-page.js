@@ -564,13 +564,13 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     ? conversation.wake.active() ? 'Écoute ouverte · Pause coupe le micro.' : 'En veille · dites « Hey Nestor ».'
     : conversation.wake.active() ? 'Listening · say “Bye-bye Nestor” for standby.' : 'Standby · say “Hey/Eille/Oh/Ah/Yo Nestor”.';
   // The voice ladder and the VoiX backup (X-Voix-Upstream) share one notice.
-  let ladderNotice = '', voixUpstream = '';
+  let ladderNotice = '', voixUpstream = {};
   // What the page measured on the last turn: slow recognition, a slow answer, choppy speech.
   const voiceHealth = new AgentXVoiceHealth.VoiceHealth();
-  const renderVoiceNotice = () => { const text = [NestorVoixUpstream.composeNotice(ladderNotice, voixUpstream), voiceHealth.notice()].filter(Boolean).join(' '), node = el('conversationVoiceNotice'); node.hidden = !text; node.textContent = text; };
+  const renderVoiceNotice = () => { const text = [NestorVoixUpstream.composeNotice(ladderNotice, voixUpstream, language.value), voiceHealth.notice()].filter(Boolean).join(' '), node = el('conversationVoiceNotice'); node.hidden = !text; node.textContent = text; };
   const voiceNotice = text => { ladderNotice = text || ''; renderVoiceNotice(); };
-  const noteUpstream = state => { const active = typeof state === 'string' ? state : state?.active; if (active) { voixUpstream = active; renderVoiceNotice(); } };
-  void api('/api/voix/upstream').then(state => { if (!voixUpstream) noteUpstream(state); }, () => {});
+  const noteUpstream = (state, channel) => { voixUpstream = NestorVoixUpstream.observe(voixUpstream, state, channel); renderVoiceNotice(); };
+  void api('/api/voix/upstream').then(noteUpstream, () => {});
   const transport = AgentXVoiceTransport.create({ onUpstream: noteUpstream });
   // Fallback ladder: chosen voice, persona voice, catalog voice, then the browser's own voice.
   const voiceLadder = AgentXSpeechLadder.createSpeechLadder({

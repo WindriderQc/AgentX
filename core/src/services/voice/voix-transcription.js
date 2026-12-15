@@ -25,9 +25,9 @@ function registerTranscriptionProxy(router, { express, normalizeMultipart, upstr
       const endpoint = process.env.VOIX_SPOKEN_CONTROLS_ENABLED === 'true'
         ? '/v1/audio/transcriptions/controls' : '/v1/audio/transcriptions';
       // Transcription is stateless: the backup may answer while the primary is down.
-      const { response, upstream: used } = await upstream.send(endpoint, (url) => fetchWithTimeout(url, {
+      const { response, upstream: used } = await upstream.send(endpoint, (url, limitMs = Infinity) => fetchWithTimeout(url, {
         method: 'POST', signal: abort.signal, headers: { 'Content-Type': contentType }, body
-      }, timeoutMs()), { canRetry: () => !abort.signal.aborted });
+      }, Math.min(timeoutMs(), limitMs)), { method: 'POST', canRetry: () => !abort.signal.aborted });
       const buffer = Buffer.from(await response.arrayBuffer());
       if (abort.signal.aborted) return;
       const replaced = await interceptedAnswer(interceptTranscript, req, response, buffer);
