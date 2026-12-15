@@ -45,9 +45,7 @@ function createPersonaTurnHandler({
   const pagesFor = pack => pack.childSafe ? screenPages.family || require('../../public/js/screen-pages').createCatalog([]) : screenPages;
   // The Math Lab card (#1270): Super Dad and Famille; the KidX reader stays words only.
   const mathFor = pack => !pack.childSafe || pack.id === VOIX_FAMILY_PACK_ID;
-  // The instructions of a native turn. They hold only what stays the same for the
-  // whole conversation, so the model's prompt cache keeps them; the opening
-  // warm-up (voice-warmup.js) builds its own through this same function.
+  // Native turns and voice warm-up share a stable, cacheable instruction prefix.
   const nativeInstructionsFor = ({ turnSession, pack, selectedMode, channel, soundPlayback, addressed = '', workshop = null, scene = '', llmxTurn = false, imageSession = turnSession, imageBackend = conversationBackend(turnSession.backend, conversationEnv), imagesEnabled = true }) =>
     agentInstructions(turnSession, pack.childSafe ? {...turnSession.persona, identity: familyIdentity(turnSession.persona)} : turnSession.persona,
       pack.childSafe ? FAMILY_SURFACE_CONTRACT : PERSONAL_OPERATOR_SURFACE_CONTRACT, selectedMode, { soundPlayback, channel })
@@ -259,15 +257,16 @@ function createPersonaTurnHandler({
         backend = conversationBackend(session.backend, conversationEnv);
         await require('./persona-relay-turn').prepare({ entry, session, backend, conversationEnv, clientTurnId, streaming, memberWork, activePersonaTurns, res, conversations, userText, channel: req.body?.channel, speechLanguage: preferredSpeechLanguage });
         if (entry.relayDuplicate) return envelope(res, { accepted: true, turnId: clientTurnId, recovery: 'explicit_listen', replayed: false }, 202);
-        // An ordinary Family voice turn may get one short fixed reaction before its reply (waiting-reaction.js).
-        // The choice runs beside the turn's preparation and never past its own deadline.
+        const familyImageTurn = pack.id === VOIX_FAMILY_PACK_ID && session.scopeId === 'family' && !isLlmX && !consult
+          && !entry.ephemeral && !entry.workId && !safety.flagIds?.length && !entry.attachments.length;
+        if (familyImageTurn && !pictureRequest && !inputOnly) replyText = await conversationImages?.statusReply?.(session, userText, preferredSpeechLanguage);
+        if (replyText) knowledge.status = 'not-required-drawing-status';
         reactionMode = waitingReaction.mode(conversationEnv);
-        reactionJob = reactionMode !== 'off' && streaming && req.body?.channel === 'voice' && pack.id === VOIX_FAMILY_PACK_ID && session.scopeId === 'family'
+        reactionJob = !replyText && reactionMode !== 'off' && streaming && req.body?.channel === 'voice' && pack.id === VOIX_FAMILY_PACK_ID && session.scopeId === 'family'
           && backend === 'agentx' && !isLlmX && !consult && !inputOnly && !entry.ephemeral && !entry.workId && !entry.relayIntake && !entry.attachments.length
           && !safety.flagIds?.length && !mathPicture && !pictureRequest && !entry.familyPage && !readingRequested(userText)
           ? waitingReactions.classify({ text: userText, language: preferredSpeechLanguage, sessionId: session.sessionId }).catch(() => null) : null;
-        if (pack.id === VOIX_FAMILY_PACK_ID && session.scopeId === 'family' && backend === 'agentx' && !isLlmX && !consult && !entry.ephemeral
-            && !entry.workId && !safety.flagIds?.length && !entry.attachments.length) {
+        if (!replyText && familyImageTurn && backend === 'agentx') {
           picture = pictureRequest && entry.relayIntake === true;
           const lookup = picture ? null : await familyPictureLookup.reply({ text: userText, language: preferredSpeechLanguage, visuals, signal: abort.signal, turnId: clientTurnId || entry.imageTurnId });
           if (lookup) { replyText = lookup.text; display = lookup.display; knowledge.status = 'not-required-picture-lookup'; display.forEach(block => event('show', { block })); }
@@ -414,7 +413,8 @@ function createPersonaTurnHandler({
         if (reactionResult?.status === 'chosen') waitingReactions.commit(session.sessionId, reactionResult);
         if (reactionSaid) event('reaction', { text: reactionResult.reaction, category: reactionResult.category });
         entry.waitingReaction = waitingReactions.record(reactionResult, { mode: reactionMode, said: reactionSaid });
-        const contextTail = inputOnly || picture ? '' : [isLlmX || member ? '' : await conversationImages?.contextFor?.(session), safety.advisoryNote || '',
+        const imageReferences = [];
+        const contextTail = inputOnly || picture ? '' : [isLlmX || member ? '' : await conversationImages?.contextFor?.(session, imageReferences), safety.advisoryNote || '',
           artxReference?.times || artxContext.describe(entry.artxEvidence),
           screenRead?.summary || screen?.screenContext(req.body?.screen, pagesFor(pack), entry.presentationContext, familyVoice) || '',
           entry.companion ? presentationCompanion.contextFor(session.sessionId) : '',
@@ -549,7 +549,7 @@ function createPersonaTurnHandler({
           await Promise.all(visualsWork);
         }
         if (channels && !abort.signal.aborted && toolEvidence?.conversationRelay?.reason !== 'occupation_changed') await conversationImages?.complete({ session, pack, backend, display,
-          evidence: toolEvidence, turnId: clientTurnId || entry.imageTurnId, signal: abort.signal, member: Boolean(member),
+          evidence: toolEvidence, turnId: clientTurnId || entry.imageTurnId, signal: abort.signal, member: Boolean(member), references: imageReferences,
           onShow: block => event('show', { block }) });
         if (drawingNotice.length && !abort.signal.aborted) {
           const finalNotice = familyPictureIntent.admissionNotice(drawingNotice, replyLanguage);
