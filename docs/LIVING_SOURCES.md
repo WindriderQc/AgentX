@@ -148,6 +148,13 @@ repairs or the transaction date. Rejected imports have no reliable terminal
 timestamp, so lastFailedAt stays unknown. This runs only on an explicit source
 or brief freshness read, never directory injection.
 
+The private Accountant `freshness` section ties `latestTransactionDate`
+to `latestTransactionSource` for the same newest personal row. A reconciled
+reference contains the statement ID, period and membership method. A confirmed
+statement proves neither a merchant receipt nor the time of the last import.
+`empty` means there was no personal row. For `unverified`, the date can be
+known but the statement cannot be cited. The Family audience has no access.
+
 Weather retains fetchedAt as retrieval time, not observation time. Native
 current.observedAt is preserved by the ambient projection. Source reads require
 a valid, timezone-qualified observation date at or before its retrieval and

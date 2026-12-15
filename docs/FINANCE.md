@@ -63,6 +63,21 @@ owner decisions. These guards do not repair historical account assignments.
 **Every total uses `flowCents`.** Using `amountCents` for spending counts card
 purchases as income.
 
+## Personal transaction provenance
+
+The Accountant’s private freshness read selects the latest personal transaction
+by date and ID, using the same order as the transaction list. It reads the
+owning statement under the same Finance admission. A reference requires a
+reconciled personal statement, matching account, valid period covering that
+date and a recorded source digest. Current imports also require the exact row
+key once. Older statements without a membership list use the original statement
+relationship. A contradictory list never falls back to the older method.
+
+The statement ID and period identify the entry in the statement list.
+This evidence describes the stored ledger. It does not reopen the file,
+confirm a purchase receipt, change a link or import a statement. See the
+[private source contract](LIVING_SOURCES.md).
+
 ## Interfaces
 
 - `/api/finance/*` (private LAN HTTPS access without a code; loopback for the
