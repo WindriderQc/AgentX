@@ -5,10 +5,10 @@
   function create({ env = root, fetchImpl = (...args) => env.fetch(...args), onUpstream = () => {} } = {}) {
     const post = (url, options) => fetchImpl(url, { method: 'POST', credentials: 'same-origin', ...options });
 
-    function upstreamOf(response) {
+    function upstreamOf(response, channel) {
       const value = response.headers.get('X-Voix-Upstream');
-      if (value === 'primary' || value === 'fallback') {
-        onUpstream(value);
+      if (value === 'primary' || value === 'fallback' || (channel === 'stt' && value === 'stt-fallback')) {
+        onUpstream(value, channel);
         return value;
       }
     }
@@ -32,7 +32,7 @@
       }
       if (payload === null) throw new Error('Invalid transcription response.');
       const value = payload.data ?? payload;
-      const usedUpstream = upstreamOf(response);
+      const usedUpstream = upstreamOf(response, 'stt');
       return { ...(typeof value === 'string' ? { text: value } : value), ...(usedUpstream && { usedUpstream }) };
     }
 
@@ -41,7 +41,7 @@
         signal, headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text, language, tts_provider: choice.provider, voice: choice.voice || '', native_defaults: choice.native_defaults === true })
       });
-      if (!signal?.aborted) upstreamOf(response);
+      if (!signal?.aborted) upstreamOf(response, 'tts');
       return response;
     }
 
