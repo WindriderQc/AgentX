@@ -44,7 +44,12 @@ function localFailure(language, { uncertain = false, primary = false } = {}) {
 }
 
 async function completeQualified({ result, session, pack, backend, language, images, turnId, signal }) {
-  const primary = result.metadata?.conversationContinuity?.state === 'primary';
+  const continuity = result.metadata?.conversationContinuity;
+  const primary = continuity?.state === 'primary';
+  if (continuity?.state === 'status_only' && continuity.reason === 'family_primary_required') {
+    const { limitation } = require('../../src/services/conversations/familyHandoff');
+    return { reply: limitation(continuity.reason, continuity.handoffCategory, language), display: [] };
+  }
   if (!primary || !images?.complete || typeof result.text !== 'string' || result.text.length > 8192) {
     return { reply: localFailure(language, { primary }), display: [] };
   }

@@ -57,9 +57,8 @@ test('an unavailable Family principal permits the same read-only guardian to fin
   const w = fixture({ failure: { safeToRetry: true, cause: 'admission_conflict_unclassified', holder: null } });
   w.clear();
   const result = await w.run();
-  expect(result.text).toContain('Le résultat est 13.');
-  expect(result.text).toContain('indisponible');
-  expect(result.text).not.toContain('occupé');
+  expect(result.text).toBe('Le résultat est 13.');
+  expect(result.tools.conversationRelay.handoffCategory).toBe('unknown');
   expect(result.tools).toMatchObject({ status: 'observed', receipts: [expect.objectContaining({ tool: 'math', status: 'completed' })] });
   expect(w.execute.mock.calls.map(([body]) => body.model)).toEqual(['synthetic-main', 'synthetic-guardian', 'synthetic-guardian']);
 });

@@ -228,9 +228,8 @@ describe('local conversation continuity', () => {
       });
       expect(result.metadata.conversationContinuity.state).toBe('backup');
       expect(result.metadata.conversationContinuity.primaryRefusal).toEqual({ code: 'RUNTIME_INFERENCE_ADMISSION_DENIED', cause });
-      expect(result.body.message.content).toBe('Le gardien prend le relais. Nestor est indisponible. La raison n’est pas vérifiée.\n\nRéponse limitée');
-      expect(result.body.message.content).toContain('indisponible');
-      expect(result.body.message.content).not.toContain('occupé');
+      expect(result.body.message.content).toBe('Réponse limitée');
+      expect(result.metadata.conversationContinuity.handoffCategory).toBe('unknown');
       expect(w.run).toHaveBeenCalledTimes(2);
       expect(w.run.mock.calls[1][0].messages[0].content).not.toContain('traite une autre demande');
     });

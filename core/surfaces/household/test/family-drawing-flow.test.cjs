@@ -181,7 +181,7 @@ test('same Family voice session: weather → primary waits and clears +1.25s →
 test('sustained busy is truthful no queue, with no guardian or hidden fallback; ambiguity has no lookup or presentation',async()=>{
   const h=fixture({ releaseAfter:-1, grace:400 });
   const picture=await h.turn(create,id(1));
-  assert.match(picture.result?.reply.text,/Aucune image n’a été lancée/);
+  assert.equal(picture.result?.reply.text,'Big Brain traite une autre demande. Je n’ai pas pu lancer ton dessin.');
   assert.equal(picture.frames.some(x=>x.type==='show'),false);
   assert.deepEqual(h.requests.map(x=>x.role),['primary']);
   assert.deepEqual(h.dispatches,[]);
@@ -374,7 +374,7 @@ test('optional near-release grace off makes no busy retry but does not disable v
   const free=fixture({busy:false,graceEnabled:false});
   assert.match((await free.turn(create,id(1))).result?.reply.text,/file d’attente/);
   const held=fixture({busy:true,graceEnabled:false});
-  assert.match((await held.turn(create,id(1))).result?.reply.text,/Aucune image n’a été lancée/);
+  assert.equal((await held.turn(create,id(1))).result?.reply.text,'Big Brain traite une autre demande. Je n’ai pas pu lancer ton dessin.');
   assert.deepEqual(held.requests.map(row=>row.role),['primary']);
   assert.equal(held.admitted.length,0);
 });
