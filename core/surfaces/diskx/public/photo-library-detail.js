@@ -36,7 +36,7 @@
       const feedback = el('p', '', 'detail-feedback'); feedback.setAttribute('role', 'status');
       copy.append(el('h3', 'La proposition'), el('p', row.proposal.description));
       copy.append(el('p', 'Qualité technique proposée : '+row.proposal.quality+' · Avis brut du modèle pour le Cadre : '+row.proposal.frameSuitability));
-      const explanations = { 'document-or-cover': 'Document, capture ou pochette repéré dans la description : hors suggestions automatiques.',
+      const explanations = { 'document-or-cover': 'Document, capture ou visuel musical repéré : hors suggestions automatiques.',
         'privacy-review': 'Contenu à vérifier : hors suggestions automatiques avant ton choix.',
         dismissed: 'Tu as écarté cette photo des suggestions. Tu peux toujours la choisir ici.',
         quality: 'La qualité proposée ne suffit pas pour la sélection prudente.', model: 'Le modèle ne propose pas cette image pour le Cadre.' };
@@ -58,7 +58,7 @@
       }
       function actions() {
         const pending = row.pendingIntent?.kind;
-        frame.textContent = pending === 'frame' ? 'Reprendre mon choix Cadre' : row.frame?.selected ? 'Retirer du Cadre Photo' : 'Ajouter au Cadre Photo';
+        frame.textContent = pending === 'frame' ? (row.pendingIntent.value?.selected === false ? 'Réessayer le retrait' : 'Réessayer l’ajout') : row.frame?.selected ? 'Retirer du Cadre Photo' : 'Ajouter au Cadre Photo';
         frame.disabled = saving || !configuration?.frameEnabled || Boolean(row.pendingDecision && pending !== 'frame');
         approve.textContent = pending === 'review' ? 'Reprendre ma relecture' : 'Enregistrer ma relecture';
         approve.disabled = saving || Boolean(row.pendingDecision && pending !== 'review');
