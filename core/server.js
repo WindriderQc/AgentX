@@ -14,7 +14,7 @@ const systemHealth = require('./src/systemHealth');
 const { normalizeHostUrl } = require('./src/helpers/ollamaHostConfig');
 const { flagEnabled, startSingletonDaemon } = require('./src/services/leaderLeaseService');
 const { currentAgentXProfile, isDemoProfile } = require('../shared/agentxRuntimeProfile');
-const { createServerShutdown } = require('./src/serverShutdown');
+const { closeHttpListener, createServerShutdown } = require('./src/serverShutdown');
 const { drainRuntimeOperations } = require('./src/services/pendingRuntimeOperations');
 
 const PORT = process.env.PORT || 3080;
@@ -103,10 +103,7 @@ const shutdown = createServerShutdown({
     const failures = results.filter(result => result.status === 'rejected');
     if (failures.length) throw new AggregateError(failures.map(result => result.reason), 'Daemon shutdown failed');
   },
-  close: () => new Promise((resolve, reject) => {
-    if (!httpServer) return resolve();
-    httpServer.close(error => error ? reject(error) : resolve());
-  }),
+  close: () => closeHttpListener(httpServer),
   drain: async () => {
     await startupPromise;
     await Promise.all(startupWork);
