@@ -166,6 +166,14 @@ observation, a usable dated prepared observation keeps its original status
 and retrieval time. Data’s preparation marks retrievals ten minutes old as stale.
 The exposed dates describe this bulletin only.
 
+Local Family voice uses the display's three-hour observation window for a
+current-weather question or its follow-up. Retrieval must independently
+be available. When the prepared excerpt or ambient reader supplies a dated
+temperature and condition (plus wind speed if requested), Core can speak the
+measurement without offering web search. A screen reference can clarify the
+question, but browser text never supplies the measurement. A forecast or
+an unrelated screen comment keeps the normal tool choices.
+
 Forecasts carry `forecastIssuedAt`, the issue date in the household time zone,
 the labelled periods supplied by the producer, and individual future hourly
 samples. Relative period names are anchored to the bulletin. Missing hours

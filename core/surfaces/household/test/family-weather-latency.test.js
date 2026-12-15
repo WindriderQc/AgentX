@@ -2,7 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { livingSourceContext } = require('../living-source-context');
+const { livingSourceContext, prepareLivingSourceContext } = require('../living-source-context');
+const { projectWeather } = require('../../../src/services/livingSourceWeather');
 const { createFamilyAmbient } = require('../family-ambient');
 
 const initial = {
@@ -152,3 +153,44 @@ test('short follow-up uses only hot, independently fresh and dated observations 
     assert.equal(reads, 1);
   }
 });
+
+for (const prepared of [false, true]) {
+  test('hourly observations cover spoken weather and anchored follow-ups only, prepared=' + prepared, async () => {
+    const now = new Date();
+    const ago = minutes => new Date(+now - minutes * 60000).toISOString();
+    const measurement = { temperatureC: 14, condition: 'Nuageux' };
+    const valid = { ...measurement, observedAt: ago(47), fetchedAt: ago(1) };
+    let reads = 0;
+    const context = (userText, previous = '', reading = valid) => prepareLivingSourceContext({
+      ...initial, userText, history: [{ role: 'user', content: previous }], requestAt: now,
+      sourceReadEnabled: prepared, env: { HOUSEHOLD_FAMILY_PREPARED_WEATHER_CONTEXT: String(prepared) },
+      ambient: {
+        weather: async () => { reads++; return reading; },
+        peekWeather: () => reading,
+        preparedWeather: async () => ({ current: projectWeather(reading, now) })
+      }
+    });
+    const first = 'Y fait combien dehors ?';
+    for (const text of ['Et là ?', 'Et maintenant ?', 'Et dehors ?', 'Et celle que tu vois à l’écran ?']) {
+      assert.deepEqual((await context(text, first)).coveredWeather, measurement);
+      assert.equal((await context(text, 'L’écran est allumé.')).coveredWeather, null);
+      assert.equal((await context(text, 'La météo demain ?')).coveredWeather, null);
+    }
+    for (const text of ['Et la météo de demain à l’écran ?', 'La météo demain ?', 'L’écran est trop clair.',
+      'Je ne veux pas la météo à l’écran.', 'La météo à l’écran est jolie.', 'Il fait froid.', 'I fait combien à Paris ?']) {
+      assert.equal((await context(text, first)).coveredWeather, null);
+    }
+    assert.equal(reads, 0, 'short follow-ups, forecasts and screen comments must not refresh current weather');
+    for (const text of [first, 'I fait combien de hors ?', 'Fait-tu froid dehors ?', 'Y fait-tu chaud ?',
+      'Et la météo que tu vois à l’écran ?', 'La météo affichée sur l’écran ?']) {
+      assert.deepEqual((await context(text)).coveredWeather, measurement);
+    }
+    for (const reading of [null, { ...valid, observedAt: ago(190) }, { ...valid, observedAt: ago(-2) },
+      { ...valid, fetchedAt: ago(31) }, { ...valid, condition: '' }]) {
+      for (const text of [first, 'Et maintenant ?', 'Et la météo que tu vois à l’écran ?']) {
+        assert.equal((await context(text, first, reading)).coveredWeather, null);
+      }
+    }
+    if (prepared) assert.equal(reads, 0, 'a prepared excerpt never initiates a live weather read');
+  });
+}
