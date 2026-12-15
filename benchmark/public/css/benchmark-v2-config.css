@@ -938,22 +938,22 @@
 .dc.dy { background: rgba(102, 187, 106, 0.12); color: var(--r-good);  }
 .dc.dn { background: rgba(239,  83,  80, 0.12); color: var(--r-error); }
 
-.bf-reasoning-budget {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.65rem;
-  padding: 0.75rem;
-  margin: 0.65rem 0;
-  border: 1px solid var(--r-border);
-  border-radius: 8px;
-  cursor: pointer;
-  font-size: 0.86rem;
-  line-height: 1.45;
-  color: var(--r-text);
+/* Keep native select labels from widening the judge and reasoning controls. */
+#bv2-judge-roster > .bf-two-col { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 640px) {
+  #bv2-judge-roster > .bf-two-col { grid-template-columns: minmax(0, 1fr); }
 }
-.bf-reasoning-budget > span { display: grid; gap: 0.15rem; }
-.bf-reasoning-budget input { margin: 0.2rem 0 0; accent-color: var(--r-active); }
-.bf-reasoning-budget small { color: var(--r-text-dim); font-size: 0.78rem; }
-.bf-reasoning-budget:has(:checked) { border-color: var(--r-active); }
-.bf-reasoning-budget:has(:checked) strong { color: var(--r-active); }
-.bf-reasoning-budget:has(:disabled) { cursor: default; color: var(--r-text-dim); }
+.bf-options-card > .bf-field-mini,
+.bf-reasoning-budget {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.35rem;
+  margin: 0.75rem 0;
+  color: var(--r-text);
+  line-height: 1.4;
+}
+.bf-judge-tests-grid .bf-select { width: 100%; min-width: 0; box-sizing: border-box; }
+.bf-reasoning-budget select:focus-visible { outline: 2px solid var(--r-active); outline-offset: 2px; }
+.bf-reasoning-budget select:has(option:checked:not([value=""])) { border-color: var(--r-active); }
+.bf-reasoning-budget select:disabled { cursor: default; color: var(--r-text-dim); }
+.bf-reasoning-budget small { color: var(--r-text-muted); font-size: 0.8rem; }

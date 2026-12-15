@@ -1,7 +1,7 @@
 // batch-config-advanced.js — Advanced Settings panel (judge behavior, pipeline
 // timeouts, fairness/sampling, prompt hints) for the benchmark-v2 batch config
 // form. Extracted from batch-config.js. Persists to localStorage
-// under SK_ADVANCED. No module-level mutable state.
+// under SK_ADVANCED. Reasoning presets stay on the current form.
 
 import { save, loadObj, esc } from './helpers.js';
 import {
@@ -11,6 +11,11 @@ import {
     ADV_FAIRNESS_DEFAULTS,
     _fmtMs,
 } from './batch-config-constants.js';
+
+const reasoningBudgets = new Map([
+    ['standard', { label: 'Standard', output: 16384, context: 32768 }],
+    ['extended', { label: 'Extended', output: 32000, context: 65536 }]
+]);
 
 export function _loadAdvancedSettings() {
     const stored = loadObj(SK_ADVANCED) || {};
@@ -32,14 +37,16 @@ export function _buildAdvancedSettings() {
     const summary = `Judge: ${summaryExtra} | Exec: ${s.response_max_tokens} tok max, ${contractSummary} | Timeouts: ${_fmtMs(s.per_test_timeout_ms)}/test, ${_fmtMs(s.warmup_timeout_cold)} warmup`;
 
     return `
-    <label class="bf-reasoning-budget">
-      <input type="checkbox" id="bv2-reasoning-budget" autocomplete="off" aria-describedby="bv2-reasoning-note">
-      <span>
-        <strong>Use extended reasoning budget</strong>
-        <span>All selected levels · 32,000 output tokens · 65,536 context</span>
-        <small id="bv2-reasoning-note" role="status"></small>
-      </span>
-    </label>
+    <div class="bf-reasoning-budget">
+      <label for="bv2-reasoning-budget">Reasoning budget <small>(output tokens)</small></label>
+      <select class="bf-select" id="bv2-reasoning-budget" autocomplete="off" aria-describedby="bv2-reasoning-note">
+        <option value="">Use current settings</option>
+        ${Array.from(reasoningBudgets, ([key, preset]) =>
+            `<option value="${key}">${preset.label} · ${preset.output.toLocaleString('en-US')}</option>`
+        ).join('')}
+      </select>
+      <small id="bv2-reasoning-note" role="status"></small>
+    </div>
     <details class="bf-advanced" id="bv2-advanced-details">
       <summary class="bf-advanced-summary">
         Advanced Settings
@@ -319,23 +326,35 @@ export function _buildAdvancedSettings() {
 // user's custom settings, so a different model or a page reload starts clean.
 const reasoningOverrides = new WeakMap();
 
+function describeReasoningBudget(container, select) {
+    const note = container.querySelector('#bv2-reasoning-note');
+    const preset = reasoningBudgets.get(select.value);
+    if (select.disabled) {
+        note.textContent = 'Choose local models and a local judge to use a preset.';
+    } else if (preset) {
+        note.textContent = `Reasoning on at all levels for this run. Requires a verified ${preset.context.toLocaleString('en-US')}-token context.`;
+    } else {
+        note.textContent = 'Presets turn on reasoning for this run only. The output limit includes reasoning and the final answer.';
+    }
+}
+
 export function clearReasoningBudget(container, keepMode = false) {
-    const toggle = container.querySelector('#bv2-reasoning-budget');
-    const previous = reasoningOverrides.get(toggle);
+    const select = container.querySelector('#bv2-reasoning-budget');
+    const previous = reasoningOverrides.get(select);
     if (!previous) return;
-    reasoningOverrides.delete(toggle);
-    toggle.checked = false;
+    reasoningOverrides.delete(select);
+    select.value = '';
     if (!keepMode) container.querySelector('#bv2-think').value = previous.mode;
     for (const [field, value] of previous.fields) {
         field.value = value;
         field.readOnly = false;
     }
+    describeReasoningBudget(container, select);
     _updateAdvancedSummary(container, _readAdvancedSettings(container));
 }
 
 function wireReasoningBudget(container) {
-    const toggle = container.querySelector('#bv2-reasoning-budget');
-    const note = container.querySelector('#bv2-reasoning-note');
+    const select = container.querySelector('#bv2-reasoning-budget');
     const mode = container.querySelector('#bv2-think');
     const output = container.querySelector('#bv2-adv-response_max_tokens');
     const context = container.querySelector('#bv2-adv-force_num_ctx');
@@ -344,28 +363,34 @@ function wireReasoningBudget(container) {
     const checkTargets = () => {
         const external = Boolean(form.querySelector('.bv2-model-cb[data-execution-kind="harness"]:checked')
             || form.querySelector('input[name="bv2-cloud-judge"]:checked')?.value);
-        if (external) clearReasoningBudget(container);
-        toggle.disabled = external;
-        note.textContent = external ? 'Choose local models and a local judge to use this budget.'
-            : 'Turns reasoning on for this run only. Requires verified context and may take longer.';
+        if (select.disabled === external) return;
+        select.disabled = external;
+        if (external && reasoningOverrides.has(select)) clearReasoningBudget(container);
+        else describeReasoningBudget(container, select);
     };
-    toggle.addEventListener('change', () => {
-        if (!toggle.checked || toggle.disabled) {
+    select.addEventListener('change', () => {
+        const preset = reasoningBudgets.get(select.value);
+        if (!preset || select.disabled) {
             clearReasoningBudget(container);
             return;
         }
-        reasoningOverrides.set(toggle, {
-            mode: mode.value, fields: [[output, output.value], [context, context.value]]
-        });
+        // Switching between presets must preserve the original custom values.
+        if (!reasoningOverrides.has(select)) {
+            reasoningOverrides.set(select, {
+                mode: mode.value, fields: [[output, output.value], [context, context.value]]
+            });
+        }
         mode.value = 'true';
-        output.value = '32000';
-        context.value = '65536';
+        output.value = String(preset.output);
+        context.value = String(preset.context);
         output.readOnly = context.readOnly = true;
+        describeReasoningBudget(container, select);
         _updateAdvancedSummary(container, _readAdvancedSettings(container));
     });
     mode.addEventListener('change', () => clearReasoningBudget(container, true));
     form.addEventListener('change', checkTargets);
     form.addEventListener('config-changed', checkTargets);
+    describeReasoningBudget(container, select);
     checkTargets();
 }
 

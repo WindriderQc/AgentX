@@ -289,12 +289,16 @@ A/B** for the other. Check thinking qualification before starting. Complete
 each series independently if the additional coverage is useful. A mixed
 policy can vary by level and cannot substitute for either control.
 
-**Use extended reasoning budget** sets reasoning on for every selected
-level of a local run with 32,000 output tokens and a 65,536-token context.
-The output allowance covers both thinking and the final answer. Preflight
-still checks context. This temporary option leaves saved settings intact.
-Changing the budget creates a separate series. Completion uses the original
-contract and keeps its budget.
+**Reasoning budget** defaults to **Use current settings**. With local models
+and a local judge, choose **Standard** for routine comparisons (16,384 output
+tokens and 32,768 context tokens) or **Extended** for deeper tests (32,000
+output tokens and 65,536 context tokens). Either preset turns on reasoning
+at every selected level for this run. The output limit covers both thinking
+and the final answer. Preflight verifies context for the selected budget.
+
+Switching back to **Use current settings** restores the previous thinking
+policy and limits. Presets leave saved settings intact. A changed budget
+creates a separate series. Completion keeps the original contract and budget.
 
 The quality ranking counts an attempt as zero when the runtime confirms the
 full explicit output budget was spent thinking without a visible final answer.
