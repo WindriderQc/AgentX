@@ -223,6 +223,7 @@ export NODE_PATH=/tmp/agentx-browser-tooling/node_modules
 npm run test:images:browser --prefix core
 node core/tests/browser/imageReferenceInspectionJourney.cjs
 node core/tests/browser/imageLabJourney.cjs
+node core/tests/browser/imageLetteringJourney.cjs
 ```
 
 Screenshots and the validation receipt stay outside Git. This check invokes no
@@ -421,6 +422,25 @@ read. The receipt, workflow and original links refer to local Lab files only.
 Live occupancy is separate from historical results. Browsing results and
 prepared recipes starts no generation or reservation. Concrete fleet names,
 campaign results and receipt paths stay outside the public repository.
+
+To review without seeing the names first, open `/images/labo/#blind` directly
+over HTTPS. The built-in Lab selects the first group with at least two
+result entries. `#blind=2` selects the second group in the current catalogue.
+That position can change when new lots arrive. Alternatively, choose two
+results in the Lab and select **Blind review**. A starting reference cannot
+participate. A custom instance index can provide a different interface.
+
+The browser reads both local originals and computes their SHA-256 digests.
+Duplicate files, unreadable images and conflicting archive hashes stop the
+review. The reveal distinguishes a computed digest from a match against a
+catalogue hash. Each review randomizes A and B. At 100% or 200%, scrolling
+one image moves the other by the same proportion. Write an observation on
+each side before picking A, B, a tie or rejecting both. The decision locks
+both notes and reveals the identities and recorded times, when available.
+Download the private `agentx.image-lab-vote.v1` JSON before leaving. It
+contains the group ID, side mapping, original paths, digests, observations
+and decision. The server receives no votes. Closing the review clears the
+in-page vote.
 
 New trial results reach the lab through the shared drive, not through a
 development host: a session deposits a folder under
@@ -991,6 +1011,9 @@ host-wide readings and are not used for these figures. Measurement campaigns
 on real hosts belong to the instance and go through its heavy-work queue.
 
 ## Qualification
+
+Start with the [offline component and graph checks](IMAGE_RECIPE_CHECKS.md)
+against a saved worker schema and Workshop view.
 
 Measure cold and repeated generation, editing, multiple references, actual
 RAM/VRAM peaks, cancellation, offline refusal, storage recovery and restored
