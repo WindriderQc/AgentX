@@ -47,10 +47,13 @@ function _buildProfilerCapabilities(depth, hardwareTelemetry) {
 }
 
 function contextProbeRepeatsForDepth(depth, settings = {}) {
-  return depth === 'full'
-    ? Math.min(20, Math.max(5, Number(settings.fullPhaseRepeats) || 5))
-    : 2;
+  return depth === 'full' ? fullPhaseRepeatCount(settings) : 2;
 }
+
+const MAX_FULL_PHASE_REPEATS = 20;
+const fullPhaseRepeatCount = settings => Math.min(MAX_FULL_PHASE_REPEATS,
+  Math.max(5, Math.trunc(Number(settings.fullPhaseRepeats)) || 5));
+const profileDepthRank = depth => ['quick', 'standard', 'full'].indexOf(depth) + 1;
 
 function hasProfilerAuthorityReceipt(readiness, evidence, identity = {}) {
   return verifyProfilerAuthorityReceipt(readiness, evidence, identity);
@@ -182,6 +185,9 @@ function profileQualificationFailures(profileData) {
 module.exports = {
   _buildProfilerCapabilities,
   contextProbeRepeatsForDepth,
+  fullPhaseRepeatCount,
+  MAX_FULL_PHASE_REPEATS,
+  profileDepthRank,
   hasProfilerAuthorityReceipt,
   profileQualificationFailures
 };

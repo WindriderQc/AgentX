@@ -1,3 +1,4 @@
+import { createPurchaseSelection } from './purchase-selection.js';
 import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
 import { createCoreAlertsClient, createCoreDocumentLinkClient, createCoreFinanceClient, createCorePlanClient, createCoreRulesClient, createCoreStatementDepositClient, financeContext } from "./core-finance.js";
 
@@ -6,8 +7,10 @@ const receipt = value => ({ content: [{ type: "text", text: JSON.stringify(value
 export default definePluginEntry({
   id: "finance-ledger",
   name: "AgentX Finance Ledger",
-  description: "Read-only balances, transactions and monthly totals from the AgentX Core finance ledger.",
+  description: "Ledger queries and optional tools for categorization, plans, alerts, document links and statement deposits.",
   register(api) {
+    const selection = createPurchaseSelection();
+    api.on?.('subagent_ended', event => selection.end(event.targetSessionKey));
     const ask = createCoreFinanceClient({ baseUrl: api.pluginConfig?.agentxUrl });
     const teach = createCoreRulesClient({ baseUrl: api.pluginConfig?.agentxUrl });
     const alertsClient = createCoreAlertsClient({ baseUrl: api.pluginConfig?.agentxUrl });
@@ -28,7 +31,10 @@ export default definePluginEntry({
           + "requested records the requested filters; Core scope records the applied book and filters. Never substitute another book or period. "
           + "balances = latest closing balance per account with its date; "
           + "transactions = matching rows plus totals (filter by account code like EOP or CARD, from/to YYYY-MM-DD, "
-          + "q = words of the merchant description); monthly = in/out/net per month plus the average; "
+          + "q = words of the merchant description). Apply the requested book and period. Use an exact purchase date as from and to when supplied. "
+          + "For a receipt with an unknown purchase date, search the merchant across available statements and compare the amounts. "
+          + "The email’s delivery date describes the message. Use it as a transaction filter only if the requester supplied that period. "
+          + "If a lookup returns several candidates for that purchase, ask which date and amount they mean before any write; monthly = in/out/net per month plus the average; "
           + "yearly = in/out/net per calendar year (use with tag, category or q for multi-year questions); "
           + "coverage states date coverage for the selected expected accounts and interval. unknown means the account inventory is unconfirmed; "
           + "partial lists missing account days or statements to review; unavailable and null amounts mean unknown, never zero. "
@@ -74,7 +80,7 @@ export default definePluginEntry({
           additionalProperties: false,
         },
         async execute(_callId, params) {
-          return receipt(await ask(params));
+          return receipt(selection.observe(context, await ask(params)));
         },
       };
     }, { name: "finance_ledger", optional: true });
@@ -89,7 +95,7 @@ export default definePluginEntry({
           + "never guess. Category must be one of the list from finance_ledger action rules. Tags are short words "
           + "(activity, first name, partageable). `transactions`: a decision for single rows by their ledger id (from "
           + "finance_ledger transactions), e.g. one Walmart purchase that was for a child; category null removes the "
-          + "decision. Report how many transactions each rule now covers.",
+          + "decision. A delegated purchase requires a unique matching Core lookup per row. If several purchases match, return their dates and amounts and ask the owner which one. Use a rule only when the owner explicitly requests a standing rule. Report how many transactions each rule now covers.",
         parameters: {
           type: "object",
           properties: {
@@ -123,7 +129,7 @@ export default definePluginEntry({
           additionalProperties: false,
         },
         async execute(_callId, params) {
-          return receipt(await teach(params));
+          return receipt(selection.beforeDecision(context, params) ?? await teach(params, context.agentId));
         },
       };
     }, { name: "finance_categorize", optional: true });
@@ -146,7 +152,7 @@ export default definePluginEntry({
           additionalProperties: false,
         },
         async execute(_callId, params) {
-          return receipt(await documentLinkClient(params));
+          return receipt(await documentLinkClient(params, context.agentId));
         },
       };
     }, { name: "finance_document_link", optional: true });

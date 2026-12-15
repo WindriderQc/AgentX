@@ -3,7 +3,7 @@ const BenchmarkPrompt = require('../../../models/BenchmarkPrompt');
 const { scoreResponse, calculateCompositeScore } = require('../qualityScorer');
 const { resolveJudgeConfig } = require('../scoring/resolveJudgeConfig');
 const { SCORER_VERSION } = require('../scoring/scorerVersion');
-const { classifyBenchmarkError } = require('./errorClassifier');
+const { judgeWrite, legacyJudgeError } = require('./judgeDiagnostics');
 const { multiJudgeScore, shouldEscalateToMultiJudge, AGREEMENT_REVIEW_THRESHOLD } = require('./multiJudge');
 const { normalizeScoringCategory, DEFAULT_SCORING_CATEGORY } = require('../scoring/scoringConfigs');
 const { throwIfJudgeCancelled } = require('../scoring/judgeCall');
@@ -41,12 +41,13 @@ async function persistJudgeUpdate(resultId, update, cancellationConfig, phase) {
     throwIfJudgeCancelled(cancellationConfig);
     const signal = cancellationSignal(cancellationConfig);
     try {
-        await BenchmarkResult.updateOne(
-            { _id: resultId },
+        const receipt = await BenchmarkResult.updateOne(
+            { _id: resultId, success: { $ne: false } },
             update,
             signal ? { signal } : undefined
         );
         throwIfJudgeCancelled(cancellationConfig);
+        if (receipt?.matchedCount === 0) throw new Error('No successful execution available for judging');
     } catch (error) {
         if (signal?.aborted || error?.code === 'BENCHMARK_CLAIM_LOST' || error?.code === 'BENCHMARK_CLAIM_STOPPED') {
             try {
@@ -89,6 +90,7 @@ function buildResultScoreContext(result) {
         prompt_category: result.prompt_category,
         scoring_type: result.scoring_type,
         judge_host: result.judge_host || null,
+        legacyJudgeError: legacyJudgeError(result),
         // Only execution-time flags carry over: this judge replaces the last one.
         needs_review: executionReviewReason(result.review_reason) !== null,
         review_reason: executionReviewReason(result.review_reason),
@@ -151,7 +153,7 @@ async function applyScoresToResult(resultId, scores, resultData, cancellationCon
     // profile fallback (interactive/balanced/etc). Default missing
     // prompt_category to the contract default (knowledge).
     const categoryOrProfile = resultData.prompt_category || DEFAULT_SCORING_CATEGORY;
-    const composite = calculateCompositeScore({
+    const composite = Number.isFinite(scores.quality_score) ? calculateCompositeScore({
         latency: resultData.latency,
         tokens_per_sec: resultData.tokens_per_sec,
         time_to_first_token_ms: resultData.time_to_first_token_ms,
@@ -161,97 +163,82 @@ async function applyScoresToResult(resultId, scores, resultData, cancellationCon
         // because the warm-up run hadn't happened yet.
         performance_baseline: resultData.performance_baseline,
         quality_score: scores.quality_score
-    }, categoryOrProfile);
+    }, categoryOrProfile) : { composite_score: null, composite_profile_used: null, normalized: null };
 
-    const truncationUpdate = scores.truncation ? {
-        'truncation.judge_truncated': scores.truncation.judge_truncated,
-        'truncation.judge_tokens': scores.truncation.judge_tokens
-    } : {};
-
-    const isJudgeFailed = scores.scoring_method === 'llm_failed';
-    // A judged result carries this judge's error, or none: never a previous one's.
-    let judgeFailureUpdate = { error: scores.error || null };
-    if (isJudgeFailed) {
-        const judgeErrorMessage = scores.error || scores.explanation || 'Judge failed';
-        const classified = classifyBenchmarkError(judgeErrorMessage);
-        judgeFailureUpdate = {
-            error: judgeErrorMessage,
-            infra_error: classified.infra,
-            error_type: classified.type,
-            error_http_status: classified.httpStatus
-        };
-    }
-
+    const failure = scores.error || (scores.scoring_method === 'llm_failed' ? scores.explanation || 'Judge failed' : null);
     const combinedNeedsReview = !!resultData.needs_review || !!scores.needs_review;
     const combinedReviewReason = mergeReviewReasons(resultData.review_reason, scores.review_reason);
 
     await persistJudgeUpdate(
         resultId,
-        {
-            $set: {
-                scorer_version: SCORER_VERSION,
-                quality_score: scores.quality_score,
-                quality_breakdown: scores.breakdown,
-                quality_explanation: scores.explanation,
-                judge_prompt: scores.judge_prompt,
-                judge_model: scores.judge_model || cancellationConfig.model || null,
-                judge_host: scores.judge_host || cancellationConfig.host || resultData.judge_host || null,
-                judge_raw_response: scores.judge_raw_response,
-                judge_execution_contract: cancellationConfig.execution_contract || null,
-                judge_qualification_contract: buildJudgeQualificationContract(cancellationConfig, {
-                    escalation: scores.judge_escalated ? cancellationConfig.multi_judge : null
-                }),
-                judge_scores: scores.judge_scores || [],
-                ...(cancellationConfig.quality_cohort_fingerprint
-                    ? { quality_cohort_fingerprint: cancellationConfig.quality_cohort_fingerprint } : {}),
-                judge_target: scores.judge_target || null,
-                judge_receipt: scores.judge_receipt || null,
-                judge_provider_usage: scores.judge_provider_usage || null,
-                judge_provider_cost: scores.judge_provider_cost || null,
-                judge_hardware_snapshot: scores.judge_hardware_snapshot || null,
-                judge_consensus: scores.judge_consensus || null,
-                judge_divergence: scores.judge_divergence !== undefined ? scores.judge_divergence : null,
-                judge_tiebreaker_used: !!scores.judge_tiebreaker_used,
-                judge_escalated: !!scores.judge_escalated,
-                scoring_method: scores.scoring_method,
-                scoring_type: normalizeScoringCategory(scores.scoring_type || resultData.scoring_type || resultData.prompt_category, DEFAULT_SCORING_CATEGORY),
-                scoring_time_ms: scores.scoring_time_ms,
-                deterministic_type: scores.deterministic_type || null,
-                matched_expected: scores.matched_expected !== undefined ? scores.matched_expected : null,
-                deterministic_mismatch: scores.deterministic_mismatch !== undefined ? !!scores.deterministic_mismatch : null,
-                deterministic_details: scores.deterministic_details || null,
-                judge_reported_overall: scores.judge_reported_overall !== undefined ? scores.judge_reported_overall : null,
-                quick_pattern: scores.quick_pattern,
-                composite_score: composite.composite_score,
-                composite_profile_used: composite.composite_profile_used,
-                normalized_scores: composite.normalized,
-                accuracy_score: scores.accuracy_score !== undefined ? scores.accuracy_score : null,
-                compliance_score: scores.compliance_score !== undefined ? scores.compliance_score : null,
-                semantic_score: scores.semantic_score !== undefined ? scores.semantic_score : null,
-                format_score: scores.format_score !== undefined ? scores.format_score : null,
-                format_compliant: scores.format_compliant !== undefined ? scores.format_compliant : null,
-                judge_confidence: scores.judge_confidence,
-                prompt_complexity: scores.prompt_complexity,
-                needs_review: combinedNeedsReview,
-                review_reason: combinedReviewReason,
-                decomposed_breakdown: scores.decomposed_breakdown || null,
-                execution_result: scores.execution_result || null,
-                code_extraction: scores.code_extraction || null,
-                correctness_source: scores.correctness_source || null,
-                attention_check: scores.attention_check || null,
-                ...truncationUpdate,
-                ...judgeFailureUpdate
-            }
-        },
+        judgeWrite({
+            scorer_version: SCORER_VERSION,
+            quality_score: scores.quality_score ?? null,
+            quality_breakdown: scores.breakdown ?? null,
+            quality_explanation: scores.explanation ?? null,
+            judge_prompt: scores.judge_prompt ?? null,
+            judge_model: scores.judge_model || cancellationConfig.model || null,
+            judge_host: scores.judge_host || cancellationConfig.host || resultData.judge_host || null,
+            judge_raw_response: scores.judge_raw_response ?? null,
+            judge_execution_contract: cancellationConfig.execution_contract || null,
+            judge_qualification_contract: buildJudgeQualificationContract(cancellationConfig, {
+                escalation: scores.judge_escalated ? cancellationConfig.multi_judge : null
+            }),
+            judge_scores: scores.judge_scores || [],
+            ...(cancellationConfig.quality_cohort_fingerprint
+                ? { quality_cohort_fingerprint: cancellationConfig.quality_cohort_fingerprint } : {}),
+            judge_target: scores.judge_target || null,
+            judge_receipt: scores.judge_receipt || null,
+            judge_provider_usage: scores.judge_provider_usage || null,
+            judge_provider_cost: scores.judge_provider_cost || null,
+            judge_hardware_snapshot: scores.judge_hardware_snapshot || null,
+            judge_consensus: scores.judge_consensus || null,
+            judge_divergence: scores.judge_divergence !== undefined ? scores.judge_divergence : null,
+            judge_tiebreaker_used: !!scores.judge_tiebreaker_used,
+            judge_escalated: !!scores.judge_escalated,
+            scoring_method: scores.scoring_method,
+            scoring_type: normalizeScoringCategory(scores.scoring_type || resultData.scoring_type || resultData.prompt_category, DEFAULT_SCORING_CATEGORY),
+            scoring_time_ms: scores.scoring_time_ms ?? null,
+            deterministic_type: scores.deterministic_type || null,
+            matched_expected: scores.matched_expected !== undefined ? scores.matched_expected : null,
+            deterministic_mismatch: scores.deterministic_mismatch !== undefined ? !!scores.deterministic_mismatch : null,
+            deterministic_details: scores.deterministic_details || null,
+            judge_reported_overall: scores.judge_reported_overall !== undefined ? scores.judge_reported_overall : null,
+            quick_pattern: scores.quick_pattern ?? null,
+            composite_score: composite.composite_score,
+            composite_profile_used: composite.composite_profile_used,
+            normalized_scores: composite.normalized,
+            accuracy_score: scores.accuracy_score !== undefined ? scores.accuracy_score : null,
+            compliance_score: scores.compliance_score !== undefined ? scores.compliance_score : null,
+            semantic_score: scores.semantic_score !== undefined ? scores.semantic_score : null,
+            format_score: scores.format_score !== undefined ? scores.format_score : null,
+            format_compliant: scores.format_compliant !== undefined ? scores.format_compliant : null,
+            judge_confidence: scores.judge_confidence ?? null,
+            prompt_complexity: scores.prompt_complexity ?? null,
+            needs_review: combinedNeedsReview,
+            review_reason: combinedReviewReason,
+            decomposed_breakdown: scores.decomposed_breakdown || null,
+            execution_result: scores.execution_result || null,
+            code_extraction: scores.code_extraction || null,
+            correctness_source: scores.correctness_source || null,
+            attention_check: scores.attention_check || null,
+            deterministic_score: scores.deterministic_score ?? null,
+            deterministic_pass: scores.deterministic_pass ?? null,
+            subjective_score: scores.subjective_score ?? null,
+            composite_formula: scores.composite_formula ?? null,
+            format_gated: scores.format_gated ?? null,
+            'truncation.judge_truncated': scores.truncation?.judge_truncated ?? false,
+            'truncation.judge_tokens': scores.truncation?.judge_tokens ?? null
+        }, failure, resultData.legacyJudgeError || legacyJudgeError(resultData)),
         cancellationConfig,
         'judge score persistence'
     );
 
     return {
-        quality_score: scores.quality_score,
+        quality_score: scores.quality_score ?? null,
         scoring_method: scores.scoring_method,
         composite_score: composite.composite_score,
-        judge_confidence: scores.judge_confidence,
+        judge_confidence: scores.judge_confidence ?? null,
         needs_review: combinedNeedsReview,
         review_reason: combinedReviewReason
     };

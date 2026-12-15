@@ -121,6 +121,45 @@ function harness({ preferences = async () => [], routingVersion = null, stale = 
 }
 
 describe('routing snapshot cache', () => {
+  test.each([false, true])('principal reads qualify only the selected target (topology: %s)', async (useTopology) => {
+    const { cache, deps, state } = harness();
+    const taskModels = { ...TASK_MODELS, daily_operator: { model: 'model-a', host: 'primary' } };
+    const config = { hosts: { primary: HOST }, taskModels };
+    if (useTopology) {
+      config.topology = { principal: { ok: true, role: 'pooled', model: 'model-b', host: 'primary', url: HOST } };
+    }
+    deps.buildRouterConfigPayload.mockResolvedValue(config);
+    const principalOptions = { ...EXACT, principalOnly: true };
+    const selected = await cache.get(principalOptions);
+    const route = useTopology ? selected.principalTopology : selected.tasks.daily_operator;
+    expect(route.model).toBe(useTopology ? 'model-b' : 'model-a');
+    expect(route.inferenceContract.artifact.digest).toBe(useTopology ? 'sha256:bbb' : 'sha256:aaa');
+    expect(deps.resolveInferenceContract).toHaveBeenCalledTimes(1);
+    expect(await cache.get(principalOptions)).toBe(selected);
+
+    // Discovery still returns every route, including both tasks using model-a.
+    const full = await cache.get(EXACT);
+    expect(Object.keys(full.tasks)).toEqual(Object.keys(taskModels));
+    expect(full.tasks.analysis.inferenceContract).toEqual(full.tasks.general_chat.inferenceContract);
+    expect(deps.resolveInferenceContract).toHaveBeenCalledTimes(3);
+    state.clock += TTL_MS;
+    await cache.get(principalOptions);
+    expect(deps.resolveInferenceContract).toHaveBeenCalledTimes(4);
+  });
+
+  test('an unresolved principal performs no model reads and retains the topology refusal', async () => {
+    const { cache, deps } = harness();
+    deps.buildRouterConfigPayload.mockResolvedValue({
+      hosts: { primary: HOST },
+      taskModels: { daily_operator: { model: 'model-a', host: 'primary' } },
+      topology: { principal: { ok: false, role: 'conversation', reason: 'none_active' } }
+    });
+    const snap = await cache.get({ ...EXACT, principalOnly: true });
+    expect(snap.principalTopology).toMatchObject({ model: null, topology: { reason: 'none_active' } });
+    expect(deps.getContextInfo).not.toHaveBeenCalled();
+    expect(deps.resolveInferenceContract).not.toHaveBeenCalled();
+  });
+
   test('callers within the TTL share one frozen snapshot and one set of host reads', async () => {
     const { cache, counts } = harness();
     const first = await cache.get(LIGHT);
@@ -617,6 +656,23 @@ describe('trusted runtime services', () => {
       if (saved[name] === undefined) delete process.env[name];
       else process.env[name] = saved[name];
     }
+  });
+
+  test('configured targets read fresh pins without probing hosts or polluting inference snapshots', async () => {
+    const pin = { model: 'model-a', contextSize: 2048 };
+    const { deps, counts } = harness({ preferences: async () => [{ hostUrl: HOST, pinnedModels: [pin] }] });
+    const { routing } = createTrustedRuntimeServices({ ...deps, getRoutingConfigVersion: () => 'router-v1' });
+    const read = () => routing.getEffectiveSnapshot({ configuredOnly: true });
+    expect((await read()).tasks.general_chat).toMatchObject({ pinAligned: true, contextSize: 2048 });
+    expect(deps.getContextInfo).not.toHaveBeenCalled();
+    expect(deps.resolveInferenceContract).not.toHaveBeenCalled();
+    expect(deps.ModelRegistry.find).not.toHaveBeenCalled();
+    const inference = await routing.getEffectiveSnapshot(LIGHT);
+    expect(inference.tasks.general_chat.inferenceContract).toBeDefined();
+    pin.contextSize = 4096;
+    expect((await read()).tasks.general_chat.contextSize).toBe(4096);
+    expect(counts.routerConfig).toBe(3);
+    expect(await routing.getEffectiveSnapshot(LIGHT)).toBe(inference);
   });
 
   test('routing.getEffectiveSnapshot shares the snapshot unless the TTL is 0', async () => {

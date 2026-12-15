@@ -80,7 +80,81 @@ observation grants no execution or release: queue assertion, inference admission
 and the terminal Core recheck remain authoritative. Other workload owners and
 quarantines are never cleared. Unscoped catch-up retains its conservative guard.
 
-New objectives use `secretary.objective-grounding/v14` for model extraction.
+New objectives use `secretary.objective-grounding/v17` for model extraction.
+The native response includes `readingContract` and one `retainedMoments` array of complete anchored facts,
+`cueDecisions`, `documentDecisions`, `emptyAssessment`, `abstention` and `gaps`.
+Each required cue selects `{retained:true}` or its own cited omission. A retained
+marker requires an actual fact with that primary anchor, not another fact's
+index, actor or metadata. The positive schema requires at least one fact; the
+negative schemas require zero facts and a supported whole-passage abstention.
+Cue omissions cannot substitute for that whole-passage reason.
+
+Each v17 fact selects `primaryObservation: {citationId, qualificationIds}`.
+Its closed alternatives pair each primary excerpt with only its own local
+qualification references; a plain excerpt requires an empty selection. There
+are no independent top-level `anchorCitationId` or `qualificationIds` fields.
+Context observations and date observations retain their own excerpt-local
+qualifications. Generation and local validation use these same alternatives,
+without silently dropping a misplaced reference or repairing model output.
+
+New v17 objective identities record the primary mail body anchor policy.
+An exact quoted reply introduction at the start of its attributed segment
+cannot anchor a fact. The authored reply and its dated wording remain eligible.
+Earlier objectives retain the schema selected by their own manifest.
+For a certainly received rejection, the worker rechecks the selected primary
+metadata and peer context against the frozen attribution evidence before
+recording or recovering that gap.
+
+For selected mail input, `quotedSourceRepeatCatalog` identifies quoted excerpts
+whose literal text is already in an earlier member's authored passage in the
+frozen ordered group, with known chronology flags. The existing quote engine
+supplies segmentation and whitespace/quote-prefix normalization, preserving
+case and original character offsets. Matches do not establish identity or event
+equivalence. Contradictory explicit sender addresses or complete dated headers
+do not suppress another statement. Such copies cannot anchor another primary fact or require
+another cue decision on the reply; they remain usable as locally qualified
+context, including repeated work requests. A page containing only copies can
+select its cited context-only abstention. Unmatched quotes, later peers, unknown
+chronology and unscoped objectives retain their existing primary choices.
+
+The v17 receipt freezes the selected input packet alongside its existing digest
+and rechecks it against native attribution evidence during replay. Its
+`primaryReading` proof retains native primary observations and exact quote/peer
+overlaps. No event is merged or deleted after inference; changed selections
+require a distinct objective version, and invalid outputs remain rejections.
+
+Useful cancellation requests/confirmations and first-person data or registration
+activities receive explicit source decisions. Administrative signature wording
+cannot justify dropping an otherwise meaningful declaration. Registration work
+uses a neutral daily activity, without inferring employment, an employer or team
+membership. Quoted activities retain their own actors and omission evidence.
+Signatures, standalone contact lines and mail headers cannot anchor events.
+
+`dateCatalog` also supplies literal day/month expressions without a year.
+Selecting one preserves its exact wording in `originalDate`, its character
+offsets in `resultProcessing` and an explicit unknown-year limit. Its canonical
+date remains null with unknown precision; the message year is never borrowed.
+Partial dates cannot migrate to another fact's anchor or quoted header.
+
+For explicitly scoped mail input, `attachmentMetadataCatalog` exposes only the
+current message's frozen filenames, MIME types, part indexes and native source
+identity. Every metadata entry has a native `documentDecisions` choice:
+`retain-reference` or `omit`. Retained document references stay in the existing
+page receipt's `resultProcessing.sourceSelection` and a visible review gap.
+They create neither a timeline moment nor a body citation. They establish no
+document contents, attendance, certification or attachment ownership. Peers'
+metadata remains context. No attachment is opened for these references.
+
+The new prompt, schema and native decisions require a new objective version.
+Existing manifests reopen with their original schema and prompt; their native
+responses, rejection dispositions and projection fingerprints are unchanged.
+Optional `groundingContract` may explicitly select v14, v15, v16 or v17 when preparing a
+new version. Omitting it selects v17; it never upgrades an existing manifest.
+Code and synthetic CPU checks establish contract behavior only, not live model
+quality or permission to run, publish or deploy.
+
+The following source selection mechanics describe the frozen v14 contract,
+which remains the base for v15's per-fact type, actor and wording constraints.
 Each passage supplies a deterministic `citationCatalog` of exact nonempty lines
 and source offsets. The response schema restricts `citationIds` to that page;
 local validation resolves each ID back to the original span. The model selects
@@ -235,17 +309,31 @@ work-correspondence alternatives. End dates and underlying activities cannot
 select them. Local validation retains these checks even if a backend ignores
 the schema. Event-date association within observations still needs review.
 
-Dates select `startDateRef` and `endDateRef` from `dateCatalog`, or null. The
-model cannot supply canonical date values, precision or `originalDate`. The
+Current v17 objectives retain v16's date-selection fields. Dates select
+`startDateSelection` and `endDateSelection`, each null or
+`{reference, observation}`. `reference` selects `dateCatalog`; an event date's
+`observation` selects its exact `{citationId, qualificationIds}` in the same
+native field. The application includes that explicitly selected observation in
+the fact. A supporting date excerpt may differ from the primary anchor; the
+schema binds the date reference to its own excerpt and available local
+qualifications. Repeated excerpt selections must have consistent qualifications.
+Communication dates use `observation: null`, since they date the communication
+rather than the underlying activity. The model cannot supply canonical date
+values, precision or `originalDate`. The
 local catalog preserves literal, calendar-valid French, English and ISO date
 expressions at their actual precision and exact source offsets. An event date
 must occur in that moment's own observation citations. Retained message metadata
-and recognized mail headers are communication dates: only a career contact,
+and recognized mail headers (including quoted `Date d'envoi`, `Date d’envoi`,
+`Envoyé le` and `Sent on`) are communication dates: only a career contact,
 application or work correspondence may select one as its start date, with an
 explicit limitation. They cannot date an underlying move, trip or work activity.
 No relative-date calculation, missing-year completion or day-to-month rounding
 is offered. Bare date lines have no event association. Matching an event date
 within a cited line still requires source review for the actual association.
+The native decoder and local validator use the same closed alternatives. Invalid
+selections reject the whole page, without repairing or salvaging another fact or
+making a second inference call. `dateSelection` in the projection receipt keeps
+the selected references, observations and versioned catalog for replay.
 
 The model supplies no free `uncertainty` field. Local
 projection assembles concrete limits: scope of a contact/application/offer,
@@ -319,13 +407,18 @@ Native responses stay immutable. `resultProcessing` records the source-span
 projection and claim mappings, which are recalculated when receipts are read,
 including after an interrupted local projection. The canonical result and
 publisher contracts stay the same. Legacy canonical receipts and frozen
-`secretary.objective-grounding/v1`, `/v2`, `/v3`, `/v4`, `/v5`, `/v6`, `/v7`, `/v8`, `/v9`, `/v10`, `/v11`, `/v12` and `/v13` responses retain their original
+`secretary.objective-grounding/v1`, `/v2`, `/v3`, `/v4`, `/v5`, `/v6`, `/v7`, `/v8`, `/v9`, `/v10`, `/v11`, `/v12`, `/v13`, `/v14`, `/v15` and `/v16` responses retain their original
 projections, schema fingerprints and change descriptions. Each frozen grounding
 version requires its own verified projection; an old contract cannot bypass the
 new attribution controls.
 Changed prompt/schema hashes require a new objective version; no prior objective
 or rejection is rewritten. This extraction contract grants no publication or
 owner confirmation and does not relax a campaign's existing review gate.
+An explicit `groundingContract` can select `/v14`, `/v15`, `/v16` or `/v17` when
+preparing a new objective; an existing manifest always selects its frozen
+template. In particular, v15 retains its flat `startDateRef`/`endDateRef`,
+original header catalog and rejection behavior. V16 retains its independent
+primary anchor/qualification fields and original projections and rejections.
 
 The first supported objective is `life-timeline`. Its private JSON configuration
 contains `id`, `version`, `kind`, explicit `ownerAliases`, optional `instructions`,
@@ -350,6 +443,55 @@ without a model, MIME parse or hash-verification pass. A changed configuration,
 prompt or schema under the same version refuses; use a new version. The source
 inventory is a snapshot: later arrivals require explicit new planning. Metadata
 planning cannot know the full page count before source materialization.
+
+An optional private `inputScope` freezes the explicit
+`secretary.selected-mail-input/v1` contract for a bounded source-only review:
+
+```json
+{
+  "contract": "secretary.selected-mail-input/v1",
+  "sources": [{
+    "sourceKey": "gmail:message001",
+    "sourceSha256": "<SHA-256 of preserved RFC822 bytes>",
+    "partIndex": 1,
+    "mimeType": "text/plain",
+    "textSha256": "<SHA-256 of exact decoded inline text>"
+  }],
+  "groups": [["gmail:message001"]],
+  "maxContextChars": 24000
+}
+```
+
+Use real 64-character lowercase hexadecimal hashes in configuration. The scope
+must pin the complete selected inventory (1–20 sources), with each source in
+exactly one group of 1–8 messages. Multi-message groups require the same preserved
+Gmail thread; no thread is guessed from a subject or an Outlook conversion.
+Each pin selects one inline `text/plain` or `text/html` MIME part before decoding.
+An unavailable part, changed original/text hash or attachment part refuses;
+there is no alternative-part fallback. HTML selection includes its text only.
+This path never reads attachment content, RTF documents, existing attachment
+extractions or HTML supplements. Filenames, MIME types and part indexes remain
+explicit metadata, with attachment contents marked as excluded.
+
+Every native page request receives `inputContext.members`: the complete selected
+text, From/To/Cc/Date/Subject headers, direction, source/representation pins and
+attachment metadata for each member of its explicit group. Calls remain per
+primary message/page. Context members retain separate provenance and chronological
+ordering when known; unknown chronology remains explicit. Missing peers or an
+envelope exceeding `maxContextChars` (1000–120000 serialized characters) refuse
+before inference rather than truncate. Metadata is also bounded (100 attachment
+entries, 300 characters per filename, 2000 per retained header).
+
+The existing attribution evidence stores and hashes this context; receipts bind
+its digest. The scope and policy enter the immutable objective identity, so a
+changed scope requires a new version. Legacy objectives omit these fields and
+retain their existing policy, identities and reading behavior. Scoped requests
+do not reuse body-only equivalence or rejection aliases across envelopes;
+unchanged page receipts still resume without another call. Peer text and
+filenames are untrusted source context: they grant no primary quotation authority,
+owner confirmation, attachment-content claim or publication. Primary passage
+grounding and actor guards remain in force. Unit tests with a fake client verify
+input delivery; they do not establish model interpretation quality.
 
 ```sh
 python3 integrations/secretary/objective_review.py plan --objective "$PRIVATE_OBJECTIVE"

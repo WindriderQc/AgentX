@@ -25,6 +25,8 @@ function selection(input, task, now) {
 async function collect(request, task, deps = {}, readerContracts = null) {
   const now = deps.now || new Date();
   const selected = selection(request, task, now);
+  const signals = require('./personalTaskEvidenceSignalService');
+  const signalRevisions = await signals.revisions(selected.threadIds);
   const mail = deps.mail || new (require('../../integrations/runtime-bridges/secretary-mail-control').SecretaryMailControl)();
   const calendar = deps.calendar || require('./personalCalendarService');
   const sources = [], coverage = { tasks: 'read', mail: selected.threadIds.length ? 'read' : 'not_linked', calendar: 'read', documents: 'read' };
@@ -59,11 +61,11 @@ async function collect(request, task, deps = {}, readerContracts = null) {
   const existingTasks = tasks.slice(0, 500).map(row => ({ id: row.pipelineId, title: row.title, status: row.status,
     dueAt: row.dueAt, revision: row.__v || 0, sourceUrl: sourceUrl(row),
     sameThread: selected.threadIds.some(id => sourceUrl(row)?.endsWith(`/${id}`)) }));
-  const evidenceSignals = await require('./personalTaskEvidenceSignalService').forThreads(selected.threadIds);
+  const evidenceSignals = await signals.forThreads(selected.threadIds);
   return { schema: 'agentx.personal-task-dossier/v1', observedAt: now.toISOString(), selection: selected,
     task: { id: task.pipelineId, revision: task.__v || 0, title: task.title, status: task.status, dueAt: task.dueAt || null,
       personalReview: personalReview(task) },
-    existingTasks, sources, coverage, gaps, threadReads, calendarReads, evidenceSignals,
+    existingTasks, sources, coverage, gaps, threadReads, calendarReads, evidenceSignals, signalRevisions,
     scope: 'Selected threads and calendars only; absence does not prove resolution or an open obligation.',
     documentScope: 'Existing verified attachment extractions in the selected correspondence only. External linked documents are not fetched; record any relevant missing document as an uncertainty.',
     evidenceSignalsTrust: 'Extraction hints only. sourceStatus is not the current task state; reconcile the fresh native sources before proposing a decision.',

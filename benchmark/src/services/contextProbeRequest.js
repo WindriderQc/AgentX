@@ -33,6 +33,7 @@ async function sendProbeRequest(hostUrl, modelName, prompt, numCtx, timeoutMs, s
     };
   } catch (err) {
     if (signal?.aborted) throw (signal.reason instanceof Error ? signal.reason : err);
+    if (err.retainAdmission || err.code === 'BENCHMARK_CLAIM_LOST' || err.code === 'BENCHMARK_CLAIM_STOPPED') throw err;
     return {
       ok: false,
       tokensPerSec: 0,

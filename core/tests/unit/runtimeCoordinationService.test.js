@@ -917,6 +917,7 @@ describe('runtime maintenance and benchmark workload coordination', () => {
 
     for (const [requestId, model, runtimeOptions] of [
       ['shared-other-context', 'model-a', { num_ctx: 16384 }],
+      ['shared-other-draft-depth', 'model-a', { num_ctx: 8192, draft_num_predict: 3 }],
       ['shared-latest-alias-other-context', 'MODEL-A:latest', { num_ctx: 16384 }],
       ['shared-explicit-default', 'model-a', { num_ctx: null }]
     ]) {

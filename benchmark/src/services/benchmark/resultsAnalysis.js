@@ -8,6 +8,7 @@
  * Consumed by: src/services/benchmark/results.js
  */
 
+const { generalPromptFilter } = require('../../../../shared/benchmarkQualification');
 const BenchmarkResult = require('../../../models/BenchmarkResult');
 const BenchmarkBatch = require('../../../models/BenchmarkBatch');
 
@@ -80,6 +81,7 @@ async function getModelTrends({ model, days = 7, groupBy = 'day' } = {}) {
     cutoff.setDate(cutoff.getDate() - days);
 
     const matchStage = {
+        ...generalPromptFilter('prompt_name'),
         timestamp: { $gte: cutoff },
         success: true,
         infra_error: { $ne: true },

@@ -8,7 +8,7 @@ const vm = require('vm');
 const source = fs.readFileSync(path.resolve(__dirname, '../../public/js/chat/chat-config.js'), 'utf8')
   .replace(/^import .*;$/gm, '').replace(/^export /gm, '');
 const context = {};
-vm.runInNewContext(`${source}\nthis.readResidents = getHostRunningModels; this.chatState = getHostChatState;`, context);
+vm.runInNewContext(`${source}\nthis.readResidents = getHostRunningModels; this.chatState = getHostChatState; this.manualOrder = manualHostOrder;`, context);
 const read = context.readResidents;
 const saved = { loadedModel: 'saved-resident', loadedModels: ['saved-resident', 'saved-embedding'] };
 
@@ -40,4 +40,10 @@ test.each([undefined, { online: true, runningModels: [], observation: { status: 
   expect(result.runningModels).toEqual([]);
   expect(result.selectedBasis).toBe('selected');
   expect(result.reason).not.toContain('last-exchange-model');
+});
+
+test('manual display alphabetizes CPU hosts without changing inventory priority', () => {
+  const inventory = [{ name: 'Beta CPU' }, { name: 'Alpha CPU' }];
+  expect(context.manualOrder(inventory).map(host => host.name)).toEqual(['Alpha CPU', 'Beta CPU']);
+  expect(inventory[0].name).toBe('Beta CPU');
 });

@@ -33,6 +33,41 @@ execution history and session memory; these are not a replacement store for
 Core's shared personal facts, tasks or documents. An action is confirmed only
 after its successful result, with the available domain and execution receipts.
 
+For current personal recall, the native owner adapters read `turn-context`
+through `POST /api/consumers/nestor/v1/memory/notes` on qualifying local turns. Core projects
+a bounded lexical match of active notes and returns the source-precedence
+policy. A match to a retired note signals a protected recall turn without
+returning its text. The runtime refreshes this evidence even in continued chats
+and limits native history tools during protected turns. For those turns, the
+Core inference bridges consume the system policy's control line and send the
+current question, evidence and any tool results from that turn to the model.
+A missing value stays unknown. Explicit transcript requests keep their history
+tools and report past conversation as historical evidence. The live note read
+and the native transcript retain their own access scopes. Family and delegated
+turns do not receive this owner projection.
+
+Both adapters require the operator-configured Core on loopback or a literal
+private LAN address, the pinned `agentx-primary` and a personal profile without
+a native provider fallback. OpenClaw binds the actual run to the configured
+Ollama bridge at `/api/openclaw-ollama`. Its projection is transient system
+context. Hermes checks the actual provider, model, transport and base URL
+on each request against the custom Core gateway at `/api/llm/v1`. An unknown
+destination, mixed profile or cloud attempt receives no automatic note
+projection. The Hermes adapter also requires the local turn binding for every tool on the
+Core and owner MCP connections, including newly added tools. OpenClaw uses
+its declared personal harness tool catalogue for the same check. This covers
+family photos, mail, identifiers, the personal dossier, accounting and Life
+Atlas. Each tool retains its existing caller permissions. A verified local
+Family or scheduled run can use its existing tools without receiving the
+owner’s automatic notes.
+
+Install the [Hermes owner memory plugin](../integrations/hermes/owner-memory-turn)
+in the trusted personal API profile with its `agentx-owner` MCP connection.
+These hooks govern the projection and those named reads. Previously saved
+conversations, tools outside these connections, workspace files and instructions
+can independently contain private information. Cloud qualification uses a separate synthetic
+profile and fresh conversations with synthetic sources only.
+
 [Work lifecycle](WORK_LIFECYCLE.md) defines task/issue routing, fact ownership,
 actor roles and queue interpretation. Runtime adapters preserve Core's read
 projections rather than infer automatic execution from a stored status.
@@ -42,12 +77,18 @@ source service remains local. Expose the capability set intentionally and do
 not treat all private data as automatically needed for every conversation.
 
 Portable operating guidance lives in one skill, [agentx](../skills/agentx/SKILL.md):
-a short entry page and chapters for the assistant, operations, development
-and ArtX. Install it in each participating runtime through that runtime's
+a short entry page and chapters for access, the personal and family assistant,
+Living Sources, operations, Benchmark, Data, development and ArtX. Install it in each participating runtime through that runtime's
 native skill mechanism, from the instance (`/api/operator-skill/download`)
 or by reading the deployed checkout's `skills/` directory directly. A repository `AGENTS.md` guides development;
 it is not automatically loaded by deployed agents. The skill explains how to
 use capabilities and does not itself install tools or widen permissions.
+
+Turn-bound tools also depend on the active surface, the request and the current
+observation. Family can offer `family_read_screen` for an admissible selected
+card and ArtX tools for the display bound to the turn. Core chooses the
+record identities. The runtime supplies the supported operation and arguments.
+[Family conversation paths](AGENTS_AND_VOICE.md#conversation-paths) · [ArtX](ARTX.md)
 
 ## Existing transport
 
@@ -60,11 +101,12 @@ view of the same implementation, limited to personal-note search/save and RAG
 search. Use the catalogue advertised by the selected endpoint rather than
 assuming every product tool exists in every deployment.
 
-Both endpoints retain the installed adult/private-LAN access boundary; they are
-not a new public endpoint or an independent authentication system. See
-[operations](OPERATIONS.md) for access, memory scope and tool-specific limits.
-Allowlisting a native runtime's MCP tools narrows its exposed catalogue; it does
-not replace server-side authorization.
+Keep both endpoints on the trusted private network. The handler in
+`core/routes/mcp.js` selects a catalogue by path. It does not check a human
+code or identify a person. The memory profile includes owner reads **and**
+writes (`memory_search`, `memory_remember`, `rag_search`). Restrict transport
+access accordingly. A client allowlist only limits that client's tools.
+See [network access](PARENTAL_ACCESS.md) and [operations](OPERATIONS.md).
 
 The owner bus exposes `judge_calibration` for bounded standalone calibration
 reads and owner-requested cancellation. It records the same durable intent as
@@ -126,6 +168,8 @@ new model-supplied audience. Do not configure it for a family runtime.
 | Capability | Shared execution |
 | --- | --- |
 | Current local collaboration | `collaboration_context`, scoped selected display and sourced research excerpts; no work dispatch or business effect |
+| Home Assistant plug | `home_assistant_plug`, a configured plug’s reported state, watts and optional cumulative kWh. The [Maison page](HOME_ASSISTANT.md) uses the same Core reader. |
+| Home Assistant lights, switches and sensors | `home_assistant`: list, dated reads and on/off commands for the [devices the instance lists](HOME_ASSISTANT.md#lights-switches-and-sensors). A command is reported done only after a matching fresh read. |
 | Owner notes, mail journal and archive | Existing Core note, journal and owner-private recall services; `mail_recall` results add bounded links to records sharing an exact message or thread id |
 | Suggestions on request | `context_suggestions`: bounded proposals with evidence from tasks, souvenirs and Life Atlas; no push, digest, task creation or feedback store |
 | Life history moments | `life_history`: the existing Nestor history contract (search, get, status; propose and add stay proposals the owner decides in Life Atlas) |
@@ -151,9 +195,12 @@ Codex chats whose notification feature remains disabled use the
 complete HTTP catalogues and updates only a changed bus's cache revision through
 native configuration CAS and reload. This transport adaptation preserves tool
 restrictions and in-flight bindings, without model calls or daemon restarts.
-Core counts each `tools/call` by day, bus, tool and `x-service-caller`
-(no arguments or results); `GET /api/agent-tools/usage?days=30` reports
-every advertised tool, including unused ones, as evidence for removals.
+Core counts MCP `tools/call` exchanges by day, bus, tool and `x-service-caller`.
+`GET /api/agent-tools/usage?days=30` reports each advertised tool and its
+measured call count. This telemetry covers the bus exchange. Turn-bound Core
+calls have canonical turn receipts. Ambient or contextual inference is
+attributed in Analytics by caller detail. Display visibility has its own
+browser evidence.
 
 Consultation requests require a stable UUID. Core stores the complete question,
 dispatch fence, exact native session/run, answer and tool evidence in canonical

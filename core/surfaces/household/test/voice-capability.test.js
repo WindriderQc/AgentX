@@ -55,6 +55,15 @@ test('Household sends Core-cleaned text and installed Canadian voice', async t =
   }
 });
 
+test('the French audio payload expands hours on every provider without editing the source reply', () => {
+  for (const ttsProvider of ['kokoro', 'windows_sapi', 'voxcpm']) {
+    const reply = Object.freeze({ text: 'À 23 h, le 2026-01-04.', language: 'fr', ttsProvider });
+    assert.equal(normalizeSynthesisRequest(reply).text, 'À vingt-trois heures, le 2026-01-04.');
+    assert.equal(reply.text, 'À 23 h, le 2026-01-04.');
+    assert.equal(normalizeSynthesisRequest({ ...reply, language: 'en' }).text, reply.text);
+  }
+});
+
 test('a missing spoken body is rejected before calling an engine', () => {
   assert.throws(() => normalizeSynthesisRequest({ text: '```js\nprivate();\n```' }), { code: 'VOICE_TEXT_REQUIRED' });
   assert.throws(() => normalizeSynthesisRequest({ text: 'Bonjour', ttsProvider: 'windows_sapi', voice: 'x;bad' }), { code: 'VOICE_INVALID_CONFIG' });
@@ -143,4 +152,18 @@ test('Household recognition cancels on disconnect, suppresses fallback and remov
   const pending = handler({ body: Buffer.from('RIFF'), get: () => 'audio/wav' }, res);
   assert.equal(res.listenerCount('close'), 1); res.emit('close'); await pending;
   assert.equal(signal.aborted, true); assert.equal(retry(), false); assert.equal(res.listenerCount('close'), 0);
+});
+
+test('the Core transcription proxy preserves the busy decoder’s retry delay and upstream', async () => {
+  let handler;
+  registerTranscriptionProxy({ post: (_path, _parser, fn) => { handler = fn; } }, {
+    express: { raw: () => null }, normalizeMultipart: body => body,
+    upstream: { send: async () => ({ response: new Response('{"code":"STT_BUSY"}', {
+      status: 503, headers: { 'Retry-After': '1' }
+    }), upstream: 'fallback' }) }
+  });
+  const res = sink();
+  await handler({ body: Buffer.from('RIFF'), get: () => 'audio/wav' }, res);
+  assert.equal(res.headers['Retry-After'], '1');
+  assert.equal(res.headers['X-Voix-Upstream'], 'fallback');
 });

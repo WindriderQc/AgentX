@@ -52,6 +52,46 @@ describe('durable local image operations', () => {
     expect(client.submit).toHaveBeenCalledTimes(1);
     await expect(service.accept({ ...body, prompt: 'A mountain' })).rejects.toMatchObject({ statusCode: 409 });
   });
+  test('a pre-fix completed request replays its original operation without another worker call', async () => {
+    const policy = require('../../public/js/image-text-policy');
+    const body = { actionKey: 'historical-instruction-envelope', prompt: 'A glass sphere', seed: 42,
+      constraints: { version: 1, items: [{ id: 'sphere', kind: 'required-element', text: 'One sphere' }] },
+      textPolicy: { version: 1, enabled: true, strategy: 'single-pass', labels: [{ id: 'title', text: 'SPHERE', placement: 'above the sphere' }] } };
+    const prepared = service.validate(body, loadConfig());
+    const historical = policy.identityPrompt(body.prompt, body.constraints, body.textPolicy);
+    const id = require('node:crypto').randomUUID();
+    await ImageOperation.create({ _id: id, actionKey: body.actionKey, requestHash: prepared.requestHash,
+      state: 'completed', runtimeRestored: true, profile: prepared.profile, request: { ...prepared.request, prompt: historical } });
+    expect(historical).toContain('CONTRAINTES EXPLICITES');
+    expect(prepared.request.prompt).not.toContain('CONTRAINTES EXPLICITES');
+    expect(await service.accept(body)).toMatchObject({ id, state: 'completed' });
+    expect(client.ready).not.toHaveBeenCalled(); expect(client.submit).not.toHaveBeenCalled(); expect(reserve).not.toHaveBeenCalled();
+    await expect(service.accept({ ...body, seed: 43 })).rejects.toMatchObject({ statusCode: 409 });
+    expect((await ImageOperation.findById(id).select('+request').lean()).request.prompt).toBe(historical);
+  });
+  test('Nestor requests a preview stream only on the admitted job and an interrupted stream still delivers the verified PNG', async () => {
+    const conversation = { surface: 'household', sessionId: 'synthetic-personal', packId: 'personal_operator', scopeId: 'personal' };
+    client.json.mockResolvedValue({ devices: [{ vram_total: 12e9, vram_free: 11e9 }], previews: { contract: 'agentx.image-previews/v1' } });
+    client.submit.mockResolvedValue({ agentxPreview: true });
+    client.readPreviews = jest.fn().mockRejectedValue(new Error('Synthetic interrupted preview stream'));
+    const first = await service.accept({ actionKey: 'action-with-previews', prompt: 'A lake', width: 768, height: 1024 }, { conversation });
+    expect(first.dimensions).toEqual({ width: 768, height: 1024 });
+    expect((await service.getForConversation(first.id, conversation)).dimensions).toEqual(first.dimensions);
+    expect(await waitFor(first.id, 'completed')).toMatchObject({ runtimeRestored: true });
+    expect(client.submit).toHaveBeenCalledTimes(1);
+    expect(client.submit).toHaveBeenCalledWith(first.id, expect.objectContaining({ sample: expect.any(Object) }), { previews: true });
+    expect(client.readPreviews).toHaveBeenCalledWith(first.id, expect.objectContaining({ onFrame: expect.any(Function) }));
+    expect((await service.image(first.id)).bytes).toEqual(bytes);
+  });
+  test('a render service without Ollama inventory refuses before creating an operation or acquiring GPU resources', async () => {
+    fetchRunningModelInfosStrict.mockRejectedValueOnce(new Error('synthetic inventory timeout'));
+    await expect(service.accept({ actionKey: 'unreachable-inventory', prompt: 'A lake' }))
+      .rejects.toMatchObject({ statusCode: 503, message: expect.stringContaining('Ollama resident inventory') });
+    expect(await ImageOperation.countDocuments({ actionKey: 'unreachable-inventory' })).toBe(0);
+    expect(reserve).not.toHaveBeenCalled();
+    expect(client.submit).not.toHaveBeenCalled();
+  });
+
   test('opportunistic acceptance keeps its worker and policy in the original identity and receipt', async () => {
     client.ready.mockResolvedValue({ devices: [{ vram_total: 12e9, vram_free: 11e9 }] });
     const body = { actionKey: 'opportunistic-first', prompt: 'A synthetic lake' };

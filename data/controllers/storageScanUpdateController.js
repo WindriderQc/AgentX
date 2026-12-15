@@ -15,6 +15,7 @@ const UPDATE_STATUSES = new Set(['running', 'hashing', 'complete', 'completed', 
 const TERMINAL_STATUSES = new Set(['complete', 'partial', 'failed', 'stopped']);
 
 const updateScan = async (req, res) => {
+  let cleanup;
   try {
     const { scan_id } = req.params;
     const { status, stats, completedAt } = req.body || {};
@@ -100,7 +101,21 @@ const updateScan = async (req, res) => {
       });
     }
 
-    if ((status === 'complete' || status === 'completed') && scanDoc.config?.external === true) {
+    if ((!scanDoc.config?.external && scanDoc.config?.roots?.length) ||
+        ['admitting', 'finalizing'].includes(existingStatus) ||
+        (scanDoc.config?.external && existingStatus === 'queued')) {
+      return res.status(409).json({ status: 'error', message: 'Scan does not accept updates during this phase' });
+    }
+    const filter = { _id: scan_id, status: scanDoc.status };
+    if (normalizedStatus === 'complete' && scanDoc.config?.external === true) {
+      // Claim completion before touching indexed rows. Neither a second
+      // completion nor the normal heartbeat reaper can release these roots.
+      const claimed = await scans.updateOne(filter, { $set: { status: 'finalizing' } });
+      if (claimed.matchedCount !== 1) {
+        return res.status(409).json({ status: 'error', message: 'Scan changed before cleanup' });
+      }
+      filter.status = 'finalizing';
+      cleanup = { scans, filter };
       const files = db.collection('nas_files');
       const pruned = await pruneStaleFiles(files, scanDoc.config.roots || [], scan_id);
       updateFields['counts.stale_removed'] = pruned.removed;
@@ -115,8 +130,9 @@ const updateScan = async (req, res) => {
       );
     }
 
-    const result = await scans.updateOne({ _id: scan_id }, { $set: updateFields });
-    if (result.matchedCount === 0) return res.status(404).json({ status: 'error', message: `Scan not found: ${scan_id}` });
+    const result = await scans.updateOne(filter, { $set: updateFields });
+    cleanup = null;
+    if (result.matchedCount === 0) return res.status(409).json({ status: 'error', message: 'Scan changed during update' });
 
     // Only a collector's scan ends here: an in-container scan reports its own end.
     if (scanDoc.config?.external === true && TERMINAL_STATUSES.has(updateFields.status)) {
@@ -133,6 +149,13 @@ const updateScan = async (req, res) => {
 
     res.json({ status: 'success', message: 'Scan updated', data: { scan_id, updated: updateFields } });
   } catch (error) {
+    if (cleanup) {
+      // Release only our own in-progress transition. A lost terminal
+      // acknowledgement may already have committed successfully.
+      await cleanup.scans.updateOne(cleanup.filter, { $set: {
+        status: 'failed', finished_at: new Date(), last_error: 'Scan cleanup failed'
+      } }).catch(() => {});
+    }
     log(`[Storage] Failed to update scan: ${error.message}`, 'error');
     res.status(500).json({ status: 'error', message: 'Failed to update scan', error: error.message });
   }

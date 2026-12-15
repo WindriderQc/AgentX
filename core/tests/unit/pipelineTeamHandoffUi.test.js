@@ -88,7 +88,7 @@ test.each(['unknown', 'finished'])('resume rechecks the original native request 
     expect(writes).toHaveLength(1); expect(f.controller.launch).toHaveBeenCalledTimes(1);
     expect(JSON.parse(writes[0][1].body).answer).toContain('Save a first report');
   }
-  expect(f.body.innerHTML).toContain('Stopped without saved progress');
+  expect(f.body.innerHTML).toContain('Worker progress stalled');
   expect(f.body.innerHTML).not.toContain('Your team needs an answer');
   expect(f.body.innerHTML).toContain('<summary>Technical details and history</summary>');
 });
@@ -104,4 +104,18 @@ test('a failed native reread cannot reuse a previously finished cached receipt',
   await f.handleDrawerAction('reply-resume', null);
   expect(f.state.drawer.workerControl).toBeNull(); expect(f.controller.launch).not.toHaveBeenCalled();
   expect(f.fetch.mock.calls).toHaveLength(1); expect(f.Toast.success).not.toHaveBeenCalled();
+});
+
+test('a stalled partial report directs reviewers to the saved file without offering an unconfirmed retry', () => {
+  const f = fixture(), workerOutcome = stoppedObservation();
+  const reportOutcome = { schema: 'agentx.pipeline-report-result/v1', requestId: workerOutcome.requestId,
+    claimSeq: workerOutcome.claimSeq, kind: 'blocked', reason: workerOutcome.reason,
+    sourceCommit: 'a'.repeat(40), partial: { deliverableId: 'b'.repeat(24), sha256: 'c'.repeat(64), size: 123 } };
+  Object.assign(f.state.drawer.task, { status: 'blocked', assignee: 'coding-team',
+    transitions: [{ kind: 'claimed', seq: 2, at: workerOutcome.startedAt }], feedback: [{ workerOutcome, reportOutcome }] });
+  f.renderDrawer(f.state.drawer.task);
+  expect(f.body.innerHTML).toContain('Partial report saved');
+  expect(f.body.innerHTML).toContain('task files');
+  expect(f.body.innerHTML).not.toContain('data-drawer-action="reply-resume"');
+  expect(f.controller.launch).not.toHaveBeenCalled();
 });

@@ -57,7 +57,17 @@ function createPhotoFrameService({ client = createImmichClient(), config = () =>
     const items = result?.assets?.items;
     return Array.isArray(items) && items.length === 1 && items[0].id === asset.id && eligible(items[0]);
   }
+  async function reference(id) {
+    const value = settings();
+    if (typeof id !== 'string' || !UUID.test(id)) throw photoError(400, 'PHOTOS_BAD_REQUEST', 'Invalid image');
+    const asset = await client.json('/assets/' + id);
+    if (String(asset?.id).toLowerCase() !== id.toLowerCase() || !await allowed(asset, value)) {
+      throw photoError(404, 'PHOTOS_NOT_FOUND', 'Photo frame has no such image');
+    }
+    return { id, src: '/api/photos/frame/' + id + '/image' };
+  }
   return {
+    reference,
     status() {
       try {
         const value = settings();
@@ -97,15 +107,10 @@ function createPhotoFrameService({ client = createImmichClient(), config = () =>
       return asset ? { id: asset.id, src: '/api/photos/frame/' + asset.id + '/image' } : null;
     },
     async image(id) {
-      const value = settings();
-      if (!UUID.test(String(id))) throw photoError(400, 'PHOTOS_BAD_REQUEST', 'Invalid image');
-      const asset = await client.json('/assets/' + id);
-      if (String(asset?.id).toLowerCase() !== String(id).toLowerCase() || !await allowed(asset, value)) {
-        throw photoError(404, 'PHOTOS_NOT_FOUND', 'Photo frame has no such image');
-      }
+      await reference(id);
       return client.image('/assets/' + id + '/thumbnail?size=preview');
     },
   };
 }
 
-module.exports = { createPhotoFrameService, loadFrameConfig };
+module.exports = { createPhotoFrameService, loadFrameConfig, FRAME_PHOTO_ID: UUID };

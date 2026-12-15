@@ -111,14 +111,18 @@ photo shows something.
 
 ## Family audience
 
-Children may see household photos and the names on faces (owner decision,
-2026-10-20), but only cards the owner reviewed. With `audience=family`:
+`audience=family` can show pictures and named people. It filters results and
+metadata separately.
 
-- only timeline photos: archived, hidden and locked ones are left out, and
-  their details and thumbnails answer 404;
-- a photo still tagged `AgentX/Relecture/à relire` shows no description and
-  no `AgentX/...` tag; review tags (`AgentX/Relecture/...`,
-  `AgentX/À vérifier/...`) never show.
+- Searches request timeline visibility and exclude the configured private
+  import library. Details, thumbnails and video refuse a known non-timeline
+  item or one from that library. Missing visibility metadata does not itself
+  cause this refusal.
+- The `AgentX/Relecture/à relire` tag suppresses the description and
+  `AgentX/...` tags while review is pending. The picture can still appear.
+  Internal review tags remain hidden.
+- Place-coverage counts use a timeline filter without the private-library
+  exclusion. They can cover more assets than the search results.
 
 `audience` is a product rule, not an access control: on the private network
 any caller may omit it. Family surfaces and family agents must send it.
@@ -231,9 +235,10 @@ skip identical text/state writes and wait while the tab or photo overlay hides
 them. Received work updates remain available when the indicators resume.
 
 Existing speech capture and its `WakeWindow` grammar supply voice return:
-**Hey Nestor** (including existing Eille variants) returns locally without a
-model turn. Addressed close/back/shrink commands also work; ordinary requests
-retain the conversation path. While the existing wake gate is armed, ambient
+**Hey Nestor** on its own (including existing Eille variants) closes the frame
+and plays the usual wake acknowledgement without a model turn. Addressed
+close/back/shrink commands also work. Ordinary requests retain the
+conversation path. While the existing wake gate is armed, ambient
 speech does not exit the photos. The microphone must already be active;
 when it is off, the on-screen button and touch/click/Escape remain available.
 This feature changes no listening preference and enables no

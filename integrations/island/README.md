@@ -220,10 +220,10 @@ the world's `world.toml`, `WORLD_HOST`/`WORLD_PORT`); it relays only the agent r
 world protocol (exact list in the module), forwards only `X-Session` and `Content-Type`,
 refuses redirects and cookies, requires verified TLS off loopback and listens on loopback
 only. The agent still reaches only its capability proxy, which reaches the relay. The remote
-world keeps recording, resume, spectating and images. A model-free netcheck through the
-relay passed 23/23 on dev-host (2026-10-29), with direct access to the world refused from the
-sandbox. Instance settings (the world folder with its target URL, the runner host firewall)
-stay in the instance repository.
+world keeps recording, resume, spectating and images. During installation, verify
+that the relay reaches the selected world and that the sandbox cannot reach it
+directly. The world folder, target URL and runner firewall configuration stay in
+the instance repository.
 
 An instance may guard that relay with `--access-token-file` (a runner-owned regular
 file, mode 0600) and `--expect-world <world-id>`. The relay adds `X-Island-Access`

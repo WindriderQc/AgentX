@@ -31,9 +31,9 @@
 
 .agent-ops-proof-stat span,
 .agent-ops-proof-stat small { display: block; }
-.agent-ops-proof-stat span { color: #8190a5; font-size: 0.66rem; font-weight: 900; letter-spacing: 0.04em; text-transform: uppercase; }
-.agent-ops-proof-stat strong { display: block; margin-top: 6px; color: #f8fafc; font-size: 1.4rem; }
-.agent-ops-proof-stat small { margin-top: 4px; color: #718198; font-size: 0.65rem; }
+.agent-ops-proof-stat span { color: #a19985; font-size: 0.66rem; font-weight: 900; letter-spacing: 0.04em; text-transform: uppercase; }
+.agent-ops-proof-stat strong { display: block; margin-top: 6px; color: #fcfbf9; font-size: 1.4rem; }
+.agent-ops-proof-stat small { margin-top: 4px; color: #938b76; font-size: 0.65rem; }
 .agent-ops-proof-stat.warn { border-color: rgba(251, 191, 36, 0.22); }
 .agent-ops-proof-stat.bad { border-color: rgba(248, 113, 113, 0.24); }
 .agent-ops-proof-stat.good { border-color: rgba(74, 222, 128, 0.2); }
@@ -50,7 +50,7 @@
   padding: 14px;
   border: 1px solid var(--ops-border);
   border-radius: 10px;
-  background: linear-gradient(135deg, rgba(17, 24, 39, 0.93), rgba(12, 17, 30, 0.82));
+  background: linear-gradient(135deg, rgba(29, 31, 22, 0.93), rgba(22, 23, 16, 0.82));
 }
 
 .agent-ops-inbox-item::before {
@@ -78,10 +78,10 @@
 .agent-ops-inbox-item.critical .agent-ops-inbox-icon { background: rgba(248, 113, 113, 0.1); color: #fca5a5; }
 .agent-ops-inbox-item.warning .agent-ops-inbox-icon { background: rgba(251, 191, 36, 0.1); color: #fde68a; }
 .agent-ops-inbox-copy { min-width: 0; }
-.agent-ops-inbox-copy strong { display: block; color: #f1f5f9; font-size: 0.86rem; }
-.agent-ops-inbox-copy p { margin: 5px 0 0; color: #9eacc0; font-size: 0.75rem; line-height: 1.45; }
-.agent-ops-inbox-impact { min-width: 0; color: #8190a5; font-size: 0.68rem; line-height: 1.45; }
-.agent-ops-inbox-impact span { display: block; margin-bottom: 4px; color: #617086; font-size: 0.58rem; font-weight: 900; text-transform: uppercase; }
+.agent-ops-inbox-copy strong { display: block; color: #f8f6f2; font-size: 0.86rem; }
+.agent-ops-inbox-copy p { margin: 5px 0 0; color: #bcb5a2; font-size: 0.75rem; line-height: 1.45; }
+.agent-ops-inbox-impact { min-width: 0; color: #a19985; font-size: 0.68rem; line-height: 1.45; }
+.agent-ops-inbox-impact span { display: block; margin-bottom: 4px; color: #7f7c68; font-size: 0.58rem; font-weight: 900; text-transform: uppercase; }
 .agent-ops-inbox-action { min-width: 112px; }
 
 .agent-ops-responsibility-layout {
@@ -101,7 +101,7 @@
   overflow: hidden;
   border: 1px solid var(--ops-border);
   border-radius: 11px;
-  background: rgba(15, 20, 34, 0.82);
+  background: rgba(25, 27, 19, 0.82);
 }
 
 .agent-ops-lane-owner {
@@ -130,9 +130,9 @@
 .agent-ops-lane-owner div { min-width: 0; }
 .agent-ops-lane-owner strong,
 .agent-ops-lane-owner small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.agent-ops-lane-owner strong { color: #edf5ff; font-size: 0.8rem; }
-.agent-ops-lane-owner small { margin-top: 4px; color: #748399; font-size: 0.62rem; }
-.agent-ops-lane-owner p { grid-column: span 2; margin: 8px 0 0; color: #98a7ba; font-size: 0.7rem; line-height: 1.45; }
+.agent-ops-lane-owner strong { color: #f9f7f3; font-size: 0.8rem; }
+.agent-ops-lane-owner small { margin-top: 4px; color: #948d79; font-size: 0.62rem; }
+.agent-ops-lane-owner p { grid-column: span 2; margin: 8px 0 0; color: #b6af9c; font-size: 0.7rem; line-height: 1.45; }
 
 .agent-ops-lane-signals {
   display: grid;
@@ -164,9 +164,9 @@
 .agent-ops-lane-signals i { color: #67e8f9; font-size: 0.7rem; text-align: center; }
 .agent-ops-lane-signals strong,
 .agent-ops-lane-signals small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.agent-ops-lane-signals strong { color: #dbe4f0; font-size: 0.67rem; }
-.agent-ops-lane-signals small { margin-top: 3px; color: #718198; font-size: 0.58rem; }
-.agent-ops-lane-empty { grid-column: span 2; padding: 12px; color: #617086; font-size: 0.68rem; text-align: center; }
+.agent-ops-lane-signals strong { color: #ede9de; font-size: 0.67rem; }
+.agent-ops-lane-signals small { margin-top: 3px; color: #938b76; font-size: 0.58rem; }
+.agent-ops-lane-empty { grid-column: span 2; padding: 12px; color: #7f7c68; font-size: 0.68rem; text-align: center; }
 
 .agent-ops-lane-load {
   display: grid;
@@ -174,11 +174,11 @@
   align-content: center;
   gap: 4px;
   border-left: 1px solid rgba(255, 255, 255, 0.055);
-  color: #7f8da2;
+  color: #9e9783;
   text-align: center;
 }
 
-.agent-ops-lane-load strong { color: #f8fafc; font-size: 1.2rem; }
+.agent-ops-lane-load strong { color: #fcfbf9; font-size: 1.2rem; }
 .agent-ops-lane-load small { font-size: 0.58rem; text-transform: uppercase; }
 .agent-ops-lane-load.high { background: rgba(251, 191, 36, 0.04); color: #fde68a; }
 
@@ -188,14 +188,14 @@
   padding: 15px;
   border: 1px solid rgba(251, 191, 36, 0.16);
   border-radius: 11px;
-  background: linear-gradient(155deg, rgba(31, 25, 22, 0.88), rgba(14, 18, 29, 0.92));
+  background: linear-gradient(155deg, rgba(31, 25, 22, 0.88), rgba(22, 23, 17, 0.92));
 }
 
-.agent-ops-responsibility-gaps h3 { margin: 4px 0 12px; color: #f8fafc; font-size: 0.92rem; }
+.agent-ops-responsibility-gaps h3 { margin: 4px 0 12px; color: #fcfbf9; font-size: 0.92rem; }
 .agent-ops-gap-list { display: grid; gap: 7px; }
 .agent-ops-gap-item { padding: 9px; border: 1px solid rgba(255, 255, 255, 0.065); border-radius: 8px; background: rgba(0, 0, 0, 0.13); }
-.agent-ops-gap-item strong { display: block; color: #e2e8f0; font-size: 0.7rem; }
-.agent-ops-gap-item small { display: block; margin-top: 4px; color: #8190a5; font-size: 0.62rem; line-height: 1.4; }
+.agent-ops-gap-item strong { display: block; color: #eeebe4; font-size: 0.7rem; }
+.agent-ops-gap-item small { display: block; margin-top: 4px; color: #a19985; font-size: 0.62rem; line-height: 1.4; }
 .agent-ops-gap-section + .agent-ops-gap-section { margin-top: 14px; padding-top: 13px; border-top: 1px solid rgba(255, 255, 255, 0.07); }
 
 .agent-ops-activity-controls {
@@ -211,7 +211,7 @@
   border: 1px solid var(--ops-border);
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.025);
-  color: #8190a5;
+  color: #a19985;
   font: inherit;
   font-size: 0.68rem;
   font-weight: 850;
@@ -232,36 +232,36 @@
   padding: 12px;
   border: 1px solid var(--ops-border);
   border-radius: 9px;
-  background: rgba(15, 20, 34, 0.82);
+  background: rgba(25, 27, 19, 0.82);
 }
 
-.agent-ops-activity-item::before { position: absolute; top: 50%; left: -22px; width: 9px; height: 9px; border: 2px solid #0b101c; border-radius: 50%; background: #67e8f9; box-shadow: 0 0 0 3px rgba(103, 232, 249, 0.12); content: ''; transform: translateY(-50%); }
+.agent-ops-activity-item::before { position: absolute; top: 50%; left: -22px; width: 9px; height: 9px; border: 2px solid #14160f; border-radius: 50%; background: #67e8f9; box-shadow: 0 0 0 3px rgba(103, 232, 249, 0.12); content: ''; transform: translateY(-50%); }
 .agent-ops-activity-icon { display: grid; place-items: center; width: 40px; height: 40px; border-radius: 10px; background: rgba(96, 165, 250, 0.09); color: #93c5fd; }
 .agent-ops-activity-copy { min-width: 0; }
 .agent-ops-activity-copy strong,
 .agent-ops-activity-copy small { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.agent-ops-activity-copy strong { color: #edf5ff; font-size: 0.78rem; }
-.agent-ops-activity-copy small { margin-top: 4px; color: #8190a5; font-size: 0.65rem; }
-.agent-ops-activity-evidence { color: #718198; font-size: 0.62rem; line-height: 1.4; }
-.agent-ops-activity-time { color: #94a3b8; font-size: 0.66rem; text-align: right; white-space: nowrap; }
+.agent-ops-activity-copy strong { color: #f9f7f3; font-size: 0.78rem; }
+.agent-ops-activity-copy small { margin-top: 4px; color: #a19985; font-size: 0.65rem; }
+.agent-ops-activity-evidence { color: #938b76; font-size: 0.62rem; line-height: 1.4; }
+.agent-ops-activity-time { color: #b4ac99; font-size: 0.66rem; text-align: right; white-space: nowrap; }
 
 body.agent-ops-confirm-open { overflow: hidden; }
 .agent-ops-confirm-shell[hidden],
 .agent-ops-toast[hidden] { display: none !important; }
 .agent-ops-confirm-shell { position: fixed; z-index: 11000; inset: 0; display: grid; place-items: center; padding: 20px; }
-.agent-ops-confirm-scrim { position: absolute; inset: 0; border: 0; background: rgba(2, 6, 15, 0.82); backdrop-filter: blur(9px); }
-.agent-ops-confirm { position: relative; width: min(540px, 100%); overflow: hidden; border: 1px solid rgba(103, 232, 249, 0.24); border-radius: 15px; background: linear-gradient(160deg, #121a2c, #0b101b 72%); box-shadow: 0 30px 100px rgba(0, 0, 0, 0.58); }
+.agent-ops-confirm-scrim { position: absolute; inset: 0; border: 0; background: rgba(9, 10, 6, 0.82); backdrop-filter: blur(9px); }
+.agent-ops-confirm { position: relative; width: min(540px, 100%); overflow: hidden; border: 1px solid rgba(103, 232, 249, 0.24); border-radius: 15px; background: linear-gradient(160deg, #202218, #14150f 72%); box-shadow: 0 30px 100px rgba(0, 0, 0, 0.58); }
 .agent-ops-confirm > header { display: grid; grid-template-columns: 44px minmax(0, 1fr) 36px; align-items: center; gap: 11px; padding: 18px; border-bottom: 1px solid rgba(255, 255, 255, 0.08); }
-.agent-ops-confirm > header h2 { margin: 4px 0 0; color: #f8fafc; font-size: 1.05rem; }
+.agent-ops-confirm > header h2 { margin: 4px 0 0; color: #fcfbf9; font-size: 1.05rem; }
 .agent-ops-confirm-icon { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 11px; background: rgba(103, 232, 249, 0.1); color: #67e8f9; }
-.agent-ops-confirm > header > button { display: grid; place-items: center; width: 36px; height: 36px; border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 8px; background: rgba(255, 255, 255, 0.035); color: #cbd5e1; cursor: pointer; }
+.agent-ops-confirm > header > button { display: grid; place-items: center; width: 36px; height: 36px; border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 8px; background: rgba(255, 255, 255, 0.035); color: #dedace; cursor: pointer; }
 .agent-ops-confirm-body { display: grid; gap: 12px; padding: 18px; }
-.agent-ops-confirm-body > p { margin: 0; color: #bcc8d7; font-size: 0.82rem; line-height: 1.55; }
+.agent-ops-confirm-body > p { margin: 0; color: #d4cebf; font-size: 0.82rem; line-height: 1.55; }
 .agent-ops-confirm-target { padding: 10px; border: 1px solid rgba(255, 255, 255, 0.065); border-radius: 8px; background: rgba(0, 0, 0, 0.15); }
 .agent-ops-confirm-target span,
-.agent-ops-confirm-assignee > span { display: block; color: #718198; font-size: 0.62rem; font-weight: 900; text-transform: uppercase; }
-.agent-ops-confirm-target code { display: block; margin-top: 5px; overflow-wrap: anywhere; color: #dbeafe; font-size: 0.74rem; }
-.agent-ops-confirm-assignee select { width: 100%; min-height: 40px; margin-top: 7px; padding: 0 10px; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 8px; background: #111827; color: #edf5ff; }
+.agent-ops-confirm-assignee > span { display: block; color: #938b76; font-size: 0.62rem; font-weight: 900; text-transform: uppercase; }
+.agent-ops-confirm-target code { display: block; margin-top: 5px; overflow-wrap: anywhere; color: #f2efe7; font-size: 0.74rem; }
+.agent-ops-confirm-assignee select { width: 100%; min-height: 40px; margin-top: 7px; padding: 0 10px; border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 8px; background: #1d1f16; color: #f9f7f3; }
 .agent-ops-confirm-guard { display: grid; grid-template-columns: 28px minmax(0, 1fr); align-items: center; gap: 9px; padding: 10px; border: 1px solid rgba(74, 222, 128, 0.14); border-radius: 8px; background: rgba(74, 222, 128, 0.045); color: #9fb2a6; font-size: 0.67rem; line-height: 1.45; }
 .agent-ops-confirm-guard i { color: #86efac; text-align: center; }
 .agent-ops-confirm > footer { display: flex; justify-content: flex-end; gap: 7px; padding: 14px 18px; border-top: 1px solid rgba(255, 255, 255, 0.07); }

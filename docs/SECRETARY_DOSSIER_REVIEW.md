@@ -405,6 +405,78 @@ linked note is not a complete downstream disposition, and an unlinked assertion
 is not evidence of either a failed projection or a wish to create memory.
 Older decision/finding contracts and v1–v5 reports keep their original behavior.
 
+The [global selected decision contract](SECRETARY_GLOBAL_DECISIONS.md) composes
+these observations across 1–20 exact messages, with two complete finding passes
+and a final Core membership/privacy fence over the entire selection. Its optional
+v8 report retains all global acceptance/approval gaps and changes no decision.
+
+The [global linked-souvenir contract](SECRETARY_GLOBAL_DOWNSTREAM.md) also
+observes the whole selected downstream graph. Two complete per-message passes
+are fenced by a final joined Core/note query after privacy checks. Optional
+v10 reconciliation detects earlier-note changes during later work; all global
+acceptance/approval gaps remain and no note or index is written.
+
+The [native review evidence manifest](SECRETARY_REVIEW_MANIFEST.md) composes
+decision, souvenir, review-restoration and live-mailbox proofs for the same exact
+selection. Its final common Core/note fence follows every producer call. Optional
+v11 reconciliation binds this canonical snapshot to the verified components and
+local archive, while every cleanup candidate and native approval remains blocked.
+
+The [selected Core restoration contract](SECRETARY_CORE_RESTORATION.md) also
+copies current history records and directly linked active souvenirs as full
+typed BSON, recreates Mongo index definitions and runs the existing Core queries
+on private temporary collections. Optional v12 reconciliation binds that native
+proof to the verified global downstream state; canonical records and all native
+acceptance/approval gaps retain their existing owners and meanings.
+
+## Current live Gmail source in historical reconciliation
+
+`POST /api/secretary/history/decision-state/mailbox` observes one exact selected
+Gmail message through the Secretary's existing native account and SSH transport.
+The owner surface supplies the audience; input contains only the exact
+`source` (`system`, `messageId`, `threadId`, `sourceSha256`), a fresh
+`observationId` UUID and optional previous `expected` fingerprint. Caller
+headers, account names, search queries and approval flags grant no access.
+
+The native `mailbox-scope` command uses only read-only `gmail.get` with
+`--format=raw`, the exact selected message ID, `--gmail-no-send` and the existing
+keyring configuration. It qualifies canonical base64url bytes up to 16 MiB,
+hashes the actual bytes rather than trusting Gmail's estimated size, and returns
+only the hash/length, exact current message/thread IDs, internal date, history
+ID and sorted unique label IDs. History IDs remain decimal strings to avoid
+64-bit rounding. Metadata is bounded to 256 label IDs of 128 characters each.
+Only a typed provider not-found failure becomes `not_found`; authorization,
+timeout, transient, malformed or unknown replies refuse without exposing
+provider content. There is no archive fallback or provider write.
+
+Core requires two fresh native nonces and agreeing observations, followed by a
+final exact Core membership/decision/privacy fence. Conflicting recorded source
+bindings refuse before provider access. Absence, changed original hash/thread,
+draft and Trash remain explicit blockers. `SENT` and `DRAFT` are label
+observations; their absence does not establish receipt, an actor or authorship.
+The native account selector is hashed for consistency, not authenticated as an
+OAuth subject or a person. A matching source does not accept its meaning.
+
+The response is `agentx.history-mailbox-scope/v1`, private/no-store, and bounded
+to 128 KiB; native replies are bounded to 64 KiB. The optional reconciliation
+flag `--native-mailbox-scope` selects v7 and implies v4's finding, message and
+decision checks. It composes existing v5 restoration and v6 downstream options.
+Two complete live scopes per selected message must agree with the already
+verified finding scope's Core pins. Account selector hashes must stay equal
+across the selection. Replies are bounded to 1 MiB each, 16 MiB aggregate and
+60 seconds without automatic retry. Current Gmail internal dates at or beyond
+the explicit cutoff add `live_message_outside_cutoff`. Core/archive disposition
+pins are rechecked after all native calls. Held evidence yields exit 2; failed
+or changing evidence writes no success report. Standard output contains counts;
+native fingerprints and metadata remain in the immutable private report.
+
+These are observations across Gmail and Core, not an atomic snapshot, semantic
+or preservation acceptance, settled downstream state, an authenticated person,
+or a native manifest approval. All four global gaps remain, with
+`mailboxEffects: 0`, `approvalBound: false`, `executionAllowed: false` and
+`cleanupStatus: blocked`. No real mailbox qualification follows from isolated
+tests or installation; real corpus acceptance retains its separate authority.
+
 ## Native preservation of a selected source
 
 `POST /api/secretary/history/:id/preservation` takes only a stable UUID
@@ -521,6 +593,12 @@ work, even though only private temporary copies are removed. Synthetic CPU
 fixtures do not establish installed reader, two-host or storage acceptance.
 
 ### Temporary disk restoration
+
+The explicit [current review-file graph mode](SECRETARY_REVIEW_PACKET_RESTORATION.md)
+also restores original metadata, current packet/review/page receipts, declared
+extractions, compound indexes/member blobs and value lanes. It retains distinct
+v3 preservation receipts and composes them through the v9 private consumer;
+earlier originals/attachments receipts cannot answer this mode.
 
 The same `POST .../:id/preservation` optionally takes
 `verification: "restoration"`. An absent value or `"preservation"` keeps the

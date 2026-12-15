@@ -1,8 +1,9 @@
+import { selectedTurn, reviewThreadChange } from './chat-selection.js';
 /**
  * Chat messaging — appendMessage, sendMessage and streaming
  */
 import {
-  describePendingRuntimeChange, getHostChatState, getRagOptions, isAutoRoutingMode, isRouterMode,
+  describePendingRuntimeChange, getHostChatState, getRagOptions, hostDisplayName, isAutoRoutingMode, isRouterMode,
   readOptions, readProfileInputs, selectedHostPreference, sessionTaskType, targetHost
 } from './chat-config.js';
 import { buildRoutingInfo } from './chat-routing-info.js';
@@ -12,8 +13,28 @@ import {
 import {
   isUserRequestedStreamStop, messageIdOf, renderMessage, sanitizeHTML, turnActionForRequest
 } from './chat-message-render.js';
+import { voiceTurnDelta, voiceTurnDone } from './chat-voice-turn.js';
+import { thinkingRequest } from './chat-generation-controls.js';
+import { trackPlaygroundRequest } from './playground-turn-receipt.js';
 
 // Rendering and model helpers live in their own modules; importers keep using this one.
+// The Playground's pipeline strip follows a turn through these two signals.
+// 'route' arrives once Core has settled who answers, before the first token.
+function announceTurn(state, phase) {
+  if (phase === 'start') { state.turnOutcome = null; state.turnRoute = null; }
+  globalThis.document?.dispatchEvent(new CustomEvent('agentx:playground-turn', {
+    detail: { phase, ok: Boolean(state.turnOutcome), stats: state.turnOutcome?.stats || null, route: state.turnRoute || null }
+  }));
+}
+
+// Who serves the turn: the model, and the host by the name the bench uses.
+function turnRoute(state, routingInfo) {
+  if (routingInfo?.source === 'openclaw') return { model: routingInfo.model, host: routingInfo.hostName };
+  if (!routingInfo?.model) return null;
+  const host = hostDisplayName(state, routingInfo.routedHost) || hostDisplayName(state, routingInfo.host) || routingInfo.hostName || '';
+  return { model: routingInfo.model, host };
+}
+
 export {
   formatTime, handleSendButtonAction, isUserRequestedStreamStop, renderMessage, sanitizeHTML, setFeedback,
   setStatus, showModal, turnActionForRequest, userTurnForAssistant
@@ -75,13 +96,16 @@ function buildPayload(
 ) {
   const ragOpts = getRagOptions(elements);
   const routerMode = isRouterMode(elements, state);
-  const forceThinking = elements.thinkingToggle?.checked === true && !elements.thinkingToggle.disabled && !elements.modelSelect.value.startsWith('openclaw:agent:');
   // Standard classifies each turn. Quick/Deep use fixed task lanes and Manual
   // sends the explicit model+host.
   const taskType = routerMode ? sessionTaskType(elements, state) : null;
+  const native = !routerMode && elements.modelSelect.value.startsWith('openclaw:agent:');
+  const shareSources = native && (state.voiceTurn ? state.voiceTurn.useChatSources === true
+    : globalThis.document?.getElementById('nativeChatSources')?.checked === true);
+  const omitPersona = native || (!routerMode && elements.promptSelect?.value === '__playground_none__');
   const rawOptions = {
     ...readOptions(elements),
-    persona: elements.promptSelect?.value || 'default_chat',
+    persona: omitPersona ? undefined : elements.promptSelect?.value || 'default_chat',
     ragExpand: ragOpts.ragExpand,
     ragHybrid: ragOpts.ragHybrid,
     ragRerank: ragOpts.ragRerank,
@@ -95,26 +119,30 @@ function buildPayload(
     model: routerMode ? 'auto' : elements.modelSelect.value,
     autoRoute: isAutoRoutingMode(elements, state),
     taskType: taskType || undefined,
-    system: elements.systemPrompt.value.trim(),
-    promptVersion: elements.promptSelect?.dataset.promptVersion
+    system: omitPersona ? undefined : elements.systemPrompt.value.trim(),
+    ...(omitPersona ? { playgroundPersona: native ? 'native' : 'none' } : {}),
+    promptVersion: !omitPersona && elements.promptSelect?.dataset.promptVersion
       ? Number(elements.promptSelect.dataset.promptVersion)
       : undefined,
     options,
-    useRag: ragOpts.useRag,
+    ...(native ? { nativeChatSources: shareSources } : {}),
+    useRag: (!native || shareSources) && ragOpts.useRag,
     ragTopK: ragOpts.ragTopK,
-    enableWebSearch: elements.webSearchToggle?.checked || false,
-    thinkingMode: forceThinking ? 'on' : 'auto',
-    ...(forceThinking ? { think: true } : {}),
+    enableWebSearch: (!native || shareSources) && elements.webSearchToggle?.checked === true,
+    ...thinkingRequest(elements),
     threadId: state.threadId,
     message,
-    profile: readProfileInputs(elements),
+    profile: omitPersona ? undefined : readProfileInputs(elements),
     // The visible user turn is persisted before dispatch. The service appends
     // `message` to the inference envelope, so exclude that exact turn by id
     // while preserving intentional earlier prompts with identical text.
     messages: historyBeforeCurrentTurn(state.history, currentUserMessageId),
     conversationId: state.conversationId,
     attachmentIds: state.history.find(turn => messageIdOf(turn) === currentUserMessageId)?.attachments?.map(file => file.id) || [],
-    ...(turnAction ? { turnAction } : {})
+    ...(turnAction ? { turnAction } : {}),
+    ...(state.voiceTurn && { channel: 'voice', voiceLanguage: state.voiceTurn.requestedVoice?.voiceLanguage }),
+    // Spoken tests use plain chat unless this turn explicitly opted into the selected sources.
+    ...(state.voiceTurn && !state.voiceTurn.useChatSources ? { useRag: false, enableWebSearch: false } : {})
   };
 }
 
@@ -226,7 +254,7 @@ export async function sendMessageStreamFetch(
   // Private reasoning is opt-in. It is rendered only when the operator has
   // forced Thinking in the controls, and then inside a closed disclosure the
   // reader must open. Otherwise it is neither rendered nor kept.
-  const reasoningOptIn = elements.thinkingToggle?.checked === true;
+  const reasoningOptIn = Boolean(payload.thinkingMode && !['auto', 'off'].includes(payload.thinkingMode));
   const thinkingDiv = document.createElement('details');
   thinkingDiv.className = 'thinking-content';
   thinkingDiv.hidden = true;
@@ -239,6 +267,7 @@ export async function sendMessageStreamFetch(
 
   elements.sendBtn.textContent = 'Stop';
 
+  let receipt;
   let fullContent = '';
   let thinkingContent = '';
   let doneReceived = false;
@@ -251,8 +280,15 @@ export async function sendMessageStreamFetch(
   };
 
   const dispatchEvent = (eventName, rawData) => {
+    if (eventName === 'speech') {
+      const data = typeof rawData === 'string' ? safeParseJson(rawData, {}) : rawData;
+      if (data.end) state.voiceTurn?.onSayEnd?.();
+      else voiceTurnDelta(state, data.content);
+      return;
+    }
     if (eventName === 'token') {
       const data = typeof rawData === 'string' ? safeParseJson(rawData, {}) : rawData;
+      receipt.text(data.content);
       fullContent += data.content || '';
       try {
         contentDiv.innerHTML = sanitizeHTML(marked.parse(fullContent));
@@ -271,6 +307,13 @@ export async function sendMessageStreamFetch(
       elements.chatWindow.scrollTop = elements.chatWindow.scrollHeight;
       return;
     }
+    if (eventName === 'route') {
+      const data = typeof rawData === 'string' ? safeParseJson(rawData, {}) : rawData;
+      state.turnRoute = turnRoute(state, buildRoutingInfo(data));
+      receipt.route(state.turnRoute);
+      announceTurn(state, 'route');
+      return;
+    }
     if (eventName === 'web-search-start') {
       contentDiv.innerHTML = '<span style="color:var(--accent);font-size:0.9em;"><i class="fas fa-globe" style="margin-right:4px"></i> Searching web\u2026</span>';
       elements.chatWindow.scrollTop = elements.chatWindow.scrollHeight;
@@ -285,6 +328,10 @@ export async function sendMessageStreamFetch(
     }
     if (eventName === 'done') {
       const finalData = typeof rawData === 'string' ? safeParseJson(rawData, {}) : rawData;
+      receipt.route(turnRoute(state, buildRoutingInfo(finalData)));
+      receipt.end('completed', finalData);
+      if (state.voiceTurn && typeof finalData.response === 'string') fullContent = finalData.response;
+      voiceTurnDone(state, finalData.speech);
       if (viewChanged()) { doneReceived = true; helpers.loadHistoryList(); return; }
       state.conversationId = finalData.conversationId || state.conversationId;
       const routingInfo = buildRoutingInfo(finalData);
@@ -302,6 +349,8 @@ export async function sendMessageStreamFetch(
       };
       if (elements.chatWindow.contains(assistantMessageDiv)) elements.chatWindow.removeChild(assistantMessageDiv);
       helpers.appendMessage(assistantMessage, { announcement: 'Assistant response complete.' });
+      state.turnRoute = turnRoute(state, routingInfo) || state.turnRoute;
+      state.turnOutcome = { stats: assistantMessage.stats };
       helpers.speakText(fullContent);
       helpers.setFeedback('Response received.', 'success');
       helpers.loadHistoryList();
@@ -360,6 +409,7 @@ export async function sendMessageStreamFetch(
     requestAbortController = abortController;
     state.streamStopRequestedController = null;
     state.streamAbortController = abortController;
+    receipt = trackPlaygroundRequest({ payload, voice: state.voiceTurn, streaming: true });
     const res = await fetch('/api/chat/stream', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -392,6 +442,7 @@ export async function sendMessageStreamFetch(
       throw new Error('The response stream ended before completion.');
     }
   } catch (err) {
+    receipt?.end(isUserRequestedStreamStop(err, state, requestAbortController) ? 'interrupted' : 'failed');
     if (viewChanged()) { console.error('Detached reply failed:', err); return; }
     if (isUserRequestedStreamStop(err, state, requestAbortController)) {
       if (elements.chatWindow.contains(assistantMessageDiv)) elements.chatWindow.removeChild(assistantMessageDiv);
@@ -461,6 +512,7 @@ export async function sendMessageStreamFetch(
       elements.sendBtn.textContent = 'Send';
       helpers.applyChatAvailability?.();
     }
+    announceTurn(state, 'end');
   }
 }
 
@@ -517,6 +569,8 @@ export async function sendMessage(ctx, turnAction = null) {
     helpers.setFeedback('Select a model first.', 'error');
     return;
   }
+  if (reviewThreadChange(elements, state, helpers)) return;
+  const reviewedSelection = selectedTurn(elements);
   const runtimeChange = describePendingRuntimeChange(elements, state, defaults);
   if (runtimeChange.pending && state.pendingRuntimeNoticeKey !== runtimeChange.key) {
     state.pendingRuntimeNoticeKey = runtimeChange.key;
@@ -541,6 +595,11 @@ export async function sendMessage(ctx, turnAction = null) {
       if (state.preparingAttachments === preparation) state.preparingAttachments = null;
     }
     if ((state.viewEpoch || 0) !== epoch) return;
+    const current = selectedTurn(elements);
+    if (Object.keys(current).some(key => current[key] !== reviewedSelection[key])) {
+      helpers.setFeedback('The destination changed during attachment preparation. Review the draft and send again.', 'warning');
+      return;
+    }
   }
 
   // Retry reuses the visible, unpersisted user turn. Ask again intentionally
@@ -556,6 +615,7 @@ export async function sendMessage(ctx, turnAction = null) {
     return;
   }
   const terminalAttemptId = outcomeAttemptId(currentUserMessageId);
+  state.threadSelection = selectedTurn(elements);
   if (!isRetry) helpers.appendMessage(userMessage);
   if (!actionKind) state.screenCapture?.clearDraft();
   if (!actionKind) {
@@ -564,6 +624,7 @@ export async function sendMessage(ctx, turnAction = null) {
   }
   state.sending = true;
   elements.sendBtn.textContent = 'Sending\u2026';
+  announceTurn(state, 'start');
 
   if (elements.streamToggle && elements.streamToggle.checked) {
     await sendMessageStreamFetch(ctx, message, model, currentUserMessageId, requestTurnAction, terminalAttemptId);
@@ -571,7 +632,7 @@ export async function sendMessage(ctx, turnAction = null) {
   }
 
   // Declared outside try so the failure path can still report the requested model.
-  let payload = null;
+  let payload = null, receipt;
   const viewAtSend = state.viewEpoch || 0;
   const viewChanged = () => (state.viewEpoch || 0) !== viewAtSend;
   try {
@@ -587,6 +648,7 @@ export async function sendMessage(ctx, turnAction = null) {
       clientTurnId: terminalAttemptId,
       stream: false
     };
+    receipt = trackPlaygroundRequest({ payload, voice: state.voiceTurn, streaming: false });
     const res = await fetch('/api/chat', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -600,12 +662,16 @@ export async function sendMessage(ctx, turnAction = null) {
       error.code = data.code || null;
       throw error;
     }
+    receipt.text(data.data?.message?.content || data.data?.response || data.data?.output);
+    receipt.route(turnRoute(state, buildRoutingInfo(data.data)));
+    receipt.end('completed', data.data);
     if (viewChanged()) { helpers.loadHistoryList(); return; } // saved; another view is open
 
     state.profile = data.data?.profile || state.profile;
     state.conversationId = data.data?.conversationId || state.conversationId;
 
     const responseText = data.data?.message?.content || data.data?.response || data.data?.output || 'No response from Ollama.';
+    voiceTurnDone(state, data.data?.speech);
     const routingInfo = buildRoutingInfo(data.data);
     if (routingInfo?.model) state.lastRoutedModel = routingInfo.model;
     const assistantMessage = {
@@ -619,6 +685,8 @@ export async function sendMessage(ctx, turnAction = null) {
       routingInfo
     };
     helpers.appendMessage(assistantMessage, { announcement: 'Assistant response complete.' });
+    state.turnRoute = turnRoute(state, routingInfo) || state.turnRoute;
+    state.turnOutcome = { stats: assistantMessage.stats };
     helpers.speakText(responseText);
 
     // Update Chat Intelligence status bar
@@ -647,6 +715,7 @@ export async function sendMessage(ctx, turnAction = null) {
     if (state.conversationId) helpers.loadConversation(state.conversationId, true);
     if (window.checkSetupProgress) setTimeout(() => window.checkSetupProgress(), 500);
   } catch (err) {
+    receipt?.end('failed');
     console.error(err);
     if (viewChanged()) return;
     const failure = chatFailureDetails(err);
@@ -671,6 +740,7 @@ export async function sendMessage(ctx, turnAction = null) {
       state.sending = false;
       elements.sendBtn.textContent = 'Send';
     }
+    announceTurn(state, 'end');
   }
 }
 

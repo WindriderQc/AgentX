@@ -16,7 +16,15 @@ def prepare(job, request_id, source_at=None):
     environment["AGENTX_OPERATION_REQUEST_ID"] = request_id
     kind = job["kind"]
     cwd, receipt = None, None
-    if kind == "codex-usage":
+    if kind == "apt-maintenance-plan":
+        receipt = Path(options["stateRoot"]) / "plans" / (request_id + ".json")
+        command = [options["python"], str(Path(__file__).resolve().parents[1] / "apt-maintenance-plan.py"),
+                   "--policy", options["policy"], "--receipt", str(receipt), "--request", request_id, "--enforce-window"]
+    elif kind == "apt-patch-observation":
+        receipt = Path(options["stateRoot"]) / "observations" / (request_id + ".json")
+        command = [options["python"], str(Path(__file__).resolve().parents[1] / "apt_patch_observation.py"),
+                   "--receipt", str(receipt), "--request", request_id]
+    elif kind == "codex-usage":
         command = [options["node"], options["script"], "--endpoint", options["endpoint"], "--lookback-days", str(options.get("lookbackDays", 7))]
     elif kind == "memory-review-submit":
         if options.get("environmentFile"):
@@ -68,7 +76,21 @@ def prepare(job, request_id, source_at=None):
 def metrics(job, receipt, stdout):
     value = load(receipt, {}) if receipt else {}
     result = {}
-    if job["kind"] == "offhost-backup":
+    if job["kind"] == "apt-maintenance-plan":
+        # Never project package names, local paths or the private manifest.
+        if value.get("state") == "completed" and value.get("mode") == "simulate":
+            result = {key: value.get("metrics", {}).get(key) for key in
+                      ("simulationOnly", "pendingPackages", "selectedPackages", "excludedPackages", "indexesFresh", "withinWindow", "verified")}
+            if type(value.get("indexValidUntilSeconds")) is int:
+                result["indexValidUntilSeconds"] = value["indexValidUntilSeconds"]
+    elif job["kind"] == "apt-patch-observation":
+        if value.get("contract") != "agentx.apt-observation/v1" or value.get("requestId") != receipt.stem:
+            raise JobError("INVALID_PATCH_OBSERVATION", "The package observation does not match this request.")
+        result = {"pendingPackages": len(value["pending"]), "heldPackages": len(value["held"])}
+        if "installedUpgrades" in value:
+            result["confirmedUpgrades"] = len(value["installedUpgrades"])
+        result.update({key: value[key] for key in ("indexUpdatedAtSeconds", "rebootMarker", "logTailOnly") if key in value})
+    elif job["kind"] == "offhost-backup":
         result = {"files": value.get("files", 0), "bytes": sum(a.get("bytes", 0) for a in value.get("artifacts", [])),
                   "verified": value.get("hashesVerified", False)}
     elif job["kind"] == "archive-mirror":

@@ -70,7 +70,7 @@ function harness({ storage, space = 'personal' } = {}) {
     emit(events, event); return event;
   };
   h.presence = (state, space = 'personal') => { h.voiceBusy = ['hearing', 'transcribing'].includes(state); emit(listeners, { type: 'persona-presence', detail: { state, space } }); };
-  h.activity = () => emit(listeners, { type: 'persona-activity', detail: { space: 'personal' } });
+  h.activity = kind => emit(listeners, { type: 'persona-activity', detail: { space: 'personal', kind } });
   h.enter = async () => { document.activeElement = document.body; h.clock += 31000; h.frame.tick(); await flush(); };
   h.next = async () => { h.key('ArrowRight'); await flush(); };
   h.back = () => h.key('ArrowLeft');
@@ -205,6 +205,25 @@ test('arrows do not intercept editors or modified shortcuts; focused frame contr
   h.frame.dispose();
 });
 
+test('modifier-only keydowns and the avatar shortcut never close an active photo; ordinary and Escape still exit', async () => {
+  const h = harness({ space: 'family' }); await flush(); await h.enter();
+  const original = h.shown();
+  // Chromium sends two separate keydowns before it sends the keydown for N.
+  for (const [key, options] of [['Control', { ctrlKey: true }], ['Alt', { ctrlKey: true, altKey: true }],
+    ['n', { ctrlKey: true, altKey: true }], ['Shift', { shiftKey: true }], ['Meta', { metaKey: true }], ['AltGraph', { altKey: true }]]) {
+    assert.equal(h.key(key, options).prevented, false);
+    assert.equal(h.frame.active(), true, key + ' must not close photos');
+    assert.equal(h.shown(), original);
+  }
+  assert.deepEqual(h.visibilityChanges, [true]);
+  h.key('m'); assert.equal(h.frame.active(), false, 'ordinary key still exits from the frame');
+  await h.enter(); h.key('Escape'); assert.equal(h.frame.active(), false);
+  await h.enter();
+  h.key('n', { ctrlKey: true, altKey: true, getModifierState: (key) => key === 'AltGraph' });
+  assert.equal(h.frame.active(), false, 'AltGraph character entry is not the avatar shortcut');
+  h.frame.dispose();
+});
+
 test('recognition freezes rotation, admits scoped commands and preserves wake admission', async () => {
   const h = harness(); await flush(); await h.enter(); await h.next();
   h.presence('hearing'); h.presence('transcribing'); h.clock += 6000; h.frame.tick();
@@ -216,6 +235,15 @@ test('recognition freezes rotation, admits scoped commands and preserves wake ad
   h.presence('listening');
   assert.equal(h.frame.localControl('avance la tâche de demain', { followup: true }), null); assert.equal(h.frame.active(), false);
   assert.equal(h.frame.localControl('recule'), null); assert.equal(h.frame.localControl('avance'), null);
+  h.frame.dispose();
+});
+
+test('a recognition workflow update keeps the frame open until an actual turn starts', async () => {
+  const h = harness(); await flush(); await h.enter();
+  h.presence('transcribing'); h.activity('work'); h.presence('listening'); h.activity('work');
+  assert.equal(h.frame.active(), true);
+  h.activity('turn');
+  assert.equal(h.frame.active(), false);
   h.frame.dispose();
 });
 

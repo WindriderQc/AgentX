@@ -112,15 +112,31 @@
 
   // A picture Core found; the model never supplied its address. Web images load
   // directly over https without a referrer, household files through Core.
-  function imageBody(block, space) {
-    if (block.source === 'local' && root.ConversationImages) return root.ConversationImages.create(block, { space });
-    const image = block.status === 'found' ? block.image : null;
-    const href = image && (/^\/api\/voice-personas\/(?:family|private)\/visuals\/(?:file|generated)\?/.test(image.url) ? image.url : safeUrl(image.url));
+  function pictureUrl(block, space) {
+    const url = block.status === 'found' && block.image?.url;
+    if (!url) return '';
+    if (block.source === 'family-task') {
+      const frame = /^\/api\/photos\/frame\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\/image$/i;
+      return space === 'family' && frame.test(url) ? url : '';
+    }
+    // A published family plant card (#1707): its photo or illustration, served by Core.
+    if (block.source === 'family-plant') {
+      return space === 'family' && /^\/api\/family\/plants\/[a-f0-9]{24}\/(?:photos\/[a-f0-9]{24}|illustration)$/.test(url) ? url : '';
+    }
+    return /^\/api\/voice-personas\/(?:family|private)\/visuals\/(?:file|generated)\?/.test(url) ? url : safeUrl(url);
+  }
+  function imageBody(block, space, language) {
+    if (block.source === 'local' && root.ConversationImages) return root.ConversationImages.create(block, { space, language });
+    const image = block.image;
+    const taskPhoto = block.source === 'family-task' || block.source === 'family-plant';
+    const href = pictureUrl(block, space);
+    if (taskPhoto && !href) return node('p', 'display-block-note', block.body);
     if (!href) return node('p', 'display-block-note', 'No image found for “' + block.body + '”.');
     const figure = node('figure', 'display-block-figure');
     const img = node('img');
     img.src = href; img.alt = block.title || block.body; img.loading = 'lazy'; img.decoding = 'async'; img.referrerPolicy = 'no-referrer';
-    img.addEventListener('error', () => figure.replaceChildren(node('p', 'display-block-note', 'This image is no longer available.')), { once: true });
+    img.addEventListener('error', () => figure.replaceChildren(node('p', 'display-block-note', taskPhoto && language !== 'en'
+      ? (block.source === 'family-plant' ? 'L’image de cette plante est indisponible.' : 'La photo de cette tâche est indisponible.') : 'This image is no longer available.')), { once: true });
     const caption = node('figcaption', 'display-block-caption');
     caption.append(node('span', '', image.sourceLabel || block.source || ''));
     const origin = safeUrl(image.origin);
@@ -141,6 +157,21 @@
     const caption = node('p', 'display-block-stage-caption', block.title || '');
     holder.append(caption);
     const receipt = value => root.dispatchEvent(new CustomEvent('persona-scene-receipt', { detail: { space, receipt: value } }));
+    // The GraphysX v1 embed supports addition/count only. Keep subtraction
+    // visible without depending on the optional 3D renderer.
+    const { schema, kind, a, b } = block.scene;
+    if (schema === 'agentx.math-scene.v1' && kind === 'subtract'
+      && Number.isInteger(a) && Number.isInteger(b) && a >= 1 && a <= 20 && b >= 0 && b <= a) {
+      const cubes = node('div', 'display-subtraction-cubes');
+      cubes.setAttribute('aria-hidden', 'true');
+      for (let index = 0; index < a; index += 1) {
+        const removed = index >= a - b;
+        cubes.append(node('span', removed ? 'is-removed' : 'is-remaining', removed ? '×' : '■'));
+      }
+      holder.prepend(cubes);
+      root.requestAnimationFrame(() => { if (holder.isConnected) receipt({ status: 'applied' }); });
+      return holder;
+    }
     const registry = root.customElements;
     const ready = registry?.get('llmx-stage') ? Promise.resolve(true)
       : registry ? Promise.race([registry.whenDefined('llmx-stage').then(() => true), new Promise(resolve => setTimeout(() => resolve(false), STAGE_WAIT_MS))])
@@ -159,15 +190,41 @@
     return holder;
   }
 
-  // Registered pages; Family receives only its curated educational views. Rebuild
-  // the page name and focus, never taken from the model or a stored turn.
+  // Rebuild destinations from the active catalogue and the same Family page
+  // allowlist Core uses to validate reply blocks.
   function pageTarget(block, space) {
     const pages = root.AgentXScreenPages;
     const target = pages?.parse(block.body);
-    return target && (space === 'personal' || ['ecosystem', 'earth', 'iss'].includes(target.page)) ? target : null;
+    return target && (space === 'personal' || pages.FAMILY_PAGE_IDS.includes(target.page)) ? target : null;
   }
 
-  function pageBody(block, target, actions, presentationId) {
+  // In Family the avatar can cover the visual board while leaving the frame
+  // mounted. Like the personal workspace, send only its presentation visibility.
+  function watchFamilyTaskFrame(frame) {
+    const doc = frame.ownerDocument;
+    const view = doc?.defaultView;
+    if (!view) return;
+    const events = new AbortController();
+    const options = { signal: events.signal };
+    const update = () => {
+      if (!frame.isConnected) return stop();
+      const visible = !doc.hidden && doc.body.dataset.avatarView !== 'plein'
+        && !doc.querySelector('.nestor-idle-photos:not([hidden])');
+      frame.contentWindow?.postMessage({ type: 'agentx.page-visibility', visible }, view.location.origin);
+    };
+    const observer = new view.MutationObserver(update);
+    const stop = () => { events.abort(); observer.disconnect(); };
+    observer.observe(doc.body, { attributes: true, attributeFilter: ['data-avatar-view'] });
+    const app = doc.getElementById('app');
+    if (app) observer.observe(app, { childList: true });
+    frame.addEventListener('load', update, options);
+    doc.addEventListener('visibilitychange', update, options);
+    view.addEventListener('nestor-idle-photos-visibility', update, options);
+    view.addEventListener('pageshow', update, options);
+    return stop;
+  }
+
+  function pageBody(block, target, actions, presentationId, space) {
     const pages = root.AgentXScreenPages;
     const href = pages.url(target);
     const holder = node('div', 'display-page-holder');
@@ -229,11 +286,13 @@
     holder.append(frame);
     holder._screenFrame = frame;
     holder._screenTarget = target;
-    holder._dispose = () => { stopTimings?.(); frame.src = 'about:blank'; };
+    const stopVisibility = space === 'family' && target.page === 'kids-tasks' && href.startsWith('/')
+      ? watchFamilyTaskFrame(frame) : null;
+    holder._dispose = () => { stopVisibility?.(); stopTimings?.(); frame.src = 'about:blank'; };
     return holder;
   }
 
-  function render(block, { secrets, space = 'personal', history = null, onOpen = null, requestedAt = null }) {
+  function render(block, { secrets, space = 'personal', language, history = null, onOpen = null, requestedAt = null }) {
     if (!block || (block.kind === 'scene' ? !block.scene : typeof block.body !== 'string') || (block.kind === 'secret' && !secrets)) return null;
     if (block.kind === 'review' && (space !== 'personal' || block.from !== 'companion')) return null;
     const target = block.kind === 'page' ? pageTarget(block, space) : null;
@@ -253,12 +312,12 @@
     header.append(actions);
     let content;
     if (block.kind === 'secret') content = secretBody(block, actions);
-    else if (block.kind === 'image') content = imageBody(block, space);
+    else if (block.kind === 'image') content = imageBody(block, space, language);
     else if (block.kind === 'scene') content = sceneBody(block, space);
     else if (block.kind === 'page') content = history
       ? root.NestorPageHistory?.create({ block, target, turn: history, onOpen })
         || node('p', 'display-block-note', 'Référence historique. Cette référence ne charge pas la page actuelle.')
-      : pageBody(block, target, actions, card.dataset.presentationId);
+      : pageBody(block, target, actions, card.dataset.presentationId, space);
     else if (block.kind === 'math') {
       // #1270: drawn from its validated formula; without the plotter the formula stays readable.
       content = root.NestorMathPlot ? root.NestorMathPlot.create(block) : node('pre', 'display-block-code', block.body);
@@ -291,26 +350,26 @@
     return card;
   }
 
-  function create(container, { secrets = false, kinds = null, heading = 'On screen', space = 'personal', onChange = null } = {}) {
+  function create(container, { secrets = false, kinds = null, heading = 'On screen', space = 'personal', getLanguage, onChange = null } = {}) {
     const list = node('div', 'display-board-list');
     container.replaceChildren(node('h2', 'display-board-heading', heading), list);
     const update = () => { container.hidden = !list.childElementCount; onChange?.(Array.from(list.children)); };
     const board = {
-      add(block, { restoring = false, turn = {}, requestedAt = null } = {}) {
+      add(block, { restoring = false, recovered = false, turn = {}, requestedAt = null } = {}) {
         if (kinds && !kinds.includes(block?.kind)) return false;
         if (!restoring && !requestedAt && space === 'personal' && block?.kind === 'page') {
           const existing = Array.from(list.children).find(card => card.dataset.selected === 'true' && root.AgentXScreenPageFocus?.present(card, block));
           if (existing) { update(); return true; }
         }
         const history = restoring && space === 'personal' && block?.kind === 'page' ? turn : null;
-        const card = render(block, { secrets, space, history, requestedAt,
+        const card = render(block, { secrets, space, language: getLanguage?.(), history, requestedAt,
           onOpen: current => board.add(current, { requestedAt: new Date().toISOString() }) });
         if (!card) return false;
         if (space === 'family' && block.kind === 'page') {
           // One guided view at a time: hidden 3D frames must not keep animating.
           Array.from(list.children).filter(child => child.dataset.kind === 'page')
             .forEach(child => { child._dispose?.(); child.remove(); });
-          const close = node('button', 'display-block-action', 'Retour à Nestor'); close.type = 'button';
+          const close = node('button', 'display-block-action', 'Fermer la page'); close.type = 'button';
           close.onclick = () => { card._dispose?.(); card.remove(); update(); };
           card.querySelector('.display-block-actions').append(close);
         }
@@ -323,7 +382,10 @@
           card.dataset.key = key;
           Array.from(list.children).filter(child => child.dataset?.key === key).forEach(child => { child._dispose?.(); child.remove(); });
         }
-        list.prepend(card);
+        // A drawing rediscovered on reconnect may predate the visible resumed task.
+        if (recovered && space === 'family' && list.children[0]?.dataset.key === 'family-tidy-photo') {
+          list.insertBefore(card, list.children[1] || null);
+        } else list.prepend(card);
         while (list.childElementCount > MAX_BLOCKS) { list.lastElementChild._dispose?.(); list.lastElementChild.remove(); }
         update();
         return true;
@@ -358,11 +420,11 @@
 
   // Nestor has one selected content workspace. Family retains its existing
   // scoped boards and permissions; there is no second presentation store.
-  function createScreen({ text, visual }, { secrets = false, space = 'personal' } = {}) {
+  function createScreen({ text, visual }, { secrets = false, space = 'personal', getLanguage } = {}) {
     const presentation = space === 'personal' ? root.NestorPagePresentation?.mount({ visual }) : null;
     if (presentation) {
       text.hidden = visual.hidden = true;
-      const board = create(presentation.board, { secrets, space, heading: 'Contenu', onChange: presentation.update });
+      const board = create(presentation.board, { secrets, space, getLanguage, heading: 'Contenu', onChange: presentation.update });
       return { add(block) {
         const added = board.add(block);
         if (added && block.kind === 'image') presentation.revealImage?.();
@@ -381,19 +443,19 @@
         context: () => presentation.active() ? board.context() : [], clear: board.clear };
     }
     const boards = [create(text, { secrets, space, kinds: ['text', 'list', 'table', 'code', 'link', 'secret'] }),
-      create(visual, { secrets, space, kinds: ['page', 'image', 'scene', 'math'], heading: 'Pages and images' })];
+      create(visual, { secrets, space, getLanguage, kinds: ['page', 'image', 'scene', 'math'], heading: 'Pages and images' })];
     // The zone that drew last holds what is "shown" now, so Nestor reads a math card's
     // sliders even when an older note is still in the text zone.
     let latest = null;
-    const add = block => {
-      const drawn = boards.filter(board => board.add(block));
+    const add = (block, options) => {
+      const drawn = boards.filter(board => board.add(block, options));
       if (drawn.length) latest = drawn[0];
       return drawn.length > 0;
     };
     return {
       // True when one of the zones drew the block.
       add,
-      restore: blocks => (Array.isArray(blocks) ? blocks : []).forEach(add),
+      restore: blocks => (Array.isArray(blocks) ? blocks : []).forEach(block => add(block)),
       has: key => boards.some(board => board.has(key)),
       context: () => (latest ? [latest, ...boards.filter(board => board !== latest)] : boards).flatMap(board => board.context()).slice(0, 3),
       clear: () => { latest = null; boards.forEach(board => board.clear()); }

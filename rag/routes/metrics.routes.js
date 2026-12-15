@@ -17,32 +17,25 @@ router.get('/metrics', async (req, res) => {
   try {
     const ragStore = getRagStore();
 
-    // ── Totals from vector store stats ──
+    // A single, complete metadata projection supplies both totals and
+    // source counts. Never advertise a partial page as the breakdown.
     let totals = { documents: null, chunks: null };
-    try {
-      const stats = await ragStore.getStats();
-      totals.documents = stats.documentCount ?? null;
-      totals.chunks = stats.chunkCount ?? null;
-    } catch (err) {
-      logger.warn('Metrics: getStats() failed', { error: err.message });
-    }
-
-    // ── Per-source breakdown ──
     let bySource = null;
     try {
-      const { documents } = await ragStore.listDocuments({}, { limit: 10000, offset: 0 });
+      const { documents, total } = await ragStore.listDocuments({}, { metrics: true });
+      if (documents.length !== total) throw new Error('Incomplete document inventory');
       const sourceMap = new Map();
+      let chunks = 0;
       for (const doc of documents) {
         const src = doc.source || 'unknown';
-        if (!sourceMap.has(src)) {
-          sourceMap.set(src, { source: src, documents: 0, chunks: 0 });
-        }
+        if (!sourceMap.has(src)) sourceMap.set(src, { source: src, documents: 0, chunks: 0 });
         const entry = sourceMap.get(src);
         entry.documents++;
-        entry.chunks = entry.chunks === null || doc.chunkCount == null
-          ? null : entry.chunks + doc.chunkCount;
+        entry.chunks = entry.chunks === null || doc.chunkCount == null ? null : entry.chunks + doc.chunkCount;
+        chunks = chunks === null || doc.chunkCount == null ? null : chunks + doc.chunkCount;
       }
       bySource = Array.from(sourceMap.values());
+      totals = { documents: total, chunks };
     } catch (err) {
       logger.warn('Metrics: listDocuments() failed', { error: err.message });
     }

@@ -77,23 +77,23 @@ function createProfileCancellation({
   const controller = new AbortController();
   const signal = parentSignal ? AbortSignal.any([parentSignal, controller.signal]) : controller.signal;
   let requestedAt = null;
-  let inFlight = null;
-  let abort = null;
+  const inFlight = new Map();
+  const aborts = new Map();
+  let cancelledAt = null;
   let phase = null;
 
   const status = () => {
-    const cancelAbort = abort?.trigger === 'cancel' ? abort : null;
     return {
       phase,
       requestedAt,
-      abortedAt: cancelAbort?.abortedAt ?? null,
-      proofDeadlineAt: cancelAbort ? cancelAbort.abortedAt + budgetMs : null,
-      remainingMs: cancelAbort ? Math.max(0, cancelAbort.abortedAt + budgetMs - now()) : null,
+      abortedAt: cancelledAt,
+      proofDeadlineAt: cancelledAt === null ? null : cancelledAt + budgetMs,
+      remainingMs: cancelledAt === null ? null : Math.max(0, cancelledAt + budgetMs - now()),
       budgetMs
     };
   };
 
-  async function proveStopped() {
+  async function proveStopped(abort) {
     const { request, baseline, abortedAt } = abort;
     const before = findModel(baseline, request.model);
     const evidence = { contract: CONTRACT, trigger: abort.trigger, model: request.model, numCtx: request.numCtx ?? null,
@@ -107,11 +107,11 @@ function createProfileCancellation({
     const deadline = abortedAt + budgetMs;
     let previous = null;
     let samples = 0;
-    for (;;) {
-      const models = await readPs(hostUrl).catch(() => null);
+    while (now() <= deadline) {
+      const models = await readPs(request.hostUrl).catch(() => null);
       samples += 1;
       if (Array.isArray(models) && previous && psSignature(models) === psSignature(previous)
-        && now() - abortedAt >= settleMs) {
+        && now() - abortedAt >= settleMs && now() <= deadline) {
         const after = findModel(models, request.model);
         const outcome = !after ? 'runner_unloaded'
           : residentAt(after, request.numCtx) && after.expires_at && after.expires_at !== before.expires_at ? 'expiry_refreshed'
@@ -133,17 +133,21 @@ function createProfileCancellation({
   const disarm = target => { if (target?.timer) clearTimeout(target.timer); };
   // A request that ended (answered, or proven stopped after its deadline) frees the tracker.
   const settle = ticket => {
-    if (inFlight?.ticket === ticket) { disarm(inFlight); inFlight = null; }
-    if (abort?.trigger === 'deadline' && abort.ticket === ticket) abort = null;
+    disarm(inFlight.get(ticket));
+    inFlight.delete(ticket);
+    aborts.delete(ticket);
+    if (phase === 'awaiting_stop_proof' && !inFlight.size) phase = 'stopped';
   };
-  const requestOf = target => ({ model: target.model, numCtx: target.numCtx, timeoutMs: target.timeoutMs });
+  const requestOf = target => ({ hostUrl: target.hostUrl || hostUrl, model: target.model,
+    numCtx: target.numCtx, timeoutMs: target.timeoutMs });
 
   // The request deadline expired: sample /api/ps, then abort only that request.
   async function expire(target) {
-    if (inFlight !== target || abort) return;
-    const baseline = await readPs(hostUrl).catch(() => null);
-    if (inFlight !== target || abort) return;
-    abort = { trigger: 'deadline', ticket: target.ticket, request: requestOf(target), baseline, abortedAt: now() };
+    if (!inFlight.has(target.ticket) || aborts.has(target.ticket) || signal.aborted) return;
+    const request = requestOf(target);
+    const baseline = await readPs(request.hostUrl).catch(() => null);
+    if (!inFlight.has(target.ticket) || aborts.has(target.ticket) || signal.aborted) return;
+    aborts.set(target.ticket, { trigger: 'deadline', request, baseline, abortedAt: now() });
     target.controller.abort(deadlineError(target.timeoutMs));
   }
 
@@ -153,9 +157,8 @@ function createProfileCancellation({
     status,
     /** The run journal reports each dispatched request and its settlement. */
     track(ticket, request) {
-      disarm(inFlight);
-      inFlight = { ticket, ...(request || {}) };
-      const target = inFlight;
+      const target = { ticket, ...(request || {}) };
+      inFlight.set(ticket, target);
       if (!target.abortable || !target.model || !(target.timeoutMs > 0)) return;
       target.controller = new AbortController();
       target.timer = setTimeout(() => { expire(target).catch(() => {}); }, target.timeoutMs);
@@ -163,41 +166,45 @@ function createProfileCancellation({
     },
     /** Signal and client backstop for a request whose deadline this tracker owns. */
     requestControl(ticket) {
-      const target = inFlight?.ticket === ticket ? inFlight : null;
+      const target = inFlight.get(ticket);
       return target?.controller ? { signal: target.controller.signal, timeoutMs: target.timeoutMs + backstopMs } : null;
     },
-    disarm(ticket) { if (inFlight?.ticket === ticket) disarm(inFlight); },
+    disarm(ticket) { disarm(inFlight.get(ticket)); },
     /** A request outcome is UNKNOWN: stop the run's signal instead of letting later phases fail one by one. */
-    stop(reason) { if (!controller.signal.aborted) controller.abort(reason); },
+    stop(reason) {
+      for (const target of inFlight.values()) disarm(target);
+      if (!controller.signal.aborted) controller.abort(reason);
+    },
     settle,
     assertNotCancelled() { if (requestedAt !== null) throw cancelledError(); },
-    isAbortedTicket: ticket => abort?.trigger === 'cancel' && abort.ticket === ticket,
-    isExpiredTicket: ticket => abort?.trigger === 'deadline' && abort.ticket === ticket,
+    isAbortedTicket: ticket => aborts.get(ticket)?.trigger === 'cancel',
+    isExpiredTicket: ticket => aborts.get(ticket)?.trigger === 'deadline',
     async cancel() {
       if (requestedAt !== null) return status();
       requestedAt = now();
       phase = 'checkpoint';
-      const target = inFlight;
+      const targets = [...inFlight.values()];
       // A request already aborted at its deadline gets its own stop proof first.
-      if (!target?.abortable || !target.model || abort) return status();
-      const baseline = await readPs(hostUrl).catch(() => null);
-      // The request may have ended during the sample; the checkpoint stops the run.
-      if (inFlight !== target || abort) return status();
-      disarm(target);
-      abort = { trigger: 'cancel', ticket: target.ticket, request: requestOf(target), baseline, abortedAt: now() };
+      if (!targets.length || targets.some(target => !target.abortable || !target.model) || aborts.size) return status();
+      const baselines = await Promise.all(targets.map(async target => {
+        const request = requestOf(target);
+        return { ticket: target.ticket, request, baseline: await readPs(request.hostUrl).catch(() => null) };
+      }));
+      const remaining = baselines.filter(({ ticket }) => inFlight.has(ticket));
+      if (!remaining.length || aborts.size || signal.aborted) return status();
+      cancelledAt = now();
+      for (const { ticket, request, baseline } of remaining) {
+        disarm(inFlight.get(ticket));
+        aborts.set(ticket, { trigger: 'cancel', request, baseline, abortedAt: cancelledAt });
+      }
       phase = 'awaiting_stop_proof';
       controller.abort(cancelledError());
       return status();
     },
-    async resolveAbort() {
-      const current = abort;
-      const result = await proveStopped();
-      if (current.trigger === 'deadline') {
-        // A proven stop ends this request only; the tracker is ready for the next.
-        if (result.proven) settle(current.ticket);
-        return result;
-      }
-      phase = result.proven ? 'stopped' : 'stop_unproven';
+    async resolveAbort(ticket) {
+      const current = aborts.get(ticket);
+      const result = await proveStopped(current);
+      if (!result.proven && current.trigger === 'cancel') phase = 'stop_unproven';
       return result;
     }
   };

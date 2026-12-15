@@ -75,6 +75,11 @@ SENTENCES = (
     "Le calendrier indique que la prochaine réunion aura lieu le premier lundi du mois de novembre.",
     "Il faut lire la dernière page avec attention, car elle explique les conditions de la garantie prolongée.",
     "Après plusieurs essais et une courte pause, toute l'équipe a convenu que la réparation était terminée.",
+    "La mesure finale est 12,75.",
+    "Le repère sur la carte est B27.",
+    "La version demandée est B2.7.",
+    "Un... deux... trois... quatre... cinq... six... sept... huit... neuf... dix.",
+    "1, 2, 3, 4, 5, 6, 7, 8, 9, 10.",
 )
 
 

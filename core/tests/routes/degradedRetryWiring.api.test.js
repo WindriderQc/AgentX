@@ -94,20 +94,7 @@ jest.mock('../../src/services/hostPreferenceService', () => ({
   getAll: jest.fn(async () => HOST_PREFS),
   getByHost: jest.fn(async () => null),
   getPinnedEntries: jest.fn((pref) => pref?.pinnedModels || []),
-  resolvePinnedRuntimeOptions: jest.fn((pref, model, options, callerKeepAlive) => {
-    const runtimeOptions = { ...(options || {}) };
-    const pinnedEntry = (pref?.pinnedModels || []).find((entry) => entry.model === model) || null;
-    let keepAlive = callerKeepAlive;
-    let numCtxSource = runtimeOptions.num_ctx != null ? 'caller' : 'modelfile';
-    if (pinnedEntry) {
-      if (runtimeOptions.num_ctx == null && Number(pinnedEntry.contextSize) > 0) {
-        runtimeOptions.num_ctx = Number(pinnedEntry.contextSize);
-        numCtxSource = 'host_preference_pin';
-      }
-      if (keepAlive === undefined) keepAlive = pinnedEntry.keepAlive ?? -1;
-    }
-    return { options: runtimeOptions, keepAlive, numCtxSource, pinnedEntry };
-  }),
+  resolvePinnedRuntimeOptions: jest.fn(require('../../src/services/hostPinPrimitives').resolvePinnedRuntimeOptions),
   hasActiveBenchmarkClaim: jest.fn(() => false),
   get: jest.fn(async () => null),
   upsert: jest.fn(async () => ({})),
@@ -265,6 +252,7 @@ describe('degraded retry wiring', () => {
   const ORIGINAL = process.env.DEGRADED_FALLBACK;
   beforeEach(() => {
     jest.clearAllMocks();
+    hostPreferenceService.getByHost.mockResolvedValue(null);
     hostGate._resetForTests();
     delete process.env.DEGRADED_FALLBACK;
     resolveInferenceContract.mockImplementation(async (input) => qualifiedContract(input));
@@ -437,13 +425,15 @@ describe('degraded retry wiring', () => {
     expect(fetch.mock.calls.some(([url]) => String(url).includes('tertiary'))).toBe(false);
   });
 
-  test('flag ON: fallback recalculates pin context and keep-alive for its host', async () => {
+  test.each([undefined, 0, 2])('flag ON: fallback uses its own draft depth (%s), context and keep-alive', async depth => {
     process.env.DEGRADED_FALLBACK = 'true';
+    hostPreferenceService.getByHost.mockImplementation(async host => host === HOST_PREFS[0].hostUrl
+      ? { pinnedModels: [{ model: 'test-model', draftNumPredict: 3 }] } : null);
     hostPreferenceService.getAll.mockResolvedValueOnce([
       HOST_PREFS[0],
       {
         ...HOST_PREFS[1],
-        pinnedModels: [{ model: 'test-model', contextSize: 8192, keepAlive: -1 }],
+        pinnedModels: [{ model: 'test-model', contextSize: 8192, keepAlive: -1, draftNumPredict: depth }],
       },
     ]);
     const capture = {};
@@ -454,6 +444,9 @@ describe('degraded retry wiring', () => {
       .send({ taskType: 'quick_chat', model: 'test-model', prompt: 'hi' })
       .expect(200);
 
+    const primary = fetch.mock.calls.find(([url]) => url.includes('primary') && url.endsWith('/api/generate'));
+    expect(JSON.parse(primary[1].body).options.draft_num_predict).toBe(3);
+    expect(capture.secondaryPayload.options.draft_num_predict).toBe(depth);
     expect(capture.secondaryPayload.options.num_ctx).toBe(8192);
     expect(capture.secondaryPayload.keep_alive).toBe(-1);
     expect(recordInference).toHaveBeenNthCalledWith(2, expect.objectContaining({

@@ -28,8 +28,9 @@ function parseGatewayClients(raw = process.env.AGENTX_LLM_GATEWAY_CLIENTS) {
     if (!CLIENT_ID.test(id)) throw invalid(`client id "${id}" must be lowercase letters, digits and dashes`);
     const entry = typeof value === 'string' ? { token: value } : value;
     if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw invalid(`client "${id}" must be a token or an object`);
-    const unknown = Object.keys(entry).filter(key => !['admission', 'token'].includes(key));
+    const unknown = Object.keys(entry).filter(key => !['admission', 'token', 'continuity'].includes(key));
     if (unknown.length) throw invalid(`client "${id}" has unsupported keys: ${unknown.join(', ')}`);
+    if (entry.continuity !== undefined && entry.continuity !== 'conversation') throw invalid(`client "${id}" continuity must be conversation`);
     const admission = entry.admission ?? 'patient';
     if (!ADMISSION_MODES.has(admission)) throw invalid(`client "${id}" admission must be patient or immediate`);
     const token = typeof entry.token === 'string' ? entry.token.trim() : '';
@@ -41,6 +42,7 @@ function parseGatewayClients(raw = process.env.AGENTX_LLM_GATEWAY_CLIENTS) {
       label: `Gateway client ${id}`,
       callerDetail: `llm-gateway/${id}`,
       consumerContract: `${id}-gateway-v1`,
+      ...(entry.continuity && { continuity: entry.continuity }),
       admission,
       token: Buffer.from(token)
     });

@@ -6,7 +6,10 @@ function isValidTokensPerSec(tokensPerSec) {
 }
 
 function findInvalidThroughputStep(steps = []) {
-  return steps.find((step) => !validateThroughput(step?.tokensPerSec).plausible);
+  return steps.find(step => {
+    if (step?.placementOnly && step.passed === false && step.tokensPerSec === null) return false;
+    return !validateThroughput(step?.tokensPerSec).plausible;
+  });
 }
 
 function quantile(values, q) {
@@ -96,7 +99,7 @@ function assessProbeStep(step, baselineSpeed) {
   const promptCoverageVerified = Number(step.promptCoveragePct) >= Number(step.minimumPromptCoveragePct || 70);
   // A request that never completed measured no throughput; 0 tok/s there is
   // an absent reading, not a 100% drop.
-  const degradationPct = baselineSpeed > 0 && step.requestSucceeded !== false
+  const degradationPct = baselineSpeed > 0 && step.requestSucceeded !== false && !step.placementOnly
     ? Number(((1 - step.tokensPerSec / baselineSpeed) * 100).toFixed(1))
     : null;
 
@@ -104,7 +107,7 @@ function assessProbeStep(step, baselineSpeed) {
   // benchmark evidence, but do not turn an arbitrary speed delta into a
   // smaller runtime context contract. Context verification fails only when the
   // request/decode fails or the model spills off GPU.
-  if (requestPassed && gpuResidencyVerified && contextHonored && promptCoverageVerified) {
+  if (!step.placementOnly && requestPassed && gpuResidencyVerified && contextHonored && promptCoverageVerified) {
     step.passed = true;
     step.failureKind = null;
     step.degradationPct = degradationPct;
@@ -123,6 +126,11 @@ function assessProbeStep(step, baselineSpeed) {
     ? 'transport'
     : 'capacity';
   step.degradationPct = degradationPct;
+  if (step.placementOnly && step.requestSucceeded && contextHonored
+    && Number.isFinite(step.gpuSizeVram) && step.gpuSizeVram < step.gpuSizeTotal) {
+    step.reason = `GPU placement check: ${step.gpuSizeVram} of ${step.gpuSizeTotal} bytes in VRAM`;
+    return step;
+  }
   step.reason = !requestPassed
     ? (step.reason || 'Request failed')
     : step.gpuPercent == null

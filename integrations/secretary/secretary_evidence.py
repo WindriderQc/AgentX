@@ -563,7 +563,8 @@ class Archive:
         h = metadata["headers"]
         return {**metadata, "offset": offset, "nextOffset": end if end < len(packet) else None,
                 "bodyTruncated": end < len(packet), "body": packet[offset:end],
-                "from": h.get("from"), "subject": h.get("subject"), "date": h.get("date")}
+                "from": h.get("from"), "subject": h.get("subject"), "date": h.get("date"),
+                "dateSource": "RFC 5322 Date header (email origination date)" if h.get("date") else None}
 
     def collect(self, scope, limit, restart=False):
         state = self.discover(scope, restart)

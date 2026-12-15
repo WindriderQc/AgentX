@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from app.tts import voxcpm
-from app.tts.pocket_server import stream_voice
+from app.tts.pocket_server import make_language_router, stream_voice
 from app.tts.cloned_voice_worker import LEAD_SILENCE, TAIL_SILENCE, Worker, at_rate, soften_ending
 
 
@@ -36,7 +36,7 @@ def test_the_generator_yields_float32_and_stops_the_model_when_its_reader_leaves
 
 
 def test_a_worker_at_another_rate_declares_it_and_keeps_the_same_silence_durations():
-    def generate(text, voice):
+    def generate(text, voice, language=""):
         yield np.full(2000, 0.5, dtype=np.float32)
         yield np.full(2000, 0.5, dtype=np.float32)
     worker = Worker(generate, "narrator", sample_rate=24000, model="kyutai/pocket-tts", tag="pocket")
@@ -75,7 +75,7 @@ def test_the_client_accepts_the_rate_a_worker_declares_and_refuses_an_unknown_on
 def test_empty_generation_fails_despite_padding_and_releases_the_request(sample_rate):
     closed = []
 
-    def generate(text, voice):
+    def generate(text, voice, language=""):
         try:
             if text == "Following":
                 yield np.full(100, 0.1, dtype=np.float32)
@@ -111,3 +111,52 @@ def test_empty_generation_fails_despite_padding_and_releases_the_request(sample_
     assert not decoder.done
     assert consume("Following")[-1]["type"] == "done"
     assert closed == ["Empty", "Following"]
+
+
+def test_the_language_router_routes_each_request_to_its_own_model():
+    class LangModel:
+        def __init__(self):
+            self.seen = []
+
+        def generate_audio_stream(self, state, text, stop=None):
+            self.seen.append((state, text))
+            yield np.full(8, 0.5, dtype=np.float32)
+
+    fr, en = LangModel(), LangModel()
+    models = {"french": fr, "english": en}
+    states = {"french": {"narrator": "state-fr"}, "english": {"narrator": "state-en"}}
+    generate = make_language_router(models, states, "french")
+    list(generate("Bonjour.", "narrator", "fr"))
+    list(generate("Hello.", "narrator", "en"))
+    list(generate("Sans langue.", "narrator", ""))
+    assert fr.seen == [("state-fr", "Bonjour."), ("state-fr", "Sans langue.")]
+    assert en.seen == [("state-en", "Hello.")]
+
+
+def test_a_bilingual_worker_passes_the_job_language_to_its_generator():
+    seen = []
+
+    def generate(text, voice, language=""):
+        seen.append(language)
+        yield np.full(2000, 0.5, dtype=np.float32)
+
+    worker = Worker(generate, "narrator", sample_rate=24000, languages=("fr", "en"))
+    assert worker.languages == ("fr", "en")
+
+    def consume(language):
+        payload = {"id": f"job-{len(seen)}", "text": "Hello.", "voice": "narrator"}
+        if language:
+            payload["language"] = language
+        job = worker.submit(payload)
+        thread = threading.Thread(target=worker.execute, args=(job,), daemon=True)
+        thread.start()
+        events = []
+        while not events or events[-1]["type"] not in {"done", "error"}:
+            events.append(job.output.get(timeout=1))
+        thread.join(timeout=1)
+        assert events[-1]["type"] == "done"
+
+    consume("fr-CA")  # normalized to fr by submit
+    consume("en")
+    consume("")       # omitted language falls back to the first declared one
+    assert seen == ["fr", "en", "fr"]

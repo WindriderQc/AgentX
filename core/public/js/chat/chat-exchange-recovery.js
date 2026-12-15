@@ -79,7 +79,14 @@ export async function refreshSavedExchanges({ append = false } = {}) {
   }
 }
 
+// The saved copies open from the composer's tools menu, as a dialog over the conversation.
 const panel = document.getElementById('exchangeRecovery');
-panel?.addEventListener('toggle', () => { if (panel.open) void refreshSavedExchanges(); });
+document.getElementById('exchangeRecoveryOpen')?.addEventListener('click', () => {
+  if (!panel || panel.open) return;
+  panel.showModal();
+  void refreshSavedExchanges();
+});
+document.getElementById('exchangeRecoveryClose')?.addEventListener('click', () => panel?.close());
+panel?.addEventListener('click', (event) => { if (event.target === panel) panel.close(); });
 document.getElementById('exchangeRecoveryRefresh')?.addEventListener('click', () => void refreshSavedExchanges());
 document.getElementById('exchangeRecoveryOlder')?.addEventListener('click', () => void refreshSavedExchanges({ append: true }));

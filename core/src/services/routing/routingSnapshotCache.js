@@ -105,6 +105,7 @@ function createRoutingSnapshotCache({
     entry.promise = build({
       includeCatalog: options.includeCatalog !== false,
       includeArtifactIdentity: options.includeArtifactIdentity === true,
+      principalOnly: options.principalOnly === true,
       signal: controller.signal,
       identityMemo: identityMemo(controller.signal, fresh)
     });
@@ -147,14 +148,16 @@ function createRoutingSnapshotCache({
   async function get(options = {}) {
     const fresh = ttlMs();
     // A caller choosing router options gets its own build, as without cache.
-    if (fresh <= 0 || options.routerOptions) {
+    // A configured target is a fresh pin read without inference evidence.
+    // Never serve or populate the inference cache with this view.
+    if (fresh <= 0 || options.routerOptions || options.configuredOnly) {
       const startedGeneration = generation;
       const result = await build(options);
       return startedGeneration === generation ? result : get(options);
     }
     if (options.signal?.aborted) throw abortReason(options.signal);
     const exact = options.includeArtifactIdentity === true;
-    const key = `${options.includeCatalog !== false}:${exact}`;
+    const key = `${options.includeCatalog !== false}:${exact}:${options.principalOnly === true}`;
     if (!slots.has(key)) slots.set(key, { held: null, pending: null });
     const slot = slots.get(key);
     const version = currentVersion();

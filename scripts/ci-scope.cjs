@@ -51,6 +51,8 @@ function coreAssetConsumers(file) {
 }
 
 function isDocumentation(file) {
+  // Core distributes the operator references and consumes the ArtX prompt.
+  if (file.startsWith('skills/agentx/') || file.startsWith('config/obsidian-vault/Templates/')) return false;
   return file.endsWith('.md') || file.startsWith('docs/');
 }
 
@@ -88,6 +90,13 @@ function changedFiles(base) {
   return output.split('\n').map(line => line.trim()).filter(Boolean);
 }
 
+function runsJob(job, result, workflowJob) {
+  // The Core integration job crosses Data's real HTTP preparation boundary.
+  // A Data-only change leaves the independent Core shards out of scope.
+  if (job === 'core' && workflowJob === 'core-surfaces' && result.services.has('data')) return true;
+  return job === 'compose' ? result.compose : result.services.has(job);
+}
+
 function main() {
   const job = process.env.CI_SCOPE_JOB;
   const base = process.env.CI_SCOPE_BASE;
@@ -96,7 +105,7 @@ function main() {
   if (base) {
     const files = changedFiles(base);
     const result = scope(files);
-    run = job === 'compose' ? result.compose : result.services.has(job);
+    run = runsJob(job, result, process.env.GITHUB_JOB);
     reason = `${files.length} changed file(s); in scope: ${run}`;
   }
   console.log(`[ci-scope] ${job}: ${reason}`);
@@ -105,4 +114,4 @@ function main() {
 
 if (require.main === module) main();
 
-module.exports = { scope, CORE_ASSET_CONSUMERS };
+module.exports = { scope, runsJob, CORE_ASSET_CONSUMERS };

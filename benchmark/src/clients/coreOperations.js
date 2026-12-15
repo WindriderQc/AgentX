@@ -108,7 +108,7 @@ const CORE_OPERATION_SPECS = Object.freeze({
   }),
   // Reads planned work so lane slots avoid it and lane cards show their state.
   [CORE_OPERATIONS.HEAVY_QUEUE_LIST]: operation('GET', '^/api/cluster/schedule/work-queue$', {
-    maxResponseBytes: 16 * 1024 * 1024,
+    allowSearch: true, maxResponseBytes: 16 * 1024 * 1024,
   }),
   // The Île tab asks Core to place an island request it just recorded (tonight
   // or as soon as possible); Core picks the slot, the start stays the owner's.
@@ -136,7 +136,7 @@ const CORE_OPERATION_SPECS = Object.freeze({
   [CORE_OPERATIONS.HOST_PREFERENCES]: operation('GET', '^/api/nerve-center/host-preferences$'),
   [CORE_OPERATIONS.ROUTING_CONFIG]: operation('GET', '^/api/nerve-center/inference/routing-config$'),
   [CORE_OPERATIONS.RUNTIME_ACTIVE]: operation('GET', '^/api/nerve-center/runtime-coordination/active$'),
-  [CORE_OPERATIONS.HOUSEHOLD_IDLE]: operation('GET', '^/api/nerve-center/interactive-priority/status$'),
+  [CORE_OPERATIONS.HOUSEHOLD_IDLE]: operation('GET', '^/api/nerve-center/interactive-priority/status$', { allowSearch: true }),
   [CORE_OPERATIONS.HOST_RELOAD]: operation(
     'POST',
     '^/api/nerve-center/host-preferences/[^/]+/reload$',

@@ -125,7 +125,7 @@ function iotCombinedTables(model) {
 function iotCombinedHtml() {
   const model = iotCombinedModel();
   if (!model.populated.length) return '<p class="iot-empty">No reading received in this period.</p>';
-  return `<article class="card iot-overlay-card"><header class="iot-overlay-head"><div><p class="iot-eyebrow">${number(model.metrics.length)} READINGS · ONE TIME AXIS</p><h3>Overlaid charts</h3></div><span class="iot-live-pill${model.live ? ' live' : ''}"><i aria-hidden="true"></i>${model.live ? 'Live' : 'History'}</span></header>
+  return `<article class="card iot-overlay-card"><header class="iot-overlay-head"><div class="ax-head ax-head--section"><h3 class="ax-head__title">Overlaid charts</h3><div class="ax-head__meta"><p class="ax-head__eyebrow">${number(model.metrics.length)} readings · one time axis</p></div></div><span class="iot-live-pill${model.live ? ' live' : ''}"><i aria-hidden="true"></i>${model.live ? 'Live' : 'History'}</span></header>
     <div id="iotCombinedReadings" class="iot-overlay-readings">${iotCombinedReadings(model)}</div>
     <div class="iot-overlay-tools"><p>Each curve has its own scale. Hovering shows values in their unit.</p><label>Axis shown<select id="iotCombinedAxis">${model.populated.map(metric => `<option value="${e(metric.key)}"${metric.key === model.axis.key ? ' selected' : ''}>${e(metric.label)}${metric.unit ? ` (${e(metric.unit)})` : ''}</option>`).join('')}</select></label>${model.live ? '' : iotReadingControls()}</div>
     ${model.live ? '' : `<p class="iot-reading-hint"><span id="iotReadingHint">${e(iotReadingHint())}</span> <span id="iotResolutionUsed">${e(iotResolutionUsed())}</span></p>`}

@@ -152,9 +152,15 @@ it('requests reserved inside a window share its hosts; outside it they still col
   await expect(queue.reserve(stranger.id, { expectedRevision: stranger.revision, start: at(45) }, 'owner'))
     .rejects.toMatchObject({ code: 'HEAVY_QUEUE_CONFLICT' });
   const placed = await queue.submit(bracketed('placed', window.id, [POOLED], 20), 'test');
+  const outside = { when: 'at', at: at(5) };
+  expect((await queue.preview(placed.id, outside)).fits).toBe(false);
+  await expect(queue.place(placed.id, { ...outside, expectedRevision: placed.revision }, 'owner')).rejects.toMatchObject({ code: 'HEAVY_QUEUE_NO_SLOT' });
+  await expect(queue.preview(lane.id, { when: 'at', at: at(100) })).rejects.toMatchObject({ code: 'HEAVY_QUEUE_WINDOW_INVALID' });
   const preview = await queue.preview(placed.id, { when: 'asap' });
   expect(Date.parse(preview.start)).toBeGreaterThanOrEqual(Date.parse(window.reservation.start));
   expect(Date.parse(preview.end)).toBeLessThanOrEqual(Date.parse(window.reservation.end));
+  await expect(queue.place(placed.id, { expectedRevision: placed.revision, when: 'at', at: preview.start }, 'owner'))
+    .resolves.toMatchObject({ state: 'reserved' });
   await expect(queue.cancel(window.id, { expectedRevision: window.revision }, 'owner'))
     .rejects.toMatchObject({ code: 'HEAVY_QUEUE_WINDOW_INVALID' });
 });

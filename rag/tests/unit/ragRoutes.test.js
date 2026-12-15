@@ -71,6 +71,8 @@ jest.mock('../../models/SearchEvent', () => ({
 const request = require('supertest');
 const express = require('express');
 const ragRoutes = require('../../routes/rag');
+const IngestJob = require('../../models/IngestJob');
+const mongoose = require('mongoose');
 const { _mockStore: mockStore } = require('../../src/services/ragStore');
 
 function buildApp() {
@@ -81,6 +83,8 @@ function buildApp() {
 }
 
 beforeEach(() => {
+  IngestJob.create.mockClear();
+  mongoose.connection.readyState = 1;
   Object.values(mockStore).forEach((fn) => {
     if (typeof fn.mockReset === 'function') fn.mockReset();
   });
@@ -126,6 +130,38 @@ describe('POST /api/rag/ingest', () => {
     expect(res.status).toBe(200);
     expect(res.body.ok).toBe(true);
     expect(res.body.data.documentId).toBe('abc');
+    expect(IngestJob.create).toHaveBeenCalledWith(expect.objectContaining({
+      status: 'success', source: 'test', chunksCreated: 2, documentsChanged: 1, documentsUnchanged: 0
+    }));
+  });
+
+  it('does not claim existing chunks as new through the document alias', async () => {
+    mockStore.upsertDocumentWithChunks.mockResolvedValue({
+      documentId: 'canonical', chunkCount: 5, status: 'unchanged', unchanged: true, deduplicated: true
+    });
+    const res = await request(buildApp()).post('/api/rag/documents').send({ text: 'same text' });
+    expect(res.body.data.chunkCount).toBe(5);
+    expect(IngestJob.create).toHaveBeenCalledWith(expect.objectContaining({
+      documentId: 'canonical', status: 'success', chunksCreated: 0,
+      documentsChanged: 0, documentsUnchanged: 1
+    }));
+  });
+
+  it('skips unavailable telemetry without buffering an accepted write', async () => {
+    mongoose.connection.readyState = 0;
+    mockStore.upsertDocumentWithChunks.mockResolvedValue({ documentId: 'a', chunkCount: 1 });
+    const res = await request(buildApp()).post('/api/rag/ingest').send({ text: 'ok' });
+    expect(res.status).toBe(200);
+    expect(IngestJob.create).not.toHaveBeenCalled();
+  });
+
+  it('does not turn a rejected telemetry write into a document retry', async () => {
+    IngestJob.create.mockRejectedValueOnce(new Error('Mongo unavailable'));
+    mockStore.upsertDocumentWithChunks.mockResolvedValue({ documentId: 'a', chunkCount: 1 });
+    const res = await request(buildApp()).post('/api/rag/ingest').send({ text: 'ok' });
+    expect(res.status).toBe(200);
+    expect(mockStore.upsertDocumentWithChunks).toHaveBeenCalledTimes(1);
+    expect(IngestJob.create).toHaveBeenCalledTimes(1);
   });
 
   it('returns 400 when text is missing', async () => {

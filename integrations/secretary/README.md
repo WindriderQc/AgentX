@@ -523,6 +523,15 @@ kept context. Missing/pending/inactive notes, stale bindings and unfinished
 replacements stay held. Owner text/date corrections remain untouched, and an
 unlinked assertion creates no memory or commitment. No recall index is qualified.
 
+`--native-global-downstream` selects v10 and implies the existing v6/v4 checks.
+It binds two complete native global observations to the already verified
+per-message downstream snapshots. Core finishes with a joined query of every
+selected entry and linked note after its privacy checks, catching changes to an
+earlier note during later work. Counts deduplicate shared entries and available
+notes. Other v5–v9 options compose; final Core/archive fences and all four global
+gaps remain. No memory, index, approval or mailbox effect follows. See the
+[global linked-souvenir contract](../../docs/SECRETARY_GLOBAL_DOWNSTREAM.md).
+
 Two native scope observations per selected message must agree with the verified
 finding scope. Shared entries/notes must retain the same pins across selected
 messages; final Core/archive checks precede the new immutable private report.
@@ -539,6 +548,233 @@ cannot pass merely because filesystem timestamps did not advance. The initial
 16 MiB source budget stays unchanged, and every additional verification pass
 reads at most that same source-set bound. This grants no atomic filesystem
 snapshot, mailbox approval or new write behavior.
+
+`--native-mailbox-scope` selects v7, implies v4 and composes the existing v5/v6
+options. Core reads each exact current Gmail message through the existing native
+Secretary transport, with `gmail.get --format=raw`, read-only access and sending
+blocked. It compares actual raw hashes, current thread/date/history IDs and
+label IDs with the selected source. Two native observations must agree with
+the verified Core member pins; final Core/archive fences still apply. Absence,
+source/thread changes, draft, Trash and dates outside the explicit cutoff stay
+held (exit 2). Provider errors never become absence without a typed not-found
+failure. There is no search expansion, archive fallback, cleanup or new grant.
+Reports stay private; stdout shows counts only. Previous modes and all four
+global gaps remain. See the [live source contract](../../docs/SECRETARY_DOSSIER_REVIEW.md#current-live-gmail-source-in-historical-reconciliation)
+for bounds, account-selector limitations and separate real mailbox acceptance.
+
+The optional
+`--native-global-decisions` mode selects v8, implies v4 and composes v5–v7.
+It requires two complete native finding passes and a final Core fence over
+all selected messages, including earlier members changed or erased during later
+reads. Two complete HTTP observations must match the already verified finding
+scopes; final Core/archive pins still apply. Reports stay private, stdout shows
+counts, and all four global gaps remain. See the
+[global selected decision contract](../../docs/SECRETARY_GLOBAL_DECISIONS.md).
+
+`--native-review-restoration-checks <private-file>` selects v9 using retained
+native v3 `review-restoration` receipts for every saved message. It rechecks the
+current review-file graph on both machines, binds both to the same bounded local
+graph and the verified finding review hashes, then refreshes final Core/archive
+pins. It composes v6–v8 and is mutually exclusive with the earlier v5 restoration
+option. Only private reports and count/status summaries are produced; all four
+global acceptance/approval gaps remain. See the
+[current graph restoration contract](../../docs/SECRETARY_REVIEW_PACKET_RESTORATION.md)
+for exact scope, file/page/byte limits and separate real-corpus authorization.
+
+`--native-review-manifest` selects v11 and requires
+`--native-review-restoration-checks <private-file>` before any HTTP call. It
+implies the existing global decision, global downstream, live mailbox and
+current review restoration checks (v4/v6/v7/v8/v9/v10). The cutoff requires an
+explicit timezone and exact milliseconds; finer precision refuses rather than
+changing the selected date boundary. Previous modes keep their behavior.
+
+After all existing Core/archive fences, the client compares two complete fresh
+Core review manifests with the already verified components. Sources, retained
+checks, findings, linked souvenirs, current review graphs and live mailbox pins
+must match exactly; supplied local JSON never establishes native evidence. Each
+observation permits at most 2 MiB of response and 960 seconds without retry;
+the canonical snapshot permits at most 1 MiB. Core composes its native readers
+and ends with a joined Core/note fence. This does not establish an atomic
+provider/archive/Core snapshot or authenticate a person.
+
+After the final native HTTP call, only local checks follow: dispositions
+reuse the Core rows already observed, and the bounded current review graph
+must still bind the manifest's retained restoration proof. Changed or
+unavailable evidence writes no success report. The new immutable private report
+retains exact proofs; stdout adds only `nativeReviewManifest` counts. Messages
+with missing/changed live evidence or an internal date at or after the cutoff
+stay held. All four global acceptance gaps remain, every review candidate and
+mailbox effect remains false/zero, and v11 returns exit code 2 even when all
+selected evidence agrees. No approval, cleanup, memory/index restoration or
+storage acceptance follows. Real-corpus work requires separate authorization
+and the heavy-work queue.
+
+`--native-core-restoration` selects v12 and implies the existing global
+downstream/finding checks (v10/v6/v4). It composes v5–v11; v11 still requires
+its retained v3 review restoration checks. Two complete Core observations
+must agree, with fresh identities, an exact expected binding hash from the
+already verified v10 scope and the first observation's fingerprint on the
+second request. Each response is bounded to 2 MiB and 240 seconds without
+automatic retry; its canonical snapshot stays within 1 MiB.
+
+Core copies only the selected current history records and directly linked
+active owner souvenirs into private temporary Mongo collections, preserves
+their BSON representations and supported Mongo index definitions, rereads
+them and exercises its existing business queries. The client requires exact
+selected bindings, matching source/restored data and index hashes, integer
+counts matching distinct entries/notes, successful query verification and
+confirmed temporary copy removal. Full documents, context bodies, embeddings
+and collection names stay inside Core. A supplied JSON file is never native
+restoration evidence.
+
+The Core restoration observations run after the v11 manifest and earlier
+HTTP calls. Without the optional v13 or v14 mode, only local disposition checks
+follow, using already observed Core rows. When v9/v11 graph checks are present, the current
+local graph must still bind their retained restoration proof. Changed or
+unavailable evidence prevents a success report. The immutable private report
+adds `nativeCoreRestoration`; stdout adds only document, byte and index counts
+for history and souvenirs. v12 returns exit code 2 and retains all four global
+acceptance gaps and false/blocked execution flags. This bounded mechanical
+check does not establish complete Core recovery, independent storage,
+vault/tombstone recovery, recall/index qualification, semantic acceptance or
+cleanup approval. Canonical records are not rewritten. Real-corpus execution
+requires separate authorization and the heavy-work queue; synthetic client
+tests remain distinct from native Mongo and instance acceptance.
+
+`--native-manifest-confirmation REQUEST_UUID` selects v13. It requires the
+original human confirmation UUID and `--native-review-restoration-checks`
+before the first HTTP request, and implies both the complete v11 manifest and
+v12 Core restoration checks. The client recomposes their complete selected
+proof graph, exact retained checks and canonical cutoff before reading the
+receipt's current native binding. It never prepares or confirms a receipt.
+
+Two fresh observations of
+`POST /api/secretary/history/manifest-confirmations/:requestId/current` must
+agree on the complete metadata snapshot. The second request carries the
+first fingerprint. The original request, selection and input hashes must
+match; original and current manifest/restoration/binding hashes must equal
+the verified v11/v12 proofs. Human preparation and confirmation dates must
+be canonical UTC milliseconds, ordered before the observation and unchanged
+between reads. An expected hash alone cannot make a historical confirmation
+current. Changed, unavailable or malformed evidence prevents a success report;
+there is no retry or replacement identity. Each response permits at most
+64 KiB and 1,200 seconds, with a 16 KiB metadata snapshot.
+
+These are the final HTTP calls, after v11 and v12. Only the final local
+disposition and current review graph fences follow. The immutable private
+report adds `nativeManifestConfirmation`; stdout adds only `selectedMessages`
+and `confirmationStatus` for that proof. v13 returns exit code 2, retains all
+four global gaps, keeps execution false and cleanup blocked, and grants no
+new approval or mailbox authority. The historical human receipt remains
+unchanged. Synthetic CPU tests do not establish deployment, native instance
+acceptance or permission for a real corpus.
+
+`--native-decision-acceptance REQUEST_UUID` selects v14. It requires the
+original human UUID and exact retained v3 review restoration checks before
+HTTP, and implies v11/v12. If `--native-manifest-confirmation` is also supplied,
+its UUID must match. Two final POSTs to
+`/api/secretary/history/manifest-confirmations/:requestId/decision-acceptance`
+carry the retained checks and canonical cutoff. Each response embeds the full
+current v13 observation with the same observation UUID. The second request
+carries separate `expected` and `expectedCurrent` fingerprints. There are no
+additional `/current` requests, retries, or new human confirmations. Responses
+are bounded to 128 KiB and 1,200 seconds, with a 64 KiB parent snapshot.
+
+The client independently reconstructs the native policy from the verified
+v11 graph and validates both embedded v13 envelopes. Every recorded finding
+needs a current observed decision: actions, deliverables and invoices require
+`resolved` or `dismissed`; facts allow `retained`, `resolved` or `dismissed`.
+Existing native decision checks still require dated reasons and reject pending
+intent. A retained fact may remain unlinked; selected linked souvenirs must be
+current. Empty findings, unresolved thread questions, unmatched Core references
+and existing manifest, finding or downstream blockers keep the selected scope
+blocked, including current-mailbox and cutoff failures.
+Unavailable, malformed or stale human confirmation prevents a v14 report.
+
+The immutable private report adds `nativeDecisionAcceptance` and reuses its
+nested evidence for `nativeManifestConfirmation`. An accepted selected scope
+removes only `native_decision_reconciliation_unavailable` from that report's
+`nativeValidationGaps`; the other three gaps remain. A blocked decision scope
+keeps all four. Stdout adds acceptance counts, status and remaining gap codes,
+without source IDs, hashes or private content. v14 always returns exit code 2,
+keeps execution and approval binding false and cleanup blocked. This evidence
+establishes recorded decisions for the exact selection; it grants no semantic,
+source-completeness, preservation, mailbox or execution approval. Earlier modes
+retain their existing contracts and four generic gaps. Only local disposition
+and review graph fences follow the final v14 HTTP calls.
+
+`--native-preservation-acceptance REQUEST_UUID` selects v15 and implies v11/v12.
+It requires the original human confirmation UUID and exact retained v3 review
+restoration checks. Any supplied v13/v14 UUID must match before HTTP. Two final
+POSTs to `/api/secretary/history/manifest-confirmations/:requestId/preservation-acceptance`
+embed the unchanged v14 decision/current-human proof and storage-v1 observation.
+The second request carries separate parent, decision, current and storage
+expectations. No standalone current, decision-acceptance or storage calls follow.
+The client bounds responses to 2 MiB, snapshots to 64 KiB and requests to 1,800
+seconds, without retries. It derives storage bindings directly from the verified
+v11 manifest and uses pure validators for the embedded native envelopes.
+
+Preservation requires current human confirmation, verified source/review-file
+and Core roundtrips, distinct machines and disjoint whole-device unions across
+all selected messages. Per-message device separation cannot hide cross-message
+overlap. Unqualified topology, changing copy identities, shared machines/devices
+or held storage evidence retain the preservation gap. Ambiguous, incomplete,
+changed or unavailable native evidence cannot produce a successful observation.
+A current human confirmation with held physical evidence can produce a held
+private report. These kernel identities use the trusted native OS view; source
+and temporary destination recovery and whole-archive disaster recovery remain
+outside this selected acceptance.
+
+The immutable private v15 report adds `nativePreservationAcceptance` and
+`nativeStorageScope`, and reuses the nested `nativeDecisionAcceptance` and
+`nativeManifestConfirmation`. Preservation and recorded-decision acceptance are
+independent: a retained invoice can keep the decision gap while preservation is
+accepted. Each acceptance removes only its own native gap; semantic acceptance
+and manifest approval binding remain unavailable. Earlier contracts keep their
+meanings and storage-v1 keeps all four gaps and physical acceptance false.
+Stdout shows only counts, statuses, acceptance flags and remaining gap codes.
+v15 always exits 2, with cleanup blocked, execution disabled and no mailbox
+changes. The existing local disposition and review graph fences run after the
+last native parent observation. Synthetic CPU checks remain separate from
+installed hardware, deployment and real-corpus acceptance.
+
+`--native-semantic-acceptance SEMANTIC_REQUEST_UUID` selects v16. It requires
+`--native-manifest-confirmation MANIFEST_REQUEST_UUID` for the separate original
+inspection and the retained v3 review restoration checks. Any supplied v14/v15
+UUID still denotes that original manifest confirmation and must agree before
+HTTP. The semantic UUID denotes the new explicit human judgement in Core;
+this command neither prepares nor submits that judgement.
+
+Two final POSTs to
+`/api/secretary/history/manifest-confirmations/:manifestRequestId/semantic-acceptance`
+carry the semantic UUID and exact selection. The second carries the original
+parent fingerprint. Each parent embeds the unchanged v15 P/D/current/storage
+envelopes as fresh `observed` children; the client independently validates their
+contracts and requires their fingerprints and dates to remain stable across
+the two parent reads. No standalone v13/v14/v15 or storage calls follow.
+Responses are bounded to 3 MiB, semantic snapshots to 1 MiB and requests to
+1,800 seconds, without retries.
+
+The client recomposes the semantic binding from the selected original hashes,
+attachment descriptors, native selected-analysis resource, current complete
+manifest/Core proofs and original human confirmation. It validates the new
+historical human receipt, explicit semantic purpose, native byte-delivery
+coverage, dates and unchanged identity. Complete byte delivery alone does not
+accept meaning: a prepared, uncertain, held or blocked human verdict retains
+the semantic gap. Unresolved native thread questions remain held. The private
+LAN surface records no authenticated person, and the historical receipt itself
+keeps `semanticAcceptance: false`; only current native composition can accept
+the selected judgement. This is human review of exact selected sources and
+recorded analyses, separate from automatic Secretary qualification.
+
+The immutable private v16 report adds `nativeSemanticAcceptance` and retains
+the embedded v15 children. Semantic, preservation and decision acceptance
+remain independent. The native mailbox approval binding gap always remains;
+the report is review-only, always exits 2 and cannot authorize or execute a
+mailbox operation. Stdout contains only counts, status/acceptance flags and
+generic blocker/gap codes, without private identifiers, fingerprints or text.
+Existing local disposition and review graph fences follow the final native
+HTTP calls. Earlier modes retain their contracts and meanings.
 
 Every finding needs a disposition even for bulk mail. Retained actions and
 deliverables remain open (`retained_action_still_open`); local review only
@@ -576,6 +812,23 @@ writer cannot replace a plan that already owns that output identity.
 ```bash
 python3 integrations/secretary/retention_plan.py --root "$GMAIL_SECRETARY_ROOT" --before "$HISTORICAL_CUTOFF" --inventory "$PRIVATE_GMAIL_INVENTORY" --primary-proof "$PRIVATE_PRIMARY_PROOF" --mirror-proof "$PRIVATE_MIRROR_PROOF" --qualification "$PRIVATE_QUALIFICATION" --decisions "$PRIVATE_ANALYSIS_RECEIPTS" --output "$PRIVATE_RETENTION_PLAN"
 ```
+
+### Native storage observations
+
+`secretary_mail_desk.py storage-evidence` binds the selected current review-file
+restoration to native Linux mount/block-device observations. Core's owner-only
+`POST /api/secretary/history/storage-scope` observes both configured copies in two
+complete selected passes and applies a final Core/privacy fence. Unknown topology,
+matching machines, shared device hashes and unequal content remain held.
+
+The standalone `native_history_storage_scope.capture(core, saved, scopes,
+review_restoration)` consumes verified native message receipts and the nested v9
+review-restoration scope, then validates two complete agreeing native observations.
+It adds no reconciliation CLI mode. Existing reports retain their behavior;
+all four generic native gaps and false physical/semantic/approval/execution flags
+remain in this observation. Kernel IDs are not hardware attestation or permission
+to clean a mailbox. See [native storage evidence](../../docs/SECRETARY_STORAGE_EVIDENCE.md)
+for bounds, unsupported topologies, transport and test limits.
 
 ### Labelling an approved retention batch
 

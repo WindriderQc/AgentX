@@ -68,10 +68,10 @@ async function resolveArtifactIdentity(modelName, hostId, hostUrl, options = {})
   if (!model || !hostId || !normalizedHost) {
     throw new Error('Exact model name, hostId, and hostUrl are required for profiling');
   }
-  // The observed Ollama settings join the fingerprint (#368); refreshed at
-  // most every few minutes, never fatal to an identity read.
+  // Full runs sample the driver anew at admission and publication. Its Data
+  // freshness window can expire before the usual settings sync is due.
   await (options.syncRuntimeSettings || syncHostRuntimeSettings)({ hostId, hostUrl: normalizedHost },
-    { force: Boolean(options.driverPreparationId) })
+    { force: Boolean(options.driverPreparationId || options.refreshRuntimeSettings) })
     .catch(() => null);
 
   const [digest, hostProfile, registry, ollamaVersion] = await Promise.all([

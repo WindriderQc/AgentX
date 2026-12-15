@@ -8,12 +8,13 @@ const hostProfileService = require('./hostProfileService');
 const settingsService = require('./settingsService');
 const { _captureHardwareSnapshot, _buildHardwareTelemetry } = require('./profilerHardwareSnapshots');
 const { runPrefillDecodeMatrix } = require('./prefillDecodeMatrix');
+const { runVoiceProbe } = require('./voiceProbe');
 const { runLongContextQualityProbe } = require('./longContextQualityProbe');
-const { runAgentWorkloadProbe } = require('./agentWorkloadProbe');
+const { runAgentWorkloadProbe, PROBE_VERSION: agentWorkloadVersion } = require('./agentWorkloadProbe');
 const { runConcurrencyProbe } = require('./concurrencyProbe');
-const { profileThinkingBehavior } = require('./thinkingProfileService');
-const { resolveModelNumCtxDetails } = require('../modelContextResolver');
-const { listRunning, showModel } = require('../../clients/ollamaClient');
+const { openStageCheckpoint, inventory } = require('./profilerStageCheckpoint');
+const { measureInitialProfile } = require('./profilerInitialMeasurement');
+const { listRunning } = require('../../clients/ollamaClient');
 const { isSameOllamaModel } = require('../../helpers/ollamaModelIdentity');
 const { readCurrentModelProfile } = require('./modelProfileService');
 const { readCurrentPerformance } = require('./modelPerformanceProfileService');
@@ -21,9 +22,7 @@ const logger = require('../../../config/logger');
 const buddySurface = require('../benchmark/buddySurfaceEvents');
 const { _formatCtx, buildContextInsight } = require('./profilerContextInsight');
 const {
-  _median,
   summarizeThroughputSamples,
-  _sampleFromResult,
   summarizePositiveMeasurements
 } = require('./profilerStatistics');
 const {
@@ -51,7 +50,8 @@ async function _pinnedContext(hostUrl, modelName) {
 
 function agentWorkloadMessage(phase, row) {
   if (phase === 'session') {
-    return `Session turn ${row.turn} at ${_formatCtx(row.contextTokens)}: ${(row.latencyMs / 1000).toFixed(1)} s, ${row.correct ? 'exact' : 'wrong'}`;
+    const answer = row.failure === 'format' ? 'format mismatch' : row.correct ? 'exact' : 'incorrect source check';
+    return `Session turn ${row.turn} at ${_formatCtx(row.contextTokens)} · ${(row.latencyMs / 1000).toFixed(1)} s · ${answer}`;
   }
   if (phase === 'output') return `Structured output ${row.items} items: ${row.status} (${row.exact ?? 0}/${row.total ?? row.items} exact)`;
   if (phase === 'verification') return `Verification at ${_formatCtx(row.numCtx)}: ${row.status} (${row.found ?? 0}/${row.expected ?? '?'} found)`;
@@ -64,16 +64,20 @@ async function profile(modelName, hostId, hostUrl, depth = 'standard', {
   claimIdentity,
   driverPreparationId,
   signal,
+  afterCheckpoint,
   // Other endpoints of this machine that the Core reservation covers.
-  siblingEndpoints = []
+  siblingEndpoints = [],
+  runOnSibling
 } = {}) {
   const notify = typeof onProgress === 'function' ? onProgress : () => {};
   const checkpoint = typeof assertClaimActive === 'function' ? assertClaimActive : () => {};
   logger.info(`Profiling ${modelName} on ${hostId} (${depth})`);
   checkpoint();
   let residentCtx = null;
+  let residents = null;
   try {
     const running = await listRunning(hostUrl, { timeoutMs: 8000, signal });
+    residents = inventory(running.models);
     const resident = (running.models || []).find(model =>
       isSameOllamaModel(model.name, modelName) || isSameOllamaModel(model.model, modelName)
     );
@@ -85,244 +89,22 @@ async function profile(modelName, hostId, hostUrl, depth = 'standard', {
     if (signal?.aborted) throw (signal.reason instanceof Error ? signal.reason : err);
     logger.debug(`Could not snapshot resident context for ${modelName}: ${err.message}`);
   }
-  const artifact = await resolveArtifactIdentity(modelName, hostId, hostUrl, { refresh: true, ...(driverPreparationId && { driverPreparationId }) });
-  const settings = await settingsService.getAll();
-  const hardwareSnapshots = [];
-  const initialHardware = await _captureHardwareSnapshot(hostId, 'before_profile', settings);
-  if (initialHardware) hardwareSnapshots.push(initialHardware);
-
-  // Preserve the context of an already-loaded model. Falling back to model
-  // metadata is appropriate only when there is no resident runtime to retain.
-  let previousCtx = residentCtx;
-  if (!previousCtx) {
-    try {
-      const showData = await showModel(hostUrl, modelName, { signal });
-      const paramLines = (showData.parameters || '').split('\n');
-      const ctxLine = paramLines.find(l => /^\s*num_ctx\b/i.test(l));
-      if (ctxLine) {
-        const val = parseInt(ctxLine.replace(/^\s*num_ctx\s+/i, ''), 10);
-        if (Number.isFinite(val) && val > 0) {
-          previousCtx = { num_ctx: val, source: 'modelfile' };
-        }
-      }
-      // Fall back to model_info context_length (native architecture max)
-      if (!previousCtx) {
-        const mi = showData.model_info || {};
-        const ctxKey = Object.keys(mi).find(k => k.endsWith('.context_length'));
-        if (ctxKey && Number.isFinite(mi[ctxKey]) && mi[ctxKey] > 0) {
-          previousCtx = { num_ctx: mi[ctxKey], source: 'model_architecture' };
-        }
-      }
-    } catch (err) {
-      if (signal?.aborted) throw (signal.reason instanceof Error ? signal.reason : err);
-      logger.debug(`Could not read Modelfile context for ${modelName}: ${err.message}`);
-    }
-  }
-  // Last resort: resolution chain
-  if (!previousCtx) {
-    try {
-      previousCtx = await resolveModelNumCtxDetails(modelName, { targetHost: hostUrl });
-    } catch (err) {
-      if (signal?.aborted) throw (signal.reason instanceof Error ? signal.reason : err);
-      logger.debug(`Could not resolve pre-profile context for ${modelName}: ${err.message}`);
-    }
-  }
-
-  // --- warmup + single throughput test ---
-  // skipPriorProfileArtifacts: the materialized context profile and latest probe
-  // snapshot are exactly what this re-profile is about to replace. Letting
-  // them dictate warm-up ctx makes re-profiling impossible whenever the
-  // previous run picked an ambitious ctx the host can no longer warm up
-  // within the timeout (e.g. 131072 on a 24GB host).
-  notify('warmup', { message: 'Warming up model — sending test prompt…' });
-  const baseTestOptions = {
-    maxPromptTokens: settings.maxPromptTokens,
-    numPredict: settings.numPredict,
-    promptWorkloadMode: 'fixed',
-    timeoutMs: settings.testTimeoutSec * 1000,
-    skipPriorProfileArtifacts: true,
-    benchmarkClaim: claimIdentity || null,
-    assertClaimActive: checkpoint,
-    signal,
-    ...(residentCtx ? { numCtx: residentCtx.num_ctx } : {})
-  };
-  checkpoint();
-  const testResult = await hostTestService.testModelOnHost(modelName, hostUrl, baseTestOptions);
-  if (testResult.status !== 'pass') {
-    throw new Error(`Throughput test failed: ${testResult.error || testResult.status}`);
-  }
-
-  const minimumRetainedSamples = depth === 'full'
-    ? Math.max(10, Number(settings.fullRetainedSamples) || 10)
-    : depth === 'standard'
-      ? Math.max(5, Number(settings.standardRetainedSamples) || 5)
-      : 1;
-  const requestedSamples = depth === 'quick'
-    ? 1
-    : Math.min(26, Math.max(minimumRetainedSamples + 1, Number(settings.throughputSamples) || 0));
-  // When 3+ samples are requested, drop sample 1 from CV stats: even after
-  // the explicit 2-pass warm-up, the first measured run can carry KV-cache
-  // settle overhead that inflates variance. With 1 or 2 samples we have no
-  // budget to discard, so we keep them all.
-  const discardFirst = requestedSamples >= 3;
-  const throughputSamples = [_sampleFromResult(testResult, 1, discardFirst
-    ? { discarded: true, discardReason: 'warmup_settle' }
-    : {})];
-  for (let i = 2; i <= requestedSamples; i++) {
-    checkpoint();
-    notify('throughput', { message: `Throughput sample ${i}/${requestedSamples} — repeat run for reliability…`, sample: i, sampleCount: requestedSamples });
-    const repeat = await hostTestService.testModelOnHost(modelName, hostUrl, {
-      ...baseTestOptions,
-      warmup: false
-    });
-    throughputSamples.push(_sampleFromResult(repeat, i));
-    if (repeat.status !== 'pass') {
-      logger.warn(`Throughput repeat sample failed for ${modelName} on ${hostId}`, { sample: i, error: repeat.error || repeat.status });
-    }
-  }
-  const measurementQuality = summarizeThroughputSamples(throughputSamples, { minimumRetainedSamples });
-  const throughputHardware = await _captureHardwareSnapshot(hostId, 'after_throughput', settings);
-  if (throughputHardware) {
-    hardwareSnapshots.push(throughputHardware);
-    const hardwareTelemetry = _buildHardwareTelemetry(hardwareSnapshots);
-    if (hardwareTelemetry?.latest?.ok) {
-      const hw = hardwareTelemetry.latest;
-      const util = hw.utilization != null ? `GPU ${Math.round(hw.utilization)}%` : null;
-      const vram = hw.vramUsedMiB != null && hw.vramTotalMiB
-        ? `VRAM ${(hw.vramUsedMiB / 1024).toFixed(1)}/${(hw.vramTotalMiB / 1024).toFixed(0)}GB`
-        : null;
-      const parts = [util, vram, hw.pcieGen && hw.pcieWidth ? `PCIe Gen${hw.pcieGen} x${hw.pcieWidth}` : null].filter(Boolean);
-      if (parts.length) {
-        notify('throughput', {
-          message: `Hardware: ${parts.join(' · ')}`,
-          hardwareTelemetry
-        });
-      }
-    }
-  }
-
-  const representativeTokensPerSec = measurementQuality.tokensPerSecMedian;
-  if (!representativeTokensPerSec) throw new Error('No retained passing throughput sample');
-  const representativeSample = throughputSamples
-    .filter(sample => !sample.discarded && sample.status === 'pass' && Number(sample.tokensPerSec) > 0)
-    .sort((left, right) => Math.abs(Number(left.tokensPerSec) - representativeTokensPerSec)
-      - Math.abs(Number(right.tokensPerSec) - representativeTokensPerSec))[0];
-  const tpsStr = Number(representativeTokensPerSec).toFixed(1);
-  const ttftStr = measurementQuality.ttftP50Ms != null
-    ? ` · TTFT p50 ${Math.round(measurementQuality.ttftP50Ms)}ms`
-    : '';
-  const pevalStr = testResult.promptEvalTokensPerSec ? ` · prompt eval ${Number(testResult.promptEvalTokensPerSec).toFixed(0)} tok/s` : '';
-  notify('throughput', {
-    message: `Throughput: ${tpsStr} tok/s${ttftStr}${pevalStr} · reliability ${measurementQuality.reliability}`,
-    tokensPerSec: representativeTokensPerSec,
-    measurementQuality,
-    sampleCount: throughputSamples.length
+  const artifact = await resolveArtifactIdentity(modelName, hostId, hostUrl, {
+    refresh: true, ...(depth === 'full' && { refreshRuntimeSettings: true }),
+    ...(driverPreparationId && { driverPreparationId })
   });
-
-  notify('spill_detection', { message: 'Checking GPU memory offload…' });
-  checkpoint();
-  const spill = await _detectSpill(hostUrl, modelName, signal);
-  checkpoint();
-  const spillMsg = spill.verified === false
-    ? 'GPU residency unknown — no-spill is not verified'
-    : spill.spillDetected
-    ? `Spill detected — ${spill.sizeVram && spill.sizeTotal ? Math.round(spill.sizeVram / spill.sizeTotal * 100) : '?'}% on GPU`
-    : 'No spill — model placed as the host declares';
-  notify('spill_detection', { message: spillMsg });
-  const spillHardware = await _captureHardwareSnapshot(hostId, 'after_spill_detection', settings);
-  if (spillHardware) hardwareSnapshots.push(spillHardware);
-
-  let thinkingProfile = null;
-  if (settings.thinkingProbeEnabled !== false) {
-    checkpoint();
-    notify('thinking_behavior', { message: 'Checking think=true behavior and visible-answer safety…' });
-    try {
-      thinkingProfile = await profileThinkingBehavior(modelName, hostUrl, {
-        numCtx: testResult.numCtx || null,
-        maxNumCtx: testResult.numCtx || undefined,
-        numPredict: 512,
-        timeoutMs: Math.max(60000, (Number(settings.testTimeoutSec) || 60) * 1000, require('../probePlacement').cpuProbeLimits(hostUrl).timeoutMs || 0),
-        signal,
-        assertClaimActive: checkpoint
-      });
-      checkpoint();
-      notify('thinking_behavior', {
-        message: `Thinking behavior: ${thinkingProfile.recommendedPolicy} (${thinkingProfile.channel}, ${thinkingProfile.supportSignal})`,
-        thinking: thinkingProfile
-      });
-    } catch (err) {
-      if (signal?.aborted || err.retainAdmission === true || err.code === 'BENCHMARK_CLAIM_LOST' || err.code === 'BENCHMARK_CLAIM_STOPPED') throw err;
-      logger.warn(`Thinking behavior probe failed for ${modelName} on ${hostId}`, { error: err.message });
-      thinkingProfile = {
-        profiledAt: new Date(),
-        apiMode: 'chat',
-        supported: false,
-        supportSignal: 'error',
-        channel: 'error',
-        visibleFinalAnswerOk: false,
-        finalAnswerContractOk: false,
-        thinkingOnlyResponse: false,
-        runawayRisk: false,
-        recommendedPolicy: 'unknown',
-        recommendationReason: `thinking probe failed: ${err.message}`
-      };
-      notify('thinking_behavior', { message: `Thinking behavior probe failed: ${err.message}`, thinking: thinkingProfile });
+  const settings = await settingsService.getAll();
+  const stages = await openStageCheckpoint({ depth, artifact, settings, residents, siblingEndpoints, notify, afterCheckpoint });
+  function result(profileData, evidence) {
+    if (evidence?.retainedEvidenceId) {
+      notify('saved', { message: `Measurement complete — existing ${evidence.retainedProfileDepth} profile retained` });
     }
+    return { modelName, hostId, artifact, evidenceId: evidence?._id || null, profile: profileData,
+      ...(evidence?.retainedEvidenceId && { retainedEvidenceId: evidence.retainedEvidenceId, retainedProfileDepth: evidence.retainedProfileDepth }) };
   }
-
-  const initialHardwareTelemetry = _buildHardwareTelemetry(hardwareSnapshots);
-  const profileData = {
-    tokensPerSec: representativeTokensPerSec,
-    promptEvalTokensPerSec: representativeSample?.promptEvalTokensPerSec || null,
-    promptEvalDurationMs: representativeSample?.promptEvalDurationMs || null,
-    ttftMs: measurementQuality.ttftP50Ms ?? null,
-    ttftP50Ms: measurementQuality.ttftP50Ms ?? null,
-    ttftP95Ms: measurementQuality.ttftP95Ms ?? null,
-    ttftMeasurement: measurementQuality.ttftP50Ms != null ? 'streamed_wall_clock' : null,
-    // Prompt eval speed and TTFT from samples that each evaluated their whole
-    // prompt; profiles without it may report prefill served from Ollama's cache.
-    promptIsolation: 'unique_first_line',
-    comparisonPromptTokens: representativeSample?.promptTokens || null,
-    comparisonPromptTargetTokens: testResult.requestedPromptTokens || null,
-    contextProbeFillPct: Number(settings.contextProbeFillPct) || 80,
-    comparisonWorkloadMode: testResult.promptWorkloadMode || 'fixed',
-    comparisonNumCtx: testResult.numCtx || null,
-    comparisonLatencyMs: _median(throughputSamples
-      .filter(sample => !sample.discarded && sample.status === 'pass')
-      .map(sample => sample.latencyMs)
-      .filter(value => Number.isFinite(value) && value > 0)),
-    optimalNumCtx: testResult.numCtx || null,
-    performanceKneeContext: null,
-    performanceKneeDegradationPct: Number(settings.performanceKneeDegradationThreshold) || 15,
-    qualityVerifiedContext: null,
-    qualityContextStatus: 'unknown',
-    vramUsedMiB: testResult.vramUsedMiB || null,
-    throughputSamples,
-    measurementQuality,
-    requiredRetainedSamples: minimumRetainedSamples,
-    requiredTtftSamples: minimumRetainedSamples,
-    requiredFullPhaseSamples: depth === 'full'
-      ? Math.max(5, Number(settings.fullPhaseRepeats) || 5)
-      : null,
-    fullMaxCoefficientOfVariation: Number(settings.fullMaxCoefficientOfVariation) || 0.12,
-    fullMaxRelativeCi95Width: Number(settings.fullMaxRelativeCi95Width) || 0.30,
-    spill: {
-      ...spill,
-      // /api/ps reports offload, not the context that caused it. Attribute a
-      // spill only to the throughput call's reported numCtx; if that evidence
-      // is absent, keep it null rather than inventing a fallback. A spill also
-      // proves no safe context; a later context probe may provide one.
-      spillNumCtx: spill.spillDetected === true ? (testResult.numCtx || null) : null,
-      lastSafeNumCtx: spill.verified === true && spill.spillDetected === false
-        ? (testResult.numCtx || null)
-        : null
-    },
-    profiledAt: new Date(),
-    profileDepth: depth,
-    thinking: thinkingProfile,
-    hardwareTelemetry: initialHardwareTelemetry,
-    profilerCapabilities: _buildProfilerCapabilities(depth, initialHardwareTelemetry)
-  };
+  let { profileData, previousCtx, hardwareSnapshots } = await stages.measure('throughput', () => measureInitialProfile({
+    modelName, hostId, hostUrl, depth, residentCtx, settings, checkpoint, notify, claimIdentity, signal
+  }));
 
   // --- quick: done here ---
   if (depth === 'quick') {
@@ -331,12 +113,12 @@ async function profile(modelName, hostId, hostUrl, depth = 'standard', {
     const evidence = await persistProfileEvidence({
       modelName, hostId, hostUrl, artifact, profileData, claimIdentity, assertClaimActive: checkpoint, signal
     });
-    return { modelName, hostId, artifact, evidenceId: evidence?._id || null, profile: profileData };
+    return result(profileData, evidence);
   }
 
   // --- standard: add context probe ---
   notify('context_probe', { message: 'Probing context window — resolving model limits…' });
-  const probeResult = await contextProbeService.probeModelContext(modelName, {
+  const probeResult = await stages.measure('context_probe', () => contextProbeService.probeModelContext(modelName, {
     hostUrl, ...require('../probePlacement').cpuProbeLimits(hostUrl),
     artifactIdentity: artifact,
     acknowledgeMaintenance: true,
@@ -362,6 +144,11 @@ async function profile(modelName, hostId, hostUrl, depth = 'standard', {
         notify('context_probe', { message: msg });
       } else if (info.type === 'sample') {
         notify('context_probe', { message: `Measuring ${_formatCtx(info.numCtx)} ctx — sample ${info.sample}/${info.sampleCount}…` });
+      } else if (info.type === 'step' && info.placementOnly) {
+        const placement = info.requestSucceeded
+          ? `${info.gpuSizeVram} of ${info.gpuSizeTotal} bytes in VRAM`
+          : 'Placement request failed';
+        notify('context_probe', { message: `Placement check at ${_formatCtx(info.numCtx)} ctx — ${placement}` });
       } else if (info.type === 'step') {
         const dropStr = info.degradationPct != null ? ` (${info.degradationPct}% drop)` : '';
         const verdict = info.passed ? '✓' : '✗';
@@ -370,8 +157,39 @@ async function profile(modelName, hostId, hostUrl, depth = 'standard', {
         notify('context_probe', { message: `Largest verified context: ${_formatCtx(info.testedNumCtx)} (${info.degradationPct}% throughput change)` });
       }
     }
-  });
+  }));
   checkpoint();
+  // A first profile measures its baseline at the context the runtime picked
+  // by itself. When that load is not placed as the host declares and the
+  // probe verified a smaller context, the baseline is measured again there:
+  // the placement check is repeated at that context and decides alone.
+  const firstLoadCtx = Number(profileData.spill?.spillNumCtx) || 0;
+  const verifiedCtx = Number(probeResult.testedNumCtx) || 0;
+  if (profileData.spill?.spillDetected === true && verifiedCtx > 0 && verifiedCtx < firstLoadCtx) {
+    notify('throughput', {
+      message: `First load at ${_formatCtx(firstLoadCtx)} ctx was not placed as the host declares — measuring the baseline again at the verified ${_formatCtx(verifiedCtx)} ctx…`
+    });
+    const firstLoad = profileData;
+    const again = await stages.measure('throughput_at_verified_context', () => measureInitialProfile({
+      modelName, hostId, hostUrl, depth, settings, checkpoint, notify, claimIdentity, signal,
+      residentCtx: { num_ctx: verifiedCtx, source: 'verified_context' },
+      knownThinking: firstLoad.thinking,
+      priorHardwareSnapshots: hardwareSnapshots
+    }));
+    profileData = {
+      ...again.profileData,
+      // The first observation stays in the evidence beside the baseline that replaced it.
+      firstLoadPlacement: {
+        numCtx: firstLoadCtx,
+        spillDetected: true,
+        sizeTotal: firstLoad.spill.sizeTotal ?? null,
+        sizeVram: firstLoad.spill.sizeVram ?? null,
+        tokensPerSec: firstLoad.tokensPerSec ?? null
+      }
+    };
+    hardwareSnapshots = again.hardwareSnapshots;
+    checkpoint();
+  }
   // `optimalNumCtx` is retained as a persisted compatibility field. Its value
   // is the largest verified context, not a synthetic performance tier.
   profileData.optimalNumCtx = probeResult.testedNumCtx || null;
@@ -380,6 +198,14 @@ async function profile(modelName, hostId, hostUrl, depth = 'standard', {
   // client deadline or lost connection with the model fully GPU-resident, not
   // on a capacity limit. The context profile keeps any higher committed ceiling.
   profileData.contextCeilingFailureKind = probeResult.ceilingFailureKind || null;
+  if (probeResult.searchUpperBound) {
+    profileData.contextSearch = {
+      upperBound: probeResult.searchUpperBound,
+      source: probeResult.searchLimitSource,
+      limitReached: probeResult.testedNumCtx === probeResult.searchUpperBound
+        && probeResult.modelTheoreticalMax > probeResult.searchUpperBound
+    };
+  }
   profileData.recommendedInteractiveContext = probeResult.recommendedInteractiveContext || null;
   profileData.recommendedDocumentContext = probeResult.recommendedDocumentContext || null;
   profileData.performanceKneeContext = probeResult.performanceKneeContext || null;
@@ -421,7 +247,7 @@ async function profile(modelName, hostId, hostUrl, depth = 'standard', {
       modelName, hostId, hostUrl, artifact, profileData, claimIdentity, assertClaimActive: checkpoint, signal
     });
     notify('saved', { message: `Profile saved for exact artifact ${modelName}` });
-    return { modelName, hostId, artifact, evidenceId: evidence?._id || null, profile: profileData };
+    return result(profileData, evidence);
   }
 
   // --- full: add throughputCurve + generationStability + loadTiming ---
@@ -432,17 +258,21 @@ async function profile(modelName, hostId, hostUrl, depth = 'standard', {
     ? `Running throughput curve across 5 context fills of the pinned ${_formatCtx(curveCtx.numCtx)} (verified max ${_formatCtx(maxCtx)})…`
     : `Running throughput curve across 5 context fills (max ${_formatCtx(maxCtx)})…` });
   checkpoint();
-  profileData.throughputCurve = await _runThroughputCurve(hostUrl, modelName, curveCtx.numCtx, settings, notify, { checkpoint, claimIdentity, signal });
+  profileData.throughputCurve = await stages.measure('throughput_curve', () =>
+    _runThroughputCurve(hostUrl, modelName, curveCtx.numCtx, settings, notify, { checkpoint, claimIdentity, signal }));
   notify('generation_stability', { message: 'Testing generation stability at 64/256/512 output tokens…' });
   checkpoint();
-  profileData.generationStability = await _runGenerationStability(hostUrl, modelName, maxCtx, settings, notify, { checkpoint, claimIdentity, signal });
+  profileData.generationStability = await stages.measure('generation_stability', () =>
+    _runGenerationStability(hostUrl, modelName, maxCtx, settings, notify, { checkpoint, claimIdentity, signal }));
   notify('prefill_decode_matrix', { message: 'Running fixed prefill/decode matrix…' });
-  profileData.prefillDecodeMatrix = await runPrefillDecodeMatrix(hostUrl, modelName, {
+  profileData.prefillDecodeMatrix = await stages.measure('prefill_decode_matrix', () => runPrefillDecodeMatrix(hostUrl, modelName, {
+    stageCheckpoint: stages,
+    warmup: true,
     safeNumCtx: profileData.spill?.lastSafeNumCtx || maxCtx,
     timeoutMs: require('../probePlacement').residencyTimeoutMs(hostUrl, Math.max(120000, (Number(settings.testTimeoutSec) || 60) * 1000)),
     assertClaimActive: checkpoint,
     signal,
-    repeats: Math.max(5, Number(settings.fullPhaseRepeats) || 5),
+    repeats: profileData.requiredFullPhaseSamples,
     captureTelemetry: ({ prefillTokens, decodeTokens, repeat }) => _captureHardwareSnapshot(
       hostId,
       `matrix_${prefillTokens}p_${decodeTokens}d_r${repeat}`,
@@ -462,11 +292,11 @@ async function profile(modelName, hostId, hostUrl, depth = 'standard', {
         : cell.status;
       notify('prefill_decode_matrix', { message: `Matrix ${index}/${total} — ${label}: ${detail}` });
     }
-  });
+  }));
   if (settings.longContextQualityEnabled !== false) {
     notify('long_context_quality', { message: 'Checking recall of planted facts at agent-sized contexts…' });
     checkpoint();
-    profileData.longContextQuality = await runLongContextQualityProbe(hostUrl, modelName, {
+    profileData.longContextQuality = await stages.measure('long_context_quality', () => runLongContextQualityProbe(hostUrl, modelName, {
       maxVerifiedContext: maxCtx,
       timeoutMs: require('../probePlacement').residencyTimeoutMs(hostUrl, contextProbeService.getConfig().timeoutMs),
       signal,
@@ -475,44 +305,60 @@ async function profile(modelName, hostId, hostUrl, depth = 'standard', {
         message: `Quality ${index}/${total} — ${_formatCtx(result.numCtx)}: ${result.status}`
           + (result.score != null ? ` (${Math.round(result.score * 100)}% exact)` : ''),
       }),
-    });
+    }));
     profileData.qualityVerifiedContext = profileData.longContextQuality.qualityVerifiedContext;
     profileData.qualityContextStatus = profileData.qualityVerifiedContext ? 'verified' : 'unknown';
   }
   if (settings.agentWorkloadEnabled !== false) {
     notify('agent_workload', { message: 'Measuring agent work: growing session, structured output, verification and tool turns…' });
     checkpoint();
-    profileData.agentWorkload = await runAgentWorkloadProbe(hostUrl, modelName, {
+    profileData.agentWorkload = await stages.measure('agent_workload', () => runAgentWorkloadProbe(hostUrl, modelName, {
       maxVerifiedContext: maxCtx,
       timeoutMs: require('../probePlacement').residencyTimeoutMs(hostUrl, contextProbeService.getConfig().timeoutMs),
       signal,
       checkpoint,
       onProgress: ({ phase, row }) => notify('agent_workload', { message: agentWorkloadMessage(phase, row) }),
-    });
+    }), saved => saved?.version === agentWorkloadVersion);
   }
   if (settings.concurrencyEnabled !== false) {
     notify('concurrency', { message: 'Measuring speed with each co-resident model answering at the same time…' });
     checkpoint();
     const timeoutFor = url => require('../probePlacement').residencyTimeoutMs(url, contextProbeService.getConfig().timeoutMs);
-    profileData.concurrency = await runConcurrencyProbe(hostUrl, modelName, {
+    profileData.concurrency = await stages.measure('concurrency', () => runConcurrencyProbe(hostUrl, modelName, {
       timeoutMs: timeoutFor(hostUrl),
       timeoutFor,
       siblingEndpoints,
+      runOnSibling,
       signal,
       checkpoint,
       onProgress: ({ index, total, pair }) => notify('concurrency', {
         message: `Concurrency ${index}/${total} with ${pair.model}${pair.endpoint === 'sibling' ? ' (other endpoint)' : ''}: ${pair.status === 'measured'
           ? `${pair.selfSlowdownPct}% slower together` : pair.status}`,
       }),
+    }), () => siblingEndpoints.length === 0);
+  }
+  if (settings.voiceProbeEnabled !== false) {
+    notify('voice_probe', { message: 'Measuring voice responsiveness: first word with a cached standing prompt…' });
+    checkpoint();
+    profileData.voiceProbe = await runVoiceProbe(hostUrl, modelName, {
+      safeNumCtx: profileData.spill?.lastSafeNumCtx || maxCtx,
+      pinnedNumCtx: curveCtx.source === 'pin' ? curveCtx.numCtx : null,
+      timeoutMs: require('../probePlacement').residencyTimeoutMs(hostUrl, contextProbeService.getConfig().timeoutMs),
+      signal,
+      checkpoint,
+      onProgress: ({ index, total, size }) => notify('voice_probe', {
+        message: `Voice ${index}/${total} — ${_formatCtx(size.targetPromptTokens)} prompt: ${size.status === 'pass'
+          ? `first word ${Math.round(size.warmTtftMs)} ms warm, ${Math.round(size.coldTtftMs)} ms cold` : size.status}`,
+      }),
     });
   }
   notify('load_timing', { message: 'Measuring cold and hot load timing…' });
-  profileData.loadTiming = await _runLoadTiming(hostUrl, modelName, {
+  profileData.loadTiming = await stages.measure('load_timing', () => _runLoadTiming(hostUrl, modelName, {
     checkpoint,
     signal,
     numCtx: maxCtx,
     minimumSamples: profileData.requiredFullPhaseSamples
-  });
+  }));
   const fullHardware = await _captureHardwareSnapshot(hostId, 'after_full_profile', settings);
   if (fullHardware) {
     hardwareSnapshots.push(fullHardware);
@@ -520,13 +366,20 @@ async function profile(modelName, hostId, hostUrl, depth = 'standard', {
     profileData.profilerCapabilities = _buildProfilerCapabilities(depth, profileData.hardwareTelemetry);
   }
 
+  const history = stages.summary();
+  if (history && profileData.prefillDecodeMatrix?.cells?.some(cell => cell.status === 'error')) {
+    throw Object.assign(new Error('Full profile has unfinished matrix cells. Saved measurements can resume after runtime release.'),
+      { code: 'PROFILER_MATRIX_INCOMPLETE' });
+  }
+  if (history) profileData.stageHistory = history;
   notify('saving', { message: 'Saving profile to database…' });
   checkpoint();
   const evidence = await persistProfileEvidence({
     modelName, hostId, hostUrl, artifact, profileData, claimIdentity, assertClaimActive: checkpoint, signal
   });
+  await stages.finish();
   notify('saved', { message: `Profile saved for exact artifact ${modelName}` });
-  return { modelName, hostId, artifact, evidenceId: evidence?._id || null, profile: profileData };
+  return result(profileData, evidence);
 }
 
 async function preflight(batchConfig) {

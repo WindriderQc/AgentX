@@ -1,5 +1,7 @@
 # Operations
 
+[Foundation](#local-foundation) · [Tests](#tests) · [Integrations](#optional-surface-integrations) · [Inference hosts](#inference-hosts) · [Model pins](#resident-model-pins) · [Embeddings](#switching-the-embedding-model) · [Backups](#backup-schedule) · [Profiler recovery](#profiler-restoration-and-unknown-recovery)
+
 The conversation storage primitives retain a durable writer token
 when a worker dies or a Mongo mutation has an unknown outcome. An erasure call
 then reports `CONVERSATION_ERASURE_PENDING` or
@@ -126,6 +128,16 @@ build revision. This checkout has no automatic production pull/deploy scheduler.
 Configure [private LAN access](PARENTAL_ACCESS.md) at the HTTPS gateway. Human
 interfaces and APIs require no account or code; the network is their boundary.
 
+### Playground configuration
+
+In the Playground header, **Configuration AgentX → Conversation** opens the controls
+for upcoming turns. **Outils et services** searches the current profile’s workspaces,
+service consoles and installed runtime launchers. Compatible editors open inside
+Playground. Native runtimes and dedicated workspaces open in another tab, so the
+conversation and its draft stay available. **Outils de la conversation Famille**
+edits the tools offered in future Family turns through the parental preferences.
+**Autorisations des outils de Famille** opens the deployment’s read-only grant inventory.
+
 ### Conversation context and performance
 
 **Contexte et performance** edits optional work without recreating Core. Each
@@ -135,7 +147,7 @@ interface has an independent persisted preference scope:
 | --- | --- | --- |
 | Playground | Conversation header | Profile and model history; its existing precision controls hold RAG, web search, thinking and model parameters. |
 | Nestor | Private conversation settings | Core history, selected notes, confirmed point, approved documents, family context, review advice, recap drafts and background review with its delay and optional deeper review. |
-| Famille | Performance settings in Nestor's private parental space | Separate Core history, notes, approved documents, routines, review advice and background review with its delay. |
+| Famille | Performance settings in Nestor's private parental space | Separate Core history and its token budget, notes, approved documents, routines, review advice and background review with its delay. |
 
 **Allégé** disables the applicable optional switches; **Par défaut** removes
 saved overrides. Both are drafts until **Enregistrer les réglages**. Concurrent
@@ -148,6 +160,16 @@ transcript integrity and deterministic crisis protections stay active. A recap
 can still be written manually with its model-generated proposal disabled.
 Native OpenClaw history, memory and tools are configured in OpenClaw; the panel
 links to that interface and the Nerve Center's model/routing settings.
+
+On Family turns using Core inference with history enabled, **Conversation
+history budget** selects the newest whole exchanges from the current session
+within an estimated token budget, including written replies and screen text.
+The default is 4,096 tokens and the parental setting accepts 256 to 8,192.
+The store reads at most 24 previous exchanges. When the selected pin has less
+room, routing chooses a shorter suffix after reserving space for instructions,
+tools, the current request and output. The spoken dialogue uses the same
+selection when it fits its input budget and takes the full turn path for larger
+history. The guardian also applies its own input limit to whole exchanges.
 
 ### Coding Team autonomous corrections
 
@@ -199,6 +221,7 @@ Benchmark launch not yet reconciled), 4 refused (held, busy or not admitted).
 | `reload-openclaw --request-id <stable-id> [--wait-minutes 5]` | Takes LEAD, then uses the configured native OpenClaw suspension fence to pause new scheduling and drain existing work, preserving terminals. Renews one native suspension while waiting, resumes it and refuses at the deadline. Once idle, sends one predecessor-bound native restart with an indefinite drain, never systemctl or force. Readiness requires a new lock owner and HTTP healthz/readyz. Persisted intent prevents redispatch after any uncertain result. Requires `AGENTX_OPENCLAW_LOCK_FILE` (the installed native lock path), `AGENTX_ACTION_RECEIPTS_DIR`, and optionally `AGENTX_OPENCLAW_COMMAND` (default `openclaw`). Queue live work separately before use. Missing native support refuses; no fallback to plain restart. |
 | `reload-openclaw-status --request-id <original-id> [--wait-minutes 0]` | Reads the original reload receipt and observes readiness without an actor, LEAD, native RPC, dispatch or receipt write. Waits from 0 to 15 minutes for a different native lock owner on the same port, both HTTP healthz/readyz checks and a stable lock recheck. Requires the original accepted/emitted restart ACK. Returns the maintenance receipt with `result.operationOutcome`, `result.reason` and separate `result.observedReadiness` (`runtimeReady`, and `targetAfter` when ready). An accepted request stays unknown (exit 3): v1 has no native completion receipt binding the successor to its request. An original completed receipt is historical completion, independently of current readiness. Lost ACKs and missing or mismatched receipts stay unknown. Repeated reads preserve all original receipts and the lease release. |
 | `recover-quarantine --host <ollama url>` | For an UNKNOWN inference on a local Ollama: refuses while an inference or a workload is active there, restarts the unit named for that host in `AGENTX_ACTION_OLLAMA_UNITS` (`{"<url>": {"unit": "...", "scope": "system"\|"user"}}`, `sudo -n` for system units), checks a new process answers, then attests each UNKNOWN admission with `recover-runtime-restart`. Workloads keep the profiler procedure below. |
+| `reconcile-quarantine --host <ollama url>` | Reconciles an already-restarted, explicitly configured Windows Ollama endpoint. Uses strict SSH host-key verification, a fresh native OS boot and same-listener observations bracketing the live version read. Only Core pin warm/restore admissions older than the boot qualify. Cannot restart a service, change a pin, recover a workload or retry a job. |
 | `recalibrate-judges [--host <url> --model <name>]` | Runs Benchmark's quick judge calibration (the default judge when no target is given) and returns its report. |
 | `benchmark-batch-prepare --host <ollama url> --model <name> --categories coding,agent [--levels 1,2,3,4,5] [--repeats 1-5] [--judge-host <url> --judge-model <name>] [--name <run name>] [--tag <tag>]` | Starts nothing and takes no lease. Checks the request against Benchmark as it is now and records a plan: see "Benchmark batches from an action" below. |
 | `benchmark-batch-start --plan <reference>` | Starts exactly the prepared plan, once, under the lease, and returns Benchmark's batch id. The lease is released when Benchmark has answered, not when the batch ends. |
@@ -206,6 +229,22 @@ Benchmark launch not yet reconciled), 4 refused (held, busy or not admitted).
 
 An instance can install a small wrapper that exports these variables, so an
 operator session or agent calls a single command.
+
+For Windows observations, set `AGENTX_ACTION_WINDOWS_OLLAMA_OBSERVERS` to
+a map of exact HTTP IPv4 endpoints (with a port) to pinned-key SSH aliases,
+for example `{"http://192.0.2.12:11434":{"ssh":"workstation"}}`.
+Use only the configured address of a directly bound native Ollama listener.
+Run under the instance operator account, not in the web server. The approved
+operator scheduler can run the action periodically for those same endpoints;
+a check that does not acquire the lease writes no action receipt. An
+unavailable host, a missing or ambiguous listener, an old boot, or active
+work on an overlapping resource leaves the hold intact. A service restart
+on the same boot, a network reconnect, a progressing long job, idle GPU,
+and a responsive API alone do not qualify. Core's normal pin reconciler may
+restore the configured pin after release; the action never replays the
+original request. Nerve Center shows a held endpoint separately from its
+reachability and links to its alerts. Other admissions still use the
+existing operator or native executor recovery paths.
 Lease changes serialize their read/write pair through a `LEAD.md.writer-lock`
 sidecar. A leftover sidecar refuses further changes; verify that the exact
 writer and its filesystem operation have stopped before operator recovery.
@@ -322,6 +361,11 @@ each plan is one file under its `benchmark-batch/` directory.
   these routes. They do not run Benchmark, Ollama or a judge.
 
 ### Benchmark batch launch contract
+
+A batch freezes the selected prompt IDs, order and execution/scoring inputs
+at launch. Resume verifies this plan before taking admission and derives
+settled cells from saved results, even if a crash left the progress counter or
+checkpoint behind. It queues pending judging again for saved answers.
 
 `POST /api/benchmark/batch` (route `benchmark/routes/benchmark/coreBatchLaunch.js`)
 starts a batch. The Benchmark page and the batch action both use it.
@@ -532,30 +576,23 @@ Do not add forceExit to hide open resources or use application MongoDB for tests
 The disposable MongoDB binary is prepared locally. Tests do not prove inference
 against real Ollama, Qdrant ingestion, browser rendering or device audio.
 
-`npm run test:surfaces --prefix core` runs the portable Household tests, then
-the root `test:integrations` and `test:shared` contract tests; CI includes them
-in the existing Core job, which runs for changes under `shared/`, `scripts/` and
-`skills/`. HTTP/Mongo surface integration tests
-run in the normal Core suite. The Compose smoke uses the full profile to verify
-the built-in Nestor page and family API inside the production image.
+`npm run test:surfaces --prefix core` covers Household, Data toolbox, DiskX,
+GraphysX and runtime bridges, then the root integration and shared tests.
+Core's regular suite also covers HTTP/Mongo integration. The Compose smoke
+checks the built application. Read the assertions and job selection before
+attributing a result to a specific surface.
 
-For a private repository, CI uses `AGENTX_CI_RUNNER` when set, otherwise
-GitHub's `ubuntu-latest`. For a public repository, both jobs always use
-`ubuntu-latest`, regardless of that variable. Detach private self-hosted runners
-before publishing: an untrusted pull request can change the workflow itself.
-See [GitHub's runner security guidance](https://docs.github.com/en/actions/reference/security/secure-use).
-The self-hosted runner is installed
-outside Git: a dedicated system user in the `docker` group (the Compose smoke
-needs Docker), and a systemd drop-in that limits the runner to half the CPU
-threads, `Nice=10`, idle IO and a memory cap, so it does not compete with
-inference. If that host is off, unset the variable to fall back to GitHub.
-Run the relevant tests locally before pushing: every push to a pull request
-starts a run.
+`.github/workflows/ci.yml` runs on selected pull request events targeting
+`main` and on manual dispatch. Drafts generally skip jobs except for branches
+starting with `agentx/coding-task-`. File selection in `scripts/ci-scope.cjs`
+excludes ordinary documentation. Bundled `skills/agentx/` references and
+Obsidian vault templates trigger service checks even for Markdown changes.
+Core and Data changes run `node --test test/prepared-weather-journey.test.cjs`.
+Public jobs use `ubuntu-latest`. Private repositories may select `AGENTX_CI_RUNNER`.
 
-A pull request run tests only the services its files touch, and a merge starts
-no run. `main` is therefore validated as a whole only by a manual run, in which
-every job runs: `gh workflow run agentx-ci --ref main`. Start one after a batch
-of merges and wait for its result before deploying.
+A merge does not trigger this workflow. To request all workflow scopes, use
+`gh workflow run agentx-ci --ref main` and check the revision, job results
+and skipped steps.
 
 ## Optional surface integrations
 
@@ -660,6 +697,13 @@ reaches the GPU hosts itself. Each cycle runs
 for `"local": true` hosts and over `ssh -o BatchMode=yes -o ConnectTimeout=5`
 for the others, all hosts in parallel with a per-host timeout, and posts the
 results to `/api/v1/hardware/samples`. Nothing is installed on a GPU host.
+The same cycle reads each host's processor, memory and uptime, read-only, so
+the Nerve Center machine card shows work running on the processor: a fixed
+`cat /proc/stat /proc/meminfo /proc/loadavg /proc/uptime` on Linux, and on a
+host whose `ollamaService` is `windows` one fixed `Get-CimInstance` query sent
+as `powershell -EncodedCommand`. Linux processor use is measured between two
+cycles, so it appears from the second cycle after a collector start. A failed
+reading is reported beside the GPU result and never fails the host.
 
 1. Authorize the collector user's SSH key on every remote GPU host and record
    their host keys in its `known_hosts`: batch mode never prompts, so a missing
@@ -819,12 +863,12 @@ Janitor duplicate report from the optional Data service, through Core. Four
 read-only tools join `network_devices`, each with a French `summary` sentence
 the agent relays:
 
-| Core tool on `/mcp` | Nestor plugin tool | Answers | Bounds |
+| Core MCP tool and catalogue | Nestor plugin tool | Answers | Bounds |
 |---|---|---|---|
-| `storage_summary` | `nestor_storage` | Indexed files and size, each storage root, scan outcome and age, hash coverage, collector alive or not; dated observations plus policy-based reserve, backup-verification and conditional copy advice | No argument; 8 roots, 8 collectors; assessment/advice: 8 sources, 8 volumes, at most 64 pairs each, omitted counts |
-| `find_files` | `nestor_files` | Files whose name contains a fragment: name, folder, size, modified date, newest first, with the total matched and a `truncated` flag | `query` 2-80 characters; `extension` or `category`; `root` must be a source Data declares; `limit` 10 by default, 25 at most |
-| `gpu_status` | `nestor_gpus` | Per host its freshness and sample age; per GPU its name, utilisation, video memory, temperature and power; on request the busy share over 24 hours | Optional `host`; 8 hosts, 8 GPUs each |
-| `janitor_report_view` | `nestor_janitor_report` | The latest stored shared-drive strategy report: status and age, verified duplicate groups and files, proven logical savings, executable actions, pending policy decisions, the survivor rule, and the DiskX link (`/diskx?janitor=latest[&group=…]`, absolute under `CORE_PUBLIC_URL` when set) | Optional `group` (one SHA-256); counts and bytes only, no path |
+| `storage_summary` (/mcp) | `nestor_storage` | Indexed files and size, each storage root, scan outcome and age, hash coverage, collector alive or not; dated observations plus policy-based reserve, backup-verification and conditional copy advice | No argument; 8 roots, 8 collectors; assessment/advice: 8 sources, 8 volumes, at most 64 pairs each, omitted counts |
+| `find_files` (owner bus) | `nestor_files` | Files whose name contains a fragment: name, folder, size, modified date, newest first, with the total matched and a `truncated` flag | `query` 2-80 characters; `extension` or `category`; `root` must be a source Data declares; `limit` 10 by default, 25 at most |
+| `gpu_status` (/mcp) | `nestor_gpus` | Per host its freshness and sample age; per GPU its name, utilisation, video memory, temperature and power; on request the busy share over 24 hours | Optional `host`; 8 hosts, 8 GPUs each |
+| `janitor_report_view` (owner bus) | `nestor_janitor_report` | The latest stored shared-drive strategy report: status and age, verified duplicate groups and files, proven logical savings, executable actions, pending policy decisions, the survivor rule, and the DiskX link (`/diskx?janitor=latest[&group=…]`, absolute under `CORE_PUBLIC_URL` when set) | Optional `group` (one SHA-256); counts and bytes only, no path |
 
 They read the index the storage collector last wrote, never the disks, and say
 so with the age of that scan; a partial, failed or interrupted last scan and a
@@ -937,17 +981,26 @@ the window (up to 24, with `visiblePassesComplete`), independent of
 read as the only visible passes.
 
 Famille conversations on the AgentX engine can call Core tools. Core lists the
-family-eligible tools in `core/surfaces/household/family-tools.js` (today
-`iss_passes`); the instance turns them on with `HOUSEHOLD_FAMILY_TOOLS`
+family-eligible tools in `core/surfaces/household/family-tools.js`.
+The instance selects them with `HOUSEHOLD_FAMILY_TOOLS`
 (comma-separated). The tools are offered to the model with the turn; a tool
-call runs the same handler as `/mcp`, its result goes back to the model, and
+call runs the corresponding Core handler, its result goes back to the model, and
 the model answers from it (at most two tool rounds, three calls per round; the
 last request offers no tool). A reply without a tool call streams exactly as
 before. Famille's `iss_passes` has no `lat`/`lon`: it always answers for the
-household location. The turn records `tools.status: observed` with one receipt
+household location. With `family_plant_show`, Famille can show one published
+plant card when a child asks about a plant; Core picks the plant, never the
+model. A Famille agent on OpenClaw does the same with the `get_plant` MCP tool,
+when its native configuration lists the AgentX MCP server. The turn records `tools.status: observed` with one receipt
 per call. When the model runtime refuses tools, the turn is answered without
 them and recorded as `not_supported`. Unset, Famille is offered no tool and the
 prompt keeps saying so.
+
+With `source_read` granted, local Famille turns read weather on a model call.
+Set `HOUSEHOLD_FAMILY_PREPARED_WEATHER_CONTEXT=true` in Core to attach
+available dated weather before the model answers. Set
+`LIVEDATA_EC_WEATHER_PREPARE_ENABLED=true` in Data to keep the bulletin warm
+while Data background jobs, Live Data and the weather feed are enabled.
 
 The personal finance capability is described for a new maintainer in
 [FINANCE.md](FINANCE.md). The personal finance ledger ingests bank and credit-card statements dropped in
@@ -1035,8 +1088,11 @@ conversation (Famille, Kids Room, Lecture and native Family voice) uses it,
 whatever the page requested; unset, or any other value, leaves
 `HOUSEHOLD_CONVERSATION_BACKEND` in charge. It is read when a conversation is
 created: an existing conversation keeps its engine, so changing the setting
-never replays a turn on the other one. Super Dad and LLMx scene conversations
-are unaffected. On `agentx` a family turn has no native agent tools; routines,
+never replays a turn on the other one. A new Family Forge with no requested
+engine also uses the configured `agentx` family engine when the general engine is
+`auto` and native engines accept explicit human input only. A scene turn includes
+a world observation. All other Forge selections and Super Dad retain their own
+engine selection. On `agentx` a family turn has no native agent tools; routines,
 idea and reminder capture, the math picture and animal sounds come from Core
 and work on both engines.
 
@@ -1125,6 +1181,28 @@ the first real turn then only appends to a cached prompt. The warm-up is not a
 turn of the conversation (nothing recorded, spoken or shown), never runs once
 someone has spoken, ends after 60 s at most, and a failure is only a warning.
 Any other call to the same model before the first turn takes the cache back.
+
+With `HOUSEHOLD_FAMILY_PROMPT_PRIME=true` (off by default), a full Family voice
+reply on Core inference prepares its follow-up while it is spoken. The final
+message of a turn carries the context selected for it and the history keeps
+only the request, so the next prompt changes where that message began; a model
+that resumes its prompt cache only near the end of the previous prompt then
+reads everything again before the first word of every follow-up, and the turn's
+inference record reads `reread`. Once the reply is written, Core sends the
+model the beginning the next turn will have (the same system message, tools and
+reference, the history, then this request and its reply) and asks for one
+token, which it discards. That request is recorded with the caller
+`agentx-household/prompt-prime/<pack>`; the first one of a conversation reads
+its whole prompt (`reread`), the next ones and each follow-up are `warm` with a
+short prompt read. It is not a turn (nothing recorded, spoken or shown, no tool can run). It goes to
+the host, model and context size that answered the turn, only while that host
+is idle and without retry, so it loads no model and waits in front of nobody; a
+relayed reply, a written turn, an attachment or a temporary conversation
+prepares nothing. A Household reply that arrives while a preparation runs lets
+it finish; one still running 5 s after it began is cancelled, and every
+preparation ends after 20 s at most. The follow-up reads again from the first
+difference when the weather bulletin, the offered tools or the history window
+changed in between, or when another call to the same model came first.
 
 Live voice transcribes through VoiX. `HOUSEHOLD_BROWSER_STT_FALLBACK` optionally
 lets Super Dad (`personal`) or both spaces (`true`) fall back to the browser's own
@@ -1318,6 +1396,18 @@ and `HOUSEHOLD_IMAGE_ROOTS_JSON` maps each source to the canonical root Data
 indexes for it. A picture is found by file or folder name; Data filters the
 servable image extensions before its 25-result limit, so videos cannot hide a
 photo in the same album. Named folders work better than camera names.
+Each picture lookup uses the selected source. A missing or unavailable selection
+returns an empty card and triggers no search on another source.
+`HOUSEHOLD_FAMILY_PUBLIC_PICTURES_JSON` optionally supplies a JSON array of
+objects with `names` (exact French and English subject labels), `url` (the
+fixed HTTPS image), `origin` (the HTTPS source page), and `credit` (the visible
+link text). Allow `web` in `HOUSEHOLD_IMAGE_FAMILY_SOURCES` for the Family
+model to choose an image by subject, including alongside a spoken explanation.
+A reviewed label resolves directly. SearXNG only receives a known animal's
+catalogue search term. Other labels return a missing image. An explicitly
+empty or invalid catalogue still restricts public searches to known animals.
+Leaving the setting unset preserves the earlier Family image behaviour. The
+browser needs access to the selected image host to display it.
 `HOUSEHOLD_IMAGE_FAMILY_SOURCES` lists what Famille may
 show (default all four). A picture the OpenClaw agent generates with its own image
 tool (cited in its reply as `MEDIA:<path>`) is relayed from the Nestor plugin's
@@ -1346,22 +1436,32 @@ Opening a saved conversation, from that offer or from the recent list, starts
 listening again by itself on a device whose microphone is already granted, in
 standby when the wake word is required; elsewhere the conversation opens with
 the microphone off and Reprendre asks for it.
-Famille keeps the Nestor personality but replaces its adult temperament with a
-playful, curious tone for children (`FAMILY_TONE` in
-`core/surfaces/household/family-context.js`), sent with the family surface
-contract on the OpenClaw backend and appended to the family pack prompt on the
-AgentX backend. In both final prompts the child temperament follows the selected
-adult personality. A follow-up invitation is optional when useful. Accuracy
-and the safety rules still come first. Composition tests establish this ordering;
-the installed runtime and conversational preference need separate qualification.
+For a saved complete voice answer whose playback was interrupted, the original
+message offers **Réécouter cette réponse**. The control reads the retained reply
+through speech synthesis with the microphone paused.
+Famille and Reader use the presentation in
+`core/surfaces/household/family-style.txt`. The image ships with a conversational
+default. To supply instance wording, bind-mount a UTF-8 text file read-only at
+`/app/surfaces/household/family-style.txt` and recreate Core. Core reads it once
+at startup. The local family packs, conversation relay and OpenClaw family
+surface contract share the resulting tone. Child safeguards, clarification,
+tool grants and receipt requirements remain in the product. Core reads the
+adult profile separately from `/app/surfaces/household/personal-style.txt`.
+An explicit French or English selection applies to the current turn. Auto
+follows a clear request, then the last reply in the same conversation. For a
+first ambiguous turn, set `HOUSEHOLD_DEFAULT_LANGUAGE` to `fr` or `en` on
+Core (default `en`). Speech uses the language of the answer. The optional
+`HOUSEHOLD_RELAY_GREETING_FR` and `HOUSEHOLD_RELAY_GREETING_EN` introduce
+the relay before its factual status.
 Every Super Dad turn also receives the active child profiles of the Family page
 (`/dad/family`) as approved knowledge, so the children's names and age bands
 do not depend on which notes a search selects. Famille turns do not.
 A parent may record an optional birth date (`YYYY-MM-DD`, from 1900 to today)
 for each profile on `/dad/family`. It is stored with the profile in
-`household_profiles` and travels with the MongoDB backup. Only the adult
+`household_profiles` and travels with the MongoDB backup. The management
 routes `GET /api/family/profiles/details` and `POST /api/family/profiles/birth-date`
-read or change it; both stay behind the parental gate. Super Dad receives the
+read and update this information. The [LAN gateway](PARENTAL_ACCESS.md)
+does not verify the age or identity of the operator. Super Dad receives the
 age in years, computed for the turn's date (`PLANNING_TIME_ZONE` when set,
 otherwise the server's local date), and the birthday as day and month, never
 the stored date. Without a birth date it keeps the age band. Famille turns, the
@@ -1509,8 +1609,9 @@ their load appears in admission, the cluster view and analytics under the
 client's name. Each client authenticates with the standard OpenAI API key
 header; its token, declared in the secret `AGENTX_LLM_GATEWAY_CLIENTS`, names
 it. Model `agentx-primary` follows the principal route with its pinned
-context; the gateway never degrades it (the `daily_operator` ladder serves
-OpenClaw conversations only). Hermes, the Coding Team, the memory review and DSH Studio each have
+context. The gateway keeps that selection strict by default. Interactive
+clients can opt into [local continuity](#local-conversation-continuity).
+Hermes, the Coding Team, the memory review and DSH Studio each have
 a gateway client; the former tokenless `/api/hermes-openai` is removed. OpenAI Codex uses the `responses`
 door; its configuration is in `core/integrations/runtime-bridges/README.md`.
 Inline images go to a model that reads them; a model that does not receives
@@ -1640,9 +1741,10 @@ AGENTX_TASK_FALLBACKS_JSON='{…,"daily_operator":[{"model":"gemma4:12b-it-qat",
 ```
 
 - Only OpenClaw turns carrying `x-agentx-busy-reply: conversation` read it.
-  Task routing never degrades `daily_operator`, and the gateway
-  (`/api/llm/v1`), Pipeline (`agentx-pipeline`), cron turns on the plain
-  provider and exact-model turns keep their route and refusals.
+  Task routing never degrades `daily_operator`. The gateway (`/api/llm/v1`),
+  Pipeline (`agentx-pipeline`), cron turns on the plain provider and exact-model
+  selections do not borrow this ladder. The gateway supports the separate
+  [interactive conversation contract](#local-conversation-continuity).
 - The principal degrades only when its host is held or unavailable: down,
   quarantined, VRAM-spilled, or refusing before any output because of a
   benchmark or Profiler claim, a workload admission or a recovery. A claim or
@@ -1782,6 +1884,22 @@ under their existing authority. Disabling context shifting can reload an
 already resident runner, so qualify startup latency on the instance. A direct
 lane does not opt out. Benchmark/Profiler probes require an exact Core workload
 reservation to retain their boundary-testing behavior.
+
+A version refusal happens before admission. An opted-in conversation may
+proceed to the next eligible host. The refused host gets no generation or
+automatic retry. An explicitly uncertain result still stops the turn.
+
+Core rejects downstream builds by default. After checking the build's source,
+verifying both overflow controls and confirming the installed binary, an
+operator can set `AGENTX_OLLAMA_QUALIFIED_BUILDS_JSON` on Core. Use a JSON
+object mapping each exact runtime URL without a trailing slash to its full
+version, for example `{"http://inference.local:11434":"0.31.5+transport.42"}`.
+The value must be a qualified stable version with build metadata. The minimum
+version, input preservation and refusal flags still apply. Missing evidence,
+a changed build or host, a prerelease or malformed configuration cannot qualify
+a downstream build. Remove the entry when replacing that binary and reassess
+any replacement. The version check alone cannot attest a binary's contents.
+
 Resident pin warmups, session warmups, model starts, pin speed checks and
 watchdog probes/restores carry the same refusal flags. This keeps periodic
 maintenance from reloading the runner merely to re-enable context shifting.
@@ -1917,6 +2035,8 @@ campaigns persist each repetition and finalize supported, qualified or failed
 states; missing, stale or interrupted evidence cannot qualify an artifact. A
 single repository fixture attempt does not publish a tool qualification.
 
+### Paired artifact comparison
+
 `POST /api/benchmark/comparison/paired` compares two artifacts prompt by
 prompt, for example one model at Q8 on two GPUs and at Q4 on one. The body
 names two arms, `a` and `b`, each `{ batch_id, model, host? }`. It also takes an
@@ -1933,7 +2053,8 @@ default 2000; `seed`, default 1).
   A campaign freezes the complete candidate set, including each digest, runtime
   and effective context/output budget. Both arms in that campaign share its
   cohort; replacing a tag's installed artifact or changing its context creates
-  another cohort. Unrelated contender sets are reported as non-authoritative.
+  another cohort. For separate cohorts the comparison checks the saved judge
+  and generation settings and the effective requests on shared prompts.
 - **Overall and per category.** The response gives `B − A` in points (0–100)
   with a paired t interval and a seeded bootstrap interval; `significant` means
   the bootstrap interval excludes zero. `minimumDetectableDelta` is the smallest
@@ -1943,7 +2064,8 @@ default 2000; `seed`, default 1).
   prompt's score moves between repeats. The response also counts the prompts
   only one arm ran and those left out because they changed.
 - **Authority.** `comparability.authoritative` is false when any of these holds:
-  - the arms were scored in different quality cohorts or scorer versions;
+  - the scorer versions are incompatible or the saved evidence cannot establish
+    a common comparison contract;
   - a judge is one of the contenders (`self`), or shares their model family
     by name (`same_family`).
 
@@ -1952,6 +2074,8 @@ default 2000; `seed`, default 1).
 To know a model's run-to-run noise, compare two batches of the same artifact;
 the response says so (`sameArtifact`). `POST /api/benchmark/regression/compare`
 keeps comparing batches of the same model and host.
+
+### Output token budget
 
 Core's default output reserve is configurable with
 `AGENTX_DEFAULT_MAX_OUTPUT_TOKENS` (4,096 when unset). A resolved context window
@@ -2101,8 +2225,9 @@ its value. A generic example:
 - **Limits.** Up to 8 groups, 6 modes per group and 8 endpoints per mode.
   Labels default to ids.
 
-`GET /api/nerve-center/runtime-topology` and the **Runtime topology** card in
-the Nerve Center section "Principal model and topology" show, for each declared mode:
+`GET /api/nerve-center/runtime-topology` and the Nerve Center **Runtime mode**
+card (the mode icon on the machine card that hosts the principal model) show,
+for each declared mode:
 
 - each endpoint, with its role;
 - whether it is a registered host;
@@ -2321,17 +2446,19 @@ read-only into the Core container:
 Core always checks the host key and uses only that key. Optional `port` and
 `timeoutsMs` (`status`, `activate`, `confirm`, `rollback`) are accepted.
 
-**The Nerve Center control.** The **Runtime topology** card shows each
-group's current mode and, when the group has an actuator, a target-mode
-selector and **Apply**.
-- **Confirmation.** Applying asks for a typed confirmation
+**The Nerve Center control.** The mode icon opens the **Runtime mode** card.
+It lists each group's modes with the running one lit; when the group has an
+actuator, a parked mode can be picked.
+- **Confirmation.** Picking a mode asks for a typed confirmation
   (`SWITCH <group> TO <mode>`), because the switch drains the group.
 - **Progress.** The card then follows the switch through its states, with
-  the reason for any wait or refusal. Once it ends, it shows the last switch
-  receipt: residency, the test answer, pin drift and the duration.
+  the reason for any wait or refusal, and the icon pulses until it ends. Its
+  folded **Last switch and endpoints** then keeps the last switch receipt
+  (residency, the test answer, pin drift and the duration) and each mode's
+  endpoints.
 - **Read-only.** Reading the card never calls the actuator, so it stays
   readable when the actuator is unreachable.
-- **Separate choice.** The card sits beside the Standard/Abliterated choice and
+- **Separate choice.** The icon sits beside the Standard/Abliterated choice and
   is independent of it.
 
 **Pooled windows.** For planned heavy work, a `topology` request on the
@@ -2389,10 +2516,15 @@ group is parked until it ends.
 An instance can retain a limited local conversation while the principal is
 unavailable without changing `agentx-primary`'s strict resolution contract.
 Core exposes this shared capability as `runtimeServices.inference.conversation`.
-The OpenClaw transport opts in only when both `x-agentx-continuity: conversation`
-and `x-agentx-busy-reply: conversation` are present. Plain providers, family
-providers without these headers, reserved Benchmark turns and Pipeline keep
-their existing behavior. The OpenAI coding gateway remains strict.
+The Ollama chat and generate bridge and the OpenAI-compatible chat completions
+and Responses endpoints accept the same per-turn opt-in. Send both
+`x-agentx-continuity: conversation` and `x-agentx-busy-reply: conversation`.
+The authenticated gateway also supports a [dedicated conversation client](../core/integrations/runtime-bridges/README.md#interactive-clients).
+Its opt-in applies only to the moving principal alias. Exact session pins,
+host aliases, structured output, tool results, protected current-memory reads,
+Benchmark and attributed coding or report execution retain strict handling.
+Keep mixed automation clients on per-turn opt-in. A failure after dispatch
+does not authorize another provider call.
 
 Set `AGENTX_CONVERSATION_CONTINUITY_JSON` to a bounded policy, for example:
 
@@ -2400,33 +2532,56 @@ Set `AGENTX_CONVERSATION_CONTINUITY_JSON` to a bounded policy, for example:
 {"hosts":["secondary","tertiary"],"models":["agentx-primary"],"maxOutputTokens":384,"maxInputChars":12000}
 ```
 
-Household can opt its Family and personal Hermes surfaces into this same local
-guardian capability with `HOUSEHOLD_CONVERSATION_RELAY_ENABLED=true`. The flag
+Household opts into this capability with `HOUSEHOLD_CONVERSATION_RELAY_ENABLED=true`.
+Core personal text and voice use their own task routes. Family retains
+the child-safe task and guardian rules. A native adapter can observe a separate
+active run and offer a new follow-up to Core. The flag
 does not enable the second-brain reviewer or change any pin. Family requires a
 proven pre-dispatch refusal; it distinguishes a verified busy holder from other
 unavailability without inferring occupation. Hermes requires the exact
 detached native run, fresh native status and its still-active transport. Both
 settings remain off/absent by default. See the
-[surface relay contract](NESTOR_CONVERSATION_WORK.md#optional-family-and-hermes-conversational-relay)
+[surface relay contract](NESTOR_CONVERSATION_WORK.md#local-conversation-relay)
 for intake, permissions, interruption, attribution and return behavior.
 
-`hosts` lists one to four registered local/LAN host keys. The first pin of
-each candidate must already be resident at its pinned context. Unregistered,
+The backup can use information in the current message and the recent dialogue
+provided with this turn. It cannot read or write durable memory. Core reserves
+room for the complete current request, system instructions and any granted read
+tools before adding recent exchanges in pairs. The serialized input stays within
+`maxInputChars`. The estimated input plus `maxOutputTokens` must fit the pin.
+A later eligible resident pin can take the turn if the first window is too small.
+
+`hosts` lists one to four registered local/LAN host keys. On each backup host,
+Core skips embedding pins and checks the first conversation pin in stored order.
+That exact model must already be resident at its pinned context. Unregistered,
 cloud, unpinned or context-mismatched candidates are skipped; nothing downloads,
 unloads a model, evicts a pin or changes a mode. Native claims and admission
 remain authoritative. The policy is absent by default; invalid policies retain
 strict routing. Add an existing guardian model to `models` only when that
 consumer should receive the same continuity service.
 
-Each turn tries the normal principal first, without asking active workloads to
-yield. A proven refusal before dispatch may use a resident backup. The backup
-receives a bounded recent text-only dialogue with no tools, tool results or
-full memory envelope, and a limited output budget. Core preserves the current
+An ordinary interactive turn tries the normal principal first. A proven
+refusal before dispatch may use a resident backup. A separate follow-up to
+verified native work can go directly to that backup. The backup receives a
+bounded recent text-only dialogue and a limited output budget. Core excludes
+prior tool results, action tools and the full memory envelope. It preserves the current
 human message in full or returns a status reply; it never clips it to make it
 fit. The canonical conversation remains intact. The backup's pin context is
 checked before dispatch and its native terminal/release receipt stays required.
 Timeouts, partial output and uncertain attempts never launch another model.
-The next human turn tries the principal again.
+The next human turn tries the principal again. Household may separately grant
+only its scoped guardian reads with revalidation before each operation.
+
+Both bridges report unverified streaming completion as HTTP 409 if the
+response has not started. Look for `executionState: unknown` on the Ollama
+bridge and `error.executionState: unknown` on the OpenAI-compatible gateway.
+Both wait for a first complete frame before sending a backup notice.
+Once the response has begun, the bridge closes the incomplete
+stream without a success frame. HTTP 200 alone never proves completion.
+Retain the original admission and inspect its terminal evidence. An upstream
+closure can quarantine that inference even when the caller stayed connected.
+Use the native recovery procedure with the exact admission and generation.
+Never replay partial text to determine whether the runtime is back.
 
 An automatic AgentX notice explicitly announces the local backup and reduced context. Its
 operational explanation comes from Core's actual refusal and matching active
@@ -2438,8 +2593,13 @@ original refusal code/cause in `primaryRefusal` when available; Household tool
 evidence uses `not_run` and never describes this notice as a model tool refusal. It also
 works when routing reads are unavailable. `X-AgentX-Conversation-State` is
 `primary`, `backup` or `status_only`; degraded responses also carry
-`X-AgentX-Degraded: true`. Core telemetry retains the continuity state beside
-the usual fallback marker. This feature sends nothing to a cloud provider.
+`X-AgentX-Degraded: true`. For each recorded inference attempt, the analytics
+and Nerve Center logs expose `routingTrace.continuity` when present. Its fields
+are the attempted route (`state` of `primary` or `backup`), a recognized backup
+`reason` or `null`, and the `limited` and `contextReduced` flags. Check the row's
+`status` for the outcome. A `status_only` reply creates no additional inference
+row. Earlier rows may lack continuity evidence. This feature sends nothing to
+a cloud provider.
 
 ### Inference log timings and prompt cache
 
@@ -2532,7 +2692,7 @@ holds); `reusableChars` the longest prefix identical to any of the eight (what
 it could have offered); `chars` the whole prompt. A prompt is compared in
 segments: the leading system message split at `## ` lines, the tools, then each
 message, or for `/api/generate` the system text and the prompt's paragraphs.
-`verdict` is `warm` (nothing lost), `interleaved` (other requests came between
+`verdict` is `warm` (nothing lost), `reread` (see below), `interleaved` (other requests came between
 this call and the earlier one it continues: `interleaved` counts them and
 `interleavedBy` names up to three by admission `kind`, `consumerContract` and
 `taskType`), `reload` (`loadMs` of at least one second: the model was loaded
@@ -2543,10 +2703,28 @@ again and its cache with it), `cold` (no recent request shares a prefix) or
 evaluated, so it never exceeds the call's own prefill. It assumes one cache
 slot, which is how the `qwen35` family runs; on a model with several slots
 Ollama may still hold the earlier prefix, and the row's small `promptEvalMs`
-then keeps the estimate small. Calls that reach Ollama without Core (another
-client on the host) are not seen: the miss they cause reads `warm` with a high
-`promptEvalMs`, or `reload`. The hashes stay in Core's memory; the row holds
+then keeps the estimate small. The hashes stay in Core's memory; the row holds
 counts and labels only.
+
+The comparison says what the cache could hold, not what Ollama did with it. A
+model can resume its cache only when the prompt changes near its end, and a
+call that reaches Ollama without Core (another client on the host) is not
+seen. A call that would be `warm` is therefore checked against its own
+`promptEvalMs`. Core learns how fast each host and model reads a prompt, in
+milliseconds per character, from its last 32 calls that had nothing to reuse
+(`cold`, prompts of 2,000 characters or more, the model not loading). Such a
+call is not always a whole read: the model can still hold a prompt that Core no
+longer follows, or one sent before Core started, and the call then looks many
+times faster than a read. The speed is therefore the median of the slowest
+samples that agree within a factor of two, at least three of them, and after a
+restart Core takes its samples back from the last 14 days of the inference
+log, on the first call it records for that host and model. When the prefill
+is past the midpoint between the time expected for the new part alone and the
+time expected for the whole prompt, the verdict is `reread`: `lostChars` is
+the whole shared prefix and `lostPrefillMs` its share of `promptEvalMs`.
+The check is skipped, and the verdict stays `warm`, while fewer than three
+whole-prompt reads agree on that host and model, for a prompt under 2,000
+characters, or when less than a quarter of it is shared.
 
 `GET /api/analytics/inference/prompt-cache` adds these rows up per group: the
 calls under each verdict, `lostChars`, `lostPrefillMs` against the
@@ -2603,9 +2781,13 @@ with `{ numParallel, observedAt, source }`, where `source` is
 `process-environment` or `startup-log`. Without a recorded observation, the card
 uses the `OLLAMA_NUM_PARALLEL` the GPU collector read from the host's Ollama
 service (`ollamaService` in the GPU collector setup under
-[optional surface integrations](#optional-surface-integrations)) and says so; a
-recorded observation stays authoritative and a differing collector reading is
-shown beside it. This updates host metadata only; changing Ollama's parallelism
+[optional surface integrations](#optional-surface-integrations)) and says so.
+When that read is complete (no environment file) and the service sets no
+`OLLAMA_NUM_PARALLEL`, the card says **Not set · Ollama chooses** instead of
+Unknown. A recorded observation stays authoritative, and a differing collector
+reading is shown beside it, until the collector sees the service start after
+the observation: the record then describes an earlier process and shows as
+history. This updates host metadata only; changing Ollama's parallelism
 requires separate host configuration and qualification.
 
 Below that value, the **Effective** line gives each pinned and loaded model the
@@ -2622,7 +2804,7 @@ configured value with `(server setting)`, or only `server setting` while that
 value is unknown, and a model whose metadata cannot be read shows `unknown`.
 
 One host can keep a conversation model and an embedding model resident together.
-`pinnedModels` holds an independent `{ model, keepAlive, contextSize, autoRestore, numThread }`
+`pinnedModels` holds an independent `{ model, keepAlive, contextSize, autoRestore, numThread, draftNumPredict }`
 entry for each resident. `keepAlive: -1` requests permanent residency; a positive
 `contextSize` sets the runtime context without editing the artifact's Modelfile.
 `numThread` (optional, **CPU threads** in the pin row) sets Ollama's `num_thread`
@@ -2630,6 +2812,15 @@ for the warm request and for every inference on that model, so a CPU pin leaves
 cores to the machine's other services. Memory bandwidth, not core count, limits
 CPU generation: beyond 6 to 8 threads the gain is small. Unset keeps Ollama's
 own choice.
+
+For models with speculative decoding, **Draft tokens** sets the maximum number
+of proposed tokens per step. Core sends the pin’s `draftNumPredict` as Ollama’s
+`draft_num_predict` during load, restore and routed inference for this model on
+this host. Select **Model default** to inherit the artifact and runtime defaults,
+**Off (0)** to disable drafting, or a count from 1 to 32. Changing this value
+can reload the runner. To apply it through the API, PATCH the individual pin
+with `model`, `draftNumPredict` and the previously read `expectedDraftNumPredict`.
+Use JSON `null` for the model default in either field.
 
 In the Nerve Center, adding or removing a pin and changing its keep-alive or
 auto-restore setting affects that model. Choosing a primary pin preserves the
@@ -2733,19 +2924,12 @@ notes (source `memory-review`, kind from the candidate type, the stricter
 `highly_private` label kept), so the agents read it and the owner can correct
 or forget it in the memory editor.
 
-Similarity floors are `MEMORY_REVIEW_RAG_MIN_SCORE` and
-`MEMORY_REVIEW_DUPLICATE_SCORE`; their defaults were measured for another
-embedding model. Measured with `qllama/bge-m3:f16` on review statements
-(2026-10-09, 635 pairs of different facts, 6 restatements, 2 contradictions):
-different facts reach 0.68 at most (1 % above 0.62), same-language
-restatements score 0.72 to 0.91, a restatement in another language 0.68, and
-a direct contradiction 0.70 to 0.96. A score above 0.70 therefore says "same
-subject", never "same statement": the reviewer decides whether it repeats or
-contradicts the note. With that model, 0.70 is the working value of
-`MEMORY_REVIEW_DUPLICATE_SCORE`, which compares a final statement with a note.
-`MEMORY_REVIEW_RAG_MIN_SCORE` compares a raw observation, often a short
-question, with a note: there a true match scored 0.47 to 0.52 and an unrelated
-one up to 0.48, so that floor only trims context and cannot decide relevance.
+`core/src/services/memoryReview/dedupService.js` defaults to
+`MEMORY_REVIEW_RAG_MIN_SCORE=0.55` for context retrieval and
+`MEMORY_REVIEW_DUPLICATE_SCORE=0.8` for duplicate candidates.
+A high similarity can also mean a contradiction. Review the statements
+themselves. Recalibrate on representative local examples after a model
+change, including paraphrases, unrelated statements and contradictions.
 
 ### Recall by meaning
 
@@ -2756,14 +2940,9 @@ topic word still recalls nothing, and without an index or an embedding host
 the result is the word search alone. The embedding call has a 1.5 s budget.
 
 `MEMORY_NOTE_MEANING_MIN_SCORE` is the similarity from which a note counts as
-close (default 0.5; 1 switches recall by meaning off). Measured with
-`qllama/bge-m3:f16` on 24 owner questions against 16 notes (2026-10-12): the
-right note scored 0.47 to 0.67 and came first every time, the closest note to
-an off-topic request scored 0.47 at most. At 0.5, the explicit search found
-the right note for 13 of 14 questions (11 with words alone) and the automatic
-spoken recall for 12 of 14 (6 with words alone), with nothing recalled for the
-10 off-topic requests. The embedding added 33 ms at the median, 80 ms at most.
-Measure again after changing the embedding model.
+close (default 0.5; 1 switches recall by meaning off). Check recall and false matches on
+the target corpus after changing the embedding model. Record local timing
+and accuracy with the instance's evaluation evidence.
 
 ## Completed coding task replay
 
@@ -2896,6 +3075,16 @@ a CPU host and register it. A CPU host answers a short query almost as fast as
 a GPU, but ingests documents several times slower. An explicit `ollamaHost` in
 the request disables the chain.
 
+### Document writers and recovery
+
+Update RAG readers, writers and migration tools together. MongoDB's
+`rag_document_writers` coordinates publication per collection and document
+and invalidates listing caches. Qdrant holds the documents. New points stay
+hidden while staged. If publication succeeds and retirement is interrupted,
+readers may still encounter two revisions. Inspect `mixedRevision` and the
+source before retrying. A live copy with the migration script needs MongoDB.
+For deletion previews and confirmation tokens see the [RAG API](../rag/API.md#post-apiragcleanup).
+
 ## Switching the embedding model
 
 RAG serves one embedding profile: a model, its vector dimension and the Qdrant
@@ -2918,13 +3107,15 @@ withdraws it.
    `originalText` on its first chunk. Search keeps the serving collection the
    whole time, and ingestion keeps writing to it. **Stop rebuild** ends the
    copy between two documents.
-3. RAG then freezes writes for the switch, copies what changed meanwhile and
-   removes what was deleted, and swaps the profile. A write that the freeze
-   held, or that the switch overtook, is written again to the new collection.
-4. A document without `originalText`, a failed document, a cancellation or a
-   RAG restart before the swap fails the build; the previous profile keeps
-   serving and the request records RAG's reason. Re-ingest such documents from
-   their source before trying again.
+3. During cutover RAG freezes writes and compares the inventories including
+   classification, source metadata and validity. Activation checks the freeze
+   deadline in MongoDB and records the build ID with the profile revision.
+   A query keeps its original encoder and collection through all search stages.
+4. After a restart or lost response, recovery checks the active revision,
+   build ID, model, dimension and collection. A mismatch can leave the build
+   in `finalizing`. Reconcile these records before another build or cleanup.
+   Re-ingest missing source text from the authoritative documents.
+
 5. After the switch the previous collection stays in Qdrant, named in the
    section. Recalibrate the similarity floors above for the new model, and
    keep the previous collection until retrieval on the new one is verified.
@@ -2972,6 +3163,19 @@ path is deployment-owned: verify the actual mount, and update backup supervisors
 and off-host replication together.
 
 ### Backup schedule
+
+Check the Qdrant result's `localPath` and the actual file. Core streams the
+snapshot into a temporary file, checks nonzero length and advertised sizes
+and verifies SHA-256 when supplied. If the local copy fails, remote creation
+can still succeed. A missing `localPath` means Core skipped local and server
+pruning for this occurrence. Check available space and the transfer error.
+Automatic Qdrant retention also checks the collection and profile revision
+from creation through deletion. The new snapshot must appear in that same
+inventory. A switch, an unscoped RAG response or an uncertain deletion stops
+cleanup. Only expired names confirmed deleted from that inventory qualify
+for local pruning. Copies absent from the inventory, including snapshots of
+retired collections, remain for explicit review. A verified transfer still
+needs an independent restore test.
 
 [Native recovery sets](RECOVERY_SETS.md) extend these Core backups with native
 agent homes, private parameters and full Qdrant storage. Their existing operations

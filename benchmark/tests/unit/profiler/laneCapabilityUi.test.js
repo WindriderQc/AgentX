@@ -56,6 +56,15 @@ describe('lane capability card', () => {
     expect(ui.renderLaneCard(lane())).toContain('size work steps below the knee');
   });
 
+  it('previews the first three task badges after Pinned and counts the rest', () => {
+    const tasks = ['code_generation', 'master_brain', 'summarization', 'code_review', 'translation'];
+    const row = ui.renderLaneCard(lane({ tasks })).match(/<div class="lc-chips">(.+?)<\/div>/)[1];
+    expect(row).toMatch(/>Pinned<.*>Coding<.*>Master brain<.*>Summaries<.*aria-expanded="false">\+2<\/button>/);
+    expect(row.match(/class="lc-chip lc-chip--task" hidden/g)).toHaveLength(2);
+    expect(row).toContain('hidden>code review</span>');
+    expect(row).toContain('hidden>translation</span>');
+  });
+
   it('draws no gauge markers it has no measurement for', () => {
     const empty = buildLaneCapability({ model: 'x', hostUrl: 'http://h:1', now: NOW });
     expect(ui.renderContextGauge(empty, null)).toContain('No context measurement');
@@ -117,7 +126,7 @@ describe('agent work on the lane card', () => {
     return { ...base, readiness: { ...base.readiness, codingAgent: 'limited' }, agent: {
       status: 'measured', recommendedStepContext: 24576, reliableToolTurns: 6, toolChecksCorrect: 5, toolChecksTotal: 12,
       reliableOutputTokens: 4200, verificationVerifiedContext: 32768,
-      sessionCurve: [{ contextTokens: 3000, latencyMs: 9000, correct: true }, { contextTokens: 30000, latencyMs: 60000, correct: false }] } };
+      sessionCurve: [{ contextTokens: 3000, latencyMs: 9000, correct: true }, { contextTokens: 30000, latencyMs: 60000, correct: false, failure: 'format' }] } };
   };
 
   it('shows the recommended step, tool reliability, output and the session curve', () => {
@@ -126,7 +135,8 @@ describe('agent work on the lane card', () => {
     expect(html).toContain('<dt>Recommended step</dt><dd>24k</dd>');
     expect(html).toContain('6 turns · 5/12 right');
     expect(html).toContain('<dt>Finds mismatches up to</dt><dd>32k</dd>');
-    expect(html).toContain('red dots are wrong answers');
+    expect(html).toContain('Red dots mark replies outside the response contract.');
+    expect(html).toContain('The parser flagged 1 for format.');
     expect(html).toContain('lc-dot lc-dot--wrong');
   });
 
@@ -222,6 +232,16 @@ describe('measurement state and the night plan', () => {
     expect(ui.renderCampaignPlan({ slots: [] })).toBe('');
   });
 
+  it('identifies the active request without publishing a release time or calling the lane late', () => {
+    const html = ui.renderCampaignPlan({ slots: [{ model: 'test', machine: 'fixture', fits: false,
+      blockedBy: [{ id: '<holder>', state: 'uncertain' }], start: null, end: null }] });
+    expect(html).toContain('Waiting for &lt;holder&gt; (uncertain)');
+    expect(html).not.toContain('Ends after');
+    expect(html).not.toContain('Done by');
+    expect(ui.renderCampaignPlan({ existing: [{ model: 'test', job: { id: 'receipt', state: 'reserved' }, autoStart: true }] }))
+      .toContain('automatic · receipt');
+  });
+
   it('summarizes what was planned and who starts it', () => {
     expect(ui.campaignResultText({ autoStart: true, planned: 2, results: [{ planned: true }, { planned: true }, { planned: false }] }))
       .toBe('2 planned; Core starts each one at its time. 1 recorded without a slot.');
@@ -264,4 +284,34 @@ test('shows unknown instead of zero for historical missing concurrency measureme
   const html = ui.renderLaneCard(item);
   expect(html).not.toContain('0 %');
   expect(html).toContain('unknown');
+});
+
+it('confirms only the displayed fingerprint and asks again after a changed campaign', async () => {
+  const controls = {};
+  for (const name of ['', '-panel', '-text', '-plan', '-auto', '-confirm', '-cancel', '-status']) {
+    controls[name] = { addEventListener(event, fn) { this[event] = fn; }, focus() {}, setAttribute() {}, closest() { return this; } };
+  }
+  const root = { querySelector: selector => selector.startsWith('#profiler-lanes-campaign')
+    ? controls[selector.slice('#profiler-lanes-campaign'.length)] : null };
+  const plan = id => ({ queueRead: true, planFingerprint: id, machines: [{}],
+    slots: [{ hostId: 'fixture', model: id, fits: true, machine: 'fixture', start: NOW.toISOString(), end: NOW.toISOString() }] });
+  const fetch = jest.fn()
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ status: 'success', data: plan('before') }) })
+    .mockResolvedValueOnce({ status: 409, json: async () => ({ status: 'error', code: 'LANE_CAMPAIGN_PLAN_CHANGED',
+      error: 'Review again', data: plan('after') }) })
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ status: 'success', data: { results: [], planned: 1 } }) });
+  const { initCampaign } = loadBrowserModule('model-profiler/lanes.js', 'initCampaign', {
+    ...ui, campaignTargets: () => [lane()], fetch, URLSearchParams
+  });
+  initCampaign(root);
+  await controls[''].click();
+  expect(controls['-plan'].innerHTML).toContain('before');
+  controls['-auto'].checked = true;
+  await controls['-confirm'].click();
+  expect(JSON.parse(fetch.mock.calls[1][1].body)).toMatchObject({ planFingerprint: 'before', autoStart: true });
+  expect(controls['-status'].textContent).toBe('Review again');
+  expect(controls['-plan'].innerHTML).toContain('after');
+  expect(fetch).toHaveBeenCalledTimes(2);
+  await controls['-confirm'].click();
+  expect(JSON.parse(fetch.mock.calls[2][1].body)).toMatchObject({ planFingerprint: 'after', autoStart: true });
 });

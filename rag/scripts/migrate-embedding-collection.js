@@ -71,6 +71,7 @@ async function main(argv = process.argv.slice(2), env = process.env) {
     embeddingDimension
   };
   try {
+    if (!options.dryRun) await require('../config/db')();
     const summary = await migrateEmbeddingCollection(options, deps);
     process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
     return summary.failed.length ? 1 : 0;

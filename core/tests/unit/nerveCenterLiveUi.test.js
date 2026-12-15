@@ -27,8 +27,8 @@ function sharedStub(fetchJson = async () => ({})) {
   };
 }
 
-function loadLive({ fetchJson, document = { getElementById: () => null } } = {}) {
-  const window = { NerveCenterShared: sharedStub(fetchJson) };
+function loadLive({ fetchJson, document = { getElementById: () => null }, controller } = {}) {
+  const window = { NerveCenterShared: sharedStub(fetchJson), NerveCenter: controller };
   vm.runInNewContext(liveSource, { window, document, console, URL, Map, Set, Date, CSS: { escape: v => v } });
   return window.NerveCenterLive;
 }
@@ -67,6 +67,32 @@ const topology = {
 };
 
 describe('Nerve Center live machines', () => {
+  test('opening recovery alerts reveals the collapsed section and does not close it on a second click', async () => {
+    let collapsed = true;
+    let click;
+    const heading = { focus: jest.fn() };
+    const section = { classList: { contains: name => name === 'collapsed' && collapsed }, querySelector: () => heading };
+    const controller = { toggleSection: jest.fn(() => { collapsed = !collapsed; }) };
+    const body = { innerHTML: '', querySelectorAll: selector => selector === '.nc-live-recovery-alerts'
+      ? [{ addEventListener: (name, listener) => { expect(name).toBe('click'); click = listener; } }]
+      : [] };
+    const document = { getElementById: id => ({ sectionLiveBody: body, sectionHealth: section })[id] };
+    const fetchJson = async url => url === '/api/ollama-hosts' ? { data: { hosts } }
+      : url.endsWith('/runtime-coordination/active') ? { status: 'success',
+        data: { inferences: [{ host: hosts[0].url, kind: 'pin-warm', quarantined: true }] } }
+        : {};
+    await loadLive({ fetchJson, document, controller }).loadLive();
+    expect(body.innerHTML).toContain('class="nc-live-recovery-alerts" href="#sectionHealth"');
+    click({ ctrlKey: true });
+    expect(controller.toggleSection).not.toHaveBeenCalled();
+    click({});
+    click({});
+    expect(controller.toggleSection).toHaveBeenCalledTimes(1);
+    expect(controller.toggleSection).toHaveBeenCalledWith('sectionHealth');
+    expect(collapsed).toBe(false);
+    expect(heading.focus).toHaveBeenLastCalledWith({ preventScroll: true });
+  });
+
   test('groups endpoints by machine address and names the machine after its GPU endpoint', () => {
     const live = loadLive();
     const machines = live.groupMachines({ hosts, prefs, gpuRows, topology });
@@ -165,6 +191,34 @@ describe('Nerve Center live machines', () => {
     expect(live.vramOutsideOllamaMiB(small)).toBe(0);
   });
 
+  test('shows the machine processor and memory beside its GPUs', () => {
+    const live = loadLive();
+    const system = { ok: true, os: 'linux', cpuPct: 64.3, cores: 32, load1: 5.92, load5: 5.1, load15: 4.8,
+      memoryTotalMiB: 65536, memoryAvailableMiB: 32768, swapUsedMiB: 512, uptimeSec: 266400 };
+    const withSystem = gpuRows.map(row => row.hostId === 'primary' ? { ...row, system } : row);
+    const [big, small] = live.groupMachines({ hosts, prefs, gpuRows: withSystem, topology });
+    expect(big.system).toBe(system);
+    expect(small.system).toBeNull();
+
+    const html = live.renderMachineCard(big, { current: [], next: null, waiting: 0, claims: [] }, Date.now());
+    expect(html).toContain('<strong>CPU</strong> <span class="nc-muted">32 threads</span>');
+    expect(html).toContain('aria-label="Processor 64% busy"');
+    expect(html).toContain('load 5.9 / 5.1 / 4.8');
+    expect(html).toContain('up 3 d 2 h');
+    expect(html).toContain('aria-label="Memory 50% used"');
+    expect(html).toContain('32.0 / 64.0 GiB');
+    expect(html).toContain('swap 0.5 GiB in use');
+
+    // The first reading after a collector start has no processor share yet; Windows has no load average.
+    const first = live.systemRows({ ok: true, os: 'windows', cpuPct: null, cores: 16, memoryTotalMiB: 32768, memoryAvailableMiB: null });
+    expect(first).toContain('aria-label="Processor use not measured yet"');
+    expect(first).not.toContain('load ');
+    expect(first).toContain('aria-label="Memory use unknown"');
+    expect(live.systemRows({ ok: false, error: 'Permission denied' })).toContain('Processor and memory readings unavailable');
+    expect(live.systemRows(null)).toBe('');
+    expect([live.uptimeText(1500), live.uptimeText(7200), live.uptimeText(266400)]).toEqual(['25 min', '2 h 0 min', '3 d 2 h']);
+  });
+
   test('renders read-only machine cards, the queue and the status line', async () => {
     const responses = {
       '/api/ollama-hosts': { data: { hosts } },
@@ -201,6 +255,51 @@ describe('Nerve Center live machines', () => {
     expect(fetchJson.mock.calls.every(([, options]) => options === undefined)).toBe(true);
   });
 
+  test('shows a reachable endpoint held by Core without marking its sibling or a running inference as quarantined', async () => {
+    const body = { innerHTML: '', querySelectorAll: () => [] };
+    const line = { innerHTML: '', className: '' };
+    const document = { getElementById: id => (id === 'sectionLiveBody' ? body : id === 'ncStatusLine' ? line : null) };
+    let inferences = [
+      { host: `${BIG}:11434/`, quarantined: true, active: false, kind: 'pin-warm', model: 'fixture<model>',
+        heartbeatAt: '2026-11-06T22:00:00Z', generation: 'do-not-render' },
+      { host: `${BIG}:11435`, quarantined: false, active: true, kind: 'chat', model: 'sibling' }
+    ];
+    const fetchJson = jest.fn(async url => {
+      if (url === '/api/ollama-hosts') return { data: { hosts: [hosts[0], hosts[2]] } };
+      if (url === '/api/nerve-center/host-preferences') return { data: prefs };
+      if (url === '/api/nerve-center/runtime-coordination/active') {
+        if (inferences === null) throw new Error('read unavailable');
+        return { status: 'success', data: { inferences } };
+      }
+      return {};
+    });
+    const live = loadLive({ fetchJson, document });
+    await live.loadLive();
+
+    expect(line.innerHTML).toContain('1/1 machines up');
+    expect(line.innerHTML).toContain('BigBox: AgentX recovery required (GPU engine)');
+    expect(line.className).toBe('nc-status-line attention');
+    expect(body.innerHTML.match(/<strong>AgentX recovery required<\/strong>/g)).toHaveLength(1);
+    expect(body.innerHTML).toContain('Model warm-up did not report completion');
+    expect(body.innerHTML).toContain('even if Ollama answers');
+    expect(body.innerHTML).toContain('fixture&lt;model&gt;');
+    expect(body.innerHTML).toContain('last seen');
+    expect(body.innerHTML).not.toContain('fixture<model>');
+    expect(body.innerHTML).not.toContain('do-not-render');
+    expect(body.innerHTML).not.toContain('Pin not loaded: main-model:q8');
+    expect(fetchJson.mock.calls.every(([, options]) => options === undefined)).toBe(true);
+
+    inferences = [];
+    await live.loadLive({ quiet: true });
+    expect(body.innerHTML).not.toContain('AgentX recovery required');
+    expect(body.innerHTML).toContain('Pin not loaded: main-model:q8');
+
+    inferences = null;
+    await live.loadLive({ quiet: true });
+    expect(line.innerHTML).toContain('Could not check whether AgentX is holding any endpoints for recovery.');
+    expect(line.innerHTML).not.toContain('everything runs as expected');
+  });
+
   test('keeps the cards when optional sources fail and says so when the queue is unreadable', async () => {
     const body = { innerHTML: '', querySelectorAll: () => [] };
     const document = { getElementById: id => (id === 'sectionLiveBody' ? body : null) };
@@ -233,8 +332,10 @@ describe('Nerve Center page layout', () => {
     expect(routingSource).not.toContain('principalCard.build');
 
     const body = { innerHTML: '' };
-    const principal = { build: jest.fn(() => '<div id="ncPrincipalCard"></div>'), attach: jest.fn() };
-    const topologyCard = { build: jest.fn(() => '<div id="ncTopologyCard"></div>'), attach: jest.fn() };
+    const principal = { build: jest.fn(() => '<div id="ncPrincipalCard"></div>'), attach: jest.fn(),
+      summary: () => ({ title: 'Principal model: Standard', attention: true }) };
+    const topologyCard = { build: jest.fn(() => '<div id="ncTopologyCard"></div>'), attach: jest.fn(),
+      summary: () => ({ title: 'Runtime mode: Pooled', attention: false, switching: true }) };
     const responses = {
       '/api/nerve-center/principal-model': { status: 'success', data: { selected: 'standard' } },
       '/api/nerve-center/runtime-topology': { status: 'success', data: { configured: true } }
@@ -252,6 +353,11 @@ describe('Nerve Center page layout', () => {
 
     expect(body.innerHTML).toContain('ncPrincipalCard');
     expect(body.innerHTML).toContain('ncTopologyCard');
+    // Two icons, each popping its card.
+    expect(body.innerHTML).toMatch(/class="nc-dock-btn principal attention" id="ncPrincipalToggle" popovertarget="ncPrincipalPop"/);
+    expect(body.innerHTML).toMatch(/class="nc-dock-btn mode switching" id="ncTopologyToggle" popovertarget="ncTopologyPop"/);
+    expect(body.innerHTML).toContain('aria-label="Runtime mode: Pooled"');
+    expect(body.innerHTML.match(/popover="auto"/g)).toHaveLength(2);
     expect(principal.attach).toHaveBeenCalledWith({ selected: 'standard' }, expect.any(Function));
     const reload = principal.attach.mock.calls[0][1];
     await reload();
@@ -352,6 +458,69 @@ describe('Nerve Center page layout', () => {
     expect(document.getElementById('ncModelPanel')).toBeNull();
     expect(window.NerveCenterModel.place()).toBe(true);
     expect(slot.children[0]).toBe(panel);
+  });
+
+  test('the dock refreshes in place once stale, never while a card is open or a switch runs', async () => {
+    const el = (id, extra = {}) => ({
+      id, children: [], parentNode: null, hidden: false, dataset: {}, ...extra,
+      appendChild(child) { if (child.parentNode) child.parentNode.removeChild(child); child.parentNode = this; this.children.push(child); return child; },
+      removeChild(child) { this.children = this.children.filter(c => c !== child); child.parentNode = null; return child; },
+      replaceWith(next) { const parent = this.parentNode; parent.children[parent.children.indexOf(this)] = next; next.parentNode = parent; this.parentNode = null; },
+      contains(node) { return node === this || this.children.some(c => c.contains && c.contains(node)); }
+    });
+    const panelFrom = html => (html.includes('id="ncModelPanel"') ? el('ncModelPanel', { html }) : null);
+    const section = el('sectionModel');
+    const body = el('sectionModelBody');
+    Object.defineProperty(body, 'innerHTML', {
+      get() { return ''; },
+      set(html) { this.children.slice().forEach(c => this.removeChild(c)); const panel = panelFrom(html); if (panel) this.appendChild(panel); }
+    });
+    const slot = el('slot', { dataset: { modelSlot: '10.0.0.10' } });
+    const find = (node, id) => (node.id === id ? node : node.children.reduce((hit, c) => hit || find(c, id), null));
+    const document = {
+      activeElement: null, querySelector: () => null, querySelectorAll: () => [slot],
+      getElementById: id => (id === 'sectionModel' ? section : find(body, id) || find(slot, id)),
+      createElement: () => { const holder = { firstElementChild: null }; Object.defineProperty(holder, 'innerHTML', { set(html) { holder.firstElementChild = panelFrom(html); } }); return holder; }
+    };
+    let selected = 'standard';
+    let principalReads = 0;
+    let switching = false;
+    const window = {
+      NerveCenterShared: sharedStub(async url => {
+        if (!url.includes('principal-model')) return { status: 'success', data: { configured: true } };
+        principalReads += 1;
+        return { status: 'success', data: { hostUrl: 'http://10.0.0.10:11434', selected } };
+      }),
+      NerveCenterPrincipalModel: { build: () => '', attach: jest.fn(), summary: p => ({ title: `Principal model: ${p.selected}` }) },
+      NerveCenterRuntimeTopology: { build: () => '', attach: jest.fn(), summary: () => ({ title: 'Runtime mode', switching }) }
+    };
+    vm.runInNewContext(modelSource, { window, document, console, URL, Date });
+    const model = window.NerveCenterModel;
+    await model.loadModel();
+    const first = slot.children[0];
+    expect(principalReads).toBe(1);
+
+    // Fresh data is kept.
+    expect(await model.refresh()).toBe(false);
+    expect(principalReads).toBe(1);
+
+    const later = Date.now() + 61000;
+    // An open card or a running switch keeps the dock as it is.
+    first.querySelector = () => ({ id: 'ncPrincipalPop' });
+    expect(await model.refresh({ now: later })).toBe(false);
+    delete first.querySelector;
+    switching = true;
+    expect(await model.refresh({ now: later })).toBe(false);
+    switching = false;
+    expect(principalReads).toBe(1);
+
+    selected = 'abliterated';
+    expect(await model.refresh({ now: later })).toBe(true);
+    expect(principalReads).toBe(2);
+    expect(slot.children[0]).not.toBe(first);
+    expect(slot.children[0].html).toContain('Principal model: abliterated');
+    expect(model.state.principal.selected).toBe('abliterated');
+    expect(window.NerveCenterPrincipalModel.attach).toHaveBeenCalledTimes(2);
   });
 });
 

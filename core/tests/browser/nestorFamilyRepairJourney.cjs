@@ -14,6 +14,10 @@ const mode=process.env.FAMILY_REPAIR_BROWSER||'chromium',output=process.env.FAMI
 if(!output||path.resolve(output).startsWith(path.resolve(core,'..')+path.sep))throw Error('Output must be outside checkout');
 fs.mkdirSync(output,{recursive:true});
 const personas=generatedPersonas().map(row=>snapshot({...row,_id:'synthetic-fixture',version:1})),sessions=new Map(),queue=[],errors=[],synthesis=[];
+const scenario = process.env.FAMILY_REPAIR_BROWSER_SCENARIO;
+const relay = scenario === 'relay-audio' ? require('./fixtures/familyRelayAudio.cjs')
+ : scenario === 'tidy-session' ? require('./fixtures/familyTidySession.cjs')
+ : scenario === 'weather-wake' && require('./fixtures/familyWeatherWake.cjs');
 let server,browser,audioOpens=0,checkpoint=null,deliver;
 const completed=new Promise(resolve=>{deliver=resolve;});
 
@@ -32,13 +36,20 @@ async function journey(){
    return {ok:true,...value.checkpoint,mutedReload:true,finalState:state(),realDevicePermissions:0,liveModelCalls:0};
  }
  await listening();window.playEvents=[];
+ const wakeSwitch=document.getElementById('conversationWake');check(wakeSwitch.checked,'Family starts on wake standby');wakeSwitch.click();
+ await say('Hey, Nestor !');await wait(()=>window.playEvents.some(e=>e.kind==='speech'));await listening();
+ const wakeOnly=latest(await read());check(wakeOnly.modelCalls===0&&wakeOnly.turns.length===0,'Open-listening address is spoken locally');
+ wakeSwitch.click();window.playEvents=[];
  await say('Hey Nestor, fais le bruit du T-Rex.');await listening();
  let value=await settled(v=>last(v)?.voiceTimings?.clipOutcome==='completed');
- check(last(value).soundId==='trex','clip selected');check(last(value).replyText==='Écoute ce bruitage !','deterministic short intro');check(latest(value).modelCalls===0,'no model for sound-only');
+ check(last(value).soundId==='trex','clip selected');check(last(value).replyText==='Écoute ce T-Rex !','model introduction');check(latest(value).modelCalls===2,'catalogue request and spoken response');
  check(window.playEvents.map(v=>v.kind).join(',')==='speech,clip','intro before clip');
- window.playEvents=[];await say('Fais le bruit du T-Rex puis explique les saisons.');await listening();
+ window.playEvents=[];await say('Explique le cri du T-Rex puis fais-le entendre.');await listening();
  value=await settled(v=>latest(v).turns.length===2&&last(v)?.voiceTimings?.clipOutcome==='completed');
- check(window.playEvents.map(v=>v.kind).join(',')==='speech,clip,speech','compound request keeps intro, clip, then answer');check(latest(value).modelCalls===1,'remaining question runs once');
+ check(window.playEvents.map(v=>v.kind).join(',')==='speech,clip','explanation before one clip');check(last(value).replyText.includes('dinosaure'),'model explanation retained');check(latest(value).modelCalls===4,'one lookup per requested clip');
+ window.playEvents=[];await say('Ne joue pas le son du T-Rex.');await listening();
+ value=await settled(v=>last(v)?.inputText==='Ne joue pas le son du T-Rex.'&&last(v)?.voiceTimings?.playbackOutcome==='completed');
+ check(!last(value).soundId&&window.playEvents.map(v=>v.kind).join(',')==='speech','negation speaks without playback');
  await say('Explique les saisons.');await listening();value=await read();const beforeRepair=latest(value).turns.length;
  const pending=say('Non, non, je voulais');await wait(()=>document.getElementById('conversationStatus').textContent.includes('correction'));
  beginSpeech();await say('un exemple');beginSpeech();await say('avec un arbre');const repairAt=performance.now();
@@ -66,8 +77,8 @@ async function journey(){
  check(latest(value).id!==old,'new session identity');check(latest(value).turns.length===1,'old fragments do not cross sessions');
  check(!latest(value).lastModelRequest.includes('T-Rex')&&!latest(value).lastModelRequest.includes('avec un arbre'),'old subject does not cross sessions');
  const beforeUxModels=latest(value).modelCalls;
- await say('Est-ce que tu me ferais le bruit du T-Rex?');await listening();value=await settled(v=>last(v)?.voiceTimings?.clipOutcome==='completed');check(latest(value).modelCalls===beforeUxModels,'polite sound bypasses model');check(last(value).replyText==='Écoute ce bruitage !','no machine excuse');
- await say('Ouvre la page ISS.');await listening();value=await settled(v=>last(v)?.display?.[0]?.body==='iss');check(latest(value).modelCalls===beforeUxModels,'explicit ISS opens without model');check(last(value).display[0].title==='ISS 3D et passages','canonical ISS title');
+ await say('Est-ce que tu me ferais le bruit du T-Rex?');await listening();value=await settled(v=>last(v)?.voiceTimings?.clipOutcome==='completed');check(latest(value).modelCalls===beforeUxModels+2,'model selects the polite request');check(last(value).replyText==='Écoute ce T-Rex !','model introduction');
+ await say('Ouvre la page ISS.');await listening();value=await settled(v=>last(v)?.display?.[0]?.body==='iss');check(latest(value).modelCalls===beforeUxModels+2,'explicit ISS opens without another model call');check(last(value).display[0].title==='ISS 3D et passages','canonical ISS title');
  await say('Ouvre la page ISS et explique aussi son altitude.');await listening();value=await settled(v=>last(v)?.voiceTimings?.playbackOutcome==='completed');check(last(value).display[0].body==='iss'&&last(value).display[0].title==='ISS 3D et passages','compound wrong model page is bound to requested ISS');check(last(value).replyText.includes('altitude'),'additional question retained');
  await say('Montre les tâches des enfants pour demain.');await listening();value=await settled(v=>last(v)?.display?.[0]?.body==='kids-tasks day=tomorrow');check(!last(value).display[0].body.includes('profile'),'no assumed child');
  await say('AnnonceHoraireSynthétique');await listening();value=await settled(v=>last(v)?.replyText.includes('22h33')&&last(v)?.voiceTimings?.playbackOutcome==='completed');check(value.synthesis.at(-1).includes('vingt-deux heures trente-trois')&&value.synthesis.at(-1).includes('deux novembre deux mille vingt-six'),'French audio projection uses words while canonical reply keeps numeric text');
@@ -77,7 +88,7 @@ async function journey(){
  check(last(value).voiceTimings.stopReason==='playback_error','real output failure remains explicit');document.getElementById('conversationStart').click();await listening();
  window.holdNext='clip';const paused=say('Hey Nestor, fais le bruit du T-Rex.');await wait(()=>window.held?.kind==='clip');document.getElementById('conversationStart').click();await paused;
  check(state()==='paused','Pause closes the fake audio');value=await settled(v=>last(v)?.voiceTimings?.playbackOutcome==='user_paused');check(last(value).voiceTimings.stopReason==='user_pause','Pause is not a playback fault');
- const summary={repairLatencyMs,audioOpens:value.audioOpens,sessionCount:value.sessions.length,canonicalTurns:value.sessions.reduce((n,s)=>n+s.turns.length,0),modelBoundaryCalls:value.sessions.reduce((n,s)=>n+s.modelCalls,0),cases:['sound-only','compound','fragments','yes-no','Stop-next','echo','interrupt-before-clip','interrupt-during-clip','new-session','playback-error','Pause-clip','polite-sound','iss-direct','compound-page-canonical','tasks-readonly','French-time-projection','negated-page','home-control']};
+ const summary={repairLatencyMs,audioOpens:value.audioOpens,sessionCount:value.sessions.length,canonicalTurns:value.sessions.reduce((n,s)=>n+s.turns.length,0),modelBoundaryCalls:value.sessions.reduce((n,s)=>n+s.modelCalls,0),cases:['standalone-open-wake','sound-only','compound','negated-sound','fragments','yes-no','Stop-next','echo','interrupt-before-clip','interrupt-during-clip','new-session','playback-error','Pause-clip','polite-sound','iss-direct','compound-page-canonical','tasks-readonly','French-time-projection','negated-page','home-control']};
  await fetch('/fixture/checkpoint',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(summary)});sessionStorage.setItem('familyFixtureStage','muted-reload');location.reload();return null;
 }
 
@@ -92,13 +103,16 @@ window.NestorConversation.openAudio=async()=>{
   if(window.holdNext===kind){window.holdNext=null;return new Promise((resolve,reject)=>{window.held={kind,resolve};signal.addEventListener('abort',()=>{window.held=null;reject(Object.assign(Error('Synthetic cancellation'),{name:'AbortError'}));},{once:true});});}
  }};
  window.playEvents=[];window.beginSpeech=()=>audio.speech?.();window.releasePlayback=()=>{const held=window.held;window.held=null;held?.resolve();};
- window.say=async text=>{window.lastSyntheticText=text;await fetch('/fixture/recognition',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text})});audio.speech?.();return audio.utterance(new Blob(['synthetic PCM']),{audioMs:800,silenceMs:1000});};return audio;
+ window.say=async text=>{window.lastSyntheticText=text;await fetch('/fixture/recognition',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text})});audio.speech?.();return audio.utterance(new Blob(['synthetic PCM']),{speechOnsetAt:performance.now(),audioMs:800,silenceMs:1000});};return audio;
 };`;
 
 (async()=>{
  const app=express();
  app.post('/api/voix/transcribe',(_req,res)=>{const text=queue.shift();if(text===undefined)return res.status(500).json({message:'Synthetic recognition queue empty'});res.json({data:{text,recognitionId:randomUUID(),sttMs:1}});});
- app.use(express.json());
+ app.use(express.json()); if(relay)relay.install(app, sessions);
+ app.use('/assets/household',express.static(publicDir));
+ app.use('/js',express.static(path.join(core,'public/js')));
+ app.use('/css',express.static(path.join(core,'public/css')));
  app.post('/fixture/recognition',(req,res)=>{queue.push(req.body.text);res.sendStatus(204);});
  app.post('/fixture/audio-opened',(_req,res)=>{audioOpens++;res.sendStatus(204);});
  app.post('/fixture/checkpoint',(req,res)=>{checkpoint=req.body;res.sendStatus(204);});
@@ -110,7 +124,21 @@ window.NestorConversation.openAudio=async()=>{
  app.get('/api/voice-personas/catalog',(_req,res)=>res.json({data:{personas,runtime:{defaultBackend:'agentx'}}}));
  app.use('/api/voice-personas/private',(_req,res)=>{errors.push('Family requested private route');res.sendStatus(403);});
  app.post('/api/voice-personas/family/sessions',(req,res)=>{
-   const h=harness({packId:'kidx_nestor',backend:'agentx',screenPages:{...pageCatalog,family:pageCatalog},sounds:createSoundLibrary(),validClientTurnId:id=>/^[a-f0-9-]{36}$/i.test(id),response:body=>String(body.messages.at(-1).content).includes('AnnonceHoraireSynthétique')?'Il est 22h33, le 2 novembre 2026.':String(body.messages.at(-1).content).includes('altitude')?'Son altitude varie. <show kind="page" title="Garage">ecosystem</show>':'La réponse synthétique répond à la question sans autre action.'});
+   const h=harness({packId:'kidx_nestor',backend:'agentx',screenPages:{...pageCatalog,family:pageCatalog},sounds:createSoundLibrary(),
+     conversationEnv:{HOUSEHOLD_FAMILY_TOOLS:'get_sound'},validClientTurnId:id=>/^[a-f0-9-]{36}$/i.test(id),response:body=>{
+       const text=String(body.messages.findLast(message=>message.role==='user')?.content||'');
+       if(body.messages.at(-1).role==='tool')return text.includes('puis fais-le')?'Ce dinosaure apparaît dans des films avec un cri inventé.':'Écoute ce T-Rex !';
+       if(text.includes('Ne joue pas'))return 'D’accord, je reste silencieux.';
+       if(text.includes('T-Rex'))return {message:{tool_calls:[{function:{name:'get_sound',arguments:{query:'trex',play:true}}}]}};
+       if(text.includes('AnnonceHoraireSynthétique'))return 'Il est 22h33, le 2 novembre 2026.';
+       if(text.includes('altitude'))return 'Son altitude varie. <show kind="page" title="Garage">ecosystem</show>';
+       return 'La réponse synthétique répond à la question sans autre action.';
+     }, ...(relay && relay.options()) });
+   const accepted=new Set();
+   h.conversations.acceptTurn=async ({clientTurnId})=>{
+     const duplicate=accepted.has(clientTurnId);accepted.add(clientTurnId);return {duplicate};
+   };
+   h.conversations.settleTurn=h.conversations.recordTurn;
    h.session.sessionId=randomUUID();h.session.voice={language:'fr'};h.session.persona=personas.find(p=>p.id===req.body.personaId)||personas[0];sessions.set(h.session.sessionId,h);res.status(201).json({data:{session:publicSession(h.session)}});
  });
  app.post('/api/voice-personas/family/sessions/:sessionId/turns/text',async(req,res)=>{
@@ -128,7 +156,7 @@ window.NestorConversation.openAudio=async()=>{
    .replace('</body>',`<script>document.addEventListener('DOMContentLoaded',async()=>{window.AvatarDock=undefined;${fakeAudio}
  const ActualConversation=NestorConversation.Conversation;NestorConversation.Conversation=class extends ActualConversation{constructor(...args){super(...args);window.fixtureConversation=this;}};
     const api=async(url,options={})=>{const response=await fetch(url,{...options,headers:{'Content-Type':'application/json',...options.headers}});const body=await response.json();if(!response.ok)throw Error(body.message||'Synthetic API failed');return body.data;};
-    try{await mountConversation({app:document.getElementById('app'),api,esc:value=>String(value??''),space:'family',autoStart:true});const result=await (${journey.toString()})();if(result)await fetch('/fixture/result',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(result)});}catch(error){await fetch('/fixture/result',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ok:false,error:error.stack,clientState:window.fixtureConversation?.state,repairs:!!window.fixtureConversation?.repairs,pendingRepair:!!window.fixtureConversation?.repairs?.pending,lastInput:window.lastSyntheticText})});}
+    try{await mountConversation({app:document.getElementById('app'),api,esc:value=>String(value??''),space:'family',autoStart:true});const result=await (${(relay ? relay.journey : journey).toString()})();if(result)await fetch('/fixture/result',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(result)});}catch(error){await fetch('/fixture/result',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ok:false,error:error.stack,clientState:window.fixtureConversation?.state,repairs:!!window.fixtureConversation?.repairs,pendingRepair:!!window.fixtureConversation?.repairs?.pending,lastInput:window.lastSyntheticText})});}
    });</script></body>`);fs.writeFileSync(path.join(output,'fixture.html'),html);res.type('html').send(html);
  });
  require('../../surfaces/household/kids-tasks-page').registerKidsTasksPage(app);
@@ -138,7 +166,10 @@ window.NestorConversation.openAudio=async()=>{
  app.use('/api',(_req,res)=>res.json({data:{destinations:[],sessions:[],works:[],notes:[],active:'primary',review:null}}));
  server=app.listen(0,'127.0.0.1');await new Promise(resolve=>server.once('listening',resolve));const origin='http://127.0.0.1:'+server.address().port;
  if(mode==='chromium'){
-  const {chromium}=require(process.env.AGENTX_PLAYWRIGHT_MODULE||'playwright');browser=await chromium.launch({headless:true});const context=await browser.newContext();await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());const page=await context.newPage();page.on('pageerror',error=>errors.push(error.message));await page.goto(origin+'/fixture');
+  const {chromium}=require(process.env.AGENTX_PLAYWRIGHT_MODULE||'playwright');browser=await chromium.launch({headless:true,executablePath:process.env.AGENTX_BROWSER_EXECUTABLE});const context=await browser.newContext();await context.route('**/*',route=>new URL(route.request().url()).origin===origin?route.continue():route.abort());const page=await context.newPage();page.on('pageerror',error=>errors.push(error.message));
+  if(scenario==='weather-wake') await page.clock.install();
+  await page.goto(origin+'/fixture');
+  if(scenario==='weather-wake') { await page.waitForFunction(()=>window.weatherFixtureReady); await page.clock.fastForward(121000); }
  }else if(mode==='firefox'){
   const profile=fs.mkdtempSync('/tmp/agentx-family-fixture-');assert.match(profile,/^\/tmp\/agentx-family-fixture-[A-Za-z0-9]+$/);
   fs.writeFileSync(path.join(profile,'user.js'),['user_pref("network.proxy.type",1);','user_pref("network.proxy.http","127.0.0.1");','user_pref("network.proxy.http_port",9);','user_pref("network.proxy.ssl","127.0.0.1");','user_pref("network.proxy.ssl_port",9);','user_pref("network.proxy.no_proxies_on","127.0.0.1,localhost");','user_pref("toolkit.telemetry.enabled",false);'].join('\n'));

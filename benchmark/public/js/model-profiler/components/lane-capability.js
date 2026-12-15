@@ -8,6 +8,8 @@
 
 import { _fmtCtx, escAttr } from '../models-helpers.js';
 
+export const MAX_PREVIEW_TASKS = 3;
+
 export const TASK_LABELS = {
   daily_operator: 'Daily assistant',
   code_generation: 'Coding',
@@ -85,7 +87,7 @@ export function renderContextGauge(capability, pinContext) {
 
 /**
  * Session growth sparkline: call time against session size, one dot per turn,
- * red where the answer was wrong. Drawn to one scale from the data.
+ * red where a reply failed the response contract. Drawn to one scale from the data.
  */
 export function renderSessionCurve(curve) {
   const rows = (Array.isArray(curve) ? curve : []).filter(row => row.contextTokens > 0 && row.latencyMs > 0);
@@ -97,6 +99,8 @@ export function renderSessionCurve(curve) {
   const y = v => T + (H - T - B) * (1 - v / maxY);
   const path = rows.map((row, i) => `${i ? 'L' : 'M'}${x(row.contextTokens).toFixed(1)} ${y(row.latencyMs).toFixed(1)}`).join(' ');
   const dots = rows.map(row => `<circle cx="${x(row.contextTokens).toFixed(1)}" cy="${y(row.latencyMs).toFixed(1)}" r="2.6" class="${row.correct ? 'lc-dot' : 'lc-dot lc-dot--wrong'}"></circle>`).join('');
+  const formatErrors = rows.filter(row => row.failure === 'format').length;
+  const contractNote = rows.some(row => !row.correct) ? ' Red dots mark replies outside the response contract.' : '';
   const sec = v => `${Math.round(v / 1000)} s`;
   return `<figure class="lc-curve">
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Call time as the session grows, up to ${fmtCtx(maxX)} and ${sec(maxY)}">
@@ -108,7 +112,7 @@ export function renderSessionCurve(curve) {
       <text x="${L}" y="${H - 4}">session size</text>
       <path d="${path}" class="lc-line"></path>${dots}
     </svg>
-    <figcaption>Call time as one agent session grows${rows.some(row => !row.correct) ? '; red dots are wrong answers' : ''}.</figcaption>
+    <figcaption>Call time as one agent session grows.${contractNote}${formatErrors ? ` The parser flagged ${formatErrors} for format.` : ''}</figcaption>
   </figure>`;
 }
 
@@ -202,12 +206,22 @@ export function renderPinnedFit(fit) {
     ${escAttr(fit.limit || 'Residency only; other runtime warnings and qualifications remain.')} ${fit.queueRequestId ? calendarLink('Plan or inspect in Calendar') : ''}</p>`;
 }
 
+function renderLaneChips(lane) {
+  const pinned = lane.pinned ? '<span class="lc-chip lc-chip--pin" title="Pinned resident on this host">Pinned</span>' : '';
+  const tasks = (lane.tasks || []).map((task, index) =>
+    `<span class="lc-chip lc-chip--task"${index >= MAX_PREVIEW_TASKS ? ' hidden' : ''}>${escAttr(taskLabel(task))}</span>`);
+  if (!pinned && !tasks.length) return '';
+  const remaining = Math.max(0, tasks.length - MAX_PREVIEW_TASKS);
+  const toggle = tasks.length
+    ? `<button type="button" class="lc-chip lc-chip-toggle" aria-expanded="false"${remaining ? '' : ' hidden'}>+${remaining}</button>`
+    : '';
+  return `<div class="lc-chips">${pinned}${tasks.slice(0, MAX_PREVIEW_TASKS).join('')}${toggle}${tasks.slice(MAX_PREVIEW_TASKS).join('')}</div>`;
+}
+
 export function renderLaneCard(lane, index = 0) {
   const cap = lane?.capability || {};
   const t = cap.throughput || {};
   const gaps = Array.isArray(cap.gaps) ? cap.gaps : [];
-  const tasks = (lane.tasks || []).map(task => `<span class="lc-chip">${escAttr(taskLabel(task))}</span>`).join('');
-  const pinned = lane.pinned ? '<span class="lc-chip lc-chip--pin" title="Pinned resident on this host">Pinned</span>' : '';
   const warnings = laneWarnings(lane).map(text => `<p class="lc-warning" role="note"><i class="fas fa-triangle-exclamation" aria-hidden="true"></i> ${escAttr(text)}</p>`).join('');
   const prefill = (t.longPrefill || []).length
     ? `<table class="lc-prefill"><caption>Reading long prompts</caption><thead><tr><th scope="col">Context</th><th scope="col">Read speed</th><th scope="col">First token</th></tr></thead><tbody>${t.longPrefill.map(row =>
@@ -226,7 +240,7 @@ export function renderLaneCard(lane, index = 0) {
         <h3 class="lc-model" title="${escAttr(cap.model || lane.model)}">${escAttr(cap.model || lane.model || 'Unknown model')}</h3>
         <p class="lc-host">${escAttr(lane.hostName || cap.hostUrl || '')}${lane.residency === 'cpu' ? ' · CPU' : ''}</p>
       </div>
-      <div class="lc-chips">${pinned}${tasks}</div>
+      ${renderLaneChips(lane)}
     </header>
     <div class="lc-readiness" aria-label="Readiness">
       ${readinessPill('Chat', cap.readiness?.chat)}${readinessPill('Documents', cap.readiness?.documents)}${readinessPill('Coding agent', cap.readiness?.codingAgent)}
@@ -356,21 +370,29 @@ export function measurementOpen(m) {
 /** The night plan, before anything is recorded. */
 export function renderCampaignPlan(plan, targets = []) {
   const slots = Array.isArray(plan?.slots) ? plan.slots : [];
-  if (!slots.length) return '';
+  const existing = (plan?.existing || []).map(row =>
+    `<p class="lc-plan-note">${escAttr(row.model)} · ${escAttr(row.hostName || row.hostId)} · ${escAttr(row.job.state)} ${row.start ? clock(row.start) + '–' + clock(row.end) : ''} ${row.job.state === 'reserved' ? (row.autoStart ? 'automatic' : 'manual') : ''} · ${escAttr(row.job.id)}</p>`).join('');
+  if (!slots.length) return existing;
   const name = slot => targets.find(lane => lane.capability?.hostId === slot.hostId && lane.capability?.model === slot.model)?.hostName || slot.hostName || slot.hostId;
-  const late = slots.filter(slot => !slot.fits).length;
+  const late = slots.filter(slot => !slot.fits && !slot.blockedBy?.length).length;
+  const waiting = slots.filter(slot => slot.blockedBy?.length).length;
   const machines = Array.isArray(plan.machines) ? plan.machines : [];
   const lastEnd = slots.filter(slot => slot.fits).reduce((last, slot) => (slot.end > last ? slot.end : last), '');
+  const hold = waiting ? `<p class="lc-plan-note is-warn">${waiting} waiting for native release. These lanes will stay out of the campaign.</p>` : '';
   const summary = late
     ? `<p class="lc-plan-note is-warn" role="note"><i class="fas fa-triangle-exclamation" aria-hidden="true"></i> ${late} of ${slots.length} would end after ${clock(plan.windowEnd)}. They are recorded but not planned; choose another night for them in ${calendarLink('Automations → Calendar')}.</p>`
-    : `<p class="lc-plan-note">${slots.length} ${slots.length === 1 ? 'lane' : 'lanes'} on ${machines.length} ${machines.length === 1 ? 'machine' : 'machines'}: one lane at a time per machine, machines in parallel. Done by about ${clock(lastEnd)}.</p>`;
+    : waiting ? '' : `<p class="lc-plan-note">${slots.length} ${slots.length === 1 ? 'lane' : 'lanes'} on ${machines.length} ${machines.length === 1 ? 'machine' : 'machines'}: one lane at a time per machine, machines in parallel. Done by about ${clock(lastEnd)}.</p>`;
+  const state = slot => {
+    if (slot.blockedBy?.length) return `Waiting for ${slot.blockedBy.map(job => escAttr(job.title || job.id) + ' (' + escAttr(job.state) + ')').join(', ')}`;
+    return slot.fits ? '<span class="lc-plan-fit">Fits</span>' : `<span class="lc-plan-late">Ends after ${clock(plan.windowEnd)}</span>`;
+  };
   const rows = slots.map(slot => `<tr class="${slot.fits ? '' : 'is-late'}">
       <th scope="row"><span class="lc-plan-model">${escAttr(slot.model)}</span><span class="lc-plan-host">${escAttr(name(slot))}</span></th>
       <td>${escAttr(slot.machine)}</td>
-      <td>${clock(slot.start)}–${clock(slot.end)}</td>
-      <td>${slot.fits ? '<span class="lc-plan-fit">Fits</span>' : `<span class="lc-plan-late">Ends after ${clock(plan.windowEnd)}</span>`}</td>
+      <td>${slot.start ? clock(slot.start) + '–' + clock(slot.end) : '—'}</td>
+      <td>${state(slot)}</td>
     </tr>`).join('');
-  return `${summary}
+  return `${existing}${hold}${summary}
     <div class="lc-plan-scroll"><table class="lc-plan"><caption class="lc-sr">Night plan</caption>
       <thead><tr><th scope="col">Lane</th><th scope="col">Machine</th><th scope="col">Time</th><th scope="col">Window</th></tr></thead>
       <tbody>${rows}</tbody></table></div>`;
@@ -379,10 +401,11 @@ export function renderCampaignPlan(plan, targets = []) {
 /** What was recorded and planned, one line per lane. */
 export function campaignResultText(result) {
   const rows = Array.isArray(result?.results) ? result.results : [];
-  const failed = rows.filter(row => row.error).length;
-  const unplanned = rows.filter(row => !row.error && !row.planned).length;
+  const unknown = rows.filter(row => row.unconfirmed).length;
+  const failed = rows.filter(row => row.error && !row.unconfirmed).length;
+  const unplanned = rows.filter(row => !row.error && !row.planned && !row.unconfirmed).length;
   const head = result.autoStart
     ? `${result.planned} planned; Core starts each one at its time.`
     : `${result.planned} planned; start each from Automations → Calendar at its time.`;
-  return [head, unplanned ? `${unplanned} recorded without a slot.` : '', failed ? `${failed} not recorded.` : ''].filter(Boolean).join(' ');
+  return [head, unknown ? `${unknown} unconfirmed. Reopen the plan to check the queue.` : '', unplanned ? `${unplanned} recorded without a slot.` : '', failed ? `${failed} not recorded.` : ''].filter(Boolean).join(' ');
 }
