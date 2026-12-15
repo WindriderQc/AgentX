@@ -28,7 +28,7 @@ const DEFINITIONS = Object.freeze({
     deepen: { tool: 'consult_team', member: 'secretary' } },
   comptable: { title: 'Accountant records', audiences: ['owner'], producer: 'Core finance ledger and alerts',
     coverage: 'Ledger balances, months, pending alerts and statement review. Coverage depends on imported statements.',
-    answers: 'Ledger balances with their dates, recent months, pending alerts and statements to review.',
+    answers: 'Dated balances, months, alerts, review, latest personal entry date and verified source.',
     notFor: 'Import completion or transaction recency: lastAttestedImportAt attests only journaled imports, and a transaction date does not say when it was imported.',
     update: 'The existing finance producers own ingestion and updates. A read does not import statements or refresh alerts.',
     deepen: { tool: 'consult_team', member: 'comptable' } }
