@@ -18,6 +18,10 @@ const render = project => JSON.parse(execFileSync('docker', ['compose', '--proje
 try {
   const primary = render('agentx'), canary = render('agentx-canary');
   for (const config of [primary, canary]) {
+    // The initial index build and a simultaneous client restart can exceed
+    // the 1,024 open files inherited from some Docker installations.
+    const files = config.services.mongo.ulimits?.nofile;
+    assert.ok(files?.soft >= 64000 && files.hard >= files.soft, 'MongoDB needs at least 64,000 file descriptors');
     for (const [name, service] of Object.entries(config.services)) {
       assert.equal(service.container_name, undefined);
       assert.deepEqual(service.logging, { driver: 'json-file', options: { 'max-size': '10m', 'max-file': '3' } }, `${name} logs must be bounded`);
