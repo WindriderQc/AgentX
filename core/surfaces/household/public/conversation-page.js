@@ -640,6 +640,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     transcribeLocal: transport.transcribe });
   const followMember = window.followConversationMember({ api, sessionBase, transcript, status: el('conversationStatus'), language, getConversation: () => conversation, show });
   const voiceHost = el('conversationPresence');
+  const caption = family && ConversationSettings.liveCaption({ status: el('conversationStatus'), current: () => conversation, french: () => language.value !== 'en' });
   const conversation = new NestorConversation.Conversation({
     recoverCapture: true, repairConversation: family, naturalFamilySpeech: family, microphoneIntent: rememberVoiceIntent,
     canReopenDevice: family && ConversationSettings.canReopenFamilyDevice, selectedInputDevice: () => window.AgentXVoiceSettings?.inputDevice('family'),
@@ -686,9 +687,10 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     transcriptionStarted: turnId => workflow?.capture(conversation.session?.sessionId, turnId),
     transcriptionDone: (turnId, values) => { latestVoiceTimings = values || {}; workflow?.timings(turnId, values); },
     transcriptionEnded: (turnId, receipt) => workflow?.captureEnd(turnId, receipt),
-    // Recognition started during a pause uses the local transcriber only: the browser's own
-    // recognizer hands its text over once, and an early failure must not switch engines.
-    transcribeEarly: (blob, lang, signal) => (speechFallback.state().active ? null : transport.transcribe(blob, lang, signal)),
+    transcribeEarly: (blob, lang, signal) => {
+      const request = speechFallback.state().active ? null : transport.transcribe(blob, lang, signal);
+      return family ? caption.observe(request, signal) : request;
+    },
     // The person starts speaking: wake speech recognition while they talk (best effort).
     warm: transport.warm,
     // The voice loop's timeline of a spoken turn, kept by Core on that recorded turn.
@@ -724,6 +726,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     if (state === 'paused') work?.refresh();
     if (state === 'idle' && !open.checked) void releaseOpen();
     if (state === 'starting') void speechFallback.probe(() => api('/api/voix/health'));
+    if (family && state !== 'hearing') caption.reset();
     speechFallback.sync();
     el('conversationStatus').textContent = detail || (state === 'listening' && conversation.selection?.wakeWord ? listeningStatus() : stateLabel(state));
     const conversationBusy = textBusy || ['hearing', 'transcribing', 'thinking', 'waiting', 'preparing', 'speaking', 'reviewing', 'recovering'].includes(state);
@@ -1194,5 +1197,4 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   window.addEventListener('pagehide', event => { if (event.persisted) idlePhotos?.activity(); else { idlePhotos?.dispose(); ambient?.dispose(); frames?.dispose(); } });
   enteringSpace = false;
   conversation.show(conversation.state, el('conversationStatus').textContent);
-
 };

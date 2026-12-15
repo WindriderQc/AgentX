@@ -189,5 +189,28 @@
     button.querySelector('.conversation-history-date').textContent = when + count;
     return button;
   }
-  window.ConversationSettings = { historyButton, summary, describeListening, mount, voiceStatus, renderMicrophone, startVoiceOnArrival, watchVisibility, canReopenFamilyDevice };
+  // Show only a tentative local caption. The conversation loop alone decides
+  // when to accept speech, run a command, or submit the final transcript.
+  function liveCaption({ status, current, french }) {
+    let generation = 0;
+    return {
+      reset() { generation++; },
+      observe(request, signal) {
+        const version = generation;
+        if (!request) return request;
+        Promise.resolve(request).then(result => {
+          const conversation = current(), capture = window.AgentXVoiceCapture;
+          if (version !== generation || signal.aborted || document.hidden || conversation.state !== 'hearing') return;
+          const raw = String(typeof result === 'string' ? result : result?.text || '').trim();
+          const armed = conversation.selection?.wakeWord && !conversation.captureFollowup;
+          const text = capture.addressedText(raw) ?? (armed ? '' : raw);
+          if (!text || capture.isSubtitleArtifact(text) || capture.isStandbyControl(text) || capture.isStopControl(text)) return;
+          const excerpt = text.length > 140 ? '…' + text.slice(-139) : text;
+          status.textContent = (french() ? 'Transcription provisoire · ' : 'Live draft · ') + excerpt;
+        }).catch(() => {});
+        return request;
+      }
+    };
+  }
+  window.ConversationSettings = { liveCaption, historyButton, summary, describeListening, mount, voiceStatus, renderMicrophone, startVoiceOnArrival, watchVisibility, canReopenFamilyDevice };
 }());

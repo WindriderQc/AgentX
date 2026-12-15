@@ -10,8 +10,11 @@
   const duration = ms => Number.isFinite(ms) && ms >= 0 && ms <= MAX_OFFSET_MS;
   function captureEvidence(input) {
     const evidence = {}, wake = input.wake, boundary = input.boundary;
-    if (['silence', 'soft_tail_limit'].includes(boundary?.reason) && duration(boundary.sinceFullLevelMs)) {
+    if (['silence', 'soft_tail_limit', 'transient_tail_limit'].includes(boundary?.reason) && duration(boundary.sinceFullLevelMs)) {
       evidence.boundary = { reason: boundary.reason, sinceFullLevelMs: Math.round(boundary.sinceFullLevelMs) };
+      if (boundary.reason === 'transient_tail_limit' && duration(boundary.sinceSustainedMs)) {
+        evidence.boundary.sinceSustainedMs = Math.round(boundary.sinceSustainedMs);
+      }
     }
     if (['separate', 'joined'].includes(wake?.mode)) {
       evidence.wake = { mode: wake.mode };

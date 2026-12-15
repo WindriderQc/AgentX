@@ -30,8 +30,12 @@ window.NestorConversation.openAudio = async (_signal,_onError,options={}) => {
   await fetch('/fixture/audio-opened',{method:'POST'});
   window.emitCaptureRecovery=state=>options.onCaptureRecovery?.({state});
   const audio = { canInterrupt: false,
-    listen(callback) { audio.utterance = callback; }, quiet() {}, close() { window.fakeClosed=(window.fakeClosed||0)+1; }, holdPlayback() {}, resumePlayback() {},
+    listen(callback, speech, options) { audio.utterance = callback; audio.speech = speech; audio.options = options; }, quiet() {}, close() { window.fakeClosed=(window.fakeClosed||0)+1; }, holdPlayback() {}, resumePlayback() {},
     async play(speech) { window.fixturePlaybacks = (window.fixturePlaybacks || 0) + 1; await speech?.body?.cancel(); }, async settle() {} };
+  window.preview = id => {
+    audio.speech();
+    audio.options.onEarly(new Blob(['draft']), { id, progressive: true });
+  };
   window.say = () => audio.utterance(new Blob(['speech']), {});
   return audio;
 };`;
@@ -152,6 +156,14 @@ window.NestorConversation.openAudio = async (_signal,_onError,options={}) => {
   await listening();assert.equal(recognitionRequests,2,'reconnect does not replay a failed utterance');
   failRecognition=false;heard='Ambiance synthétique';await page.evaluate(()=>say());await listening();
   assert.equal(submissions.length,0,'unaddressed ambient text stays outside Nestor requests');
+  heard='Hey Nestor, une demande en préparation';
+  await page.evaluate(()=>preview(7));
+  await page.waitForFunction(()=>document.getElementById('conversationStatus').textContent.includes('une demande en préparation'));
+  assert.equal(await page.locator('#conversationTranscript').getByText(/en préparation/).count(),0);
+  assert.equal(submissions.length,0,'a provisional caption cannot dispatch a turn');
+  heard='Ambiance synthétique';await page.evaluate(()=>say());await listening();
+  assert.doesNotMatch(await page.locator('#conversationStatus').textContent(),/en préparation|Ambiance synthétique/);
+  assert.equal(submissions.length,0,'a preliminary address does not wake the final capture');
   failRecognition=true;heard='Hey Nestor, une question synthétique';
   await page.evaluate(()=>say());assert.equal(await state(),'recovering');
   await page.locator('#conversationStart').click();await page.clock.fastForward(60000);
