@@ -4,8 +4,8 @@ const assert = require('node:assert/strict');
 const { lookup, TASK } = require('./lookup.cjs');
 const packet = { question: 'Which PR?', sources: [{id:'a',text:'PR #1719 was merged.'}] };
 const good = { evidence: [{sourceId:'a',quote:'PR #1719'}] };
-const cfg = () => ({status:'success',data:{backgroundLookupGuardVersion:1,taskModels:{[TASK]:{host:'fixture-cpu',model:'qwen2.5:3b'},daily_operator:{host:'primary',model:'big'}},hosts:{'fixture-cpu':'http://cpu:11435',primary:'http://gpu:11434'}}});
-const headers = {'x-agentx-background-lookup-guard':'1','x-agentx-context-window':'4096','x-agentx-context-source':'host_preference_pin','x-agentx-context-truncation-risk':'false','x-routing-task-type':TASK,'x-routed-host-key':'fixture-cpu','x-routed-host':'http://cpu:11435','x-resolved-model':'qwen2.5:3b','x-routing-source':'configured_host','x-agentx-context-truncated':'false','x-agentx-context-condensed':'false'};
+const cfg = () => ({status:'success',data:{backgroundLookupGuardVersion:1,taskModels:{[TASK]:{host:'fixture-cpu',model:'fixture-model'},daily_operator:{host:'primary',model:'big'}},hosts:{'fixture-cpu':'http://cpu:11435',primary:'http://gpu:11434'}}});
+const headers = {'x-agentx-background-lookup-guard':'1','x-agentx-context-window':'4096','x-agentx-context-source':'host_preference_pin','x-agentx-context-truncation-risk':'false','x-routing-task-type':TASK,'x-routed-host-key':'fixture-cpu','x-routed-host':'http://cpu:11435','x-resolved-model':'fixture-model','x-routing-source':'configured_host','x-agentx-context-truncated':'false','x-agentx-context-condensed':'false'};
 function fixture({config=cfg(), result={done:true,done_reason:'stop',response:JSON.stringify(good)}, overrideHeaders={}, status=200, networkError=false}={}) {
   const calls=[];
   const fetchImpl=async (url, options) => {
@@ -14,11 +14,11 @@ function fixture({config=cfg(), result={done:true,done_reason:'stop',response:JS
     if(networkError) throw new Error('lost reply');
     return Response.json(result,{status,headers:{...headers,...overrideHeaders}});
   };
-  return {calls,run:(p=packet,opts={})=>lookup(p,{core:'https://core.test',expectedHost:'fixture-cpu',expectedModel:'qwen2.5:3b',expectedContext:4096,parentId:'parent-1',fetchImpl,...opts})};
+  return {calls,run:(p=packet,opts={})=>lookup(p,{core:'https://core.test',expectedHost:'fixture-cpu',expectedModel:'fixture-model',expectedContext:4096,parentId:'parent-1',fetchImpl,...opts})};
 }
 test('calls exact route once without model/host override; records identity and verbatim quote',async()=>{
   const f=fixture(), r=await f.run(); const b=JSON.parse(f.calls[1].options.body);
-  assert.equal(f.calls.length,2); assert.equal(b.taskType,TASK); assert.deepEqual(b.backgroundLookupExpectation,{version:1,hostKey:'fixture-cpu',hostUrl:'http://cpu:11435',model:'qwen2.5:3b',contextSize:4096}); assert.equal(b.host,undefined); assert.equal(b.model,undefined); assert.equal(b.tools,undefined); assert.equal(b.allowCrossModelFallback,false); assert.equal(b.telemetry.correlationId,r.receipt.requestId); assert.equal(b.telemetry.workItemId,'parent-1'); assert.equal(r.receipt.overlapVerified,false); assert.deepEqual(r.evidence,good.evidence);
+  assert.equal(f.calls.length,2); assert.equal(b.taskType,TASK); assert.deepEqual(b.backgroundLookupExpectation,{version:1,hostKey:'fixture-cpu',hostUrl:'http://cpu:11435',model:'fixture-model',contextSize:4096}); assert.equal(b.host,undefined); assert.equal(b.model,undefined); assert.equal(b.tools,undefined); assert.equal(b.allowCrossModelFallback,false); assert.equal(b.telemetry.correlationId,r.receipt.requestId); assert.equal(b.telemetry.workItemId,'parent-1'); assert.equal(r.receipt.overlapVerified,false); assert.deepEqual(r.evidence,good.evidence);
 });
 test('rejects wrong default or same parent host before dispatch',async()=>{ for(const alter of [c=>c.data.taskModels[TASK].host='primary',c=>c.data.taskModels.daily_operator.host='fixture-cpu',c=>c.data.hosts.primary='http://cpu:11435',c=>delete c.data.taskModels[TASK],c=>c.data.taskModels[TASK].model='wrong']){ const c=cfg();alter(c);const f=fixture({config:c});await assert.rejects(f.run(),/ROUTE_NOT_ISOLATED/);assert.equal(f.calls.length,1); }});
 test('rejects unexpected actual host, model, route, degradation or truncated context',async()=>{for(const h of [{'x-routed-host-key':'primary'},{'x-routed-host':'http://gpu:11434'},{'x-resolved-model':'other'},{'x-routing-task-type':'daily_operator'},{'x-routing-source':'fallback'},{'x-agentx-degraded':'true'},{'x-agentx-context-truncated':'true'},{'x-agentx-context-condensed':'true'}]){const f=fixture({overrideHeaders:h});await assert.rejects(f.run(),/UNEXPECTED_EXECUTION_ROUTE_OR_CONTEXT/);assert.equal(f.calls.length,2);}});

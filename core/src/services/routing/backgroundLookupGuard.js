@@ -43,8 +43,8 @@ function validateRequest(body) {
   }
   // Disallow bypass through native execution, explicit routing or caller-owned
   // context. In particular, the execution-source wrapper must not run first.
-  if (['execution', 'model', 'host', 'tools', 'messages', 'system'].some(key => own(body, key))
-      || body.stream === true || body.allowCrossModelFallback === true
+  if (['execution', 'model', 'host', 'tools', 'messages', 'system', 'thinkingMode', 'thinking_mode'].some(key => own(body, key))
+      || (own(body, 'think') && body.think !== false) || body.stream === true || body.allowCrossModelFallback === true
       || (plain(body.options) && Object.keys(body.options).some(key => !['temperature', 'num_predict'].includes(key)))
       || own(body, 'keep_alive') || own(body, 'keepAlive')) {
     return reject(400, 'BACKGROUND_LOOKUP_OVERRIDE_FORBIDDEN', 'Background lookup requires a non-streamed, tool-free, task-only inference with no runtime overrides.');

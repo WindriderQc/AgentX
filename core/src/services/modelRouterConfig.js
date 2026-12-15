@@ -545,12 +545,8 @@ async function buildRouterConfigPayload(options = {}) {
         explainerSteps: ROUTING_EXPLAINER_STEPS,
         // taskTypes: the lanes a classified turn can land on.
         classification: { ...classification, taskTypes: Object.keys(CLASSIFIABLE_TASKS) },
-        defaults: {
-            taskModels: getDefaultTaskModels()
-        },
-        overrides: {
-            taskModels: getTaskModelOverrides()
-        },
+        defaults: { taskModels: getDefaultTaskModels() },
+        overrides: { taskModels: getTaskModelOverrides() },
         taskConfigState: getTaskModelConfigState(),
         availableModels: await getAvailableRoutingModels(),
         ...await topologyPayload()

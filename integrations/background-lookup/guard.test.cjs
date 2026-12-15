@@ -2,8 +2,8 @@
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const guard = require('../../core/src/services/routing/backgroundLookupGuard');
-const body = () => ({taskType: guard.TASK, backgroundLookupExpectation: {version:1,hostKey:'cpu',hostUrl:'http://cpu:11435',model:'qwen2.5:3b',contextSize:4096}, prompt:'extract facts', options:{num_predict:256,temperature:0}, stream:false,allowCrossModelFallback:false});
-const target = () => ({model:'qwen2.5:3b',target:'http://cpu:11435',routedHostKey:'cpu',routingSource:'configured_host',lane:{route:true,admit:true}});
+const body = () => ({taskType: guard.TASK, backgroundLookupExpectation: {version:1,hostKey:'cpu',hostUrl:'http://cpu:11435',model:'fixture-model',contextSize:4096}, prompt:'extract facts', options:{num_predict:256,temperature:0}, stream:false,allowCrossModelFallback:false});
+const target = () => ({model:'fixture-model',target:'http://cpu:11435',routedHostKey:'cpu',routingSource:'configured_host',lane:{route:true,admit:true}});
 const runtime = () => ({options:{num_ctx:4096,num_predict:256,num_thread:4},numCtxSource:'host_preference_pin',inferenceContract:{contextBudget:{windowTokens:4096,input:{fits:true,validatedFits:null},output:{reservedTokens:256},transformations:{truncation:{applied:false},condensation:{applied:false},upstreamTruncationRisk:false}}}});
 
 test('ordinary task unaffected; guard cannot be silently ignored on wrong task',()=>{const b={taskType:'daily_operator'};assert.equal(guard.validateRequest(b),null);assert.equal(guard.checkTarget(b,{}),null);assert.equal(guard.checkRuntime(b,{}),null);assert.equal(guard.validateRequest({...b,backgroundLookupExpectation:body().backgroundLookupExpectation}).code,'BACKGROUND_LOOKUP_WRONG_TASK');});

@@ -961,7 +961,8 @@ describe('guarded subagent_background_lookup', () => {
     expect(upstream()).toHaveLength(0);
   });
   test.each([{ execution: { source: 'openclaw', mode: 'agent', agentId: 'main' } },
-    { model: 'other-model' }, { host: 'primary' }, { allowCrossModelFallback: true }])
+    { model: 'other-model' }, { host: 'primary' }, { allowCrossModelFallback: true },
+    { think: true }, { thinkingMode: 'high' }, { thinking_mode: 'high' }])
   ('refuses an explicit override before dispatch: %j', async extra => {
     const result = await send({ ...input(), ...extra }).expect(400);
     expect(result.body.code).toBe('BACKGROUND_LOOKUP_OVERRIDE_FORBIDDEN');
@@ -999,6 +1000,30 @@ describe('guarded subagent_background_lookup', () => {
     expect(url).toBe(`${hostUrl}/api/generate`);
     expect(JSON.parse(opts.body).options).toMatchObject({ num_ctx: 4096, num_predict: 64 });
     expect(fallbackAfterRefusal).not.toHaveBeenCalled();
+  });
+  test('the bounded pilot can consume the normalized HTTP reply and actual routing headers', async () => {
+    const { lookup } = require('../../../integrations/background-lookup/lookup.cjs');
+    const config = { status: 'success', data: { backgroundLookupGuardVersion: 1,
+      hosts: { primary: hostUrl, other: 'http://other:11434' },
+      taskModels: { [taskType]: { host: 'primary', model }, daily_operator: { host: 'other' } } } };
+    const response = JSON.stringify({ evidence: [{ sourceId: 'one', quote: 'found' }] });
+    fetch.mockImplementation(async url => url.endsWith('/api/show') ? { ok: false, status: 404 } : {
+      ok: true, status: 200, headers: { get: () => 'application/json' },
+      json: async () => ({ model, response, done: true }),
+      text: async () => JSON.stringify({ model, response, done: true }),
+    });
+    const fetchImpl = async (url, opts) => {
+      if (url.endsWith('/api/router/config')) return Response.json(config);
+      expect(url).toBe('http://core/api/inference/generate');
+      const res = await send(JSON.parse(opts.body));
+      return Response.json(res.body, { status: res.status, headers: res.headers });
+    };
+    const result = await lookup({ question: 'Which word?', sources: [{ id: 'one', text: 'found it' }] }, {
+      core: 'http://core', expectedHost: 'primary', expectedModel: model, expectedContext: 4096,
+      parentId: 'parent', fetchImpl,
+    });
+    expect(result.evidence).toEqual([{ sourceId: 'one', quote: 'found' }]);
+    expect(upstream()).toHaveLength(1);
   });
   test('native admission refusal never invokes the task fallback ladder', async () => {
     const { beginInferenceAdmission } = require('../../src/services/inferenceAdmissionService');

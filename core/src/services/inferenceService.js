@@ -6,7 +6,7 @@ const { buildRequestSummary, summarizeRecommendation, buildRoutingDifference } =
 const { ensureTaskModelOverridesLoaded, getAdvisoryModelForTask, getModelForTask } = require('./modelRouterConfig');
 const { getTargetForModel, resolveHostKey } = require('./modelRouter');
 const { emit: emitBuddyEvent } = require('./buddyEvents');
-const { getModelReadiness } = require('./modelReadinessService');
+const { qualifyRoutedArtifact } = require('./routing/qualifyRoutedArtifact');
 const { scheduleShadowEvaluation } = require('./routing/shadowEvaluation');
 const { DECISION_MODES, REJECTION_REASONS, ROUTE_OUTCOME_CODES, ROUTE_OUTCOME_STAGES, fingerprintRuntimeOptions } = require('./routing/routeDecision');
 const { tryDegradedResponse } = require('./routing/degradedRetryResponse');
@@ -311,58 +311,12 @@ async function executeInferenceOnce(body = {}, {
         })));
     }
 
-    // Exact-artifact invariant: never rewrite the caller-selected model tag.
-    if (body.useAdapted === true) {
-        return rejectRoute({
-            status: 400,
-            outcomeStage: ROUTE_OUTCOME_STAGES.POLICY,
-            outcomeCode: ROUTE_OUTCOME_CODES.ADAPTED_MODEL_RETIRED,
-            rejections: [{
-                model,
-                host: routedHostKey || resolveHostKey(target),
-                hostUrl: target,
-                reason: REJECTION_REASONS.POLICY_EXCLUDED,
-            }],
-            payload: {
-                status: 'error',
-                code: 'ADAPTED_MODEL_RESOLUTION_RETIRED',
-                message: 'useAdapted is retired; request the exact installed model tag explicitly'
-            },
-        });
-    }
-    const artifactResolution = {
-        source: 'exact_artifact',
-        requested: model,
-        resolved: model,
-        rewritten: false
-    };
-    routingTrace.artifactResolution = artifactResolution;
-
-    if (lane.route && requireProfiledModels()) {
-        const readinessState = await getModelReadiness(model, target);
-        if (readinessState.readiness?.isReady !== true) {
-            return rejectRoute({
-                status: 409,
-                outcomeStage: ROUTE_OUTCOME_STAGES.QUALIFICATION,
-                outcomeCode: ROUTE_OUTCOME_CODES.MODEL_PROFILE_REQUIRED,
-                rejections: [{
-                    model,
-                    host: routedHostKey || resolveHostKey(target),
-                    hostUrl: target,
-                    reason: REJECTION_REASONS.CAPABILITY_UNQUALIFIED,
-                }],
-                payload: {
-                    status: 'error',
-                    message: `Model "${model}" is not profiled on the selected host. Enable profiling first or disable REQUIRE_PROFILED_MODELS.`,
-                    data: {
-                        model,
-                        host: target,
-                        readiness: readinessState.readiness
-                    }
-                },
-            });
-        }
-    }
+    const refusal = await qualifyRoutedArtifact({
+        useAdapted: body.useAdapted, model, target, routedHostKey, routingTrace,
+        requireProfile: lane.route && requireProfiledModels(),
+    });
+    if (refusal) return rejectRoute(refusal);
+    const { artifactResolution } = routingTrace;
 
     const runtime = await prepareInferenceRuntime({
         model, host: target, prompt, messages, system, tools: requestedTools, options, keepAlive,
