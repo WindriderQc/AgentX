@@ -132,15 +132,17 @@ function score(row, mode) {
         const note = row ? esc(status(row)) : 'No result for this mode in the selected series';
         const { state, count } = observation(entry);
         return `<div class="lb-missing" title="${note}">${label}<span><strong>—</strong> ${state}</span>
-            ${count ? `<span class="lb-attempts">${count}</span>` : ''}</div>`;
+            ${count && !row.selection?.focused ? `<span class="lb-attempts">${count}</span>` : ''}</div>`;
     }
     const view = row.selection;
     const position = view?.position ? `<span class="lb-position" title="Descriptive position among complete entries in this mode">#${view.position}</span>` : '';
+    const caution = view?.covered && !view.complete
+        ? `<small class="lb-tie" title="Mean percentage of questions covered across the selected levels. Each level counts equally.">Partial · ${(100 * view.coverage).toFixed(1)}% by level</small>` : '';
     if (view?.focused) {
         const labelText = view.covered ? 'Mean grade per question in this selection' : 'No scored questions in this selection';
         return `${label}<div class="lb-measure" title="${labelText}">
             <div class="lb-grade">${position}<strong>${Number.isFinite(view.score) ? view.score.toFixed(2) : '—'}</strong></div>
-            ${view.total ? catalogProgressHtml({ catalogProgress: { ...view, missing: view.total - view.covered } },
+            ${caution}${view.total ? catalogProgressHtml({ catalogProgress: { ...view, missing: view.total - view.covered } },
                 { compact: true, focused: true }) : '<small class="lb-count">No questions</small>'}
         </div>`;
     }
@@ -149,7 +151,6 @@ function score(row, mode) {
     const time = Number.isFinite(entry.avgLatency)
         ? `<span class="lb-latency">${metric(entry.avgLatency / 1000, 's')} · </span>` : '';
     const progress = entry.catalogProgress ? catalogProgressHtml(entry, { compact: true }) : '';
-    const caution = view && !view.complete ? '<small class="lb-tie">Partial</small>' : '';
     return `${label}<div class="lb-measure" title="${esc(dateLabel(entry.latestTimestamp) + ' · ' + status(row))}">
         <div class="lb-grade">${position}<strong>${entry.score.toFixed(2)}</strong>${margin ? `<span>±${margin}</span>` : ''}</div>
         <span class="lb-speed" title="Mean latency and total output tokens per second on scored answers">${time}${speed}</span>

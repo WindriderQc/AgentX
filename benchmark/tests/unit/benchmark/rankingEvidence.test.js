@@ -94,3 +94,19 @@ test('one configuration, ungraded observations and cross-cohort answers cannot c
     bad.set('a', { ...bad.get('a'), level: 3 });
     expect(rankingBreakdown(catalog, bad)).toBeNull();
 });
+
+test('partial rows explain their ordering and filtered rows never report attempts from the whole series', () => {
+    const { score } = loadBrowserModule('leaderboard-v2/tested-models.js', 'score',
+        { ...text, catalogProgressHtml: () => '' });
+    const [row] = comparisonRows([
+        { reasoningMode: 'off', groups: [group('A', 'off', 7, 'abc')] },
+        { reasoningMode: 'on', groups: [group('A', 'on', null, '', { attempts: { attempts: 11, evaluated: 11 } })] }
+    ]);
+    rankModels([row], {});
+    expect(score(row.modes.off, 'off')).toContain('Partial · 50.0% by level');
+    expect(score(row.modes.on, 'on')).toContain('11/11 graded');
+    rankModels([row], { level: '1' });
+    expect(score(row.modes.off, 'off')).not.toContain('Partial');
+    expect(score(row.modes.on, 'on')).toContain('Unranked');
+    expect(score(row.modes.on, 'on')).not.toContain('11/11 graded');
+});
