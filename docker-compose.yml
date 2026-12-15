@@ -11,6 +11,11 @@ services:
     logging: *default-logging
     image: mongo:7.0.34@sha256:c1a84ab5d0c17deed1e0dba1d24bd7c76e5c7b281145fe536911939b1551754c
     restart: unless-stopped
+    # Avoid WiredTiger exhausting inherited file limits during index creation.
+    ulimits:
+      nofile:
+        soft: 64000
+        hard: 64000
     volumes:
       - mongo_data:/data/db
     healthcheck:
