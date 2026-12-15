@@ -251,6 +251,7 @@ async function execute(op, config, client) {
 }
 async function runOperation(op, config, client, previewSignal) {
   const start = Date.now();
+  const waitMs = start - op.createdAt?.getTime?.();
   let reservation, terminal = true, output, artifact, generationError, resources;
   const phases = [], enter = name => phases.push([name, Date.now()]);
   const cancelled = async () => (await ImageOperation.findById(op._id).select('cancelRequested').lean())?.cancelRequested === true;
@@ -312,7 +313,8 @@ async function runOperation(op, config, client, previewSignal) {
     : output ? 'archive_failed' : generationError?.cancelled ? 'cancelled' : 'failed';
   const end = Date.now();
   await save(op._id, { state, error: generationError?.message || null,
-    timings: { totalMs: end - start, phasesMs: resourceReceipt.phaseDurations(phases, end) }, ...(resources && { resources }) },
+    timings: { ...(Number.isSafeInteger(waitMs) && waitMs >= 0 && { waitMs }),
+      totalMs: end - start, phasesMs: resourceReceipt.phaseDurations(phases, end) }, ...(resources && { resources }) },
     state === 'unknown' ? {} : { workerSlot: 1, references: 1, admission: 1 });
   try {
     await require('../heavyWorkQueueEvidence').reconcile(op.queueRequestId, 'core-images');
