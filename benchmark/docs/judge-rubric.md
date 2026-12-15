@@ -261,7 +261,24 @@ a separate ranking within each protocol. The mode comes from the resolved
 request settings across levels. A reasoning trace alone cannot identify a
 mode. A false flag without a recorded mode can be a schema default and remains
 unknown. Retired prompts keep their own mode, separate from the current
-catalog. The model index shows the most recent scored entry per host and mode.
+catalog.
+
+**Models** shows one row for each model and host. The two columns independently
+select the latest scored series for each setting, even when the score is zero.
+Separate labels preserve mixed or unknown settings. Expand the row for dates,
+category scores, JSON checks, judge caveats and links to the underlying series.
+The **Both modes** filter requires two measured scores. It does not establish
+identical prompts, budgets, sampling or judges. Sorting a column does not
+award ranks across series. The CSV exports the displayed measurements with
+one line per mode. **Test series** keeps complete history and ranks within
+each protocol, including each series' CSV rows.
+
+For an intentional comparison, use the fixed 64 questions with the same
+artifact, host, judge, output budget, context and sampling settings. In
+**Judge & Tests**, choose **Force off control** for one run and **Force on
+A/B** for the other. Check thinking qualification before starting. Complete
+each series independently if the additional coverage is useful. A mixed
+policy can vary by level and cannot substitute for either control.
 
 The quality view compares an eligible entry against its series leader on
 the same prompt fingerprints. Both must have a known, consistent reasoning

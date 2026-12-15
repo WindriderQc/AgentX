@@ -1,7 +1,7 @@
 const { loadBrowserModule, loadLeaderboardTextModules } = require('../../helpers/browserModule');
 
-const { renderTestedModels, testedModelRows } = loadBrowserModule('leaderboard-v2/tested-models.js',
-    'renderTestedModels, testedModelRows', loadLeaderboardTextModules());
+const { renderTestedModels, testedModelRows, comparisonRows, visibleRows, modelExportRows } = loadBrowserModule('leaderboard-v2/tested-models.js',
+    'renderTestedModels, testedModelRows, comparisonRows, visibleRows, modelExportRows', loadLeaderboardTextModules());
 
 const group = (name, host, score, date, extra = {}) => ({
     key: JSON.stringify([date, name, host]), model: name, host, comparable: score !== null,
@@ -73,7 +73,10 @@ test('retains an independent index entry and CSV mode per reasoning setting', ()
     ]);
     const mount = {};
     renderTestedModels(mount, series);
-    expect(mount.innerHTML.match(/<table>/g)).toHaveLength(4);
+    expect(mount.innerHTML.match(/<table>/g)).toHaveLength(1);
+    expect(mount.innerHTML.match(/<tr class="lb-row">/g)).toHaveLength(1);
+    expect(mount.innerHTML).toContain('Mixed 5.20');
+    expect(mount.innerHTML).toContain('Unknown 5.30');
     expect(mount.innerHTML).toContain('Reasoning on');
     expect(mount.innerHTML).toContain('Reasoning off');
     expect(mount.innerHTML).toContain('Mixed reasoning');
@@ -91,4 +94,42 @@ test('requests only the selected reasoning ranking alongside difficulty and avai
     expect(Object.fromEntries(request.searchParams)).toMatchObject({
         reasoningMode: 'on', series: 'all', challengeScope: 'advanced', includeUnavailableModels: '1'
     });
+});
+
+test('columns pair only by model and raw host, independently choosing the latest eligible series', () => {
+    const a = group('A', 'https://one.invalid', 0, '2026-11-26');
+    const b = group('A', 'https://one.invalid', 8, '2026-11-25');
+    const c = group('A', 'https://two.invalid', 7, '2026-12-04');
+    const unscored = group('A', 'https://two.invalid', 0, '2026-12-05', { filtered: true });
+    for (const g of [a, b, c, unscored]) g.hostName = 'Shared label';
+    const data = [
+        { key: 'latest', reasoningMode: 'off', groups: [a, unscored] },
+        { key: 'other', reasoningMode: 'on', groups: [b, c] },
+        { key: 'first', reasoningMode: 'off', groups: [group('A', a.host, 9, '2026-10-01')] }
+    ];
+    const rows = comparisonRows(data);
+    expect(rows).toHaveLength(2);
+    const paired = visibleRows(rows, { both: true });
+    expect(paired).toHaveLength(1);
+    expect(paired[0].modes.off.scored.entry.score).toBe(0);
+    expect(paired[0].modes.on.scored.seriesKey).toBe('other');
+    expect(visibleRows(rows, { sort: 'off', ascending: true }).map(x => x.both)).toEqual([true, false]);
+    expect(visibleRows(rows, { query: 'SHARED a' })).toHaveLength(2);
+    expect(visibleRows(rows, { query: 'missing' })).toHaveLength(0);
+    expect(modelExportRows(paired).map(g => g.headline.score)).toEqual([0, 8]);
+    expect(modelExportRows(paired).every(g => !g.history.length && g.displayedRank == null)).toBe(true);
+    const target = {};
+    renderTestedModels(target, data);
+    expect(target.innerHTML).toContain('<strong>0.00</strong>');
+    expect(target.innerHTML).toContain('Unscored');
+    expect(target.innerHTML).not.toContain('9.00');
+});
+test('an active single-mode filter never creates a misleading empty column or a pooled score', () => {
+    const source = [{ key: 'one', reasoningMode: 'off', groups: [group('Only', 'east', 9, '2026-11-04')] }];
+    const target = {};
+    renderTestedModels(target, source, { mode: 'off' });
+    expect(target.innerHTML).not.toMatch(/Reasoning on|Not tested/);
+    renderTestedModels(target, source);
+    expect(target.innerHTML).toContain('Not tested');
+    expect(target.innerHTML).not.toContain('0.00');
 });

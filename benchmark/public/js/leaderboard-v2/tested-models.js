@@ -1,27 +1,38 @@
-import { evidenceHtml } from './paired-evidence.js';
-// One entry per model, host and reasoning mode. Keep the latest
-// eligible score, including zero, and its own date and protocol.
-import { catalogProgressHtml } from './catalog-completion.js';
+// One model and host per row. The two settings are observations with
+// independent dates, provenance and completion plans, never a merged rank.
+import { esc, reasonLabel, shortCohort } from './verdict.js';
 import { formatDate } from './cohort-history.js';
-import { esc, reasonLabel } from './verdict.js';
+import { catalogProgressHtml } from './catalog-completion.js';
+import { evidenceHtml } from './paired-evidence.js';
+import { buildCsvFromGroups, csvFilename, downloadCsv } from './leaderboard-csv.js';
+import { CATEGORY_KEYS, BENCHMARK_CATEGORY_META } from '../benchmark-categories.js';
+
+const modeNames = { off: 'Reasoning off', on: 'Reasoning on', mixed: 'Mixed reasoning', unknown: 'Unknown reasoning mode' };
+const icon = name => `<i aria-hidden="true" class="fas fa-${name}"></i>`;
+const dateLabel = value => {
+    const text = formatDate(value);
+    return text ? new Date(value).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'No date';
+};
 
 export function testedModelRows(series) {
     const entries = new Map();
     for (const item of series) {
         for (const group of item.groups) {
             const entry = group.headline;
-            const mode = item.reasoningMode || entry.reasoningMode || 'unknown';
-            const pair = JSON.stringify([mode, group.model, group.host]);
+            const setting = item.reasoningMode || entry.reasoningMode;
+            const mode = Object.hasOwn(modeNames, setting) ? setting : 'unknown';
+            const identity = JSON.stringify([group.model, group.host]);
+            const pair = JSON.stringify([mode, identity]);
             let row = entries.get(pair);
             if (!row) {
                 row = {
-                    model: group.model, host: group.hostName || group.host, seriesCount: 0,
-                    mode, modeLabel: item.modeLabel || 'Unknown reasoning mode'
+                    identity, model: group.model, host: group.hostName || group.host, seriesCount: 0,
+                    mode, modeLabel: item.modeLabel || modeNames[mode]
                 };
                 entries.set(pair, row);
             }
             row.seriesCount++;
-            const measured = { entry, seriesKey: item.key, time: Date.parse(entry.latestTimestamp) || 0 };
+            const measured = { entry, group, seriesKey: item.key, time: Date.parse(entry.latestTimestamp) || 0 };
             if (!row.latest || measured.time > row.latest.time) row.latest = measured;
             if (group.comparable && !entry.filtered && Number.isFinite(entry.score)
                 && (!row.scored || measured.time > row.scored.time)) row.scored = measured;
@@ -34,49 +45,231 @@ export function testedModelRows(series) {
         || a.model.localeCompare(b.model) || (a.host || '').localeCompare(b.host || ''));
 }
 
-function testedRow(row) {
-    const { entry, seriesKey } = row.scored || row.latest;
-    const score = row.scored ? entry.score.toFixed(2) : '—';
-    const margin = row.scored && Number.isFinite(entry.confidence) ? ` ±${entry.confidence.toFixed(2)}` : '';
-    const version = entry.verdict?.scorerVersion;
-    const seriesLabel = [formatDate(entry.latestTimestamp), version && `scorer ${version}`].filter(Boolean).join(' · ');
-    const progress = entry.catalogProgress ? catalogProgressHtml(entry) : '';
-    const diagnostics = entry.jsonDiagnostics || entry.pairedComparison || entry.unresolvedPeers
-        ? evidenceHtml(entry, { compact: true }) : '';
-    const evidence = [];
-    if (row.scored) {
-        if (!progress) evidence.push(entry.promptCoverage ? `${entry.promptCoverage.covered} prompts` : `${entry.testCount} scored results`);
-        if (!entry.fullScopeEligible) evidence.push('partial coverage');
-        if (!entry.verdict?.authoritative) {
-            evidence.push('provisional', ...(entry.verdict?.authorityReasons || []).map(reasonLabel));
-        }
-    } else {
-        evidence.push(reasonLabel(entry.filterReason || entry.verdict?.reasons?.[0] || 'no_score'));
+export function comparisonRows(series) {
+    const rows = new Map();
+    for (const mode of testedModelRows(series)) {
+        const { identity, model, host } = mode;
+        if (!rows.has(identity)) rows.set(identity, {
+            identity, model, host, modes: {}, time: 0, count: 0
+        });
+        const row = rows.get(identity);
+        row.modes[mode.mode] = mode;
+        row.time = Math.max(row.time, (mode.scored || mode.latest).time);
+        row.count += mode.seriesCount;
+        row.both = Boolean(row.modes.off?.scored && row.modes.on?.scored);
     }
-    return `<tr><th scope="row">${esc(row.model)}<small>${esc(row.host || 'Unknown host')}${row.latest.entry.host_available === false ? ' · unavailable' : ''}</small></th>
-        <td><strong>${score}</strong>${margin ? `<small>${margin}</small>` : ''}</td>
-        <td><a href="#cb-series-${esc(encodeURIComponent(seriesKey))}">${esc(seriesLabel || 'View series')}</a>
-        <small>${row.seriesCount} series</small></td>
-        <td>${progress}${diagnostics}${esc(evidence.join(' · '))}</td></tr>`;
+    return [...rows.values()];
 }
 
-export function renderTestedModels(container, series) {
-    if (!container) return;
-    const rows = Array.isArray(series) ? testedModelRows(series) : [];
-    container.hidden = rows.length === 0;
-    if (container.hidden) {
-        container.replaceChildren();
-        return;
+export function visibleRows(rows, { query = '', both = false, sort = 'time', ascending = false }) {
+    const terms = query.toLowerCase().trim().split(/\s+/);
+    const value = row => sort === 'time' ? row.time : row.modes[sort]?.scored?.entry.score;
+    return rows.filter(row => {
+        const haystack = (row.model + ' ' + (row.host || '')).toLowerCase();
+        return (!both || row.both) && terms.every(word => haystack.includes(word));
+    }).sort((a, b) => {
+        const left = value(a), right = value(b);
+        if ((left == null) !== (right == null)) return left == null ? 1 : -1;
+        const name = a.model.localeCompare(b.model) || (a.host || '').localeCompare(b.host || '');
+        const byField = sort === 'model' ? name : left - right;
+        return (ascending ? byField : -byField) || b.time - a.time || name;
+    });
+}
+
+function status(row) {
+    const entry = (row.scored || row.latest).entry;
+    if (!row.scored) return reasonLabel(entry.filterReason || entry.verdict?.reasons?.[0] || 'no_score');
+    const notes = [];
+    if (!entry.fullScopeEligible) notes.push('partial coverage');
+    if (!entry.verdict?.authoritative) notes.push('provisional', ...(entry.verdict?.authorityReasons || []).map(reasonLabel));
+    return notes.join(' · ') || 'Validated';
+}
+
+function metric(value, unit, dp = 1) {
+    return Number.isFinite(value) ? `${value.toFixed(dp)} ${unit}` : '—';
+}
+
+function score(row, mode) {
+    const measurement = row && (row.scored || row.latest);
+    const entry = measurement?.entry;
+    const label = `<span class="lb-mode-label">${modeNames[mode]}</span>`;
+    if (!row?.scored) {
+        const note = row ? esc(status(row)) : 'No result for this mode in the selected series';
+        return `<div class="lb-missing" title="${note}">${label}<span><strong>—</strong> ${row ? 'Unscored' : 'Not tested'}</span></div>`;
     }
-    const byMode = new Map();
-    for (const row of rows) {
-        if (!byMode.has(row.mode)) byMode.set(row.mode, []);
-        byMode.get(row.mode).push(row);
-    }
-    container.innerHTML = `<h2>All tested models</h2>
-        <p>Each mode shows the latest scored series per model and host. Scores across different series are for reference.</p>
-        ${[...byMode.values()].map(section => `<h3>${esc(section[0].modeLabel)}</h3>
-        <div class="cb-tested-scroll"><table><thead><tr><th scope="col">Model and host</th>
-        <th scope="col">Score / 10</th><th scope="col">Test series</th><th scope="col">Evidence</th></tr></thead>
-        <tbody>${section.map(testedRow).join('')}</tbody></table></div>`).join('')}`;
+    const margin = Number.isFinite(entry.confidence) ? entry.confidence.toFixed(2) : '';
+    const speed = metric(entry.tokPerSec, 'tok/s');
+    const time = Number.isFinite(entry.avgLatency)
+        ? `<span class="lb-latency">${metric(entry.avgLatency / 1000, 's')} · </span>` : '';
+    const progress = entry.catalogProgress ? catalogProgressHtml(entry, { compact: true }) : '';
+    const tie = entry.pairedComparison?.sameSeries && entry.pairedComparison.unresolved || entry.unresolvedPeers;
+    const caution = tie ? '<small class="lb-tie" title="No clear lead at 95% on matched prompts">Statistical tie</small>' : '';
+    return `${label}<div class="lb-measure" title="${esc(dateLabel(entry.latestTimestamp) + ' · ' + status(row))}">
+        <div class="lb-grade"><strong>${entry.score.toFixed(2)}</strong>${margin ? `<span>±${margin}</span>` : ''}${caution}</div>
+        <span class="lb-speed" title="Mean latency and total output tokens per second on scored answers">${time}${speed}</span>
+        ${progress || `<small class="lb-count">${esc(entry.testCount)} results</small>`}
+    </div>`;
+}
+
+function categoryBars(entry) {
+    const values = CATEGORY_KEYS.filter(k => Number.isFinite(entry.categoryScores?.[k]));
+    if (!values.length) return '';
+    return `<div class="lb-bars">${values.map(k => {
+        const val = entry.categoryScores[k];
+        return `<div><span>${esc(BENCHMARK_CATEGORY_META[k].label)}</span>
+          <meter min="0" max="10" value="${val}" aria-label="${esc(BENCHMARK_CATEGORY_META[k].label)}"></meter>
+          <b>${val.toFixed(2)}</b></div>`;
+    }).join('')}</div>`;
+}
+
+function detail(row, includeCoverage) {
+    const { entry, seriesKey } = row.scored || row.latest;
+    const series = `<a href="#cb-series-${esc(encodeURIComponent(seriesKey))}" data-open-series="${esc(seriesKey)}">View series ${icon('arrow-right')}</a>`;
+    const version = entry.verdict?.scorerVersion;
+    const jsonAndPair = row.scored && (entry.jsonDiagnostics || entry.pairedComparison || entry.unresolvedPeers)
+        ? evidenceHtml(entry, { compact: true }) : '';
+    const measurements = [
+        dateLabel(entry.latestTimestamp), version && 'Scorer ' + version,
+        entry.qualityCohortFingerprint && shortCohort(entry.qualityCohortFingerprint)
+    ].filter(Boolean);
+    return `<section class="lb-evidence lb-${row.mode}">
+        <div class="lb-detail-title"><h3>${esc(row.modeLabel)}</h3>${series}</div>
+        <p>${esc(measurements.join(' · '))}</p>
+        ${row.scored ? `<div class="lb-detail-metrics">
+          <span>Score <b>${entry.score.toFixed(2)}/10</b></span>
+          <span>Speed <b>${metric(entry.tokPerSec, 'tok/s')}</b></span>
+          <span>Mean latency <b>${metric(Number.isFinite(entry.avgLatency) ? entry.avgLatency / 1000 : null, 's', 2)}</b></span>
+        </div>${categoryBars(entry)}` : ''}
+        ${includeCoverage && entry.catalogProgress ? catalogProgressHtml(entry) : ''}
+        ${jsonAndPair}<p class="lb-reason">${esc(status(row))}</p>
+    </section>`;
+}
+
+function modelCell(row, id, open, latest, showAdditional) {
+    const modes = Object.values(row.modes);
+    const additional = modes.filter(r => !['on', 'off'].includes(r.mode) && r.scored);
+    const unavailable = modes.every(m => m.latest.entry.host_available === false);
+    const host = `${icon('server')} ${esc(row.host || 'Unknown host')}${unavailable ? ' · Unavailable' : ''}`;
+    const extra = additional.map(m => `<span class="lb-other" title="${esc(m.modeLabel)}">${m.mode === 'mixed' ? 'Mixed' : 'Unknown'} ${m.scored?.entry.score.toFixed(2) ?? '—'}</span>`).join('');
+    return `<button class="lb-name" type="button" aria-expanded="${open}" aria-controls="${id}">
+      ${icon('chevron-right')}<span><b>${esc(row.model)}</b><span class="lb-host">${host}</span>${showAdditional ? extra : ''}</span>
+      <span class="lb-mobile-date">${esc(latest)}<small>${row.count} series</small></span></button>`;
+}
+
+function tableRow(row, index, modes, open) {
+    const id = 'lb-info-' + index;
+    const details = ['off', 'on', 'mixed', 'unknown'].map(k => row.modes[k]).filter(Boolean);
+    const otherOnly = modes.length === 2 && !row.modes.off && !row.modes.on;
+    const cells = otherOnly
+        ? `<td colspan="2" class="lb-alternate">${details.map(m => `<div class="lb-${m.mode}">${score(m, m.mode)}</div>`).join('')}</td>`
+        : modes.map(mode => `<td class="lb-${mode}">${score(row.modes[mode], mode)}</td>`).join('');
+    const latest = row.time ? dateLabel(new Date(row.time)) : 'No date';
+    return `<tbody data-model-index="${index}">
+        <tr class="lb-row"><th scope="row">${modelCell(row, id, open, latest, !otherOnly && modes.length > 1)}</th>${cells}
+        <td class="lb-last">${esc(latest)}<small>${row.count} series</small></td></tr>
+        <tr class="lb-expand" id="${id}"${open ? '' : ' hidden'}><td colspan="${modes.length + 2}">
+          <div class="lb-info">${details.map(m => detail(m, !otherOnly && !modes.includes(m.mode))).join('')}</div>
+        </td></tr>
+    </tbody>`;
+}
+
+function column(key, label, glyph, state) {
+    const active = state.sort === key;
+    const direction = state.ascending ? 'ascending' : 'descending';
+    return `<th scope="col" class="lb-${key}"${active ? ` aria-sort="${direction}"` : ''}><button type="button" data-lb-sort="${key}">
+        ${glyph ? icon(glyph) : ''}${label}${icon(active ? (state.ascending ? 'arrow-up' : 'arrow-down') : 'sort')}</button></th>`;
+}
+
+// The index exports just the displayed measurements, with the provenance
+// of each mode on a separate line. Ranks belong to the detailed series view.
+export function modelExportRows(rows) {
+    return rows.flatMap(row => ['off', 'on', 'mixed', 'unknown'].flatMap(k => {
+        const item = row.modes[k];
+        if (!item) return [];
+        const { group } = item.scored || item.latest;
+        return [{ ...group, withinSeries: true, displayedRank: null, rankScope: '', history: [] }];
+    }));
+}
+
+export function renderTestedModels(container, series, options = {}) {
+    const rows = comparisonRows(series);
+    const state = options.state || { sort: 'time', ascending: false, query: '', both: false };
+    const single = options.mode && options.mode !== 'all' && Object.hasOwn(modeNames, options.mode);
+    const modes = single ? [options.mode] : ['off', 'on'];
+    const paired = rows.filter(r => r.both).length;
+    const open = state.open || (state.open = new Set());
+    container.hidden = false;
+    const draw = () => {
+        const selected = visibleRows(rows, state);
+        const headers = modes.map(k => column(k, modeNames[k], { off: 'bolt', on: 'brain' }[k], state)).join('');
+        const summary = options.controls?.querySelector('[data-lb-count]');
+        if (summary) summary.textContent = selected.length === rows.length
+            ? `${rows.length} ${rows.length === 1 ? 'entry' : 'entries'}`
+            : `${selected.length} of ${rows.length}`;
+        const tools = options.controls?.querySelector('[data-lb-export]');
+        if (tools) tools.disabled = !selected.length;
+        container.innerHTML = selected.length ? `<table>
+            <caption class="lb-sr">Most recent eligible scores out of ten for each model, host and reasoning setting</caption>
+            <thead><tr>${column('model', 'Model &amp; host', null, state)}${headers}${column('time', 'Last tested', null, state)}</tr></thead>
+            ${selected.map((r, i) => tableRow(r, i, modes, open.has(r.identity))).join('')}
+          </table>` : `<div class="lb-empty">No matching results. ${rows.length ? 'Clear the search or change the mode selection.' : 'Try different filters.'}</div>`;
+    };
+    draw();
+    if (!options.controls) return;
+    const controls = options.controls;
+    const mobileSort = controls.querySelector('[data-lb-mobile-sort]');
+    mobileSort.innerHTML = ['time', ...modes, 'model'].flatMap(k => {
+        const label = k === 'time' ? 'Last tested' : k === 'model' ? 'Model' : modeNames[k];
+        return [false, true].map(asc => `<option value="${k}-${Number(asc)}">${label} ${asc ? '↑' : '↓'}</option>`);
+    }).join('');
+    const syncSort = () => { mobileSort.value = state.sort + '-' + Number(state.ascending); };
+    syncSort();
+    mobileSort.addEventListener('change', () => {
+        const [key, asc] = mobileSort.value.split('-');
+        state.sort = key;
+        state.ascending = asc === '1';
+        draw();
+    });
+    const search = controls.querySelector('[data-lb-search]');
+    search.value = state.query;
+    search.addEventListener('input', () => { state.query = search.value; draw(); });
+    const both = controls.querySelector('[data-lb-both]');
+    both.hidden = modes.length !== 2;
+    both.setAttribute('aria-pressed', String(state.both));
+    both.querySelector('span').textContent = paired;
+    both.addEventListener('click', () => {
+        state.both = !state.both;
+        both.setAttribute('aria-pressed', String(state.both));
+        draw();
+    });
+    controls.querySelector('[data-lb-export]').addEventListener('click', () => {
+        downloadCsv(buildCsvFromGroups(modelExportRows(visibleRows(rows, state))), csvFilename());
+    });
+    container.addEventListener('click', event => {
+        const link = event.target.closest('[data-open-series]');
+        if (link) {
+            event.preventDefault();
+            options.openSeries(link.dataset.openSeries);
+            return;
+        }
+        const sort = event.target.closest('[data-lb-sort]');
+        if (sort) {
+            const field = sort.dataset.lbSort;
+            state.ascending = state.sort === field ? !state.ascending : field === 'model';
+            state.sort = field;
+            syncSort();
+            draw();
+            container.querySelector(`[data-lb-sort="${field}"]`)?.focus({ preventScroll: true });
+            return;
+        }
+        const tr = event.target.closest('.lb-row');
+        if (!tr || event.target.closest('[data-completion]') || window.getSelection()?.toString()) return;
+        const button = tr.querySelector('.lb-name');
+        const row = visibleRows(rows, state)[Number(tr.parentElement.dataset.modelIndex)];
+        const expanded = !open.has(row.identity);
+        if (expanded) open.add(row.identity);
+        else open.delete(row.identity);
+        button.setAttribute('aria-expanded', String(expanded));
+        tr.nextElementSibling.hidden = !expanded;
+    });
 }

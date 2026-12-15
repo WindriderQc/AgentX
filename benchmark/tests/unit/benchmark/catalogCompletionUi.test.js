@@ -33,7 +33,7 @@ test('the index and ranked rows use their own series, not peer coverage, attempt
     const series = [build('first-series', 64, '2026-12-10'), build('older', 165, '2026-12-01')];
     const target = { dataset: {}, querySelector: () => null };
     index.renderTestedModels(target, series);
-    expect(target.innerHTML).toContain('64/165 prompts');
+    expect(target.innerHTML).toContain('64/165<span class="lb-sr"> prompts</span>');
     expect(target.innerHTML).not.toMatch(/19\/19|165\/165|248\/165|older/);
     expect(target.innerHTML).toContain('Complete 101 missing');
     expect(target.innerHTML).toContain('&amp; more');
@@ -48,7 +48,7 @@ test('the index and ranked rows use their own series, not peer coverage, attempt
     expect(older).toContain('Catalog complete');
     expect(older).not.toContain('data-completion');
     index.renderTestedModels(target, series.slice(1));
-    expect(target.innerHTML).toContain('165/165 prompts');
+    expect(target.innerHTML).toContain('165/165<span class="lb-sr"> prompts</span>');
     expect(target.innerHTML).not.toContain('data-completion');
 });
 
@@ -137,4 +137,25 @@ test('a stale preview is read-only and escaped, and a lost launch reply never su
     ui.field('[data-dismiss]').events.click();
     await ui.open();
     expect(apiFetch).toHaveBeenCalledTimes(3);
+});
+
+test('the two progress actions preview their own exact model, host and cohort', () => {
+    const groups = ['off', 'on'].map((mode, i) => {
+        const data = structuredClone(fixture.generalistRes.data);
+        const row = data.groups[0];
+        Object.assign(row.headline, {
+            reasoningMode: mode, qualityCohortFingerprint: 'cohort-' + mode, catalogProgress: {
+                ...counts, covered: 64 + i, missing: 101 - i
+            }
+        });
+        return { key: mode, reasoningMode: mode, groups: view.groupsFromResponse({ groups: [row] }) };
+    });
+    const mount = {};
+    index.renderTestedModels(mount, groups);
+    const actions = [...mount.innerHTML.matchAll(/data-completion="([^"]+)"/g)].map(m => JSON.parse(m[1].replaceAll('&quot;', '"')));
+    expect(actions).toEqual(groups.map(s => ({
+        model: s.groups[0].model, host: s.groups[0].host, cohort: 'cohort-' + s.key
+    })));
+    expect(mount.innerHTML).toContain('Finish 101');
+    expect(mount.innerHTML).toContain('Finish 100');
 });

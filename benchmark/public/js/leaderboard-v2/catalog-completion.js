@@ -9,20 +9,23 @@ function validCounts(progress) {
         && progress.missing === progress.total - progress.covered;
 }
 
-export function catalogProgressHtml(entry) {
+export function catalogProgressHtml(entry, { compact = false } = {}) {
     const progress = entry.catalogProgress;
     if (!validCounts(progress)) return '';
     const { covered, total, missing, canComplete } = progress;
     const { model, host, qualityCohortFingerprint: cohort } = entry;
     const label = 'Distinct general prompts with valid scores in this series, across all levels';
     const unit = missing === 1 ? 'prompt' : 'prompts';
+    const full = `Complete ${missing} missing ${unit}`;
+    const mode = { on: 'reasoning on', off: 'reasoning off' }[entry.reasoningMode];
     const action = missing && canComplete === true && cohort && model && host
         ? `<button type="button" class="cb-complete" aria-haspopup="dialog"
-            data-completion="${esc(JSON.stringify({ model, host, cohort }))}"
-            aria-label="Complete ${missing} missing ${unit} for ${esc(model)} on ${esc(entry.hostName || host)} in series ${esc(shortCohort(cohort))}">Complete ${missing} missing ${unit}</button>`
-        : `<span>${missing ? missing + ' missing · Cannot resume this series' : 'Catalog complete'}</span>`;
+            data-completion="${esc(JSON.stringify({ model, host, cohort }))}" title="${full}"
+            data-reasoning="${mode || ''}"
+            aria-label="Complete ${missing} missing ${unit} for ${esc(model)} on ${esc(entry.hostName || host)} in series ${esc(shortCohort(cohort))}${mode ? ', ' + mode : ''}">${compact ? `Finish ${missing}` : full}</button>`
+        : compact ? '' : `<span>${missing ? missing + ' missing · Cannot resume this series' : 'Catalog complete'}</span>`;
     return `<div class="cb-catalog">
-        <span title="${label}">${covered}/${total} prompts</span>
+        <span title="${label}">${covered}/${total}${compact ? '<span class="lb-sr"> prompts</span>' : ' prompts'}</span>
         <progress max="${total}" value="${covered}" aria-label="${label}"></progress>
         ${action}</div>`;
 }
@@ -46,12 +49,12 @@ function confirmationHtml(plan) {
         <p>This starts a live batch using the model and judge hosts. Only the ${plan.missing} missing ${plan.missing === 1 ? 'prompt' : 'prompts'} will run, once each. Valid answers will be reused.</p>`;
 }
 
-function planDialog(source) {
+function planDialog(source, mode) {
     const dialog = document.createElement('dialog');
     dialog.className = 'cb-completion-dialog';
     dialog.setAttribute('aria-labelledby', 'cb-completion-title');
     dialog.innerHTML = `<h2 id="cb-completion-title">Complete benchmark</h2>
-        <p><strong>${esc(source.model)}</strong><br>${esc(source.host)} · Series ${esc(shortCohort(source.cohort))}</p>
+        <p><strong>${esc(source.model)}</strong>${mode ? ' · ' + esc(mode) : ''}<br>${esc(source.host)} · Series ${esc(shortCohort(source.cohort))}</p>
         <div role="status" aria-live="polite">Checking for missing prompts…</div>
         <footer>
             <button type="button" data-dismiss autofocus>Cancel</button>
@@ -78,7 +81,7 @@ export function wireCatalogCompletion(main) {
         if (!button || pending || current?.open || !main.contains(button)) return;
         const key = button.dataset.completion;
         const source = JSON.parse(key);
-        const dialog = planDialog(source);
+        const dialog = planDialog(source, button.dataset.reasoning);
         current = dialog;
         const status = dialog.querySelector('[role="status"]');
         const dismiss = dialog.querySelector('[data-dismiss]');
