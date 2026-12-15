@@ -444,7 +444,41 @@ describe('hostPreferenceService', () => {
       }
     });
 
-    it('uses the embeddings endpoint for embedding-only warmup', async () => {
+    it('loads a generative image restore target without decoding a token, preserving the exact pin options', async () => {
+      const call = jest.spyOn(global, 'fetch').mockResolvedValue({
+        ok: true, text: async () => JSON.stringify({ done: true, done_reason: 'load', response: '' })
+      });
+      try {
+        await expect(service.warmDefaultModel('http://warm-host:11434', 'test-model', {
+          loadOnly: true, keepAlive: 80, contextSize: 65536, numThread: 8, draftNumPredict: 3
+        })).resolves.toMatchObject({ status: 'ok' });
+        expect(call).toHaveBeenCalledTimes(1);
+        const [url, options] = call.mock.calls[0];
+        expect(url).toBe('http://warm-host:11434/api/generate');
+        expect(JSON.parse(options.body)).toEqual({
+          model: 'test-model', prompt: '', stream: false, truncate: false, shift: false, keep_alive: 80,
+          options: { num_predict: 1, num_ctx: 65536, num_thread: 8, draft_num_predict: 3 }
+        });
+      } finally { call.mockRestore(); }
+    });
+
+    it.each([
+      { done: false, done_reason: 'load' },
+      { done: true },
+      { done: true, done_reason: 'stop' },
+      { done: true, done_reason: 'load', response: 'unexpected generation' },
+      { done: true, done_reason: 'load', error: { code: 'failed' } },
+      { done: true, done_reason: 'load', error: 'failed' }
+    ])('refuses an unconfirmed load receipt without a second request: %j', async receipt => {
+      const call = jest.spyOn(global, 'fetch').mockResolvedValue({ ok: true, text: async () => JSON.stringify(receipt) });
+      try {
+        await expect(service.warmDefaultModel('http://warm-host:11434', 'test-model', { loadOnly: true }))
+          .resolves.toMatchObject({ status: 'error' });
+        expect(call).toHaveBeenCalledTimes(1);
+      } finally { call.mockRestore(); }
+    });
+
+    it.each([undefined, true])('uses the embeddings endpoint for embedding-only warmup (loadOnly=%s)', async loadOnly => {
       const originalFetch = global.fetch;
       global.fetch = jest.fn(async () => ({
         ok: true,
@@ -453,7 +487,7 @@ describe('hostPreferenceService', () => {
 
       try {
         const result = await service.warmDefaultModel('http://warm-host:11434', 'nomic-embed-text:v1.5', {
-          keepAlive: -1
+          keepAlive: -1, loadOnly
         });
 
         expect(result.status).toBe('ok');
