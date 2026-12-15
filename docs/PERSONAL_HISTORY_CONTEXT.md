@@ -258,6 +258,21 @@ failure is logged and never affects the owner's action.
 
 ## Links in the private recall
 
+The owner MCP tool `mail_recall` and the Nestor HTTP route report
+`mailCoverage.latestIndexedMailOccurredAt`, the newest event date among the
+owner's indexed mail bodies. This date is independent of the query and the
+indexing time. Gaps are possible even with a recent date.
+`mailCoverage.horizonStatus` is `available`, `no_dated_mail` if there are no
+dated indexed messages, or `unavailable` if the metadata read failed. The latter
+two states return a null date and preserve the ranked search results.
+A semantic service outage fails the request with
+`OWNER_RECALL_SEARCH_UNAVAILABLE` (HTTP 503 or MCP `isError`).
+
+For a recent subject, explicitly call `mail_journal` with
+`{"action":"search","query":"subject words"}` to search dated digests.
+`mailCoverage.journalKeywordSearch` describes this separate step. Recall never
+starts it automatically. Consult the Secretary for an exact message or live Gmail.
+
 Each owner-private recall result (`mail_recall` on the owner MCP bus and
 `POST /api/consumers/nestor/v1/memory/recall`) carries `links`: records in other
 Core stores that share an identical identifier. A mail or file hit links by its
