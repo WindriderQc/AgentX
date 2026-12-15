@@ -53,9 +53,10 @@ function mount(app) {
     footerJs: '<script src="/js/image-starters.js" defer></script><script src="/js/image-brief-constraints.js" defer></script><script src="/js/image-brief-constraints-ui.js" defer></script><script src="/js/image-text-policy.js" defer></script><script src="/js/image-text-policy-ui.js" defer></script><script src="/js/image-reference-selection.js" defer></script><script src="/js/image-expert.js" defer></script><script src="/js/image-text-project.js" defer></script><script src="/js/image-text-editor.js" defer></script><script src="/js/image-compare.js" defer></script><script src="/js/image-protected-composition.js" defer></script><script src="/js/image-layout-guide.js" defer></script><script src="/js/local-images.js" defer></script>'
   }));
   app.get('/images/guide', (_req, res) => res.render('layouts/main', {
+    guideFrench: _req.query?.lang === 'fr' || (_req.query?.lang !== 'en' && _req.acceptsLanguages?.('en', 'fr') === 'fr'),
     pageView: '../pages/images-guide', title: 'AgentX · Images · How it works', service: 'core', activePage: 'images', showNav: true,
     headCss: '<link rel="stylesheet" href="/styles.css"><link rel="stylesheet" href="/css/local-images.css"><link rel="stylesheet" href="/css/local-images-guide.css">',
-    footerJs: '<script src="/js/local-images-guide.js" defer></script>'
+    footerJs: '<script src="/js/image-workshop-display.js" defer></script><script src="/js/local-images-guide.js" defer></script>'
   }));
 }
 module.exports = { mount, createRouter };
