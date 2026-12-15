@@ -54,6 +54,7 @@ router.post('/test/recovery/:hostId/confirm-runtime-restart', async (req, res) =
         'reconciliation.state': 'unknown',
         'reconciliation.serverTerminalObserved': true,
         'reconciliation.serverTerminalAt': restartedAt,
+        'reconciliation.pendingRequests': 0,
         'reconciliation.operatorTerminalReceipt': receipt,
         'reconciliation.reason': 'Runtime restart attested; awaiting exact fenced restoration', 'reconciliation.failedAttempts': 0
       }, $unset: { 'reconciliation.operatorRequiredAt': '', 'reconciliation.nextAttemptAt': '' } }, // an attestation resumes automatic recovery

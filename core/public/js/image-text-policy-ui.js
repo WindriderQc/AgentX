@@ -19,13 +19,14 @@ globalThis.AgentXImageTextPolicy = { mount({ getContext, onChange = () => {}, on
   function refresh() {
     const context = getContext(), enabled = $('image-text-enabled').checked;
     $('image-text-options').hidden = !enabled;
+    $('image-text-background-help').hidden = !enabled || $('image-text-strategy').value !== 'two-pass';
     $('image-text-enabled').disabled = context.locked;
     $('image-text-strategy').disabled = context.locked;
     $('image-text-policy-add').disabled = context.locked || labels.length >= engine.MAX_LABELS;
     $('image-text-policy-advice').disabled = context.locked || !context.prompt?.trim() || !!getError({ forPlanning: true });
     for (const input of $('image-text-policy-labels').querySelectorAll('textarea, button')) input.disabled = context.locked;
     $('image-text-policy-status').textContent = getError() || (enabled
-      ? $('image-text-strategy').value === 'two-pass' ? 'The image will be generated without letters. The text will then be prepared in layers, with a placement to check.' : 'The generated text must be proofread after the render.'
+      ? $('image-text-strategy').value === 'two-pass' ? 'First check the raw background contains no writing. Then add the planned exact texts as layers. If writing appears, revise the visual brief and render a new background.' : 'The generated text must be proofread after the render.'
       : 'Render instruction: no text in the image.');
   }
   function render() {

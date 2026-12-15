@@ -81,4 +81,35 @@ describe('hardwareTelemetryService', () => {
     // A cycle without a fresh read leaves the stored observation untouched.
     expect(set('gpu-c')).not.toHaveProperty('ollamaEnvironment');
   });
+
+  test('ingest stores the system reading or its error, even when the GPU query fails', async () => {
+    const writes = [];
+    const collections = {
+      [hardware.COLLECTORS]: { updateOne: jest.fn().mockResolvedValue({}) },
+      [hardware.HOSTS]: { bulkWrite: jest.fn(async ops => { writes.push(...ops); }) },
+      [hardware.SAMPLES]: { insertMany: jest.fn().mockResolvedValue({}) }
+    };
+    const db = { collection: name => collections[name] };
+    await hardware.ingestSamples(db, {
+      collectorId: 'gpu-agent',
+      hosts: [{ id: 'gpu-a' }, { id: 'gpu-b' }, { id: 'gpu-c' }],
+      results: [
+        { hostId: 'gpu-a', ok: true, gpus: [], system: {
+          ok: true, os: 'linux', sampledAt: '2026-10-04T05:00:00.000Z', cpuPct: '64.3', cores: 32, load1: 5.92,
+          memoryTotalMiB: 64000, memoryAvailableMiB: 32000, swapUsedMiB: 'n/a', uptimeSec: 266400, extra: 'dropped'
+        } },
+        { hostId: 'gpu-b', ok: false, error: 'nvidia-smi failed', system: { ok: true, os: 'windows', cpuPct: 12 } },
+        { hostId: 'gpu-c', ok: true, gpus: [], system: { ok: false, error: 'Permission denied' } }
+      ]
+    }, new Date('2026-10-04T05:00:01Z'));
+
+    const set = hostId => writes.find(op => op.updateOne.filter.hostId === hostId).updateOne.update.$set;
+    expect(set('gpu-a').system).toEqual({
+      ok: true, os: 'linux', sampledAt: new Date('2026-10-04T05:00:00.000Z'), cpuPct: 64.3, cores: 32,
+      load1: 5.92, load5: null, load15: null, memoryTotalMiB: 64000, memoryAvailableMiB: 32000,
+      swapTotalMiB: null, swapUsedMiB: null, uptimeSec: 266400
+    });
+    expect(set('gpu-b').system).toMatchObject({ ok: true, os: 'windows', cpuPct: 12 });
+    expect(set('gpu-c').system).toEqual({ ok: false, os: null, sampledAt: new Date('2026-10-04T05:00:01Z'), error: 'Permission denied' });
+  });
 });

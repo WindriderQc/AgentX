@@ -54,8 +54,8 @@ test.each(['/mcp', '/api/mcp'])('%s memory view stays narrow with real runtime a
     expect(listed.body.result.tools.map(tool => tool.name).sort()).toEqual(['memory_remember', 'memory_search', 'rag_search']);
     for (const name of ['ecosystem_snapshot', 'shopping_list']) {
       const refused = await request(app).post(entry + path)
-        .send({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: {} } }).expect(500);
-      expect(refused.body.error.message).toContain('unknown tool');
+        .send({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: {} } }).expect(200);
+      expect(refused.body).toEqual({ jsonrpc: '2.0', id: 2, error: { code: -32602, message: `unknown tool: ${name}` } });
     }
   }
   expect(projectionProvider).not.toHaveBeenCalled();

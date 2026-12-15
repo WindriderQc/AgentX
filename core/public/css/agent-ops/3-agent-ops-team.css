@@ -27,14 +27,14 @@
 }
 
 .agent-ops-team-group > header h3 small {
-  color: #7f8da2;
+  color: #9e9783;
   font-size: 0.74rem;
   font-weight: 700;
 }
 
 .agent-ops-team-group > header p {
   margin: 0;
-  color: #8b98ab;
+  color: #a7a18f;
   font-size: 0.78rem;
 }
 
@@ -75,13 +75,13 @@
 }
 
 .agent-ops-identity.none > span {
-  color: #7f8da2;
+  color: #9e9783;
 }
 
 .agent-ops-identity.none em {
   display: block;
   margin-top: 5px;
-  color: #8b98ab;
+  color: #a7a18f;
   font-size: 0.76rem;
 }
 
@@ -128,7 +128,7 @@ button.agent-ops-chip.link:focus-visible {
 }
 
 .agent-ops-style > span:not(.agent-ops-chip) {
-  color: #7f8da2;
+  color: #9e9783;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 0.7rem;
 }
@@ -157,12 +157,12 @@ button.agent-ops-chip.link:focus-visible {
   padding: 0;
   border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: 12px;
-  background: #0f1422;
-  color: #dbe4f0;
+  background: #191b13;
+  color: #ede9de;
 }
 
 .agent-ops-editor::backdrop {
-  background: rgba(2, 6, 14, 0.72);
+  background: rgba(8, 9, 6, 0.72);
 }
 
 .agent-ops-editor-form {
@@ -187,13 +187,13 @@ button.agent-ops-chip.link:focus-visible {
 
 .agent-ops-editor-form h2 {
   margin: 2px 0 0;
-  color: #f8fafc;
+  color: #fcfbf9;
   font-size: 1.15rem;
 }
 
 .agent-ops-editor-note {
   margin: 0;
-  color: #8b98ab;
+  color: #a7a18f;
   font-size: 0.8rem;
   line-height: 1.5;
 }
@@ -203,7 +203,7 @@ button.agent-ops-chip.link:focus-visible {
   flex: 1;
   flex-direction: column;
   gap: 5px;
-  color: #9fb0c6;
+  color: #c1b9a4;
   font-size: 0.74rem;
   font-weight: 700;
 }
@@ -222,7 +222,7 @@ button.agent-ops-chip.link:focus-visible {
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.045);
-  color: #f1f5f9;
+  color: #f8f6f2;
   font: inherit;
   font-weight: 400;
 }
@@ -256,7 +256,7 @@ button.agent-ops-chip.link:focus-visible {
   gap: 10px;
   margin: 0;
   padding-left: 20px;
-  color: #b3bfd0;
+  color: #ccc7b7;
   font-size: 0.84rem;
   line-height: 1.5;
 }
@@ -269,6 +269,6 @@ button.agent-ops-chip.link:focus-visible {
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 8px;
   background: rgba(0, 0, 0, 0.3);
-  color: #dbe4f0;
+  color: #ede9de;
   font-size: 0.76rem;
 }

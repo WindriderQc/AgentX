@@ -101,7 +101,7 @@ async function open(page, id) { const selector = ['seed-settings', 'brief-plan-i
     await page.waitForFunction(() => !document.getElementById('image-new').disabled);
     assert.equal(await page.locator('#image-profile option').count(), 3);
     await page.locator('#image-profile').selectOption('turbo');
-    assert.match(await page.locator('#image-recipe-summary').textContent(), /8 étapes/);
+    assert.match(await page.locator('#image-recipe-summary').textContent(), /8 steps/);
     assert.equal(await page.locator('#image-size option[value="2400,1792"]').count(), 1);
     assert.equal(await page.locator('#image-size option').count(), 7);
     await page.locator('#image-size').selectOption('2400,1792');
@@ -256,7 +256,8 @@ async function open(page, id) { const selector = ['seed-settings', 'brief-plan-i
     await page.locator('#image-prompt').fill('v'.repeat(7987));
     assert.equal(await page.locator('#image-create').isDisabled(), true);
     const completePrompt = await page.locator('#image-render-prompt').textContent();
-    assert.equal(completePrompt.startsWith('v'.repeat(7987)), true);
+    assert.equal(completePrompt.startsWith('Aucun texte'), true);
+    assert.equal(completePrompt.endsWith('v'.repeat(7987)), true);
     assert.equal(completePrompt.length > 8000, true);
     assert.match(await page.locator('#image-brief-counter').textContent(), /final render: 8,?\d{3}/);
     assert.match(await page.locator('#image-brief-counter').textContent(), /Added instructions.*room for the description/);
@@ -277,6 +278,10 @@ async function open(page, id) { const selector = ['seed-settings', 'brief-plan-i
     await page.locator('#imagex-apply').click(); await enabled(page, 'image-create');
     assert.equal(await page.locator('#image-text-strategy').inputValue(), 'two-pass');
     assert.equal((await page.locator('#image-render-prompt').textContent()).includes('École & façade 💡'), false);
+    assert.equal((await page.locator('#image-render-prompt').textContent()).includes('cartouche central'), false);
+    assert.match(await page.locator('#image-render-prompt').textContent(), /^Wordless pictorial illustration/);
+    assert.equal(await page.locator('#image-text-background-help').isVisible(), true);
+    assert.match(await page.locator('#image-text-policy-status').textContent(), /check the raw background/);
     await page.locator('#image-create').click(); await page.locator('#image-text-planned').waitFor({ state: 'visible' });
     const twoPassCount = generation.length;
     await open(page, 'image-text-editor');

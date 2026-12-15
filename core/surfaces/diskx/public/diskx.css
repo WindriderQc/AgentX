@@ -1,12 +1,18 @@
-:root { color-scheme: dark; --bg: #05080d; --fg: #d6e2ee; --muted: #8aa0b5; --warn: #f5b041; }
+:root { color-scheme: dark; --bg: #090a07; --fg: #ebe6d9; --muted: #b0a78f; --warn: #f5b041; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 14px/1.4 system-ui, sans-serif; }
 diskx-city, agentx-ecosystem { position: fixed; inset: 0; display: block; }
 /* A toast over the middle of the scene: the module draws its header and breadcrumb top-left,
    its panels on the sides and its player bar at the bottom. Clicks pass through unless it is an error. */
 #diskx-status { position: fixed; z-index: 10; left: 50%; top: 33dvh; transform: translateX(-50%); box-sizing: border-box;
   width: max-content; max-width: min(440px, calc(100vw - 24px)); max-height: 18dvh; margin: 0; padding: 6px 12px; overflow: auto;
-  border: 1px solid rgba(138, 160, 181, 0.25); border-radius: 8px; background: rgba(5, 8, 13, 0.88); color: var(--muted);
+  border: 1px solid rgba(176, 167, 143, 0.25); border-radius: 8px; background: rgba(9, 10, 7, 0.88); color: var(--muted);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); pointer-events: none; }
 #diskx-status.error { color: var(--warn); pointer-events: auto; }
 #diskx-status[hidden] { display: none; }
-.diskx-phone-link{position:fixed;top:16px;right:20px;z-index:30;max-width:calc(100% - 40px);padding:12px 17px;border-radius:12px;background:#23362b;color:#f5f4ec;font:600 14px system-ui;box-shadow:0 3px 18px #0004}.diskx-phone-link a{color:inherit;text-decoration:none}
+/* Reserve a row for utility links rather than sitting on the city controls. */
+.diskx-with-nav { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.diskx-with-nav > diskx-city { position: relative; inset: auto; min-height: 0; contain: layout paint; }
+.diskx-utility { display: flex; flex-wrap: wrap; align-items: center; gap: 0 14px; box-sizing: border-box; min-width: 0;
+  padding: 0 12px; border-bottom: 1px solid rgba(176, 167, 143, .2); color: var(--muted); font-size: 12px; }
+.diskx-utility a { display: inline-flex; align-items: center; min-height: 28px; color: inherit; text-underline-offset: .2em; }
+.diskx-utility a:hover, .diskx-utility a:focus-visible { color: var(--fg); }

@@ -118,6 +118,31 @@ test('a long brief and 32000-unit message survive the real Core store, restart, 
   expect(imageService.accept).not.toHaveBeenCalled();
 });
 
+test.each(['single-pass', 'two-pass'])('historical %s proposals keep their provenance after renderer formatting changes', async strategy => {
+  const policy = require('../../public/js/image-text-policy');
+  const labels = [{ id: 'title', text: 'SYNTHETIC TITLE', placement: 'on the plaque' }];
+  const textPolicy = { version: 1, enabled: true, strategy, labels };
+  const constraints = { version: 1, items: [{ id: 'sphere', kind: 'required-element', text: 'A sphere' }] };
+  const textPlan = { version: 1, strategy, reason: 'Synthetic typography plan', labels };
+  const bridge = { configured: () => true, invoke: jest.fn(async () => ({ proposal: { ...proposal, textPlan } })) };
+  const service = createService({ bridge, workshop, imageService }), session = await service.createSession();
+  const input = { clientTurnId: randomUUID(), mode: 'plan', message: 'Prepare this scene', context: { ...context, constraints, textPolicy } };
+  await service.accept(session.sessionId, input);
+  const [turn] = await wait(service, session.sessionId);
+  expect(turn.state).toBe('completed');
+  const row = await Conversation.findOne({ 'surfaceSession.sessionId': session.sessionId });
+  const saved = row.messages.find(message => message.turn?.toolEvidence?.imagex?.proposal).turn.toolEvidence.imagex.proposal;
+  saved.prompt = policy.identityPrompt(saved.visualPrompt, constraints, textPolicy);
+  await row.save();
+  const reference = { sessionId: session.sessionId, turnId: input.clientTurnId };
+  const request = { ...context, visualPrompt: turn.proposal.visualPrompt, constraints, textPolicy, prompt: turn.proposal.prompt };
+  const provenance = require('../../src/services/images/expertProvenance');
+  expect(await provenance.resolve(reference, request, 'quick')).toMatchObject({ promptEdited: false, settingsEdited: false });
+  expect(await provenance.resolve(reference, { ...request, visualPrompt: 'An edited scene',
+    prompt: policy.compose('An edited scene', constraints, textPolicy) }, 'quick')).toMatchObject({ promptEdited: true });
+  expect(bridge.invoke).toHaveBeenCalledTimes(1); expect(imageService.accept).not.toHaveBeenCalled();
+});
+
 test('gateway keeps its token server-side and decodes split UTF-8 events without following redirects', async () => {
   const response = new TextEncoder().encode(JSON.stringify({ type: 'result', result: { ok: true, expert: 'hermes', text: 'Été' } }) + '\n');
   const fetchImpl = jest.fn(async () => ({ ok: true, body: (async function* () { for (const byte of response) yield new Uint8Array([byte]); })() }));

@@ -1,18 +1,16 @@
 <main class="container dashboard-container knowledge-shell">
-  <section class="dashboard-hero knowledge-hero">
-    <div class="dashboard-eyebrow">Agent X Knowledge</div>
-    <div class="dashboard-hero-row">
-      <div>
-        <h1 class="page-title dashboard-title">Ground Agent X in what matters to you.</h1>
-        <p class="dashboard-subtitle">Add your material, find the evidence behind an answer, and open the instruments only when you need deeper control.</p>
-      </div>
-      <div id="knowledge-home-readiness" class="knowledge-readiness is-loading" role="status" aria-live="polite">
-        <span class="knowledge-readiness-icon" aria-hidden="true"><i class="fa-solid fa-circle-notch fa-spin"></i></span>
-        <span><strong id="knowledge-home-readiness-label">Checking knowledge…</strong><small id="knowledge-home-readiness-detail">Confirming storage and search readiness</small></span>
-        <button id="knowledge-refresh" class="icon-button" type="button" aria-label="Refresh knowledge status" title="Refresh status"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i></button>
-      </div>
+  <header class="ax-head knowledge-head">
+    <h1 class="ax-head__title"><i class="fa-solid fa-book-open" aria-hidden="true"></i> Ground Agent X in what matters to you.</h1>
+    <div class="ax-head__meta">
+      <p class="ax-head__eyebrow">Agent X Knowledge</p>
+      <p class="ax-head__sub">Add your material, find the evidence behind an answer, and open the instruments only when you need deeper control.</p>
     </div>
-  </section>
+    <div id="knowledge-home-readiness" class="knowledge-readiness is-loading" role="status" aria-live="polite">
+      <span class="knowledge-readiness-icon" aria-hidden="true"><i class="fa-solid fa-circle-notch fa-spin"></i></span>
+      <span><strong id="knowledge-home-readiness-label">Checking knowledge…</strong><small id="knowledge-home-readiness-detail">Confirming storage and search readiness</small></span>
+      <button id="knowledge-refresh" class="icon-button" type="button" aria-label="Refresh knowledge status" title="Refresh status"><i class="fa-solid fa-rotate-right" aria-hidden="true"></i></button>
+    </div>
+  </header>
 
   <%- include('../partials/workflow-map') %>
   <%- include('../partials/empty-index-banner') %>

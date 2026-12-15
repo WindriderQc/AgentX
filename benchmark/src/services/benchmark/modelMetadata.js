@@ -1,4 +1,5 @@
 const BenchmarkResult = require('../../../models/BenchmarkResult');
+const { generalPromptFilter } = require('../../../../shared/benchmarkQualification');
 const HostPerformanceSnapshot = require('../../../models/HostPerformanceSnapshot');
 const ModelProfile = require('../../../models/ModelProfile');
 const { normalizeModelTag: normalizeModelName } = require('../../../../shared/modelNames');
@@ -40,7 +41,7 @@ async function getRecommendedCategoriesByModel(modelNames = [], matchQuery = {})
     }
 
     const aggregateMatch = {
-        ...(matchQuery || {}),
+        ...generalPromptFilter('prompt_name', matchQuery || {}),
         success: true,
         infra_error: { $ne: true },
         needs_review: { $ne: true },
@@ -121,7 +122,7 @@ async function getModelsForCategory(category, matchQuery = {}) {
     if (!normalizedCategory) return [];
 
     const modelNames = await BenchmarkResult.distinct('model', {
-        ...(matchQuery || {}),
+        ...generalPromptFilter('prompt_name', matchQuery || {}),
         model: { $exists: true, $ne: null }
     });
 

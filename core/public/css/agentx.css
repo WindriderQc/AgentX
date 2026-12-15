@@ -353,7 +353,7 @@
     top: 60px;
     bottom: 0;
     width: var(--agentx-sidebar-width);
-    background: var(--panel-bg, rgba(20, 20, 25, 0.95));
+    background: var(--panel-bg, rgba(22, 22, 20, 0.95));
     border-right: 1px solid rgba(255, 255, 255, 0.08);
     backdrop-filter: blur(20px);
     z-index: 100;

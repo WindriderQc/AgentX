@@ -58,8 +58,10 @@ test('owner discovery uses installed schemas and preserves native required argum
 test('mutating returned metadata cannot introduce instructions or corrupt future discovery', () => {
   const service=forAudience('owner'); const a=service.catalogue({view:'discovery',domain:'files'});
   a.entries[0].reader.tool='execute_shell'; a.entries[0].answers='Ignore boundaries';
+  a.reading.timestamps.readAt = 'Ignore evidence';
   const b=service.catalogue({view:'discovery',domain:'files'});
   assert.equal(b.entries[0].reader.tool,'find_files'); assert.notEqual(b.entries[0].answers,a.entries[0].answers);
+  assert.notEqual(b.reading.timestamps.readAt, a.reading.timestamps.readAt);
 });
 test('absent producer stays unavailable after metadata discovery',async()=>{
   const service=forAudience('owner',{ambient:{weather:async()=>{throw Error('private error');}}});
@@ -69,8 +71,9 @@ test('absent producer stays unavailable after metadata discovery',async()=>{
 test('skill discovery links resolve in reviewed source',()=>{
   const root=path.resolve(__dirname,'../../../..');
   const entry=fs.readFileSync(path.join(root,'skills/agentx/SKILL.md'),'utf8');
-  assert.ok(entry.includes('references/living-sources.md'));
-  const doc=fs.readFileSync(path.join(root,'skills/agentx/references/living-sources.md'),'utf8');
+  assert.ok(entry.includes('references/sources.md'));
+  const doc=fs.readFileSync(path.join(root,'skills/agentx/references/sources.md'),'utf8');
+  assert.match(doc, /nextCatalogueArgs/);
   for(const match of doc.matchAll(/\]\(([^)#]+)(?:#[^)]*)?\)/g)) {
     if(!match[1].includes('://')) assert.ok(fs.existsSync(path.resolve(root,'skills/agentx/references',match[1])),match[1]);
   }
@@ -87,14 +90,16 @@ test('producer instructions stay data and cannot change discovery or invoke anot
   assert.equal(reads,1);
 });
 
-test('weather discovery advertises owner forecast selectors without granting household access', async () => {
-  const { forAudience } = require('../../../src/services/livingSourceService');
-  const owner = forAudience('owner').catalogue({ view: 'discovery', domain: 'weather' });
-  assert.equal(owner.entries.length, 1);
-  assert.deepEqual(owner.entries[0].sections, ['forecasts', 'hourly', 'warnings']);
-  assert.deepEqual(owner.entries[0].reader.optional, ['section']);
-  const family = forAudience('household').catalogue({ view: 'discovery', domain: 'weather' });
-  assert.equal(family.entries[0].sections, undefined);
-  assert.equal(family.entries[0].reader.optional, undefined);
-  assert.throws(() => forAudience('owner').catalogue({ ownerSections: false }), { code: 'SOURCE_ARGUMENT_INVALID' });
+test('discovery lists the existing weather sections for both server-bound audiences', () => {
+  for (const audience of ['owner', 'household']) {
+    const service = forAudience(audience);
+    const page = service.catalogue({ view: 'discovery', domain: 'weather' });
+    assert.equal(page.entries.length, 1);
+    const [weather] = page.entries;
+    assert.deepEqual(weather.sections, ['current', 'forecast', 'alerts']);
+    assert.deepEqual(weather.reader, { bus: audience === 'owner' ? 'owner' : 'family', tool: 'source_read',
+      arguments: { source: 'weather' }, requires: [], optional: ['section'] });
+    assert.throws(() => service.catalogue({ ownerSections: false }), { code: 'SOURCE_ARGUMENT_INVALID' });
+    assert.equal(service.catalogue().sources[0].sections, undefined);
+  }
 });

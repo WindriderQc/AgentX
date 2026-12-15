@@ -28,6 +28,9 @@ const jobs = kinds.map((kind, index) => ({id: ids[index], name: names[index], de
 runs.push(...jobs.map(job => job.lastRun));
 function snapshot() {return {contract: 'agentx.operations/v1', available: true, revision: nativeRevision, observedAt: new Date().toISOString(),
   supervisor: {label: 'Operations server', lastTickAt: new Date().toISOString()}, jobs, history: [...runs].reverse(), historyTotal: runs.length,
+  patchHosts: [{id: 'test-host', label: 'Hôte synthétique', maxAgeHours: 24, observation: {requestId: 'f2a71a1c-45b3-4150-8f93-8ced09efb819',
+    state: 'completed', finishedAt, metrics: {indexUpdatedAtSeconds: Math.floor(Date.parse(finishedAt) / 1000), confirmedUpgrades: 2, pendingPackages: 3, heldPackages: 0, rebootMarker: true}}},
+    {id: 'unobserved', label: 'Hôte sans relevé', maxAgeHours: 24}],
   inventory: {observedAt: new Date().toISOString(), unavailable: [], rows: [
     {name: 'Previous usage task', enabled: false, state: 'Disabled', category: 'migrated', assessment: 'server-managed', jobId: 'usage', hostLabel: 'Workstation', lastResult: 0, triggers: [{type: 'MSFT_TaskTimeTrigger', interval: 'PT15M'}]},
     {name: '<img src=x onerror=alert(1)>', enabled: true, state: 'Ready', category: 'provider', assessment: 'missing-executable', hostLabel: 'Workstation', lastResult: 2, triggers: [{type: 'MSFT_TaskLogonTrigger'}]}
@@ -117,6 +120,27 @@ let server, browser;
   await page.locator('#operationsSettings button[type=submit]').click();
   await page.waitForFunction(() => !document.querySelector('#operationsSettings').open);
   assert.equal(jobs[0].schedule.minutes, 60); assert.equal(effects.length, 0);
+  await page.locator('[data-action=settings][data-job=usage]').click();
+  await page.locator('#operationsSettings [name=type]').selectOption('weekly');
+  assert.equal(await page.locator('#settingsWeekday').isVisible(), true);
+  await page.locator('#operationsSettings [name=weekday]').selectOption('6');
+  await page.locator('#operationsSettings [name=at]').fill('04:00');
+  await page.locator('#operationsSettings button[type=submit]').click();
+  await page.waitForFunction(() => !document.querySelector('#operationsSettings').open);
+  assert.deepEqual(jobs[0].schedule, {type: 'weekly', weekday: 6, at: '04:00', timezone: 'America/Toronto'});
+  assert.equal(effects.length, 0);
+  await page.locator('#patchCoveragePanel summary').click();
+  assert.match(await page.locator('#patchCoverageCount').innerText(), /1 \/ 2/);
+  assert.match(await page.locator('#patchCoverageRows').innerText(), /3 disponible/);
+  await page.locator('#patchCoverageFilter').selectOption('unknown');
+  assert.equal(await page.locator('#patchCoverageRows tr').count(), 1);
+  assert.match(await page.locator('#patchCoverageRows').innerText(), /sans relevé/);
+  await page.locator('#patchCoveragePanel summary').click();
+  jobs[0].kind = 'apt-maintenance-plan';
+  jobs[0].lastRun.metrics = {simulationOnly: true, pendingPackages: 13, selectedPackages: 0, excludedPackages: 13, indexesFresh: false};
+  await page.locator('#operationsRefresh').click();
+  await page.waitForFunction(() => document.querySelector('[data-job-id=usage]').textContent.toLocaleLowerCase().includes('aucun paquet installé'));
+  assert((await page.locator('[data-job-id=usage]').innerText()).includes('hors périmètre'));
   await page.locator('[data-action=settings][data-job=usage]').click(); nativeRevision++;
   await page.locator('#operationsSettings button[type=submit]').click();
   await page.waitForFunction(() => document.querySelector('#settingsError').textContent.includes('changé'));

@@ -20,12 +20,12 @@ app.use('/vendor/dompurify/3.4.17', express.static(root + '/node_modules/dompuri
 app.use(express.static(root + '/public'));
 let pageHandler;
 vm.runInNewContext(fs.readFileSync(root + '/src/app.js', 'utf8').match(/app.get\('\/playground',[\s\S]*?\n\}\);/)[0], {
-  app: { get: (_route, handler) => { pageHandler = handler; } }, isDemoProfile: () => false, agentxProfile: 'full'
+  app: { get: (_route, handler) => { pageHandler = handler; } }, isDemoProfile: () => false, agentxProfile: 'full', PLAYGROUND_VOICE_SCRIPTS: ''
 });
 app.get('/playground', (req, res) => {
   const render = res.render.bind(res);
   res.render = (view, options) => render(view, { ...options,
-    footerJs: '<script type="module" src="/fixture-entry.js"></script>' });
+    footerJs: '<script src="/js/chat/playground-flow.js" defer></script><script type="module" src="/fixture-entry.js"></script>' });
   pageHandler(req, res);
 });
 app.get('/fixture-entry.js', (_req, res) => res.type('application/javascript').send(`
@@ -62,7 +62,8 @@ if(original) navigator.mediaDevices.getDisplayMedia=options=>{
   const pending=mode==='pending'?new Promise(resolve=>{grant=resolve;}):mode==='static'?Promise.resolve(syntheticStream()):original(options);
   return pending.then(stream=>{window.captureStreams.push(stream);return stream;});
 };
-window.fixture={state,ready:true,mode:value=>{mode=value;},load:id=>helpers.loadConversation(id,true),
+const receipts=[]; document.addEventListener('agentx:playground-receipt', event=>receipts.push(event.detail));
+window.fixture={receipts,state,ready:true,mode:value=>{mode=value;},load:id=>helpers.loadConversation(id,true),
   change:()=>{detachActiveReply(state,elements);state.conversationId=null;state.history=[];elements.chatWindow.replaceChildren();},
   grant:()=>{const c=document.createElement('canvas');c.width=320;c.height=200;c.getContext('2d').fillRect(0,0,320,200);grant(c.captureStream(1));},
   stopped:()=>window.captureStreams.every(stream=>stream.getTracks().every(track=>track.readyState==='ended'))};
@@ -100,7 +101,8 @@ app.post(['/api/chat', '/api/chat/stream'], (req, res) => {
     { _id: id(301 + turns.length * 2), role: 'assistant', content: 'Synthetic answer' });
   const data = { conversationId: row._id, messageId: row.messages.at(-1)._id, response: 'Synthetic answer', model: 'fixture' };
   if (req.path.endsWith('/stream')) return res.type('text/event-stream')
-    .end('event: token\ndata: ' + JSON.stringify({ content: 'Synthetic answer' }) + '\n\nevent: done\ndata: ' + JSON.stringify(data) + '\n\n');
+    .end('event: route\ndata: ' + JSON.stringify({ model: 'fixture', target: 'http://192.0.2.66:11434' })
+      + '\n\nevent: token\ndata: ' + JSON.stringify({ content: 'Synthetic answer' }) + '\n\nevent: done\ndata: ' + JSON.stringify(data) + '\n\n');
   res.json({ status: 'success', data });
 });
 app.use('/api', (_req, res) => res.json({ status: 'success', data: [] }));
@@ -111,7 +113,7 @@ let browser, server;
   const origin = 'http://127.0.0.1:' + server.address().port;
   // Chromium's fake device generates the entire frame. No real display source
   // or browser profile is available to this isolated headless browser.
-  browser = await chromium.launch({ channel: 'chromium', headless: true,
+  browser = await chromium.launch({ channel: 'chromium', headless: true, executablePath: process.env.AGENTX_BROWSER_EXECUTABLE,
     args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
       '--auto-select-tab-capture-source-by-title=AgentX synthetic capture target'] });
   const context = await browser.newContext({ viewport: { width: 1440, height: 1000 } });
@@ -139,8 +141,21 @@ let browser, server;
   await capture();
   assert.equal(uploads.length, 0);
   assert.deepEqual(await page.evaluate(() => captureCalls[0]), { video: true, audio: false });
+  const flowSteps = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll('[data-flow-step]')].map(node => [node.dataset.flowStep, node.dataset.state])));
+  assert.deepEqual(await flowSteps(), { capture: 'off', recognition: 'off', response: 'idle', voice: 'off' });
   await send('Explain this synthetic screen');
   assert.equal(uploads.length, 1); assert.equal(turns.length, 1);
+  // A typed turn lights the Reply step alone.
+  assert.deepEqual(await flowSteps(), { capture: 'off', recognition: 'off', response: 'complete', voice: 'off' });
+  // The step names the model that served it.
+  assert.equal(await page.locator('[data-flow-step="response"] [data-flow-model]').textContent(), 'fixture');
+  const firstReceipt = await page.evaluate(() => fixture.receipts.at(-1));
+  assert.equal(firstReceipt.channel, 'text');
+  assert.equal(firstReceipt.turnId, turns[0].clientTurnId);
+  assert.equal(firstReceipt.settings.streaming, false);
+  assert.equal(firstReceipt.model, 'fixture');
+  assert.ok(Number.isFinite(firstReceipt.metrics.firstTextMs));
+  assert.equal(firstReceipt.metrics.firstSignalMs, undefined);
   assert.equal(turns[0].attachmentIds.length, 1);
   assert.equal(await draftImages.count(), 0);
   const conversationId = turns[0].conversationId;
@@ -150,6 +165,11 @@ let browser, server;
 
   await capture(); await page.evaluate(() => { document.getElementById('streamToggle').checked = true; }); await send('Second synthetic screen');
   assert.equal(turns.length, 2);
+  const streamedReceipt = await page.evaluate(() => fixture.receipts.at(-1));
+  assert.equal(streamedReceipt.turnId, turns[1].clientTurnId);
+  assert.notEqual(streamedReceipt.turnId, firstReceipt.turnId);
+  assert.equal(streamedReceipt.settings.streaming, true);
+  assert.ok(streamedReceipt.metrics.totalMs >= streamedReceipt.metrics.firstTextMs);
   assert.deepEqual(turns[1].messages[0].attachments.map(file => file.id), turns[0].attachmentIds);
   checks.push('streamed send and scoped historical attachment references');
 

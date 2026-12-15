@@ -33,7 +33,9 @@ function registerTranscriptionProxy(router, { express, normalizeMultipart, upstr
       const replaced = await interceptedAnswer(interceptTranscript, req, response, buffer);
       if (abort.signal.aborted) return;
       if (replaced) return res.status(200).set('X-Voix-Upstream', used).json(replaced);
+      const retryAfter = response.headers.get('Retry-After');
       res.status(response.status).set({
+        ...(!response.ok && retryAfter && { 'Retry-After': retryAfter }),
         'Content-Type': response.headers.get('content-type') || 'application/json',
         'X-Voix-Upstream': used
       });
@@ -52,9 +54,9 @@ function registerTranscriptionProxy(router, { express, normalizeMultipart, upstr
 // pause. Best effort on the primary only: a speech service that is unreachable,
 // or older than this request, is never an error for the conversation.
 const WARM_TIMEOUT_MS = 4000;
-async function warmRecognition({ upstream, fetchWithTimeout }) {
+async function warmRecognition({ upstream, fetchWithTimeout }, signal) {
   try {
-    const { response } = await upstream.send('/api/stt/warm', (url) => fetchWithTimeout(url, { method: 'POST' }, WARM_TIMEOUT_MS),
+    const { response } = await upstream.send('/api/stt/warm', (url) => fetchWithTimeout(url, { method: 'POST', signal }, WARM_TIMEOUT_MS),
       { canRetry: () => false });
     const body = response.ok ? await response.json().catch(() => null) : null;
     const warmMs = Number(body?.warmMs);
@@ -65,7 +67,15 @@ async function warmRecognition({ upstream, fetchWithTimeout }) {
 }
 
 function registerRecognitionWarmProxy(router, dependencies) {
-  router.post('/warm', async (_req, res) => res.json(await warmRecognition(dependencies)));
+  router.post('/warm', async (_req, res) => {
+    const abort = new AbortController();
+    const close = () => { if (!res.writableFinished) abort.abort(); };
+    res.once('close', close);
+    try {
+      const result = await warmRecognition(dependencies, abort.signal);
+      if (!abort.signal.aborted) res.json(result);
+    } finally { res.off('close', close); }
+  });
 }
 
 module.exports = { registerTranscriptionProxy, registerRecognitionWarmProxy, warmRecognition };

@@ -4,7 +4,7 @@
 .net-silent .pill { white-space: normal; text-align: right; }
 .net-scan { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .net-scan label, .net-find label, .net-editor label, .net-name label { color: var(--muted); font-size: 12px; }
-.net-scan input, .net-find input, .net-editor input, .net-editor select, .net-editor textarea, .net-name input { min-width: 0; color: var(--text); background: #101923; border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px; font-size: 12px; }
+.net-scan input, .net-find input, .net-editor input, .net-editor select, .net-editor textarea, .net-name input { min-width: 0; color: var(--text); background: #1a1c14; border: 1px solid var(--line); border-radius: 9px; padding: 10px 12px; font-size: 12px; }
 .net-scan input:focus, .net-find input:focus, .net-editor input:focus, .net-editor select:focus, .net-editor textarea:focus, .net-name input:focus { border-color: var(--cyan); outline: 2px solid rgba(82,216,233,.35); outline-offset: 1px; }
 .net-scan input { flex: 0 1 220px; }
 .net-scan input:disabled { opacity: .5; }
@@ -14,8 +14,8 @@
 .net-views, .net-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .net-chips { margin-bottom: 4px; font-size: 12px; }
 .net-chips .button, .net-views .button { padding: 7px 11px; font-size: 12px; }
-.net-chips .button.active, .net-views .button.active { color: #07141a; background: var(--cyan); border-color: var(--cyan); font-weight: 650; }
-.net-count { margin-left: 4px; padding: 1px 6px; border-radius: 99px; background: rgba(127,147,170,.22); font: 700 10px ui-monospace, monospace; }
+.net-chips .button.active, .net-views .button.active { color: #11130c; background: var(--cyan); border-color: var(--cyan); font-weight: 650; }
+.net-count { margin-left: 4px; padding: 1px 6px; border-radius: 99px; background: rgba(165,156,132,.22); font: 700 10px ui-monospace, monospace; }
 .net-table td:nth-child(2), .net-table td:nth-child(3) { white-space: nowrap; }
 .net-table .pill { white-space: nowrap; }
 .net-notes { display: inline-block; max-width: 260px; white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -26,8 +26,8 @@
 .net-actions .button, .net-name .button, .net-editor .button { padding: 6px 10px; font-size: 11px; white-space: nowrap; }
 .net-row-notice { min-height: 0; margin-top: 5px; font-size: 11px; }
 .net-row-notice:empty { display: none; }
-tr.net-editing td { border-bottom-color: transparent; background: #121c28; }
-tr.net-editor-row td { background: #121c28; }
+tr.net-editing td { border-bottom-color: transparent; background: #1e2017; }
+tr.net-editor-row td { background: #1e2017; }
 .net-editor { display: grid; grid-template-columns: 90px minmax(0, 1fr); align-items: center; gap: 8px 12px; max-width: 620px; }
 .net-editor input, .net-editor select, .net-editor textarea { width: 100%; }
 .net-editor > strong, .net-editor-actions, .net-editor .net-row-notice { grid-column: 1 / -1; }
@@ -50,7 +50,7 @@ tr.net-editor-row td { background: #121c28; }
   .net-table thead tr { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 10px 12px; }
   .net-table th { position: static; padding: 0; border: 0; background: none; }
   .net-table th:not([aria-sort]) { display: none; }
-  .net-table tbody tr { padding: 10px 12px; border-top: 1px solid #202b3a; }
+  .net-table tbody tr { padding: 10px 12px; border-top: 1px solid #2d2f25; }
   .net-table td { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 8px; padding: 3px 0; border: 0; white-space: normal; }
   .net-table td[data-label]::before { content: attr(data-label); color: var(--muted); font: 10px/1.6 Inter, ui-sans-serif, system-ui, sans-serif; text-transform: uppercase; letter-spacing: .08em; }
   .net-table td[data-label] > * { grid-column: 2; justify-self: start; }

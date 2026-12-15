@@ -4,8 +4,7 @@ import { createExecutionService } from '../service.mjs';
 import { qualifiedModelApi } from '../native.mjs';
 
 test('unknown native version/API identifiers never inherit an object property as qualification', () => {
-  for (const api of ['__proto__', 'constructor', 'toString']) assert.equal(qualifiedModelApi('2026.9.4', api), null);
-  for (const version of ['__proto__', 'constructor', 'toString']) assert.equal(qualifiedModelApi(version, 'openai-completions'), null);
+  for (const api of ['__proto__', 'constructor', 'toString']) assert.equal(qualifiedModelApi(api), null);
 });
 
 for (const api of ['azure-openai-responses', 'mistral-conversations']) {

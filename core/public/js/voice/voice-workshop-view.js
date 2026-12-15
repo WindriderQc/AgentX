@@ -5,8 +5,8 @@
   else root.AgentXVoiceWorkshopView = api;
 })(typeof window === 'undefined' ? globalThis : window, function () {
   'use strict';
-  const names = { personal: 'Nestor personnel', family: 'Famille', reading: 'Lecture / Kids' };
-  const paths = { personal: '/dad', family: '/panel', reading: '/lecture' };
+  const names = { personal: 'Nestor personnel', family: 'Famille', reading: 'Lecture / Kids', playground: 'Playground' };
+  const paths = { personal: '/dad', family: '/panel', reading: '/lecture', playground: '/playground' };
   const tabs = { microphone: 'Micro et STT', speech: 'Voix et TTS', conversation: 'Conversation', settings: 'Réglages' };
   const shapes = {
     microphone: '<rect x="9" y="2" width="6" height="13" rx="3"/><path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3m-4 0h8"/>',
@@ -21,12 +21,12 @@
     pause: '<path d="M8 5v14M16 5v14"/>',
   };
   const icon = id => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${shapes[id] || shapes.microphone}</svg>`;
-  function template(scope, embedded) {
-    const section = (index, title, caption, symbol) => `<div class="vw-section-heading"><span class="vw-section-icon">${icon(symbol)}</span><div><p class="vw-eyebrow">${index}</p><h2>${title}</h2><p class="muted">${caption}</p></div></div>`;
+  function template(scope, embedded, closable = embedded) {
+    const section = (index, title, caption, symbol) => `<div class="vw-section-heading"><span class="vw-section-icon">${icon(symbol)}</span><div class="vw-head"><h2>${title}</h2><div class="vw-head-meta"><p class="vw-eyebrow">${index}</p><p class="muted">${caption}</p></div></div></div>`;
     return `<section class="voice-workshop" lang="fr" aria-label="Atelier vocal">
       <header class="vw-heading">
-        <div class="vw-identity"><span class="vw-brandmark">${icon('microphone')}</span><div><p class="vw-eyebrow">Atelier / Voix</p><h1>${embedded ? 'Diagnostic vocal' : 'Atelier vocal'}</h1><p class="vw-lede">Écouter. Comprendre. Ajuster.</p></div></div>
-        <div class="vw-heading-actions"><span class="vw-live-badge" data-role="liveBadge">Micro éteint</span>${embedded ? '<button type="button" data-action="close" class="vw-close">Fermer</button>' : ''}</div>
+        <div class="vw-identity"><span class="vw-brandmark">${icon('microphone')}</span><div class="vw-head"><h1>${embedded ? 'Diagnostic vocal' : 'Atelier vocal'}</h1><div class="vw-head-meta"><p class="vw-eyebrow">Atelier / Voix</p><p class="vw-lede">Écouter. Comprendre. Ajuster.</p></div></div></div>
+        <div class="vw-heading-actions"><span class="vw-live-badge" data-role="liveBadge">Micro éteint</span>${closable ? '<button type="button" data-action="close" class="vw-close">Fermer</button>' : ''}</div>
       </header>
       <div class="vw-context">
         <label><span class="vw-eyebrow">Parcours</span><select data-field="scope" ${embedded ? 'disabled' : ''}>${Object.entries(names).map(([id, name]) => `<option value="${id}" ${id === scope ? 'selected' : ''}>${name}</option>`).join('')}</select></label>
@@ -35,7 +35,7 @@
       </div>
       <section class="vw-studio" aria-label="Activité vocale">
         <div class="vw-monitor">
-          <div class="vw-monitor-copy"><p class="vw-eyebrow">Le parcours en direct</p><h2 data-role="phase" role="status">Micro éteint</h2><p data-role="monitorHint">Activez l’écoute pour essayer votre prochaine phrase.</p></div>
+          <div class="vw-monitor-copy"><div class="vw-head"><h2 data-role="phase" role="status">Micro éteint</h2><div class="vw-head-meta"><p class="vw-eyebrow">Le parcours en direct</p><p data-role="monitorHint">Activez l’écoute pour essayer votre prochaine phrase.</p></div></div></div>
           <div class="vw-signal" aria-hidden="true"><svg viewBox="0 0 560 96" preserveAspectRatio="none"><path d="M0 48H560" class="vw-signal-axis"/><g data-role="signalBars"></g></svg><span>Niveau du micro</span></div>
         </div>
         <div class="vw-transport"><div class="vw-actions"><button type="button" class="primary" data-action="start">${icon('microphone')}<span>${embedded ? 'Reprendre la conversation' : 'Activer l’écoute'}</span></button><button type="button" data-action="pause">${icon('pause')}<span>Pause</span></button></div><div class="vw-input"><span data-role="device">Micro de cet appareil</span><label class="sr-only" for="vw-level-${scope}">Niveau du microphone</label><progress id="vw-level-${scope}" data-role="level" max="1" value="0" aria-label="Niveau du microphone"></progress></div></div>
@@ -63,20 +63,22 @@
       <section data-panel="speech" hidden><div class="vw-grid vw-speech-grid">
         <div class="vw-card">${section('01 / LE TEXTE','Trouver la bonne voix.','Écoutez la diction, le rythme et les pauses.','speech')}
           <div class="vw-presets" aria-label="Textes d’essai"><button type="button" data-preset="natural">Phrase naturelle</button><button type="button" data-preset="numbers">Nombres et pauses</button><button type="button" data-preset="english">English</button></div>
-          <div class="vw-form-pair"><label>Langue<select data-field="testLanguage"><option value="fr">Français québécois</option><option value="en">English</option></select></label><label>Voix pour cet essai<select data-field="testVoice"><option value="">Voix effective du parcours</option></select></label></div>
+          <div class="vw-form-pair"><label>Langue<select data-field="testLanguage"><option value="fr">Français</option><option value="en">English</option></select></label><label>Voix pour cet essai<select data-field="testVoice"><option value="">Voix effective du parcours</option></select></label></div>
           <label>Texte à lire<textarea rows="5" maxlength="12000" data-field="speechText" lang="fr-CA">Bonjour ! Prenons le temps de vérifier les mots, les nombres et les pauses.</textarea></label><p class="vw-footnote">Texte d’essai : jusqu’à 12 000 caractères. Un brouillon par langue, conservé tant que l’atelier est ouvert.</p>
-          <div class="vw-actions"><button type="button" class="vw-speak" data-action="speak" ${embedded ? 'disabled' : ''}>${icon('play')}<span>Lire le texte complet</span></button><button type="button" class="vw-stop" data-action="stopSpeech" disabled>${icon('stop')}<span>${embedded ? 'Couper la voix' : 'Arrêter la lecture'}</span></button></div>
+          <div class="vw-actions"><button type="button" class="vw-speak" data-action="speak" ${embedded ? 'disabled' : ''}>${icon('play')}<span>Lire le texte complet</span></button><button type="button" class="vw-stop" data-action="stopSpeech" disabled>${icon('stop')}<span>${embedded ? 'Arrêter la réponse' : 'Arrêter la lecture'}</span></button></div>
           ${embedded ? '<p class="vw-mode-note">Ouvrez l’atelier complet pour un essai de synthèse avec le micro de conversation fermé.</p>' : ''}
         </div>
-        <div class="vw-card vw-voice-result"><span class="vw-speaker-emblem">${icon('speech')}</span><p class="vw-eyebrow">Le retour du lecteur</p><h2 data-role="speechState">À vous d’écouter.</h2><p class="muted" data-role="speechDetail">La voix reçue et ses mesures apparaîtront ici.</p><details class="vw-inspector"><summary>Reçu et mesures de lecture</summary><dl data-role="speechReceipt"></dl><p class="vw-footnote">Une programmation audio ne prouve pas le premier son entendu. Voix demandée, voix reçue et secours restent distincts.</p></details></div>
+        <div class="vw-card vw-voice-result"><span class="vw-speaker-emblem">${icon('speech')}</span><div class="vw-result-head"><div class="vw-head"><h2 data-role="speechState">À vous d’écouter.</h2><div class="vw-head-meta"><p class="vw-eyebrow">Le retour du lecteur</p><p class="muted" data-role="speechDetail">La voix reçue et ses mesures apparaîtront ici.</p></div></div></div><details class="vw-inspector"><summary>Reçu et mesures de lecture</summary><dl data-role="speechReceipt"></dl><p class="vw-footnote">Une programmation audio ne prouve pas le premier son entendu. Voix demandée, voix reçue et secours restent distincts.</p></details></div>
       </div></section>
       <section data-panel="conversation" hidden><div class="vw-card vw-conversation">${section('03 / LE PARCOURS','Suivre le fil de l’échange.','Les étapes attestées et les reçus au même endroit.','conversation')}
         <p class="vw-mode-note" data-role="flowState"></p><div data-role="flow"></div>
         ${embedded ? '' : `<div class="vw-conversation-entry"><span class="vw-speaker-emblem">${icon('conversation')}</span><h3>Une vraie conversation, dans son parcours.</h3><p>Ouvrez ${names[scope]}, puis son bouton Atelier vocal pour observer l’échange en cours.</p><a class="vw-link-button" href="${paths[scope]}">Ouvrir ${names[scope]}${icon('arrow')}</a></div>`}
+        <a class="vw-link-button" href="/playground#chatBench">Comparer les modèles, les consignes et les outils dans le Playground${icon('arrow')}</a>
+        ${embedded ? '<section><h3>Délais du dernier tour vocal</h3><p class="muted" data-role="turnTimingStatus">En attente des mesures du navigateur.</p><dl data-role="turnTimingRows"></dl></section>' : ''}
         <details class="vw-inspector"><summary>Mesures du navigateur</summary><dl data-role="timings"></dl><p class="vw-footnote">La planification d’un signal ne prouve pas le premier son entendu.</p></details><p class="vw-footnote">Stop coupe la parole. Une tâche Main déjà lancée continue et conserve son résultat dans le même suivi.</p>
       </div></section>
-      <section data-panel="settings" hidden><div class="vw-settings-intro"><p class="vw-eyebrow">À votre oreille</p><h2>Le bon réglage, au bon endroit.</h2><p class="muted">Vos choix sur cet appareil, les voix partagées et les informations du service.</p></div>
-        <form data-role="settings"><div class="vw-grid"><fieldset class="vw-card"><legend>Sur ce navigateur</legend><label>Langue<select data-field="language"><option value="fr">Français québécois</option><option value="en">English</option></select></label><label>Voix préférée pour cette langue<select data-field="voice"><option value="">Voix du parcours</option></select></label><label data-role="wake" class="vw-check"><input type="checkbox" data-field="wakeWord"> Activation par Hey / Eille / Oh / Ah / Yo Nestor</label><label data-role="links" class="vw-check" hidden><input type="checkbox" data-field="linksClickable"> Clickable links in answers <span class="muted">(otherwise shown as text)</span></label><label data-role="interrupt" class="vw-check"><input type="checkbox" data-field="interruption"> Interrompre en parlant</label><p data-role="spaceSettings" class="muted" hidden>« Hey Nestor » et « Interrompre en parlant » se règlent dans Settings, au-dessus de la conversation.</p><label>Micro de ce parcours<select data-field="inputDeviceId"><option value="">Micro système par défaut</option></select></label><button type="button" data-action="devices">Autoriser et lister les micros</button><div data-role="extraSettings"></div></fieldset>
+      <section data-panel="settings" hidden><div class="vw-settings-intro vw-head"><h2>Le bon réglage, au bon endroit.</h2><div class="vw-head-meta"><p class="vw-eyebrow">À votre oreille</p><p class="muted">Vos choix sur cet appareil, les voix partagées et les informations du service.</p></div></div>
+        <form data-role="settings"><div class="vw-grid"><fieldset class="vw-card"><legend>Sur ce navigateur</legend><label>Langue<select data-field="language"><option value="auto">Suivre la conversation</option><option value="fr">Français</option><option value="en">English</option></select></label><label>Voix préférée pour cette langue<select data-field="voice"><option value="">Voix du parcours</option></select></label><label data-role="wake" class="vw-check"><input type="checkbox" data-field="wakeWord"> Activation par Hey / Eille / Oh / Ah / Yo Nestor</label><label data-role="links" class="vw-check" hidden><input type="checkbox" data-field="linksClickable"> Clickable links in answers <span class="muted">(otherwise shown as text)</span></label><label data-role="interrupt" class="vw-check"><input type="checkbox" data-field="interruption"> Interrompre en parlant</label><p data-role="spaceSettings" class="muted" hidden>« Hey Nestor » et « Interrompre en parlant » se règlent dans Settings, au-dessus de la conversation.</p><label>Micro de ce parcours<select data-field="inputDeviceId"><option value="">Micro système par défaut</option></select></label><button type="button" data-action="devices">Autoriser et lister les micros</button><div data-role="extraSettings"></div></fieldset>
           <fieldset class="vw-card"><legend>Capture de ce parcours</legend><p class="vw-footnote">Les essais utilisent ces valeurs provisoires. Enregistrer les applique aux prochaines ouvertures du micro de ce parcours sur cet appareil.</p>${[['threshold','Seuil de niveau RMS',.002,.15,.001],['minimumVoiceMs','Parole minimale (ms)',40,400,10],['endSilenceMs','Silence de fin de phrase (ms)',400,2000,100],['interruptionSilenceMs','Silence d’interruption (ms)',100,700,50]].map(([id,label,min,max,step])=>`<label>${label}<input type="number" data-capture="${id}" min="${min}" max="${max}" step="${step}" required></label>`).join('')}<button type="button" data-action="defaults">Valeurs de référence</button></fieldset></div><div class="vw-save"><button type="submit" class="primary">Enregistrer sur ce navigateur</button><p data-role="saved" role="status"></p></div></form>
         ${scope === 'personal' ? `<section class="vw-card vw-shared"><div class="vw-split-heading"><h2>La voix d’une personnalité</h2><span class="vw-scope-badge">Tous ses utilisateurs</span></div><p class="muted">Choix partagés dans Core, sauf préférence explicite du navigateur.</p><div class="vw-form-pair"><label>Personnalité<select data-field="sharedPersona"></select></label><label>Moteur<select data-field="sharedProvider"></select></label><label>Voix française<input type="text" data-field="sharedFr" maxlength="120"></label><label>Voix anglaise<input type="text" data-field="sharedEn" maxlength="120"></label></div><button type="button" data-action="sharedVoice">Enregistrer la voix de cette personnalité</button><p data-role="sharedStatus" role="status"></p></section>` : ''}
         <details class="vw-card vw-inspector vw-service"><summary>Service vocal <span class="vw-scope-badge">Lecture seule</span></summary><dl data-role="service"></dl><p class="vw-footnote">Les modèles et le VAD gardent leur propriétaire et leur procédure de livraison.</p></details>
@@ -101,6 +103,23 @@
   }
   const text = (node, value) => { if (node && node.textContent !== value) node.textContent = value; };
   const ms = value => Number.isFinite(value) ? Math.round(value).toLocaleString('fr-CA') + ' ms' : '—';
+  const durationLabels = [
+    ['replyEstimateMs', 'Dernière parole détectée → premier signal de réponse (estimé)'],
+    ['endpointMs', 'Silence avant la fin du tour'],
+    ['recognitionRemainingMs', 'Transcription après la fin du tour'],
+    ['dispatchMs', 'Transcription → envoi de la demande'],
+    ['replyTextMs', 'Demande → premier texte de réponse'],
+    ['sentenceMs', 'Premier texte → première phrase'],
+    ['synthesisQueueMs', 'Première phrase → demande de synthèse'],
+    ['synthesisHeadersMs', 'Synthèse → réception des en-têtes'],
+    ['audioTransportMs', 'En-têtes → premiers octets audio'],
+    ['audioSchedulingMs', 'Premiers octets → signal programmé'],
+    ['outputEstimateMs', 'Signal programmé → sortie estimée'],
+  ];
+  function turnTimingRows(summary) {
+    return durationLabels.filter(([key]) => Number.isFinite(summary[key]))
+      .map(([key, label]) => [label, ms(summary[key])]);
+  }
   function create(host) {
     const find = selector => host.querySelector(selector), role = name => find(`[data-role="${name}"]`);
     const bars = [], levels = Array(70).fill(0);
@@ -112,7 +131,7 @@
         text(role('monitorHint'),input.phase==='error' && input.detail ? input.detail : input.recognitionFailed ? 'Réécoutez l’extrait capté, puis reprenez l’écoute pour réessayer. Le micro est au repos.' : input.speech==='preparing' ? 'Le lecteur prépare le texte. Stop reste disponible.' : input.speech==='scheduled' ? 'Le signal est programmé par le lecteur. Stop coupe la lecture.' : input.speech==='done' ? 'Réécoutez le texte ou comparez une autre voix.' : input.speech==='stopped' ? 'La lecture est arrêtée. Vous pouvez reprendre un essai.' : input.speech==='error' ? 'Le lecteur n’a pas terminé. Les détails sont indiqués ci-dessous.' : input.embedded ? 'Diagnostic de votre conversation courante.' : input.hasAudio ? input.phase==='reviewing' ? 'L’extrait reste temporaire. Comparez le son et les mots.' : input.wakeWord ? 'Dites « Hey Nestor », puis enchaînez naturellement.' : 'Parlez naturellement. Pause ferme le micro.' : 'Une phrase pour commencer. Les détails viennent avec les essais.');
         for (const id of ['capture','recognition','response','voice']) { const step=find(`[data-step="${id}"]`);step.dataset.state=view.tones[id];text(step.querySelector('.vw-step-status'),view[id]); }
         text(find('[data-stat="recognition"]'),ms(result.sttMs));text(find('[data-stat="queue"]'),ms(trace.queueMs));
-        text(find('[data-stat="language"]'),input.language==='en' ? 'EN' : 'FR · QC');
+        text(find('[data-stat="language"]'),input.language?.toUpperCase() || 'AUTO');
         text(find('[data-stat="voice"]'),input.receipt?.voice || '—');text(find('[data-stat-note="voice"]'),input.receipt?.provider || 'Après une lecture');
         text(role('speechState'),view.speechLabel);
         text(role('speechDetail'),input.receipt?.voice ? 'Voix reçue : ' + [input.receipt.voice,input.receipt.provider,input.receipt.language?.toUpperCase()].filter(Boolean).join(' · ') : input.speech==='done' ? 'Le lecteur a terminé. Aucun reçu vocal fourni.' : 'La voix reçue et ses mesures apparaîtront ici.');
@@ -130,5 +149,5 @@
       const result=document.createElement('dd');result.textContent=row.result.control==='stop' ? 'Commande Stop' : row.result.text || 'Aucune parole';card.append(label,result);host.append(card);
     });
   }
-  return { template,create,describe,comparison,names,paths,tabs };
+  return { template,create,describe,comparison,turnTimingRows,names,paths,tabs };
 });

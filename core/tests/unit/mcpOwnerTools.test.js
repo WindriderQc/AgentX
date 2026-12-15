@@ -15,6 +15,39 @@ test('services preserve structured results and validate fields before effects', 
   expect((await call('team_brief', { member: 'arbitrary-agent' }, { team_brief })).result.isError).toBe(true);
   expect(team_brief).toHaveBeenCalledTimes(1);
 });
+test('the Home Assistant device tool validates each action before any effect', async () => {
+  const service = require('../../src/services/homeAssistantDevices');
+  const spies = ['list', 'read', 'command'].map(name => jest.spyOn(service, name).mockResolvedValue({ status: 'available' }));
+  try {
+    expect(TOOLS.find(tool => tool.name === 'home_assistant').annotations.readOnlyHint).toBe(false);
+    for (const accepted of [{ action: 'list' }, { action: 'read' }, { action: 'read', room: 'Office' }, { action: 'read', device: 'desk-lamp' },
+      { action: 'command', device: 'desk-lamp', command: 'on', brightness: 40 }]) {
+      expect((await call('home_assistant', accepted)).result.isError).toBe(false);
+    }
+    expect(service.command).toHaveBeenCalledWith({ device: 'desk-lamp', command: 'on', brightness: 40 });
+    for (const refused of [{}, { action: 'list', device: 'desk-lamp' }, { action: 'read', device: 'desk-lamp', room: 'Office' },
+      { action: 'read', command: 'on' }, { action: 'command', command: 'on' }, { action: 'command', device: 'desk-lamp' },
+      { action: 'command', device: 'desk-lamp', command: 'toggle' }, { action: 'command', room: 'Office', device: 'desk-lamp', command: 'off' },
+      { action: 'command', device: 'light.desk_lamp', command: 'on' }, { action: 'command', device: 'desk-lamp', command: 'on', entityId: 'lock.front_door' },
+      { action: 'command', device: 'desk-lamp', command: 'on', brightness: 0 }]) {
+      expect((await call('home_assistant', refused)).result.isError).toBe(true);
+    }
+    expect(spies.map(spy => spy.mock.calls.length)).toEqual([1, 3, 1]);
+  } finally { spies.forEach(spy => spy.mockRestore()); }
+});
+test('the Home Assistant reader takes no device selectors, actions or audience overrides', async () => {
+  const service = require('../../src/services/homeAssistantPlug');
+  const status = { status: 'partial', state: { value: 'on', reportedAt: '2026-10-12T12:34:56.000Z' }, power: null };
+  const read = jest.spyOn(service, 'readPlug').mockResolvedValue(status);
+  try {
+    expect(TOOLS.find(tool => tool.name === 'home_assistant_plug').annotations.readOnlyHint).toBe(true);
+    expect((await call('home_assistant_plug', {})).result.structuredContent).toEqual(status);
+    for (const refused of [{ action: 'toggle' }, { entityId: 'switch.other' }, { audience: 'family' }]) {
+      expect((await call('home_assistant_plug', refused)).result.isError).toBe(true);
+    }
+    expect(read).toHaveBeenCalledTimes(1);
+  } finally { read.mockRestore(); }
+});
 test('the owner Janitor reader reuses its domain service and rejects extra capabilities', async () => {
   const service = require('../../src/services/janitorReportView');
   const read = jest.spyOn(service, 'readJanitorReportView').mockResolvedValueOnce({ readOnly: true, screenPage: 'diskx' });
@@ -102,4 +135,20 @@ test('living source tools bind owner authority and cannot accept a client audien
   expect((await call('source_read', { source: 'secretary' }, { source_read })).result.isError).toBe(false);
   expect((await call('source_read', { source: 'secretary', audience: 'owner' }, { source_read })).result.isError).toBe(true);
   expect(source_read).toHaveBeenCalledTimes(1);
+});
+
+test('owner discovery pages call the existing readers only by reference', async () => {
+  const get = async args => (await call('source_catalogue', args)).result;
+  const normal = (await get({})).structuredContent;
+  expect(normal.kind).toBe('living_source_catalogue');
+  const first = (await get({ view: 'discovery', domain: 'mail', limit: 1 })).structuredContent;
+  expect(first.entries[0].reader.arguments).toEqual({ source: 'secretary' });
+  expect(first.nextCatalogueArgs).toEqual({ view: 'discovery', domain: 'mail', offset: 1, limit: 1 });
+  const second = (await get(first.nextCatalogueArgs)).structuredContent;
+  expect(second.entries[0].reader).toMatchObject({ tool: 'mail_recall', requires: ['query'] });
+  expect(second.nextCatalogueArgs).toBeNull();
+  for (const invalid of [{ domain: 'mail' }, { view: 'discovery', audience: 'owner' },
+    { view: 'discovery', limit: 11 }, { view: 'discovery', offset: 1001 }]) {
+    expect((await get(invalid)).isError).toBe(true);
+  }
 });

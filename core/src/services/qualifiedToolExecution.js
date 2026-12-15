@@ -1,5 +1,7 @@
 'use strict';
 
+const { normalizeThinkingMode, isThinkingLevel } = require('./thinkingPolicy');
+
 // Use the measured settings only for tool turns on an exact qualified target.
 // Plain chat and historical evidence without an execution profile stay unchanged.
 function qualifiedToolExecution(body, target) {
@@ -16,7 +18,8 @@ function qualifiedToolExecution(body, target) {
       statusCode: 409, code: 'TOOL_EXECUTION_PROFILE_UNAVAILABLE'
     });
   }
-  if (body.reasoning_effort && body.reasoning_effort !== 'none') {
+  const mode = normalizeThinkingMode({ requestedThink: body.think, thinkingMode: body.thinkingMode });
+  if ((body.reasoning_effort && body.reasoning_effort !== 'none') || isThinkingLevel(mode)) {
     throw Object.assign(new Error('This tool profile requires thinking disabled; use a separate chat turn for reasoning.'), {
       statusCode: 409, code: 'TOOL_EXECUTION_PROFILE_MISMATCH'
     });

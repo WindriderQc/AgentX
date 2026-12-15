@@ -82,7 +82,10 @@ fragments and mixed representations refuse before tools execute.
 `coding_process_identity.installation_processes` checks executable and path
 arguments under an isolated installation. Embedded shell/Python source is not
 process ownership. Poll after native shutdown and verify listeners separately;
-an unreadable owned process cannot prove termination.
+an unreadable owned process cannot prove termination. A user's session manager
+and login daemons are never readable, so record `process_cgroup` of the launch
+and pass it as `launch_cgroups`: unreadable processes outside that control
+group are then judged by their arguments alone, those inside stay uncertain.
 
 Keep the same budget object across resumed sessions. Combine it with the
 runner's process deadline, isolated workspace and native workload/host ownership.
@@ -91,21 +94,26 @@ execute a tool, or change a runtime's capability set.
 
 ## One run
 
+Use the [heavy-work queue](../../docs/HEAVY_WORK_QUEUE.md) before a live
+run. Supply the four-digit task ID from the authorized request. Configure
+gateway credentials outside the checkout. Set `GH_TOKEN` only when authorized
+to push the branch and open a draft pull request.
+
 ```bash
-AGENTX_CODING_MODEL=auto GH_TOKEN=<token> \
-  python3 integrations/coding/coding_run.py 0903
+python3 integrations/coding/coding_run.py "${TASK_ID:?Set the four-digit task ID}"
 ```
 
 `coding_run.py` claims the task in Core and clones the repository into
 `~/dsh-workspaces/task-<id>` on branch `agentx/coding-task-<id>`. It installs the
 dependencies of `core`, `benchmark`, `rag` and `data` and prepares the test
-database, then starts DSH there inside Bubblewrap with the ticket, its
+database, then starts the selected harness inside Bubblewrap with the ticket, its
 discussion and its Planning context. The worker has a shell: it reads and edits
 any file of the clone and runs the tests. When it stops, the runner commits the
-source changes, excluding generated caches and session transcripts. A completed
-turn pushes the branch, opens the draft pull request and records the result
-on the ticket (`review`, or `blocked` when nothing changed or the worker stopped
-early). Running the same task again continues in its existing workspace, so an
+source changes, excluding generated caches and session transcripts. After
+the delivery checks, a completed turn with `GH_TOKEN` pushes the branch and
+opens a draft pull request. Without the token the commit stays local. The
+runner records the outcome on the ticket (`review`, or `blocked` when nothing
+changed or the worker stopped early). Running the same task again continues in its existing workspace, so an
 answer on the ticket becomes a follow-up.
 
 `auto` (the default) follows Core's `code_generation` route. Each autonomous
@@ -140,7 +148,7 @@ Documentation audits follow the shared
 
 ### Runner-owned steps (default)
 
-The runner, not the model, owns the plan and the report (#834). One execution
+The runner owns the plan and the report. One execution
 keeps its single Core authority (claim, call limit, deadline, campaign window)
 and runs several short worker sessions in fresh context:
 
@@ -233,7 +241,7 @@ ledger totals and the step size with its basis.
 With **Private reports continue automatically** switched on (Pipeline, Coding
 Team autonomy panel; off by default), Core starts the next execution of a report
 that stopped with `model_call_limit` or `hard_budget` and archived a changed
-partial report (#835). It performs the same requeue an operator does, from that
+partial report. It performs the same requeue an operator does, from that
 exact checkpoint and under the existing grant and campaign window; Core's report
 authority still binds the run when the worker starts. One continuation exists
 per parent outcome, under a request id derived from it and saved before any host
@@ -455,7 +463,12 @@ preserved privately and the task is blocked. A failed
 or unknown last observed test, changed dependency files, or a previous checkpoint
 containing generated runtime artifacts prevents publication. An abrupt host
 failure stays unknown for an operator to reconcile. Successful delivery opens
-one draft PR and reuses it on subsequent handoffs.
+one draft PR and reuses it on subsequent handoffs. The manual path uses a fixed
+review notice in the public PR body, never worker stdout, stderr, native event
+streams or model prose. Raw diagnostics remain in private local/Core evidence.
+The notice attests no tests; reviewers inspect the diff and exact-head CI.
+Explicitly constructed safe bodies from the autonomous path retain their
+separate evidence contract.
 
 Pipeline's **Stop worker** requests a cooperative stop for the exact task and
 request id. The host serializes it with launches and refuses a stale selection;
@@ -505,8 +518,9 @@ Install DSH 0.2.1-rc.3 under `$HOME/dsh` (`AGENTX_DSH_ROOT` overrides). Runner s
 live outside Git, by default in `~/.config/agentx/coding.env`
 (`AGENTX_CODING_ENV_FILE` overrides):
 
-- `AGENTX_CODING_MODEL`: defaults to `auto`, following Core's `code_generation`
-  route; an explicit model Core serves keeps a dedicated selection.
+- `AGENTX_CODING_MODEL` defaults to `auto`. Both `auto` and `agentx-primary`
+  resolve through Core's `code_generation` route before the worker claims
+  the task. Keep the model selection in Core.
 - `GH_TOKEN`: pushes the branch and opens the pull request. Unset: the commit
   stays on the local branch and the ticket says so.
 - `AGENTX_CODING_REPOSITORY`, `AGENTX_CODING_BASE_BRANCH`: default

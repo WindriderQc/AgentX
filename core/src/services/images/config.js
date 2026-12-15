@@ -51,7 +51,11 @@ function normalizeWorkers(c) {
     if (w.presentation !== undefined && (!w.presentation || typeof w.presentation !== 'object' || Array.isArray(w.presentation))) {
       throw new Error('Invalid image worker presentation');
     }
+    if (w.immediateUnloadsResidents !== undefined && typeof w.immediateUnloadsResidents !== 'boolean') {
+      throw new Error('immediateUnloadsResidents must be true or false');
+    }
     return { id: w.id, url, ollamaHosts: consumers(w.ollamaHosts),
+      ...(w.immediateUnloadsResidents === true && { immediateUnloadsResidents: true }),
       ...(w.profiles && { profiles: [...new Set(w.profiles)] }),
       ...(w.minFreeVramRatio !== undefined && { minFreeVramRatio: ratio(w.minFreeVramRatio) }),
       ...(w.releasedVramRatio !== undefined && { releasedVramRatio: ratio(w.releasedVramRatio) }),
@@ -60,14 +64,17 @@ function normalizeWorkers(c) {
   });
 }
 // Ollama models an immediate image may leave loaded on its worker, such as a
-// small pinned embedding model. Any other resident still refuses the attempt.
+// small pinned embedding model. Any other resident refuses the attempt, unless
+// the worker sets immediateUnloadsResidents: the immediate image then unloads
+// that resident and restores it exactly, as a normal drawing does.
 function keptResidents(value) {
   if (!Array.isArray(value) || value.length > 8 || value.some(name => typeof name !== 'string' || !MODEL_NAME.test(name))) {
     throw new Error('keepResidents must list at most 8 Ollama model names');
   }
   return [...new Set(value)];
 }
-// Family's illustrated mode: one named worker, one quick profile, one size.
+// The illustrated mode: one named worker, one quick profile, one size, and the
+// conversation spaces that show its frame (Family by default).
 // Absent means the mode is off.
 function illustrated(c) {
   const v = c.illustrated;
@@ -83,7 +90,10 @@ function illustrated(c) {
   if (!qualified(profile, width, height)) throw new Error('The illustrated image size is not qualified for its profile');
   const intervalSeconds = v.intervalSeconds === undefined ? 60 : v.intervalSeconds;
   if (!Number.isInteger(intervalSeconds) || intervalSeconds < 30 || intervalSeconds > 3600) throw new Error('The illustrated interval must be 30 to 3600 seconds');
-  return { worker: worker.id, profile: v.profile, width, height, intervalSeconds };
+  const spaces = v.spaces === undefined ? ['family'] : v.spaces;
+  if (!Array.isArray(spaces) || !spaces.length || spaces.length > 2 || new Set(spaces).size !== spaces.length
+    || !spaces.every(space => ['family', 'private'].includes(space))) throw new Error('The illustrated spaces must be family and/or private');
+  return { worker: worker.id, profile: v.profile, width, height, intervalSeconds, spaces };
 }
 
 function loadConfig() {

@@ -34,12 +34,34 @@ function world({ role = false, raw, execute, readWork } = {}) {
 }
 
 describe('local conversation continuity', () => {
+  it('keeps a turn-bound local tool offer on the principal when a backup serves the turn', async () => {
+    const w = world();
+    const offer = { definitions: [{ type: 'function', function: { name: 'scoped_action' } }], granted: false };
+    await w.service(request(), { localToolOffer: offer });
+    expect(w.run.mock.calls[0][1].localToolOffer).toBe(offer);
+    expect(w.run.mock.calls[1][1]).not.toHaveProperty('localToolOffer');
+    expect(JSON.stringify(w.run.mock.calls[1][0])).not.toContain('scoped_action');
+  });
+
   it.each(['', '{', '{}', '{"hosts":["https://cloud.test"]}', '{"hosts":["backup"],"models":["openrouter/free"]}',
     '{"hosts":["backup"],"maxOutputTokens":-1}', '{"hosts":["backup"],"typo":true}'])('retains strict routing for absent/invalid policy %s', async raw => {
     const w = world({ raw });
     expect(await w.service(request())).toBeNull();
     expect(w.run).not.toHaveBeenCalled();
     expect(w.readSnapshot).not.toHaveBeenCalled();
+  });
+
+  it('admits the spoken principal only when idle and selects the scoped guardian from policy', async () => {
+    const held = busy();
+    held.failure.cause = 'workload_reserved';
+    const w = world({ execute: jest.fn(async body => { if (body.model === 'primary') throw held; return response(body.model); }) });
+    const result = await w.service(request(), { requireOccupied: true, relayHostKey: 'cpu' });
+    expect(w.run.mock.calls[0][1]).toMatchObject({ requireIdleHost: true, retry: { enabled: false, skipInteractiveWait: true } });
+    expect(w.deps.fetch.mock.calls.map(call => call[0])).toEqual([CPU + '/api/ps']);
+    expect(result.metadata.conversationContinuity).toMatchObject({ state: 'backup', hostKey: 'cpu' });
+    const unavailable = await w.service(request(), { requireOccupied: true, relayHostKey: 'unregistered' });
+    expect(unavailable.metadata.conversationContinuity.state).toBe('status_only');
+    expect(w.deps.fetch).toHaveBeenCalledTimes(1);
   });
 
   it('uses a healthy principal with its complete request and pin contract', async () => {
@@ -88,6 +110,15 @@ describe('local conversation continuity', () => {
     expect((await w.service(request())).body.model).toBe('primary');
   });
 
+  it('never treats an embedding-only pin with a positive context as a conversation backup', async () => {
+    const w = world();
+    w.deps.hostPreferenceService.getByHost.mockResolvedValue({ pinnedModels: [{ model: 'synthetic-embedding', contextSize: 8192 }] });
+    expect((await w.service(request())).metadata.conversationContinuity.state).toBe('status_only');
+    expect(w.deps.assertHostAvailableForConsumer).not.toHaveBeenCalled();
+    expect(w.deps.fetch).not.toHaveBeenCalled();
+    expect(w.run).toHaveBeenCalledTimes(1);
+  });
+
   it('skips claimed, nonresident and context-mismatched backup pins without loading anything', async () => {
     const w = world();
     w.deps.assertHostAvailableForConsumer.mockRejectedValueOnce(busy());
@@ -116,6 +147,18 @@ describe('local conversation continuity', () => {
     expect(w.deps.fetch).toHaveBeenCalledTimes(1);
   });
 
+  it('skips a resident pin too small for the intact current turn before dispatch', async () => {
+    const w = world();
+    w.deps.hostPreferenceService.getByHost.mockResolvedValueOnce({ pinnedModels: [{ model: 'small', contextSize: 1024 }] });
+    w.deps.fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ models: [{ name: 'small', context_length: 1024 }] }) });
+    const user = { role: 'user', content: 'Un message long. '.repeat(300) };
+    const result = await w.service({ ...request(), messages: [user] });
+    expect(result.metadata.conversationContinuity).toMatchObject({ state: 'backup', hostKey: 'cpu' });
+    expect(w.run).toHaveBeenCalledTimes(2);
+    expect(w.run.mock.calls[1][0].messages.at(-1)).toEqual(user);
+    expect(w.run.mock.calls[1][1].hostUrl).toBe(CPU);
+  });
+
   it('tries the next resident backup only after a refusal proven before dispatch', async () => {
     const w = world();
     w.run.mockRejectedValueOnce(busy()).mockRejectedValueOnce(busy()).mockResolvedValueOnce(response('small'));
@@ -130,6 +173,15 @@ describe('local conversation continuity', () => {
     expect(run).toHaveBeenCalledTimes(1);
     expect(w.deps.fetch).not.toHaveBeenCalled();
   });
+
+  it.each(['LANE_CONTEXT_EXCEEDED', 'INFERENCE_CONTEXT_POLICY_UNAVAILABLE'])(
+    'honors explicit uncertainty even when a backup reports %s', async code => {
+      const w = world();
+      const uncertain = Object.assign(new Error('unknown'), { code, failure: { safeToRetry: false } });
+      w.run.mockRejectedValueOnce(busy()).mockRejectedValueOnce(uncertain);
+      await expect(w.service(request())).rejects.toBe(uncertain);
+      expect(w.run).toHaveBeenCalledTimes(2);
+    });
 
   it('never replays an uncertain backup call', async () => {
     const w = world();
@@ -176,7 +228,7 @@ describe('local conversation continuity', () => {
       });
       expect(result.metadata.conversationContinuity.state).toBe('backup');
       expect(result.metadata.conversationContinuity.primaryRefusal).toEqual({ code: 'RUNTIME_INFERENCE_ADMISSION_DENIED', cause });
-      expect(result.body.message.content).toBe('Yo c’est l’Gardien… Nestor est indisponible.\n\nRéponse limitée');
+      expect(result.body.message.content).toBe('Le gardien prend le relais. Nestor est indisponible. La raison n’est pas vérifiée.\n\nRéponse limitée');
       expect(result.body.message.content).toContain('indisponible');
       expect(result.body.message.content).not.toContain('occupé');
       expect(w.run).toHaveBeenCalledTimes(2);
@@ -207,20 +259,37 @@ describe('local conversation continuity', () => {
     expect(w.deps.fetch).not.toHaveBeenCalled();
   });
 
-  it('does not truncate the current user turn or continue a pending tool loop on the backup', async () => {
-    for (const messages of [[{ role: 'user', content: 'x'.repeat(13000) }],
-      [{ role: 'user', content: 'hello' }, { role: 'tool', content: 'an existing action result' }]]) {
-      const w = world();
-      const result = await w.service({ ...request(), messages });
-      expect(result.metadata.conversationContinuity.reason).toBe('backup_context_unavailable');
-      expect(w.run).toHaveBeenCalledTimes(1);
-    }
+  it('does not truncate the current user turn to fit a backup', async () => {
+    const w = world();
+    const messages = [{ role: 'user', content: 'x'.repeat(13000) }];
+    const result = await w.service({ ...request(), messages });
+    expect(result.metadata.conversationContinuity.reason).toBe('backup_context_unavailable');
+    expect(w.run).toHaveBeenCalledTimes(1);
+    expect(w.run.mock.calls[0][0].messages).toEqual(messages);
+  });
+
+  it('leaves a pending tool loop to its strict caller without dispatching either model', async () => {
+    const w = world();
+    const messages = [{ role: 'user', content: 'hello' }, { role: 'tool', content: 'an existing action result' }];
+    expect(await w.service({ ...request(), messages })).toBeNull();
+    expect(w.run).not.toHaveBeenCalled();
+    expect(w.deps.fetch).not.toHaveBeenCalled();
   });
 
   it('does not opt cron, embeddings, arbitrary models or reserved coding/Benchmark requests into continuity', async () => {
     const w = world();
     for (const [input, options] of [[{ ...request(), mode: 'embed' }, {}], [{ ...request(), model: 'other' }, {}],
       [request(), { benchmarkClaims: [] }], [request(), { codingCapacity: {} }]]) expect(await w.service(input, options)).toBeNull();
+    expect(w.run).not.toHaveBeenCalled();
+  });
+
+  it('enforces plain dialogue even for a direct in-process adapter', async () => {
+    const w = world();
+    for (const change of [{ tool_choice: 'required' }, { messages: [{ role: 'tool', content: 'receipt' }] },
+      { response_format: { type: 'json_schema' } }, { mode: 'generate', tools: [], prompt: 'hello', images: ['image'] },
+      { mode: 'generate', tools: [], prompt: 'code', suffix: 'completion' }]) {
+      expect(await w.service({ ...request(), ...change })).toBeNull();
+    }
     expect(w.run).not.toHaveBeenCalled();
   });
 });
@@ -233,6 +302,53 @@ it('a Generate request keeps its full current prompt and drops the original acti
   expect(reduced.system).not.toContain('old actions');
   expect(reduced).not.toHaveProperty('tools');
   expect(parse('{"hosts":["backup"]}').maxOutputTokens).toBe(384);
+});
+
+it('keeps only complete recent exchanges under personal history limits', () => {
+  const limits = { model: 'small', contextSize: 32768, maxOutputTokens: 128, maxInputChars: 12000, status: 'Synthetic status' };
+  const current = { role: 'user', content: 'Et ensuite ?' };
+  const pairs = Array.from({ length: 6 }, (_, i) => ({ role: i % 2 ? 'assistant' : 'user', content: 'Phrase ' + i }));
+  const reduce = history => reducedRequest({ mode: 'chat', messages: [...history, current] }, limits).messages.slice(1);
+  expect(reduce(pairs)).toEqual([...pairs.slice(2), current]);
+  expect(reduce([{ role: 'user', content: 'x'.repeat(3001) }, pairs[1]])).toEqual([current]);
+  expect(reduce([{ ...pairs[0], images: ['synthetic'] }, pairs[1]])).toEqual([current]);
+});
+
+it('reserves instructions, read grants, the current request and output before selecting history', () => {
+  const { estimateInputTokens } = require('../../src/services/inferenceContractService');
+  const current = { role: 'user', content: '  Cite « la lune ».\n  ' };
+  const prior = [{ role: 'user', content: 'a'.repeat(1600) }, { role: 'assistant', content: 'La lune.' }];
+  const request = { mode: 'chat', messages: [...prior, current] };
+  const limits = { model: 'small', contextSize: 32768, maxOutputTokens: 128, maxInputChars: 12000, status: 'Synthetic status',
+    relayTools: { instructions: 'Read-only.', definitions: [{ type: 'function', function: { name: 'synthetic_read' } }] } };
+  const { messages, tools } = reducedRequest({ mode: 'chat', messages: [current] }, limits);
+  const chars = JSON.stringify({ messages, tools }).length;
+  const tokens = estimateInputTokens({ messages, tools }).tokens + limits.maxOutputTokens;
+  for (const [key, value] of [['maxInputChars', chars], ['contextSize', tokens]]) {
+    const reduced = reducedRequest(request, { ...limits, [key]: value });
+    expect(reduced.messages).toEqual([messages[0], current]);
+    expect(reduced.tools).toEqual(tools);
+    expect(reducedRequest(request, { ...limits, [key]: value - 1 })).toBeNull();
+  }
+});
+
+it('the Family guardian fits prior messages after reserving its tool budget and complete request', () => {
+  const request = { mode: 'chat', messages: [
+    { role: 'user', content: 'Ancien message très long.\n'.repeat(100) },
+    ...Array.from({ length: 8 }, (_, index) => ({
+      role: index % 2 ? 'assistant' : 'user', content: 'Message récent ' + index
+    })),
+    { role: 'user', content: 'Que disais-tu au sujet du « détail » ?' }
+  ] };
+  const relayTools = { instructions: 'Read-only.', definitions: [{ type: 'function', function: { name: 'synthetic_read' } }] };
+  const limits = { model: 'small', contextSize: 32768, maxOutputTokens: 128, status: 'Synthetic status',
+    familyInstructions: 'Synthetic child policy', familyDialogue: true, relayTools };
+  const recent = reducedRequest({ ...request, messages: request.messages.slice(1) }, { ...limits, maxInputChars: 2048 });
+  const exact = JSON.stringify({ messages: recent.messages, tools: recent.tools }).length;
+  const reduced = reducedRequest(request, { ...limits, maxInputChars: exact });
+  expect(reduced.messages.slice(1)).toEqual(request.messages.slice(1));
+  expect(reduced.tools).toEqual(relayTools.definitions);
+  expect(reducedRequest(request, { ...limits, maxInputChars: exact - 1 }).messages.at(-1)).toEqual(request.messages.at(-1));
 });
 
 it('does not describe an old or planned reservation as running or invent an ETA', () => {

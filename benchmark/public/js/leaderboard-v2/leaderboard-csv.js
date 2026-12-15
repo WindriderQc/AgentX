@@ -34,7 +34,7 @@ function rowValues(entry, group, kind) {
     const headline = kind === 'headline';
     return [
         kind,
-        headline && group.comparable ? (group.displayedRank ?? group.rank ?? '') : '',
+        headline && group.comparable ? ('displayedRank' in group ? group.displayedRank ?? '' : group.rank ?? '') : '',
         headline ? (group.rankScope || 'generalist') : '',
         headline && group.comparable && group.rank != null ? group.rank : '',
         headline ? group.comparable : false,
@@ -83,11 +83,17 @@ function rowValues(entry, group, kind) {
 
 /** One line per headline and per history row, in display order. */
 export function buildCsvFromGroups(groups) {
-    const lines = [CSV_HEADERS.join(',')];
+    const series = (groups || []).some(group => group.withinSeries);
+    const headers = series ? [...CSV_HEADERS, 'tiedWithRank'] : CSV_HEADERS;
+    const lines = [headers.join(',')];
     for (const group of groups || []) {
-        lines.push(rowValues(group.headline, group, 'headline').map(value => csvCell(value)).join(','));
+        const values = rowValues(group.headline, group, 'headline');
+        if (series) values.push(group.tie?.withRank ?? '');
+        lines.push(values.map(value => csvCell(value)).join(','));
         for (const row of group.history || []) {
-            lines.push(rowValues(row, group, 'history').map(value => csvCell(value)).join(','));
+            const history = rowValues(row, group, 'history');
+            if (series) history.push('');
+            lines.push(history.map(value => csvCell(value)).join(','));
         }
     }
     return lines.join('\n');

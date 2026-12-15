@@ -18,15 +18,16 @@
     return payload.data ?? payload;
   }
   async function mount({ host, scope = 'personal', tab = 'microphone', conversation = null, selection = () => ({}), personas: supplied = null,
-    extraSettings = null, flow = null, measurements = () => ({}), onClose = () => {}, onSaved = () => {}, signal = null, api = request } = {}) {
+    extraSettings = null, flow = null, measurements = () => ({}), onClose = () => {}, onSaved = () => {}, closable = false, signal = null, api = request } = {}) {
     const S = root.AgentXVoiceSettings;
     const setText = (node, value) => { if (node.textContent !== value) node.textContent = value; };
     scope = S.SCOPES.includes(scope) ? scope : 'personal';
     const embedded = Boolean(conversation);
-    host.innerHTML = V.template(scope, embedded);
+    host.innerHTML = V.template(scope, embedded, closable || embedded);
     const find = selector => host.querySelector(selector), role = name => find(`[data-role="${name}"]`), field = name => find(`[data-field="${name}"]`);
     const life = new AbortController(), state = { busy: false, destroyed: false, catalog: null, personas: supplied || [], lastResult: null, tab, speech: 'idle', speechRun: 0, replaying: false, replayRun: 0, receipt: null, sessionDetail: '' };
     let prefs, standalone, interval, textLanguage = 'fr', exampleName = 'initial';
+    let renderedMeasurements;
     const textDrafts = new Map();
     const visual = V.create(host);
     signal?.addEventListener('abort', () => life.abort(), { once:true });
@@ -41,6 +42,7 @@
     const draft = () => ({ ...prefs, language: field('language').value, voice: field('voice').value,
       wakeWord: field('wakeWord').checked, interruption: field('interruption').checked, linksClickable: field('linksClickable').checked,
       inputDeviceId: field('inputDeviceId').value });
+    const sampleLanguage = language => root.NestorSpeech.explicitSpeechLanguage(language) || conversation?.session?.defaultLanguage || root.NestorSpeech.DEFAULT_LANGUAGE;
     function voiceOptions(select, lang, selected = '') {
       select.replaceChildren(new Option('Voix effective du parcours', ''));
       for (const voice of state.catalog?.voices || []) {
@@ -66,12 +68,12 @@
       const selectedId = embedded ? selection().personaId : null;
       if (selectedId && ['personal','family'].includes(scope) && state.personas.some(p => p.id === selectedId)) {
         const profile = root.PersonaPresentation.read((() => { try { return root.localStorage; } catch { return null; } })(), state.personas).profiles[selectedId];
-        prefs.personaId = selectedId; prefs.language = profile?.language || 'fr'; prefs.voice = profile?.selections?.[prefs.language] || '';
+        prefs.personaId = selectedId; prefs.selections = profile?.selections || {}; prefs.language = profile?.language || 'auto'; prefs.voice = profile?.selections?.[prefs.language] || '';
       }
-      field('language').value = prefs.language; field('testLanguage').value = prefs.language;
-      updateExample(prefs.language);
-      if (field('compareLanguage')) field('compareLanguage').value = prefs.language === 'fr' ? 'en' : 'fr';
-      voiceOptions(field('voice'), prefs.language, prefs.voice); voiceOptions(field('testVoice'), prefs.language, prefs.voice);
+      field('language').value = prefs.language; field('testLanguage').value = sampleLanguage(prefs.language);
+      updateExample(sampleLanguage(prefs.language));
+      if (field('compareLanguage')) field('compareLanguage').value = sampleLanguage(prefs.language) === 'fr' ? 'en' : 'fr';
+      voiceOptions(field('voice'), prefs.language, prefs.voice); voiceOptions(field('testVoice'), sampleLanguage(prefs.language), prefs.voice);
       for (const key of ['wakeWord','interruption','linksClickable']) field(key).checked = prefs[key] === true;
       if (prefs.inputDeviceId) field('inputDeviceId').add(new Option('Micro enregistré', prefs.inputDeviceId));
       field('inputDeviceId').value = prefs.inputDeviceId;
@@ -79,7 +81,7 @@
       role('owner').textContent = prefs.owner;
       const space = ['personal','family'].includes(scope);
       // Opened from a conversation, listening and interruption live in its Settings panel.
-      role('wake').hidden = !space || embedded; role('links').hidden = scope !== 'family'; role('interrupt').hidden = !space || embedded; role('spaceSettings').hidden = !space || !embedded;
+      role('wake').hidden = !space || embedded; role('links').hidden = scope !== 'family'; role('interrupt').hidden = scope === 'playground' ? false : !space || embedded; role('spaceSettings').hidden = !space || !embedded;
     }
     function showTab(value) {
       const selected = Object.hasOwn(tabs, value) ? value : 'microphone'; state.tab = selected;
@@ -93,7 +95,20 @@
       if (state.comparisonExcerptId && state.comparisonExcerptId !== info?.id) {
         role('comparison')?.replaceChildren(); state.comparisonExcerptId = null;
       }
-      if (embedded) setRows(role('timings'), Object.entries(measurements()).filter(([,v]) => typeof v === 'number').map(([k,v]) => [k, number(v, ' ms')]));
+      if (embedded) {
+        const values = measurements() || {};
+        const snapshot = JSON.stringify(values);
+        if (snapshot !== renderedMeasurements) {
+          renderedMeasurements = snapshot;
+          const summary = root.AgentXVoiceTimeline?.summarizeTimings(values) || {};
+          const rows = V.turnTimingRows(summary);
+          setRows(role('turnTimingRows'), rows);
+          setText(role('turnTimingStatus'), rows.length
+            ? 'Durées observées dans le navigateur. La sortie audio est estimée par le lecteur.'
+            : 'En attente des mesures du navigateur.');
+          setRows(role('timings'), Object.entries(values).filter(([,v]) => Number.isFinite(v)).map(([k,v]) => [k, number(v, ' ms')]));
+        }
+      }
       const level = active?.audio?.readInputLevel() || 0;
       role('level').value = Math.min(1, level * 5);
       if (active?.audio) role('device').textContent = active.audio.deviceLabel || 'Micro de cet appareil';
@@ -138,6 +153,7 @@
     if (life.signal.aborted) return { destroy() {} };
     if (role('notice').textContent === 'Chargement des informations vocales…') notice('');
     renderPrefs();
+    if (scope !== 'reading') S.observeInterruption(enabled => { field('interruption').checked = enabled; }, { signal: life.signal });
     function describeShared() {
       const selected = state.personas.find(p => p.id === field('sharedPersona')?.value), voice = selected?.voice || {};
       if (!field('sharedProvider')) return;
@@ -198,7 +214,7 @@
         case 'stopReplay': stopReplay(); return refresh();
         case 'stopSpeech':
           if (!canStopSpeech()) return refresh();
-          if (embedded) { void current().interrupt(undefined, { stop:true }); notice('Voix interrompue. Le travail en cours continue.'); }
+          if (embedded) { void current().interrupt(undefined, { stop:true, source:'button' }); notice('Arrêt de la réponse demandé.'); }
           else { state.speechRun++; state.speech = 'stopped'; standalone.stopSpeech(); }
           return refresh();
         case 'defaults': for (const [k,v] of Object.entries(S.DEFAULTS)) find(`[data-capture="${k}"]`).value = v; return;
@@ -243,7 +259,7 @@
       role('saved').textContent = 'Enregistré sur ce navigateur. Les paramètres de capture seront lus à la prochaine ouverture du micro.';
       prefs = S.read(scope, state.personas); onSaved(prefs);
     }); }, { signal: life.signal });
-    field('language').addEventListener('change', () => { voiceOptions(field('voice'), field('language').value); field('testLanguage').value = field('language').value; updateExample(field('testLanguage').value); voiceOptions(field('testVoice'), field('testLanguage').value); if (field('compareLanguage')) field('compareLanguage').value = field('language').value === 'fr' ? 'en' : 'fr'; refresh(); }, { signal: life.signal });
+    field('language').addEventListener('change', () => { voiceOptions(field('voice'), field('language').value); field('testLanguage').value = sampleLanguage(field('language').value); updateExample(field('testLanguage').value); voiceOptions(field('testVoice'), field('testLanguage').value); if (field('compareLanguage')) field('compareLanguage').value = sampleLanguage(field('language').value) === 'fr' ? 'en' : 'fr'; refresh(); }, { signal: life.signal });
     field('testLanguage').addEventListener('change', () => { updateExample(field('testLanguage').value); voiceOptions(field('testVoice'), field('testLanguage').value); refresh(); }, { signal: life.signal });
     field('speechText').addEventListener('input', refresh, { signal: life.signal });
     field('scope').addEventListener('change', () => { root.location.href = '/voice-lab?scope=' + field('scope').value; }, { signal: life.signal });
@@ -256,14 +272,15 @@
     }, refresh };
   }
   async function open(options) {
-    const dialog = document.createElement('dialog'); dialog.className = 'voice-workshop-dialog'; dialog.setAttribute('aria-label', 'Atelier vocal');
+    // Docked: a non-modal sheet, so the page beside it (Playground's chat) stays usable.
+    const dialog = document.createElement('dialog'); dialog.className = 'voice-workshop-dialog' + (options.docked ? ' is-docked' : ''); dialog.setAttribute('aria-label', 'Atelier vocal');
     document.body.append(dialog); const host = document.createElement('div'); dialog.append(host);
     let mounted; const life = new AbortController();
     const close = () => dialog.close();
     dialog.addEventListener('close', () => { life.abort(); mounted?.destroy(); options.conversation?.reviewSpeech?.abort(); dialog.remove(); }, { once:true });
-    dialog.showModal(); mounted = await mount({ ...options, host, signal:life.signal, onClose:close });
+    if (options.docked) dialog.show(); else dialog.showModal(); mounted = await mount({ ...options, host, closable:true, signal:life.signal, onClose:close });
     if (!dialog.open) mounted.destroy();
-    return mounted;
+    return mounted && Object.assign(mounted, { dialog, close });
   }
   root.AgentXVoiceWorkshop = { mount, open };
 })(window);

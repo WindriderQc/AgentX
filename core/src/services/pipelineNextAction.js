@@ -43,10 +43,10 @@ function taskNextAction(task, { now = new Date(), dependencyStatuses = new Map()
   }
   if (task.status === 'blocked') {
     const outcome = workerOutcome.latest(task);
-    const explanation = workerOutcome.describe(outcome);
+    const explanation = workerOutcome.describe(outcome, task);
     if (explanation && workerTaskScope.contains(task) && task.assignee === 'coding-team' && !task.codingAutonomy && !latest) return action('inspect_blocker', 'human', explanation.title,
       `${explanation.detail} ${explanation.facts}.`,
-      explanation.requiresInspection ? explanation.suggestion : 'Open the task, review the instructions and choose the next step.',
+      explanation.requiresInspection || explanation.partial ? explanation.suggestion : 'Open the task, review the instructions and choose the next step.',
       { attention: true, rank: 0, icon: 'fa-hand', tone: 'blocked', workerOutcome: outcome });
     const diagnostics = describePipelineFailures(latest?.evidence);
     const known = diagnostics.find(item => item.recognizedCode);

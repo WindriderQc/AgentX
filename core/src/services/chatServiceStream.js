@@ -8,8 +8,10 @@
 
 const { getOrCreateProfile } = require('../helpers/userHelpers');
 const { buildOllamaPayload, buildOllamaStats, ollamaPhaseTimings } = require('../helpers/ollamaResponseHandler');
-const { sanitizeOptions, resolveTarget } = require('../helpers/ollamaUtils');
+const { resolveTarget } = require('../helpers/ollamaUtils');
+const { chatSamplingOptions } = require('./chat/chatSamplingOptions');
 const { recordInference } = require('./modelRouter');
+const { nativeChatStats } = require('./chat/nativeChatStats');
 const { prepareInferenceRuntime } = require('./inferenceRuntimePolicy');
 const { assertHostAvailableForConsumer } = require('./benchmarkClaimGuard');
 const logger = require('../../config/logger');
@@ -17,6 +19,7 @@ const { executeAdmittedOllamaStream } = require('./routing/inferenceStreamExecut
 const { createOllamaStreamTerminalValidator } = require('./routing/inferenceAttemptExecutor');
 
 // Extracted modules
+const { voicePrompt, createPlaygroundVoice } = require('./chat/playgroundVoice');
 const { getActivePrompt, buildSystemPrompt } = require('./chat/chatPromptHelpers');
 const {
     hasQualifiedThinkingCapability
@@ -84,7 +87,9 @@ const handleChatRequestStream = async ({
     abortSignal,
     onWebSearchStart,
     onWebSearchDone,
+    onRoute,
     onToken,
+    onSpeech,
     onThinking,
     onComplete,
     onError
@@ -112,6 +117,7 @@ const handleChatRequestStream = async ({
 
         // Standard Chat Flow with Streaming
         const promptResolutionOptions = { preferSystem: authoritativeSystem === true };
+        if (conversationFeatures.omitPlaygroundPersona) promptResolutionOptions.omitPlaygroundPersona = true;
         if (exactPromptVersion != null) promptResolutionOptions.promptVersion = exactPromptVersion;
         const activePrompt = await getActivePrompt(system, personaName, promptResolutionOptions);
         const userProfile = loadUserProfile === false || conversationFeatures.profileContext === false ? {} : await getOrCreateProfile(userId);
@@ -164,8 +170,19 @@ const handleChatRequestStream = async ({
             model: effectiveModel,
             path: '/api/chat'
         });
+        // The route is settled before the first token; the caller may show
+        // which model and host are about to answer. A fallback rung that
+        // answers instead is reported by the terminal routing block.
+        if (typeof onRoute === 'function' && !abortSignal?.aborted) {
+            onRoute({
+                model: effectiveModel,
+                target: effectiveTarget,
+                routing: buildRoutingPayload(routingInfo, effectiveModel, effectiveTarget, autoRoute)
+            });
+        }
 
         const effectiveSystemPrompt = buildSystemPrompt(activePrompt.systemPrompt, userProfile, ragContext);
+        const systemForTurn = voicePrompt(effectiveSystemPrompt, conversationFeatures);
 
         // Explicit caller turns always win; an id-based continuation without
         // them rehydrates the stored transcript so earlier turns reach the model.
@@ -175,7 +192,7 @@ const handleChatRequestStream = async ({
         });
         const currentAttachments = await require('./chat/playgroundAttachments').references({ attachmentIds, conversationId, userId });
         let formattedMessages = [
-            { role: 'system', content: effectiveSystemPrompt },
+            ...(systemForTurn ? [{ role: 'system', content: systemForTurn }] : []),
             ...contextMessages,
             { role: 'user', content: message.trim(), ...(currentAttachments.length ? { attachments: currentAttachments } : {}) }
         ];
@@ -185,7 +202,7 @@ const handleChatRequestStream = async ({
             hostUrl: resolvedHost, signal: abortSignal, fetch: require('node-fetch') });
 
         // Inject web search context before the last user message
-        if (webSearchContext && formattedMessages.length > 1) {
+        if (webSearchContext) {
             formattedMessages.splice(formattedMessages.length - 1, 0, {
                 role: 'user',
                 content: require('./webSearch').untrustedSearchMessage(webSearchContext)
@@ -194,10 +211,10 @@ const handleChatRequestStream = async ({
 
         const runtime = await prepareInferenceRuntime({
             model: effectiveModel, host: resolvedHost, messages: formattedMessages,
-            options: sanitizeOptions(options) || {}, think, thinkingMode,
+            options: await chatSamplingOptions(options, resolvedHost, effectiveModel, abortSignal), think, thinkingMode,
             taskType: taskType || routingInfo?.taskType || null,
             callerDetail: effectiveCallerDetail,
-            laneName: 'interactive', rawResponseRequested: false, stream: true,
+            laneName: 'interactive', rawResponseRequested: false, stream: true, signal: abortSignal,
         }, 'chat');
         const streamSanitized = {
             ...runtime.options,
@@ -254,6 +271,7 @@ const handleChatRequestStream = async ({
             });
         }
 
+        const voice = createPlaygroundVoice({ conversationFeatures, message, onToken, onSpeech, abortSignal });
         // Parse NDJSON stream
         let fullContent = '';
         let thinkingContent = '';
@@ -280,16 +298,13 @@ const handleChatRequestStream = async ({
 
             if (data.message?.content) {
                 fullContent += data.message.content;
-                if (!abortSignal?.aborted) onToken(data.message.content);
+                if (!abortSignal?.aborted) (voice ? voice.push : onToken)(data.message.content);
             }
 
             if (observed.terminal) {
                 sawDone = true;
                 finishReason = data.done_reason || data.stop_reason || data.finish_reason || null;
                 stats = buildOllamaStats(data, fullContent);
-                if (stats?.performance) {
-                    stats.performance.promptEvalDuration = data.prompt_eval_duration || 0;
-                }
             }
         };
 
@@ -324,6 +339,14 @@ const handleChatRequestStream = async ({
         // response must never overwrite it or count as a delivered answer.
         if (abortSignal?.aborted) return;
 
+        const presentation = voice?.end(fullContent);
+        if (presentation) fullContent = presentation.response;
+        const phaseTimings = ollamaPhaseTimings(completion);
+        stats = nativeChatStats(stats, {
+            promptEvalDuration: completion.prompt_eval_duration,
+            firstTokenMs: completion.firstTokenMs,
+            phases: phaseTimings, promptCache: streamAttempt.promptCache, numCtx: streamSanitized.num_ctx
+        });
         const successDurationMs = stats?.performance?.totalDuration
             ? Math.round(stats.performance.totalDuration / 1e6)
             : Date.now() - inferenceStartedAt;
@@ -363,7 +386,7 @@ const handleChatRequestStream = async ({
             num_ctx_source: streamNumCtxSource,
             tokensIn: stats?.usage?.promptTokens || 0,
             tokensOut: stats?.usage?.completionTokens || 0,
-            ...ollamaPhaseTimings(completion),
+            ...phaseTimings,
             promptCache: streamAttempt.promptCache,
             durationMs: successDurationMs,
             status: 'success'
@@ -379,7 +402,7 @@ const handleChatRequestStream = async ({
                 userId, conversationId, clientTurnId, attachmentIds, model: effectiveModel,
                 effectiveSystemPrompt, message, assistantContent: fullContent,
                 activePrompt,
-                metadata: { thinking: thinkingContent || null, options, webSearchResults, routingInfo: routingPayload, ragStatus },
+                metadata: { thinking: thinkingContent || null, thinkingPolicy, options, webSearchResults, routingInfo: routingPayload, ragStatus },
                 stats, ragUsed, useRag, ragSources
             });
             conversation = saved.conversation;
@@ -389,6 +412,7 @@ const handleChatRequestStream = async ({
         if (!abortSignal?.aborted) {
             onComplete({
                 response: fullContent,
+                ...(presentation && { speech: presentation.speech }),
                 conversationId: conversation?._id || null,
                 messageId: assistantMessageId,
                 model: effectiveModel,
@@ -402,6 +426,7 @@ const handleChatRequestStream = async ({
                 },
                 numCtx: streamSanitized.num_ctx || null,
                 inferenceContract,
+                thinkingPolicy,
                 stats: stats || null,
                 ragUsed, ragSources, ragStatus,
                 webSearchResults: webSearchResults.length > 0 ? webSearchResults : undefined,

@@ -1,10 +1,11 @@
 # Shared-drive janitor assessment
 
 The OpenClaw native job `shared-drive-janitor-assessment` runs
-`openclaw_shared_drive_janitor.py` from this checkout. It is a read-only client
-of the optional Data service: it may queue metadata or budgeted candidate-hash
-scans, then reads storage evidence and asks Data to generate and persist the
-shared-drive strategy report. It never calls approve, reject, run or execute
+`openclaw_shared_drive_janitor.py` from this checkout. It leaves scanned files
+unchanged, but writes to the optional Data service. It can request metadata or
+budgeted candidate-hash scans (`POST /storage/agent-scans`), read the resulting
+evidence and persist a report (`POST /janitor/profiles/shared-drive/strategy`).
+Both routes are relative to Data's `/api/v1`. It never calls approve, reject, run or execute
 endpoints and never moves, renames, archives or deletes files. Data stays the
 owner of storage evidence and janitor execution.
 

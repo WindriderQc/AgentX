@@ -351,7 +351,8 @@ const MEMORY_PROFILE_TOOLS = TOOLS.filter(tool => MEMORY_TOOL_NAMES.has(tool.nam
 async function callTool(params, deps = {}, tools = TOOLS) {
   const name = params?.name;
   if (typeof name !== 'string' || !tools.some(tool => tool.name === name)) {
-    throw new McpToolError(`unknown tool: ${name || ''}`, { code: 'UNKNOWN_TOOL' });
+    const message = typeof name === 'string' ? `unknown tool: ${name}` : 'tool name must be a string';
+    throw new McpToolError(message, { code: 'UNKNOWN_TOOL' });
   }
   try {
     const structured = await TOOL_HANDLERS[name](params.arguments || {}, deps);

@@ -4,9 +4,8 @@
  */
 
 const logger = require('../../../config/logger');
-const BenchmarkPrompt = require('../../../models/BenchmarkPrompt');
 const BenchmarkBatch = require('../../../models/BenchmarkBatch');
-const { samplePromptsByDepth } = require('./promptSampling');
+const { loadResumePrompts, readCompletedCells } = require('./batchResumeEvidence');
 const {
     acquireWorkloadAdmission,
     releaseWorkloadAdmission
@@ -33,17 +32,12 @@ async function resumeBatch(batchId, options = {}) {
         throw new Error(`Cannot resume batch in status "${batch.status}"`);
     }
 
-    const totalTests = Number(batch.total_tests) || 0;
-    const completed = Number(batch.completed) || 0;
-    const judgePending = Number(batch.judge_stats?.pending) || 0;
-    const checkpointCount = Array.isArray(batch.checkpoint?.completed_pairs)
-        ? batch.checkpoint.completed_pairs.length
-        : 0;
-    const executionRemaining = totalTests > 0
-        ? Math.max(0, totalTests - Math.max(completed, checkpointCount)) > 0
-        : false;
-
-    if (!executionRemaining && judgePending <= 0) {
+    const normalizedTargets = normalizeBatchTargets({ host: batch.host, models: batch.models, targets: batch.targets });
+    const selectedPrompts = await loadResumePrompts(batch, normalizedTargets);
+    const settled = await readCompletedCells({ batchId, prompts: selectedPrompts, executionConfig: batch.execution_config,
+        localTargets: normalizedTargets.filter(target => target.executionKind === 'ollama'),
+        harnessTargets: normalizedTargets.filter(target => target.executionKind === 'harness') });
+    if (settled.completedPairs.length >= batch.total_tests && !settled.pendingJudge.length) {
         throw new Error('Cannot resume batch with no remaining work');
     }
 
@@ -55,27 +49,6 @@ async function resumeBatch(batchId, options = {}) {
         };
     }
 
-    const explicitPromptIds = Array.isArray(batch.prompt_ids)
-        ? batch.prompt_ids.map(id => String(id)).filter(Boolean)
-        : [];
-    let selectedPrompts;
-    if (explicitPromptIds.length > 0) {
-        const prompts = await BenchmarkPrompt.find({ _id: { $in: explicitPromptIds } });
-        const byId = new Map(prompts.map(doc => [doc._id.toString(), doc]));
-        selectedPrompts = explicitPromptIds.map(id => byId.get(id)).filter(Boolean);
-    } else {
-        const prompts = await BenchmarkPrompt.getByLevels(batch.levels);
-        selectedPrompts = (batch.depth_config && typeof batch.depth_config === 'object')
-            ? samplePromptsByDepth(prompts, batch.depth_config)
-            : prompts;
-        selectedPrompts.sort((a, b) => (a.level || 0) - (b.level || 0));
-    }
-
-    const normalizedTargets = normalizeBatchTargets({
-        host: batch.host,
-        models: batch.models,
-        targets: batch.targets
-    });
     const judgeTarget = normalizeBenchmarkTarget(batch.judge_config.target, {
         allowMissingCatalogFingerprint: batch.judge_config.target.executionKind === 'ollama'
     });
@@ -218,6 +191,7 @@ async function resumeBatch(batchId, options = {}) {
             };
         });
         executeBatch(batchId, batch.host, batch.models, selectedPrompts, {
+            resume: true,
             targets: normalizedTargets,
             spend_grant: renewedSpendGrant,
             quality_cohort_fingerprint: batch.quality_cohort_fingerprint || null,

@@ -6,6 +6,7 @@
 // degraded turn is local only, carries no tools (#92: tool and memory use with
 // the smaller model needs its own evidence), tells the model which brain is
 // speaking and shows the user a one-line notice.
+const { DIALOGUE_INSTRUCTIONS } = require('../../../src/services/routing/conversationContinuityContext');
 const { stripLoadOptions } = require('../../../src/services/hostPinGuard');
 
 const FALLBACK_TASK_ENV = 'OPENCLAW_CONVERSATION_FALLBACK_TASK';
@@ -59,8 +60,8 @@ function fallbackNotice(routing) {
 function brainContext(routing) {
   return `Contexte AgentX : ce tour est servi par le cerveau léger ${routing.fallbackTo.model}, `
     + `parce que le cerveau principal ${routing.fallbackFrom.model || ''} est ${reasonLabel(routing)}. `
-    + "Aucun outil ni aucune mémoire n'est disponible pendant ce tour. "
-    + "Réponds brièvement et, si on te demande quel cerveau répond, dis-le.";
+    + "Tu ne disposes d’aucun outil pendant ce tour. Ne répète pas l’avis automatique. "
+    + "Réponds brièvement et, si on te demande quel cerveau répond, dis-le. " + DIALOGUE_INSTRUCTIONS;
 }
 
 // The same logical turn, addressed to the fallback rung. OpenClaw's tool
@@ -116,6 +117,7 @@ function markBody(mode, body, routing) {
 // Only a refusal proven before any model output may move the turn. Anything
 // after dispatch (partial stream, timeout, unknown outcome) is never replayed.
 function refusedBeforeOutput(error) {
+  if (error?.failure?.safeToRetry === false) return false;
   return LOCAL_INFERENCE_CONFLICTS.has(error?.code)
     || error?.ollamaRequestNotSent === true || error?.cause?.ollamaRequestNotSent === true;
 }

@@ -21,6 +21,7 @@
       createSession: async () => ({ surface: 'household-learning' }),
       transcribe,
       message() {},
+      timings: (_session, turnId, timings) => root.AgentXPlaygroundProfileReceipt?.timings('reading', turnId, timings),
       speechText: (text, options) => muted() ? '' : speech.speechText(text, options),
       async turn(_handle, text, signal) {
         const current = pending = Promise.resolve().then(() => turn(text, signal));
@@ -48,7 +49,7 @@
       async read(reply) {
         if (!conversation.audio) return null;
         conversation.wake.extend(); // an explicit reading button addresses Nestor
-        return conversation.interject(reply, { readAloud: true });
+        return conversation.interject(reply, { readAloud: true, preserveLanguage: true });
       },
     };
   }

@@ -10,32 +10,51 @@ Data, MQTT and Janitor; the GPU tab reads the four `GET /api/v1/hardware`
 routes and the MQTT tab the three `/api/v1/mqtt` routes described below. The
 Activity tab and the Overview's recent-activity card read `GET /api/v1/events`;
 the Storage tab's Growth view reads `GET /api/v1/storage/trends` and its
-Reports view the `/api/v1/exports` routes. The Toolbox reads, with
-fifteen kinds of write: a network device's record (`PATCH /api/v1/network/devices/:id`:
-name, known flag, type, location, notes), a network scan request
-(`POST /api/v1/network/scan`, followed through
-`GET /api/v1/network/scan-requests/:id`), an MQTT message published by
-hand, a storage scan request, the Janitor's duplicate-review decisions
-(`PUT`/`DELETE /api/v1/janitor/profiles/shared-drive/review-decisions/:sha256`
-and `POST .../review-decisions/batch`, described under
-[Duplicate-review decisions](#duplicate-review-decisions): a record of intent
-that deletes no file), the generation (`POST /api/v1/exports/generate`,
-with a type and a format and nothing else) and the deletion
-(`DELETE /api/v1/exports/:filename`) of a report, a file in Data's own report
-store, an IoT device's owner metadata, and an explicit GPIO or reboot command
-([IoT devices](#iot-devices-and-sensor-history)), saving and assigning an IoT profile, explicitly applying that profile, saving and explicitly applying a daily timer, and reconciling an uncertain application against a fresh device report. The Toolbox does not relay
+Reports view the `/api/v1/exports` routes. Unless indicated otherwise these
+paths refer to Data. The browser calls Core under `/api/data-toolbox`.
+The Toolbox exposes these write operations.
+
+- Update a network device's name, known flag, type, location and notes
+  (`PATCH /api/v1/network/devices/:id`), or request a network scan
+  (`POST /api/v1/network/scan`, followed through
+  `GET /api/v1/network/scan-requests/:id`).
+- Publish an MQTT message manually or request a storage scan.
+- Record or remove a [duplicate-review decision](#duplicate-review-decisions)
+  (`PUT` or `DELETE /api/v1/janitor/profiles/shared-drive/review-decisions/:sha256`,
+  or `POST .../review-decisions/batch`). A decision deletes no file.
+- Generate a report (`POST /api/v1/exports/generate` with just a type and
+  format) or delete it from Data's report store (`DELETE /api/v1/exports/:filename`).
+- Update [IoT device](#iot-devices-and-sensor-history) owner metadata or send
+  an explicit GPIO or reboot command. Profiles can be saved and assigned.
+  Profiles and daily timers require explicit application. An uncertain result
+  can be reconciled against a fresh device report.
+
+The Toolbox does not relay
 `POST /api/v1/events` or the event stream. Data stores the network device fields as given, with no length limit of its own:
 the Toolbox relay bounds them (name and location 80 characters, notes 500, a
 fixed list of types). A collector sweep rewrites only what it observed (IP,
 MAC, hostname, vendor, status, last sighting), so these fields survive it. The
 Toolbox does not expose `POST /api/v1/network/devices/:id/enrich`, which needs
-nmap inside the Data container. The storage scan request is
-`POST /storage/agent-scans` with the name of a configured source and nothing
-else, so hashing follows the defaults; the scan reads the disks and refreshes
-the index, and changes no file. The Storage tab follows it through
-`GET /storage/status/:scan_id` and `GET /storage/scans`; the Files tab reads
-`/storage/files/browse`, `/stats`, `/tree`, `/duplicates` and
-`/cleanup-recommendations` and `/storage/directory-count`. The original mutation APIs remain inside Data with their
+nmap inside the Data container.
+
+The Storage tab sends `POST /api/data-toolbox/storage/scans` to Core. Core
+checks the configured source and forwards only its name to Data via
+`POST /api/v1/storage/agent-scans`. Hashing follows the defaults. The scan
+reads the disks and refreshes the index without modifying scanned files.
+Data serializes admission through a unique partial MongoDB index on
+`nas_scans`. Keep index creation enabled. Overlapping parent and child
+roots cannot run concurrently. A duplicate native request for the same
+source joins the existing scan. Other overlaps conflict. Native completion
+keeps the roots in `finalizing` while pruning and rebuilding rollups. Data
+startup marks interrupted finalization failed. Run a single Data owner
+and review any interrupted scan before starting a new one.
+
+Core's `GET /api/data-toolbox/storage/scans/:scanId` reads Data's
+`GET /api/v1/storage/status/:scan_id`. Both services list scans at
+`/storage/scans` under their respective prefixes. For file browsing, Core
+maps `/storage/files` to Data's `/storage/files/browse`. It also relays
+statistics, the directory tree, duplicate groups, cleanup recommendations
+and the directory count. The original mutation APIs remain inside Data with their
 existing domain checks. Mount shared storage read-only unless a specific maintenance operation
 requires an explicitly approved writable mount. No disk mount is shipped by default.
 
@@ -138,6 +157,22 @@ keys and are sent to the selected upstream provider.
   kept 10 minutes. Positions with no city page within about 2.5° (outside
   Canada) answer 404 (`not_found`). Missing or nonnumeric measurements remain
   `null`; a measured zero remains `0`.
+
+Set `LIVEDATA_EC_WEATHER_PREPARE_ENABLED=true` to prepare the configured
+location's French bulletin in the background. It defaults to on-demand
+collection. With this setting, Data background jobs, the Live Data master
+switch and the weather feed enabled, Data prepares the bulletin at startup
+and refreshes it after nine minutes. This uses the same ten-minute memory
+cache as interactive requests. A collection failure leaves the last good
+bulletin and its original dates intact and retries after one minute. Switching
+off either toggle or stopping Data stops scheduled refreshes. Other locations
+and languages populate their cache entries on request.
+
+Add `prepared=1` to read a cache entry without contacting Environment Canada.
+The success response includes `data.preparedStatus`: `fresh` means retrieved
+less than ten minutes ago, `stale` returns the dated bulletin, and `missing`
+returns `fetchedAt: null` without measurements. `current.observedAt` and
+`forecastIssuedAt` give the producer's observation and issue times.
 
 The Toolbox Live Data tab draws these feeds on a world map with the existing
 `GET` routes only (`/latest` for ISS, pressure, air quality and sensors,
@@ -451,7 +486,12 @@ its collector, `ollamaUrl`, last error, consecutive failures, `ageMs` and
 or `no_data`); a failing host keeps its last GPUs and sample time. A host whose
 Ollama service the collector reads also carries `ollamaEnvironment`: the latest
 observation of its allowlisted Ollama server settings, with its own
-`observedAt` (see `docs/OPERATIONS.md`). `GET /history`
+`observedAt` (see `docs/OPERATIONS.md`). Each snapshot also carries `system`,
+the host's latest processor, memory and uptime reading (`cpuPct`, `cores`,
+`load1`/`load5`/`load15`, `memoryTotalMiB`, `memoryAvailableMiB`,
+`swapTotalMiB`, `swapUsedMiB`, `uptimeSec`, unknown values null) with its own
+`sampledAt`, or `{ ok: false, error }` when that reading failed; it keeps no
+history. `GET /history`
 returns bounded per-GPU samples (`hostId`, optional `gpuIndex`, `from`, `to`,
 `limit` up to 2 000). History expires through a TTL index,
 `DATA_HARDWARE_HISTORY_TTL_DAYS` (default 7, at most 90); a changed value is
@@ -601,7 +641,7 @@ UTC) and:
 
 Readings are stamped with Data's clock at reception; a device's own clock is
 not used. A minute is written five seconds after it ends, and the open minute
-at shutdown, so a crash loses at most the open minute. Readings may arrive in
+at orderly shutdown. A crash can lose the open minute and pending retries. Readings may arrive in
 any order inside their minute. A reading whose time is more than two minutes
 old is refused (`late`); one for a minute already written is merged into the
 stored bucket: `count`, `min`, `max`, `mean`, `first` and `last` merge exactly,
@@ -610,7 +650,10 @@ with more readings. The same merge joins the part written at shutdown with the
 rest of that minute after a restart. Beyond 600 readings in one minute the
 median is taken on the first 600; the other fields stay exact. A minute bucket
 whose write fails is kept in memory and retried at the next tick (at most
-20,000 buckets).
+20,000 buckets). Each contribution keeps its identity across retries. A
+committed prefix is acknowledged before the next batch. Retrying a partial
+batch or a lost acknowledgement does not increment the same contribution
+twice. Late retried writes can reopen the affected hourly rollup.
 
 Every five minutes, and at startup, the rollup writes the hour buckets of
 every hour that has been closed for five minutes. An hour bucket is derived
@@ -883,9 +926,7 @@ and expired actions, CAS conflicts, disconnection and a lost HTTP reply.
 
 ### Backfill of the former raw points
 
-Before the IoT store, the `sensors` live feed stored one `livedata_points`
-document per message. At its first start with this version, Data converts
-those raw points (`feedId: "sensors"` without `latest: true`) into minute
+Data converts any remaining raw `livedata_points` sensor messages (`feedId: "sensors"` without `latest: true`) into minute
 buckets, one hour of points at a time, oldest first, and deletes each hour
 once its buckets are written. A minute that already has a bucket is left as it
 is, so the conversion can be interrupted and resumed at the next start without

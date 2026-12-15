@@ -34,12 +34,15 @@ const { resolveJudgeConfig } = require('../scoring/resolveJudgeConfig');
 const { freezeJudgeConfig } = require('./judgeExecutionContract');
 
 async function startBatch({
+    completion = null,
     coverage_request_id,
+    coverageBatchId,
     host,
     models,
     targets = null,
     levels,
     prompt_ids = null,
+    prompt_suite = null,
     run_name,
     judge_config = {},
     execution_config = {},
@@ -65,7 +68,7 @@ async function startBatch({
     if (judgeTarget.mode === 'native_agent' || !judgeTarget.capabilities.judge) {
         throw new Error('Only direct_model or isolated_model targets may be used as judge');
     }
-    const plannedBatchId = new mongoose.Types.ObjectId();
+    const plannedBatchId = new mongoose.Types.ObjectId(coverageBatchId);
     const plannedBatchKey = plannedBatchId.toString();
     const workloadTtlMs = execution_config?.estimated_duration_ms || null;
     await acquireWorkloadAdmission(plannedBatchId.toString(), {
@@ -73,6 +76,9 @@ async function startBatch({
         ...await resolveBatchAdmissionScope(normalizedTargets, { ...judge_config, target: judgeTarget, host: judgeTarget.host }),
         batchId: plannedBatchId.toString(),
         ttlMs: workloadTtlMs
+    }).catch(error => {
+        if (coverage_request_id && error.admissionRefused === true) error.coverageCreationRefused = true;
+        throw error;
     });
     const creationAbort = new AbortController();
     const creationHeartbeat = startBenchmarkClaimHeartbeat([], plannedBatchKey, workloadTtlMs, {
@@ -89,6 +95,7 @@ async function startBatch({
         throw error;
     }
     let admissionHandedOff = false;
+    let batchSaveAttempted = false;
     try {
     judge_config = resolveJudgeConfig({ ...judge_config, target: judgeTarget, host: judgeTarget.host || `harness:${judgeTarget.harness.name}`, model: judgeTarget.model });
     judge_config = await freezeJudgeConfig(judge_config, { signal: creationAbort.signal });
@@ -112,6 +119,9 @@ async function startBatch({
         selectedPrompts = await BenchmarkPrompt.getByLevels(levels);
     }
 
+    if (prompt_suite != null || explicitPromptIds.length > 0) {
+        await require('./promptSuites').validatePromptSuite({ prompt_suite, prompt_ids, levels, depth_config }, selectedPrompts);
+    }
     if (explicitPromptIds.length === 0 && depth_config && typeof depth_config === 'object') {
         selectedPrompts = samplePromptsByDepth(selectedPrompts, depth_config);
     }
@@ -142,7 +152,10 @@ async function startBatch({
     plan.targets = normalizedTargets;
 
     const repeats = Math.max(1, Math.min(5, Number(normalizedExecutionConfig.repeats) || 1));
-    const qualityCohortFingerprint = buildQualityCohortFingerprint({
+    const catalogCompletion = completion && await require('./catalogCompletion').freezeCompletion(
+        completion, normalizedTargets, selectedPrompts, normalizedExecutionConfig, judge_config
+    );
+    const qualityCohortFingerprint = catalogCompletion?.cohort || buildQualityCohortFingerprint({
         scorerVersion: SCORER_VERSION,
         judgeTarget,
         judgeThink: judge_config.think,
@@ -169,6 +182,9 @@ async function startBatch({
         campaign_kind,
         levels: persistedLevels,
         prompt_ids: explicitPromptIds,
+        ...(catalogCompletion && { catalog_completion: catalogCompletion }),
+        ...(prompt_suite ? { prompt_suite } : {}),
+        prompt_manifest: require('./batchResumeEvidence').promptManifest(selectedPrompts),
         judge_config,
         execution_config: normalizedExecutionConfig,
         depth_config: (depth_config && typeof depth_config === 'object') ? depth_config : null,
@@ -204,6 +220,7 @@ async function startBatch({
     batch.captureSystemSnapshot();
     try {
         creationHeartbeat.assertActive();
+        batchSaveAttempted = true;
         await batch.save({ signal: creationAbort.signal });
         creationHeartbeat.assertActive();
     } catch (error) {
@@ -276,6 +293,7 @@ async function startBatch({
                 if (released?.released !== true) {
                     throw new Error(released?.reason || 'Workload admission release was not acknowledged');
                 }
+                if (coverage_request_id && !batchSaveAttempted) error.coverageCreationRefused = true;
             } catch (releaseError) {
                 markReconciliationPending(error, releaseError, 'BATCH_CREATION_ADMISSION_RECONCILIATION_PENDING', {
                     workloadId: plannedBatchKey, batchId: plannedBatchId, resultId: plannedBatchId, phase: 'batch creation release'

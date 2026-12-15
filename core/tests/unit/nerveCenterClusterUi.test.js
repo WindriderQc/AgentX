@@ -25,7 +25,7 @@ describe('Nerve Center individual pin controls', () => {
   const primary = { model: 'gemma:latest', keepAlive: 300, contextSize: 32768, autoRestore: false };
   const embedding = { model: 'qllama/bge-m3:f16', keepAlive: -1, contextSize: 0, autoRestore: true };
 
-  async function controlHarness(selector, { model, value, checked, removing = false, ollamaConcurrency = null, gpuRows = [], modelParallelism, voiceReviewContention, confirm = () => true } = {}) {
+  async function controlHarness(selector, { model, value, checked, removing = false, ollamaConcurrency = null, gpuRows = [], modelParallelism, primaryPin = primary, voiceReviewContention, confirm = () => true } = {}) {
     const body = { innerHTML: '' };
     const listeners = {};
     const control = {
@@ -36,7 +36,7 @@ describe('Nerve Center individual pin controls', () => {
     const responses = {
       '/api/ollama-hosts': { data: { hosts: [{ id: 'primary', name: 'Host', url: hostUrl, available: true,
         models: [], runningModels: [] }] } },
-      '/api/nerve-center/host-preferences': { voiceReviewContention, data: [{ hostUrl, pinnedModels: [primary, embedding],
+      '/api/nerve-center/host-preferences': { voiceReviewContention, data: [{ hostUrl, pinnedModels: [primaryPin, embedding],
         maxConcurrentModels: 2, ollamaConcurrency, status: 'ready', live: { runningModels: [{ name: embedding.model }, { name: primary.model }], modelParallelism } }] },
       '/api/nerve-center/inference/gpu-status': { data: gpuRows }
     };
@@ -194,6 +194,32 @@ describe('Nerve Center individual pin controls', () => {
       expect(body.innerHTML).toContain('Parallel requests</span> <strong>1');
     });
 
+    it('treats an observation recorded before the service last started as history', async () => {
+      const { body } = await controlHarness('unused', {
+        ollamaConcurrency: { numParallel: 1, observedAt: '2026-09-27T22:13:55.657Z', source: 'startup-log' },
+        gpuRows: settingsRow({ ok: true, values: { OLLAMA_KV_CACHE_TYPE: 'q8_0' }, rejectedKeys: [],
+          activeSince: 'Sat 2026-12-05 02:07:57 UTC', environmentFiles: false })
+      });
+      expect(body.innerHTML).toContain('Parallel requests per model</span> · <strong>Not set · Ollama chooses');
+      expect(body.innerHTML).toContain('The systemd unit ollama.service sets no OLLAMA_NUM_PARALLEL · read 3 min ago');
+      expect(body.innerHTML).toMatch(/Recorded 1 on [^<]+, before Ollama restarted on /);
+      expect(body.innerHTML).not.toContain('Last observed:');
+    });
+
+    it('keeps an observation recorded after the service started, and never claims unset beside an environment file', async () => {
+      const { body } = await controlHarness('unused', {
+        ollamaConcurrency: { numParallel: 2, observedAt: new Date(Date.now() - 60000).toISOString(), source: 'startup-log' },
+        gpuRows: settingsRow({ ok: true, values: {}, rejectedKeys: [], activeSince: 'Sat 2026-12-05 02:07:57 UTC' })
+      });
+      expect(body.innerHTML).toContain('Parallel requests per model</span> · <strong>2 configured');
+      expect(body.innerHTML).toContain('Last observed:');
+      expect(body.innerHTML).not.toContain('Recorded 2 on');
+
+      const withFile = await controlHarness('unused', { gpuRows: settingsRow({ ok: true, values: {}, rejectedKeys: [], environmentFiles: true }) });
+      expect(withFile.body.innerHTML).toContain('Parallel requests per model</span> · <strong>Unknown');
+      expect(withFile.body.innerHTML).not.toContain('sets no OLLAMA_NUM_PARALLEL');
+    });
+
     it('states a failed read instead of showing defaults', async () => {
       const { body } = await controlHarness('unused', { gpuRows: settingsRow({ ok: false, error: 'Permission denied (publickey).' }) });
       expect(body.innerHTML).toContain('Ollama server settings</span> · <strong>not read');
@@ -215,6 +241,23 @@ describe('Nerve Center individual pin controls', () => {
     expect(options.method).toBe('PATCH');
     expect(JSON.parse(options.body)).toEqual({ model: embedding.model, keepAlive: 600 });
   });
+
+  it.each([['', '3', null, 3], ['3', '0', 3, 0], ['0', '', 0, null]])(
+    'changes draft tokens from %j to %j on one pin', async (initial, next, expected, value) => {
+      const { control, listeners, fetchJson, body } = await controlHarness('.nc-pin-draft-select', {
+        model: primary.model, value: initial, primaryPin: { ...primary, draftNumPredict: expected },
+        modelParallelism: [{ model: embedding.model, reason: 'no_completion' }]
+      });
+      const draftOptions = body.innerHTML.split('Draft tokens for ' + primary.model + '">')[1].split('</select>')[0];
+      expect(draftOptions).toContain('<option value="' + initial + '" selected>');
+      expect(body.innerHTML).not.toContain('Draft tokens for ' + embedding.model);
+      control.value = next;
+      await listeners.change();
+      const [, options] = fetchJson.mock.calls.find(([, options]) => options);
+      expect(options.method).toBe('PATCH');
+      expect(JSON.parse(options.body)).toEqual({ model: primary.model, draftNumPredict: value, expectedDraftNumPredict: expected });
+    }
+  );
 
   it('puts a refused keep-alive back and frees the control', async () => {
     const { listeners, fetchJson, control } = await controlHarness('.nc-pref-keepalive-select', { model: embedding.model, value: '600' });

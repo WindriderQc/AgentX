@@ -5,10 +5,13 @@ const MemoryNote = require('../../models/MemoryNote');
 const { sealText } = require('./identifierVault');
 const { createIndex } = require('./memoryNoteIndex');
 const { currentFactFilter } = require('./memoryNoteValidity');
+const { noteSpaces, personalCanReadFamily } = require('../domains/household/noteSpaces');
 const { scoreFloor } = require('../helpers/scoreFloor');
 const { memoryFactInput, memoryFactProjection, mergeMemoryFactMetadata } = require('../../../shared/memoryFactMetadata');
 const temporal = require('./personalHistoryTemporal');
 const historyContext = require('./personalHistorySouvenirContext');
+const souvenirProof = require('./memorySouvenirEvidence');
+const ownerMemoryTurn = require('./ownerMemoryTurn');
 
 // A note is recalled by meaning when its similarity to the request reaches
 // this floor. Measured with qllama/bge-m3:f16 on 24 owner questions
@@ -203,6 +206,11 @@ function forSpace({ audience, scopeId, packIds, index = createIndex() } = {}) {
     const sourceTraceId = cleanText(input.sourceTraceId, 300);
     const row = await MemoryNote.findOneAndUpdate({ ...boundary, sourceTraceId },
       { $setOnInsert: { ...values, sourceTraceId } }, { new: true, upsert: true, runValidators: true });
+    // A family reply may confirm only the original, still-current note for this turn.
+    if (audience === 'household' && (row.status !== 'active' || row.text !== text || row.source !== values.source
+      || (row.invalidatedAt && row.invalidatedAt <= new Date()) || (row.expiresAt && row.expiresAt <= new Date()))) {
+      throw error('This turn no longer identifies the requested active note.', 409);
+    }
     if (!row.embeddedHash) indexLater(row);
     return project(row);
   }
@@ -311,24 +319,15 @@ function forSpace({ audience, scopeId, packIds, index = createIndex() } = {}) {
     if (!wanted.length) return [];
     const packets = await MemoryNote.aggregate([
       { $match: { ...active(), _id: { $in: wanted.map(id => new MemoryNote.base.Types.ObjectId(id)) }, kind: 'souvenir', status: 'active' } },
-      { $project: { embedding: 0 } },
-      { $project: { bytes: { $bsonSize: '$$ROOT' }, row: { $cond: [
-        { $lte: [{ $bsonSize: '$$ROOT' }, 512 * 1024] }, '$$ROOT', null] } } }
+      ...souvenirProof.stages()
     ]).option({ maxTimeMS: 5000 });
-    if (packets.some(packet => !packet.row) || packets.reduce((sum, packet) => sum + packet.bytes, 0) > 8 * 1024 * 1024) {
-      throw error('The complete souvenir evidence exceeds its bounded capacity', 413);
-    }
-    const fingerprint = require('./personalHistorySourceReviewSources').digest;
-    return packets.map(({ row }) => {
-      if (!Number.isSafeInteger(row.revision ?? 0) || (row.revision ?? 0) < 0
-        || !Array.isArray(row.sourceRefs) || row.sourceRefs.length > 125) throw error('Invalid native souvenir metadata', 409);
-      return { id: String(row._id), revision: row.revision ?? 0,
-        fingerprint: fingerprint({ note: project(row), status: row.status, contentHash: row.contentHash || null, sourceTraceId: row.sourceTraceId || null,
-          replacement: row.replacement || null, replacementKey: row.replacementKey || null, rollbackKey: row.rollbackKey || null }),
-        sourceRefs: row.sourceRefs.map(ref => ({ system: ref.system, id: ref.id })),
-        historyContextSha256: fingerprint(row.historyContext || null),
-        replacementPending: ['preparing', 'linked', 'undoing'].includes(row.replacement?.phase) };
-    }).sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+    return souvenirProof.summarize(packets, project);
+  }
+
+  function historyEvidenceLookup({ includeEmbedding = false } = {}) {
+    if (audience !== 'owner') throw error('Souvenir evidence belongs to the owner space', 403);
+    if (typeof includeEmbedding !== 'boolean') throw error('Choose a native document projection');
+    return souvenirProof.historyLookup(active(), project, { includeEmbedding });
   }
 
   async function forget(id) {
@@ -345,7 +344,7 @@ function forSpace({ audience, scopeId, packIds, index = createIndex() } = {}) {
     return { ok: true, authority: 'agentx.core', id, removed: Boolean(row) };
   }
 
-  async function search(query, { limit = 8, minMatchedTerms = 1 } = {}) {
+  async function search(query, { limit = 8, minMatchedTerms = 1, lexicalOnly = false } = {}) {
     cleanText(query, 4000);
     const terms = words(query);
     const matchingTerms = new Set(terms);
@@ -373,7 +372,7 @@ function forSpace({ audience, scopeId, packIds, index = createIndex() } = {}) {
     const cap = limitOf(limit, 8);
     const floor = meaningFloor();
     let byMeaning = [];
-    if (floor < 1) {
+    if (!lexicalOnly && floor < 1) {
       try {
         const found = await index.nearest(active(), [query],
           { limit: cap, minScore: floor, embedOptions: { timeoutMs: MEANING_TIMEOUT_MS } });
@@ -383,6 +382,23 @@ function forSpace({ audience, scopeId, packIds, index = createIndex() } = {}) {
     const seen = new Set(byMeaning.map(note => note.id));
     const notes = [...byMeaning, ...best.map(entry => entry.note).filter(note => !seen.has(note.id))].slice(0, cap);
     return { ok: true, authority: 'agentx.core', notes, total: page.total };
+  }
+
+  async function turnContext(query) {
+    if (audience !== 'owner') throw error('Current personal memory belongs to the owner space', 403);
+    const text = cleanText(query);
+    const terms = new Set(words(text));
+    if (terms.size < 2 || ownerMemoryTurn.explicitlyRequestsHistory(text)) return ownerMemoryTurn.projection();
+    const current = await search(text, { limit: 6, minMatchedTerms: 2, lexicalOnly: true });
+    if (current.notes.length) return ownerMemoryTurn.projection({ notes: current.notes, protectRecall: true });
+
+    // A relevant retired note still signals a current-memory question. Its
+    // identifiers and contents do not leave the store through this read.
+    const retired = await MemoryNote.find({ ...boundary, $or: [
+      { status: 'forgotten' }, { invalidatedAt: { $lte: new Date() } }, { expiresAt: { $lte: new Date() } },
+    ] }).select('text').sort({ updatedAt: -1 }).limit(100).lean();
+    const protectRecall = retired.some(note => words(note.text).filter(word => terms.has(word)).length >= 2);
+    return ownerMemoryTurn.projection({ protectRecall });
   }
 
   // Notes of this space closest in meaning to each text. Same boundary as
@@ -397,11 +413,11 @@ function forSpace({ audience, scopeId, packIds, index = createIndex() } = {}) {
   const reindex = () => index.rebuild(boundary);
 
   const replacements = require('./memoryNoteReplacement').forNotes({ audience, boundary, seal, indexLater, forget });
-  return Object.freeze({ list, remember, record, keepSouvenir, finalizeSouvenir, editSouvenir, souvenirs, souvenirEvidence, forget, search, similar, reindex,
+  return Object.freeze({ list, remember, record, keepSouvenir, finalizeSouvenir, editSouvenir, souvenirs, souvenirEvidence, historyEvidenceLookup, forget, search, turnContext, similar, reindex,
     ...replacements, count: () => MemoryNote.countDocuments(active()) });
 }
 
-const personal = () => forSpace({ audience: 'owner', scopeId: 'personal', packIds: ['personal_operator'] });
+const personal = () => forSpace(noteSpaces.personal);
 async function operatePersonal(input = {}) {
   const notes = personal();
   const operation = input.operation || input.action;
@@ -410,6 +426,12 @@ async function operatePersonal(input = {}) {
   let result;
   if (operation === 'list') result = await notes.list(input);
   else if (operation === 'search') result = await notes.search(input.query, input);
+  else if (operation === 'search_family') {
+    if (!personalCanReadFamily()) throw error('Family note access is disabled for the personal assistant', 403);
+    const family = forSpace(noteSpaces.family);
+    result = { ...await family.search(input.query, { limit: input.limit }), memorySpace: 'family' };
+  }
+  else if (operation === 'turn-context') result = await notes.turnContext(input.query);
   else if (operation === 'context') {
     const matched = await notes.search(input.query, input);
     const preferences = await notes.list({ kind: 'preference', limit: input.limit || 4 });
@@ -420,7 +442,7 @@ async function operatePersonal(input = {}) {
   else if (operation === 'remember') result = await notes.remember({ ...input,
     source: input.provenance === undefined ? undefined : AGENT_PROVENANCE[input.provenance] || 'nestor-conversation' });
   else if (operation === 'forget') result = await notes.forget(input.id);
-  else throw error('Choose list, search, remember or forget');
+  else throw error('Choose list, search, search_family, remember, forget, context or turn-context');
   return { ...result, operation };
 }
 

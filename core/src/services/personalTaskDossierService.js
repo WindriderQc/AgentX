@@ -4,6 +4,7 @@ const Dossier = require('../../models/PersonalTaskDossier');
 const { collect, fingerprint, digest } = require('./personalTaskDossierSources');
 const { commitLaneTask } = require('./pipelineLaneTaskMutationService');
 const { reviewReason } = require('./personalTaskReview');
+const signals = require('./personalTaskEvidenceSignalService');
 const { publicTask } = require('./personalTaskView');
 const bad = (message, code = 'PERSONAL_DOSSIER_INVALID', status = 400) => Object.assign(new Error(message), { status, code });
 const tasks = () => require('./personalTaskService');
@@ -73,10 +74,11 @@ async function get(id) {
   if (!row) throw bad('Unknown dossier.', 'PERSONAL_DOSSIER_NOT_FOUND', 404);
   const task = await tasks().resolvePersonalTask(row.taskId);
   const decision = (task.personalDossierDecisions || []).find(receipt => receipt.dossierId === id);
+  const sourceRevised = !decision && signals.revised(row.snapshot, await signals.revisions(row.snapshot.selection.threadIds));
   return { id, ...row.snapshot, proposal: row.proposal, proposalHash: row.proposalHash,
     proposalSchema: require('./personalTaskDossierTool').DOSSIER_TOOL.inputSchema.properties.proposal,
-    decision: decision || null,
-    stale: !decision && (task.__v || 0) !== row.taskRevision };
+    decision: decision || null, sourceRevisionObservedAt: row.sourceRevisionObservedAt || null,
+    stale: !decision && ((task.__v || 0) !== row.taskRevision || sourceRevised || Boolean(row.sourceRevisionObservedAt)) };
 }
 
 async function read(input, deps) {
@@ -110,6 +112,7 @@ async function decide(input, deps) {
     if (input.decision !== current.decision.decision) throw bad('This proposal already has another decision.', 'PERSONAL_DOSSIER_CONFLICT', 409);
     return { replayed: true, task: publicTask(await tasks().resolvePersonalTask(current.task.id)), receipt: current.decision };
   }
+  if (current.sourceRevisionObservedAt) throw bad('Sources changed; read the dossier again.', 'PERSONAL_DOSSIER_SOURCES_CHANGED', 409);
   if (current.stale || input.revision !== current.task.revision) throw bad('The task or proposal changed; review it again.', 'PERSONAL_DOSSIER_CONFLICT', 409);
   const task = await tasks().resolvePersonalTask(current.task.id, { openOnly: true });
   const row = await Dossier.findById(input.id).lean();
@@ -118,12 +121,25 @@ async function decide(input, deps) {
     const readerContracts = Object.fromEntries(current.threadReads.map(read =>
       [read.threadId, read.readerContract || 'secretary.dossier-sources/v1']));
     const fresh = await collect(current.selection, task, deps, readerContracts);
-    if (fingerprint(fresh) !== row.fingerprint) throw bad('Sources or tasks changed; read the dossier again.', 'PERSONAL_DOSSIER_SOURCES_CHANGED', 409);
+    // A known change to complete native evidence retires the pending
+    // recommendation. Missing coverage or another task edit prevents this
+    // decision but cannot attest a correction to the cited sources.
+    const mailChanged = fresh.coverage.mail === 'read' && fresh.coverage.documents === 'read'
+      && digest(fresh.threadReads) !== digest(row.snapshot.threadReads);
+    const calendarChanged = fresh.coverage.calendar === 'read' && digest(fresh.calendarReads) !== digest(row.snapshot.calendarReads);
+    if (mailChanged || calendarChanged) {
+      await Dossier.updateOne({ _id: row._id, proposalHash: row.proposalHash, sourceRevisionObservedAt: null },
+        { $set: { sourceRevisionObservedAt: new Date() } });
+    }
+    if (mailChanged || calendarChanged || signals.revised(row.snapshot, fresh.signalRevisions) || fingerprint(fresh) !== row.fingerprint) {
+      throw bad('Sources or tasks changed; read the dossier again.', 'PERSONAL_DOSSIER_SOURCES_CHANGED', 409);
+    }
   }
   const proposal = row.proposal;
   const fields = {};
   if (input.decision === 'apply') {
     if (proposal.action === 'update') { fields.title = proposal.title; fields.dueAt = proposal.dueAt ? new Date(proposal.dueAt) : null; }
+    if (fields.dueAt === null && task.personalPreparation) fields.personalPreparation = null;
     if (task.personalRepeat && proposal.action !== 'keep') throw bad('Review repeating occurrences through their existing completion flow.', 'PERSONAL_DOSSIER_REPEATING', 409);
     if (proposal.action === 'complete') fields.status = 'done';
     if (proposal.action === 'cancel') fields.status = 'cancelled';
@@ -141,17 +157,19 @@ async function decide(input, deps) {
 
 async function summaries(tasks) {
   if (!tasks.length) return tasks;
-  tasks = await require('./personalTaskEvidenceSignalService').summaries(tasks);
+  tasks = await signals.summaries(tasks);
   const rows = await Dossier.find({ taskId: { $in: tasks.map(task => task.id) }, proposal: { $ne: null } })
-    .select('taskId taskRevision proposal proposalHash snapshot.observedAt snapshot.coverage snapshot.selection snapshot.gaps')
+    .select('taskId taskRevision proposal proposalHash sourceRevisionObservedAt snapshot.observedAt snapshot.coverage snapshot.selection snapshot.gaps snapshot.signalRevisions snapshot.evidenceSignals._id snapshot.evidenceSignals.threadId')
     .sort({ createdAt: -1 }).lean();
+  const threads = [...new Set(rows.flatMap(row => row.snapshot.selection?.threadIds || []))];
+  const current = await signals.revisions(threads);
   return tasks.map(task => {
     const row = rows.find(row => row.taskId === task.id && row.taskRevision === task.revision);
     const history = task.lastDossierDecision && rows.find(row => String(row._id) === task.lastDossierDecision.dossierId
       && row.proposalHash === task.lastDossierDecision.proposalHash);
     const summary = row => ({ id: String(row._id), proposalHash: row.proposalHash, ...row.proposal,
       observedAt: row.snapshot.observedAt, coverage: row.snapshot.coverage, selection: row.snapshot.selection, gaps: row.snapshot.gaps });
-    return { ...task, ...(row ? { dossierReview: summary(row) } : {}),
+    return { ...task, ...(row && !row.sourceRevisionObservedAt && !signals.revised(row.snapshot, current) ? { dossierReview: summary(row) } : {}),
       ...(history ? { dossierHistory: { ...summary(history), decision: task.lastDossierDecision } } : {}) };
   });
 }

@@ -12,13 +12,15 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import uuid
+import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from recovery_set import cli
 from recovery_set.common import digest, save, seal, verify
-from recovery_set.openclaw import stage_home
+from recovery_set.openclaw import AUDIT_LEASE_TIMEOUT, create_backup, stage_home
 from recovery_set.queue import Queue, Uncertain
 from recovery_set.replica import REMOTE, local_retention, replicate
+from recovery_set.validate import validate_hermes
 import importlib
 capture_module = importlib.import_module('recovery_set.capture')
 from host_jobs import handlers, transport
@@ -33,6 +35,66 @@ class RecoveryTests(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
+
+    def test_openclaw_retries_only_the_original_staged_lease_timeout(self):
+        stage = self.root / 'portable-source'
+        archive = self.root / 'openclaw-portable.tar.gz'
+        calls = []
+
+        def native(args, log, env):
+            calls.append((args, log.name, env['OPENCLAW_STATE_DIR']))
+            if len(calls) < 3:
+                log.write_bytes(b'native diagnostic\n' + AUDIT_LEASE_TIMEOUT + b'\n[openclaw] Help: openclaw --help\n')
+                raise RuntimeError('native failure')
+            archive.touch()
+
+        with patch('recovery_set.openclaw.run', side_effect=native), patch('recovery_set.openclaw.time.sleep') as pause:
+            create_backup(['openclaw'], stage, self.root, archive)
+        self.assertEqual([row[1] for row in calls], ['openclaw.log', 'openclaw-retry-2.log', 'openclaw-retry-3.log'])
+        self.assertTrue(all(args == calls[0][0] and source == str(stage) for args, _, source in calls))
+        self.assertEqual([call.args for call in pause.call_args_list], [(8,), (60,)])
+        self.assertTrue(archive.is_file())
+
+    def test_openclaw_preserves_other_failures_and_stops_at_three_attempts(self):
+        stage = self.root / 'portable-source'
+        for reason, published, attempts in ((b'[openclaw] Reason: another failure', False, 1),
+                                             (AUDIT_LEASE_TIMEOUT, True, 1), (AUDIT_LEASE_TIMEOUT, False, 3)):
+            with self.subTest(reason=reason, published=published):
+                archive = self.root / 'openclaw-portable.tar.gz'
+                archive.unlink(missing_ok=True)
+
+                def native(_args, log, env):
+                    log.write_bytes(reason + b'\n')
+                    if published:
+                        archive.touch()
+                    raise RuntimeError('native failure')
+
+                with patch('recovery_set.openclaw.run', side_effect=native) as run, patch('recovery_set.openclaw.time.sleep'):
+                    with self.assertRaisesRegex(RuntimeError, 'native failure'):
+                        create_backup(['openclaw'], stage, self.root, archive)
+                    self.assertEqual(run.call_count, attempts)
+
+    def test_hermes_import_uses_ephemeral_home_outside_backup_tree(self):
+        work = self.root / 'backup'
+        work.mkdir()
+        with zipfile.ZipFile(work / 'fixture.zip', 'w') as archive:
+            archive.writestr('SOUL.md', 'synthetic fixture')
+            archive.writestr('gateway.pid', '12345')
+        runtimes = [{'id': 'fixture', 'command': ['hermes']}]
+        homes = []
+
+        def run_import(command, log, env):
+            home = Path(env['HERMES_HOME'])
+            self.assertNotIn(work, home.parents)
+            self.assertEqual(list(home.iterdir()), [])
+            self.assertEqual(log, work / 'fixture-restore.log')
+            homes.append(home)
+            (home / 'SOUL.md').write_text('synthetic fixture')
+
+        with patch('recovery_set.validate.run', side_effect=run_import):
+            self.assertEqual(validate_hermes(runtimes, work, work), {'hermesFiles': 1, 'hermesSQLite': 0})
+        self.assertEqual(len(homes), 1)
+        self.assertFalse(homes[0].parent.exists())
 
     def generation(self, root=None, identifier=None, stamp='2026-01-01T00:00:00+00:00'):
         identifier = identifier or str(uuid.uuid4())
@@ -160,6 +222,32 @@ class RecoveryTests(unittest.TestCase):
         self.assertFalse((stage / 'external').exists())
         self.assertTrue((artifacts / 'openclaw-historical.tar.gz').exists())
         connection.close()
+
+    def test_migrated_sqlite_snapshot_skips_live_sidecars(self):
+        home, stage, artifacts = (self.root / name for name in ('home', 'stage', 'artifacts'))
+        home.mkdir()
+        artifacts.mkdir()
+        save(home / 'openclaw.json', {})
+        database = 'tasks.sqlite.migrated'
+        with contextlib.closing(sqlite3.connect(home / database)) as active:
+            active.execute('PRAGMA journal_mode=WAL')
+            active.execute('CREATE TABLE tasks (title TEXT)')
+            active.execute('INSERT INTO tasks VALUES (?)', ('Captured from WAL',))
+            active.commit()
+            live_sidecars = [home / (database + suffix) for suffix in ('-wal', '-shm')]
+            self.assertGreater(live_sidecars[0].stat().st_size, 0)
+            self.assertTrue(live_sidecars[1].is_file())
+            (home / 'notes-wal').write_text('ordinary file')
+            (home / 'tasks.sqlite-wal.migrated').write_bytes(b'archived WAL')
+
+            stage_home(home, stage, artifacts, [])
+
+            self.assertTrue(all(path.is_file() for path in live_sidecars))
+            self.assertTrue(all(not (stage / path.name).exists() for path in live_sidecars))
+            self.assertEqual((stage / 'notes-wal').read_text(), 'ordinary file')
+            self.assertEqual((stage / 'tasks.sqlite-wal.migrated').read_bytes(), b'archived WAL')
+            with contextlib.closing(sqlite3.connect(stage / database)) as restored:
+                self.assertEqual(restored.execute('SELECT title FROM tasks').fetchall(), [('Captured from WAL',)])
 
     def test_destination_outage_keeps_capture_and_does_not_claim_verified(self):
         source, _ = self.generation()

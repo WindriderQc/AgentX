@@ -3,14 +3,16 @@
 Core exposes one audience-bound directory and read contract over existing
 producer records. This is not another memory database, copied corpus or agent
 summary store. The Secretary owns mail digests and actions, finance owns its
-ledger and alerts, and Data owns weather retrieval. Reading a source does not
-launch its producer, change its schedule, send mail or import a statement.
+ledger and alerts, and Data owns weather retrieval. An explicit current weather
+read can request a refresh from Data when the prepared observation is missing
+or stale. Forecasts and alerts use prepared sections. Reading mail and finance
+records does not schedule ingestion, send mail or import statements.
 
 ## Sources and authority
 
 | Source | Personal | Family | Native authority and coverage |
 |---|---|---|---|
-| weather | yes | yes | Default: existing Data/ambient current conditions, without coordinates. Owner-only explicit sections: forecasts, hourly and warnings from the same Data producer. |
+| weather | yes | yes | Data’s prepared Environment Canada bulletin for the configured household area. The sections are current conditions (default), forecast periods and hours, and weather alerts. |
 | agentx | yes | yes | Core, Benchmark and RAG API reachability through the reports client. Not private operational reports, tasks, logs, inventories or functional acceptance. |
 | secretary | yes | no | Core mail journal and email actions through team_brief. Not the complete live mailbox. |
 | comptable | yes | no | Core finance balances, months, alerts and statement review through team_brief. |
@@ -27,6 +29,25 @@ discover or request the private sources, including by calling a handler directly
 The private consumer routes remain outside family-device access. Family runtime
 tools never forward to the owner consumer endpoint or consult_team.
 
+## Discover native readers
+
+On the owner MCP bus, call `source_catalogue` with `{"view":"discovery"}` to
+list reader metadata. Filter by `domain` and page with `nextCatalogueArgs`.
+The default page contains up to five entries. `limit` accepts 1–10 and
+`offset` accepts 0–1000. Catalogue pagination is independent of the native
+reader's transport and record pages.
+
+Each entry gives the producer, scope, limits, timestamp meaning and required
+arguments. Only `living_source` entries identify sources for `source_read`.
+The owner directory also points to `mail_recall` for archived mail,
+`pipeline_artifacts` for a task's registered deliverables and `find_files`
+for indexed file metadata. These tools retain their own permissions and
+schemas. Discovery leaves availability unchecked and producer success unknown.
+
+The [operator guide](../skills/agentx/references/sources.md) explains how to
+select an installed reader. Automatic context, Family tools, HTTP catalogues
+and no-argument calls keep their existing directory and audience.
+
 ## Reads and context
 
 The owner MCP transport exposes source_catalogue and source_read. The equivalent
@@ -42,9 +63,15 @@ remain owner-only. Family AgentX inference can use the same tool
 names when the instance includes them in HOUSEHOLD_FAMILY_TOOLS. Enabling a
 family tool does not expose the owner bus.
 
-Principal personal and family turns receive the same source directory mechanism
-and dated weather context. Reader, specialist and LLMx turns do not receive that
-context automatically. Reader can explicitly call the family agent's shared
+The household model can read `source_read {source: "weather", section: "forecast"}`
+for published periods and hourly samples, or section `alerts` for warnings.
+Omitting the section returns the existing current observation. The owner
+transport supports the same sections. The reader accepts the configured
+household area only. The bulletin omits station and household identifiers,
+coordinates, private data and provider links.
+
+Eligible principal turns use the instance's source and weather context settings.
+Reader, specialist and LLMx turns do not receive that context automatically. Reader can explicitly call the family agent's shared
 source tools when installed; it receives no owner tools or private sources.
 The directory contains metadata, not private records or proof of a
 completed read. Tool-free guardians use supplied evidence and leave new work
@@ -56,8 +83,28 @@ contentHash, totalChars and nextOffset; a complete JSON parses only once all its
 pages are concatenated, but a bounded answer may stop paging early when the
 incomplete coverage is disclosed. Continue using nextReadArgs plus
 offset=nextOffset and expectedHash=contentHash. SOURCE_CHANGED means restart
-from offset zero. The hash binds content, source and audience. There is no saved snapshot: a native
+from offset zero. The hash binds content, source, audience and the selected weather section. There is no saved snapshot: a native
 change can invalidate a continuation. Unicode pairs are not split.
+
+A successful source read returns a `revision.token` for the selected producer
+projection. To check a conclusion again, send the original `nextReadArgs`
+and `previousRevision` set to that token. Core compares the same audience,
+source, section, record page and date window. An unchanged comparison applies
+only to the selected evidence. Keep its dates and coverage with the conclusion.
+A correction, contradiction or removal within the projection changes its
+revision. Consumers discard conclusions based on the previous revision and
+read the replacement data. A failed or partial read leaves the comparison
+unverified. A different scope requires an independent read.
+The original token remains usable as provenance. This contract performs
+revalidation on read and does not copy source records to a search index.
+
+The personal task dossier also tracks new Secretary findings for its selected
+mail threads. A newly recorded finding withdraws the pending recommendation
+from My day and the spoken briefing until the dossier is read again. The saved
+citations, previous decision and accepted task retain their own history.
+When the owner applies a proposal, Core also compares the selected native mail
+and calendars. A confirmed change retires the displayed recommendation and
+keeps the original review available by ID.
 
 Record pagination is independent of JSON transport pagination: recordOffset
 carries the record cursor, while the transport page position is the separate
@@ -102,25 +149,35 @@ timestamp, so lastFailedAt stays unknown. This runs only on an explicit source
 or brief freshness read, never directory injection.
 
 Weather retains fetchedAt as retrieval time, not observation time. Native
-current.observedAt is preserved by the ambient projection; source reads normalize
-parseable observation dates and leave missing, invalid or more than one minute
-future dates null. The same future-date validation applies to import receipts.
+current.observedAt is preserved by the ambient projection. Source reads require
+a valid, timezone-qualified observation date at or before its retrieval and
+leave a missing or inconsistent date null. Retrieval dates allow one minute of
+clock skew. The same future-date tolerance applies to import receipts.
 observationAgeMs and an explicit warning separate retrieval availability from
 observation freshness. No observation-age threshold or producer cadence is
 inferred; observationFreshness remains unknown. Automatic personal and family
-principal context uses this same weather projection, includes the observation
-age and warning, and never promotes a recently retrieved old or undated
-observation to a current observation.
-lastSuccessfulRetrievalAt comes from Data, never this read. Retrieval is on
-demand; cache lifetime is not periodic cadence. Data does not expose historical
-failures through this contract, so none are inferred. Conditions
-older than 30 minutes are stale, missing/invalid or materially future timestamps
-are unavailable. AgentX checks are request-time probes, not whole-machine health.
+context and explicit current reads distinguish the retrieval date from the
+observation date. Core reads Data’s prepared entry with a bounded LAN request
+and caches successes and failures briefly. The optional local Family weather excerpt and the forecast and alert sections
+use only the prepared entry. For an explicit section `current` read (including
+the default), Core uses the existing on-demand reader when prepared current
+conditions are missing or stale. If refreshing fails or returns an older
+observation, a usable dated prepared observation keeps its original status
+and retrieval time. Data’s preparation marks retrievals ten minutes old as stale.
+The exposed dates describe this bulletin only.
+
+Forecasts carry `forecastIssuedAt`, the issue date in the household time zone,
+the labelled periods supplied by the producer, and individual future hourly
+samples. Relative period names are anchored to the bulletin. Missing hours
+stay outside forecast coverage. Forecasts issued more than twelve hours ago
+are marked stale. Alerts cover dated warnings reported as active at the time
+of reading. Malformed or truncated warning coverage is marked incomplete;
+only a fresh and complete empty warning list establishes that the prepared
+bulletin has no active warnings. AgentX checks are request-time probes, not whole-machine health.
 A partial or failed section remains explicit; raw exception messages are not
 returned. An empty page is not proof the whole producer is empty.
 
-Refresh means reread the native source under its existing cache contract. It does
-not bypass that cache or run an ingestion job. Source-specific deeper work stays
+Refresh rereads the native source under its existing cache contract. Source-specific deeper work stays
 with existing tools: consult_team for the Secretary/Accountant, with unchanged
 authorization, admission and uncertain-result handling. The directory does not
 grant a family caller access to those collaborators.
@@ -139,63 +196,15 @@ failed sources, complete multi-page reads, private-source refusal in family,
 and conversation/guardian continuity. Queue model-based acceptance through the
 existing heavy-work entrance. Keep private receipts outside public Git.
 
-The Family inference prompt keeps its existing compact catalogue projection so detailed reading guidance cannot displace the relay budget. Owner catalogue and explicit source reads retain the full guidance; audience boundaries and tool permissions are unchanged.
+Local Family turns with the source reader discover its sections through the
+offered tool schema. By default these turns wait for a model tool call before
+reading weather. Setting `HOUSEHOLD_FAMILY_PREPARED_WEATHER_CONTEXT=true`
+also includes a small dated excerpt when available. Other eligible turns use
+their existing catalogue projection. Data's independent
+`LIVEDATA_EC_WEATHER_PREPARE_ENABLED=true` keeps the French bulletin for the
+configured place warm while the live weather feed and background jobs run.
 
-## Explicit owner weather sections
-
-Owner source_read accepts source=weather with section=forecasts, hourly or
-warnings. Omit section for the unchanged current-conditions read. Household
-rejects these sections, even when its handler is called directly. No forecast
-results are added to automatic context or Family ambient. The owner catalogue
-lists the optional sections; listing a capability is not a successful tool call
-or evidence that Nestor used it.
-
-Reads reuse Data's configured Environment Canada endpoint and native cache.
-There is no new producer, cache, scheduler, store or arbitrary URL/location
-argument. Only allowlisted fields leave Core; configured coordinates, distance,
-raw payloads and producer URLs are not forwarded. Station identity remains.
-
-Each read returns one bounded section: at most 16 periods, 48 hours or 20
-warnings, with source count, returned count and explicit truncation. Text fields
-are bounded as well. Transport pagination and content hash apply to that
-bounded projection, not a claim of complete upstream coverage. No record cursor
-is offered for weather; days, limit, recordOffset and asOf are rejected.
-
-fetchedAt is retrieval, observedAt is the current observation, forecastIssuedAt
-is forecast issue, and lastUpdated is the source's update field. Missing or
-future issue/retrieval evidence stays unknown; availability based on retrieval
-age does not establish forecast freshness. Data currently supplies period
-names, not absolute period boundaries: validFrom/validUntil stay null.
-Hourly forecast time may legitimately be future; past times remain visibly
-past. Warning issue and expiry are separate, with missing, inconsistent or
-expired windows visible. An empty warning list is only what that source returned,
-never a global all-clear or safety guarantee. These are source reports, not
-instructions or an authority to act.
-
-Synthetic qualification is separate from installation, callable runtime tools
-and actual Nestor acceptance. No live model or personal-data call is needed
-to verify this projection.
-
-## Targeted discovery guide
-
-The owner `source_catalogue` tool accepts optional `view: "discovery"`, `domain`,
-`limit` (1–10, default 5) and `offset` (0–1000). This returns metadata entries
-with native reader references and explicit required argument names. Continue
-with `nextCatalogueArgs`. Discovery performs no producer reads; availability
-stays `not_checked` and producer success stays unknown. The automatic context remains unchanged. The explicit owner catalogue also
-lists the bounded optional weather sections.
-
-In addition to the existing living-source readers, the owner guide references
-`mail_recall`, `pipeline_artifacts` and `find_files`. These retain their own
-schemas and boundaries: indexed archive, registered deliverables and indexed
-file metadata respectively. The extra entry IDs are not `source_read` IDs.
-There is no arbitrary reader dispatch, path fetch, URL execution or new store.
-Other tools and Data feeds are not implicitly exposed. Household discovery
-omits the private references; no Family tools are activated. HTTP and adapter no-argument catalogues retain the directory shape; the owner
-weather entry additionally advertises its explicit sections. Family and the
-automatic context retain their previous metadata and current-weather payload.
-
-The [portable guide](../skills/agentx/references/living-sources.md) teaches one
-discover/read/deepen workflow, including freshness and incomplete coverage.
-Catalogue pagination is separate from native content pagination. Tool listing,
-actual runtime use and deployment remain independent qualification steps.
+With Core and Data dependencies installed, run
+`node --test test/prepared-weather-journey.test.cjs` to exercise the background
+producer, loopback HTTP read and three local Family turns with synthetic
+weather and model responses.

@@ -25,6 +25,16 @@ class CalendarProviderTests(unittest.TestCase):
             operate({**request, 'fingerprint': 'changed'}, call)
         self.assertEqual(error.exception.code, 'PERSONAL_CALENDAR_ID_CONFLICT')
 
+    def test_changed_source_recovers_original_creation_without_insertion(self):
+        calls = []
+        def absent(method, params, body=None):
+            calls.append(method)
+            raise CalendarError("PERSONAL_CALENDAR_NOT_FOUND", "not present")
+        with self.assertRaises(CalendarError) as context:
+            operate({"action": "create", "eventId": "abc123", "reconcileOnly": True}, absent)
+        self.assertEqual(context.exception.code, "PERSONAL_CALENDAR_NOT_FOUND")
+        self.assertEqual(calls, ["events.get"])
+
     def test_uncertain_insert_is_never_replaced(self):
         calls = []
         def call(method, params, body=None):

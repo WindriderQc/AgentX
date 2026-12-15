@@ -32,6 +32,7 @@ const mongoose = require('mongoose');
 const { MongoMemoryServer } = require('mongodb-memory-server');
 const HostProfile = require('../../models/HostProfile');
 const recovery = require('../../src/services/profiler/profilerProjectionRecovery');
+const StageCheckpoint = require('../../models/ProfilerStageCheckpoint');
 
 const fixture = path.join(__dirname, '../fixtures/profilerJournal.child.js');
 const OLLAMA_PORT = Number(process.env.PROFILER_INTERRUPTION_OLLAMA_PORT || 3243);
@@ -123,8 +124,19 @@ test('death before the journal leaves nothing to recover and no runtime effect',
 }, 30000);
 
 test('death after the journal but before dispatch restores once without inventing a runtime request', async () => {
+  const priorTime = new Date(Date.now() - 3600000);
+  const priorEvidence = {
+    resolvedAt: priorTime, lastObservedAt: priorTime, releaseReceipt: { released: true },
+    deadlineAbort: { proven: true }, operatorTerminalReceipt: { operationId: 'older-run' },
+    failedAttempts: 2, nextAttemptAt: priorTime
+  };
+  await HostProfile.updateOne({ hostId: 'fixture' }, { $set: { reconciliation: {
+    state: 'resolved', operationId: 'older-run', ...priorEvidence
+  } } });
   await runWriterUntilKilled('after-journal');
-  expect((await read()).reconciliation).toMatchObject({ state: 'prepared', pendingRequests: 0, serverTerminalObserved: true });
+  const journal = (await read()).reconciliation;
+  expect(journal).toMatchObject({ state: 'prepared', pendingRequests: 0, serverTerminalObserved: true });
+  for (const field of Object.keys(priorEvidence)) expect(journal).not.toHaveProperty(field);
   expect(await sweep()).toMatchObject({ inspected: 1, recovered: 0, pending: 1 });
   expect(mockCore.calls).toEqual([]);
 
@@ -136,6 +148,20 @@ test('death after the journal but before dispatch restores once without inventin
   expect(peers.generate).toBe(0);
   expect(mockCore.calls.filter(call => call === 'release')).toHaveLength(1);
 }, 30000);
+
+test('after a writer is killed mid-matrix, a fresh admission dispatches only the unfinished cell', async () => {
+  await StageCheckpoint.deleteMany({});
+  expect((await runWriterUntilKilled('between-matrix-cells')).signal).toBe('SIGKILL');
+  expect(peers.generate).toBe(1);
+  expect((await read()).reconciliation).toMatchObject({ pendingRequests: 0, serverTerminalObserved: true });
+  await ageDeadOwner();
+  expect(await sweep()).toMatchObject({ recovered: 1 });
+  expect((await runWriterUntilKilled('resume-matrix')).signal).toBe('SIGKILL');
+  expect(peers.generate).toBe(2);
+  expect((await StageCheckpoint.findOne({ hostId: 'fixture' }).lean()).cells).toMatchObject({
+    p512d64: { workloadId: 'profile-v8' }, p512d256: { workloadId: 'profile-v9' }
+  });
+}, 60000);
 
 test('death after dispatch with the response lost keeps the operator quarantine and never replays', async () => {
   await runWriterUntilKilled('after-dispatch');

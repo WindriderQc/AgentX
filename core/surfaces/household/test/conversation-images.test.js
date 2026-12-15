@@ -4,6 +4,8 @@ const assert = require('node:assert/strict');
 const express = require('express');
 const request = require('supertest');
 const { createConversationImages, scopeFor } = require('../conversation-images');
+const livePreviews = require('../../../src/services/images/livePreviews');
+const { once } = require('node:events');
 const { storedDisplay, historyText } = require('../reply-channels');
 const packs = require('../packs');
 const id = '33333333-3333-4333-8333-333333333333';
@@ -30,6 +32,41 @@ function fixture(options = {}) {
   const app = express(); app.use(express.json()); images.register(app);
   return { service, calls, events, operations, images, complete, app };
 }
+
+test('only the owning personal conversation follows live previews, with a bounded latest frame on resume', async () => {
+  const other = { ...privateSession, sessionId: 'another-private' };
+  const f = fixture({ conversations: { getSession: async ({ sessionId }) => [family, privateSession, other].find(row => row.sessionId === sessionId) } });
+  const op = await f.service.accept({}, { conversation: scopeFor(privateSession) });
+  const previewPath = (space, session) => `/${space}/sessions/${session.sessionId}/images/${id}/previews`;
+  await request(f.app).get(previewPath('family', family)).expect(404);
+  await request(f.app).get(previewPath('private', other)).expect(404);
+  const scopedPath = previewPath('private', privateSession);
+  await request(f.app).get(scopedPath.replace('/previews', '/image')).expect(409);
+  const server = f.app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const open = () => fetch(`http://127.0.0.1:${server.address().port}${scopedPath}`, { signal: AbortSignal.timeout(3000) });
+  try {
+    const waiting = await open();
+    assert.match(waiting.headers.get('content-type'), /^text\/event-stream/);
+    const frame = { step: 1, total: 4, jpeg: '/9j/2Q==' };
+    await new Promise((resolve, reject) => livePreviews.relay(id, new AbortController().signal, async ({ onFrame }) => {
+      onFrame(frame); resolve();
+    }, reject));
+    const resumed = await open();
+    livePreviews.finish(id);
+    for (const response of [waiting, resumed]) {
+      const data = await response.text();
+      assert.equal(data, 'event: preview\ndata: ' + JSON.stringify(frame) + '\n\nevent: finished\ndata: {}\n\n');
+    }
+    op.state = 'completed';
+    assert.equal((await open()).status, 204);
+    assert.equal(f.calls.length, 1);
+  } finally {
+    livePreviews.finish(id);
+    server.close();
+    server.closeAllConnections();
+  }
+});
 test('family drawing selects bounded quick parameters once and stores a durable screen receipt', async () => {
   const { calls, events, complete, images } = fixture(), display = [draw('Two robots in a cardboard car'), draw('Another dragon')];
   await complete(display);
@@ -211,7 +248,7 @@ test('each family turn logs where its illustration stopped, without the descript
   f.advance(61); f.refuse = true;
   await f.complete([scene('A red kite')]);
   assert.deepEqual(lines.map(line => line.outcome), ['no_scene', 'accepted', 'interval', 'refused']);
-  assert.ok(lines.every(line => line.message === 'Family illustration'));
+  assert.ok(lines.every(line => line.message === 'Conversation illustration' && line.space === 'family'));
   assert.equal(lines[1].worker, 'desk'); assert.equal(lines[1].shown, true); assert.ok(lines[2].waitSeconds > 0);
   assert.equal(lines[3].status, 503); assert.match(lines[3].reason, /unavailable/);
   assert.doesNotMatch(JSON.stringify(lines), /dragon|lake|kite/);
@@ -228,4 +265,59 @@ test('an illustration past its admission budget is logged as such', async () => 
   await f.complete([scene('A dragon kite')]);
   await new Promise(resolve => setTimeout(resolve, 30));
   assert.deepEqual(lines.map(line => line.outcome), ['budget']);
+});
+
+test('the personal Nestor is illustrated only when the manifest lists it, without the children wording or filter', async () => {
+  const both = () => ({ configured: true, conversationProfile: { id: 'quick', width: 1024, height: 1024 }, illustrated: { ...plan, spaces: ['family', 'private'] } });
+  const personal = { session: privateSession, pack: packs.packById(privateSession.packId), backend: 'agentx' };
+  const f = illustrated(); f.service.status = both;
+  assert.match(f.images.contract(privateSession, 'agentx'), /source="scene"/);
+  await f.complete([scene('A storm over a lighthouse at night')], personal);
+  assert.equal(f.immediate.length, 1);
+  assert.match(f.immediate[0].body.prompt, /^Illustration\. No text, letters or words in the picture\.\nA storm/);
+  assert.doesNotMatch(f.immediate[0].body.prompt, /children/);
+  assert.deepEqual(f.immediate[0].opts.conversation, scopeFor(privateSession));
+  assert.equal(f.immediate[0].opts.temporary, true);
+  assert.equal(f.events[0].presentation, 'illustration');
+  assert.match(f.events[0].operation.statusUrl, /^\/api\/voice-personas\/private\/sessions\/private-session\/images\//);
+  // OpenClaw keeps its native image tool; a stray scene block is removed and ignored.
+  const native = illustrated(); native.service.status = both;
+  assert.doesNotMatch(native.images.contract(privateSession, 'openclaw'), /source="scene"/);
+  const shown = [scene('A lake')];
+  await native.complete(shown, { ...personal, backend: 'openclaw' });
+  assert.equal(native.immediate.length, 0); assert.equal(shown.length, 0);
+  // Family keeps its filter and its children wording.
+  const family = illustrated(); family.service.status = both;
+  await family.complete([scene('A nude person')]); assert.equal(family.immediate.length, 0);
+  await family.complete([scene('A red kite')]); assert.match(family.immediate[0].body.prompt, /^Age-appropriate illustration for children\./);
+});
+
+test('the log names the personal space', async () => {
+  const lines = [], logger = { info: (message, fields) => lines.push(fields) };
+  const f = illustrated({ logger });
+  f.service.status = () => ({ configured: true, conversationProfile: { id: 'quick', width: 1024, height: 1024 }, illustrated: { ...plan, spaces: ['private'] } });
+  const personal = { session: privateSession, pack: packs.packById(privateSession.packId), backend: 'agentx' };
+  await f.complete([{ id: 'b1', kind: 'text', title: '', body: 'Hello' }], personal);
+  await f.complete([{ id: 'b1', kind: 'text', title: '', body: 'Hello' }]);
+  assert.deepEqual(lines.map(line => [line.space, line.outcome]), [['private', 'no_scene']], 'Family is silent when only the personal space is listed');
+});
+
+test('the personal background scene reuses temporary admission and its configured size', async () => {
+  const f = illustrated();
+  const config = { ...plan, spaces: ['private'] };
+  f.service.status = () => ({ configured: true, illustrated: config });
+  f.service.illustrationOptions = () => ({ ...config, sizes: new Map([['512x512', { width: 512, height: 512 }]]) });
+  const existing = [scene('A lighthouse in a storm')];
+  await f.complete(existing, { session: privateSession, backend: 'hermes' });
+  assert.equal(f.immediate.length, 0);
+  assert.deepEqual(existing, []);
+  const signal = new AbortController().signal;
+  const block = await f.images.contextualScene(privateSession, 'context-turn', 'A lighthouse in a storm',
+    { size: '512x512', intervalSeconds: 60 }, signal);
+  assert.equal(block.presentation, 'illustration');
+  assert.equal(f.immediate[0].opts.temporary, true);
+  assert.equal(f.immediate[0].opts.workerId, config.worker);
+  assert.equal(f.immediate[0].body.width, 512);
+  assert.equal(f.immediate[0].body.height, 512);
+  assert.match(block.operation.statusUrl, /private\/sessions\/private-session\/images/);
 });

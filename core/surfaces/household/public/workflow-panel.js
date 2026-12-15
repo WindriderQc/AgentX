@@ -75,7 +75,10 @@
           || ['accepted', 'done', 'deferred', 'error', 'interrupted'].includes(event.type) && row.stream.includes(event.type)) return false;
       root.AgentXJourneyTimings?.stream(id, event);
       if (event.type === 'status' && event.phase === 'activity') row.currentActivity = event.activity;
-      if (['done', 'error', 'interrupted'].includes(event.type)) row.browserEndedAt = Date.now();
+      if (['done', 'error', 'interrupted'].includes(event.type)) {
+        row.browserEndedAt = Date.now();
+        row.pending = row.deferred = false;
+      }
       if (event.type === 'speaker') row.speaker = safe(event.speaker?.name || event.speaker?.agentId);
       if (event.type === 'tools') row.toolCount = Array.isArray(event.evidence?.receipts) ? event.evidence.receipts.length : 0;
       if (event.type === 'status') {
@@ -110,8 +113,12 @@
         row.historyOrder = historyOrder++;
         row.live = false;
         if (!row.startedAt && item.createdAt) row.startedAt = item.createdAt;
-        row.done = !!item.replyText || item.outcome === 'completed';
-        row.interrupted = item.interrupted === true;
+        // A saved reply can contain fragments even after a failed or cancelled run.
+        row.error = item.outcome === 'failed';
+        row.interrupted = item.interrupted === true || item.outcome === 'cancelled' || item.outcome === 'interrupted';
+        row.pending = item.outcome === 'pending' && !row.interrupted;
+        row.deferred = false;
+        row.done = item.outcome === 'completed' && !row.interrupted;
         row.voiceTimings = item.voiceTimings || row.voiceTimings;
         row.serverTimings = item.serverTimings || row.serverTimings;
         row.execution = executionEvidence(item) || row.execution;
@@ -207,7 +214,7 @@
         : row.phase === 'transcribing' && row.live ? ['In progress', 'Transcription started in the browser']
           : ['Unknown', 'No STT measurement kept'];
     if (row.execution?.backend === 'hermes') {
-      if (stage === 'guardian') return [row.done ? 'Done' : row.error ? 'Failed' : row.interrupted ? 'Interrupted' : 'Observed',
+      if (stage === 'guardian') return [row.error ? 'Failed' : row.interrupted ? 'Interrupted' : row.done ? 'Done' : row.pending ? 'Waiting' : 'Observed',
         ['Hermes', row.execution.model].filter(Boolean).join(' · ')];
       if (stage === 'review' || stage === 'agents') return ['Not used', 'Hermes conversation does not use the OpenClaw review pipeline'];
       if (stage === 'tools') return row.toolCount ? ['Observed', `${row.toolCount} Hermes tool receipt${row.toolCount > 1 ? 's' : ''}`]
@@ -337,7 +344,7 @@
       if (row.interrupted) return ['Interrupted', 'caution'];
       if (row.done) return ['Received', 'complete'];
       if (row.deferred) return ['Kept for later', 'observed'];
-      return row.firstText ? ['Writing', 'observed'] : ['Pending', 'unknown'];
+      return row.live && row.firstText ? ['Writing', 'observed'] : ['Pending', 'unknown'];
     }
     const [state] = stateFor(key);
     return [state, stale && activeState(state) ? 'unknown' : stageTone(state)];
@@ -369,6 +376,7 @@
       if (row.stream?.includes('accepted')) return 'Nestor is preparing the answer';
       return 'Request sent to Nestor';
     }
+    if (row.pending) return 'Answer not yet confirmed';
     if (row.deferred) return 'Request kept · Nestor will come back to it';
     if (row.done) return background ? 'Answer delivered · background review still running' : 'Answer delivered';
     return 'Turn recorded';
