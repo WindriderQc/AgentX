@@ -180,8 +180,8 @@ test('JSON diagnostics stay with the displayed answers, host, model and series, 
 test('series show uncertainty on paired questions without mixing modes, partial sets or repeats', async () => {
     const direct = { think: false, think_mode: 'final_only' };
     const rows = Array.from({ length: 45 }, (_, i) => [
-        answer(i, { execution_settings: direct }),
-        answer(i, { model: 'same', execution_settings: direct, quality_score: i % 2 ? 9 : 7 }),
+        answer(i, { execution_settings: direct, latency: 2000 }),
+        answer(i, { model: 'same', execution_settings: direct, latency: 1000, quality_score: i % 2 ? 9 : 7 }),
         answer(i, { model: 'lower', execution_settings: direct, quality_score: 4 }),
         answer(i, { model: 'thinking', execution_settings: { think: true, think_mode: 'explicit_thinking' } }),
         answer(i + 1, { model: 'shifted', execution_settings: direct, quality_score: 3 })
@@ -195,8 +195,18 @@ test('series show uncertainty on paired questions without mixing modes, partial 
     const find = name => directSeries.groups.find(g => g.model === name).headline;
     expect(find('same').pairedComparison).toMatchObject({
         prompts: 45, wins: 22, losses: 23, ties: 0, unresolved: true, sameSeries: true,
-        reference: { model, host, cohort }
+        reference: { model, host, cohort },
+        details: {
+            candidate: { attempts: 46, repeated: 1, varied: 0, meanMs: null },
+            reference: { attempts: 45, repeated: 0, meanMs: 2000 },
+            unequalCounts: 1, fixedPrompts: 0
+        }
     });
+    const { questions } = find('same').pairedComparison.details;
+    expect(questions).toHaveLength(5);
+    expect(Object.keys(questions[0]).sort()).toEqual(
+        ['candidate', 'category', 'impact', 'level', 'name', 'reference', 'without']
+    );
     expect(find('same').pairedComparison.low).toBeLessThan(0);
     expect(find('same').pairedComparison.high).toBeGreaterThan(0);
     expect(find(model).unresolvedPeers).toBe(1);

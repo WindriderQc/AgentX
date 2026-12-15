@@ -10,6 +10,7 @@ const { calculateGeneralistScoreFromCategories } = require('./generalistScoreCal
 const { getProfileGeneralistParams } = require('./generalistScoreAggregation');
 const { GENERALIST_AGGREGATION_OPTIONS } = require('./generalistScoreConstants');
 const { qualityRankingStages } = require('./leaderboardBudget');
+const { pairedDetails } = require('./pairedDetails');
 
 const DRAWS = 2000;
 const MIN_PAIRS = 32;
@@ -77,9 +78,10 @@ async function pairedInterval(left, right, weights, params, options) {
         }
         draws.sort((a, b) => a - b);
         const low = draws[Math.floor(DRAWS * 0.025)], high = draws[Math.ceil(DRAWS * 0.975) - 1];
+        const gap = Math.round((scores[0] - scores[1]) * 10) / 100;
         return { scores, low, high, unresolved: low <= 0 && high >= 0, wins, losses,
             ties: pairs.length - wins - losses, prompts: pairs.length, draws: DRAWS,
-            gap: Math.round((scores[0] - scores[1]) * 10) / 100 };
+            gap, details: pairedDetails(pairs, grade, gap, strata) };
     };
     if (cache.size >= 96) cache.delete(cache.keys().next().value);
     const result = compute().catch(error => { cache.delete(key); throw error; });
@@ -137,6 +139,10 @@ async function annotatePairedRanking(series, match, weights, { scoreField, diffi
                 _id: { model: '$model', host: '$host', qualityCohortFingerprint: '$quality_cohort_fingerprint',
                     question: '$prompt_fingerprint' },
                 category: { $first: '$prompt_category' }, level: { $first: '$prompt_level' },
+                name: { $first: '$prompt_name' },
+                minScore: { $min: '$quality_score' }, maxScore: { $max: '$quality_score' },
+                duration: { $sum: '$latency' },
+                timed: { $sum: { $cond: [{ $and: [{ $isNumber: '$latency' }, { $gt: ['$latency', 0] }] }, 1, 0] } },
                 sum: { $sum: '$quality_score' }, count: { $sum: 1 },
                 confidence: { $sum: '$judge_confidence' }, known: { $sum: { $cond: [{ $isNumber: '$judge_confidence' }, 1, 0] } }
             } }

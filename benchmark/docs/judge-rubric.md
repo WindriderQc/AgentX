@@ -326,7 +326,7 @@ category and level combinations. The displayed difference is the row score
 minus the reference score on a ten-point scale. Win and loss counts use
 per-question means before weighting.
 
-A 95% interval containing zero marks a statistical tie within the series.
+A 95% interval containing zero leaves the paired comparison inconclusive.
 This describes uncertainty from question selection. It cannot establish
 equivalence, account for judge bias or estimate run-to-run variation.
 Intervals describe individual comparisons without a multiple-testing
@@ -340,6 +340,42 @@ checks the parsed answer against the reference or semantic validator. Raw
 format checks for a standalone document and any required key set or exact
 layout. A correct answer in a Markdown fence can therefore pass content and
 fail format. These measures do not change grades or completion eligibility.
+
+### Reading a duel
+
+Expand a model and select **View duel** on an available quality comparison.
+The first value belongs to that entry and the second to the named reference.
+The mean duration covers the attempts that contribute to each side of the
+quality gap, including confirmed budget failures. It excludes judging and
+stays unavailable if any contributing attempt lacks a positive duration.
+Timing on the main table continues to cover graded answers only.
+
+For up to 512 paired questions the service removes one whole question at a
+time from both sides, recomputes the displayed scores, and lists up to five
+questions with the largest absolute changes in the rounded difference.
+The count of sign reversals excludes exact ties. A change can reflect
+coverage penalties as well as the grades themselves. A large change
+identifies a question to inspect. It does not estimate its generation
+variance. Questions alone in their category and level stay fixed across
+bootstrap draws. A repeat count or a difference in grades across attempts
+does not identify the source of that variation. Uneven attempts retain
+their original weights. The duel never dispatches work.
+
+### Saved-answer checks
+
+For complete visible answers the results explorer compares supported
+numeric keys, numeric pairs and closed single-line keys independently of
+the recorded score. It accepts a single unambiguous wrapper for the value
+check. For a closed line it compares the whole key with the recorded case
+policy and displays the saved format verdict. It never runs a stored
+regular expression. A numeric pair can have the right shape and wrong
+values. Missing evidence, ambiguous extra text and unsupported contracts
+can leave the check unknown or absent. A key match alone cannot verify
+other instructions. The JSON view also distinguishes an unreadable document
+from one that was parsed and differed from the reference.
+
+These are read-only projections. They neither replace recorded evidence
+nor change the scorer, ranking, profile qualification or completion plan.
 
 ## Completing a ranked model
 

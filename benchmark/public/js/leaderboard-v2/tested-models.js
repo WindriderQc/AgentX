@@ -127,12 +127,12 @@ function score(row, mode) {
     const time = Number.isFinite(entry.avgLatency)
         ? `<span class="lb-latency">${metric(entry.avgLatency / 1000, 's')} · </span>` : '';
     const progress = entry.catalogProgress ? catalogProgressHtml(entry, { compact: true }) : '';
-    const tie = entry.pairedComparison?.sameSeries && entry.pairedComparison.unresolved || entry.unresolvedPeers;
-    const caution = tie ? '<small class="lb-tie" title="No clear lead at 95% on matched prompts">Statistical tie</small>' : '';
+    const tie = entry.pairedComparison?.unresolved || entry.unresolvedPeers;
+    const caution = tie ? '<small class="lb-tie" title="The paired interval includes zero. Open the model for scope and details.">Duel inconclusive</small>' : '';
     return `${label}<div class="lb-measure" title="${esc(dateLabel(entry.latestTimestamp) + ' · ' + status(row))}">
-        <div class="lb-grade"><strong>${entry.score.toFixed(2)}</strong>${margin ? `<span>±${margin}</span>` : ''}${caution}</div>
+        <div class="lb-grade"><strong>${entry.score.toFixed(2)}</strong>${margin ? `<span>±${margin}</span>` : ''}</div>
         <span class="lb-speed" title="Mean latency and total output tokens per second on scored answers">${time}${speed}</span>
-        ${progress || `<small class="lb-count">${esc(entry.testCount)} results</small>`}
+        ${caution}${progress || `<small class="lb-count">${esc(entry.testCount)} results</small>`}
         ${entry.budgetFailures ? `<small class="lb-count lb-budget">${esc(entry.budgetFailures)} × 0 · Output limit</small>` : ''}
     </div>`;
 }

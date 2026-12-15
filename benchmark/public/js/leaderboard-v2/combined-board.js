@@ -401,10 +401,10 @@ function renderRow(entry, index, championMap, readinessMap, { provisional = fals
     ? ` — tied with #${tiedRank.withRank}: the gap (${tiedRank.gap.toFixed(2)}) is inside the combined uncertainty (±${tiedRank.margin.toFixed(2)})`
     : '';
   const rankNote = tiedRank
-    ? `<small>tied #${tiedRank.withRank}</small>`
+    ? `<small>${tiedRank.paired ? 'unclear vs' : 'tied'} #${tiedRank.withRank}</small>`
     : provisionalRank && !boardTerms.provisional ? '<small>provisional</small>' : '';
   const rankClasses = `${provisionalRank ? ' cb-rank-provisional' : ''}${tiedRank ? ' cb-rank-tied' : ''}`;
-  const rankAria = `${rankText}${provisionalRank ? ', provisional' : ''}${tiedRank ? `, tied with #${tiedRank.withRank}` : ''}`;
+  const rankAria = `${rankText}${provisionalRank ? ', provisional' : ''}${tiedRank ? `, ${tiedRank.paired ? 'no clear gap to' : 'tied with'} #${tiedRank.withRank}` : ''}`;
   const rank = canMedal
     ? `<span class="cb-medal ${RANK_CLASS[shownPosition - 1]}">${MEDAL[shownPosition - 1]}</span>`
     : comparable
