@@ -822,6 +822,25 @@ Silent padding can establish the former without the latter. A browser speech
 engine's start event provides scheduling evidence only, because its PCM is not
 available to this player. None of these marks proves a first audible word.
 
+Household also records `voiceTimings.playbackCounts` on the same turn in
+history and the journal. Each reply segment contributes to `replySegments`
+once when the player schedules its first nonzero PCM frame. Service notices
+contribute separately to `noticeSegments`. The first reply signal sends a
+snapshot. Use the final receipt for totals, including interrupted turns.
+Silent padding, synthesis attempts, wake acknowledgments, holding phrases,
+sound clips and the browser speech engine contribute no signal count.
+The block stays absent on older receipts and when no such signal is observed.
+
+`repeatedReplySegments` counts each consecutive identical reply segment after
+the first. The browser compares the text sent for synthesis after collapsing
+whitespace, preserving case and punctuation. At least five space-separated
+words containing letters or digits are required. A shorter segment, another
+reply or a service notice breaks the sequence. Only counters leave this
+comparison, with no text or fingerprint. Each category tracks at most 4,096
+segments per turn. A repeat can be intentional. Zero repeats cannot exclude
+audio replay within one segment, a repeated sequence of different segments
+or sound from another tab or device.
+
 Unreported phases stay absent rather than becoming zero. Prefix observations
 apply to instrumented OpenClaw/Hermes calls; they are not universal direct-lane
 traces. Household persists timing by the browser's turn id within its session.

@@ -671,8 +671,7 @@
         if (afterListening && this.current(epoch)) await afterListening();
       }
     }
-    // A surface receives the scheduling snapshot and subsequent changed terminal evidence:
-    // when the reply's first clause starts playing, else when the turn ends.
+    // Report the first reply signal and any changed evidence at the end of the turn.
     reportTimeline(turn) {
       void turn.timeline?.report(values => this.io.timings(turn.session, turn.id, values), () => turn.interrupted, turn.requestEnded);
     }
@@ -735,26 +734,21 @@
           this.monitor(turn);
           this.show('speaking'); turn.replyStarted = true;
           turn.spoken = ((turn.spoken || '') + ' ' + text).slice(-800);
-          // Preserve firstAudio as the legacy playback-request offset.
-          // Actual scheduling comes from the player and can follow silent padding.
-          if (!notice) turn.timeline?.mark('firstAudio');
-          let receipt;
-          const callbacks = notice ? {} : {
+          if (!notice) turn.timeline?.mark('firstAudio'); // Legacy playback request, before any PCM.
+          let receipt, signaled = false;
+          const onSignalScheduled = estimate => {
+            if (signaled) return;
+            signaled = true;
+            if (turn.timeline?.recordSegmentSignal?.(text, notice, estimate)) this.reportTimeline(turn);
+          };
+          const callbacks = notice ? { onSignalScheduled } : {
+            onSignalScheduled,
             onReceipt: value => { receipt = value; },
             onScheduled: () => {
               turn.timeline?.scheduledVoice(bytes?.browserSpeech ? { provider: 'browser', language } : receipt);
               turn.timeline?.mark('firstFrameScheduled');
             },
             onFirstBytes: () => turn.timeline?.mark('firstAudioBytes'),
-            onSignalScheduled: estimate => {
-              turn.timeline?.mark('firstSignalScheduled');
-              if (Number.isFinite(estimate?.aheadMs)) {
-                turn.timeline?.mark('firstSignalOutput', estimate.aheadMs);
-                turn.timeline?.measure('outputLatencyMs', estimate.outputLatencyMs);
-                turn.timeline?.measure('playbackQueueMs', estimate.queueMs);
-              }
-              this.reportTimeline(turn);
-            },
           };
           try { await this.audio.play(bytes, turn.speech.signal, false, null, callbacks); }
           catch (error) {
