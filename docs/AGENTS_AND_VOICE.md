@@ -730,8 +730,11 @@ also shows its screen commands, saved shortcuts and available agent handoffs.
 These actions use the transcript without requesting a model reply. Speech
 recognition still runs and an action may use a service such as image storage.
 
-Say “Dors Nestor”, “Bonne nuit Nestor”, “Bye-bye Nestor” or “Ciao Nestor”
-as a complete utterance to return to standby. The microphone stays on and
+Say “Dors Nestor”, “Bonne nuit Nestor”, “Bye-bye Nestor”, “Ciao Nestor” or
+“Au revoir Nestor” as a complete utterance to return to standby. The name may
+come first (“Nestor, bonne nuit”), a short opener or a closing “merci” may
+surround the farewell, and the name is accepted in the spellings recognition
+writes after “Hey”. The name stays required. The microphone stays on and
 “Hey Nestor” resumes the conversation. This also works from open listening
 without changing the saved preference. Use Pause to turn the microphone off.
 A longer question containing a farewell remains a normal request.

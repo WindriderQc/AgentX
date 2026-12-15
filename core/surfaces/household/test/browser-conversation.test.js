@@ -429,7 +429,7 @@ test('wake requires an interjection and stays active until explicitly paused or 
   assert.equal(wake.active(), false);
 });
 
-const sleepPhrases = ['Dors Nestor', 'Bonne nuit Nestor', 'Bye-bye Nestor', 'Ciao Nestor'];
+const sleepPhrases = ['Dors Nestor', 'Bonne nuit Nestor', 'Bye-bye Nestor', 'Ciao Nestor', 'Au revoir Nestor'];
 
 test('the voice help lists the canonical standby controls', () => {
   const { STANDBY_PHRASES } = require('../../../public/js/voice/voice-capture');
@@ -438,7 +438,11 @@ test('the voice help lists the canonical standby controls', () => {
 });
 
 for (const sleep of [...sleepPhrases, 'Dors, Nestor !', '« Bonne nuit, Nestor. »', 'Dornestor', 'DorsNestor.', 'Dor-Nestor !',
-  'BonneNuitNestor.', 'BYE  BYE, Nestor !', 'Bye‑bye Nestor', 'ByebyeNestor', 'Ciao, Nestor.', 'Tchao Nestor !', 'CiaoNestor']) {
+  'BonneNuitNestor.', 'BYE  BYE, Nestor !', 'Bye‑bye Nestor', 'ByebyeNestor', 'Ciao, Nestor.', 'Tchao Nestor !', 'CiaoNestor',
+  // The name as recognition writes it after « Hey », the farewell after the name, and a short word around.
+  'Bonne nuit, Nesta.', 'Bonne nuit Nester', 'Dornesto', 'Ciao Nesta', 'Bye bye Nestar.', 'Nestor, bonne nuit.',
+  'Hey Nestor, bonne nuit.', 'Oh Nesta, dors.', 'OK, bonne nuit Nestor.', 'Bon, bye-bye Nestor.', 'Bonne nuit Nestor, merci.',
+  'Merci Nestor, bonne nuit.', 'Bye Nestor', 'Au revoir, Nestor.', 'AurevoirNestor', 'Nestor, au revoir. Merci.']) {
   test(`punctuated sleep control requires a fresh wake without another reply: ${sleep}`, async () => {
     let phrase = 'Hey Nestor, bonjour', turns = 0;
     const standbys = [];
@@ -523,9 +527,10 @@ test('standby discards a pending spoken correction', async () => {
 
 test('sleep words inside a request preserve the active conversation', () => {
   for (const phrase of ['Dis bonne nuit à Nestor.', 'Dors Nestor, puis raconte une histoire.', 'Pourquoi dit-on « Bonne nuit, Nestor » ?',
-    'Répète « Dornestor ».', 'Dornestor demain.', 'Dornestorius', 'Il dort, Nestor.', 'Dors', 'Dornesto',
+    'Répète « Dornestor ».', 'Dornestor demain.', 'Dornestorius', 'Il dort, Nestor.', 'Dors', 'Nestor dort.',
     'Ciao', 'Ciao Nestor et merci.', 'Bye bye', 'Bye-bye Nestorius', 'Répète « bye-bye Nestor ».', 'Bye-bye Paul',
-    'Bonne nuit Alice.', 'Ciao Nesta', 'Ça veut dire quoi, ciao Nestor ?']) {
+    'Bonne nuit Alice.', 'Bonne nuit.', 'Au revoir.', 'Merci Nestor.', 'Nestor, bonne nuit à tous.',
+    'Bonne nuit Nestor, raconte une histoire.', 'Au revoir Nestor, à demain matin.', 'Ça veut dire quoi, ciao Nestor ?']) {
     const wake = new WakeWindow(() => 1000); wake.extend();
     assert.deepEqual(wake.accept(phrase), { text: phrase, activated: false });
     assert.equal(wake.active(), true);
