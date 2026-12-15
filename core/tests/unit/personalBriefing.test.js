@@ -46,8 +46,8 @@ describe('the morning brief', () => {
     ]);
     expect(result.lines).toEqual([
       "Bonjour Dad — voici l'essentiel.",
-      'En retard : Rapporter les contenants de collations',
-      'Pour la tâche #0751 : faite, à reporter (avec une date) ou encore utile ?',
+      'En retard : #0751 Rapporter les contenants de collations',
+      'Pour la tâche #0751 (v0) : faite, à reporter (avec une date) ou encore utile ?',
       'À recouper : 1 ancienne échéance (ex. « Réserver la séance »). Vérifier les derniers échanges.',
       'À préparer : Ramener le kimono (jeudi 24 septembre).',
       'Activité passée : 1 dossier à vérifier (ex. « Lunch froid journée pédagogique »). La date seule ne prouve pas la clôture.'
@@ -84,12 +84,13 @@ describe('the morning brief', () => {
       dueAt: '2026-09-22T12:00:00Z', createdAt: '2026-09-20T12:00:00Z'
     }));
     const result = brief([...overdue, {
-      id: 'today-1', title: 'Current deadline',
+      id: 'today-1', title: 'Current deadline', __v: 5,
       dueAt: '2026-09-23T12:00:00Z', createdAt: '2026-09-20T12:00:00Z'
     }]);
-    expect(result.lines[1]).toBe("Aujourd'hui : Current deadline");
+    expect(result.lines[1]).toBe("Aujourd'hui : #today-1 Current deadline");
     expect(result.focus).toEqual({
-      id: 'today-1', title: 'Current deadline', lane: 'today', dueAt: '2026-09-23T12:00:00.000Z'
+      id: 'today-1', title: 'Current deadline', lane: 'today', dueAt: '2026-09-23T12:00:00.000Z',
+      revision: 5, dueDate: '2026-09-23', timeZone: 'America/Toronto'
     });
     expect(result.counts).toMatchObject({ dueToday: 1, overdue: 3, hiddenUrgent: 2 });
   });
@@ -115,6 +116,6 @@ describe('the morning brief', () => {
     expect(result.focus).toBeNull();
     expect(result.counts).toMatchObject({ open: 1, dossierReview: 1, overdue: 0 });
     expect(result.text).toContain('Date confirmed; prepare the documents.');
-    expect(result.text).not.toContain('En retard : Choose a meeting date');
+    expect(result.text).not.toContain('Choose a meeting date');
   });
 });

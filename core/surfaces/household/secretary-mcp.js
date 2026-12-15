@@ -115,7 +115,7 @@ const SECRETARY_TOOLS = Object.freeze([
   Object.freeze({
     name: 'update_personal_task',
     title: 'Update Personal Task',
-    description: 'Change the due date, priority or activity date (relevantUntil) of one open personal task by numeric id. Pass null to clear a date. Use it when Dad says a late task still matters until a given day.',
+    description: 'Change the due date, priority or activity date (relevantUntil) of one open personal task by numeric id. Pass null to clear a date. Use relevantUntil when Dad says a late task still matters until a given day. For a reply postponing the highlighted task, use ref and revision from the original delivered brief (focus.id and focus.revision). Resolve relative dates on the reply day in focus.timeZone and change dueAt. If the target is unclear or a revision conflicts, ask before acting.',
     inputSchema: objectSchema({
       ref: { type: 'string', pattern: '^[0-9]{1,4}$' },
       revision: { type: 'integer', minimum: 0, description: 'Revision from the task read; refuses a stale update.' },
@@ -130,7 +130,7 @@ const SECRETARY_TOOLS = Object.freeze([
   Object.freeze({
     name: 'personal_briefing',
     title: 'Personal Morning Briefing',
-    description: 'Compose Dad\'s French morning brief (at most six lines) from recorded personal tasks: pending dossier decisions, late and today items, the next preparation and old dates requiring source review. It is a task-list view; sourceCoverage discloses that other sources were not freshly reconciled for every task. Relay its text as is. Read-only; delivers nothing.',
+    description: 'Compose Dad\'s French morning brief (at most six lines) from recorded personal tasks: pending dossier decisions, late and today items, the next preparation and old dates requiring source review. It is a task-list view; sourceCoverage discloses that other sources were not freshly reconciled for every task. Relay its text as is. Keep its focus with the delivery receipt for replies. Never infer a target from a regenerated brief or a title. Read-only; delivers nothing.',
     inputSchema: objectSchema({}),
     annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
     _meta: SECRETARY_MCP_META
@@ -190,9 +190,10 @@ const SECRETARY_TOOLS = Object.freeze([
   Object.freeze({
     name: 'complete_personal_task',
     title: 'Complete Personal Task',
-    description: 'Complete one personal task by id or distinctive title. For a repeating task first read its current dueAt and pass that exact value as expectedDueAt; completion advances its next occurrence. Retain expectedDueAt across retries. Ambiguous phrases fail with candidates.',
+    description: 'Complete one personal task by id or distinctive title. For a brief reply use only its original numeric ref and revision (v number). Ask if the original focus is unclear or stale. Never retry with a newer revision. For a repeating task first read its current dueAt and pass that exact value as expectedDueAt; completion advances its next occurrence. Retain expectedDueAt across retries. Ambiguous phrases fail with candidates.',
     inputSchema: objectSchema({
       ref: { type: 'string', minLength: 1, maxLength: 200 },
+      revision: { type: 'integer', minimum: 0, description: 'Revision in the delivered focus. Requires its numeric task id.' },
       expectedDueAt: { type: 'string', maxLength: 40 },
       stopRepeat: { type: 'boolean', description: 'Only when the owner explicitly asks to close the entire repeating task, rather than complete one occurrence.' },
       note: { type: 'string', maxLength: 2000 },

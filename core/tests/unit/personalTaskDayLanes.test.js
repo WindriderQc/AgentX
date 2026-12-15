@@ -153,13 +153,16 @@ describe('the personal morning briefing follows the household zone (#292)', () =
       ], NOW));
     expect(result.lines).toEqual([
       "Bonjour Dad — voici l'essentiel.",
-      "Aujourd'hui : Payer l’assurance",
-      'En retard : Tâche en retard',
-      'Pour la tâche #0903 : faite, à reporter (avec une date) ou encore utile ?',
+      "Aujourd'hui : #0903 Payer l’assurance",
+      'En retard : #1502 Tâche en retard',
+      'Pour la tâche #0903 (v0) : faite, à reporter (avec une date) ou encore utile ?',
       'À préparer : Préparer le souper (dimanche 4 octobre).'
     ]);
     expect(result.focus).toEqual({
       id: '0903',
+      revision: 0,
+      dueDate: '2026-10-03',
+      timeZone: 'America/Toronto',
       title: 'Payer l’assurance',
       lane: 'today',
       dueAt: '2026-10-04T03:59:00.000Z'
@@ -171,28 +174,28 @@ describe('the personal morning briefing follows the household zone (#292)', () =
   test('a late local evening whose UTC date is the next day still reads as today in the brief', () => {
     const result = withHouseholdZone('America/Toronto', () =>
       brief([{ id: '1001', title: 'Appel du soir', dueAt: '2026-10-04T03:00:00Z' }], new Date('2026-10-04T02:30:00Z')));
-    expect(result.lines[1]).toBe("Aujourd'hui : Appel du soir");
+    expect(result.lines[1]).toBe("Aujourd'hui : #1001 Appel du soir");
     expect(result.counts.dueToday).toBe(1);
   });
 
   test('at the spring-forward boundary the household today is in the brief', () => {
     const result = withHouseholdZone('America/Toronto', () =>
       brief([{ id: '1101', title: 'Tâche du jour', dueAt: '2026-03-09T03:59:00Z' }], new Date('2026-03-08T17:00:00Z')));
-    expect(result.lines[1]).toBe("Aujourd'hui : Tâche du jour");
+    expect(result.lines[1]).toBe("Aujourd'hui : #1101 Tâche du jour");
     expect(result.counts).toMatchObject({ dueToday: 1, overdue: 0 });
   });
 
   test('at the fall-back boundary the household today is in the brief', () => {
     const result = withHouseholdZone('America/Toronto', () =>
       brief([{ id: '1201', title: 'Tâche du jour', dueAt: '2026-11-02T04:59:00Z' }], new Date('2026-11-01T17:00:00Z')));
-    expect(result.lines[1]).toBe("Aujourd'hui : Tâche du jour");
+    expect(result.lines[1]).toBe("Aujourd'hui : #1201 Tâche du jour");
     expect(result.counts).toMatchObject({ dueToday: 1, overdue: 0 });
   });
 
   test('the whole briefing follows the configured zone: the same due instant is today in Toronto, tomorrow in Auckland', () => {
     // 2026-10-03T14:00:00Z is Saturday 10:00 EDT and Sunday 03:00 NZDT.
     const toronto = withHouseholdZone('America/Toronto', () => brief([{ id: '1501', title: 'Préparer le souper', dueAt: '2026-10-03T14:00:00Z' }], NOW));
-    expect(toronto.lines[1]).toBe("Aujourd'hui : Préparer le souper");
+    expect(toronto.lines[1]).toBe("Aujourd'hui : #1501 Préparer le souper");
     expect(toronto.counts.dueToday).toBe(1);
     const auckland = withHouseholdZone('Pacific/Auckland', () => brief([{ id: '1501', title: 'Préparer le souper', dueAt: '2026-10-03T14:00:00Z' }], NOW));
     expect(auckland.lines).toContain('À préparer : Préparer le souper (dimanche 4 octobre).');

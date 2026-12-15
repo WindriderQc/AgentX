@@ -4,6 +4,7 @@
 // identifiers, exclusions, bounds, unavailable sources and audience binding),
 // not the usefulness of real answers.
 const MailJournalEntry = require('../../models/MailJournalEntry');
+const Recall = require('../../models/OwnerRecallDocument');
 const PersonalHistoryEntry = require('../../models/PersonalHistoryEntry');
 const MemoryNote = require('../../models/MemoryNote');
 const PersonalTaskDossier = require('../../models/PersonalTaskDossier');
@@ -11,7 +12,7 @@ const PersonalTaskEvidenceSignal = require('../../models/PersonalTaskEvidenceSig
 const PipelineTask = require('../../models/PipelineTask');
 const links = require('../../src/services/ownerContextLinks');
 
-const MODELS = [MailJournalEntry, PersonalHistoryEntry, MemoryNote, PersonalTaskDossier, PersonalTaskEvidenceSignal, PipelineTask];
+const MODELS = [Recall, MailJournalEntry, PersonalHistoryEntry, MemoryNote, PersonalTaskDossier, PersonalTaskEvidenceSignal, PipelineTask];
 const sha = n => String(n).repeat(64).slice(0, 64);
 const NOW = new Date('2026-11-07T12:00:00Z');
 
@@ -120,6 +121,75 @@ describe('owner context links (#24)', () => {
     const { results, linkStatus } = await links.attach([recallHit(6)], { now: NOW });
     expect(results[0].links).toHaveLength(links.PER_RESULT);
     expect(linkStatus).toMatchObject({ complete: false, truncated: true });
+  });
+
+  test('the latest dated owner mail is independent of rank, indexing time, journal and forgotten records', async () => {
+    const current = new Date('2026-10-20T01:00:00Z');
+    const base = { scope: 'owner', state: 'indexed', kind: 'mail', title: 'Private title', occurredAt: NOW };
+    // Insert a malformed foreign-scope row directly so the read fence is tested.
+    await Recall.collection.insertMany([
+      { ...base, documentId: 'mail:current0', occurredAt: current },
+      { ...base, documentId: 'mail:old00000', occurredAt: new Date('2024-01-01'), indexedAt: NOW },
+      { ...base, documentId: 'mail:foreign0', scope: 'household' },
+      { ...base, documentId: 'mail:pending0', state: 'indexing' },
+      { ...base, documentId: 'mail:inactive', state: 'inactive' },
+      { ...base, documentId: 'mail:forgotten', state: 'forgotten' },
+      { ...base, documentId: 'file:attached', kind: 'file' }
+    ]);
+    await MailJournalEntry.create({ key: 'journal', threadId: 'different', occurredAt: NOW,
+      subject: 'Synthetic lake', summary: 'Private digest' });
+    const hit = recallHit(8);
+    const answer = await links.recall('Synthetic lake', { read: { search: async () => [hit] }, now: NOW });
+    expect(answer.results).toEqual([{ ...hit, links: [] }]);
+    expect(answer.mailCoverage).toEqual({
+      horizonStatus: 'available', latestIndexedMailOccurredAt: current.toISOString(), exhaustive: false,
+      liveGmail: 'not_consulted',
+      journalKeywordSearch: { status: 'not_run', tool: 'mail_journal', action: 'search', requires: ['query'] }
+    });
+    expect(JSON.stringify(answer)).not.toMatch(/Private title|Private digest|mail:current0|mail:forgotten/);
+  });
+
+  test('no dated mail and a failed horizon read are distinct, both preserving ranked results', async () => {
+    await Recall.create({ documentId: 'mail:undated0', kind: 'mail', occurredAt: null });
+    const read = { search: async () => [recallHit(4)] };
+    const undated = await links.recall('lake', { read });
+    expect(undated.mailCoverage).toMatchObject({ horizonStatus: 'no_dated_mail', latestIndexedMailOccurredAt: null });
+    const offline = jest.spyOn(Recall, 'findOne').mockImplementation(() => { throw new Error('synthetic outage'); });
+    try {
+      const degraded = await links.recall('lake', { read });
+      expect(degraded.results).toEqual(undated.results);
+      expect(degraded.mailCoverage).toMatchObject({ horizonStatus: 'unavailable', latestIndexedMailOccurredAt: null });
+    } finally { offline.mockRestore(); }
+  });
+
+  test('HTTP and owner MCP require an explicit digest lookup and surface a semantic outage as an error', async () => {
+    const express = require('express');
+    const request = require('supertest');
+    const { handleOwnerMcp } = require('../../src/services/mcpOwnerTools');
+    const app = express();
+    app.use(express.json(), require('../../routes/nestor-consumer-v1')({ runtimeServices: { inference: { execute: jest.fn() } } }));
+    const args = { query: 'Synthetic lake' };
+    const post = () => request(app).post('/memory/recall').send(args);
+    const call = (name, input) => handleOwnerMcp({ jsonrpc: '2.0', id: 1, method: 'tools/call',
+      params: { name, arguments: input } }).then(response => response.result);
+    await MailJournalEntry.create({ key: 'digest', threadId: 'synthetic', occurredAt: NOW,
+      subject: args.query, summary: 'Private digest' });
+    const search = jest.fn().mockResolvedValue([]);
+    const reader = jest.spyOn(require('../../src/services/memoryReadService'), 'forAudience').mockReturnValue({ search });
+    try {
+      const { body } = await post().expect('Cache-Control', 'no-store').expect(200);
+      expect(body.data.results).toEqual([]);
+      const { tool, action } = body.data.mailCoverage.journalKeywordSearch;
+      expect(await call('mail_recall', args)).toMatchObject({ isError: false, structuredContent: body.data });
+      expect(await call(tool, { action, ...args })).toMatchObject({ isError: false, structuredContent:
+        { entries: [{ summary: 'Private digest' }] } });
+      search.mockRejectedValue(new Error('Private upstream details'));
+      const failed = (await post().expect(503)).body;
+      expect(failed).toMatchObject({ status: 'error', code: 'OWNER_RECALL_SEARCH_UNAVAILABLE' });
+      const receipt = await call('mail_recall', args);
+      expect(receipt).toMatchObject({ isError: true, structuredContent: { error: failed.code } });
+      expect(JSON.stringify([failed, receipt])).not.toMatch(/Private digest|Private upstream details/);
+    } finally { reader.mockRestore(); }
   });
 
   test('recall binds the owner-private audience itself and keeps the existing envelope', async () => {

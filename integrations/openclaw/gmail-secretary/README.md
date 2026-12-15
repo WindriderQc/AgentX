@@ -97,6 +97,11 @@ background triage.
 
 The triage digest searches and records the exact message identity in Core; an
 existing digest for another member or only the thread cannot hide the message.
+The pinned message's Gmail `internalDate` in milliseconds sets the journal
+timestamp across pages and delivery retries. If unavailable, triage uses the
+message's Date header with a time zone, then an explicit zoned `occurredAt`.
+A calendar day alone cannot establish the time. If all three sources are
+missing, triage stops before changing labels.
 Journal retention and failed delivery remain explicit in the returned/audited
 receipt. Historical preservation uses the archive and source-assertion review;
 it does not extend the short journal's retention. Deploy the Core message filter

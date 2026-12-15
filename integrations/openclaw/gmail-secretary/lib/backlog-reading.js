@@ -24,11 +24,26 @@ export async function writeReading(config, value) {
   await rename(temp, file);
 }
 
+// Date.parse treats a calendar day as midnight UTC, and an unzoned time as
+// server local time. Neither is an instant supplied by the message.
+export function zonedInstant(value) {
+  if (typeof value !== "string" || !/\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?\s*(?:Z|[+-]\d{2}:?\d{2}|GMT|UTC)(?:\s*\([^()]*\))?\s*$/i.test(value)) return null;
+  const time = Date.parse(value);
+  return Number.isFinite(time) ? new Date(time).toISOString() : null;
+}
+
+function messageTime(message) {
+  const stamp = message.internalDate;
+  const millis = typeof stamp === "string" && /^\d{1,15}$/.test(stamp) ? Number(stamp) : stamp;
+  if (Number.isSafeInteger(millis) && millis > 0 && millis <= 253402300799999) return new Date(millis).toISOString();
+  return zonedInstant(message.date);
+}
+
 export function readingFrom(message) {
   const totalChars = Number.isInteger(message?.totalChars) ? message.totalChars : null;
   const readTo = Number.isInteger(message?.nextOffset) ? message.nextOffset : totalChars;
   return { threadId: message.threadId, messageId: message.id, sourceHash: message.sourceHash,
-    totalChars, readTo, complete: message.bodyTruncated === false };
+    occurredAt: messageTime(message), totalChars, readTo, complete: message.bodyTruncated === false };
 }
 
 export async function assertFullyRead(config, threadId, messageId) {
@@ -68,6 +83,7 @@ export async function continueReading(config, params, readPage) {
     throw new Error("Reading continuation did not confirm the selected source/page; saved progress retained");
   }
   const next = readingFrom({ ...page, threadId: reading.threadId, id: reading.messageId });
+  if (reading.occurredAt) next.occurredAt = reading.occurredAt;
   await writeReading(config, next);
   return page;
 }

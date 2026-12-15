@@ -124,6 +124,7 @@ async function inspectBacklogMessage(selected, config, context, run) {
       message: {
         id: inspected?.id || selected.id,
         threadId: inspected?.threadId || selected.threadId,
+        internalDate: inspected?.internalDate,
         date: inspected?.date || selected.date,
         from: inspected?.from || selected.from,
         subject: unwrapExternalText(inspected?.subject || selected.subject),

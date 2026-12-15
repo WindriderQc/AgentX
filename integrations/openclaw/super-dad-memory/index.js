@@ -75,9 +75,11 @@ export default definePluginEntry({
       if (!privateOwnerContext(context, api.config) && !secretaryContext(context)) return null;
       return {
         name: "mail_journal", label: "Mail Journal",
-        description: "Owner-only journal of what happened in the owner's mail. record: one dated digest per thread (or per message for a separate event) with the thread id, when it happened, who and a short factual summary; recording the same thread/message again replaces it. search: find past mail events by words, thread or dates. Entries expire after the journal retention. A lasting fact, deadline or decision drawn from mail also goes to personal_memory in one sentence.",
+        description: "Owner-only journal of what happened in the owner's mail. record: one dated digest per thread or message with the thread id, when it happened, who and a short factual summary. Recording the same thread/message again replaces it. search: find past events by words, thread or dates, or open a mail_journal link from mail_recall with entryId. Continue with the same filters and pagination.nextOffset as offset until null. Entries expire after the journal retention. A lasting fact, deadline or decision drawn from mail also goes to personal_memory in one sentence.",
         parameters: { type: "object", properties: {
           action: { type: "string", enum: ["record", "search"] },
+          entryId: { type: "string", pattern: "^[a-fA-F0-9]{24}$" },
+          offset: { type: "integer", minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
           threadId: { type: "string", minLength: 1, maxLength: 200 },
           messageId: { type: "string", maxLength: 200 },
           occurredAt: { type: "string", maxLength: 40 },

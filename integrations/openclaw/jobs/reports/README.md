@@ -18,6 +18,7 @@ outside Git. Core URLs default to the loopback Core (`http://127.0.0.1:3180`);
 | `agentx_planning_ops.py reconcile` | `POST /api/planning/automation/reconcile` | `AGENTX_MCP_TOKEN` |
 | `agentx_planning_ops.py daily-digest` | `/api/reports/daily-digest`, `/api/budget/status` | `AGENTX_OPERATOR_TOKEN` |
 | `agentx_planning_ops.py weekly-review` | `/api/reports/weekly-review`, `/api/budget/status` | `AGENTX_OPERATOR_TOKEN` |
+| `openclaw_personal_briefing.py` | loopback `POST /mcp` → `personal_briefing` | none, private owner destination only |
 | `openclaw_morning_briefing.py` | `/api/reports/morning-brief` | none |
 | `openclaw_dark_squad_report.py` | `/api/agent-ops`, `/api/openclaw/status`, `/api/budget/status` | none |
 | `openclaw_leantime_idea_inbox.py` | Leantime JSON-RPC | Leantime API key file |
@@ -66,6 +67,24 @@ as source. It requires:
   or `~/.leantime-nestor-apikey`.
 
 Redirects are refused so the key never leaves the configured origin.
+
+## Personal delivery
+
+Use a native **command** with an exact argv on the local Core host. The personal
+relay accepts no URL overrides. It reads the task view once and emits only its
+validated French text. The technical morning report has its own job.
+An optional `--render-receipt /private/path/latest.json` atomically replaces a
+private file with the timestamp, digest, line count and original focus fields.
+The directory must already exist. Match the digest with the same native run,
+resolved destination and delivery status before attributing a delivery.
+A render alone proves only composition.
+
+For an explicit reply, use the numeric id and revision in the original prompt
+(`#0012 (v3)` means `ref: "0012", revision: 3`). Resolve dates on the local
+day of the reply. Confirm the returned task and read the list back. Ask which
+task the owner meant if the quoted context is missing or ambiguous. On a
+revision conflict, show the current state before asking for a new decision.
+Never use the newest render as the target of a reply to an older message.
 
 ## Tests
 

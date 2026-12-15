@@ -15,6 +15,24 @@ test('services preserve structured results and validate fields before effects', 
   expect((await call('team_brief', { member: 'arbitrary-agent' }, { team_brief })).result.isError).toBe(true);
   expect(team_brief).toHaveBeenCalledTimes(1);
 });
+test('mail_journal exposes exact digests and continuation only to search', async () => {
+  const mail_journal = jest.fn(async input => input);
+  const search = { action: 'search', entryId: 'a'.repeat(24), offset: 0 };
+  for (const args of [search, { action: 'search', limit: 50, offset: 50 }, { action: 'record', threadId: 'synthetic',
+    summary: 'Synthetic receipt', occurredAt: '2026-12-01', preserveExisting: true }]) {
+    expect((await call('mail_journal', args, { mail_journal })).result).toMatchObject({ isError: false, structuredContent: args });
+  }
+  for (const extra of [{ entryId: 'a'.repeat(23) }, { entryId: 'g'.repeat(24) }, { entryId: null },
+    { offset: -1 }, { offset: Number.MAX_SAFE_INTEGER + 1 }, { offset: '1' }, { offset: 0.1 }, { id: search.entryId }]) {
+    expect((await call('mail_journal', { ...search, ...extra }, { mail_journal })).result.isError).toBe(true);
+  }
+  expect(mail_journal).toHaveBeenCalledTimes(3);
+  for (const extra of [{ entryId: search.entryId }, { offset: 0 }]) {
+    const result = await call('mail_journal', { action: 'record', threadId: 'synthetic', summary: 'Synthetic invalid',
+      occurredAt: new Date().toISOString(), ...extra });
+    expect(result.result).toMatchObject({ isError: true, structuredContent: { error: 'MAIL_JOURNAL_INVALID' } });
+  }
+});
 test('the Home Assistant device tool validates each action before any effect', async () => {
   const service = require('../../src/services/homeAssistantDevices');
   const spies = ['list', 'read', 'command'].map(name => jest.spyOn(service, name).mockResolvedValue({ status: 'available' }));
