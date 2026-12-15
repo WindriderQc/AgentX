@@ -159,6 +159,7 @@ for (const prepared of [false, true]) {
     const now = new Date();
     const ago = minutes => new Date(+now - minutes * 60000).toISOString();
     const measurement = { temperatureC: 14, condition: 'Nuageux' };
+    const expected = prepared ? { ...measurement, prepared: true } : measurement;
     const valid = { ...measurement, observedAt: ago(47), fetchedAt: ago(1) };
     let reads = 0;
     const context = (userText, previous = '', reading = valid) => prepareLivingSourceContext({
@@ -172,7 +173,7 @@ for (const prepared of [false, true]) {
     });
     const first = 'Y fait combien dehors ?';
     for (const text of ['Et là ?', 'Et maintenant ?', 'Et dehors ?', 'Et celle que tu vois à l’écran ?']) {
-      assert.deepEqual((await context(text, first)).coveredWeather, measurement);
+      assert.deepEqual((await context(text, first)).coveredWeather, expected);
       assert.equal((await context(text, 'L’écran est allumé.')).coveredWeather, null);
       assert.equal((await context(text, 'La météo demain ?')).coveredWeather, null);
     }
@@ -183,7 +184,7 @@ for (const prepared of [false, true]) {
     assert.equal(reads, 0, 'short follow-ups, forecasts and screen comments must not refresh current weather');
     for (const text of [first, 'I fait combien de hors ?', 'Fait-tu froid dehors ?', 'Y fait-tu chaud ?',
       'Et la météo que tu vois à l’écran ?', 'La météo affichée sur l’écran ?']) {
-      assert.deepEqual((await context(text)).coveredWeather, measurement);
+      assert.deepEqual((await context(text)).coveredWeather, expected);
     }
     for (const reading of [null, { ...valid, observedAt: ago(190) }, { ...valid, observedAt: ago(-2) },
       { ...valid, fetchedAt: ago(31) }, { ...valid, condition: '' }]) {

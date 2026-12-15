@@ -200,3 +200,21 @@ test('the fallback keeps decimals, sign and the requested wind measurement in th
   assert.equal(wind(normal), normal);
   assert.match(projectionFor({ temperatureC: 0, condition: 'Pluie', windKmh: 0 }, 'fr')(''), /0 degré Celsius\. Pluie\. Le vent souffle à 0 kilomètre à l’heure/);
 });
+
+test('prepared weather repairs refusals and contradictory measurements without replacing the principal’s own answer', () => {
+  const { projectionFor } = require('../family-weather-speech');
+  const reading = { temperatureC: 14, condition: 'Nuageux', prepared: true };
+  const french = projectionFor(reading, 'fr');
+  const english = projectionFor(reading, 'en');
+  for (const text of ['Le ciel est couvert. Pense à ta veste !', 'Il fait quatorze degrés, bonne sortie !']) {
+    assert.equal(french(text), text);
+  }
+  for (const text of ['', 'Je ne peux pas accéder à la météo.', 'Je n’ai pas le relevé.', 'La météo est indisponible.',
+    'Il fait moins quatorze degrés.', 'Je vois 99 °C sur l’écran.']) {
+    assert.equal(french(text), 'Il fait 14 degrés Celsius. Nuageux.');
+  }
+  assert.equal(english('Cloudy skies. Bring a jacket.'), 'Cloudy skies. Bring a jacket.');
+  for (const text of ['I can’t check that right now.', 'Weather is unavailable.', 'It is 14 degrees Fahrenheit.']) {
+    assert.match(english(text), /^It is 14 degrees Celsius\./);
+  }
+});

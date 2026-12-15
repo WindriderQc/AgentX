@@ -70,8 +70,9 @@ async function prepareLivingSourceContext({ pack, session, familyPackId, isLlmX 
     // The principal can reuse a dated bulletin across successive questions. Only
     // the full local Family voice path puts it before the transcript, as user data.
     const bulletin = channel === 'voice' && session?.scopeId === 'family' ? prepared.text : '';
+    const observation = busyWeather?.observation;
     return { text: bulletin ? '' : prepared.text, bulletin, preparedRelayContext: prepared.relay,
-      coveredWeather: busyWeather?.observation || null, busyWeather };
+      coveredWeather: observation ? { ...observation, prepared: true } : null, busyWeather };
   }
   const service = sources || require('../../src/services/livingSourceService');
   const fullCatalogue = service.forAudience(audience, { ambient }).catalogue();
