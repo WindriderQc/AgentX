@@ -89,7 +89,7 @@ function createHermesProfileSource({ surface, profiles = [], authorize, fetchImp
     async history(actor, { conversationId, profileId }) {
       const { session } = await bound(actor, conversationId, profileId);
       const turns = await journal.read(session.binding);
-      return turns.map(row => ({ turnId: row.clientTurnId, text: row.inputText, reply: row.replyText, model: row.model || null }));
+      return turns.map(row => ({ turnId: row.clientTurnId, text: row.inputText, reply: row.replyText, outcome: row.outcome, model: row.model || null }));
     },
     async start(actor, profileId) {
       const profile = installed.get(profileId);
@@ -110,9 +110,18 @@ function createHermesProfileSource({ surface, profiles = [], authorize, fetchImp
       if (previous?.turnId !== turnId && await journal.previous(session.binding, turnId)) {
         throw fault('This native turn is already archived. Read it in the conversation.', 'HERMES_TURN_ARCHIVED', 409);
       }
-      const result = await profile.transport({ session, text, turnId, channel, signal, onDelta });
-      await journal.archive(session.binding, session.hermesRuntime);
-      return { ...result, execution: profile.publicProfile.execution };
+      try {
+        const result = await profile.transport({ session, text, turnId, channel, signal, onDelta });
+        await journal.archive(session.binding, session.hermesRuntime);
+        return { ...result, execution: profile.publicProfile.execution };
+      } catch (error) {
+        const state = session.hermesRuntime;
+        if (state?.turnId === turnId && (state.deliveryError || ['failed', 'interrupted', 'cancelled'].includes(state.receipt?.status))) {
+          await journal.archive(session.binding, state);
+          throw fault('The native turn ended without a confirmed reply.', 'HERMES_TURN_FAILED', 409);
+        }
+        throw error;
+      }
     },
     async reconcile(actor, { conversationId, profileId }) {
       const { profile, session } = await bound(actor, conversationId, profileId);

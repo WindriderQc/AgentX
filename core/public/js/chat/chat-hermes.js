@@ -4,6 +4,9 @@ import { trackPlaygroundRequest } from './playground-turn-receipt.js';
 async function post(resource, body, signal) {
   const res = await fetch('/api/playground/hermes/' + resource, { method: 'POST', credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal });
+  if (res.status === 409 && (await res.json().catch(() => null))?.terminal === true) {
+    throw Object.assign(new Error('This turn ended without a confirmed reply. You can send a new turn.'), { terminal: true });
+  }
   if (!res.ok) throw new Error(res.status === 403 ? 'This private profile or conversation is unavailable.' : 'Hermes could not confirm this turn.');
   return res.json();
 }
@@ -50,6 +53,7 @@ export async function sendHermesTurn({ state, elements, helpers }, selection, te
     try {
       result = await post('turns', { conversationId: thread.id, profileId, turnId, text, channel }, controller.signal);
     } catch (error) {
+      if (error.terminal) thread.pending = null;
       receipt.end(controller.signal.aborted ? 'interrupted' : 'failed');
       throw error;
     }

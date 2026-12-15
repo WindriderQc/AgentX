@@ -40,6 +40,12 @@ function entryKey(model, host, cohort) {
     return `${model}@@${host || ''}@@${cohort || ''}`;
 }
 
+function entryGroupId(groupByCohort) {
+    const id = { model: '$model', host: '$host' };
+    if (groupByCohort) id.cohort = { $ifNull: ['$quality_cohort_fingerprint', null] };
+    return id;
+}
+
 function round(value, digits) {
     if (!Number.isFinite(value)) return null;
     const factor = 10 ** digits;
@@ -93,7 +99,7 @@ async function performanceByEntry(scoreMatch, scoreField = null) {
         // the per-row arrays paired by index below. $ifNull keeps one slot per row.
         {
             $group: {
-                _id: { model: '$model', host: '$host', cohort: '$quality_cohort_fingerprint' },
+                _id: entryGroupId(true),
                 rows: { $sum: 1 },
                 scoreMean: scoreField ? { $avg: `$${scoreField}` } : { $first: null },
                 tokensPerSec: { $push: { $ifNull: ['$tokens_per_sec', null] } },
@@ -192,48 +198,61 @@ async function performanceByEntry(scoreMatch, scoreField = null) {
     return byEntry;
 }
 
+function attemptFields(scoreField = 'quality_score') {
+    const generated = { $eq: ['$success', true] };
+    const scored = { $isNumber: `$${scoreField}` };
+    return {
+        attempts: { $sum: 1 },
+        generated: { $sum: { $cond: [generated, 1, 0] } },
+        evaluated: { $sum: { $cond: [{ $and: [generated, scored] }, 1, 0] } },
+        judgeFailures: { $sum: { $cond: [{ $and: [generated, { $eq: ['$scoring_method', 'llm_failed'] }] }, 1, 0] } },
+        // Older judge failures can carry both success:true and infra_error:true.
+        // Count generations separately, and apply the same exclusion on both sides.
+        successes: { $sum: { $cond: [{ $and: [generated, { $ne: ['$infra_error', true] }] }, 1, 0] } },
+        infraErrors: { $sum: { $cond: [{ $eq: ['$infra_error', true] }, 1, 0] } },
+        executionFailures: {
+            $sum: { $cond: [{ $and: [{ $ne: ['$success', true] }, { $ne: ['$infra_error', true] }] }, 1, 0] }
+        },
+        needsReview: { $sum: { $cond: [{ $eq: ['$needs_review', true] }, 1, 0] } },
+        excluded: { $sum: { $cond: [{ $eq: ['$excluded_from_leaderboard', true] }, 1, 0] } },
+        unscored: {
+            $sum: { $cond: [{ $and: [generated, { $not: [scored] }] }, 1, 0] }
+        }
+    };
+}
+
+function summarizeAttempts(row) {
+    // Infrastructure errors leave the denominator because they say nothing about the model.
+    const denominator = row.attempts - row.infraErrors;
+    return {
+        attempts: row.attempts,
+        generated: row.generated,
+        evaluated: row.evaluated,
+        judgeFailures: row.judgeFailures,
+        successes: row.successes,
+        executionFailures: row.executionFailures,
+        infraErrors: row.infraErrors,
+        needsReview: row.needsReview,
+        excluded: row.excluded,
+        unscored: row.unscored,
+        successRate: denominator > 0 ? Math.round((row.successes / denominator) * 100) : null,
+        successRateDenominator: denominator,
+        excludedFromDenominator: { infraErrors: row.infraErrors }
+    };
+}
+
 /**
  * Every attempt in the same scope, by outcome.
  * @returns {Map<string, object>} keyed by entryKey(model, host, cohort)
  */
-async function attemptsByEntry(scopeMatch) {
+async function attemptsByEntry(scopeMatch, scoreField) {
     const rows = await BenchmarkResult.aggregate([
         { $match: scopeMatch },
-        {
-            $group: {
-                _id: { model: '$model', host: '$host', cohort: '$quality_cohort_fingerprint' },
-                attempts: { $sum: 1 },
-                successes: { $sum: { $cond: [{ $eq: ['$success', true] }, 1, 0] } },
-                infraErrors: { $sum: { $cond: [{ $eq: ['$infra_error', true] }, 1, 0] } },
-                executionFailures: {
-                    $sum: { $cond: [{ $and: [{ $ne: ['$success', true] }, { $ne: ['$infra_error', true] }] }, 1, 0] }
-                },
-                needsReview: { $sum: { $cond: [{ $eq: ['$needs_review', true] }, 1, 0] } },
-                excluded: { $sum: { $cond: [{ $eq: ['$excluded_from_leaderboard', true] }, 1, 0] } },
-                unscored: {
-                    $sum: { $cond: [{ $and: [{ $eq: ['$success', true] }, { $eq: ['$quality_score', null] }] }, 1, 0] }
-                }
-            }
-        }
+        { $group: { _id: entryGroupId(true), ...attemptFields(scoreField) } }
     ]);
-
     const byEntry = new Map();
     for (const row of rows) {
-        // Infrastructure errors say nothing about the model, so they leave the
-        // denominator; every other attempt counts, scored or not.
-        const denominator = row.attempts - row.infraErrors;
-        byEntry.set(entryKey(row._id.model, row._id.host, row._id.cohort), {
-            attempts: row.attempts,
-            successes: row.successes,
-            executionFailures: row.executionFailures,
-            infraErrors: row.infraErrors,
-            needsReview: row.needsReview,
-            excluded: row.excluded,
-            unscored: row.unscored,
-            successRate: denominator > 0 ? Math.round((row.successes / denominator) * 100) : null,
-            successRateDenominator: denominator,
-            excludedFromDenominator: { infraErrors: row.infraErrors }
-        });
+        byEntry.set(entryKey(row._id.model, row._id.host, row._id.cohort), summarizeAttempts(row));
     }
     return byEntry;
 }
@@ -244,16 +263,18 @@ async function attemptsByEntry(scopeMatch) {
  * A score averaged over two scorer generations compares nothing.
  * @returns {Map<string, { counts: object, mixed: boolean }>}
  */
-async function scorerVersionsByEntry(scoreMatch) {
+async function scorerVersionsByEntry(scoreMatch, { groupByCohort = false } = {}) {
     const rows = await BenchmarkResult.aggregate([
         { $match: scoreMatch },
-        { $group: { _id: { model: '$model', host: '$host' }, scorerVersions: { $push: { $ifNull: ['$scorer_version', null] } } } }
+        { $group: { _id: entryGroupId(groupByCohort), scorerVersions: { $push: { $ifNull: ['$scorer_version', null] } } } }
     ]);
     const byEntry = new Map();
     for (const row of rows) {
         const counts = countBy(row.scorerVersions || []);
         const majorMinors = new Set(Object.keys(counts).map(majorMinor).filter(Boolean));
-        byEntry.set(`${row._id.model}@@${row._id.host || ''}`, { counts, mixed: majorMinors.size > 1 });
+        const { model, host, cohort } = row._id;
+        const key = groupByCohort ? entryKey(model, host, cohort) : `${model}@@${host || ''}`;
+        byEntry.set(key, { counts, mixed: majorMinors.size > 1 });
     }
     return byEntry;
 }
@@ -268,7 +289,7 @@ async function getLeaderboardPerformanceSummary(scoreMatch, { scoreField = null 
     const scope = attemptScope(scoreMatch);
     const [performance, attempts] = await Promise.all([
         performanceByEntry(scoreMatch, scoreField),
-        attemptsByEntry(scope)
+        attemptsByEntry(scope, scoreField || 'quality_score')
     ]);
     return {
         scope,
@@ -284,7 +305,10 @@ async function getLeaderboardPerformanceSummary(scoreMatch, { scoreField = null 
 
 module.exports = {
     attemptScope,
+    attemptFields,
+    summarizeAttempts,
     entryKey,
+    entryGroupId,
     getLeaderboardPerformanceSummary,
     majorMinor,
     scorerVersionsByEntry

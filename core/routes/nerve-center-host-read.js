@@ -5,7 +5,7 @@ const { HOSTS, TASK_MODELS } = require('../src/services/modelRouterConfig');
 const hostPrefService = require('../src/services/hostPreferenceService');
 const { modelsMatch } = require('../src/helpers/modelNameNormalization');
 const { hostUrlKey } = require('../src/helpers/ollamaHostConfig');
-const { getLoadedEntryStatus } = require('../src/services/hostPinPrimitives');
+const { allPinnedEntriesLoaded } = require('../src/services/hostPinPrimitives');
 const { readHostRuntime } = require('../src/services/hostRuntimeReadService');
 const { projectHostPreferenceForRead } = require('../src/services/hostPreferencePublicProjection');
 const { readHostGpuHealth } = require('../src/services/hostGpuHealthService');
@@ -99,10 +99,7 @@ router.get('/host-preferences', async (_req, res) => {
               : null,
             anyPinnedLoaded,
             modelParallelism,
-            allPinnedLoaded: pinnedEntries.length > 0 && pinnedEntries.every(entry => {
-              const status = getLoadedEntryStatus(entry, psData.models);
-              return status.loaded && !status.contextMismatch && !status.residencyMismatch && !status.vramSpill;
-            }),
+            allPinnedLoaded: allPinnedEntriesLoaded(pref.hostUrl, pinnedEntries, psData.models),
             observedAt
           }
         };

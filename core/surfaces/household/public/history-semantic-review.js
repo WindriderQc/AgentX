@@ -44,6 +44,7 @@
     const key = `${KEY}:${manifest.requestId}`;
     let journal = null, stored = null, receipt = null, preview = null, busy = false, error = '', unreadable = false, reviewed = false;
     const downloaded = new Map();
+    let mailbox = null;
     try {
       stored = localStorage.getItem(key); journal = stored ? JSON.parse(stored) : null;
       if (journal && (!UUID.test(journal.requestId || '') || !states.includes(journal.phase)
@@ -52,9 +53,13 @@
         || (journal.decision !== null && !['accepted_selected_semantics', 'held_ambiguous'].includes(journal.decision)))) throw storageError();
     } catch { unreadable = true; error = storageError().message; }
 
+    function checkJournal() {
+      try { if (!unreadable && localStorage.getItem(key) === stored) return; } catch {}
+      throw storageError();
+    }
     function save(value, fresh = false) {
       try {
-        if (unreadable || localStorage.getItem(key) !== stored) throw storageError();
+        checkJournal();
         if (journal && !fresh && (value.requestId !== journal.requestId || !same(value.input, journal.input)
           || (journal.bindingSha256 && value.bindingSha256 !== journal.bindingSha256)
           || (journal.inputSha256 && value.inputSha256 !== journal.inputSha256)
@@ -203,6 +208,40 @@
           <p>Analyse enregistrée pour cette page :</p>${fields(page.review)}</section>`).join('')}
         <details><summary>Données complètes de l’analyse</summary><pre style="white-space:pre-wrap;overflow-wrap:anywhere;max-height:55vh;overflow:auto">${esc(JSON.stringify(analysis, null, 2))}</pre></details></div>`;
     }
+    function mailboxHtml(disabled) {
+      if (journal?.phase !== 'accepted') return '';
+      const attrs = disabled ? ' disabled' : '';
+      return `<section><h4>Mise à la corbeille de messages précis</h4>
+        <button type="button" data-mailbox-preview${attrs}>Vérifier les messages admissibles</button>
+        <button type="button" data-mailbox-current${attrs}>Vérifier un accord déjà donné</button>
+        ${mailbox ? `<p>Messages Gmail de la sélection</p><ul>${mailbox.messages.map(message => `<li>${esc(message.messageId)}</li>`).join('')}</ul>
+          ${mailbox.approvalBound ? '<p>Accord enregistré et vérifié pour ces messages.</p>' :
+            `<button type="button" data-mailbox-confirm${attrs}>Autoriser la mise à la corbeille de ces messages uniquement</button>`}
+          <p>L’enregistrement de cet accord ne déplace aucun message.</p>` : ''}</section>`;
+    }
+
+    async function readMailbox(mode) {
+      if (journal?.phase !== 'accepted' || (mode === 'confirm' && (!mailbox || mailbox.approvalBound))) return;
+      const previous = mailbox;
+      mailbox = null;
+      const body = { checks: input.checks, before: input.before, semanticRequestId: journal.requestId };
+      checkJournal();
+      if (mode === 'current') body.observationId = window.crypto.randomUUID();
+      if (mode === 'confirm') Object.assign(body, { decision: 'trash_selected_messages', bindingSha256: previous.bindingSha256 });
+      const value = await api(`/api/secretary/history/manifest-confirmations/${encodeURIComponent(input.manifestRequestId)}/mailbox-approval/${mode}`,
+        { method: 'POST', body: JSON.stringify(body) });
+      checkJournal();
+      if ((mode === 'current' && value?.observationId !== body.observationId)
+        || value?.contract !== 'agentx.history-mailbox-approval/v1' || value.manifestRequestId !== input.manifestRequestId
+        || value.semanticRequestId !== journal.requestId || value.action !== 'trash_selected_messages'
+        || value.before !== input.before || !HASH.test(value.bindingSha256 || '') || value.mailboxEffects !== 0
+        || value.executionAllowed !== false || typeof value.approvalBound !== 'boolean' || (mode !== 'preview' && !value.approvalBound)
+        || (mode === 'confirm' && value.bindingSha256 !== previous.bindingSha256)
+        || !Array.isArray(value.messages) || value.messages.length !== input.checks.length
+        || !input.checks.every(check => value.messages.some(message => message.messageId === check.source.messageId
+          && message.threadId === check.source.threadId && message.sourceSha256 === check.source.sourceSha256))) throw invalid();
+      mailbox = value;
+    }
     const statuses = { preparing: 'Préparation en attente ; retrouvez le reçu original.', prepared: 'Revue préparée. Chaque original, pièce jointe et analyse doit être ouvert et examiné.',
       deciding: 'Décision en attente ou incertaine. Retrouvez uniquement son reçu original.', accepted: 'Validation sémantique humaine enregistrée. Ce jugement historique doit être revérifié nativement avant toute utilisation.',
       held: 'Sélection laissée en attente : une ambiguïté ou une source illisible empêche sa validation.', blocked: 'Cette revue est bloquée ; son identité originale reste conservée.' };
@@ -220,6 +259,7 @@
           ${receipt?.coverage ? `<p>Ressources intégralement servies : ${esc(receipt.coverage.servedResources)} / ${esc(receipt.coverage.resources)}. Cela ne prouve pas leur compréhension.</p>` : ''}
           ${receipt?.decidedAt ? `<p>Décision enregistrée le ${esc(receipt.decidedAt)}.</p>` : ''}
           ${terminal(journal.phase) && !journal.acknowledged ? `<button type="button" data-semantic-acknowledge${disabled ? ' disabled' : ''}>Conserver ce reçu et permettre une nouvelle revue explicite</button>` : ''}` : ''}
+        ${mailboxHtml(disabled)}
         ${preview && journal.phase === 'prepared' ? `<div data-semantic-preview>${preview.sources.map((source, i) => `<section><h4>Source ${i + 1}</h4><p>Message ${esc(source.reference.messageId)} · empreinte ${esc(source.reference.sourceSha256)}</p>
           ${source.resources.map((descriptor, j) => { const value = downloaded.get(`${i}:${j}`); return `<section><p>${esc(labels[descriptor.kind])} · ${esc(descriptor.key)} · ${esc(descriptor.bytes)} octets</p>
             <button type="button" data-semantic-read="${i}:${j}"${disabled ? ' disabled' : ''}>Charger et vérifier cette ressource</button>
@@ -240,8 +280,12 @@
     });
     container.addEventListener('click', event => {
       if (event.target.disabled) return;
+      for (const mode of ['preview', 'confirm', 'current']) {
+        if (event.target.matches(`[data-mailbox-${mode}]`)) void action(() => readMailbox(mode));
+      }
       if (event.target.matches('[data-semantic-prepare]')) void action(async () => {
         if (journal && !journal.acknowledged) return;
+        mailbox = null;
         save({ requestId: window.crypto.randomUUID(), input, bindingSha256: null, inputSha256: null, phase: 'preparing', decision: null }, true);
         await write(`/api/secretary/history/manifest-confirmations/${encodeURIComponent(input.manifestRequestId)}/semantic-reviews`,
           { requestId: journal.requestId, checks: input.checks, before: input.before }, 'preparing');

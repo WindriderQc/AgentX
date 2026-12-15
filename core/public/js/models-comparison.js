@@ -164,7 +164,7 @@ class ModelComparator {
             this.unifiedModels.openDetailDrawer(model);
         });
         target.querySelector('.compare-action-config')?.addEventListener('click', () => {
-            if (window.modelExecutionConfig) window.modelExecutionConfig.open(model.name);
+            if (window.modelExecutionConfig) window.modelExecutionConfig.open(model.name, model.source?.url || model.deployment?.ollamaHost);
         });
     }
 

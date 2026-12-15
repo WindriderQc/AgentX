@@ -210,6 +210,10 @@ const PipelineTaskSchema = new mongoose.Schema({
   dependsOn: { type: [String], default: [] },          // pipelineIds
   notBefore: { type: Date, default: null, index: true },
   dueAt: { type: Date, default: null, index: true },
+  personalPreparation: {
+    type: new mongoose.Schema({ durationDays: Number, marginDays: Number, dependsOn: [String] }, { _id: false }), default: undefined
+  },
+  personalPreparationReminder: { type: mongoose.Schema.Types.Mixed, default: undefined },
   personalRepeat: { type: mongoose.Schema.Types.Mixed, default: undefined },
   personalRepeatAnchor: { type: Date, default: undefined },
   personalLastCompletedOccurrence: { type: Date, default: undefined },

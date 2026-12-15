@@ -244,12 +244,17 @@ describe('agent workload in the lane profile', () => {
   });
 });
 
+async function confirmCampaign(options, d) {
+  const { planFingerprint } = await previewLaneCampaign(options, d);
+  return requestLaneCampaign({ ...options, planFingerprint }, d);
+}
+
 describe('lane night campaign', () => {
   it('requests a Full profile for each lane still missing quality or agent evidence', async () => {
     const OTHER = 'http://gpu-a:11434';
     const submit = jest.fn(async request => ({ id: request.key, state: 'requested', revision: 1 }));
     const verified = { ...contextProfile(), qualityContextStatus: 'verified', qualityVerifiedContext: 131072 };
-    const result = await requestLaneCampaign({ notBefore: '2026-10-17T03:00:00Z', startBefore: '2026-10-17T10:00:00Z' }, {
+    const result = await confirmCampaign({ notBefore: '2026-10-17T03:00:00Z', startBefore: '2026-10-17T10:00:00Z' }, {
       hosts: () => [{ id: 'alien', url: HOST }, { id: 'frank', url: OTHER }],
       scope: async () => [{ hostUrl: HOST, hostName: 'UG Alien', model: MODEL, tasks: [] }, { hostUrl: OTHER, hostName: 'UG Frank', model: 'chat:12b', tasks: [] }],
       identity: async () => ARTIFACT,
@@ -327,21 +332,21 @@ describe('lane campaign slots', () => {
 
   it('records, plans and opts in to the automatic start only when the owner asks', async () => {
     const d = deps();
-    const result = await requestLaneCampaign({ ...night, autoStart: true }, d);
+    const result = await confirmCampaign({ ...night, autoStart: true }, d);
     expect(result).toMatchObject({ requested: 3, planned: 3, autoStart: true, fits: true });
     expect(d.reserve.mock.calls.map(([, body]) => body.autoStart)).toEqual([true, true, true]);
     const lanes = await listLaneCapabilities(d);
     expect(lanes.lanes.find(lane => lane.capability.hostId === 'alien-cpu').measurement)
       .toMatchObject({ state: 'reserved', start: '2026-10-17T06:00:00.000Z', autoStart: true });
     const manual = deps();
-    await requestLaneCampaign(night, manual);
+    await confirmCampaign(night, manual);
     expect(manual.reserve.mock.calls.every(([, body]) => body.autoStart === false)).toBe(true);
   });
 
   it('leaves a lane recorded but unplanned when it does not fit or Core refuses the slot', async () => {
     const d = deps([], { reserve: jest.fn(async () => { throw Object.assign(new Error('Core API 409'), {
       status: 409, body: JSON.stringify({ ok: false, message: 'Heavy-work reservation overlaps another request' }) }); }) });
-    const result = await requestLaneCampaign({ notBefore: night.notBefore, startBefore: '2026-10-17T08:00:00Z', autoStart: true }, d);
+    const result = await confirmCampaign({ notBefore: night.notBefore, startBefore: '2026-10-17T08:00:00Z', autoStart: true }, d);
     const cpu = result.results.find(row => row.hostId === 'alien-cpu');
     expect(cpu).toMatchObject({ planned: false, fits: false });
     expect(cpu.note).toMatch(/Does not fit/);
@@ -351,11 +356,78 @@ describe('lane campaign slots', () => {
 
   it('covers the other endpoints of the same machine in each request, and no other machine', async () => {
     const d = deps();
-    await requestLaneCampaign(night, d);
+    await confirmCampaign(night, d);
     const hostsBy = Object.fromEntries(d.submit.mock.calls.map(([request]) => [request.executor.hostId, request.hosts]));
     expect(hostsBy).toEqual({ alien: [ALIEN_GPU, ALIEN_CPU], 'alien-cpu': [ALIEN_CPU, ALIEN_GPU], frank: [FRANK] });
     const plan = await previewLaneCampaign(night, deps());
     expect(plan.slots.find(slot => slot.hostId === 'alien-cpu').start).toBe('2026-10-17T06:00:00.000Z');
+  });
+
+  it.each(['add', 'remove', 'artifact', 'runtime', 'slot', 'window', 'endpoint'])('rejects a changed %s before any write', async change => {
+    const jobs = [];
+    const d = deps(jobs);
+    const preview = await previewLaneCampaign(night, d);
+    const input = { ...night, autoStart: true, planFingerprint: preview.planFingerprint };
+    const scope = await d.scope();
+    const hosts = d.hosts();
+    if (change === 'add') d.scope = async () => [...scope, { ...scope[0], model: 'extra:fixture' }];
+    if (change === 'remove') d.scope = async () => scope.slice(1);
+    if (change === 'artifact') d.identity = async () => ({ ...ARTIFACT, digest: 'sha256:changed' });
+    if (change === 'runtime') d.identity = async () => ({ ...ARTIFACT, runtimeFingerprint: 'other' });
+    if (change === 'slot') jobs.push({ id: 'other', state: 'reserved', hosts: [ALIEN_GPU],
+      reservation: { start: night.notBefore, end: '2026-10-17T04:00:00Z' } });
+    if (change === 'window') input.startBefore = '2026-10-17T11:00:00Z';
+    if (change === 'endpoint') d.hosts = () => [...hosts, { id: 'third', url: 'http://gpu-b:11436' }];
+    const updated = await previewLaneCampaign(input, d);
+    expect(updated.planFingerprint).not.toBe(preview.planFingerprint);
+    await expect(requestLaneCampaign(input, d)).rejects.toMatchObject({
+      statusCode: 409, code: 'LANE_CAMPAIGN_PLAN_CHANGED', plan: updated
+    });
+    expect(d.submit).not.toHaveBeenCalled();
+    expect(d.reserve).not.toHaveBeenCalled();
+  });
+
+  it('requires an explicit current preview, then recovers a lost reservation response by key', async () => {
+    const d = deps();
+    await expect(requestLaneCampaign(night, d)).rejects.toMatchObject({ statusCode: 409 });
+    expect(d.submit).not.toHaveBeenCalled();
+    const input = { ...night, autoStart: true, planFingerprint: (await previewLaneCampaign(night, d)).planFingerprint };
+    const reserve = d.reserve;
+    d.reserve = jest.fn(async (...args) => { await reserve(...args); throw new Error('response lost'); });
+    const response = await requestLaneCampaign(input, d);
+    expect(response.results.every(row => row.unconfirmed)).toBe(true);
+    const refreshed = await previewLaneCampaign(night, d);
+    expect(refreshed.slots).toHaveLength(0);
+    expect(refreshed.existing.map(item => item.job.id)).toEqual(d.created.map(job => job.id));
+    expect(refreshed.existing[1]).toMatchObject({ autoStart: true, start: d.created[1].reservation.start });
+    await expect(requestLaneCampaign(input, d)).rejects.toMatchObject({ statusCode: 409, plan: refreshed });
+    expect((await confirmCampaign(night, d)).requested).toBe(0);
+    expect(d.submit).toHaveBeenCalledTimes(3);
+    expect(d.reserve).toHaveBeenCalledTimes(3);
+  });
+
+  it.each(['dispatching', 'running', 'uncertain'])('waits for %s to release the machine even after the estimate', async state => {
+    const active = { id: 'holder', title: 'Active work', state, hosts: [ALIEN_GPU],
+      reservation: { start: '2026-10-16T09:00:00Z', end: '2026-10-16T10:00:00Z' } };
+    const d = deps([active]);
+    const plan = await previewLaneCampaign(night, d);
+    expect(plan).toMatchObject({ fits: false, queueRead: true });
+    expect(plan.slots.slice(0, 2)).toEqual([0, 1].map(() => expect.objectContaining({
+      fits: false, start: null, end: null, blockedBy: [{ id: active.id, state, title: active.title, reservation: active.reservation }]
+    })));
+    expect(plan.slots[2].fits).toBe(true);
+    active.state = 'completed';
+    expect((await previewLaneCampaign(night, d)).fits).toBe(true);
+  });
+
+  it('accounts for aliases reported by Core across hostnames', async () => {
+    const jobs = [{ id: 'alias', hosts: ['http://alias:11434'], state: 'running', resourceIds: ['shared'] }];
+    const d = deps([], { queue: async () => ({ jobs, placementResources: { [ALIEN_GPU]: ['shared'] } }) });
+    const plan = await previewLaneCampaign(night, d);
+    expect(plan.slots.map(slot => slot.fits)).toEqual([false, false, true]);
+    const result = await requestLaneCampaign({ ...night, planFingerprint: plan.planFingerprint }, d);
+    expect(result.planned).toBe(1);
+    expect(d.submit).toHaveBeenCalledTimes(1);
   });
 
   it('shows no measurement and plans from the window start when the queue cannot be read', async () => {
@@ -363,7 +435,9 @@ describe('lane campaign slots', () => {
     const lanes = await listLaneCapabilities(d);
     expect(lanes.queueRead).toBe(false);
     expect(lanes.lanes.every(lane => lane.measurement === null)).toBe(true);
-    expect((await previewLaneCampaign(night, d)).queueRead).toBe(false);
+    expect(await previewLaneCampaign(night, d)).toMatchObject({ queueRead: false, planFingerprint: null, fits: false });
+    await expect(requestLaneCampaign({ ...night, planFingerprint: null }, d)).rejects.toMatchObject({ statusCode: 409 });
+    expect(d.submit).not.toHaveBeenCalled();
   });
 });
 

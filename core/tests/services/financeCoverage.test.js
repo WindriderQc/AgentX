@@ -289,3 +289,23 @@ test('the native reader receives the same coverage, denominator, unit and text f
       months: ['2026-06', '2026-07'], scopeText: 'Moyenne mensuelle sur 2 mois couverts (2026-06, 2026-07).' });
   } finally { await new Promise(resolve => server.close(resolve)); }
 });
+
+test('a private brief has the same coverage across unordered Mongo groups, but reflects a changed source', () => {
+  const { createCoverage } = require('../../src/services/finance/financeCompleteness');
+  const statements = [CARD, BANK].map((accountKey, i) => ({
+    _id: String(i), accounts: [{ accountKey, code: accountKey.split('|').at(-1) }],
+    status: 'reconciled', periodStart: '2026-02-02', periodEnd: '2026-02-28'
+  }));
+  const rows = statements.map(s => ({
+    _id: { statementId: s._id, accountKey: s.accounts[0].accountKey },
+    firstDate: '2026-02-01', lastDate: '2026-02-26'
+  }));
+  const report = (sources, groups) => createCoverage(sources, [], {
+    now: new Date('2026-03-15T12:00:00Z')
+  }, groups).month('2026-02');
+  const original = report(statements, rows);
+  expect(original.reasons.filter(item => item.code === 'row_dates_outside_source')).toHaveLength(2);
+  expect(report(statements, [...rows].reverse())).toEqual(original);
+  expect(report([...statements].reverse(), rows)).toEqual(original);
+  expect(report(statements, [rows[0], { ...rows[1], firstDate: '2026-02-05' }])).not.toEqual(original);
+});

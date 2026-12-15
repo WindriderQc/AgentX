@@ -37,7 +37,12 @@ def sqlite_rows(path):
 
 
 @contextmanager
-def isolated(config, work, name, image, command):
+def isolated(work, name, image, command, source):
+    # Expose only the database being restored. A generation also holds
+    # credentials and other stores that this container never needs.
+    source = work / 'artifacts' / source
+    if not source.is_file() or source.is_symlink() or ',' in str(source):
+        raise ValueError('Expected a regular recovery archive for the isolated mount')
     log = work / (name + '.log')
     if subprocess.run(['docker', 'inspect', name], capture_output=True).returncode == 0:
         raise Uncertain('Restore container name already exists')
@@ -45,7 +50,7 @@ def isolated(config, work, name, image, command):
     try:
         result = subprocess.run(['docker', 'create', '--pull=never', '--network', 'none', '--name', name,
             '--label', 'agentx.recovery-request=' + work.name,
-            '--mount', 'type=bind,src=' + str(work / 'artifacts') + ',dst=/source,readonly', image] + command,
+            '--mount', 'type=bind,src=' + str(source) + ',dst=/source/' + source.name + ',readonly', image] + command,
             capture_output=True, text=True)
         if result.returncode:
             raise Uncertain('Native restore container creation outcome requires reconciliation')
@@ -96,7 +101,7 @@ def validate_hermes(runtimes, work, artifacts):
     return counts
 
 
-def validate(config, work, artifacts):
+def validate(config, work, artifacts, *, original_stage=None):
     counts = validate_hermes(config.get('hermes', []), work, artifacts)
     counts['openclawDurableFiles'] = 0
     restored = work / 'restore-check'
@@ -111,25 +116,33 @@ def validate(config, work, artifacts):
         result = json.loads(receipt.read_text())
         if not result.get('ok'):
             raise RuntimeError('OpenClaw native restore did not confirm success')
-        configs = [p for p in target.rglob('openclaw.json') if p.as_posix().endswith(stage.as_posix() + '/openclaw.json')]
+        # The native backup retains its original absolute staging path
+        # inside the archive. It is a suffix to match, never a live home.
+        suffix = (original_stage or stage).as_posix() + '/openclaw.json'
+        configs = [p for p in target.rglob('openclaw.json') if p.as_posix().endswith(suffix)]
         if len(configs) != 1:
             raise RuntimeError('Restored OpenClaw home is ambiguous')
         home = configs[0].parent
         inventory = json.loads((artifacts / 'openclaw-inventory.private.json').read_text())
         for item in inventory['files']:
             relative = Path(item['path'])
-            durable = ((relative.parts[0].startswith('workspace-') and
+            if relative.is_absolute() or '..' in relative.parts or not relative.parts:
+                raise RuntimeError('Invalid path in OpenClaw inventory')
+            workspace = relative.parts[0] == 'workspace' or relative.parts[0].startswith('workspace-')
+            durable = ((workspace and
                        ((len(relative.parts) == 2 and relative.suffix == '.md') or (len(relative.parts) > 1 and relative.parts[1] == 'memory')))
                        or relative.parts[0] in {'identity', 'credentials'} or str(relative) == '.env')
             if durable and not item['sqlite']:
-                if digest(home / relative) != item['sha256']:
+                candidate = (home / relative).resolve(strict=True)
+                if not candidate.is_relative_to(home.resolve()) or digest(candidate) != item['sha256']:
                     raise RuntimeError('OpenClaw durable instruction/personality/memory differs')
                 counts['openclawDurableFiles'] += 1
         counts['openclawNativeEntries'] = result.get('entryCount')
     mongo = config['mongo']
     image = json_command(['docker', 'inspect', mongo['container']])[0]['Image']
     name = 'agentx-recovery-mongo-' + work.name
-    with isolated(config, work, name, image, ['mongod', '--setParameter', 'ttlMonitorEnabled=false']) as container:
+    with isolated(work, name, image, ['mongod', '--setParameter', 'ttlMonitorEnabled=false'],
+                  'mongo.archive.gz') as container:
         for _ in range(60):
             r = subprocess.run(['docker', 'exec', container, 'mongosh', '--quiet', '--eval', 'db.runCommand({ping:1}).ok'], capture_output=True)
             if r.returncode == 0:
@@ -137,18 +150,28 @@ def validate(config, work, artifacts):
             time.sleep(1)
         else:
             raise RuntimeError('Isolated Mongo did not become ready')
-        run(['docker', 'exec', container, 'mongorestore', '--archive=/source/mongo.archive.gz', '--gzip'], work / 'mongo-restore.log')
+        run(['docker', 'exec', container, 'mongorestore', '--archive=/source/mongo.archive.gz', '--gzip', '--stopOnError'], work / 'mongo-restore.log')
         code = 'print(EJSON.stringify(Object.fromEntries(' + json.dumps(mongo['consistencyCollections']) + '.map(n=>[n,db.getCollection(n).find().sort({_id:1}).toArray()]))))'
         target = work / 'mongo-restored.private.ejson'
         run(['docker', 'exec', container, 'mongosh', '--quiet', mongo['database'], '--eval', code], work / 'mongo-compare.log', output=target)
         if json.loads(target.read_text()) != json.loads((work / 'shared-before.private.ejson').read_text()):
             raise RuntimeError('Core memory, versions or embedding profile differ after restore')
         counts['mongoCriticalCollections'] = len(mongo['consistencyCollections'])
+        counts['mongoCriticalDocuments'] = sum(len(rows) for rows in json.loads(target.read_text()).values())
+        details = work / 'mongo-inventory.private.json'
+        stats = '''const collections=db.getCollectionInfos().filter(c=>c.type==="collection");
+print(JSON.stringify({collections:collections.length,documents:collections.reduce((n,c)=>n+db.getCollection(c.name).estimatedDocumentCount(),0)}))'''
+        run(['docker', 'exec', container, 'mongosh', '--quiet', mongo['database'], '--eval', stats],
+            work / 'mongo-compare.log', output=details)
+        inventory = json.loads(details.read_text())
+        counts['mongoRestoredCollections'] = inventory['collections']
+        counts['mongoEstimatedDocuments'] = inventory['documents']
     qdrant = config['qdrant']
     image = json_command(['docker', 'inspect', qdrant['container']])[0]['Image']
     node_image = json_command(['docker', 'inspect', qdrant['clientContainer']])[0]['Image']
     name = 'agentx-recovery-qdrant-' + work.name
-    with isolated(config, work, name, image, ['./qdrant', '--disable-telemetry', '--storage-snapshot', '/source/qdrant-full-storage.snapshot']) as container:
+    with isolated(work, name, image, ['./qdrant', '--disable-telemetry', '--storage-snapshot',
+                  '/source/qdrant-full-storage.snapshot'], 'qdrant-full-storage.snapshot') as container:
         for _ in range(60):
             r = subprocess.run(['docker', 'run', '--rm', '--pull=never', '--network', 'container:' + container,
                 '--entrypoint', 'node', node_image, '-e', "fetch('http://127.0.0.1:6333/readyz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"], capture_output=True)

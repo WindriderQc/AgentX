@@ -149,8 +149,9 @@ async function movePrincipal({ targetModel, expectedModel, principal, requestId,
     const pinFollowers = new Set(routerConfig.getHostPinFollowers());
     const stored = routes.filter(([task]) => !pinFollowers.has(task));
     const documents = await RouterTaskConfig.find({ taskType: { $in: stored.map(([task]) => task) } }).lean();
+    const previousDraft = current.pinnedModels[0].draftNumPredict ?? null;
     try {
-      const updated = await replacePrimaryPin(current.hostUrl, expectedModel, targetModel);
+      const updated = await replacePrimaryPin(current.hostUrl, expectedModel, targetModel, { expectedDraftNumPredict: previousDraft });
       if (!updated) return { error: refusal('Principal host preference is missing') };
     } catch (error) {
       if (['HOST_PIN_CONFLICT', 'HOST_PIN_INVALID', 'HOST_PIN_CAPACITY'].includes(error.code)) return { error };
@@ -183,7 +184,9 @@ async function movePrincipal({ targetModel, expectedModel, principal, requestId,
           ? { replaceOne: { filter: { taskType }, replacement: previous.get(taskType), upsert: true } }
           : { deleteOne: { filter: { taskType } } }));
       }
-      await replacePrimaryPin(current.hostUrl, targetModel, expectedModel);
+      await replacePrimaryPin(current.hostUrl, targetModel, expectedModel, {
+        expectedDraftNumPredict: modelsMatch(targetModel, expectedModel) ? previousDraft : null, draftNumPredict: previousDraft
+      });
       const rollback = await restore();
       await routerConfig.refreshPinCacheNow();
       await routerConfig.ensureTaskModelOverridesLoaded({ force: true });

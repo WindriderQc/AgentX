@@ -22,6 +22,8 @@ async function warmDefaultModel(hostUrl, model, {
   keepAlive = -1,
   contextSize = 0,
   numThread = 0,
+  draftNumPredict,
+  loadOnly = false,
   signal = null,
   assertAuthorityActive = null,
   timeoutMs = pinWarmTimeoutMs
@@ -31,7 +33,11 @@ async function warmDefaultModel(hostUrl, model, {
     assertAuthorityActive?.();
     const isEmbedding = isEmbeddingModelName(model);
     const endpoint = isEmbedding ? 'embeddings' : 'generate';
-    const payload = buildWarmPayload(model, { keepAlive, contextSize, numThread });
+    const payload = buildWarmPayload(model, { keepAlive, contextSize, numThread, draftNumPredict });
+    // An empty /generate prompt schedules the pinned runner and returns a load
+    // receipt before decoding. Embedding and normal one-token probes stay intact.
+    const expectLoad = loadOnly === true && !isEmbedding;
+    if (expectLoad) payload.prompt = '';
     requestSignal = combineRuntimeSignal(signal, timeoutMs);
     const response = await fetch(`${hostUrl}/api/${endpoint}`, {
       method: 'POST',
@@ -41,7 +47,7 @@ async function warmDefaultModel(hostUrl, model, {
     });
     if (!response.ok) {
       const text = await response.text();
-      return { host: hostUrl, model, status: 'error', error: text };
+      return { host: hostUrl, model, status: 'error', error: text, ...(expectLoad && { httpStatus: response.status }) };
     }
     const raw = await response.text();
     assertAuthorityActive?.();
@@ -51,11 +57,14 @@ async function warmDefaultModel(hostUrl, model, {
       && typeof terminal.error !== 'string';
     const exactTerminal = isEmbedding
       ? errorFree && (Array.isArray(terminal.embedding) || Array.isArray(terminal.embeddings))
-      : errorFree && terminal.done === true;
+      : errorFree && terminal.done === true && (!expectLoad || (
+        terminal.done_reason === 'load' && terminal.error == null && (terminal.response ?? '') === ''
+      ));
     if (!exactTerminal) {
       throw Object.assign(new Error(isEmbedding
         ? 'Ollama embedding warmup ended without a terminal embedding array'
-        : 'Ollama warmup ended without an exact terminal done object'), {
+        : expectLoad ? 'Ollama warmup ended without an exact load receipt'
+          : 'Ollama warmup ended without an exact terminal done object'), {
         code: 'OLLAMA_RESPONSE_INCOMPLETE'
       });
     }

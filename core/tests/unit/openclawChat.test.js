@@ -59,6 +59,16 @@ test('a Playground native profile receives no system instructions or generation 
   expect(require('../../src/helpers/userHelpers').getOrCreateProfile).not.toHaveBeenCalled();
 });
 
+test('a spoken native turn uses its own instructions and separates its display from speech', async () => {
+  const client = { execute: jest.fn(async () => ({ text: 'Summary.<show>Details.</show>', receipt: {} })) };
+  const result = await handleOpenClawChat({ ...request(), model: 'openclaw:agent:lab', options: {},
+    conversationFeatures: { playgroundVoice: 'en', omitPlaygroundPersona: true, profileContext: false }
+  }, client);
+  expect(client.execute.mock.calls[0][0].messages.some(message => message.role === 'system')).toBe(false);
+  expect(result).toMatchObject({ response: 'Summary.\nDetails.', speech: 'Summary.' });
+  expect(persistConversation).toHaveBeenCalledWith(expect.objectContaining({ assistantContent: result.response }));
+});
+
 test.each([false, true])('native sources require an explicit scoped opt-in (%s)', async optIn => {
   const previous = process.env.RAG_ENABLED;
   process.env.RAG_ENABLED = 'true';

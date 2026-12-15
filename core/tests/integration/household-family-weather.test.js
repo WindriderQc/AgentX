@@ -8,7 +8,7 @@ jest.mock('../../src/extensions/trustedRuntimeServices', () => {
   const actual = jest.requireActual('../../src/extensions/trustedRuntimeServices');
   const execute = jest.fn(async () => ({ ok: true, body: { response: 'Réponse synthétique.' } }));
   return { ...actual, executeForTest: execute,
-    createTrustedRuntimeServices: (...args) => ({ ...actual.createTrustedRuntimeServices(...args), inference: { execute } }) };
+    createTrustedRuntimeServices: (...args) => ({ ...actual.createTrustedRuntimeServices(...args), inference: require('../fixtures/local-model-offer.cjs').localInference(execute) }) };
 });
 
 const request = require('supertest');

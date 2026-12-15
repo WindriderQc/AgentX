@@ -45,7 +45,8 @@ function installPlayground({ app, profiles, resolveOwner, authorize, ...transpor
         const result = await operation(res.locals.playgroundHermesActor, body, controller.signal);
         if (!res.destroyed) res.json(result);
       } catch (error) {
-        if (!res.destroyed) res.status(error.statusCode || 503).json({ error: 'Native conversation unavailable.' });
+        if (!res.destroyed) res.status(error.statusCode || 503).json({ error: 'Native conversation unavailable.',
+          ...(error.code === 'HERMES_TURN_FAILED' && { terminal: true }) });
       } finally { res.off('close', cancel); }
     });
   }

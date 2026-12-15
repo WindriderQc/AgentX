@@ -158,6 +158,7 @@ async function resolveChatRequest(payload, userId) {
     turnAction,
     conversationFeatures: {
       ...(await conversationPreferences.forOwner({ ownerId: userId, surface: 'playground' }).read()).values,
+      ...(payload.channel === 'voice' ? { playgroundVoice: payload.voiceLanguage === 'en' ? 'en' : 'fr' } : {}),
       ...(selection?.mode === 'agent' ? { nativeChatSources: payload.nativeChatSources === true } : {}),
       ...((selection?.mode === 'agent') ||
         (payload.playgroundPersona === 'none' && !selection && target && model && model !== 'auto' && !autoRoute)
@@ -353,6 +354,7 @@ const handleChatStreamRequest = async (req, res, payload) => {
       onToken: (token) => {
         sendEvent('token', { content: token });
       },
+      onSpeech: (event) => sendEvent('speech', event),
       onThinking: (thinking) => {
         sendEvent('thinking', { content: thinking });
       },

@@ -189,8 +189,8 @@ ${ecosystem ? `<script defer src="/js/voice/spoken-time.js"></script>
 <script defer src="/assets/diskx/ecosystem-voice.js"></script>` : ''}
 <script defer src="/assets/diskx/${ecosystem ? 'ecosystem-page' : 'diskx-page'}.js"></script>
 </head>
-<body>
-${ecosystem ? '' : '<nav class="diskx-phone-link"><a href="/diskx/photos">▧ Photothèque · images analysées et suggestions Cadre Photo</a> · <a href="/diskx/phone">📱 Imports USB · sauvegarder et libérer de la place</a></nav>'}
+<body${ecosystem ? '' : ' class="diskx-with-nav"'}>
+${ecosystem ? '' : '<nav class="diskx-utility" aria-label="Photos et imports"><a href="/diskx/photos">Photothèque</a><a href="/diskx/phone">Imports USB</a></nav>'}
 <${tag}${attrs}></${tag}>
 <p id="diskx-status" role="status" aria-live="polite">Chargement de la vue ${title}…</p>
 <noscript><p>DiskX a besoin de JavaScript.</p></noscript>

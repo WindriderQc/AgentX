@@ -1,11 +1,10 @@
 # Personal finance (Wallet Beefer)
 
-Core owns the owner's finances: a ledger reconciled to the cent, a financial
-plan, simulations, alerts and the Finances page. The OpenClaw finance agent
-(`comptable`) only calls Core tools; it never stores figures of its own. This
-file is the handover for any agent taking over: read it with `OPERATIONS.md`.
-Personal values never enter Git; the instance keeps a private
-`finance/HANDOFF.md` (paths, bots, schedules, coverage, decisions).
+Core owns the ledger, reconciliation, plan, simulations, alerts and Finances
+page. The OpenClaw finance agent (`comptable`) reads figures through Core
+tools. Keep personal values, installation paths, schedules and handover notes
+in the private instance. See [operations](OPERATIONS.md) for the product
+configuration.
 
 Finance is a personal capability of the `full` profile. In `demo`, the profile
 guard answers `/api/finance/*` and `/finance` with 404

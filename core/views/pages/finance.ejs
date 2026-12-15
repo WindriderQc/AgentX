@@ -1,15 +1,17 @@
 <main class="finance-page" id="main-content">
   <header class="finance-header">
-    <div class="finance-title-row">
-      <h1>Wallet Beefer</h1>
+    <div class="ax-head finance-head">
+      <h1 class="ax-head__title"><i class="fas fa-wallet" aria-hidden="true"></i> Wallet Beefer</h1>
+      <div class="ax-head__meta">
+        <p class="ax-head__sub" id="financeCoverage">Ledger reconciled to the cent · loading…</p>
+        <p class="ax-head__sub finance-data-asof" id="financeDataAsOf" hidden></p>
+      </div>
       <nav class="finance-ledger-switch" aria-label="Ledger">
         <a href="/finance" id="ledgerPerso">Personal</a>
         <a href="/finance?ledger=corp" id="ledgerCorp">Corporation</a>
       </nav>
     </div>
     <p class="finance-phase" id="financePhase"></p>
-    <p class="finance-sub" id="financeCoverage">Ledger reconciled to the cent · loading…</p>
-    <p class="finance-sub finance-data-asof" id="financeDataAsOf" hidden></p>
   </header>
 
   <p class="finance-error" id="financeError" role="alert" hidden></p>

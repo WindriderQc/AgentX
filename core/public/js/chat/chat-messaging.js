@@ -15,6 +15,7 @@ import {
   isUserRequestedStreamStop, messageIdOf, renderMessage, sanitizeHTML, turnActionForRequest
 } from './chat-message-render.js';
 import { voiceTurnDelta, voiceTurnDone } from './chat-voice-turn.js';
+import { thinkingRequest } from './chat-generation-controls.js';
 import { trackPlaygroundRequest } from './playground-turn-receipt.js';
 
 // Rendering and model helpers live in their own modules; importers keep using this one.
@@ -96,7 +97,6 @@ function buildPayload(
 ) {
   const ragOpts = getRagOptions(elements);
   const routerMode = isRouterMode(elements, state);
-  const forceThinking = elements.thinkingToggle?.checked === true && !elements.thinkingToggle.disabled && !elements.modelSelect.value.startsWith('openclaw:agent:');
   // Standard classifies each turn. Quick/Deep use fixed task lanes and Manual
   // sends the explicit model+host.
   const taskType = routerMode ? sessionTaskType(elements, state) : null;
@@ -130,8 +130,7 @@ function buildPayload(
     useRag: (!native || shareSources) && ragOpts.useRag,
     ragTopK: ragOpts.ragTopK,
     enableWebSearch: (!native || shareSources) && elements.webSearchToggle?.checked === true,
-    thinkingMode: forceThinking ? 'on' : 'auto',
-    ...(forceThinking ? { think: true } : {}),
+    ...thinkingRequest(elements),
     threadId: state.threadId,
     message,
     profile: omitPersona ? undefined : readProfileInputs(elements),
@@ -142,6 +141,7 @@ function buildPayload(
     conversationId: state.conversationId,
     attachmentIds: state.history.find(turn => messageIdOf(turn) === currentUserMessageId)?.attachments?.map(file => file.id) || [],
     ...(turnAction ? { turnAction } : {}),
+    ...(state.voiceTurn && { channel: 'voice', voiceLanguage: state.voiceTurn.requestedVoice?.voiceLanguage }),
     // Spoken tests use plain chat unless this turn explicitly opted into the selected sources.
     ...(state.voiceTurn && !state.voiceTurn.useChatSources ? { useRag: false, enableWebSearch: false } : {})
   };
@@ -255,7 +255,7 @@ export async function sendMessageStreamFetch(
   // Private reasoning is opt-in. It is rendered only when the operator has
   // forced Thinking in the controls, and then inside a closed disclosure the
   // reader must open. Otherwise it is neither rendered nor kept.
-  const reasoningOptIn = elements.thinkingToggle?.checked === true;
+  const reasoningOptIn = Boolean(payload.thinkingMode && !['auto', 'off'].includes(payload.thinkingMode));
   const thinkingDiv = document.createElement('details');
   thinkingDiv.className = 'thinking-content';
   thinkingDiv.hidden = true;
@@ -281,11 +281,16 @@ export async function sendMessageStreamFetch(
   };
 
   const dispatchEvent = (eventName, rawData) => {
+    if (eventName === 'speech') {
+      const data = typeof rawData === 'string' ? safeParseJson(rawData, {}) : rawData;
+      if (data.end) state.voiceTurn?.onSayEnd?.();
+      else voiceTurnDelta(state, data.content);
+      return;
+    }
     if (eventName === 'token') {
       const data = typeof rawData === 'string' ? safeParseJson(rawData, {}) : rawData;
       receipt.text(data.content);
       fullContent += data.content || '';
-      voiceTurnDelta(state, data.content);
       try {
         contentDiv.innerHTML = sanitizeHTML(marked.parse(fullContent));
       } catch (e) {
@@ -326,7 +331,8 @@ export async function sendMessageStreamFetch(
       const finalData = typeof rawData === 'string' ? safeParseJson(rawData, {}) : rawData;
       receipt.route(turnRoute(state, buildRoutingInfo(finalData)));
       receipt.end('completed', finalData);
-      voiceTurnDone(state, fullContent);
+      if (state.voiceTurn && typeof finalData.response === 'string') fullContent = finalData.response;
+      voiceTurnDone(state, finalData.speech);
       if (viewChanged()) { doneReceived = true; helpers.loadHistoryList(); return; }
       state.conversationId = finalData.conversationId || state.conversationId;
       const routingInfo = buildRoutingInfo(finalData);
@@ -671,7 +677,7 @@ export async function sendMessage(ctx, turnAction = null) {
     state.conversationId = data.data?.conversationId || state.conversationId;
 
     const responseText = data.data?.message?.content || data.data?.response || data.data?.output || 'No response from Ollama.';
-    voiceTurnDone(state, responseText);
+    voiceTurnDone(state, data.data?.speech);
     const routingInfo = buildRoutingInfo(data.data);
     if (routingInfo?.model) state.lastRoutedModel = routingInfo.model;
     const assistantMessage = {

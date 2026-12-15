@@ -153,6 +153,7 @@
     if (life.signal.aborted) return { destroy() {} };
     if (role('notice').textContent === 'Chargement des informations vocales…') notice('');
     renderPrefs();
+    if (scope !== 'reading') S.observeInterruption(enabled => { field('interruption').checked = enabled; }, { signal: life.signal });
     function describeShared() {
       const selected = state.personas.find(p => p.id === field('sharedPersona')?.value), voice = selected?.voice || {};
       if (!field('sharedProvider')) return;

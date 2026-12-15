@@ -7,14 +7,10 @@
  *
  * Contract: scan + persist must succeed. Dedup and AI triage are best-effort
  * enrichments — neither failure causes the run to fail.
- *
- * Deviation from plan: Scanner is imported as a module object (`scannerMod`)
- * rather than destructured, so tests can rebind `scannerMod.Scanner` to a
- * failure class after the module loads.
  */
 const { ObjectId } = require('mongodb');
 const crypto = require('crypto');
-const scannerMod = require('./scanner');
+const { runProfileScan } = require('./janitorProfileScan');
 const dedupScanner = require('./dedupScanner');
 const janitorService = require('./janitorService');
 const janitorApprovalEvidence = require('./janitorApprovalEvidence');
@@ -66,26 +62,6 @@ async function _createRunDoc(db, profile) {
 
 async function _patchRun(db, runId, patch) {
   await db.collection(COLLECTION).updateOne({ _id: runId }, { $set: patch });
-}
-
-async function _runScan(db, profile) {
-  // Use scannerMod.Scanner (not destructured) so tests can rebind after module load.
-  const scanner = new scannerMod.Scanner(db);
-  const scanId = new ObjectId().toHexString();
-  return new Promise((resolve, reject) => {
-    scanner.once('done', (result) => resolve({ scanId, ...result }));
-    scanner.run({
-      roots: profile.roots,
-      includeExt: profile.extensions?.include || [],
-      excludeExt: profile.extensions?.exclude || [],
-      computeHashes: profile.computeHashes !== false,
-      hashMode: profile.hashMode || (profile.computeHashes !== false ? 'all' : 'none'),
-      hashMaxFiles: profile.hashBudget?.maxFiles,
-      hashMaxBytes: profile.hashBudget?.maxBytes,
-      batchSize: 1000,
-      scanId
-    }).catch(reject);
-  });
 }
 
 async function _runDedup(db, profile) {
@@ -215,7 +191,7 @@ async function _executePreparedRun(db, prepared) {
     // Step 1: scan
     let scanResult;
     try {
-      scanResult = await _runScan(db, profile);
+      scanResult = await runProfileScan(db, profile);
       await _patchRun(db, runDoc._id, { scan_id: scanResult.scanId, counts: scanResult.counts });
     } catch (err) {
       await _patchRun(db, runDoc._id, {

@@ -1,3 +1,4 @@
+jest.mock('../../services/scanAdmission', () => ({ reserveLocalScan: jest.fn().mockResolvedValue(null) }));
 const EventEmitter = require('events');
 const { ObjectId } = require('mongodb');
 

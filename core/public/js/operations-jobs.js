@@ -101,6 +101,7 @@
       render();
     } catch {
       state.connected = false;
+      renderPatches();
       $('operationsConnection').innerHTML = badge('unknown');
       $('operationsSupervisor').textContent = 'Connexion au superviseur indisponible';
       $('operationsHeartbeat').textContent = 'Les dernières données restent visibles. Les actions attendent le retour de la connexion.';
@@ -116,7 +117,33 @@
   }
   function empty(title, message, icon = 'fa-inbox') {return `<div class="oj-empty"><i class="fas ${esc(icon)}" aria-hidden="true"></i><h3>${esc(title)}</h3><p>${esc(message)}</p></div>`;}
   function isAttention(job) {return ['failed', 'unknown', 'attention', 'waiting-host'].includes(job.state) || (job.enabled && job.source.code === 'SOURCE_UNAVAILABLE');}
+  function renderPatches() {
+    const panel = $('patchCoveragePanel');
+    const data = state.snapshot?.patchCoverage;
+    panel.hidden = !data?.rows?.length;
+    if (panel.hidden) return;
+    const online = state.connected && data.available;
+    const rows = data.rows.map(row => online ? row : {...row, state: 'unknown', planCurrent: false});
+    $('patchCoverageCount').textContent = `${online ? data.known : 0} / ${data.total} hôtes avec un index récent`;
+    const filter = $('patchCoverageFilter').value;
+    const number = n => n == null ? 'Inconnu' : count(n);
+    const date = t => t ? when(t, true) : 'Inconnue';
+    const selected = rows.filter(row => filter === 'all' || row.state === filter ||
+      (filter === 'exceptions' && ((row.state !== 'unknown' && row.observation?.heldPackages > 0) ||
+        (row.planCurrent && row.plan.excludedPackages > 0))));
+    $('patchCoverageRows').innerHTML = selected.map(row => {
+      const obs = row.observation;
+      const updates = row.state === 'unknown' ? 'Inconnue' : row.state === 'pending'
+        ? `${count(obs.pendingPackages)} disponible(s)` : 'Aucune disponible';
+      const reboot = obs?.rebootMarker == null ? 'Inconnu' : obs.rebootMarker ? 'Marqueur présent' : 'Marqueur absent';
+      const excluded = row.plan ? `${number(row.plan.excludedPackages)} exclu(s) · plan du ${date(row.plan.observedAt)}${row.planCurrent ? '' : ' (fraîcheur à confirmer)'}` : 'Exclusions inconnues';
+      return `<tr>${[row.label, updates, date(obs?.indexUpdatedAt), number(obs?.confirmedUpgrades),
+        `${number(obs?.heldPackages)} retenu(s) · ${excluded}`, reboot, date(obs?.observedAt)].map(value => `<td>${esc(value)}</td>`).join('')}</tr>`;
+    }).join('') || '<tr><td colspan="7">Aucun hôte pour ce filtre.</td></tr>';
+  }
+  $('patchCoverageFilter').addEventListener('change', renderPatches);
   function render() {
+    renderPatches();
     const snapshot = state.snapshot;
     if (!snapshot.available) {
       $('operationsSupervisor').textContent = 'Superviseur à configurer';

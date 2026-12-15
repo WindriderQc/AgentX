@@ -4,8 +4,9 @@ const { conversationInput } = require('./llmx-conversation');
 const { selectedContextBlock, turnDirectiveBlock, CURRENT_REQUEST_LABEL } = require('./conversation-agent');
 const interactivePriority = require('../../src/services/interactivePriorityService');
 const { configuredHermes, createHermesTransport } = require('../../src/services/conversations/hermesTransport');
+const { configuredOpenCode, createOpenCodeTransport } = require('../../src/services/conversations/opencodeTransport');
 
-const { protectedSourcesLocalOnly, requireProtectedBackend, nativeInputOnly, householdUserText, nativeUserText } = require('../../src/services/conversations/protectedSources');
+const { protectedSourcesLocalOnly, requireProtectedBackend, nativeInputOnly, householdUserText, nativeUserText, sourceTransferError } = require('../../src/services/conversations/protectedSources');
 const { voiceTask } = require('./conversation-inference');
 
 const HOST_BUSY_CODES = new Set(['BENCHMARK_CLAIM_ACTIVE', 'RUNTIME_INFERENCE_ADMISSION_DENIED']);
@@ -25,13 +26,14 @@ function browserSpeechFallback(env = process.env) {
 function conversationBackend(requested, env = process.env) {
   if (protectedSourcesLocalOnly(env)) {
     if (!requested || requested === 'auto') return 'agentx';
-    if (['hermes', 'openclaw'].includes(requested)) requireProtectedBackend(requested, env);
+    if (['hermes', 'openclaw', 'opencode'].includes(requested)) requireProtectedBackend(requested, env);
   }
   const backend = requested || env.HOUSEHOLD_CONVERSATION_BACKEND || 'auto';
-  if (!['auto', 'openclaw', 'agentx', 'hermes'].includes(backend)) {
-    throw Object.assign(new Error('Choose auto, openclaw, agentx or hermes for the conversation engine.'), { statusCode: 400 });
+  if (!['auto', 'openclaw', 'agentx', 'hermes', 'opencode'].includes(backend)) {
+    throw Object.assign(new Error('Choose auto, openclaw, agentx, hermes or opencode for the conversation engine.'), { statusCode: 400 });
   }
   if (backend === 'hermes' && !configuredHermes(env)) throw Object.assign(new Error('Hermes is not configured.'), { statusCode: 503 });
+  if (backend === 'opencode' && !configuredOpenCode(env)) throw Object.assign(new Error('OpenCode is not configured.'), { statusCode: 503 });
   return backend === 'auto' ? configuredOpenClaw(env) ? 'openclaw' : 'agentx' : backend;
 }
 
@@ -43,38 +45,83 @@ function familyConversationBackend(env = process.env) {
   return ['agentx', 'openclaw'].includes(value) ? value : null;
 }
 
+// This same policy serves the browser catalog and the upload routes. A
+// retained session keeps its backend, but does not keep stale permissions.
+function inputCapabilities(env = process.env) {
+  const local = protectedSourcesLocalOnly(env);
+  const personal = {}, family = {};
+  const add = backend => {
+    const textOnly = backend === 'opencode' || nativeInputOnly(backend, env);
+    personal[backend] = { attachments: !textOnly, ephemeral: backend === 'agentx', textOnly };
+    if (['agentx', 'openclaw'].includes(backend)) family[backend] = { attachments: false, ephemeral: false, textOnly };
+  };
+  if (!local && configuredOpenClaw(env)) add('openclaw');
+  add('agentx');
+  if (!local && configuredHermes(env)) add('hermes');
+  if (!local && configuredOpenCode(env)) add('opencode');
+  return { personal, family };
+}
+
 // These are transports, not two agent loops. OpenClaw runs its native agent;
 // AgentX runs the existing routed inference contract. A started turn is never
 // replayed through the other transport, including after an ambiguous failure.
-function createConversationExecutor({ agentClient, inference, consumerContract, env = process.env, personalRecaps = null, conversations, hermesClient, recordRuntimeUsage, screenPages }) {
+function createConversationExecutor({ agentClient, inference, routing, consumerContract, env = process.env, personalRecaps = null, conversations, hermesClient, opencodeClient, recordRuntimeUsage, screenPages }) {
   const hermes = hermesClient || createHermesTransport({ env,
     recordUsage: recordRuntimeUsage || (receipt => require('../../src/services/runtimeUsageService').ingestRuntimeUsage(receipt)),
     archive: conversations ? async (session, state) => {
-    if (state.receipt?.partial === true || state.receipt?.completed === false
-        || typeof state.receipt?.output !== 'string' || !state.receipt.output.trim()) throw new Error('The original Hermes result is not fully verified. Native reconciliation is required.');
+    const unsuccessful = ['failed', 'cancelled', 'interrupted'].includes(state.receipt?.status);
+    if (!unsuccessful && (state.receipt?.partial === true || state.receipt?.completed === false
+        || typeof state.receipt?.output !== 'string' || !state.receipt.output.trim())) throw new Error('The original Hermes result is not fully verified. Native reconciliation is required.');
     const scope = { sessionId: session.sessionId, packId: session.packId, scopeId: session.scopeId };
     const previous = await conversations.getTurn({ ...scope, 'toolEvidence.runId': state.runId })
       || (state.turnId ? await conversations.getTurn({ ...scope, traceId: state.turnId }) : null);
-    if (previous?.outcome === 'pending' && previous.traceId === state.turnId && previous.inputText !== state.requestText) {
+    if ((previous?.toolEvidence?.runId && previous.toolEvidence.runId !== state.runId)
+        || (previous?.outcome === 'pending' && (previous.traceId !== state.turnId || previous.inputText !== state.requestText
+          || !state.runId || state.receipt.run_id !== state.runId || state.sessionKey !== 'agentx:personal:' + session.sessionId))) {
       throw new Error('The native receipt does not match its canonical request.');
+    }
+    // A native completion describes the run. A settled Household turn owns
+    // what was delivered, including partial text, cancellation and failures.
+    if (previous?.outcome && !['pending', 'not_recorded'].includes(previous.outcome)) return { state: previous.outcome };
+    const sessionKey = state.sessionKey || previous?.toolEvidence?.sessionKey;
+    const identity = { authority: 'hermes', runId: state.runId, ...(sessionKey && { sessionKey }) };
+    const receipts = state.toolReceipts || previous?.toolEvidence?.receipts || [];
+    // Core may have exited before the live handler settled its accepted slot.
+    // Preserve the exact native failure without exposing private diagnostics.
+    if (unsuccessful) {
+      if (previous?.outcome !== 'pending') return { state: state.receipt.status };
+      const outcome = state.receipt.status === 'cancelled' ? 'cancelled' : 'failed';
+      const saved = await conversations.settleTurn({ ...scope, traceId: state.turnId, replyText: '', outcome,
+        toolEvidence: { ...identity, status: 'failed', error: 'HERMES_RUN_' + state.receipt.status.toUpperCase(), receipts, recovered: true } });
+      return { state: saved.outcome };
+    }
+    if (state.deliveryError) {
+      if (previous?.outcome === 'pending') {
+        const saved = await conversations.settleTurn({ ...scope, traceId: state.turnId, replyText: '', outcome: 'failed',
+          writtenStatus: 'partial', toolEvidence: { ...identity, status: 'failed', error: state.deliveryError } });
+        return { state: saved.outcome };
+      }
+      return { state: 'failed' };
     }
     const presentation = require('./reply-channels');
     const target = screenPages?.automaticPage?.(state.requestText);
     const fallbackPage = target?.page;
-    const channels = presentation.createReplyChannels({ allowSecrets: true, allowPages: Boolean(fallbackPage), pageCatalog: screenPages,
+    const channels = presentation.createReplyChannels({ allowLegacyReport: state.channel === 'voice', readAloud: state.channel === 'voice' && require('../../src/services/voice/presentation').readingRequested(state.requestText), allowSecrets: true, allowPages: Boolean(fallbackPage), pageCatalog: screenPages,
       pageTarget: target?.force ? fallbackPage : null });
     channels.push(state.receipt.output || '');
     const parsed = channels.end({ fallbackPage }), replyText = presentation.plainReply(parsed.say);
-    const receipts = state.toolReceipts || previous?.toolEvidence?.receipts || [];
     const recovered = { replyText, written: parsed.written, display: presentation.storedDisplay(parsed.display), outcome: 'completed',
       model: state.receipt.runtime?.model || '', routingSource: 'hermes/nestor', routeTier: 'agent',
       usage: state.receipt.usage, modelProvider: state.receipt.runtime?.provider,
       knowledgeStatus: 'agent-managed', knowledgeUsed: receipts.some(row => /rag_search|memory_search|wiki_search/.test(row.tool)),
-      toolEvidence: { authority: 'hermes', status: 'observed', runId: state.runId, receipts, recovered: true } };
+      toolEvidence: { ...identity, status: 'observed', receipts, recovered: true } };
     if (previous?.outcome === 'pending' && previous.traceId === state.turnId) {
-      await conversations.settleTurn({ ...scope, traceId: previous.traceId, ...recovered });
+      const saved = await conversations.settleTurn({ ...scope, traceId: previous.traceId, ...recovered });
+      return { state: saved.outcome };
     } else if (previous) {
-      const updated = await conversations.updateTurn({ ...scope, traceId: previous.traceId }, { $set: recovered });
+      // Legacy rows can lack an outcome. Only repair that exact state.
+      const updated = await conversations.updateTurn({ ...scope, traceId: previous.traceId,
+        outcome: previous.outcome ?? { $exists: false } }, { $set: recovered });
       if (!updated) throw new Error('The recovered Hermes answer could not be saved.');
     }
     else await conversations.recordTurn({ ...scope, ...recovered, traceId: 'hermes-' + state.runId,
@@ -84,7 +131,9 @@ function createConversationExecutor({ agentClient, inference, consumerContract, 
     const updated = await conversations.updateSession({ sessionId, status: 'active', ...basis }, { $set: { hermesRuntime: state } });
     if (!updated) throw new Error('The Hermes conversation journal is unavailable.');
   } : undefined });
-  const run = runTurn({ agentClient, hermesClient: hermes, inference, consumerContract, env });
+  const opencode = opencodeClient || createOpenCodeTransport({ env, routing,
+    ...(conversations && require('./opencode-turn').journal(conversations)) });
+  const run = runTurn({ agentClient, hermesClient: hermes, opencodeClient: opencode, inference, consumerContract, env });
   // A household turn outranks evaluation work (#62). If the host stayed
   // reserved past the bounded wait, say so plainly instead of a generic error.
   const execute = async request => {
@@ -94,10 +143,19 @@ function createConversationExecutor({ agentClient, inference, consumerContract, 
     const stopWaiting = interactivePriority.onWaiting(info => request.onWaiting?.(info));
     try {
       if (request.session?.ephemeral && request.backend !== 'agentx') throw Object.assign(new Error('This native engine cannot guarantee ephemeral memory and history.'), { code: 'CONVERSATION_EPHEMERAL_UNSUPPORTED', statusCode: 409 });
+      if (request.backend === 'opencode') return await run(request);
       if (nativeInputOnly(request.backend, env)) {
         const text = nativeUserText(request);
         const { session, backend, pack, channel, turnId, model, signal, streaming,
           onStarted, onSettled, onTerminalFailure, onActivity, onDelta, onRelayProgress, onWaiting } = request;
+        // Core can answer this bounded read in the owner transcript before native submission.
+        if (backend === 'hermes' && session.scopeId === 'personal' && session.packId === 'personal_operator'
+            && !pack?.childSafe) {
+          const reply = await require('./pipeline-turn-facts').statusReply(text, request.speechLanguage, signal)
+            || (!session.llmx && await require('./model-turn-facts').modelReply(
+              text, request.speechLanguage, signal, hermes, routing, env.HOUSEHOLD_HERMES_ASSISTANT_NAME));
+          if (reply) return reply;
+        }
         // Rebuild from trusted routing/streaming fields. Do not inherit any source
         // block, tool, history, stored attachment, recap or rendering instruction.
         const staticInstructions = require('./persona-prompt').systemPromptFor(pack, { modeId: session.modeId });
@@ -117,18 +175,19 @@ function createConversationExecutor({ agentClient, inference, consumerContract, 
       }
       if (env.HOUSEHOLD_CONVERSATION_RELAY_ENABLED === 'true' && conversations?.readTurns && !request.session?.ephemeral
           && !request.session?.llmx && request.conversationFeatures?.historyContext !== false
-          && (request.backend === 'hermes' || request.backend === 'agentx' && request.pack?.childSafe)) {
+          && (request.backend === 'hermes' || request.backend === 'agentx'
+            && (request.pack?.childSafe || request.session?.packId === 'personal_operator' && request.session.scopeId === 'personal'))) {
         const relay = require('../../src/services/conversations/relayContext');
-        const context = await relay.relayContext(conversations, request.session);
-        if (context) {
+        // Direct Core dialogue already attributes relay replies in the history
+        // window. A native session needs a separate return record.
+        const direct = request.backend === 'agentx';
+        const context = direct ? '' : await relay.relayContext(conversations, request.session);
+        if (direct || context) {
           const selected = [request.turnContext, context].filter(Boolean).join('\n\n');
           // References sent before the transcript still consume selected-context space.
           const completeSelection = [request.bulletin, request.artxReference, selected].filter(Boolean).join('\n\n');
           require('../../src/services/conversations/turnContext').assertContextSize(completeSelection, 96000);
           request = { ...request, turnContext: selected,
-            ...(request.spoken && relay.isFamily(request.session) && {
-              spoken: { ...request.spoken, context: [request.spoken.context, context].filter(Boolean).join('\n\n') }
-            }),
             hermesInstructions: [request.hermesInstructions, relay.RETURN_INSTRUCTIONS].filter(Boolean).join('\n\n'),
             agentxInstructions: [request.agentxInstructions, relay.RETURN_INSTRUCTIONS].filter(Boolean).join('\n\n') };
         }
@@ -145,14 +204,26 @@ function createConversationExecutor({ agentClient, inference, consumerContract, 
     }
   };
   Object.defineProperty(execute, 'familyPrimaryConfigured', { value: env.HOUSEHOLD_CONVERSATION_RELAY_ENABLED === 'true' && typeof inference?.conversation === 'function' });
-  execute.reconcile = session => env.HOUSEHOLD_CONVERSATION_RELAY_ENABLED === 'true' && session.backend === 'hermes'
+  execute.desktopHistory = (...args) => opencode.desktopHistory(...args);
+  execute.openCodeCatalog = signal => opencode.catalog(signal);
+  execute.personalModelProfile = signal => {
+    requireProtectedBackend('hermes', env);
+    return require('./model-turn-facts').personalModelProfile(hermes, routing, signal,
+      require('../../src/services/modelGenerationControls').getModelGenerationControls);
+  };
+  execute.reconcile = (session, signal) => session.backend === 'opencode' ? opencode.reconcile?.(session, signal) : env.HOUSEHOLD_CONVERSATION_RELAY_ENABLED === 'true' && session.backend === 'hermes'
     ? hermes.reconcile?.(session) : null;
   return execute;
 }
 
-function runTurn({ agentClient, hermesClient, inference, consumerContract, env }) {
+function runTurn({ agentClient, hermesClient, opencodeClient, inference, consumerContract, env }) {
   return async request => {
     const { backend, session, pack, history, instructions, agentxInstructions, signal, onDelta } = request;
+    // OpenCode accepts the current text and maintains its own native history.
+    if (backend === 'opencode') {
+      if (request.attachments?.length || request.applicationEvent) throw sourceTransferError();
+      return opencodeClient(request);
+    }
     // Core inference receives the turn's selected context in the final user
     // message, so the system message and the history stay a reusable prefix.
     // The native agent client adds the same block to its own request.
@@ -163,13 +234,16 @@ function runTurn({ agentClient, hermesClient, inference, consumerContract, env }
       ? `${framed.join('\n\n')}\n\n${CURRENT_REQUEST_LABEL}\n${input}` : input;
     const messages = [...history, { role: 'user', content, attachments: request.attachments || [] }];
     const prepared = request.attachmentStore ? await request.attachmentStore.prepare(messages, backend === 'hermes' ? 'openclaw' : backend) : messages;
+    // Native work remains with its original owner. Only an adapter able to
+    // observe that work can offer a distinct follow-up to the local relay.
+    const transport = backend === 'hermes' ? hermesClient : backend === 'openclaw' ? agentClient : null;
+    if (env.HOUSEHOLD_CONVERSATION_RELAY_ENABLED === 'true' && typeof transport?.occupation === 'function') {
+      const occupied = await transport.occupation(request);
+      if (occupied) return require('./conversation-inference').runLocalConversation({
+        request: { ...request, relayOccupation: () => transport.occupation(request), relayOrigin: { ...occupied }, familyTools: null },
+        prepared, inference, consumerContract, env });
+    }
     if (backend === 'hermes') {
-      if (env.HOUSEHOLD_CONVERSATION_RELAY_ENABLED === 'true' && typeof hermesClient.occupation === 'function') {
-        const occupied = await hermesClient.occupation(request);
-        if (occupied) return require('./conversation-inference').runLocalConversation({
-          request: { ...request, relayOccupation: () => hermesClient.occupation(request), familyTools: null },
-          prepared, inference, consumerContract, env });
-      }
       const convert = message => ({ role: message.role, content: Array.isArray(message.content) ? message.content.map(part =>
         part.type === 'input_text' ? { type: 'text', text: part.text } : part.type === 'input_image' && part.source
           ? { type: 'image_url', image_url: { url: `data:${part.source.media_type};base64,${part.source.data}` } } : part) : message.content });
@@ -194,4 +268,4 @@ function runTurn({ agentClient, hermesClient, inference, consumerContract, env }
   };
 }
 
-module.exports = { browserSpeechFallback, configuredOpenClaw, configuredHermes, conversationBackend, familyConversationBackend, voiceTask, createConversationExecutor };
+module.exports = { inputCapabilities, browserSpeechFallback, configuredOpenClaw, configuredHermes, configuredOpenCode, conversationBackend, familyConversationBackend, voiceTask, createConversationExecutor };

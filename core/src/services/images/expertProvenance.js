@@ -1,6 +1,7 @@
 'use strict';
 const { selectors, hash } = require('./expertReferences');
 const { safeReceipt } = require('./expertInspection');
+const textPolicy = require('../../../public/js/image-text-policy');
 const { forSurface } = require('../surfaceConversationService');
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 const fail = () => Object.assign(new Error('The associated imageX proposal is missing or invalid.'), { statusCode: 409 });
@@ -27,7 +28,8 @@ async function resolve(reference, request, profile, received = {}) {
     || expert.inspection.nativeReceipt?.completion !== 'completed'
     || expert.inspection.nativeReceipt?.requestId !== expert.inspection.requestId)) throw fail();
   return { ...reference, agent: 'imagex', harness: 'hermes',
-    reportedModel: expert.reportedModel || null, promptEdited: request.prompt !== proposal.prompt,
+    reportedModel: expert.reportedModel || null, promptEdited: !textPolicy.matchesSavedPrompt(proposal.prompt,
+      request.visualPrompt ?? request.prompt, request.constraints, request.textPolicy),
     settingsEdited: profile !== proposal.profile || request.width !== proposal.width || request.height !== proposal.height,
     ...(expert.inspection?.state === 'completed' && { referenceInspection: { referenceSha256: expert.inspection.referenceSha256,
       references: expert.inspection.references, nativeReceipt: safeReceipt(expert.inspection.nativeReceipt) } }) };

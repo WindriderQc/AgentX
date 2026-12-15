@@ -53,6 +53,56 @@ describe('durable paged conversation transcripts', () => {
     await expect(Conversation.aggregate([{ $match: { _id: row._id } }, { $project: { count: { $size: '$messages' } } }])).rejects.toMatchObject({ code: 'CONVERSATION_TRANSCRIPT_UNAVAILABLE' });
   });
 
+  test('previews use Unicode code points with a missing role and paginated or chunked messages', async () => {
+    const userId = 'preview';
+    const expected = new Map();
+    for (const [role, content] of [['user', 'u'.repeat(99) + 'é suite'], ['assistant', 'a'.repeat(149) + 'é suite'],
+      ['user', 'x'.repeat(99) + '🌍 suite'], ['assistant', '«'.repeat(149) + '🌍 suite '.repeat(120000)], [null, '']]) {
+      const row = await Conversation.create({ userId, title: 'previewmarker', messages: role ? [{ role, content }] : [] });
+      expected.set(String(row._id), { firstUserMessage: role === 'user' ? [...content].slice(0, 100).join('') : '',
+        lastAssistantMessage: role === 'assistant' ? [...content].slice(0, 150).join('') : '' });
+    }
+    for (let page = 1; page <= 3; page++) {
+      const { data } = await search.searchConversations({ userId, query: 'previewmarker', limit: 2, page });
+      expect(data.pagination).toMatchObject({ currentPage: page, totalPages: 3, totalResults: 5 });
+      expect(data.results).toHaveLength(page < 3 ? 2 : 1);
+      for (const row of data.results) {
+        expect(row.preview).toEqual(expected.get(String(row._id)));
+        expected.delete(String(row._id));
+      }
+    }
+    expect(expected.size).toBe(0);
+  });
+
+  test('one search batches page reads independently of page size and still checks off-page integrity', async () => {
+    const userId = 'batched';
+    const pages = mongoose.connection.collection('conversation_transcript_pages');
+    const rows = [];
+    for (let i = 0; i < 12; i++) rows.push(await Conversation.create({ userId,
+      messages: [{ role: 'user', content: 'syntheticneedle ' + i }] }));
+    const query = { userId, query: 'syntheticneedle', limit: 1 };
+    const find = jest.spyOn(pages, 'find');
+    const create = jest.spyOn(pages, 'createIndex');
+    try {
+      for (const limit of [1, 8, 12]) {
+        find.mockClear();
+        const { data } = await search.searchConversations({ ...query, limit });
+        expect(data.results).toHaveLength(limit);
+        expect(data.pagination.totalResults).toBe(12);
+        expect(find.mock.calls.length).toBeGreaterThan(0);
+        expect(find.mock.calls.length).toBeLessThanOrEqual(5);
+      }
+      expect(create.mock.calls.length).toBeLessThanOrEqual(1);
+      const _id = rows[0].transcript.pages[0];
+      await pages.updateOne({ _id }, { $set: { searchContent: ['fake'] } });
+      await expect(search.searchConversations(query)).rejects.toMatchObject({ code: 'CONVERSATION_TRANSCRIPT_UNAVAILABLE' });
+      await pages.updateOne({ _id }, { $set: { searchContent: ['fake'], 'items.0.content': 'fake' } });
+      await expect(search.searchConversations(query)).rejects.toMatchObject({ code: 'CONVERSATION_TRANSCRIPT_UNAVAILABLE' });
+      await pages.deleteOne({ _id });
+      await expect(search.searchConversations(query)).rejects.toMatchObject({ code: 'CONVERSATION_TRANSCRIPT_UNAVAILABLE' });
+    } finally { find.mockRestore(); create.mockRestore(); }
+  });
+
   test('preserves UTF-8 search content beyond binary chunk boundaries and edits a newly saved message', async () => {
     const row = await Conversation.create({ userId: 'unicode-search', messages: [
       { role: 'assistant', content: 'été '.repeat(400000) + ' uniquekangaroo' }] });

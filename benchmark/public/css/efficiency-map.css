@@ -144,7 +144,7 @@
 
 .eff-tooltip {
     position: absolute;
-    background: rgba(13, 13, 26, 0.95);
+    background: rgba(20, 21, 16, 0.95);
     border: 1px solid var(--r-border);
     border-radius: 6px;
     padding: 0.5rem 0.7rem;
@@ -274,7 +274,7 @@
 
 .eff-table td {
     padding: 0.45rem 0.6rem;
-    border-bottom: 1px solid rgba(26, 26, 46, 0.5);
+    border-bottom: 1px solid rgba(36, 38, 30, 0.5);
     white-space: nowrap;
 }
 

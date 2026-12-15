@@ -23,9 +23,10 @@ beforeEach(async () => {
     PERSONAL_CONVERSATION_GUARDIAN_AGENT_ID: 'guardian', HOUSEHOLD_GUARDIAN_TOOLS: 'math,weather,iss_passes' };
   executing = true;
   readIss = jest.fn(async () => ({ visiblePasses: [], observer: { lat: 45.1, lon: -73.1, label: 'PRIVATE' }, view: { url: '#private-coordinates' } }));
-  weather = jest.fn(async () => ({ fetchedAt: new Date().toISOString(), observedAt: new Date().toISOString(), temperatureC: 4, station: 'PRIVATE' }));
+  const sampledAt = '2026-01-12T12:00:00.000Z';
+  weather = jest.fn(async () => ({ fetchedAt: sampledAt, observedAt: sampledAt, temperatureC: 4, station: 'PRIVATE' }));
   works = createConversationWorks({ conversations, env, nativePrimary: true,
-    guardianReads: () => guardianReadTools(env, { readIss, ambient: { weather } }),
+    guardianReads: () => guardianReadTools(env, { readIss, ambient: { weather }, now: () => new Date(sampledAt) }),
     guardianOccupied: async row => Boolean(await occupiedMain(works.repo, { isExecuting: () => executing }, row.primary.relayFor)) });
   session = await conversations.createSession({ sessionId: randomUUID(), packId: 'personal_operator', scopeId: 'personal',
     modeId: 'standard', status: 'active', agentId: 'main', backend: 'openclaw' });

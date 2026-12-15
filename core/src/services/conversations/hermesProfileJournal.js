@@ -34,11 +34,16 @@ function createHermesProfileJournal(conversations) {
     },
     async archive(binding, state) {
       const receipt = state.receipt;
-      if (receipt?.status !== 'completed' || receipt.completed === false || receipt.partial === true || !receipt.output?.trim()) {
+      // A terminal failure closes the turn without exposing native diagnostics
+      // or treating a divergent stream as a completed reply.
+      if (!receipt || receipt.run_id !== state.runId || !['completed', 'failed', 'cancelled', 'interrupted'].includes(receipt.status)
+          || receipt.status === 'completed' && (receipt.completed === false || receipt.partial === true || !receipt.output?.trim())) {
         throw fault('The native reply is unconfirmed.');
       }
+      const outcome = state.deliveryError ? 'failed' : receipt.status;
+      const replyText = outcome === 'completed' ? receipt.output : '';
       function verify(saved) {
-        if (saved?.toolEvidence?.runId !== state.runId || saved.inputText !== state.requestText || saved.replyText !== receipt.output) {
+        if (saved?.toolEvidence?.runId !== state.runId || saved.inputText !== state.requestText || saved.replyText !== replyText || saved.outcome !== outcome) {
           throw fault('The saved turn conflicts with its native receipt.', 'HERMES_TURN_CONFLICT', 409);
         }
       }
@@ -47,7 +52,7 @@ function createHermesProfileJournal(conversations) {
       try {
         await conversations.recordTurn({
           ...scope(binding), traceId: trace(binding, state.turnId), clientTurnId: state.turnId,
-          modeId: 'native', channel: state.channel, inputText: state.requestText, replyText: receipt.output, outcome: 'completed',
+          modeId: 'native', channel: state.channel, inputText: state.requestText, replyText, outcome,
           routingSource: 'hermes/' + binding.profileId, model: receipt.runtime?.model || '', modelProvider: receipt.runtime?.provider || '',
           usage: receipt.usage, toolEvidence: { authority: 'hermes', runId: state.runId, receipts: state.toolReceipts || [] }
         });

@@ -43,7 +43,7 @@ const app = express();
 const agentxProfile = currentAgentXProfile();
 // Expose browser-reachable service URLs to all rendered views.
 app.locals.publicUrls = getPublicUrls();
-app.locals.buildProductNavigation = require('../../shared/productNavigation').buildProductNavigation;
+Object.assign(app.locals, require('../../shared/productNavigation'), require('./ui/playgroundConfiguration'));
 app.locals.hostHome = getHostHomeLink();
 app.locals.agentxProfile = agentxProfile;
 const IN_PROD = process.env.NODE_ENV === 'production';
@@ -277,9 +277,7 @@ const trustedExtensions = loadTrustedExtensions({
   mongoose,
   logger,
   profile: agentxProfile,
-  standardJsonParser,
-  conversationLifecycle,
-  runtimeServices
+  standardJsonParser, conversationLifecycle, runtimeServices
 });
 app.locals.trustedExtensions = trustedExtensions;
 // An uninstalled private source has an empty catalogue. Registered private routes run first.
@@ -544,7 +542,7 @@ app.get('/playground', (req, res) => {
       '<link rel="stylesheet" href="/css/cockpit-help.css">',
       demo ? '<link rel="stylesheet" href="/css/demo-profile.css">' : '',
       '<link rel="stylesheet" href="/css/chat-experience.css">',
-      demo ? '' : '<link rel="stylesheet" href="/css/voice-workshop.css?v=2">'
+      demo ? '' : '<link rel="stylesheet" href="/css/voice-workshop.css?v=3">'
     ].join('\n'),
     footerJs: [
       '<script src="/vendor/marked/18.0.11/marked.umd.js"></script>',
@@ -571,7 +569,7 @@ app.get('/nerve-center', (req, res) => {
     bodyClass: 'nerve-center-page',
     headCss: [
       '<link rel="stylesheet" href="/styles.css">',
-      '<link rel="stylesheet" href="/css/nerve-center.css"><link rel="stylesheet" href="/css/nerve-center-diagnostics.css"><link rel="stylesheet" href="/css/nerve-center-controls.css"><link rel="stylesheet" href="/css/nerve-center-live.css">',
+      '<link rel="stylesheet" href="/css/nerve-center.css"><link rel="stylesheet" href="/css/nerve-center-diagnostics.css"><link rel="stylesheet" href="/css/nerve-center-controls.css"><link rel="stylesheet" href="/css/nerve-center-live.css"><link rel="stylesheet" href="/css/nerve-center-model.css">',
       '<script src="/vendor/chart.js/4.5.1/chart.umd.js"></script>'
     ].join('\n'),
     footerJs: [

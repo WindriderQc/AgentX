@@ -34,6 +34,28 @@ for (const [phrase, id, channel] of [
     [[display.NAME, 'completed', false]]);
 });
 
+for (const packId of ['kidx_nestor', 'personal_operator']) {
+  test(packId + ' opens the registered Math Lab only after a tool selection', async () => {
+    const open = "Ouvre l'atelier de maths.";
+    const h = fixture({ packId, response: body => {
+      if (body.messages.at(-1).role === 'tool') return 'Voici. <show kind="page">math-lab</show>';
+      const selector = body.tools.filter(tool => tool.function.name === display.NAME);
+      assert.equal(selector.length, 1);
+      assert.ok(selector[0].function.parameters.properties.view.enum.includes('math-lab'));
+      if (body.messages.at(-1).content.endsWith(open)) return { message: { tool_calls: [call('math-lab')] } };
+      return 'Je laisse cet écran. <show kind="page">math-lab</show>';
+    } });
+    const opened = await h.turn(open, 'text');
+    assert.deepEqual(opened.display.map(b => [b.kind, b.body]), [['page', 'math-lab']]);
+    assert.deepEqual(opened.tools.receipts.map(r => [r.tool, r.view, r.source]), [[display.NAME, 'math-lab', 'model']]);
+    for (const text of ["N'ouvre pas l'atelier de maths.", 'Combien font 84 divisés par 7 ?']) {
+      const result = await h.turn(text, 'text');
+      assert.equal(result.display?.length || 0, 0);
+      assert.deepEqual(result.tools?.receipts || [], []);
+    }
+  });
+}
+
 test('no tool selection means no page, even if assistant text asks for one', async () => {
   const h = fixture({ response: 'I have not opened it. <show kind="page">earth</show>' });
   for (const text of ["N'ouvre pas la Terre en 3D.", 'Raconte une histoire qui parle du Math Lab.', 'Je veux voir la Terre en 3D.']) {
@@ -91,5 +113,8 @@ test('the narrow math and drawing features stay separate from the workshop', asy
   const { explicitCreation } = require('../family-picture-intent');
   const options = { session:{packId:'kidx_nestor',scopeId:'family'},backend:'agentx',channel:'voice',available:true,turnId:'fixture',safety:{flagIds:[]} };
   assert.equal(explicitCreation({...options,text:'Dessine-moi un dinosaure'}),true);
+  assert.equal(explicitCreation({...options,text:'Est ce que tu pourrais créer un dessin de chat ?'}),true);
+  assert.equal(explicitCreation({...options,text:'Est-ce que tu pourrais me montrer une image de chat ?'}),false);
+  assert.equal(explicitCreation({...options,text:'Est-ce que tu pourrais me dessiner un chat et expliquer son anatomie ?'}),false);
   assert.equal(explicitCreation({...options,text:'On fait des maths en 3D?'}),false);
 });

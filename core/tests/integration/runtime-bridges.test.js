@@ -81,6 +81,32 @@ describe('optional integrations registered in canonical Core', () => {
     expect(sent).not.toMatch(/Ruby|Slate|agentx:owner-memory-current-turn/);
   });
 
+  test.each([
+    ['Quel était le nom du bateau du tout premier message de ce fil ?', 'Quel est le nom actuel du bateau ?'],
+    ['What was the boat name in the first message of this thread?', 'What is my current boat name?']
+  ])('keeps the native dialogue for a transcript question despite a lexical match: %s', async (recall, current) => {
+    const owner = require('../../src/services/memoryNoteService').personal();
+    const note = await owner.remember({ text: 'Synthetic boat name. Nom du bateau de démonstration.' });
+    const prior = [{ role: 'user', content: 'Synthetic marker Delta.' }, { role: 'assistant', content: 'Delta' }];
+    async function submit(query, protectedRecall) {
+      const { policy, context, protectRecall } = await owner.turnContext(query);
+      expect(protectRecall).toBe(protectedRecall);
+      const messages = [{ role: 'system', content: policy + '\n' + context }, ...prior, { role: 'user', content: query }];
+      await request(app).post('/api/llm/v1/chat/completions').set('Authorization', 'Bearer synthetic-hermes-token')
+        .send({ model: 'synthetic-model', messages }).expect(200);
+      const [input] = executeForTest.mock.calls.at(-1);
+      expect(input.messages.slice(1)).toEqual(protectedRecall ? [messages.at(-1)] : messages.slice(1));
+      expect(input.messages[0].content).not.toContain('agentx:owner-memory-current-turn');
+    }
+    try {
+      await submit(recall, false);
+      await submit(current, true);
+    } finally {
+      await owner.forget(note.id);
+    }
+    await submit(current, true);
+  });
+
   test('host reservation refusal remains a conflict and never looks like a successful turn', async () => {
     executeForTest.mockRejectedValueOnce(Object.assign(new Error('Synthetic reserved host'), { code: 'BENCHMARK_CLAIM_ACTIVE', statusCode: 503 }));
     const response = await request(app).post('/api/openclaw-ollama/api/chat').send({ model: 'synthetic-model', messages }).expect(409);

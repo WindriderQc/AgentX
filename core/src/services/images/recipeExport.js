@@ -84,7 +84,7 @@ async function bundle(id, requestedName) {
     protectedItems = constraints.validate(op.request?.constraints);
     policy = textPolicy.validate(op.request?.textPolicy);
     if (protectedItems || policy) requireValid(typeof op.request.visualPrompt === 'string'
-      && textPolicy.compose(op.request.visualPrompt, protectedItems, policy) === op.request.prompt);
+      && textPolicy.matchesSavedPrompt(op.request.prompt, op.request.visualPrompt, protectedItems, policy));
   } catch { throw invalid(); }
   const { entries, lineage } = references(op);
   const graph = (op.execution.builder?.version === 2 ? validateTurboGraph : validateGraph)(op, entries.length);

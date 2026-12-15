@@ -12,12 +12,16 @@ function plugin(schema) {
   schema.post(['find', 'findOne', 'findOneAndUpdate'], queries.finishRead);
   require('./transcriptMutations').install(schema);
 
+  schema.on('init', model => model.on('index', error => {
+    if (!error && model.db.db) void require('./transcriptSearch').ensureIndexes(model);
+  }));
+
   schema.pre('aggregate', async function() {
     const pipeline = this.pipeline();
     const expression = pipeline[0]?.$match?.$text;
     if (expression) {
       const search = require('./transcriptSearch');
-      // Search callers reuse their match object for the count query.
+      // Preserve the caller’s match object.
       pipeline[0] = { ...pipeline[0], $match: { ...pipeline[0].$match } };
       delete pipeline[0].$match.$text;
       const scores = await search.resolveTextMatches(this._model, expression, queries.rootFilter(pipeline[0].$match));

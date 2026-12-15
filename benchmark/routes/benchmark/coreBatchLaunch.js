@@ -11,6 +11,7 @@ const benchmarkService = require('../../src/services/benchmark');
 const BenchmarkBatch = require('../../models/BenchmarkBatch');
 const { validateJudgeModel } = require('../../src/services/benchmark/judgeModelValidator');
 const { validateExecutionHost } = require('../../src/services/benchmark/executionHostValidator');
+const { validatePromptSuite } = require('../../src/services/benchmark/promptSuites');
 const { runPreflight } = require('../../src/services/benchmark/preflight');
 const {
     resolveReadyJudgeTarget,
@@ -40,11 +41,35 @@ const {
 const { checkJudgeLimits } = require('../../src/services/benchmark/judgeLaunchLimits');
 const { validateExecutionPolicy } = require('../../src/services/benchmark/executionPolicy');
 const { batchBoundary } = require('../../src/services/measurementCoverage/coverageNativeLaunch');
+// The client confirms a server-computed remainder, never an enlarged
+// arbitrary list of IDs. No preflight or model call is made on preview.
+router.get('/completion', async (req, res) => {
+    try {
+        const { preview } = await require('../../src/services/benchmark/catalogCompletion').planCompletion(req.query);
+        res.set('Cache-Control', 'no-store').json({ status: 'success', data: preview });
+    } catch (error) {
+        res.status(error.statusCode || 500).json({ status: 'error', code: error.code, error: error.message });
+    }
+});
+
 /**
  * POST /api/benchmark/batch
  * Start a batch benchmark test with quality scoring
  */
 router.post('/batch', batchBoundary(async (req, res) => {
+    let completion;
+    if (Object.hasOwn(req.body, 'completion')) {
+        if (Object.keys(req.body).length !== 1) {
+            return res.status(400).json({ status: 'error', error: 'A completion cannot override the original series.' });
+        }
+        try {
+            const plan = await require('../../src/services/benchmark/catalogCompletion').planCompletion(req.body.completion, true);
+            completion = plan.selection;
+            req.body = plan.body;
+        } catch (error) {
+            return res.status(error.statusCode || 500).json({ status: 'error', code: error.code, error: error.message });
+        }
+    }
     let { host, models, targets, levels, prompt_ids, run_name, judge_config, execution_config, execution_mode, depth_config, tags, description, multi_judge, paid_approval, campaign_kind } = req.body;
 
     // Validation
@@ -94,7 +119,7 @@ router.post('/batch', batchBoundary(async (req, res) => {
         if (!Array.isArray(prompt_ids)) {
             return res.status(400).json({ status: 'error', error: 'prompt_ids must be an array when provided' });
         }
-        if (prompt_ids.length > 100) {
+        if (!completion && prompt_ids.length > 100) {
             return res.status(400).json({ status: 'error', error: 'Maximum 100 prompt_ids allowed per batch' });
         }
         const invalidPromptIds = prompt_ids
@@ -133,8 +158,9 @@ router.post('/batch', batchBoundary(async (req, res) => {
 
     try {
         validateExecutionPolicy(execution_config);
+        await validatePromptSuite(req.body || {});
     } catch (error) {
-        return res.status(error.statusCode).json({ status: 'error', code: error.code, error: error.message });
+        return res.status(error.statusCode || 500).json({ status: 'error', code: error.code, error: error.message });
     }
     // Validate advanced execution_config fields if provided
     if (execution_config && typeof execution_config === 'object') {
@@ -255,7 +281,8 @@ router.post('/batch', batchBoundary(async (req, res) => {
         const multiJudgeHostDefaults = harnessJudgeTarget
             ? {}
             : filterJudgeDefaultsForExecutionHost(readJudgeDefaults(), host);
-        const resolvedMultiJudge = resolveMultiJudge(
+        // Preserve the frozen panel, even if host defaults changed since the first run.
+        const resolvedMultiJudge = completion ? judge_config.multi_judge : resolveMultiJudge(
             resolveBatchMultiJudgeInput(levels, multi_judge),
             { hostDefaults: multiJudgeHostDefaults }
         );
@@ -365,6 +392,7 @@ router.post('/batch', batchBoundary(async (req, res) => {
         if (req.body.requestId) await res.locals.assertCoverageDispatch();
         res.locals.coverageMayHaveStarted = true;
         const data = await benchmarkService.startBatch({
+            ...(completion && { completion }),
             coverage_request_id: req.body.requestId,
             coverageBatchId: res.locals.coverageBatchId,
             host,
@@ -372,6 +400,7 @@ router.post('/batch', batchBoundary(async (req, res) => {
             targets: normalizedTargets,
             levels,
             prompt_ids,
+            prompt_suite: req.body.prompt_suite,
             run_name,
             judge_config: normalizedJudgeConfig,
             execution_config,

@@ -1,6 +1,6 @@
 'use strict';
 
-// Real Famille page and conversation loop, a synthetic recognizer and a Core
+// Real Famille and Super Dad pages, a synthetic recognizer and a Core
 // clock/store double. No model, microphone, private inputs or external request.
 const { chromium } = require(process.env.AGENTX_PLAYWRIGHT_MODULE || 'playwright');
 const express = require('express');
@@ -12,13 +12,20 @@ const { registerKitchenTimer } = require('../../surfaces/household/family-kitche
 const { createFamilyKitchenTimer } = require('../../src/services/familyKitchenTimer');
 const core = path.resolve(__dirname, '../..'), publicDir = path.join(core, 'surfaces/household/public');
 const personas = generatedPersonas().map(row => snapshot({ ...row, _id: 'fixture', version: 1 }));
-let now = 1_000_000, heard = '', browser, server, claims = 0;
-const errors = [], voiceFrames = [];
+let now = 1_000_000, heard = '', browser, server;
+const errors = [], voiceFrames = [], claims = [];
 let completeVoice;
 const voiceCompletion = new Promise(resolve => { completeVoice = resolve; });
 const timer = createFamilyKitchenTimer({ mongoose: memoryMongoose(), now: () => now });
 const family = harness({ packId: 'kidx_nestor', backend: 'agentx', kitchenTimer: timer,
   response: require('../../surfaces/household/test/fixtures/kitchen-timer-model.cjs').timerModel });
+const personal = harness({ packId: 'personal_operator', backend: 'hermes', kitchenTimer: timer,
+  conversationEnv: { HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY: 'true', HOUSEHOLD_HERMES_URL: 'http://127.0.0.1:1', HOUSEHOLD_HERMES_TOKEN: 'fixture' },
+  hermesClient: async request => {
+    const text = 'Je parle encore de la station spatiale.';
+    request.onDelta(text);
+    return { text, metadata: { model: 'synthetic-hermes' }, tools: { status: 'observed', receipts: [] } };
+  } });
 const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8')
   .replace('<!-- product-navigation -->', '<span id="runtimePill"></span>')
   .replace(/  <script src="\/assets\/household\/app.js[^\n]+/, '')
@@ -29,26 +36,42 @@ const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8')
       window.NestorConversation.openAudio = async () => {
         const audio = { canInterrupt: false,
           listen(callback) { audio.utterance = callback; }, quiet() {}, close() {}, holdPlayback() {}, resumePlayback() {},
-          async play() {}, async settle() {} };
+          async play(_bytes, signal, _review, _gain, { onScheduled } = {}) {
+            onScheduled?.();
+            if (!window.holdReply || !onScheduled || signal.aborted) return;
+            window.holdReply = false;
+            await new Promise(resolve => {
+              const finish = () => {
+                signal.removeEventListener('abort', finish);
+                window.finishReply = null;
+                resolve();
+              };
+              window.finishReply = finish;
+              signal.addEventListener('abort', finish, { once: true });
+            });
+          }, async settle() {} };
         window.say = () => audio.utterance(new Blob(['speech']), {});
         return audio;
       };
-      window.beeps = 0;
-      const param = { value: 0, setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} };
+      const alarm = new OfflineAudioContext(1, 48_000, 48_000);
+      window.alarmScheduled = false;
+      window.renderAlarm = () => alarm.startRendering();
       window.AudioContext = class {
-        state = 'running'; currentTime = 0; destination = {};
-        createOscillator() { return { frequency: param, connect() {}, start() { window.beeps++; }, stop() {} }; }
-        createGain() { return { gain: param, connect() {} }; }
+        state = 'running'; currentTime = 0; destination = alarm.destination;
+        createOscillator() { window.alarmScheduled = true; return alarm.createOscillator(); }
+        createGain() { return alarm.createGain(); }
         async close() {}
       };
       const api = async (url, options = {}) => {
         const response = await fetch(url, { ...options, headers: { ...(options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }), ...options.headers } });
         const body = await response.json();
         if (!response.ok) throw Error(body.message || 'Fixture request failed');
+        if (url === '/api/family/kitchen-timer') window.timerRead = body.data;
         return body.data;
       };
       try {
-        await mountConversation({ app: document.getElementById('app'), api, esc: value => String(value ?? ''), space: 'family', autoStart: false });
+        const space = location.pathname === '/dad' ? 'personal' : 'family';
+        await mountConversation({ app: document.getElementById('app'), api, esc: value => String(value ?? ''), space, autoStart: false });
         window.fixtureReady = true;
       } catch (error) { window.fixtureError = error.stack; }
     });
@@ -65,15 +88,16 @@ const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8')
   if (process.env.AGENTX_TIMER_AVATAR_BUNDLE) {
     app.get('/api/household/avatar/llmx-face.js', (_req, res) => res.sendFile(path.resolve(process.env.AGENTX_TIMER_AVATAR_BUNDLE)));
   }
-  app.get('/panel', (_req, res) => res.type('html').send(html));
+  app.get(['/panel', '/dad'], (_req, res) => res.type('html').send(html));
   const router = express.Router();
-  registerKitchenTimer(router, { ...timer, claimAlert: async id => {
-    const result = await timer.claimAlert(id);
-    if (result.claimed) claims++;
+  registerKitchenTimer(router, { ...timer, claimAlert: async (id, surface) => {
+    const result = await timer.claimAlert(id, surface);
+    if (result.claimed) claims.push(surface);
     return result;
   } });
   app.use('/api/family', router);
-  app.get('/api/voice-personas/catalog', (_req, res) => res.json({ data: { personas, runtime: { defaultBackend: 'agentx' } } }));
+  app.get('/api/voice-personas/catalog', (_req, res) => res.json({ data: { personas,
+    runtime: { defaultBackend: 'hermes', openclawConfigured: false, hermesConfigured: true } } }));
   app.get('/api/voice-personas/family/screen-pages', (_req, res) => res.json({ data: { destinations: [] } }));
   app.post('/api/voice-personas/family/sessions', (req, res) => {
     Object.assign(family.session, req.body, { defaultLanguage: 'fr' });
@@ -90,6 +114,14 @@ const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8')
       };
     }
     await family.handle(req, res, 'child', { packId: family.pack.id, modeId: family.pack.defaultMode, scopeId: 'family', browser: true });
+    if (!res.writableEnded) res.status(res.failure?.status || 200).json(res.failure || { data: res.payload });
+  });
+  app.post('/api/voice-personas/private/sessions', (req, res) => {
+    Object.assign(personal.session, req.body, { defaultLanguage: 'fr' });
+    res.status(201).json({ data: { session: personal.session } });
+  });
+  app.post('/api/voice-personas/private/sessions/:sessionId/turns/text', async (req, res) => {
+    await personal.handle(req, res, 'private');
     if (!res.writableEnded) res.status(res.failure?.status || 200).json(res.failure || { data: res.payload });
   });
   app.use('/api', (req, res) => {
@@ -158,26 +190,138 @@ const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8')
   assert.equal((await timer.read()).id, persistedId);
   await typed('Combien il reste?');
   await page.getByText('Il reste 1 minute et 40 secondes.', { exact: true }).waitFor();
+  await page.locator('#conversationStart').click();
+  const presence = page.locator('#conversationPresence');
+  await page.locator('#conversationPresence[data-state=listening]').waitFor();
+  heard = 'Hey Nestor, parle-moi de la Station spatiale.';
+  await page.evaluate(() => { window.holdReply = true; window.say(); });
+  await page.waitForFunction(() => Boolean(window.finishReply));
+  assert.equal(await presence.getAttribute('data-state'), 'speaking');
   now += 100_000;
   await page.clock.fastForward(101_000);
-  await page.waitForFunction(() => window.beeps === 1);
-  assert.equal(claims, 1);
+  await page.waitForFunction(() => window.alarmScheduled);
+  async function hearThree(page) {
+    const pulses = await page.evaluate(async () => {
+      const clip = await window.renderAlarm();
+      const samples = clip.getChannelData(0), block = clip.sampleRate / 100;
+      let count = 0, inPulse = false;
+      for (let start = 0; start < samples.length; start += block) {
+        const peak = samples.subarray(start, start + block).reduce((max, n) => Math.max(max, Math.abs(n)), 0);
+        if (peak > 0.4 && !inPulse) { count++; inPulse = true; }
+        if (peak < 0.01) inPulse = false;
+      }
+      return count;
+    });
+    assert.equal(pulses, 3, 'Three loud pulses separated by silence');
+  }
+  await hearThree(page);
+  assert.equal(await presence.getAttribute('data-state'), 'speaking');
+  await page.evaluate(() => window.finishReply());
+  await page.locator('#conversationPresence[data-state=listening]').waitFor();
+  assert.deepEqual(claims, ['family']);
   assert.match(await panel.innerText(), /00:00/);
   await page.reload();
   await ready(page);
   await panel.waitFor({ state: 'visible' });
   await page.locator('#conversationMessage').click();
   await page.clock.fastForward(6_000);
-  assert.equal(await page.evaluate(() => window.beeps), 0);
-  assert.equal(claims, 1);
+  assert.equal(await page.evaluate(() => window.alarmScheduled), false);
+  assert.deepEqual(claims, ['family']);
+  now += 61_000;
+  await page.clock.fastForward(61_000);
+  await panel.waitFor({ state: 'hidden', timeout: 4000 });
+  await page.reload();
+  await ready(page);
+  await page.waitForFunction(() => window.timerRead);
+  const expired = await page.evaluate(() => window.timerRead);
+  assert.equal(expired.id, persistedId);
+  assert.equal(expired.state, 'finished');
+  assert.equal(expired.alertClaimed, true);
+  assert.equal(await panel.isVisible(), false);
+  assert.equal(await page.evaluate(() => window.alarmScheduled), false);
+  assert.deepEqual(claims, ['family']);
   await typed('Peux-tu mettre une minuterie de 30 secondes?');
   await page.getByText(/C’est parti\./).waitFor();
   await typed('Annule la minuterie.');
   await page.getByText('Minuterie annulée.', { exact: true }).waitFor();
   await panel.waitFor({ state: 'hidden' });
   assert.ok(family.sent.length >= 2);
+  const owner = await context.newPage();
+  owner.setDefaultTimeout(12000);
+  owner.on('pageerror', error => errors.push(error.message));
+  await owner.clock.install();
+  await owner.goto(origin + '/dad');
+  await ready(owner);
+  await owner.locator('#conversationStart').click();
+  const ownerListening = owner.locator('#conversationPresence[data-state=listening]');
+  await ownerListening.waitFor();
+  heard = 'Nestor, pars une minuterie de trente secondes.';
+  await owner.evaluate(() => window.say());
+  const ownerTimer = owner.locator('.family-kitchen-timer');
+  await ownerTimer.waitFor();
+  await owner.getByText('C’est parti. Il reste 30 secondes.', { exact: true }).waitFor();
+  await ownerListening.waitFor();
+  assert.equal(personal.session.backend, 'hermes');
+  assert.equal(personal.turns[0]?.channel, 'voice');
+  const shared = await timer.read();
+  assert.equal(shared.endsAt, now + 30_000);
+  assert.equal(shared.alertPriority.surface, 'personal');
+  await page.clock.fastForward(6000);
+  await panel.waitFor({ state: 'visible' });
+  assert.equal(await panel.count(), 1);
+  assert.equal(await ownerTimer.count(), 1);
+  const mirror = await context.newPage();
+  await mirror.goto(origin + '/panel');
+  await ready(mirror);
+  const readAfterReload = mirror.waitForResponse(response =>
+    new URL(response.url()).pathname === '/api/family/kitchen-timer' && response.status() === 200);
+  await mirror.reload({ waitUntil: 'domcontentloaded' });
+  await ready(mirror);
+  const mirrorTimer = mirror.locator('.family-kitchen-timer');
+  await mirrorTimer.waitFor();
+  assert.equal(await mirrorTimer.count(), 1);
+  const { data: restored } = await (await readAfterReload).json();
+  assert.equal(restored.id, shared.id);
+  assert.equal(restored.endsAt, shared.endsAt);
+  // Each tab interpolates between Core reads on its own monotonic clock.
+  for (const card of [ownerTimer, mirrorTimer]) {
+    assert.match(await card.locator('strong').innerText(), /^00:(?:[012]\d|30)$/);
+  }
+  await mirror.close();
+  heard = 'Parle-moi de la station spatiale.';
+  await owner.evaluate(() => { window.holdReply = true; window.say(); });
+  await owner.waitForFunction(() => Boolean(window.finishReply));
+  now = shared.endsAt;
+  await page.clock.fastForward(31_000);
+  await page.locator('.family-kitchen-timer[data-state=finished]').waitFor();
+  assert.equal(claims.filter(surface => surface === 'family').length, 1, 'Famille leaves the first claim to Super Dad');
+  await owner.clock.fastForward(31_000);
+  await owner.waitForFunction(() => window.alarmScheduled);
+  await hearThree(owner);
+  assert.equal(await owner.locator('#conversationPresence').getAttribute('data-state'), 'speaking');
+  await owner.evaluate(() => window.finishReply());
+  await ownerListening.waitFor();
+  assert.deepEqual(claims, ['family', 'personal']);
+  const noListener = await timer.perform({ action: 'start', seconds: 1 },
+    { requestId: 'fixture-expired-without-listener', surface: 'personal' });
+  now = noListener.timer.endsAt + 61_000;
+  for (const [view, card] of [[page, panel], [owner, ownerTimer]]) {
+    await view.reload();
+    await ready(view);
+    await view.waitForFunction(() => window.timerRead);
+    const late = await view.evaluate(() => window.timerRead);
+    assert.equal(late.id, noListener.timer.id);
+    assert.equal(late.state, 'finished');
+    assert.equal(late.alertClaimed, false);
+    assert.equal(await card.isVisible(), false);
+    assert.equal(await view.evaluate(() => window.alarmScheduled), false);
+  }
+  assert.deepEqual(claims, ['family', 'personal']);
   await typed('Mets une minuterie de 5 minutes.');
   await panel.waitFor({ state: 'visible' });
+  await owner.clock.fastForward(6_000);
+  await ownerTimer.waitFor({ state: 'visible' });
+  await owner.close();
   const visual = await context.newPage();
   visual.on('pageerror', error => errors.push(error.message));
   await visual.goto(origin + '/panel?avatar=1');
@@ -219,6 +363,6 @@ const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8')
   }
   await visual.close();
   assert.deepEqual(errors, []);
-  console.log('PASS Famille timer: real page, model tool and Core receipt, reload, status, expiry once, cancel, full-screen avatar at TV and phone widths; simulated time and audio.');
+  console.log('PASS shared timer: Famille tool, Super Dad voice command with Hermes selected, shared countdown, three beeps during simulated speech, one claim per expiry, reload, cancel and avatar layout.');
 })().catch(error => { console.error(error); process.exitCode = 1; })
   .finally(async () => { await browser?.close(); await new Promise(resolve => server ? server.close(resolve) : resolve()); });

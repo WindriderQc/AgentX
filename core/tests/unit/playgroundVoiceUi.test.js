@@ -83,12 +83,18 @@ describe('Playground voice loop', () => {
     expect(env.spoken[0].choices).toEqual(['kokoro|english']);
   });
 
-  test('speaking over the reply stops the Playground stream', async () => {
+  test('interrupting speech stops only the pending spoken Playground request', async () => {
     const env = fakeEnv();
-    let stopped = 0;
-    const { create } = require(voicePath);
-    const controller = create({ env, fetchImpl: async () => ({ ok: false, json: async () => ({}) }), sendTurn: async () => ({ text: '' }), stopTurn: () => { stopped += 1; } });
-    await controller.conversation.io.interrupt();
+    let finish, stopped = 0;
+    const reply = new Promise(resolve => { finish = resolve; });
+    const controller = require(voicePath).create({ env, sendTurn: () => reply,
+      stopTurn: () => { stopped++; finish({ text: 'Partial answer.' }); } });
+    const io = controller.conversation.io;
+    const active = io.turn({}, 'Hello', new AbortController().signal, () => {}, { turnId: 'voice-turn' });
+    await io.interrupt();
+    await active;
+    expect(stopped).toBe(1);
+    await io.interrupt(); // Speech can still be playing after the chat request completed.
     expect(stopped).toBe(1);
   });
 

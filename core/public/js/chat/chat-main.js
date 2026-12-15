@@ -3,6 +3,7 @@ import { reviewThreadChange } from './chat-selection.js';
  * Chat main — Init, state, event wiring, DOMContentLoaded
  * Entry point for the chat page module system.
  */
+import { selectGenerationSetting } from './chat-generation-controls.js';
 import { DEFAULTS } from './chat-constants.js';
 import { initScreenCapture } from './chat-attachments.js';
 import {
@@ -46,6 +47,7 @@ document.addEventListener('DOMContentLoaded', () => {
     temperature: document.getElementById('temperature'),
     topP: document.getElementById('topP'),
     topK: document.getElementById('topK'),
+    minP: document.getElementById('minP'),
     numCtx: document.getElementById('numCtx'),
     repeatPenalty: document.getElementById('repeatPenalty'),
     presencePenalty: document.getElementById('presencePenalty'),
@@ -67,7 +69,8 @@ document.addEventListener('DOMContentLoaded', () => {
     streamToggle: document.getElementById('streamToggle'),
     ragToggle: document.getElementById('ragToggle'),
     webSearchToggle: document.getElementById('webSearchToggle'),
-    thinkingToggle: document.getElementById('thinkingToggle'),
+    thinkingMode: document.getElementById('thinkingMode'),
+    samplingPreset: document.getElementById('samplingPreset'),
     headerThinkingBtn: document.getElementById('headerThinkingBtn'),
     headerWebSearchBtn: document.getElementById('headerWebSearchBtn'),
     ragOptionsPanel: document.getElementById('ragOptionsPanel'),
@@ -204,11 +207,12 @@ document.addEventListener('DOMContentLoaded', () => {
         // Native limits come from the selected catalogue entry; execution token
         // totals do not measure current context occupancy. Local estimates keep
         // the existing Modelfile and configuration limit.
-        const maxTokens = elements.hostInput.value === 'openclaw' ? Number(elements.modelSelect.selectedOptions[0]?.dataset.contextWindow) || null : window.__chatContextLimit
+        const nativeProfile = ['openclaw', 'hermes'].includes(elements.hostInput.value);
+        const maxTokens = nativeProfile ? Number(elements.modelSelect.selectedOptions[0]?.dataset.contextWindow) || null : window.__chatContextLimit
           || readOptionalContextOverride()
           || state.config?.options?.num_ctx
           || null;
-        const percentage = elements.hostInput.value !== 'openclaw' && maxTokens && currentTokens !== null
+        const percentage = !nativeProfile && maxTokens && currentTokens !== null
           ? Math.min(100, Math.round((currentTokens / maxTokens) * 100))
           : null;
         if (tokenCount) tokenCount.textContent = currentTokens === null ? '—' : currentTokens.toLocaleString();
@@ -270,7 +274,6 @@ document.addEventListener('DOMContentLoaded', () => {
     elements.configDrawer.inert = !isOpen;
     elements.configDrawer.setAttribute('aria-hidden', isOpen ? 'false' : 'true');
     elements.toggleConfigBtn?.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
-    elements.toggleConfigBtn?.setAttribute('aria-label', isOpen ? 'Close advanced settings' : 'Open advanced settings');
     elements.configDrawerBackdrop?.classList.toggle('visible', isOpen);
     elements.configDrawerBackdrop?.setAttribute('aria-hidden', isOpen ? 'false' : 'true');
     document.body.classList.toggle('chat-controls-open', isOpen);
@@ -681,10 +684,8 @@ document.addEventListener('DOMContentLoaded', () => {
     // Info bar quick toggles
     if (elements.headerThinkingBtn) {
       elements.headerThinkingBtn.addEventListener('click', () => {
-        if (elements.thinkingToggle) {
-          elements.thinkingToggle.checked = !elements.thinkingToggle.checked;
-          elements.thinkingToggle.dispatchEvent(new Event('change'));
-        }
+        setConfigDrawerState(true);
+        elements.thinkingMode?.focus();
       });
     }
     if (elements.headerWebSearchBtn) {
@@ -778,7 +779,13 @@ document.addEventListener('DOMContentLoaded', () => {
       if (window.checkSetupProgress && elements.ragToggle.checked) setTimeout(() => window.checkSetupProgress(), 500);
     });
     if (elements.webSearchToggle) elements.webSearchToggle.addEventListener('change', () => { helpers.persistSettings(); updateConfigSummary(elements); syncHeaderToggleBtn(elements.headerWebSearchBtn, elements.webSearchToggle.checked); });
-    if (elements.thinkingToggle) elements.thinkingToggle.addEventListener('change', () => { helpers.persistSettings(); updateConfigSummary(elements); syncHeaderToggleBtn(elements.headerThinkingBtn, elements.thinkingToggle.checked); });
+    for (const control of [elements.thinkingMode, elements.samplingPreset]) {
+      control?.addEventListener('change', () => {
+        selectGenerationSetting(elements, control);
+        helpers.persistSettings();
+        updateConfigSummary(elements);
+      });
+    }
     if (elements.statsToggle) elements.statsToggle.addEventListener('change', () => helpers.persistSettings());
 
     if (elements.ragExpandQuery) elements.ragExpandQuery.addEventListener('change', () => helpers.persistSettings());
@@ -855,7 +862,6 @@ document.addEventListener('DOMContentLoaded', () => {
     elements.threadId.textContent = state.threadId;
     hydrateForm(elements, state, defaults);
     updateRoutingModeUi(elements, state, defaults);
-    syncHeaderToggleBtn(elements.headerThinkingBtn, state.settings.think || false);
     syncHeaderToggleBtn(elements.headerWebSearchBtn, state.settings.webSearch || false);
     initDevModeToggle();
     attachEvents();
@@ -997,6 +1003,7 @@ document.addEventListener('DOMContentLoaded', () => {
   window.AgentXPlaygroundVoice?.mount({
     button: document.getElementById('voiceBtn'),
     flowButton: document.getElementById('voiceFlowBtn'),
+    interruption: document.getElementById('voiceInterruption'),
     status: document.getElementById('voiceStatus'),
     sendTurn: voiceTurn.send,
     stopTurn: voiceTurn.stop,

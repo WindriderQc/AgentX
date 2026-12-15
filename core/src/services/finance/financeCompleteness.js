@@ -53,6 +53,12 @@ const coversMonth = (intervals, month) => !uncovered(intervals, `${month}-01`, l
 // bounded universe; a book or code needs the owner's declared account inventory.
 function createCoverage(statements, declared, { ledger, account, now = new Date() } = {}, rowScopes = []) {
   ledger = ledgerOf(ledger);
+  // MongoDB does not guarantee the order of find or $group. Keep the same
+  // account and issue order across pages of an unchanged owner brief.
+  const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+  statements = [...statements].sort((a, b) => compare(String(a._id), String(b._id)));
+  rowScopes = [...rowScopes].sort((a, b) => compare(a._id.accountKey, b._id.accountKey)
+    || compare(String(a._id.statementId), String(b._id.statementId)));
   const observed = new Map();
   const issues = [];
   const reviews = [];

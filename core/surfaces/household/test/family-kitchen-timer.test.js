@@ -58,6 +58,48 @@ test('old applied and no-op requests cannot alter a replacement timer', async ()
   assert.equal(a.timer.id === b.timer.id, false);
 });
 
+test('Super Dad commands use the existing household timer with any selected engine', async () => {
+  for (const backend of ['hermes', 'openclaw', 'agentx']) {
+    const kitchenTimer = makeTimer(() => 1_000_000);
+    const owner = harness({ packId: 'personal_operator', backend, kitchenTimer, validClientTurnId: () => true,
+      conversationEnv: { HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY: 'true' },
+      hermesClient: async () => assert.fail('The local command reached Hermes') });
+    const family = harness({ packId, backend: 'agentx', kitchenTimer, response: timerModel });
+    const started = await owner.turn('Nestor, pars une minuterie de deux minutes, s’il te plaît.', 'voice');
+    assert.match(started.reply.text, /2 minutes/);
+    assert.equal(started.tools.receipts[0].outcome, 'started');
+    const original = await kitchenTimer.read();
+    assert.equal(original.alertPriority.surface, 'personal');
+    assert.match((await family.turn('Combien il reste sur la minuterie de la cuisine?', 'text')).reply.text, /2 minutes/);
+    const extend = () => owner.turn('Ajoute trente secondes à la minuterie.', 'text', { turnId: 'same-extension' });
+    assert.equal((await extend()).tools.receipts[0].outcome, 'extended');
+    assert.equal((await extend()).tools.receipts[0].outcome, 'unchanged');
+    const active = await kitchenTimer.read();
+    assert.equal(active.id, original.id);
+    assert.equal(active.endsAt, original.endsAt + 30_000);
+    assert.match((await owner.turn('Combien de temps reste-t-il sur la minuterie?', 'text')).reply.text, /2 minutes et 30 secondes/);
+    assert.match((await owner.turn('Annule la minuterie.', 'text')).reply.text, /annulée/);
+    assert.equal((await kitchenTimer.read()).state, 'idle');
+    assert.equal(owner.sent.length, 0);
+    assert.equal(owner.turns[0].toolEvidence.authority, 'core.kitchen-timer');
+  }
+});
+
+test('only explicit standalone Super Dad timer requests change the shared timer', async () => {
+  const kitchenTimer = makeTimer(() => 1_000_000);
+  const owner = harness({ packId: 'personal_operator', backend: 'agentx', kitchenTimer });
+  for (const text of [
+    'Il a dit « Mets une minuterie de deux minutes ».', '« Mets une minuterie de deux minutes »',
+    'Ne pars pas la minuterie.', 'Lance une minuterie de deux minutes et joue une chanson.',
+    'Combien il reste?', 'Mets deux minutes au four.', 'Mets une minuterie de -2 minutes.'
+  ]) await owner.turn(text, 'text');
+  assert.equal(owner.sent.length, 7);
+  assert.equal((await kitchenTimer.read()).state, 'idle');
+  const english = await owner.turn('Set a kitchen timer for 1 minute and 30 seconds, please.', 'text', { language: 'en' });
+  assert.match(english.reply.text, /1 minute and 30 seconds/);
+  assert.equal((await kitchenTimer.read()).durationSeconds, 90);
+});
+
 test('Famille inference chooses the operation from the current dialogue, in text or voice', async () => {
   let now = 1_000_000;
   const kitchenTimer = makeTimer(() => now);
@@ -125,4 +167,67 @@ test('unsupported model tools and occupied principal do not mutate Core', async 
   assert.match(unavailable.reply.text, /ne peux pas lancer/);
   assert.deepEqual(unavailable.tools.receipts, []);
   assert.equal((await kitchenTimer.read()).state, 'idle');
+});
+
+
+test('private local turns share the Core timer and bind one effect to the browser request', async () => {
+  const service = makeTimer(() => 1_000_000), calls = [];
+  const kitchenTimer = { perform(args, binding) { calls.push([args.action, binding.requestId]); return service.perform(args, binding); } };
+  const target = { model: 'fixture', hostUrl: 'http://127.0.0.1',
+    fetch: async () => ({ ok: true, json: async () => ({ details: { format: 'gguf' }, model_info: { 'general.parameter_count': 100 } }) }) };
+  const personal = harness({ packId: 'personal_operator', backend: 'agentx', kitchenTimer, inferenceTarget: () => target,
+    conversationEnv: { PERSONAL_CONVERSATION_WORK_MODE: 'observe' }, validClientTurnId: id => Boolean(id), response(body) {
+      const reply = timerModel(body);
+      if (reply?.message?.tool_calls?.[0]?.function.arguments.action === 'start') reply.message.tool_calls.push(call('cancel').message.tool_calls[0]);
+      if (body.messages.at(-1).content.includes('TIMER_ALREADY_ATTEMPTED')) return 'One confirmed timer.';
+      return reply;
+    } });
+  const say = (text, turnId) => personal.turn(text, 'text', { turnId });
+  const first = await say('Mets deux minutes', 'start');
+  assert.equal(first.tools.receipts.filter(row => row.tool === name).length, 1);
+  assert.equal(first.tools.receipts[0].outcome, 'started');
+  assert.equal((await service.read()).alertPriority.surface, 'personal');
+  const statusCall = personal.sent.length;
+  assert.equal((await say('Et sur la minuterie de la cuisine?', 'status')).tools.receipts[0].outcome, 'status');
+  assert.match(personal.sent[statusCall].request, /immediately preceding exchange used the kitchen timer/);
+  assert.equal((await say('Si elle tourne encore, annule la minuterie pour moi.', 'cancel')).tools.receipts[0].outcome, 'cancelled');
+  assert.deepEqual(calls, [['start', 'synthetic-session:start'], ['status', 'synthetic-session:status'], ['cancel', 'synthetic-session:cancel']]);
+  assert.equal((await service.read()).state, 'idle');
+  const family = harness({ packId, backend: 'agentx', kitchenTimer: service, response: timerModel });
+  family.session.sessionId = 'synthetic-family';
+  assert.equal((await family.turn('Mets deux minutes', 'text')).tools.receipts[0].outcome, 'started');
+  const replacement = await service.read();
+  await say('Si elle tourne encore, annule la minuterie pour moi.', 'cancel');
+  assert.deepEqual(await service.read(), replacement, 'a retry cannot cancel the replacement timer');
+  const voice = await personal.turn('Si elle tourne encore, annule la minuterie pour moi.', 'voice', { turnId: 'cancel-new' });
+  assert.equal(voice.tools.receipts[0].outcome, 'cancelled');
+  assert.deepEqual(calls.at(-1), ['cancel', 'synthetic-session:cancel-new']);
+  assert.deepEqual((await say('Mets deux minutes')).tools.receipts, []);
+});
+
+for (const pack of ['personal_operator', packId]) test(pack + ' with an unconfirmed or cloud-backed target cannot see or invoke the timer', async () => {
+  for (const target of [
+    { model: 'fixture:cloud', hostUrl: 'http://127.0.0.1', fetch: () => assert.fail('cloud target inspected') },
+    { model: 'alias', hostUrl: 'http://127.0.0.1', fetch: async () => ({ ok: true, json: async () => ({ remote_model: 'remote' }) }) },
+    { model: 'unknown', hostUrl: 'http://127.0.0.1', fetch: async () => { throw Error('offline'); } }
+  ]) {
+    const personal = harness({ packId: pack, backend: 'agentx', validClientTurnId: () => true,
+      inferenceTarget: () => target, kitchenTimer: { perform: () => assert.fail('ungranted timer executed') },
+      response: body => body.messages.at(-1).role === 'tool' ? 'Unavailable.' : call('start', 60) });
+    const reply = await personal.turn('Mets deux minutes', 'text', { turnId: 'denied' });
+    assert.ok(personal.sent.every(body => !body.tools?.some(tool => tool.function.name === name)));
+    assert.ok(!JSON.stringify(personal.sent[0].messages).includes('The family_kitchen_timer tool is available'));
+    assert.ok(!reply.tools.offered?.includes(name));
+    assert.ok(!reply.tools.receipts.some(row => row.status === 'completed'));
+  }
+});
+
+
+test('the native personal engine gets no timer binding or timer schema', async () => {
+  const native = harness({ packId: 'personal_operator', backend: 'openclaw', validClientTurnId: () => true,
+    kitchenTimer: { perform: () => assert.fail('native timer mutation') }, response: 'Synthetic native reply.' });
+  const reply = await native.turn('Mets deux minutes', 'text', { turnId: 'native-turn' });
+  assert.equal(native.sent.length, 1);
+  assert.ok(!native.sent[0].prefix.includes(name));
+  assert.ok(!reply.tools.receipts.length);
 });

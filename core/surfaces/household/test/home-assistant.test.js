@@ -113,7 +113,7 @@ test('a completed native receipt without a streamed page retains Maison on the s
   let stored;
   const run = createConversationExecutor({ env, screenPages, conversations: {
     getTurn: async () => turn,
-    settleTurn: async record => { stored = record; },
+    settleTurn: async record => { stored = record; return stored; },
     recordTurn: async () => assert.fail('Recovery must settle the original turn')
   } });
   assert.deepEqual(await run.reconcile(session), { state: 'completed' });
@@ -122,6 +122,7 @@ test('a completed native receipt without a streamed page retains Maison on the s
   assert.deepEqual(stored.display.map(block => block.body), [PANEL]);
   assert.equal(stored.written.segments.at(-1).blockId, stored.display[0].id);
   assert.equal(stored.toolEvidence.runId, runId);
+  assert.equal(stored.toolEvidence.sessionKey, session.hermesRuntime.sessionKey);
 });
 
 for (const [input, page, wrongPage, optionalHome] of [

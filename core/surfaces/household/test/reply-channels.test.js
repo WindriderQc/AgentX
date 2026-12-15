@@ -30,6 +30,23 @@ test('a show block is displayed and never spoken, even split across deltas', () 
   }
 });
 
+test('a short summary is complete at the opening tag and a cut-off tag stays out of speech', () => {
+  for (const text of ['7', 'OK', 'Oui']) {
+    const said = [], boundaries = [];
+    const channels = createReplyChannels({ onSay: chunk => said.push(chunk), onShowStart: () => boundaries.push(said.join('')) });
+    for (const part of chunks(text + '<show kind="text">', 1)) channels.push(part);
+    assert.deepEqual(boundaries, [text]);
+    channels.push('Écran seulement</show>');
+    assert.equal(channels.end().say, text);
+  }
+  for (const tail of ['<sho', '<show kind="text"', '</sho']) {
+    assert.equal(run(chunks('Deux.' + tail, 1)).say, 'Deux.');
+  }
+  const reading = run(['Voici. <show kind="text">Document</sho'], { readAloud: true });
+  assert.doesNotMatch(reading.streamed, /<|sho/);
+  assert.equal(reading.display[0].body, 'Document');
+});
+
 test('an unclosed block is shown, never spoken', () => {
   const result = run(['Regarde. <show kind="code">npm ci', ' --prefix core']);
   assert.equal(result.say, 'Regarde.');

@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const { FAMILY_ELIGIBLE_TOOLS, familyToolNames, familyToolset, parseArguments } = require('../family-tools');
 
 test('Famille is offered only family-eligible Core tools the instance turned on', () => {
-  assert.deepEqual(FAMILY_ELIGIBLE_TOOLS, ['iss_passes', 'source_catalogue', 'source_read', 'family_cards_read', 'family_inbox_capture', 'get_sound', 'web_search', 'network_devices', 'family_kitchen_timer', 'family_tidy_session', 'artx_read', 'artx_present']);
+  assert.deepEqual(FAMILY_ELIGIBLE_TOOLS, ['iss_passes', 'source_catalogue', 'source_read', 'family_cards_read', 'family_inbox_capture', 'get_sound', 'web_search', 'network_devices', 'family_kitchen_timer', 'family_tidy_session', 'family_plant_show', 'artx_read', 'artx_present']);
   assert.equal(familyToolset({}), null);
   assert.equal(familyToolset({ HOUSEHOLD_FAMILY_TOOLS: 'photo_search, create_todo' }), null);
   assert.deepEqual(familyToolNames({ HOUSEHOLD_FAMILY_TOOLS: ' iss_passes ,create_todo,iss_passes' }), ['iss_passes']);
@@ -115,4 +115,23 @@ test('oversized source lists remain valid JSON with explicit partial coverage an
   assert.equal(data.truncated, true); assert.ok(data.devices.length < 50);
   assert.equal(data.returned, data.devices.length); assert.equal(data.counts.total, 50);
   assert.equal(data.lastScanAt, '2026-01-01T12:00:00Z');
+});
+
+test('tool preferences restrict contextual tools, definitions and their execution', async () => {
+  const { familyToolFields } = require('../family-tools');
+  const env = { HOUSEHOLD_FAMILY_TOOLS: 'iss_passes,web_search' };
+  const fields = familyToolFields(env);
+  assert.equal(fields.find(field => field.key === 'tool_web_search').unavailable, false);
+  assert.equal(fields.find(field => field.key === 'tool_network_devices').unavailable, true);
+  assert.ok(!fields.some(field => field.key.includes('personal_memory')));
+  const deps = { features: Object.fromEntries(fields.map(field => [field.key, false])), navigation: {}, screenRead: {},
+    artxDisplayId: 'fixture-display', toolDeps: { artx: { read: () => ({ status: 'available' }) }, kitchenTimer: {} },
+    callTool: async () => assert.fail('Disabled call reached a tool') };
+  assert.equal(familyToolset(env, deps), null);
+  deps.features.tool_iss_passes = true;
+  const toolset = familyToolset(env, deps);
+  assert.deepEqual(toolset.definitions.map(tool => tool.function.name), ['iss_passes']);
+  for (const name of ['web_search', 'artx_read', 'family_kitchen_timer', 'family_open_view', 'family_read_screen']) {
+    assert.equal((await toolset.execute({ function: { name, arguments: {} } })).receipt.status, 'refused');
+  }
 });

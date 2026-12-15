@@ -124,6 +124,19 @@ class OperationsTests(unittest.TestCase):
         self.assertFalse(self.supervisor.store.config()["jobs"][0]["enabled"])
         self.assertEqual(self.launches, [])
 
+    def test_weekday_edits_accept_a_sunday_weekly_cadence(self):
+        result = self.supervisor.patch("usage", 1, {"schedule": {"type": "weekly", "weekday": 6, "at": "04:00", "timezone": "UTC"}})
+        self.assertEqual(result, {"revision": 2, "jobId": "usage"})
+        self.assertEqual(self.supervisor.store.config()["jobs"][0]["schedule"], {"type": "weekly", "weekday": 6, "at": "04:00", "timezone": "UTC"})
+        self.assertEqual(self.launches, [])
+        for bad in [{"type": "weekly", "at": "04:00", "timezone": "UTC"}, {"type": "weekly", "weekday": True, "at": "04:00"},
+                    {"type": "weekly", "weekday": 7, "at": "04:00"}, {"type": "daily", "weekday": 6, "at": "04:00"},
+                    {"type": "interval", "minutes": 15, "weekday": 6}]:
+            with self.assertRaises(JobError):
+                self.supervisor.patch("usage", 2, {"schedule": bad})
+        self.assertEqual(self.supervisor.store.config()["revision"], 2)
+        self.assertEqual(self.launches, [])
+
     def test_public_status_has_no_executor_paths_or_options(self):
         identity = self.request()
         self.supervisor.start("usage", identity)

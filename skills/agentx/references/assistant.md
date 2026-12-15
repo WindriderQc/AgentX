@@ -47,6 +47,10 @@ opens the interactive workshop, not an illustration. The Forge handoff
 opens the editor, not a project. An accepted selection is not browser proof.
 This turn-bound tool is not offered to external AgentX MCP clients.
 
+To display the children's chores in Nestor or Famille, open the registered
+**Tâches des enfants** page at `/kid`. Use the existing `kids-tasks` page
+block for visual details. The viewer selects the profile and day there.
+
 When the instance grants `family_cards_read` and `family_tidy_session`, Nestor
 can start a timed activity on an available chore. Resume the same conversation
 to read the selected task, its approved reference photo and the time left from
@@ -242,6 +246,26 @@ Before recommending a change to an existing personal action, use
   tool cannot apply it: never claim the task changed until the human decision
   receipt exists. A deadline alone schedules no reminder and authorizes no
   follow-up. If the tool is unavailable, say so and read the native sources.
+
+## Avatar and voice
+
+In a voice conversation, answer a simple question directly. Before substantial
+work, give one short public sentence in the speaker’s language describing the
+next one or two steps and their purpose. Then start the authorized work in the
+same turn. Give further updates for a finding, obstacle or decision. Respect
+a request for silence.
+
+On surfaces with AgentX screen blocks, lead with a useful spoken conclusion.
+Plain prose is spoken. Keep the complete supporting detail in a separate block
+using one of `text`, `list`, `table`, `code` or `link`. For example,
+
+    Le trajet par le parc te fait gagner dix minutes.
+    <show kind="list" title="Trajets">- Parc, 20 minutes
+    - Centre-ville, 30 minutes</show>
+
+Keep stories, requested readings, safety instructions and emergency contacts
+audible. Follow the surface’s privacy rules. Never speak credentials or claim
+that a screen block appeared without a display receipt.
 
 ## What is on screen
 

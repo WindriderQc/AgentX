@@ -165,3 +165,11 @@ test('only the DiskX page lets the module compile WebAssembly, never eval JavaSc
   assert.equal((await request(server).get('/other')).headers['content-security-policy'], base);
   assert.equal((await request(server).get('/api/diskx/diskx.js').expect(200)).headers['content-security-policy'], base);
 });
+
+test('DiskX places short photo and USB links before the scene; Ecosystem has no utility bar', () => {
+  const html = diskx.renderPage({ roots: ROOTS, attributes:{} });
+  const nav = '<nav class="diskx-utility" aria-label="Photos et imports"><a href="/diskx/photos">Photothèque</a><a href="/diskx/phone">Imports USB</a></nav>';
+  assert.ok(html.includes(nav));
+  assert.ok(html.indexOf(nav) < html.indexOf('<diskx-city'));
+  assert.doesNotMatch(diskx.renderPage({roots:ROOTS, attributes:{app:'ecosystem'}}), /class="diskx-utility"/);
+});

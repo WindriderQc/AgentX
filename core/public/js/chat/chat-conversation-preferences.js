@@ -11,5 +11,10 @@ document.addEventListener('DOMContentLoaded', () => {
   const editor = ConversationPreferences.mount({ button, api, endpoint: '/api/conversation-preferences',
     integrations: [{ title: 'Host routing and performance', href: '/nerve-center' }]
   });
-  window.addEventListener('pagehide', () => editor.clear());
+  const toolsButton = document.getElementById('playgroundFamilyTools');
+  const familyTools = toolsButton && ConversationPreferences.mount({
+    button: toolsButton, api, endpoint: '/api/voice-personas/preferences?space=family',
+    title: 'Outils de la conversation Famille', focusGroup: 'tools'
+  });
+  window.addEventListener('pagehide', () => { editor.clear(); familyTools?.clear(); });
 });

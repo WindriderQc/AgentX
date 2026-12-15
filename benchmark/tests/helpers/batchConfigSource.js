@@ -7,7 +7,7 @@ const BENCHMARK_V2 = path.resolve(__dirname, '../../public/js/benchmark-v2');
 
 // batch-config.js keeps the form; batch-config-launch.js holds the preflight
 // display, submit and launch flow it wires. Tests read them as one source.
-const BATCH_CONFIG_MODULES = ['batch-config.js', 'batch-config-launch.js'];
+const BATCH_CONFIG_MODULES = ['batch-config-suite.js', 'batch-config.js', 'batch-config-launch.js'];
 
 function readBatchConfigSource() {
     return BATCH_CONFIG_MODULES

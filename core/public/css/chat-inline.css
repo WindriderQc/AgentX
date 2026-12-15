@@ -75,8 +75,8 @@
 .setup-checklist {
   margin: 12px 16px;
   padding: 16px;
-  background: rgba(238, 176, 255, 0.08);
-  border: 1px solid rgba(238, 176, 255, 0.3);
+  background: rgba(227, 201, 154, 0.08);
+  border: 1px solid rgba(227, 201, 154, 0.3);
   border-radius: 12px;
   backdrop-filter: blur(10px);
   animation: slideDown 0.3s ease;
@@ -115,7 +115,7 @@
   position: sticky;
   top: 0;
   z-index: 10;
-  background: rgba(13, 17, 23, 0.95);
+  background: rgba(19, 20, 14, 0.95);
   backdrop-filter: blur(8px);
   border-bottom: 1px solid var(--panel-border);
   padding: 10px 20px;
@@ -145,7 +145,7 @@
   column-gap: 12px;
   row-gap: 8px;
   padding: 8px 16px;
-  background: rgba(13, 17, 23, 0.95);
+  background: rgba(19, 20, 14, 0.95);
   backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--panel-border);
   min-height: 48px;
@@ -224,7 +224,7 @@
   border-radius: 12px;
   font-size: 0.84rem;
   font-weight: 600;
-  color: var(--muted, #93a0b5);
+  color: var(--muted, #b1aa97);
   background: rgba(255,255,255,0.04);
   border: 1px solid transparent;
   cursor: pointer;
@@ -233,7 +233,7 @@
   white-space: nowrap;
 }
 .header-toggle-btn:hover {
-  color: var(--text, #e0e6f0);
+  color: var(--text, #eeebe2);
   background: rgba(255,255,255,0.08);
 }
 .header-toggle-btn.active,
@@ -314,7 +314,7 @@
   right: 0;
   width: 420px;
   height: 100vh;
-  background: #0d1117;
+  background: #12130f;
   border-left: 1px solid var(--panel-border);
   z-index: 1000;
   transform: translateX(100%);
@@ -781,7 +781,7 @@ body:has(.chat-page-content) .page {
 
 /* ── Agent Selector (collapsible panel) ── */
 .agent-selector {
-  border-bottom: 1px solid var(--border, #2a2a3e);
+  border-bottom: 1px solid var(--border, #33352d);
   background: var(--card-bg, var(--bg-surface));
   overflow: hidden; flex-shrink: 0;
 }
@@ -833,7 +833,7 @@ body:has(.chat-page-content) .page {
 
 /* Richer agent cards in expanded panel */
 .agent-selector-panel .agentx-card {
-  border: 1px solid var(--border, #2a2a3e);
+  border: 1px solid var(--border, #33352d);
   border-radius: 10px; padding: 14px;
   transition: border-color 0.2s, transform 0.15s, box-shadow 0.2s;
   width: 100%; color: inherit; font: inherit; text-align: left;
@@ -869,7 +869,7 @@ body:has(.chat-page-content) .page {
 .ci-inline-field { display: inline-flex; align-items: center; gap: 4px; font-size: 0.88rem; color: var(--muted, #888); }
 .ci-inline-field .ci-status-label { opacity: 0.7; }
 .ci-inline-field .ci-status-value { color: var(--text, #eee); font-weight: 500; }
-.chat-header-bar .ci-status-sep { color: var(--border, #2a2a3e); font-size: 0.84rem; margin: 0 4px; }
+.chat-header-bar .ci-status-sep { color: var(--border, #33352d); font-size: 0.84rem; margin: 0 4px; }
 .chat-header-bar .ci-health-dot {
   display: inline-block; width: 6px; height: 6px; border-radius: 50%;
   background: #888; margin-right: 2px;
@@ -881,7 +881,7 @@ body:has(.chat-page-content) .page {
 /* Quick action select in composer */
 .quick-select {
   font-family: inherit; font-size: 0.8rem; border-radius: 6px;
-  border: 1px solid var(--border, #2a2a3e); background: var(--input-bg, #111122);
+  border: 1px solid var(--border, #33352d); background: var(--input-bg, #1a1b15);
   color: var(--muted, #888); padding: 4px 8px; cursor: pointer;
   max-width: 90px;
 }
@@ -889,7 +889,7 @@ body:has(.chat-page-content) .page {
 
 .header-persona-dropdown {
   font-family: inherit; font-size: 0.8rem; border-radius: 6px;
-  border: 1px solid var(--border, #2a2a3e); background: var(--input-bg, #111122);
+  border: 1px solid var(--border, #33352d); background: var(--input-bg, #1a1b15);
   color: var(--text, #eee); padding: 2px 8px; max-width: 180px;
 }
 #headerDevToggle.active { opacity: 1; color: var(--accent, #7c3aed); }

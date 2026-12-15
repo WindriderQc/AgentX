@@ -490,8 +490,7 @@ another unrelated job remains unchanged. Record actual worker exit and model
 termination separately. Repeat lost-response/restart scenarios with durable
 identities. Keep live manifests, host inventories, raw logs and dated results
 outside Git. Any operator correction of worker source is labelled assisted and
-cannot count as an autonomous result. Live qualification is tracked in
-[issue #681](https://github.com/WindriderQc/AgentX/issues/681).
+cannot count as an autonomous result.
 
 ### Explicit continuation after administrative recovery
 

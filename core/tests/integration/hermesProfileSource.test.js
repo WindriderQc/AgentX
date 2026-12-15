@@ -20,6 +20,7 @@ test('two native profiles share the Runs protocol and keep scoped durable conver
       const runId = 'run_fixture_' + submissions.length;
       runs.set(runId, { run_id: runId, status: 'completed', output: turns.join(' / '),
         runtime: profile === 'beta' ? { model: 'observed-fixture-model', provider: 'fixture' } : {} });
+      if (body.input[0].content === 'interrupt') runs.set(runId, { run_id: runId, status: 'interrupted', output: 'private diagnostic' });
       return res.end(JSON.stringify({ run_id: runId }));
     }
     if (action === 'events') {
@@ -106,6 +107,21 @@ test('two native profiles share the Runs protocol and keep scoped durable conver
     await route.get(api + '/sessions/beta/' + turn.conversationId).set(owner).expect(403);
     const inaccessible = await route.get(api + '/sessions').set('x-fixture-session', 'other').expect(200);
     expect(inaccessible.body.sessions).toEqual([]);
+
+    // A terminal failure is archived once and never blocks a subsequent turn.
+    const interrupted = { ...turn, turnId: 'http-three', text: 'interrupt' };
+    const count = submissions.length;
+    for (let i = 0; i < 2; ++i) {
+      const refusal = await route.post(api + '/turns').set(owner).send(interrupted).expect(409);
+      expect(refusal.body.terminal).toBe(true);
+    }
+    expect(submissions.length).toBe(count + 1);
+    const failed = await route.get(historyPath).set(owner).expect(200);
+    expect(failed.body.turns.at(-1)).toMatchObject({ outcome: 'interrupted', reply: '' });
+    expect(failed.text).not.toContain('private diagnostic');
+    await route.post(api + '/turns').set(owner).send({ ...turn, turnId: 'http-four', text: 'continue' }).expect(200);
+    await route.post(api + '/turns').set(owner).send(interrupted).expect(409);
+    expect(submissions.length).toBe(count + 2);
   } finally {
     await new Promise(resolve => { server.close(resolve); server.closeAllConnections(); });
     await Conversation.deleteMany({ surface: { $in: [surface, 'playground-hermes'] } });

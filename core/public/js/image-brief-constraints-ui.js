@@ -24,7 +24,7 @@ globalThis.AgentXImageConstraints = { mount({ getContext, onChange = () => {} })
     for (const input of $('image-constraint-list').querySelectorAll('textarea')) input.disabled = context.locked;
     const briefCounter = $('image-brief-counter'), format = value => new Intl.NumberFormat('en-US').format(value);
     try {
-      const prompt = context.prompt || '', value = getValue(), suffix = contract.block(value);
+      const prompt = context.prompt || '', value = getValue(), suffix = contract.renderBlock(value);
       const render = context.textPolicy ? globalThis.ImageTextPolicy.inspect(prompt, value, context.textPolicy) : null;
       const length = render ? render.renderUnits : contract.visual(prompt, value).length + (suffix ? suffix.length + 2 : 0);
       if (briefCounter) {

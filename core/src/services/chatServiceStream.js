@@ -8,7 +8,8 @@
 
 const { getOrCreateProfile } = require('../helpers/userHelpers');
 const { buildOllamaPayload, buildOllamaStats, ollamaPhaseTimings } = require('../helpers/ollamaResponseHandler');
-const { sanitizeOptions, resolveTarget } = require('../helpers/ollamaUtils');
+const { resolveTarget } = require('../helpers/ollamaUtils');
+const { chatSamplingOptions } = require('./chat/chatSamplingOptions');
 const { recordInference } = require('./modelRouter');
 const { nativeChatStats } = require('./chat/nativeChatStats');
 const { prepareInferenceRuntime } = require('./inferenceRuntimePolicy');
@@ -18,6 +19,7 @@ const { executeAdmittedOllamaStream } = require('./routing/inferenceStreamExecut
 const { createOllamaStreamTerminalValidator } = require('./routing/inferenceAttemptExecutor');
 
 // Extracted modules
+const { voicePrompt, createPlaygroundVoice } = require('./chat/playgroundVoice');
 const { getActivePrompt, buildSystemPrompt } = require('./chat/chatPromptHelpers');
 const {
     hasQualifiedThinkingCapability
@@ -87,6 +89,7 @@ const handleChatRequestStream = async ({
     onWebSearchDone,
     onRoute,
     onToken,
+    onSpeech,
     onThinking,
     onComplete,
     onError
@@ -179,6 +182,7 @@ const handleChatRequestStream = async ({
         }
 
         const effectiveSystemPrompt = buildSystemPrompt(activePrompt.systemPrompt, userProfile, ragContext);
+        const systemForTurn = voicePrompt(effectiveSystemPrompt, conversationFeatures);
 
         // Explicit caller turns always win; an id-based continuation without
         // them rehydrates the stored transcript so earlier turns reach the model.
@@ -188,7 +192,7 @@ const handleChatRequestStream = async ({
         });
         const currentAttachments = await require('./chat/playgroundAttachments').references({ attachmentIds, conversationId, userId });
         let formattedMessages = [
-            ...(effectiveSystemPrompt ? [{ role: 'system', content: effectiveSystemPrompt }] : []),
+            ...(systemForTurn ? [{ role: 'system', content: systemForTurn }] : []),
             ...contextMessages,
             { role: 'user', content: message.trim(), ...(currentAttachments.length ? { attachments: currentAttachments } : {}) }
         ];
@@ -207,10 +211,10 @@ const handleChatRequestStream = async ({
 
         const runtime = await prepareInferenceRuntime({
             model: effectiveModel, host: resolvedHost, messages: formattedMessages,
-            options: sanitizeOptions(options) || {}, think, thinkingMode,
+            options: await chatSamplingOptions(options, resolvedHost, effectiveModel, abortSignal), think, thinkingMode,
             taskType: taskType || routingInfo?.taskType || null,
             callerDetail: effectiveCallerDetail,
-            laneName: 'interactive', rawResponseRequested: false, stream: true,
+            laneName: 'interactive', rawResponseRequested: false, stream: true, signal: abortSignal,
         }, 'chat');
         const streamSanitized = {
             ...runtime.options,
@@ -267,6 +271,7 @@ const handleChatRequestStream = async ({
             });
         }
 
+        const voice = createPlaygroundVoice({ conversationFeatures, message, onToken, onSpeech, abortSignal });
         // Parse NDJSON stream
         let fullContent = '';
         let thinkingContent = '';
@@ -293,7 +298,7 @@ const handleChatRequestStream = async ({
 
             if (data.message?.content) {
                 fullContent += data.message.content;
-                if (!abortSignal?.aborted) onToken(data.message.content);
+                if (!abortSignal?.aborted) (voice ? voice.push : onToken)(data.message.content);
             }
 
             if (observed.terminal) {
@@ -334,6 +339,8 @@ const handleChatRequestStream = async ({
         // response must never overwrite it or count as a delivered answer.
         if (abortSignal?.aborted) return;
 
+        const presentation = voice?.end(fullContent);
+        if (presentation) fullContent = presentation.response;
         const phaseTimings = ollamaPhaseTimings(completion);
         stats = nativeChatStats(stats, {
             promptEvalDuration: completion.prompt_eval_duration,
@@ -395,7 +402,7 @@ const handleChatRequestStream = async ({
                 userId, conversationId, clientTurnId, attachmentIds, model: effectiveModel,
                 effectiveSystemPrompt, message, assistantContent: fullContent,
                 activePrompt,
-                metadata: { thinking: thinkingContent || null, options, webSearchResults, routingInfo: routingPayload, ragStatus },
+                metadata: { thinking: thinkingContent || null, thinkingPolicy, options, webSearchResults, routingInfo: routingPayload, ragStatus },
                 stats, ragUsed, useRag, ragSources
             });
             conversation = saved.conversation;
@@ -405,6 +412,7 @@ const handleChatRequestStream = async ({
         if (!abortSignal?.aborted) {
             onComplete({
                 response: fullContent,
+                ...(presentation && { speech: presentation.speech }),
                 conversationId: conversation?._id || null,
                 messageId: assistantMessageId,
                 model: effectiveModel,
@@ -418,6 +426,7 @@ const handleChatRequestStream = async ({
                 },
                 numCtx: streamSanitized.num_ctx || null,
                 inferenceContract,
+                thinkingPolicy,
                 stats: stats || null,
                 ragUsed, ragSources, ragStatus,
                 webSearchResults: webSearchResults.length > 0 ? webSearchResults : undefined,

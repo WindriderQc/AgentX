@@ -41,6 +41,7 @@ jest.mock('../../models/PromptConfig', () => ({
     find: jest.fn()
 }));
 
+jest.mock('../../src/services/modelGenerationControls', () => ({ getModelGenerationControls: jest.fn(async () => ({ thinkingLevels: ['low'] })) }));
 jest.mock('../../src/helpers/userHelpers');
 jest.mock('../../src/helpers/ollamaResponseHandler');
 jest.mock('../../src/helpers/ollamaUtils');
@@ -188,6 +189,19 @@ describe('chatService', () => {
             } finally { image.restore(); }
         });
 
+        it.each([
+            ['Explanation please', 'Summary.'],
+            ['Read everything.', 'Summary.\nThe details.']
+        ])('keeps screen details out of ordinary speech and honors a full reading (%s)', async (message, speech) => {
+            extractResponse.mockReturnValueOnce({ content: 'Summary.<show kind="text">The details.</show>',
+                thinking: null, warning: null, stats: mockStats });
+            const result = await handleChatRequest({ userId: 'user123', model: 'fixture', message,
+                conversationFeatures: { playgroundVoice: 'en' } });
+            expect(result).toMatchObject({ response: 'Summary.\nThe details.', speech });
+            expect(buildOllamaPayload.mock.calls[0][0].messages[0].content)
+                .toContain(require('../../src/services/voice/presentation').VOICE_PRESENTATION_INSTRUCTION);
+        });
+
         it('should handle a basic chat request from a user', async () => {
             const request = {
                 userId: 'user123',
@@ -208,6 +222,14 @@ describe('chatService', () => {
             expect(mockFetch).toHaveBeenCalled();
             expect(calculateMessageCost).toHaveBeenCalled();
             expect(Conversation).toHaveBeenCalled(); // New conversation created
+        });
+
+        it('returns and saves the thinking setting sent for this turn', async () => {
+            const result = await handleChatRequest({ userId: 'user123', model: 'fixture', message: 'Review.', thinkingMode: 'low' });
+            expect(buildOllamaPayload.mock.calls[0][0].think).toBe('low');
+            expect(result.thinkingPolicy).toMatchObject({ think: 'low', source: 'explicit' });
+            const conversation = Conversation.mock.results.at(-1).value;
+            expect(conversation.messages.at(-1).metadata.thinkingPolicy).toEqual(result.thinkingPolicy);
         });
 
         it('honors disabled profile, history and RAG while retaining the saved transcript', async () => {
@@ -316,7 +338,7 @@ describe('chatService', () => {
                 pinnedModels: [{
                     model: 'ax/gemma4:31b-it-qat',
                     keepAlive: -1,
-                    contextSize: 49152,
+                    contextSize: 49152, draftNumPredict: 3,
                     autoRestore: true
                 }]
             });
@@ -330,7 +352,7 @@ describe('chatService', () => {
 
             expect(buildOllamaPayload).toHaveBeenCalledWith(expect.objectContaining({
                 model: 'ax/gemma4:31b-it-qat',
-                options: expect.objectContaining({ num_ctx: 49152, keep_alive: -1 })
+                options: expect.objectContaining({ num_ctx: 49152, keep_alive: -1, draft_num_predict: 3 })
             }));
             expect(result.numCtx).toBe(49152);
             expect(result.stats.meta.numCtx).toBe(49152);

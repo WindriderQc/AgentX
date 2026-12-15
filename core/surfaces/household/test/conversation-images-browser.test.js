@@ -2,7 +2,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 class Element {
-  constructor(tag) { this.tagName = tag; this.children = []; this.dataset = {}; this.listeners = {}; this.textContent = ''; this.isConnected = true; }
+  constructor(tag) { this.tagName = tag; this.children = []; this.dataset = {}; this.listeners = {}; this.textContent = ''; this.isConnected = true;
+    this.style = new Map(); this.style.setProperty = this.style.set.bind(this.style); }
   append(...children) { for (const child of children) { child.parent = this; this.children.push(child); } }
   prepend(child) { child.parent = this; this.children.unshift(child); }
   replaceChildren(...children) { this.children = []; this.append(...children); }
@@ -48,6 +49,59 @@ test('a preparing drawing becomes an image only after verified completion; all p
   const personal = create(block({ ...pending, statusUrl: pending.statusUrl.replace('/family/', '/private/') }), { space: 'personal', fetcher: async () => new Promise(() => {}) });
   assert.equal(personal.find('a').href, '/images?operation=' + id);
   personal._dispose();
+});
+
+test('Nestor opens an empty frame, paints only real previews in order, and keeps the last until the PNG loads', async () => {
+  const statusUrl = pending.statusUrl.replace('/family/', '/private/');
+  const operation = { ...pending, state: 'queued', statusUrl, dimensions: { width: 576, height: 768 } };
+  const final = { ...operation, ...ready, statusUrl, artifact: { ...ready.artifact, url: statusUrl + '/image' } };
+  let stream, release;
+  const receipt = new Promise(resolve => { release = resolve; });
+  class EventStream {
+    constructor(url) { this.url = url; this.listeners = {}; stream = this; }
+    addEventListener(name, callback) { this.listeners[name] = callback; }
+    preview(step, jpeg) { this.listeners.preview({ data: JSON.stringify({ step, jpeg }) }); }
+    close() { this.closed = true; }
+  }
+  const images = [], paints = [], createElement = global.document.createElement;
+  global.document.createElement = tag => {
+    const element = createElement(tag);
+    if (tag === 'canvas') element.getContext = () => ({ drawImage: image => paints.push(image.src) });
+    if (tag === 'img') { element.naturalWidth = 32; element.naturalHeight = 24; images.push(element); }
+    return element;
+  };
+  const holder = create(block(operation), { EventStream, fetcher: () => receipt });
+  const stage = holder.children.find(child => child.className === 'conversation-drawing-frame');
+  const canvas = stage.find('canvas');
+  try {
+    assert.equal(stage.hidden, false);
+    assert.equal(holder.style.get('--drawing-ratio'), 0.75);
+    assert.equal(canvas.hidden, true);
+    assert.equal(stream.url, statusUrl + '/previews');
+    assert.equal(holder.find('img'), undefined);
+    stream.preview(1, 'AQ==');
+    images[0].listeners.load();
+    stream.preview(2, 'Ag==');
+    images[1].listeners.load();
+    stream.preview(1, 'Aw==');
+    assert.deepEqual(paints, ['data:image/jpeg;base64,AQ==', 'data:image/jpeg;base64,Ag==']);
+    assert.equal(canvas.hidden, false);
+    assert.equal(holder._presentationState(), 'loading');
+    release(response(final));
+    await until(() => holder.find('img'));
+    assert.equal(stream.closed, true);
+    assert.equal(holder.find('img').src, final.artifact.url);
+    assert.equal(stage.hidden, false);
+    assert.equal(holder.find('img').hidden, true);
+    holder.find('img').listeners.load();
+    assert.equal(stage.hidden, true);
+    assert.equal(holder._presentationState(), 'visible');
+    assert.match(holder.text(), /Your image is ready/);
+  } finally {
+    global.document.createElement = createElement;
+    release(response(final));
+    holder._dispose();
+  }
 });
 test('completed without restoration, a forged artifact URL, or an unrelated operation never display an image', async () => {
   for (const operation of [{ ...ready, runtimeRestored: false }, { ...ready, artifact: { ...ready.artifact, url: 'https://external.test/private.png' } },

@@ -93,6 +93,30 @@ describe('POST /api/chat/stream - Streaming SSE Endpoint', () => {
             expect(chatService.handleChatRequestStream).toHaveBeenCalledWith(expect.objectContaining({ useRag: expected }));
         });
 
+        it('keeps the Playground spoken projection separate in SSE and JSON responses', async () => {
+            const input = { model: 'fixture', message: 'Explain', channel: 'voice', voiceLanguage: 'en' };
+            const result = { response: 'Summary.\nDetails.', speech: 'Summary.' };
+            chatService.handleChatRequestStream = jest.fn(async ({ onToken, onSpeech, onComplete }) => {
+                onSpeech({ content: result.speech });
+                onSpeech({ end: true });
+                onToken(result.response);
+                onComplete(result);
+            });
+            const stream = await request(app).post('/api/chat/stream').send(input).expect(200);
+            expect(chatService.handleChatRequestStream.mock.calls[0][0].conversationFeatures.playgroundVoice).toBe('en');
+            const events = [];
+            createSSEParser({ onAny: (kind, data) => events.push([kind, data]) }).processEvents(stream.text);
+            expect(events.filter(([kind]) => kind === 'speech')).toEqual([
+                ['speech', { content: result.speech }], ['speech', { end: true }]
+            ]);
+            expect(events).toContainEqual(['token', { content: result.response }]);
+            expect(events.at(-1)).toEqual(['done', expect.objectContaining(result)]);
+            chatService.handleChatRequest = jest.fn(async () => result);
+            const json = await request(app).post('/api/chat').send(input).expect(200);
+            expect(chatService.handleChatRequest.mock.calls[0][0].conversationFeatures.playgroundVoice).toBe('en');
+            expect(json.body.data).toMatchObject(result);
+        });
+
         it('should return SSE headers', async () => {
             chatService.handleChatRequestStream = jest.fn(async ({ onComplete }) => {
                 onComplete({ response: 'Test', conversationId: 'conv123' });

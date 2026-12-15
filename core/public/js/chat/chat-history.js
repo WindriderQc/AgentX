@@ -143,7 +143,7 @@ async function openHermesHistory(item, elements, state) {
     elements.chatWindow.replaceChildren();
     for (const turn of turns) {
       helpers.appendMessage({ role: 'user', id: turn.turnId, content: turn.text });
-      helpers.appendMessage({ role: 'assistant', content: turn.reply, routingInfo: { model: turn.model } });
+      helpers.appendMessage({ role: 'assistant', content: turn.outcome === 'completed' ? turn.reply : 'Turn ended without a confirmed reply.', routingInfo: { model: turn.model } });
     }
     const destination = document.getElementById('benchRoute');
     if (destination && destination.value !== model) {

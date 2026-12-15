@@ -2,8 +2,9 @@
  * Qdrant Vector Store — production vector store adapter.
  */
 
+const { mongoPublications, predecessorFilter, conflict } = require('./documentPublications');
 const VectorStoreAdapter = require('./VectorStoreAdapter');
-const { distinctSources, sortDocuments } = require('./documentListing');
+const { listDocuments } = require('./documentPages');
 const fetchWithTimeout = require('../../utils/fetchWithTimeout');
 const wellFormedJson = require('./wellFormedJson');
 const {
@@ -33,6 +34,7 @@ const TEXT_INDEX_SCHEMA = Object.freeze({ type: 'text', tokenizer: 'word', min_t
 const PAYLOAD_INDEXES = Object.freeze({
   documentId: 'keyword',
   revision: 'keyword',
+  staged: 'bool',
   chunkIndex: 'integer',
   source: 'keyword',
   tags: 'keyword',
@@ -59,7 +61,9 @@ class QdrantVectorStore extends VectorStoreAdapter {
       config.qdrantUrl || process.env.QDRANT_URL || 'http://localhost:6333'
     );
     this.collectionName = config.collectionName || process.env.QDRANT_COLLECTION || 'agentx_embeddings';
+    this.publications = config.publications || mongoPublications(this.collectionName);
     this.vectorDimension = Number(config.vectorDimension || process.env.EMBEDDING_DIMENSION) || 0;
+    this.documentPage = null;
     this._collectionVerified = false;
     this._textIndexReady = false;
   }
@@ -143,6 +147,7 @@ class QdrantVectorStore extends VectorStoreAdapter {
   }
 
   _forgetCollection() {
+    this.documentPage = null;
     this._collectionVerified = false;
     this._textIndexReady = false;
   }
@@ -186,15 +191,24 @@ class QdrantVectorStore extends VectorStoreAdapter {
   async upsertDocument(documentId, metadata, chunks, options = {}) {
     if (!chunks.length) return { documentId, chunkCount: 0, status: 'empty' };
 
-    const vectorSize = chunks[0].embedding.length;
-    await this._ensureCollection(vectorSize);
+    return this.publications.run(documentId, async renew => {
+      await this._ensureCollection(chunks[0].embedding.length);
+      const previous = new Set();
+      for await (const points of this._scrollPages({
+        filter: { must: [{ key: 'documentId', match: { value: documentId } }] },
+        withPayload: { include: ['revision'] }, pageSize: METADATA_PAGE_SIZE
+      })) {
+        for (const point of points) previous.add(point.payload?.revision ?? null);
+      }
+      if (Object.hasOwn(options, 'expectedRevision') && !previous.has(options.expectedRevision)
+          && (previous.size || options.expectedRevision !== null)) throw conflict();
+      if (options.initialReplacementRevision && previous.size) throw conflict();
+      return this._writeRevision(documentId, metadata, chunks, options, previous, renew);
+    });
+  }
 
+  async _writeRevision(documentId, metadata, chunks, options, previous, renew) {
     const docFilter = { key: 'documentId', match: { value: documentId } };
-    let existed = false;
-    for await (const points of this._scrollPages({
-      filter: { must: [docFilter] }, limit: 1, withPayload: false
-    })) existed = points.length > 0;
-
     // Each write is a new revision with its own point IDs, so the previous
     // revision stays whole until the new one is completely stored.
     const revision = options.initialReplacementRevision || crypto.randomUUID();
@@ -207,7 +221,8 @@ class QdrantVectorStore extends VectorStoreAdapter {
         chunkIndex: chunk.chunkIndex,
         ...metadata,
         ...(chunk.headingPath ? { headingPath: chunk.headingPath } : {}),
-        revision,
+        ...(chunk.chunkIndex === 0 && typeof options.originalText === 'string' ? { originalText: options.originalText } : {}),
+        staged: true, revision,
         chunkCount: chunks.length
       }
     }));
@@ -216,6 +231,7 @@ class QdrantVectorStore extends VectorStoreAdapter {
     const batchSize = 100;
     try {
       for (let i = 0; i < points.length; i += batchSize) {
+        if (i) await renew();
         const batch = points.slice(i, i + batchSize);
         const res = await fetchWithTimeout(`${this.qdrantUrl}/collections/${this.collectionName}/points?wait=true`, {
           method: 'PUT',
@@ -229,6 +245,7 @@ class QdrantVectorStore extends VectorStoreAdapter {
           throw new Error(`Qdrant upsert failed: ${res.status} ${text}`);
         }
       }
+      await renew();
     } catch (err) {
       // The previous revision is untouched; drop the partial new one.
       await this._deleteByFilter({ must: [docFilter, revisionFilter] }).catch(cleanupErr => {
@@ -237,16 +254,32 @@ class QdrantVectorStore extends VectorStoreAdapter {
       throw err;
     }
 
-    // Remove every other revision, including legacy points without one. If
-    // this fails the document keeps mixed revisions, which getDocument
-    // reports, so the error propagates and the next ingest rewrites it.
-    await this._deleteByFilter({ must: [docFilter], must_not: [revisionFilter] });
+    // Mark the whole staged revision readable only after every batch and
+    // the final ownership CAS. Resolve a lost acknowledgement by its id.
+    const filter = { must: [docFilter, revisionFilter] };
+    try {
+      await this._setRevisionVisibility(filter, false);
+    } catch (err) {
+      let published = 0;
+      for await (const batch of this._scrollPages({ filter, withPayload: false })) published += batch.length;
+      if (published !== chunks.length) throw err;
+    }
+    for (const old of previous) {
+      await renew();
+      const predecessor = predecessorFilter(documentId, old);
+      await this._setRevisionVisibility(predecessor, true);
+      await this._deleteByFilter(predecessor);
+    }
 
-    return {
-      documentId,
-      chunkCount: chunks.length,
-      status: existed ? 'updated' : 'created'
-    };
+    return { documentId, chunkCount: chunks.length, status: previous.size ? 'updated' : 'created' };
+  }
+
+  async _setRevisionVisibility(filter, staged) {
+    const response = await fetchWithTimeout(`${this.qdrantUrl}/collections/${this.collectionName}/points/payload?wait=true`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: wellFormedJson({ filter, payload: { staged } })
+    }, QDRANT_TIMEOUT, this._outboundContext(SERVICE_OUTBOUND_OPERATION_IDS.QDRANT_POINTS_PAYLOAD));
+    if (!response.ok) throw new Error(`Qdrant revision visibility failed: ${response.status}`);
   }
 
   async searchSimilar(queryEmbedding, options = {}) {
@@ -254,7 +287,7 @@ class QdrantVectorStore extends VectorStoreAdapter {
     const minScore = options.minScore !== undefined ? options.minScore : 0.0;
     const filters = options.filters || {};
     const must = this._buildMustFilters(filters);
-    const mustNot = currentFactExclusion(options);
+    const mustNot = [...currentFactExclusion(options), { key: 'staged', match: { value: true } }];
 
     const body = {
       vector: queryEmbedding,
@@ -280,7 +313,7 @@ class QdrantVectorStore extends VectorStoreAdapter {
     }
 
     const data = await res.json();
-    return (data.result || []).map(hit => ({
+    return (data.result || []).filter(hit => !hit.payload?.staged).map(hit => ({
       text: hit.payload.text,
       score: hit.score,
       metadata: hit.payload
@@ -329,47 +362,7 @@ class QdrantVectorStore extends VectorStoreAdapter {
   }
 
   async listDocuments(filters = {}, pagination = {}) {
-    const must = this._buildMustFilters(filters);
-    const docMap = new Map();
-    for await (const points of this._scrollPages({
-      filter: must.length ? { must } : undefined,
-      withPayload: { include: DOCUMENT_METADATA_FIELDS },
-      pageSize: METADATA_PAGE_SIZE
-    })) {
-      for (const pt of points) {
-        const docId = pt.payload.documentId;
-        if (!docMap.has(docId)) {
-          docMap.set(docId, {
-            documentId: docId,
-            source: pt.payload.source,
-            tags: pt.payload.tags,
-            ...memoryFactProjection(pt.payload),
-            ...memoryValidityProjection(pt.payload),
-            ...(pt.payload.scope ? { scope: pt.payload.scope, sensitivity: pt.payload.sensitivity } : {}),
-            ...(pt.payload.sourceIdentity ? { sourceIdentity: pt.payload.sourceIdentity } : {}),
-            ...(pt.payload.sourceIdentityKind ? { sourceIdentityKind: pt.payload.sourceIdentityKind } : {}),
-            ...(pt.payload.contentHash ? { contentHash: pt.payload.contentHash } : {}),
-            ...(pt.payload.identityVersion ? { identityVersion: pt.payload.identityVersion } : {}),
-            ...(pt.payload.format ? { format: pt.payload.format } : {}),
-            ...(pt.payload.title ? { title: pt.payload.title } : {}),
-            ...(pt.payload.chunkSize != null ? { chunkSize: pt.payload.chunkSize } : {}),
-            ...(pt.payload.chunkOverlap != null ? { chunkOverlap: pt.payload.chunkOverlap } : {}),
-            chunkCount: 0
-          });
-        }
-        docMap.get(docId).chunkCount++;
-      }
-    }
-
-    // Point order follows revision-derived IDs, so a re-ingested document would
-    // move between pages; a stable key keeps offsets from skipping documents.
-    const allDocs = sortDocuments(Array.from(docMap.values()));
-    const total = allDocs.length;
-    const offset = pagination.offset || 0;
-    const limit = pagination.limit || total;
-    const paged = allDocs.slice(offset, offset + limit);
-
-    return { documents: paged, total, sources: distinctSources(allDocs) };
+    return listDocuments(this, filters, pagination, DOCUMENT_METADATA_FIELDS);
   }
 
   async getDocumentChunks(documentId) {
@@ -412,17 +405,26 @@ class QdrantVectorStore extends VectorStoreAdapter {
     return candidates;
   }
 
-  async deleteDocument(documentId) {
-    return this._deleteByDocumentId(documentId);
+  async deleteDocument(documentId, condition) {
+    return this.publications.run(documentId, async renew => {
+      if (!condition) return this._deleteByDocumentId(documentId);
+      const current = await this.getDocument(documentId);
+      if (!current || current.mixedRevision || current.source !== condition.source
+          || (current.revision ?? null) !== condition.expectedRevision) return false;
+      await renew();
+      const filter = predecessorFilter(documentId, current.revision);
+      filter.must.push({ key: 'source', match: { value: current.source } });
+      return this._deleteByFilter(filter);
+    });
   }
 
   async deleteReplacementDocument(documentId, receipt) {
-    return this._deleteByFilter({ must: [
+    return this.publications.run(documentId, () => this._deleteByFilter({ must: [
       { key: 'documentId', match: { value: documentId } },
       { key: 'revision', match: { value: receipt.revision } },
       { key: 'replacementWrite.key', match: { value: receipt.key } },
       { key: 'replacementWrite.fingerprint', match: { value: receipt.fingerprint } }
-    ] });
+    ] }));
   }
 
   async _deleteByDocumentId(documentId) {
@@ -447,6 +449,7 @@ class QdrantVectorStore extends VectorStoreAdapter {
   // Share pagination/error handling while letting callers retain only their
   // result (document metadata, distinct IDs or passages), never the full corpus.
   async *_scrollPages({ filter, limit, withPayload, pageSize = 100, missingCollectionIsEmpty = true }) {
+    filter = { ...filter, must_not: [...(filter?.must_not || []), { key: 'staged', match: { value: true } }] };
     let remaining = limit || Infinity;
     let offset = null;
 
@@ -511,11 +514,13 @@ class QdrantVectorStore extends VectorStoreAdapter {
 
     // Lightweight scroll — only fetch documentId payload, no vectors
     const documentIds = new Set();
+    let chunkCount = 0;
     for await (const points of this._scrollPages({
       withPayload: { include: ['documentId'] },
       pageSize: METADATA_PAGE_SIZE,
       missingCollectionIsEmpty: false
     })) {
+      chunkCount += points.length;
       for (const point of points) {
         if (point?.payload?.documentId) documentIds.add(point.payload.documentId);
       }
@@ -523,7 +528,7 @@ class QdrantVectorStore extends VectorStoreAdapter {
 
     return {
       documentCount: documentIds.size,
-      chunkCount: info.points_count || 0,
+      chunkCount,
       vectorDimension: info.config?.params?.vectors?.size || 0,
       status: info.status
     };
@@ -601,14 +606,15 @@ class QdrantVectorStore extends VectorStoreAdapter {
    * Returns the raw point (with `id` and `payload`) or null if absent.
    * Internal helper — used by {get,set}DocumentOriginalText.
    */
-  async _findChunkZeroPoint(documentId, withPayload = { include: ['originalText'] }) {
+  async _findChunkZeroPoint(documentId, withPayload = { include: ['originalText'] }, revision) {
     for await (const points of this._scrollPages({
       limit: 1,
       withPayload,
       filter: {
         must: [
           { key: 'documentId', match: { value: documentId } },
-          { key: 'chunkIndex', match: { value: 0 } }
+          { key: 'chunkIndex', match: { value: 0 } },
+          ...(revision ? [{ key: 'revision', match: { value: revision } }] : [])
         ]
       }
     })) return points[0];
@@ -621,8 +627,8 @@ class QdrantVectorStore extends VectorStoreAdapter {
     return point.payload?.originalText ?? null;
   }
 
-  async setDocumentOriginalText(documentId, text) {
-    const point = await this._findChunkZeroPoint(documentId, false);
+  async setDocumentOriginalText(documentId, text, revision) {
+    const point = await this._findChunkZeroPoint(documentId, false, revision);
     if (!point) {
       throw new Error(`cannot set originalText: no chunk-0 for ${documentId}`);
     }

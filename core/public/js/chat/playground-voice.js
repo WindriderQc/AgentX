@@ -25,7 +25,7 @@
     if (!shared?.Conversation || !speech || !settings || !env.AgentXSpeechLadder || !env.AgentXVoiceTransport) throw new Error('Voice is unavailable on this page.');
     let startEpoch = 0, personas = null, pending = null, latestTimings = {}, playbackMetrics = {};
     const prefs = () => settings.read(SCOPE);
-    const selection = () => { const p = prefs(); return { language: p.language, wakeWord: false, interruption: p.interruption === true }; };
+    const selection = () => { const p = prefs(); return { language: p.language, wakeWord: false, interruption: p.interruption }; };
 
     async function loadPersonas() {
       if (personas) return personas;
@@ -56,15 +56,19 @@
       transcribeEarly: transport.transcribe,
       // The chat renders the user and assistant turns itself.
       message() {},
-      async turn(_session, text, signal, onDelta, { turnId } = {}) {
+      async turn(_session, text, signal, onDelta, { turnId, onSayEnd } = {}) {
         const { language, voice, interruption, capture } = prefs();
         const requestedVoice = { voiceLanguage: language, voiceChoice: voice || 'Persona default',
           interruption, ...capture };
-        const current = pending = Promise.resolve().then(() => sendTurn(text, { signal, onDelta, turnId, requestedVoice }));
+        const current = pending = Promise.resolve().then(() => sendTurn(text, { signal, onDelta, onSayEnd, turnId, requestedVoice }));
         try { return await current; } finally { if (pending === current) pending = null; }
       },
       // Speaking over the reply stops the stream; the chat records it as stopped.
-      async interrupt() { stopTurn(); await pending?.catch(() => {}); return { stopped: true }; },
+      async interrupt() {
+        const spokenRequest = pending;
+        if (spokenRequest) { stopTurn(); await spokenRequest.catch(() => {}); }
+        return { stopped: true };
+      },
       async synthesize(reply, signal) {
         const p = prefs(), language = speech.normalizeSpeechLanguage(reply.language) || 'fr';
         const choices = speechChoices({ personas: await loadPersonas(), personaId: personaId(), language, voice: p.selections?.[language] || (language === p.language ? p.voice : '') }, env.PersonaPresentation);
@@ -104,7 +108,7 @@
     speaking: 'Speaking', recovering: 'Recovering…'
   };
 
-  function mount({ button, flowButton, status, sendTurn, stopTurn, personaId, onError = () => {} }) {
+  function mount({ button, flowButton, interruption, status, sendTurn, stopTurn, personaId, onError = () => {} }) {
     if (!button || !root.AgentXVoice?.Conversation || !root.isSecureContext) return null;
     let workshop = null, controller, workshopEpoch = 0;
     const render = (phase, detail) => {
@@ -113,7 +117,13 @@
       button.setAttribute('aria-pressed', String(!resting));
       button.querySelector('span').textContent = LABELS[phase] || 'Voice';
       button.title = resting ? 'Talk with the selected model and persona' : 'Pause voice (the chat keeps every turn)';
-      if (status) status.textContent = phase === 'error' ? detail || 'Voice unavailable' : detail || '';
+      let hint = detail || '';
+      if (phase === 'speaking' && !hint) {
+        const loop = controller?.conversation;
+        if (loop?.selection?.interruption === false) hint = 'Spoken Stop is off. Enable “Interrompre en parlant” below the microphone, or press Speaking to pause.';
+        else if (loop?.audio?.canInterrupt === false) hint = 'This microphone has no confirmed echo cancellation. Press Speaking to pause.';
+      }
+      if (status) status.textContent = hint || (phase === 'error' ? 'Voice unavailable' : '');
       if (phase === 'error' && detail) onError(detail);
       // The page's pipeline strip follows the same phases as the workshop.
       root.document.dispatchEvent(new root.CustomEvent('agentx:playground-voice', { detail: { phase, measurements: controller?.measurements() || {} } }));
@@ -121,6 +131,13 @@
     };
     try { controller = create({ sendTurn, stopTurn, personaId, changed: render }); }
     catch { return null; }
+    if (interruption) {
+      root.AgentXVoiceSettings.bindInterruption(interruption, enabled => {
+        controller.conversation.setInterruption(enabled);
+        if (controller.conversation.state === 'speaking') render('speaking');
+      }, error => { if (status) status.textContent = error.message; });
+      interruption.parentElement.hidden = false;
+    }
     async function showFlow() {
       if (workshop?.dialog?.open || !root.AgentXVoiceWorkshop) return;
       const attempt = ++workshopEpoch, personas = await controller.personas();

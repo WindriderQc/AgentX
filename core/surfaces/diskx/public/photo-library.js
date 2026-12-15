@@ -13,7 +13,7 @@
     const p = new URL(location.href).searchParams;
     return { filter: filters.includes(p.get('filter')) ? p.get('filter') : 'all', search: (p.get('search') || '').slice(0, 120),
       quality: qualities.includes(p.get('quality')) ? p.get('quality') : 'all', order: orders.includes(p.get('order')) ? p.get('order') : 'recent',
-      similarity: ['all','grouped'].includes(p.get('similarity')) ? p.get('similarity') : p.get('filter') === 'suggested' ? 'grouped' : 'all',
+      similarity: ['all','grouped','relaxed'].includes(p.get('similarity')) ? p.get('similarity') : p.get('filter') === 'suggested' ? 'grouped' : 'all',
       group: /^[a-f0-9]{64}$/.test(p.get('group') || '') ? p.get('group') : '',
       offset: Math.trunc(Math.min(1000000, Math.max(0, Number(p.get('offset')) || 0))), limit: 60 };
   }
@@ -98,7 +98,31 @@
       group.addEventListener('click', () => { query.group = row.similarity.groupId; query.offset = 0; load({ push: true, reset: true }); });
       copy.append(group);
     }
-    actions.append(read, compare); copy.append(frameActions, actions); box.append(copy); return box;
+    actions.append(read, compare);
+    if (row.metadata?.exif?.dateTimeOriginal) {
+      const scene = el('button', 'Même scène', 'photo-same-scene');
+      scene.type = 'button'; scene.addEventListener('click', () => sameScene(row,scene));
+      actions.append(scene);
+    }
+    copy.append(frameActions, actions); box.append(copy); return box;
+  }
+  async function sameScene(row, trigger) {
+    trigger.disabled = true;
+    const feedback = $('library-feedback');
+    feedback.textContent = 'Vérification des prises de la même scène…';
+    try {
+      const result = await call({op:'scene',sha256:row.sha256});
+      if (!trigger.isConnected) return;
+      if (result.state === 'ready' && result.results.length > 1) {
+        feedback.textContent = '';
+        if (!$('photo-detail').open) detail.compare(result.results, trigger, {scene:true, anchor:row.sha256, unavailable:result.unavailable});
+      } else feedback.textContent = result.state === 'ready'
+        ? (result.unavailable ? 'Certains aperçus sont indisponibles. Aucune autre prise n’a pu être confirmée.' : 'Aucune autre prise de la même scène repérée.')
+        : result.state === 'no-capture-time' ? 'L’heure de prise de vue n’est pas assez précise pour repérer cette scène.'
+        : 'La comparaison « Même scène » est temporairement indisponible.';
+    } catch {
+      if (trigger.isConnected) feedback.textContent = 'Impossible de vérifier la scène pour l’instant.';
+    } finally { trigger.disabled = false; }
   }
   async function quickFrame(row, selected) {
     if (saving.has(row.sha256)) return;
@@ -137,7 +161,9 @@
       : 'Aucune image dans cette vue';
     $('suggestion-policy').hidden = query.filter !== 'suggested'; $('group-context').hidden = !query.group;
     const coverage = value.similarity;
-    $('similarity-status').textContent = coverage?.observedAt ? 'Comparaison visuelle : '+coverage.indexed+' / '+coverage.total+' photos indexées. Les ressemblances sont indicatives.'
+    $('similarity-status').textContent = query.similarity === 'relaxed' && !coverage?.relaxedAvailable
+      ? 'Le mode plus souple attend son index. Le regroupement habituel est affiché.'
+      : coverage?.observedAt ? 'Comparaison visuelle : '+coverage.indexed+' / '+coverage.total+' photos indexées. Les ressemblances sont indicatives.'
       : 'Comparaison visuelle pas encore disponible : les photos sont affichées individuellement.';
     const grid = $('global-cards'); grid.replaceChildren(...value.results.map(card));
     for (const row of value.results) if (compared.has(row.sha256)) compared.set(row.sha256, row);
@@ -193,12 +219,48 @@
       throw error;
     }
   }
-  const detail = window.PhotoLibraryDetail.create({ $, el, image, decide, rows: () => result?.results || [] });
+  async function loadFolders() {
+    const list = $('excluded-folder-list'), status = $('excluded-folder-status');
+    status.textContent = 'Chargement…';
+    try {
+      const data = await call({op:'folders'});
+      list.replaceChildren();
+      for (const folder of data) {
+        const restore = el('button', 'Rétablir'); restore.type = 'button';
+        restore.setAttribute('aria-label', 'Rétablir ' + folder.label);
+        restore.addEventListener('click', async () => {
+          restore.disabled = true;
+          try { await call({op:'folderRestore',group:folder.group}); await load(); await loadFolders(); }
+          catch (error) { status.textContent = error.message; restore.disabled = false; }
+        });
+        const item = el('li', folder.label + ' '); item.append(restore); list.append(item);
+      }
+      status.textContent = data.length ? '' : 'Aucun dossier exclu manuellement.';
+    } catch (error) { list.replaceChildren(); status.textContent = error.message; }
+  }
+  $('excluded-folders').addEventListener('toggle', event => { if (event.target.open) loadFolders(); });
+  async function folderAction(row) {
+    const {group,label,count,frameCount} = await call({op:'folderPreview',sha256:row.sha256});
+    if (!window.confirm('Exclure ce dossier de la Photothèque ?\n'+label+'\n'+count+' image(s) seront masquées. Les '+frameCount+' choix du cadre et les originaux sont conservés.')) return false;
+    await call({op:'folderHide',sha256:row.sha256,expected:{group,count,frameCount}});
+    compared.clear();
+    await load(); if ($('excluded-folders').open) await loadFolders();
+    $('library-feedback').textContent = 'Dossier exclu de la Photothèque. Tu peux le rétablir dans « Dossiers exclus ».';
+    return true;
+  }
+  const detail = window.PhotoLibraryDetail.create({ $, el, image, decide, folderAction, rows: () => result?.results || [] });
+  call({op:'mediaInventory'}).then(info => {
+    if (info.state === 'indexed') $('media-inventory').textContent = 'Dossier Images sur Media : ' +
+      new Intl.NumberFormat('fr-CA').format(info.total) + ' fichiers image indexés (copies comprises). Ce n’est pas le compteur des imports USB ci-dessus.';
+  }).catch(()=>{ /* The index is optional; nothing delays the photo gallery. */ });
   query = fromUrl(); controls();
   $('library-tabs').addEventListener('click', event => { const button = event.target.closest('[data-filter]'); if (button) { query.filter = button.dataset.filter; query.offset = 0;
     query.group = ''; query.similarity = query.filter === 'suggested' ? 'grouped' : 'all'; load({ push: true }); } });
   $('library-search').addEventListener('submit', event => { event.preventDefault(); query.search = $('global-search').value;
-    query.quality = $('global-quality').value; query.order = $('global-order').value; query.similarity = $('global-similarity').value; query.offset = 0; load({ push: true }); });
+    query.quality = $('global-quality').value; query.order = $('global-order').value;
+    const similarity = $('global-similarity').value;
+    if (similarity !== query.similarity) query.group = '';
+    query.similarity = similarity; query.offset = 0; load({ push: true }); });
   for (const id of ['global-quality','global-order','global-similarity']) $(id).addEventListener('change', () => $('library-search').requestSubmit());
   $('leave-group').addEventListener('click', () => { query.group = ''; query.offset = 0; load({ push: true }); });
   function reset() { query = { filter: 'all', search: '', quality: 'all', order: 'recent', similarity: 'all', group: '', offset: 0, limit: 60 }; load({ push: true }); }

@@ -1,8 +1,9 @@
 'use strict';
 const mongoose = require('mongoose');
+const { SURFACES } = require('../src/services/conversationPreferences/catalog');
 const schema = new mongoose.Schema({
   ownerId: { type: String, required: true, maxlength: 200 },
-  surface: { type: String, required: true, enum: ['playground', 'nestor', 'family'] },
+  surface: { type: String, required: true, enum: SURFACES },
   revision: { type: Number, required: true, min: 1 },
   values: { type: Map, of: mongoose.Schema.Types.Mixed, default: {} }
 }, { collection: 'conversation_preferences', timestamps: true });

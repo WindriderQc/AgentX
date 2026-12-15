@@ -13,8 +13,8 @@
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 9px;
   padding: 0 10px;
-  background: #101827;
-  color: #67768b;
+  background: #1d1e15;
+  color: #84816e;
 }
 
 .planning-task-search:focus-within {
@@ -27,7 +27,7 @@
   border: 0;
   outline: 0;
   background: transparent;
-  color: #dce7f4;
+  color: #efebe1;
   font: inherit;
   font-size: 0.72rem;
 }
@@ -38,7 +38,7 @@
 }
 
 .planning-task-modal-body label span {
-  color: #8998ac;
+  color: #a8a18d;
   font-size: 0.63rem;
   font-weight: 850;
 }
@@ -50,8 +50,8 @@
   border-radius: 9px;
   padding: 0 10px;
   outline: 0;
-  background: #101827;
-  color: #dce7f4;
+  background: #1d1e15;
+  color: #efebe1;
   font: inherit;
   font-size: 0.72rem;
 }

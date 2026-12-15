@@ -26,6 +26,9 @@ jest.mock('../../src/services/embeddingCache', () => ({
   getEmbeddingCache: jest.fn(() => null)
 }));
 
+jest.mock('../../models/IngestJob', () => ({ create: jest.fn().mockResolvedValue({}) }));
+const IngestJob = require('../../models/IngestJob');
+
 const mockUpsert = jest.fn();
 jest.mock('../../src/services/ragStore', () => ({
   getRagStore: () => ({
@@ -190,6 +193,11 @@ describe('POST /api/rag/ingest/batch', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.ok).toBe(true);
+    expect(IngestJob.create).toHaveBeenCalledTimes(1);
+    expect(IngestJob.create).toHaveBeenCalledWith(expect.objectContaining({
+      source: 'ingest-batch', status: 'success', chunksCreated: 8,
+      documentsChanged: 2, documentsUnchanged: 0, documentsFailed: 0, documentsNotAttempted: 0
+    }));
     expect(res.body.data.total).toBe(2);
     expect(res.body.data.succeeded).toBe(2);
     expect(res.body.data.failed).toBe(0);
@@ -223,6 +231,9 @@ describe('POST /api/rag/ingest/batch', () => {
       });
 
     expect(res.status).toBe(200);
+    expect(IngestJob.create).toHaveBeenCalledWith(expect.objectContaining({
+      status: 'success', chunksCreated: 0, documentsChanged: 0, documentsUnchanged: 1
+    }));
     expect(res.body.data.results[0]).toEqual({
       index: 0,
       documentId: 'canonical-id',
@@ -302,6 +313,23 @@ describe('POST /api/rag/ingest/batch', () => {
     ]);
   });
 
+  it('counts only published chunks when a batch mixes repeats and writes', async () => {
+    mockUpsert.mockResolvedValueOnce({ documentId: 'a', chunkCount: 7, unchanged: true })
+      .mockResolvedValueOnce({ documentId: 'b', chunkCount: 4, status: 'updated' });
+    await http.request.post('/api/rag/ingest/batch').send({ documents: [{ text: 'a' }, { text: 'b' }] });
+    expect(IngestJob.create).toHaveBeenCalledWith(expect.objectContaining({
+      status: 'success', chunksCreated: 4, documentsChanged: 1, documentsUnchanged: 1
+    }));
+  });
+
+  it('records a failed batch when none of the attempted documents succeeded', async () => {
+    mockUpsert.mockRejectedValue(new Error('Bad text'));
+    await http.request.post('/api/rag/ingest/batch').send({ documents: [{ text: 'a' }, { text: 'b' }] });
+    expect(IngestJob.create).toHaveBeenCalledWith(expect.objectContaining({
+      status: 'failed', documentsChanged: 0, documentsFailed: 2, documentsNotAttempted: 0
+    }));
+  });
+
   // ── Per-doc error isolation ───────────────────────────
 
   it('isolates individual document failures and continues batch', async () => {
@@ -328,6 +356,12 @@ describe('POST /api/rag/ingest/batch', () => {
     expect(res.body.data.results[1].status).toBe('error');
     expect(res.body.data.results[1].error).toBe('Chunk generation failed');
     expect(res.body.data.results[2].status).toBe('ok');
+    expect(IngestJob.create).toHaveBeenCalledTimes(1);
+    expect(IngestJob.create).toHaveBeenCalledWith(expect.objectContaining({
+      status: 'partial', chunksCreated: 6, documentsChanged: 2,
+      documentsFailed: 1, documentsNotAttempted: 0
+    }));
+    expect(JSON.stringify(IngestJob.create.mock.calls)).not.toMatch(/Good doc|Chunk generation failed|Bad doc/);
   });
 
   // ── Early abort on availability errors ────────────────
@@ -347,6 +381,10 @@ describe('POST /api/rag/ingest/batch', () => {
     expect(res.status).toBe(503);
     expect(res.body.ok).toBe(false);
     expect(res.body.error).toBe('EMBEDDING_SERVICE_UNAVAILABLE');
+    expect(IngestJob.create).toHaveBeenCalledWith(expect.objectContaining({
+      status: 'failed', chunksCreated: 0, documentsChanged: 0,
+      documentsUnchanged: 0, documentsFailed: 1, documentsNotAttempted: 1
+    }));
     expect(res.body.data).toMatchObject({ total: 2, succeeded: 0, failed: 1, notAttempted: 1 });
     expect(res.body.data.results).toEqual([
       { index: 0, status: 'error', code: 'EMBEDDING_SERVICE_UNAVAILABLE', error: 'Embedding service returned 503' },

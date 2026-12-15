@@ -137,8 +137,7 @@ describe('POST /api/rag/manifests', () => {
 
 describe('GET /api/rag/deletion-preview', () => {
   it('returns stale documents not in manifest', async () => {
-    const sortMock = { lean: jest.fn().mockResolvedValue(mockManifestDoc) };
-    RagManifest.findOne.mockReturnValue({ sort: () => sortMock });
+    RagManifest.find.mockReturnValue({ lean: async () => [mockManifestDoc] });
 
     mockVectorStore.listDocuments.mockResolvedValue({
       documents: [
@@ -196,9 +195,9 @@ describe('GET /api/rag/deletion-preview', () => {
 describe('POST /api/rag/cleanup', () => {
   const CLEANUP_CONFIRMATION = 'DELETE STALE DOCUMENTS FROM test-source';
 
+  const preview = async () => (await request(server).get('/api/rag/deletion-preview?source=test-source')).body.data.previewToken;
   const setupStaleMocks = () => {
-    const sortMock = { lean: jest.fn().mockResolvedValue(mockManifestDoc) };
-    RagManifest.findOne.mockReturnValue({ sort: () => sortMock });
+    RagManifest.find.mockReturnValue({ lean: async () => [mockManifestDoc] });
 
     // Reset to clear any queued mockResolvedValueOnce from prior tests
     mockVectorStore.listDocuments.mockReset();
@@ -259,7 +258,7 @@ describe('POST /api/rag/cleanup', () => {
     setupStaleMocks();
     const res = await request(server)
       .post('/api/rag/cleanup')
-      .send({ source: 'test-source', dryRun: false, confirmation: CLEANUP_CONFIRMATION });
+      .send({ source: 'test-source', dryRun: false, confirmation: CLEANUP_CONFIRMATION, previewToken: await preview() });
 
     expect(res.status).toBe(200);
     expect(res.body.data.dryRun).toBe(false);
@@ -270,7 +269,7 @@ describe('POST /api/rag/cleanup', () => {
     expect(res.body.data.stats.failed).toBe(0);
     expect(res.body.data.manifestId).toBeDefined();
     expect(res.body.data.manifestGeneratedAt).toBeDefined();
-    expect(mockVectorStore.deleteDocument).toHaveBeenCalledWith('gone.txt');
+    expect(mockVectorStore.deleteDocument).toHaveBeenCalledWith('gone.txt', { source: 'test-source', expectedRevision: null });
     // The scanned file record is reset so a later scan can re-ingest it.
     expect(require('../../src/services/nasFileIndexState').resetIndexedFiles).toHaveBeenCalledWith(['gone.txt']);
     expect(res.body.data.filesReset).toBe(1);
@@ -288,8 +287,7 @@ describe('POST /api/rag/cleanup', () => {
 
   it('returns 400 when stale count exceeds maxDeletes in non-dryRun mode', async () => {
     // Set up 3 stale docs, maxDeletes = 2
-    const sortMock = { lean: jest.fn().mockResolvedValue(mockManifestDoc) };
-    RagManifest.findOne.mockReturnValue({ sort: () => sortMock });
+    RagManifest.find.mockReturnValue({ lean: async () => [mockManifestDoc] });
     mockVectorStore.listDocuments.mockResolvedValue({
       documents: [
         { documentId: 'file1.txt', source: 'test-source', chunkCount: 1 },
@@ -301,7 +299,7 @@ describe('POST /api/rag/cleanup', () => {
     });
     const res = await request(server)
       .post('/api/rag/cleanup')
-      .send({ source: 'test-source', dryRun: false, maxDeletes: 2, confirmation: CLEANUP_CONFIRMATION });
+      .send({ source: 'test-source', dryRun: false, maxDeletes: 2, confirmation: CLEANUP_CONFIRMATION, previewToken: await preview() });
 
     expect(res.status).toBe(400);
     expect(res.body.ok).toBe(false);
@@ -311,8 +309,7 @@ describe('POST /api/rag/cleanup', () => {
 
   it('dryRun ignores maxDeletes cap', async () => {
     // Same 3 stale docs, maxDeletes = 1, but dryRun = true
-    const sortMock = { lean: jest.fn().mockResolvedValue(mockManifestDoc) };
-    RagManifest.findOne.mockReturnValue({ sort: () => sortMock });
+    RagManifest.find.mockReturnValue({ lean: async () => [mockManifestDoc] });
     mockVectorStore.listDocuments.mockResolvedValue({
       documents: [
         { documentId: 'file1.txt', source: 'test-source', chunkCount: 1 },
@@ -331,8 +328,7 @@ describe('POST /api/rag/cleanup', () => {
   });
 
   it('per-document error handling captures failures without aborting', async () => {
-    const sortMock = { lean: jest.fn().mockResolvedValue(mockManifestDoc) };
-    RagManifest.findOne.mockReturnValue({ sort: () => sortMock });
+    RagManifest.find.mockReturnValue({ lean: async () => [mockManifestDoc] });
     mockVectorStore.listDocuments.mockResolvedValue({
       documents: [
         { documentId: 'file1.txt', source: 'test-source', chunkCount: 1 },
@@ -346,7 +342,7 @@ describe('POST /api/rag/cleanup', () => {
       .mockResolvedValueOnce(true);
     const res = await request(server)
       .post('/api/rag/cleanup')
-      .send({ source: 'test-source', dryRun: false, maxDeletes: 100, confirmation: CLEANUP_CONFIRMATION });
+      .send({ source: 'test-source', dryRun: false, maxDeletes: 100, confirmation: CLEANUP_CONFIRMATION, previewToken: await preview() });
 
     expect(res.status).toBe(200);
     expect(res.body.data.deleted).toEqual(['also-stale.txt']);
@@ -358,9 +354,42 @@ describe('POST /api/rag/cleanup', () => {
     expect(res.body.data.stats.failed).toBe(1);
   });
 
+  it('unions all roots for preview, aggregate, dry-run and deletion, even with a specific manifest', async () => {
+    setupStaleMocks();
+    const other = { ...mockManifestDoc, _id: 'second', root: '/other', files: [{ path: 'second.txt' }] };
+    RagManifest.find.mockReturnValue({ lean: async () => [mockManifestDoc, other] });
+    mockVectorStore.listDocuments.mockResolvedValue({
+      documents: ['file1.txt', 'second.txt', 'gone.txt'].map(documentId => ({ documentId, source: 'test-source', revision: 'v1' })),
+      total: 3
+    });
+    const aggregate = await request(server).get('/api/rag/deletion-preview');
+    expect(aggregate.body.data).toMatchObject({ totalStale: 1, sources: [{ freshCount: 2 }] });
+    const dry = await request(server).post('/api/rag/cleanup').send({ source: 'test-source', manifestId: 'second' });
+    expect(dry.body.data.documents.map(doc => doc.documentId)).toEqual(['gone.txt']);
+    expect(dry.body.data.previewToken).toEqual(await preview());
+    const confirm = { source: 'test-source', dryRun: false, confirmation: CLEANUP_CONFIRMATION, previewToken: dry.body.data.previewToken };
+    expect((await request(server).post('/api/rag/cleanup').send({ ...confirm, manifestId: 'unrelated' })).status).toBe(404);
+    expect(mockVectorStore.deleteDocument).not.toHaveBeenCalled();
+    expect((await request(server).post('/api/rag/cleanup').send(confirm)).body.data.deleted).toEqual(['gone.txt']);
+    expect(mockVectorStore.deleteDocument).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses missing, stale and changed manifest previews before any deletion', async () => {
+    setupStaleMocks();
+    const confirm = { source: 'test-source', dryRun: false, confirmation: CLEANUP_CONFIRMATION };
+    expect((await request(server).post('/api/rag/cleanup').send(confirm)).status).toBe(409);
+    const previewToken = await preview();
+    RagManifest.find.mockReturnValue({ lean: async () => [{ ...mockManifestDoc, scanId: 'later' }] });
+    expect((await request(server).post('/api/rag/cleanup').send({ ...confirm, previewToken })).status).toBe(409);
+    setupStaleMocks();
+    mockVectorStore.listDocuments.mockResolvedValueOnce({ documents: [{ documentId: 'another', source: 'test-source' }], total: 1 });
+    expect((await request(server).post('/api/rag/cleanup').send({ ...confirm, previewToken })).status).toBe(409);
+    expect(mockVectorStore.deleteDocument).not.toHaveBeenCalled();
+  });
+
   it('accepts manifestId to target a specific manifest', async () => {
     const specificManifest = { ...mockManifestDoc, _id: 'specific-manifest-id' };
-    RagManifest.findById.mockReturnValue({ lean: jest.fn().mockResolvedValue(specificManifest) });
+    RagManifest.find.mockReturnValue({ lean: async () => [specificManifest] });
     mockVectorStore.listDocuments.mockResolvedValue({
       documents: [
         { documentId: 'file1.txt', source: 'test-source', chunkCount: 3 },
@@ -371,19 +400,19 @@ describe('POST /api/rag/cleanup', () => {
     mockVectorStore.deleteDocument.mockResolvedValue(true);
     const res = await request(server)
       .post('/api/rag/cleanup')
-      .send({ source: 'test-source', manifestId: 'specific-manifest-id', dryRun: false, confirmation: CLEANUP_CONFIRMATION });
+      .send({ source: 'test-source', manifestId: 'specific-manifest-id', dryRun: false, confirmation: CLEANUP_CONFIRMATION, previewToken: await preview() });
 
     expect(res.status).toBe(200);
     expect(res.body.data.manifestId).toBe('specific-manifest-id');
     expect(res.body.data.deleted).toEqual(['gone.txt']);
-    expect(RagManifest.findById).toHaveBeenCalledWith('specific-manifest-id');
+    expect(RagManifest.find).toHaveBeenCalledWith({ source: 'test-source' });
   });
 
   it('returns 404 when manifestId does not exist', async () => {
-    RagManifest.findById.mockReturnValue({ lean: jest.fn().mockResolvedValue(null) });
+    RagManifest.find.mockReturnValue({ lean: async () => [] });
     const res = await request(server)
       .post('/api/rag/cleanup')
-      .send({ source: 'test-source', manifestId: 'nonexistent-id', dryRun: false, confirmation: CLEANUP_CONFIRMATION });
+      .send({ source: 'test-source', manifestId: 'nonexistent-id', dryRun: false, confirmation: CLEANUP_CONFIRMATION, previewToken: await preview() });
 
     expect(res.status).toBe(404);
     expect(res.body.ok).toBe(false);

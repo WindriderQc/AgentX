@@ -30,7 +30,7 @@
     requestedTarget: 'Requested target', requestedModel: 'Requested model', persona: 'Persona', routingMode: 'Routing mode', useRag: 'RAG', webSearch: 'Web search',
     ragTopK: 'RAG result limit', ragExpand: 'RAG query expansion', ragHybrid: 'Hybrid retrieval',
     ragRerank: 'RAG reranking', ragCompress: 'RAG compression', streaming: 'Streaming', thinkingMode: 'Thinking', systemChars: 'System instruction characters',
-    historyMessages: 'History messages', temperature: 'Temperature', top_p: 'Top P', top_k: 'Top K',
+    historyMessages: 'History messages', sampling_preset: 'Sampling preset', min_p: 'Min P', temperature: 'Temperature', top_p: 'Top P', top_k: 'Top K',
     num_ctx: 'Context window', num_predict: 'Output token limit', seed: 'Seed', stop: 'Stop sequences',
     repeat_penalty: 'Repeat penalty', presence_penalty: 'Presence penalty',
     frequency_penalty: 'Frequency penalty', keep_alive: 'Keep alive',
@@ -74,6 +74,7 @@
     if (base?.responseKind || next?.responseKind) rows.push(detail('Response type', kinds[base?.responseKind], kinds[next?.responseKind]));
     const optional = {
       playbackOutcome: 'Playback outcome', sttModel: 'Observed transcription model', ttsProvider: 'Observed speech provider', ttsVoice: 'Observed synthesis voice', recognitionMode: 'Observed recognition mode', effectiveContext: 'Effective context window',
+      effectiveThinking: 'Thinking sent to the model', thinkingSource: 'Thinking policy source',
       cache: 'Prompt cache', toolsOfferedCount: 'Tools offered (count)', toolReceiptsCount: 'Tool receipts (count)', ragUsed: 'RAG used', toolsUsed: 'Tools used', toolsStatus: 'Tool evidence'
     };
     for (const [key, label] of Object.entries(optional)) {
