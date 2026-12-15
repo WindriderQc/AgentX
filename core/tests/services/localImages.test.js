@@ -83,6 +83,20 @@ describe('durable local image operations', () => {
     expect(client.readPreviews).toHaveBeenCalledWith(first.id, expect.objectContaining({ onFrame: expect.any(Function) }));
     expect((await service.image(first.id)).bytes).toEqual(bytes);
   });
+  test('a lost write acknowledgment requires observation of the original identity even on HTTP error', async () => {
+    const create = ImageOperation.create.bind(ImageOperation);
+    const spy = jest.spyOn(ImageOperation, 'create').mockImplementationOnce(async (...args) => {
+      await create(...args);
+      throw Object.assign(new Error('Interrupted after write'), { statusCode: 503 });
+    });
+    const actionKey = require('node:crypto').randomUUID();
+    try {
+      await expect(service.accept({ actionKey, prompt: 'A lake' })).rejects.not.toHaveProperty('beforeAcceptance');
+      const id = await service.studioAction(actionKey);
+      expect(await service.get(id)).toMatchObject({ id, state: 'queued' });
+      expect(client.submit).not.toHaveBeenCalled();
+    } finally { spy.mockRestore(); }
+  });
   test('a render service without Ollama inventory refuses before creating an operation or acquiring GPU resources', async () => {
     fetchRunningModelInfosStrict.mockRejectedValueOnce(new Error('synthetic inventory timeout'));
     await expect(service.accept({ actionKey: 'unreachable-inventory', prompt: 'A lake' }))
