@@ -641,7 +641,7 @@ JudgeGroundTruthSchema.pre('save', async function protectQualifiedGroundTruthOnD
     };
 });
 
-for (const operation of ['deleteOne', 'deleteMany', 'findOneAndDelete', 'findOneAndRemove']) {
+for (const operation of ['deleteOne', 'deleteMany', 'findOneAndDelete']) {
     JudgeGroundTruthSchema.pre(operation, async function protectQualifiedGroundTruthOnQueryDeletion() {
         const originalFilter = this.getFilter() || {};
         const matchedQualified = await this.model.exists({
