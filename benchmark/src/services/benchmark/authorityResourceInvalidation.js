@@ -41,7 +41,7 @@ async function invalidateResource(record, options = {}) {
         ? BenchmarkBatch.findOneAndUpdate(
           { _id: objectId(batchId) },
           batchInvalidationUpdate(record),
-          { new: true, ...(options.signal ? { signal: options.signal } : {}) }
+          { returnDocument: 'after', updatePipeline: true, ...(options.signal ? { signal: options.signal } : {}) }
         ).lean()
         : null,
       batchId ? BenchmarkResult.updateMany(
@@ -320,7 +320,7 @@ async function invalidateResource(record, options = {}) {
   const query = Model.findOneAndUpdate(
     { _id: id },
     update,
-    { upsert: true, new: true, ...(options.signal ? { signal: options.signal } : {}) }
+    { upsert: true, returnDocument: 'after', updatePipeline: Model === BenchmarkBatch, ...(options.signal ? { signal: options.signal } : {}) }
   );
   const updated = typeof query?.lean === 'function' ? await query.lean() : await query;
   if (!updated) throw new Error(`Authority invalidation did not return ${record.resourceType} ${record.resultId}`);
@@ -328,7 +328,7 @@ async function invalidateResource(record, options = {}) {
     await BenchmarkBatch.updateOne(
       { _id: record.batchId },
       batchInvalidationUpdate({ ...record, kind: 'batch_invalidation' }),
-      options.signal ? { signal: options.signal } : undefined
+      { updatePipeline: true, ...(options.signal ? { signal: options.signal } : {}) }
     );
   }
   options.assertActive?.();
