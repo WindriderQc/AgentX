@@ -222,6 +222,47 @@ test('reconnect deduplicates events and ignores stale work revisions; history re
   assert.equal(model.snapshot().gap, true);
 });
 
+test('Hermes history uses the saved outcome for the execution, answer and headline even with partial text', () => {
+  const { metroProgress, nowLine } = require('../public/workflow-panel');
+  for (const replyText of ['', 'An unfinished answer']) {
+    for (const [outcome, interrupted, guardian, answer, headline] of [
+      ['failed', false, 'Failed', 'Failed', 'The answer failed · see the log'],
+      ['failed', true, 'Failed', 'Failed', 'The answer failed · see the log'],
+      ['cancelled', false, 'Interrupted', 'Interrupted', 'Turn interrupted'],
+      ['completed', true, 'Interrupted', 'Interrupted', 'Turn interrupted'],
+      ['interrupted', false, 'Interrupted', 'Interrupted', 'Turn interrupted'],
+      ['pending', false, 'Waiting', 'Pending', 'Answer not yet confirmed'],
+      ['not_recorded', false, 'Observed', 'Pending', 'Turn recorded'],
+      ['completed', false, 'Done', 'Received', 'Answer delivered']
+    ]) {
+      const model = createModel();
+      model.restore('session-1', [{ clientTurnId: 'turn-a', routingSource: 'hermes/test', replyText, interrupted, outcome }]);
+      const [row] = model.snapshot().turns;
+      const progress = metroProgress(row, key => stageState(key, row));
+      assert.deepEqual([progress.states.guardian[0], progress.states.answer[0], nowLine(row, progress), progress.live],
+        [guardian, answer, headline, false], JSON.stringify({ outcome, interrupted, replyText }));
+    }
+  }
+});
+
+test('a settled history read replaces stale browser state without leaving the answer deferred or pending', () => {
+  const { metroProgress, nowLine } = require('../public/workflow-panel');
+  const model = createModel();
+  const turn = { clientTurnId: 'turn-a', routingSource: 'hermes/test' };
+  model.begin('session-1', turn.clientTurnId, 'voice');
+  model.stream(turn.clientTurnId, { type: 'delta' });
+  model.stream(turn.clientTurnId, { type: 'deferred' });
+  model.restore('session-1', [{ ...turn, outcome: 'pending' }]);
+  let [row] = model.snapshot().turns;
+  assert.equal(metroProgress(row, key => stageState(key, row)).states.answer[0], 'Pending');
+  model.stream(turn.clientTurnId, { type: 'error' });
+  model.restore('session-1', [{ ...turn, outcome: 'completed', replyText: 'Full answer' }]);
+  [row] = model.snapshot().turns;
+  const progress = metroProgress(row, key => stageState(key, row));
+  assert.equal(progress.states.answer[0], 'Received');
+  assert.equal(nowLine(row, progress), 'Answer delivered');
+});
+
 test('HTTP and stream failures settle browser activity without claiming the guardian failed', () => {
   const model = createModel();
   model.begin('session-1', 'turn-a', 'voice');

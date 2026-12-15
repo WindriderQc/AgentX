@@ -96,7 +96,7 @@
   // Older 202 receipts include the speech projection and original trace only.
   // Fill in the written source from that conversation, never a neighbouring turn.
   async function savedReply({ saved, session, turnId, signal, api, sessionBase, current, showPageBlocks, showWritten }) {
-    if (!current() || !saved?.reply || saved.outcome && saved.outcome !== 'completed'
+    if (!current() || !saved?.reply || saved.interrupted || saved.outcome && saved.outcome !== 'completed'
       || saved.turnId && saved.turnId !== turnId || saved.sessionId && saved.sessionId !== session.sessionId) return null;
     let source = saved;
     if (!session.ephemeral && !written.valid(saved.written)) {
@@ -104,7 +104,7 @@
       source = history?.turns?.find(turn => turn.sessionId === session.sessionId && (saved.traceId
         ? turn.traceId === saved.traceId : turn.clientTurnId === turnId));
     }
-    if (!current() || source?.outcome && source.outcome !== 'completed') return null;
+    if (!current() || source?.interrupted || source?.outcome && source.outcome !== 'completed') return null;
     showPageBlocks(source?.display || saved.display);
     if (written.valid(source?.written)) showWritten(source);
     return saved.reply;
@@ -153,7 +153,7 @@
           workflow?.stream(turnId, { type: 'error' });
           activity('execution-interrupted');
           return { text: english ? 'Response failed. Check this turn in the history.' : 'Échec de la réponse. Consulte ce tour dans l’historique.',
-            language: turnLanguage, awaitingOriginalReply: true };
+            language: turnLanguage, failed: true, awaitingOriginalReply: true };
         }
         if (turn.outcome !== 'completed' || turn.interrupted || turn.textRetention && turn.textRetention !== 'full' || !turn.replyText?.trim()) break;
         showPageBlocks(turn.display);

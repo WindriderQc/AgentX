@@ -12,6 +12,23 @@ Core owns acceptance, complete requests, execution metadata, verified task reads
 structured results and presentation receipts. OpenClaw owns the native agent/tool
 loop. Polling the browser projection never starts inference.
 
+## Returning to a personal conversation
+
+When the browser restores a cached page, Nestor keeps the same conversation
+and refreshes its work feed. A full reload during a saved personal turn
+offers **Check reply** before microphone startup. The tab keeps only the
+session ID, client turn ID and timestamp of the latest unconfirmed submission
+in session storage. The reference expires after 24 hours. Family, ephemeral
+and profile-test conversations do not create one.
+
+Checking reads the exact turn and then its saved conversation. A matching
+terminal result opens with the microphone paused. A pending, missing or
+inconsistent receipt leaves the check available. Checking never resubmits
+the request. A disconnect can still cancel execution. Partial text alone
+cannot establish successful delivery. Starting a new conversation, choosing
+ephemeral mode or dismissing the offer clears the reference. Without browser
+storage, recent conversations remain available through history.
+
 ## Boundary with an unchanged OpenClaw
 
 Durable intake, Main-first dispatch, the busy guardian relay, result recovery,
