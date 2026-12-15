@@ -1,6 +1,7 @@
 'use strict';
 
 const { diagnoseJson } = require('../scoring/jsonDiagnostics');
+const { diagnoseAnswer, hasUsableAnswer } = require('../scoring/answerDiagnostics');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -45,10 +46,12 @@ function getEvidenceEra(timestamp, asOf = Date.now()) {
 }
 
 function projectResultsExplorerEvidence(result = {}, asOf = Date.now()) {
-    const check = diagnoseJson(result);
+    const check = hasUsableAnswer(result) && diagnoseJson(result);
+    const answer = !check && diagnoseAnswer(result);
     return {
         ...result,
         ...(check && { json_diagnostics: check }),
+        ...(answer && { answer_diagnostics: answer }),
         ...getEvidenceEra(result.timestamp, asOf),
         legacy_scoring: result.composite_formula === 'legacy'
     };
