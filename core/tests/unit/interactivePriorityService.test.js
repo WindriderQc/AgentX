@@ -59,8 +59,14 @@ describe('household priority over evaluation workloads (#62)', () => {
 
     await expect(priority.yieldPoint({ ...proof(admission), inFlight: 0 }))
       .resolves.toMatchObject({ yield: true, yielded: true, retryAfterMs: 2000 });
+    // The owner yielded for shared inference only. An exclusive turn is
+    // still blocked, without requesting a second yield or waiting for one.
+    await expect(ordinary('exclusive-after-yield', 'exclusive')).resolves.toMatchObject({ acquired: false,
+      failure: { cause: 'admission_conflict_unclassified', retryable: false, retryAfterMs: null,
+        holder: { type: 'workload', kind: 'benchmark', yielded: true } } });
     await expect(ordinary('turn-3')).resolves.toMatchObject({ acquired: true });
-    await expect(ordinary('exclusive-turn', 'exclusive')).resolves.toMatchObject({ acquired: false });
+    await expect(ordinary('exclusive-turn', 'exclusive')).resolves.toMatchObject({ acquired: false,
+      failure: { cause: 'inference_active', holder: { type: 'inference' } } });
     await expect(coordination.acquireInference({ principal: 'benchmark-service', requestId: 'prompt-1',
       host: HOST, model: 'nestor-model', workloadAdmissionId: admission.admissionId,
       workloadGeneration: admission.generation })).resolves.toMatchObject({ acquired: false,
