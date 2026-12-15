@@ -9,6 +9,7 @@ const BenchmarkResult = require('../../../models/BenchmarkResult');
 const { calculateGeneralistScoreFromCategories } = require('./generalistScoreCalculator');
 const { getProfileGeneralistParams } = require('./generalistScoreAggregation');
 const { GENERALIST_AGGREGATION_OPTIONS } = require('./generalistScoreConstants');
+const { qualityRankingStages } = require('./leaderboardBudget');
 
 const DRAWS = 2000;
 const MIN_PAIRS = 32;
@@ -129,8 +130,9 @@ async function annotatePairedRanking(series, match, weights, { scoreField, diffi
     const cohorts = new Set(pairs.flatMap(p => [p.leader.qualityCohortFingerprint, p.peer.qualityCohortFingerprint]));
     const [rows, params] = await Promise.all([
         BenchmarkResult.aggregate([
-            { $match: { $and: [match, { quality_cohort_fingerprint: { $in: [...cohorts] },
-                prompt_fingerprint: { $type: 'string' }, quality_score: { $gte: 0, $lte: 10 } }] } },
+            ...qualityRankingStages({ $and: [match, { quality_cohort_fingerprint: { $in: [...cohorts] },
+                prompt_fingerprint: { $type: 'string' } }] }),
+            { $match: { quality_score: { $gte: 0, $lte: 10 } } },
             { $group: {
                 _id: { model: '$model', host: '$host', qualityCohortFingerprint: '$quality_cohort_fingerprint',
                     question: '$prompt_fingerprint' },

@@ -109,6 +109,8 @@ export function toGeneralistBoardEntry(entry, scoreAxis = 'composite') {
         coverage:        entry.coverage ?? null,
         testedCategories: entry.testedCategories ?? null,
         testCount:       entry.totalTests || 0,
+        budgetFailures:  entry.budgetFailures || 0,
+        executionBudget: entry.executionBudget || null,
         resultCount:     perf?.rows ?? entry.totalTests ?? 0,
         cohortScore,
         promptLevelCounts: entry.promptLevelCounts || {},

@@ -5,6 +5,7 @@ const BenchmarkResult = require('../../../models/BenchmarkResult');
 const { GENERALIST_AGGREGATION_OPTIONS } = require('./generalistScoreConstants');
 const { groupLeaderboard } = require('./leaderboardGrouping');
 const { reasoningByEntry } = require('./leaderboardReasoning');
+const { collectBudgets, singleBudget } = require('./leaderboardBudget');
 const { attemptScope, attemptFields, summarizeAttempts, entryKey } = require('./leaderboardPerformance');
 const { selectComparisonCohort } = require('./qualityCohort');
 const {
@@ -53,6 +54,7 @@ function observations(match, staleExpression, scoreField = null) {
                 },
                 promptNames: { $addToSet: '$prompt_name' },
                 target: { $first: '$execution_target' },
+                budgets: collectBudgets(),
                 latestTimestamp: { $first: '$timestamp' },
                 earliestTimestamp: { $min: '$timestamp' },
                 totalTests: { $sum: 1 },
@@ -75,6 +77,7 @@ function observationDetails(item) {
     return {
         filterReason: item._id.stalePrompt ? 'prompt_content_changed' : reason,
         observationReasons: Object.fromEntries(reasons.map(key => [key, item[key]])),
+        executionBudget: singleBudget(item.budgets),
         attempts: summarizeAttempts(item)
     };
 }

@@ -25,6 +25,7 @@ const { calculateGeneralistScoreFromCategories } = require('./generalistScoreCal
 const { judgeIdentityCounters, judgedRowExpression } = require('./qualificationCard');
 const { resultJudgeTargets } = require('./judgeQualificationContract');
 const { attemptScope, entryGroupId, entryKey } = require('./leaderboardPerformance');
+const { qualityRankingStages, collectBudgets, singleBudget } = require('./leaderboardBudget');
 
 // Lazy-load to avoid circular deps at module init time
 let _scoringProfile;
@@ -96,9 +97,9 @@ function scoreEntryKey({ model, host, cohort }, groupByCohort) {
     return groupByCohort ? entryKey(model, host, cohort) : `${model}@@${host}`;
 }
 
-async function getCategoryDiagnosticsByModelCategory(successMatch, scoreFieldRef, groupByCohort) {
+async function getCategoryDiagnosticsByModelCategory(stages, scoreFieldRef, groupByCohort) {
     const rows = await BenchmarkResult.aggregate([
-        { $match: successMatch },
+        ...stages,
         {
             $match: {
                 prompt_name: { $type: 'string', $ne: '' },
@@ -245,9 +246,11 @@ async function getCategoryScoresByModel(matchQuery = { success: true }, options 
             ] }
         ] }]
     };
+    const stages = options.qualityRanking && scoreField === 'quality_score'
+        ? qualityRankingStages(options.qualityRanking) : [{ $match: successMatch }];
     const [categoryStats, unavailable, categoryDiagnostics] = await Promise.all([
         BenchmarkResult.aggregate([
-            { $match: successMatch },
+            ...stages,
             {
                 $group: {
                     _id: {
@@ -255,6 +258,7 @@ async function getCategoryScoresByModel(matchQuery = { success: true }, options 
                         category: '$prompt_category'
                     },
                     avg_quality: { $avg: scoreFieldRef },
+                    budgetFailures: { $sum: { $cond: ['$budgetFailure', 1, 0] } },
                     stddev_quality: { $stdDevPop: scoreFieldRef },
                     // Avg judge confidence only over rows where evidence exists.
                     // Missing legacy values remain explicitly unknown.
@@ -289,7 +293,7 @@ async function getCategoryScoresByModel(matchQuery = { success: true }, options 
                 }
             }
         ], GENERALIST_AGGREGATION_OPTIONS),
-        getCategoryDiagnosticsByModelCategory(successMatch, scoreFieldRef, groupByCohort)
+        getCategoryDiagnosticsByModelCategory(stages, scoreFieldRef, groupByCohort)
     ]);
 
     // Group by model/host
@@ -310,6 +314,7 @@ async function getCategoryScoresByModel(matchQuery = { success: true }, options 
         const avgConfidence = confCount > 0 ? stat.avg_confidence : null;
         modelCategoryMap.get(key)[category] = {
             avg: stat.avg_quality,
+            ...(stat.budgetFailures ? { budgetFailures: stat.budgetFailures } : {}),
             stddev: stat.stddev_quality ?? null,
             avg_confidence: avgConfidence,
             confidence_count: confCount,
@@ -406,6 +411,7 @@ async function getLeaderboardEntryStats(matchQuery = {}, { groupByCohort = false
                 totalRows: { $sum: 1 },
                 promptLevels: { $push: '$prompt_level' },
                 contexts: { $push: '$execution_settings.num_ctx' },
+                budgets: collectBudgets(),
                 judgeModels: { $addToSet: '$judge_model' },
                 judgeEvidence: { $addToSet: { $cond: [judgedRowExpression(), {
                     judge_model: '$judge_model', judge_host: '$judge_host',
@@ -532,6 +538,7 @@ async function getLeaderboardEntryStats(matchQuery = {}, { groupByCohort = false
             minPromptLevel: numericLevels.length ? Math.min(...numericLevels) : null,
             maxPromptLevel: numericLevels.length ? Math.max(...numericLevels) : null,
             contextCounts: contexts,
+            executionBudget: singleBudget(row.budgets),
             judgeModels: (row.judgeModels || []).filter(Boolean),
             judgeTargets: (row.judgeEvidence || []).filter(Boolean).flatMap(resultJudgeTargets),
             // Missing identities remain visible so qualification fails closed.

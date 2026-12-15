@@ -264,7 +264,9 @@ unknown. Retired prompts keep their own mode, separate from the current
 catalog.
 
 **Models** shows one row for each model and host. The two columns independently
-select the latest scored series for each setting, even when the score is zero.
+prefer the scored series with the most distinct prompts in view, newest on
+a tie. If there is no eligible score, the column shows the observation with
+the most graded attempts. A short retest stays accessible in the details.
 Separate labels preserve mixed or unknown settings. Expand the row for dates,
 category scores, JSON checks, judge caveats and links to the underlying series.
 The **Both modes** filter requires two measured scores. It does not establish
@@ -286,6 +288,23 @@ artifact, host, judge, output budget, context and sampling settings. In
 A/B** for the other. Check thinking qualification before starting. Complete
 each series independently if the additional coverage is useful. A mixed
 policy can vary by level and cannot substitute for either control.
+
+**Use extended reasoning budget** sets reasoning on for every selected
+level of a local run with 32,000 output tokens and a 65,536-token context.
+The output allowance covers both thinking and the final answer. Preflight
+still checks context. This temporary option leaves saved settings intact.
+Changing the budget creates a separate series. Completion uses the original
+contract and keeps its budget.
+
+The quality ranking counts an attempt as zero when the runtime confirms the
+full explicit output budget was spent thinking without a visible final answer.
+This requires a rankable direct model, intact input, a current prompt and
+no other exclusion. Category averages, uncertainty and paired comparisons
+include the zero. Only series with a real grade can rank. The other axes
+keep their original grades. The details and series CSV report the number
+of zeros as `budgetFailures`. No judge grade is written. Catalog completion
+and speed still use graded responses. Repeating a question cannot remove a
+prior failure and results with different budgets remain separate.
 
 A Full profile can check a reasoning budget above 4,096 tokens. For the
 stress probe only, the measured context must be at least 32,768 and the

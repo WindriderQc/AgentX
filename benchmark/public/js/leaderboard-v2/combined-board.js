@@ -519,7 +519,7 @@ function renderRow(entry, index, championMap, readinessMap, { provisional = fals
   const partsStrong = parts ? `raw quality ${parts.quality != null ? parts.quality.toFixed(2) : '—'}` : `${tests} results`;
   const scoreMargin = comparable && entry.confidence != null ? ` ±${entry.confidence.toFixed(2)}` : '';
   const progress = entry.catalogProgress ? catalogProgressHtml(entry) : '';
-  const evidence = entry.jsonDiagnostics || entry.pairedComparison || entry.unresolvedPeers
+  const evidence = entry.budgetFailures || entry.jsonDiagnostics || entry.pairedComparison || entry.unresolvedPeers
     ? evidenceHtml(entry, { generalist: !scopeLabel }) : '';
   const coverageLabel = entry.promptCoverage ? `${entry.promptCoverage.covered}/${entry.promptCoverage.boardPrompts} prompts` : `${tests} results`;
   const partsSmall = parts ? [progress ? '' : coverageLabel, scoreAdjustments(parts)].filter(Boolean).join(' · ') : (confidence === '—' ? 'uncertainty unknown' : `${confidence} uncertainty`);

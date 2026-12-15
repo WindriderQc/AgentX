@@ -14,6 +14,13 @@ const dateLabel = value => {
     return text ? new Date(value).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'No date';
 };
 
+// Short follow-up runs should not replace a more representative score.
+// Use distinct prompts for scores, graded attempts for unranked observations.
+function prefer(candidate, current) {
+    return !current || candidate.coverage > current.coverage
+        || (candidate.coverage === current.coverage && candidate.time > current.time);
+}
+
 export function testedModelRows(series) {
     const entries = new Map();
     for (const item of series) {
@@ -32,10 +39,13 @@ export function testedModelRows(series) {
                 entries.set(pair, row);
             }
             row.seriesCount++;
-            const measured = { entry, group, seriesKey: item.key, time: Date.parse(entry.latestTimestamp) || 0 };
+            const eligible = group.comparable && !entry.filtered && Number.isFinite(entry.score);
+            const coverage = eligible ? (entry.promptCoverage?.covered ?? entry.catalogProgress?.covered ?? 0)
+                : (entry.attempts?.evaluated ?? 0);
+            const measured = { entry, group, eligible, coverage, seriesKey: item.key, time: Date.parse(entry.latestTimestamp) || 0 };
             if (!row.latest || measured.time > row.latest.time) row.latest = measured;
-            if (group.comparable && !entry.filtered && Number.isFinite(entry.score)
-                && (!row.scored || measured.time > row.scored.time)) row.scored = measured;
+            if (eligible && prefer(measured, row.scored)) row.scored = measured;
+            if (!eligible && prefer(measured, row.observed)) row.observed = measured;
         }
     }
     const order = ['on', 'off', 'mixed', 'unknown'];
@@ -77,7 +87,7 @@ export function visibleRows(rows, { query = '', both = false, sort = 'time', asc
 }
 
 function status(row) {
-    const entry = (row.scored || row.latest).entry;
+    const entry = (row.scored || row.observed).entry;
     if (!row.scored) return reasonLabel(entry.filterReason || entry.verdict?.reasons?.[0] || 'no_score');
     const notes = [];
     if (!entry.fullScopeEligible) notes.push('partial coverage');
@@ -103,7 +113,7 @@ function observation(entry) {
 }
 
 function score(row, mode) {
-    const measurement = row && (row.scored || row.latest);
+    const measurement = row && (row.scored || row.observed);
     const entry = measurement?.entry;
     const label = `<span class="lb-mode-label">${modeNames[mode]}</span>`;
     if (!row?.scored) {
@@ -123,6 +133,7 @@ function score(row, mode) {
         <div class="lb-grade"><strong>${entry.score.toFixed(2)}</strong>${margin ? `<span>±${margin}</span>` : ''}${caution}</div>
         <span class="lb-speed" title="Mean latency and total output tokens per second on scored answers">${time}${speed}</span>
         ${progress || `<small class="lb-count">${esc(entry.testCount)} results</small>`}
+        ${entry.budgetFailures ? `<small class="lb-count lb-budget">${esc(entry.budgetFailures)} × 0 · Output limit</small>` : ''}
     </div>`;
 }
 
@@ -141,19 +152,29 @@ function seriesLink(key, text) {
     return `<a href="#cb-series-${esc(encodeURIComponent(key))}" data-open-series="${esc(key)}">${text} ${icon('arrow-right')}</a>`;
 }
 
+function budgetLabel({ executionBudget }) {
+    if (!executionBudget) return '';
+    const { output, context } = executionBudget;
+    return `${output.toLocaleString('en-US')} output limit · ${context.toLocaleString('en-US')} context`;
+}
+
 function detail(row, includeCoverage) {
-    const { entry, seriesKey } = row.scored || row.latest;
+    const { entry, seriesKey, time } = row.scored || row.observed;
     const series = seriesLink(seriesKey, 'View series');
-    const newer = row.scored && row.latest.time > row.scored.time;
+    const newer = row.latest.time > time;
     const recent = observation(row.latest.entry);
-    const update = newer ? `<p>${seriesLink(row.latest.seriesKey, 'Newer test')} · ${esc(dateLabel(row.latest.entry.latestTimestamp))}
-        · ${recent.state}${recent.count ? ' · ' + recent.count : ''}</p>` : '';
+    const mean = row.latest.eligible && row.latest.entry.cohortScore?.mean10;
+    const latestResult = row.latest.eligible
+        ? (Number.isFinite(mean) ? `Mean grade ${mean.toFixed(2)}/10` : `Score ${row.latest.entry.score.toFixed(2)}/10`)
+        : recent.state;
+    const newerDetails = [dateLabel(row.latest.entry.latestTimestamp), budgetLabel(row.latest.entry), latestResult, recent.count];
+    const update = newer ? `<p>${seriesLink(row.latest.seriesKey, 'Newer test')} · ${esc(newerDetails.filter(Boolean).join(' · '))}</p>` : '';
     const version = entry.verdict?.scorerVersion;
-    const jsonAndPair = row.scored && (entry.jsonDiagnostics || entry.pairedComparison || entry.unresolvedPeers)
+    const jsonAndPair = row.scored && (entry.budgetFailures || entry.jsonDiagnostics || entry.pairedComparison || entry.unresolvedPeers)
         ? evidenceHtml(entry, { compact: true }) : '';
     const measurements = [
         dateLabel(entry.latestTimestamp), version && 'Scorer ' + version,
-        entry.qualityCohortFingerprint && shortCohort(entry.qualityCohortFingerprint)
+        entry.qualityCohortFingerprint && shortCohort(entry.qualityCohortFingerprint), budgetLabel(entry)
     ].filter(Boolean);
     return `<section class="lb-evidence lb-${row.mode}">
         <div class="lb-detail-title"><h3>${esc(row.modeLabel)}</h3>${series}</div>
@@ -209,7 +230,7 @@ export function modelExportRows(rows) {
     return rows.flatMap(row => ['off', 'on', 'mixed', 'unknown'].flatMap(k => {
         const item = row.modes[k];
         if (!item) return [];
-        const { group } = item.scored || item.latest;
+        const { group } = item.scored || item.observed;
         return [{ ...group, withinSeries: true, displayedRank: null, rankScope: '', history: [] }];
     }));
 }
@@ -232,7 +253,7 @@ export function renderTestedModels(container, series, options = {}) {
         const tools = options.controls?.querySelector('[data-lb-export]');
         if (tools) tools.disabled = !selected.length;
         container.innerHTML = selected.length ? `<table>
-            <caption class="lb-sr">Most recent eligible scores out of ten for each model, host and reasoning setting</caption>
+            <caption class="lb-sr">Scores out of ten for each model, host and reasoning setting. Widest prompt coverage first, newest on a tie.</caption>
             <thead><tr>${column('model', 'Model &amp; host', null, state)}${headers}${column('time', 'Last tested', null, state)}</tr></thead>
             ${selected.map((r, i) => tableRow(r, i, modes, open.has(r.identity))).join('')}
           </table>` : `<div class="lb-empty">No matching results. ${rows.length ? 'Clear the search or change the mode selection.' : 'Try different filters.'}</div>`;
