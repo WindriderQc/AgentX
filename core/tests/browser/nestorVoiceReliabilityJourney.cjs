@@ -32,11 +32,17 @@ window.NestorConversation.openAudio = async (_signal,_onError,options={}) => {
   const audio = { canInterrupt: false,
     listen(callback, speech, options) { audio.utterance = callback; audio.speech = speech; audio.options = options; }, quiet() {}, close() { window.fakeClosed=(window.fakeClosed||0)+1; }, holdPlayback() {}, resumePlayback() {},
     async play(speech) { window.fixturePlaybacks = (window.fixturePlaybacks || 0) + 1; await speech?.body?.cancel(); }, async settle() {} };
+  let onset;
   window.preview = id => {
+    onset = performance.now();
     audio.speech();
     audio.options.onEarly(new Blob(['draft']), { id, progressive: true });
   };
-  window.say = () => audio.utterance(new Blob(['speech']), {});
+  window.say = () => {
+    const speechOnsetAt = onset ?? performance.now();
+    onset = undefined;
+    return audio.utterance(new Blob(['speech']), { speechOnsetAt });
+  };
   return audio;
 };`;
 
@@ -209,7 +215,13 @@ window.NestorConversation.openAudio = async (_signal,_onError,options={}) => {
   const kitchenSession = [...sessions.values()].at(-1);
   const playbacks = await page.evaluate(() => window.fixturePlaybacks);
   heard = 'Hey Nestor, ' + drawingRequest;
+  const written = page.waitForRequest(r => r.url().endsWith('/voice-timings') && r.postDataJSON().timings?.transcriptTiming);
+  await page.evaluate(() => preview(8));
+  await page.waitForFunction(() => document.getElementById('conversationStatus').textContent.includes('bateau'));
   await page.evaluate(() => say()); await listening();
+  const timing = (await written).postDataJSON().timings.transcriptTiming;
+  assert.ok(timing.onsetToDraftMs >= 0 && timing.onsetToDraftMs <= timing.onsetToEndpointMs);
+  assert.ok(timing.onsetToFinalMs >= timing.onsetToEndpointMs);
   assert.ok(drawing, 'the first voice turn requested a drawing');
   const card = page.locator('.display-block[data-kind="image"]');
   assert.equal(await card.count(), 1);

@@ -192,9 +192,10 @@
   // Show only a tentative local caption. The conversation loop alone decides
   // when to accept speech, run a command, or submit the final transcript.
   function liveCaption({ status, current, french }) {
-    let generation = 0;
+    let generation = 0, firstAt;
     return {
-      reset() { generation++; },
+      firstCaptionAt: () => firstAt,
+      reset() { generation++; firstAt = undefined; },
       observe(request, signal) {
         const version = generation;
         if (!request) return request;
@@ -207,6 +208,7 @@
           if (!text || capture.isSubtitleArtifact(text) || capture.isStandbyControl(text) || capture.isStopControl(text)) return;
           const excerpt = text.length > 140 ? '…' + text.slice(-139) : text;
           status.textContent = (french() ? 'Transcription provisoire · ' : 'Live draft · ') + excerpt;
+          firstAt ??= window.performance?.now?.() ?? Date.now();
         }).catch(() => {});
         return request;
       }

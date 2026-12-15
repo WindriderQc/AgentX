@@ -777,6 +777,16 @@ Family shows a provisional caption for an addressed or open conversation
 as local recognition returns. This text is never submitted to Core as a
 message. Only the final recognition can wake Nestor or execute a command.
 
+Family reports `voiceTimings.transcriptTiming` when the browser observed a
+speech onset for the recorded utterance. All offsets here start at that
+detector event, including on a follow-up after a separate wake word.
+`onsetToDraftMs` ends at the first provisional caption written to the page.
+It stays absent if none was observed. `onsetToEndpointMs` ends at the origin
+of the turn timeline. `onsetToFinalMs` ends after inserting the final user
+message, including any time spent resolving the turn. The browser sends
+only durations. These events establish DOM updates. Screen paint and
+the acoustic boundaries of the spoken words remain unmeasured.
+
 During playback, the echo check compares recognized words with clauses that
 have reached the player. A short fragment such as “le train ou le bateau” can
 match playback verbatim. A correction such as “le bateau, pas le train” remains
@@ -821,6 +831,25 @@ cancellation remain part of the audio contract.
 Silent padding can establish the former without the latter. A browser speech
 engine's start event provides scheduling evidence only, because its PCM is not
 available to this player. None of these marks proves a first audible word.
+
+Household also records `voiceTimings.playbackCounts` on the same turn in
+history and the journal. Each reply segment contributes to `replySegments`
+once when the player schedules its first nonzero PCM frame. Service notices
+contribute separately to `noticeSegments`. The first reply signal sends a
+snapshot. Use the final receipt for totals, including interrupted turns.
+Silent padding, synthesis attempts, wake acknowledgments, holding phrases,
+sound clips and the browser speech engine contribute no signal count.
+The block stays absent on older receipts and when no such signal is observed.
+
+`repeatedReplySegments` counts each consecutive identical reply segment after
+the first. The browser compares the text sent for synthesis after collapsing
+whitespace, preserving case and punctuation. At least five space-separated
+words containing letters or digits are required. A shorter segment, another
+reply or a service notice breaks the sequence. Only counters leave this
+comparison, with no text or fingerprint. Each category tracks at most 4,096
+segments per turn. A repeat can be intentional. Zero repeats cannot exclude
+audio replay within one segment, a repeated sequence of different segments
+or sound from another tab or device.
 
 Unreported phases stay absent rather than becoming zero. Prefix observations
 apply to instrumented OpenClaw/Hermes calls; they are not universal direct-lane

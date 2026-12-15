@@ -27,6 +27,30 @@ function loop(overrides = {}) {
   return { conversation, audio, clock, sent, say: capture => utterance(new Blob(['sample']), capture), beginSpeech: () => speech() };
 }
 
+test('the first caption and final message are timed from the current speech onset', async t => {
+  const h = loop({ firstCaptionAt: () => 750, message(role) { if (role === 'user') h.clock.at += 25; } });
+  t.after(() => h.conversation.stop());
+  await h.conversation.start({ language: 'fr' });
+  await h.say({ speechOnsetAt: 100 });
+  const timing = { onsetToEndpointMs: 900, onsetToDraftMs: 650, onsetToFinalMs: 1525 };
+  assert.deepEqual(h.sent[0].timings.transcriptTiming, timing);
+  assert.deepEqual(normalizeVoiceTimings(h.sent[0].timings).transcriptTiming, timing);
+  // A draft left over from a previous onset cannot qualify a later turn.
+  await h.say({ speechOnsetAt: h.clock.at - 200 });
+  assert.deepEqual(h.sent.at(-1).timings.transcriptTiming, { onsetToEndpointMs: 200, onsetToFinalMs: 825 });
+});
+
+test('invalid caption order, absolute timestamps and text stay out of transcript timing', () => {
+  const normalize = transcriptTiming => normalizeVoiceTimings({ sttDone: 300, transcriptTiming }).transcriptTiming;
+  assert.equal(normalize({ onsetToDraftMs: 30 }), undefined);
+  assert.equal(normalize({ onsetToEndpointMs: MAX_OFFSET_MS + 1 }), undefined);
+  for (const invalid of [-1, null, '1', NaN, Infinity]) {
+    assert.deepEqual(normalize({ onsetToEndpointMs: 50, onsetToDraftMs: invalid, onsetToFinalMs: invalid }), { onsetToEndpointMs: 50 });
+  }
+  assert.deepEqual(normalize({ onsetToEndpointMs: 50, onsetToDraftMs: 60, onsetToFinalMs: 40, text: 'private', onsetAt: 20 }),
+    { onsetToEndpointMs: 50 });
+});
+
 test('a mark keeps its first offset from the end of speech; unknown marks are ignored', () => {
   const clock = { at: 50 };
   const timeline = new VoiceTimeline(() => clock.at);
@@ -96,9 +120,93 @@ test('a voice turn keeps playback requested, frame scheduled and non-silent sign
   };
   await h.conversation.start({ language: 'fr' }); await h.say();
   assert.deepEqual(h.sent[0].timings, { sttDone: 600, requestSent: 600, firstDelta: 4600, firstClause: 4600, ttsRequested: 4600, ttsReady: 5100,
-    firstAudio: 5100, firstFrameScheduled: 5200, firstSignalScheduled: 5600, interrupted: false });
+    firstAudio: 5100, firstFrameScheduled: 5200, firstSignalScheduled: 5600, interrupted: false,
+    playbackCounts: { replySegments: 1, repeatedReplySegments: 0, noticeSegments: 0 } });
   assert.deepEqual(normalizeVoiceTimings(h.sent[0].timings), h.sent[0].timings);
   h.conversation.stop();
+});
+
+test('the first and final receipts separate notices, distinct reply segments and a consecutive repeat', async t => {
+  const first = 'Le bateau traverse le grand lac.', next = 'Les oiseaux attendent sur la rive.';
+  const played = [];
+  const h = loop({ naturalFamilySpeech: true,
+    async turn(_session, _text, _signal, delta, { onNotice, onSayEnd }) {
+      onNotice(first);
+      for (const part of [first, next, first, first]) { delta(part); onSayEnd(); }
+      return { text: first };
+    }
+  });
+  t.after(() => h.conversation.stop());
+  h.audio.play = async (bytes, _signal, _review, _gain, callbacks) => {
+    played.push(bytes); h.clock.at += 100;
+    callbacks.onSignalScheduled({ aheadMs: 10 });
+    callbacks.onSignalScheduled({ aheadMs: 20 }); // Repeated callback from one player is one segment.
+  };
+  await h.conversation.start({ language: 'fr' }); await h.say(); await tick();
+  assert.deepEqual(played, [first, first, next, first, first]);
+  assert.equal(h.sent.length, 2, 'no extra network writes per segment');
+  const [start, end] = h.sent.map(row => row.timings);
+  assert.deepEqual(start.playbackCounts, { replySegments: 1, repeatedReplySegments: 0, noticeSegments: 1 });
+  assert.deepEqual(end.playbackCounts, { replySegments: 4, repeatedReplySegments: 1, noticeSegments: 1 });
+  assert.equal(start.firstSignalScheduled, end.firstSignalScheduled);
+  assert.equal(end.playbackOutcome, 'completed');
+  assert.doesNotMatch(JSON.stringify(h.sent), /bateau|oiseaux/);
+  const api = controls();
+  await api.post({ turnId: api.recorded, timings: end });
+  assert.deepEqual(publicAudit(api.updates[0].update.$set).voiceTimings.playbackCounts, end.playbackCounts);
+});
+
+test('short replies, different segments and notices interrupt a repetition sequence', () => {
+  const timeline = new VoiceTimeline(() => 0), part = 'Le bateau traverse le grand lac.';
+  timeline.mark('requestSent');
+  timeline.recordSegmentSignal(part, true);
+  assert.deepEqual(timeline.values(), { requestSent: 0, interrupted: false,
+    playbackCounts: { replySegments: 0, repeatedReplySegments: 0, noticeSegments: 1 } });
+  for (const text of [part, 'Très bien.', 'Très bien.', part]) timeline.recordSegmentSignal(text, false);
+  timeline.recordSegmentSignal(part, true);
+  timeline.recordSegmentSignal(part, false);
+  assert.deepEqual(timeline.values().playbackCounts, { replySegments: 5, repeatedReplySegments: 0, noticeSegments: 2 });
+  assert.doesNotMatch(JSON.stringify(timeline), /bateau|bien/);
+  timeline.recordSegmentSignal(part.replace(' ', '   '), false);
+  assert.equal(timeline.values().playbackCounts.repeatedReplySegments, 1);
+});
+
+test('an interruption keeps only segments already scheduled, even if a late callback follows', async t => {
+  const h = loop({ async interrupt() {},
+    async turn(_session, _text, _signal, delta, { onSayEnd }) {
+      const line = 'Le bateau traverse le grand lac.';
+      delta(line); onSayEnd(); delta(line); return { text: line };
+    }
+  });
+  t.after(() => h.conversation.stop());
+  let attempts = 0;
+  h.audio.play = async (_bytes, _signal, _review, _gain, callbacks) => {
+    if (++attempts === 2) h.conversation.interrupt();
+    callbacks.onSignalScheduled();
+  };
+  await h.conversation.start({ language: 'fr' }); await h.say(); await tick();
+  const end = h.sent.at(-1).timings;
+  assert.equal(attempts, 2);
+  assert.equal(end.interrupted, true);
+  assert.equal(end.playbackOutcome, 'interrupted');
+  assert.deepEqual(end.playbackCounts, { replySegments: 1, repeatedReplySegments: 0, noticeSegments: 0 });
+});
+
+test('Core accepts only bounded, consistent playback counts and keeps legacy evidence intact', () => {
+  const marks = { requestSent: 0, firstSignalScheduled: 0 };
+  const counts = { replySegments: 2, repeatedReplySegments: 1, noticeSegments: 0 };
+  const normalize = playbackCounts => normalizeVoiceTimings({ ...marks, playbackCounts });
+  assert.deepEqual(normalize({ ...counts, text: 'private', hash: 'secret' }).playbackCounts, counts);
+  for (const invalid of [undefined, null, [], {}, { ...counts, replySegments: 1 }, { ...counts, repeatedReplySegments: -1 },
+    { ...counts, replySegments: 4097 }, { ...counts, noticeSegments: 4097 }, { ...counts, noticeSegments: '0' },
+    { ...counts, repeatedReplySegments: 0.5 }, { replySegments: 0, repeatedReplySegments: 0, noticeSegments: 1 }]) {
+    assert.deepEqual(normalize(invalid), { ...marks, interrupted: false });
+  }
+  assert.equal(normalizeVoiceTimings({ requestSent: 0, playbackCounts: counts }).playbackCounts, undefined);
+  const timeline = new VoiceTimeline(() => 0);
+  for (let i = 0; i < 4100; i++) timeline.recordSegmentSignal('Le bateau traverse le grand lac.', false);
+  assert.deepEqual(normalizeVoiceTimings(timeline.values()).playbackCounts,
+    { replySegments: 4096, repeatedReplySegments: 4095, noticeSegments: 0 });
 });
 
 test('a failed player retains the request time without inventing scheduled audio', async () => {

@@ -2089,6 +2089,7 @@ test('the turn identifies the adopted recognizer and first scheduled reply voice
       assert.equal(values.recognition.mode, 'complete');
       assert.equal(values.ttsProvider, 'voxcpm');
       assert.equal(values.ttsVoice, 'backup');
+      assert.deepEqual(values.playbackCounts, { replySegments: 1, repeatedReplySegments: 0, noticeSegments: 0 });
       assert.equal(values.ttsLanguage, 'fr');
       assert.doesNotMatch(JSON.stringify(values), /private|requestedModel|failed/);
     }

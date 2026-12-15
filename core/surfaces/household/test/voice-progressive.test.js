@@ -133,7 +133,8 @@ test('the last word can start across the deadline and invalidates a stale specul
 });
 
 test('tentative captions respect standby, the current utterance, abort and hidden pages', async () => {
-  const window = { AgentXVoiceCapture: require('../../../public/js/voice/voice-capture') };
+  let now = 100;
+  const window = { performance: { now: () => now }, AgentXVoiceCapture: require('../../../public/js/voice/voice-capture') };
   const document = { hidden: false };
   const code = require('node:fs').readFileSync(require.resolve('../public/conversation-settings'), 'utf8');
   require('node:vm').runInNewContext(code, { window, document });
@@ -145,11 +146,17 @@ test('tentative captions respect standby, the current utterance, abort and hidde
   await offer('Hey Nestor');
   await offer('Hey Nestor, stop');
   assert.equal(status.textContent, '');
+  assert.equal(caption.firstCaptionAt(), undefined);
   await offer('Hey Nestor, trouve un livre');
+  assert.equal(caption.firstCaptionAt(), 100);
+  now = 200;
+  await offer('Hey Nestor, trouve un livre sur la nature');
+  assert.equal(caption.firstCaptionAt(), 100);
   assert.match(status.textContent, /provisoire.*trouve un livre/);
   const pending = deferred();
   assert.equal(caption.observe(pending.promise, control.signal), pending.promise);
   caption.reset();
+  assert.equal(caption.firstCaptionAt(), undefined);
   conversation.captureFollowup = true;
   await offer('sur les oiseaux');
   pending.resolve({ text: 'résultat tardif' });
@@ -159,4 +166,5 @@ test('tentative captions respect standby, the current utterance, abort and hidde
   document.hidden = false; control.abort();
   await offer('ancien son');
   assert.match(status.textContent, /provisoire.*sur les oiseaux/);
+  assert.equal(caption.firstCaptionAt(), 200);
 });

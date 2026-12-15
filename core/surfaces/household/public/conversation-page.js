@@ -691,7 +691,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       const request = speechFallback.state().active ? null : transport.transcribe(blob, lang, signal);
       return family ? caption.observe(request, signal) : request;
     },
-    // The person starts speaking: wake speech recognition while they talk (best effort).
+    firstCaptionAt: family ? caption.firstCaptionAt : undefined,
     warm: transport.warm,
     // The voice loop's timeline of a spoken turn, kept by Core on that recorded turn.
     timings: (session, turnId, timings) => { latestVoiceTimings = timings; profileTest?.timings(space, turnId, timings); voiceHealth.turn(turnId, timings); workflow?.timings(turnId, timings); renderVoiceNotice(); return api(`${sessionBase}/${encodeURIComponent(session.sessionId)}/voice-timings`,
