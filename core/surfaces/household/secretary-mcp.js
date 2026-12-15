@@ -190,9 +190,10 @@ const SECRETARY_TOOLS = Object.freeze([
   Object.freeze({
     name: 'complete_personal_task',
     title: 'Complete Personal Task',
-    description: 'Complete one personal task by id or distinctive title. For a repeating task first read its current dueAt and pass that exact value as expectedDueAt; completion advances its next occurrence. Retain expectedDueAt across retries. Ambiguous phrases fail with candidates.',
+    description: 'Complete one personal task by id or distinctive title. For a brief reply use only its original numeric ref and revision (v number). Ask if the original focus is unclear or stale. Never retry with a newer revision. For a repeating task first read its current dueAt and pass that exact value as expectedDueAt; completion advances its next occurrence. Retain expectedDueAt across retries. Ambiguous phrases fail with candidates.',
     inputSchema: objectSchema({
       ref: { type: 'string', minLength: 1, maxLength: 200 },
+      revision: { type: 'integer', minimum: 0, description: 'Revision in the delivered focus. Requires its numeric task id.' },
       expectedDueAt: { type: 'string', maxLength: 40 },
       stopRepeat: { type: 'boolean', description: 'Only when the owner explicitly asks to close the entire repeating task, rather than complete one occurrence.' },
       note: { type: 'string', maxLength: 2000 },

@@ -40,7 +40,7 @@ test('an explicit reply postpones the delivered focus once despite a new order a
   expect(delivered.lines.slice(1, 3)).toEqual([
     `Aujourd'hui : #${first.id} ${title}`, `Aujourd'hui : #${second.id} ${title}`
   ]);
-  expect(delivered.lines[3]).toContain(`Pour la tâche #${first.id}`);
+  expect(delivered.lines[3]).toContain(`Pour la tâche #${first.id} (v0)`);
   expect(delivered.focus).toMatchObject({
     id: first.id, revision: 0, timeZone: 'America/Toronto', dueDate: task.dueAt
   });
@@ -71,4 +71,15 @@ test('an explicit reply postpones the delivered focus once despite a new order a
   const next = await call('personal_briefing');
   expect(next.focus).toMatchObject({ id: first.id, revision: 1, dueDate: reply.dueAt, lane: 'today' });
   expect(next.counts).toMatchObject({ dueToday: 1, overdue: 1 });
+
+  // A late "done" on the earlier message must not complete the rescheduled task.
+  await call('complete_personal_task', { ref: first.id, revision: delivered.focus.revision }, 'SECRETARY_EDIT_CONFLICT');
+  await call('complete_personal_task', { ref: title, revision: next.focus.revision }, 'SECRETARY_REF_REQUIRED');
+  const done = { ref: next.focus.id, revision: next.focus.revision };
+  const receipt = await call('complete_personal_task', done);
+  expect(receipt).toMatchObject({ alreadyDone: false, task: { id: first.id, status: 'done' } });
+  await call('complete_personal_task', done, 'SECRETARY_EDIT_CONFLICT');
+  const final = await call('personal_briefing');
+  expect(final.focus.id).toBe(second.id);
+  expect(final.counts.open).toBe(1);
 });

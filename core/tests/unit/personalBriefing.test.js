@@ -47,7 +47,7 @@ describe('the morning brief', () => {
     expect(result.lines).toEqual([
       "Bonjour Dad — voici l'essentiel.",
       'En retard : #0751 Rapporter les contenants de collations',
-      'Pour la tâche #0751 : faite, à reporter (avec une date) ou encore utile ?',
+      'Pour la tâche #0751 (v0) : faite, à reporter (avec une date) ou encore utile ?',
       'À recouper : 1 ancienne échéance (ex. « Réserver la séance »). Vérifier les derniers échanges.',
       'À préparer : Ramener le kimono (jeudi 24 septembre).',
       'Activité passée : 1 dossier à vérifier (ex. « Lunch froid journée pédagogique »). La date seule ne prouve pas la clôture.'

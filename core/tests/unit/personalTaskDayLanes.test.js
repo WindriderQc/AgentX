@@ -155,7 +155,7 @@ describe('the personal morning briefing follows the household zone (#292)', () =
       "Bonjour Dad — voici l'essentiel.",
       "Aujourd'hui : #0903 Payer l’assurance",
       'En retard : #1502 Tâche en retard',
-      'Pour la tâche #0903 : faite, à reporter (avec une date) ou encore utile ?',
+      'Pour la tâche #0903 (v0) : faite, à reporter (avec une date) ou encore utile ?',
       'À préparer : Préparer le souper (dimanche 4 octobre).'
     ]);
     expect(result.focus).toEqual({

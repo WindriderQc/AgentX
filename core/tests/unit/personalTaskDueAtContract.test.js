@@ -134,7 +134,7 @@ describe('a date-only deadline lands in its household day and morning briefing (
     expect(result.lines).toEqual([
       "Bonjour Dad — voici l'essentiel.",
       "Aujourd'hui : #2870 Dépôt de dimanche",
-      'Pour la tâche #2870 : faite, à reporter (avec une date) ou encore utile ?'
+      'Pour la tâche #2870 (v0) : faite, à reporter (avec une date) ou encore utile ?'
     ]);
     expect(result.focus).toEqual({
       id: '2870', title: 'Dépôt de dimanche', lane: 'today', dueAt: '2026-10-05T03:59:59.999Z',
