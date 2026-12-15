@@ -5,7 +5,7 @@ import { shortCohort } from './verdict.js';
 import { formatDate } from './cohort-history.js';
 
 export const REASONING_LABELS = Object.freeze({
-    all: 'All modes (separate rankings)',
+    all: 'All modes',
     on: 'Reasoning on',
     off: 'Reasoning off',
     mixed: 'Mixed reasoning',

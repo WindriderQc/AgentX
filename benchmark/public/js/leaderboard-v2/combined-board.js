@@ -783,10 +783,15 @@ function renderGroupSections(groups, mode, championMap, readinessMap, options = 
     const coverage = boardTerms.partial ? 'partial coverage' : '';
     const byCategory = scope === 'generalist' ? '' : `by ${CATEGORY_META[scope]?.label || scope}`;
     const comparison = [count, byCategory, authority, coverage].filter(Boolean).join(' · ');
-    return `<section class="cb-series" id="cb-series-${esc(series.key)}" data-series="${esc(series.key)}">
-      <h3 class="cb-section-title">${esc(series.label)} <small>${comparison}</small></h3>
+    const names = [...new Set(groups.map(g => g.model))];
+    const title = names.slice(0, 2).join(' · ') + (names.length > 2 ? ` +${names.length - 2}` : '');
+    return `<details class="cb-series" id="cb-series-${esc(series.key)}" data-series="${esc(series.key)}"${options.single ? ' open' : ''}>
+      <summary><i class="fas fa-chevron-right" aria-hidden="true"></i>
+        <span><b>${esc(title)}</b><small>${esc(series.label)}</small></span>
+        <small>${comparison}</small>
+      </summary>
       ${rows(comparable)}${rows(others)}
-    </section>`;
+    </details>`;
   }
   const rankedBy = scope === 'generalist' ? '' : ` by ${CATEGORY_META[scope]?.label || scope}`;
   const comparableSection = comparable.length
@@ -900,7 +905,7 @@ export async function renderCombinedBoard(container, input, series = null) {
   const toolbar = `<div class="cb-toolbar">${renderTriageChips(active)}${exportButton}</div>`;
 
   const renderList = mode => series
-    ? series.map((item, seriesIndex) => renderGroupSections(item.groups, mode, championMap, readinessMap, { series: item, seriesIndex })).join('')
+    ? series.map((item, seriesIndex) => renderGroupSections(item.groups, mode, championMap, readinessMap, { series: item, seriesIndex, single: series.length === 1 })).join('')
     : renderGroupSections(groups, mode, championMap, readinessMap, { provisional });
   const body = empty
     ? `<div class="r-empty">No results match these filters.</div>`
@@ -963,7 +968,9 @@ export async function renderCombinedBoard(container, input, series = null) {
         c.setAttribute('aria-selected', on ? 'true' : 'false');
       });
       const opened = openHistoryKeys(container);
+      const expanded = new Set(Array.from(list.querySelectorAll('.cb-series[open]'), item => item.dataset.series));
       list.innerHTML = renderList(next);
+      list.querySelectorAll('.cb-series').forEach(item => { item.open = expanded.has(item.dataset.series); });
       restoreOpenHistory(container, opened);
     });
   }

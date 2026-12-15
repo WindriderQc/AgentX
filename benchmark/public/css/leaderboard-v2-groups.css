@@ -218,31 +218,6 @@
     font: inherit;
 }
 
-#tested-models { margin-block: 1.2rem; }
-#tested-models h2 { color: var(--r-text); font-size: 1.2rem; margin: 0; }
-#tested-models p { color: var(--r-text-dim); margin: .35rem 0 .65rem; }
-.cb-tested-scroll { overflow-x: auto; }
-#tested-models table { width: 100%; border-collapse: collapse; text-align: left; }
-#tested-models th, #tested-models td { overflow-wrap: anywhere; padding: .5rem .65rem; border-bottom: 1px solid var(--r-border); }
-#tested-models td { font-variant-numeric: tabular-nums; }
-#tested-models small { display: block; font-weight: normal; color: var(--r-text-dim); }
-#tested-models a { color: var(--r-cyan, #50c9ec); }
-@media (max-width: 850px) {
-    #tested-models thead { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
-    #tested-models :is(table, tbody) { display: block; }
-    #tested-models tbody tr {
-        display: grid;
-        grid-template-columns: minmax(0, 1fr) auto;
-        border-bottom: 1px solid var(--r-border);
-        padding-block: .5rem;
-    }
-    #tested-models th, #tested-models td { border: 0; padding: .25rem .3rem; font-size: .82rem; }
-    #tested-models td:nth-child(2) { text-align: right; }
-    #tested-models td:nth-child(2) strong::after { content: " / 10"; font-weight: normal; }
-    #tested-models td:nth-child(n+3) { grid-column: 1 / -1; }
-    #tested-models td:nth-child(3) small { display: inline; margin-left: .45rem; }
-}
-
 /* Full catalog progress stays visible even where the compact score column is hidden. */
 .cb-catalog {
     display: flex;
@@ -261,7 +236,6 @@
     height: .5rem;
     accent-color: var(--r-active);
 }
-#tested-models .cb-catalog { margin-bottom: .25rem; }
 .cb-row > .cb-catalog { padding: 0 .8rem .6rem 4.1rem; margin-top: -.5rem; }
 .cb-row > .cb-catalog progress { max-width: 22rem; }
 .cb-complete, .cb-completion-dialog [data-dismiss] {
