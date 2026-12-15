@@ -152,6 +152,7 @@ main.lb-page {
 .lb-count, .lb-tie { grid-column: 1 / -1; }
 .lb-tie { line-height: 1.1; color: var(--lb-mid); font-size: .73rem; }
 .lb-missing strong { font-size: 1rem; color: #77796f; margin-right: .45rem; }
+.lb-attempts { display: block; margin-top: .28rem; font-size: .76rem; font-variant-numeric: tabular-nums; }
 .lb-last { color: var(--lb-mid); font-size: .85rem; }
 .lb-last small { display: block; color: var(--lb-faint); margin-top: .35rem; font-size: .78rem; }
 #tested-models .cb-catalog {

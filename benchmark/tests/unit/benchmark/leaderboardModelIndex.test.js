@@ -124,6 +124,40 @@ test('columns pair only by model and raw host, independently choosing the latest
     expect(target.innerHTML).toContain('Unscored');
     expect(target.innerHTML).not.toContain('9.00');
 });
+test('separates graded but unranked attempts from missing grades and untested settings', () => {
+    const source = [{ key: 'excluded', reasoningMode: 'on', groups: [
+        group('A', 'north', null, '2026-11-25', { attempts: { attempts: 10, evaluated: 9 }, filterReason: 'excluded_results' }),
+        group('B', 'north', null, '2026-11-25', { attempts: { attempts: 2, evaluated: 0 } })
+    ] }];
+    const target = {};
+    renderTestedModels(target, source);
+    expect(target.innerHTML).toContain('Unranked');
+    expect(target.innerHTML).toContain('9/10 graded');
+    expect(target.innerHTML).toContain('Unscored');
+    expect(target.innerHTML).toContain('0/2 graded');
+    expect(target.innerHTML).toContain('Not tested');
+    expect(target.innerHTML).not.toMatch(/0\.00|data-completion=/);
+    expect(visibleRows(comparisonRows(source), { both: true })).toHaveLength(0);
+});
+
+test('last tested tracks a newer observation while the measured score keeps its own series', () => {
+    const data = [
+        { key: 'scores', reasoningMode: 'on', groups: [group('A', 'east', 6, '2026-11-01'), group('B', 'east', 7, '2026-11-15')] },
+        { key: 'recent', reasoningMode: 'on', groups: [
+            group('A', 'east', null, '2026-11-30', { attempts: { attempts: 7, evaluated: 7 } })
+        ] }
+    ];
+    const [first] = visibleRows(comparisonRows(data), {});
+    expect(first.model).toBe('A');
+    expect(first.time).toBe(Date.parse('2026-11-30'));
+    expect(modelExportRows([first])[0].headline.score).toBe(6);
+    const target = {};
+    renderTestedModels(target, data);
+    expect(target.innerHTML).toContain('data-open-series="recent">Newer test');
+    expect(target.innerHTML).toContain('7/7 graded');
+    expect(target.innerHTML).toContain('data-open-series="scores">View series');
+});
+
 test('an active single-mode filter never creates a misleading empty column or a pooled score', () => {
     const source = [{ key: 'one', reasoningMode: 'off', groups: [group('Only', 'east', 9, '2026-11-04')] }];
     const target = {};
