@@ -181,7 +181,7 @@ test('same Family voice session: weather → primary waits and clears +1.25s →
 test('sustained busy is truthful no queue, with no guardian or hidden fallback; ambiguity has no lookup or presentation',async()=>{
   const h=fixture({ releaseAfter:-1, grace:400 });
   const picture=await h.turn(create,id(1));
-  assert.match(picture.result?.reply.text,/Aucune image n’a été lancée/);
+  assert.equal(picture.result?.reply.text,'Big Brain traite une autre demande. Je n’ai pas pu lancer ton dessin.');
   assert.equal(picture.frames.some(x=>x.type==='show'),false);
   assert.deepEqual(h.requests.map(x=>x.role),['primary']);
   assert.deepEqual(h.dispatches,[]);
@@ -207,7 +207,8 @@ test('ambiguous infrastructure outcome does not start Gardien, retry a third tim
 });
 
 test('free primary: no draw marker, shortened marker, or raw premature promise never starts an image',async()=>{
-  for(const pictureOutput of ['SENTINEL-MODEL: Ton dessin est prêt.', drawing.replace('</show>','')]) {
+  for(const pictureOutput of ['SENTINEL-MODEL: Ton dessin est prêt.', drawing.replace('</show>',''),
+    'Ton dessin est prêt. Quelles étapes manquent ?', '<show kind="image" source="draw">Quelles étapes ?']) {
     const h=fixture({busy:false,pictureOutput});
     const result=await h.turn(create,id(4));
     assert.match(result.result?.reply.text,/Aucune image n’a été lancée/);
@@ -215,6 +216,26 @@ test('free primary: no draw marker, shortened marker, or raw premature promise n
     assert.equal(h.admitted.length,0);
     assert.equal(result.frames.some(x=>x.type==='show'),false);
     assert.deepEqual(h.dispatches.map(x=>x.role),['primary']);
+  }
+});
+
+test('a drawing clarification asks for missing details once without quoting model text or submitting', async () => {
+  for (const [drawInput, pictureOutput, reply] of [
+    ['Pourrais-tu me créer une image de notre recette ?', 'Quelles étapes du projet SENTINEL veux-tu représenter ?',
+      'Quelles étapes veux-tu que je dessine, et dans quel ordre ?'],
+    ['Could you draw our mascot?', 'What does your SENTINEL look like?', 'What would you like me to include in the drawing?']
+  ]) {
+    const h = fixture({ drawInput, busy: false, pictureOutput });
+    const turn = await h.turn(drawInput, id(906));
+    assert.equal(turn.result.familyDrawing, true);
+    assert.equal(turn.result.reply.text, reply);
+    assert.equal(h.turns[0].replyText, reply);
+    assert.deepEqual(turn.frames.filter(frame => frame.type === 'delta').map(frame => frame.delta), [reply]);
+    assert.equal(turn.frames.filter(frame => frame.type === 'say_end').length, 1);
+    assert.equal(turn.frames.some(frame => frame.type === 'show'), false);
+    assert.doesNotMatch(JSON.stringify([turn, h.turns]), /SENTINEL/);
+    assert.equal(h.requests.length, 1);
+    assert.equal(h.admitted.length, 0);
   }
 });
 
@@ -353,7 +374,7 @@ test('optional near-release grace off makes no busy retry but does not disable v
   const free=fixture({busy:false,graceEnabled:false});
   assert.match((await free.turn(create,id(1))).result?.reply.text,/file d’attente/);
   const held=fixture({busy:true,graceEnabled:false});
-  assert.match((await held.turn(create,id(1))).result?.reply.text,/Aucune image n’a été lancée/);
+  assert.equal((await held.turn(create,id(1))).result?.reply.text,'Big Brain traite une autre demande. Je n’ai pas pu lancer ton dessin.');
   assert.deepEqual(held.requests.map(row=>row.role),['primary']);
   assert.equal(held.admitted.length,0);
 });

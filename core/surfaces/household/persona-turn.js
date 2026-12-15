@@ -151,8 +151,8 @@ function createPersonaTurnHandler({
           turnId: clientTurnId, text: userText, attachmentIds: req.body?.attachmentIds, signal: abort.signal });
         if (saved) return envelope(res, saved, 202);
       }
-      const localReply = await require('./persona-turn-sources').qualifyTurnSources(session, userText,
-        { env: conversationEnv, inputOnly, consult, isLlmX, attachmentIds: req.body?.attachmentIds, entry, kitchenTimer: ownerScreen ? kitchenTimer : null, ownerPages: ownerScreen ? screenPages : null, choreCheckIn: { said: require('./chore-check-in').wordsFor({ access, requiredSession, pack, familyPackId: VOIX_FAMILY_PACK_ID, body: req.body, text: userText, preferences: preferences?.values }), familyTasks, conversations, logger } });
+      const localReply = await require('./persona-turn-sources').qualifyTurnSources(session, userText, { env: conversationEnv, inputOnly, consult, isLlmX, attachmentIds: req.body?.attachmentIds, entry, familyWeather: pack.id === VOIX_FAMILY_PACK_ID && req.body?.channel === 'voice' && selectedBackend === 'agentx' && toolEnabled(features, 'source_read') ? ambient : null,
+        kitchenTimer: ownerScreen ? kitchenTimer : null, ownerPages: ownerScreen ? screenPages : null, choreCheckIn: { said: require('./chore-check-in').wordsFor({ access, requiredSession, pack, familyPackId: VOIX_FAMILY_PACK_ID, body: req.body, text: userText, preferences: preferences?.values }), familyTasks, conversations, logger } });
       if (clientTurnId) {
         entry.snapshot = { sessionId: session.sessionId, packId: pack.id, modeId: session.modeId, scopeId: session.scopeId };
       }
@@ -298,7 +298,7 @@ function createPersonaTurnHandler({
           event('status', { phase: 'activity', activity: { kind: 'member_addressed', agentId: member.agentId } });
         }
         if (backend === 'openclaw') await requireNativeAgent(entry.primaryWork ? 'main' : agentIdFor(turnSession));
-        let previousScreen, previousFamilyRelay, history = [], interruptedContext = '', mathContext = '', repairContext = '', timerContext = '';
+        let previousScreen, history = [], interruptedContext = '', mathContext = '', repairContext = '', timerContext = '';
         const recoverInterrupted = backend === 'openclaw' && !member && personalVoice(session, 'voice');
         const recoverMath = pack.childSafe && !isLlmX;
         if (!picture && features.historyContext !== false && (recoverMath || backend === 'agentx' || !turnSession.agentSessionKey || attachmentStore || recoverInterrupted)) {
@@ -306,12 +306,6 @@ function createPersonaTurnHandler({
           try {
             const rows = await loadSessionAuditRows(conversations, session, pack, { excludeTraceId: entry.workId || entry.relayIntake ? clientTurnId : '' });
             history = sessionHistoryMessages(require('./spoken-consultation').followupHistory(rows, session, memberWork, backend, req.body?.channel, conversationEnv), pack, backend === 'agentx' ? { turnCount: session.turnCount || 0, budgetTokens: familyHistoryBudget(session, features) } : {});
-            if (pack.id === VOIX_FAMILY_PACK_ID && session.scopeId === 'family' && !isLlmX) {
-              const prior = rows.find(row => row.outcome === 'completed' && !row.interrupted
-                && row.model !== 'agentx-status' && row.origin !== 'application_opening' && row.replyText?.trim());
-              const receipt = prior && require('../../src/services/conversations/relayContext').relayOf(prior);
-              if (receipt) previousFamilyRelay = { model: receipt.model, hostKey: receipt.hostKey };
-            }
             previousScreen = rows.find(row => row.outcome !== 'pending')?.presentationContext;
             if (recoverInterrupted) interruptedContext = interruptedRequestContext(rows);
             if (recoverMath) mathContext = mathPictureContext(rows);
@@ -493,7 +487,7 @@ function createPersonaTurnHandler({
           ...(acceptedNativeWork ? { readAcceptedNativeWork: () => conversationWorks.nativeAcceptance(entry.workId) } : {}),
           ...(entry.primaryWork ? { readPrimaryWork: entry.readPrimaryWork,
             requirePrimaryRelay: () => requireNativeAgent(agentIdFor(turnSession)) } : {}),
-          attachments: entry.attachments, attachmentStore, previousFamilyRelay,
+          attachments: entry.attachments, attachmentStore,
           ...(isOpening ? { applicationEvent: entry.applicationEvent } : {}),
           instructions: nativeInstructions, agentxInstructions, bulletin, artxReference: artxReference?.reference, familyWeatherContext: relayWeatherContext,
           busyWeatherReply: require('./family-weather-speech').busyReply(busyWeather, coveredWeather, replyLanguage), relayForecastContext, preparedRelayContext, guardianTools: picture ? null : require('./guardian-read-tools').forTurn(conversationEnv, { backend, packId: pack.id, blocked: isLlmX || isOpening || Boolean(member), excludeWeather: Boolean(relayForecastContext), ambient, familyTools: guardianWebTools }), ...(familyTools ? { familyTools } : {}), ...(!picture && turnContext ? { turnContext: guardianContext ? guardianContext.text : turnContext } : {}),

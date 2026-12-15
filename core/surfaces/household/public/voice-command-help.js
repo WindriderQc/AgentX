@@ -92,6 +92,9 @@
       listening(en ? 'Open this guide' : 'Ouvrir cette aide', [en ? 'Hey Nestor, voice help' : 'Hey Nestor, aide vocale']);
       listening(en ? 'Close this guide' : 'Fermer cette aide', [en ? 'Hey Nestor, close help' : 'Hey Nestor, ferme l’aide']);
 
+      if (family) listening(en ? 'Current activity with the local guardian' : 'Activité avec le Gardien local',
+        [en ? 'What is Big Brain doing?' : 'Que fait Big Brain ?']);
+
       const images = section(en ? 'Pictures' : 'Photos et illustrations', en
         ? 'Use the first three commands in the photo frame. In standby, say “Hey Nestor” before the command.'
         : 'Les trois premières commandes s’utilisent dans le cadre photo. En veille, ajoutez « Hey Nestor » avant la commande.');

@@ -7,6 +7,7 @@ const { resolvePrincipalAlias, PRINCIPAL_MODEL_ALIAS } = require('./principalAli
 const { reducedRequest, decorate, statusResult } = require('./conversationContinuityContext');
 const { reasonOf, primaryHosts, describe, readQueue, boundedRead } = require('./conversationContinuityStatus');
 const { safeOccupation } = require('./conversationRelayContinuation');
+const familyActivity = require('./familyActivity');
 const familyPreference = require('./familyPrimaryPreference');
 const familyHandoff = require('../conversations/familyHandoff');
 const { remoteModel } = require('./localToolOffer');
@@ -45,7 +46,7 @@ function requireResult(result) {
   return result;
 }
 
-function createConversationContinuity({ execute, readSnapshot, deps, validate, readWork = readQueue,
+function createConversationContinuity({ execute, readSnapshot, deps, validate, readWork = readQueue, readActivity = familyActivity.readActivity,
   readPolicy = () => process.env[ENV], observeFamilyOccupation, readPrimaryRelease = familyPreference.readRelease, log = require('../../../config/logger') }) {
   return async (request, options = {}) => {
     let policy;
@@ -62,6 +63,11 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
       || options.benchmarkClaims || options.codingCapacity || options.reportAuthority || options.reportEscalation
       || options.contentRetention === 'ephemeral' || request.exclusiveHost || options.exclusiveHost) return null;
     const signal = options.signal;
+    const family = Boolean(options.requireOccupied && options.familyInstructions && !options.observeOccupation);
+    function unavailable(detail, reason, refusal, category) {
+      return statusResult(request, detail, reason, refusal,
+        family ? familyHandoff.limitation(reason, category, options.speechLanguage) : null, category);
+    }
     signal?.throwIfAborted();
     validate?.(request);
     let snapshot;
@@ -71,9 +77,14 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
       if (!snapshot) throw new Error('routing read unavailable'); }
     catch (error) {
       if (signal?.aborted) throw error;
-      return statusResult(request, 'Core ne peut pas vérifier l’état du routage pour le moment.', 'routing_unavailable');
+      return unavailable('Core ne peut pas vérifier l’état du routage pour le moment.', 'routing_unavailable');
     }
     let target = options.primaryTarget || null;
+    const currentActivity = async () => {
+      const observed = await boundedRead(() => readActivity(target), 500, signal).catch(() => null);
+      signal?.throwIfAborted();
+      return familyHandoff.categoryOf(observed);
+    };
     let failure, executePrimary;
     let occupation = null;
     if (typeof options.observeOccupation === 'function') {
@@ -102,6 +113,10 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
       }
       if (remoteModel(target.model)) throw Object.assign(new Error('Conversation continuity requires a local principal'), {
         code: 'INFERENCE_HOST_INVALID', statusCode: 409 });
+      if (family && !options.requiresFamilyPrimary && familyActivity.asksActivity(dialogue.messages?.at(-1)?.content)) {
+        const category = await currentActivity();
+        return statusResult(request, '', 'family_activity', null, familyHandoff.description(category, options.speechLanguage), category);
+      }
       if (typeof options.observeOccupation === 'function') {
         failure = { code: 'NATIVE_WORK_ACTIVE' };
       } else {
@@ -145,7 +160,7 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
     // The refusal proves this turn was not dispatched. Other owners retain
     // their original in-flight work, including an uncertain outcome.
     if (options.requireOccupied && !occupied && !unavailableRelay) {
-      return statusResult(request, 'Le cerveau principal est indisponible; aucune occupation active n’est prouvée.', 'occupation_unknown', primaryRefusal);
+      return unavailable('Le cerveau principal est indisponible; aucune occupation active n’est prouvée.', 'occupation_unknown', primaryRefusal);
     }
     if (occupied && primaryRefusal?.code === 'RUNTIME_INFERENCE_ADMISSION_DENIED' && primaryRefusal.cause === 'inference_active'
         && options.familyInstructions && options.busyWeatherReply) {
@@ -153,12 +168,16 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
       return statusResult(request, '', 'family_weather', primaryRefusal, options.busyWeatherReply);
     }
     const reason = occupation ? (occupation.authority === 'hermes' ? 'hermes_active' : 'native_active') : reasonOf(failure);
+    let familyCategory = family
+      ? familyHandoff.categoryFor({ occupied, cause: primaryRefusal?.cause, holder: failure?.failure?.holder, reason }) : null;
+    // A pre-dispatch claim can precede the native holder observation. This
+    // read informs the wording only. It cannot authorize a retry or a tool.
+    if (familyCategory === 'unknown' && (failure.code === 'BENCHMARK_CLAIM_ACTIVE'
+        || primaryRefusal?.cause === 'admission_conflict_unclassified')) familyCategory = await currentActivity();
     if (options.requiresFamilyPrimary === true && options.taskRoute === true && options.requireOccupied === true
         && options.allowUnavailable === true && !options.observeOccupation) {
-      return statusResult(request, "Le dessin n’a pas été lancé.", 'family_primary_required', primaryRefusal);
+      return unavailable('Le dessin n’a pas été lancé.', 'family_primary_required', primaryRefusal, familyCategory);
     }
-    const familyCategory = options.requireOccupied && options.familyInstructions && !occupation
-      ? familyHandoff.categoryFor({ occupied, cause: primaryRefusal?.cause, holderType: failure?.failure?.holder?.type, reason }) : null;
     const work = options.requireOccupied ? null : await boundedRead(readWork, 1500, signal).catch(() => null);
     signal?.throwIfAborted();
     const principalEndpoints = primaryHosts(snapshot, target);
@@ -194,17 +213,14 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
         if (!resident || resident.remote_model || resident.remote_host || remoteModel(resident.name || resident.model)
             || Number(resident.context_length) !== Number(pin.contextSize)) continue;
       } catch { if (signal?.aborted) signal.throwIfAborted(); continue; }
-      const sameFamilyRelay = options.familyHandoffOnly && options.previousFamilyRelay?.hostKey === hostKey
-        && options.previousFamilyRelay.model === pin.model;
-      const notice = sameFamilyRelay ? '' : options.requireOccupied
-        ? [options.familyHandoffOnly ? '' : options.relayGreeting, familyCategory
-          ? [options.speechLanguage === 'en' ? 'The guardian is taking over.' : 'Le gardien prend le relais.', status].join(' ')
-          : options.speechLanguage === 'en' ? `The guardian is answering while Nestor is ${occupied ? 'busy' : 'unavailable'}.`
-            : `Le gardien prend le relais. Nestor est ${occupied ? 'occupé' : 'indisponible'}.`].filter(Boolean).join(' ')
+      const notice = family ? '' : options.requireOccupied
+        ? [options.relayGreeting, options.speechLanguage === 'en'
+          ? `The guardian is answering while Nestor is ${occupied ? 'busy' : 'unavailable'}.`
+          : `Le gardien prend le relais. Nestor est ${occupied ? 'occupé' : 'indisponible'}.`].filter(Boolean).join(' ')
         : `Message automatique d’AgentX — Petit contretemps : Nestor passe en mode de secours local avec son gardien, avec un contexte récent réduit et sans outils d’action. ${status}`;
       const reduced = reducedRequest(dialogue, { ...policy, model: pin.model,
-        contextSize: Number(pin.contextSize), notice, status, presentation: options.relayPresentation, familyInstructions: options.familyInstructions,
-        familyDialogue: options.familyHandoffOnly, relayTools: options.relayTools });
+        contextSize: Number(pin.contextSize), status: familyCategory === 'unknown' ? '' : status, presentation: options.relayPresentation, familyInstructions: options.familyInstructions,
+        familyDialogue: options.familyDialogue, relayTools: options.relayTools });
       // A later resident pin can have a larger window. No call has been sent.
       if (!reduced) { contextUnavailable = true; continue; }
       const continuity = { state: 'backup', reason, limited: true, contextReduced: true,
@@ -233,7 +249,7 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
         if (signal?.aborted || (!safeRefusal(error) && !contextRefusal)) throw error;
       }
     }
-    return statusResult(request, status, contextUnavailable ? 'backup_context_unavailable' : reason, primaryRefusal);
+    return unavailable(status, contextUnavailable ? 'backup_context_unavailable' : reason, primaryRefusal, familyCategory);
   };
 }
 

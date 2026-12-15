@@ -707,7 +707,10 @@ digests, contexts, lifetime policy and GPU placement before marking completion.
 For text models Core uses an empty prompt to load the resident and requires
 a terminal `done_reason=load` receipt with no generated text. Embedding models
 retain their native warmup. The final inventory check still verifies placement,
-digest, expiry and context. No benchmarked Modelfile or context setting changes.
+digest, expiry and context. A text resident's reported allocation may change
+when the complete model fits in VRAM both before and after the claim. Recovery
+checks the entire inventory under the native lease and skips model loads when
+it already matches. No benchmarked Modelfile or context setting changes.
 
 An offline worker is refused immediately. A busy GPU has only the bounded
 admission/drain window; expiration requires a new explicit request. There is

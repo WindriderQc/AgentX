@@ -229,11 +229,10 @@ its previous key, run and state, so a stale read cannot replace a newer run.
 Finalization retains Household's existing 50,000-character reply bound; the
 separate native conversation-work result contract keeps its 16,000-character bound.
 
-Both paths announce the temporary relay in text and voice with an explicit
-automatic AgentX notice, distinct from the guardian's generated reply. When no
-guardian can accept the turn, the warm, deterministic service notice identifies
-itself as automatic; its technical explanation remains in the turn's evidence.
-It records tools as `not_run`, rather than claiming that a model rejected tools.
+The personal Hermes relay introduces itself in text and voice. Family keeps
+the handoff in the execution badge and turn evidence. When no guardian can
+accept the turn, Core returns a deterministic service message. Its evidence
+records tools as `not_run` and retains the technical explanation.
 Scripted greetings are marked as automatic in the visible conversation.
 The Family relay retains the server's household clock. Supplied weather keeps
 its original source projection plus separately converted local observation and
@@ -242,8 +241,8 @@ current. Core also supplies natural observation introductions in French and
 English, including the date for an earlier-day reading. Weather replies must
 carry that observation time in their opening, followed by the conditions and a
 friendly remark; an unknown time stays unknown rather than borrowing retrieval
-time. Guardian instructions keep the answer conversational and leave the
-automatic service announcement to Core.
+time. The direct current-weather summary in Family voice uses a fresh prepared
+reading without a model call and records source and timestamps in the receipt.
 Canonical intake binds
 each stable turn id before inference; a duplicate reads its existing outcome
 without a second inference, including after interruption or an uncertain reply.
@@ -266,9 +265,16 @@ comma-separated; any unknown name disables the offered relay toolset. This
 setting changes neither native agent grants nor the owner bus. The dedicated
 OpenClaw guardian retains its existing tool-deny fences.
 
-Family speaks a handoff announcement once when it enters a verified relay
-episode. The next completed Main reply ends that episode. The legacy greeting
-does not prepend another introduction on Family.
+Family starts with the answer, including on the first guardian turn and after
+a return to Main. The legacy greeting and route diagnostics stay out of speech,
+written answers and dialogue. A concrete limitation, such as an unavailable
+drawing capability, can include the verified reason. A direct question such as
+“Que fait Big Brain ?” uses a bounded read of native ownership for the selected
+primary. The public answer can identify model tests, image reservations,
+maintenance or another request. A reservation does not prove execution.
+Unknown ownership yields a short statement of uncertainty. Job titles,
+identities, private prompts and time estimates stay out of the answer.
+This observation grants no capacity, retries or tool permissions.
 
 The Family/Core and personal Hermes local relay can use these bounded reads.
 Family also inherits public Web search from its existing Family tool catalogue

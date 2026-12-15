@@ -38,6 +38,39 @@ describe('runtime maintenance and benchmark workload coordination', () => {
     expect(JSON.stringify(denied.failure)).not.toContain(workload.generation);
   });
 
+  test('a yielded workload still fences an exclusive turn even on a declared shared host', async () => {
+    const host = 'http://host-b:11434';
+    const workload = await service.acquireWorkload({ principal: 'benchmark-service', requestId: 'judge-request',
+      workloadId: 'judge-batch:a', kind: 'benchmark', hosts: ['http://host-a:11434', host], sharedHosts: [host] });
+    expect(workload.acquired).toBe(true);
+    await RuntimeCoordination.updateOne({ _id: 'runtime' }, { $set: {
+      'workloads.0.yieldedAt': new Date(), 'workloads.0.recoveryState': 'MUTATING'
+    } });
+    const request = { principal: 'core-service', requestId: 'turn', host, model: 'model-a' };
+    const denied = await service.acquireInference({ ...request, mode: 'exclusive' });
+    expect(denied).toMatchObject({ acquired: false, failure: { cause: 'admission_conflict_unclassified',
+      safeToRetry: true, retryable: false, retryAfterMs: null } });
+    expect(denied.failure.holder).toEqual({ type: 'workload', principal: 'benchmark-service',
+      kind: 'benchmark', since: expect.any(String), model: null, yielded: true });
+    await expect(service.acquireInference({ ...request, mode: 'shared' })).resolves.toMatchObject({ acquired: true });
+  });
+
+  test.each([
+    ['expired', { 'workloads.0.expiresAt': new Date(0) }, 'workload_recovery_required'],
+    ['quarantined', { 'workloads.0.recoveryState': 'UNKNOWN' }, 'workload_recovery_required'],
+    ['adopted', { 'workloads.0.recoveryOwnerId': 'recovery' }, 'admission_conflict_unclassified'],
+    ['restored', { 'workloads.0.recoveryState': 'RESTORED' }, 'admission_conflict_unclassified']
+  ])('a yielded workload never identifies a live holder when %s', async (_state, fields, cause) => {
+    const host = 'http://host-a:11434';
+    const workload = await service.acquireWorkload({ principal: 'benchmark-service', requestId: 'request',
+      workloadId: 'batch', kind: 'benchmark', hosts: [host] });
+    expect(workload.acquired).toBe(true);
+    await RuntimeCoordination.updateOne({ _id: 'runtime' }, { $set: { 'workloads.0.yieldedAt': new Date(), ...fields } });
+    await expect(service.acquireInference({ principal: 'core-service', requestId: 'turn', host,
+      model: 'model-a', mode: 'exclusive' })).resolves.toMatchObject({ acquired: false,
+      failure: { cause, retryable: false, holder: null } });
+  });
+
   test('durable quarantine forbids an unproven continuation after an interruption', async () => {
     const prior = await service.acquireInference({ principal: 'worker', requestId: 'prior-unknown',
       host: 'http://host-a:11434', model: 'model-a' });

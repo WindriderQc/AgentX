@@ -182,6 +182,10 @@ or alerts. An instance can also set `HOUSEHOLD_FAMILY_PREPARED_WEATHER_CONTEXT=t
 to attach a dated weather excerpt to each eligible local Family turn. Data
 can keep the bulletin warm while the screen is closed with
 `LIVEDATA_EC_WEATHER_PREPARE_ENABLED=true`, background jobs and the live weather feed.
+With that context and `source_read`, a simple spoken request for current local
+weather can use a fresh prepared observation directly. The spoken reply,
+transcript and history share the same conditions. Forecasts and mixed questions
+keep their normal conversation path.
 With `family_cards_read`, the local model can request published plant cards
 or Kids Room chores in eligible sessions. Checking a chore in is not one of its
 tools: when someone plainly says a chore is finished, Core checks it in before
@@ -211,7 +215,10 @@ transcript.
 Full-screen Nestor shows the observed reply model as a badge in the top right
 corner and distinguishes Big Brain, the limited guardian relay and other model
 fallbacks by name and colour; nothing shows before a turn. A tap opens the detail.
-The guardian announces the relay in the selected language and reports whether the principal is busy or unavailable. The instance can supply a greeting.
+Family answers directly during a guardian handoff. A verified activity is
+relevant when it blocks a request, or when someone asks “Que fait Big Brain ?”
+The local Family relay answers that question from Core without inference.
+The personal Hermes relay keeps its configurable greeting.
 Until a model receipt arrives, it says that confirmation is pending; completed
 replies are labelled as the last reply. Personal pending requests use the existing
 work projection, with stale and uncertain states retained, and their count shows on

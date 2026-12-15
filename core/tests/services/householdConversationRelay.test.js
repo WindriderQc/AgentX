@@ -92,6 +92,7 @@ async function fixture(backend = 'hermes', enabled = true, { richFamilyPresentat
     deps: { hostPreferenceService: { getByHost: async () => ({ pinnedModels: state.backup ? [{ model: 'synthetic-guardian', contextSize: 8192 }] : [] }) },
       assertHostAvailableForConsumer: async () => {}, modelsMatch: (a, b) => a === b,
       fetch: async () => ({ ok: true, json: async () => ({ models: [{ name: 'synthetic-guardian', context_length: 8192 }] }) }) },
+    readActivity: async target => { state.observedHost = target.hostUrl; return state.currentActivity; },
     observeFamilyOccupation: async () => state.busy && !state.failure,
     readWork: async () => { throw Error('A queue label must not establish occupation'); }, log: { warn() {} } });
   const execute = createConversationExecutor({ conversations, env, inference: { execute: local, conversation: continuity },
@@ -183,7 +184,7 @@ test.each(['voice', 'text'])('direct personal %s returns to its original task wi
 test.each(['voice', 'text'])('Family %s relays on a real admission conflict, retains child safety and returns to its unchanged primary route', async channel => {
   world = await fixture('agentx');
   const id = randomUUID(), reply = await world.send('Explique les nuages.', id, channel).expect(200);
-  expect(done(reply).reply.text).toBe('Le gardien prend le relais. Une autre demande utilise les ressources de Nestor.\n\nJe peux continuer la discussion.');
+  expect(done(reply).reply.text).toBe('Je peux continuer la discussion.');
   expect(world.state.inference.map(input => input.model)).toEqual(['synthetic-main', 'synthetic-guardian']);
   expect(world.local.mock.calls[0][1].requireIdleHost).toBe(true);
   expect(world.state.inference[0].exclusiveHost).toBe(false);
@@ -266,15 +267,15 @@ test.each(['inference_recovery_required', 'workload_recovery_required', 'admissi
   expect(done(response).model.model).toBe('synthetic-guardian');
   expect(world.state.inference).toHaveLength(2);
   expect(done(response).tools.conversationRelay).toMatchObject({ role: 'relay', completed: true });
-  expect(done(response).reply.text).toContain('indisponible');
-  expect(done(response).reply.text).not.toContain('occupé');
+  expect(done(response).reply.text).toBe('Je peux continuer la discussion.');
+  expect(done(response).tools.conversationRelay).toMatchObject({ handoffCategory: 'unknown', primaryRefusal: { cause } });
 });
 
 test('no resident guardian gives an honest status; normal primary and child deterministic safety stay independent', async () => {
   world = await fixture('agentx'); world.state.backup = false;
   const response = await world.send('Explique les nuages.').expect(200);
   expect(done(response).model.model).toBe('agentx-status');
-  expect(done(response).reply.text).toContain('Message automatique d’AgentX');
+  expect(done(response).reply.text).toBe('Big Brain traite une autre demande. Réessaie dans un instant.');
   expect(done(response).tools).toMatchObject({ status: 'not_run', authority: 'agentx/core', receipts: [],
     conversationContinuity: { state: 'status_only', automatic: true,
       primaryRefusal: { code: 'RUNTIME_INFERENCE_ADMISSION_DENIED', cause: 'inference_active' } } });
@@ -346,7 +347,7 @@ test('relay text is scoped reference data, revokes on erasure, and cannot become
   await expect(relayContext(conversations, world.session)).rejects.toMatchObject({ statusCode: 404 });
 });
 
-test('voice relay announces itself once in streamed speech and waits for Core terminal completion before canonical publication', async () => {
+test('voice relay streams only the answer and waits for Core terminal completion before canonical publication', async () => {
   world = await fixture('agentx'); world.state.backupStream = true;
   let complete;
   world.state.streamCompletion = new Promise(resolve => { complete = resolve; });
@@ -359,8 +360,8 @@ test('voice relay announces itself once in streamed speech and waits for Core te
   complete({ completed: true, terminalComplete: true });
   const result = await response;
   const spoken = events(result).filter(event => event.type === 'delta').map(event => event.delta).join('');
-  expect(spoken.match(/Le gardien prend le relais. Une autre demande utilise les ressources de Nestor\./g)).toHaveLength(1);
-  expect(done(result).reply.text).toContain('Je peux continuer la discussion.');
+  expect(spoken).toBe('Je peux continuer la discussion.');
+  expect(done(result).reply.text).toBe(spoken);
   expect((await conversations.getTurn({ sessionId: world.session.sessionId, traceId: id })).toolEvidence.conversationRelay.completed).toBe(true);
 });
 
@@ -786,11 +787,11 @@ test.each([['agentx', false], ['agentx', true], ['hermes', false]])('%s relay ex
 });
 
 test.each([
-  ['workload_reserved', 'workload', 'Un travail a réservé les ressources de Nestor.'],
-  ['maintenance_active', 'maintenance', 'Une maintenance retient les ressources de Nestor.'],
-  ['host_down', null, 'Core n’a pas pu joindre Nestor. Son activité n’est pas connue.'],
-  ['unknown', null, 'Nestor est indisponible. La raison n’est pas vérifiée.']
-])('Family streams a truthful %s as category only, then returns with the real exchanged turn', async (category, type, phrase) => {
+  ['workload_reserved', 'workload'],
+  ['maintenance_active', 'maintenance'],
+  ['host_down', null],
+  ['unknown', null]
+])('Family retains %s as evidence only and returns with the real exchanged turn', async (category, type) => {
   world = await fixture('agentx');
   const first = randomUUID(), other = randomUUID();
   world.state.unreachable = category === 'host_down';
@@ -801,13 +802,13 @@ test.each([
   const original = 'De quelle couleur est le foulard du hibou fictif ?';
   const result = await world.send(original, first).expect(200);
   const speech = events(result).filter(event => event.type === 'delta').map(event => event.delta).join('');
-  expect(speech.split(phrase)).toHaveLength(2);
-  expect(speech).toContain(world.state.guardianText);
+  expect(speech).toBe(world.state.guardianText);
+  expect(done(result).reply.text).toBe(speech);
   expect(speech).not.toMatch(/private-fixture|unverified-fixture|synthetic-guardian|127\.0\.0/);
   const row = await conversations.getTurn({ sessionId: world.session.sessionId, traceId: first });
   expect(row.toolEvidence.conversationRelay).toMatchObject({ handoffCategory: category, completed: true });
   expect(row.inputText).toBe(original);
-  expect(row.replyText).toContain(world.state.guardianText);
+  expect(row.replyText).toBe(speech);
   await conversations.createSession({ sessionId: other, packId: world.session.packId, scopeId: world.session.scopeId,
     backend: 'agentx', modeId: world.session.modeId, status: 'active' });
   await conversations.recordTurn({ sessionId: other, packId: world.session.packId, scopeId: world.session.scopeId, modeId: world.session.modeId,
@@ -931,7 +932,7 @@ test('over-budget compact handoff falls back to one full-context call without cl
   } finally { pin.mockRestore(); }
 });
 
-test('Family voice announces only when entering a verified relay episode', async () => {
+test('Family voice stays seamless across relay, return and a new relay', async () => {
   world = await fixture('agentx');
   world.env.HOUSEHOLD_RELAY_GREETING_FR = 'Old greeting must not be spoken.';
   world.state.backupStream = true;
@@ -943,7 +944,36 @@ test('Family voice announces only when entering a verified relay episode', async
   turns.push(text(await world.send('On continue avec les nuages.').expect(200)));
   world.state.busy = true;
   turns.push(text(await world.send('Encore une explication ?').expect(200)));
-  expect(turns.map(value => (value.match(/Le gardien prend le relais/g) || []).length)).toEqual([1, 0, 0, 1]);
+  expect(turns.map(value => (value.match(/Le gardien prend le relais/g) || []).length)).toEqual([0, 0, 0, 0]);
   expect(turns.join(' ')).not.toContain('Old greeting must not be spoken.');
-  expect(turns[1]).toContain('Je peux continuer la discussion.');
+  expect(turns).toEqual(['Je peux continuer la discussion.', 'Je peux continuer la discussion.', 'Réponse du principal.', 'Je peux continuer la discussion.']);
+});
+
+
+test('Family answers a direct activity question from the matched principal without model calls', async () => {
+  world = await fixture('agentx');
+  world.state.currentActivity = 'benchmark_reserved';
+  const reply = await world.send('À quoi Big Brain est-il occupé ?').expect(200);
+  const answer = 'Big Brain est réservé pour un test de modèle.';
+  expect(world.state.observedHost).toBe(PRIMARY);
+  expect(done(reply).reply.text).toBe(answer);
+  expect(events(reply).filter(event => event.type === 'delta').map(event => event.delta).join('')).toBe(answer);
+  expect(done(reply).tools).toMatchObject({ status: 'not_run', conversationContinuity: { reason: 'family_activity' } });
+  world.state.currentActivity = 'private-job-title';
+  const unknown = await world.send('Big Brain fait quoi ?').expect(200);
+  expect(done(unknown).reply.text).toBe('Je ne peux pas confirmer ce que fait Big Brain.');
+  expect(world.state.inference).toHaveLength(0);
+});
+
+test('a verified reservation explains a limitation without introducing an ordinary answer', async () => {
+  world = await fixture('agentx');
+  world.state.currentActivity = 'image_reserved';
+  world.state.failure = { cause: 'admission_conflict_unclassified', safeToRetry: true, holder: null };
+  const reply = await world.send('Explique les marées.').expect(200);
+  expect(done(reply).reply.text).toBe('Je peux continuer la discussion.');
+  expect(done(reply).tools.conversationRelay).toMatchObject({ handoffCategory: 'image_reserved',
+    primaryRefusal: { cause: 'admission_conflict_unclassified' } });
+  world.state.backup = false;
+  const blocked = await world.send('Et la Lune ?').expect(200);
+  expect(done(blocked).reply.text).toBe('Big Brain est réservé pour la création d’une image. Réessaie dans un instant.');
 });
