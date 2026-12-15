@@ -32,7 +32,7 @@ function createPhotoRelocationPreflight({ registry, resolve, inspect } = {}) {
     if (!SHA.test(snapshot?.manifestSha256 || '') || snapshot.audience !== 'owner'
       || snapshot.entries?.length !== ids.length || snapshot.selection?.join(',') !== ids.join(','))
       throw fail('PHOTO_RELOCATION_REGISTRY_MISMATCH', 'Registry selection differs from the requested content');
-    const items = [], targets = new Set();
+    const items = [], targets = new Set(), sourcePaths = new Set(), sourceIds = new Set();
     for (const sha256 of ids) {
       const entry = snapshot.entries.find(item => item.sha256 === sha256), card = entry?.card;
       if (card?._id !== sha256 || card.pendingDecision || card.metadata?.type !== 'IMAGE'
@@ -43,6 +43,10 @@ function createPhotoRelocationPreflight({ registry, resolve, inspect } = {}) {
       const request = await resolve(entry);
       if (request?.image?.sha256 !== sha256 || request.image.size !== card.projection.size)
         throw fail('PHOTO_RELOCATION_CONTENT_MISMATCH', 'Native receipt content differs from the registry');
+      if (!request.xmp || typeof request.xmp.source !== 'string' || !request.xmp.source
+        || typeof request.xmp.sha256 !== 'string' || !SHA.test(request.xmp.sha256)
+        || !Number.isSafeInteger(request.xmp.size) || request.xmp.size < 0)
+        throw fail('PHOTO_RELOCATION_CONTENT_MISMATCH', 'A native sidecar receipt is required');
       const observed = await inspect(request);
       if (observed?.migrationReady !== false || observed.audience !== 'owner'
         || observed.image?.sha256 !== sha256 || observed.image.size !== card.projection.size
@@ -53,6 +57,15 @@ function createPhotoRelocationPreflight({ registry, resolve, inspect } = {}) {
       for (const target of [observed.image.destination, observed.xmp.destination]) {
         if (typeof target !== 'string' || targets.has(targetKey(target))) throw fail('PHOTO_RELOCATION_TARGET_COLLISION', 'Selected pairs have colliding destinations');
         targets.add(targetKey(target));
+      }
+      // A single-link file may still appear in two receipt pairs. Retain
+      // decimal filesystem IDs exactly, including values beyond safe integers.
+      for (const file of [observed.xmp, observed.image]) {
+        const id = file.device != null && file.inode != null ? JSON.stringify([file.device, file.inode]) : null;
+        if (sourcePaths.has(file.source) || (id && sourceIds.has(id)))
+          throw fail('PHOTO_RELOCATION_SIDECAR_SHARED', 'Selected pairs must have independent source files');
+        sourcePaths.add(file.source);
+        if (id) sourceIds.add(id);
       }
       items.push({ sha256, registryAssetId: card.assetId, registryLibraryId: card.libraryId, inventory: structuredClone(observed) });
     }

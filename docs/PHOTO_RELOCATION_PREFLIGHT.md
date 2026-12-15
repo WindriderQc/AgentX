@@ -25,7 +25,9 @@ receipt and the companion identity from its owned sidecar journal. A freshly
 computed hash alone does not prove provenance. Inputs do not authorize any
 filesystem access outside the operator's approved roots. The inspector rejects
 missing/changed files, symlinks, incompatible destination pairs, occupied destinations and
-cross-device relocation. It makes no claim to validate network permissions,
+cross-device relocation. The planner requires a sidecar receipt for every image
+and rejects reuse of a source path or observed device/inode identity across pairs,
+even when each XMP has only one link. It makes no claim to validate network permissions,
 backups, application metadata completeness or concurrent jobs.
 
 An image and its XMP are distinct files, never treated as one atomic rename.

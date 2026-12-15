@@ -50,3 +50,33 @@ test('case and unicode variants conservatively collide across selected destinati
   await assert.rejects(createPhotoRelocationPreflight(f.deps).planSelection({audience:'owner',sha256s:[A,B]}),{code:'PHOTO_RELOCATION_TARGET_COLLISION'});
  }
 });
+
+test('an absent native sidecar receipt fails before inventory', async () => {
+  const f = fixture();
+  delete f.pair.xmp;
+  await assert.rejects(f.run(), { code: 'PHOTO_RELOCATION_CONTENT_MISMATCH' });
+  assert.deepEqual(f.calls, ['registry', 'resolve']);
+});
+
+test.each(['path', 'identity'])('rejects reuse of a single-link sidecar by %s across separate pairs', async mode => {
+  const f = fixture(), second = structuredClone(f.row);
+  second.sha256 = second.card._id = second.card.projection.sha256 = B;
+  second.card.assetId = 'synthetic-second';
+  f.snapshot.selection = [A, B];
+  f.snapshot.entries.push(second);
+  f.deps.resolve = async ({ sha256 }) => {
+    const name = sha256 === A ? 'a' : 'b';
+    const source = '/synthetic/source/' + name + '.jpg', destination = '/synthetic/frame/' + name + '.jpg';
+    return { ...f.pair, image: { ...f.pair.image, source, destination, sha256 },
+      xmp: { ...f.pair.xmp, source: mode === 'path' ? f.pair.xmp.source : source + '.xmp', destination: destination + '.xmp' } };
+  };
+  const inspect = f.deps.inspect;
+  f.deps.inspect = async request => {
+    const observed = await inspect(request);
+    Object.assign(observed.xmp, { nlink: 1, device: '12', inode: mode === 'identity' ? '9007199254740993'
+      : request.image.sha256 === A ? '51' : '52' });
+    return observed;
+  };
+  await assert.rejects(createPhotoRelocationPreflight(f.deps).planSelection({ audience: 'owner', sha256s: [A, B] }),
+    { code: 'PHOTO_RELOCATION_SIDECAR_SHARED' });
+});
