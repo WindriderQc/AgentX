@@ -42,7 +42,7 @@
     // Long unpunctuated prose cannot postpone speech indefinitely. Prefer a
     // word boundary and retain the tail for the next delta or final flush.
     if (text.length > maximum) {
-      const end = text.lastIndexOf(' ', maximum);
+      const end = speechLanguage.speechWordBoundary(text, maximum);
       if (end > 0) return end + 1;
     }
     return 0;
@@ -958,7 +958,7 @@
       if ((language === 'en' || localOnly) && !voice) throw new Error(`No ${localOnly ? 'local ' : ''}${language === 'en' ? 'English' : 'French'} speech voice is available on this device. The complete answer remains on screen.`);
       return new Promise((resolve, reject) => {
         let started = false;
-        const utterance = new root.SpeechSynthesisUtterance(language === 'fr' ? speechLanguage.frenchClockText(text) : text);
+        const utterance = new root.SpeechSynthesisUtterance(language === 'fr' ? speechLanguage.frenchSynthesisText(text) : text);
         utterance.lang = profile?.locale || (language === 'en' ? 'en-CA' : 'fr-CA');
         if (voice) utterance.voice = voice;
         const done = () => { signal.removeEventListener('abort', stop); resolve(); };

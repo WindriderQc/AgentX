@@ -2480,6 +2480,8 @@ test('private device playback selects local voices and applies French clock pron
     globalThis.speechSynthesis.speak = utterance => { frenchUtterance = utterance; utterance.onend(); };
     await speakWithBrowser({ text: 'Il est 23 h.', language: 'fr', localOnly: true }, new AbortController().signal);
     assert.equal(frenchUtterance.text, 'Il est vingt-trois heures.');
+    await speakWithBrowser({ text: 'Il fait −1,5 °C.', language: 'fr', localOnly: true }, new AbortController().signal);
+    assert.equal(frenchUtterance.text, 'Il fait moins un virgule cinq degré Celsius.');
   } finally { globalThis.speechSynthesis = previous.synth; globalThis.SpeechSynthesisUtterance = previous.utterance; }
 });
 

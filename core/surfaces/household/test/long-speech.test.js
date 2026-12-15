@@ -14,6 +14,14 @@ test('speech segmentation preserves the complete text and Unicode pairs', () => 
   }
 });
 
+test('a full transport segment leaves a trailing measurement for the next request', () => {
+  const prefix = 'mot '.repeat(999);
+  for (const measure of ['−12 °C', '0,5 kg', '2.5 m²']) {
+    const tail = measure + ' au total.';
+    assert.deepEqual(splitSpeechText(prefix + tail), [prefix, tail]);
+  }
+});
+
 test('the synthesis proxy forwards beyond 4000 characters and refuses an oversized request without sending it', async t => {
   const previous = global.fetch;
   t.after(() => { global.fetch = previous; });

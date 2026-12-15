@@ -54,6 +54,18 @@ test('long prose starts before a distant final period and retains every characte
   assert.equal(result.chunks.join('') + result.pending, text);
 });
 
+test('long replies keep a signed decimal and its unit together before the unit arrives', () => {
+  const prefix = 'mots '.repeat(47);
+  for (const measure of ['-12,5 °C', '−0.05 km/h', '18,25 %', '− 5,2 °C', '1 250 kg', '−5 ° C']) {
+    const text = prefix + measure + ' au total. ';
+    for (const tokens of [[text], Array.from(text)]) {
+      const { chunks, pending } = streamed(tokens);
+      assert.equal(chunks[0], prefix);
+      assert.equal(chunks.join('') + pending, text);
+    }
+  }
+});
+
 test('quoted media references and their tail wait for final sanitation without leaking paths', () => {
   const intro = 'Voilà ! ';
   const media = 'MEDIA:"/private/' + 'a folder with spaces. '.repeat(30) + 'voice.mp3" Bonne écoute.';
