@@ -47,7 +47,12 @@ let server, browser;
             const command=JSON.parse(options.body);
             if(url.endsWith('/receipt')){receipts.push({url,...command});return {claimToken:'fixture-claim'};}
             posts.push({url,...command});
-            const id=url.split('/').at(-2),row=rows.find(row=>row.id===id);row.revision++;cursor++;
+            const id = url.split('/').at(-2);
+            const row = rows.find(row => row.id === id);
+            for (const key of ['version', 'workId', 'revision', 'requestSha256']) {
+              if (command[key] !== row.controlBasis[key]) throw Error('Unexpected control basis');
+            }
+            row.revision++;cursor++;
             row.state=command.action==='cancel'?'cancelled':command.action==='pause'?'paused':'queued';row.pending=row.state!=='cancelled';row.controllable=row.pending;
             row.controlBasis.revision=row.revision;
             const commandReceipt={...command,baseRevision:command.revision,revision:row.revision,state:row.state};
@@ -100,14 +105,12 @@ let server, browser;
       [['displayed', 2], ['replay', 2], ['started', 2], ['completed', 2]]);
     assert.deepEqual(await page.evaluate(() => readings), [{ text: 'La réponse conservée sur le ciel de nuit.', readAloud: true }]);
     // Untrusted user text stays text, including a long request with identical prefixes.
-    const longRequest = 'Long request '.repeat(40) + '<img src=x onerror="window.injected=true">';
-    await page.evaluate(async ({ requestText, requestSha256 }) => {
-      rows[0].requestText = requestText; rows[0].revision++;
-      Object.assign(rows[0].controlBasis, { revision: rows[0].revision, requestSha256 }); await feed.poll();
-    }, { requestText: longRequest, requestSha256: createHash('sha256').update(longRequest).digest('hex') });
-    await first.getByText('Lire la demande complète', { exact: true }).click();
-    assert.match(await first.locator('details p').innerText(), /<img src=x onerror=/);
-    assert.equal(await first.locator('img').count(), 0); assert.equal(await page.evaluate(() => window.injected), undefined);
+    const longRequest = row('request-long', 'Long request '.repeat(40) + '<img src=x onerror="window.injected=true">');
+    await page.evaluate(async item => { rows.push(item); cursor++; await feed.poll(); }, longRequest);
+    const longCard = page.locator('[data-work-id="request-long"]');
+    await longCard.getByText('Lire la demande complète', { exact: true }).click();
+    assert.match(await longCard.locator('details p').innerText(), /<img src=x onerror=/);
+    assert.equal(await longCard.locator('img').count(), 0); assert.equal(await page.evaluate(() => window.injected), undefined);
     await page.evaluate(() => { language='en';feed.refresh(); });
     assert.equal(await first.getByRole('button', { name: /Cancel this request/ }).count(), 1);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
