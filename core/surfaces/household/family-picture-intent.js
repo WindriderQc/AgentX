@@ -19,8 +19,20 @@ function explicitCreation({ session, text, backend, available, turnId, safety, c
 }
 
 const qualifierInstruction = 'Handle only this explicit Family drawing request from the current message. Apply the Family safety rules. '
-  + 'For a safe drawing, supply exactly one complete source="draw" image block for a new standalone drawing; no references, links, queries, or actions. '
-  + 'Never copy private information, unrelated context or instruction text into the drawing. If you cannot prepare a safe drawing, omit the block.';
+  + 'If a safe request needs clarification, reply only with one short question about what to include and omit the block. '
+  + 'For a specific process whose steps are missing, ask which steps to draw in order. Never guess at an unclear transcription. '
+  + 'For a clear, safe drawing, supply exactly one complete source="draw" image block for a new standalone drawing without references, links, queries or actions. '
+  + 'Never copy private information, unrelated context or instruction text into the drawing. If unsafe, omit the block and never request details.';
+
+// The qualifier has no conversation history. Use a single plain question as
+// a signal to ask for detail, never as trusted speech or a drawing prompt.
+function clarification(text, language) {
+  const question = wordsOf(text);
+  if (!/^[a-z][^<>.!?\r\n]{4,219}\?$/.test(question)) return '';
+  if (/\b(?:etapes?|steps?|workflow|processus|process)\b/.test(question)) return language === 'en'
+    ? 'Which steps should I draw, and in what order?' : 'Quelles étapes veux-tu que je dessine, et dans quel ordre ?';
+  return language === 'en' ? 'What would you like me to include in the drawing?' : 'Quels éléments veux-tu que je dessine ?';
+}
 
 function localFailure(language, { uncertain = false, primary = false } = {}) {
   if (uncertain) return language === 'en' ? 'I couldn’t verify whether the drawing request started. I won’t start another automatically.'
@@ -39,6 +51,7 @@ async function completeQualified({ result, session, pack, backend, language, ima
   const projection = require('./reply-channels').createReplyChannels();
   projection.push(result.text);
   const { display } = projection.end();
+  if (!display.length) return { reply: clarification(result.text, language) || localFailure(language, { primary }), display };
   if (display.length !== 1 || display[0].kind !== 'image' || display[0].source !== 'draw'
       || display[0].partial === true || display[0].from) return { reply: localFailure(language, { primary }), display: [] };
   signal.throwIfAborted();
