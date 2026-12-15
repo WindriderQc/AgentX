@@ -25,7 +25,7 @@ import {
 } from './batch-config-advanced.js';
 import { _buildMultiJudgeCard, _wireMultiJudgeCard } from './batch-config-multijudge.js';
 import { _wireSubmit } from './batch-config-launch.js';
-import { SK_SUITE, buildSuiteSelect, initialPromptSelection, resolvePromptSuites, selectedPromptSuite, suiteRequest } from './batch-config-suite.js';
+import { SK_SUITE, buildSuiteSelect, initialPromptSelection, resolvePromptSuites, selectedPromptSuite, selectionFromConfig, suiteRequest } from './batch-config-suite.js';
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
@@ -272,7 +272,7 @@ function _buildForm(host, config, judgeRoster, onlineHosts, harnessTargets = [],
             <label class="bf-field-mini">
               <span>Thinking Policy <span style="color:var(--r-text-muted);font-size:0.65rem">(execution models)</span></span>
               <select id="bv2-think" class="bf-select">
-                <option value="best_qualified" ${(!load(SK_THINK) || load(SK_THINK) === 'best_qualified') ? 'selected' : ''} title="Thinking on L4–L5 prompts for models whose profile qualifies thinking; final answers otherwise. Ranked.">Thinking mode (L4–L5, qualified models)</option>
+                <option value="best_qualified" ${(!load(SK_THINK) || load(SK_THINK) === 'best_qualified') ? 'selected' : ''} title="Thinking on L4–L5 prompts for models whose profile qualifies thinking; final answers otherwise. Ranked.">Thinking mode (execution L4–L5, qualified models)</option>
                 <option value="auto" ${load(SK_THINK) === 'auto' ? 'selected' : ''}>Auto from profile (diagnostic, not ranked)</option>
                 <option value="false" ${load(SK_THINK) === 'false' ? 'selected' : ''}>Force off control</option><option value="true" ${load(SK_THINK) === 'true' ? 'selected' : ''}>Force on A/B</option>
               </select>
@@ -288,7 +288,7 @@ function _buildForm(host, config, judgeRoster, onlineHosts, harnessTargets = [],
         <fieldset id="bv2-custom-prompt-controls" style="border:0;padding:0;margin:0;min-width:0">
           ${buildQuickComparison()}
           <details class="bf-custom-depth">
-            <summary>Customize test depth</summary>
+            <summary>Customize test depth by execution level (L1–L5)</summary>
             <div class="depth-matrix">${_buildLevelDepth()}</div>
           </details>
         </fieldset>
@@ -525,7 +525,7 @@ function _updateModelSelectionBasket(container) {
 // ── Level depth (off / single / light / full per level) ───────────────────────
 
 function _selectedSuite(container) {
-    return selectedPromptSuite(_promptSuites, container.querySelector('#bv2-prompt-suite')?.value);
+    return selectedPromptSuite(_promptSuites, container.querySelector('#bv2-prompt-suite')?.value || 'ranking-level-unavailable');
 }
 
 function _levelCounts(level) {
@@ -628,9 +628,9 @@ function _wireDepthPersist(container) {
             const key = btn.dataset.dpreset;
             let presetCfg;
             if (key === 'lastbatch') {
-                if (_lastBatch?.prompt_suite && _lastBatch.prompt_suite !== 'custom') {
+                const id = selectionFromConfig(_promptSuites, _lastBatch);
+                if (id !== 'custom') {
                     const selector = container.querySelector('#bv2-prompt-suite');
-                    const id = _lastBatch.prompt_suite;
                     if (!Array.from(selector.options).some(option => option.value === id)) {
                         const previous = selectedPromptSuite(_promptSuites, id);
                         const option = new Option(`${previous.label} (unavailable)`, id);
@@ -764,7 +764,7 @@ function _updateDepthSummary(container) {
     if (!el) return;
     const { activeLevels, promptCount, modelCount, repeatLabel, testCount, estimatedMinutes } = readComparisonWorkload(container);
     const timeStr = estimatedMinutes > 0 ? ` \u00B7 est. ~${estimatedMinutes}min` : '';
-    el.innerHTML = `<span class="dm-summary-levels">${activeLevels} level${activeLevels !== 1 ? 's' : ''} active</span> \u00B7 ~${promptCount} prompts \u00D7 ${modelCount} model${modelCount !== 1 ? 's' : ''}${repeatLabel} = <span class="dm-summary-tests">~${testCount} tests</span>${timeStr}`;
+    el.innerHTML = `<span class="dm-summary-levels">${activeLevels} execution level${activeLevels !== 1 ? 's' : ''} active</span> \u00B7 ~${promptCount} prompts \u00D7 ${modelCount} model${modelCount !== 1 ? 's' : ''}${repeatLabel} = <span class="dm-summary-tests">~${testCount} tests</span>${timeStr}`;
 }
 
 function _deriveLevels(cfg) {
@@ -901,7 +901,7 @@ function _wirePersistenceUI(container, rerender) {
                         const tpl = templates.find(t => t._id === pickBtn.dataset.id);
                         if (!tpl) return;
                         const c = tpl.config || {};
-                        save(SK_SUITE, c.prompt_suite || 'custom');
+                        save(SK_SUITE, selectionFromConfig(_promptSuites, c));
                         if (c.host) save(SK_HOST, c.host);
                         if (c.models?.length) save(SK_MODELS, JSON.stringify(c.models));
                         if (c.judge_config) save(SK_JUDGE, JSON.stringify(c.judge_config));

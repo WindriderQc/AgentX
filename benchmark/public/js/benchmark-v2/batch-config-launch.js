@@ -171,6 +171,8 @@ async function _launchBatch(container, host, onLaunch) {
         'Validating host, models, judge, and selected prompt depth.'
     );
 
+    const suite = _selectedSuite(container);
+
     // 1. Execution host — from infrastructure selection, not a dropdown
     const execHostUrl = _currentHost?.hostUrl || _currentHost?.url || '';
     const selectedCandidateCbs = Array.from(container.querySelectorAll('.bv2-model-cb:checked'));
@@ -239,7 +241,6 @@ async function _launchBatch(container, host, onLaunch) {
     }
 
     // 4. Level depth
-    const suite = _selectedSuite(container);
     if (suite && !suite.available) {
         showErr(suite.error);
         _publishLaunchStatus(container, 'blocked', 'Prompt suite unavailable', suite.error);
@@ -340,6 +341,12 @@ async function _launchBatch(container, host, onLaunch) {
     }
 
     // 6. Build payload — merge advanced settings into judge_config and execution_config
+    if (_selectedSuite(container) !== suite) {
+        const message = 'Prompt selection changed during preflight. Review the selection and launch again.';
+        showErr(message);
+        _publishLaunchStatus(container, 'blocked', 'Launch blocked', message);
+        return;
+    }
     // A changed preset needs its own context verification before any launch.
     if (container.querySelector('#bv2-reasoning-budget') !== preset || preset?.value !== budget
         || (container.querySelector('#bv2-think')?.value || 'best_qualified') !== think) {
@@ -432,7 +439,7 @@ async function _launchBatch(container, host, onLaunch) {
         container,
         'launching',
         'Launching benchmark',
-        `${targets.length} target${targets.length === 1 ? '' : 's'} across ${levels.length} active level${levels.length === 1 ? '' : 's'}.`
+        `${targets.length} target${targets.length === 1 ? '' : 's'} across ${levels.length} execution level${levels.length === 1 ? '' : 's'}.`
     );
 
     if (typeof onLaunch === 'function') {

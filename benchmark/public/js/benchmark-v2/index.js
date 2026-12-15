@@ -644,6 +644,10 @@ async function _renderBatchConfigForHost(host) {
             fetchBenchmarkTargets().catch(() => null),
         ]);
         prompts = promptsRes?.data?.prompts || promptsRes?.data || [];
+        const difficulty = promptsRes?.data?.ranking_levels;
+        if (difficulty && Array.isArray(prompts)) {
+            prompts = prompts.map(p => ({ ...p, ranking_level: difficulty[p._id] ?? null }));
+        }
         qualificationPrompts = promptsRes?.data?.qualification_prompts || [];
         challengePrompts = promptsRes?.data?.challenge_prompts || [];
         promptSuites = promptsRes?.data?.prompt_suites || [];
