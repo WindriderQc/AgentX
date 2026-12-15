@@ -215,6 +215,9 @@ def _run(model, audio: np.ndarray | str | BinaryIO, language: str, *, vad_filter
         initial_prompt=(settings.whisper_initial_prompt if language == "fr" else settings.whisper_hotwords) or None,
         condition_on_previous_text=False,
     )
+    if settings.whisper_single_pass:
+        # On a small standby, skip repeated temperature retries on uncertain audio.
+        options.update(temperature=0.0)
     if vad_filter:
         # Require confident speech to start; retain weaker consonants once it
         # starts. Notification chimes must not become a language-model input.
