@@ -201,7 +201,7 @@ const SELECTION_SOURCE_SUFFIXES = new Set([
 ]);
 
 const OPERATIONAL_RUNTIME_OPTION_KEYS = new Set([
-  'frequency_penalty', 'low_vram', 'main_gpu', 'min_p', 'mirostat',
+  'draft_num_predict', 'frequency_penalty', 'low_vram', 'main_gpu', 'min_p', 'mirostat',
   'mirostat_eta', 'mirostat_tau', 'num_batch', 'num_ctx', 'num_gpu',
   'num_predict', 'num_thread', 'numa', 'penalize_newline',
   'presence_penalty', 'repeat_last_n', 'repeat_penalty', 'seed',

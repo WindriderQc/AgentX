@@ -1,5 +1,78 @@
 # Hermes in the personal conversation
 
+### Send only the current household input to native engines
+
+Set `HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY=true` on Core to keep Hermes and
+OpenClaw available for ordinary typed or dictated turns while preventing
+automatic Core source transfer. The current text is sent under the selected
+native session identity. Core omits selected notes, household members, older
+messages, recaps, screen contents, work and review context. A file or a
+private-source transfer is refused before native submission, with a local
+conversation offered for that task. The same policy covers retries and worker
+callbacks. A lost admission with an older enriched payload needs native
+reconciliation. Stored user preferences are preserved.
+
+The browser still submits its screen fields. In this mode the turn skips
+intake of the selected card and the ArtX observation, and also skips starting
+the local contextual collaborator and contextual illustration sampler. The
+browser can still display material that Core opens directly. The opt-in
+switch and image preferences can be present while contextual work is skipped.
+[Contextual presentation](CONTEXTUAL_PRESENTATION.md) · [ArtX](ARTX.md)
+
+For personal voice turns, Core supplies a fixed, per-request style instruction
+separate from user text. Simple questions get a direct answer. Before substantial
+work Hermes is asked to outline one or two steps and their purpose in one public
+sentence, then continue the authorized work in the same turn. Typed turns in
+explicit-input mode carry empty instructions. Retries preserve the original body.
+The shared voice presentation instruction asks for the spoken summary first
+and complete supporting detail in screen blocks. A block opening releases the
+summary to playback while the written content is still streaming.
+
+A confirmed public interim message releases the last spoken words to the voice
+player while the run continues. The browser keeps tool activity on screen and
+speaks the plan once. Native execution can overlap playback. The model controls
+whether it supplies a plan before calling a tool.
+
+For a stand-alone engineering Pipeline status request in a personal Hermes
+conversation, Core posts the four active-status counts directly in the local
+conversation. Personal LLMx uses the same response. The request and result
+stay in Core.
+
+Core also handles a direct request to see the children's chores locally.
+It opens `/kid` in the conversation and keeps the requested day. The person
+selects a profile in the read-only page. [Family pages](AGENTS_AND_VOICE.md#family-pages-clock-and-speech-projection)
+
+For a direct question about the configured model, Core reads the personal
+Hermes profile's model selection and resolves local aliases against the active
+routing snapshot. Core gives the read 1.5 seconds and reports the configured
+target or an unavailable reading with a local status receipt. This read starts
+no native run or inference.
+The provider that actually served an earlier turn belongs to that turn's receipt.
+
+This mode allows the native engine to use its own previous history and actual
+provider, including a cloud provider. A person can disclose information in
+the current message. For households that require all current input and native
+history to stay local, the stricter option below takes precedence.
+
+### Household sources restricted to local inference
+
+With `HOUSEHOLD_PROTECTED_SOURCES_LOCAL_ONLY=true` the browser offers only
+AgentX / Ollama for new household sessions. Configure Core's inference hosts
+for local models. The server also allows **OpenCode** under this setting.
+It assumes that the server and its provider are local. The flag alone cannot
+establish where either runs. Before handling private sources, verify the
+OpenCode endpoint, its provider and model routing, or leave OpenCode unconfigured.
+
+Retained Hermes and OpenClaw sessions remain readable. A new turn in either
+returns `HOUSEHOLD_PROTECTED_SOURCES_LOCAL_ONLY`. The user can
+start a new local session. A native run with a known identity can still be
+observed or stopped. A lost Hermes dispatch without a run identity requires
+native reconciliation because replay would submit the original private payload.
+The native work observer and browser speech-service fallback are unavailable
+while this policy is active. The owner-memory adapters must also be installed on
+native runtimes accessed independently of Core's household sessions.
+
+
 Nestor's personal surface can use Hermes for its native agent loop while Core
 keeps the visible conversation, selected context and receipts. The browser's
 existing microphone, local transcription, segmented speech, interruption and
@@ -11,6 +84,8 @@ Hermes. Existing conversations keep their selected engine.
 Set `HOUSEHOLD_HERMES_URL` to the private Hermes API origin and
 `HOUSEHOLD_HERMES_TOKEN` to its server-only bearer credential. Optionally set
 `HOUSEHOLD_PERSONAL_CONVERSATION_BACKEND=hermes` for new personal conversations.
+Set `HOUSEHOLD_HERMES_ASSISTANT_NAME` to recognize direct model questions
+addressed to a custom assistant name. The default name is Nestor.
 The catalog exposes only whether Hermes is configured, never its token or
 endpoint. The browser retains its own explicit engine choice.
 
@@ -59,7 +134,9 @@ on every turn. Selected notes and reference material remain user-context data.
 
 Public text deltas and content-free tool activity are translated into the
 existing conversation stream. Internal reasoning and raw tool arguments/results
-are excluded. The terminal native receipt supplies the actual model/provider
+are excluded. Core separates confirmed commentary from the next phase in the
+text and speech stream, including answers supplied by the terminal receipt.
+The terminal native receipt supplies the actual model/provider
 and usage, including fallback; a configured model label alone is insufficient.
 Content-free tool-completion receipts are journaled before consuming the next
 event. Duplicate turns and archived recovered replies retain those receipts,
@@ -73,12 +150,27 @@ An interruption requests the native run's stop and waits for terminal status.
 An uncertain result retains its fence and blocks replacement. A lost acceptance
 is reconciled using exactly the stored body and key, for at most fifteen minutes;
 older uncertainty requires native-owner reconciliation before any new launch.
-A completed turn whose stream was lost is recoverable from its terminal receipt.
-Repeating the same latest browser identity returns the saved terminal result.
-No Core-level retry through a different agent loop occurs.
+A pending turn whose stream was lost can be recovered from a matching terminal
+receipt. If the final answer diverges from the streamed text, Core records
+`HERMES_OUTPUT_MISMATCH`. The delivered turn remains failed and its fragment
+stays visible. A native completion cannot replace a settled answer, failure
+or cancellation on reconnect, history reads or the next request. Reads defer
+recovery while a live turn is still settling. Repeating the latest browser
+identity retains its delivery outcome.
+A provisional completion is rechecked against the same native run. A confirmed
+failure, interruption or cancellation closes the original pending turn before
+another request can replace its journal. A late read cannot replace a newer
+receipt. No Core-level retry through a different agent loop occurs.
 
-An optional [conversation relay](NESTOR_CONVERSATION_WORK.md#optional-family-and-hermes-conversational-relay)
-lets a new spoken turn use the existing tool-free local guardian while an exact
+On a lost delivery the browser reads the exact retained personal turn by
+session and client turn ID. It never resubmits that prompt automatically.
+A confirmed cancellation stops pending speech. An unresolved result directs
+the user to the original history. A voice playback error after successful
+delivery leaves the written answer in place. Family and ephemeral conversations
+do not use this retained-history recovery path.
+
+An optional [conversation relay](NESTOR_CONVERSATION_WORK.md#local-conversation-relay)
+lets a new spoken turn use the existing local guardian while an exact
 detached Hermes run is still transported and freshly observed running. The
 original action, native session and result stay with Hermes. Missing native
 proof gives a status, never a guessed busy state or another dispatch. This is

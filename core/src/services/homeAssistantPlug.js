@@ -39,19 +39,27 @@ function additionalMappings(rows, primary) {
   return mappings;
 }
 
+function baseOrigin(baseUrl) {
+  try {
+    const base = new URL(baseUrl);
+    return ['http:', 'https:'].includes(base.protocol) && !base.username && !base.password
+      && base.pathname === '/' && !base.search && !base.hash ? base.origin : null;
+  } catch {
+    return null;
+  }
+}
+
 function configuration(env = process.env) {
   if (!env.AGENTX_INSTANCE_ROOT) return null;
   try {
     const root = env.AGENTX_INSTANCE_ROOT;
     const { baseUrl, plug, additionalPlugs } = JSON.parse(fs.readFileSync(path.join(root, 'config/home-assistant.json'), 'utf8'));
-    const base = new URL(baseUrl);
-    if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password
-        || base.pathname !== '/' || base.search || base.hash) return null;
+    const origin = baseOrigin(baseUrl);
     const primary = mapping(plug);
-    if (!primary) return null;
+    if (!origin || !primary) return null;
     primary.aliases = [primary.label, ...(Array.isArray(plug.aliases) ? plug.aliases.slice(0, 10) : [])]
       .map(cleanLabel).map(foldDeviceName).filter(name => name.length >= 4);
-    return { origin: base.origin, ...primary, additionalPlugs: additionalMappings(additionalPlugs, primary),
+    return { origin, ...primary, additionalPlugs: additionalMappings(additionalPlugs, primary),
       tokenFile: path.join(root, 'credentials/home-assistant-nestor.token') };
   } catch {
     return null;
@@ -118,4 +126,4 @@ async function readPlug({ device, config = configuration(), fetchImpl = globalTh
     { state, power, ...(config.energyEntity && { energy }) });
 }
 
-module.exports = { configuration, readPlug, selectPlug, foldDeviceName };
+module.exports = { configuration, readPlug, selectPlug, foldDeviceName, baseOrigin };

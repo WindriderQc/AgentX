@@ -18,13 +18,16 @@ const { acquireProfilerClaimLease } = require('../../src/services/profiler/profi
 const { runJournaledProfile } = require('../../src/services/profiler/profilerRunJournal');
 const { createProfileCancellation } = require('../../src/services/profiler/profileCancellation');
 const contextProposalService = require('../../src/services/profiler/contextProposalService');
-const { reservedSiblingEndpoints } = require('../../src/services/profiler/reservedSiblings');
+const { profileDepthRank } = require('../../src/services/profiler/profilerQualification');
+const { projectQueue, createQueueReceipt, saveQueueReceipt, findQueueReceipt, readQueueProgress } =
+  require('../../src/services/profiler/profilerQueueReceipt');
+const { reservedSiblingProfiles, siblingRunner } = require('../../src/services/profiler/reservedSiblings');
 const logger = require('../../config/logger');
 
 const STEPS_BY_DEPTH = {
   quick:    ['warmup', 'throughput', 'spill_detection', 'thinking_behavior', 'saving'],
   standard: ['warmup', 'throughput', 'spill_detection', 'thinking_behavior', 'context_probe', 'saving'],
-  full:     ['warmup', 'throughput', 'spill_detection', 'thinking_behavior', 'context_probe', 'throughput_curve', 'generation_stability', 'prefill_decode_matrix', 'long_context_quality', 'agent_workload', 'concurrency', 'load_timing', 'saving']
+  full:     ['warmup', 'throughput', 'spill_detection', 'thinking_behavior', 'context_probe', 'throughput_curve', 'generation_stability', 'prefill_decode_matrix', 'long_context_quality', 'agent_workload', 'concurrency', 'voice_probe', 'load_timing', 'saving']
 };
 
 // Rough upper bound on how long a profile run can take — used by the
@@ -294,7 +297,7 @@ router.get('/profile/:profileId/progress', async (req, res) => {
  * tracker the per-model UI watches so existing frontend reattach logic works.
  * Returns the profile result (resolves on success, throws on failure).
  */
-async function _queueRunSingleProfile(modelName, hostId, hostUrl, depth, lease, siblingEndpoints = [], driverPreparationId) {
+async function _queueRunSingleProfile(modelName, hostId, hostUrl, depth, lease, siblingHosts, driverPreparationId, shouldPause) {
   const profileId = crypto.randomBytes(8).toString('hex');
   const steps = STEPS_BY_DEPTH[depth] || STEPS_BY_DEPTH.standard;
   lease.assertActive();
@@ -317,12 +320,16 @@ async function _queueRunSingleProfile(modelName, hostId, hostUrl, depth, lease, 
   activeProfiles.set(profileId, tracker);
 
   try {
-    const result = await runJournaledProfile(lease, { hostId, hostUrl, modelName }, () => orchestrator.profile(modelName, hostId, hostUrl, depth, {
+    const result = await runJournaledProfile(lease, { hostId, hostUrl, modelName }, runSignal => orchestrator.profile(modelName, hostId, hostUrl, depth, {
       assertClaimActive: lease.assertActive,
       claimIdentity: lease.identityFor(hostUrl),
       driverPreparationId,
-      signal: lease.signal,
-      siblingEndpoints,
+      signal: runSignal ? AbortSignal.any([lease.signal, runSignal]) : lease.signal,
+      siblingEndpoints: siblingHosts.map(host => host.hostUrl),
+      runOnSibling: siblingRunner(lease, siblingHosts),
+      afterCheckpoint: () => {
+        if (shouldPause()) throw Object.assign(new Error('Full profile paused at a saved checkpoint'), { code: 'PROFILE_PAUSED_AT_CHECKPOINT' });
+      },
       onProgress: (step, data) => {
         const idx = steps.indexOf(step);
         if (idx >= 0) tracker.stepsCompleted = idx;
@@ -340,7 +347,7 @@ async function _queueRunSingleProfile(modelName, hostId, hostUrl, depth, lease, 
     tracker.result = result;
     return { profileId, result };
   } catch (err) {
-    tracker.status = 'failed';
+    tracker.status = err.code === 'PROFILE_PAUSED_AT_CHECKPOINT' ? 'cancelled' : 'failed';
     tracker.error = err.message;
     throw err;
   }
@@ -350,7 +357,7 @@ async function _queueRunSingleProfile(modelName, hostId, hostUrl, depth, lease, 
  * POST /pipeline/profile-host
  * Body: { hostId, depth?, skipRecentDays?, modelNames? }
  *   - depth: quick | standard | full (default standard)
- *   - skipRecentDays: skip models whose readiness[hostId].profiledAt is within N days (default 7; 0 = profile all)
+ *   - skipRecentDays: skip current profiles at the requested depth or deeper (default 7 days; 0 = profile all)
  *   - modelNames: optional explicit list; if omitted, uses live host inventory
  */
 /**
@@ -384,6 +391,9 @@ async function startProfileHostQueue(body = {}) {
 
   if (body.queueRequestId && [...activeProfileQueues.values()].some(q => q.queueRequestId === body.queueRequestId)) {
     throw Object.assign(new Error('This Core request already has a Profiler receipt; reconcile the original queue'), { statusCode: 409 });
+  }
+  if (await findQueueReceipt(body.queueRequestId)) {
+    throw Object.assign(new Error('This Core request already has a saved Profiler receipt; reconcile the original queue'), { statusCode: 409 });
   }
 
   // Reject if host already has an active profile (single or queued)
@@ -452,11 +462,17 @@ async function startProfileHostQueue(body = {}) {
     if (cutoffMs) {
       const profiles = await modelProfileService.getAll();
       const profileMap = new Map(profiles.map(p => [p.name, p]));
+      const unfinished = chosenDepth === 'full'
+        ? await require('../../src/services/profiler/profilerStageCheckpoint').listUnfinishedFullModels(hostId, candidates)
+        : new Set();
       candidates = candidates.filter(name => {
+        if (unfinished.has(name)) return true;
         const p = profileMap.get(name);
         const readiness = p?.readiness instanceof Map ? Object.fromEntries(p.readiness) : (p?.readiness || {});
-        const profiledAt = readiness?.[hostId]?.profiledAt;
-        if (profiledAt && new Date(profiledAt).getTime() >= cutoffMs) {
+        const entry = readiness?.[hostId];
+        if (entry?.profiledAt && entry.stale !== true
+          && profileDepthRank(entry.profileDepth) >= profileDepthRank(chosenDepth)
+          && new Date(entry.profiledAt).getTime() >= cutoffMs) {
           skippedRecent.push(name);
           return false;
         }
@@ -479,8 +495,10 @@ async function startProfileHostQueue(body = {}) {
   const queueDurationMs = (ESTIMATED_DURATION_MS_BY_DEPTH[chosenDepth] || ESTIMATED_DURATION_MS_BY_DEPTH.standard)
     * Math.max(1, candidates.length);
   let lease;
+  let siblingHosts = [];
   try {
-    lease = await acquireProfilerClaimLease([host.hostUrl], `profiler-queue-${queueId}`, queueDurationMs, {
+    if (chosenDepth === 'full') siblingHosts = await reservedSiblingProfiles(tracker.queueRequestId, host.hostUrl);
+    lease = await acquireProfilerClaimLease([host.hostUrl, ...siblingHosts.map(peer => peer.hostUrl)], `profiler-queue-${queueId}`, queueDurationMs, {
       onFatal: err => {
         tracker.cancelled = true;
         tracker.error = err.message;
@@ -492,11 +510,16 @@ async function startProfileHostQueue(body = {}) {
     throw err;
   }
   tracker.launchConfirmed = true;
+  try {
+    await createQueueReceipt(tracker);
+  } catch (error) {
+    activeProfileQueues.delete(queueId);
+    await lease.finalize();
+    throw error;
+  }
 
   // Fire-and-forget driver
   (async () => {
-    const siblingEndpoints = chosenDepth === 'full'
-      ? await reservedSiblingEndpoints(tracker.queueRequestId, host.hostUrl) : [];
     for (let i = 0; i < tracker.models.length; i++) {
       if (tracker.cancelled) break;
       const slot = tracker.models[i];
@@ -505,10 +528,11 @@ async function startProfileHostQueue(body = {}) {
       slot.startedAt = Date.now();
       try {
         lease.assertActive();
-        await _queueRunSingleProfile(slot.name, hostId, host.hostUrl, chosenDepth, lease, siblingEndpoints, driverPreparationId);
+        await _queueRunSingleProfile(slot.name, hostId, host.hostUrl, chosenDepth, lease, siblingHosts, driverPreparationId,
+          () => tracker.pauseAtCheckpoint === true);
         slot.status = 'completed';
       } catch (err) {
-        slot.status = 'failed';
+        slot.status = err.code === 'PROFILE_PAUSED_AT_CHECKPOINT' ? 'cancelled' : 'failed';
         slot.error = err.message;
         if (err.authorityInvalidationFailed === true || err.retainAdmission === true) {
           await lease.abandon(err);
@@ -528,21 +552,24 @@ async function startProfileHostQueue(body = {}) {
         }
       } finally {
         slot.finishedAt = Date.now();
+        await saveQueueReceipt(tracker);
       }
     }
     tracker.finishedAt = Date.now();
     const completed = tracker.models.filter(m => m.status === 'completed').length;
     const failed = tracker.models.filter(m => m.status === 'failed').length;
-    const skipped = tracker.models.filter(m => m.status === 'pending').length;
+    const skipped = tracker.models.filter(m => ['pending', 'cancelled'].includes(m.status)).length;
     tracker.summary = { total: tracker.models.length, completed, failed, skipped };
     tracker.status = tracker.cancelled ? 'cancelled' : (failed && !completed ? 'failed' : 'completed');
+    await saveQueueReceipt(tracker);
     await lease.finalize();
-  })().catch(err => {
+  })().catch(async err => {
     tracker.status = 'failed';
     tracker.error = err.message;
     tracker.finishedAt = Date.now();
     logger.error('Profile queue driver crashed', { queueId, error: err.message });
-    lease.finalize().catch(releaseErr => logger.warn('Profile queue claim finalization failed', { queueId, error: releaseErr.message }));
+    await lease.finalize().catch(releaseErr => logger.warn('Profile queue claim finalization failed', { queueId, error: releaseErr.message }));
+    await saveQueueReceipt(tracker).catch(saveErr => logger.warn('Profile queue receipt unavailable', { queueId, error: saveErr.message }));
   });
 
   return { queueId, queueRequestId: tracker.queueRequestId, hostId, depth: chosenDepth, total: candidates.length, models: candidates, skippedRecent, notOnHost };
@@ -568,7 +595,7 @@ router.post('/profile-host', async (req, res) => {
 });
 
 /** GET /pipeline/profile-host/active — running per-host profile queues */
-router.get('/profile-host/active', (req, res) => {
+router.get('/profile-host/active', async (req, res) => {
   if (req.query.queueRequestId && !/^[a-f0-9-]{36}$/.test(req.query.queueRequestId)) return res.status(400).json({ status: 'error', error: 'Invalid queueRequestId' });
   // A launch reply can be lost after a quick queue already finished. Keep the
   // ordinary active list unchanged; exact identity lookup includes terminal rows.
@@ -577,33 +604,30 @@ router.get('/profile-host/active', (req, res) => {
     ? [...activeProfileQueues.entries()].filter(([, tracker]) => tracker.queueRequestId === req.query.queueRequestId)
       .map(([queueId, tracker]) => ({ queueId, queueRequestId: tracker.queueRequestId, hostId: tracker.hostId }))
     : listActiveProfileQueues();
-  res.json({ status: 'success', data: { active } });
+  try {
+    if (req.query.queueRequestId && !active.length) {
+      const prior = await findQueueReceipt(req.query.queueRequestId);
+      if (prior) active.push(prior);
+    }
+    res.json({ status: 'success', data: { active } });
+  } catch {
+    res.status(503).json({ status: 'error', error: 'Profiler queue receipt is unavailable' });
+  }
 });
 
 /** GET /pipeline/profile-host/:queueId/progress */
-router.get('/profile-host/:queueId/progress', (req, res) => {
+router.get('/profile-host/:queueId/progress', async (req, res) => {
   const tracker = activeProfileQueues.get(req.params.queueId);
-  if (!tracker) return res.status(404).json({ status: 'error', error: 'Queue not found or expired' });
-  res.json({ status: 'success', data: {
-    queueStatus: tracker.status,
-    launchConfirmed: tracker.launchConfirmed,
-    queueRequestId: tracker.queueRequestId || null,
-    hostId: tracker.hostId,
-    hostName: tracker.hostName,
-    depth: tracker.depth,
-    cancelled: tracker.cancelled,
-    currentIndex: tracker.currentIndex,
-    total: tracker.total,
-    models: tracker.models,
-    skippedRecent: tracker.skippedRecent,
-    startedAt: tracker.startedAt,
-    finishedAt: tracker.finishedAt,
-    summary: tracker.summary,
-    error: tracker.error
-  }});
+  try {
+    const data = tracker ? projectQueue(tracker) : await readQueueProgress(req.params.queueId);
+    if (!data) return res.status(404).json({ status: 'error', error: 'Queue not found or expired' });
+    return res.json({ status: 'success', data });
+  } catch {
+    return res.status(503).json({ status: 'error', error: 'Profiler queue receipt is unavailable' });
+  }
 });
 
-/** POST /pipeline/profile-host/:queueId/cancel — flag cancellation; current model finishes */
+/** POST /pipeline/profile-host/:queueId/cancel — stop after the model or an explicitly requested Full checkpoint. */
 router.post('/profile-host/:queueId/cancel', (req, res) => {
   const tracker = activeProfileQueues.get(req.params.queueId);
   if (!tracker) return res.status(404).json({ status: 'error', error: 'Queue not found or expired' });
@@ -611,6 +635,7 @@ router.post('/profile-host/:queueId/cancel', (req, res) => {
     return res.json({ status: 'success', data: { queueStatus: tracker.status, cancelled: tracker.cancelled } });
   }
   tracker.cancelled = true;
+  if (tracker.depth === 'full' && req.body?.afterCheckpoint === true) tracker.pauseAtCheckpoint = true;
   res.json({ status: 'success', data: { queueStatus: 'running', cancelled: true } });
 });
 

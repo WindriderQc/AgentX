@@ -50,7 +50,7 @@
   function createAnnouncements({ now = () => performance.now(), setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
     let lastDiscovery = -Infinity;
     return {
-      begin(emit, { signal, agentName } = {}) {
+      begin(emit, { signal, agentName, onInterim } = {}) {
         let timer = null, ended = false, announced = false, replyStarted = false;
         const cancelPending = () => { if (timer !== null) clearTimer(timer); timer = null; };
         const end = () => { ended = true; cancelPending(); signal?.removeEventListener('abort', end); };
@@ -62,6 +62,17 @@
             if (event.type === 'say_end' || (event.type === 'delta' && event.delta)) { replyStarted = true; cancelPending(); return; }
             if (event.type !== 'status') return;
             const activity = event.phase === 'activity' ? event.activity : null;
+            // Speak the assistant's own plan as soon as the native phase closes.
+            // A tool's status remains visible without narrating it over the plan.
+            if (activity?.agentId === 'hermes' && onInterim) {
+              cancelPending();
+              if (activity.kind === 'interim') { onInterim(); return; }
+              if (activity.kind === 'tool') {
+                const status = describe(activity, agentName);
+                if (status) emit({ ...status, spoken: false });
+                return;
+              }
+            }
             const discovery = activity?.kind === 'tool' && /^(tool_search|tool_describe|agents_list)$/.test(activity.tool);
             if (!discovery) cancelPending();
             const line = describe(activity, agentName);

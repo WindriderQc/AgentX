@@ -80,6 +80,8 @@ function plainList(findings) {
 function createOpsWatch(deps = {}) {
   const buildSnapshot = deps.buildSnapshot
     || (() => require('../../routes/nerve-center').buildEcosystemSnapshot());
+  const readPatchIssues = deps.readPatchIssues || (deps.buildSnapshot ? async () => []
+    : () => require('./opsWatchObservations').readPatchIssues());
   const listAlerts = deps.listAlerts || (deps.buildSnapshot ? null
     : () => require('./opsWatchObservations').listOpenAlerts());
   const execute = deps.execute || ((request, options) => require('./inferenceService').executeInference(request, options));
@@ -132,7 +134,8 @@ function createOpsWatch(deps = {}) {
       }
       currentAlerts.push(alert);
     }
-    const findings = collectFindings({ ...snapshot, alerts: currentAlerts });
+    const issues = [...snapshot.operationalAttention.issues, ...await readPatchIssues()];
+    const findings = collectFindings({ ...snapshot, operationalAttention: {issues}, alerts: currentAlerts });
     const at = now().toISOString();
     if (findings.length === 0) {
       await reconcileReports({ checkedAt, incidentKey: null });

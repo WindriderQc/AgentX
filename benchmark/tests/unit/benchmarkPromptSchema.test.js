@@ -191,6 +191,20 @@ describe('BenchmarkPrompt — structured_text output_contract round-trip', () =>
         expect(fetched.evaluation_authority).toBe('deterministic');
     });
 
+    test('seeding loads the same ten focused prompts with terminal deterministic scoring on restart', async () => {
+        const focused = require('../../data/benchmark-prompts-focused.json');
+        const names = focused.map(prompt => prompt.name).sort();
+        const readFocused = () => BenchmarkPrompt.find({ name: { $in: names } }).sort({ name: 1 }).lean();
+        await seedPrompts();
+        const first = await readFocused();
+        expect(first.map(prompt => prompt.name)).toEqual(names);
+        expect(first.every(prompt => prompt.scoring_plan === 'deterministic' && prompt.deterministic_scoring.strict)).toBe(true);
+
+        await seedPrompts();
+        const second = await readFocused();
+        expect(second.map(prompt => prompt._id)).toEqual(first.map(prompt => prompt._id));
+    });
+
     test('seedPrompts lifts a stored executable authority back to the catalog judge authority', async () => {
         await BenchmarkPrompt.create({
             name: 'Concurrent Scheduler Refactor',
@@ -266,4 +280,85 @@ describe('BenchmarkResult — format_gated field (sibling fix)', () => {
         const fetched = await BenchmarkResult.findById(saved._id).lean();
         expect(fetched.format_gated).toBeNull();
     });
+});
+
+describe('Ranking and qualification suites on the persisted library', () => {
+    const { getPrompts } = require('../../src/services/benchmark/init');
+    const { promptSuites, validatePromptSuite } = require('../../src/services/benchmark/promptSuites');
+    const BenchmarkTemplate = require('../../models/BenchmarkTemplate');
+
+    test('binds prompt IDs for this installation and verifies the exact grading contracts', async () => {
+        await seedPrompts();
+        const { prompts, qualification_prompts: qualification, prompt_suites: suites, by_level: byLevel } = await getPrompts();
+        const [core, nestor] = suites;
+        expect(core).toMatchObject({ id: 'ranking-v2', count: 64, available: true, levels: [1, 2, 3, 4, 5] });
+        expect(nestor).toMatchObject({ id: 'nestor-v1', count: 10, available: true, levels: [3, 4, 5] });
+        expect(qualification.map(p => String(p._id)).sort()).toEqual([...nestor.prompt_ids].sort());
+        expect(Object.values(byLevel).flat().length).toBe(prompts.length);
+        expect([...prompts, ...Object.values(byLevel).flat()].some(p => nestor.prompt_ids.includes(String(p._id)))).toBe(false);
+        const fixedCore = docs => promptSuites(docs)[0];
+        const ids = core.prompt_ids;
+        expect(new Set(ids).size).toBe(64);
+        const members = ids.map(id => prompts.find(p => String(p._id) === id));
+        expect(members.filter(p => p.reference_tests)).toHaveLength(6);
+        expect(members.filter(p => p.deterministic_scoring?.type)).toHaveLength(22);
+        expect(members[0].name).toBe('Redis Race Condition');
+        expect(members.at(-1).name).toBe('Trace Aliased Nested Lists');
+        expect(prompts.filter(p => !ids.includes(String(p._id)))).toHaveLength(101);
+        const categories = new Set(members.map(p => p.category));
+        expect(categories.size).toBe(8);
+        for (const category of categories) {
+            const levels = members.filter(p => p.category === category).map(p => p.level);
+            expect(levels).toEqual(expect.arrayContaining([4, 5]));
+            expect(Math.min(...levels)).toBeLessThan(4);
+        }
+        const request = { prompt_suite: core.id, prompt_ids: ids, levels: core.levels };
+        expect(new BenchmarkTemplate({ config: request }).toObject().config).toMatchObject(request);
+        await expect(validatePromptSuite(request)).resolves.toBeUndefined();
+        await expect(validatePromptSuite({ levels: [1] })).resolves.toBeUndefined();
+        for (const change of [{ prompt_ids: ids.slice(1) }, { prompt_ids: [...ids].reverse() },
+            { levels: [1, 2] }, { depth_config: {} }, { prompt_suite: 'unknown' }, { prompt_suite: 'core-v1' },
+            { prompt_suite: 'ranking-v1' }, { prompt_suite: nestor.id }]) {
+            await expect(validatePromptSuite({ ...request, ...change }, members)).rejects.toMatchObject({ code: 'BENCHMARK_PROMPT_SUITE' });
+        }
+        expect(fixedCore([...members].reverse())).toEqual(core);
+        expect(fixedCore(members.slice(1)).available).toBe(false);
+        expect(fixedCore([...members, members[0]]).available).toBe(false);
+        const altered = members.map(p => p.toObject());
+        altered.find(p => p.reference_tests).reference_tests.cases.pop();
+        expect(fixedCore(altered).available).toBe(false);
+        const qualificationRequest = { prompt_suite: nestor.id, levels: nestor.levels, prompt_ids: nestor.prompt_ids };
+        await expect(validatePromptSuite(qualificationRequest)).resolves.toBeUndefined();
+        const mixed = { prompt_ids: [ids[0], nestor.prompt_ids[0]] };
+        await expect(validatePromptSuite(mixed)).rejects.toMatchObject({ statusCode: 400 });
+        await expect(validatePromptSuite({ prompt_ids: ids.slice(0, 2) })).resolves.toBeUndefined();
+        qualification[0].deterministic_scoring.strict = false;
+        const changed = [...members, ...qualification];
+        expect(promptSuites(changed)[0]).toEqual(core);
+        await expect(validatePromptSuite(qualificationRequest, changed)).rejects.toMatchObject({ statusCode: 409 });
+        await seedPrompts();
+        expect((await getPrompts()).prompt_suites).toEqual(suites);
+    });
+});
+
+test('an empty object remains a required expected answer from library to stored result', async () => {
+    const { executionApplies } = require('../../src/services/scoring/executionScoring');
+    const { getPrompts } = require('../../src/services/benchmark/init');
+    await seedPrompts();
+    const { prompts } = await getPrompts();
+    const coding = prompts.filter(p => p.reference_tests);
+    expect(coding.length).toBeGreaterThan(0);
+    for (const doc of coding) {
+        expect(executionApplies(doc.toObject())).toBe(true);
+    }
+    const prompt = coding.find(p => p.name === 'Merge Frequency Maps');
+    expect(prompt.toJSON().reference_tests.cases[0]).toHaveProperty('expected', {});
+    const saved = await BenchmarkResult.create({
+        model: 'candidate', host: 'http://localhost:11434', prompt: prompt.prompt,
+        scoring_type: 'coding', prompt_category: 'coding',
+        success: true, reference_tests: prompt.reference_tests
+    });
+    const snapshot = await BenchmarkResult.findById(saved._id).lean();
+    expect(snapshot.reference_tests.cases[0]).toHaveProperty('expected', {});
+    expect(executionApplies({ category: 'coding', reference_tests: snapshot.reference_tests })).toBe(true);
 });

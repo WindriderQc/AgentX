@@ -7,8 +7,6 @@
  * delegating to modular sub-components.
  */
 
-const logger = require('../../../config/logger');
-const BenchmarkResult = require('../../../models/BenchmarkResult');
 const { getConfiguredHosts } = require('../../helpers/ollamaHostConfig');
 
 // Import sub-modules
@@ -33,12 +31,14 @@ const {
     getLeaderboardEntryStats,
     buildCategoryEvidenceView
 } = require('./generalistScore');
-const { getLeaderboardPerformanceSummary, scorerVersionsByEntry } = require('./leaderboardPerformance');
+const { getLeaderboardPerformanceSummary, scorerVersionsByEntry, entryKey } = require('./leaderboardPerformance');
+const { voiceByEntry, voiceKey } = require('./leaderboardVoice');
 const { groupLeaderboard } = require('./leaderboardGrouping');
+const { annotateCatalogProgress } = require('./catalogProgress');
 const { assessLeaderboardRows } = require('./judgeQualification');
-const { selectComparisonCohort } = require('./qualityCohort');
+const { leaderboardScope, groupSeries, observationDetails } = require('./leaderboardSeries');
 const {
-    annotatePromptCoverage, annotateSharedWithLeader, currentPromptClause, promptScopeFor, promptSetsByEntry, stalePromptExpression
+    annotatePromptCoverage, annotateSharedWithLeader, promptSetsByEntry
 } = require('./promptComparison');
 const { getTopCategoryFromAverages } = require('./modelMetadata');
 const { getCurrentHostModelSnapshot, isModelAvailableForRow, serializeHostModelSnapshot } = require('./modelAvailability');
@@ -122,7 +122,8 @@ class BenchmarkService {
         const challengeScope = options.challengeScope === 'advanced' ? 'advanced'
             : options.challengeScope === 'foundation' ? 'foundation'
             : 'all';
-        const includeUnavailableModels = options.includeUnavailableModels === true;
+        const allSeries = options.series === 'all';
+        const includeUnavailableModels = options.includeUnavailableModels === undefined ? allSeries : options.includeUnavailableModels === true;
         const scoreField = axis === 'deterministic' ? 'deterministic_score'
             : axis === 'subjective' ? 'subjective_score'
             : axis === 'quality' ? 'quality_score'
@@ -183,91 +184,30 @@ class BenchmarkService {
         } else if (challengeScope === 'foundation') {
             leaderboardMatch.prompt_level = { $gte: 1, $lte: 3 };
         }
-        let selectedQualityCohortFingerprint = null;
-        let nonComparableRows = [];
-        let promptScope = { pinned: false };
-        // Scope for the per-cohort performance and attempt summaries: every
-        // filter above, before the match is narrowed to one quality cohort.
-        const summaryScopeMatch = { ...leaderboardMatch };
-        {
-            // Source eligibility never changes the comparison policy.
-            // Rank only one exact quality cohort. Historical rows without the
-            // additive fingerprint stay visible below as non-comparable; they
-            // are never silently treated as proof-equivalent.
-            const cohortBaseMatch = { ...leaderboardMatch };
-            selectedQualityCohortFingerprint = await selectComparisonCohort(cohortBaseMatch);
-            leaderboardMatch.quality_cohort_fingerprint = selectedQualityCohortFingerprint || { $in: [] };
-            // Inside the cohort, compare only results on prompts as the
-            // catalog holds them today (see promptComparison).
-            promptScope = await promptScopeFor(selectedQualityCohortFingerprint);
-            if (promptScope.pinned) {
-                addMatchClause(currentPromptClause(promptScope));
-                // Historical cohorts keep their own summaries. For the selected
-                // cohort, performance and attempts use the same current prompts
-                // as the score, including after a catalog edit or removal.
-                summaryScopeMatch.$and = [...(summaryScopeMatch.$and || []), {
-                    $or: [
-                        { quality_cohort_fingerprint: { $ne: selectedQualityCohortFingerprint } },
-                        currentPromptClause(promptScope)
-                    ]
-                }];
-            }
-            nonComparableRows = await BenchmarkResult.aggregate([
-                {
-                    $match: selectedQualityCohortFingerprint
-                        ? {
-                            ...cohortBaseMatch,
-                            $and: [
-                                ...(cohortBaseMatch.$and || []),
-                                {
-                                $or: [
-                                    { quality_cohort_fingerprint: { $ne: selectedQualityCohortFingerprint } },
-                                    { quality_cohort_fingerprint: null },
-                                    { quality_cohort_fingerprint: { $exists: false } },
-                                    ...(promptScope.pinned ? [{ prompt_fingerprint: { $nin: promptScope.fingerprints } }] : [])
-                                ]
-                                }
-                            ]
-                        }
-                        : cohortBaseMatch
-                },
-                { $sort: { timestamp: -1 } },
-                {
-                    $group: {
-                        _id: {
-                            model: '$model', host: '$host', cohort: '$quality_cohort_fingerprint',
-                            stalePrompt: stalePromptExpression(selectedQualityCohortFingerprint, promptScope)
-                        },
-                        promptNames: { $addToSet: '$prompt_name' },
-                        target: { $first: '$execution_target' },
-                        latestTimestamp: { $first: '$timestamp' },
-                        totalTests: { $sum: 1 },
-                        providerCostNanodollars: { $sum: { $ifNull: ['$provider_cost.costNanodollars', 0] } }
-                    }
-                },
-                { $limit: 200 }
+        const { scoreMatch, summaryMatch, selectedQualityCohortFingerprint, promptScope, nonComparableRows } =
+            await leaderboardScope(leaderboardMatch, allSeries, scoreField);
+        const groupOptions = { groupByCohort: allSeries };
+        const [categoryMap, performanceSummary, scorerVersionsByRow, voiceRows, availabilitySnapshot, entryStats, promptSets] =
+            await Promise.all([
+                getCategoryScoresByModel(scoreMatch, { scoreField, ...groupOptions }),
+                getLeaderboardPerformanceSummary(summaryMatch, { scoreField }),
+                scorerVersionsByEntry(scoreMatch, groupOptions),
+                voiceByEntry().catch(() => new Map()),
+                getCurrentHostModelSnapshot(),
+                getLeaderboardEntryStats(scoreMatch, groupOptions),
+                promptScope.pinned ? promptSetsByEntry(scoreMatch, groupOptions) : null
             ]);
-        }
-        const [performanceSummary, scorerVersionsByRow] = await Promise.all([
-            getLeaderboardPerformanceSummary(summaryScopeMatch, { scoreField }),
-            scorerVersionsByEntry(leaderboardMatch)
-        ]);
         const challengeFilterApplied = challengeScope !== 'all';
-        const [generalistScores, categoryMap, availabilitySnapshot] = await Promise.all([
-            calculateAllGeneralistScores(leaderboardMatch, {
-                categoryWeights,
-                scoreField,
-                difficultyPenaltyEnabled: challengeScope !== 'foundation',
-                generalistProfileOverrides: null
-            }),
-            getCategoryScoresByModel(leaderboardMatch, { scoreField }),
-            getCurrentHostModelSnapshot()
-        ]);
-        const entryStats = await getLeaderboardEntryStats(leaderboardMatch);
+        const generalistScores = await calculateAllGeneralistScores(scoreMatch, {
+            categoryWeights, categoryMap, scoreField, ...groupOptions,
+            difficultyPenaltyEnabled: challengeScope !== 'foundation'
+        });
         const leaderboard = [];
         const rankedRows = [];
+        const scoredEntries = new Set();
         for (const [key, data] of generalistScores) {
-            const [model, host] = key.split('@@');
+            if (allSeries && !entryStats.has(key)) continue;
+            const [model, host, cohort] = key.split('@@');
             const catScores = categoryMap.get(key) || {};
             const totalTests = Object.values(catScores).reduce((sum, c) => sum + (c.count || 0), 0);
             const stats = entryStats.get(key) || {};
@@ -290,7 +230,7 @@ class BenchmarkService {
                 harness: stats.executionTarget?.harness || null,
                 pricing: stats.executionTarget?.pricing || null,
                 providerCostNanodollars: stats.providerCostNanodollars || 0,
-                qualityCohortFingerprint: stats.qualityCohortFingerprint || selectedQualityCohortFingerprint,
+                qualityCohortFingerprint: stats.qualityCohortFingerprint || cohort || selectedQualityCohortFingerprint,
                 rankable: harnessEvidence.rankable !== false,
                 harnessEvidence,
                 generalistScore: data.generalistScore,
@@ -341,6 +281,7 @@ class BenchmarkService {
                 emptyRate: data.emptyRate || 0
             };
             Object.assign(row, performanceSummary.lookup(model, host, row.qualityCohortFingerprint));
+            row.voice = voiceRows.get(voiceKey(model, host)) || null;
             // Rows behind one score must share a scorer generation; mixed
             // generations are different scales and cannot be averaged.
             const versions = scorerVersionsByRow.get(key) || null;
@@ -351,18 +292,17 @@ class BenchmarkService {
             }
 
             rankedRows.push(row);
+            if (allSeries) scoredEntries.add(key);
             if (includeUnavailableModels || row.host_available) {
                 leaderboard.push(row);
             }
         }
-        const promptSets = promptScope.pinned ? await promptSetsByEntry(leaderboardMatch) : null;
-        const promptSet = promptSets
-            ? { perPrompt: true, ...annotatePromptCoverage(rankedRows, promptSets, promptScope.catalog) }
-            : { perPrompt: false };
-
         for (const item of nonComparableRows) {
             const target = item.target || null;
             const stalePrompt = item._id.stalePrompt === true;
+            // Scored rows already carry their cohort's attempts. A separate
+            // observation only adds evidence for an unscored entry or stale prompt.
+            if (allSeries && !stalePrompt && scoredEntries.has(entryKey(item._id.model, item._id.host, item._id.cohort))) continue;
             const row = {
                 model: item._id.model,
                 host: item._id.host || null,
@@ -395,6 +335,11 @@ class BenchmarkService {
             // Stale-prompt rows share the cohort of the ranked row, whose
             // performance summary they would only repeat.
             if (!stalePrompt) Object.assign(row, performanceSummary.lookup(row.model, row.host, row.qualityCohortFingerprint));
+            if (allSeries) {
+                Object.assign(row, observationDetails(item));
+                row.earliestTimestamp = item.earliestTimestamp || null;
+                row.evidenceStatus = row.filterReason;
+            }
             row.scorerVersions = row.performance?.scorerVersions || {};
             if (includeUnavailableModels || row.host_available) leaderboard.push(row);
         }
@@ -418,29 +363,10 @@ class BenchmarkService {
             return (b.generalistScore ?? -Infinity) - (a.generalistScore ?? -Infinity);
         });
 
-        const confidenceWeighted = leaderboard.some(e => e.confidenceWeighted);
-        // One group per model and host: the comparable cohort's row as the
-        // headline, the other cohorts as history. The flat `leaderboard`
-        // keeps every row.
-        const grouped = groupLeaderboard(leaderboard, { selectedQualityCohortFingerprint });
-        if (promptSets) annotateSharedWithLeader(rankedRows, promptSets, grouped.groups.find(group => group.comparable)?.headline);
-
-        return {
-            leaderboard,
-            groups: grouped.groups,
-            comparison: {
-                comparableCount: grouped.comparableCount,
-                authoritativeCount: grouped.authoritativeCount,
-                groupCount: grouped.groupCount,
-                scorerFamily: grouped.comparisonScorerFamily,
-                selectedQualityCohortFingerprint,
-                promptSet,
-                rule: selectedQualityCohortFingerprint
-                    ? 'quality cohort (judge, scorer version, contexts) covering the most models in scope, the most recent on a tie; results compared only on prompts as the catalog holds them today'
-                    : 'no comparable quality cohort in scope; historical results remain unranked'
-            },
+        await annotateCatalogProgress(leaderboard, promptScope);
+        const metadata = {
             categoryWeights,
-            confidenceWeighted,
+            confidenceWeighted: leaderboard.some(row => row.confidenceWeighted),
             axis,
             hostScope,
             hostFilterApplied,
@@ -458,6 +384,31 @@ class BenchmarkService {
                 : challengeScope === 'foundation'
                     ? { min: 1, max: 3 }
                     : null
+        };
+        if (allSeries) {
+            return { ...metadata, series: groupSeries(leaderboard, promptSets, promptScope) };
+        }
+
+        const grouped = groupLeaderboard(leaderboard, { selectedQualityCohortFingerprint });
+        const promptSet = promptSets
+            ? { perPrompt: true, ...annotatePromptCoverage(rankedRows, promptSets, promptScope.catalog) }
+            : { perPrompt: false };
+        if (promptSets) annotateSharedWithLeader(rankedRows, promptSets, grouped.groups.find(group => group.comparable)?.headline);
+        return {
+            ...metadata,
+            leaderboard,
+            groups: grouped.groups,
+            comparison: {
+                comparableCount: grouped.comparableCount,
+                authoritativeCount: grouped.authoritativeCount,
+                groupCount: grouped.groupCount,
+                scorerFamily: grouped.comparisonScorerFamily,
+                selectedQualityCohortFingerprint,
+                promptSet,
+                rule: selectedQualityCohortFingerprint
+                    ? 'quality cohort (judge, scorer version, contexts) covering the most models in scope, the most recent on a tie; results compared only on prompts as the catalog holds them today'
+                    : 'no comparable quality cohort in scope; historical results remain unranked'
+            }
         };
     }
 }

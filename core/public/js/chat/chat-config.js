@@ -1,6 +1,7 @@
 /**
  * Chat config — Settings persistence, form hydration, config summary, RAG options
  */
+import { fetchGenerationControls, samplingOptions } from './chat-generation-controls.js';
 import { STORAGE_KEYS, DEFAULTS } from './chat-constants.js';
 import { fetchWithDeadline } from './chat-network.js';
 import { appendOpenClawSource, openClawChatState, openClawOptions, syncSourceControls } from './chat-execution-sources.js';
@@ -339,6 +340,13 @@ function migrateLegacySettings(parsed, defaults) {
     if (migrated.routingMode === 'router') migrated.routingMode = 'standard';
   }
 
+  if (savedVersion < 9) {
+    migrated.thinkingMode = migrated.think === true ? 'on' : 'auto';
+    // Existing installations sent their saved sampling values on every turn.
+    migrated.samplingPreset = 'custom';
+    delete migrated.think;
+  }
+
   if (!['quick', 'standard', 'deep', 'manual'].includes(migrated.routingMode)) {
     migrated.routingMode = defaults.routingMode || DEFAULTS.routingMode || 'standard';
   }
@@ -391,21 +399,26 @@ export function loadSettings(defaults) {
   }
 }
 
-export function readOptions(elements) {
-  if (elements?.hostInput?.value === 'openclaw') return openClawOptions(elements);
+function formOptions(elements) {
   return {
     temperature: Number(elements.temperature.value),
     top_p: Number(elements.topP.value),
     top_k: Number(elements.topK.value),
+    min_p: readOptionalNumberInput(elements.minP?.value),
     num_ctx: readOptionalNumberInput(elements.numCtx.value),
     repeat_penalty: Number(elements.repeatPenalty.value),
     presence_penalty: Number(elements.presencePenalty.value),
     frequency_penalty: Number(elements.frequencyPenalty.value),
     num_predict: readOptionalNumberInput(elements.numPredict.value),
-    seed: elements.seed.value || '',
+    seed: readOptionalNumberInput(elements.seed.value),
     stop: elements.stopSequences.value,
     keep_alive: elements.keepAlive.value,
   };
+}
+
+export function readOptions(elements) {
+  const options = elements.hostInput?.value === 'openclaw' ? openClawOptions(elements) : formOptions(elements);
+  return samplingOptions(elements, options);
 }
 
 export function persistSettings(elements, state, defaults, refreshMessages, setFeedback) {
@@ -424,7 +437,8 @@ export function persistSettings(elements, state, defaults, refreshMessages, setF
     voiceAutoSend: elements.voiceAutoSend?.checked || false,
     useRag: elements.ragToggle.checked,
     webSearch: elements.webSearchToggle?.checked || false,
-    think: elements.thinkingToggle?.checked || false,
+    thinkingMode: elements.thinkingMode?.dataset.preferred || 'auto',
+    samplingPreset: elements.samplingPreset?.dataset.preferred || 'native',
     showStats: elements.statsToggle.checked,
     ragExpand: elements.ragExpandQuery?.checked || false,
     ragHybrid: elements.ragHybridSearch?.checked || false,
@@ -432,7 +446,7 @@ export function persistSettings(elements, state, defaults, refreshMessages, setF
     ragCompress: elements.ragCompress?.checked || false,
     ragTopK: parseInt(elements.ragTopK?.value || '5', 10),
     system: elements.systemPrompt.value.trim() || defaults.system,
-    options: readOptions(elements),
+    options: formOptions(elements),
   };
   localStorage.setItem(STORAGE_KEYS.SETTINGS, JSON.stringify(payload));
   const statsChanged = state.showStats !== payload.showStats; // the only setting saved messages show
@@ -474,7 +488,8 @@ export function hydrateForm(elements, state, defaults) {
 
   elements.ragToggle.checked = cfg.useRag !== undefined ? cfg.useRag : true;
   if (elements.webSearchToggle) elements.webSearchToggle.checked = cfg.webSearch || false;
-  if (elements.thinkingToggle) elements.thinkingToggle.checked = cfg.think || false;
+  if (elements.thinkingMode) elements.thinkingMode.dataset.preferred = cfg.thinkingMode;
+  if (elements.samplingPreset) elements.samplingPreset.dataset.preferred = cfg.samplingPreset;
   elements.statsToggle.checked = state.showStats;
 
   if (elements.ragExpandQuery) elements.ragExpandQuery.checked = cfg.ragExpand || false;
@@ -487,12 +502,13 @@ export function hydrateForm(elements, state, defaults) {
   elements.temperature.value = cfg.options.temperature;
   elements.topP.value = cfg.options.top_p;
   elements.topK.value = cfg.options.top_k;
+  if (elements.minP) elements.minP.value = cfg.options.min_p ?? '';
   elements.numCtx.value = cfg.options.num_ctx ?? '';
   elements.repeatPenalty.value = cfg.options.repeat_penalty;
   elements.presencePenalty.value = cfg.options.presence_penalty;
   elements.frequencyPenalty.value = cfg.options.frequency_penalty;
   elements.numPredict.value = normalizeNumPredictForInput(cfg.options.num_predict);
-  elements.seed.value = cfg.options.seed || '';
+  elements.seed.value = cfg.options.seed ?? '';
   elements.stopSequences.value = cfg.options.stop || '';
   elements.keepAlive.value = cfg.options.keep_alive || '';
 
@@ -602,16 +618,16 @@ export function updateConfigSummary(elements) {
   if (summaryWebEl) summaryWebEl.textContent = elements.webSearchToggle?.checked ? 'On' : 'Off';
 
   const summaryThinkEl = document.getElementById('summaryThink');
-  if (summaryThinkEl) summaryThinkEl.textContent = elements.thinkingToggle?.checked ? 'Forced' : 'Auto';
+  if (summaryThinkEl) summaryThinkEl.textContent = elements.thinkingMode?.selectedOptions[0]?.textContent || 'Auto';
 
   const summaryTempEl = document.getElementById('summaryTemp');
-  if (summaryTempEl) summaryTempEl.textContent = elements.temperature.value;
+  if (summaryTempEl) summaryTempEl.textContent = readOptions(elements).temperature ?? 'Model default';
 
   const chatConfigEl = document.getElementById('chatConfigSummary');
   if (chatConfigEl) {
     const ragStatus = elements.ragToggle.checked ? '+RAG' : '';
     const webStatus = elements.webSearchToggle?.checked ? '+Web' : '';
-    const thinkStatus = elements.thinkingToggle?.checked ? '+Think forced' : '';
+    const thinkStatus = elements.thinkingMode?.value && elements.thinkingMode.value !== 'auto' ? 'Thinking ' + elements.thinkingMode.value : '';
     const streamStatus = elements.streamToggle.checked ? '' : 'No-Stream';
     const extras = [ragStatus, webStatus, thinkStatus, streamStatus].filter(s => s).join(', ');
     const routeLabel = routerMode ? modeLabel : shortModel;
@@ -631,6 +647,12 @@ export async function loadServerConfig(defaults) {
     console.warn('Could not load server config:', err);
   }
   return null;
+}
+
+// Sort a display copy; routing and default selection use the original inventory.
+function manualHostOrder(hosts) {
+  return [...hosts].sort((a, b) => String(a.name || '').localeCompare(b.name || '', undefined,
+    { numeric: true, sensitivity: 'base' }));
 }
 
 /**
@@ -658,7 +680,7 @@ export async function loadOllamaHosts(elements, state) {
       return;
     }
 
-    hosts.forEach(h => {
+    manualHostOrder(hosts).forEach(h => {
       const opt = document.createElement('option');
       opt.value = h.url;
       const status = h.available ? '\u2713' : '\u2717';
@@ -684,7 +706,7 @@ export async function loadOllamaHosts(elements, state) {
       state.requestedRuntime.error = `Requested host ${state.requestedRuntime.host} is not configured. Choose another host to continue.`;
     } else {
       const firstAvailable = hosts.find(h => h.available);
-      if (firstAvailable) hostSelect.value = firstAvailable.url;
+      hostSelect.value = (firstAvailable || hosts[0]).url;
     }
   } catch (err) {
     console.warn('Failed to load Ollama hosts:', err);
@@ -696,6 +718,7 @@ export async function loadOllamaHosts(elements, state) {
     opt.textContent = '\u26a0\ufe0f Failed to load hosts';
     hostSelect.appendChild(opt);
   } finally {
+    publishPlaygroundRouting(state);
     await appendOpenClawSource(elements, state);
   }
 }
@@ -731,8 +754,17 @@ export async function loadHostPreferences(state) {
 }
 
 export function updateRoutingModeUi(elements, state, defaults) {
-  syncSourceControls(elements);
   const routerMode = isRouterMode(elements, state);
+  const status = state.routingStatus;
+  const route = status?.taskModels?.[sessionTaskType(elements, state)] ||
+    globalThis.AgentXPlaygroundBench?.expectedRoute(routingMode(elements, state), {
+      taskModels: status?.taskModels, taskTypes: status?.classification?.taskTypes
+    });
+  const local = elements.hostInput?.value !== 'openclaw';
+  const model = routerMode ? route?.model : elements.modelSelect?.value;
+  const host = routerMode ? state.routingStatus?.hosts?.[route?.host]?.url : elements.hostInput?.value;
+  fetchGenerationControls(elements, local && model, local && host, () => updateConfigSummary(elements));
+  syncSourceControls(elements);
   const hostState = getHostChatState(elements, state, defaults);
   const hostUnavailable = !routerMode && !hostState.available;
   const routeNeedsAttention = !hostState.available || hostState.requiresModel;
@@ -813,12 +845,32 @@ function applyDevMode(enabled) {
   const modelField = document.getElementById('modelSelect')?.closest('.field');
   const precisionFields = [
     document.getElementById('systemPrompt')?.closest('.field'),
-    document.getElementById('tuningHeader')?.closest('.collapsible-section'),
   ].filter(Boolean);
 
   if (hostField) hostField.style.display = (manual || enabled) ? '' : 'none';
   if (modelField) modelField.style.display = (manual || enabled) ? '' : 'none';
   precisionFields.forEach((element) => { element.style.display = enabled ? '' : 'none'; });
+}
+
+// The Playground names a host as the operator knows it, from its routing key or its address.
+export function hostDisplayName(state, ref) {
+  const key = String(ref || '').trim().replace(/\/+$/, '').toLowerCase();
+  if (!key) return '';
+  const host = (state?.ollamaHosts || []).find((entry) => String(entry.id || '').toLowerCase() === key
+    || String(entry.url || '').replace(/\/+$/, '').toLowerCase() === key);
+  return host?.name || '';
+}
+
+// What Core's routing gives each routed mode, for the Playground bench to read.
+export function publishPlaygroundRouting(state) {
+  const status = state.routingStatus;
+  globalThis.AgentXPlaygroundRouting = status ? {
+    modeTasks: SESSION_MODE_TASK,
+    taskModels: status.taskModels || {},
+    taskTypes: status.classification?.taskTypes || [],
+    hostNames: Object.fromEntries((state.ollamaHosts || []).filter((host) => host.id && host.name).map((host) => [host.id, host.name]))
+  } : null;
+  globalThis.document?.dispatchEvent(new CustomEvent('agentx:playground-routing'));
 }
 
 export async function loadRoutingStatus(state) {
@@ -832,5 +884,6 @@ export async function loadRoutingStatus(state) {
     state.routingStatus = null;
   } finally {
     state.routingStatusLoaded = true;
+    publishPlaygroundRouting(state);
   }
 }

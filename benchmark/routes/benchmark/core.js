@@ -9,6 +9,7 @@ const router = express.Router();
 const logger = require('../../config/logger');
 const benchmarkService = require('../../src/services/benchmark');
 const { JUDGE_CONFIG, ENHANCED_SCORING_CONFIGS } = require('../../src/services/qualityScorer');
+const { validatePromptSuite } = require('../../src/services/benchmark/promptSuites');
 const { runPreflight } = require('../../src/services/benchmark/preflight');
 const { resolveReadyJudgeTarget } = require('../../src/services/benchmark/judgeReadiness');
 const { RESPONSE_TOKEN_LIMIT, EXECUTION_TIMEOUT_LIMITS, EARLY_STOP_POLICY, validateExecutionPolicy } = require('../../src/services/benchmark/executionPolicy');
@@ -136,6 +137,7 @@ router.post('/preflight', async (req, res) => {
     try {
         const { targets = [], judge_config = {}, levels, prompt_ids = null, execution_config = null } = req.body || {};
         validateExecutionPolicy(execution_config);
+        await validatePromptSuite(req.body || {});
         const readiness = await resolveReadyJudgeTarget({
             host: judge_config.host,
             model: judge_config.model

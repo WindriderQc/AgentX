@@ -215,12 +215,24 @@ describe('extracting a program from a model response', () => {
         'Callers (or tests) inject real or mock implementations:',
         'A thin adapter can wrap the HTTP client:',
         'In tests you simply pass stubs:',
-        'You can now write tests like:'
+        'You can now write tests like:',
+        '**Testing with stubs** (no mocking library needed):',
+        '**Example test with no mocking library:**',
+        '### Unit test example'
     ])('keeps wiring and test examples outside the submitted module: %s', context => {
         const solution = 'class Service {}\nmodule.exports = { Service };';
         const response = lines(FENCE + 'js', solution, FENCE, context, FENCE + 'js',
             "const client = require('illustrated-client');", 'new Service({ client });', FENCE);
         expect(extractCode(response, { language: 'javascript' }).code).toBe(solution);
+    });
+
+    test('retains a required helper introduced after prose about an example test', () => {
+        const solution = 'exports.run = x => getValue(x);';
+        const helper = 'function getValue(x) { return x; }';
+        const response = lines(FENCE + 'js', solution, FENCE, '**Example test:**',
+            'The module also needs this helper:', FENCE + 'js', helper, FENCE);
+        expect(extractCode(response, { language: 'javascript' }))
+            .toMatchObject({ code: solution + '\n\n' + helper, blocks: 2 });
     });
 
     test('preserves helpers before and after an export, and subsequent export assignments', () => {

@@ -47,9 +47,10 @@
   function sceneHtml(receipt, esc) {
     if (!receipt?.status) return '';
     const picture = receipt.kind === 'add' ? `${receipt.a} + ${receipt.b} = ${receipt.a + receipt.b}`
+      : receipt.kind === 'subtract' ? `${receipt.a} − ${receipt.b} = ${receipt.a - receipt.b}`
       : receipt.kind === 'count' ? `counting to ${receipt.to}` : 'scene';
     const outcome = receipt.status === 'applied' ? 'drawn' : `not drawn (${esc(REJECTIONS[receipt.reason] || receipt.reason || 'rejected')})`;
-    return `<li><span class="journal-shown-kind">3D</span> ${esc(picture)} · ${outcome}</li>`;
+    return `<li><span class="journal-shown-kind">${receipt.kind === 'subtract' ? '2D' : '3D'}</span> ${esc(picture)} · ${outcome}</li>`;
   }
 
   /** What reached the child's screen for this turn, or '' when nothing did. */
@@ -78,6 +79,10 @@
     // The marks start once the end of speech is decided: the silence waited before comes on top.
     if (parts.length && seconds(timings.silenceMs)) parts.unshift(`after ${seconds(timings.silenceMs)} of silence`);
     if (seconds(timings.holdingPhrase)) parts.push(`holding phrase ${seconds(timings.holdingPhrase)}`);
+    if (timings.wakeReply?.status === 'estimated' && seconds(timings.wakeReply.ms))
+      parts.push(`wake to reply ${seconds(timings.wakeReply.ms)} (browser output estimate, ${timings.wake.mode} wake)`);
+    else if (['onset_unobserved', 'output_unobserved'].includes(timings.wakeReply?.status))
+      parts.push(`wake to reply unavailable (${timings.wakeReply.status === 'onset_unobserved' ? 'wake onset' : 'reply output'} unobserved)`);
     if (timings.interrupted === true) parts.push('interrupted');
     return parts.length ? ` · voice: ${parts.join(', ')}` : '';
   }

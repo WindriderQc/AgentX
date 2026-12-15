@@ -1,3 +1,8 @@
+jest.mock('../../src/services/vectorStore/documentPublications', () => {
+  const actual = jest.requireActual('../../src/services/vectorStore/documentPublications');
+  const { memoryPublicationsDb } = require('../helpers/memoryPublications');
+  return { ...actual, mongoPublications: (name, db = memoryPublicationsDb()) => actual.mongoPublications(name, () => db) };
+});
 jest.mock('../../src/utils/fetchWithTimeout', () => jest.fn());
 
 const fetch = require('../../src/utils/fetchWithTimeout');

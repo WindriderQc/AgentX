@@ -7,6 +7,7 @@ const privacy = require('./personalHistoryPrivacy');
 const temporal = require('./personalHistoryTemporal');
 const { SOURCE_SYSTEMS } = require('./personalHistoryContextContract');
 const { projectContext } = require('./personalHistoryContextProjection');
+const tiers = require('./personalHistoryTiers');
 
 const KINDS = ['action', 'fact', 'deliverable', 'invoice', 'calendar', 'contact'];
 const STATES = ['candidate', 'retained', 'resolved', 'dismissed', 'forgotten'];
@@ -150,12 +151,13 @@ async function record(input, { context, importKey } = {}) {
 }
 
 async function list(input = {}) {
-  const filter = { scope: 'owner' };
-  if (input.state === 'pending') filter.$and = [{ $or: [
+  // A review tier fixes the state and kind it covers.
+  const filter = input.tier ? tiers.filterFor(input.tier, failure) : { scope: 'owner' };
+  if (!input.tier && input.state === 'pending') filter.$and = [{ $or: [
     { reviewState: 'candidate' }, { reviewState: 'retained', kind: { $in: ['action', 'deliverable', 'invoice'] } }
   ] }];
-  else filter.reviewState = input.state ? enumValue(input.state, STATES) : { $ne: 'forgotten' };
-  if (input.kind) filter.kind = enumValue(input.kind, KINDS);
+  else if (!input.tier) filter.reviewState = input.state ? enumValue(input.state, STATES) : { $ne: 'forgotten' };
+  if (input.kind && !input.tier) filter.kind = enumValue(input.kind, KINDS);
   if (input.source) filter['source.system'] = enumValue(input.source, SOURCE_SYSTEMS);
   if (input.sourceKey) {
     if (!HASH.test(input.sourceKey)) throw failure('sourceKey must be SHA-256');
@@ -171,10 +173,11 @@ async function list(input = {}) {
     const escaped = text(input.query, 300, true).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     filter.$or = ['text', 'actor', 'people', 'places'].map(field => ({ [field]: { $regex: escaped, $options: 'i' } }));
   }
+  const order = tiers.orderFor(input.group, failure);
   const limit = Math.max(1, Math.min(100, Math.trunc(Number(input.limit)) || 30));
   const offset = Math.max(0, Math.trunc(Number(input.offset)) || 0);
   const [rows, total] = await Promise.all([
-    Entry.find(filter).select('-context.sources.body').sort({ sourceDate: 1, _id: 1 }).skip(offset).limit(limit).lean(), Entry.countDocuments(filter)
+    Entry.find(filter).select('-context.sources.body').sort(order || { sourceDate: 1, _id: 1 }).skip(offset).limit(limit).lean(), Entry.countDocuments(filter)
   ]);
   // A kept entry shows its souvenir as it is now, with the owner's corrections.
   const kept = new Map((await notes().souvenirs(rows.map(row => row.souvenirNoteId).filter(Boolean))).map(note => [note.id, note]));
@@ -184,7 +187,7 @@ async function list(input = {}) {
       eventDatePrecision: note.eventDatePrecision, people: note.people, places: note.places, historyContext: note.historyContext || null } } : {}) };
   });
   return { authority: 'agentx.core', entries, total, nextOffset: offset + rows.length < total ? offset + rows.length : null,
-    ordering: 'source-date-oldest-first', eventDateCoverage: 'event-dates-are-independent-of-source-dates' };
+    ordering: order ? `grouped-by-${input.group}` : 'source-date-oldest-first', eventDateCoverage: 'event-dates-are-independent-of-source-dates' };
 }
 
 // Every entry the owner has not forgotten, in one read, for a timeline view
@@ -302,4 +305,6 @@ async function keepAsSouvenir(id, input = {}) {
   return { authority: 'agentx.core', created: note.created, entry: project(row), souvenirNoteId: note.id, souvenir };
 }
 
-module.exports = { normalize, record, list, timeline, review, keepAsSouvenir, project };
+const tierCounts = () => tiers.counts(Entry);
+
+module.exports = { normalize, record, list, tierCounts, timeline, review, keepAsSouvenir, project };

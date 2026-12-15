@@ -90,3 +90,53 @@ test('cleanup errors still disconnect and exit nonzero', async () => {
   expect(result.code).toBe(1);
   expect(result.events).toContain('disconnected');
 });
+
+test('an active proxy connection cannot keep the draining server alive through recurring requests', async () => {
+  const http = require('node:http');
+  const { once } = require('node:events');
+  const { closeHttpListener } = require('../../src/serverShutdown');
+  const agent = new http.Agent({ keepAlive: true, maxSockets: 1 });
+  let closing, calls = 0;
+  const server = http.createServer((request, response) => {
+    const index = ++calls;
+    request.resume();
+    request.on('end', () => {
+      response.write('first chunk ');
+      if (index === 1) closing = closeHttpListener(server);
+      setImmediate(() => response.end('final receipt'));
+    });
+  });
+  server.keepAliveTimeout = 30000;
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const port = server.address().port;
+  const submit = async () => {
+    const request = http.request({ host: '127.0.0.1', port, method: 'POST', agent });
+    request.end('sample');
+    const [response] = await once(request, 'response');
+    const chunks = [];
+    for await (const chunk of response) chunks.push(chunk);
+    expect(Buffer.concat(chunks).toString()).toBe('first chunk final receipt');
+    return { connection: response.headers.connection, reused: request.reusedSocket };
+  };
+  try {
+    expect((await submit()).connection).toBe('keep-alive');
+    expect(server.listening).toBe(false);
+    expect(await submit()).toEqual({ connection: 'close', reused: true });
+    await closing;
+    expect(server.listenerCount('request')).toBe(1);
+    expect(calls).toBe(2);
+  } finally {
+    agent.destroy();
+    server.closeAllConnections();
+    if (server.listening) server.close();
+  }
+});
+
+test('stopping before startup and closing a failed listener do not leak a request hook', async () => {
+  const { closeHttpListener } = require('../../src/serverShutdown');
+  await closeHttpListener(undefined);
+  const server = require('node:http').createServer();
+  await expect(closeHttpListener(server)).rejects.toMatchObject({ code: 'ERR_SERVER_NOT_RUNNING' });
+  expect(server.listenerCount('request')).toBe(0);
+});

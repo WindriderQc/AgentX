@@ -151,7 +151,13 @@ function createCoverageJob(deps = {}) {
       const idle = await checkIdle(settings, { ...idleDeps, now: () => new Date(now()) });
       lastCheck = { at: new Date(now()).toISOString(), ...idle };
       if (!idle.idle) return lastCheck;
+      const busy = new Set((idle.busyHosts || []).map(hostKey));
+      const hostBusy = host => busy.has(hostKey(host));
+      const waitingForHost = () => ({ ...lastCheck, idle: false, reasons: ['measurement host active or recently used for coding'] });
       let attempt = pending;
+      if (pending && (pending.intent.manifest?.hosts || [pending.intent.cell.hostUrl]).some(hostBusy)) {
+        return (lastCheck = waitingForHost());
+      }
       if (!attempt) {
         // Legacy pre-identity launches cannot be proven ended by an idle read.
         // Retain them for operator inspection rather than inventing a retry.
@@ -160,14 +166,22 @@ function createCoverageJob(deps = {}) {
         }
         const coverage = await build();
         const changed = clearServedRequests(state, coverage.cells);
-        const cell = orderCells(coverage.cells, state, now())[0];
+        const candidates = orderCells(coverage.cells, state, now());
+        const cell = candidates.find(candidate => !hostBusy(candidate.hostUrl));
         if (!cell) {
           if (changed) await store.saveState(state);
+          if (candidates.length) return (lastCheck = waitingForHost());
           const waitingOnParkedHost = coverage.cells.some(pair => pair.next && pair.parked);
           return (lastCheck = { ...lastCheck, idle: !waitingOnParkedHost,
             reasons: [waitingOnParkedHost ? 'pending measurement on a host parked by Core topology' : 'nothing left to measure'] });
         }
-        attempt = await prepare(cell, settings, { attempts, now: () => new Date(now()) });
+        attempt = await prepare(cell, settings, { attempts, hostBusy, now: () => new Date(now()) });
+        if (!attempt) {
+          // A busy judge can block scoring while another host can still be profiled.
+          const profile = candidates.find(item => item.next === 'profile' && !hostBusy(item.hostUrl));
+          if (!profile) return (lastCheck = waitingForHost());
+          attempt = await prepare(profile, settings, { attempts, hostBusy, now: () => new Date(now()) });
+        }
       }
       const result = await follow(attempt, { attempts, allowStart: true, now: () => new Date(now()) });
       return (lastCheck = { ...lastCheck, started: await remember(attempt, result, state) });

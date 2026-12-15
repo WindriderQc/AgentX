@@ -10,7 +10,8 @@ const schema = new mongoose.Schema({
   snapshot: { type: mongoose.Schema.Types.Mixed, required: true },
   fingerprint: { type: String, required: true },
   proposal: { type: mongoose.Schema.Types.Mixed, default: null },
-  proposalHash: { type: String, default: '' }
+  proposalHash: { type: String, default: '' },
+  sourceRevisionObservedAt: { type: Date, default: undefined }
 }, { timestamps: true, collection: 'personal_task_dossiers' });
 schema.index({ taskId: 1, createdAt: -1 });
 schema.index({ 'snapshot.selection.threadIds': 1, taskId: 1 });

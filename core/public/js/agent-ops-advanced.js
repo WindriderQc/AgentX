@@ -119,7 +119,7 @@
       const duplicates = asArray(relationship.duplicateScopes);
       const capabilities = asArray(relationship.capabilities);
       byId('agentOpsResponsibilityGaps').innerHTML = `
-        <span class="agent-ops-kicker">Ownership diagnostics</span><h3>Gaps &amp; boundaries</h3>
+        <div class="ax-head ax-head--section"><h3 class="ax-head__title">Gaps &amp; boundaries</h3><div class="ax-head__meta"><span class="ax-head__eyebrow">Ownership diagnostics</span></div></div>
         <section class="agent-ops-gap-section"><div class="agent-ops-gap-list">${unassigned.map((item) => `<article class="agent-ops-gap-item"><strong>${esc(item.name)}</strong><small>${esc(humanize(item.kind))} · declared owner: ${esc(item.owner)}</small></article>`).join('') || '<div class="agent-ops-drawer-empty">No unassigned operating signals.</div>'}</div></section>
         ${duplicates.length ? `<section class="agent-ops-gap-section"><span class="agent-ops-kicker">Duplicate scopes</span><div class="agent-ops-gap-list">${duplicates.map((item) => `<article class="agent-ops-gap-item"><strong>${esc(item.scope)}</strong><small>${esc(item.agentIds.join(' · '))}</small></article>`).join('')}</div></section>` : ''}
         <section class="agent-ops-gap-section"><span class="agent-ops-kicker">Platform capabilities</span><div class="agent-ops-gap-list">${capabilities.slice(0, 8).map((item) => `<article class="agent-ops-gap-item"><strong>${esc(item.name)}</strong><small>${esc(item.service || 'core')} · not an autonomous agent</small></article>`).join('')}</div></section>`;

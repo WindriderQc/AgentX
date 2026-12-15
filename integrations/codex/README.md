@@ -67,3 +67,37 @@ Synthetic HTTP catalogues and native CAS fixtures cover changes, pagination,
 scope, concurrent edits and lost responses. Source tests do not attest live
 client discovery; installation acceptance also checks native advertised tools
 and a read-only tool call. No model is involved in either check.
+
+## Public pull request review
+
+`review_bridge.py` exposes one newline-delimited JSON request per connection
+to a private Unix socket. Run one bridge process per connection under the
+same user as the Codex app-server. Pass the Core origin (`--core`), the native
+control socket (`--codex-socket`), a private journal directory (`--state`), the
+one allowed public GitHub repository (`--repository`), a dedicated empty
+workspace (`--cwd`) and, optionally, a native Codex `--project-id`. The server
+requires native permission profiles and environment selection. Keep the Codex
+control socket local. If the caller is remote, forward only the bridge socket
+through an authenticated connection, with user-only access at both ends.
+
+The optional [`codex_review` OpenClaw plugin](../openclaw/codex-review) takes
+`agentId` and `socketPath` in its plugin config. Add `codex_review` to the
+configured agent's `tools.alsoAllow`. The factory checks the runtime agent ID
+before creating the tool. Its two operations take the same Core request UUID.
+
+- `start` checks a live Core operator dispatch for a `diagnostic` coding
+  request. `source.ref` holds a JSON object with `schema` set to
+  `agentx.codex-review/v1`, `repository`, the integer `pullRequest` and its
+  exact `head` SHA. Confirm native admission and capture the release receipt
+  using the normal [heavy-work queue procedure](../../docs/HEAVY_WORK_QUEUE.md).
+- The bridge fetches the diff from GitHub CLI and checks the public base and
+  head repositories. Codex receives the diff in a fresh chat with a restricted
+  permission profile, environment access disabled and configured connectors
+  disabled. The bridge supplies no instructions or file paths from the caller.
+- `status` returns the chat and turn IDs, native turn status and final response
+  for the original turn. A repeated `start` reads the same record. If a start
+  acknowledgement is lost, follow that request ID. Review a pending receipt in
+  native Codex before taking further action. The bridge exposes neither a
+  generic chat ID lookup nor any GitHub write operation.
+
+Run the socket tool test with `node --test integrations/openclaw/codex-review/review-tool.test.js`.

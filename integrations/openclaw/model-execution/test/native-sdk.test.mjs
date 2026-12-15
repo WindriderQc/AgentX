@@ -9,8 +9,13 @@ try { import.meta.resolve('openclaw/plugin-sdk/llm'); } catch { installed = fals
 test('installed gateway startup planner activates the HTTP execution plugin', { skip: !installed }, async () => {
   const { readFile, readdir } = await import('node:fs/promises');
   const dist = new URL('../', import.meta.resolve('openclaw/plugin-sdk/llm'));
-  const filename = (await readdir(dist)).find(name => name.startsWith('installed-plugin-index-scope-lookup-') && name.endsWith('.mjs'));
-  const planner = Object.values(await import(new URL(filename, dist))).find(value => typeof value === 'function' && value.name === 'shouldConsiderForGatewayStartup');
+  const filenames = (await readdir(dist)).filter(name => /^(?:gateway-startup-plugin-config|installed-plugin-index-scope-lookup)-.*\.mjs$/.test(name));
+  let planner;
+  for (const filename of filenames) {
+    planner = Object.values(await import(new URL(filename, dist))).find(value => value?.name === 'shouldConsiderForGatewayStartup');
+    if (planner) break;
+  }
+  assert.equal(typeof planner, 'function', 'the installed SDK exposes a gateway startup planner');
   const manifest = JSON.parse(await readFile(new URL('../openclaw.plugin.json', import.meta.url), 'utf8'));
   assert.equal(planner({ manifest, plugin: { pluginId: manifest.id, startup: { memory: false } }, startupDreamingPluginIds: new Set() }), true,
     'gateway boot must register the HTTP routes before the first catalogue request');
@@ -41,9 +46,10 @@ test('installed native SDK projects its registry and sends a single isolated req
     const nativeRequest = { headers: { 'x-native-auth-fixture': 'private-native-auth-transport' } };
     const transports = [];
     const { getModelProviderRequestTransport } = await import('openclaw/plugin-sdk/agent-harness-runtime');
-    const backend = createNativeBackend({ config: cfg, pluginConfig: { agentIds: ['main'] } }, { loadSdk: async () => ({ ...sdk,
+    const backendWithVersion = version => createNativeBackend({ config: cfg, pluginConfig: { agentIds: ['main'] } }, { loadSdk: async () => ({ ...sdk, version,
       AuthStorage: { forAgent: () => storage }, getRuntimeAuthForModel: async () => ({ apiKey: 'synthetic', request: nativeRequest }),
       ModelRegistry: class extends sdk.ModelRegistry { constructor(auth, path, options) { super(auth, path, { ...options, includePluginCatalogs: false }); } } }) });
+    const backend = backendWithVersion(sdk.version);
     // Initialize OpenClaw's native transport host with an unconditional
     // pre-dispatch rejection, then replace its actual fetch port.
     const native = await backend.prepare('openrouter/fixture/model', {});
@@ -109,6 +115,13 @@ test('installed native SDK projects its registry and sends a single isolated req
     await assert.rejects(service.execute({ schema: 'agentx.openclaw-model-request/v1', model: 'openrouter/fixture/model',
       messages: [{ role: 'user', content: 'Only this prompt.' }], parameters: { maxTokens: 64 } }), { code: 'OPENCLAW_NATIVE_MODEL_FAILED' });
     assert.equal(requests.length, 6, 'the native transport cannot retry a failed HTTP request');
+    failFetch = false;
+    const changedVersionService = createExecutionService({ backend: backendWithVersion('2099.1.1') });
+    const changedVersion = await changedVersionService.execute({ schema: 'agentx.openclaw-model-request/v1', model: 'openrouter/fixture/model',
+      expectedFingerprint: catalog.models[0].fingerprint, messages: canonical, parameters: { maxTokens: 64 } });
+    assert.equal(changedVersion.receipt.runtimeVersion, '2099.1.1');
+    assert.deepEqual(requests[6].payload.messages, canonical);
+    assert.equal(requests.length, 7, 'a version-only change still makes exactly one verified request');
   } finally { if (originalHost) ai.configureAiTransportHost(originalHost); globalThis.fetch = originalFetch; }
 });
 

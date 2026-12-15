@@ -42,6 +42,47 @@ test('playback starts before synthesis completes and preserves rate and echo ref
   source.send(done); source.close(); context.nodes[0].onended();
   const metrics = await playing; assert.equal(metrics.buffer_gaps, 0);
 });
+test('saved counting speech schedules all ten synthetic PCM markers before closing', async t => {
+  let context;
+  const markers = [];
+  class ReplayContext extends Context {
+    constructor() { super(); context = this; }
+    createBuffer(...args) {
+      const buffer = super.createBuffer(...args);
+      buffer.copyToChannel = samples => markers.push(samples[0]);
+      return buffer;
+    }
+  }
+  const previous = globalThis.AudioContext;
+  globalThis.AudioContext = ReplayContext;
+  t.after(() => { if (previous) globalThis.AudioContext = previous; else delete globalThis.AudioContext; });
+  const phrase = 'Un... deux... trois... quatre... cinq... six... sept... huit... neuf... dix.';
+  const source = stream(), speech = new Speech({ retryUnplayed: true });
+  const playing = speech.speak(async (_signal, text) => {
+    assert.equal(text, phrase);
+    return source.response;
+  }, { segments: [phrase] });
+  source.send({ ...meta, sample_rate: 8000 });
+  // Half a second per marker exercises the three-second backpressure limit.
+  const samples = 4000;
+  for (let sequence = 1; sequence <= 10; sequence++) {
+    const pcm = new Float32Array(samples).fill(sequence / 16);
+    source.send({ type: 'audio', sequence, samples, pcm: Buffer.from(pcm.buffer).toString('base64') });
+  }
+  source.send({ type: 'done', frames: 10, samples: 10 * samples });
+  source.close();
+  for (let i = 0; i < 10; i++) {
+    await tick();
+    assert.equal(context.state, 'running');
+    const node = context.nodes[i];
+    assert.ok(node && !node.stopped);
+    context.currentTime = node.at + node.buffer.duration;
+    node.onended();
+  }
+  await playing;
+  assert.equal(context.state, 'closed');
+  assert.deepEqual(markers, Array.from({ length: 10 }, (_, i) => (i + 1) / 16));
+});
 test('cancellation aborts an unfinished reader and stops scheduled sound', async () => {
   const context = new Context(), source = stream(), controller = new AbortController();
   const playing = new Player(context).play(source.response, controller.signal);

@@ -131,7 +131,7 @@ function createOpenClawExecutionClient({ env = process.env, fetchImpl = fetch } 
       const response = await request('/v1/responses', { method: 'POST', signal, timeoutMs,
         headers: { 'x-openclaw-session-key': `agent:${selection.agentId}:agentx:${input.sessionId || 'turn'}:${id}`,
           ...(selection.model ? { 'x-openclaw-model': selection.model } : {}) },
-        body: JSON.stringify({ model: `openclaw/${selection.agentId}`, stream: true, instructions,
+        body: JSON.stringify({ model: `openclaw/${selection.agentId}`, stream: true, ...(instructions ? { instructions } : {}),
           // The native Responses schema is strict: every input item declares its type.
           input: messages.filter(message => message.role !== 'system').map(({ role, content }) => ({ type: 'message', role, content })) }) });
       await readEvents(response, event => {

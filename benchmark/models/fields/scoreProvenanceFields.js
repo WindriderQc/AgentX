@@ -12,7 +12,13 @@
 const mongoose = require('mongoose');
 const { BENCHMARK_CATEGORY_KEYS } = require('../../config/categories');
 
+const judgeError = new mongoose.Schema({
+    message: String, type: String, infra: Boolean, httpStatus: Number, at: Date, legacy: Boolean
+}, { _id: false });
+
 const scoreProvenanceFields = {
+    judge_error: { type: judgeError, default: null },
+    judge_error_history: { type: [judgeError], default: undefined },
     // Dual scoring: semantic correctness vs format compliance
     semantic_score: {
         type: Number,

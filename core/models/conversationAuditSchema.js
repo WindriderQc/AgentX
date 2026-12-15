@@ -19,6 +19,8 @@ module.exports = new Schema({
     // LLMx keeps the bounded proposal and its browser receipt on the same turn.
     sceneProposal: { type: Object, default: null },
     sceneReceipt: { type: Object, default: null },
+    // Core's bounded Family math picture, separate from browser evidence.
+    familyMathPicture: { type: Object, default: undefined },
     sceneProposedReplyText: { type: String, default: '' },
     // Blocks shown on screen, never spoken (#167). Secrets are stored redacted.
     display: { type: [Object], default: undefined },
@@ -31,6 +33,8 @@ module.exports = new Schema({
     interruptionState: { type: String, enum: ['', 'confirmed', 'failed'], default: '' },
     // A spoken turn's browser timeline: ms from the end of the person's speech.
     voiceTimings: { type: Object, default: undefined },
+    // The waiting reaction decided for a Family voice turn: its numbers and fixed phrase, never the words heard.
+    waitingReaction: { type: Object, default: undefined },
     // Where the turn's server time went (prepared, executed, native run steps), in ms.
     serverTimings: { type: Object, default: undefined },
     // Source/response qualification for the existing timelines; not acoustic evidence.

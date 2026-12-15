@@ -53,11 +53,11 @@ async function probe(worker, profile, deps, busy) {
   let stats;
   try { stats = await deps.client(worker.workerUrl).ready(profile, { allowBusy: true }); }
   catch { return { ready: false, reason: 'unavailable' }; }
-  if (workerKeys(worker).some(key => busy.has(key))) return { ready: true, free: false, reason: 'reserved' };
   let residents = [];
   try {
     for (const host of worker.ollamaHosts) residents = residents.concat(await deps.running(host));
-  } catch { return { ready: true, free: false, reason: 'ollama-unavailable' }; }
+  } catch { return { ready: false, reason: 'ollama-unavailable' }; }
+  if (workerKeys(worker).some(key => busy.has(key))) return { ready: true, free: false, reason: 'reserved' };
   if (!hasRoom(stats, residents, worker.minFreeVramRatio)) return { ready: true, free: false, reason: 'vram' };
   return { ready: true, free: true };
 }
@@ -72,7 +72,7 @@ async function probe(worker, profile, deps, busy) {
 async function chooseWorker(config, profile, { queueHosts: reserved = null, opportunisticWorkerId = null, requireOutputRemoval = false, deps = defaultDeps() } = {}) {
   let list = candidates(config, profile.id);
   // Opportunistic callers name one worker, never a preference list. Readiness
-  // is only a preflight: the native reservation repeats the no-resident guard.
+  // is only a preflight: the native reservation repeats the resident guard.
   if (opportunisticWorkerId !== null) {
     const worker = list.find(item => item.worker.id === opportunisticWorkerId);
     if (!worker || reserved) return { worker: null, tried: [] };
@@ -83,11 +83,17 @@ async function chooseWorker(config, profile, { queueHosts: reserved = null, oppo
       if (workerKeys(worker).some(key => busy.has(key))) return { worker: null, tried: [{ id: worker.worker.id, reason: 'reserved' }] };
       const stats = await deps.client(worker.workerUrl).ready(profile, { requireQueueProof: true, ...(requireOutputRemoval && { requireOutputRemoval: true }) });
       const kept = worker.worker.keepResidents || [];
+      // Without the worker's opt-in a resident outside keepResidents refuses
+      // the attempt. With it, that resident's memory counts as room: the
+      // reservation unloads it and restores it after the image.
+      let unloaded = [];
       for (const host of worker.ollamaHosts) {
-        if ((await deps.running(host)).some(r => !kept.includes(r.name || r.model))) return { worker: null, tried: [{ id: worker.worker.id, reason: 'resident' }] };
+        const others = (await deps.running(host)).filter(r => !kept.includes(r.name || r.model));
+        if (others.length && worker.worker.immediateUnloadsResidents !== true) return { worker: null, tried: [{ id: worker.worker.id, reason: 'resident' }] };
+        unloaded = unloaded.concat(others);
       }
       const device = stats?.devices?.[0];
-      if (!device || !(device.vram_total > 0) || !hasRoom(stats, [], worker.minFreeVramRatio)) {
+      if (!device || !(device.vram_total > 0) || !hasRoom(stats, unloaded, worker.minFreeVramRatio)) {
         return { worker: null, tried: [{ id: worker.worker.id, reason: 'vram' }] };
       }
       return { worker, tried: [{ id: worker.worker.id, reason: 'chosen' }] };
@@ -101,14 +107,10 @@ async function chooseWorker(config, profile, { queueHosts: reserved = null, oppo
     });
   }
   const tried = [];
-  if (list.length === 1) {
-    // A single candidate keeps the original rule: reachable with its models.
-    try { await deps.client(list[0].workerUrl).ready(profile, { allowBusy: true }); }
-    catch { return { worker: null, tried: [{ id: list[0].worker.id, reason: 'unavailable' }] }; }
-    return { worker: list[0], tried: [{ id: list[0].worker.id, reason: 'chosen' }] };
-  }
   let busy = new Set();
-  try { busy = busyKeys(await deps.queueJobs(), deps.now()); } catch { /* No queue view: rely on the other checks. */ }
+  if (list.length > 1) {
+    try { busy = busyKeys(await deps.queueJobs(), deps.now()); } catch { /* The native reservation still checks ownership. */ }
+  }
   let firstReady = null;
   for (const worker of list) {
     const result = await probe(worker, profile, deps, busy);

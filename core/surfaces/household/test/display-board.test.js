@@ -14,11 +14,13 @@ class Element {
   setAttribute(name, value) { this[name] = value; }
   append(...nodes) { nodes.forEach(node => { node.parent = this; }); this.children.push(...nodes); }
   prepend(node) { node.parent = this; this.children.unshift(node); }
+  insertBefore(node, before) { node.parent = this; this.children.splice(before ? this.children.indexOf(before) : this.children.length, 0, node); }
   remove() { if (this.parent) this.parent.children = this.parent.children.filter(child => child !== this); }
   replaceChildren(...nodes) { this.children = nodes; }
   addEventListener(type, handler) { this.listeners[type] = handler; }
   get childElementCount() { return this.children.length; }
   get lastElementChild() { const last = this.children.at(-1); return { remove: () => this.children.pop(), ...last }; }
+  querySelector(selector) { return this.find(node => String(node.className || '').split(/\s+/).includes(selector.slice(1))); }
   find(predicate) {
     for (const child of this.children) {
       if (predicate(child)) return child;
@@ -89,6 +91,26 @@ test('a restored secret says it was not retained', () => {
   const container = new Element('section');
   create(container, { secrets: true }).restore([{ id: 'b1', kind: 'secret', title: 'Clé', body: '', redacted: true }]);
   assert.match(container.text(), /not kept/);
+});
+
+test('a rediscovered drawing stays behind the resumed Famille photo and new explicit requests can take focus', () => {
+  const visual = new Element('section'), text = new Element('section');
+  const screen = globalThis.DisplayBoard.createScreen({ visual, text }, { space: 'family' });
+  const photoUrl = '/api/photos/frame/12345678-1234-4123-8123-123456789abc/image';
+  const photo = { kind: 'image', source: 'family-task', key: 'family-tidy-photo', title: 'Jouets', body: 'Le bac bleu',
+    status: 'found', image: { url: photoUrl } };
+  const drawing = { kind: 'image', source: 'local', title: 'Dessin', body: 'Dinosaure', key: 'image:earlier', status: 'queued' };
+  screen.restore([photo]);
+  screen.add(drawing, { recovered: true });
+  const cards = visual.children[1].children;
+  assert.deepEqual(cards.map(card => card.dataset.key), [photo.key, drawing.key]);
+  assert.equal(cards[0].find(element => element.tagName === 'IMG').src, photoUrl);
+  screen.add({ ...drawing, key: 'image:new' });
+  assert.equal(cards[0].dataset.key, 'image:new');
+  for (const url of ['https://example.test/photo', photoUrl + '?other=1', '/api/photos/assets/other/thumbnail']) {
+    screen.add({ ...photo, image: { url } });
+    assert.equal(visual.children[1].children[0].find(element => element.tagName === 'IMG'), null);
+  }
 });
 
 test('links open http(s) targets and exact same-origin Core image operations', () => {
@@ -295,4 +317,59 @@ test('service cards preserve the conversation with a user-opened link and keep b
     board.clear(); assert.equal(frame.src, 'about:blank');
     assert.deepEqual(board.context(), []);
   } finally { delete globalThis.AgentXScreenPages; }
+});
+
+test('Family renders the curated Math Lab numbers frame but not an owner-only page', () => {
+  const pages = require('../../../public/js/screen-pages');
+  globalThis.AgentXScreenPages = pages;
+  const numbers = 'https://workshop.example/math-lab.html?level=numbers';
+  pages.configure([{ id: 'math-lab', label: 'Math Lab', href: numbers, mode: 'frame' },
+    { id: 'private-system', label: 'Private', href: 'https://admin.example', mode: 'frame' }]);
+  try {
+    const visual = new Element('section'), text = new Element('section');
+    const screen = globalThis.DisplayBoard.createScreen({ visual, text }, { space: 'family' });
+    assert.equal(screen.add({ kind: 'page', body: 'private-system' }), false);
+    assert.equal(screen.add({ kind: 'page', body: 'math-lab url=https://wrong.example' }), true);
+    const frame = visual.find(node => node.tagName === 'IFRAME');
+    assert.equal(frame?.src, numbers);
+    assert.equal(frame.referrerPolicy, 'no-referrer');
+  } finally {
+    pages.configure();
+    delete globalThis.AgentXScreenPages;
+  }
+});
+
+test('Family renders the task page at the requested day in its visual board', () => {
+  const pages = require('../../../public/js/screen-pages');
+  globalThis.AgentXScreenPages = pages;
+  pages.configure([{ id: 'kids-tasks', label: 'Tâches des enfants', href: '/kid', mode: 'frame' }]);
+  try {
+    const visual = new Element('section'), text = new Element('section');
+    const screen = globalThis.DisplayBoard.createScreen({ visual, text }, { space: 'family' });
+    assert.equal(screen.add({ kind: 'page', body: 'kids-tasks day=tomorrow profileId=ignored' }), true);
+    const frame = visual.find(node => node.tagName === 'IFRAME');
+    assert.equal(frame?.src, '/kid?view=screen&from=nestor&day=tomorrow');
+    assert.equal(text.hidden, true);
+    assert.equal(screen.add({ kind: 'page', body: 'kids-tasks day=today' }), true);
+    assert.equal(frame.src, 'about:blank');
+    assert.equal(visual.find(node => node.tagName === 'IFRAME')?.src, '/kid?view=screen&from=nestor&day=today');
+  } finally {
+    pages.configure();
+    delete globalThis.AgentXScreenPages;
+  }
+});
+
+test('a plant card shows only a Core plant photo or illustration address, and only in Famille (#1707)', () => {
+  const photo = '/api/family/plants/0123456789abcdef01234567/photos/abcdefabcdefabcdefabcdef';
+  const drawn = '/api/family/plants/0123456789abcdef01234567/illustration';
+  const card = url => ({ kind: 'image', source: 'family-plant', key: 'family-plant-card', title: 'Gérard', body: 'Pothos doré', status: 'found', image: { url, sourceLabel: 'Ma jungle' } });
+  const image = (block, space = 'family') => {
+    const visual = new Element('section'), text = new Element('section');
+    globalThis.DisplayBoard.createScreen({ visual, text }, { space }).add(block);
+    return visual.find(element => element.tagName === 'IMG');
+  };
+  assert.equal(image(card(photo)).src, photo);
+  assert.equal(image(card(drawn)).src, drawn);
+  for (const url of ['https://evil.test/plant.png', drawn + '?view=manage', '/api/family/plants/../secret', '/api/photos/frame/x/image']) assert.equal(image(card(url)), null, url);
+  assert.equal(image(card(photo), 'personal'), null);
 });

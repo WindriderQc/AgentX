@@ -151,6 +151,14 @@ function publishProblems(plant = {}) {
 const photoUrl = (plant, photo) => `/api/family/plants/${encodeURIComponent(String(plant._id || plant.id))}/photos/${encodeURIComponent(String(photo._id || photo.id))}`;
 const photoView = plant => (plant.photos || []).map(photo => ({ id: String(photo._id || photo.id), mimeType: photo.mimeType,
   size: photo.size, url: photoUrl(plant, photo) }));
+const illustrationUrl = plant => `/api/family/plants/${encodeURIComponent(String(plant._id || plant.id))}/illustration`;
+// The parent sees the illustration's progress; a ready one carries its address.
+function illustrationView(plant) {
+  const value = plant.illustration;
+  if (!value?.state) return null;
+  return { state: value.state, error: value.error || null, requestedAt: value.requestedAt || null, readyAt: value.readyAt || null,
+    ...(value.state === 'ready' && { url: illustrationUrl(plant) }) };
+}
 
 const step = entry => entry?.state ? { ...(entry.queueId ? { queueId: entry.queueId } : {}), state: entry.state, error: entry.error || null, model: entry.model || null,
   startedAt: entry.startedAt || null, finishedAt: entry.finishedAt || null } : null;
@@ -176,6 +184,7 @@ function managedPlant(plant = {}, chores = null) {
     funFact: plant.funFact || null,
     carePlan: plant.carePlan || [],
     photos: photoView(plant),
+    illustration: illustrationView(plant),
     assistant: assistantView(plant.assistant),
     problems: publishProblems(plant),
     proposal: proposalView(plant.proposal),
@@ -226,7 +235,9 @@ function childPlant(plant = {}, chores = []) {
     funFact: plant.funFact || null,
     mood: plantMood(chores),
     care: careView(chores),
-    photos: photoView(plant).map(({ id, url }) => ({ id, url }))
+    photos: photoView(plant).map(({ id, url }) => ({ id, url })),
+    // The illustration stands in only for a card without a photo.
+    illustration: !(plant.photos || []).length && plant.illustration?.state === 'ready' ? { url: illustrationUrl(plant) } : null
   };
 }
 

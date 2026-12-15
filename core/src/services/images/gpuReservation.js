@@ -28,14 +28,19 @@ async function restoreSnapshots(snapshots, assertOwned) {
         }
       }
       const remaining = () => resident.keepAlive === -1 ? -1 : Math.max(1, Math.ceil((new Date(resident.expiresAt) - Date.now()) / 1000));
-      const options = { keepAlive: remaining(), contextSize: resident.contextLength,
-        numThread: await require('../pinThreadLookup').pinNumThread(host, resident.model) };
+      // Restore text models with a load receipt and the exact inventory check below.
+      // Embeddings retain their native warmup.
+      const options = { keepAlive: remaining(), contextSize: resident.contextLength, loadOnly: !isEmbeddingModelName(resident.model),
+        ...await require('../pinThreadLookup').pinRunnerOptions(host, resident.model) };
       const started = Date.now();
       let r = await warmDefaultModel(host, resident.model, options);
       if (r.status === 'ok' && options.keepAlive !== -1 && Date.now() - started > 1000) {
         await assertOwned(); r = await warmDefaultModel(host, resident.model, { ...options, keepAlive: remaining() });
       }
-      if (r.status !== 'ok') throw new Error('GPU resident restoration failed');
+      if (r.status !== 'ok') {
+        const detail = Number.isInteger(r.httpStatus) ? ` (HTTP ${r.httpStatus})` : '';
+        throw new Error('GPU resident restoration failed' + detail);
+      }
     }
     await assertOwned();
     const running = await fetchRunningModelInfosStrict(host);
@@ -48,17 +53,33 @@ async function restoreSnapshots(snapshots, assertOwned) {
   }
 }
 
+// Only the exact PREPARED lease may be released here. A lost response
+// is reconciled against its durable receipt before declaring GPU preparation over.
+async function releasePrepared(proof) {
+  const release = await coordination.release('workload', proof).catch(() => null);
+  if (release?.released) return true;
+  const receipt = await coordination.recoverRelease('workload', proof).catch(() => null);
+  return receipt?.released === true;
+}
+
 async function reserve(config, operation, save, isCancelled) {
   if (operation.workerUrl && operation.workerUrl !== config.workerUrl) {
     throw new Error('Image operation is bound to its original worker');
   }
   const end = Date.now() + config.drainMs;
+  const hosts = [config.workerUrl, ...config.ollamaHosts].filter(Boolean);
+  // Persist the intended hosts before the first native acquisition. Absence of
+  // a visible lease after a lost acknowledgement cannot prove it was refused.
+  await save({ admission: { phase: 'acquiring', hosts } });
   let lease;
   do {
     if (await isCancelled()) throw Object.assign(new Error('Image request cancelled'), { cancelled: true });
-    lease = await coordination.acquireWorkload({ principal: PRINCIPAL, requestId: operation._id,
-      workloadId: operation._id, kind: 'images',
-      hosts: [config.workerUrl, ...config.ollamaHosts].filter(Boolean), ttl: 120000 });
+    try {
+      lease = await coordination.acquireWorkload({ principal: PRINCIPAL, requestId: operation._id,
+        workloadId: operation._id, kind: 'images', hosts, ttl: 120000 });
+    } catch (cause) {
+      throw Object.assign(new Error('Image GPU admission is unconfirmed. Reconcile the original operation.', { cause }), { runtimeUnknown: true });
+    }
     if (lease.acquired) break;
     if (operation.admissionPolicy === 'opportunistic' || Date.now() >= end) throw new Error('GPU busy. Make a new request when it is available.');
     await sleep(1000);
@@ -88,22 +109,30 @@ async function reserve(config, operation, save, isCancelled) {
   try {
     await save({ admission: lease });
     for (const host of config.ollamaHosts) {
-      await assertOwned(); snapshots[host] = await captureBenchmarkRuntime(host);
+      await assertOwned();
+      try { snapshots[host] = await captureBenchmarkRuntime(host); }
+      catch (cause) { throw new Error('Image reservation could not capture the Ollama resident inventory: ' + cause.message, { cause }); }
     }
     await save({ snapshot: snapshots });
     const opportunistic = operation.admissionPolicy === 'opportunistic';
-    const kept = config.worker?.keepResidents || [];
+    // An immediate image leaves its worker's keepResidents loaded. It unloads
+    // the other residents only when that worker opts in; otherwise their
+    // presence refuses the attempt. A normal drawing unloads every resident.
+    const kept = opportunistic ? config.worker?.keepResidents || [] : [];
+    const unloads = !opportunistic || config.worker?.immediateUnloadsResidents === true;
     if (opportunistic
       && Object.values(snapshots).some(snapshot => !snapshot?.exact || !Array.isArray(snapshot.residents)
-        || snapshot.residents.some(r => !kept.includes(r.model))
+        || (!unloads && snapshot.residents.some(r => !kept.includes(r.model)))
         || snapshot.identityDigest !== benchmarkRuntimeSnapshotIdentity(snapshot))) {
-      throw new Error('Opportunistic images never unload GPU residents.');
+      throw new Error(unloads ? 'Immediate images need an exact GPU resident snapshot before unloading.'
+        : 'Opportunistic images never unload GPU residents.');
     }
     await transition('MUTATING', { snapshots }); mutated = true;
-    // Residents an immediate image may keep stay loaded; restoration then
-    // only verifies that they are still exactly as captured.
-    for (const [host, snap] of opportunistic ? [] : Object.entries(snapshots)) {
-      for (const resident of snap.residents) {
+    // Kept residents stay loaded; restoration then only verifies that they
+    // are still exactly as captured.
+    for (const [host, snap] of unloads ? Object.entries(snapshots) : []) {
+      const captured = name => snap.residents.some(r => r.model === name);
+      for (const resident of snap.residents.filter(r => !kept.includes(r.model))) {
         await assertOwned();
         const r = await unloadModel(host, resident.model);
         if (r.status !== 'ok') throw new Error('Unable to unload a GPU resident');
@@ -113,9 +142,9 @@ async function reserve(config, operation, save, isCancelled) {
       const deadline = Date.now() + 15000;
       while (true) {
         await assertOwned();
-        const running = await fetchRunningModelInfosStrict(host);
-        if (!running.length) break;
-        if (Date.now() >= deadline || running.some(x => !snap.residents.some(r => r.model === (x.name || x.model)))) {
+        const names = (await fetchRunningModelInfosStrict(host)).map(x => x.name || x.model);
+        if (names.every(name => kept.includes(name) && captured(name))) break;
+        if (Date.now() >= deadline || names.some(name => !captured(name))) {
           throw new Error('GPU residents were not unloaded');
         }
         await sleep(250);
@@ -123,9 +152,8 @@ async function reserve(config, operation, save, isCancelled) {
     }
   } catch (error) {
     clearInterval(timer);
-    if (!mutated) {
-      const released = await coordination.release('workload', proof);
-      if (!released.released) mutated = true;
+    if (!mutated && !await releasePrepared(proof)) {
+      throw Object.assign(new Error('Image reservation release is unconfirmed: ' + error.message, { cause: error }), { runtimeUnknown: true });
     }
     // A failed unload can still be in flight. Keep the durable reservation.
     throw Object.assign(error, { runtimeUnknown: mutated });
@@ -143,4 +171,4 @@ async function reserve(config, operation, save, isCancelled) {
       await transition('UNKNOWN', { reason }).catch(() => {});
     } };
 }
-module.exports = { reserve, restoreSnapshots, PRINCIPAL };
+module.exports = { reserve, restoreSnapshots, releasePrepared, PRINCIPAL };

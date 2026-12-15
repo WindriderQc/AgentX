@@ -174,7 +174,15 @@ For example, follow `pipeline_tasks({"view":"dossier","pipelineId":"0042"})`
 to `<core>/pipeline?task=0042`. Page the dossier before deciding whether
 the attempt produced an openable artifact.
 
-**Coding Team.** The Pipeline launch view exposes eligible code/report
+**Coding Team.** Discover the owner tool `pipeline_executors` and call it with
+`{"profile":"code"}` (or `report` or `autonomous`). Cite the executor ID,
+harness and `checkedAt` from the live dispatch registry. Both `enabled` and
+`acceptNewWork` must be true. An empty list has no matching registration.
+A disabled or draining executor cannot take new work. Registry flags do not
+establish free capacity, authorization or execution. If the tool is absent,
+use the launch view with existing operator access. Honor a refused grant.
+
+The Pipeline launch view exposes eligible code/report
 candidates and compatible installed executors. For optional bridge status
 use `GET /api/runtime-bridges/coding-dispatch/status` with the original
 `requestId` and `executorId` when known. Inspect autonomy with

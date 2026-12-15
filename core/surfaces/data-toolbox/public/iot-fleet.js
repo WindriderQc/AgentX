@@ -74,7 +74,7 @@ function iotRegistryHtml() {
     const state = device.status === 'stale' ? { name: 'Silent', at: device.staleSince } : { name: iotStatusName(device.availability?.state), at: device.availability?.since };
     return state.at && Number.isFinite(new Date(state.at).getTime()) ? `${e(state.name)} since ${e(date(state.at))}` : '<span class="muted">not announced</span>';
   };
-  return `<div class="iot-section-title"><div><p class="iot-eyebrow">REGISTRY</p><h3>Registered / last activity</h3></div><span class="iot-section-hint">Every device Data knows.</span></div>
+  return `<div class="iot-section-title ax-head ax-head--section"><h3 class="ax-head__title">Registered / last activity</h3><div class="ax-head__meta"><p class="ax-head__eyebrow">Registry</p><p class="ax-head__sub iot-section-hint">Every device Data knows.</p></div></div>
     <div class="table-wrap iot-registry" tabindex="0" role="region" aria-label="Registered devices and last activity"><table><thead><tr><th scope="col">Device</th><th scope="col">Identifier</th><th scope="col">State</th><th scope="col">Registered</th><th scope="col">Last activity</th><th scope="col">Availability</th></tr></thead>
     <tbody>${iotState.devices.map(device => `<tr${device.id === iotState.selected ? ' class="selected"' : ''}><th scope="row">${e(device.displayName || device.info?.name || device.id)}</th><td class="mono">${e(device.id)}</td><td>${iotBadge(device.status)}</td>
       <td>${iotMoment(device.firstSeenAt)}</td><td>${iotMoment(device.lastSeenAt)}</td><td>${since(device)}</td></tr>`).join('')}</tbody></table></div>

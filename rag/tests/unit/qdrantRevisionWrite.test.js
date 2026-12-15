@@ -1,3 +1,8 @@
+jest.mock('../../src/services/vectorStore/documentPublications', () => {
+  const actual = jest.requireActual('../../src/services/vectorStore/documentPublications');
+  const { memoryPublicationsDb } = require('../helpers/memoryPublications');
+  return { ...actual, mongoPublications: (name, db = memoryPublicationsDb()) => actual.mongoPublications(name, () => db) };
+});
 jest.mock('../../src/utils/fetchWithTimeout', () => jest.fn());
 
 const fetch = require('../../src/utils/fetchWithTimeout');
@@ -11,7 +16,7 @@ const fail = () => ({ ok: false, status: 503, text: async () => 'unavailable' })
 // store makes. `failUpsertBatch` and `failDelete` inject faults.
 function fakeQdrant() {
   const state = { points: new Map(), upserts: 0, failUpsertBatch: null, failDelete: null };
-  const matches = (payload, cond) => payload[cond.key] === cond.match.value;
+  const matches = (payload, cond) => cond.is_empty ? payload[cond.is_empty.key] == null : payload[cond.key] === cond.match.value;
   const select = (filter = {}) => [...state.points.values()].filter(point =>
     (filter.must || []).every(cond => matches(point.payload, cond))
     && !(filter.must_not || []).some(cond => matches(point.payload, cond)));
@@ -24,6 +29,14 @@ function fakeQdrant() {
       const next = offset + body.limit < hits.length ? offset + body.limit : null;
       return ok({ next_page_offset: next, points: hits.slice(offset, offset + body.limit)
         .map(point => ({ id: point.id, ...(body.with_payload === false ? {} : { payload: point.payload }) })) });
+    }
+    if (new URL(url).pathname.endsWith('/points/payload')) {
+      select(body.filter).forEach(point => Object.assign(point.payload, body.payload));
+      if (state.loseConfirmation && !body.payload.staged) {
+        state.loseConfirmation = false;
+        throw new Error('reply lost');
+      }
+      return ok();
     }
     if (new URL(url).pathname.endsWith('/points/delete')) {
       if (state.failDelete?.(body.filter)) return fail();
@@ -98,23 +111,22 @@ describe('QdrantVectorStore revision writes', () => {
     expect(payloads.every(payload => payload.hash === 'v2')).toBe(true);
   });
 
-  test('a failed cleanup is surfaced and the document reads as mixed until rewritten', async () => {
-    state.failDelete = filter => Boolean(filter.must_not);
+  test('a failed cleanup leaves only the winning revision visible', async () => {
+    state.failDelete = () => true;
     await expect(qdrant.upsertDocument('doc', { hash: 'v2' }, chunks(150, 'v2')))
       .rejects.toThrow('Qdrant delete by filter failed: 503');
-    expect(await qdrant.getDocument('doc')).toMatchObject({ mixedRevision: true });
-    state.failDelete = null;
-    await qdrant.upsertDocument('doc', { hash: 'v2' }, chunks(150, 'v2'));
-    expect(stored(state)).toHaveLength(150);
+    expect(stored(state)).toHaveLength(300);
+    expect(await qdrant.getDocument('doc')).toMatchObject({ hash: 'v2', chunkCount: 150 });
     expect(await qdrant.getDocument('doc')).not.toHaveProperty('mixedRevision');
+    expect((await qdrant.getDocumentChunks('doc')).every(chunk => chunk.text.startsWith('v2-'))).toBe(true);
   });
 
-  test('a partial revision whose rollback failed reads as mixed', async () => {
+  test('a partial revision whose rollback failed is not published', async () => {
     state.failUpsertBatch = 2;
     state.failDelete = () => true;
     await expect(qdrant.upsertDocument('fresh', { hash: 'v1' }, chunks(150, 'v1'))).rejects.toThrow();
     expect(stored(state).filter(payload => payload.documentId === 'fresh')).toHaveLength(100);
-    expect(await qdrant.getDocument('fresh')).toMatchObject({ mixedRevision: true, chunkCount: 100 });
+    expect(await qdrant.getDocument('fresh')).toBeNull();
   });
 });
 
@@ -157,4 +169,91 @@ describe('legacy points without a revision', () => {
     expect(payloads.every(payload => payload.hash === 'h-new' && payload.revision)).toBe(true);
     expect(new Set(payloads.map(payload => payload.revision)).size).toBe(1);
   });
+});
+
+describe('publication across independent writers', () => {
+  const { memoryPublicationsDb } = require('../helpers/memoryPublications');
+  const { mongoPublications } = require('../../src/services/vectorStore/documentPublications');
+  test('a single writer wins a shared predecessor and keeps its own original text', async () => {
+    const state = fakeQdrant();
+    const db = memoryPublicationsDb();
+    const stores = [store(), store()];
+    stores.forEach(writer => { writer.publications = mongoPublications('test', db); });
+    const attempt = (writer, text) => new RagStore({
+      vectorStore: writer,
+      embeddingsService: { embedBatch: async chunks => chunks.map(() => [1, 0]) }
+    }).upsertDocumentWithChunks(text, { documentId: 'race', source: 'docs', chunkSize: 80, chunkOverlap: 10 });
+    const texts = ['a'.repeat(8000), 'b'.repeat(9000)];
+    const outcomes = await Promise.allSettled(stores.map((writer, i) => attempt(writer, texts[i])));
+    const winner = outcomes.findIndex(result => result.status === 'fulfilled');
+    expect(winner).toBeGreaterThanOrEqual(0);
+    expect(outcomes[1 - winner]).toMatchObject({ status: 'rejected', reason: { code: 'RAG_DOCUMENT_CHANGED' } });
+    const text = texts[winner];
+    expect(new Set(stored(state).map(payload => payload.revision)).size).toBe(1);
+    expect(stored(state).filter(payload => payload.originalText)).toHaveLength(1);
+    expect(stored(state)).toHaveLength(outcomes[winner].value.chunkCount);
+    expect(await stores[0].getDocumentOriginalText('race')).toBe(text);
+    expect(await attempt(stores[1], text)).toMatchObject({ unchanged: true });
+  });
+
+  test('lost commit acknowledgement is reconciled by revision, with no second publication', async () => {
+    const state = fakeQdrant();
+    state.loseConfirmation = true;
+    const writer = store();
+    await writer.upsertDocument('doc', {}, chunks(2, 'new'), { originalText: 'original' });
+    expect(state.upserts).toBe(1);
+    const restored = store();
+    restored.publications = null;
+    expect(await restored.getDocumentOriginalText('doc')).toBe('original');
+    expect(stored(state)).toHaveLength(2);
+    expect(await writer.getDocumentOriginalText('doc')).toBe('original');
+  });
+
+  test('a later write is not removed by delayed cleanup or a stale preview', async () => {
+    fakeQdrant();
+    const writer = store();
+    await writer.upsertDocument('doc', { source: 'docs' }, chunks(3, 'first'));
+    const first = await writer.getDocument('doc');
+    const cleanup = writer._deleteByFilter.bind(writer);
+    let delayed;
+    writer._deleteByFilter = async filter => { delayed = filter; return true; };
+    await writer.upsertDocument('doc', { source: 'docs' }, chunks(1, 'middle'));
+    writer._deleteByFilter = cleanup;
+    await writer.upsertDocument('doc', { source: 'other' }, chunks(2, 'last'), { originalText: 'last' });
+    await cleanup(delayed);
+    expect(await writer.deleteDocument('doc', { source: 'docs', expectedRevision: first.revision })).toBe(false);
+    expect(await writer.getDocument('doc')).toMatchObject({ source: 'other', chunkCount: 2 });
+    expect(await writer.getDocumentOriginalText('doc')).toBe('last');
+  });
+});
+
+test('a new writer invalidates cached pages across stores, and the cursor survives a deletion before its boundary', async () => {
+  fakeQdrant();
+  const writer = store();
+  const reader = store();
+  reader.publications = writer.publications;
+  for (const id of ['a', 'b', 'c']) await writer.upsertDocument(id, { source: 'notes' }, chunks(1, id));
+  const first = await reader.listDocuments({}, { limit: 1 });
+  const calls = fetch.mock.calls.length;
+  expect(first.nextCursor).toBeDefined();
+  const second = await reader.listDocuments({}, { limit: 1, cursor: first.nextCursor });
+  expect(second.documents[0].documentId).toBe('b');
+  expect(fetch.mock.calls).toHaveLength(calls);
+  await writer.deleteDocument('a');
+  const last = await reader.listDocuments({}, { limit: 1, cursor: second.nextCursor });
+  expect(last).toMatchObject({ total: 2, documents: [{ documentId: 'c' }] });
+  await expect(reader.listDocuments({ source: 'other' }, { limit: 1, cursor: first.nextCursor }))
+    .rejects.toMatchObject({ code: 'INVALID_DOCUMENT_CURSOR' });
+});
+
+test('reads survive unavailable coordination and a writer without ownership never stages points', async () => {
+  const state = fakeQdrant();
+  const writer = store();
+  await writer.upsertDocument('note', { source: 'notes' }, chunks(1, 'original'), { originalText: 'original' });
+  const { mongoPublications } = require('../../src/services/vectorStore/documentPublications');
+  writer.publications = mongoPublications('test', { collection() { throw new Error('Mongo unavailable'); } });
+  await expect(writer.upsertDocument('note', {}, chunks(2, 'loser'))).rejects.toThrow('Mongo unavailable');
+  expect(state.upserts).toBe(1);
+  expect((await writer.listDocuments({}, { limit: 1 })).total).toBe(1);
+  expect(await writer.getDocumentOriginalText('note')).toBe('original');
 });

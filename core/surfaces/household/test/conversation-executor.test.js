@@ -7,6 +7,19 @@ const { conversationBackend, familyConversationBackend, voiceTask, createConvers
 
 const configured = { OPENCLAW_GATEWAY_URL: 'http://test.invalid', OPENCLAW_GATEWAY_TOKEN: 'fixture' };
 
+test('OpenCode text turns work with the Household attachment store installed', async () => {
+  const received = [];
+  const execute = createConversationExecutor({ env: {}, opencodeClient: async input => {
+    received.push(input.text);
+    return { text: 'Native reply' };
+  } });
+  const turn = { ...request(), backend: 'opencode', attachmentStore: { prepare: () => assert.fail('Unexpected attachment conversion') },
+    session: { sessionId: 'synthetic-personal', packId: 'personal_operator', scopeId: 'personal' } };
+  assert.equal((await execute(turn)).text, 'Native reply');
+  await assert.rejects(execute({ ...turn, attachments: [{ id: 'fixture' }] }), { code: 'HOUSEHOLD_NATIVE_SOURCE_TRANSFER_BLOCKED' });
+  assert.deepEqual(received, [turn.text]);
+});
+
 test('confirmed Core recaps reach both personal transports without crossing into family', async () => {
   let corePayload, nativePayload, reads = 0;
   const personalRecaps = { read: async () => { reads++; return { recap: { summary: 'Synthetic confirmed point', nextStep: '', takeaway: '' } }; }, latest: async () => null };
@@ -40,6 +53,20 @@ const request = () => ({ backend: 'agentx', session: { sessionId: 'conversation'
   text: 'Et ensuite?', history: [{ role: 'user', content: 'Je construis un rover.' }, { role: 'assistant', content: 'Commençons par les roues.' }],
   instructions: 'Native scoped context', agentxInstructions: 'Family base identity and approved context',
   signal: new AbortController().signal, streaming: false, onDelta: () => {} });
+
+test('the full Family principal counts the bulletin and screen observation without fetching duplicate relay dialogue', async () => {
+  const input = request();
+  const session = { ...input.session, packId: input.pack.id, scopeId: 'family' };
+  const conversations = { readTurns: async () => assert.fail('Family uses the attributed dialogue already selected by Core') };
+  const turnContext = 's'.repeat(96000);
+  const execute = createConversationExecutor({ env: { HOUSEHOLD_CONVERSATION_RELAY_ENABLED: 'true' }, conversations,
+    inference: { execute: async () => ({ ok: true, body: { message: { content: 'Ok.' } } }) } });
+  const turn = { ...input, session, pack: { ...input.pack, childSafe: true }, channel: 'voice', turnContext };
+  assert.equal((await execute(turn)).text, 'Ok.');
+  for (const reference of [{ bulletin: 'Dated forecast' }, { artxReference: 'Observed sky' }]) {
+    await assert.rejects(execute({ ...turn, ...reference }), { code: 'CONVERSATION_CONTEXT_REQUIRED', maxChars: 96000 });
+  }
+});
 
 test('all conversations resolve an optional backend once, without depending on native configuration', () => {
   assert.equal(conversationBackend(null, {}), 'agentx');

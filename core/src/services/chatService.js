@@ -2,8 +2,10 @@ const Conversation = require('../../models/Conversation');
 const { getOrCreateProfile } = require('../helpers/userHelpers');
 const { extractResponse, buildOllamaPayload, ollamaPhaseTimings } = require('../helpers/ollamaResponseHandler');
 const { summarizeOllamaOutcome } = require('./laneObservabilityService');
-const { sanitizeOptions, resolveTarget } = require('../helpers/ollamaUtils');
+const { resolveTarget } = require('../helpers/ollamaUtils');
+const { chatSamplingOptions } = require('./chat/chatSamplingOptions');
 const { recordInference } = require('./modelRouter');
+const { nativeChatStats } = require('./chat/nativeChatStats');
 const { prepareInferenceRuntime } = require('./inferenceRuntimePolicy');
 const { assertHostAvailableForConsumer } = require('./benchmarkClaimGuard');
 const logger = require('../../config/logger');
@@ -11,6 +13,7 @@ const { executeAdmittedOllamaAttempt } = require('./routing/inferenceAttemptExec
 const { publicDegradedMarker, fallbackReasonCode } = require('./routing/taskFallbackLadder');
 
 // Extracted modules
+const { voicePrompt, createPlaygroundVoice } = require('./chat/playgroundVoice');
 const { getActivePrompt, buildSystemPrompt } = require('./chat/chatPromptHelpers');
 const {
     hasQualifiedThinkingCapability
@@ -116,7 +119,8 @@ const handleChatRequest = async ({
     const activePrompt = await getActivePrompt(
         system,
         personaName,
-        exactPromptVersion == null ? {} : { promptVersion: exactPromptVersion }
+        { ...(exactPromptVersion != null ? { promptVersion: exactPromptVersion } : {}),
+            ...(conversationFeatures.omitPlaygroundPersona ? { omitPlaygroundPersona: true } : {}) }
     );
     const userProfile = conversationFeatures.profileContext === false ? {} : await getOrCreateProfile(userId);
 
@@ -142,6 +146,7 @@ const handleChatRequest = async ({
     });
 
     const effectiveSystemPrompt = buildSystemPrompt(activePrompt.systemPrompt, userProfile, ragContext);
+    const systemForTurn = voicePrompt(effectiveSystemPrompt, conversationFeatures);
 
     // Explicit caller turns always win; an id-based continuation without them
     // rehydrates the stored transcript so earlier turns reach the model.
@@ -151,7 +156,7 @@ const handleChatRequest = async ({
     });
     const currentAttachments = await require('./chat/playgroundAttachments').references({ attachmentIds, conversationId, userId });
     let formattedMessages = [
-        { role: 'system', content: effectiveSystemPrompt },
+        ...(systemForTurn ? [{ role: 'system', content: systemForTurn }] : []),
         ...contextMessages,
         { role: 'user', content: message.trim(), ...(currentAttachments.length ? { attachments: currentAttachments } : {}) }
     ];
@@ -161,7 +166,7 @@ const handleChatRequest = async ({
         hostUrl: resolvedHost, signal: abortSignal, fetch: require('node-fetch') });
 
     // Inject web search context before the last user message
-    if (webSearchContext && formattedMessages.length > 1) {
+    if (webSearchContext) {
         formattedMessages.splice(formattedMessages.length - 1, 0, {
             role: 'user',
             content: require('./webSearch').untrustedSearchMessage(webSearchContext)
@@ -171,6 +176,7 @@ const handleChatRequest = async ({
     // Model call
     let assistantMessageContent, thinking, warning, stats;
     let inferenceContract = null;
+    let thinkingPolicy;
     let observabilityOutcome = null;
     let phaseTimings = {};
     let promptCache = null;
@@ -181,17 +187,16 @@ const handleChatRequest = async ({
     try {
         const runtime = await prepareInferenceRuntime({
             model: effectiveModel, host: resolvedHost, messages: formattedMessages,
-            options: sanitizeOptions(options) || {}, think, thinkingMode,
+            options: await chatSamplingOptions(options, resolvedHost, effectiveModel, abortSignal), think, thinkingMode,
             taskType: taskType || routingInfo?.taskType || null,
             callerDetail: userId ? 'chat-' + String(userId) : 'chat',
-            laneName: 'interactive', rawResponseRequested: false, stream: false,
+            laneName: 'interactive', rawResponseRequested: false, stream: false, signal: abortSignal,
         }, 'chat');
         sanitized = {
             ...runtime.options,
             ...(runtime.keepAlive !== undefined && { keep_alive: runtime.keepAlive }),
         };
-        ({ numCtxSource, inferenceContract } = runtime);
-        const { thinkingPolicy } = runtime;
+        ({ numCtxSource, inferenceContract, thinkingPolicy } = runtime);
         const ollamaPayload = buildOllamaPayload({
             model: effectiveModel,
             messages: formattedMessages,
@@ -233,7 +238,10 @@ const handleChatRequest = async ({
             assistantMessageContent = extracted.content;
             thinking = extracted.thinking;
             warning = extracted.warning;
-            stats = extracted.stats;
+            stats = nativeChatStats(extracted.stats, {
+                promptEvalDuration: data?.prompt_eval_duration,
+                phases: phaseTimings, promptCache, numCtx: sanitized.num_ctx
+            });
 
             if (warning) logger.warn('Response extraction warning', { model, warning });
         } catch (err) {
@@ -334,18 +342,21 @@ const handleChatRequest = async ({
         status: 'success'
     });
 
+    const presentation = createPlaygroundVoice({ conversationFeatures, message })?.end(assistantMessageContent);
+    if (presentation) assistantMessageContent = presentation.response;
     // Persist conversation
     const routingPayload = buildRoutingPayload(routingInfo, effectiveModel, effectiveTarget, autoRoute);
     const { conversation, assistantMessageId } = await persistConversation({
         userId, conversationId, clientTurnId, attachmentIds, model: effectiveModel,
         effectiveSystemPrompt, message, assistantContent: assistantMessageContent,
         activePrompt,
-        metadata: { thinking, options, webSearchResults, routingInfo: routingPayload, ragStatus },
+        metadata: { thinking, thinkingPolicy, options, webSearchResults, routingInfo: routingPayload, ragStatus },
         stats, ragUsed, useRag, ragSources
     });
 
     return {
         response: assistantMessageContent,
+        ...(presentation && { speech: presentation.speech }),
         conversationId: conversation?._id || null,
         messageId: assistantMessageId,
         model: effectiveModel,
@@ -359,6 +370,7 @@ const handleChatRequest = async ({
         },
         numCtx: sanitized.num_ctx || null,
         inferenceContract,
+        thinkingPolicy,
         stats: stats || null,
         ragUsed,
         ragSources,

@@ -22,30 +22,50 @@ function normalize(value, expression) {
   return result;
 }
 
+// Mongoose's index event starts the work on a normal connection. Test
+// databases and deployments without autoIndex await the same lazy promise.
+const ready = new WeakMap();
+function ensureIndexes(model) {
+  const db = model.db.db;
+  if (!ready.has(db)) {
+    const installed = Promise.all([
+      model.db.collection('conversation_transcript_pages').createIndex({ searchContent: 'text' },
+        { name: 'transcript_full_text_search', weights: { searchContent: 5 } }),
+      model.db.collection('conversation_payload_chunks').createIndex({ searchText: 'text' },
+        { name: 'payload_text_search', weights: { searchText: 5 } })
+    ]);
+    ready.set(db, installed);
+    installed.catch(() => ready.delete(db));
+  }
+  return ready.get(db);
+}
+
 // Mongo indexes provide stemming, language handling and term scores.
 // Negations apply to the whole current conversation; exact phrases are checked
 // on complete messages, including across binary and search chunk boundaries.
 async function resolveTextMatches(model, expression, scope = {}) {
   const query = parseSearch(expression.$search);
   if (!query.positive.trim()) return [];
+  await ensureIndexes(model);
+  const cursor = model.collection.find(scope,
+    { projection: { _id: 1, transcript: 1, title: 1 }, batchSize: 64 });
+  const result = [];
+  let roots = [];
+  for await (const row of cursor) {
+    roots.push(row);
+    if (roots.length < 64) continue;
+    result.push(...await scoreBatch(model, expression, query, roots));
+    roots = [];
+  }
+  if (roots.length) result.push(...await scoreBatch(model, expression, query, roots));
+  return result;
+}
+
+async function scoreBatch(model, expression, query, roots) {
   const pages = model.db.collection('conversation_transcript_pages');
   const chunks = model.db.collection('conversation_payload_chunks');
-  await pages.createIndex({ searchContent: 'text' },
-    { name: 'transcript_full_text_search', weights: { searchContent: 5 } });
-  await chunks.createIndex({ searchText: 'text' }, { name: 'payload_text_search', weights: { searchText: 5 } });
-  const roots = await model.collection.find(scope,
-    { projection: { _id: 1, transcript: 1, title: 1 } }).toArray();
-  if (!roots.length) return [];
   const rootIds = roots.map(row => row._id), pageIds = [], searchIds = [], current = new Map();
-  for (const row of roots) {
-    const items = row.transcript ? await store.readPageItems(row._id, row.transcript) : [];
-    const indexedPages = row.transcript?.pages.length ? await pages.find({ _id: { $in: row.transcript.pages },
-      owner: String(row._id) }).toArray() : [];
-    if (indexedPages.some(page => JSON.stringify(page.searchContent)
-      !== JSON.stringify(page.items.filter(item => !item._payload).map(item => item.content || '')))) {
-      throw Object.assign(new Error('Conversation page search metadata is missing or corrupt.'),
-        { code: 'CONVERSATION_TRANSCRIPT_UNAVAILABLE', statusCode: 503 });
-    }
+  for await (const { row, items } of store.readPageGroups(roots, { search: true })) {
     if (items.some(message => message._payload?.searchUnavailable)) {
       throw Object.assign(new Error('A complete search token exceeds the safe index document size.'),
         { code: 'CONVERSATION_TRANSCRIPT_UNAVAILABLE', statusCode: 503 });
@@ -54,7 +74,7 @@ async function resolveTextMatches(model, expression, scope = {}) {
     await store.readSearchTexts(row._id, ids);
     pageIds.push(...(row.transcript?.pages || []));
     searchIds.push(...ids);
-    current.set(String(row._id), { ...row, items });
+    current.set(String(row._id), query.phrases.length || query.negativePhrases.length ? { ...row, items } : row);
   }
 
   async function collect(search) {
@@ -111,4 +131,4 @@ function replaceTextScore(value, scores) {
   return Object.fromEntries(Object.entries(value).map(([key, entry]) => [key, replaceTextScore(entry, scores)]));
 }
 
-module.exports = { resolveTextMatches, replaceTextScore };
+module.exports = { ensureIndexes, resolveTextMatches, replaceTextScore };

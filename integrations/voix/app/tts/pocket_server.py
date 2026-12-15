@@ -3,8 +3,9 @@
 It uses the shared HTTP protocol and reference loader in ``cloned_voice_worker``,
 so the speech service reaches it through
 the same ``VOXCPM_BASE_URL`` and nothing else changes for a caller. Run with the
-optional requirements-pocket.txt environment. The model is loaded once; audio
-and request text are never written to disk. No graphics memory is used.
+optional requirements-pocket.txt environment. One model is loaded per requested
+language; audio and request text are never written to disk. No graphics memory
+is used.
 """
 from __future__ import annotations
 
@@ -21,6 +22,15 @@ MODEL = "kyutai/pocket-tts"
 # three early with a cloned voice; 0 keeps the endings. Lower values cut more.
 EOS_THRESHOLD = 0.0
 
+# Each Pocket language is its own model checkpoint; the worker declares the
+# languages it loaded, and every request is routed to the one for its language.
+LANGUAGE_CODES = {"french": "fr", "english": "en"}
+CODE_TO_LANGUAGE = {code: name for name, code in LANGUAGE_CODES.items()}
+# Warm-up speaks one short sentence per declared language, so a first request
+# is never a cold one.
+WARMUP_TEXT = {"fr": "Bonjour. On peut continuer tranquillement.",
+               "en": "Hello. We can continue comfortably."}
+
 
 def stream_voice(model, state, text: str):
     """Yield the model's audio as float32 arrays; stop the model when the reader stops."""
@@ -34,12 +44,29 @@ def stream_voice(model, state, text: str):
         stop.set()
 
 
+def make_language_router(models, states, default_language):
+    """Return ``generate(text, voice, language)`` routing each request to its language's model.
+
+    ``models`` and ``states`` map a Pocket language name to the loaded model and
+    its per-voice reference states. An empty or unmapped language falls back to
+    ``default_language``; a request is never spoken by another language's model
+    silently beyond that fallback.
+    """
+    def generate(text, voice, language=""):
+        name = CODE_TO_LANGUAGE.get(language, default_language)
+        if name not in models:
+            name = default_language
+        yield from stream_voice(models[name], states[name][voice], text)
+    return generate
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--voices-dir", required=True,
                         help="directory of <id>.wav references (+ optional <id>.name label)")
     parser.add_argument("--voice", default="nestor-a", help="default voice id among the references")
-    parser.add_argument("--language", default="french", choices=("french", "english"), help="Pocket TTS language model (default: french)")
+    parser.add_argument("--language", default="french", choices=("french", "english", "both"),
+                        help="Pocket TTS language model (default: french; 'both' serves fr and en)")
     parser.add_argument("--eos-threshold", type=float, default=EOS_THRESHOLD,
                         help=f"end-of-speech threshold (default: {EOS_THRESHOLD})")
     parser.add_argument("--bind", default="127.0.0.1")
@@ -54,26 +81,34 @@ def main():
     default = args.voice if args.voice in references else next(iter(references))
 
     from pocket_tts import TTSModel
-    model = TTSModel.load_model(language=args.language, eos_threshold=args.eos_threshold)
-    # Reading a reference takes seconds; do it once per voice, before accepting speech.
-    states = {voice: model.get_state_for_audio_prompt(value["options"]["reference_wav_path"])
-              for voice, value in references.items()}
+    requested = ("french", "english") if args.language == "both" else (args.language,)
+    models = {}
+    states = {}
+    # Reading a reference takes seconds; do it once per voice and language, before accepting speech.
+    for name in requested:
+        model = TTSModel.load_model(language=name, eos_threshold=args.eos_threshold)
+        models[name] = model
+        states[name] = {voice: model.get_state_for_audio_prompt(value["options"]["reference_wav_path"])
+                        for voice, value in references.items()}
+    rates = {int(model.sample_rate) for model in models.values()}
+    if len(rates) > 1:
+        raise SystemExit("pocket: the requested languages load models at different sample rates")
 
-    def generate(text, voice=default):
-        yield from stream_voice(model, states[voice], text)
-
+    generate = make_language_router(models, states, requested[0])
     worker = Worker(generate, default, {key: value["name"] for key, value in references.items()},
-                    soften_final=not args.no_end_fade, sample_rate=int(model.sample_rate), model=MODEL, tag="pocket", languages=({"french": "fr", "english": "en"}[args.language],))
+                    soften_final=not args.no_end_fade, sample_rate=rates.pop(), model=MODEL, tag="pocket",
+                    languages=tuple(LANGUAGE_CODES[name] for name in requested))
     server = ThreadingHTTPServer((args.bind, args.port), handler_for(worker))
     server.daemon_threads = True
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        for voice in references:  # each voice once, so a first request is not a cold one
-            for _ in generate("Bonjour. On peut continuer tranquillement.", voice):
-                pass
+        for voice in references:  # each voice once per language, so a first request is not a cold one
+            for code in worker.languages:
+                for _ in generate(WARMUP_TEXT[code], voice, code):
+                    pass
         worker.ready = True
-        print(f"[pocket] ready voices={','.join(references)} default={default} rate={worker.sample_rate}", flush=True)
+        print(f"[pocket] ready voices={','.join(references)} default={default} languages={','.join(worker.languages)} rate={worker.sample_rate}", flush=True)
         while True:
             worker.execute(worker.pending.get())
     finally:

@@ -18,8 +18,8 @@ const PRIMARY = 'http://127.0.0.1:11434', GUARDIAN = 'http://127.0.0.2:11434';
 const tick = () => new Promise(resolve => setTimeout(resolve, 5));
 async function until(fn) { for (let i = 0; i < 400; i++) { if (await fn()) return; await tick(); } throw Error('Fixture did not reach its expected boundary'); }
 let world, originalFetch;
-async function fixture(backend = 'hermes', enabled = true, { richFamilyPresentation = false, guardianTools = '' } = {}) {
-  const pack = packs.packById(backend === 'hermes' ? 'personal_operator' : 'kidx_nestor');
+async function fixture(backend = 'hermes', enabled = true, { richFamilyPresentation = false, guardianTools = '', personal = false } = {}) {
+  const pack = packs.packById(backend === 'hermes' || personal ? 'personal_operator' : 'kidx_nestor');
   const session = await conversations.createSession({ sessionId: randomUUID(), packId: pack.id, scopeId: pack.defaultScopeId,
     modeId: pack.defaultMode, backend, status: 'active', agentId: pack.childSafe ? 'family' : 'main', turnCount: 0,
     persona: { id: 'nestor', version: 1, name: 'Nestor', identity: 'Synthetic personality.', voice: {} }, voice: { language: 'fr' } });
@@ -44,22 +44,32 @@ async function fixture(backend = 'hermes', enabled = true, { richFamilyPresentat
         state.releases.push(resolve); options.signal?.addEventListener('abort', resolve, { once: true });
       });
       options.signal?.throwIfAborted();
+      if (state.streamedText) yield Buffer.from('data: ' + JSON.stringify({ event: 'message.delta', run_id: id, delta: state.streamedText }) + '\n\n');
       run.done = true;
       yield Buffer.from('data: ' + JSON.stringify({ event: run.cancelled ? 'run.cancelled' : 'run.completed', run_id: id }) + '\n\n');
     })() };
     if (state.holdStatus) await new Promise(resolve => { state.releaseStatus = resolve; });
     if (state.nativeUnavailable) return { ok: false, status: 503 };
+    if (run.receipt) return Response.json(run.receipt);
     return Response.json({ run_id: state.foreignRun ? 'run_foreign' : id, status: run.cancelled ? 'cancelled' : run.done ? 'completed' : 'running',
       completed: run.done, partial: state.partial === true, output: state.nativeOutput || 'Résultat natif original vérifié.', runtime: { provider: 'synthetic', model: 'synthetic-main' } });
   });
-  const local = jest.fn(async input => {
+  const local = jest.fn(async (input, options = {}) => {
     state.inference.push(input);
     if (input.model === 'synthetic-main' && state.busy) {
+      if (state.unreachable) throw Object.assign(Error('synthetic host unreachable before dispatch'),
+        { ollamaRequestNotSent: true, code: 'ECONNREFUSED' });
       const now = new Date();
       const failure = state.failure || inferenceConflict({ inferences: [{ state: 'ACTIVE', host: PRIMARY,
         mode: 'shared', model: 'synthetic-main', acquiredAt: now, expiresAt: new Date(+now + 60000) }] },
-      { host: PRIMARY, mode: input.exclusiveHost ? 'exclusive' : 'shared', resourceIds: [] }, now);
+      { host: PRIMARY, mode: input.exclusiveHost || options.requireIdleHost ? 'exclusive' : 'shared', resourceIds: [] }, now);
       throw Object.assign(Error('Refused before dispatch'), { code: 'RUNTIME_INFERENCE_ADMISSION_DENIED', failure });
+    }
+    if (input.model === 'synthetic-main' && input.format?.properties?.mode) {
+      const content = JSON.stringify({ mode: 'parler', texte: 'Le principal a repris.' });
+      return { ok: true, stream: [JSON.stringify({ model: 'synthetic-main', message: { content }, done: true, done_reason: 'stop' })],
+        completion: Promise.resolve({ completed: true, terminalComplete: true }),
+        metadata: { model: input.model, hostUrl: PRIMARY } };
     }
     if (guardianTools && input.model === 'synthetic-guardian' && !input.messages.some(message => message.role === 'tool')) {
       const names = new Set((input.tools || []).map(tool => tool.function.name));
@@ -69,15 +79,15 @@ async function fixture(backend = 'hermes', enabled = true, { richFamilyPresentat
     }
     if (state.backupStream && input.model === 'synthetic-guardian') return { ok: true,
       stream: (async function* () {
-        yield Buffer.from(JSON.stringify({ message: { content: 'Je peux continuer la discussion.' }, done: true }) + '\n');
+        yield Buffer.from(JSON.stringify({ message: { content: state.guardianText || 'Je peux continuer la discussion.' }, done: true }) + '\n');
       })(), completion: state.streamCompletion || Promise.resolve({ completed: true, terminalComplete: true }),
       metadata: { model: input.model } };
-    return { ok: true, body: { message: { content: input.model === 'synthetic-main' ? 'Réponse du principal.' : 'Je peux continuer la discussion.' } },
+    return { ok: true, body: { message: { content: ['synthetic-main', 'synthetic-thinker'].includes(input.model) ? 'Réponse du principal.' : 'Je peux continuer la discussion.' } },
       metadata: { model: input.model } };
   });
   const continuity = createConversationContinuity({ execute: local, readPolicy: () => JSON.stringify({ hosts: ['guardian'] }),
     readSnapshot: async () => ({ hosts: { primary: PRIMARY, guardian: GUARDIAN }, tasks: Object.fromEntries(
-      ['daily_operator', 'voice_persona_chat', 'nestor_answer_light'].filter(name => !state.familyOnly || name !== 'daily_operator').map(name => [name,
+      ['daily_operator', 'general_chat', 'voice_persona_chat', 'nestor_answer_light'].filter(name => !state.familyOnly || name !== 'daily_operator').map(name => [name,
         { model: 'synthetic-main', hostUrl: PRIMARY, pinAligned: true, contextSize: 32768 }])) }),
     deps: { hostPreferenceService: { getByHost: async () => ({ pinnedModels: state.backup ? [{ model: 'synthetic-guardian', contextSize: 8192 }] : [] }) },
       assertHostAvailableForConsumer: async () => {}, modelsMatch: (a, b) => a === b,
@@ -98,6 +108,7 @@ async function fixture(backend = 'hermes', enabled = true, { richFamilyPresentat
     ...(guardianTools && { ambient: { weather: async () => ({ temperatureC: 4, fetchedAt: new Date().toISOString() }) } }),
     brain: { cancel() {}, schedule() { state.reviews = (state.reviews || 0) + 1; }, contextFor: () => '' }, memberWork, activePersonaTurns,
     ...(richFamilyPresentation && { ambient: {
+      preparedWeather: async () => state.prepared,
       weather: async () => { state.ambientReads.current++; return { condition: 'Nuageux', temperatureC: 4.5, fetchedAt: new Date().toISOString() }; },
       forecastTomorrow: async (options) => { state.ambientReads.tomorrow++; return state.forecastView?.(options); }
     }, screenPages: require('../../surfaces/household/screen-services').createScreenServices({ env }),
@@ -113,11 +124,13 @@ async function fixture(backend = 'hermes', enabled = true, { richFamilyPresentat
   const app = express(); app.use(express.json());
   app.post('/sessions/:sessionId/turns/text', (req, res) => handler(req, res, pack.childSafe ? 'child' : 'private',
     pack.childSafe ? { browser: true, packId: pack.id, modeId: pack.defaultMode, scopeId: pack.defaultScopeId } : null));
-  require('../../surfaces/household/browser-session-controls').createBrowserSessionControls({ personas: app, conversations,
+  const mountControls = require('../../surfaces/household/browser-session-controls').createBrowserSessionControls({ personas: app, conversations,
     activePersonaTurns, envelope, fail, cleanText: value => String(value || ''), validClientTurnId: () => true, memberWork,
-    reconcileConversation: execute.reconcile })('', pack.id, pack.defaultScopeId);
+    reconcileConversation: execute.reconcile });
+  mountControls('', pack.id, pack.defaultScopeId);
+  if (!pack.childSafe) mountControls('/private', pack.id, pack.defaultScopeId);
   const send = (text, id = randomUUID(), channel = 'voice', stream = true) => request(app).post(`/sessions/${session.sessionId}/turns/text`).send({ text, turnId: id, channel, stream });
-  return { ...state, state, session, app, send, execute, env, activePersonaTurns, memberWork, release: () => { state.held = false; state.releases.forEach(resolve => resolve()); } };
+  return { ...state, state, session, app, send, execute, local, env, activePersonaTurns, memberWork, release: () => { state.held = false; state.releases.forEach(resolve => resolve()); } };
 }
 const events = response => response.text.trim().split('\n').map(line => JSON.parse(line));
 const done = response => events(response).find(event => event.type === 'done')?.data;
@@ -146,12 +159,34 @@ test.each([false, true])('a missing drawing receives its scoped status before ei
   expect(world.state.runs).toHaveLength(0);
 });
 
+test.each(['voice', 'text'])('direct personal %s returns to its original task with one attributed exchange and no replay', async channel => {
+  world = await fixture('agentx', true, { personal: true });
+  world.state.unreachable = true;
+  const id = randomUUID(), question = 'Explique les nuages.';
+  const first = await world.send(question, id, channel).expect(200);
+  expect(done(first).reply.text).toContain('Je peux continuer la discussion.');
+  expect(world.state.inference.map(call => call.model)).toEqual(['synthetic-main', 'synthetic-guardian']);
+  expect(world.state.inference[1].tools).toBeUndefined();
+  await world.send(question, id, channel).expect(202);
+  expect(world.state.inference).toHaveLength(2);
+  world.state.busy = false;
+  const next = await world.send('Continuons.', randomUUID(), channel).expect(200);
+  expect(done(next).reply.text).toBe('Réponse du principal.');
+  const resumed = world.state.inference.at(-1);
+  expect(resumed.taskType).toBe(channel === 'voice' ? 'voice_persona_chat' : 'general_chat');
+  expect(resumed.messages[0].content).toContain('explicitly identify any necessary correction');
+  expect(JSON.stringify(resumed.messages).match(/Temporary relay reply/g)).toHaveLength(1);
+  expect(JSON.stringify(resumed.messages)).toContain(question);
+  expect(world.state.runs).toHaveLength(0);
+});
+
 test.each(['voice', 'text'])('Family %s relays on a real admission conflict, retains child safety and returns to its unchanged primary route', async channel => {
   world = await fixture('agentx');
   const id = randomUUID(), reply = await world.send('Explique les nuages.', id, channel).expect(200);
-  expect(done(reply).reply.text).toBe('Yo c’est l’Gardien… Nestor est occupé.\n\nJe peux continuer la discussion.');
+  expect(done(reply).reply.text).toBe('Le gardien prend le relais. Une autre demande utilise les ressources de Nestor.\n\nJe peux continuer la discussion.');
   expect(world.state.inference.map(input => input.model)).toEqual(['synthetic-main', 'synthetic-guardian']);
-  expect(world.state.inference[0].exclusiveHost).toBe(true);
+  expect(world.local.mock.calls[0][1].requireIdleHost).toBe(true);
+  expect(world.state.inference[0].exclusiveHost).toBe(false);
   const backup = world.state.inference[1];
   expect(backup.tools).toBeUndefined(); expect(JSON.stringify(backup)).not.toContain('/api/consumers/nestor');
   expect(backup.messages[0].content).toContain('adaptée aux enfants');
@@ -164,10 +199,65 @@ test.each(['voice', 'text'])('Family %s relays on a real admission conflict, ret
   const returned = await world.send('Continuons.', randomUUID(), channel).expect(200);
   expect(done(returned).reply.text).toBe('Réponse du principal.');
   const resumed = world.state.inference.at(-1);
-  expect(JSON.stringify(resumed.messages)).toContain('Core temporary relay dialogue');
+  expect(JSON.stringify(resumed.messages)).toContain('Temporary relay reply; playback unverified');
   expect(JSON.stringify(resumed.messages)).toContain('Explique les nuages.');
+  expect(JSON.stringify(resumed.messages)).toContain('Je peux continuer la discussion.');
+  expect(JSON.stringify(resumed.messages)).toContain('inference_active');
+  expect(JSON.stringify(resumed.messages)).not.toContain('"hostKey"');
   expect(resumed.messages[0].content).toContain('explicitly identify any necessary correction');
   expect(world.state.runs).toHaveLength(0);
+});
+
+test('a refused Family voice primary finishes current weather from the prepared observation before any guardian call', async () => {
+  world = await fixture('agentx', true, { richFamilyPresentation: true });
+  world.env.HOUSEHOLD_FAMILY_TOOLS = 'source_read';
+  world.env.HOUSEHOLD_FAMILY_PREPARED_WEATHER_CONTEXT = 'true';
+  const observedAt = new Date().toISOString();
+  world.state.prepared = { current: { status: 'available', freshness: { observationAgeMs: 0 },
+    data: { temperatureC: -4, condition: 'Nuageux', fetchedAt: observedAt, observedAt } } };
+  const weather = () => world.send('Quel temps fait-il dehors ?', randomUUID(), 'voice', true).timeout(3000).expect(200);
+  const { Conversation } = require('../../public/js/voice/browser-conversation');
+  const played = [];
+  let response, speak;
+  const voice = new Conversation({
+    openAudio: async () => ({ listen(callback) { speak = callback; }, quiet() {}, close() {}, async play(segment) { played.push(segment); } }),
+    createSession: async () => world.session, transcribe: async () => 'Quel temps fait-il dehors ?',
+    async turn(_session, text, _signal, delta, { turnId, onSayEnd }) {
+      response = await world.send(text, turnId, 'voice', true).timeout(3000).expect(200);
+      for (const frame of events(response)) {
+        if (frame.type === 'delta') delta(frame.delta, frame.language);
+        if (frame.type === 'say_end') onSayEnd();
+      }
+      return done(response).reply;
+    },
+    synthesize: async segment => segment.text, message() {}
+  });
+  try {
+    await voice.start({ language: 'fr' });
+    await speak(new Blob(['synthetic']));
+    expect(voice.state).toBe('listening');
+    expect(played.join(' ')).toMatch(/moins 4 degrés Celsius/);
+  } finally { voice.stop(); }
+  expect(world.state.inference.map(call => call.model)).toEqual(['synthetic-main']);
+  const speech = events(response).filter(frame => frame.type === 'delta').map(frame => frame.delta).join('');
+  expect(speech).toMatch(/moins 4 degrés Celsius/);
+  expect(speech).toContain('Nuageux');
+  expect(done(response).reply.text).toBe(speech);
+  expect(events(response).map(frame => frame.type)).toContain('say_end');
+  expect(done(response).tools.conversationContinuity.primaryRefusal.cause).toBe('inference_active');
+  expect(done(response).tools.receipts).toEqual([]);
+  world.state.prepared.current.data.observedAt = '2020-01-01T12:00:00Z';
+  const unavailable = await weather();
+  expect(done(unavailable).reply.text).toMatch(/confirmer/);
+  expect(events(unavailable).filter(frame => frame.type === 'delta').map(frame => frame.delta).join('')).toBe(done(unavailable).reply.text);
+  expect(world.state.inference).toHaveLength(2);
+  await world.send('Explique les nuages.', randomUUID(), 'voice', true).expect(200);
+  expect(world.state.inference.at(-1).model).toBe('synthetic-guardian');
+  world.state.busy = false;
+  world.state.prepared.current.data.observedAt = observedAt;
+  const healthy = await weather();
+  expect(world.state.inference.at(-1).model).toBe('synthetic-main');
+  expect(done(healthy).reply.text).toBe('Réponse du principal.');
 });
 
 test.each(['inference_recovery_required', 'workload_recovery_required', 'admission_conflict_unclassified'])('Family relays a pre-dispatch %s without claiming occupation', async cause => {
@@ -203,7 +293,7 @@ test('Hermes detaches its actual running native work, relays tool-free, preserve
   expect(interrupted.body.data.detached).toBe(true); await first;
   expect(world.state.runs[0].cancelled).toBeUndefined();
   const relayId = randomUUID(), relay = await world.send('Peux-tu expliquer simplement les nuages ?', relayId).expect(200);
-  expect(done(relay).reply.text).toBe('Yo c’est l’Gardien… Nestor est occupé.\n\nJe peux continuer la discussion.');
+  expect(done(relay).reply.text).toBe('Le gardien prend le relais. Nestor est occupé.\n\nJe peux continuer la discussion.');
   expect(world.state.runs).toHaveLength(1);
   expect(world.state.inference.every(input => input.model === 'synthetic-guardian')).toBe(true);
   expect(done(relay).tools.conversationRelay.relayFor).toMatchObject({ authority: 'hermes', runId: running.runId, turnId: firstId });
@@ -269,7 +359,7 @@ test('voice relay announces itself once in streamed speech and waits for Core te
   complete({ completed: true, terminalComplete: true });
   const result = await response;
   const spoken = events(result).filter(event => event.type === 'delta').map(event => event.delta).join('');
-  expect(spoken.match(/Yo c’est l’Gardien… Nestor est occupé\./g)).toHaveLength(1);
+  expect(spoken.match(/Le gardien prend le relais. Une autre demande utilise les ressources de Nestor\./g)).toHaveLength(1);
   expect(done(result).reply.text).toContain('Je peux continuer la discussion.');
   expect((await conversations.getTurn({ sessionId: world.session.sessionId, traceId: id })).toolEvidence.conversationRelay.completed).toBe(true);
 });
@@ -322,7 +412,7 @@ test('the relay preserves reviewer scheduling and respects disabled Core history
   await world.execute({ backend: 'agentx', session: world.session, pack: packs.packById('kidx_nestor'), text: 'Continuons.',
     channel: 'voice', turnId: randomUUID(), history: [], agentxInstructions: 'Synthetic family guard.',
     conversationFeatures: { historyContext: false }, streaming: false });
-  expect(JSON.stringify(world.state.inference.at(-1).messages)).not.toContain('Core temporary relay dialogue');
+  expect(JSON.stringify(world.state.inference.at(-1).messages)).not.toMatch(/Temporary relay reply|Core temporary relay dialogue|Explique les nuages/);
 });
 
 test.each(['nativeUnavailable', 'foreignRun'])('Hermes %s observation cannot establish occupation despite a live transport', async condition => {
@@ -357,6 +447,66 @@ test('Family deterministic danger protection still precedes primary and guardian
   expect(world.state.runs).toHaveLength(0);
 });
 
+test.each([true, false])('a divergent Hermes reply stays failed after return and history reads (reconnect first: %s)', async reconnectFirst => {
+  world = await fixture();
+  world.release();
+  const id = randomUUID(), url = '/private/sessions/' + world.session.sessionId + '/history';
+  const question = 'Raconte une histoire.';
+  world.state.streamedText = 'Le début réellement reçu.';
+  world.state.nativeOutput = 'Une réponse différente.';
+  const interrupted = await world.send(question, id, 'text').expect(200);
+  expect(events(interrupted)).toContainEqual(expect.objectContaining({ type: 'error', code: 'HERMES_OUTPUT_MISMATCH' }));
+  expect(done(interrupted)).toBeUndefined();
+  // The HTTP error ends the stream before the handler's finally settles the turn.
+  await until(() => world.activePersonaTurns.size === 0);
+  const saved = await conversations.getSession({ sessionId: world.session.sessionId });
+  expect(saved.hermesRuntime.deliveryError).toBe('HERMES_OUTPUT_MISMATCH');
+  const read = async turnId => (await request(world.app).get(url).query({ turnId }).expect(200)).body.data.turn;
+  const first = await read(id);
+  const key = 'agentx:personal:' + world.session.sessionId;
+  expect(first).toMatchObject({ outcome: 'failed', replyText: world.state.streamedText,
+    toolEvidence: { runId: world.state.runs[0].id, sessionKey: key } });
+  const history = async () => (await request(world.app).get(url).expect(200)).body.data;
+  if (reconnectFirst) {
+    const reconnect = await history();
+    expect(reconnect.turns).toEqual([first]);
+    expect(reconnect.policy.nativeRecovery.state).toBe('failed');
+    await world.send(question, id, 'text').expect(202);
+    expect(world.state.runs).toHaveLength(1);
+  } else {
+    // A receipt written before the upgrade has no delivery marker.
+    await conversations.updateSession({ sessionId: world.session.sessionId }, { $unset: { 'hermesRuntime.deliveryError': 1 } });
+  }
+  world.state.streamedText = '';
+  world.state.nativeOutput = 'Le retour est confirmé.';
+  const nextId = randomUUID();
+  await world.send('Continue le jeu.', nextId, 'text').expect(200);
+  await until(() => world.activePersonaTurns.size === 0);
+  const returned = await read(nextId);
+  expect(returned).toMatchObject({ outcome: 'completed', replyText: world.state.nativeOutput,
+    toolEvidence: { runId: world.state.runs[1].id, sessionKey: key } });
+  for (let i = 0; i < 2; i++) expect((await history()).turns).toEqual([first, returned]);
+  expect(await read(id)).toEqual(first);
+  expect(world.state.runs).toHaveLength(2);
+});
+
+test('a restart between a mismatched receipt and settlement cannot publish the divergent answer', async () => {
+  world = await fixture();
+  const { sessionId, packId, scopeId, modeId } = world.session;
+  const id = randomUUID(), runId = 'run_diverged', sessionKey = 'agentx:personal:' + sessionId;
+  const inputText = 'Demande originale.';
+  await conversations.acceptTurn({ sessionId, packId, scopeId, modeId, traceId: id, clientTurnId: id, inputText, channel: 'text' });
+  await conversations.updateSession({ sessionId }, { $set: { hermesRuntime: {
+    state: 'completed', runId, sessionKey, turnId: id, requestText: inputText, deliveryError: 'HERMES_OUTPUT_MISMATCH',
+    receipt: { status: 'completed', run_id: runId, output: 'Texte contradictoire.' } } } });
+  for (let i = 0; i < 2; i++) {
+    const { body } = await request(world.app).get(`/private/sessions/${sessionId}/history`).expect(200);
+    expect(body.data.policy.nativeRecovery.state).toBe('failed');
+    expect(body.data.turns).toMatchObject([{ traceId: id, outcome: 'failed', replyText: '', toolEvidence: { runId, sessionKey } }]);
+  }
+  expect(world.state.runs).toHaveLength(0);
+});
+
 test('history reconnect recovers the original completed Hermes receipt after restart without launching or replaying anything', async () => {
   world = await fixture(); const id = randomUUID(), nativeId = 'run_retained';
   await conversations.acceptTurn({ sessionId: world.session.sessionId, packId: world.session.packId, scopeId: world.session.scopeId,
@@ -369,11 +519,98 @@ test('history reconnect recovers the original completed Hermes receipt after res
   expect(history.body.data.policy.nativeRecovery).toEqual({ state: 'completed' });
   expect(history.body.data.turns).toHaveLength(1);
   expect(history.body.data.turns[0]).toMatchObject({ traceId: id, inputText: 'Demande originale.', replyText: 'Résultat natif original vérifié.', outcome: 'completed',
-    toolEvidence: { runId: nativeId } });
+    toolEvidence: { runId: nativeId, sessionKey: 'agentx:personal:' + world.session.sessionId } });
   await request(world.app).get(`/sessions/${world.session.sessionId}/history`).expect(200);
   expect((await conversations.readTurns({ sessionId: world.session.sessionId, packId: world.session.packId, scopeId: world.session.scopeId }))).toHaveLength(1);
   expect(world.state.runs).toHaveLength(0); expect(world.state.inference).toHaveLength(0);
   expect((await conversations.getSession({ sessionId: world.session.sessionId })).hermesRuntime.key).toBe('original-stable-key');
+});
+
+async function retainedHermesTurn() {
+  const { sessionId, packId, scopeId, modeId } = world.session;
+  const id = randomUUID(), runId = 'run_retained', sessionKey = 'agentx:personal:' + sessionId;
+  const inputText = 'Demande originale.', scope = { sessionId, packId, scopeId };
+  const receipt = { tool: 'synthetic_read', status: 'completed', authority: 'hermes', runId };
+  await conversations.acceptTurn({ ...scope, modeId, traceId: id, clientTurnId: id, inputText, channel: 'text' });
+  const journal = { state: 'running', runId, sessionKey, key: 'original-key', turnId: id, requestText: inputText, toolReceipts: [receipt] };
+  await conversations.updateSession({ sessionId }, { $set: { hermesRuntime: journal } });
+  return { id, inputText, runId, sessionKey, receipt, journal, read: () => conversations.getTurn({ ...scope, traceId: id }),
+    lookup: () => request(world.app).get(`/private/sessions/${sessionId}/history`).query({ turnId: id }) };
+}
+
+test.each(['failed', 'cancelled', 'interrupted'])('a recovered %s Hermes run closes its pending turn after an outage without replay', async status => {
+  world = await fixture();
+  const { id, inputText, runId, sessionKey, receipt, read, lookup } = await retainedHermesTurn();
+  const native = { run_id: runId, status, error: 'Synthetic private diagnostic' };
+  world.state.active.set(runId, { receipt: native });
+  world.state.nativeUnavailable = true;
+  await lookup().expect(202);
+  expect((await read()).outcome).toBe('pending');
+  world.state.nativeUnavailable = false;
+  await world.send(inputText, id, 'text').expect(202);
+  const response = await lookup().expect(200);
+  expect(response.body.data.turn).toMatchObject({ traceId: id, replyText: '', outcome: status === 'cancelled' ? 'cancelled' : 'failed',
+    toolEvidence: { authority: 'hermes', runId, sessionKey, error: 'HERMES_RUN_' + status.toUpperCase(), receipts: [receipt] } });
+  expect(response.text).not.toContain(native.error);
+  expect((await conversations.getSession({ sessionId: world.session.sessionId })).hermesRuntime.receipt).toEqual(native);
+  const calls = global.fetch.mock.calls.length;
+  world.state.nativeUnavailable = true;
+  await request(world.app).get(`/private/sessions/${world.session.sessionId}/history`).expect(200);
+  expect(global.fetch).toHaveBeenCalledTimes(calls);
+  expect(world.state.runs).toHaveLength(0);
+  expect(world.state.inference).toHaveLength(0);
+});
+
+test('the next personal request archives an interrupted run before replacing its journal without a history read', async () => {
+  world = await fixture();
+  const { id, inputText, runId, read } = await retainedHermesTurn();
+  world.state.active.set(runId, { receipt: { run_id: runId, status: 'interrupted' } });
+  world.release();
+  const next = randomUUID();
+  await world.send('La suite du jeu.', next, 'text').expect(200);
+  await until(() => world.activePersonaTurns.size === 0);
+  expect(await read()).toMatchObject({ outcome: 'failed', toolEvidence: { runId, error: 'HERMES_RUN_INTERRUPTED' } });
+  await world.send(inputText, id, 'text').expect(202);
+  expect(world.state.runs).toHaveLength(1);
+  expect(await conversations.getSession({ sessionId: world.session.sessionId })).toMatchObject({
+    backend: 'hermes', scopeId: 'personal', hermesRuntime: { state: 'completed', turnId: next, runId: world.state.runs[0].id } });
+});
+
+test('a provisional Hermes receipt can become complete for the same run after restart', async () => {
+  world = await fixture();
+  const { runId, lookup, journal, read } = await retainedHermesTurn();
+  const partial = { run_id: runId, status: 'completed', partial: true, output: 'Début' };
+  await conversations.updateSession({ sessionId: world.session.sessionId }, { $set: {
+    hermesRuntime: { ...journal, state: 'completed', receipt: partial } } });
+  const native = { receipt: partial };
+  world.state.active.set(runId, native);
+  await lookup().expect(202);
+  native.receipt = { run_id: 'run_unrelated', status: 'completed', output: 'Réponse étrangère' };
+  await lookup().expect(202);
+  expect((await read()).outcome).toBe('pending');
+  native.receipt = { run_id: runId, status: 'completed', output: 'Début et fin.' };
+  const response = await lookup().expect(200);
+  expect(response.body.data.turn).toMatchObject({ outcome: 'completed', replyText: 'Début et fin.', toolEvidence: { runId } });
+  expect(world.state.runs).toHaveLength(0);
+});
+
+test('a stale read of a provisional receipt cannot replace a confirmed result for the same Hermes run', async () => {
+  world = await fixture();
+  const { runId, lookup, journal } = await retainedHermesTurn();
+  const sessionId = world.session.sessionId;
+  const provisional = { ...journal, state: 'completed', receipt: { run_id: runId, status: 'completed', partial: true, output: 'Début' } };
+  await conversations.updateSession({ sessionId }, { $set: { hermesRuntime: provisional } });
+  world.state.active.set(runId, { receipt: { run_id: runId, status: 'interrupted' } });
+  world.state.holdStatus = true;
+  const pending = lookup().then(value => value);
+  await until(() => world.state.releaseStatus);
+  const confirmed = { run_id: runId, status: 'completed', output: 'Réponse confirmée.' };
+  await conversations.updateSession({ sessionId }, { $set: { 'hermesRuntime.receipt': confirmed } });
+  world.state.releaseStatus();
+  expect((await pending).status).toBe(202);
+  expect((await conversations.getSession({ sessionId })).hermesRuntime.receipt).toEqual(confirmed);
+  const response = await lookup().expect(200);
+  expect(response.body.data.turn).toMatchObject({ outcome: 'completed', replyText: confirmed.output });
 });
 
 test('a stale history reconciliation cannot overwrite a newer Hermes journal or fabricate a result', async () => {
@@ -419,7 +656,7 @@ test('Family remains usable with a valid family-only route and no personal daily
   const primary = await world.send('Explique les nuages.').expect(200);
   expect(done(primary).reply.text).toBe('Réponse du principal.');
   world.state.busy = true;
-  const backup = await world.send('Et la pluie ?').expect(200);
+  const backup = await world.send('Pourquoi les nuages changent-ils de forme ?').expect(200);
   expect(done(backup).tools.conversationRelay).toMatchObject({ role: 'relay', completed: true });
   expect(world.state.inference.map(input => input.model)).toEqual(['synthetic-main', 'synthetic-main', 'synthetic-guardian']);
 });
@@ -447,10 +684,14 @@ test.each([
   expect(backup.model).toBe('synthetic-guardian');
   expect(backup.messages[0].content).toContain(packs.packById('kidx_nestor').systemPrompt);
   const context = backup.messages[0].content;
+  expect(context).toContain('The relay has no memory access.');
+  expect(context).toContain('Mode contract (');
+  expect(context).not.toContain('Core living-source catalogue');
   expect(world.state.ambientReads).toEqual({ current: Number(scenario === 'explicit current weather'), tomorrow: Number(Boolean(forecastHour)) });
   if (scenario === 'explicit current weather') {
     expect(context).toContain('"temperatureC":4.5');
     expect(context).toContain('Environnement Canada');
+    expect(context).toContain('never substitute it for observedAt');
   } else {
     expect(context).not.toContain('"temperatureC":4.5');
   }
@@ -458,7 +699,6 @@ test.each([
     expect(context).toContain('hourly forecast for ' + targetDate);
     expect(context).toContain('["07:00","GMT-5",1,null]');
     expect(context).toContain('Only these listed hours are verified, not the full day');
-    expect(context).not.toContain('Core living-source catalogue');
     expect(context).toContain('Environnement Canada');
   } else if (forecastHour === '04:00') {
     expect(context).toContain('no verified daytime forecast coverage');
@@ -473,7 +713,7 @@ test.each([
   expect(backup.messages.reduce((size, row) => size + row.content.length, 0)).toBeLessThanOrEqual(12000);
   expect(backup.options.num_ctx).toBe(8192);
   expect(backup.options.num_predict).toBe(384);
-  expect(backup.tools).toBeUndefined();
+  expect(backup.tools.map(tool => tool.function.name)).toEqual(['web_search']);
 });
 
 test('interrupted guardian fragments keep provenance and unknown playback without claiming a complete reply', async () => {
@@ -500,7 +740,6 @@ test('interrupted guardian fragments keep provenance and unknown playback withou
   const returned = JSON.stringify(world.state.inference.at(-1).messages);
   expect(returned).toContain('Temporary relay fragment');
   expect(returned).toContain('reply completion and hearing unverified');
-  expect(returned).toContain('reply_parser_input');
   expect(returned).toContain('Je peux continuer la');
 });
 
@@ -544,4 +783,167 @@ test.each([['agentx', false], ['agentx', true], ['hermes', false]])('%s relay ex
   await world.send('Explique une lecture météo avec ton outil et un calcul.', id).expect(202);
   expect(world.state.inference).toHaveLength(count);
   if (primary) { world.release(); await primary; }
+});
+
+test.each([
+  ['workload_reserved', 'workload', 'Un travail a réservé les ressources de Nestor.'],
+  ['maintenance_active', 'maintenance', 'Une maintenance retient les ressources de Nestor.'],
+  ['host_down', null, 'Core n’a pas pu joindre Nestor. Son activité n’est pas connue.'],
+  ['unknown', null, 'Nestor est indisponible. La raison n’est pas vérifiée.']
+])('Family streams a truthful %s as category only, then returns with the real exchanged turn', async (category, type, phrase) => {
+  world = await fixture('agentx');
+  const first = randomUUID(), other = randomUUID();
+  world.state.unreachable = category === 'host_down';
+  world.state.failure = { cause: category === 'unknown' ? 'unverified-fixture-private-code' : category, safeToRetry: true,
+    holder: type && { type, kind: 'private-fixture-work-title', principal: 'private-fixture-holder' } };
+  world.state.backupStream = true;
+  world.state.guardianText = 'Le hibou fictif porte le foulard violet.';
+  const original = 'De quelle couleur est le foulard du hibou fictif ?';
+  const result = await world.send(original, first).expect(200);
+  const speech = events(result).filter(event => event.type === 'delta').map(event => event.delta).join('');
+  expect(speech.split(phrase)).toHaveLength(2);
+  expect(speech).toContain(world.state.guardianText);
+  expect(speech).not.toMatch(/private-fixture|unverified-fixture|synthetic-guardian|127\.0\.0/);
+  const row = await conversations.getTurn({ sessionId: world.session.sessionId, traceId: first });
+  expect(row.toolEvidence.conversationRelay).toMatchObject({ handoffCategory: category, completed: true });
+  expect(row.inputText).toBe(original);
+  expect(row.replyText).toContain(world.state.guardianText);
+  await conversations.createSession({ sessionId: other, packId: world.session.packId, scopeId: world.session.scopeId,
+    backend: 'agentx', modeId: world.session.modeId, status: 'active' });
+  await conversations.recordTurn({ sessionId: other, packId: world.session.packId, scopeId: world.session.scopeId, modeId: world.session.modeId,
+    traceId: randomUUID(), inputText: original, replyText: 'Foulard orange autre session INTERDIT.', outcome: 'completed', toolEvidence: row.toolEvidence });
+  await conversations.recordTurn({ sessionId: world.session.sessionId, packId: world.session.packId, scopeId: world.session.scopeId, modeId: world.session.modeId,
+    traceId: randomUUID(), inputText: 'Un aparté fictif.', replyText: '', outcome: 'failed' });
+  world.state.busy = false;
+  await world.send('Rappelle-moi la couleur de son foulard.').expect(200);
+  const selected = world.state.inference.at(-1);
+  expect(selected.model).toBe('synthetic-main');
+  const payload = JSON.stringify(selected.messages);
+  expect(payload).toContain(original);
+  expect(payload).toContain(world.state.guardianText);
+  expect(payload).toContain(`[Core handoff category at that turn: ${category};`);
+  expect(payload).not.toMatch(/INTERDIT|private-fixture|unverified-fixture|127\.0\.0|"hostKey"/);
+});
+
+test('returning compact Family primary sees the prior exchange in dialogue and its verified handoff evidence', async () => {
+  world = await fixture('agentx');
+  const original = 'Quel objet le hibou tient-il dans cette histoire fictive ?';
+  const answer = 'Le hibou tient un parapluie en papier violet.';
+  world.state.backupStream = true; world.state.guardianText = answer;
+  await world.send(original).expect(200);
+  world.state.busy = false;
+  await world.send('Parlons du jardin maintenant.').expect(200);
+  await world.send('Explique le bruit du vent.').expect(200);
+  world.env.HOUSEHOLD_SPOKEN_HOST = 'agentx-primary';
+  world.env.HOUSEHOLD_THINKER_HOST = 'synthetic-need-not-start';
+  world.env.HOUSEHOLD_SPOKEN_RELAY_HOST = 'guardian';
+  const current = 'Et que tenait le hibou dans les pattes ?';
+  const response = await world.send(current).expect(200);
+  expect(done(response).tools.spokenDialogue).toBe('direct');
+  const compact = world.state.inference.at(-1);
+  expect(compact.model).toBe('synthetic-main');
+  expect(compact.format.properties.mode.enum).toEqual(['parler', 'consulter']);
+  const dialogue = compact.messages.slice(1, -1).map(row => row.content).join(' ');
+  expect(dialogue).toContain(original);
+  expect(dialogue).toContain(answer);
+  expect(dialogue).toContain('Core handoff category at that turn: inference_active');
+  expect(dialogue).toContain('playback unverified');
+  expect(dialogue).not.toContain('hostKey');
+  expect(JSON.stringify(compact.messages).split(answer)).toHaveLength(2);
+  const final = compact.messages.at(-1).content;
+  expect(final.endsWith(current)).toBe(true);
+  expect(final.length).toBeLessThanOrEqual(7000);
+});
+
+test('Family can supply more than nine short exchanges to direct speech and its guardian', async () => {
+  world = await fixture('agentx');
+  world.env.HOUSEHOLD_SPOKEN_HOST = 'agentx-primary';
+  world.env.HOUSEHOLD_THINKER_HOST = 'synthetic-need-not-start';
+  world.env.HOUSEHOLD_SPOKEN_RELAY_HOST = 'guardian';
+  const exchanges = Array.from({ length: 12 }, (_, number) => ({
+    inputText: 'Question fictive ' + number,
+    replyText: 'Réponse fictive ' + number
+  }));
+  for (const exchange of exchanges) {
+    await conversations.recordTurn({ sessionId: world.session.sessionId, packId: world.session.packId, scopeId: world.session.scopeId,
+      modeId: world.session.modeId, traceId: randomUUID(), outcome: 'completed', ...exchange });
+  }
+
+  world.state.busy = false;
+  const first = 'Reviens au début de notre discussion.';
+  const response = await world.send(first).expect(200);
+  expect(done(response).tools.spokenDialogue).toBe('direct');
+  const dialogue = exchanges.flatMap(({ inputText, replyText }) => [
+    { role: 'user', content: inputText }, { role: 'assistant', content: replyText }
+  ]);
+  expect(world.state.inference.at(-1).messages.slice(1, -1)).toEqual(dialogue);
+
+  world.state.busy = true;
+  const followup = 'Et qu’est-ce qu’on disait à ce sujet ?';
+  const next = await world.send(followup).expect(200);
+  expect(done(next).tools.conversationRelay).toMatchObject({ role: 'relay', completed: true });
+  expect(world.state.inference.at(-1).format).toBeUndefined();
+  expect(world.state.inference.at(-1).messages.slice(1)).toEqual([
+    ...dialogue,
+    { role: 'user', content: first },
+    { role: 'assistant', content: 'Le principal a repris.' },
+    { role: 'user', content: followup }
+  ]);
+});
+
+test('over-budget compact handoff falls back to one full-context call without clipping the exchanged dialogue', async () => {
+  world = await fixture('agentx');
+  const { fingerprint } = require('../../src/services/conversations/relayContext');
+  const records = [];
+  for (let i = 1; i <= 2; i++) {
+    const input = 'Question fictive avec un numéro ' + i;
+    const reply = 'Réponse synthétique ' + i + ' : ' + 'mot '.repeat(920) + 'fin vérifiable ' + i;
+    await conversations.recordTurn({ sessionId: world.session.sessionId, packId: world.session.packId, scopeId: world.session.scopeId,
+      modeId: world.session.modeId, traceId: randomUUID(), inputText: input, replyText: reply, outcome: 'completed',
+      toolEvidence: { conversationRelay: { authority: 'core.conversation-continuity', role: 'relay', completed: true,
+        model: 'synthetic-guardian', hostKey: 'guardian', requestSha256: fingerprint(input), handoffCategory: 'maintenance_active' } } });
+    records.push({ input, reply });
+  }
+  world.state.busy = false;
+  await world.send('Un autre sujet fictif.').expect(200);
+  await world.send('Une deuxième courte discussion.').expect(200);
+  world.env.HOUSEHOLD_SPOKEN_HOST = 'agentx-primary';
+  world.env.HOUSEHOLD_THINKER_HOST = 'synthetic-thinker';
+  world.env.HOUSEHOLD_SPOKEN_RELAY_HOST = 'guardian';
+  const spoken = require('../../surfaces/household/spoken-consultation');
+  const pin = jest.spyOn(spoken, 'pinned').mockResolvedValue({ hostUrl: PRIMARY, model: 'synthetic-thinker', contextSize: 32768 });
+  try {
+    const before = world.state.inference.length, question = 'Reviens aux réponses du gardien.';
+    const response = await world.send(question).expect(200);
+    const calls = world.state.inference.slice(before);
+    expect(done(response).tools.spokenDialogue).toBe('consulted');
+    expect(calls).toHaveLength(1);
+    expect(calls[0].model).toBe('synthetic-thinker');
+    expect(calls[0].format).toBeUndefined();
+    const last = calls[0].messages.at(-1).content;
+    const history = calls[0].messages.slice(1, -1).map(message => message.content);
+    for (const record of records) {
+      expect(history).toContain(record.input);
+      expect(history.some(value => value.endsWith(record.reply))).toBe(true);
+      expect(last).not.toContain(record.reply);
+    }
+    expect(last.endsWith(question)).toBe(true);
+  } finally { pin.mockRestore(); }
+});
+
+test('Family voice announces only when entering a verified relay episode', async () => {
+  world = await fixture('agentx');
+  world.env.HOUSEHOLD_RELAY_GREETING_FR = 'Old greeting must not be spoken.';
+  world.state.backupStream = true;
+  const text = response => events(response).filter(event => event.type === 'delta').map(event => event.delta).join('');
+  const turns = [];
+  turns.push(text(await world.send('Explique les nuages.').expect(200)));
+  turns.push(text(await world.send('Pourquoi les nuages changent-ils de forme ?').expect(200)));
+  world.state.busy = false;
+  turns.push(text(await world.send('On continue avec les nuages.').expect(200)));
+  world.state.busy = true;
+  turns.push(text(await world.send('Encore une explication ?').expect(200)));
+  expect(turns.map(value => (value.match(/Le gardien prend le relais/g) || []).length)).toEqual([1, 0, 0, 1]);
+  expect(turns.join(' ')).not.toContain('Old greeting must not be spoken.');
+  expect(turns[1]).toContain('Je peux continuer la discussion.');
 });

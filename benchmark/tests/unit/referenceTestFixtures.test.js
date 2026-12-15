@@ -1,6 +1,7 @@
 'use strict';
 
 const { validateReferenceTests } = require('../../src/services/scoring/referenceTests');
+const { buildPromptFingerprint } = require('../../../shared/benchmarkTargetContract');
 const catalog = require('../../data/benchmark-prompts.json');
 const calibration = require('../../data/judge-calibration-set.json');
 
@@ -19,6 +20,14 @@ const FIXTURED_PROMPTS = [
 ];
 
 describe('authored reference tests', () => {
+    test.each([
+        ['Palindrome Check Function', 'Write a Python function is_palindrome(text) that returns True if text reads the same forwards and backwards when you ignore letter case and every character that is not a letter or a digit, and False otherwise. An empty string counts as a palindrome.'],
+        ['Evaluate Integer RPN Stack', 'Write evaluate_rpn(tokens) for a valid non-empty reverse Polish expression of signed integer strings and +, -, *, /. Division truncates toward zero and the divisor is nonzero. Return the integer result. Use exact integer arithmetic. Return only Python code using the standard library.']
+    ])('%s has a different measurement identity from the previous fixtures', (name, previousPrompt) => {
+        const current = catalog.find(item => item.name === name);
+        expect(buildPromptFingerprint(current)).not.toBe(buildPromptFingerprint({ ...current, prompt: previousPrompt }));
+    });
+
     test('every fixture in the prompt catalog is valid and sits on a coding prompt', () => {
         const withFixture = catalog.filter((item) => item.reference_tests !== undefined);
         expect(withFixture.map((item) => item.name).sort()).toEqual([...FIXTURED_PROMPTS].sort());

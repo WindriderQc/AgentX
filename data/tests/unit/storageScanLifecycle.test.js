@@ -17,6 +17,7 @@ jest.mock('../../services/scanner', () => ({
   pruneSkippedMessage: jest.fn()
 }));
 jest.mock('../../services/storageAgentService', () => ({
+  reserveLocalScan: jest.fn().mockResolvedValue(null),
   findOverlappingScan: jest.fn().mockResolvedValue(null),
   expireStaleScans: jest.fn().mockResolvedValue({ running: 0, queued: 0 })
 }));

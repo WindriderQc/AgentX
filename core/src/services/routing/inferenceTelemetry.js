@@ -23,6 +23,7 @@ const {
 } = require('./routeDecision');
 const { sanitizePromptPrefix } = require('./promptPrefixFingerprint');
 const { promptCacheVerdict } = require('./promptCacheAttribution');
+const { restorePromptCacheReads } = require('./promptCacheReadHistory');
 const { inferenceWaitFields } = require('./inferenceWaitTelemetry');
 
 const PHASE_TIMING_FIELDS = ['loadMs', 'promptEvalMs', 'evalMs', 'firstTokenMs'];
@@ -172,6 +173,32 @@ function sanitizeScoredCandidates(value) {
     }));
 }
 
+// reasonOf() prefixes the topology resolver's own codes with "topology_".
+// Keep an explicit vocabulary: arbitrary reason strings may carry private text.
+const BACKUP_REASONS = new Set([
+    'hermes_active', 'native_active', 'benchmark_claim', 'quarantined', 'session_hold',
+    'primary_busy', 'host_down', 'admission_blocked',
+    ...[
+        'unavailable', 'unresolved', 'endpoint_has_no_pin_context', 'endpoint_has_no_pin',
+        'unknown_role', 'unknown_group', 'group_required', 'role_not_in_active_mode',
+        'conflict', 'transitional', 'none_active', 'topology_not_declared', 'topology_invalid',
+        'topology_unavailable', 'topology_switch_in_progress',
+    ].map(code => 'topology_' + code),
+]);
+
+// A status-only reply performs no inference. The runtime's raw relay,
+// lane and refusal objects must stay out of both storage and log reads.
+function sanitizeContinuityTrace(value) {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+    if (value.state !== 'primary' && value.state !== 'backup') return null;
+    return {
+        state: value.state,
+        reason: value.state === 'backup' ? enumValue(value.reason, BACKUP_REASONS) : null,
+        limited: booleanOrNull(value.limited),
+        contextReduced: booleanOrNull(value.contextReduced),
+    };
+}
+
 // Topology role evidence (#360): role, mode, lane context and a lane refusal's sizes.
 function sanitizeTopologyTrace(value) {
     if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
@@ -263,6 +290,7 @@ function sanitizeInferenceContract(value) {
  */
 function sanitizeRoutingTrace(trace, { fingerprintRawOptions = true } = {}) {
     if (!trace || typeof trace !== 'object' || Array.isArray(trace)) return null;
+    const continuity = sanitizeContinuityTrace(trace.continuity);
     const request = trace.request && typeof trace.request === 'object'
         ? {
             requestedModel: operationalIdentifier(trace.request.requestedModel),
@@ -344,6 +372,7 @@ function sanitizeRoutingTrace(trace, { fingerprintRawOptions = true } = {}) {
             fingerprintRawOptions
         ),
         ...(trace.topology && { topology: sanitizeTopologyTrace(trace.topology) }),
+        ...(continuity && { continuity }),
     };
 }
 
@@ -435,6 +464,7 @@ async function recordInference(data) {
         const routedHost = data.routedHost || resolveHostKey(data.routedHostUrl || data.host);
         const promptPrefix = sanitizePromptPrefix(data.promptPrefix);
         const phases = phaseTimingFields(data);
+        await restorePromptCacheReads(data.promptCache, { InferenceLog });
         const promptCache = promptCacheVerdict(data.promptCache, phases);
         const row = await InferenceLog.create({
             host,

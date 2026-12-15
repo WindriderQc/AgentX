@@ -17,11 +17,18 @@ preserved as is.
 
 ## Implementation state
 
-Reviewed memory keeps its `scope` and `sensitivity` through Core, the RAG API,
-vector storage, search and document reads. Content-only reingestion preserves
-existing labels, and automatic deduplication cannot change a document's
-classification. Unlabelled historical data stays unclassified; the absence of a
-label is never permission to expose it to children.
+Core and RAG carry `scope` and `sensitivity` in document metadata.
+Content-only reingestion preserves existing labels. Automatic deduplication
+rejects conflicting classifications. A write naming the exact existing
+`documentId` can explicitly change its labels. Unlabelled historical data
+does not qualify for family retrieval.
+
+During embedding collection migration the final comparison in
+`rag/src/services/embeddingCollectionMigration.js` omits the two labels.
+A classification-only change after the initial copy can leave the target
+with stale labels. Reconcile classifications before relying on the new
+collection for household recall. Read-time checks use the returned labels
+and cannot detect that discrepancy on their own.
 
 Memory-review writes also retain source fact validity (`validFrom`) separately
 from the store's first recording time (`recordedAt`) and bounded `sourceRefs`.
@@ -79,5 +86,4 @@ the owner can recall their history without a second index or a copied memory.
 
 Human browser entry uses the [private LAN](../PARENTAL_ACCESS.md) without an
 account or code. Scope binding is not proof of human identity.
-Model-generated native recall and physical-device journeys are open acceptance;
-see [status](../STATUS.md).
+Qualify native recall and physical-device journeys separately from source tests.

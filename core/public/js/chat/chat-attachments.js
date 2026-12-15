@@ -40,6 +40,8 @@ export function initScreenCapture(state, doc = document) {
   const supported = screenCaptureSupported();
   function render() {
     if (!supported) status.textContent = captureErrorMessage({ name: 'NotSupportedError' });
+    // A phone cannot share its screen: the narrow layout drops the dead control and its notice.
+    button.closest('.composer')?.toggleAttribute('data-capture-unavailable', !supported);
     button.textContent = operation ? 'Cancel capture' : 'Capture screen';
     button.disabled = !supported || (!operation && items.length >= 3) || Boolean(uploadController);
     draft.replaceChildren();
@@ -64,12 +66,13 @@ export function initScreenCapture(state, doc = document) {
       draft.append(row);
     }
   }
-  function reset() {
+  function reset({ keepDraft = false } = {}) {
     operation?.abort();
     operation = null;
     uploadController?.abort();
     uploadController = null;
-    items = [];
+    if (keepDraft) { for (const item of items) delete item.reference; }
+    else items = [];
     status.textContent = '';
     render();
   }

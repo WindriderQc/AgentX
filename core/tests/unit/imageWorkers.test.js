@@ -130,12 +130,12 @@ describe('worker choice before any effect', () => {
     expect((await chooseWorker(load(twoWorkers()), { ...klein, id: 'fast' }, { opportunisticWorkerId: 'desk', queueHosts: [A_OLLAMA], deps })).worker).toBeNull();
   });
 
-  test('a single worker keeps the original readiness rule and nothing else', async () => {
+  test('a single worker verifies its render service and resident inventory without querying queue priority', async () => {
     const config = load({ workerUrl: A, ollamaHosts: [A_OLLAMA], defaultProfile: 'fast', profiles: { fast: klein } });
     const ok = fakeDeps({ jobs: [{ kind: 'benchmark', state: 'running', hosts: [A_OLLAMA] }] });
     const chosen = await chooseWorker(config, { ...klein, id: 'fast' }, { deps: ok.deps });
     expect(chosen.worker.workerUrl).toBe(A);
-    expect(ok.calls.queue).toBe(0); expect(ok.calls.running).toEqual([]);
+    expect(ok.calls.queue).toBe(0); expect(ok.calls.running).toEqual([A_OLLAMA]);
     const down = fakeDeps({ down: [A] });
     expect((await chooseWorker(config, { ...klein, id: 'fast' }, { deps: down.deps })).worker).toBeNull();
   });
@@ -192,6 +192,30 @@ describe('worker choice before any effect', () => {
     expect(chosen.worker.worker.id).toBe('big');
     const off = await chooseWorker(config, profile, { queueHosts: reservedOnB, deps: fakeDeps({ down: [B] }).deps });
     expect(off.worker).toBeNull();
+  });
+
+  test('a sole or queue-bound worker needs its Ollama inventory before it can accept an image', async () => {
+    const config = load(twoWorkers());
+    for (const options of [
+      { profile: { ...qwen, id: 'quality' } },
+      { profile: { ...klein, id: 'fast' }, queueHosts: [B_OLLAMA] }
+    ]) {
+      const { deps, calls } = fakeDeps({ down: [B_OLLAMA] });
+      const choice = await chooseWorker(config, options.profile, { deps, queueHosts: options.queueHosts });
+      expect(choice).toEqual({ worker: null, tried: [{ id: 'big', reason: 'ollama-unavailable' }] });
+      expect(calls.ready).toEqual([B]);
+    }
+  });
+
+  test('a reachable image endpoint without inventory cannot become the busy fallback', async () => {
+    const config = load(twoWorkers());
+    const jobs = [{ kind: 'benchmark', state: 'running', hosts: [A_OLLAMA, B_OLLAMA] }];
+    const { deps } = fakeDeps({ down: [A_OLLAMA], jobs });
+    const choice = await chooseWorker(config, { ...klein, id: 'fast' }, { deps });
+    expect(choice.worker.worker.id).toBe('big');
+    expect(choice.tried).toEqual([{ id: 'desk', reason: 'ollama-unavailable' }, { id: 'big', reason: 'chosen-while-busy' }]);
+    const allDown = fakeDeps({ down: [A_OLLAMA, B_OLLAMA], jobs });
+    expect((await chooseWorker(config, { ...klein, id: 'fast' }, { deps: allDown.deps })).worker).toBeNull();
   });
 
   test('busy hosts come from running work and reservations open now', () => {
@@ -280,5 +304,59 @@ describe('residents kept by immediate images and the illustrated mode (#1304)', 
     expect(refused.worker).toBeNull();
     expect(refused.tried).toEqual([{ id: 'desk', reason: 'resident' }]);
     expect(other.calls.ready).not.toContain(B);
+  });
+});
+
+describe('a worker that lets immediate images unload its residents', () => {
+  const embed = 'qllama/bge-m3:f16', fast = { ...klein, id: 'fast' };
+  const full = residents => ({ stats: { [A]: { devices: [{ vram_total: 16 * GiB, vram_free: 4 * GiB }] } }, residents: { [A_OLLAMA]: residents } });
+  test('the opt-in is an explicit boolean, off by default, and belongs to one worker', () => {
+    const config = load(twoWorkers({ immediateUnloadsResidents: true }));
+    expect(config.workers[0].immediateUnloadsResidents).toBe(true);
+    expect(workerFor(config, A).worker.immediateUnloadsResidents).toBe(true);
+    expect(config.workers[1]).not.toHaveProperty('immediateUnloadsResidents');
+    expect(load(twoWorkers()).workers[0]).not.toHaveProperty('immediateUnloadsResidents');
+    expect(load(twoWorkers({ immediateUnloadsResidents: false })).workers[0]).not.toHaveProperty('immediateUnloadsResidents');
+  });
+  test.each([['yes'], [1], [null], [['desk']]])('immediateUnloadsResidents refuses %j', value => {
+    expect(() => load(twoWorkers({ immediateUnloadsResidents: value }))).toThrow(/immediateUnloadsResidents/);
+  });
+  test('an opted-in worker is chosen with a resident loaded, whose memory counts as room', async () => {
+    const config = load(twoWorkers({ keepResidents: [embed], immediateUnloadsResidents: true }));
+    const { deps, calls } = fakeDeps(full([{ name: embed, size_vram: GiB }, { name: 'horde-model', size_vram: 10 * GiB }]));
+    const chosen = await chooseWorker(config, fast, { opportunisticWorkerId: 'desk', deps });
+    expect(chosen.worker.worker.id).toBe('desk');
+    expect(chosen.tried).toEqual([{ id: 'desk', reason: 'chosen' }]);
+    expect(calls.ready).toEqual([A]);
+  });
+  test('the same resident still refuses the attempt on a worker without the opt-in', async () => {
+    const { deps, calls } = fakeDeps(full([{ name: 'horde-model', size_vram: 10 * GiB }]));
+    const refused = await chooseWorker(load(twoWorkers({ keepResidents: [embed] })), fast, { opportunisticWorkerId: 'desk', deps });
+    expect(refused).toEqual({ worker: null, tried: [{ id: 'desk', reason: 'resident' }] });
+    expect(calls.ready).not.toContain(B);
+  });
+  test('a kept resident gives no room back, and too little room still refuses without another worker', async () => {
+    const config = load(twoWorkers({ keepResidents: [embed], immediateUnloadsResidents: true }));
+    for (const residents of [[{ name: embed, size_vram: 10 * GiB }], [{ name: 'small-model', size_vram: 2 * GiB }]]) {
+      const { deps, calls } = fakeDeps(full(residents));
+      const refused = await chooseWorker(config, fast, { opportunisticWorkerId: 'desk', deps });
+      expect(refused).toEqual({ worker: null, tried: [{ id: 'desk', reason: 'vram' }] });
+      expect(calls.ready).not.toContain(B);
+    }
+  });
+  test.each([
+    ['other heavy work on its host', { jobs: [{ kind: 'benchmark', state: 'running', hosts: [A_OLLAMA] }] }, 'reserved'],
+    ['another image', { jobs: [{ kind: 'image', state: 'running', hosts: [A] }] }, 'reserved'],
+    ['missing queue evidence', { jobs: null }, 'unavailable'],
+    ['no verified memory', { stats: { [A]: {} } }, 'vram'],
+    ['Ollama unavailable', { down: [A_OLLAMA] }, 'unavailable'],
+    ['a stopped image service', { down: [A] }, 'unavailable']
+  ])('the opt-in keeps the immediate refusal for %s', async (_name, input, reason) => {
+    const config = load(twoWorkers({ immediateUnloadsResidents: true }));
+    const { deps, calls } = fakeDeps({ residents: { [A_OLLAMA]: [{ name: 'horde-model', size_vram: 8 * GiB }] }, ...input });
+    const refused = await chooseWorker(config, fast, { opportunisticWorkerId: 'desk', deps });
+    expect(refused).toEqual({ worker: null, tried: [{ id: 'desk', reason }] });
+    expect(calls.ready).not.toContain(B);
+    expect((await chooseWorker(config, fast, { opportunisticWorkerId: 'desk', queueHosts: [A_OLLAMA], deps })).worker).toBeNull();
   });
 });

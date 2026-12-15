@@ -222,6 +222,8 @@ def qualify(policy_path, receipt_path, request_id, backend=None, at=None, enforc
         if backend.snapshot() != before or policy_at(policy_path)[1] != digest:
             raise JobError("PATCH_INPUT_CHANGED", "Package, index or policy inputs changed during qualification.")
         age = backend.index_age(at)
+        if age is not None:
+            receipt["indexValidUntilSeconds"] = int(at.timestamp()) - age + policy["maxIndexAgeHours"] * 3600
         receipt.update(state="completed", finishedAt=now(), indexMarkerAgeSeconds=age,
                        indexEvidence="unknown" if age is None else "native-success-marker",
                        metrics={"simulationOnly": True, "pendingPackages": len(candidates), "selectedPackages": len(changes),

@@ -175,6 +175,65 @@ class WorkerTest(unittest.TestCase):
         self.assertEqual(self.worker.start.call_count, 1)
         self.assertEqual(self.worker.call.call_count, 2)
 
+    def test_previews_subscribe_before_prompt_and_only_enable_the_requested_job(self):
+        self.worker.start = Mock()
+        self.worker.call = Mock(side_effect=[{'queue_running': [], 'queue_pending': []}, {'prompt_id': self.job_id}])
+        data = {'prompt_id': self.job_id, 'client_id': self.job_id, 'prompt': {}, 'agentxPreview': True}
+        with patch.object(module, 'aiohttp', object()), patch.object(module.JobPreviews, 'connect') as connect:
+            def connected(upstream):
+                self.assertEqual(self.worker.call.call_count, 1)
+                self.assertEqual(upstream, self.worker.upstream)
+                return True
+            connect.side_effect = connected
+            self.assertEqual(self.worker.submit(data), {'prompt_id': self.job_id, 'agentxPreview': True})
+            sent = self.worker.call.call_args.args[1]
+            self.assertEqual(sent['extra_data'], {'preview_method': 'latent2rgb'})
+            self.assertNotIn('agentxPreview', sent)
+            self.assertEqual(sent['client_id'], self.job_id)
+            with self.assertRaises(FileExistsError):
+                self.worker.submit(data)
+            connect.assert_called_once()
+        self.worker.close_previews()
+
+    def test_unavailable_preview_socket_still_submits_the_original_prompt_once(self):
+        self.worker.start = Mock()
+        self.worker.call = Mock(side_effect=[{'queue_running': [], 'queue_pending': []}, {'prompt_id': self.job_id}])
+        data = {'prompt_id': self.job_id, 'client_id': self.job_id, 'prompt': {}}
+        with patch.object(module, 'aiohttp', object()), patch.object(module.JobPreviews, 'connect', return_value=False):
+            self.assertEqual(self.worker.submit({**data, 'agentxPreview': True}), {'prompt_id': self.job_id})
+        self.worker.call.assert_called_with('/prompt', data, timeout=90)
+        self.assertIsNone(self.worker.previews)
+
+    def test_preview_stream_only_serves_ordered_jpegs_from_the_exact_sampler_job(self):
+        preview = module.JobPreviews(self.job_id)
+        header = module.JPEG_PREVIEW_HEADER
+        jpeg = b'\xff\xd8synthetic\xff\xd9'
+        for job_id, step in [(str(uuid.uuid4()), 1), (self.job_id, 2), (self.job_id, 2), (self.job_id, 4)]:
+            preview.event({'type': 'progress', 'data': {'prompt_id': job_id, 'node': 'sample', 'value': step, 'max': 4}})
+            preview.frame(header + b'invalid jpeg')
+            preview.frame(header + jpeg)
+        preview.close()
+        self.worker.previews = preview
+        self.worker.start = Mock()
+        server = ThreadingHTTPServer(('127.0.0.1', 0), module.create_handler(self.worker, []))
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            base = f'http://127.0.0.1:{server.server_port}/api/jobs/'
+            with urllib.request.urlopen(base + self.job_id + '/previews', timeout=3) as response:
+                self.assertEqual(response.headers['content-type'], 'application/x-ndjson')
+                frames = [json.loads(line) for line in response]
+            self.assertEqual([frame['step'] for frame in frames], [2, 4])
+            self.assertTrue(all(frame['jobId'] == self.job_id and frame['total'] == 4 for frame in frames))
+            with self.assertRaises(urllib.error.HTTPError) as unavailable:
+                urllib.request.urlopen(base + str(uuid.uuid4()) + '/previews', timeout=3)
+            self.assertEqual(unavailable.exception.code, 404)
+            self.worker.start.assert_not_called()
+        finally:
+            server.shutdown()
+            server.server_close()
+            thread.join(timeout=3)
+
     def test_terminal_proof_survives_worker_recreation_without_the_prompt(self):
         self.worker.child = Mock()
         self.worker.child.poll.return_value = None

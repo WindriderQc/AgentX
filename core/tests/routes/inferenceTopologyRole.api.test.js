@@ -53,6 +53,7 @@ jest.mock('../../src/services/hostPreferenceService', () => ({
 }));
 jest.mock('../../src/services/runtimeWorkloadAdmission', () => ({
   ...jest.requireActual('../../src/services/runtimeWorkloadAdmission'),
+  profilerReservesHost: jest.fn(async () => false),
   workloadSharesHost: jest.fn(async () => false)
 }));
 jest.mock('../../src/services/buddyEvents', () => ({ emit: jest.fn() }));

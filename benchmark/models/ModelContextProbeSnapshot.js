@@ -18,6 +18,7 @@ const CoResidentSchema = new mongoose.Schema({
 }, { _id: false });
 
 const ProbeSampleSchema = new mongoose.Schema({
+  placementOnly: { type: Boolean, default: undefined },
   requestSucceeded: Boolean,
   tokensPerSec: Number,
   promptTokens: Number,
@@ -44,6 +45,7 @@ const ProbeSampleSchema = new mongoose.Schema({
 }, { _id: false });
 
 const ProbeStepSchema = new mongoose.Schema({
+  placementOnly: { type: Boolean, default: undefined },
   numCtx: Number,
   requestSucceeded: Boolean,
   failureKind: { type: String, enum: ['transport', 'capacity', null], default: null },
@@ -97,6 +99,8 @@ const ModelContextProbeSnapshotSchema = new mongoose.Schema({
   profileDepth:           { type: String, enum: ['quick', 'standard', 'full'], default: 'standard' },
   candidateRepeats:       { type: Number, default: 2 },
   testedNumCtx:           Number,
+  searchUpperBound:       Number,
+  searchLimitSource:      { type: String, enum: ['model', 'configured', 'default'] },
   // failureKind of the nearest failing candidate above testedNumCtx. With
   // 'transport' the true ceiling is unknown and at least testedNumCtx.
   ceilingFailureKind:     { type: String, enum: ['transport', 'capacity', null], default: null },

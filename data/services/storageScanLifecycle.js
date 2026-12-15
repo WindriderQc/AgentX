@@ -28,6 +28,10 @@ async function cleanupStaleScans(db) {
         for (const scan of stopped) await activityEvents.scanFinished(db, { ...scan, last_error: scan.last_error || RESTART_REASON });
       } catch (_) { /* the log never fails the repair */ }
     }
+    // Finalization runs inside the Data process, even for remote collectors.
+    await scans.updateMany({ status: 'finalizing' }, {
+      $set: { status: 'failed', finished_at: now, last_error: 'Data restarted during scan cleanup' }
+    });
     const expired = await storageAgentService.expireStaleScans(db);
     if (expired.running + expired.queued > 0) {
       log(`[Storage] Marked ${expired.running} silent and ${expired.queued} unclaimed external scan(s) failed`);

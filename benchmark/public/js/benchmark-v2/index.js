@@ -634,7 +634,7 @@ async function _onHostChanged(host) {
 async function _renderBatchConfigForHost(host) {
     if (!$batchConfig) return;
 
-    let prompts = [], config = {}, judgeRoster = null, lastBatch = null, harnessTargets = [], harnessCatalogEnabled = false, harnessCatalogMeta = {};
+    let prompts = [], qualificationPrompts = [], promptSuites = [], config = {}, judgeRoster = null, lastBatch = null, harnessTargets = [], harnessCatalogEnabled = false, harnessCatalogMeta = {};
     try {
         const [promptsRes, configRes, rosterRes, batchesRes, targetsRes] = await Promise.all([
             fetchPrompts(),
@@ -644,6 +644,8 @@ async function _renderBatchConfigForHost(host) {
             fetchBenchmarkTargets().catch(() => null),
         ]);
         prompts = promptsRes?.data?.prompts || promptsRes?.data || [];
+        qualificationPrompts = promptsRes?.data?.qualification_prompts || [];
+        promptSuites = promptsRes?.data?.prompt_suites || [];
         const rawCfg = configRes?.data || {};
         const jc = rawCfg.judge_config || {};
         config = { ...rawCfg, judge_model: jc.model, judge_host: jc.host };
@@ -667,7 +669,7 @@ async function _renderBatchConfigForHost(host) {
             host,
             modelProfiles: _modelProfiles,
             benchmarkedModels: _benchmarkedModels,
-            prompts,
+            prompts, qualificationPrompts, promptSuites,
             config,
             judgeRoster,
             lastBatch,

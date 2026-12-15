@@ -23,8 +23,8 @@ function memoryProfileRepository() {
       return copy(doc);
     },
     async swap(expectedRevision, next, { buildId, actor, now }) {
-      if (doc.revision !== expectedRevision || doc.freeze?.buildId !== buildId) return null;
-      doc = { ...doc, previous: doc.active, active: { ...next }, freeze: null, revision: doc.revision + 1, activatedAt: now.toISOString(), activatedBy: actor };
+      if (doc.revision !== expectedRevision || doc.freeze?.buildId !== buildId || Date.parse(doc.freeze.until) <= now.getTime()) return null;
+      doc = { ...doc, previous: doc.active, active: { ...next }, freeze: null, revision: doc.revision + 1, activatedBuildId: buildId, activatedAt: now.toISOString(), activatedBy: actor };
       return copy(doc);
     }
   };

@@ -72,10 +72,12 @@ test('unsupported, malformed and incomplete historical data never replace render
 test('production history restoration carries the declared block with its original message identity and content', async () => {
   const message = { ...input(), _id: '100000000000000000000001' };
   const source = fs.readFileSync(path.join(root, 'public/js/chat/chat-history.js'), 'utf8')
-    .replace(/^import[^\n]+\n/m, '').replace(/^export \{[^\n]+\n/m, '').replace(/export /g, '');
+    .replace(/^import[^\n]+\n/gm, '').replace(/^export \{[^\n]+\n/m, '').replace(/export /g, '');
   const context = { fetch: async () => ({ ok: true, json: async () => ({ data: { _id: '100000000000000000000002', messages: [message] } }) }),
     document: { querySelectorAll: () => [], querySelector: () => null }, console };
-  vm.createContext(context); vm.runInContext(`${source}\nthis.load = loadConversation;`, context);
+  vm.createContext(context);
+  vm.runInContext(fs.readFileSync(path.join(root, 'public/js/chat/chat-selection.js'), 'utf8').replace(/export /g, ''), context);
+  vm.runInContext(`${source}\nthis.load = loadConversation;`, context);
   const appendMessage = jest.fn();
   expect(await context.load('100000000000000000000002', { stats: {} }, { chatWindow: {} },
     { appendMessage, updateConversationStats() {} }, true)).toBe(true);

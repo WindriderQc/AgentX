@@ -2,6 +2,7 @@
 
 // Household composes Core's image engine; the family agent receives no private tool.
 const images = require('../../src/services/images/imageService');
+const livePreviews = require('../../src/services/images/livePreviews');
 const { createHash } = require('node:crypto');
 const { assessSafety, childBoundaryReply } = require('./persona-prompt');
 const shownImages = require('./shown-images');
@@ -30,6 +31,7 @@ function createConversationImages({ conversations, service = images, visuals = n
   function view(operation, session) {
     const base = `/api/voice-personas/${spaceFor(session)}/sessions/${encodeURIComponent(session.sessionId)}/images/${operation.id}`;
     return { id: operation.id, state: operation.state, runtimeRestored: operation.runtimeRestored,
+      ...(operation.dimensions && { dimensions: operation.dimensions }),
       ...(operation.retention && { retention: operation.retention }),
       statusUrl: base, studioPath: `/images?operation=${operation.id}`,
       ...(operation.artifact && { artifact: { ...operation.artifact, url: base + '/image' } }) };
@@ -44,7 +46,7 @@ function createConversationImages({ conversations, service = images, visuals = n
     return Boolean(safety.deterministicEscalation || childBoundaryReply(pack, safety, description)
       || FAMILY_UNSUITABLE.test(description.normalize('NFD').replace(/[\u0300-\u036f]/g, '')));
   }
-  function contract(session, backend) {
+  function contract(session, backend, { scenes = true, familyVoice = false } = {}) {
     if (!spaceFor(session)) return '';
     const config = configuration();
     if (!config.configured) return 'Local image creation is unavailable in this conversation. Do not emit a draw block or claim to create an image.';
@@ -52,9 +54,12 @@ function createConversationImages({ conversations, service = images, visuals = n
     const edit = 'To change an available conversation picture, use its number from the supplied list: emit <show kind="image" source="draw" from="N" title="short caption">the change to make</show>. The application edits that picture itself, as the reference, after your reply. Say in one short sentence what you will change and start it; never ask for confirmation.';
     if (spaceFor(session) === 'private' && backend === 'openclaw') return (config.conversationProfile ? edit + ' Do not use local_image for such a change. ' : '') + 'When the user requests a new image, use local_image create once, then end this turn so image preparation can start. Core selects a quick conversation preset by default when available. The application displays progress and the result automatically. Never poll in this same turn or claim completion without its verified receipt.';
     if (!config.conversationProfile) return 'Local drawing is unavailable in this conversation. Do not emit a draw block or claim to create an image.';
-    return 'Only when the user asks you to create a drawing or change a picture, emit one <show kind="image" source="draw" title="short caption">a precise standalone description of the requested image</show>. This is a bounded application request, not a native tool. Preserve requested objects, counts and relations; do not insert private information. ' + edit + ' Without from, describe the whole scene; this produces a new illustration. Never say the image is ready. The application accepts at most one drawing or change per turn, after your reply. It displays progress, the result and an atelier link. Never use draw for an image search or to replay an earlier request.'
-      + (spaceFor(session) === 'family' ? ' Family drawings must be age-appropriate, non-sexual and non-graphic. Apply the family safety rules to the drawing description and to every change, as well as to speech. Offer a safe alternative or refuse an unsafe request without emitting draw. No uploads or custom generation settings are accepted here; only a picture on screen can be named, by its number.' : ' No file paths, addresses or custom generation settings are accepted in a draw block; only a picture on screen can be named, by its number.')
-      + (illustratedIn(config, spaceFor(session)) ? SCENE_CONTRACT : '');
+    if (familyVoice && spaceFor(session) === 'family' && !illustratedIn(config, 'family')) {
+      return 'For a requested new drawing, emit one <show kind="image" source="draw" title="short caption">standalone description</show>. For an edit add from="N" using the available picture number. Preserve requested details. Keep drawings and edits age-appropriate, non-sexual and non-graphic. For an unsafe request offer a safe alternative without emitting draw. Omit private data, uploads, paths and custom settings. Say only that you are preparing the request; the application submits it after your reply. Never say you are showing the drawing, that it is on screen, or that it is ready. The screen shows progress and confirms display separately.';
+    }
+    return 'Only when the user asks you to create a drawing or change a picture, emit one <show kind="image" source="draw" title="short caption">a precise standalone description of the requested image</show>. This is a bounded application request, not a native tool. Preserve requested objects, counts and relations; do not insert private information. ' + edit + ' Without from, describe the whole scene; this produces a new illustration. Never say you are showing the image, that it is on screen, or that it is ready. Say only that you are preparing the request. The application accepts at most one drawing or change per turn, after your reply. It displays progress, the result and an atelier link. Never use draw for an image search or to replay an earlier request.'
+      + (spaceFor(session) === 'family' ? ' Family drawings must be age-appropriate, non-sexual and non-graphic. Apply the family safety rules to the drawing description and to every change, as well as to speech. Offer a safe alternative or refuse an unsafe request without emitting draw. No uploads or custom generation settings are accepted here; only an available picture can be named, by its number.' : ' No file paths, addresses or custom generation settings are accepted in a draw block; only an available picture can be named, by its number.')
+      + (scenes && illustratedIn(config, spaceFor(session)) ? SCENE_CONTRACT : '');
   }
   async function contextFor(session, references = []) {
     if (!spaceFor(session)) return '';
@@ -73,7 +78,7 @@ function createConversationImages({ conversations, service = images, visuals = n
     if (spaceFor(session) !== 'family') return '';
     return require('./drawing-status').statusReply({ text, language, session, conversations, service, scope: scopeFor(session) });
   }
-  async function complete({ session, pack, backend, display, evidence, turnId, signal, onShow, member = false, references }) {
+  async function complete({ session, pack, backend, display, evidence, turnId, signal, onShow, member = false, qualified = false, references }) {
     const space = !member && spaceFor(session), native = space === 'private' && backend === 'openclaw';
     // Scene blocks are never shown, stored or replayed as cards.
     const scenes = [];
@@ -87,14 +92,16 @@ function createConversationImages({ conversations, service = images, visuals = n
     }
     let requested = false;
     for (const block of display.filter(block => block.kind === 'image' && block.source === 'draw')) {
-      const description = block.body;
+      const description = block.body; let submitting = false, stage = 'availability';
       try {
         signal.throwIfAborted();
         const config = configuration(), quick = config.conversationProfile;
         if (!space || (native && !block.from) || requested || !config.configured || !quick) throw Object.assign(new Error('Drawing unavailable in this turn.'), { statusCode: 409 });
         requested = true;
+        stage = 'suitability';
         if (space === 'family' && unsuitable(pack, description)) throw Object.assign(new Error('Choose another drawing idea.'), { statusCode: 400 });
         // A change names a picture on screen; Core reads it back as the only reference (#1026).
+        stage = 'reference';
         const edit = block.from ? await editReference(block.from, session, space, quick, references) : null;
         delete block.from;
         signal.throwIfAborted();
@@ -105,21 +112,39 @@ function createConversationImages({ conversations, service = images, visuals = n
           ...(edit && { ...edit.size, references: [edit.reference] }) };
         const options = { conversation: scopeFor(session), signal };
         // A profile that only qualifies its square preset still edits, in that preset.
+        stage = 'admission';
+        submitting = true;
         const operation = await service.accept(request, options).catch(error => {
-          if (!edit || !/Resolution not qualified/.test(error.message)) throw error;
+          if (qualified || !edit || !/Resolution not qualified/.test(error.message)) throw error;
           return service.accept({ ...request, width: quick.width, height: quick.height }, options);
         });
-        Object.assign(block, card(operation, session, block.title || 'Your drawing', description));
+        // The Family transcript already refers to this draw block's ID.
+        // The operation and its key identify the live image independently.
+        const admitted = card(operation, session, block.title || 'Your drawing', description);
+        if (space === 'family' && block.id) admitted.id = block.id;
+        Object.assign(block, admitted);
       } catch (error) {
         if (signal.aborted) return;
-        Object.assign(block, { source: 'local', status: error.statusCode ? 'failed' : 'unknown', body: error.code === 'IMAGE_REFERENCE'
-          ? 'This picture cannot be used for a change. Choose another picture, or ask for a new drawing.' : error.statusCode
+        if (space === 'family') {
+          try { logger.info('Family drawing unconfirmed', { stage, qualified, status: Number(error.statusCode) || 0 }); }
+          catch { /* observations must not affect the turn */ }
+        }
+        const knownRefusal = !submitting || error?.code === 'IMAGE_WORKER_INELIGIBLE';
+        if (qualified) {
+          // The call may have committed its action before rejecting, regardless of HTTP status.
+          Object.assign(block, { source: 'local', status: knownRefusal ? 'not_submitted' : 'unknown',
+            body: knownRefusal ? 'No drawing was submitted on this turn.' : 'The drawing admission could not be confirmed.' });
+          continue;
+        }
+        Object.assign(block, { source: 'local', status: (space === 'family' ? knownRefusal : error.statusCode) ? 'failed' : 'unknown', body: error.code === 'IMAGE_REFERENCE'
+          ? 'This picture cannot be used for a change. Choose another picture, or ask for a new drawing.' : (space === 'family' ? knownRefusal : error.statusCode)
           ? 'The drawing was not accepted. Try again when the workshop is available, or choose another idea.'
           : 'The request could not be confirmed. Check this conversation’s images before asking for another drawing.' });
       }
       onShow(block);
     }
-    const illustrated = !native && illustratedIn(configuration(), space);
+    if (qualified) return;
+    const illustrated = !native && backend !== 'hermes' && illustratedIn(configuration(), space);
     if (illustrated && !requested && scenes.length) await illustrate(scenes.at(-1), { session, space, pack, turnId, signal, onShow });
     else if (illustrated) note(session, space, turnId, requested && scenes.length ? 'drawing_requested' : 'no_scene');
   }
@@ -129,8 +154,8 @@ function createConversationImages({ conversations, service = images, visuals = n
   }
   // One attempt at most per interval and conversation. A refusal (worker busy,
   // off, or holding other models) waits for the next interval like a success.
-  async function illustrate(scene, { session, space, pack, turnId, signal, onShow }) {
-    const config = configuration(), plan = config.illustrated, log = (...args) => note(session, space, ...args);
+  async function illustrate(scene, { session, space, pack, turnId, signal, onShow, settings }) {
+    const config = configuration(), plan = settings || config.illustrated, log = (...args) => note(session, space, ...args);
     const description = String(scene.body || '').replace(/\s+/g, ' ').trim().slice(0, 400);
     const skip = !config.configured || !plan ? 'off' : !description ? 'empty' : signal.aborted ? 'aborted'
       : space === 'family' && unsuitable(pack, description) ? 'unsuitable' : '';
@@ -160,6 +185,17 @@ function createConversationImages({ conversations, service = images, visuals = n
     await Promise.race([attempt, new Promise(resolve => { timer = setTimeout(resolve, illustrationBudgetMs); timer.unref?.(); })]);
     open = false; clearTimeout(timer);
   }
+  const contextualOptions = () => service.illustrationOptions('private');
+  async function contextualScene(session, turnId, body, config, signal) {
+    if (spaceFor(session) !== 'private' || signal.aborted) return null;
+    const plan = contextualOptions(), size = plan?.sizes.get(config.size);
+    if (!size) return null;
+    let block;
+    await illustrate({ body }, { session, space: 'private', turnId, signal,
+      settings: { ...plan, ...size, intervalSeconds: config.intervalSeconds }, onShow: accepted => { block = accepted; } });
+    return block;
+  }
+  const contextualStatus = (session, id) => service.getForConversation(id, scopeFor(session));
   async function editReference(from, session, space, quick, references) {
     try {
       const list = references ?? await shownImages.recentShown({ conversations, session, operations: await service.listForConversation(scopeFor(session)) });
@@ -196,6 +232,9 @@ function createConversationImages({ conversations, service = images, visuals = n
           'Content-Disposition': `inline; filename="image-${op.id}.png"` }).send(artifact.bytes);
       }));
       if (space === 'private') {
+        router.get(base + '/:id/previews', wrap(async (req, res, session) => {
+          livePreviews.serve(await service.getForConversation(req.params.id, scopeFor(session)), res);
+        }));
         router.post(base, wrap(async (req, res, session) => {
           if (session.status !== 'active') throw Object.assign(new Error('Conversation ended.'), { statusCode: 409 });
           const quick = service.status().conversationProfile;
@@ -211,6 +250,6 @@ function createConversationImages({ conversations, service = images, visuals = n
       }
     }
   }
-  return { contract, contextFor, statusReply, complete, register };
+  return { contract, contextFor, statusReply, complete, register, contextualOptions, contextualScene, contextualStatus };
 }
 module.exports = { createConversationImages, spaceFor, scopeFor, FAMILY_UNSUITABLE };

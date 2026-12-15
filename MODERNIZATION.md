@@ -1,14 +1,17 @@
-# Modernization candidates
+# Evaluating modernization proposals
 
-No stack replacement is part of the consolidation.
+Keep the existing stack and service boundaries when correcting a defect.
+Record each idea here with its rationale, affected contract and a link to
+[the issue tracker](https://github.com/WindriderQc/AgentX/issues)
+for execution status. See [architecture](docs/ARCHITECTURE.md) for ownership.
 
-| Candidate | Reason / impact | Disposition |
-|---|---|---|
-| Dependency security updates | Prior review identified qs and xmldom findings; recheck current lockfiles and relevant advisories before a focused upgrade | Separate bounded maintenance, not an opportunistic upgrade |
-| Large retrieval scans | Corpus pagination is correct but large inventories still scan all pages | Measure before introducing another index/store |
-| Parallel requests on the hybrid `qwen35` architecture | Ollama forces one request at a time for the `qwen35`/`qwen3next` families (still in its scheduler as of 0.34.4), so the resident 27B model serves strictly sequentially and voice, reviews, agents and judges queue behind each other. A runtime that serves that model with concurrent slots (llama.cpp `llama-server` with parallel sequences, or vLLM) would let them share the host | Owner decision; evaluate on one host behind the existing Core admission, host gate and pin contracts before any change. Until then, concurrency comes from light-task offload and co-resident smaller models |
+| Question | Evidence to include |
+|---|---|
+| What needs to change? | Reproduction on the affected revision, affected callers and a measurable success criterion. For dependencies, identify the installed lockfile path and the affected use. |
+| What is the baseline? | A repeatable workload, representative data size and observed latency, throughput, memory or failure rate. Keep private measurements and host details outside the product. |
+| What must keep working? | Service APIs, stored data, admission and restoration responsibilities, model pins, existing integrations and supported profiles. |
+| How is the change reversible? | A bounded rollout, compatibility checks, a rollback trigger and a verified recovery procedure for affected state. |
 
-The known `pdf-parse` v2 fallback mismatch is a correctness defect, not a
-modernization idea. It was fixed by using `PDFParse` and
-releasing its worker; the installed-package regression passed. Keep that fix
-separate from any future parser or retrieval-stack replacement.
+Use [the heavy-work queue](docs/HEAVY_WORK_QUEUE.md) for live shared compute.
+Update the permanent guides when the implementation changes. Earlier candidate
+lists and closed defect notes remain available in Git history.

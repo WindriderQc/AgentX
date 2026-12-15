@@ -15,21 +15,54 @@ runtime configuration, accounts, histories and catalog files stay external.
 `/api/llm/v1` is one OpenAI-compatible door for any client: `models`,
 `chat/completions` and `responses`. A client sends the standard OpenAI API key
 header, `Authorization: Bearer <token>`, and the token alone says which client
-it is; a request without a known token gets 401. Every request then takes
-Hermes's path through Core: the effective model policy, the `agentx-primary`
-alias (the principal model with its host and pinned context, so a client never
-loads a second copy), admission and InferenceLog. The client id is the caller
+it is. A request without a known token gets 401. Generation requests use
+Core's effective model policy, admission and InferenceLog. Configure clients
+with `agentx-primary` to follow the principal model, host and pinned context.
+The `models` catalog also exposes `agentx-host/<key>` when the host's eligible
+pinned chat routes agree on model, URL and context. Selectors should respect
+`agentx.selectable` to avoid duplicates of the principal. For a persisted
+session, a qualified alias must still resolve to the expected model.
+
+The client id is the caller
 (`llm-gateway/<id>`) and the consumer contract (`<id>-gateway-v1`) that
 analytics group by. Gateway clients never request household priority: Nestor's
 conversations go first.
 
 Clients are declared in the secret `AGENTX_LLM_GATEWAY_CLIENTS`, a JSON object
-from client id to token, or to `{ "token", "admission" }`, for example
+from client id to token, or to an object with `token` and optional `admission`
+and `continuity` fields. For example,
 `{"codex-windows":"<random>","script":{"token":"<random>","admission":"immediate"}}`.
 Give each device or tool its own token to see its load under its own name.
 Tokens are unique and at least 16 characters. `patient` admission (the
 default) waits up to eight minutes for a busy host, like Hermes's patient
-route; `immediate` is refused at once. Invalid JSON fails startup.
+route. `immediate` is refused at once. Invalid JSON fails startup.
+
+### Interactive clients
+
+For an interactive turn on `agentx-primary`, the gateway accepts
+`x-agentx-continuity: conversation` together with `x-agentx-busy-reply: conversation`.
+This works for both `chat/completions` and `responses`. When the engine cannot
+set headers, a client registration used **only for interactive dialogue** can
+declare `"continuity": "conversation"`. Leave that field absent on tokens shared
+with automation. A partial header pair disables registration-based opt-in for
+the request. No client name grants special behavior.
+
+The [Core policy](../../../docs/OPERATIONS.md#local-conversation-continuity)
+must be configured. On an eligible request the local relay takes precedence
+over the ordinary patient wait. Missing policy keeps the strict path. A
+qualified alias, tool result, structured response or pipeline claim cannot
+opt into a conversational substitute. A dedicated client still needs its
+normal token. Its identity and consumer contract stay attached to the turn.
+
+Inspect `X-AgentX-Conversation-State` for `primary`, `backup` or `status_only`.
+The last state has zero generated tokens. Both degraded states display a
+notice. Streaming preserves the protocol's terminal event and waits for
+native release. If a stream loses its terminal proof before the response
+starts, inspect HTTP 409 and `error.executionState`. If it breaks after
+output, leave the partial turn unconfirmed and reconcile its original receipt.
+Never retry either outcome through another engine.
+
+### Gateway configuration
 
 Every OpenAI client has its own entry here. The installed ones are `hermes` (`immediate`),
 `coding-team` (`patient`, token `AGENTX_LLM_CODING_TEAM_TOKEN` in the runner
@@ -85,6 +118,12 @@ Hermes's provider fallback list is owned by Hermes. The runtime export
 (`/api/nerve-center/agent-runtime-config/export`) gives Hermes `agentx-primary`
 unless `HERMES_AUTHORITY_MODEL` names another model, so a principal switch
 never leaves Hermes on the previous model.
+
+### Ollama conversation providers
+
+OpenClaw chat and generate providers can use the same two
+[interactive headers](#interactive-clients) and Core policy. The older
+busy-reply header alone selects the separate behavior described below.
 
 When the local host is refused (benchmark, maintenance, another resident model),
 the OpenClaw protocol answers 409 so an automation records a failed run. A

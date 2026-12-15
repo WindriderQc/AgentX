@@ -174,6 +174,8 @@ def extraction_context(record, manifest):
     if contract_for(manifest) in SOURCE_SELECTION_CONTRACTS:
         result = {**(result or {}), 'primarySource': copy.deepcopy(record.get('nativeRef', {}).get('primarySource', {}))}
     if contract_for(manifest) == CURRENT_CONTRACT:
+        if manifest.get('primaryAnchorPolicy') is not None:
+            result = {**(result or {}), 'primaryAnchorPolicy': manifest['primaryAnchorPolicy']}
         result = {**(result or {}), 'selectedInputContext': copy.deepcopy(
             record.get('nativeRef', {}).get('selectedInputContext'))}
     return result

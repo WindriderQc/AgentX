@@ -1,3 +1,13 @@
+function resolveSearchBound({ minCtx, modelMax, configuredMax, defaultMax, fullGpu }) {
+  const declared = Number.isSafeInteger(modelMax) && modelMax > 0 ? modelMax : null;
+  const requested = Number(configuredMax);
+  const configured = Number.isSafeInteger(requested) && requested > 0 ? requested : null;
+  const limit = configured ?? (fullGpu && declared ? declared : defaultMax);
+  const upperBound = Math.max(minCtx, Math.min(declared ?? limit, limit));
+  const source = upperBound === declared ? 'model' : configured ? 'configured' : 'default';
+  return { upperBound, source };
+}
+
 function buildCoarseCandidates(minCtx, upperBound) {
   const floorCtx = Math.max(1, Math.floor(minCtx));
   const ceilingCtx = Math.max(floorCtx, Math.floor(upperBound));
@@ -60,4 +70,4 @@ async function refinePassingBracket(lowerPassingCtx, upperFailingCtx, minIncreme
   return bestPassingCtx;
 }
 
-module.exports = { buildCoarseCandidates, buildRefinementStages, refinePassingBracket };
+module.exports = { resolveSearchBound, buildCoarseCandidates, buildRefinementStages, refinePassingBracket };

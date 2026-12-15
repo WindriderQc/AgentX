@@ -4,14 +4,114 @@ let heavyQueueData = null;
 let heavyQueueView = 'active';
 const HEAVY_QUEUE_API = '/api/cluster/schedule/work-queue';
 
+// A registered execution is not automatically proof of current activity.
+const HEAVY_RUNTIME_API = '/api/nerve-center/runtime-coordination/active';
+let heavyQueueRuntime = null;
+let heavyQueueNativeReports = [];
+let heavyQueueReadVersion = 0;
+
+function registeredHeavyExecutions(queue) {
+  return (queue.jobs || []).filter(job => job.state === 'running' && job.presentation?.phase === 'running');
+}
+
+function matchHeavyRuntime(job, runtime, now) {
+  const operationId = job.operation?.id;
+  if (!operationId || !Array.isArray(runtime?.workloads)) return null;
+  const match = runtime.workloads.filter(row => {
+    const seen = Date.parse(row.heartbeatAt || row.acquiredAt);
+    return (row.workloadId === operationId || row.batchId === operationId)
+      && row.recoveryRequired !== true && !row.cancellation
+      && Date.parse(row.expiresAt) > now && seen <= now && now - seen <= 120000;
+  });
+  return match.length === 1 ? match[0] : null;
+}
+
+
+function nativeQueueReportCandidates(queue) {
+  return (queue.jobs || []).filter(job => ['dispatching', 'running'].includes(job.state)
+    && ['operator', 'pipeline-report'].includes(job.executor?.mode) && job.source?.type === 'coding'
+    && /^\d{4}$/.test(job.source?.taskId || '') && job.dispatchId).slice(0, 4);
+}
+
+async function readNativeQueueReport(job, now = Date.now()) {
+  const taskId = job.source.taskId;
+  const detail = await fetchJSON('/api/pipeline/tasks/' + taskId);
+  const task = detail?.task || detail;
+  if (task?.pipelineId !== taskId || task?.status !== 'in_progress' || task?.codingResult?.profile !== 'report') return null;
+  const matches = (task.codingReportAuthority?.bindings || []).filter(value => value.queueRequestId === job.id
+    && value.dispatchId === job.dispatchId && /^[a-f0-9-]{36}$/.test(value.requestId || ''));
+  if (matches.length !== 1) return null;
+  const requestId = matches[0].requestId;
+  const result = await fetchJSON('/api/runtime-bridges/coding-dispatch/status?requestId=' + encodeURIComponent(requestId));
+  const run = result?.run;
+  const heartbeatAt = Date.parse(run?.progress?.heartbeatAt);
+  const observed = Date.parse(result?.observedAt);
+  if (run?.requestId !== requestId || run?.pipelineId !== taskId || run?.phase !== 'running'
+    || run?.progress?.phase !== 'running' || !Number.isFinite(heartbeatAt) || heartbeatAt > now + 5000
+    || now - heartbeatAt > 120000 || !Number.isFinite(observed) || observed > now + 5000 || now - observed > 120000) return null;
+  return { jobId: job.id, startedAt: run.progress.startedAt, executorLabel: run.executorLabel };
+}
+
+function renderCurrentHeavyWork(queue, runtime, nativeReports, now = Date.now()) {
+  const counts = queue.summary?.counts;
+  const verified = new Map(nativeReports.map(row => [row.jobId, row]));
+  const registered = registeredHeavyExecutions(queue);
+  const rows = [...registered, ...nativeQueueReportCandidates(queue).filter(job => job.state === 'dispatching' && verified.has(job.id))];
+  const observed = Date.parse(queue.summary?.observedAt || queue.observedAt);
+  const freshQueue = Number.isFinite(observed) && observed <= now && now - observed <= 120000;
+  const declared = counts?.running;
+  const validCount = Number.isInteger(declared) && declared >= 0;
+  const rowHtml = rows.slice(0, 5).map(job => {
+    const native = freshQueue ? verified.get(job.id) : null;
+    const confirmed = native ? { hosts: native.executorLabel ? [native.executorLabel] : job.hosts }
+      : freshQueue ? matchHeavyRuntime(job, runtime, now) : null;
+    const hosts = confirmed && Array.isArray(confirmed.hosts) && confirmed.hosts.length ? confirmed.hosts : job.hosts || [];
+    const startedAt = native?.startedAt || job.startedAt;
+    const nativeStart = Date.parse(startedAt);
+    const admission = Date.parse(confirmed?.acquiredAt);
+    const dispatch = Date.parse(job.dispatchedAt);
+    const timing = Number.isFinite(nativeStart) ? 'Début enregistré : ' + formatEvidenceTime(startedAt)
+      : Number.isFinite(admission) ? 'Ressources prises : ' + formatEvidenceTime(confirmed.acquiredAt)
+      : Number.isFinite(dispatch) ? 'Départ demandé : ' + formatEvidenceTime(job.dispatchedAt)
+      : 'Heure de démarrage non confirmée';
+    const status = confirmed ? 'Activité confirmée' : 'Exécution enregistrée, activité non confirmée';
+    return '<li class="cs-next-item"><div><div class="cs-next-name">' + esc(job.title) + '</div>'
+      + '<div class="cs-next-meta"><span>' + esc((confirmed ? 'Hôtes actifs : ' : 'Hôtes prévus : ') + (queueHostLabels(hosts) || 'non précisés')) + '</span>'
+      + '<span>' + esc(timing) + '</span></div><div class="cs-queue-note">' + esc(status) + '</div></div></li>';
+  }).join('');
+  const hints = [];
+  if (!freshQueue || !validCount) hints.push('État courant non vérifié.');
+  else if (!declared && !rows.length) hints.push('Aucun travail lourd en cours confirmé.');
+  else if (registered.some(job => !verified.has(job.id)) && !Array.isArray(runtime?.workloads)) hints.push('Activité en direct indisponible; les traces d’exécution restent visibles.');
+  if (validCount && declared > registered.length) hints.push('Détails incomplets : ' + registered.length + ' sur ' + declared + ' exécutions.');
+  else if (rows.length > 5) hints.push((rows.length - 5) + ' autres exécutions dans la liste À traiter.');
+  const pendingStarts = counts?.dispatching - (freshQueue ? rows.length - registered.length : 0);
+  if (Number.isInteger(pendingStarts) && pendingStarts > 0) hints.push(pendingStarts + (pendingStarts === 1 ? ' départ' : ' départs') + ' en attente de confirmation.');
+  return '<section class="cs-heavy-current" aria-label="En cours maintenant">'
+    + '<div class="cs-queue-group">En cours maintenant</div>'
+    + (rowHtml ? '<ul class="cs-next-list">' + rowHtml + '</ul>' : '')
+    + hints.map(hint => '<p class="cs-queue-note">' + esc(hint) + '</p>').join('') + '</section>';
+}
+
 async function loadHeavyQueue() {
   const container = document.getElementById('heavyQueueList');
   if (!container) return;
+  const version = ++heavyQueueReadVersion;
   try {
-    heavyQueueData = await fetchJSON(HEAVY_QUEUE_API);
-    renderHeavyQueue(container, heavyQueueData);
+    const queue = await fetchJSON(HEAVY_QUEUE_API);
+    const official = queue?.authority === 'core.heavy-work-queue';
+    const [runtime, reports] = await Promise.all([
+      official && registeredHeavyExecutions(queue).length ? fetchJSON(HEAVY_RUNTIME_API).catch(() => null) : null,
+      official ? Promise.all(nativeQueueReportCandidates(queue).map(job => readNativeQueueReport(job).catch(() => null))) : []
+    ]);
+    if (version !== heavyQueueReadVersion) return;
+    heavyQueueData = queue;
+    heavyQueueRuntime = runtime;
+    heavyQueueNativeReports = reports.filter(Boolean);
+    renderHeavyQueue(container, queue);
   } catch (error) {
-    container.innerHTML = `<div class="cs-empty">Heavy queue unavailable: ${esc(error.message)}</div>`;
+    if (version !== heavyQueueReadVersion) return;
+    container.innerHTML = `<div class="cs-empty">File de travaux lourds indisponible : ${esc(error.message)}</div>`;
   }
 }
 
@@ -60,7 +160,7 @@ function renderCoreHeavyQueue(container, queue) {
   const size = 10;
   heavyQueuePage = Math.min(heavyQueuePage, Math.max(0, Math.ceil(jobs.length / size) - 1));
   if (typeof setRailCount === 'function') setRailCount('queue', pending.length);
-  let html = `<div class="cs-queue-head">
+  let html = renderCurrentHeavyWork(queue, heavyQueueRuntime, heavyQueueNativeReports) + `<div class="cs-queue-head">
     <div class="cs-queue-actions cs-queue-segment" role="group" aria-label="Demandes de travaux lourds">
     <button type="button" class="cs-queue-button" data-queue-action="active" aria-pressed="${heavyQueueView === 'active'}">À traiter · ${pending.length}</button>
     <button type="button" class="cs-queue-button" data-queue-action="finished" aria-pressed="${heavyQueueView === 'finished'}">Terminées · ${finished.length}</button></div>

@@ -178,6 +178,7 @@ describe('RouteDecision v1 contract', () => {
     expect(a).not.toBe(c);      // a num_ctx change is (it rebuilds the runner)
     expect(fingerprintRuntimeOptions({})).toMatch(/^[a-f0-9]{16}$/);
     expect(fingerprintRuntimeOptions(null)).toBe(fingerprintRuntimeOptions({}));
+    expect(fingerprintRuntimeOptions({ draft_num_predict: 3 })).not.toBe(fingerprintRuntimeOptions({ draft_num_predict: 4 }));
   });
 
   test('option fingerprints ignore content-bearing and non-scalar option values', () => {

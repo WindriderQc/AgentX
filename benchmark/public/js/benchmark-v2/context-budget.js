@@ -45,7 +45,7 @@ export function renderContextBudget(budget) {
 }
 
 const listeners = new WeakMap();
-export function wireContextBudget(container, prompts, readDepth, readSettings) {
+export function wireContextBudget(container, readPrompts, readDepth, readSettings) {
     listeners.get(container)?.abort();
     const controller = new AbortController();
     listeners.set(container, controller);
@@ -53,7 +53,7 @@ export function wireContextBudget(container, prompts, readDepth, readSettings) {
         const panel = container.querySelector('#bv2-context-budget');
         if (!panel) return;
         const open = panel.querySelector('details')?.open;
-        panel.innerHTML = renderContextBudget(summarizeContextBudget(prompts, readDepth(), readSettings()));
+        panel.innerHTML = renderContextBudget(summarizeContextBudget(readPrompts(), readDepth(), readSettings()));
         if (open) panel.querySelector('details').open = true;
     };
     // Defer until persistence/preset handlers have finished updating the form.

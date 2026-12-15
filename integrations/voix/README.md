@@ -1,15 +1,13 @@
 # Speech service
 
-This directory holds AgentX's local speech service (historically "VoiX") and its
+This directory holds AgentX's local speech service (VoiX) and its
 optional spoken-controls adapter. The service turns audio into text
 (faster-whisper) and text into audio (Kokoro, Windows SAPI, or an optional
 Pocket TTS cloned voice) for AgentX Core, on the instance's voice host.
 
 It owns no conversation, memory, microphone or speaker. Spoken conversation runs
 in the Household page: the browser captures and plays audio, Core owns the turn
-and its memory, and this service only transcribes and synthesizes. The earlier
-native conversation loop (its own microphone, turn engine, wake gate, clip vault
-and dashboard) is retired; see WindriderQc/AgentX#478.
+and its memory, and this service only transcribes and synthesizes.
 
 ## What it serves
 
@@ -20,13 +18,23 @@ Core reaches the service through `VOIX_BASE_URL` (and `VOIX_FALLBACK_URL`).
 | `GET /health`, `GET /api/health`, `GET /version` | Liveness, version and startup warm-up state |
 | `GET /api/voices` | Installed voices and engines; never loads a model |
 | `GET /assets/voice-audio.js` | Browser player for the streamed audio protocol |
-| `POST /v1/audio/transcriptions` | One uploaded utterance to text (`language`: `auto`, `fr`, `en`, `fr-en`) |
+| `POST /v1/audio/transcriptions` | One uploaded utterance to text (`language` accepts `auto`, `fr`, `fr-CA`, `en`, `fr-en`) |
+| `GET /v1/audio/long-transcriptions/capabilities` | Optional URL transcription support, limits and active work |
+| `POST /v1/audio/long-transcriptions` | Start a queued YouTube transcription with a stable UUID |
+| `GET /v1/audio/long-transcriptions/{job_id}`, `POST /v1/audio/long-transcriptions/{job_id}/cancel` | Read the durable attempt or request its cancellation |
 | `POST /api/stt/warm`, `POST /api/preload-stt` | Wake or load recognition ahead of an utterance |
 | `POST /api/tts`, `POST /v1/audio/speech` | Text to one audio file (`wav`, `mp3`, `flac`, `ogg`, `opus`) |
 | `POST /api/tts/stream` | Text to `voix-pcm-v1` NDJSON audio frames |
 | `GET /v1/models` | The active recognition model |
 | `GET /config`, `POST /config` | Speech choices only: engine, default language, per-language voices |
 | `POST /diagnostics/tts-smoke` | One synthesis, timed, without returning audio |
+
+For [long transcriptions](../../docs/LOCAL_TRANSCRIPTIONS.md), install
+`requirements-long.txt` and set `VOIX_LONG_TRANSCRIPTIONS_DIR` to an absolute
+private directory outside the checkout. This path holds durable receipts
+and results. Unlike an uploaded utterance, a URL job uses temporary audio
+files during download and decoding. It shares the recognition lane.
+Use Core's queue for execution and reconcile a lost response by the same ID.
 
 `/health` answers `status`, `version`, `warmup`, current `recognition` state and a constant `running: false`
 kept for callers written for the earlier service. Uploaded audio is decoded in
@@ -48,6 +56,11 @@ probability threshold. Weaker phonemes remain accepted after speech starts, and
 400 ms of padding preserves word boundaries. Recognized words are not rejected
 for naming a website. Qualify noise and short/quiet speech together before
 changing the threshold on an instance.
+
+On short uploads, both `fr-CA` and `fr_CA` select Whisper's `fr` decoder with
+the configured French initial prompt. The optional controls endpoint uses the
+same mapping for ordinary speech. The JSON response echoes the requested locale
+in `language` and reports the canonical code `fr` in `recognition.requestedLanguage`.
 
 Recognition responses optionally include `recognition` evidence: requested versus
 decoded language, whether language was requested/detected/constrained, audio and
@@ -100,6 +113,9 @@ the caller chooses another voice, the service never substitutes one
 
 ## Install and start
 
+Use the [heavy-work queue](../../docs/HEAVY_WORK_QUEUE.md) before live
+qualification or a start that loads or warms models.
+
 ### One Pocket TTS engine
 
 A Pocket-only instance uses `requirements-speech.txt` for this relay and
@@ -120,11 +136,12 @@ migration to one engine, not a fallback; a failed Pocket worker returns an error
 Existing Pocket requests still require a configured reference. Instance voice
 assignments should also be updated so agent settings name their current voices.
 
-The worker loads one model and a voice state per `<id>.wav` reference, with an
-optional `<id>.name` label. Add references and restart the worker to discover
-them. Qualify ordinary short and longer utterances in each language actually
-used before retiring an instance's useful voice assignments. Worker health declares `languages` from the loaded `--language french|english`
-model. The catalogue and synthesis admission use that evidence: a French worker
+The worker loads one model per language and prepares a voice state per
+`<id>.wav` reference for each loaded language. An optional `<id>.name`
+provides the label. Restart the worker to discover new references. Qualify
+short and long utterances in each language before changing voice assignments.
+Worker health declares `languages` from `--language french|english|both`.
+The catalogue and synthesis admission use this evidence. A French-only worker
 is not advertised or dispatched as English. A worker without language evidence
 cannot satisfy language-specific synthesis. Update the relay and worker together;
 voice quality is still qualified separately on the actual devices.
@@ -133,8 +150,7 @@ voice quality is still qualified separately on the actual devices.
 
 [CPU backup packaging](docs/backup-peer.md) uses this same speech-only service,
 Whisper CPU/int8 and Kokoro ONNX without CUDA or audio-device dependencies.
-It is an optional image, not an enabled failover or on-demand supervisor;
-instance qualification and lifecycle remain tracked in #117.
+Qualify the peer before enabling failover in Core. The instance owns its lifecycle.
 
 ### Other existing deployments
 

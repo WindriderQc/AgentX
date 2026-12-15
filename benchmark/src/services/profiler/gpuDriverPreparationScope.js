@@ -11,6 +11,7 @@ const { resolveArtifactIdentity, identitiesMatch } = require('./artifactIdentity
 const { hasQualifiedProfilerAuthority, canonicalValue } = require('./profilerAuthorityReceipt');
 const { resolveContractNumCtx } = require('../benchmark/inferenceContractSnapshot');
 const { loadHostPreference } = require('./contextProposalService');
+const { validDraftNumPredict } = require('../../../../shared/ollamaDraftOptions');
 const { normalizeModelTag } = require('../../../../shared/modelNames');
 const { buildRuntimeFingerprint, stableSerialize } = require('../../../../shared/artifactIdentity');
 const { buildLaneCapability } = require('./laneCapability');
@@ -29,6 +30,7 @@ function pinSnapshot(preference) {
     pinnedModels: preference.pinnedModels.map(pin => ({
       model: normalizeModelTag(pin.model), contextSize: pin.contextSize ?? null,
       numThread: pin.numThread ?? null, keepAlive: pin.keepAlive ?? null,
+      ...(validDraftNumPredict(pin.draftNumPredict) && { draftNumPredict: pin.draftNumPredict }),
       autoRestore: pin.autoRestore ?? null
     })).sort((a, b) => a.model.localeCompare(b.model))
   });
