@@ -103,7 +103,7 @@ class EvidenceTests(unittest.TestCase):
 
     def test_general_reader_pages_large_threads_without_loss_and_rejects_stale_cursor(self):
         body = "Large unrelated conversation. é 👋\r\n" * 50000
-        payload = {"thread": {"messages": [{"id": "message1", "body": body, "headers": {"subject": "Any sender"}},
+        payload = {"thread": {"messages": [{"id": "message1", "body": body, "internalDate": "1797255737321", "headers": {"subject": "Any sender"}},
                    {"id": "message2", "body": "Last message still visible", "headers": {}}]}}
         calls = []
         def run(command):
@@ -111,6 +111,7 @@ class EvidenceTests(unittest.TestCase):
             return payload
         archive = module.Archive(self.root, run)
         page = archive.read_source({"kind": "thread", "id": "thread01"})
+        self.assertNotIn("internalDate", page)
         digest = page["sourceHash"]
         all_text = page["body"]
         while page["nextOffset"] is not None:
@@ -130,7 +131,7 @@ class EvidenceTests(unittest.TestCase):
 
     def test_general_message_reader_uses_raw_mime_when_top_level_body_is_truncated(self):
         body = "Full source " * 2000
-        payload = {"body": "short preview", "message": {"id": "message1", "threadId": "thread01", "payload": {
+        payload = {"body": "short preview", "message": {"id": "message1", "threadId": "thread01", "internalDate": "1797255737321", "payload": {
             "mimeType": "text/plain", "body": {"data": base64.urlsafe_b64encode(body.encode()).decode()},
             "headers": [{"name": "Subject", "value": "Any sender"}]}}}
         archive = module.Archive(self.root, lambda _: payload)
@@ -138,6 +139,9 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(page["totalChars"], len(body))
         self.assertTrue(page["bodyTruncated"])
         self.assertEqual(page["threadId"], "thread01")
+        self.assertEqual(page["internalDate"], "1797255737321")
+        following = archive.read_source({"kind": "message", "id": "message1", "offset": page["nextOffset"], "sourceHash": page["sourceHash"]})
+        self.assertEqual(following["internalDate"], page["internalDate"])
 
     def test_reader_drops_invisible_padding_but_keeps_every_visible_word(self):
         padding = "\u034f\u200c " * 3000

@@ -548,6 +548,8 @@ class Archive:
                         "sourceMessageCount": len(messages), "headers": h,
                         "labels": messages[0].get("labelIds", []), "externalContent": True,
                         "originalPath": str(original_file), "textPath": str(text_file), "retrievedAt": now()}
+            if kind == "message":
+                metadata["internalDate"] = messages[0].get("internalDate")
             if not text_file.exists():
                 text_file.write_bytes(packet.encode("utf-8"))
                 text_file.chmod(0o600)
