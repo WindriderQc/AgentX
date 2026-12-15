@@ -881,14 +881,53 @@ Core records provenance and indexes the text in RAG's private owner collection
 the people registry; a souvenir or person no longer active leaves the index, and
 a document the owner forgets (`DELETE /api/secretary/recall/documents/:id`) is
 never indexed again. Nestor's private owner tool `mail_recall` searches it by
-meaning; `/mcp`, the Family surface and children never reach it. The job pauses
-for runtime coordination and resumes from its private state; the first full
-indexing uses the heavy-work queue.
+meaning. The general `/mcp` endpoint, Family surface and children cannot search
+that corpus. Mailbox collection, human review and recall indexing have separate
+progress. A successful archive sync alone does not update recall.
+
+Use [Core's work queue](../../docs/HEAVY_WORK_QUEUE.md#custom-coding-work)
+before live indexing. Keep the progress file private and use the same one
+across batches. The operator supplies the original dispatch identity and
+records release after independently verifying the outcome.
+
+#### Recent mail
+
+`recall_refresh.py` selects one bounded batch, newest first. It keeps saved
+classification decisions, labels missing messages in memory using the same
+rules and full correspondence, and verifies the preserved originals by
+SHA-256. It accepts an optional private `--important-domains` file. The
+interval includes the start and excludes the end. Both need a UTC offset.
+Use fixed bounds for the run and check its next page with the same bounds.
+Planning reads the archive and progress locally. It does not contact Gmail,
+call Core, write classifications or change delivery state.
 
 ```bash
-python3 integrations/secretary/recall_index.py --root "$GMAIL_SECRETARY_ROOT" --state "$PRIVATE_RECALL_STATE" --plan
-python3 integrations/secretary/recall_index.py --root "$GMAIL_SECRETARY_ROOT" --state "$PRIVATE_RECALL_STATE" --max-documents 50
+python3 integrations/secretary/recall_refresh.py --root "$GMAIL_SECRETARY_ROOT" \
+  --state "$PRIVATE_RECALL_STATE" --since "$START" --until "$END" --max-documents 20 --plan
 ```
+
+To apply, keep these arguments and replace `--plan` with
+`--apply "$FINGERPRINT" --queue-id "$QUEUE_ID" --dispatch-id "$DISPATCH_ID"`.
+Use the fingerprint from that preview. A busy runtime, a changed batch or a
+denied dispatch stops the attempt. The command delivers only mail documents.
+An accepted batch with `morePending` or a `partial` receipt leaves work open.
+Resolve missing originals and conflicting records separately. A refused
+forgotten document is accounted for without being restored.
+
+#### Full archive and recovery
+
+`recall_index.py` uses the saved classifications. Its `--plan` reports pending
+documents, missing classifications and source gaps. `--max-documents` limits
+pending documents after comparison to the progress file. Each attachment
+counts separately. Use `--skip-sync` to leave people and souvenirs alone.
+Exit statuses for execution are 0 for done, 2 for a requested stop and 3 for
+partial coverage. Both commands serialize updates on the same state file.
+
+A pending request, an unconfirmed receipt or a legacy unresolved batch blocks
+automatic replay. Preserve that state and the queue identity. Compare the exact
+document identities, hashes, writer state and Core/RAG evidence before deciding
+whether a write completed. A timeout cannot establish a safe retry. Never drop
+progress or a writer lock to start another attempt.
 
 ### Compound attachment preservation and reading
 
