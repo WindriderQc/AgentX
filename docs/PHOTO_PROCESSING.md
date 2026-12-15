@@ -17,6 +17,26 @@ saved AgentX analysis. Files without a verified fingerprint are marked
 unconfirmed rather than counted as unanalysed. A preview reads one selected
 file locally; it does not register an analysis, change originals or resume work.
 
+The owner summary separates two decisions before applying page filters.
+
+- **Images Media à analyser** counts distinct current SHA-256 identities
+  without a completed image proposal with a description in the configured
+  library. The summary also gives the number already analysed, redundant
+  copies, excluded files and individual files awaiting identification.
+  Invalid paths, Spotify caches, excluded hashes and matching hidden source
+  groups follow the same rules as **Images sur Media**. A stale fingerprint
+  cannot identify an image for analysis or link it to a hidden folder.
+- **Imports USB à trier** opens the review filter across visible completed
+  import cards with no approved owner review. Reviewing a card leaves its
+  analysis intact. Frame membership is independent of review.
+
+Core obtains the identity counts from Data's bounded read-only
+`GET /api/v1/storage/files/image-identities` and returns only aggregates
+to the browser through `mediaInventory`. Refreshing either view updates the
+Media count. Older Data versions and inventories over 100,000 paths retain
+the raw indexed total when available. Missing coverage or an inventory
+with only unidentified files shows a dash. No missing count implies zero.
+
 The native processing queue below only accepts verified phone imports. Media
 analysis is a separate workflow: reuse current verified content and existing
 metadata before submitting any remaining inference through the heavy-work

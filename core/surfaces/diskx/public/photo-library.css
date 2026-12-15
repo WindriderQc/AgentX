@@ -11,12 +11,17 @@ main { max-width: 1540px; padding: 28px 44px 50px; }
 .control-note strong::before { content: '●'; margin-right: 9px; color: #56733c; }
 .control-note span { color: #526347; line-height: 1.5; }
 .control-note.unknown { background: #fff4df; border-color: #dec99f; }
-.collection-summary { display: grid; grid-template-columns: repeat(4, 1fr); border-block: 1px solid var(--line); margin: 18px 0 26px; }
-.collection-summary > div { padding: 16px 22px; border-right: 1px solid var(--line); display: grid; gap: 7px; }
+.collection-summary { display: grid; grid-template-columns: repeat(4, 1fr); border-block: 1px solid var(--line); margin: 18px 0 12px; }
+.collection-summary > div { padding: 16px 22px; border-right: 1px solid var(--line); display: grid; align-content: start; gap: 7px; }
 .collection-summary > div:first-child { padding-left: 0; }
 .collection-summary > div:last-child { border: 0; }
 .collection-summary strong { font-size: clamp(1.5rem, 2.5vw, 2rem); font-weight: 550; letter-spacing: -.04em; }
-.collection-summary span { font-size: .8rem; color: var(--muted); }
+.collection-summary span, .collection-summary a { font-size: .84rem; color: var(--muted); }
+.collection-summary a { justify-self: start; color: var(--ink); text-underline-offset: 3px; }
+.collection-summary strong { font-variant-numeric: tabular-nums; }
+.inventory-notes { display: grid; gap: 4px; color: var(--muted); font-size: .85rem; line-height: 1.5; }
+.inventory-notes p { margin: 0; }
+.inventory-notes b { color: var(--ink); }
 .global-library { scroll-margin-top: 20px; }
 .collection-heading { display: flex; gap: 20px; justify-content: space-between; align-items: center; }
 .collection-heading h2 { font-size: 1.5rem; }
@@ -112,7 +117,7 @@ main { max-width: 1540px; padding: 28px 44px 50px; }
   main { padding: 20px 18px 36px; }
   .hero-note { display: none; }
   .library-hero { padding: 34px 0 26px; }
-  .collection-summary { grid-template-columns: repeat(2, 1fr); margin-bottom: 30px; }
+  .collection-summary { grid-template-columns: repeat(2, 1fr); margin-bottom: 12px; }
   .collection-summary > div { padding: 20px 12px; }
   .collection-summary > div:first-child { padding-left: 12px; }
   .collection-summary > div:nth-child(2) { border: 0; }
