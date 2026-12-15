@@ -58,20 +58,27 @@ history to stay local, the stricter option below takes precedence.
 
 With `HOUSEHOLD_PROTECTED_SOURCES_LOCAL_ONLY=true` the browser offers only
 AgentX / Ollama for new household sessions. Configure Core's inference hosts
-for local models. The server also allows **OpenCode** under this setting.
-It assumes that the server and its provider are local. The flag alone cannot
-establish where either runs. Before handling private sources, verify the
-OpenCode endpoint, its provider and model routing, or leave OpenCode unconfigured.
+for local models. Core rejects explicit Hermes, OpenClaw and OpenCode
+selections before submitting a protected turn. A local listener cannot
+establish where its native worker sends inference requests. The explicit
+input restriction above does not establish local execution either.
 
-Retained Hermes and OpenClaw sessions remain readable. A new turn in either
-returns `HOUSEHOLD_PROTECTED_SOURCES_LOCAL_ONLY`. The user can
-start a new local session. A native run with a known identity can still be
-observed or stopped. A lost Hermes dispatch without a run identity requires
+Core retains the original transcript and native identifiers. Opening another
+turn in a native session returns `HOUSEHOLD_PROTECTED_SOURCES_LOCAL_ONLY`.
+Start a new AgentX conversation to continue locally. The OpenCode model
+catalogue, Desktop history refresh and reconciliation also stay unavailable
+under this policy. A known Hermes run can still be observed or stopped.
+A lost Hermes dispatch without a run identity requires
 native reconciliation because replay would submit the original private payload.
 The native work observer and browser speech-service fallback are unavailable
 while this policy is active. The owner-memory adapters must also be installed on
 native runtimes accessed independently of Core's household sessions.
 
+A separate native worker would need verified isolation for the full lifetime
+of its persisted sessions. Qualification uses synthetic inputs and a counted
+external destination. Check provider overrides, tool results, compaction,
+fallback, retry and process restart. A refusal before dispatch checks Core’s
+admission policy alone. Keep independently operated channels separate.
 
 Nestor's personal surface can use Hermes for its native agent loop while Core
 keeps the visible conversation, selected context and receipts. The browser's

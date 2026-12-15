@@ -9,8 +9,12 @@ const { spokenReplyLanguage } = require('./persona-prompt');
 // Async only for the chore check-in, which reads the family rooms before it answers.
 async function qualifyTurnSources(session, text, { env, inputOnly, consult, isLlmX, attachmentIds, entry, kitchenTimer, ownerPages, choreCheckIn }) {
   if (protectedSourcesLocalOnly(env)) {
-    const previous = session.hermesRuntime ? 'hermes' : session.agentSessionKey ? 'openclaw' : 'agentx';
-    requireProtectedBackend(session.backend || previous, env);
+    // A missing or rewritten selector cannot detach a native journal. Preserve
+    // the original identity for reconciliation instead of replaying it locally.
+    if (session.openCodeRuntime) requireProtectedBackend('opencode', env);
+    if (session.hermesRuntime) requireProtectedBackend('hermes', env);
+    const retained = session.agentSessionKey || Object.values(session.agentSessionKeys || {}).some(Boolean);
+    requireProtectedBackend(session.backend || (retained ? 'openclaw' : 'agentx'), env);
   }
   // A personal LLMx status reply runs wholly in Core. Other scene turns must
   // still meet the configured backend's source requirements.
