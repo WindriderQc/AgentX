@@ -114,6 +114,7 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
   const fragment = () => ({ ...relaySource, completed: false,
     fragment: { observation: 'reply_parser_input', modelChars: emittedModelChars, playback: 'unverified' } });
   let emittedText = false, continuityConsidered = false;
+  let drawingSpeech;
   const emit = delta => {
     if (delta) emittedText = true;
     onDelta?.(delta);
@@ -217,10 +218,14 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
     }
     request.onExecution?.({ model: result.metadata?.model || '', backend: 'agentx', continuity: result.metadata?.conversationContinuity || null });
     const finishSoundAnswer = Boolean(streamed.trim() && receipts.some(row => row.tool === 'get_sound'));
+    if (!rounds && !relaySource && result.stream && offerTools && toolset?.names?.includes('artx_present')
+        && backend === 'agentx' && session.packId === 'kidx_nestor' && session.scopeId === 'family' && request.channel === 'voice') {
+      drawingSpeech = require('./family-picture-intent').artxSpeech(emit);
+    }
     let frames = { text: '', toolCalls: [] };
     if (result.stream && result.conversationNotice) { streamed += result.conversationNotice + '\n\n'; onDelta?.(result.conversationNotice + '\n\n'); }
     try {
-      if (result.stream) frames = await readReplyFrames(result.stream, finishSoundAnswer ? () => {} : emit, signal);
+      if (result.stream) frames = await readReplyFrames(result.stream, finishSoundAnswer ? () => {} : drawingSpeech?.push || emit, signal);
     } finally {
       if (result.stream) {
         if (!result.completion?.then) throw new Error('Core does not expose verified stream completion. Update the paired Product release.');
@@ -233,6 +238,7 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
     }
     const message = result.body?.message;
     const text = frames.text || message?.content || result.body?.response || result.body?.choices?.[0]?.message?.content || '';
+    toolCalls = result.stream ? frames.toolCalls : (Array.isArray(message?.tool_calls) ? message.tool_calls : []);
     if (finishSoundAnswer) {
       // A model can explain before its tool call and repeat that explanation
       // after it. Preserve what the listener already received exactly once.
@@ -240,8 +246,7 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
         : text.startsWith(streamed) ? text.slice(streamed.length) : '\n\n' + text;
       streamed += extra;
       if (emittedText && extra) emit(extra);
-    } else streamed += text;
-    toolCalls = result.stream ? frames.toolCalls : (Array.isArray(message?.tool_calls) ? message.tool_calls : []);
+    } else streamed += drawingSpeech && !signal?.aborted ? drawingSpeech.finish(text, offerTools ? toolCalls : []) : text;
     if (!toolsOffered || !toolset || !toolCalls.length || signal?.aborted || rounds >= toolset.maxRounds) break;
     rounds += 1;
     const calls = toolCalls.slice(0, toolset.maxCallsPerRound);
