@@ -32,6 +32,14 @@ export function _buildAdvancedSettings() {
     const summary = `Judge: ${summaryExtra} | Exec: ${s.response_max_tokens} tok max, ${contractSummary} | Timeouts: ${_fmtMs(s.per_test_timeout_ms)}/test, ${_fmtMs(s.warmup_timeout_cold)} warmup`;
 
     return `
+    <label class="bf-reasoning-budget">
+      <input type="checkbox" id="bv2-reasoning-budget" autocomplete="off" aria-describedby="bv2-reasoning-note">
+      <span>
+        <strong>Use extended reasoning budget</strong>
+        <span>All selected levels · 32,000 output tokens · 65,536 context</span>
+        <small id="bv2-reasoning-note" role="status"></small>
+      </span>
+    </label>
     <details class="bf-advanced" id="bv2-advanced-details">
       <summary class="bf-advanced-summary">
         Advanced Settings
@@ -307,7 +315,63 @@ export function _buildAdvancedSettings() {
     </details>`;
 }
 
+// Keep the override on this form only. Other edits continue to save the
+// user's custom settings, so a different model or a page reload starts clean.
+const reasoningOverrides = new WeakMap();
+
+export function clearReasoningBudget(container, keepMode = false) {
+    const toggle = container.querySelector('#bv2-reasoning-budget');
+    const previous = reasoningOverrides.get(toggle);
+    if (!previous) return;
+    reasoningOverrides.delete(toggle);
+    toggle.checked = false;
+    if (!keepMode) container.querySelector('#bv2-think').value = previous.mode;
+    for (const [field, value] of previous.fields) {
+        field.value = value;
+        field.readOnly = false;
+    }
+    _updateAdvancedSummary(container, _readAdvancedSettings(container));
+}
+
+function wireReasoningBudget(container) {
+    const toggle = container.querySelector('#bv2-reasoning-budget');
+    const note = container.querySelector('#bv2-reasoning-note');
+    const mode = container.querySelector('#bv2-think');
+    const output = container.querySelector('#bv2-adv-response_max_tokens');
+    const context = container.querySelector('#bv2-adv-force_num_ctx');
+    const form = container.querySelector('#bv2-batch-form');
+
+    const checkTargets = () => {
+        const external = Boolean(form.querySelector('.bv2-model-cb[data-execution-kind="harness"]:checked')
+            || form.querySelector('input[name="bv2-cloud-judge"]:checked')?.value);
+        if (external) clearReasoningBudget(container);
+        toggle.disabled = external;
+        note.textContent = external ? 'Choose local models and a local judge to use this budget.'
+            : 'Turns reasoning on for this run only. Requires verified context and may take longer.';
+    };
+    toggle.addEventListener('change', () => {
+        if (!toggle.checked || toggle.disabled) {
+            clearReasoningBudget(container);
+            return;
+        }
+        reasoningOverrides.set(toggle, {
+            mode: mode.value, fields: [[output, output.value], [context, context.value]]
+        });
+        mode.value = 'true';
+        output.value = '32000';
+        context.value = '65536';
+        output.readOnly = context.readOnly = true;
+        _updateAdvancedSummary(container, _readAdvancedSettings(container));
+    });
+    mode.addEventListener('change', () => clearReasoningBudget(container, true));
+    form.addEventListener('change', checkTargets);
+    form.addEventListener('config-changed', checkTargets);
+    checkTargets();
+}
+
 export function _wireAdvancedSettings(container) {
+    wireReasoningBudget(container);
+    const details = container.querySelector('#bv2-advanced-details');
     // Persist on change — number inputs and select
     const persist = (el) => {
         const key = el.dataset.advKey;
@@ -322,15 +386,15 @@ export function _wireAdvancedSettings(container) {
         } else {
             const v = parseFloat(el.value);
             if (!Number.isNaN(v)) current[key] = v;
-            else if (key === 'num_ctx') current[key] = null;
+            else if (key === 'num_ctx' || key === 'force_num_ctx') current[key] = null;
         }
         save(SK_ADVANCED, JSON.stringify(current));
-        _updateAdvancedSummary(container, current);
+        _updateAdvancedSummary(container, _readAdvancedSettings(container));
     };
-    container.addEventListener('change', e => {
+    details.addEventListener('change', e => {
         if (e.target.dataset.advKey) persist(e.target);
     });
-    container.addEventListener('input', e => {
+    details.addEventListener('input', e => {
         // Textarea/string inputs don't fire change reliably until blur
         if (e.target.dataset.advKey && (e.target.tagName === 'TEXTAREA' || e.target.dataset.advType === 'string')) {
             persist(e.target);
@@ -338,9 +402,10 @@ export function _wireAdvancedSettings(container) {
     });
 
     // Reset buttons
-    container.addEventListener('click', e => {
+    details.addEventListener('click', e => {
         const btn = e.target.closest('[data-adv-reset]');
         if (!btn) return;
+        clearReasoningBudget(container);
         const group = btn.dataset.advReset;
         const current = _loadAdvancedSettings();
         if (group === 'judge') {

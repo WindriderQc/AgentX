@@ -35,6 +35,7 @@ const { getLeaderboardPerformanceSummary, scorerVersionsByEntry, entryKey } = re
 const { voiceByEntry, voiceKey } = require('./leaderboardVoice');
 const { groupLeaderboard } = require('./leaderboardGrouping');
 const { annotatePairedRanking } = require('./pairedRanking');
+const { qualityRankingMatch } = require('./leaderboardBudget');
 const { annotateJsonDiagnostics } = require('./jsonDiagnostics');
 const { annotateCatalogProgress } = require('./catalogProgress');
 const { assessLeaderboardRows } = require('./judgeQualification');
@@ -189,15 +190,17 @@ class BenchmarkService {
         const { scoreMatch, summaryMatch, selectedQualityCohortFingerprint, promptScope, nonComparableRows } =
             await leaderboardScope(leaderboardMatch, allSeries, scoreField);
         const groupOptions = { groupByCohort: allSeries };
+        const qualityRanking = axis === 'quality' ? qualityRankingMatch(scoreMatch) : null;
+        const rankingMatch = qualityRanking || scoreMatch;
         const [categoryMap, performanceSummary, scorerVersionsByRow, voiceRows, availabilitySnapshot, entryStats, promptSets] =
             await Promise.all([
-                getCategoryScoresByModel(scoreMatch, { scoreField, ...groupOptions }),
+                getCategoryScoresByModel(scoreMatch, { scoreField, qualityRanking, ...groupOptions }),
                 getLeaderboardPerformanceSummary(summaryMatch, { scoreField }),
                 scorerVersionsByEntry(scoreMatch, groupOptions),
                 voiceByEntry().catch(() => new Map()),
                 getCurrentHostModelSnapshot(),
-                getLeaderboardEntryStats(scoreMatch, groupOptions),
-                promptScope.pinned ? promptSetsByEntry(scoreMatch, groupOptions) : null
+                getLeaderboardEntryStats(rankingMatch, groupOptions),
+                promptScope.pinned ? promptSetsByEntry(rankingMatch, groupOptions) : null
             ]);
         const challengeFilterApplied = challengeScope !== 'all';
         const generalistScores = await calculateAllGeneralistScores(scoreMatch, {
@@ -212,6 +215,9 @@ class BenchmarkService {
             const [model, host, cohort] = key.split('@@');
             const catScores = categoryMap.get(key) || {};
             const totalTests = Object.values(catScores).reduce((sum, c) => sum + (c.count || 0), 0);
+            const budgetFailures = Object.values(catScores).reduce((sum, c) => sum + (c.budgetFailures || 0), 0);
+            // A campaign with no graded evidence stays in observations.
+            if (budgetFailures && budgetFailures === totalTests) continue;
             const stats = entryStats.get(key) || {};
             const harnessEvidence = stats.harnessEvidence || { rankable: true, reason: null };
             const categoryView = buildCategoryEvidenceView(
@@ -254,6 +260,8 @@ class BenchmarkService {
                 coverage: data.coverage,
                 testedCategories: data.testedCategories,
                 totalTests,
+                budgetFailures,
+                executionBudget: stats.executionBudget || null,
                 confidenceMargin: data.confidenceMargin ?? null,
                 confidenceMethod: data.confidenceMethod || null,
                 confidenceSampleSize: data.confidenceSampleSize || 0,
@@ -393,7 +401,7 @@ class BenchmarkService {
         if (allSeries) {
             const reasoningMode = options.reasoningMode || 'all';
             const series = groupSeries(leaderboard, promptSets, promptScope, reasoningMode);
-            await annotatePairedRanking(series, scoreMatch, categoryWeights, {
+            await annotatePairedRanking(series, rankingMatch, categoryWeights, {
                 scoreField, difficultyPenaltyEnabled: challengeScope !== 'foundation'
             });
             return { ...metadata, reasoningMode, series };

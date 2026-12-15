@@ -6,6 +6,10 @@ export function evidenceHtml(entry, { compact = false, generalist = true } = {})
     const json = entry.jsonDiagnostics;
     const pair = generalist && entry.pairedComparison;
     const items = [];
+    if (entry.budgetFailures > 0) {
+        items.push(`<span><strong>${esc(entry.budgetFailures)} × 0</strong> · Output limit reached without a final answer.
+            <small>Counts toward quality. Coverage and speed use graded answers only.</small></span>`);
+    }
     if (json?.total > 0) {
         const note = 'Scored attempts with JSON references in this view, including repeats. Content can be correct inside Markdown. Raw format requires standalone JSON and the requested layout or keys when specified.';
         items.push(`<span title="${note}">JSON content <b>${esc(json.contentCorrect)}/${esc(json.total)}</b> · Raw JSON format <b>${esc(json.formatCompliant)}/${esc(json.total)}</b></span>`);

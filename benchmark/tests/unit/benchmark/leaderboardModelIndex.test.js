@@ -167,3 +167,41 @@ test('an active single-mode filter never creates a misleading empty column or a 
     expect(target.innerHTML).toContain('Not tested');
     expect(target.innerHTML).not.toContain('0.00');
 });
+
+test('a short retest stays separate from the broader ranked or diagnostic series, including in CSV', () => {
+    const text = loadLeaderboardTextModules();
+    const { renderTestedModels: render } = loadBrowserModule('leaderboard-v2/tested-models.js', 'renderTestedModels', {
+        ...text, ...loadBrowserModule('leaderboard-v2/paired-evidence.js', 'evidenceHtml', text)
+    });
+    const series = [
+        { key: 'broad', reasoningMode: 'on', groups: [
+            group('A', 'local', 8, '2026-10-20', { budgetFailures: 2, promptCoverage: { covered: 10 },
+                executionBudget: { output: 2048, context: 8192 } }),
+            group('B', 'local', null, '2026-10-20', { attempts: { attempts: 10, evaluated: 8 } })
+        ] },
+        { key: 'retest', reasoningMode: 'on', groups: [
+            group('A', 'local', 7, '2026-10-25', { promptCoverage: { covered: 2 },
+                cohortScore: { mean10: 10 }, executionBudget: { output: 4096, context: 16384 } }),
+            group('B', 'local', null, '2026-10-25', { attempts: { attempts: 2, evaluated: 1 } })
+        ] }
+    ];
+    for (const order of [series, [...series].reverse()]) {
+        const rows = comparisonRows(order);
+        expect(rows.map(r => r.time)).toEqual([Date.parse('2026-10-25'), Date.parse('2026-10-25')]);
+        const exported = modelExportRows(rows);
+        expect(exported.map(g => g.headline.latestTimestamp)).toEqual(['2026-10-20', '2026-10-20']);
+        const [headers, first] = text.buildCsvFromGroups(exported).split('\n').map(line => line.split(','));
+        expect(first[headers.indexOf('budgetFailures')]).toBe('2');
+        expect(first[headers.indexOf('outputTokenLimit')]).toBe('2048');
+        expect(first[headers.indexOf('contextWindow')]).toBe('8192');
+        const target = {};
+        render(target, order);
+        expect(target.innerHTML).toContain('<strong>8.00</strong>');
+        expect(target.innerHTML).toContain('2 × 0 · Output limit');
+        expect(target.innerHTML).toContain('8/10 graded');
+        expect(target.innerHTML).toContain('2,048 output limit · 8,192 context');
+        expect(target.innerHTML).toContain('4,096 output limit · 16,384 context · Mean grade 10.00/10');
+        expect(target.innerHTML).toContain('1/2 graded');
+        expect(target.innerHTML.match(/data-open-series="retest">Newer test/g)).toHaveLength(2);
+    }
+});

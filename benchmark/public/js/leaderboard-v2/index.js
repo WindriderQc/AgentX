@@ -173,7 +173,7 @@ function restoreShell(main, hosts = [], { series, selectedSeries, models, select
         ${selectedSeries && seriesView ? '<button class="lb-button lb-all-link" type="button" data-lb-all>← All series</button>' : ''}
         ${comparing ? `<div class="lb-note">
             <span class="lb-note-text">${provisional ? '<span class="lb-provisional" title="Open a row for calibration and judge details">Provisional</span>' : ''}
-            Latest scores / 10 · Test conditions may differ</span>
+            Widest coverage · Scores / 10 · Test conditions may differ</span>
             <select class="lb-compact-sort" data-lb-mobile-sort aria-label="Sort models"></select>
             <span data-lb-count aria-live="polite"></span>
         </div><div id="tested-models"></div>` : ''}

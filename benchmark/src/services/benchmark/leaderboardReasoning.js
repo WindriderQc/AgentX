@@ -3,6 +3,7 @@
 const BenchmarkResult = require('../../../models/BenchmarkResult');
 const { GENERALIST_AGGREGATION_OPTIONS } = require('./generalistScoreConstants');
 const { attemptScope, entryGroupId, entryKey } = require('./leaderboardPerformance');
+const { budgetFailureExpression } = require('./leaderboardBudget');
 
 // Use the resolved request setting. The presence of a hidden trace is not
 // proof of which setting was requested. 'native' never sent a think option
@@ -39,11 +40,13 @@ async function reasoningByEntry(base, stalePrompt) {
                 mode: '$execution_settings.think_mode',
                 think: '$execution_settings.think',
                 harness: { $eq: ['$execution_target.executionKind', 'harness'] },
-                answered: { $and: [
+                // A charged failure is evidence of the mode used, including
+                // when all successful answers in an adaptive series were off.
+                measured: { $or: [budgetFailureExpression(), { $and: [
                     { $eq: ['$success', true] },
                     { $ne: ['$infra_error', true] },
                     { $ne: ['$excluded_from_leaderboard', true] }
-                ] }
+                ] }] }
             } }
         } }
     ], GENERALIST_AGGREGATION_OPTIONS);
@@ -51,10 +54,10 @@ async function reasoningByEntry(base, stalePrompt) {
     for (const { _id, settings } of rows) {
         // A failure before inference may have no settings. Do not let such a
         // failure obscure the mode of a successful retry.
-        const answered = settings.filter(sample => sample.answered);
+        const measured = settings.filter(sample => sample.measured);
         const entries = _id.stalePrompt ? modes.historical : modes.current;
         entries.set(entryKey(_id.model, _id.host, _id.cohort),
-            classifyReasoning(answered.length ? answered : settings));
+            classifyReasoning(measured.length ? measured : settings));
     }
     return modes;
 }

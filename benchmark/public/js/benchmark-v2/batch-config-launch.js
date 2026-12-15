@@ -255,6 +255,15 @@ async function _launchBatch(container, host, onLaunch) {
         return;
     }
     const advSettings = _readAdvancedSettings(container);
+    const think = container.querySelector('#bv2-think')?.value || 'best_qualified';
+    const preset = container.querySelector('#bv2-reasoning-budget');
+    const usePreset = preset?.checked;
+    if (usePreset && (cloudModelCbs.length || cloudJudgeTarget || think !== 'true')) {
+        const message = 'Choose local models and a local judge, or turn off the reasoning budget preset.';
+        showErr(message);
+        _publishLaunchStatus(container, 'blocked', 'Launch blocked', message);
+        return;
+    }
 
     // 5. Preflight — surface errors and warnings before launch
     if (btn) { btn.disabled = true; btn.textContent = '\u27F3 Preflight\u2026'; }
@@ -293,7 +302,7 @@ async function _launchBatch(container, host, onLaunch) {
                 include_length_hint: !!advSettings.include_length_hint,
                 length_hint_template: advSettings.length_hint_template,
                 custom_hint: advSettings.custom_hint,
-                think: container.querySelector('#bv2-think')?.value || 'best_qualified'
+                think
             }
         });
         preflightResult = pfRes?.data || pfRes;
@@ -331,7 +340,14 @@ async function _launchBatch(container, host, onLaunch) {
     }
 
     // 6. Build payload — merge advanced settings into judge_config and execution_config
-    const think = container.querySelector('#bv2-think')?.value || 'best_qualified';
+    // A changed preset needs its own context verification before any launch.
+    if (container.querySelector('#bv2-reasoning-budget') !== preset || preset?.checked !== usePreset
+        || (container.querySelector('#bv2-think')?.value || 'best_qualified') !== think) {
+        const message = 'Reasoning settings changed during preflight. Review them and launch again.';
+        showErr(message);
+        _publishLaunchStatus(container, 'blocked', 'Launch blocked', message);
+        return;
+    }
     const selectedPromptCount = suite ? suite.count : LEVELS.reduce((sum, level) => sum + _estimateCount(level, depthConfig[level] || 'off'), 0);
     const repeats = Math.max(1, Math.min(5, Number(advSettings.exec_repeats) || 1));
     const paidCandidateTargets = targets.filter((target) => target?.tier === 'paid_cloud');

@@ -274,3 +274,102 @@ test('retired prompt answers retain their own mode without changing the current 
     reasoningMode: 'off', totalTests: 2, promptContentStale: true, generalistScore: null
   } }] }]);
 });
+
+function exhausted(overrides = {}) {
+  const { EXECUTION_REVIEW_REASONS: reasons } = require('../../src/services/benchmark/executionReview');
+  return row({
+    response: '', tokens: 2048, quality_score: null, composite_score: null, scorer_version: null,
+    needs_review: true, excluded_from_leaderboard: true, scoring_method: 'response_contract_failed',
+    review_reason: [reasons.thinkingOnly, reasons.thinkingBudgetExhausted].join('; '),
+    execution_target: { executionKind: 'ollama', tier: 'local' },
+    execution_settings: { num_ctx: 8192, num_predict: 2048, think: true, think_mode: 'explicit_thinking', rankable_mode: true },
+    truncation: { thinking_only_response: true, thinking_present: true, thinking_budget_exhausted: true,
+      response_tokens: 2048, response_limit: 2048, done_reason: 'length', response_truncated: true,
+      hidden_response_cap: false, visible_response_budget: true, input_truncated: false, visible_response_chars: 0 },
+    ...overrides
+  });
+}
+
+test('a proven empty budget exhaustion costs zero on quality without creating a grade or erasing a completion gap', async () => {
+  const prompt = await BenchmarkPrompt.create({ name: 'other', category: 'math', level: 1,
+    prompt: 'What is 3 + 2?', expected_answer: '5' });
+  const missing = { prompt_name: prompt.name, prompt_fingerprint: buildPromptFingerprint(prompt.toObject()) };
+  const mode = { execution_settings: exhausted().execution_settings };
+  await BenchmarkResult.collection.insertMany([
+    row(mode), exhausted(missing), row({ ...mode, model: 'competitor', quality_score: 6 }),
+    exhausted({ ...missing, model: 'only-failures' }),
+  ]);
+  for (const series of ['all', undefined]) {
+    const result = await service.getGeneralistLeaderboard({ axis: 'quality', series });
+    const groups = series ? result.series.flatMap(s => s.groups) : result.groups;
+    const entry = groups.find(g => g.model === 'model-a');
+    expect(entry.headline).toMatchObject({
+      budgetFailures: 1, totalTests: 2, weightedSum: 40, promptCoverage: { covered: 2 },
+      executionBudget: { output: 2048, context: 8192 },
+      catalogProgress: { covered: 1, total: 2, missing: 1 }, attempts: { attempts: 2, evaluated: 1 },
+      performance: { rows: 1 }, scorerVersions: { '2.21.0': 1 }
+    });
+    expect(entry.rank).toBe(2);
+    if (series) expect(groups.find(g => g.model === 'only-failures')).toMatchObject({
+      comparable: false, headline: { executionBudget: { output: 2048, context: 8192 } }
+    });
+  }
+  const { series } = await service.getGeneralistLeaderboard({ axis: 'composite', includeCloud: false, series: 'all' });
+  expect(series.flatMap(s => s.groups).find(g => g.model === 'model-a').headline)
+    .toMatchObject({ totalTests: 1, budgetFailures: 0, weightedSum: 80 });
+  expect(await BenchmarkResult.countDocuments({ excluded_from_leaderboard: true, quality_score: null })).toBe(2);
+});
+
+test('the penalty cannot admit diagnostics, infrastructure errors, other exclusions or incomplete cap evidence', async () => {
+  const { truncation, execution_settings, review_reason } = exhausted();
+  const exclusions = [
+    { success: false }, { infra_error: true }, { quality_score: 7 }, { response: 'still visible' },
+    { prompt_fingerprint: 'retired' }, { tokens: 2000 }, { scoring_method: 'authority_invalidated' },
+    { review_reason: review_reason + '; separate exclusion' }, { execution_target: { executionKind: 'harness' } },
+    { execution_settings: { ...execution_settings, rankable_mode: false } },
+    { execution_settings: { ...execution_settings, num_predict: 4096 } },
+    ...[{ input_truncated: true }, { hidden_response_cap: true }, { done_reason: 'stop' },
+      { response_tokens: 100 }, { thinking_only_response: false }, { visible_response_budget: false }]
+      .map(change => ({ truncation: { ...truncation, ...change } }))
+  ];
+  await BenchmarkResult.collection.insertMany([row(), ...exclusions.map(exhausted)]);
+  const result = await service.getGeneralistLeaderboard({ axis: 'quality', series: 'all' });
+  expect(result.series.flatMap(s => s.groups).find(g => g.comparable).headline)
+    .toMatchObject({ weightedSum: 80, totalTests: 1, budgetFailures: 0 });
+});
+
+test('a charged thinking failure keeps an adaptive protocol mixed across level filters', async () => {
+  const mode = { execution_settings: { think: false, think_mode: 'best_qualified' } };
+  const advanced = await BenchmarkPrompt.create({ name: 'advanced', category: 'math', level: 5,
+    prompt: 'What is 27 squared?', expected_answer: '729' });
+  await BenchmarkResult.collection.insertMany([
+    row(mode), exhausted({ prompt_name: advanced.name, prompt_level: 5,
+      prompt_fingerprint: buildPromptFingerprint(advanced.toObject()),
+      execution_settings: { ...exhausted().execution_settings, think_mode: 'best_qualified' } })
+  ]);
+  for (const challengeScope of ['all', 'foundation']) {
+    const { series } = await service.getGeneralistLeaderboard({ axis: 'quality', challengeScope, series: 'all' });
+    expect(series).toHaveLength(1);
+    expect(series[0].reasoningMode).toBe('mixed');
+    expect(series[0].groups[0].headline.budgetFailures).toBe(challengeScope === 'all' ? 1 : 0);
+  }
+});
+
+test('paired quality comparisons and uncertainty use the same failed attempts as the score', async () => {
+  const prompts = await BenchmarkPrompt.insertMany(Array.from({ length: 32 }, (_, i) => ({
+    name: 'question-' + i, category: 'math', level: 1, prompt: 'Double ' + i, expected_answer: String(i * 2)
+  })));
+  const mode = { execution_settings: exhausted().execution_settings };
+  const values = prompts.flatMap((p, i) => {
+    const question = { prompt_name: p.name, prompt_fingerprint: buildPromptFingerprint(p.toObject()) };
+    return [i ? row({ ...mode, ...question }) : exhausted(question), row({ ...mode, ...question, model: 'second' })];
+  });
+  await BenchmarkResult.collection.insertMany(values);
+  const result = await service.getGeneralistLeaderboard({ axis: 'quality', series: 'all' });
+  const [leader, peer] = result.series[0].groups;
+  expect(leader.headline.budgetFailures).toBe(0);
+  expect(peer.headline).toMatchObject({
+    budgetFailures: 1, totalTests: 32, weightedSum: 77.5,
+    confidenceSampleSize: 32, pairedComparison: { prompts: 32, losses: 1, wins: 0, sameSeries: true }
+  });
+});

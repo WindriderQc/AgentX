@@ -82,13 +82,15 @@ function rowValues(entry, group, kind) {
 }
 
 const diagnosticColumns = ['jsonAttempts', 'jsonContentCorrect', 'jsonRawFormat', 'pairedReference',
-    'pairedReferenceHost', 'pairedSeries', 'pairedPrompts', 'gap', 'gap95Low', 'gap95High', 'unresolved'];
+    'pairedReferenceHost', 'pairedSeries', 'pairedPrompts', 'gap', 'gap95Low', 'gap95High', 'unresolved',
+    'budgetFailures', 'outputTokenLimit', 'contextWindow'];
 
 function diagnosticValues(row) {
     const json = row.jsonDiagnostics;
     const pair = row.pairedComparison;
     return [json?.total, json?.contentCorrect, json?.formatCompliant, pair?.reference?.model, pair?.reference?.host,
-        pair?.reference?.cohort, pair?.prompts, pair?.gap, pair?.low, pair?.high, pair?.unresolved].map(v => v ?? '');
+        pair?.reference?.cohort, pair?.prompts, pair?.gap, pair?.low, pair?.high, pair?.unresolved,
+        row.budgetFailures, row.executionBudget?.output, row.executionBudget?.context].map(v => v ?? '');
 }
 
 /** One line per headline and per history row, in display order. */
