@@ -4,9 +4,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { loadExcludedGalleryContent } = require('./photoLibrarySourceExclusions');
 const { groupPatterns } = require('./photoFolderVisibility');
-const { validRoot } = require('./photoMediaInventory');
+const { validRoot, spotify } = require('../../../../shared/photoMediaIndex');
 const pictureExt = /\.(?:jpe?g|png|webp|gif|avif|heic|heif|tiff?)$/i;
-const spotify = /(?:^|\/)(?:spotifycache|com\.spotify\.music)(?:\/|$)/i;
 const validRelative = value => typeof value === 'string' && value.length <= 2048 && !/[\x00-\x1f\\]/.test(value)
   && path.posix.normalize(value) === value && !value.startsWith('/') && !value.startsWith('../')
   && pictureExt.test(value) && !spotify.test(value);

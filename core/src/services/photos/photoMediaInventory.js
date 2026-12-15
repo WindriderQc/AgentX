@@ -1,12 +1,8 @@
 'use strict';
-const path = require('node:path').posix;
 const { fetchData } = require('../dataServiceClient');
-const extensions = 'jpg,jpeg,png,heic,heif,webp,gif,tif,tiff,avif,bmp,dng,cr2,nef,arw';
+const { validRoot, extensions } = require('../../../../shared/photoMediaIndex');
 
-function validRoot(root) {
-  return typeof root === 'string' && root !== '/' && path.isAbsolute(root) &&
-    root === path.normalize(root) && !root.endsWith('/') && !/[\x00-\x1f\\]/.test(root);
-}
+// A previous Data release can supply the raw inventory, but no analysis count.
 async function readPhotoMediaInventory(root, read = fetchData) {
   if (!validRoot(root)) return {state:'unconfigured'};
   try {
@@ -16,4 +12,5 @@ async function readPhotoMediaInventory(root, read = fetchData) {
     return response?.ok && Number.isSafeInteger(total) && total >= 0 ? {state:'indexed',total} : {state:'unavailable'};
   } catch { return {state:'unavailable'}; }
 }
+
 module.exports = { readPhotoMediaInventory, validRoot, extensions };
