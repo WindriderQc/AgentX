@@ -76,6 +76,7 @@ async function prepareBite(cell, settings, deps = {}) {
   } else {
     const judge = await (deps.resolveJudge || require('../benchmark/judgeReadiness').resolveReadyJudgeTarget)({});
     if (!judge.ready) throw Object.assign(new Error(judge.error || 'No ready judge'), { code: 'JUDGE_NOT_READY' });
+    if (deps.hostBusy?.(judge.target.host)) return null;
     manifest.hosts = [...new Set([cell.hostUrl, judge.target.host])];
     manifest.executor = { mode: 'coverage', requestId: id };
     const judgeConfig = await (deps.freezeJudgeConfig || require('../benchmark/judgeExecutionContract').freezeJudgeConfig)({

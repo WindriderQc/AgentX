@@ -36,19 +36,24 @@ Without an entry:
 | any other agent, such as `main` or a family agent | no tool |
 
 Preparing and starting a batch are never a default. Give an agent only what its
-mission needs, for example a measurement operator:
+mission needs. The example below shows a measurement operator.
+
+Merge the relevant entries into the existing configuration. Preserve other
+plugins, paths and settings.
 
 ```json
-"plugins": {
-  "load": { "paths": ["<checkout>/integrations/openclaw/agentx-maintenance"] },
-  "entries": {
-    "agentx-maintenance": {
-      "enabled": true,
-      "config": {
-        "actionCommand": "/path/to/instance/agentx-action",
-        "agentIds": ["leadx"],
-        "agentActions": {
-          "leadx": ["status", "benchmark-batch-prepare", "benchmark-batch-start", "benchmark-batch-status"]
+{
+  "plugins": {
+    "load": { "paths": ["<checkout>/integrations/openclaw/agentx-maintenance"] },
+    "entries": {
+      "agentx-maintenance": {
+        "enabled": true,
+        "config": {
+          "actionCommand": "/path/to/instance/agentx-action",
+          "agentIds": ["leadx"],
+          "agentActions": {
+            "leadx": ["status", "benchmark-batch-prepare", "benchmark-batch-start", "benchmark-batch-status"]
+          }
         }
       }
     }

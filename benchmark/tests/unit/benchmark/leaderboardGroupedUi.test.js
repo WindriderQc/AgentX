@@ -164,6 +164,17 @@ describe('podium gate', () => {
 });
 
 describe('grouped board rendering', () => {
+    test.each([['self_judged', 'Self-judged score'], ['judge_same_family', 'Same-family judge']])(
+        'shows %s directly on a provisional row when calibration succeeded', async (code, label) => {
+            const [group] = fixtureGroups();
+            group.headline.verdict = { ...group.headline.verdict, authoritative: false, authorityReasons: [code] };
+            const target = container();
+            await board.renderCombinedBoard(target, [group]);
+            expect(target.innerHTML).toMatch(new RegExp('class="cb-summary-state"[^>]*>[^<]*' + label));
+            expect(target.innerHTML).toContain('data-reason="' + code + '"');
+            expect(target.innerHTML).not.toMatch(/grading not calibrated|🥇/);
+        });
+
     test('renders one row per model and host, ranks only comparable verdicts, and lists the rest unranked with reasons', async () => {
         const target = container();
         await board.renderCombinedBoard(target, fixtureGroups());
@@ -186,7 +197,7 @@ describe('grouped board rendering', () => {
         expect(html).not.toContain('P1');
         expect(html).not.toContain('🥇');
         expect(html).toContain('3 ranked (0 authoritative) · 4 other');
-        expect(html).toContain('Judged by judge-qwen3:32b · scorer 2.16 · Ranks provisional where the grader is not qualified · Open a row for its full evidence');
+        expect(html).toContain('Judged by judge-qwen3:32b · scorer 2.16 · Provisional ranks list the reason on each row · Open a row for its full evidence');
         // The grader behind the provisional ranks and why it is not qualified.
         expect(html).toContain('<dt data-reason="grader_qualification_unknown">');
         expect(html).toContain('<li>judge-qwen3:32b @ http://gpu-a.lan:11434: this judge has never been calibrated</li>');
@@ -548,5 +559,84 @@ describe('daily row clarity', () => {
         expect(html).toContain('attempted; score unavailable');
         expect(html).toContain('not tested');
         expect(html).not.toContain('not scored');
+    });
+});
+
+describe('comparison series', () => {
+    function seriesFixtures() {
+        const groups = fixtureGroups().slice(0, 2);
+        const single = { ...groups[0], rank: null, history: [], headline: { ...groups[0].headline, score: 9.75, qualityCohortFingerprint: 'new-series' } };
+        const pair = groups.map((group, i) => ({
+            ...group, history: [], headline: {
+                ...group.headline, score: 8 - i * 0.01, confidence: 0.25,
+                categoryScores: { coding: i === 0 ? 7 : null }, qualityCohortFingerprint: 'older-series'
+            }
+        }));
+        return [
+            { key: 'new-series', label: 'New series', groups: [single] },
+            { key: 'older-series', label: 'Older series', groups: pair }
+        ];
+    }
+
+    test('renders all series with scores and independent ranks; model sheets have distinct targets', async () => {
+        const series = seriesFixtures();
+        const target = container();
+        await board.renderCombinedBoard(target, series.flatMap(item => item.groups), series);
+        const [single, pair] = target.innerHTML.split('data-series="older-series"');
+        expect(single).toContain('9.75</span>');
+        expect(single).toContain('No comparable opponent');
+        expect(single).not.toMatch(/aria-label="#1|class="cb-medal/);
+        expect(pair).toContain('tied with #1');
+        expect(pair).toContain('Results for this model and host in series older-seri');
+        const triggers = [...target.innerHTML.matchAll(/data-detail-key="([^"]+)"/g)].map(match => match[1]);
+        expect(triggers).toHaveLength(3);
+        expect(new Set(triggers).size).toBe(3);
+        for (const key of triggers) expect(target.innerHTML).toContain(`<template data-cb-detail="${key}">`);
+    });
+
+    test('leaves a lone measured category and a lone contender without a rank on screen and in the CSV', () => {
+        const series = seriesFixtures();
+        const generalist = series.flatMap(item => board.rankedGroups(item.groups, 'generalist', true).comparable);
+        expect(generalist.map(group => group.displayedRank)).toEqual([null, 1, 2]);
+        const [header, singleton, first, second] = text.buildCsvFromGroups(generalist).split('\n');
+        expect(header).toMatch(/,tiedWithRank$/);
+        expect(singleton).toMatch(/^headline,,generalist,,true,/);
+        expect(first).toMatch(/^headline,1,generalist,1,true,/);
+        expect(second).toMatch(/,1$/);
+        const byCategory = board.rankedGroups(series[1].groups, 'coding', true).comparable;
+        expect(byCategory.map(group => group.displayedRank)).toEqual([null, null]);
+        expect(text.buildCsvFromGroups(byCategory).split('\n')[1]).toMatch(/^headline,,coding,1,true,/);
+    });
+});
+
+describe('tested models without a score', () => {
+    test('keeps dated failed attempts visible with their reason, including unavailable models', async () => {
+        const group = fixtureGroups().find(item => !item.comparable);
+        group.model = group.headline.model = 'unavailable-candidate';
+        group.rank = null;
+        group.headline.host_available = false;
+        group.headline.score = null;
+        group.headline.scoreParts = null;
+        group.headline.verdict = { comparable: false, reasons: ['failed_attempts'] };
+        group.history = [];
+        const series = [{ key: 'unidentified', label: 'Unknown test conditions', groups: [group] }];
+        const target = container();
+        await board.renderCombinedBoard(target, [group], series);
+        expect(target.innerHTML).toContain('<span class="cb-summary-model">unavailable-candidate</span>');
+        expect(target.innerHTML).toContain('Not ranked: Failed attempts · unavailable');
+        expect(target.innerHTML).toContain('>Unknown test conditions');
+        expect(target.innerHTML).not.toContain('<details class="cb-unranked"');
+        expect(target.innerHTML).not.toContain('aria-label="#1');
+    });
+
+    test('the first visit includes unavailable models and historical hosts while respecting saved choices', () => {
+        function state(preferences = {}) {
+            return loadBrowserModule('leaderboard-v2/index.js', '_includeUnavailableModels, _hostScope', {
+                localStorage: { getItem: key => preferences[key] ?? null }
+            });
+        }
+        expect(state()).toEqual({ _includeUnavailableModels: true, _hostScope: 'all' });
+        expect(state({ leaderboardIncludeUnavailableModels: 'false', leaderboardHostScope: 'current' }))
+            .toEqual({ _includeUnavailableModels: false, _hostScope: 'current' });
     });
 });

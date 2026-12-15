@@ -19,10 +19,12 @@
   <section id="backupControlRoom" class="backup-control-room is-loading" aria-labelledby="backupOverallTitle">
     <div class="backup-overall">
       <div id="backupOverallIcon" class="backup-overall-icon" aria-hidden="true"><i class="fas fa-circle-notch fa-spin"></i></div>
-      <div>
-        <div id="backupOverallKicker" class="backup-kicker">CHECKING RECOVERY STATE</div>
-        <h2 id="backupOverallTitle">Reading the latest backup cycle…</h2>
-        <p id="backupOverallSummary">Scheduler evidence is loading.</p>
+      <div class="ax-head ax-head--section">
+        <h2 class="ax-head__title" id="backupOverallTitle">Reading the latest backup cycle…</h2>
+        <div class="ax-head__meta">
+          <span id="backupOverallKicker" class="ax-head__eyebrow">Checking recovery state</span>
+          <p class="ax-head__sub" id="backupOverallSummary">Scheduler evidence is loading.</p>
+        </div>
       </div>
     </div>
 
@@ -106,10 +108,12 @@
       <div class="backup-layer-header">
         <div class="backup-layer-identity">
           <span class="backup-layer-icon mongo"><i class="fas fa-leaf" aria-hidden="true"></i></span>
-          <div>
-            <div class="backup-kicker">DATABASE</div>
-            <h2 id="mongoTitle">MongoDB</h2>
-            <p id="mongoEvidence">Loading inventory basis…</p>
+          <div class="ax-head ax-head--section">
+            <h2 class="ax-head__title" id="mongoTitle">MongoDB</h2>
+            <div class="ax-head__meta">
+              <span class="ax-head__eyebrow">Database</span>
+              <p class="ax-head__sub" id="mongoEvidence">Loading inventory basis…</p>
+            </div>
           </div>
         </div>
         <div class="backup-layer-actions">
@@ -134,10 +138,12 @@
       <div class="backup-layer-header">
         <div class="backup-layer-identity">
           <span class="backup-layer-icon qdrant"><i class="fas fa-cube" aria-hidden="true"></i></span>
-          <div>
-            <div class="backup-kicker">VECTOR MEMORY</div>
-            <h2 id="qdrantTitle">Qdrant</h2>
-            <p id="qdrantEvidence">Loading inventory basis…</p>
+          <div class="ax-head ax-head--section">
+            <h2 class="ax-head__title" id="qdrantTitle">Qdrant</h2>
+            <div class="ax-head__meta">
+              <span class="ax-head__eyebrow">Vector memory</span>
+              <p class="ax-head__sub" id="qdrantEvidence">Loading inventory basis…</p>
+            </div>
           </div>
         </div>
         <div class="backup-layer-actions">
@@ -162,10 +168,12 @@
       <div class="backup-layer-header">
         <div class="backup-layer-identity">
           <span class="backup-layer-icon config"><i class="fas fa-sliders" aria-hidden="true"></i></span>
-          <div>
-            <div class="backup-kicker">PRODUCT CONFIG</div>
-            <h2 id="configTitle">Configuration</h2>
-            <p id="configEvidence">Loading inventory basis…</p>
+          <div class="ax-head ax-head--section">
+            <h2 class="ax-head__title" id="configTitle">Configuration</h2>
+            <div class="ax-head__meta">
+              <span class="ax-head__eyebrow">Product config</span>
+              <p class="ax-head__sub" id="configEvidence">Loading inventory basis…</p>
+            </div>
           </div>
         </div>
         <div class="backup-layer-actions">

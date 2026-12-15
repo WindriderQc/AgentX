@@ -1,10 +1,8 @@
 /* Phone width (390 px): the header, the tab bar, tap targets, fields and tables. Loaded last; nothing here applies above 620 px. */
 @media (max-width: 620px) {
   /* The header leaves the first screen to the tab: a short title, no lede, the read state on one compact row. */
-  .hero { gap: 12px; padding: 16px 0 12px; }
-  .hero .eyebrow { margin-bottom: 6px; }
-  .hero h1 { font-size: 24px; line-height: 1.1; letter-spacing: -.02em; }
-  .hero .lede { display: none; }
+  .hero { padding: 16px 0 0; }
+  .hero.ax-head .ax-head__sub { display: none; }
   .contract { width: 100%; max-width: none; min-width: 0; padding: 10px 14px; }
   .contract strong { display: none; }
   .contract small { display: inline; margin: 0 8px 0 0; }
@@ -23,6 +21,7 @@
   }
   .tabs a { flex: none; display: flex; align-items: center; min-height: 44px; scroll-snap-align: center; }
   .section-head { gap: 12px; margin: 22px 0 12px; }
+  .section-head:has(> .ax-head) { align-items: flex-start; }
   .content { min-height: 300px; }
 
   /* Tap targets of at least 40 px, and fields a thumb can use: full width where they stood in a row, 16 px text so the phone does not zoom on focus. */

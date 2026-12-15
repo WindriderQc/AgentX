@@ -71,6 +71,7 @@ function queryResult(value) {
 
 function buildApp() {
   const app = express();
+  app.use(express.json());
   app.use('/api/profiler/evidence', evidenceRouter);
   return app;
 }
@@ -326,4 +327,22 @@ describe('profiler evidence ownership API', () => {
       { digest: 'sha256:a', runtimeFingerprint: 'runtime-a' }
     );
   });
+});
+
+
+test('campaign confirmation forwards the displayed fingerprint and returns the updated plan on conflict', async () => {
+  const lanes = require('../../../src/services/profiler/laneCapabilityService');
+  const plan = { planFingerprint: 'new', slots: [{ model: 'fixture' }] };
+  const submit = jest.spyOn(lanes, 'requestLaneCampaign').mockRejectedValueOnce(Object.assign(new Error('Review again'), {
+    code: 'LANE_CAMPAIGN_PLAN_CHANGED', statusCode: 409, plan
+  }));
+  try {
+    const body = { notBefore: '2026-10-17T03:00:00Z', startBefore: '2026-10-17T10:00:00Z',
+      planFingerprint: 'displayed', autoStart: true, all: false };
+    const response = await api.post('/api/profiler/evidence/lanes/campaign').send(body).expect(409);
+    expect(submit).toHaveBeenCalledWith(body);
+    expect(response.body).toMatchObject({ code: 'LANE_CAMPAIGN_PLAN_CHANGED', data: plan });
+  } finally {
+    submit.mockRestore();
+  }
 });

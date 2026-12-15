@@ -5,7 +5,7 @@
   const esc = value => String(value ?? '').replace(/[&<>"']/g, char => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[char]));
   const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
   const when = value => value ? new Intl.DateTimeFormat('fr-CA', {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', timeZone: timezone}).format(new Date(value)) : 'Non communiqué';
-  const kinds = {command: ['fa-terminal', 'Commande'], agent: ['fa-user-gear', 'Agent'], 'native-core': ['fa-gears', 'Fonction native'], backup: ['fa-box-archive', 'Sauvegarde'], archive: ['fa-clock-rotate-left', 'Archive'], 'apt-maintenance-plan': ['fa-list-check', 'Simulation des correctifs']};
+  const kinds = {command: ['fa-terminal', 'Commande'], agent: ['fa-user-gear', 'Agent'], 'native-core': ['fa-gears', 'Fonction native'], backup: ['fa-box-archive', 'Sauvegarde'], archive: ['fa-clock-rotate-left', 'Archive'], 'apt-patch-observation': ['fa-list-check', 'Relevé des correctifs'], 'apt-maintenance-plan': ['fa-list-check', 'Simulation des correctifs']};
   const states = {completed: ['good', 'Réussie'], failed: ['error', 'En erreur'], running: ['live', 'En cours'], unknown: ['warning', 'À vérifier'], attention: ['error', 'À surveiller'], paused: ['neutral', 'En pause'], archived: ['neutral', 'Archivée'], never: ['neutral', 'À valider'], skipped: ['neutral', 'Ignorée'], cancelled: ['neutral', 'Annulée']};
   let snapshot = null;
   const expanded = new Set();

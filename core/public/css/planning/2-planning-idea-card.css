@@ -318,13 +318,6 @@
   background: radial-gradient(300px 180px at 85% 45%, rgba(103, 232, 249, 0.08), transparent 70%), #1b1c14;
 }
 
-.planning-first-run-hero h3 {
-  margin: 5px 0 7px;
-  color: var(--pl-text);
-  font-size: 1.6rem;
-  letter-spacing: -0.035em;
-}
-
 .planning-first-run-hero p {
   max-width: 650px;
   margin: 0;

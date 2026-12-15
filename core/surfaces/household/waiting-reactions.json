@@ -1,0 +1,100 @@
+{
+  "version": 1,
+  "thresholds": { "score": 0.62, "margin": 0.06 },
+  "categories": [
+    {
+      "id": "curiosity",
+      "examples": [
+        "pourquoi le ciel est bleu", "c'est quoi un volcan", "comment ça marche un avion",
+        "pourquoi les feuilles tombent à l'automne", "c'est quoi le plus gros animal du monde",
+        "comment les abeilles font le miel", "pourquoi on a le hoquet", "combien il y a d'étoiles dans le ciel",
+        "c'est où le Japon", "comment ça se fait que la lune change de forme", "les dinosaures sont morts comment",
+        "pourquoi il neige", "why is the sky blue", "how do planes fly", "what is a black hole"
+      ],
+      "reactions": {
+        "fr": ["Ah, bonne question.", "Oh, belle question.", "Ah, ça c'est une vraie question.", "Oh, tu veux comprendre.", "Ah, de la curiosité.", "Oh, excellente question."],
+        "en": ["Ah, good question.", "Oh, nice question.", "Ah, a real question.", "Oh, you want to understand.", "Ah, curiosity.", "Oh, great question."]
+      }
+    },
+    {
+      "id": "story",
+      "examples": [
+        "raconte-moi une histoire", "tu peux me raconter une histoire de dragon", "je veux une histoire pour dormir",
+        "invente une histoire avec un chat pis un robot", "raconte la suite de l'histoire", "une histoire qui fait un peu peur",
+        "conte-moi quelque chose", "fais-moi une histoire de pirates", "raconte une histoire courte", "encore une histoire",
+        "une histoire avec une princesse pis un loup", "tu connais-tu une légende",
+        "tell me a story", "can you tell me a bedtime story", "make up a story about a dragon"
+      ],
+      "reactions": {
+        "fr": ["Oh, une histoire.", "Ah, l'heure du conte.", "Oh, place à l'imagination.", "Ah, une histoire, donc.", "Oh, tu veux une histoire.", "Ah, un récit."],
+        "en": ["Oh, a story.", "Ah, story time.", "Oh, time for imagination.", "Ah, a story, then.", "Oh, you want a story.", "Ah, a tale."]
+      }
+    },
+    {
+      "id": "fun",
+      "examples": [
+        "dis-moi une blague", "raconte une joke", "t'as-tu une devinette", "on joue à un jeu", "fais-moi rire",
+        "une autre blague", "on joue aux devinettes", "connais-tu une blague de toc toc", "je veux jouer à ni oui ni non",
+        "pose-moi une charade", "dis quelque chose de drôle", "on peut-tu jouer à quelque chose",
+        "tell me a joke", "do you know a riddle", "let's play a game"
+      ],
+      "reactions": {
+        "fr": ["Ah, pour rire.", "Oh, on veut s'amuser.", "Ah, un moment drôle.", "Oh, de l'humour.", "Ah, tu veux jouer.", "Oh, une idée amusante."],
+        "en": ["Ah, for a laugh.", "Oh, time for fun.", "Ah, something funny.", "Oh, some humour.", "Ah, you want to play.", "Oh, a fun idea."]
+      }
+    },
+    {
+      "id": "weather",
+      "examples": [
+        "il fait quel temps dehors", "c'est quoi la météo aujourd'hui", "est-ce qu'il va pleuvoir demain",
+        "il va-tu neiger cette nuit", "il fait combien dehors", "j'ai-tu besoin de mon manteau",
+        "est-ce qu'il fait froid à matin", "c'est quoi la température", "il va faire beau en fin de semaine",
+        "est-ce qu'il vente fort", "on annonce-tu de la pluie", "va-tu y avoir une tempête",
+        "what's the weather today", "is it going to rain tomorrow", "how cold is it outside"
+      ],
+      "reactions": {
+        "fr": ["Ah, la météo.", "Oh, le temps qu'il fait.", "Ah, le ciel.", "Oh, question de météo.", "Ah, le temps dehors.", "Oh, dehors."],
+        "en": ["Ah, the weather.", "Oh, the weather outside.", "Ah, the sky.", "Oh, a weather question.", "Ah, outside.", "Oh, the forecast."]
+      }
+    },
+    {
+      "id": "schoolwork",
+      "examples": [
+        "combien font douze fois huit", "c'est quoi sept plus neuf", "comment on écrit le mot éléphant",
+        "aide-moi avec mon devoir de maths", "combien ça fait cent divisé par quatre", "c'est quoi la moitié de cinquante",
+        "comment on conjugue le verbe aller", "ça s'épelle comment bibliothèque", "c'est quoi une fraction",
+        "vérifie mon calcul quinze moins sept", "comment on calcule le périmètre d'un carré", "c'est quoi le pluriel de cheval",
+        "what is nine times six", "how do you spell necessary", "help me with my math homework"
+      ],
+      "reactions": {
+        "fr": ["Ah, un petit défi.", "Oh, ça fait travailler la tête.", "Ah, un exercice.", "Oh, un problème à résoudre.", "Ah, belle question d'école.", "Oh, bonne idée de vérifier."],
+        "en": ["Ah, a little challenge.", "Oh, a brain workout.", "Ah, an exercise.", "Oh, a problem to solve.", "Ah, a good school question.", "Oh, good idea to check."]
+      }
+    },
+    {
+      "id": "sensitive",
+      "examples": [
+        "je suis triste", "j'ai peur", "je me suis fait mal", "mon frère m'a frappé", "personne veut jouer avec moi",
+        "j'ai fait un cauchemar", "je m'ennuie de maman", "je suis fâché", "j'ai mal au ventre",
+        "quelqu'un a été méchant avec moi à l'école", "je pleure", "y a quelqu'un qui saigne",
+        "I'm sad", "I'm scared", "I hurt myself"
+      ]
+    },
+    {
+      "id": "action",
+      "examples": [
+        "mets une minuterie de dix minutes", "rappelle-moi de sortir les poubelles", "dis à papa que j'ai fini mes devoirs",
+        "garde cette idée pour papa", "montre-moi une photo de chat", "arrête la minuterie", "mets ça à l'écran",
+        "commence le ménage de ma chambre", "ajoute du lait sur la liste", "lis-moi ce qui est à l'écran",
+        "ferme l'image", "parle plus fort", "set a timer for five minutes", "remind me to feed the cat", "show me a picture"
+      ]
+    },
+    {
+      "id": "none",
+      "examples": [
+        "bonjour Nestor", "salut", "merci", "oui", "non", "ok", "arrête", "bonne nuit", "c'est beau", "à plus tard",
+        "comment ça va", "quelle heure il est", "hello", "thanks", "stop"
+      ]
+    }
+  ]
+}

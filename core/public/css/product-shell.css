@@ -67,6 +67,20 @@
 #nav-container.product-shell .dropdown-item:hover { background: #2a2d21; }
 #nav-container.product-shell .dropdown-item.active { background: #1b4048; color: var(--ax-cyan); }
 #nav-container.product-shell .nav-dropdown-section { padding: 18px 12px 6px; color: var(--ax-ember); font-size: 11px; font-weight: 600; letter-spacing: .7px; }
+/* A menu with several sections lays them out as columns, so nothing hides below a
+   scroll. Narrow panes get fewer columns; the menu only scrolls when it still does not fit. */
+#nav-container.product-shell .nav-dropdown { scrollbar-width: thin; scrollbar-color: #5c614a transparent; }
+#nav-container.product-shell .nav-dropdown::-webkit-scrollbar { width: 8px; }
+#nav-container.product-shell .nav-dropdown::-webkit-scrollbar-thumb { border-radius: 8px; background: #5c614a; }
+#nav-container.product-shell .nav-dropdown::-webkit-scrollbar-track { background: transparent; }
+#nav-container.product-shell .nav-dropdown-group { break-inside: avoid; }
+/* The width cap leaves room for a classic page scrollbar, which 100vw includes. */
+#nav-container.product-shell .nav-dropdown--columns { --nav-columns: 2; width: calc(var(--nav-columns) * 236px + 16px); max-width: calc(100vw - 42px); }
+#nav-container.product-shell .nav-dropdown--columns-3 { --nav-columns: 3; }
+#nav-container.product-shell .nav-dropdown--columns-4 { --nav-columns: 4; }
+#nav-container.product-shell .nav-dropdown--columns .nav-dropdown-groups { columns: var(--nav-columns) 190px; column-gap: 17px; column-rule: 1px solid var(--ax-line); }
+#nav-container.product-shell .nav-dropdown--columns .nav-dropdown-section { padding-top: 10px; }
+#nav-container.product-shell .nav-dropdown--columns .nav-dropdown-group + .nav-dropdown-group { margin-top: 10px; }
 #nav-container.product-shell .nav-owner-tag { font-size: 10px; color: var(--ax-muted); margin-left: auto; }
 #nav-container.product-shell .nav-external { font-size: 10px; color: var(--ax-muted); }
 #nav-container.product-shell .nav-tools { position: relative; flex-shrink: 0; margin: 0; }
@@ -97,7 +111,7 @@
 
 #nav-container.product-shell .nav-brand > span:last-child { font-size: 21px; font-weight: 650; letter-spacing: -.7px; color: var(--ax-text); }
 .privacy-home { display: inline-flex; align-items: center; min-height: 44px; color: var(--ax-cyan); font-size: 13px; text-decoration: none; }
-/* Normal owner access stays visible even when Nestor covers the navigation. */
+/* Keep the owner badge in Super Dad's scene, not in the Family scene. */
 .superdad-badge {
   position: fixed; z-index: 120; left: max(12px, env(safe-area-inset-left)); bottom: max(12px, env(safe-area-inset-bottom));
   display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border: 1px solid var(--ax-line);
@@ -106,6 +120,7 @@
 }
 .superdad-badge::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: var(--ax-cyan); }
 body:is([data-avatar-view=plein], [data-avatar-view=montre]) .superdad-badge { top: max(12px, env(safe-area-inset-top)); bottom: auto; }
+body:is([data-avatar-view=plein], [data-avatar-view=montre]) .superdad-badge[data-family-scene-badge] { display: none; }
 
 /* A family device the owner unlocked: full access until the time shown. Outside the
    navigation's stacking context, above Nestor's full-page scene (z-index 110-115). */
@@ -133,10 +148,18 @@ body:is([data-avatar-view=plein], [data-avatar-view=montre]) .superdad-badge { t
 .ax-head.ax-head--section .ax-head__title { font-size: 1.15rem; font-weight: 600; letter-spacing: -.01em; }
 .ax-head.ax-head--section .ax-head__eyebrow { font-size: .7rem; }
 .ax-head.ax-head--section .ax-head__sub { font-size: .85rem; }
+/* A section head that only carries an eyebrow never wraps: the title gives way and the
+   eyebrow keeps its own width, so narrow panels still read title left, eyebrow right. */
+.ax-head.ax-head--section:not(:has(.ax-head__sub, .ax-head__actions)) { flex-wrap: nowrap; }
+.ax-head.ax-head--section:not(:has(.ax-head__sub, .ax-head__actions)) .ax-head__title { max-width: none; }
+.ax-head.ax-head--section .ax-head__meta:not(:has(.ax-head__sub)) { flex: 0 1 auto; justify-items: end; max-width: 50%; text-align: right; }
+.ax-head.ax-head--section .ax-head__meta > code { color: var(--muted, #a9a38f); font-size: .72rem; overflow-wrap: anywhere; }
 @media (max-width: 720px) {
   .ax-head .ax-head__title { max-width: 100%; font-size: 1.6rem; }
   .ax-head.ax-head--section .ax-head__title { font-size: 1.05rem; }
   .ax-head { justify-content: flex-start; }
   .ax-head .ax-head__meta { flex-basis: 100%; justify-items: start; max-width: 100%; text-align: left; }
   .ax-head .ax-head__actions { justify-content: flex-start; }
+  .ax-head.ax-head--section:not(:has(.ax-head__sub, .ax-head__actions)) { flex-wrap: wrap; }
+  .ax-head.ax-head--section .ax-head__meta:not(:has(.ax-head__sub)) { max-width: 100%; }
 }

@@ -7,7 +7,7 @@
  */
 
 import { renderLaneCard, renderLaneSummary, buildMeasureRequest, campaignTargets, campaignText,
-  renderCampaignPlan, campaignResultText, clock, setCoreBase, MAX_PREVIEW_TASKS } from './components/lane-capability.js?v=compact-lane-badges';
+  renderCampaignPlan, campaignResultText, clock, setCoreBase, MAX_PREVIEW_TASKS } from './components/lane-capability.js?v=campaign-confirmation';
 
 const LANES_API = '/benchmark/api/profiler/evidence/lanes';
 const MEASURE_API = '/benchmark/api/profiler/evidence/lanes/measure';
@@ -139,12 +139,12 @@ async function submitMeasure(lane, button, status, root) {
     if (!response.ok || result.status !== 'success') throw new Error(result.error || `Benchmark answered ${response.status}`);
     const slot = result.data?.slot || {};
     status.textContent = slot.planned
-      ? `Planned ${clock(slot.start)}–${clock(slot.end)}; Core starts it then.`
-      : `Recorded without a slot: ${slot.note || 'plan it in Automations → Calendar.'}`;
+      ? `Planned ${clock(slot.start)}–${clock(slot.end)}. ${slot.autoStart ? 'Core starts it then.' : 'Start it manually from Calendar.'}`
+      : (slot.note || 'Plan it in Automations → Calendar.');
     status.className = slot.planned ? 'lc-action-status is-done' : 'lc-action-status is-error';
     if (slot.planned) setTimeout(() => renderLanes(root), 1200);
   } catch (error) {
-    status.textContent = `Not recorded: ${error.message}. Nothing was started.`;
+    status.textContent = `Confirmation unavailable. Inspect Calendar before retrying. ${error.message}`;
     status.className = 'lc-action-status is-error';
     button.disabled = false;
   }
@@ -185,9 +185,21 @@ function initCampaign(root) {
   const status = root.querySelector('#profiler-lanes-campaign-status');
   if (!open || !panel) return;
   let night = null;
-  const close = () => { panel.hidden = true; open.setAttribute('aria-expanded', 'false'); open.focus(); };
+  const close = () => { night = null; panel.hidden = true; open.setAttribute('aria-expanded', 'false'); open.focus(); };
   const setStatus = (message, tone = '') => { status.textContent = message; status.className = `lc-campaign-status${tone ? ` is-${tone}` : ''}`; };
+  const showPlan = plan => {
+    night.planFingerprint = plan.planFingerprint;
+    text.textContent = campaignText(plan.slots.map(slot => ({ hostName: slot.hostName, capability: slot })));
+    if (!plan.slots.length && plan.existing?.length) text.textContent = 'These measurements are already in the queue.';
+    planBox.innerHTML = plan.queueRead ? renderCampaignPlan(plan)
+      : '<p class="lc-plan-note is-warn">Queue unavailable. Refresh the preview before confirming.</p>';
+    const fitting = plan.queueRead ? plan.slots.filter(slot => slot.fits).length : 0;
+    confirm.textContent = `Plan ${fitting} ${fitting === 1 ? 'measurement' : 'measurements'}`;
+    confirm.disabled = fitting === 0 || !night.planFingerprint;
+    if (!confirm.disabled) confirm.focus();
+  };
   open.addEventListener('click', async () => {
+    night = null;
     const targets = campaignTargets(current);
     text.textContent = campaignText(targets);
     planBox.innerHTML = '';
@@ -198,40 +210,46 @@ function initCampaign(root) {
     panel.hidden = false;
     open.setAttribute('aria-expanded', 'true');
     if (!targets.length) { cancel.focus(); return; }
-    night = buildMeasureRequest(targets[0]);
+    const preview = buildMeasureRequest(targets[0]);
+    night = preview;
     planBox.innerHTML = '<p class="lc-plan-note">Placing each lane in tonight\u2019s window…</p>';
     try {
       const query = new URLSearchParams({ notBefore: night.notBefore, startBefore: night.startBefore });
       const response = await fetch(`${CAMPAIGN_API}/plan?${query}`, { cache: 'no-store' });
       const result = await response.json().catch(() => ({}));
       if (!response.ok || result.status !== 'success') throw new Error(result.error || `Benchmark answered ${response.status}`);
-      planBox.innerHTML = renderCampaignPlan(result.data, targets)
-        + (result.data.queueRead ? '' : '<p class="lc-plan-note is-warn">The queue could not be read, so other planned work is not shown; Core still refuses an overlapping slot.</p>');
-      const fitting = result.data.slots.filter(slot => slot.fits).length;
-      confirm.textContent = `Plan ${fitting} ${fitting === 1 ? 'measurement' : 'measurements'}`;
-      confirm.disabled = fitting === 0;
-      confirm.focus();
+      if (night === preview) showPlan(result.data);
     } catch (error) {
+      if (night !== preview) return;
       planBox.innerHTML = '';
       setStatus(`The night plan is unavailable: ${error.message}. Nothing was recorded.`, 'error');
     }
   });
   cancel.addEventListener('click', close);
   confirm.addEventListener('click', async () => {
-    if (!night) return;
+    if (!night?.planFingerprint || confirm.disabled) return;
+    const preview = night;
     confirm.disabled = true;
     setStatus('Recording and planning…');
     try {
       const response = await fetch(CAMPAIGN_API, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ notBefore: night.notBefore, startBefore: night.startBefore, autoStart: auto.checked === true }) });
+        body: JSON.stringify({ notBefore: night.notBefore, startBefore: night.startBefore, planFingerprint: night.planFingerprint, autoStart: auto.checked === true }) });
       const result = await response.json().catch(() => ({}));
+      if (night !== preview) return;
+      if (response.status === 409 && result.code === 'LANE_CAMPAIGN_PLAN_CHANGED') {
+        showPlan(result.data);
+        setStatus(result.error, 'error');
+        renderLanes(root);
+        return;
+      }
       if (!response.ok || result.status !== 'success') throw new Error(result.error || `Benchmark answered ${response.status}`);
       const trouble = result.data.results.some(row => row.error || !row.planned);
       setStatus(campaignResultText(result.data), trouble ? 'error' : 'done');
       renderLanes(root);
     } catch (error) {
-      setStatus(`Not recorded: ${error.message}. Nothing was started.`, 'error');
-      confirm.disabled = false;
+      if (night !== preview) return;
+      setStatus(`Confirmation unavailable. Reopen the plan to check recorded slots before retrying. ${error.message}`, 'error');
+      renderLanes(root);
     }
   });
 }

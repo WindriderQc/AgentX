@@ -61,7 +61,7 @@ beforeEach(async () => {
     hostUrl: HOST_URL,
     hostKey: 'primary',
     displayName: 'inference-a',
-    pinnedModels: [{ model: PIN_MODEL, autoRestore: true, keepAlive: -1 }],
+    pinnedModels: [{ model: PIN_MODEL, autoRestore: true, keepAlive: -1, draftNumPredict: 3 }],
     status: 'ready'
   });
   mockPs([PIN_MODEL]);
@@ -277,6 +277,16 @@ describe('hostSessionHoldService', () => {
       model: HOLD_MODEL, prompt: 'warmup', stream: false, keep_alive: -1, truncate: false, shift: false,
       options: { num_predict: 1, num_ctx: 8192 }
     });
+  });
+
+  it('keeps the pin draft length when the held model is that pin', async () => {
+    mockPs([]);
+    const executeAdmittedOllamaAttempt = jest.fn(async () => ({ ok: true, status: 200 }));
+    await service.acquireSessionHold(HOST_URL, { owner: OWNER, model: PIN_MODEL, numCtx: 8192 },
+      executorDeps(executeAdmittedOllamaAttempt));
+    await settle();
+    expect(executeAdmittedOllamaAttempt.mock.calls[0][0].payload.options)
+      .toEqual({ num_predict: 1, num_ctx: 8192, draft_num_predict: 3 });
   });
 
   it('touch re-warms an evicted held model at the persisted session context', async () => {

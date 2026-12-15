@@ -306,3 +306,57 @@ describe('residents kept by immediate images and the illustrated mode (#1304)', 
     expect(other.calls.ready).not.toContain(B);
   });
 });
+
+describe('a worker that lets immediate images unload its residents', () => {
+  const embed = 'qllama/bge-m3:f16', fast = { ...klein, id: 'fast' };
+  const full = residents => ({ stats: { [A]: { devices: [{ vram_total: 16 * GiB, vram_free: 4 * GiB }] } }, residents: { [A_OLLAMA]: residents } });
+  test('the opt-in is an explicit boolean, off by default, and belongs to one worker', () => {
+    const config = load(twoWorkers({ immediateUnloadsResidents: true }));
+    expect(config.workers[0].immediateUnloadsResidents).toBe(true);
+    expect(workerFor(config, A).worker.immediateUnloadsResidents).toBe(true);
+    expect(config.workers[1]).not.toHaveProperty('immediateUnloadsResidents');
+    expect(load(twoWorkers()).workers[0]).not.toHaveProperty('immediateUnloadsResidents');
+    expect(load(twoWorkers({ immediateUnloadsResidents: false })).workers[0]).not.toHaveProperty('immediateUnloadsResidents');
+  });
+  test.each([['yes'], [1], [null], [['desk']]])('immediateUnloadsResidents refuses %j', value => {
+    expect(() => load(twoWorkers({ immediateUnloadsResidents: value }))).toThrow(/immediateUnloadsResidents/);
+  });
+  test('an opted-in worker is chosen with a resident loaded, whose memory counts as room', async () => {
+    const config = load(twoWorkers({ keepResidents: [embed], immediateUnloadsResidents: true }));
+    const { deps, calls } = fakeDeps(full([{ name: embed, size_vram: GiB }, { name: 'horde-model', size_vram: 10 * GiB }]));
+    const chosen = await chooseWorker(config, fast, { opportunisticWorkerId: 'desk', deps });
+    expect(chosen.worker.worker.id).toBe('desk');
+    expect(chosen.tried).toEqual([{ id: 'desk', reason: 'chosen' }]);
+    expect(calls.ready).toEqual([A]);
+  });
+  test('the same resident still refuses the attempt on a worker without the opt-in', async () => {
+    const { deps, calls } = fakeDeps(full([{ name: 'horde-model', size_vram: 10 * GiB }]));
+    const refused = await chooseWorker(load(twoWorkers({ keepResidents: [embed] })), fast, { opportunisticWorkerId: 'desk', deps });
+    expect(refused).toEqual({ worker: null, tried: [{ id: 'desk', reason: 'resident' }] });
+    expect(calls.ready).not.toContain(B);
+  });
+  test('a kept resident gives no room back, and too little room still refuses without another worker', async () => {
+    const config = load(twoWorkers({ keepResidents: [embed], immediateUnloadsResidents: true }));
+    for (const residents of [[{ name: embed, size_vram: 10 * GiB }], [{ name: 'small-model', size_vram: 2 * GiB }]]) {
+      const { deps, calls } = fakeDeps(full(residents));
+      const refused = await chooseWorker(config, fast, { opportunisticWorkerId: 'desk', deps });
+      expect(refused).toEqual({ worker: null, tried: [{ id: 'desk', reason: 'vram' }] });
+      expect(calls.ready).not.toContain(B);
+    }
+  });
+  test.each([
+    ['other heavy work on its host', { jobs: [{ kind: 'benchmark', state: 'running', hosts: [A_OLLAMA] }] }, 'reserved'],
+    ['another image', { jobs: [{ kind: 'image', state: 'running', hosts: [A] }] }, 'reserved'],
+    ['missing queue evidence', { jobs: null }, 'unavailable'],
+    ['no verified memory', { stats: { [A]: {} } }, 'vram'],
+    ['Ollama unavailable', { down: [A_OLLAMA] }, 'unavailable'],
+    ['a stopped image service', { down: [A] }, 'unavailable']
+  ])('the opt-in keeps the immediate refusal for %s', async (_name, input, reason) => {
+    const config = load(twoWorkers({ immediateUnloadsResidents: true }));
+    const { deps, calls } = fakeDeps({ residents: { [A_OLLAMA]: [{ name: 'horde-model', size_vram: 8 * GiB }] }, ...input });
+    const refused = await chooseWorker(config, fast, { opportunisticWorkerId: 'desk', deps });
+    expect(refused).toEqual({ worker: null, tried: [{ id: 'desk', reason }] });
+    expect(calls.ready).not.toContain(B);
+    expect((await chooseWorker(config, fast, { opportunisticWorkerId: 'desk', queueHosts: [A_OLLAMA], deps })).worker).toBeNull();
+  });
+});

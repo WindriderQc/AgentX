@@ -76,6 +76,28 @@ test('an owned deadline terminates a stalled body even before anyone reads it', 
   expect(release).toHaveBeenCalledTimes(1);
 });
 
+test.each([false, true])('a silent upstream close fails the relay before its deadline (already closed: %s)', async alreadyClosed => {
+  const { source, deps, admission, release } = fixture();
+  if (alreadyClosed) {
+    source.destroy();
+    await new Promise(resolve => source.once('close', resolve));
+  }
+  const attempt = await executeAdmittedOllamaStream(request, deps);
+  const errors = [];
+  attempt.stream.on('error', error => errors.push(error));
+  attempt.stream.resume();
+  if (!alreadyClosed) {
+    source.write('{"done":false,"response":"partial"}\n');
+    source.destroy();
+  }
+  await new Promise(resolve => setImmediate(resolve));
+  expect(errors).toEqual([expect.objectContaining({ code: 'OLLAMA_STREAM_CLOSED_EARLY' })]);
+  expect(await attempt.completion).toMatchObject({ completed: false, terminalComplete: false });
+  expect(admission.abandon).toHaveBeenCalledTimes(1);
+  expect(admission.complete).not.toHaveBeenCalled();
+  expect(release).toHaveBeenCalledTimes(1);
+});
+
 test('caller cancellation terminates a body without adding a fallback attempt', async () => {
   const { source, deps, admission, release } = fixture();
   const controller = new AbortController();

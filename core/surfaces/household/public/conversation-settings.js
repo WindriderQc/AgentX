@@ -32,10 +32,56 @@
       : fr ? 'Active le micro pour continuer la conversation.' : 'Turns on the microphone to continue the conversation.';
     return active;
   }
-  function mount({ panel, toggle, engine, newButton, startNew }) {
+  function personalProfilePanel(panel, engine, api) {
+    if (!api) return () => {};
+    const section = document.createElement('section');
+    section.className = 'ss-group';
+    section.hidden = true;
+    section.innerHTML = '<h2 class="ss-title">Nestor · Hermes</h2><p class="ss-note" role="status"></p>'
+      + '<details hidden><summary>Local model defaults</summary><p class="ss-note"></p></details>'
+      + '<nav class="ss-links" aria-label="Model configuration"><a class="ss-link" href="/api/hermes/control-launch">Open Hermes profile</a>'
+      + '<a class="ss-link" href="/models" hidden>Local model settings</a></nav>';
+    panel.querySelector('.ss-links').before(section);
+    const status = section.querySelector('p');
+    const registry = section.querySelector('a[href="/models"]');
+    const details = section.querySelector('details');
+    let revision = 0;
+    async function refresh() {
+      const requested = ++revision;
+      section.hidden = engine.value !== 'hermes';
+      if (section.hidden || panel.hidden) return;
+      registry.hidden = true;
+      details.hidden = true;
+      status.textContent = 'Reading the personal Hermes profile…';
+      try {
+        const profile = await api('/api/voice-personas/private/hermes-profile');
+        if (revision !== requested) return;
+        registry.hidden = !profile.coreAlias;
+        const parts = [`Hermes profile: ${[profile.provider, profile.model].filter(Boolean).join(' / ') || 'unreported'}.`];
+        if (profile.pin?.model) {
+          const tokens = profile.pin.context ? ` · ${profile.pin.context.toLocaleString()} tokens` : '';
+          parts.push(`Core pin: ${profile.pin.model}${tokens}.`);
+          const levels = (profile.pin.thinkingValues || []).map(level => level === false ? 'off' : level === true ? 'on' : level);
+          const sampling = Object.entries(profile.pin.samplingDefaults || {}).map(([key, value]) => key + ' ' + value);
+          details.hidden = !(levels.length || sampling.length);
+          details.querySelector('p').textContent = [levels.length ? 'Available effort: ' + levels.join(', ') : '', sampling.join(' · ')].filter(Boolean).join('. ');
+          if (profile.pin.defaultThink != null) parts.push(`Engine default effort: ${profile.pin.defaultThink}.`);
+        } else if (profile.coreAlias) parts.push('Core pin unavailable.');
+        parts.push('The persona sets the style. Hermes or a qualified tool call can set the effort for a turn.');
+        status.textContent = parts.join(' ');
+      } catch {
+        if (revision === requested) status.textContent = 'The personal Hermes profile is unavailable.';
+      }
+    }
+    engine.addEventListener('change', refresh);
+    return refresh;
+  }
+  function mount({ panel, toggle, engine, newButton, startNew, personalApi }) {
+    const refreshProfile = personalProfilePanel(panel, engine, personalApi);
     function setOpen(visible) {
       panel.hidden = !visible;
       toggle.setAttribute('aria-expanded', String(visible));
+      void refreshProfile();
       if (!visible) return;
       panel.scrollIntoView({ block: 'start' });
       const rect = engine.getBoundingClientRect();
@@ -115,5 +161,58 @@
     const selected = window.AgentXVoiceSettings?.inputDevice('family');
     return grant?.state === 'granted' && !document.hidden && (!selected || selected === deviceId);
   }
-  window.ConversationSettings = { mount, voiceStatus, renderMicrophone, startVoiceOnArrival, watchVisibility, canReopenFamilyDevice };
+  function describeListening(el, wake, family) {
+    el('conversationListeningHint').textContent = wake.checked ? 'Say “Hey/Eille/Oh/Ah/Yo Nestor”, then speak naturally.' : 'Open conversation: speak freely while the mic is on.';
+    el('conversationWakeHint').textContent = wake.checked ? 'Say “Hey Nestor” to begin and “Bye-bye Nestor” for standby.' : 'The microphone listens while it is on.';
+  }
+  // The closed Settings button still shows the modes in force.
+  function summary(el, backend, family, wake, language, open, privacyChoice, ocPicker) {
+    const parts = backend === 'opencode' ? ['OpenCode', ocPicker?.summary()].filter(Boolean) : family || backend === 'hermes' ? [] : [open.checked ? 'Abliterated' : 'Standard'];
+    parts.push(wake.checked ? 'Hey Nestor' : 'Open mic', language.value.toUpperCase());
+    if (!family && privacyChoice.snapshot().ephemeral) parts.push('Éphémère');
+    el('conversationSettingsSummary').textContent = parts.join(' · ');
+    el('conversationSettingsToggle').dataset.abliterated = String(!family && open.checked && backend !== 'hermes');
+  }
+  function historyButton(session, family) {
+    const personaName = session.persona?.name || "Nestor";
+    const button = document.createElement('button'); button.type = 'button'; button.className = 'button conversation-history-item';
+    const preview = session.lastTurn?.inputPreview || session.lastTurn?.replyPreview || '';
+    const customLabel = session.label && session.label !== personaName ? session.label : '';
+    button.innerHTML = '<strong></strong><span class="conversation-history-preview"></span><span class="conversation-history-meta"></span><span class="conversation-history-date"></span>';
+    button.querySelector('strong').textContent = customLabel || preview || personaName;
+    const previewNode = button.querySelector('.conversation-history-preview');
+    previewNode.textContent = preview; previewNode.hidden = !customLabel || !preview;
+    button.querySelector('.conversation-history-meta').textContent = (family ? 'Family' : 'Super Dad') + ' · ' + personaName.split(' ·')[0] + (session.backend === 'opencode' ? ' · OpenCode · ' + (session.openCodeModel || 'ancien fil') + ' · ' + session.sessionId.slice(-8) : '');
+    const stamp = session.lastTurnAt || session.createdAt, date = stamp ? new Date(stamp) : null;
+    const when = date && Number.isFinite(date.getTime()) ? date.toLocaleString('en-CA', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Date unavailable';
+    const count = Number.isFinite(session.turnCount) ? ' · ' + session.turnCount + (session.turnCount === 1 ? ' message' : ' messages') : '';
+    button.querySelector('.conversation-history-date').textContent = when + count;
+    return button;
+  }
+  // Show only a tentative local caption. The conversation loop alone decides
+  // when to accept speech, run a command, or submit the final transcript.
+  function liveCaption({ status, current, french }) {
+    let generation = 0, firstAt;
+    return {
+      firstCaptionAt: () => firstAt,
+      reset() { generation++; firstAt = undefined; },
+      observe(request, signal) {
+        const version = generation;
+        if (!request) return request;
+        Promise.resolve(request).then(result => {
+          const conversation = current(), capture = window.AgentXVoiceCapture;
+          if (version !== generation || signal.aborted || document.hidden || conversation.state !== 'hearing') return;
+          const raw = String(typeof result === 'string' ? result : result?.text || '').trim();
+          const armed = conversation.selection?.wakeWord && !conversation.captureFollowup;
+          const text = capture.addressedText(raw) ?? (armed ? '' : raw);
+          if (!text || capture.isSubtitleArtifact(text) || capture.isStandbyControl(text) || capture.isStopControl(text)) return;
+          const excerpt = text.length > 140 ? '…' + text.slice(-139) : text;
+          status.textContent = (french() ? 'Transcription provisoire · ' : 'Live draft · ') + excerpt;
+          firstAt ??= window.performance?.now?.() ?? Date.now();
+        }).catch(() => {});
+        return request;
+      }
+    };
+  }
+  window.ConversationSettings = { liveCaption, historyButton, summary, describeListening, mount, voiceStatus, renderMicrophone, startVoiceOnArrival, watchVisibility, canReopenFamilyDevice };
 }());

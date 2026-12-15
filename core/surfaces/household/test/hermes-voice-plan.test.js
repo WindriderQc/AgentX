@@ -93,3 +93,27 @@ for (const streamed of [true, false]) {
     assert.equal(j.turns[0].display[0].body, details);
   });
 }
+
+
+test('actual Hermes voice endpoint sends old-style report details to display rather than synthesis', async () => {
+  const report = '**Santé globale : dégradée.**\n**File :** une demande.\n**RAG :** détail à conserver.';
+  const native = 'Core répond. <state>' + report + '</state>';
+  const run_id = 'run_status_fixture';
+  const hermesClient = createHermesTransport({env,persist:async()=>{},fetchImpl:async(url)=>{
+    if (url.endsWith('/v1/runs')) return Response.json({run_id});
+    if (!url.endsWith('/events')) return Response.json({run_id,status:'completed',output:native});
+    const frames = [...native].map(delta=>({run_id,event:'message.delta',delta}));
+    frames.push({run_id,event:'run.completed'});
+    return new Response(frames.map(e=>'data: '+JSON.stringify(e)+'\n\n').join(''));
+  }});
+  const j = harness({packId:'personal_operator',backend:'hermes',conversationEnv:env,hermesClient});
+  const events = [];
+  const res = {on(){},removeListener(){},status(){return this;},set(){this.headersSent=true;},
+    write(line){events.push(JSON.parse(line));},end(){this.writableEnded=true;}};
+  await j.handle({params:{sessionId:j.session.sessionId},body:{text:'Fais un bilan complet.',channel:'voice',stream:true}},res,'private');
+  const spoken = events.filter(e=>e.type==='delta').map(e=>e.delta).join('');
+  assert.match(spoken,/Core répond/);
+  assert.doesNotMatch(spoken,/étail à conserver|<state/);
+  assert.equal(events.find(e=>e.type==='show')?.block.body,report);
+  assert.equal(j.turns[0].display[0].body,report);
+});

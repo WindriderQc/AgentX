@@ -4,20 +4,24 @@ const { randomUUID } = require('node:crypto');
 const { remainingTimeText } = require('../domains/household/remainingTime');
 const KEY = 'family';
 const ALERT_WINDOW_MS = 60_000;
+const ALERT_PRIORITY_MS = 5_000;
 const RECENT_MUTATIONS = 1024;
+
+const alertSurface = value => value === 'personal' ? 'personal' : 'family';
 
 function createFamilyKitchenTimer({ mongoose, now = Date.now, makeId = randomUUID }) {
   const name = 'AgentXFamilyKitchenTimer';
   const Timer = mongoose.models[name] || mongoose.model(name, new mongoose.Schema({
     _id: String, timerId: String, durationSeconds: Number, endsAt: Number, cancelledAt: Number, alertClaimedAt: Number,
-    revision: Number, appliedRequests: [String]
+    revision: Number, appliedRequests: [String], alertSurface: String
   }, { versionKey: false }), 'household_kitchen_timers');
 
   function view(row, serverNow = now()) {
     if (!row?.timerId || row.cancelledAt != null) return { state: 'idle', serverNow };
     return {
       state: row.endsAt > serverNow ? 'running' : 'finished', id: row.timerId, serverNow,
-      endsAt: row.endsAt, durationSeconds: row.durationSeconds, alertClaimed: row.alertClaimedAt != null
+      endsAt: row.endsAt, durationSeconds: row.durationSeconds, alertClaimed: row.alertClaimedAt != null,
+      ...(row.alertSurface && { alertPriority: { surface: row.alertSurface, until: row.endsAt + ALERT_PRIORITY_MS } })
     };
   }
   async function read() { return view(await Timer.findById(KEY).lean()); }
@@ -30,7 +34,7 @@ function createFamilyKitchenTimer({ mongoose, now = Date.now, makeId = randomUUI
     const total = Math.max(1, Math.ceil((timer.endsAt - timer.serverNow) / 1000));
     return remainingTimeText(total, language);
   }
-  async function perform({ action, seconds } = {}, { language = 'fr', requestId, signal } = {}) {
+  async function perform({ action, seconds } = {}, { language = 'fr', requestId, signal, surface } = {}) {
     const words = labels(language);
     const result = (outcome, text, timer = null) => ({ outcome, text, timer });
     const mutation = ['start', 'cancel', 'extend'].includes(action);
@@ -58,7 +62,8 @@ function createFamilyKitchenTimer({ mongoose, now = Date.now, makeId = randomUUI
       let change = {}, outcome = 'unchanged', text = statusText(current);
       if ((row?.timerId || null) === originalId) {
         if (action === 'start' && current.state !== 'running') {
-          change = { timerId: makeId(), endsAt: at + seconds * 1000, durationSeconds: seconds, cancelledAt: null, alertClaimedAt: null };
+          change = { timerId: makeId(), endsAt: at + seconds * 1000, durationSeconds: seconds, cancelledAt: null,
+            alertClaimedAt: null, alertSurface: alertSurface(surface) };
           outcome = 'started';
           text = words.started + ' ' + remaining(view(change, at), language);
         } else if (action === 'start') {
@@ -85,11 +90,13 @@ function createFamilyKitchenTimer({ mongoose, now = Date.now, makeId = randomUUI
     }
     return result('unavailable', words.unavailable);
   }
-  async function claimAlert(id) {
+  async function claimAlert(id, surface) {
     if (typeof id !== 'string' || !/^[0-9a-f-]{36}$/i.test(id)) return { claimed: false };
     const at = now();
     const row = await Timer.findOneAndUpdate({ _id: KEY, timerId: id, cancelledAt: null, alertClaimedAt: null,
-      endsAt: { $lte: at, $gte: at - ALERT_WINDOW_MS } }, { $set: { alertClaimedAt: at } }, { new: true }).lean();
+      endsAt: { $lte: at, $gte: at - ALERT_WINDOW_MS },
+      $or: [{ alertSurface: null }, { alertSurface: alertSurface(surface) }, { endsAt: { $lte: at - ALERT_PRIORITY_MS } }]
+    }, { $set: { alertClaimedAt: at } }, { new: true }).lean();
     return { claimed: !!row };
   }
   return { perform, read, claimAlert };

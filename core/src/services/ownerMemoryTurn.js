@@ -10,9 +10,22 @@ const POLICY = [
   'Use conversation history when the owner specifically asks about a past conversation. Keep historical evidence distinct from current memory.',
 ].join(' ');
 
+// A turn reference needs both a request to recall what was said and a
+// position in this dialogue. An ordinal or a mention of a chat alone can
+// also occur in a question about a current, corrected or forgotten fact.
+function requestsThreadTurn(query) {
+  if (/\b(?:actuel(?:le)?s?|actuellement|maintenant|aujourd['’]hui|current(?:ly)?|today|now)\b/.test(query)) return false;
+  const french = /\b(?:(?:tout )?(?:premier|dernier|deuxieme|second|precedent) (?:message|tour)|(?:message|tour) precedent) (?:de|dans) (?:ce (?:fil|chat)|cette (?:conversation|discussion|session))\b/;
+  const english = /\b(?:very )?(?:first|second|last|previous|initial) (?:message|turn|reply) (?:in|of|from) this (?:thread|chat|conversation|session)\b/;
+  return query.split(/[.!?]/).some(sentence =>
+    (french.test(sentence) && /\b(?:quel(?:le)?s? (?:etait|etaient)|que disait|ai-je (?:dit|ecrit|donne)|repete|rappelle|redonne|recopie|cite|relis)\b/.test(sentence))
+    || (english.test(sentence) && /\b(?:what (?:was|were|did)|which .{1,60} did|repeat|recall|quote|copy|reread)\b/.test(sentence)));
+}
+
 function explicitlyRequestsHistory(text) {
   const query = text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
-  return /\b(?:quote|show|summarize|summarise|relis|cite|montre|resume|recherche)\b[^.!?]{0,100}\b(?:transcripts?|historique|history|conversations?|chats?|sessions?)\b/.test(query)
+  return requestsThreadTurn(query)
+    || /\b(?:quote|show|summarize|summarise|relis|cite|montre|resume|recherche)\b[^.!?]{0,100}\b(?:transcripts?|historique|history|conversations?|chats?|sessions?)\b/.test(query)
     || /\b(?:what did (?:you|i|we) say|qu.est.ce (?:que je|qu.on|que tu) (?:t.ai |m.as |a )?dit)\b[^.!?]{0,100}\b(?:earlier|before|last time|previously|hier|avant|derniere fois|precedemment)\b/.test(query);
 }
 

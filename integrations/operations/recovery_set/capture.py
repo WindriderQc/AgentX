@@ -7,9 +7,8 @@ import shutil
 import subprocess
 import tarfile
 import uuid
-import zipfile
 
-from . import openclaw
+from . import hermes, openclaw
 from .common import archive_paths, digest, json_command, now, run, save, seal
 from .queue import Queue, Uncertain
 from .validate import POINT_DIGEST, validate
@@ -128,12 +127,7 @@ def capture(config, request_id):
         started = now()
         versions = {}
         for runtime in config.get('hermes', []):
-            output = artifacts / (runtime['id'] + '.zip')
-            run(runtime['command'] + ['backup', '--output', str(output), '--keep', '0'], work / (runtime['id'] + '.log'),
-                env=dict(os.environ, HERMES_HOME=runtime['home']))
-            with zipfile.ZipFile(output) as archive:
-                if archive.testzip():
-                    raise RuntimeError('Hermes native archive failed its CRC check')
+            hermes.create_backup(runtime, work, artifacts)
         save(artifacts / 'hermes-links.private.json', {
             runtime['id']: [{'path': str(path.relative_to(runtime['home'])), 'target': os.readlink(path)}
                             for path in Path(runtime['home']).rglob('*') if path.is_symlink()]

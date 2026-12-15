@@ -149,8 +149,10 @@
     <div class="pipeline-run-options">
     <div class="pipeline-team-launch" aria-labelledby="pipelineTeamLaunchTitle">
       <div class="pipeline-team-launch-copy">
-        <span class="pipeline-run-label">Manual launch</span>
-        <h3 id="pipelineTeamLaunchTitle">Run one task</h3>
+        <div class="ax-head ax-head--section">
+          <h3 class="ax-head__title" id="pipelineTeamLaunchTitle">Run one task</h3>
+          <div class="ax-head__meta"><span class="ax-head__eyebrow">Manual launch</span></div>
+        </div>
         <p>Starts one bounded local worker. It stops at review or blocked; scheduling, merge, and deploy stay off.</p>
       </div>
       <p id="pipelineTeamLaunchAvailability" class="pipeline-launch-availability" data-tone="loading" role="status">Checking launch availability&hellip;</p>
@@ -179,8 +181,10 @@
       </details>
     </div>
     <aside class="pipeline-run-alternative" aria-labelledby="pipelineAutonomyOptionTitle">
-      <span class="pipeline-run-label">Optional automation</span>
-      <h3 id="pipelineAutonomyOptionTitle">Run with automatic corrections</h3>
+      <div class="ax-head ax-head--section">
+        <h3 class="ax-head__title" id="pipelineAutonomyOptionTitle">Run with automatic corrections</h3>
+        <div class="ax-head__meta"><span class="ax-head__eyebrow">Optional automation</span></div>
+      </div>
       <p>The Coding Team works within approved files and budgets, observes CI and can correct the draft PR.</p>
       <p>Requires a reviewed task and a reserved campaign window.</p>
       <a class="pipeline-btn compact" href="#pipelineCodingAutonomy">Manage Coding Team autonomy <i class="fas fa-arrow-right" aria-hidden="true"></i></a>
@@ -213,7 +217,7 @@
   <section class="pipeline-follow" id="pipelineFollow" aria-labelledby="pipelineFollowTitle">
     <div class="pipeline-section-heading"><div><h2 id="pipelineFollowTitle">Follow and decide</h2><p>Live execution, Coding Team controls and decisions that need your attention.</p></div></div>
     <section class="pipeline-panel pipeline-execution" id="pipelineExecution" aria-labelledby="pipelineExecutionTitle" tabindex="-1">
-      <div class="pipeline-panel-header"><div><span class="pipeline-run-label">Manual run · live tracking</span><h3 id="pipelineExecutionTitle">Execution monitor</h3><p>Updates automatically while a request is active.</p></div><a class="pipeline-btn compact" href="#pipelinePrepare">Back to launch</a></div>
+      <div class="pipeline-panel-header"><div class="ax-head ax-head--section"><h3 class="ax-head__title" id="pipelineExecutionTitle">Execution monitor</h3><div class="ax-head__meta"><p class="ax-head__eyebrow">Manual run · live tracking</p><p class="ax-head__sub">Updates automatically while a request is active.</p></div></div><a class="pipeline-btn compact" href="#pipelinePrepare">Back to launch</a></div>
       <div class="pipeline-execution-body pipeline-worker-monitor" id="pipelineWorkerMonitor">
         <p id="pipelineTeamLaunchState" data-tone="loading" role="status" aria-live="polite">Checking the current execution&hellip;</p>
         <%- include('../partials/pipeline-worker-monitor') %>
@@ -251,10 +255,12 @@
 
   <section class="pipeline-panel pipeline-delivery" id="pipelineDeliveryInbox" aria-labelledby="pipelineDeliveryTitle">
     <div class="pipeline-panel-header pipeline-delivery-header">
-      <div>
-        <span class="pipeline-delivery-eyebrow"><i class="fas fa-code-pull-request" aria-hidden="true"></i> Coding Team · recent deliveries</span>
-        <h3 id="pipelineDeliveryTitle" tabindex="-1">Reviews and delivery</h3>
-        <p>Review results, follow CI and decide when a verified PR can merge. Recent-task snapshot, independent of the overview filters.</p>
+      <div class="ax-head ax-head--section">
+        <h3 class="ax-head__title" id="pipelineDeliveryTitle" tabindex="-1"><i class="fas fa-code-pull-request" aria-hidden="true"></i> Reviews and delivery</h3>
+        <div class="ax-head__meta">
+          <span class="ax-head__eyebrow">Coding Team · recent deliveries</span>
+          <p class="ax-head__sub">Review results, follow CI and decide when a verified PR can merge. Recent-task snapshot, independent of the overview filters.</p>
+        </div>
       </div>
       <span class="pipeline-delivery-count" id="pipelineDeliveryHumanCount" aria-label="Delivery decisions pending">--</span>
     </div>
@@ -391,10 +397,12 @@
     <button class="pipeline-drawer-scrim" type="button" data-close-pipeline-drawer aria-label="Close task details"></button>
     <aside class="pipeline-drawer" role="dialog" aria-modal="true" aria-labelledby="pipelineDrawerTitle">
       <header class="pipeline-drawer-head">
-        <div>
-          <span class="pipeline-drawer-eyebrow">Task dossier</span>
-          <h2 id="pipelineDrawerTitle">Task</h2>
-          <code id="pipelineDrawerId"></code>
+        <div class="ax-head ax-head--section">
+          <h2 class="ax-head__title" id="pipelineDrawerTitle">Task</h2>
+          <div class="ax-head__meta">
+            <span class="ax-head__eyebrow">Task dossier</span>
+            <code id="pipelineDrawerId"></code>
+          </div>
         </div>
         <button class="pipeline-drawer-close" type="button" data-close-pipeline-drawer aria-label="Close task details">
           <i class="fas fa-xmark"></i>

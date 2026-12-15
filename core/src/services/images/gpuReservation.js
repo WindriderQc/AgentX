@@ -28,14 +28,19 @@ async function restoreSnapshots(snapshots, assertOwned) {
         }
       }
       const remaining = () => resident.keepAlive === -1 ? -1 : Math.max(1, Math.ceil((new Date(resident.expiresAt) - Date.now()) / 1000));
-      const options = { keepAlive: remaining(), contextSize: resident.contextLength,
-        numThread: await require('../pinThreadLookup').pinNumThread(host, resident.model) };
+      // Restore text models with a load receipt and the exact inventory check below.
+      // Embeddings retain their native warmup.
+      const options = { keepAlive: remaining(), contextSize: resident.contextLength, loadOnly: !isEmbeddingModelName(resident.model),
+        ...await require('../pinThreadLookup').pinRunnerOptions(host, resident.model) };
       const started = Date.now();
       let r = await warmDefaultModel(host, resident.model, options);
       if (r.status === 'ok' && options.keepAlive !== -1 && Date.now() - started > 1000) {
         await assertOwned(); r = await warmDefaultModel(host, resident.model, { ...options, keepAlive: remaining() });
       }
-      if (r.status !== 'ok') throw new Error('GPU resident restoration failed');
+      if (r.status !== 'ok') {
+        const detail = Number.isInteger(r.httpStatus) ? ` (HTTP ${r.httpStatus})` : '';
+        throw new Error('GPU resident restoration failed' + detail);
+      }
     }
     await assertOwned();
     const running = await fetchRunningModelInfosStrict(host);
@@ -110,18 +115,24 @@ async function reserve(config, operation, save, isCancelled) {
     }
     await save({ snapshot: snapshots });
     const opportunistic = operation.admissionPolicy === 'opportunistic';
-    const kept = config.worker?.keepResidents || [];
+    // An immediate image leaves its worker's keepResidents loaded. It unloads
+    // the other residents only when that worker opts in; otherwise their
+    // presence refuses the attempt. A normal drawing unloads every resident.
+    const kept = opportunistic ? config.worker?.keepResidents || [] : [];
+    const unloads = !opportunistic || config.worker?.immediateUnloadsResidents === true;
     if (opportunistic
       && Object.values(snapshots).some(snapshot => !snapshot?.exact || !Array.isArray(snapshot.residents)
-        || snapshot.residents.some(r => !kept.includes(r.model))
+        || (!unloads && snapshot.residents.some(r => !kept.includes(r.model)))
         || snapshot.identityDigest !== benchmarkRuntimeSnapshotIdentity(snapshot))) {
-      throw new Error('Opportunistic images never unload GPU residents.');
+      throw new Error(unloads ? 'Immediate images need an exact GPU resident snapshot before unloading.'
+        : 'Opportunistic images never unload GPU residents.');
     }
     await transition('MUTATING', { snapshots }); mutated = true;
-    // Residents an immediate image may keep stay loaded; restoration then
-    // only verifies that they are still exactly as captured.
-    for (const [host, snap] of opportunistic ? [] : Object.entries(snapshots)) {
-      for (const resident of snap.residents) {
+    // Kept residents stay loaded; restoration then only verifies that they
+    // are still exactly as captured.
+    for (const [host, snap] of unloads ? Object.entries(snapshots) : []) {
+      const captured = name => snap.residents.some(r => r.model === name);
+      for (const resident of snap.residents.filter(r => !kept.includes(r.model))) {
         await assertOwned();
         const r = await unloadModel(host, resident.model);
         if (r.status !== 'ok') throw new Error('Unable to unload a GPU resident');
@@ -131,9 +142,9 @@ async function reserve(config, operation, save, isCancelled) {
       const deadline = Date.now() + 15000;
       while (true) {
         await assertOwned();
-        const running = await fetchRunningModelInfosStrict(host);
-        if (!running.length) break;
-        if (Date.now() >= deadline || running.some(x => !snap.residents.some(r => r.model === (x.name || x.model)))) {
+        const names = (await fetchRunningModelInfosStrict(host)).map(x => x.name || x.model);
+        if (names.every(name => kept.includes(name) && captured(name))) break;
+        if (Date.now() >= deadline || names.some(name => !captured(name))) {
           throw new Error('GPU residents were not unloaded');
         }
         await sleep(250);

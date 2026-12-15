@@ -4,7 +4,8 @@
     // Runtime topology (#360): the modes the instance declared for a GPU host
     // group, which one is running, and the switch between them. A switch drains
     // the group, so it needs a typed confirmation. The card reads only Core:
-    // it stays readable when the host actuator is unreachable.
+    // it stays readable when the host actuator is unreachable. It opens as a
+    // compact pop-over card from the machine card's mode icon.
     const shared = window.NerveCenterShared;
 
     const STATUS = {
@@ -62,26 +63,32 @@
     function endpointRow(endpoint) {
         const pins = endpoint.pins.length
             ? endpoint.pins.map(pin => `${esc(pin.model)}${pin.contextSize ? ` · ${esc(pin.contextSize)}` : ''}`).join(', ')
-            : '—';
+            : 'no pin';
         const state = endpoint.ready ? 'ready' : esc(REASON[endpoint.reason] || endpoint.reason || 'unknown');
-        return `<tr>
-            <td>${esc(endpoint.role)}</td>
-            <td><code>${esc(endpoint.url)}</code>${endpoint.hostName ? ` <span class="nc-muted">${esc(endpoint.hostName)}</span>` : ''}</td>
-            <td>${endpoint.resources.length ? esc(endpoint.resources.length === 1 ? '1 GPU' : `${endpoint.resources.length} GPUs`) : '—'}</td>
-            <td>${pins}</td>
-            <td>${state}</td>
-        </tr>`;
+        const gpus = endpoint.resources.length ? (endpoint.resources.length === 1 ? '1 GPU' : `${endpoint.resources.length} GPUs`) : '';
+        const where = String(endpoint.url || '').replace(/^https?:\/\//, '');
+        return `<li class="nc-topology-endpoint${endpoint.ready ? ' ready' : ''}">
+            <span class="nc-topology-role">${esc(endpoint.role)}</span>
+            <code title="${esc(endpoint.url)}">${esc(where)}</code>${endpoint.hostName ? ` <span class="nc-muted">${esc(endpoint.hostName)}</span>` : ''}
+            ${gpus ? `<span class="nc-muted">· ${esc(gpus)}</span>` : ''}
+            <span class="nc-topology-endpoint-foot"><span class="nc-topology-pins">${pins}</span><span class="nc-topology-state">${state}</span></span>
+        </li>`;
     }
 
+    /** The word beside a mode in the switch list. */
+    function modeState(mode, activeMode, intendedMode) {
+        if (mode.id === activeMode) return 'running now';
+        if (intendedMode && mode.id === intendedMode) return 'starting';
+        if (mode.status === 'partial') return STATUS.partial.toLowerCase();
+        return 'parked';
+    }
+
+    // Endpoints of one mode, inside the folded details.
     function modeBlock(mode, activeMode, intendedMode) {
-        const notes = [];
-        if (mode.id === activeMode) notes.push('running now');
-        else if (mode.id !== intendedMode && intendedMode) notes.push('parked');
-        return `<div class="nc-mb-16" data-topology-mode="${esc(mode.id)}">
-            <strong>${esc(mode.label)}</strong>
-            <span class="nc-muted"> — ${esc(STATUS[mode.status] || mode.status)}${notes.length ? ` (${esc(notes.join(', '))})` : ''}</span>
-            <table class="nc-table"><thead><tr><th>Role</th><th>Endpoint</th><th>GPUs</th><th>Pins</th><th>State</th></tr></thead>
-            <tbody>${mode.endpoints.map(endpoint => endpointRow(endpoint)).join('')}</tbody></table>
+        return `<div class="nc-topology-mode" data-topology-mode="${esc(mode.id)}">
+            <div class="nc-topology-mode-head"><strong>${esc(mode.label)}</strong>
+                <span class="nc-muted">${esc(STATUS[mode.status] || mode.status)} · ${esc(modeState(mode, activeMode, intendedMode))}</span></div>
+            <ul class="nc-topology-endpoints">${mode.endpoints.map(endpoint => endpointRow(endpoint)).join('')}</ul>
         </div>`;
     }
 
@@ -128,70 +135,106 @@
         </div>`;
     }
 
-    function controlBlock(group) {
+    function switching(group) {
         const info = group.switch || {};
-        const running = info.inProgress || (info.last && !TERMINAL.includes(info.last.state));
-        if (!info.actuatorConfigured) {
-            return `<p class="nc-muted">Switching is not available for this group: no host actuator is configured (AGENTX_TOPOLOGY_ACTUATORS_JSON).</p>`;
-        }
-        const targets = group.modes.filter(mode => mode.id !== group.activeMode);
-        const blocked = running ? 'A switch is running.' : group.state !== 'active' ? 'A switch needs exactly one running mode.' : '';
-        return `<div class="nc-topology-control" data-group="${esc(group.id)}">
-            <label for="ncTopologyTarget-${esc(group.id)}">Switch to </label>
-            <select id="ncTopologyTarget-${esc(group.id)}" class="nc-inline-select nc-topology-target" data-group="${esc(group.id)}" ${blocked ? 'disabled' : ''}>
-                ${targets.map(mode => `<option value="${esc(mode.id)}">${esc(mode.label)}</option>`).join('')}
-            </select>
-            <button type="button" class="nc-btn nc-topology-apply" data-group="${esc(group.id)}" ${blocked || !targets.length ? 'disabled' : ''}>Apply</button>
-            ${blocked ? `<span class="nc-muted"> ${esc(blocked)}</span>` : ''}
-            <div class="nc-topology-confirm" data-group="${esc(group.id)}" hidden>
-                <p class="nc-muted">The switch drains this host group: requests there wait or are refused with “topology switch in progress” until it ends, usually 5 to 15 minutes. Models reload and prompt caches are lost.</p>
-                <label>Type <code class="nc-topology-phrase"></code> to confirm:
-                    <input type="text" class="nc-topology-phrase-input" data-group="${esc(group.id)}" autocomplete="off" spellcheck="false">
-                </label>
-                <button type="button" class="nc-btn nc-topology-confirm-go" data-group="${esc(group.id)}" disabled>Switch now</button>
-                <button type="button" class="nc-btn nc-topology-confirm-cancel" data-group="${esc(group.id)}">Cancel</button>
+        return Boolean(info.inProgress || (info.last && !TERMINAL.includes(info.last.state)));
+    }
+
+    // Why the modes cannot be picked right now, or ''.
+    function blockedReason(group) {
+        const info = group.switch || {};
+        if (!info.actuatorConfigured) return 'Switching is not available: no host actuator is configured (AGENTX_TOPOLOGY_ACTUATORS_JSON).';
+        if (switching(group)) return 'A switch is running.';
+        if (group.state !== 'active') return 'A switch needs exactly one running mode.';
+        return '';
+    }
+
+    function modeChoice(group, mode, blocked) {
+        const info = group.switch || {};
+        const on = mode.id === group.activeMode;
+        const intended = !on && info.intendedMode && mode.id === info.intendedMode;
+        return `<div class="nc-choice${on ? ' is-on' : ''}${intended ? ' is-next' : ''}" data-topology-choice="${esc(mode.id)}">
+            <button type="button" class="nc-choice-pick nc-topology-target" role="radio" aria-checked="${on}"
+                data-group="${esc(group.id)}" data-mode="${esc(mode.id)}" ${on || blocked ? 'disabled' : ''}>
+                <span class="nc-choice-dot" aria-hidden="true"></span>
+                <span class="nc-choice-name">${esc(mode.label)}</span>
+                <span class="nc-choice-state">${esc(modeState(mode, group.activeMode, info.intendedMode))}</span>
+            </button>
+        </div>`;
+    }
+
+    function confirmBlock(group) {
+        return `<div class="nc-pop-confirm nc-topology-confirm" data-group="${esc(group.id)}" hidden>
+            <p class="nc-pop-warn"><i class="fas fa-triangle-exclamation" aria-hidden="true"></i>
+                Drains this group for 5 to 15 min: requests wait or get “topology switch in progress”. Models reload; prompt caches are lost.</p>
+            <label class="nc-pop-hint">Type <code class="nc-topology-phrase"></code> to confirm</label>
+            <input type="text" class="nc-topology-phrase-input" data-group="${esc(group.id)}" autocomplete="off" spellcheck="false"
+                aria-label="Confirmation phrase">
+            <div class="nc-pop-actions">
+                <button type="button" class="nc-btn nc-btn-go nc-topology-confirm-go" data-group="${esc(group.id)}" disabled>Switch now</button>
+                <button type="button" class="nc-btn nc-btn-quiet nc-topology-confirm-cancel" data-group="${esc(group.id)}">Cancel</button>
             </div>
         </div>`;
     }
 
-    function groupBlock(group) {
+    function groupBlock(group, labelled) {
         const info = group.switch || {};
         const record = info.last || null;
-        // The receipt and mode tables fold away; they open while a switch runs.
-        const running = Boolean(info.inProgress || (record && !TERMINAL.includes(record.state)));
-        return `<div class="nc-mb-16" data-topology-group="${esc(group.id)}">
-            <h5 class="nc-title">${esc(group.label)}</h5>
-            <p>Current mode: <strong>${esc(group.activeMode || 'none')}</strong>${info.intendedMode && info.intendedMode !== group.activeMode ? ` <span class="nc-muted">(intended: ${esc(info.intendedMode)})</span>` : ''}</p>
-            ${GROUP_STATE[group.state] ? `<p class="nc-muted">${esc(GROUP_STATE[group.state])}</p>` : ''}
-            ${controlBlock(group)}
+        const running = switching(group);
+        const blocked = blockedReason(group);
+        const notes = [GROUP_STATE[group.state], record?.state === 'uncertain' ? STATE_LABEL.uncertain : null, blocked || null]
+            .filter(Boolean);
+        // The receipt and endpoints fold away; they open while a switch runs.
+        return `<section class="nc-topology-group" data-topology-group="${esc(group.id)}" data-active-mode="${esc(group.activeMode || '')}">
+            ${labelled ? `<h5 class="nc-topology-group-title">${esc(group.label)}</h5>` : ''}
+            <div class="nc-choice-list" role="radiogroup" aria-label="${esc(group.label)} mode">
+                ${group.modes.map(mode => modeChoice(group, mode, blocked)).join('')}
+            </div>
+            ${notes.map(note => `<p class="nc-pop-note"><i class="fas fa-circle-exclamation" aria-hidden="true"></i> ${esc(note)}</p>`).join('')}
+            ${info.actuatorConfigured ? confirmBlock(group) : ''}
             <details class="nc-topology-details"${running ? ' open' : ''}>
-                <summary>Last switch and endpoints of each mode</summary>
+                <summary>${running ? 'Switch progress' : 'Last switch and endpoints'}</summary>
                 <div class="nc-topology-progress-slot" id="ncTopologyProgress-${esc(group.id)}">${progressHtml(record)}</div>
                 ${group.modes.map(mode => modeBlock(mode, group.activeMode, info.intendedMode)).join('')}
             </details>
+        </section>`;
+    }
+
+    function card(body, sub = '') {
+        return `<div class="nc-pop-card" id="ncTopologyCard">
+            <header class="nc-pop-head">
+                <span class="nc-pop-icon mode" aria-hidden="true"><i class="fas fa-diagram-project"></i></span>
+                <div class="nc-pop-heading">
+                    <h4 class="nc-pop-title">Runtime mode</h4>
+                    ${sub ? `<span class="nc-pop-sub">${sub}</span>` : ''}
+                </div>
+            </header>
+            ${body}
         </div>`;
     }
 
     function build(topology) {
-        if (!topology) return '';
-        if (!topology.configured) {
-            return `<div class="nc-host-card nc-mb-16 nc-td-lg" id="ncTopologyCard">
-                <h4 class="nc-title">Runtime topology</h4>
-                <p class="nc-muted">No topology modes are declared (AGENTX_RUNTIME_TOPOLOGY_JSON). Routing uses hosts directly.</p>
-            </div>`;
-        }
+        if (!topology || !topology.configured) return '';
         if (!topology.valid) {
-            return `<div class="nc-host-card nc-mb-16 nc-td-lg" id="ncTopologyCard">
-                <h4 class="nc-title">Runtime topology</h4>
-                <p class="nc-muted">The topology declaration is invalid; fix AGENTX_RUNTIME_TOPOLOGY_JSON in the instance env file.</p>
-            </div>`;
+            return card('<p class="nc-pop-note"><i class="fas fa-circle-exclamation" aria-hidden="true"></i> The topology declaration is invalid; fix AGENTX_RUNTIME_TOPOLOGY_JSON in the instance env file.</p>');
         }
-        return `<div class="nc-host-card nc-mb-16 nc-td-lg" id="ncTopologyCard">
-            <h4 class="nc-title">Runtime topology</h4>
-            <p class="nc-muted">Which declared mode runs on each GPU host group. The endpoints of the other modes are parked: stopped on purpose, without alerts. Independent of the Standard/Abliterated choice.</p>
-            ${topology.groups.map(groupBlock).join('')}
-            <p class="nc-muted">Observed ${esc(time(topology.observedAt))}.</p>
-        </div>`;
+        const single = topology.groups.length === 1;
+        const sub = single ? esc(topology.groups[0].label) : 'Parked modes are stopped on purpose, without alerts';
+        return card(topology.groups.map(group => groupBlock(group, !single)).join(''),
+            `${sub}${topology.observedAt ? ` · <span title="Observed">${esc(time(topology.observedAt))}</span>` : ''}`);
+    }
+
+    /** Icon title and state for the dock button, or null when no mode is declared. */
+    function summary(topology) {
+        if (!topology || !topology.configured) return null;
+        if (!topology.valid) return { title: 'Runtime mode: the declaration is invalid', attention: true, switching: false };
+        const label = group => group.modes.find(mode => mode.id === group.activeMode)?.label || 'none running';
+        const groups = topology.groups;
+        return {
+            title: groups.length === 1 ? `Runtime mode: ${label(groups[0])}` : `Runtime modes: ${groups.map(group => `${group.label} ${label(group)}`).join(', ')}`,
+            attention: groups.some(group => group.state !== 'active' || group.switch?.last?.state === 'uncertain'),
+            switching: groups.some(switching)
+        };
     }
 
     function newRequestId() {
@@ -224,6 +267,13 @@
         return null;
     }
 
+    // Outline the mode waiting for its confirmation (null clears it).
+    function markPicked(card, groupId, mode) {
+        card.querySelectorAll?.(`[data-topology-group="${groupId}"] .nc-choice`)?.forEach(choice => {
+            choice.classList.toggle('is-picked', choice.dataset.topologyChoice === mode);
+        });
+    }
+
     function attach(topology, reload, { doc = document, fetchJson = shared.fetchJson, toast = globalThis.Toast } = {}) {
         if (!topology?.configured || !topology.valid) return;
         const card = doc.getElementById('ncTopologyCard');
@@ -235,37 +285,47 @@
             const pending = info.inProgress?.id || (info.last && !TERMINAL.includes(info.last.state) ? info.last.requestId : null);
             if (pending) followSwitch(fetchJson, pending, update).then(() => reload());
         }
-        card.querySelectorAll('.nc-topology-apply').forEach(button => button.addEventListener('click', () => {
-            const groupId = button.dataset.group;
-            const select = card.querySelector(`.nc-topology-target[data-group="${groupId}"]`);
-            const confirm = card.querySelector(`.nc-topology-confirm[data-group="${groupId}"]`);
-            confirm.querySelector('.nc-topology-phrase').textContent = confirmationPhrase(groupId, select.value);
+        const confirmOf = groupId => card.querySelector(`.nc-topology-confirm[data-group="${groupId}"]`);
+        // Picking a parked mode opens the typed confirmation for it.
+        card.querySelectorAll('.nc-topology-target').forEach(pick => pick.addEventListener('click', () => {
+            const groupId = pick.dataset.group;
+            const confirm = confirmOf(groupId);
+            if (!confirm) return;
+            confirm.dataset.target = pick.dataset.mode;
+            markPicked(card, groupId, pick.dataset.mode);
+            confirm.querySelector('.nc-topology-phrase').textContent = confirmationPhrase(groupId, pick.dataset.mode);
             confirm.hidden = false;
-            confirm.querySelector('.nc-topology-phrase-input').value = '';
+            const input = confirm.querySelector('.nc-topology-phrase-input');
+            input.value = '';
             confirm.querySelector('.nc-topology-confirm-go').disabled = true;
+            input.focus?.();
         }));
         card.querySelectorAll('.nc-topology-phrase-input').forEach(input => input.addEventListener('input', () => {
             const groupId = input.dataset.group;
-            const select = card.querySelector(`.nc-topology-target[data-group="${groupId}"]`);
             const go = card.querySelector(`.nc-topology-confirm-go[data-group="${groupId}"]`);
-            go.disabled = input.value.trim() !== confirmationPhrase(groupId, select.value);
+            go.disabled = input.value.trim() !== confirmationPhrase(groupId, confirmOf(groupId).dataset.target);
         }));
         card.querySelectorAll('.nc-topology-confirm-cancel').forEach(button => button.addEventListener('click', () => {
-            card.querySelector(`.nc-topology-confirm[data-group="${button.dataset.group}"]`).hidden = true;
+            confirmOf(button.dataset.group).hidden = true;
+            markPicked(card, button.dataset.group, null);
         }));
         card.querySelectorAll('.nc-topology-confirm-go').forEach(button => button.addEventListener('click', async () => {
             const groupId = button.dataset.group;
             const group = topology.groups.find(item => item.id === groupId);
-            const select = card.querySelector(`.nc-topology-target[data-group="${groupId}"]`);
+            const confirm = confirmOf(groupId);
+            const targetMode = confirm.dataset.target;
             const input = card.querySelector(`.nc-topology-phrase-input[data-group="${groupId}"]`);
-            if (input.value.trim() !== confirmationPhrase(groupId, select.value)) return;
+            if (!targetMode || input.value.trim() !== confirmationPhrase(groupId, targetMode)) return;
             button.disabled = true;
             const slot = doc.getElementById(`ncTopologyProgress-${groupId}`);
             const update = record => { if (slot) slot.innerHTML = progressHtml(record); };
             try {
-                const record = await submitSwitch(fetchJson, { groupId, targetMode: select.value,
+                const record = await submitSwitch(fetchJson, { groupId, targetMode,
                     expectedActiveMode: group.activeMode, requestId: newRequestId() });
-                card.querySelector(`.nc-topology-confirm[data-group="${groupId}"]`).hidden = true;
+                confirm.hidden = true;
+                const details = slot?.closest?.('details');
+                if (details) details.open = true;
+                doc.getElementById('ncTopologyToggle')?.classList?.add('switching');
                 update(record);
                 const final = await followSwitch(fetchJson, record.requestId, update);
                 if (final?.state === 'active') toast?.success?.(`Topology: ${groupId} runs ${final.targetMode}`);
@@ -279,5 +339,5 @@
         }));
     }
 
-    window.NerveCenterRuntimeTopology = { build, attach, progressHtml, confirmationPhrase, followSwitch, submitSwitch };
+    window.NerveCenterRuntimeTopology = { build, attach, summary, progressHtml, confirmationPhrase, followSwitch, submitSwitch };
 })();

@@ -186,9 +186,6 @@ body.agent-ops-drawer-open { overflow: hidden; }
   font-size: 1.05rem;
 }
 
-.agent-ops-drawer-head h2 { margin: 4px 0 2px; color: #fcfbf9; font-size: 1.35rem; }
-.agent-ops-drawer-head code { color: #938b76; font-size: 0.7rem; }
-
 .agent-ops-drawer-close {
   display: grid;
   flex: 0 0 38px;

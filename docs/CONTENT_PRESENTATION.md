@@ -89,6 +89,7 @@ reviewed configuration, not collected health or physical-device acceptance.
 | External services | Validated frame or explicit tab link | Existing authorized domain tool, if available | External tabs are unseen; authentication/frame restrictions stay in force |
 | Text/Markdown, lists | Selected card | Original shown text, bounded to 8,000 characters in selected context; truncation/partial flags | Display/copy retains the complete body |
 | Tables/code | Selected card with local overflow and copy | Shown source, same text bound | No execution; wide content does not widen the page |
+| Children's chores | `kids-tasks` opens `/kid` at the requested day | The task page reads Household GET endpoints after profile selection | Read-only, keeps the conversation available |
 | Attached documents | Existing attachment preview and conversation pipeline | Core attachment text/PDF extraction, within the existing attachment limits | This change does not add a general document/page crawler |
 | Found/generated images | Existing visual resolver/ImageOperation card | Metadata and existing image attachment/vision pipeline | Loading an image is not proof the model received its pixels; selected-screen context says `pixels_not_supplied` |
 | Math scenes and animal sounds | Existing scene renderer and sound playback | Scene caption or native scene/sound receipt | No new audio/video player, model, or orchestration role |
@@ -99,6 +100,14 @@ The browser sends only the selected card as `agentx.presentation/v1`: local
 card identity/revision, kind, catalogue source, loading/display status and bounded
 observation. A new card instance has a new local revision; a live Analytics view
 also carries its Core snapshot revision. Closed content sends an empty selection.
+In local Family voice, an eligible visible card supplies a short summary.
+`family_read_screen` can return its selection, a named detail field or changes
+against the preceding observation in the same session. Personal
+`read_presentation` resolves the exact published Core ID and revision.
+The current card, ArtX background, and pixels attached to a message have
+separate intake paths. [Family screen readings](AGENTS_AND_VOICE.md#conversation-paths) ·
+[ArtX](ARTX.md) · [Screen capture and attachments](api/NESTOR_ATTACHMENTS.md)
+
 On personal conversation resume, page blocks become historical references with
 no frame or source fetch. An exactly matching canonical input observation is
 shown with its original dates and values; missing evidence remains missing.

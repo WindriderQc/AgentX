@@ -211,8 +211,7 @@
 }
 .cb-detail-rank { display: grid; place-items: center; }
 .cb-detail-rank .cb-medal { font-size: 1.8rem; }
-.cb-detail-kicker { margin: 0 0 0.15rem; color: #69cee9; font-size: 0.62rem; font-weight: 800; letter-spacing: 0.12em; text-transform: uppercase; }
-.cb-detail-identity h3 { overflow-wrap: anywhere; margin: 0; color: #faf9f6; font-size: clamp(1.2rem, 2.5vw, 1.75rem); line-height: 1.1; }
+.cb-detail-identity .ax-head.ax-head--section .ax-head__title { overflow-wrap: anywhere; font-size: clamp(1.2rem, 2.5vw, 1.75rem); line-height: 1.1; }
 .cb-detail-badges { display: flex; min-height: 1.35rem; margin-top: 0.38rem; align-items: center; gap: 0.35rem; flex-wrap: wrap; }
 .cb-detail-score {
   --score-pct: 0%;
@@ -245,7 +244,6 @@
 }
 .cb-detail-provenance > div { display: flex; min-width: 0; padding: 0.7rem; flex-direction: column; background: #1e2017; }
 .cb-detail-provenance span,
-.cb-detail-panel-head span:first-child { color: #988f78; font-size: 0.58rem; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; }
 .cb-detail-provenance strong { overflow: hidden; margin: 0.2rem 0 0.1rem; color: #eeeadf; font-size: 0.76rem; text-overflow: ellipsis; white-space: nowrap; }
 .cb-detail-provenance small { overflow: hidden; color: #9e9783; font-size: 0.61rem; text-overflow: ellipsis; white-space: nowrap; }
 
@@ -256,8 +254,7 @@
   border-radius: 13px;
   background: linear-gradient(145deg, rgba(34, 36, 26, 0.94), rgba(26, 27, 19, 0.94));
 }
-.cb-detail-panel-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.7rem; }
-.cb-detail-panel-head h4 { margin: 0.1rem 0 0; color: #f8f6f1; font-size: 0.92rem; }
+.cb-detail-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 0.6rem; margin-bottom: 0.7rem; }
 .cb-detail-panel-icon { color: #65cbe8; font-size: 1.15rem; }
 .cb-detail-categories { grid-row: span 2; }
 .cb-detail-highlight-row { display: flex; margin-bottom: 0.8rem; align-items: flex-end; gap: 0.4rem; flex-wrap: wrap; }

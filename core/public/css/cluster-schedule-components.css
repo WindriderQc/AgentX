@@ -963,3 +963,7 @@
     font-size: 0.6rem;
     color: #22c55e;
 }
+
+/* The activity overview belongs to the queue, not to the paginated results. */
+.cs-heavy-current { margin: 0 0 .6rem; }
+.cs-heavy-current > ul { list-style: none; margin: 0; padding: 0; }

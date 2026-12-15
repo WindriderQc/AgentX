@@ -11,6 +11,7 @@ jest.mock('../../src/services/runtimeTopologyParking', () => {
 const express = require('express');
 const { startTestHttpHarness } = require('../helpers/testHttpServer');
 const preferences = require('../../src/services/hostPreferenceService');
+const { setRegisteredHosts } = require('../../src/helpers/ollamaHostConfig');
 const telemetry = require('../../src/services/gpuTelemetryService');
 const parallelism = require('../../src/services/ollamaModelParallelismService');
 const { defaultParking } = require('../../src/services/runtimeTopologyParking');
@@ -34,8 +35,35 @@ test('reports the request slots Ollama gives each pinned and loaded model', asyn
 });
 test('HTTP reachability does not hide a partially CPU-resident embedding pin', async () => {
   const response = await http.request.get('/api/nerve-center/host-preferences').expect(200);
-  expect(response.body.data[0].live).toMatchObject({ online: true, gpuHealth: { status: 'degraded', reason: 'pinned_model_gpu_spill', entries: [{ model: 'synthetic-embedder', status: 'partial' }] } });
+  expect(response.body.data[0].live).toMatchObject({ online: true, allPinnedLoaded: false,
+    gpuHealth: { status: 'degraded', reason: 'pinned_model_gpu_spill', entries: [{ model: 'synthetic-embedder', status: 'partial' }] } });
   expect(global.fetch).toHaveBeenCalledTimes(1);
+});
+
+test.each([
+  ['cpu', 0, 512, true],
+  ['cpu', 0, 256, false],
+  ['cpu', 100, 512, false],
+  ['gpu', 100, 512, true],
+  ['gpu', 0, 512, false]
+])('checks both pins on a %s endpoint with %i VRAM bytes and context %i', async (residency, vram, context, expected) => {
+  const hostUrl = 'http://synthetic-host:11434';
+  setRegisteredHosts([{ id: 'synthetic-host', url: hostUrl, residency }]);
+  try {
+    preferences.getAll.mockResolvedValue([{ hostUrl, status: 'ready', pinnedModels: [
+      { model: 'synthetic-chat', contextSize: 2048 }, { model: 'synthetic-embedder', contextSize: 512 }
+    ] }]);
+    global.fetch.mockResolvedValue({ ok: true, json: async () => ({ models: [
+      { name: 'synthetic-chat', size: 200, size_vram: vram * 2, context_length: 2048 },
+      { name: 'synthetic-embedder', size: 100, size_vram: vram, context_length: context }
+    ] }) });
+    const response = await http.request.get('/api/nerve-center/host-preferences').expect(200);
+    expect(response.body.data[0].live).toMatchObject({ pinnedLoaded: true, anyPinnedLoaded: true,
+      gpuHealth: { residency }, allPinnedLoaded: expected });
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+  } finally {
+    setRegisteredHosts([]);
+  }
 });
 test('a rejected model inventory remains unavailable, rather than an empty successful observation', async () => {
   global.fetch.mockResolvedValue({ ok: false });

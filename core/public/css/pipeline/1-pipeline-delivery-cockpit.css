@@ -19,17 +19,6 @@
   margin-bottom: 16px;
 }
 
-.pipeline-eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  color: #67e8f9;
-  font-size: 0.76rem;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
 .pipeline-hero-copy p {
   max-width: 62ch;
   margin: 0 0 16px;
@@ -403,18 +392,6 @@
 .pipeline-delivery-header {
   align-items: center;
   background: linear-gradient(110deg, rgba(8, 145, 178, 0.13), rgba(25, 27, 19, 0));
-}
-
-.pipeline-delivery-eyebrow {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  margin-bottom: 7px;
-  color: #67e8f9;
-  font-size: 0.7rem;
-  font-weight: 900;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
 }
 
 .pipeline-delivery-count {

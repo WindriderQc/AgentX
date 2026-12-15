@@ -8,10 +8,12 @@
 <dialog class="cockpit-guide" id="<%= guideId %>" aria-labelledby="<%= guideTitleId %>">
   <div class="cockpit-guide-shell">
     <header class="cockpit-guide-head">
-      <div>
-        <span class="cockpit-guide-eyebrow"><i class="fas fa-compass"></i> Page guide</span>
-        <h2 id="<%= guideTitleId %>"><%= guide.title || 'How to use this cockpit' %></h2>
-        <% if (guide.summary) { %><p><%= guide.summary %></p><% } %>
+      <div class="ax-head ax-head--section">
+        <h2 class="ax-head__title" id="<%= guideTitleId %>"><i class="fas fa-compass" aria-hidden="true"></i> <%= guide.title || 'How to use this cockpit' %></h2>
+        <div class="ax-head__meta">
+          <span class="ax-head__eyebrow">Page guide</span>
+          <% if (guide.summary) { %><p class="ax-head__sub"><%= guide.summary %></p><% } %>
+        </div>
       </div>
       <button class="cockpit-guide-close" type="button" data-cockpit-guide-close aria-label="Close page guide">
         <i class="fas fa-xmark"></i>

@@ -144,7 +144,7 @@ test('the registry table lists every device with first message, last activity, a
     device('SYN_3', { status: 'unknown', availability: { state: 'unknown', since: null }, firstSeenAt: null, lastSeenAt: 'not a date' })] });
   page.iotState.filter = 'SYN_1';
   const table = page.iotRegistryHtml();
-  assert.match(table, /<h3>Registered \/ last activity<\/h3>/);
+  assert.match(table, /<h3 class="ax-head__title">Registered \/ last activity<\/h3>/);
   assert.match(table, /<th scope="col">Device<\/th><th scope="col">Identifier<\/th><th scope="col">State<\/th><th scope="col">Registered<\/th><th scope="col">Last activity<\/th><th scope="col">Availability<\/th>/);
   assert.equal((table.match(/<tr/g) || []).length, 4, 'the search filter of the cards does not hide registry rows');
   assert.match(table, /<tr class="selected"><th scope="row">&lt;img src=x onerror=evil\(\)&gt;/);
@@ -433,7 +433,7 @@ test('the tab lists the selected device’s own IoT events and links to the filt
   const read = page.requests.find(call => call.path === '/events');
   assert.equal(read.method, 'GET'); assert.deepEqual(Object.fromEntries(read.query), { type: 'iot.', limit: '100' });
   const html = page.elements['#iotEvents'].innerHTML;
-  assert.match(html, /<h3>Events for SYN_1<\/h3>/);
+  assert.match(html, /<h3 class="ax-head__title">Events for SYN_1<\/h3>/);
   assert.match(html, /<a href="#activity" data-iot-activity>Open the Activity tab filtered on IoT<\/a>/);
   assert.equal((html.match(/<li /g) || []).length, 8, 'the eight most recent of this device');
   assert.match(html, /<strong>Command sent<\/strong>\s*<span class="iot-event-detail">io_on GPIO 5 → esp32\/SYN_1\/io\/on<\/span>/);

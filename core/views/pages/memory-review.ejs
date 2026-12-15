@@ -35,10 +35,12 @@
 
   <section id="mrNext" class="mr-next" aria-live="polite" hidden>
     <span class="mr-next-icon"><i id="mrNextIcon" class="fas fa-key"></i></span>
-    <div class="mr-next-copy">
-      <span class="mr-eyebrow">Next step</span>
-      <strong id="mrNextTitle">--</strong>
-      <span id="mrNextText">--</span>
+    <div class="mr-next-copy ax-head ax-head--section">
+      <strong class="ax-head__title" id="mrNextTitle">--</strong>
+      <div class="ax-head__meta">
+        <span class="ax-head__eyebrow">Next step</span>
+        <span class="ax-head__sub" id="mrNextText">--</span>
+      </div>
     </div>
     <div class="mr-next-actions">
       <button id="mrNextSecondary" class="mr-btn mr-btn-secondary" type="button" hidden>--</button>
@@ -49,9 +51,13 @@
   <section id="mrPulse" class="mr-pulse mr-pulse-loading" aria-labelledby="mrPulseTitle">
     <div class="mr-pulse-icon"><i id="mrPulseIcon" class="fas fa-spinner fa-spin"></i></div>
     <div class="mr-pulse-copy">
-      <div class="mr-eyebrow">Dream Pulse</div>
-      <h2 id="mrPulseTitle">Reading the ecosystem…</h2>
-      <p id="mrPulseText">Summarizing recent runs without exposing candidate statements.</p>
+      <div class="ax-head ax-head--section">
+        <h2 class="ax-head__title" id="mrPulseTitle">Reading the ecosystem…</h2>
+        <div class="ax-head__meta">
+          <span class="ax-head__eyebrow">Dream Pulse</span>
+          <p class="ax-head__sub" id="mrPulseText">Summarizing recent runs without exposing candidate statements.</p>
+        </div>
+      </div>
       <div id="mrPulseFacts" class="mr-pulse-facts"></div>
     </div>
   </section>
@@ -70,15 +76,15 @@
     <div id="mrInsightsState" class="mr-state">Loading insight…</div>
     <div id="mrInsightsGrid" class="mr-insights-grid" hidden>
       <article class="mr-insight-card mr-runtime-card">
-        <div class="mr-insight-heading"><div><span class="mr-kicker">Runtime constellation</span><h3>Who contributed</h3></div><i class="fas fa-satellite-dish"></i></div>
+        <div class="mr-insight-heading"><div class="ax-head ax-head--section"><h3 class="ax-head__title">Who contributed</h3><div class="ax-head__meta"><span class="ax-head__eyebrow">Runtime constellation</span></div></div><i class="fas fa-satellite-dish"></i></div>
         <div id="mrRuntimeGrid" class="mr-runtime-grid"></div>
       </article>
       <article class="mr-insight-card">
-        <div class="mr-insight-heading"><div><span class="mr-kicker">Quality Lab</span><h3>Signal, not noise</h3></div><i class="fas fa-flask"></i></div>
+        <div class="mr-insight-heading"><div class="ax-head ax-head--section"><h3 class="ax-head__title">Signal, not noise</h3><div class="ax-head__meta"><span class="ax-head__eyebrow">Quality Lab</span></div></div><i class="fas fa-flask"></i></div>
         <div id="mrQualityGrid" class="mr-quality-grid"></div>
       </article>
       <article class="mr-insight-card">
-        <div class="mr-insight-heading"><div><span class="mr-kicker">Memory Atlas</span><h3>What agents are learning</h3></div><i class="fas fa-diagram-project"></i></div>
+        <div class="mr-insight-heading"><div class="ax-head ax-head--section"><h3 class="ax-head__title">What agents are learning</h3><div class="ax-head__meta"><span class="ax-head__eyebrow">Memory Atlas</span></div></div><i class="fas fa-diagram-project"></i></div>
         <div id="mrAtlas" class="mr-atlas"></div>
       </article>
     </div>

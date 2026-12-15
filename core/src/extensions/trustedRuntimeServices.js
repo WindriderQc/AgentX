@@ -287,7 +287,6 @@ async function executeRoutedInference(deps, request, options = {}) {
     });
   }
 
-  let payload;
   let inferenceContract = null;
   let runtimeOptions = validatedLocalOptions(request.options || {});
   const localOptionAliases = {
@@ -345,15 +344,17 @@ async function executeRoutedInference(deps, request, options = {}) {
     path: 'trusted-extension-contract',
     ...claimProof
   });
-  payload = buildLocalPayload(request, model, runtimeOptions, keepAlive);
+  const turnRequest = await require('../services/routing/localToolOffer').forTarget(request, options, { model, hostUrl, fetch: deps.fetch });
+  let payload = buildLocalPayload(turnRequest, model, runtimeOptions, keepAlive);
   const runtime = await prepareInferenceRuntime({
     ...payload, host: hostUrl, claimed: Boolean(benchmarkClaim),
-    options: runtimeOptions, keepAlive, think: request.think,
-    ...(request.thinkingMode === 'auto' && { thinkingMode: 'auto', taskType }),
+    options: runtimeOptions, keepAlive, think: request.think, signal: options.signal,
+    dialogueHistory: options.dialogueHistory && { ...options.dialogueHistory, laneContext: roleTarget?.laneContext ?? options.dialogueHistory.laneContext },
+    thinkingMode: request.thinkingMode, taskType,
     ...(options.codingCapacity && { includeArtifactIdentity: true }),
   }, request.mode === 'embed' ? 'embed' : 'extension', deps);
   ({ options: runtimeOptions, keepAlive, numCtxSource, inferenceContract } = runtime);
-  payload = buildLocalPayload({ ...request, think: runtime.think }, model, runtimeOptions, keepAlive);
+  payload = buildLocalPayload({ ...turnRequest, messages: runtime.messages, think: runtime.think }, model, runtimeOptions, keepAlive);
   const metadata = frozenCopy({
     requestedModel: requestedModel || null,
     taskType: taskType || null,
@@ -361,11 +362,11 @@ async function executeRoutedInference(deps, request, options = {}) {
     hostUrl,
     hostKey,
     routingSource,
-    consumerContract,
-    upstreamProtocol,
+    consumerContract, upstreamProtocol,
+    ...(options.dialogueHistory && { historyMessageCount: options.dialogueHistory.count + runtime.messages.length - turnRequest.messages.length }),
     options: runtimeOptions,
-    numCtxSource,
-    inferenceContract,
+    numCtxSource, inferenceContract,
+    ...(runtime.thinkingPolicy && { thinkingPolicy: runtime.thinkingPolicy }),
     ...(taskFallback && { routing: taskFallback }),
     ...(roleTarget && { topology: roleTarget }),
     ...(options.conversationContinuity && { conversationContinuity: options.conversationContinuity })
@@ -417,8 +418,7 @@ async function executeRoutedInference(deps, request, options = {}) {
         await require('../services/pipelineReportInference').assertDispatch(options.reportAuthority);
         await require('../services/pipelineReportModelRecovery').bind(options.reportAuthority, admission);
         options.signal?.throwIfAborted();
-        // Compared once, in admission order: the order Ollama receives prompts.
-        if (observePrefix) promptPrefix ??= observePrefix({ hostUrl, model, messages: request.messages, tools: request.tools });
+        if (observePrefix) promptPrefix ??= observePrefix({ hostUrl, model, messages: payload.messages, tools: payload.tools });
       },
       verifyRejection: true, exclusive: request.exclusiveHost === true || options.requireIdleHost === true,
       ...(request.exclusiveHost === true && {

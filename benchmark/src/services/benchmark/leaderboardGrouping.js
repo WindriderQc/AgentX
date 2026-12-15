@@ -18,7 +18,7 @@
  *
  * It also settles a verdict per row. Only a comparable verdict may carry a
  * rank or a podium place, and only an authoritative one (comparable, graded
- * by a judge qualified for its exact identity and scorer version) a medal: the row is rankable and unfiltered, carries
+ * by an independent and qualified judge when applicable) a medal: the row is rankable and unfiltered, carries
  * a score and sits on the board's scorer generation. A row short of the full
  * scope (`fullScopeEligible`) still ranks: its score already carries the
  * coverage and hard-level penalties, and the verdict notes `partial_scope` so
@@ -28,6 +28,7 @@
  * the service emits.
  */
 
+const { assessJudgeModels } = require('./judgeIndependence');
 const { majorMinor } = require('./leaderboardPerformance');
 
 const HEADLINE_REASON = Object.freeze({
@@ -49,7 +50,9 @@ const VERDICT_REASON = Object.freeze({
     SCORER_FAMILY_MISMATCH: 'scorer_version_family_mismatch',
     PARTIAL_SCOPE: 'partial_scope',
     GRADER_UNQUALIFIED: 'grader_unqualified',
-    GRADER_UNKNOWN: 'grader_qualification_unknown'
+    GRADER_UNKNOWN: 'grader_qualification_unknown',
+    SELF_JUDGED: 'self_judged',
+    JUDGE_SAME_FAMILY: 'judge_same_family'
 });
 
 function timeValue(value) {
@@ -132,6 +135,15 @@ function verdictFor(row, comparisonFamily) {
             authorityReasons.push(grader.status === 'unqualified'
                 ? VERDICT_REASON.GRADER_UNQUALIFIED
                 : VERDICT_REASON.GRADER_UNKNOWN);
+        }
+        // Configured judge names can be present even on independent checks.
+        // judgeTargets contains the actual participants on judge-dependent rows.
+        if (grader?.status !== 'not_applicable' && row.judgedRows !== 0 && row.judgeTargets?.length) {
+            const contenders = [row.model, row.executionTarget?.model];
+            const judges = row.judgeTargets.map(target => target?.model);
+            const independence = assessJudgeModels(contenders, judges, row.judgedRows ?? judges.length);
+            if (independence.verdict === 'self') authorityReasons.push(VERDICT_REASON.SELF_JUDGED);
+            if (independence.verdict === 'same_family') authorityReasons.push(VERDICT_REASON.JUDGE_SAME_FAMILY);
         }
     }
     return {

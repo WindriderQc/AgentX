@@ -5,6 +5,7 @@
  * and identifies the Pareto-optimal frontier across model/host combinations.
  */
 
+const { generalPromptFilter } = require('../../../../shared/benchmarkQualification');
 const BenchmarkResult = require('../../../models/BenchmarkResult');
 const logger = require('../../../config/logger');
 
@@ -84,6 +85,7 @@ async function getEfficiencyMap() {
     // rejects, and unscored rows. Pre-fix, infra blowups and rejected rows
     // could lift a model's avgQuality / drag avgTokPerSec.
     const baseMatch = {
+        ...generalPromptFilter('prompt_name'),
         success: true,
         quality_score: { $exists: true, $gt: 0 },
         infra_error: { $ne: true },

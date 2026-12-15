@@ -10,6 +10,7 @@ function protectedSourcesLocalOnly(env = process.env) {
 }
 
 function requireProtectedBackend(backend, env) {
+  // A local native endpoint does not qualify the provider behind it.
   if (!protectedSourcesLocalOnly(env) || backend === 'agentx') return;
   throw Object.assign(new Error('Cette conversation contient des sources privées. Pour continuer localement, ouvrez une nouvelle conversation avec AgentX / Ollama.'), {
     code: 'HOUSEHOLD_PROTECTED_SOURCES_LOCAL_ONLY', statusCode: 409

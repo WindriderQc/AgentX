@@ -36,10 +36,12 @@
     ].filter(Boolean).join(' ');
   }
 
+  // A photo first; without one, the illustration Dad asked for (#1707), marked as a drawing.
   function photoHtml(plant, esc, className) {
     const photo = plant.photos?.[0];
-    return photo ? `<img class="${className}" src="${esc(photo.url)}" alt="${esc(plant.nickname)}" loading="lazy">`
-      : `<span class="${className} jungle-no-photo" aria-hidden="true">🌿</span>`;
+    if (photo) return `<img class="${className}" src="${esc(photo.url)}" alt="${esc(plant.nickname)}" loading="lazy">`;
+    if (plant.illustration?.url) return `<span class="jungle-drawn"><img class="${className}" src="${esc(plant.illustration.url)}" alt="${esc(plant.nickname)} (drawing)" loading="lazy"><small class="jungle-drawn-label">Drawing</small></span>`;
+    return `<span class="${className} jungle-no-photo" aria-hidden="true">🌿</span>`;
   }
 
   function galleryHtml(plants, profileId, esc) {
@@ -83,9 +85,9 @@
     const params = () => new URLSearchParams(location.search);
     let profiles = [], plants = [], profileId = params().get('profile') || '';
     try { profileId ||= localStorage.getItem('household.kids.profile') || ''; } catch { /* tab-only choice */ }
-    app.innerHTML = `<section class="kids-room jungle"><div class="kids-shell"><header class="kids-header jungle-header">
-      <div><a class="jungle-back" href="/kids">← Kids Room</a><p class="eyebrow">Kids Room</p><h1>Ma jungle</h1></div>
-      <label class="kid-profile"><span>Who are you?</span><select id="jungleProfile"></select></label></header>
+    app.innerHTML = `<section class="kids-room jungle"><div class="kids-shell"><header class="kids-header jungle-header ax-head">
+      <a class="jungle-back" href="/kids">← Kids Room</a><h1 class="ax-head__title">Ma jungle</h1><div class="ax-head__meta"><p class="ax-head__eyebrow">Kids Room</p></div>
+      <label class="kid-profile ax-head__actions"><span>Who are you?</span><select id="jungleProfile"></select></label></header>
       <p class="jungle-hello" data-jungle-hello hidden></p><div class="jungle-propose" data-jungle-propose></div><div data-jungle-body><div class="empty" role="status">Loading…</div></div></div></section>`;
     const body = app.querySelector('[data-jungle-body]'), select = app.querySelector('#jungleProfile');
     const child = () => profiles.find(profile => profile.id === profileId);

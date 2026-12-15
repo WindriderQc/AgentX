@@ -258,7 +258,7 @@ function setResumeCheckpoint({ completedPairs, lastModel, lastPrompt, currentBat
     });
 }
 
-function setRunnableBatchLookup() {
+function setRunnableBatchLookup(fields = {}) {
     const currentBatch = {
         completed: 0,
         select: jest.fn().mockReturnValue({
@@ -271,7 +271,7 @@ function setRunnableBatchLookup() {
             firstLookup = false;
             return {
                 select: jest.fn().mockReturnValue({
-                    lean: jest.fn().mockResolvedValue({ checkpoint: { completed_pairs: [] } })
+                    lean: jest.fn().mockResolvedValue({ checkpoint: { completed_pairs: [] }, ...fields })
                 })
             };
         }
@@ -538,6 +538,36 @@ describe('runBatchOrchestrator claim lifecycle', () => {
             .mockResolvedValueOnce(1)
             .mockResolvedValueOnce(1)
             .mockResolvedValueOnce(0);
+    });
+
+    it.each([false, true])('checks the original ranking roster but only runs one completion target (drift %s)', async drift => {
+        const completion = require('../../../src/services/benchmark/catalogCompletion');
+        const check = jest.spyOn(completion, 'verifyCompletionRun');
+        const roster = [['http://exec:11434', ['model-a']], ['http://other:11434', ['model-b']]];
+        const marker = { model: 'model-a', host: roster[0][0], roster };
+        setRunnableBatchLookup({ catalog_completion: marker });
+        mockDrain.mockResolvedValue({ completed: 1, failed: 0, timedOut: false });
+        if (drift) check.mockRejectedValueOnce(new Error('series changed'));
+        else check.mockResolvedValueOnce();
+        try {
+            const running = runBatchOrchestrator({
+                batchId: 'completion-test', defaultHost: marker.host, models: [marker.model],
+                prompts: [{ _id: 'missing', name: 'Missing', prompt: 'Say hello', level: 1, category: 'reasoning' }],
+                judgeConfig: { concurrency: 2 }, executionMode: 'throughput',
+                executionConfig: { repeats: 1, per_test_timeout_ms: 60000, judge_drain_timeout_ms: 120000, judge_stall_timeout_ms: 30000 },
+                recordBatchTimelineEvent: jest.fn(async () => {}), queueBatchProgress: jest.fn(),
+                flushBatchProgress: jest.fn(async () => {}), handleGracefulStop: jest.fn()
+            });
+            if (drift) await expect(running).rejects.toThrow('series changed');
+            else await running;
+            expect(mockLoadOrResolveCampaignInferenceContracts).toHaveBeenCalledWith(expect.objectContaining({ hostGroups: roster }));
+            expect(check).toHaveBeenCalledWith(marker, 'completion-test', [expect.objectContaining({ model: marker.model })],
+                [expect.objectContaining({ _id: 'missing' })], expect.any(String));
+            expect(mockPersistSuccessfulResult).toHaveBeenCalledTimes(drift ? 0 : 1);
+            if (drift) expect(mockWarmupModel).not.toHaveBeenCalled();
+            expect(mockWarmupModel.mock.calls.every(([host]) => host !== roster[1][0])).toBe(true);
+            expect(mockReleaseBenchmarkClaim).toHaveBeenCalled();
+        } finally { check.mockRestore(); }
     });
 
     it('keeps claims and dedication active until judge drain completes', async () => {

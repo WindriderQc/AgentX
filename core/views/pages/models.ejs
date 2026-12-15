@@ -272,6 +272,13 @@
                 <button id="closeExecConfigModal" class="close-modal" aria-label="Close"><i class="fas fa-times" aria-hidden="true"></i></button>
             </div>
             <div class="modal-body" id="execConfigBody">
+                <section aria-labelledby="execRuntimeTitle">
+                    <h3 id="execRuntimeTitle">Local runtime</h3>
+                    <dl id="execRuntimeSettings" aria-live="polite"></dl>
+                    <a href="/benchmark/profiler#mp-models-section">View Profiler measurements</a>
+                </section>
+                <h3>Registry settings</h3>
+                <p class="text-sm">These values are stored in the catalogue. The runtime host pin selects the context. Each caller selects its sampling settings.</p>
                 <div class="form-group">
                     <label for="execConfigNumCtx">Context Window (num_ctx)</label>
                     <div id="execConfigCtxDefault" class="text-sm" style="color:var(--muted); margin-bottom:4px;"></div>

@@ -5,7 +5,7 @@ const {createPersonaTurnHandler}=require('../../persona-turn');
 const {createConversationExecutor}=require('../../conversation-executor');
 const packs=require('../../packs'),prompt=require('../../persona-prompt'),records=require('../../persona-records');
 const RUN_ID='resp_33333333-3333-4333-8333-333333333333';
-function harness({ packId, backend, response = 'Réponse synthétique.', conversationImages, settle, sounds, screenPages, validClientTurnId = () => false, conversationEnv = {}, artx = null, ambient = null, hermesClient, routing, continuityExecute, failContext, visuals = null, familyTasks, plants, preferencesFor, kitchenTimer, tidySession, conversationStore }) {
+function harness({ packId, backend, response = 'Réponse synthétique.', conversationImages, presentationCompanion, settle, sounds, screenPages, validClientTurnId = () => false, conversationEnv = {}, artx = null, ambient = null, hermesClient, routing, continuityExecute, failContext, visuals = null, familyTasks, plants, preferencesFor, kitchenTimer, tidySession, conversationStore, inferenceTarget, waitingReactions }) {
   const pack = packs.packById(packId);
   const session = { sessionId: 'synthetic-session', status: 'active', packId, modeId: pack.defaultMode, scopeId: pack.defaultScopeId,
     backend, agentId: pack.childSafe ? 'family' : 'main', turnCount: 0,
@@ -28,8 +28,9 @@ function harness({ packId, backend, response = 'Réponse synthétique.', convers
     }
   };
   const executeConversation = createConversationExecutor({
-    hermesClient, routing, env: conversationEnv,
-    inference: { conversation: continuityExecute, execute: async body => {
+    hermesClient, routing, env: conversationEnv, conversations: conversationStore,
+    inference: { conversation: continuityExecute, execute: async (body, options) => {
+      body = await require('../../../../tests/fixtures/local-model-offer.cjs').localRequest(body, options, inferenceTarget?.());
       sent.push({ prefix: body.messages[0].content, messages: body.messages, request: body.messages.at(-1).content, taskType: body.taskType, tools: body.tools });
       const reply = typeof response === 'function' ? await response(body) : response;
       if (reply?.ok === false || reply?.stream) return reply;
@@ -44,7 +45,7 @@ function harness({ packId, backend, response = 'Réponse synthétique.', convers
   });
   const handle = createPersonaTurnHandler({
     screenPages, logger: null, runtimeServices: { attachments: { ids: () => [] }, household: { plants } }, conversations, conversationEnv, artx, ambient, preferencesFor, kitchenTimer, tidySession,
-    executeConversation: Object.assign(async request => { const result = await executeConversation(request); settle?.(request); return result; }, {familyPrimaryConfigured:executeConversation.familyPrimaryConfigured}), conversationImages,
+    executeConversation: Object.assign(async request => { const result = await executeConversation(request); settle?.(request); return result; }, {familyPrimaryConfigured:executeConversation.familyPrimaryConfigured, reconcile: executeConversation.reconcile}), conversationImages, presentationCompanion,
     requireNativeAgent: async () => {},
     familyTasks: familyTasks || { listProfileDetails: async () => ({ profiles: state.profiles }), listProfiles: async () => ({ profiles: state.profiles }),
       room: async () => ({ room: { available: [{ title: 'Synthetic routine' }] } }) },
@@ -64,7 +65,7 @@ function harness({ packId, backend, response = 'Réponse synthétique.', convers
     systemPromptFor: prompt.systemPromptFor, spokenReplyLanguage: prompt.spokenReplyLanguage,
     sessionHistoryMessages: records.sessionHistoryMessages, loadSessionAuditRows: records.loadSessionAuditRows,
     MEMORY_RECALL_LIMIT: prompt.MEMORY_RECALL_LIMIT, PERSONAL_OPERATOR_SURFACE_CONTRACT: packs.PERSONAL_OPERATOR_SURFACE_CONTRACT,
-    VOIX_FAMILY_PACK_ID: 'kidx_nestor'
+    VOIX_FAMILY_PACK_ID: 'kidx_nestor', waitingReactions
   });
   const turn = async (text, channel, extra = {}) => {
     const res = { on() {}, removeListener() {}, writableEnded: false, headersSent: false };

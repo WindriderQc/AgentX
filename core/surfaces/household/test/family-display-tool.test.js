@@ -113,5 +113,8 @@ test('the narrow math and drawing features stay separate from the workshop', asy
   const { explicitCreation } = require('../family-picture-intent');
   const options = { session:{packId:'kidx_nestor',scopeId:'family'},backend:'agentx',channel:'voice',available:true,turnId:'fixture',safety:{flagIds:[]} };
   assert.equal(explicitCreation({...options,text:'Dessine-moi un dinosaure'}),true);
+  assert.equal(explicitCreation({...options,text:'Est ce que tu pourrais créer un dessin de chat ?'}),true);
+  assert.equal(explicitCreation({...options,text:'Est-ce que tu pourrais me montrer une image de chat ?'}),false);
+  assert.equal(explicitCreation({...options,text:'Est-ce que tu pourrais me dessiner un chat et expliquer son anatomie ?'}),false);
   assert.equal(explicitCreation({...options,text:'On fait des maths en 3D?'}),false);
 });

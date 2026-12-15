@@ -34,7 +34,7 @@
       const origin = owner || !layout.source?.edited ? '' : local ? ' This persona was created on this instance.' : ' This persona was edited on this instance.';
       return `
         <form method="dialog" class="agent-ops-editor-form">
-          <header><div><span class="agent-ops-kicker">${esc(kicker)}</span><h2>${esc(layout.label || row.name || 'New identity')}</h2></div>
+          <header><div class="ax-head ax-head--section"><h2 class="ax-head__title">${esc(layout.label || row.name || 'New identity')}</h2><div class="ax-head__meta"><span class="ax-head__eyebrow">${esc(kicker)}</span></div></div>
             <button type="button" class="agent-ops-drawer-close" data-editor-close aria-label="Close"><i class="fas fa-xmark"></i></button></header>
           <p class="agent-ops-editor-note">This changes how the member presents. Its model, tools, memory and channels belong to the agent and are not edited here.${origin}</p>
           ${owner ? `<label>Identifier<input name="name" maxlength="120" required pattern="[a-z][a-z0-9_-]*" title="Lowercase letters, digits, _ and -" value="${esc(row.name)}"></label>` : ''}

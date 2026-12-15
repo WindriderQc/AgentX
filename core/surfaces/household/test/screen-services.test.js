@@ -26,6 +26,7 @@ test('the screen catalogue follows every menu destination and preserves configur
   assert.equal(catalog.url(catalog.parse('iot')), '/data-toolbox?view=screen&from=nestor#iot');
   assert.equal(catalog.mode(catalog.parse('dad')), 'link', 'never duplicate a conversation in a frame');
   assert.equal(catalog.parse('operator-skill'), null, 'a download is not a page');
+  assert.equal(createScreenServices({ app: { locals: { publicUrls: urls, agentxProfile: 'demo' } }, env: {} }).parse('kids-tasks'), null);
   assert.equal(createScreenServices({ app: { locals: { publicUrls: urls, agentxProfile: 'demo' } }, env: {} }).parse('dad'), null);
 });
 
@@ -114,7 +115,7 @@ test('the configured Math Lab numbers frame is opt-in and keeps Earth and ISS av
   const write=services=>fs.writeFileSync(path.join(dir,'config/screen-services.json'),JSON.stringify({version:1,services}));
   const env={AGENTX_INSTANCE_ROOT:dir};write(valid);
   const catalog=createScreenServices({app,env});
-  assert.deepEqual(catalog.family.entries.map(x=>x.id),['ecosystem','kids-tasks','earth','iss','math-lab']);
+  assert.deepEqual(catalog.family.entries.map(x=>x.id),['kids-tasks','ecosystem','earth','iss','math-lab']);
   assert.equal(catalog.family.url(catalog.family.parse('math-lab url=https://example.org')),'https://workshop.example/math-lab.html?level=numbers');
   assert.match(contract({family:true,pages:true,pageCatalog:catalog.family}),/math-lab/);
   const res=response();

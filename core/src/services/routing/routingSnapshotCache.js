@@ -105,6 +105,7 @@ function createRoutingSnapshotCache({
     entry.promise = build({
       includeCatalog: options.includeCatalog !== false,
       includeArtifactIdentity: options.includeArtifactIdentity === true,
+      principalOnly: options.principalOnly === true,
       signal: controller.signal,
       identityMemo: identityMemo(controller.signal, fresh)
     });
@@ -156,7 +157,7 @@ function createRoutingSnapshotCache({
     }
     if (options.signal?.aborted) throw abortReason(options.signal);
     const exact = options.includeArtifactIdentity === true;
-    const key = `${options.includeCatalog !== false}:${exact}`;
+    const key = `${options.includeCatalog !== false}:${exact}:${options.principalOnly === true}`;
     if (!slots.has(key)) slots.set(key, { held: null, pending: null });
     const slot = slots.get(key);
     const version = currentVersion();

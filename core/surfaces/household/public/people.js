@@ -5,8 +5,7 @@
       'same-name': 'Même nom complet — à vérifier, ce peut être deux personnes' };
     const day = value => value && Number.isFinite(Date.parse(value))
       ? new Intl.DateTimeFormat('fr-CA', { dateStyle: 'medium' }).format(new Date(value)) : '';
-    app.innerHTML = `<section class="personal-history people"><header><p class="card-kicker">PERSONNEL</p><h1>Personnes</h1>
-      <p>Les personnes de vos courriels et de vos carnets de contacts. Rien n’est fusionné sans votre accord, et une fusion se défait.</p></header>
+    app.innerHTML = `<section class="personal-history people"><header class="ax-head"><h1 class="ax-head__title">Personnes</h1><div class="ax-head__meta"><p class="ax-head__eyebrow">Personnel</p><p class="ax-head__sub">Les personnes de vos courriels et de vos carnets de contacts. Rien n’est fusionné sans votre accord, et une fusion se défait.</p></div></header>
       <h2>Fusions à décider</h2><p data-people-merge-status class="muted" role="status"></p><div data-people-merges class="history-list"></div>
       <details data-people-done><summary>Fusions acceptées</summary><div data-people-accepted class="history-list"></div></details>
       <h2>Toutes les personnes</h2><form data-people-search class="history-filters"><label>Rechercher<input type="search" name="query" maxlength="200" placeholder="Un nom, une adresse ou une organisation"></label><button type="submit">Afficher</button></form>

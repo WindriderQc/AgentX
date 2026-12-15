@@ -16,10 +16,13 @@
     return `Every ${chore.intervalDays} days${winter}`;
   }
 
-  /** Short wording for the Kids Room: the interval in force today. */
-  function kidLabel(chore = {}) {
-    if (chore.cadence === 'interval') return `every ${chore.currentIntervalDays || chore.intervalDays} days`;
-    return chore.cadence === 'daily' ? 'every day' : chore.cadence === 'weekly' ? 'every week' : 'once';
+  /** Short wording of a chore's rhythm: the interval in force today. The Kids Room reads it in French. */
+  function kidLabel(chore = {}, language = 'en') {
+    const french = language === 'fr';
+    if (chore.cadence === 'interval') return `${french ? 'tous les' : 'every'} ${chore.currentIntervalDays || chore.intervalDays} ${french ? 'jours' : 'days'}`;
+    if (chore.cadence === 'daily') return french ? 'chaque jour' : 'every day';
+    if (chore.cadence === 'weekly') return french ? 'chaque semaine' : 'every week';
+    return french ? 'une fois' : 'once';
   }
 
   function options(selected = 'once') {

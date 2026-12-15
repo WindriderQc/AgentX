@@ -55,9 +55,13 @@
   <section class="agent-ops-unavailable" id="agentOpsUnavailable" aria-labelledby="agentOpsUnavailableTitle" hidden>
     <div class="agent-ops-unavailable-icon" aria-hidden="true"><i class="fas fa-plug-circle-xmark"></i></div>
     <div class="agent-ops-unavailable-copy">
-      <span class="agent-ops-kicker">Optional projection unavailable</span>
-      <h2 id="agentOpsUnavailableTitle">Install an Agent Ops trusted extension to populate this view</h2>
-      <p id="agentOpsUnavailableReason">No installed trusted extension handled the Agent Ops projection.</p>
+      <div class="ax-head ax-head--section">
+        <h2 class="ax-head__title" id="agentOpsUnavailableTitle">Install an Agent Ops trusted extension to populate this view</h2>
+        <div class="ax-head__meta">
+          <span class="ax-head__eyebrow">Optional projection unavailable</span>
+          <p class="ax-head__sub" id="agentOpsUnavailableReason">No installed trusted extension handled the Agent Ops projection.</p>
+        </div>
+      </div>
       <dl class="agent-ops-unavailable-evidence">
         <div><dt>Authority</dt><dd id="agentOpsUnavailableAuthority">agentx.trusted-extension · read-only</dd></div>
         <div><dt>Product data</dt><dd>Not inferred; all counts remain —</dd></div>
@@ -152,9 +156,11 @@
     <div class="agent-ops-overview-grid">
       <article class="agent-ops-panel span-two">
         <header class="agent-ops-panel-head">
-          <div>
-            <span class="agent-ops-kicker">Runtime layers</span>
-            <h2>Control-plane topology <button class="cockpit-help-dot" type="button" data-cockpit-tip-title="Runtime layers" data-cockpit-tip="Select a layer for its bounded dossier. AgentX Core is the product plane; OpenClaw and Hermes remain separately operated runtimes." aria-label="Explain runtime layers"><i class="fas fa-question"></i></button></h2>
+          <div class="ax-head ax-head--section">
+            <h2 class="ax-head__title">Control-plane topology <button class="cockpit-help-dot" type="button" data-cockpit-tip-title="Runtime layers" data-cockpit-tip="Select a layer for its bounded dossier. AgentX Core is the product plane; OpenClaw and Hermes remain separately operated runtimes." aria-label="Explain runtime layers"><i class="fas fa-question"></i></button></h2>
+            <div class="ax-head__meta">
+              <span class="ax-head__eyebrow">Runtime layers</span>
+            </div>
           </div>
           <a href="/nerve-center">Full topology <i class="fas fa-arrow-right"></i></a>
         </header>
@@ -165,9 +171,11 @@
 
       <article class="agent-ops-panel">
         <header class="agent-ops-panel-head">
-          <div>
-            <span class="agent-ops-kicker">Attention</span>
-            <h2>What needs a look <button class="cockpit-help-dot" type="button" data-cockpit-tip-title="Attention queue" data-cockpit-tip="Failures, blocked delivery, and visibility gaps ranked from the same read-only projection used by the Inbox tab." aria-label="Explain the attention queue"><i class="fas fa-question"></i></button></h2>
+          <div class="ax-head ax-head--section">
+            <h2 class="ax-head__title">What needs a look <button class="cockpit-help-dot" type="button" data-cockpit-tip-title="Attention queue" data-cockpit-tip="Failures, blocked delivery, and visibility gaps ranked from the same read-only projection used by the Inbox tab." aria-label="Explain the attention queue"><i class="fas fa-question"></i></button></h2>
+            <div class="ax-head__meta">
+              <span class="ax-head__eyebrow">Attention</span>
+            </div>
           </div>
         </header>
         <div class="agent-ops-stack" id="agentOpsWarnings">
@@ -177,9 +185,11 @@
 
       <article class="agent-ops-panel">
         <header class="agent-ops-panel-head">
-          <div>
-            <span class="agent-ops-kicker">Cadence</span>
-            <h2>Next and recurring <button class="cockpit-help-dot" type="button" data-cockpit-tip-title="Recurring work" data-cockpit-tip="The next projected runs combine native automation receipts with documented recurring obligations; evidence confidence remains visible." aria-label="Explain recurring work"><i class="fas fa-question"></i></button></h2>
+          <div class="ax-head ax-head--section">
+            <h2 class="ax-head__title">Next and recurring <button class="cockpit-help-dot" type="button" data-cockpit-tip-title="Recurring work" data-cockpit-tip="The next projected runs combine native automation receipts with documented recurring obligations; evidence confidence remains visible." aria-label="Explain recurring work"><i class="fas fa-question"></i></button></h2>
+            <div class="ax-head__meta">
+              <span class="ax-head__eyebrow">Cadence</span>
+            </div>
           </div>
           <a class="agent-ops-link-button" href="/automations">View all</a>
         </header>
@@ -188,9 +198,11 @@
 
       <article class="agent-ops-panel span-two">
         <header class="agent-ops-panel-head">
-          <div>
-            <span class="agent-ops-kicker">Coverage</span>
-            <h2>What this view can prove <button class="cockpit-help-dot" type="button" data-cockpit-tip-title="Coverage" data-cockpit-tip="Coverage compares configured facts with observable receipts. A gap stays explicit instead of becoming an invented fallback value." aria-label="Explain evidence coverage"><i class="fas fa-question"></i></button></h2>
+          <div class="ax-head ax-head--section">
+            <h2 class="ax-head__title">What this view can prove <button class="cockpit-help-dot" type="button" data-cockpit-tip-title="Coverage" data-cockpit-tip="Coverage compares configured facts with observable receipts. A gap stays explicit instead of becoming an invented fallback value." aria-label="Explain evidence coverage"><i class="fas fa-question"></i></button></h2>
+            <div class="ax-head__meta">
+              <span class="ax-head__eyebrow">Coverage</span>
+            </div>
           </div>
         </header>
         <div class="agent-ops-coverage" id="agentOpsCoverage"></div>
@@ -198,9 +210,11 @@
 
       <article class="agent-ops-panel span-three agent-ops-signal-panel">
         <header class="agent-ops-panel-head">
-          <div>
-            <span class="agent-ops-kicker">Signal map</span>
-            <h2>Every source feeding this projection <button class="cockpit-help-dot" type="button" data-cockpit-tip-title="Source telemetry" data-cockpit-tip="Each source reports its own latency, health, and issues. Select one to continue in the narrowest authoritative surface." aria-label="Explain source telemetry"><i class="fas fa-question"></i></button></h2>
+          <div class="ax-head ax-head--section">
+            <h2 class="ax-head__title">Every source feeding this projection <button class="cockpit-help-dot" type="button" data-cockpit-tip-title="Source telemetry" data-cockpit-tip="Each source reports its own latency, health, and issues. Select one to continue in the narrowest authoritative surface." aria-label="Explain source telemetry"><i class="fas fa-question"></i></button></h2>
+            <div class="ax-head__meta">
+              <span class="ax-head__eyebrow">Signal map</span>
+            </div>
           </div>
           <a href="/nerve-center">Diagnose sources <i class="fas fa-arrow-right"></i></a>
         </header>
@@ -209,9 +223,11 @@
 
       <article class="agent-ops-panel span-three">
         <header class="agent-ops-panel-head">
-          <div>
-            <span class="agent-ops-kicker">Operating roster</span>
-            <h2>People, personas, and machines with the clearest signal <button class="cockpit-help-dot" type="button" data-cockpit-tip-title="Operating roster" data-cockpit-tip="The overview ranks identities by observed status and owned signals. The Agents tab retains the complete registry, including unobserved roles." aria-label="Explain the operating roster"><i class="fas fa-question"></i></button></h2>
+          <div class="ax-head ax-head--section">
+            <h2 class="ax-head__title">People, personas, and machines with the clearest signal <button class="cockpit-help-dot" type="button" data-cockpit-tip-title="Operating roster" data-cockpit-tip="The overview ranks identities by observed status and owned signals. The Agents tab retains the complete registry, including unobserved roles." aria-label="Explain the operating roster"><i class="fas fa-question"></i></button></h2>
+            <div class="ax-head__meta">
+              <span class="ax-head__eyebrow">Operating roster</span>
+            </div>
           </div>
           <button type="button" class="agent-ops-link-button" data-open-agent-ops-tab="agents">Explore all agents</button>
         </header>
@@ -223,7 +239,7 @@
 
   <section class="agent-ops-pane" data-agent-ops-pane="inbox" role="tabpanel" hidden>
     <div class="agent-ops-section-intro">
-      <div><span class="agent-ops-kicker">Operations inbox</span><h2>Evidence, impact, owner, next move</h2></div>
+      <div class="ax-head ax-head--section"><h2 class="ax-head__title">Evidence, impact, owner, next move</h2><div class="ax-head__meta"><span class="ax-head__eyebrow">Operations inbox</span></div></div>
       <p>Attention items remain explainable: every signal exposes its source and routes to the narrowest useful action.</p>
     </div>
     <div class="agent-ops-inbox-summary" id="agentOpsInboxSummary"></div>
@@ -232,7 +248,7 @@
 
   <section class="agent-ops-pane" data-agent-ops-pane="responsibilities" role="tabpanel" hidden>
     <div class="agent-ops-section-intro">
-      <div><span class="agent-ops-kicker">Responsibility map</span><h2>Agent → obligation → active signal</h2></div>
+      <div class="ax-head ax-head--section"><h2 class="ax-head__title">Agent → obligation → active signal</h2><div class="ax-head__meta"><span class="ax-head__eyebrow">Responsibility map</span></div></div>
       <p>Ownership coverage is derived from the registry, live schedules, and Mongo pipeline—not inferred from chat activity.</p>
     </div>
     <div class="agent-ops-responsibility-summary" id="agentOpsResponsibilitySummary"></div>
@@ -244,7 +260,7 @@
 
   <section class="agent-ops-pane" data-agent-ops-pane="activity" role="tabpanel" hidden>
     <div class="agent-ops-section-intro">
-      <div><span class="agent-ops-kicker">History &amp; proof</span><h2>What changed, when, and from which authority</h2></div>
+      <div class="ax-head ax-head--section"><h2 class="ax-head__title">What changed, when, and from which authority</h2><div class="ax-head__meta"><span class="ax-head__eyebrow">History &amp; proof</span></div></div>
       <p>Recent automation receipts, pipeline transitions, sessions, and source degradation.</p>
     </div>
     <div class="agent-ops-activity-controls" role="group" aria-label="Filter Agent Ops activity">
@@ -259,7 +275,7 @@
 
   <section class="agent-ops-pane" data-agent-ops-pane="agents" role="tabpanel" hidden>
     <div class="agent-ops-section-intro">
-      <div><span class="agent-ops-kicker">Team</span><h2>Who you can talk to, and how each one presents</h2></div>
+      <div class="ax-head ax-head--section"><h2 class="ax-head__title">Who you can talk to, and how each one presents</h2><div class="ax-head__meta"><span class="ax-head__eyebrow">Team</span></div></div>
       <p>An agent is the runtime: model, tools, memory, channels. Its persona is the presentation: name, voice, personality. “Observed” means the runtime exposed configuration or inventory; it does not claim that a session is currently executing.</p>
     </div>
     <div class="agent-ops-agent-grid" id="agentOpsAgents"></div>
@@ -267,7 +283,7 @@
 
   <section class="agent-ops-pane" data-agent-ops-pane="automations" role="tabpanel" hidden>
     <div class="agent-ops-section-intro">
-      <div><span class="agent-ops-kicker">Recurring work</span><h2>Documented obligations <button class="cockpit-help-dot" type="button" data-cockpit-tip-title="Automation evidence" data-cockpit-tip="A failed receipt stays attached to its native runtime. Inspect its dossier for bounded diagnosis and the owning surface that can make the correction." aria-label="Explain automation evidence"><i class="fas fa-question"></i></button></h2></div>
+      <div class="ax-head ax-head--section"><h2 class="ax-head__title">Documented obligations <button class="cockpit-help-dot" type="button" data-cockpit-tip-title="Automation evidence" data-cockpit-tip="A failed receipt stays attached to its native runtime. Inspect its dossier for bounded diagnosis and the owning surface that can make the correction." aria-label="Explain automation evidence"><i class="fas fa-question"></i></button></h2><div class="ax-head__meta"><span class="ax-head__eyebrow">Recurring work</span></div></div>
       <p>Obligations without native runtime evidence. Active schedules and controls live in Automations. <a href="/automations">Open Automations</a></p>
     </div>
     <div class="agent-ops-automation-list" id="agentOpsAutomations"></div>
@@ -275,7 +291,7 @@
 
   <section class="agent-ops-pane" data-agent-ops-pane="work" role="tabpanel" hidden>
     <div class="agent-ops-section-intro">
-      <div><span class="agent-ops-kicker">Delivery</span><h2>Active Mongo pipeline ownership</h2></div>
+      <div class="ax-head ax-head--section"><h2 class="ax-head__title">Active Mongo pipeline ownership</h2><div class="ax-head__meta"><span class="ax-head__eyebrow">Delivery</span></div></div>
       <a class="agent-ops-button compact" href="/pipeline">Open Pipeline <i class="fas fa-arrow-right"></i></a>
     </div>
     <div class="agent-ops-work-counts" id="agentOpsWorkCounts"></div>
@@ -310,7 +326,7 @@
       <header class="agent-ops-drawer-head">
         <div class="agent-ops-drawer-identity">
           <div class="agent-ops-drawer-avatar" id="agentOpsDrawerAvatar"><i class="fas fa-user-gear"></i></div>
-          <div><span class="agent-ops-kicker" id="agentOpsDrawerEyebrow">Agent dossier</span><h2 id="agentOpsDrawerTitle">Agent</h2><code id="agentOpsDrawerId"></code></div>
+          <div class="ax-head ax-head--section"><h2 class="ax-head__title" id="agentOpsDrawerTitle">Agent</h2><div class="ax-head__meta"><span class="ax-head__eyebrow" id="agentOpsDrawerEyebrow">Agent dossier</span><code id="agentOpsDrawerId"></code></div></div>
         </div>
         <button class="agent-ops-drawer-close" type="button" data-close-agent-drawer aria-label="Close agent details"><i class="fas fa-xmark"></i></button>
       </header>

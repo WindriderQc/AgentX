@@ -27,11 +27,14 @@ async function readCoordination({ coreUrl, read, now = Date.now,
     || !Object.hasOwn(data, 'maintenance')
     || !(data.maintenance === null || (typeof data.maintenance === 'object' && !Array.isArray(data.maintenance)))
     || !Array.isArray(data.workloads) || !Array.isArray(data.inferences)
+    || (Object.hasOwn(data, 'hostControls') && !Array.isArray(data.hostControls))
     || (Object.hasOwn(data, 'coreWriters') && !Array.isArray(data.coreWriters))) {
     throw new Error('Core runtime coordination snapshot is unavailable or incomplete');
   }
   return { maintenance: data.maintenance, workloads: data.workloads, inferences: data.inferences,
-    ...(Object.hasOwn(data, 'coreWriters') ? { coreWriters: data.coreWriters } : {}) };
+    ...(Object.hasOwn(data, 'coreWriters') ? { coreWriters: data.coreWriters } : {}),
+    ...(Object.hasOwn(data, 'hostControls') ? { hostControls: data.hostControls } : {}),
+    ...(Object.hasOwn(data, 'physicalResources') ? { physicalResources: data.physicalResources } : {}) };
 }
 
 module.exports = { readCoordination };

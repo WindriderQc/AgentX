@@ -5,13 +5,10 @@ future exchanges. The supported execution path is **AgentX / Ollama**. Selecting
 it explicitly retains normal Core model routing, pin context and admission.
 There is no model-name override and no automatic native-to-local fallback.
 
-OpenClaw and Hermes retain native histories and memory outside Core. Their
-current transports do not expose a verified ephemeral contract, so an ephemeral
-request to either refuses before dispatch. The interface offers an explicit
-**Utiliser Ollama direct pour l’éphémère** choice. Ollama direct supplies the same
-capabilities as an ordinary AgentX conversation; it does not run Hermes/OpenClaw
-tools. A native profile without memory needs a separately implemented and
-qualified runtime contract before it can support this switch.
+OpenClaw, Hermes and OpenCode keep native session state outside Core. An
+ephemeral request to any of them fails before dispatch. The interface offers
+an explicit **Utiliser Ollama direct pour l’éphémère** choice. Ollama direct
+uses AgentX routing and does not run native agent tools.
 
 ## Choice, submission and transitions
 
@@ -65,7 +62,7 @@ retained conversations keep their existing storage and ingestion behavior.
 | Ollama prompt/KV cache | The local model receives the active context through the unchanged admitted inference path. | Runtime caches may retain prompt state independently of browser/Core context expiry. No model unload, cache flush, secure erasure or installed-runtime retention guarantee is promised. |
 | Core voice upload/synthesis proxies | Recognition uploads and synthesized speech pass through request buffers; synthesis requests explicitly send `save: false`. Responses use the existing streaming/no-store contracts. | The configured speech service owns its actual implementation, temporary files and logs. Core does not add transcription or speech archives. Its supported stateless endpoints are listed in `voice/transport.js`. Native device sessions are a separate path. Browser speech fallback, when enabled and consented to, can send audio to the browser vendor; its existing disclosure remains visible. |
 | Display/image/sound actions | Current permissions, safety checks, request identities and native service admission remain in force. Tool results in the conversation stay volatile. Web image lookup and Data media-file lookup (`visuals.fromFiles`) remain available; neither is embedding/RAG retrieval. Lookup failures in an ephemeral turn log only a generic code. | A requested image is an external action: the image owner can retain its prompt, operation, artifact and receipt, including its own error logs. Generated-media relay can archive the displayed image. Web/image/media services may retain their queries/results. Ephemeral mode does not erase or undo these effects. |
-| Hermes/OpenClaw native journals, histories, memories and compression | Ephemeral dispatch is refused rather than sending a privacy instruction to a retaining runtime. | Ordinary native conversations retain their existing journals and receipts. Core cannot silently suppress their memory/tools with a prompt. |
+| Hermes/OpenClaw/OpenCode native journals, histories, memories and compression | Ephemeral dispatch is refused rather than sending a privacy instruction to a retaining runtime. | Ordinary native conversations retain their existing journals and receipts. Core cannot silently suppress their memory/tools with a prompt. |
 
 The visible notice discloses active RAM context, no history/memory/RAG, external
 tool effects, technical metadata and independent model/speech retention. This

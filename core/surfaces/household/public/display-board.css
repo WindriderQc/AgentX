@@ -29,6 +29,16 @@
 .display-block[data-kind="image"] { border-left-color: var(--green); }
 .display-block-figure { margin: 0; }
 .display-block-figure img { display: block; width: 100%; max-height: 60vh; object-fit: contain; border-radius: 8px; background: #11120c; }
+.conversation-drawing-frame,
+.display-block-figure.conversation-drawing-result img {
+  width: min(100%, calc(max(160px, 100dvh - 300px) * var(--drawing-ratio, 1)));
+  aspect-ratio: var(--drawing-ratio, 1);
+  margin-inline: auto;
+  border-radius: 8px;
+}
+.conversation-drawing-frame { background: #000; overflow: hidden; }
+@media (prefers-color-scheme: light) { .conversation-drawing-frame { background: #fff; } }
+.conversation-drawing-frame canvas { width: 100%; height: 100%; vertical-align: top; }
 .display-block-caption { display: flex; flex-wrap: wrap; gap: 4px 10px; margin-top: 6px; font-size: .82rem; color: var(--soft); overflow-wrap: anywhere; }
 .display-block-caption a { color: var(--cyan); }
 .display-block[data-kind="scene"] { border-left-color: var(--purple); }

@@ -6,6 +6,31 @@ qualify voice changes. [Architecture](ARCHITECTURE.md) describes implementation;
 [status](STATUS.md#open) links the outstanding work. Instance measurements,
 replay disagreements, transcripts and deployment receipts stay outside Git.
 
+## Personal OpenCode conversations
+
+In **New conversation → Settings → Who answers**, select **OpenCode**, choose a model
+and optionally name the thread. Core retains the model on the personal conversation.
+Recent reopens the same native thread. Desktop clients connected to the same
+OpenCode server can identify it by its Nestor title and short conversation suffix.
+A Desktop model change must be reconciled before sending another Nestor turn.
+
+OpenCode accepts text turns. Strict local mode excludes this transport.
+Select a compatible engine for attachments. Check the saved conversation
+after a lost reply. Core reserves the browser turn with the native journal.
+Repeating its identity reads the original outcome. Changed input conflicts.
+Before a new dispatch, Core reconciles the prior native result into its
+original turn. An ambiguous outcome stays pending until the native owner can
+confirm it. Legacy journals without a canonical turn cannot reconstruct
+missing history automatically.
+
+Configure the server URL and credential with `HOUSEHOLD_OPENCODE_URL` and
+`HOUSEHOLD_OPENCODE_PASSWORD`. List allowed native provider/model references in
+`HOUSEHOLD_OPENCODE_MODELS`, separated by commas, with the default first.
+Unavailable models remain visible. The Core gateway accepts a pinned reference
+of the form `agentx-primary@<resolved-model>` or `agentx-host/<key>@<resolved-model>`
+and verifies the current pin on dispatch. Older Nestor sessions without a recorded
+choice adopt the instance default on their next native turn.
+
 ## Separate choices
 
 | Concept | Responsibility | What a change means |
@@ -56,8 +81,11 @@ The personal conversation and its full-screen avatar offer an **Agent** menu.
 Selecting a specialist opens a separate native conversation through OpenClaw.
 Selecting Nestor again resumes his previous retained conversation when it was
 open in this tab. The menu is available between turns and preserves unsent
-drafts. Agent Ops offers a **Cloud** avatar style whose light responds to
-playback. It takes its tint from the selected personality.
+drafts. With the microphone open, “Nestor, passe-moi Secrétaire” and
+“Bonne nuit, Secrétaire” use the same handoff and return path. The browser
+handles complete commands locally, using the names in the Agent menu.
+Agent Ops offers a **Cloud** avatar style whose light responds to playback.
+It takes its tint from the selected personality.
 
 Each Household turn distinguishes:
 
@@ -155,7 +183,10 @@ to attach a dated weather excerpt to each eligible local Family turn. Data
 can keep the bulletin warm while the screen is closed with
 `LIVEDATA_EC_WEATHER_PREPARE_ENABLED=true`, background jobs and the live weather feed.
 With `family_cards_read`, the local model can request published plant cards
-or Kids Room chores in eligible sessions. Web results are untrusted references
+or Kids Room chores in eligible sessions. Checking a chore in is not one of its
+tools: when someone plainly says a chore is finished, Core checks it in before
+the model runs and replies from the receipt (ARCHITECTURE.md, Kids Room
+board). Web results are untrusted references
 with URLs. Network reads use the existing collector inventory and its timestamps.
 
 The optional `family_inbox_capture` grant lets the local Family model choose
@@ -212,8 +243,9 @@ runtime. New personal microphone sessions use the local route by default
 when both hosts are configured.
 
 Family's `/api/voice-personas/family/screen-pages` catalogue exposes the existing
-ecosystem tour and instance-selected `earth`, `iss` and `math-lab` views. Add
-these to `config/screen-services.json` with `family: true`. For Math Lab use an
+ecosystem tour, the read-only `kids-tasks` view and instance-selected `earth`,
+`iss` and `math-lab` views. Add the instance-selected destinations to
+`config/screen-services.json` with `family: true`. For Math Lab use an
 HTTPS frame ending in `/math-lab.html` with `"level": "numbers"`. Core adds the
 fixed level query; configured URLs still may not include queries. On local
 Family turns, the model receives the scoped `family_open_view` tool with the
@@ -231,6 +263,11 @@ of the displayed content, or changes since the preceding turn in the same
 conversation. Core binds the card and checks its read receipt. Disabling
 history also disables the comparison. Screen reads are read-only and carry no
 authority to open a page or run an action.
+
+Core builds the local Family tool catalogue from the installation, saved
+preferences and turn bindings. The ordinary loop allows two tool rounds with
+up to three calls per round. The turn records which calls were observed and
+what each receipt establishes. [Tool access](SHARED_AGENT_CAPABILITIES.md)
 
 The selected-component context comes from the current, versioned GraphysX
 display observation, not live inventory. ISS passes and network devices keep
@@ -563,6 +600,38 @@ emergency phone numbers; stored text stays unchanged. This contract needs
 resource-line qualification: removing links or table-shaped lines can omit
 information needed in the spoken reply.
 
+### Family waiting reactions
+
+A Family voice turn on the AgentX engine may say one short fixed phrase before
+its reply. It is off unless the instance sets
+`HOUSEHOLD_FAMILY_WAITING_REACTIONS` to `on`; `observe` classifies and records
+without saying anything. Unlike a timed holding phrase, a reaction answers what
+the person said and is not evidence of work: its wording never reports work,
+promises an outcome or gives Nestor feelings.
+
+Core compares the embedding of the turn's words with the example phrases of
+`core/surfaces/household/waiting-reactions.json`, through its own `embeddings`
+route, while the turn's context is prepared. A category needs a minimum score
+and a margin over the next one; categories without reactions (sensitive words,
+action requests, greetings) stay silent. The choice has a 300 ms deadline and is
+never retried; the example vectors are rebuilt when the embedding model
+changes, and no reaction is offered until they exist. A turn the Family safety
+check flags, or a typed, ephemeral, relayed, attached, read-aloud, picture,
+page or work turn, never asks for one. A conversation gets at most one reaction
+per 30 seconds and never the same phrase twice in a row.
+
+The chosen phrase travels in the turn stream as a `reaction` event. The browser
+loop gives it the holding phrase's slot and protections: reply text or a
+service notice that arrives first replaces it, a late voice drops it, and its
+words join echo rejection. Its line appears in the transcript, as an automatic
+activity line, only once it is said. The model receives one sentence at the end
+of the turn's selected context naming what was said; the stable prefix does not
+change. The canonical turn keeps `waitingReaction` (mode, status, category,
+score, margin, phrase, decision time) and no additional words heard;
+`voiceTimings.holdingPhrase` and `holdingEnd` record when it played, and
+`firstAudio` still names the reply. The shipped thresholds are starting values:
+calibrate them in `observe` mode on real turns before turning the feature on.
+
 ## Requirements for a good spoken conversation
 
 These are the product's acceptance targets. An instance qualifies them on its
@@ -650,7 +719,22 @@ follow-ups keep their existing turn timings. Pause, sleep, a new wake or device
 recovery clears the old association. A wake without a question creates no turn.
 The conversation pages also answer an isolated “Hey Nestor” with their short
 spoken acknowledgement in open listening mode. The next question continues in
-the same session. Open listening forwards other utterances as spoken.
+the same session. Both listening modes handle local controls before sending
+an ordinary utterance to the selected agent.
+
+**Voice help / Aide vocale** in the conversation toolbar, the full-screen
+question mark and “Hey Nestor, aide vocale” open the command list. Say
+“Hey Nestor, ferme l’aide” or press Escape to close it. The list distinguishes
+listening controls, the photo frame and the current illustration. Personal
+also shows its screen commands, saved shortcuts and available agent handoffs.
+These actions use the transcript without requesting a model reply. Speech
+recognition still runs and an action may use a service such as image storage.
+
+Say “Dors Nestor”, “Bonne nuit Nestor”, “Bye-bye Nestor” or “Ciao Nestor”
+as a complete utterance to return to standby. The microphone stays on and
+“Hey Nestor” resumes the conversation. This also works from open listening
+without changing the saved preference. Use Pause to turn the microphone off.
+A longer question containing a farewell remains a normal request.
 
 The origin is the browser's detection of sustained speech in the utterance
 later recognized as the wake. It follows the microphone's onset threshold.
@@ -669,7 +753,7 @@ turn’s playback evidence. Missing onset or output, and
 unclassified turns, retain a status without a duration. A listener is needed
 to establish the first word heard and whether it answered the question.
 
-`boundary.reason` reports `silence` or `soft_tail_limit`; `sinceFullLevelMs`
+`boundary.reason` reports `silence`, `soft_tail_limit` or `transient_tail_limit`. The field `sinceFullLevelMs`
 counts samples since speech last crossed the onset threshold. `silenceMs`
 counts consecutive samples since the last detected speech, including softer
 syllables. With pulsing noise those two durations can diverge.
@@ -681,6 +765,27 @@ recent room noise. A softer ending after a pause can supersede an early
 transcription before the request reaches the conversation. After the last
 block at the onset level, quieter sound may extend capture by up to one
 extra silence window. This bounds the delay in a room with pulsing noise.
+
+During progressive recognition, after a pause of at least 160 ms, a short
+impact above the threshold still invalidates the previous transcript. A new
+run of speech lasting 80 ms (or the configured shorter onset) resets the
+silence window. A transient cutoff requires at least 120 ms of quiet at
+the end. The whole clip stays available for recognition. For this boundary,
+`sinceSustainedMs` measures the time since the last sustained sound.
+
+Family shows a provisional caption for an addressed or open conversation
+as local recognition returns. This text is never submitted to Core as a
+message. Only the final recognition can wake Nestor or execute a command.
+
+Family reports `voiceTimings.transcriptTiming` when the browser observed a
+speech onset for the recorded utterance. All offsets here start at that
+detector event, including on a follow-up after a separate wake word.
+`onsetToDraftMs` ends at the first provisional caption written to the page.
+It stays absent if none was observed. `onsetToEndpointMs` ends at the origin
+of the turn timeline. `onsetToFinalMs` ends after inserting the final user
+message, including any time spent resolving the turn. The browser sends
+only durations. These events establish DOM updates. Screen paint and
+the acoustic boundaries of the spoken words remain unmeasured.
 
 During playback, the echo check compares recognized words with clauses that
 have reached the player. A short fragment such as “le train ou le bateau” can
@@ -726,6 +831,25 @@ cancellation remain part of the audio contract.
 Silent padding can establish the former without the latter. A browser speech
 engine's start event provides scheduling evidence only, because its PCM is not
 available to this player. None of these marks proves a first audible word.
+
+Household also records `voiceTimings.playbackCounts` on the same turn in
+history and the journal. Each reply segment contributes to `replySegments`
+once when the player schedules its first nonzero PCM frame. Service notices
+contribute separately to `noticeSegments`. The first reply signal sends a
+snapshot. Use the final receipt for totals, including interrupted turns.
+Silent padding, synthesis attempts, wake acknowledgments, holding phrases,
+sound clips and the browser speech engine contribute no signal count.
+The block stays absent on older receipts and when no such signal is observed.
+
+`repeatedReplySegments` counts each consecutive identical reply segment after
+the first. The browser compares the text sent for synthesis after collapsing
+whitespace, preserving case and punctuation. At least five space-separated
+words containing letters or digits are required. A shorter segment, another
+reply or a service notice breaks the sequence. Only counters leave this
+comparison, with no text or fingerprint. Each category tracks at most 4,096
+segments per turn. A repeat can be intentional. Zero repeats cannot exclude
+audio replay within one segment, a repeated sequence of different segments
+or sound from another tab or device.
 
 Unreported phases stay absent rather than becoming zero. Prefix observations
 apply to instrumented OpenClaw/Hermes calls; they are not universal direct-lane
@@ -818,10 +942,6 @@ access, backup speech readiness or French Canadian speech quality.
 - [Shared voice services](../core/src/services/voice/)
 - [Routing snapshot cache](../core/src/services/routing/routingSnapshotCache.js)
 
-Open implementation and acceptance work is tracked in [status](STATUS.md#open)
-and the linked issues. Private measurements and review priorities belong in the
-owner's review record, rather than this distributable reference.
-
 Long requested readings use lossless ordered synthesis segments and remain
 interruptible. Normal long replies keep their full screen content with a brief
 spoken introduction; an explicit reading request overrides short spoken guidance
@@ -840,7 +960,10 @@ scheduling and nonzero-signal scheduling are distinct browser observations.
 Pocket workers declare the language of their loaded model in health. A French
 worker is not advertised or dispatched as English; missing language evidence is
 unavailable rather than guessed. Household can use an explicitly matching English
-browser voice through its existing final fallback. Voice discovery waits briefly
+browser voice through its existing final fallback. For either supported language,
+the picker prefers a voice marked local on the device, then the exact locale
+within that group. When no local voice matches, a matching network voice remains
+eligible only if the caller allows it. Voice discovery waits briefly
 for Chrome and cancellation also cancels that wait. Fluency and speaker delivery
 still require device acceptance. Deploy the speech service and worker together
 before relying on these capabilities in a new Core build.
@@ -888,12 +1011,16 @@ catalogue; compound requests retain inference for the additional content.
 Screen opening is distinguished from physical home control while preserving
 all other child safety flags and the existing authorization boundaries.
 
-`kids-tasks` opens `/kids?view=screen` as a dedicated read-only document. Normal
-`/kids` remains the existing interactive surface. The task document reads only
+`kids-tasks` opens the read-only `/kid` page beside Nestor or Famille for
+direct questions about the children's schedule, including a request for a
+list. Core opens the page on these turns before inference, including when
+personal Hermes is in explicit-input mode. The Family menu also offers
+**Tâches des enfants**. The task document reads only
 existing profile and chore GET endpoints, asks the person to choose a profile,
-and creates no conversation or microphone stream. Closing, hiding or changing
-profile invalidates pending responses and clears the previous selection. Tomorrow
-uses the server's household calendar day, never the browser timezone. Partial
+and creates no conversation or microphone stream. Changing profiles clears
+previous tasks and invalidates pending reads. The embedded page clears the
+profile when the board is closed or covered by the full-screen avatar or idle
+photos. Tomorrow uses the server's household calendar day. Partial
 lists remain labelled; future recurring occurrences are not invented. This UI
 adds no new grant and is not a new server authorization boundary for existing
 Family APIs.

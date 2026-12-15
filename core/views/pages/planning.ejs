@@ -133,10 +133,12 @@
       </section>
 
       <section class="planning-commandbar">
-        <div>
-          <div class="planning-section-kicker">Workspace</div>
-          <h2 id="planningWorkspaceTitle">Home</h2>
-          <p id="planningWorkspaceMeta">Loading the AgentX planning spine…</p>
+        <div class="ax-head ax-head--section">
+          <h2 class="ax-head__title" id="planningWorkspaceTitle">Home</h2>
+          <div class="ax-head__meta">
+            <span class="ax-head__eyebrow">Workspace</span>
+            <p class="ax-head__sub" id="planningWorkspaceMeta">Loading the AgentX planning spine…</p>
+          </div>
         </div>
         <div class="planning-command-actions">
           <label class="planning-search">
@@ -186,7 +188,7 @@
     <aside class="planning-rail">
       <section class="planning-rail-panel planning-rail-focus">
         <header>
-          <div><span class="planning-section-kicker">Focus</span><h3>What needs you</h3></div>
+          <div class="ax-head ax-head--section"><h3 class="ax-head__title">What needs you</h3><div class="ax-head__meta"><span class="ax-head__eyebrow">Focus</span></div></div>
           <span class="planning-rail-count" id="planningAttentionCountRail">0</span>
         </header>
         <p class="planning-rail-meta" id="planningAttentionMeta">Risk, blocked work, and approaching dates</p>
@@ -197,7 +199,7 @@
 
       <section class="planning-rail-panel" id="planningUnlinkedPanel">
         <header>
-          <div><span class="planning-section-kicker">Current Pipeline</span><h3>No historical reference</h3></div>
+          <div class="ax-head ax-head--section"><h3 class="ax-head__title">No historical reference</h3><div class="ax-head__meta"><span class="ax-head__eyebrow">Current Pipeline</span></div></div>
           <button type="button" class="planning-text-btn" data-planning-review-intake>Review all <i class="fas fa-arrow-right"></i></button>
         </header>
         <p class="planning-rail-meta" id="planningUnlinkedMeta">Open Pipeline work without a reference to these historical records</p>
@@ -208,7 +210,7 @@
 
       <section class="planning-rail-panel">
         <header>
-          <div><span class="planning-section-kicker">Execution layer</span><h3>Runtime schedule</h3></div>
+          <div class="ax-head ax-head--section"><h3 class="ax-head__title">Runtime schedule</h3><div class="ax-head__meta"><span class="ax-head__eyebrow">Execution layer</span></div></div>
           <a href="/cluster-schedule">Open <i class="fas fa-arrow-up-right"></i></a>
         </header>
         <p class="planning-rail-meta" id="planningScheduleMeta">Upcoming automated work</p>
@@ -230,10 +232,12 @@
     <header class="planning-modal-header">
       <div class="planning-modal-heading">
         <span class="planning-modal-type-icon" id="planningModalTypeIcon"><i class="fas fa-diagram-project"></i></span>
-        <div>
-          <div class="planning-eyebrow" id="planningModalTypeLabel">Workstream</div>
-          <h2 id="planningModalTitle">Create</h2>
-          <p id="planningModalSubtitle">A durable strategic area for related goals and delivery.</p>
+        <div class="ax-head ax-head--section">
+          <h2 class="ax-head__title" id="planningModalTitle">Create</h2>
+          <div class="ax-head__meta">
+            <span class="ax-head__eyebrow" id="planningModalTypeLabel">Workstream</span>
+            <p class="ax-head__sub" id="planningModalSubtitle">A durable strategic area for related goals and delivery.</p>
+          </div>
         </div>
       </div>
       <button type="button" class="planning-icon-btn" id="planningModalCloseBtn" aria-label="Close">
@@ -356,10 +360,12 @@
 <div class="planning-modal-backdrop planning-task-modal-backdrop" id="planningTaskModalBackdrop" hidden>
   <section class="planning-task-modal" role="dialog" aria-modal="true" aria-labelledby="planningTaskModalTitle">
     <header>
-      <div>
-        <div class="planning-eyebrow">Connect delivery</div>
-        <h2 id="planningTaskModalTitle">Link pipeline task</h2>
-        <p id="planningTaskModalMeta">Choose the intent this work advances.</p>
+      <div class="ax-head ax-head--section">
+        <h2 class="ax-head__title" id="planningTaskModalTitle">Link pipeline task</h2>
+        <div class="ax-head__meta">
+          <span class="ax-head__eyebrow">Connect delivery</span>
+          <p class="ax-head__sub" id="planningTaskModalMeta">Choose the intent this work advances.</p>
+        </div>
       </div>
       <button type="button" class="planning-icon-btn" id="planningTaskCloseBtn" aria-label="Close"><i class="fas fa-xmark"></i></button>
     </header>

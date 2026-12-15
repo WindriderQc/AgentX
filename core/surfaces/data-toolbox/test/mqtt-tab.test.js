@@ -227,7 +227,7 @@ test('a connected broker shows its state, the stream newest first and the send f
     message(3, { topic: 'esp32/register', payload: 'kitchen', bytes: 7, retained: true })
   ] });
   const html = browser.content.innerHTML;
-  assert.match(html, /<h2>MQTT<\/h2>/);
+  assert.match(html, /<h2 class="ax-head__title">MQTT<\/h2>/);
   const status = html.match(/<section id="mqttStatus".*?<\/section>/s)[0];
   assert.match(status, /<span class="pill good">connected<\/span>/);
   assert.match(status, /Broker<\/span><strong class="mono">broker\.example:1883/);

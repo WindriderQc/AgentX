@@ -34,6 +34,7 @@ const { resolveJudgeConfig } = require('../scoring/resolveJudgeConfig');
 const { freezeJudgeConfig } = require('./judgeExecutionContract');
 
 async function startBatch({
+    completion = null,
     coverage_request_id,
     coverageBatchId,
     host,
@@ -41,6 +42,7 @@ async function startBatch({
     targets = null,
     levels,
     prompt_ids = null,
+    prompt_suite = null,
     run_name,
     judge_config = {},
     execution_config = {},
@@ -117,6 +119,9 @@ async function startBatch({
         selectedPrompts = await BenchmarkPrompt.getByLevels(levels);
     }
 
+    if (prompt_suite != null || explicitPromptIds.length > 0) {
+        await require('./promptSuites').validatePromptSuite({ prompt_suite, prompt_ids, levels, depth_config }, selectedPrompts);
+    }
     if (explicitPromptIds.length === 0 && depth_config && typeof depth_config === 'object') {
         selectedPrompts = samplePromptsByDepth(selectedPrompts, depth_config);
     }
@@ -147,7 +152,10 @@ async function startBatch({
     plan.targets = normalizedTargets;
 
     const repeats = Math.max(1, Math.min(5, Number(normalizedExecutionConfig.repeats) || 1));
-    const qualityCohortFingerprint = buildQualityCohortFingerprint({
+    const catalogCompletion = completion && await require('./catalogCompletion').freezeCompletion(
+        completion, normalizedTargets, selectedPrompts, normalizedExecutionConfig, judge_config
+    );
+    const qualityCohortFingerprint = catalogCompletion?.cohort || buildQualityCohortFingerprint({
         scorerVersion: SCORER_VERSION,
         judgeTarget,
         judgeThink: judge_config.think,
@@ -174,6 +182,8 @@ async function startBatch({
         campaign_kind,
         levels: persistedLevels,
         prompt_ids: explicitPromptIds,
+        ...(catalogCompletion && { catalog_completion: catalogCompletion }),
+        ...(prompt_suite ? { prompt_suite } : {}),
         prompt_manifest: require('./batchResumeEvidence').promptManifest(selectedPrompts),
         judge_config,
         execution_config: normalizedExecutionConfig,

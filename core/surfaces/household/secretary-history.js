@@ -21,6 +21,7 @@ const storageScope = require('../../src/services/personalHistoryStorageScope');
 const preservationAcceptance = require('../../src/services/personalHistoryPreservationAcceptance');
 const semanticReview = require('../../src/services/personalHistorySemanticReview');
 const semanticAcceptance = require('../../src/services/personalHistorySemanticAcceptance');
+const mailboxApproval = require('../../src/services/personalHistoryMailboxApproval');
 
 function registerSecretaryHistoryRoutes({ router, envelope, fail, sourceReviewDeps = { audience: 'owner' },
   preservationDeps = { audience: 'owner' }, decisionStateDeps = { audience: 'owner' }, messageScopeDeps = { audience: 'owner' },
@@ -31,6 +32,7 @@ function registerSecretaryHistoryRoutes({ router, envelope, fail, sourceReviewDe
   };
   const sourceResponse = (res, action) => { res.set('Cache-Control', 'private, no-store'); return respond(res, action); };
   router.get('/history', (req, res) => respond(res, () => history.list(req.query)));
+  router.get('/history/tiers', (_req, res) => respond(res, () => history.tierCounts()));
   router.get('/history/timeline', (_req, res) => respond(res, () => history.timeline()));
   router.post('/history/decision-state/discover', (req, res) => sourceResponse(res,
     () => messageScope.discover(req.body, messageScopeDeps)));
@@ -73,6 +75,10 @@ function registerSecretaryHistoryRoutes({ router, envelope, fail, sourceReviewDe
     () => semanticReview.prepare(req.params.requestId, req.body, confirmationDeps)));
   router.post('/history/manifest-confirmations/:requestId/semantic-acceptance', (req, res) => sourceResponse(res,
     () => semanticAcceptance.discover(req.params.requestId, req.body, confirmationDeps)));
+  for (const mode of ['preview', 'confirm', 'current']) {
+    router.post(`/history/manifest-confirmations/:requestId/mailbox-approval/${mode}`, (req, res) => sourceResponse(res,
+      () => mailboxApproval[mode](req.params.requestId, req.body, confirmationDeps)));
+  }
   router.get('/history/semantic-reviews/:requestId', (req, res) => sourceResponse(res,
     () => semanticReview.get(req.params.requestId, confirmationDeps)));
   for (const action of ['reopen', 'read', 'decide']) router.post(`/history/semantic-reviews/:requestId/${action}`, (req, res) => sourceResponse(res,

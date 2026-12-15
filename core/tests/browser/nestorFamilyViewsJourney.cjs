@@ -36,6 +36,11 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
   app.use('/js', express.static(path.join(core, 'public/js')));
   app.use('/css', express.static(path.join(core, 'public/css')));
   app.get('/api/voix/player.js', (_req, res) => res.type('js').send(''));
+  app.locals.agentxProfile = 'full';
+  app.get(['/panel', '/dad'], (_req, res, next) => {
+    res.locals.familyDevicePinned = false;
+    next();
+  }, require('../../src/ui/productShell').householdPage(app, path.join(publicDir, 'index.html')));
   app.get('/fixture', (_req, res) => {
     const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8')
       .replace('<!-- product-navigation -->', '<span id="runtimePill"></span>')
@@ -123,6 +128,28 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
   browser = await chromium.launch({ headless: true, ...(process.env.AGENTX_BROWSER_EXECUTABLE && { executablePath: process.env.AGENTX_BROWSER_EXECUTABLE }) });
   const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
   await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+  const shell = await context.newPage();
+  // Exercise Core's real nav render and CSS without starting any conversation.
+  await shell.route('**/assets/household/app.js*', route => route.abort());
+  for (const [width, height] of [[1280, 1000], [390, 844]]) {
+    await shell.setViewportSize({ width, height });
+    for (const route of ['/panel', '/dad']) {
+      await shell.goto(origin + route);
+      const badge = shell.locator('.superdad-badge');
+      assert.equal(await badge.count(), 1, 'the owner access status remains available outside full screen');
+      for (const view of ['plein', 'montre']) {
+        await shell.evaluate(value => { document.body.dataset.avatarView = value; }, view);
+        assert.equal(await badge.isVisible(), route === '/dad', 'only Super Dad shows the badge in full-screen Nestor');
+      }
+      await shell.evaluate(() => { document.body.dataset.avatarView = 'menu'; });
+      assert.equal(await badge.isVisible(), true, 'leaving full screen restores the access status');
+      await shell.locator('#nav-trigger-personal-group').click();
+      await shell.locator('#nav-menu-personal-group a[href="/dad"]').waitFor();
+      await shell.locator('#householdTools summary').click();
+      await shell.locator('#readingVoiceSettings').waitFor();
+    }
+  }
+  await shell.close();
   const page = await context.newPage(); page.on('pageerror', error => errors.push(error.message));
   await page.goto(origin + '/fixture');
   await page.waitForFunction(() => window.fixtureReady || window.fixtureError);

@@ -542,7 +542,7 @@ app.get('/playground', (req, res) => {
       '<link rel="stylesheet" href="/css/cockpit-help.css">',
       demo ? '<link rel="stylesheet" href="/css/demo-profile.css">' : '',
       '<link rel="stylesheet" href="/css/chat-experience.css">',
-      demo ? '' : '<link rel="stylesheet" href="/css/voice-workshop.css?v=2">'
+      demo ? '' : '<link rel="stylesheet" href="/css/voice-workshop.css?v=3">'
     ].join('\n'),
     footerJs: [
       '<script src="/vendor/marked/18.0.11/marked.umd.js"></script>',
@@ -569,7 +569,7 @@ app.get('/nerve-center', (req, res) => {
     bodyClass: 'nerve-center-page',
     headCss: [
       '<link rel="stylesheet" href="/styles.css">',
-      '<link rel="stylesheet" href="/css/nerve-center.css"><link rel="stylesheet" href="/css/nerve-center-diagnostics.css"><link rel="stylesheet" href="/css/nerve-center-controls.css"><link rel="stylesheet" href="/css/nerve-center-live.css">',
+      '<link rel="stylesheet" href="/css/nerve-center.css"><link rel="stylesheet" href="/css/nerve-center-diagnostics.css"><link rel="stylesheet" href="/css/nerve-center-controls.css"><link rel="stylesheet" href="/css/nerve-center-live.css"><link rel="stylesheet" href="/css/nerve-center-model.css">',
       '<script src="/vendor/chart.js/4.5.1/chart.umd.js"></script>'
     ].join('\n'),
     footerJs: [

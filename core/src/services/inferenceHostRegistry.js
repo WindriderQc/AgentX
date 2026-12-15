@@ -15,6 +15,7 @@ const InferenceHost = require('../../models/InferenceHost');
 const HostPreference = require('../../models/HostPreference');
 const RouterTaskConfig = require('../../models/RouterTaskConfig');
 const hostConfig = require('../helpers/ollamaHostConfig');
+const { validDraftNumPredict } = require('../../../shared/ollamaDraftOptions');
 const { HOST_ID_PATTERN, hostUrlKey, normalizeHostUrl } = require('../../../shared/ollamaHostConfig');
 const logger = require('../../config/logger');
 
@@ -137,13 +138,20 @@ function readAttributes(body = {}, { partial = false } = {}) {
 async function list() {
   const docs = await InferenceHost.find({}).lean();
   const byKey = new Map(docs.map(doc => [hostUrlKey(doc.url), doc]));
-  // Benchmark reads this list: its probes on a CPU host reuse the pin's threads.
-  const preferences = await HostPreference.find({ 'pinnedModels.numThread': { $gt: 0 } }).select('hostUrl pinnedModels').lean();
-  const threadsByKey = new Map(preferences.map(pref => [hostUrlKey(pref.hostUrl), Object.fromEntries(
-    (pref.pinnedModels || []).filter(pin => pin.numThread > 0).map(pin => [pin.model, pin.numThread]))]));
+  // Benchmark probes reuse the runner options for the same model and endpoint.
+  const preferences = await HostPreference.find({ $or: [
+    { 'pinnedModels.numThread': { $gt: 0 } }, { 'pinnedModels.draftNumPredict': { $gte: 0 } }
+  ] }).select('hostUrl pinnedModels').lean();
+  const optionsByKey = new Map(preferences.map(pref => {
+    const pins = pref.pinnedModels || [];
+    return [hostUrlKey(pref.hostUrl), {
+      pinThreads: Object.fromEntries(pins.filter(pin => pin.numThread > 0).map(pin => [pin.model, pin.numThread])),
+      pinDraftCounts: Object.fromEntries(pins.filter(pin => validDraftNumPredict(pin.draftNumPredict)).map(pin => [pin.model, pin.draftNumPredict]))
+    }];
+  }));
   return hostConfig.getConfiguredHosts().map(host => ({
     ...host,
-    pinThreads: threadsByKey.get(hostUrlKey(host.url)) || {},
+    ...(optionsByKey.get(hostUrlKey(host.url)) || { pinThreads: {}, pinDraftCounts: {} }),
     registered: byKey.has(hostUrlKey(host.url)),
     removable: host.source === 'registry'
   }));

@@ -24,6 +24,12 @@ const OPEN = /<show\b([^>]*)>/i;
 const OPEN_UNFINISHED = /<show\b[^>]*$/i;
 const CLOSE = /<\/show\s*>/i;
 const STRAY_CLOSE = /<\/show\s*>/gi;
+// Hermes sometimes labels a public status report <state>. It is not our
+// presentation protocol. Keep its payload out of speech while qualifying it.
+const REPORT_OPEN = /<state\s*>/i;
+const REPORT_CLOSE = /<\/state\s*>/i;
+const REPORT_STRAY_CLOSE = /<\/(?:show|state)\s*>/gi;
+const REPORT_HEADING = /^(?:\s*\*\*)?(?:santé globale|état global|overall health|overall status)\s*:/i;
 const LINE = Object.freeze({
   fence: /^\s*```/,
   list: /^\s*(?:[-*•+]|\d{1,2}[.)])\s+\S/,
@@ -102,7 +108,7 @@ function spokenTable(lines) {
   return lines.map(row => row.replace(/^\s*\||\|\s*$/g, '').split('|').map(cell => cell.trim()).filter(Boolean).join('. ')).join('\n');
 }
 
-function createReplyChannels({ allowSecrets = false, allowMath = false, allowPages = false, canonicalPageTitles = false, pageTarget = null, pageCatalog = screenPages, reservedViews = null, answerForPage = null, projectCompletedSpeech = null, language = 'fr', readAloud = false, onSay = () => {}, onShowStart, onShow = () => {}, onWritten = () => {}, onConsult = () => {} } = {}) {
+function createReplyChannels({ allowSecrets = false, allowMath = false, allowPages = false, canonicalPageTitles = false, pageTarget = null, pageCatalog = screenPages, reservedViews = null, answerForPage = null, projectCompletedSpeech = null, language = 'fr', readAloud = false, allowLegacyReport = false, onSay = () => {}, onShowStart, onShow = () => {}, onWritten = () => {}, onConsult = () => {} } = {}) {
   const lang = languageOf(language);
   const display = [];
   // Ordered, safe presentation evidence. Raw model protocol and hidden reasoning
@@ -111,7 +117,7 @@ function createReplyChannels({ allowSecrets = false, allowMath = false, allowPag
   let writtenSequence = 0;
   const writtenEvent = (segment, block) => onWritten({ version: 1, revision: 1, sequence: ++writtenSequence, segment,
     ...(block ? { block: storedDisplay([block])[0] } : {}) });
-  let pending = '', inShow = false, showAttributes = null, received = false, ended = false, speechSettled = false;
+  let pending = '', inShow = false, legacyReport = false, showAttributes = null, received = false, ended = false, speechSettled = false;
   let line = '', prose = false, group = null, spoken = '';
 
   const retainText = text => {
@@ -166,6 +172,20 @@ function createReplyChannels({ allowSecrets = false, allowMath = false, allowPag
       say('\n', false);
       speakProse((kind === 'table' ? spokenTable(body.split('\n')) : body) + '\n', false);
     }
+  };
+
+  const showLegacyReport = (body, partial = false) => {
+    const content = body.trim();
+    // Do not promote arbitrary or nested internal state to the transcript.
+    if (content.length > LIMITS.body || !REPORT_HEADING.test(content)
+        || (content.match(/^\s*\*\*[^*\n]{2,120}\*\*/gm) || []).length < 3
+        || /<\/?(?:state|think|analysis|system|tool)\b/i.test(content)) return;
+    const heading = content.split('\n', 1)[0].trim();
+    if (!readAloud && !partial && heading.length <= 160 && !spoken.includes(plainReply(heading))) {
+      // A brief fact taken verbatim from the report, not a new health verdict.
+      speakProse(' ' + plainReply(heading) + '\n', false);
+    }
+    showBlock(content, partial);
   };
 
   // Clean tokens before presentation so private values never enter the prose block.
@@ -288,28 +308,34 @@ function createReplyChannels({ allowSecrets = false, allowMath = false, allowPag
   };
 
   const process = () => {
+    const clean = text => text.replace(allowLegacyReport ? REPORT_STRAY_CLOSE : STRAY_CLOSE, '');
     while (pending) {
       if (inShow) {
-        const close = CLOSE.exec(pending);
+        const finish = legacyReport ? showLegacyReport : showBlock;
+        const marker = legacyReport ? '</state>' : '</show>';
+        const close = (legacyReport ? REPORT_CLOSE : CLOSE).exec(pending);
         if (!close) {
           if (!ended) return;
-          const tail = heldPrefix(pending, '</show>');
-          showBlock(tail > 1 ? pending.slice(0, -tail) : pending, true);
+          const tail = heldPrefix(pending, marker);
+          finish(tail > 1 ? pending.slice(0, -tail) : pending, true);
           pending = '';
           return;
         }
-        showBlock(pending.slice(0, close.index));
+        finish(pending.slice(0, close.index));
         pending = pending.slice(close.index + close[0].length);
         inShow = false;
         continue;
       }
-      const open = OPEN.exec(pending);
+      let open = OPEN.exec(pending);
+      const report = allowLegacyReport && REPORT_OPEN.exec(pending);
+      legacyReport = !!report && (!open || report.index < open.index);
+      if (legacyReport) open = report;
       if (open) {
         // Even a one-word answer belongs before the screen block.
-        feedSpoken(pending.slice(0, open.index).replace(STRAY_CLOSE, ''), true);
+        feedSpoken(clean(pending.slice(0, open.index)), true);
         closeGroup();
         onShowStart?.();
-        showAttributes = attributes(open[1]);
+        showAttributes = legacyReport ? {kind:'text',title:lang === 'en' ? 'Detailed status report' : 'Bilan détaillé'} : attributes(open[1]);
         pending = pending.slice(open.index + open[0].length);
         inShow = true;
         continue;
@@ -318,9 +344,11 @@ function createReplyChannels({ allowSecrets = false, allowMath = false, allowPag
       let hold = unfinished && pending.length - unfinished.index <= LIMITS.openTag
         ? pending.length - unfinished.index
         : Math.max(heldPrefix(pending, '<show'), heldPrefix(pending, '</show>'));
+      if (allowLegacyReport) hold = Math.max(hold, heldPrefix(pending, '<state'), heldPrefix(pending, '</state>'),
+        (/<state\s*$/i.exec(pending)?.[0].length || 0));
       // Drop a truncated tag at end-of-stream. A lone comparison sign is prose.
       if (ended && hold === 1) hold = 0;
-      feedSpoken(pending.slice(0, pending.length - hold).replace(STRAY_CLOSE, ''));
+      feedSpoken(clean(pending.slice(0, pending.length - hold)));
       pending = ended ? '' : pending.slice(pending.length - hold);
       return;
     }

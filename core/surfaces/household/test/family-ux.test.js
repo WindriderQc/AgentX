@@ -7,7 +7,7 @@ const {createSoundLibrary}=require('../sound-library');
 const {familyClock,familyClockContext}=require('../family-clock');
 const {frenchDateTimeText}=require('../../../public/js/voice/speech-language');
 const tasks=require('../public/kids-tasks-screen');
-const catalog=pages.createCatalog([{id:'iss',label:'ISS canonique',href:'https://example.invalid/iss',mode:'frame'},{id:'ecosystem',label:'Ecosysteme canonique',href:'/diskx?app=ecosystem',mode:'frame'},{id:'kids-tasks',label:'Taches en lecture seule',href:'/kids',mode:'frame'}]);
+const catalog=pages.createCatalog([{id:'iss',label:'ISS canonique',href:'https://example.invalid/iss',mode:'frame'},{id:'ecosystem',label:'Ecosysteme canonique',href:'/diskx?app=ecosystem',mode:'frame'},{id:'kids-tasks',label:'Tâches des enfants',href:'/kid',mode:'frame'}]);
 function family(extra={}){return harness({packId:'kidx_nestor',backend:'agentx',screenPages:{...catalog,family:catalog},sounds:createSoundLibrary(),...extra});}
 for(const request of ['Est-ce que tu me ferais le bruit du T-Rex?','Est-ce que vous me feriez le bruit du loup?','Pourrais-tu me jouer le cri du chat?'])test('natural sound request reaches inference: '+request,async()=>{
  const h=family();const result=await h.turn(request,'voice');assert.equal(result.sound,null);assert.equal(result.routing.tier,'router');assert.equal(h.sent.length,1);
@@ -60,7 +60,38 @@ test('unknown pages never fall back to ecosystem; no unsolicited page opens',asy
  const ordinary=await h.turn('Raconte une blague.','voice');assert.equal(h.sent.length,2);assert.equal((ordinary.display||[]).length,0);
 });
 test('children tasks use a readonly destination without guessing a profile',async()=>{
- const h=family();const result=await h.turn('Je veux que tu me montres la page des tâches des enfants pour demain.','voice');assert.equal(result.display[0].body,'kids-tasks day=tomorrow');assert.match(catalog.url(catalog.parse(result.display[0].body)),/view=screen.*day=tomorrow/);assert.doesNotMatch(result.display[0].body,/profile/);
+ const h=family();const result=await h.turn('Je veux que tu me montres la page des tâches des enfants pour demain.','voice');assert.equal(result.display[0].body,'kids-tasks day=tomorrow');assert.equal(catalog.url(catalog.parse(result.display[0].body)),'/kid?view=screen&from=nestor&day=tomorrow');assert.equal(h.sent.length,0);
+});
+test('direct chore questions open the same page in Family and personal Hermes without generating a list', async () => {
+  const personal = harness({ packId: 'personal_operator', backend: 'hermes', screenPages: catalog,
+    conversationEnv: { HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY: 'true', HOUSEHOLD_HERMES_URL: 'http://hermes.invalid', HOUSEHOLD_HERMES_TOKEN: 'fixture' },
+    hermesClient: async () => assert.fail('A direct chore view must not invoke Hermes') });
+  const child = family({ preferencesFor: () => ({ read: async () => ({ values: { tool_family_open_view: false } }) }) });
+  for (const conversation of [personal, child]) {
+    for (const [text, day] of [
+      ['/kid', 'today'],
+      ['Ouvre /kid.', 'today'],
+      ['Ouvre les tâches des enfants.', 'today'],
+      ['Montre-moi la liste des tâches des enfants.', 'today'],
+      ['Quelles sont les tâches des enfants pour demain ?', 'tomorrow'],
+      ['Qu’est-ce que les enfants ont à faire demain ?', 'tomorrow'],
+      ['Est-ce que les enfants ont des tâches demain ?', 'tomorrow'],
+      ['Peux-tu me dire quelles tâches ont les enfants aujourd’hui ?', 'today'],
+      ['What are the children’s chores tomorrow?', 'tomorrow']
+    ]) {
+      const result = await conversation.turn(text, 'voice');
+      assert.deepEqual(result.display.map(({ kind, body }) => [kind, body]), [['page', 'kids-tasks day=' + day]], text);
+      assert.equal(conversation.sent.length, 0);
+    }
+  }
+});
+test('quotations, refusals and discussions of chores keep their conversational intent', async () => {
+  const h = family({ response: 'Réponse synthétique.' });
+  for (const text of ['Ne montre pas les tâches des enfants.', 'Que penses-tu des tâches des enfants ?',
+    'Traduis « Quelles sont les tâches des enfants ? ».', 'Ouvre la porte de la salle des enfants.']) {
+    const result = await h.turn(text, 'text');
+    assert.deepEqual(result.display || [], [], text);
+  }
 });
 test('yes follows only a recent same-session unfulfilled human page request',()=>{
  const now=Date.now(),anchor={inputText:'Montre la page ISS',packId:'kidx_nestor',scopeId:'family',sessionId:'one',createdAt:new Date(now-1000).toISOString()};

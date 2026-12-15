@@ -23,9 +23,10 @@ function registerNativeConsumers(app, {
     llmxConsumer.post(`${prefix}/sessions`, (req, res) => {
       req.body = { ...req.body, ...scope, ...(profile === 'family' ? { agentId: 'family', personaId: req.body?.personaId || 'nestor' } : {}) };
       // A scene includes a world observation. An explicit-input-only native session cannot accept it.
-      if (profile === 'family' && req.body.backend === undefined
+      if (req.body.backend === undefined
           && (conversationEnv.HOUSEHOLD_CONVERSATION_BACKEND || 'auto') === 'auto'
-          && nativeInputOnly('openclaw', conversationEnv) && familyConversationBackend(conversationEnv) === 'agentx') {
+          && nativeInputOnly('openclaw', conversationEnv)
+          && (profile === 'personal' || familyConversationBackend(conversationEnv) === 'agentx')) {
         req.body.backend = 'agentx';
       }
       return createPersonaSession(access, 'llmx')(req, res);

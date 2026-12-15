@@ -290,19 +290,6 @@
   font-size: 1.35rem;
 }
 
-.agent-ops-unavailable-copy h2 {
-  margin: 6px 0 8px;
-  color: var(--ops-bright);
-  font-size: clamp(1.2rem, 2vw, 1.55rem);
-}
-
-.agent-ops-unavailable-copy > p {
-  max-width: 900px;
-  margin: 0;
-  color: #ccc5b2;
-  line-height: 1.55;
-}
-
 .agent-ops-unavailable-evidence {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -606,7 +593,6 @@
   letter-spacing: -0.02em;
 }
 
-.agent-ops-panel-head h2 { font-size: 1.02rem; }
 .agent-ops-section-intro h2 { font-size: 1.35rem; }
 
 .agent-ops-panel-head a,

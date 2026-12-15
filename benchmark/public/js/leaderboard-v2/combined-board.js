@@ -10,6 +10,7 @@
 import { getReadinessMap, getBadgeHtml } from '../model-profiler/components/readiness-cache.js';
 import { speedometer, formatMs, valColor, shortHost } from './unified-board.js';
 import { scoreColor } from '../components/score-color.js';
+import { catalogProgressHtml } from './catalog-completion.js';
 import { voiceTimingItem } from './voice-badge.js';
 import {
   authorityReasons, collectReasonCodes, coverageGaps, describeHeadline, graderSummary, humanizeReason,
@@ -145,6 +146,11 @@ function renderTrend(trend) {
 }
 
 function renderCalBadge(entry) {
+  const status = entry.graderQualification?.status;
+  if (status === 'not_applicable') return 'No judge required';
+  if (status === 'qualified') return 'Qualified';
+  if (status === 'unqualified') return 'Unqualified';
+  if (status === 'unknown') return 'Unknown';
   const count = entry.testCount || 0;
   const calibrated = entry.judgeCalibrated || false;
   if (count === 0) return '<span title="Insufficient data" style="color:var(--r-text-dim)">—</span>';
@@ -293,10 +299,11 @@ function thinkingLabel(entry) {
   return `${scope} · ${thinking.rows}/${entry.resultCount ?? entry.testCount ?? '?'} answers with thinking`;
 }
 
-/**
- * A row's own notes. A condition every ranked row shares (`boardTerms`) is
- * stated once in the board header instead of on each row.
- */
+function isCalibrationReason(code) {
+  return code === 'grader_unqualified' || code === 'grader_qualification_unknown';
+}
+
+/** Keep judge-independence warnings next to the model even if every rank is provisional. */
 function rowState(entry, comparable, boardTerms = {}) {
   const notes = [];
   if (!comparable) {
@@ -304,14 +311,15 @@ function rowState(entry, comparable, boardTerms = {}) {
     notes.push(`Not ranked: ${reasons.length ? reasons.map(reasonLabel).join(', ') : 'no reason recorded'}`);
   } else {
     const authority = authorityReasons(entry);
-    if (authority.length && !boardTerms.provisional) notes.push('Provisional · grading not calibrated');
+    if (authority.some(isCalibrationReason) && !boardTerms.provisional) notes.push('Provisional · grading not calibrated');
+    notes.push(...authority.filter(code => !isCalibrationReason(code)).map(reasonLabel));
     if (isPartialCoverage(entry) && !boardTerms.partial) {
       notes.push('Partial coverage');
     }
   }
   const thinking = thinkingLabel(entry);
   if (thinking) notes.push(thinking);
-  if (entry.host_available === false) notes.push('deleted');
+  if (entry.host_available === false) notes.push('unavailable');
   return notes.join(' · ');
 }
 
@@ -358,13 +366,14 @@ function renderRow(entry, index, championMap, readinessMap, { provisional = fals
   const rowGroup = group || asGroup(entry);
   const comparable = rowGroup.comparable ?? isComparable(entry);
   const scopeLabel = rankScope !== 'generalist' ? (CATEGORY_META[rankScope]?.label || rankScope) : null;
-  const shownPosition = position ?? (scopeLabel ? null : (rowGroup.rank ?? index + 1));
+  const shownPosition = rowGroup.withinSeries ? position : position ?? (scopeLabel ? null : (rowGroup.rank ?? index + 1));
   const rankText = shownPosition == null ? null : scopeLabel ? `${ordinal(shownPosition)} in ${scopeLabel}` : `#${shownPosition}`;
   const rankTitle = shownPosition == null
-    ? `Not scored in ${scopeLabel}`
+    ? (rowGroup.withinSeries && (!scopeLabel || categoryScore(entry, rankScope) !== null)
+      ? 'No comparable opponent in this series' : `Not scored in ${scopeLabel}`)
     : scopeLabel
       ? `${ordinal(shownPosition)} in ${scopeLabel} among comparable verdicts (category order, not the generalist rank)`
-      : `Rank ${shownPosition} among comparable verdicts (server ranking across the whole board)`;
+      : `Rank ${shownPosition} among comparable verdicts ${rowGroup.withinSeries ? 'in this series' : '(server ranking across the whole board)'}`;
   const model = entry.model || '—';
   const readinessBadge = readinessMap ? getBadgeHtml(model, readinessMap, entry) : '';
   const hostName = entry.hostName || rowGroup.hostName || shortHost(entry.host) || '—';
@@ -454,7 +463,7 @@ function renderRow(entry, index, championMap, readinessMap, { provisional = fals
     ? `Required hard-level coverage: ${requiredLevels || `L${entry.fullScopeMinLevel}+`}`
     : 'Hard-level coverage';
   const unavailableBadge = entry.host_available === false
-    ? '<span class="cb-unavailable-badge" title="This model is in the benchmark archive but is not currently present on its recorded Ollama host">Deleted</span>'
+    ? '<span class="cb-unavailable-badge" title="This tested model is currently unavailable on its recorded host">Unavailable</span>'
     : '';
   const nonComparableBadge = !comparable
     ? `<span class="cb-unavailable-badge" title="${esc(verdictReasons(entry).map(humanizeReason).join(' ') || 'Visible evidence only; excluded from rank')}">NOT RANKED</span>`
@@ -506,8 +515,9 @@ function renderRow(entry, index, championMap, readinessMap, { provisional = fals
   // The score is this raw quality minus the adjustments listed under it.
   const partsStrong = parts ? `raw quality ${parts.quality != null ? parts.quality.toFixed(2) : '—'}` : `${tests} results`;
   const scoreMargin = comparable && entry.confidence != null ? ` ±${entry.confidence.toFixed(2)}` : '';
+  const progress = entry.catalogProgress ? catalogProgressHtml(entry) : '';
   const coverageLabel = entry.promptCoverage ? `${entry.promptCoverage.covered}/${entry.promptCoverage.boardPrompts} prompts` : `${tests} results`;
-  const partsSmall = parts ? `${coverageLabel} · ${scoreAdjustments(parts)}` : (confidence === '—' ? 'uncertainty unknown' : `${confidence} uncertainty`);
+  const partsSmall = parts ? [progress ? '' : coverageLabel, scoreAdjustments(parts)].filter(Boolean).join(' · ') : (confidence === '—' ? 'uncertainty unknown' : `${confidence} uncertainty`);
   const summary = `<button type="button" class="cb-row-open" data-detail-key="${key}"
       aria-haspopup="dialog" aria-controls="cb-model-dialog" aria-label="Open full evidence sheet for ${esc(model)}">
     <span class="cb-rank">${rank}</span>
@@ -536,8 +546,7 @@ function renderRow(entry, index, championMap, readinessMap, { provisional = fals
     <header class="cb-detail-hero">
       <div class="cb-detail-rank">${rank}</div>
       <div class="cb-detail-identity">
-        <p class="cb-detail-kicker">Complete model evidence</p>
-        <h3 id="cb-model-dialog-title">${esc(model)}</h3>
+        <div class="ax-head ax-head--section"><h3 class="ax-head__title" id="cb-model-dialog-title">${esc(model)}</h3><div class="ax-head__meta"><p class="ax-head__eyebrow">Complete model evidence</p></div></div>
         <div class="cb-detail-badges">${agentBadge}${unavailableBadge}${nonComparableBadge}<span class="cb-use-model-proof" data-evidence-level="${esc(evidenceLevel)}">${esc(evidenceProof)}</span></div>
       </div>
       <div class="cb-detail-score" style="--score-pct:${scorePct}%">
@@ -547,6 +556,7 @@ function renderRow(entry, index, championMap, readinessMap, { provisional = fals
       </div>
     </header>
 
+    ${progress}
     <section class="cb-detail-provenance" aria-label="Execution provenance">
       <div><span>Host</span><strong>${esc(hostName)}</strong><small>${esc(entry.host || 'Host identity unavailable')}</small></div>
       <div><span>Source</span><strong>${esc(entry.provider || 'ollama')} · ${esc(tierLabel)}</strong><small>${esc(`${agentTarget ? `agent · ${agentConfig}` : harnessLabel ? harnessLabel.replace(/^ · /, '') : 'direct model'}${pricingLabel}`)}</small></div>
@@ -558,13 +568,13 @@ function renderRow(entry, index, championMap, readinessMap, { provisional = fals
 
     <div class="cb-detail-grid">
       <section class="cb-detail-panel cb-detail-categories">
-        <div class="cb-detail-panel-head"><div><span>Capability profile</span><h4>${axisLabel} by category</h4></div><span class="cb-detail-panel-icon">◫</span></div>
+        <div class="cb-detail-panel-head"><div class="ax-head ax-head--section"><h4 class="ax-head__title">${axisLabel} by category</h4><div class="ax-head__meta"><span class="ax-head__eyebrow">Capability profile</span></div></div><span class="cb-detail-panel-icon">◫</span></div>
         <div class="cb-detail-highlight-row">${badgesCol}</div>
         <div class="cb-detail-bars">${dims.length > 0 ? categoryBars(dims, entry.categoryEvidence) : '<div class="cb-no-data">No scored categories yet</div>'}</div>
       </section>
 
       <section class="cb-detail-panel cb-detail-performance">
-        <div class="cb-detail-panel-head"><div><span>Runtime profile</span><h4>Speed & latency</h4></div><span class="cb-detail-panel-icon">↗</span></div>
+        <div class="cb-detail-panel-head"><div class="ax-head ax-head--section"><h4 class="ax-head__title">Speed & latency</h4><div class="ax-head__meta"><span class="ax-head__eyebrow">Runtime profile</span></div></div><span class="cb-detail-panel-icon">↗</span></div>
         <div class="cb-detail-performance-grid">
           <div><div class="cb-col-head">Timing</div>${timingColumn(entry)}</div>
           <div><div class="cb-col-head">Throughput</div>${speedoColumn(entry)}</div>
@@ -572,7 +582,7 @@ function renderRow(entry, index, championMap, readinessMap, { provisional = fals
       </section>
 
       <section class="cb-detail-panel cb-detail-evidence">
-        <div class="cb-detail-panel-head"><div><span>Evidence ledger</span><h4>Coverage, confidence & cost</h4></div><span class="cb-detail-panel-icon">◎</span></div>
+        <div class="cb-detail-panel-head"><div class="ax-head ax-head--section"><h4 class="ax-head__title">Coverage, confidence & cost</h4><div class="ax-head__meta"><span class="ax-head__eyebrow">Evidence ledger</span></div></div><span class="cb-detail-panel-icon">◎</span></div>
         <div class="cb-detail-stat-grid">
           ${renderDetailStat('Tests', tests)}
           ${renderDetailStat('Levels', levels, { title: 'Prompt level mix' })}
@@ -601,7 +611,7 @@ function renderRow(entry, index, championMap, readinessMap, { provisional = fals
     </footer>
   </div>`;
 
-  return `<article class="cb-row${leaderCls}${comparable ? ' cb-comparable' : ' cb-not-comparable'}" data-group-key="${esc(rowGroup.key || '')}">${summary}<template data-cb-detail="${key}">${detail}</template></article>`;
+  return `<article class="cb-row${leaderCls}${comparable ? ' cb-comparable' : ' cb-not-comparable'}" data-group-key="${esc(rowGroup.key || '')}">${summary}${progress}<template data-cb-detail="${key}">${detail}</template></article>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -703,7 +713,7 @@ function boardSubtitle(groups) {
     mode,
     ranked?.judgeModel ? `Judged by ${ranked.judgeModel}` : null,
     ranked?.verdict?.scorerFamily ? `scorer ${ranked.verdict.scorerFamily}` : null,
-    provisional ? 'Ranks provisional where the grader is not qualified' : null
+    provisional ? 'Provisional ranks list the reason on each row' : null
   ].filter(Boolean);
   return [...terms, 'Open a row for its full evidence'].join(' · ');
 }
@@ -715,17 +725,24 @@ function boardSubtitle(groups) {
  * is the position by that category's score. The CSV export uses the same
  * objects, so it never writes a rank the screen did not show.
  */
-export function rankedGroups(groups, mode) {
+export function rankedGroups(groups, mode, withinSeries = false) {
   const scope = mode && mode !== 'generalist' ? mode : 'generalist';
-  const comparable = sortGroups(groups.filter(group => group.comparable), scope).map((group, position) => ({
+  const eligible = sortGroups(groups.filter(group => group.comparable), scope);
+  const categoryPeers = scope !== 'generalist' && eligible.filter(group => categoryScore(group.headline, scope) !== null).length > 1;
+  const comparable = eligible.map((group, position) => ({
     ...group,
+    withinSeries,
     rankScope: scope,
     displayedRank: scope === 'generalist'
-      ? (group.rank ?? position + 1)
-      : (categoryScore(group.headline, scope) === null ? null : position + 1)
+      ? (withinSeries ? group.rank : group.rank ?? position + 1)
+      : ((withinSeries && !categoryPeers) || categoryScore(group.headline, scope) === null ? null : position + 1)
   }));
+  if (scope === 'generalist') {
+    const marks = tieMarks(comparable.filter(group => group.displayedRank != null));
+    for (const group of comparable) group.tie = marks.get(group) || null;
+  }
   const others = sortGroups(groups.filter(group => !group.comparable), scope)
-    .map(group => ({ ...group, rankScope: scope, displayedRank: null }));
+    .map(group => ({ ...group, withinSeries, rankScope: scope, displayedRank: null }));
   return { comparable, others, scope };
 }
 
@@ -734,14 +751,26 @@ export function rankedGroups(groups, mode) {
  * rank, in a closed disclosure. Each section keeps the active sort.
  */
 function renderGroupSections(groups, mode, championMap, readinessMap, options = {}) {
-  const { comparable, others, scope } = rankedGroups(groups, mode);
+  const { series, seriesIndex } = options;
+  const { comparable, others, scope } = rankedGroups(groups, mode, Boolean(series));
   const boardTerms = sharedBoardTerms(groups);
-  const ties = scope === 'generalist' ? tieMarks(comparable) : new Map();
   let index = 0;
   const rows = (list) => list.map(group => renderRow(
-    group.headline, index++, championMap, readinessMap,
-    { ...options, group, position: group.displayedRank, rankScope: group.rankScope, boardTerms, tie: ties.get(group) || null }
+    group.headline, series ? `${seriesIndex}-${index++}` : index++, championMap, readinessMap,
+    { ...options, group, position: group.displayedRank, rankScope: group.rankScope, boardTerms, tie: group.tie }
   )).join('');
+  if (series) {
+    const ranked = comparable.filter(group => group.displayedRank != null);
+    const count = ranked.length ? `${ranked.length} ranked` : comparable.length ? 'No comparable opponent' : 'Unranked';
+    const authority = comparable.some(group => !isAuthoritative(group.headline)) ? 'provisional result' : '';
+    const coverage = boardTerms.partial ? 'partial coverage' : '';
+    const byCategory = scope === 'generalist' ? '' : `by ${CATEGORY_META[scope]?.label || scope}`;
+    const comparison = [count, byCategory, authority, coverage].filter(Boolean).join(' · ');
+    return `<section class="cb-series" id="cb-series-${esc(series.key)}" data-series="${esc(series.key)}">
+      <h3 class="cb-section-title">${esc(series.label)} <small>${comparison}</small></h3>
+      ${rows(comparable)}${rows(others)}
+    </section>`;
+  }
   const rankedBy = scope === 'generalist' ? '' : ` by ${CATEGORY_META[scope]?.label || scope}`;
   const comparableSection = comparable.length
     ? `<h3 class="cb-section-title" id="cb-comparable-title">Ranking <small>${comparable.length} model${comparable.length === 1 ? '' : 's'}${rankedBy}</small></h3>${rows(comparable)}`
@@ -810,7 +839,7 @@ function restoreOpenHistory(container, keys) {
  * Render the grouped leaderboard. `input` is the board groups from
  * view-model.js; flat entries are accepted and treated as one-cohort groups.
  */
-export async function renderCombinedBoard(container, input) {
+export async function renderCombinedBoard(container, input, series = null) {
   const groups = (input || []).map(asGroup);
   const activeDetailKey = container.querySelector?.('#cb-model-dialog[open]')
     ? container._cbLastTrigger?.dataset?.detailKey
@@ -823,21 +852,29 @@ export async function renderCombinedBoard(container, input) {
   const comparableCount = groups.filter(group => group.comparable).length;
   const authoritativeCount = groups.filter(group => group.comparable && isAuthoritative(group.headline)).length;
   const boardTerms = sharedBoardTerms(groups);
+  const allLackCalibration = comparableCount > 0 && groups.filter(group => group.comparable)
+    .every(group => authorityReasons(group.headline).some(isCalibrationReason));
   const rankingKind = authoritativeCount === comparableCount
     ? 'validated ranking'
-    : boardTerms.provisional ? 'provisional ranking (grading not calibrated)' : 'provisional ranking';
+    : allLackCalibration ? 'provisional ranking (grading not calibrated)' : 'provisional ranking';
   const sharedNotes = boardTerms.partial ? ' · partial coverage for every model' : '';
 
   // Persist active triage on the container so re-renders preserve user choice.
   const active = container.dataset.triageMode || 'generalist';
 
+  const subtitle = series ? 'Ranks compare results within each test series'
+    : comparableCount ? `Same test conditions · ${rankingKind}${sharedNotes}` : 'No comparable results yet';
+  const count = series ? `${series.length} series` : [
+    `${comparableCount} ranked${comparableCount ? ` (${authoritativeCount === comparableCount ? 'all' : authoritativeCount} authoritative)` : ''}`,
+    groups.length > comparableCount ? `${groups.length - comparableCount} other` : ''
+  ].filter(Boolean).join(' · ');
   const head = `<div class="r-sec-head">
     <span class="r-sec-icon">🏁</span>
     <span class="r-sec-heading">
       <span class="r-sec-title r-t-cyan">Model leaderboard</span>
-      <span class="cb-board-subtitle" title="${esc(boardSubtitle(groups))}">${comparableCount ? `Same test conditions · ${rankingKind}${sharedNotes}` : 'No comparable results yet'} · Open a model for details</span>
+      <span class="cb-board-subtitle" title="${esc(series ? 'Newest series first' : boardSubtitle(groups))}">${subtitle} · Open a model for details</span>
     </span>
-    <span class="cb-board-count">${comparableCount} ranked${comparableCount ? ` (${authoritativeCount === comparableCount ? 'all' : authoritativeCount} authoritative)` : ''}${groups.length > comparableCount ? ` · ${groups.length - comparableCount} other` : ''}</span>
+    <span class="cb-board-count">${count}</span>
     <span class="r-sec-toggle">▼</span>
   </div>`;
 
@@ -845,11 +882,14 @@ export async function renderCombinedBoard(container, input) {
   const exportButton = `<button type="button" id="export-csv" class="cb-export-btn" title="Export the displayed rows, headline and history cohorts, as CSV"><i class="fas fa-download" aria-hidden="true"></i> Export CSV</button>`;
   const toolbar = `<div class="cb-toolbar">${renderTriageChips(active)}${exportButton}</div>`;
 
+  const renderList = mode => series
+    ? series.map((item, seriesIndex) => renderGroupSections(item.groups, mode, championMap, readinessMap, { series: item, seriesIndex })).join('')
+    : renderGroupSections(groups, mode, championMap, readinessMap, { provisional });
   const body = empty
-    ? `<div class="r-empty">No rankings yet — launch a benchmark to populate the leaderboard.</div>`
+    ? `<div class="r-empty">No results match these filters.</div>`
     : `${toolbar}<div class="cb-list" id="cb-list">
-        ${renderGroupSections(groups, active, championMap, readinessMap, { provisional })}
-      </div>${reasonLegendHtml(collectReasonCodes(groups))}${dialogMarkup()}`;
+        ${renderList(active)}
+      </div>${reasonLegendHtml(collectReasonCodes(groups), Boolean(series))}${dialogMarkup()}`;
 
   container.innerHTML = `${head}<div class="r-sec-body">${body}</div>`;
 
@@ -876,8 +916,13 @@ export async function renderCombinedBoard(container, input) {
   if (exportBtn) {
     exportBtn.addEventListener('click', () => {
       try {
-        const { comparable, others } = rankedGroups(groups, container.dataset.triageMode || 'generalist');
-        downloadCsv(buildCsvFromGroups([...comparable, ...others]), csvFilename());
+        const mode = container.dataset.triageMode || 'generalist';
+        const sections = series || [{ groups }];
+        const rows = sections.flatMap(item => {
+          const { comparable, others } = rankedGroups(item.groups, mode, Boolean(series));
+          return [...comparable, ...others];
+        });
+        downloadCsv(buildCsvFromGroups(rows), csvFilename());
       } catch (err) {
         console.error('[export-csv] failed:', err);
       }
@@ -901,7 +946,7 @@ export async function renderCombinedBoard(container, input) {
         c.setAttribute('aria-selected', on ? 'true' : 'false');
       });
       const opened = openHistoryKeys(container);
-      list.innerHTML = renderGroupSections(groups, next, championMap, readinessMap, { provisional });
+      list.innerHTML = renderList(next);
       restoreOpenHistory(container, opened);
     });
   }

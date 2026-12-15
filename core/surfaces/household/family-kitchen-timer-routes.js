@@ -8,7 +8,7 @@ function registerKitchenTimer(router, timer) {
       code: 'FAMILY_TIMER_UNAVAILABLE', message: 'Kitchen timer storage is unavailable' }); }
   };
   router.get('/kitchen-timer', reply(() => timer.read()));
-  router.post('/kitchen-timer/alert', reply(req => timer.claimAlert(req.body?.id)));
+  router.post('/kitchen-timer/alert', reply(req => timer.claimAlert(req.body?.id, req.body?.surface)));
 }
 
 module.exports = { registerKitchenTimer };

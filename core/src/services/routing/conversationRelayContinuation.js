@@ -3,6 +3,7 @@
 const { inferenceConflict } = require('../runtimeInferenceConflict');
 const { hostUrlKey } = require('../../../../shared/ollamaHostConfig');
 const { boundedRead } = require('./conversationContinuityStatus');
+const { sameActiveRun } = require('./conversationIntent');
 const safeOccupation = failure => failure?.safeToRetry === true
   && ['inference_active', 'inference_residency_active', 'workload_reserved', 'maintenance_active'].includes(failure.cause)
   && Boolean(failure.holder);
@@ -25,8 +26,7 @@ function createRelayContinuation({ reduced, target, execute, options, hostUrl, r
     // Each model call still takes native admission on the same guardian host.
     if (!requireOccupation && !occupation) return;
     const current = occupation ? await options.observeOccupation() : await boundedRead(() => observeFamilyOccupation(target), 1500, signal);
-    const valid = occupation ? current?.state === 'running' && current.authority === 'hermes'
-      && current.runId === occupation.runId && current.sessionKey === occupation.sessionKey : current === true;
+    const valid = occupation ? sameActiveRun(current, occupation) : current === true;
     if (!valid) throw Object.assign(new Error('The original principal occupation is no longer verified; no additional relay call was sent.'), { code: 'RELAY_OCCUPATION_CHANGED' });
     signal?.throwIfAborted();
   }

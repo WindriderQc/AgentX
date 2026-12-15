@@ -107,7 +107,7 @@ async function runBatchOrchestrator({
     } = judge;
 
     // Load checkpoint for resume support — skip completed model+prompt pairs
-    const batchDoc = await BenchmarkBatch.findById(batchId).select('checkpoint inference_contract_campaign prompt_manifest').lean();
+    const batchDoc = await BenchmarkBatch.findById(batchId).select('checkpoint inference_contract_campaign prompt_manifest catalog_completion').lean();
     const usePromptIds = resume || Boolean(batchDoc?.prompt_manifest?.length);
     const settled = resume ? await readCompletedCells({ batchId, prompts, localTargets, harnessTargets, executionConfig }) : null;
     const completedPairs = new Set(settled?.completedPairs || batchDoc?.checkpoint?.completed_pairs || []);
@@ -123,6 +123,10 @@ async function runBatchOrchestrator({
         }, {})
         : groupModelsByHost(defaultHost, models);
     const requestedHostGroups = Object.entries(localHostMap);
+    // A complement rechecks the original contender contracts but only the
+    // selected row belongs to the execution plan, host claims and warmup.
+    const completion = batchDoc?.catalog_completion;
+    const contractGroups = completion?.roster || requestedHostGroups;
     const sharedModels = modelsOnMultipleHosts(requestedHostGroups);
     if (!resume && isResuming && [...completedPairs].some(key => [...sharedModels].some(model => key.startsWith(`${model}::`)))) {
         // Old checkpoints omitted the host. Recover their scope from persisted
@@ -242,7 +246,7 @@ async function runBatchOrchestrator({
     if (isResuming && requestedHostGroups.length > 0) {
         await setBatchPhase('contract', `Resuming: verifying frozen campaign snapshot for ${lastCheckpointModel || 'next model'}…`);
         inferenceContractCampaign = await resumeRevalidation.loadFrozenCampaign({
-            hostGroups: requestedHostGroups,
+            hostGroups: contractGroups,
             executionConfig
         });
         executionHostGroups = await resumeRevalidation.selectPendingHostGroups(
@@ -430,15 +434,21 @@ async function runBatchOrchestrator({
             await setBatchPhase('contract', 'Freezing deployed artifact and inference budgets for this campaign…');
             inferenceContractCampaign = await loadOrResolveCampaignInferenceContracts({
                 batchId,
-                hostGroups: requestedHostGroups,
+                hostGroups: contractGroups,
                 executionConfig,
                 recordBatchTimelineEvent
             });
         }
+        if (completion && !inferenceContractCampaign) throw new Error('Missing original ranking contracts');
         if (inferenceContractCampaign) {
             qualityCohortFingerprint = await cohortFingerprintForBatch({ execution_config: executionConfig,
                 inference_contract_campaign: inferenceContractCampaign,
                 campaign_kind: targets?.some(target => target.mode === 'native_agent') ? 'native_agent' : 'model' }, judgeConfig);
+            if (completion) {
+                await require('./catalogCompletion').verifyCompletionRun(
+                    completion, batchId, normalizedTargets, prompts, qualityCohortFingerprint
+                );
+            }
             await BenchmarkBatch.updateOne({ _id: batchId }, { $set: { quality_cohort_fingerprint: qualityCohortFingerprint } });
         }
         const hostTasks = executionHostGroups

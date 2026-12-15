@@ -15,6 +15,33 @@ Keep four different observations separate:
 - **Active context** is the instance's selected runtime contract. A profile or
   transport correction does not itself authorize changing this contract.
 
+## Generation settings and their owners
+
+In **Models → Config**, the local runtime section reads the host pin, selected
+context, workload recommendation and the installed model’s Ollama manifest.
+The manifest declares the available effort levels and sampling defaults. The
+Profiler’s thinking probes compare boolean on/off behavior. A named level in
+the manifest has no measured quality or latency until an evaluation runs at
+that level. Registry overrides and older context tests remain catalogue data.
+Running the Profiler or opening a registry entry does not rewrite a host pin
+or a personal agent profile.
+
+For local chat, Playground **Thinking** applies a task policy in Auto mode.
+An explicit named level must be available on the actual execution target.
+The compatible gateway maps explicit local reasoning effort to Ollama, and
+qualified tool calls use the execution profile tested with tools. **Compare
+turns** shows the effort sent and its source for a completed local chat turn.
+With **Model defaults**, Playground leaves sampling to the loaded model.
+**Custom** preserves operator settings. A compatible Qwen4 renderer also
+offers the [manufacturer’s thinking and direct-answer sampling presets](https://huggingface.co/Qwen/Qwen4-35B-A3B#best-practices).
+Existing saved Playground configurations retain their custom sampling.
+
+In SuperDad **Settings**, selecting Hermes shows its personal provider and
+model. A Core alias also shows its resolved pin and engine default effort
+when available. The Hermes dashboard owns the agent profile. The selected
+persona supplies the style. A single turn may have different settings, for
+example when Core applies a qualified tool profile.
+
 On GPU hosts, Full searches up to the generation model's declared window.
 It keeps the 262,144-token default when that metadata is missing. Standard
 keeps the same default budget. An explicit `maxCtx`, the configured

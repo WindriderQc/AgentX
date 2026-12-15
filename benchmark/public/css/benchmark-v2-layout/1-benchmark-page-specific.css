@@ -658,13 +658,24 @@
   backdrop-filter: blur(16px);
 }
 
+/* Title-left: the readiness state on the left, its label over the reason on the right. */
 .ldock-state {
   display: grid;
-  gap: 0.12rem;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-areas: "title kicker" "title meta";
+  align-items: center;
+  gap: 0.12rem 1.25rem;
+  flex: 1;
   min-width: 0;
 }
 
+.ldock-kicker,
+.ldock-meta {
+  text-align: right;
+}
+
 .ldock-kicker {
+  grid-area: kicker;
   color: var(--r-text-dim);
   font-size: 0.68rem;
   font-weight: 800;
@@ -673,13 +684,15 @@
 }
 
 .ldock-title {
+  grid-area: title;
   color: var(--r-text);
-  font-size: 0.96rem;
+  font-size: 1.15rem;
   font-weight: 850;
   line-height: 1.15;
 }
 
 .ldock-meta {
+  grid-area: meta;
   overflow: hidden;
   color: var(--r-text-muted);
   font-size: 0.82rem;
@@ -925,6 +938,14 @@
     inset-inline: 12px;
     margin: 0 auto;
     padding: 0.62rem;
+  }
+  .ldock-state {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "title" "kicker" "meta";
+  }
+  .ldock-kicker,
+  .ldock-meta {
+    text-align: left;
   }
   .ldock-button {
     min-width: 90px;

@@ -1,7 +1,8 @@
-/* One shared list, owned by Core. The family screen adds; parent screens check purchases. */
+/* One shared list, owned by Core. The family screen adds; parent screens check purchases.
+   On its own page (standalone) the list is always open under the page heading; elsewhere it folds. */
 (function () {
   'use strict';
-  function mount({ host, api, esc, canBuy = false, language = 'en' }) {
+  function mount({ host, api, esc, canBuy = false, language = 'en', standalone = false }) {
     const french = {
       'Shopping list': 'Liste de courses', 'The same list for the family and Nestor.': 'La liste partagée avec la famille et Nestor.',
       'Item to add': 'Article à ajouter', 'Add an item…': 'Ajouter un article…', Add: 'Ajouter', Bought: 'Acheté',
@@ -14,11 +15,12 @@
       'Save not confirmed. Refresh the list before trying again.': 'Enregistrement non confirmé. Actualisez la liste avant de réessayer.'
     };
     const t = text => language === 'fr' ? french[text] || text : text;
-    host.innerHTML = `<details class="household-shopping"><summary><span>${t('Shopping list')}</span><span data-shopping-count class="pill">…</span></summary>
-      <p class="muted">${t('The same list for the family and Nestor.')}</p>
+    const [open, title, close] = standalone ? ['<div class="household-shopping">', 'p', '</div>'] : ['<details class="household-shopping">', 'summary', '</details>'];
+    host.innerHTML = `${open}<${title} class="household-shopping-title"><span>${standalone ? '' : t('Shopping list')}</span><span data-shopping-count class="pill">…</span></${title}>
+      ${standalone ? '' : `<p class="muted">${t('The same list for the family and Nestor.')}</p>`}
       <form data-shopping-form class="shopping-form"><label class="sr-only" for="householdShoppingItem">${t('Item to add')}</label><input id="householdShoppingItem" data-shopping-input required maxlength="120" placeholder="${t('Add an item…')}" autocomplete="off"><button class="primary" type="submit">${t('Add')}</button></form>
       <p data-shopping-status role="status" aria-live="polite"></p><ul data-shopping-items class="shopping-items"></ul>
-      <button data-shopping-refresh class="compact" type="button">${t('Refresh list')}</button></details>`;
+      <button data-shopping-refresh class="compact" type="button">${t('Refresh list')}</button>${close}`;
     const input = host.querySelector('[data-shopping-input]');
     const status = host.querySelector('[data-shopping-status]');
     const list = host.querySelector('[data-shopping-items]');
@@ -67,7 +69,8 @@
       if (canBuy && button) void change('bought', button.dataset.shoppingBought);
     };
     host.querySelector('[data-shopping-refresh]').onclick = refresh;
-    host.querySelector('details').addEventListener('toggle', () => { if (host.querySelector('details').open && !loaded) void refresh(); });
+    if (standalone) void refresh();
+    else host.querySelector('details').addEventListener('toggle', () => { if (host.querySelector('details').open && !loaded) void refresh(); });
     return { refresh };
   }
   window.HouseholdShopping = { mount };

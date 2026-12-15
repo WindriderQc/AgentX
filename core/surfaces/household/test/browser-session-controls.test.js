@@ -16,7 +16,8 @@ test('the exact Hermes result read reconciles only its matching pending native t
   const session = { sessionId, packId: 'personal_operator', scopeId: 'personal', modeId: 'personal',
     backend: 'hermes', hermesRuntime: { turnId } };
   let recovered = false;
-  const register = createBrowserSessionControls({ personas: router, activePersonaTurns: new Map(),
+  const activePersonaTurns = new Map();
+  const register = createBrowserSessionControls({ personas: router, activePersonaTurns,
     conversations: {
       getSession: async () => session,
       getTurn: async filter => {
@@ -36,12 +37,15 @@ test('the exact Hermes result read reconciles only its matching pending native t
     { params: { sessionId }, query: { turnId: id } }, { reply: (status, body) => resolve({ status, body }) }));
   const other = '44444444-4444-4444-8444-444444444444';
   assert.deepEqual(await lookup(other), { status: 202, body: { turn: null } });
+  activePersonaTurns.set(sessionId, {});
+  assert.deepEqual(await lookup(turnId), { status: 202, body: { turn: null } });
+  activePersonaTurns.delete(sessionId);
   assert.equal(recovered, false);
   const { status, body } = await lookup(turnId);
   assert.equal(status, 200);
   assert.equal(body.turn.clientTurnId, turnId);
   assert.equal(body.turn.display[0].body, 'home-assistant-panel');
-  assert.deepEqual(reads.map(r => [r.scopeId, r.clientTurnId]), [['personal', other], ['personal', turnId], ['personal', turnId]]);
+  assert.deepEqual(reads.map(r => [r.scopeId, r.clientTurnId]), [other, turnId, turnId, turnId].map(id => ['personal', id]));
 });
 
 // The /interrupt route over a synthetic in-flight turn. The turn records its

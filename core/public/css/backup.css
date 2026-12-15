@@ -12,7 +12,6 @@
   padding: 32px 24px 48px;
   color: var(--backup-text);
 }
-.backup-kicker { color: var(--backup-cyan); font-size: .69rem; font-weight: 800; letter-spacing: .16em; }
 .backup-refresh-all { flex: 0 0 auto; padding: 9px 14px; border: 1px solid rgba(124,240,255,.3); background: rgba(30,32,21,.72); color: #d9faff; }
 .backup-toast { display: none; position: fixed; top: 80px; right: 24px; max-width: min(420px, calc(100vw - 48px)); padding: 12px 18px; border-radius: 8px; color: #fff; z-index: 1000; font-weight: 600; box-shadow: 0 14px 45px rgba(0,0,0,.35); }
 .backup-control-room { position: relative; overflow: hidden; padding: 24px; margin-bottom: 18px; border: 1px solid rgba(124,240,255,.25); border-radius: 16px; background: radial-gradient(circle at 90% 0, rgba(14,165,233,.15), transparent 36%), linear-gradient(135deg, rgba(30,32,21,.98), rgba(29,31,22,.94)); box-shadow: 0 18px 55px rgba(0,0,0,.22); }
@@ -20,8 +19,6 @@
 .backup-control-room.is-warning { border-color: rgba(251,191,36,.55); }
 .backup-control-room.is-danger { border-color: rgba(251,113,133,.6); }
 .backup-overall { display: flex; gap: 16px; align-items: center; }
-.backup-overall h2 { margin: 3px 0 5px; font-size: clamp(1.35rem, 2.5vw, 2rem); }
-.backup-overall p { margin: 0; color: #d2ccbb; line-height: 1.5; }
 .backup-overall-icon { display: grid; place-items: center; width: 52px; height: 52px; flex: 0 0 52px; border-radius: 14px; background: rgba(124,240,255,.1); color: var(--backup-cyan); font-size: 1.35rem; }
 .is-healthy .backup-overall-icon { color: var(--backup-green); background: rgba(52,211,153,.11); }
 .is-warning .backup-overall-icon { color: var(--backup-amber); background: rgba(251,191,36,.11); }
@@ -66,8 +63,6 @@
 .backup-layer-icon.mongo { color: #86efac; background: rgba(34,197,94,.1); }
 .backup-layer-icon.qdrant { color: #fda4af; background: rgba(244,63,94,.1); }
 .backup-layer-icon.config { color: #fcd34d; background: rgba(245,158,11,.1); }
-.backup-layer h2 { margin: 2px 0 4px; font-size: 1.16rem; }
-.backup-layer-identity p { margin: 0; color: var(--backup-muted); font-size: .74rem; line-height: 1.45; }
 .backup-layer-actions { display: flex; align-items: center; gap: 9px; flex: 0 0 auto; }
 .backup-count { padding: 5px 9px; border: 1px solid var(--backup-border); border-radius: 999px; color: #ded9cb; font-size: .76rem; }
 .backup-icon-button { width: 36px; height: 36px; padding: 0; border: 1px solid var(--backup-border); background: rgba(30,32,21,.72); color: #ece7db; }

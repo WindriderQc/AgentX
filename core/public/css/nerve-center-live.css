@@ -149,10 +149,6 @@
 .nc-live-queue-when { font-weight: 700; font-variant-numeric: tabular-nums; }
 .nc-live-queue-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.nc-model-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 14px; align-items: start; }
-.nc-model-cell > .nc-host-card { margin-bottom: 0; }
-.nc-model-cell:empty { display: none; }
-
 .nc-watch-line + .nc-watch-line { margin-top: 4px; }
 .nc-watch-repeat { color: var(--muted); font-size: 0.75rem; font-weight: 700; }
 .nc-watch-report { white-space: normal; }
@@ -161,17 +157,13 @@
 .nc-feed-folded > summary { cursor: pointer; color: var(--muted); font-size: 0.82rem; padding: 6px 0; }
 
 @media (max-width: 640px) {
-    .nc-live-grid, .nc-model-grid { grid-template-columns: minmax(0, 1fr); }
+    .nc-live-grid { grid-template-columns: minmax(0, 1fr); }
     .nc-live-queue-list li { grid-template-columns: minmax(0, 1fr); gap: 2px; }
     .nc-group-heading .nc-btn { margin-left: 0; width: 100%; justify-content: center; }
 }
 
 .nc-status-held { display: flex; flex-wrap: wrap; gap: 4px 14px; flex: 1 1 100%; margin: 0; padding: 0; list-style: none; font-size: 0.82rem; color: var(--muted); }
 .nc-status-held li::before { content: "\23F8  "; }
-.nc-topology-details > summary { cursor: pointer; color: var(--muted); font-size: 0.82rem; padding: 6px 0; }
-
-.nc-model-cell > .nc-host-card { display: block; }
-.nc-model-cell > .nc-host-card:hover { transform: none; box-shadow: none; }
 
 #sectionClusterBody .nc-host-card { scroll-margin-top: 90px; }
 
@@ -250,9 +242,7 @@
     .nc-gauge-needle { transition: none; }
 }
 
-/* The principal model and topology panel, inside the machine that hosts the principal model. */
-.nc-live-model-slot { margin-top: 4px; padding-top: 14px; border-top: 1px solid var(--panel-border); }
-.nc-live-model-slot:empty { display: none; }
+/* The principal model line; its dock styles live in nerve-center-model.css. */
 .nc-live-principal { color: #c4b5fd; font-weight: 600; }
 .nc-live-principal i { margin-right: 2px; }
 

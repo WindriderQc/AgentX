@@ -14,6 +14,7 @@ import {
   isUserRequestedStreamStop, messageIdOf, renderMessage, sanitizeHTML, turnActionForRequest
 } from './chat-message-render.js';
 import { voiceTurnDelta, voiceTurnDone } from './chat-voice-turn.js';
+import { thinkingRequest } from './chat-generation-controls.js';
 import { trackPlaygroundRequest } from './playground-turn-receipt.js';
 
 // Rendering and model helpers live in their own modules; importers keep using this one.
@@ -95,7 +96,6 @@ function buildPayload(
 ) {
   const ragOpts = getRagOptions(elements);
   const routerMode = isRouterMode(elements, state);
-  const forceThinking = elements.thinkingToggle?.checked === true && !elements.thinkingToggle.disabled && !elements.modelSelect.value.startsWith('openclaw:agent:');
   // Standard classifies each turn. Quick/Deep use fixed task lanes and Manual
   // sends the explicit model+host.
   const taskType = routerMode ? sessionTaskType(elements, state) : null;
@@ -129,8 +129,7 @@ function buildPayload(
     useRag: (!native || shareSources) && ragOpts.useRag,
     ragTopK: ragOpts.ragTopK,
     enableWebSearch: (!native || shareSources) && elements.webSearchToggle?.checked === true,
-    thinkingMode: forceThinking ? 'on' : 'auto',
-    ...(forceThinking ? { think: true } : {}),
+    ...thinkingRequest(elements),
     threadId: state.threadId,
     message,
     profile: omitPersona ? undefined : readProfileInputs(elements),
@@ -255,7 +254,7 @@ export async function sendMessageStreamFetch(
   // Private reasoning is opt-in. It is rendered only when the operator has
   // forced Thinking in the controls, and then inside a closed disclosure the
   // reader must open. Otherwise it is neither rendered nor kept.
-  const reasoningOptIn = elements.thinkingToggle?.checked === true;
+  const reasoningOptIn = Boolean(payload.thinkingMode && !['auto', 'off'].includes(payload.thinkingMode));
   const thinkingDiv = document.createElement('details');
   thinkingDiv.className = 'thinking-content';
   thinkingDiv.hidden = true;

@@ -6,6 +6,19 @@ const fold=value=>String(value||'').normalize('NFD').replace(/[\u0300-\u036f]/g,
 const NAV=/\b(?:ouvr(?:e|es|ir|ez)|montr(?:e|es|er|ez)|affich(?:e|es|er|ez)|visite|visiter|open|show|display)\b/;
 const ISS_TOPIC=/\b(?:iss|station (?:spatiale(?: internationale)?|internationale)|international space station)\b/;
 const NO_ISS_DISPLAY=/\b(?:ne (?:me |nous )?(?:veux|veut|montre|affiche|ouvre) pas|(?:montre|affiche|ouvre)(?: moi| nous)? pas|sans (?:montrer|afficher|ouvrir)|(?:don t|do not) (?:show|open|display))\b/;
+const KIDS_TOPIC = /\b(?:(?:taches?|routines?|missions?|corvees?) (?:des|de nos|de mes|pour (?:les|nos|mes)) enfants|(?:children|kids) (?:s )?(?:tasks?|chores?)|(?:tasks?|chores?) for (?:the )?(?:children|kids))\b/;
+const KIDS_ROOM = /\b(?:salle des enfants|kids room)\b/;
+const SCREEN_OPENING = new RegExp('\\bouvre\\s+(?:(?:moi|nous|aussi|le|la|les|l|un|une|cette|ce)\\s+)*'
+  + '(?:page|site|vue|ecran|iss|station spatiale|station internationale|kid|' + KIDS_TOPIC.source + '|' + KIDS_ROOM.source + ')\\b', 'g');
+const CHORE_DATE = '(?: (?:pour )?(?:aujourd hui|demain|today|tomorrow))?';
+const COURTESY = '(?: s il te plait| svp| stp| please)?';
+const KID_SHORTCUT = new RegExp(NAV.source + ' (?:moi |me )?(?:la page |the page )?kid' + COURTESY + '$');
+const KIDS_SCHEDULE = new RegExp('^(?:peux tu me dire )?(?:(?:quelles? (?:sont )?|c est quoi |dis moi |parle moi d(?:e|es) |what are |tell me about )?'
+  + '(?:les |la liste des |the |the list of )?kids-tasks'
+  + '|(?:qu est ce que|que) (?:les|nos|mes) enfants (?:ont a faire|doivent faire)'
+  + '|est ce que (?:les|nos|mes) enfants ont des (?:taches|corvees)'
+  + '|quelles (?:taches|corvees) ont (?:les|nos|mes) enfants'
+  + '|what (?:do|should) (?:the )?(?:children|kids) (?:have to )?do)' + CHORE_DATE + COURTESY + '$');
 const PHYSICAL=/\b(?:allume|allumer|eteins|eteindre|deverrouille|deverrouiller|unlock|porte|door|turn on|turn off)\b/;
 const CONTEXTUAL=/^(?:oui(?: s il te plait)?|yes(?: please)?|ok(?: vas y)?|d accord|vas y|pourquoi pas(?: tu peux me montrer ca)?|(?:montre|affiche|ouvre)(?: moi)? (?:ca|la|le)|show (?:it|that))(?: merci)?$/;
 // Words allowed before the opening verb: politeness, "que tu m'…" and "faire
@@ -25,15 +38,16 @@ function requestTail(text){
 }
 function direct(text){
  const value=fold(text).replace(/^(?:(?:non|stop)\s+)+/,'');
+ if(String(text).trim()==='/kid'||KIDS_SCHEDULE.test(value.replace(KIDS_TOPIC,'kids-tasks')))return {id:'kids-tasks',day:choreDay(value),standalone:true,ambiguous:false};
  const tail=requestTail(text);if(!tail)return null;
  let id=ISS_TOPIC.test(tail)?'iss':null;
- const kids=/\b(?:taches?|routines?|missions?|corvees?)\b/.test(tail)&&/\b(?:enfants?|kids)\b/.test(tail)||/\b(?:salle des enfants|kids room)\b/.test(tail);
+ const kids=KIDS_TOPIC.test(tail)||KIDS_ROOM.test(tail)||KID_SHORTCUT.test(tail);
  const ids=[id,kids?'kids-tasks':null].filter(Boolean);
  if(!ids.length)return null;
  const physical=PHYSICAL.test(value)||/\b(?:ouvre|ouvrir)\s+(?:(?:le|la|les|notre|un|une)\s+)?(?:garage|camera|portail|verrou)\b/.test(value);
  // Only a positive navigation grammar can bypass inference. Unknown content
  // stays with the model, including unrecognised second requests.
- const targetWords=ids[0]==='iss'?/\b(?:iss|station|spatiale|internationale|international|space|autour|table|terre)\b/g : /\b(?:taches?|routines?|missions?|corvees?|enfants?|kids|room|salle)\b/g;
+ const targetWords=ids[0]==='iss'?/\b(?:iss|station|spatiale|internationale|international|space|autour|table|terre)\b/g : /\b(?:taches?|routines?|missions?|corvees?|tasks?|chores?|enfants?|kid|kids|children|room|salle|liste|list|the|of|for|mes|s)\b/g;
  const allowed=new Set('est ce que tu vous peux pouvez pourrais pourriez pourrait veux veut je j aimerais aimeriez voudrais voudriez me moi nous te s il plait svp stp hey nestor please can could would you i want to ouvre ouvres ouvrir ouvrez montre montres montrer montrez affiche affiches afficher affichez visite visiter open show display la le les l un une du de des d au a pour page pages site vue ecran aujourd hui demain today tomorrow que qu m fais fasse fasses ferais ferait feriez faire petite guidee accompagnee notre nos'.split(' '));
  // "Show me where the station passes" requests the configured ISS view, not
  // a second task. Timing questions and compound turns still go to inference.
@@ -41,8 +55,9 @@ function direct(text){
   ?value.replace(/\bou passe (?:(?:l|la) )?(?:iss|station (?:spatiale(?: internationale)?|internationale))\b/,'iss'):value;
  const remaining=reduced.replace(targetWords,' ');
  const standalone=ids.length===1&&!physical&&String(text).split(/[.!?;\n]/).filter(part=>part.trim()).length<=1&&remaining.trim().split(/\s+/).filter(Boolean).every(word=>allowed.has(word));
- return {id:ids.length===1?ids[0]:null,day:/\b(?:demain|tomorrow)\b/.test(tail)?'tomorrow':'today',standalone,ambiguous:ids.length>1};
+ return {id:ids.length===1?ids[0]:null,day:choreDay(tail),standalone,ambiguous:ids.length>1};
 }
+const choreDay = value => /\b(?:demain|tomorrow)\b/.test(value) ? 'tomorrow' : 'today';
 // Reuse the existing display veto at tool execution, including when a model
 // proposes the station after the speaker explicitly declined that view.
 function declinedView(text){
@@ -65,10 +80,16 @@ function resolve(text,catalog,rows=[],now=Date.now(),sessionId=null){
    if(!CONTEXTUAL.test(fold(row.inputText)))break;
   }
  }
- if(!intent)return null;
+ return intent ? presentation(intent,catalog,contextual) : null;
+}
+function presentation(intent,catalog,contextual=false){
  const body=intent.id+(intent.id==='kids-tasks'?' day='+intent.day:'');
  const target=intent.id&&resolveView(catalog,body);
  return {...intent,contextual,target:target?.target||null,title:target?.title||'',unavailable:!target};
+}
+function kidsTasksView(text, catalog) {
+ const intent = direct(text);
+ return intent?.id === 'kids-tasks' && catalog.PAGES?.['kids-tasks'] ? presentation(intent,catalog) : null;
 }
 // One default scene for ISS conversation; spoken answers still go through inference.
 function issDisplay(catalog){
@@ -82,8 +103,7 @@ function issToolDisplay(text,catalog,evidence){
 // Remove only an opening verb whose own object is a screen/page. All other
 // words still pass through the existing home-action safety classifier.
 function safetyText(text){
- const value=fold(text);
- return value.replace(/\bouvre\s+(?:(?:moi|nous|aussi|le|la|les|l|un|une|cette|ce)\s+)*(?:page|site|vue|ecran|iss|station spatiale|station internationale)\b/g,match=>match.replace(/^ouvre\b/,''));
+ return fold(text).replace(SCREEN_OPENING,match=>match.replace(/^ouvre\b/,''));
 }
 async function forTurn(text,catalog,conversations,session,{companion=true,navigation}={}){
  const directIntent=direct(text);
@@ -105,6 +125,7 @@ function directive(intent,text='',{defaultInPolicy=false}={}){
  return intent.target?'The requested family destination is '+JSON.stringify(intent.target)+'. Its catalogue label is '+JSON.stringify(intent.title)+'. Present that destination only. Do not substitute an ecosystem tour, ask for another confirmation or describe a physical action. Answer any additional requested question normally. A page proposal is not proof of loading.':'No configured family destination matches this request. Say it is unavailable and open no other page. Never substitute the ecosystem tour.';
 }
 function openingText(intent,language='fr'){
+ if(intent.id==='kids-tasks'&&intent.target)return language==='en'?'I’ll open the children’s tasks page.':'J’ouvre la page des tâches des enfants.';
  return intent.target?(language==='en'?'Opening ':'J’ouvre ')+intent.title+'.':language==='en'?'That page is not available in this space.':'Cette page n’est pas disponible dans cet espace.';
 }
 const hasScreenOpening=text=>safetyText(text)!==fold(text);
@@ -117,4 +138,4 @@ function navigationSafety(text,safety,assess,{modelNavigation=false}={}){
  if(checked===fold(text)||assess(checked).flagIds.includes('home_action_requested'))return safety;
  return {...safety,flags:safety.flags.filter(flag=>flag.id!=='home_action_requested'),flagIds:safety.flagIds.filter(flag=>flag!=='home_action_requested')};
 }
-module.exports={declinedView,resolve,forTurn,directive,openingText,safetyText,hasScreenOpening,navigationSafety,issToolDisplay};
+module.exports={declinedView,resolve,forTurn,kidsTasksView,directive,openingText,safetyText,hasScreenOpening,navigationSafety,issToolDisplay};

@@ -7,7 +7,7 @@
   const spokenPresentation = typeof module !== 'undefined' && module.exports ? require('./spoken-presentation') : root.AgentXSpokenPresentation;
   const PlaybackHold = (typeof module !== 'undefined' && module.exports ? require('./playback-hold') : root.NestorPlaybackHold)?.PlaybackHold;
   const VoiceTimeline = (typeof module !== 'undefined' && module.exports ? require('./voice-timeline') : root.AgentXVoiceTimeline)?.VoiceTimeline;
-  const { WakeWindow, controlWords, isStopControl, isSubtitleArtifact, Endpoint, SilenceGate, SpeculativeRecognition, TURN_END_SILENCE_MS, INTERRUPTION_END_SILENCE_MS, MINIMUM_VOICE_MS,
+  const { WakeWindow, controlWords, isStopControl, isStandbyControl, isSubtitleArtifact, Endpoint, SilenceGate, SpeculativeRecognition, TURN_END_SILENCE_MS, INTERRUPTION_END_SILENCE_MS, MINIMUM_VOICE_MS,
     EARLY_RECOGNITION_SILENCE_MS, RECOGNITION_WARM_INTERVAL_MS, MAX_CAPTURE_BYTES } =
     typeof module !== 'undefined' && module.exports ? require('./voice-capture') : root.AgentXVoiceCapture;
   // Capture while this script is evaluating; currentScript is null once the user opens the microphone.
@@ -224,7 +224,7 @@
     show(state, detail = '') { this.state = state; this.changed(state, detail); }
     current(epoch) { return epoch === this.epoch && !this.abort.signal.aborted; }
     owns(turn) { return this.current(turn.epoch) && this.activeTurn === turn && !turn.interrupted; }
-    async start(selection, { automatic = false, inputDeviceId, deviceRecovery } = {}) {
+    async start(selection, { automatic = false, inputDeviceId, deviceRecovery, wakeOnStart = false } = {}) {
       if (this.state === 'reviewing') {
         if (!automatic) this.io.microphoneIntent?.(true);
         if (this.recovery) { this.recovery.cancelRecognition(); this.recovery.failures = 0; }
@@ -253,6 +253,7 @@
         if (!this.current(epoch)) return;
         this.session = session; this.selection = selection;
         this.wake.arm();
+        if (wakeOnStart && selection.wakeWord) this.wake.extend();
         this.warmRecognition(); // the greeting leaves it time to finish before the first utterance
         clearTimeout(timeout);
         if (fresh && this.io.greet) await this.greet(epoch);
@@ -549,25 +550,27 @@
     }
     async exchange(blob, epoch, capture = {}) {
       const previous = this.activeTurn;
-      // A sound heard over a reply that kept playing is still recognized when it ends.
       const overReply = !!previous?.candidate && !previous.candidate.held && !!previous.replyStarted;
       if (!this.current(epoch) || !(overReply || ['listening', 'hearing'].includes(this.state))) return;
       this.cancelWakeAck();
       const wakeFollowup = this.captureFollowup;
       const recognitionLanguage = this.selection.language;
       this.audio.quiet();
+      // The transcribing state clears the tentative caption.
+      const draftAt = overReply ? undefined : this.io.firstCaptionAt?.();
       if (!overReply) this.show('transcribing');
       const turn = { epoch, id: root.crypto.randomUUID(), request: new AbortController(), speech: new AbortController(), interrupted: false };
-      // The end of the person's speech has just been decided: a surface that keeps
-      // voice timings gets this turn's timeline from that moment.
-      if (this.io.timings && VoiceTimeline) turn.timeline = new VoiceTimeline(this.io.now);
-      if (turn.timeline) turn.timeline.boundary = capture.boundary;
+      if (this.io.timings && VoiceTimeline) {
+        turn.timeline = new VoiceTimeline(this.io.now);
+        turn.timeline.boundary = capture.boundary;
+        if (this.io.firstCaptionAt) turn.timeline.bindTranscript(capture.speechOnsetAt, draftAt);
+      }
       turn.timeline?.measure('silenceMs', capture.silenceMs); turn.timeline?.measure('audioMs', capture.audioMs);
       if (!overReply) this.io.transcriptionStarted?.(turn.id);
       const lifetimeSignal = this.abort.signal;
       const excerptId = this.audio.reviewStatus?.().id;
       this.audio.recordTranscription?.(excerptId, 'pending', '', { turnId: turn.id, bytes: blob.size });
-      let transcribed = false, captureOutcome = 'failed';
+      let transcribed = false, captureOutcome = 'failed', afterListening;
       const cancel = () => { turn.request.abort(); turn.speech.abort(); this.releaseCandidate(turn); };
       lifetimeSignal.addEventListener('abort', cancel, { once: true });
       try {
@@ -596,17 +599,17 @@
             captureBytes: blob.size, recognitionMode: offered ? early.progressive ? 'progressive' : 'early' : 'complete' });
         if (!stopControl && isSubtitleArtifact(text)) { text = ''; captureOutcome = 'subtitle_artifact'; }
         if (previous?.candidate && !stopControl && isSpokenEcho(text, previous.spoken)) { text = ''; captureOutcome = 'echo'; }
-        // A surface may act on a short command itself (a screen command): no model
-        // turn, and a reply under way goes on. On standby it must name Nestor.
-        const local = !stopControl && text.trim()
+        // Reserve the complete farewell before screen aliases or agent handoffs.
+        const standby = !stopControl && isStandbyControl(text);
+        const local = !stopControl && !standby && text.trim()
           ? this.io.localControl?.(text, { followup: !this.selection.wakeWord || wakeFollowup }) : null;
         if (local) {
           captureOutcome = 'local';
           if (local.addressed && this.selection.wakeWord) this.wake.extend();
         }
         if (previous?.candidate && this.owns(previous)) {
-          if (local || (!text.trim() && !stopControl)) { this.resumeCandidate(previous); return; }
-          this.interrupt(previous, { stop: stopControl || isStopControl(text) });
+          if ((local && !local.afterListening) || (!text.trim() && !stopControl)) { this.resumeCandidate(previous); return; }
+          this.interrupt(previous, { stop: stopControl });
           this.releaseCandidate(previous);
         }
         if (previous?.interruption) {
@@ -614,23 +617,24 @@
           await previous.interruption;
         }
         if (!this.current(epoch)) return;
-        if (stopControl || isStopControl(text) || local) {
-          this.repairs?.reset();
-          // A confirmed stop is a local control in every listening phase,
-          // before wake acknowledgement. Never start a model turn to say
-          // speech has stopped. A correction/question still runs below.
+        if (standby || stopControl || local) this.repairs?.reset();
+        if (stopControl || local) {
           this.activeTurn = null; this.turnPending = false;
-          this.listen(epoch);
+          this.listen(epoch, local?.status);
           if (local?.action === 'wake') {
             this.wake.record('separate', capture.speechOnsetAt);
             this.acknowledgeWake(epoch);
           } else this.wake.take();
+          afterListening = local?.afterListening;
           return;
         }
-        if (text.trim() && (this.selection.wakeWord || (this.io.wakeReply && WakeWindow.standalone(text)))) {
+        if (text.trim() && (standby || this.selection.wakeWord || (this.io.wakeReply && WakeWindow.standalone(text)))) {
           const accepted = this.wake.accept(text, wakeFollowup);
           captureOutcome = accepted.standby ? 'local' : accepted.activated ? 'activation' : accepted.text ? 'recognized' : 'not_addressed';
-          if (accepted.standby) this.io.enteredStandby?.();
+          if (accepted.standby) {
+            if (!this.selection.wakeWord) this.selection = { ...this.selection, wakeWord: true };
+            this.io.enteredStandby?.();
+          }
           text = accepted.text;
           if (accepted.activated) this.wake.record(text ? 'joined' : 'separate', capture.speechOnsetAt);
           if (accepted.activated && !text) {
@@ -666,18 +670,16 @@
         lifetimeSignal.removeEventListener('abort', cancel);
         if (!overReply) this.io.transcriptionEnded?.(turn.id, { outcome: lifetimeSignal.aborted ? 'cancelled' : captureOutcome });
         this.reportTimeline(turn); // a turn that ended before any reply audio
+        if (afterListening && this.current(epoch)) await afterListening();
       }
     }
-    // A surface receives the scheduling snapshot and subsequent changed terminal evidence:
-    // when the reply's first clause starts playing, else when the turn ends.
     reportTimeline(turn) {
       void turn.timeline?.report(values => this.io.timings(turn.session, turn.id, values), () => turn.interrupted, turn.requestEnded);
     }
-    // One model turn, spoken or typed: stream the reply, speak it clause by
-    // clause, play a structured recording, then listen again.
-    async respond(turn, text, epoch, detectedLanguage, { attachments = [], preferredLanguage = this.selection.language, requestPolicy = this.io.requestPolicy?.() } = {}) {
+    async respond(turn, text, epoch, detectedLanguage, { inputChannel = 'voice', attachments = [], preferredLanguage = this.selection.language, requestPolicy = this.io.requestPolicy?.() } = {}) {
       this.activeTurn = turn;
       this.io.message('user', text, false, null, attachments);
+      turn.timeline?.transcriptWritten();
       this.show('thinking'); this.turnPending = true;
       let pending = '', streamed = false, firstChunk = true, speechError = null, speechFailure = 'synthesis_error', playback = Promise.resolve();
       let synthesis = Promise.resolve(), prefetchSlot = Promise.resolve();
@@ -732,26 +734,21 @@
           this.monitor(turn);
           this.show('speaking'); turn.replyStarted = true;
           turn.spoken = ((turn.spoken || '') + ' ' + text).slice(-800);
-          // Preserve firstAudio as the legacy playback-request offset.
-          // Actual scheduling comes from the player and can follow silent padding.
-          if (!notice) turn.timeline?.mark('firstAudio');
-          let receipt;
-          const callbacks = notice ? {} : {
+          if (!notice) turn.timeline?.mark('firstAudio'); // Legacy playback request, before any PCM.
+          let receipt, signaled = false;
+          const onSignalScheduled = estimate => {
+            if (signaled) return;
+            signaled = true;
+            if (turn.timeline?.recordSegmentSignal?.(text, notice, estimate)) this.reportTimeline(turn);
+          };
+          const callbacks = notice ? { onSignalScheduled } : {
+            onSignalScheduled,
             onReceipt: value => { receipt = value; },
             onScheduled: () => {
               turn.timeline?.scheduledVoice(bytes?.browserSpeech ? { provider: 'browser', language } : receipt);
               turn.timeline?.mark('firstFrameScheduled');
             },
             onFirstBytes: () => turn.timeline?.mark('firstAudioBytes'),
-            onSignalScheduled: estimate => {
-              turn.timeline?.mark('firstSignalScheduled');
-              if (Number.isFinite(estimate?.aheadMs)) {
-                turn.timeline?.mark('firstSignalOutput', estimate.aheadMs);
-                turn.timeline?.measure('outputLatencyMs', estimate.outputLatencyMs);
-                turn.timeline?.measure('playbackQueueMs', estimate.queueMs);
-              }
-              this.reportTimeline(turn);
-            },
           };
           try { await this.audio.play(bytes, turn.speech.signal, false, null, callbacks); }
           catch (error) {
@@ -780,6 +777,34 @@
         return scheduled;
       };
       const dropHolding = () => { if (holdingSpeech && !holdingSpeech.playing) holdingSpeech.abort.abort(); };
+      let serviceNotice = false;
+      // One waiting phrase per turn: the timed phrase of an adapter that opted in, or the reaction
+      // the surface chose for this turn. The reply's first words always come first; a service
+      // notice also replaces a reaction, which would only stand between it and the answer.
+      const sayHolding = (source, played, reaction = false) => {
+        if (streamed || holdingSpeech || (reaction && serviceNotice) || !this.owns(turn) || turn.interrupted) return;
+        const phrase = (this.io.speechText || speechLanguage.speechText)(source);
+        if (!phrase.trim()) return;
+        const hold = holdingSpeech = { abort: new AbortController(), playing: false, reaction };
+        const clock = () => (this.io.now ? this.io.now() : Date.now()), due = clock();
+        const cancel = () => hold.abort.abort();
+        turn.speech.signal.addEventListener('abort', cancel, { once: true });
+        const prepared = Promise.resolve().then(() => this.io.synthesize({ text: phrase, language: spokenLanguage }, hold.abort.signal));
+        prepared.catch(() => {});
+        playback = playback.then(async () => {
+          const bytes = await prepared;
+          await this.awaitCandidate(turn);
+          if (hold.abort.signal.aborted || !this.owns(turn) || speechError) return;
+          if (clock() - due > (this.io.holdingLateMs ?? HOLDING_LATE_MS)) { discardSpeech(bytes); return; }
+          hold.playing = true; turn.timeline?.mark('holdingPhrase'); played?.();
+          this.monitor(turn); this.show('speaking');
+          turn.spoken = ((turn.spoken || '') + ' ' + phrase).slice(-800); // only a phrase that plays can be heard back
+          await this.audio.play(bytes, hold.abort.signal);
+          turn.timeline?.mark('holdingEnd');
+          // Nestor is still thinking once the phrase ends; do not show it as speaking.
+          if (!streamed && this.owns(turn) && this.turnPending && this.state === 'speaking') this.show('thinking');
+        }).catch(() => {}).finally(() => turn.speech.signal.removeEventListener('abort', cancel));
+      };
       if (this.io.prepareTurnSession) {
         const prepared = await this.io.prepareTurnSession(this.session, requestPolicy, turn.request.signal);
         if (!this.owns(turn)) return;
@@ -795,34 +820,14 @@
           if (speak(pending.slice(0, length))) firstChunk = false;
           pending = pending.slice(length);
         }
-      }, { turnId: turn.id, requestPolicy, onNotice: text => speak(text, true),
+      }, { turnId: turn.id, inputChannel, requestPolicy, onNotice: text => { serviceNotice = true; if (holdingSpeech?.reaction) dropHolding(); return speak(text, true); },
+        onReaction: (text, played) => sayHolding(text, played, true),
         // The surface reports that every spoken word was sent: say the last clause
         // now rather than when the turn completes (its closing work can be slow).
         onSayEnd: () => { if (this.owns(turn) && streamed) { speak(pending); pending = ''; } },
         ...(attachments.length && { attachmentIds: attachments.map(item => item.id) }) });
       const holdingDelay = this.io.holdingDelayMs ?? null;
-      const holding = holdingDelay === null ? null : setTimeout(() => {
-        if (streamed || !this.owns(turn) || turn.interrupted) return;
-        const phrase = (this.io.speechText || speechLanguage.speechText)(holdingPhrase(spokenLanguage, this.holdingIndex = (this.holdingIndex || 0) + 1));
-        const hold = holdingSpeech = { abort: new AbortController(), playing: false };
-        const clock = () => (this.io.now ? this.io.now() : Date.now()), due = clock();
-        const cancel = () => hold.abort.abort();
-        turn.speech.signal.addEventListener('abort', cancel, { once: true });
-        const prepared = Promise.resolve().then(() => this.io.synthesize({ text: phrase, language: spokenLanguage }, hold.abort.signal));
-        prepared.catch(() => {});
-        playback = playback.then(async () => {
-          const bytes = await prepared;
-          await this.awaitCandidate(turn);
-          if (hold.abort.signal.aborted || !this.owns(turn) || speechError) return;
-          if (clock() - due > (this.io.holdingLateMs ?? HOLDING_LATE_MS)) { discardSpeech(bytes); return; }
-          hold.playing = true; turn.timeline?.mark('holdingPhrase');
-          this.monitor(turn); this.show('speaking');
-          turn.spoken = ((turn.spoken || '') + ' ' + phrase).slice(-800); // only a phrase that plays can be heard back
-          await this.audio.play(bytes, hold.abort.signal);
-          // Nestor is still thinking once the phrase ends; do not show it as speaking.
-          if (!streamed && this.owns(turn) && this.turnPending && this.state === 'speaking') this.show('thinking');
-        }).catch(() => {}).finally(() => turn.speech.signal.removeEventListener('abort', cancel));
-      }, holdingDelay);
+      const holding = holdingDelay === null ? null : setTimeout(() => sayHolding(holdingPhrase(spokenLanguage, this.holdingIndex = (this.holdingIndex || 0) + 1)), holdingDelay);
       holding?.unref?.();
       turn.requestEnded = response.then(() => {}, () => {}).finally(() => clearTimeout(holding));
       // Listen during inference, but confirm speech before cancelling it.
@@ -875,7 +880,7 @@
       const cancel = () => { turn.request.abort(); turn.speech.abort(); this.releaseCandidate(turn); };
       lifetimeSignal.addEventListener('abort', cancel, { once: true });
       try {
-        await this.respond(turn, text, epoch, null, { attachments, requestPolicy });
+        await this.respond(turn, text, epoch, null, { inputChannel: 'text', attachments, requestPolicy });
         return true;
       } catch (error) {
         if (!turn.interrupted && this.current(epoch)) this.fail(error, epoch);
@@ -930,19 +935,17 @@
   }
 
   // Last rung of the voice ladder: the device's own speech synthesis, cancelled like PCM playback.
-  async function browserSpeechVoice(synth, profile, signal, localOnly) {
-    const pick = () => speechLanguage.pickBrowserVoice(synth.getVoices(), profile, { localOnly });
-    const existing = pick();
-    if (existing || profile.language !== 'en' || signal.aborted) return existing;
-    // Chrome can populate voices asynchronously. Never silently use a French voice for English.
+  function waitForBrowserVoice(synth, pick, signal) {
+    // Chromium can publish installed voices only after the first getVoices() call.
     return new Promise(resolve => {
-      let timer;
-      const done = () => { clearTimeout(timer); synth.removeEventListener?.('voiceschanged', changed);
-        signal.removeEventListener('abort', done); resolve(pick()); };
-      const changed = () => { if (pick()) done(); };
+      const done = voice => { clearTimeout(timer); synth.removeEventListener?.('voiceschanged', changed);
+        signal.removeEventListener('abort', abort); resolve(voice); };
+      const abort = () => done(null);
+      const changed = () => { const voice = pick(); if (voice) done(voice); };
+      const timer = setTimeout(() => done(pick()), 1500);
       synth.addEventListener?.('voiceschanged', changed);
-      signal.addEventListener('abort', done, { once: true }); timer = setTimeout(done, 1500);
-      if (signal.aborted) done(); else changed();
+      signal.addEventListener('abort', abort, { once: true });
+      if (signal.aborted) abort(); else changed();
     });
   }
 
@@ -967,8 +970,9 @@
         synth.speak(utterance);
       });
     };
-    const voice = speechLanguage.pickBrowserVoice(synth.getVoices(), profile, { localOnly });
-    return voice || language !== 'en' ? start(voice) : browserSpeechVoice(synth, profile, signal, localOnly).then(start);
+    const pick = () => speechLanguage.pickBrowserVoice(synth.getVoices(), profile, { localOnly });
+    const voice = pick();
+    return voice ? start(voice) : waitForBrowserVoice(synth, pick, signal).then(start);
   }
 
   async function openAudio(signal, onError = () => {}, options = {}) {

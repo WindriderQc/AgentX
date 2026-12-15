@@ -34,9 +34,11 @@
 }
 
 .agentx-confirm-copy { min-width: 0; }
-.agentx-confirm-copy h2 { margin: 2px 0 8px; font-size: 1.22rem; }
+/* The title sits left of its kicker, in the shared title-left head. */
+.agentx-confirm-copy > .ax-head.ax-head--section { margin: 2px 0 10px; }
+.agentx-confirm-copy .ax-head.ax-head--section .ax-head__title { font-size: 1.22rem; }
 .agentx-confirm-copy p { margin: 0 0 12px; color: #d3cdbe; line-height: 1.5; }
-.agentx-confirm-copy .agentx-confirm-kicker { margin: 0; color: #fca5a5; font-size: 0.72rem; font-weight: 800; letter-spacing: 0.11em; text-transform: uppercase; }
+.agentx-confirm-copy .ax-head .agentx-confirm-kicker { margin: 0; color: #fca5a5; }
 .agentx-confirm-copy code { overflow-wrap: anywhere; color: #fff; }
 .agentx-confirm-copy label { display: block; margin-bottom: 6px; font-size: 0.82rem; font-weight: 700; }
 .agentx-confirm-copy input { box-sizing: border-box; width: 100%; padding: 10px 12px; color: #fcfbf9; background: #13140e; border: 1px solid #83806c; border-radius: 8px; font: inherit; }

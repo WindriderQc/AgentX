@@ -170,6 +170,25 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
   await page.screenshot({ path: path.join(output, 'spoken-closed-desktop.png'), fullPage: true });
   await expectStep('spoken', 'réaffiche', { active: true, feedback: 'Contenu affiché.' });
   await page.waitForFunction(() => document.querySelector('#conversationPresence').dataset.state === 'listening');
+  const help = page.locator('#voiceCommandHelp');
+  const listeningPreference = () => page.evaluate(() => localStorage.getItem('household.space.personal.listening'));
+  const originalPreference = await listeningPreference();
+  assert.equal(await page.locator('#conversationWake').isChecked(), false);
+  const localPhrase = async text => {
+    heard = text;
+    await page.evaluate(() => window.say());
+    await page.waitForFunction(() => document.querySelector('#conversationPresence').dataset.state === 'listening');
+    assert.equal(submissions.length, turnsBefore, text);
+  };
+  await localPhrase('Ciao Nestor');
+  assert.equal(await page.locator('#conversationWake').isChecked(), true);
+  assert.equal(await listeningPreference(), originalPreference, 'temporary standby leaves the saved mic preference alone');
+  await localPhrase('Conversation ambiante');
+  await localPhrase('Hey Nestor, aide vocale');
+  assert.equal(await help.isVisible(), true);
+  await localPhrase('Ferme l’aide');
+  assert.equal(await help.isVisible(), false);
+  await page.locator('#conversationWake').evaluate(input => input.click());
   // Typed while the voice listens: the same filter.
   await expectStep('typed', 'next', { selected: 'Tâches clés', feedback: 'Contenu suivant : Tâches clés' });
   assert.equal(submissions.length, turnsBefore, 'no spoken or typed command became a model turn');
@@ -235,6 +254,12 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
   assert.equal(submissions.length, before, 'no new command reached the model');
 
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('.conversation-toolbar .voice-help-trigger').click();
+  assert.equal(await help.isVisible(), true);
+  assert.ok((await help.locator('dd span').allTextContents()).includes('Plein pot'));
+  assert.equal(await help.evaluate(el => el.scrollWidth <= el.clientWidth && el.querySelector('.voice-help-body').scrollWidth <= el.clientWidth), true);
+  await page.screenshot({ path: path.join(output, 'voice-help-personal-mobile.png') });
+  await help.locator('.voice-help-close').click();
   await page.getByRole('button', { name: 'Commandes' }).click();
   await dialog.waitFor();
   assert.equal(await page.evaluate(() => document.querySelector('.screen-commands-dialog').getBoundingClientRect().width <= innerWidth), true);

@@ -170,8 +170,7 @@ body {
 }
 
 .planning-nav-label,
-.planning-section-kicker,
-.planning-eyebrow {
+.planning-section-kicker {
   color: #83806c;
   font-size: 0.55rem;
   font-weight: 900;
@@ -179,8 +178,7 @@ body {
   text-transform: uppercase;
 }
 
-.planning-section-kicker,
-.planning-eyebrow {
+.planning-section-kicker {
   color: var(--pl-cyan);
 }
 
@@ -407,19 +405,6 @@ body {
   background: rgba(24, 26, 18, 0.91);
 }
 
-.planning-commandbar h2 {
-  margin: 2px 0 1px;
-  color: var(--pl-text);
-  font-size: 0.96rem;
-  letter-spacing: -0.02em;
-}
-
-.planning-commandbar p {
-  margin: 0;
-  color: var(--pl-dim);
-  font-size: 0.58rem;
-}
-
 .planning-command-actions {
   display: flex;
   align-items: center;
@@ -499,12 +484,6 @@ body {
   justify-content: space-between;
   gap: 10px;
   padding: 12px 12px 0;
-}
-
-.planning-rail-panel h3 {
-  margin: 3px 0 0;
-  color: var(--pl-text);
-  font-size: 0.77rem;
 }
 
 .planning-rail-panel header > a {
@@ -1073,12 +1052,6 @@ body {
   margin: 3px 0 2px;
   color: #ede9de;
   font-size: 0.78rem;
-}
-
-.planning-idea-intro p {
-  margin: 0;
-  color: #938c79;
-  font-size: 0.59rem;
 }
 
 .planning-idea-card {

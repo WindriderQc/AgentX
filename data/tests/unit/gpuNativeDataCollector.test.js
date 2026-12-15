@@ -20,6 +20,9 @@ const AGENT = path.resolve(__dirname, '../../../integrations/data-collectors/gpu
 const ROW = '0, NVIDIA Synthetic 24GB, GPU-11111111-2222-3333-4444-555555555555, 00000000:01:00.0, 87, 40, 20000, 24576, 71, 301.25, 350.00, 1905, 2100, 4, 4, 16, 16, 0x0000000000000004, 580.95.05';
 const ROW_NA = '1, NVIDIA Synthetic 24GB, GPU-66666666-7777-8888-9999-000000000000, 00000000:02:00.0, [N/A], [Not Supported], 512, 24576, 45, [N/A], [N/A], 210, 2100, 1, 4, 8, 16, [Not Supported], [N/A]';
 
+const PROC = ['cpu  1000 0 500 8000 500 0 0 0 0 0', 'cpu0 500 0 250 4000 250 0 0 0 0 0',
+  'MemTotal:       65536000 kB', 'MemAvailable:   32768000 kB', '5.92 5.10 4.80 3/912 41234', '266400.12 4000000.55', ''].join('\n');
+
 const settings = { ...readSettings({}), hostTimeoutMs: 10_000, dataUrl: 'http://data.test' };
 
 describe('gpu-agent parsing', () => {
@@ -137,7 +140,8 @@ describe('gpu-agent sampling', () => {
         return;
       }
       if (outcome instanceof Error) return setImmediate(() => callback(outcome, '', 'Permission denied (publickey).'));
-      return setImmediate(() => callback(null, outcome, ''));
+      const system = (file === 'ssh' ? args.at(-1) : file).startsWith('cat');
+      return setImmediate(() => callback(null, system ? PROC : outcome, ''));
     });
   }
 
@@ -154,7 +158,8 @@ describe('gpu-agent sampling', () => {
     });
     const cycle = await runCycle({ settings: { ...settings, collectorId: 'gpu-agent-test' }, hosts, execFileImpl, fetchImpl });
 
-    expect(execFileImpl).toHaveBeenCalledTimes(3);
+    // Each host gets its GPU query and its system reading.
+    expect(execFileImpl).toHaveBeenCalledTimes(6);
     expect(execFileImpl.mock.calls[0][2]).toMatchObject({ timeout: 10000, windowsHide: true });
     expect(cycle.failedHosts).toBe(2);
     expect(posts).toHaveLength(1);
@@ -164,8 +169,11 @@ describe('gpu-agent sampling', () => {
     expect(declared.map(host => host.id)).toEqual(['gpu-a', 'gpu-b', 'core']);
     expect(results[0]).toMatchObject({ hostId: 'gpu-a', ok: true, ollamaUrl: 'http://gpu-a.example:11434' });
     expect(results[0].gpus).toHaveLength(2);
+    expect(results[0].system).toMatchObject({ ok: true, os: 'linux', cpuPct: null, cores: 1, load1: 5.92, memoryTotalMiB: 64000 });
     expect(results[1]).toMatchObject({ hostId: 'gpu-b', ok: false, error: 'Permission denied (publickey).' });
+    expect(results[1].system).toMatchObject({ ok: false, error: 'Permission denied (publickey).' });
     expect(results[2]).toMatchObject({ hostId: 'core', ok: false, error: 'timed out after 10000ms' });
+    expect(results[2].system).toMatchObject({ ok: false, error: 'timed out after 10000ms' });
   });
 
   test('unparseable output is reported as a host error', async () => {

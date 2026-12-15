@@ -126,6 +126,8 @@ test('a busy primary sends the turn to the always-on brain, marked and without t
   assert.equal(request.messages.length, 2);
   assert.match(request.messages[0].content, /^Tu es Nestor\.\n\nContexte AgentX : ce tour est servi par le cerveau léger gemma4:12b-it-qat/);
   assert.match(request.messages[0].content, /qwen3\.8:27b est occupé par une autre requête/);
+  assert.match(request.messages[0].content, /message actuel et du dialogue fourni/);
+  assert.match(request.messages[0].content, /ni lire ni écrire en mémoire durable/);
   assert.equal(res.headers['X-AgentX-Degraded'], 'true');
   assert.equal(res.headers['X-AgentX-Degraded-Reason'], 'primary_busy');
   assert.equal(res.headers['X-AgentX-Degraded-Primary-Model'], PRIMARY);
@@ -261,6 +263,21 @@ test('a cancelled turn or an outcome unknown after dispatch is never replayed on
   await cancelled.handler(request, new Response());
   assert.equal(cancelled.calls.length, 1);
   assert.equal(cancelled.planned.length, 1);
+});
+
+test('an explicit unsafe retry blocks fallback and the successful busy reply on either host', async () => {
+  for (const initialPlan of [null, PLAN]) {
+    const uncertain = conflict();
+    uncertain.failure.safeToRetry = false;
+    const { handler, planned, calls } = harness({ plans: [initialPlan, PLAN], steps: [() => { throw uncertain; }] });
+    const res = await send(handler);
+    assert.equal(res.statusCode, 409);
+    assert.equal(res.jsonBody.executionState, 'unknown');
+    assert.equal(res.jsonBody.code, uncertain.code);
+    assert.equal(res.headers['x-agentx-inference-outcome'], undefined);
+    assert.equal(planned.length, 1);
+    assert.equal(calls.length, 1);
+  }
 });
 
 test('a partial primary stream that fails is not replayed on the fallback', async () => {
