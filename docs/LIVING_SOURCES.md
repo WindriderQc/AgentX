@@ -29,6 +29,25 @@ discover or request the private sources, including by calling a handler directly
 The private consumer routes remain outside family-device access. Family runtime
 tools never forward to the owner consumer endpoint or consult_team.
 
+## Discover native readers
+
+On the owner MCP bus, call `source_catalogue` with `{"view":"discovery"}` to
+list reader metadata. Filter by `domain` and page with `nextCatalogueArgs`.
+The default page contains up to five entries. `limit` accepts 1–10 and
+`offset` accepts 0–1000. Catalogue pagination is independent of the native
+reader's transport and record pages.
+
+Each entry gives the producer, scope, limits, timestamp meaning and required
+arguments. Only `living_source` entries identify sources for `source_read`.
+The owner directory also points to `mail_recall` for archived mail,
+`pipeline_artifacts` for a task's registered deliverables and `find_files`
+for indexed file metadata. These tools retain their own permissions and
+schemas. Discovery leaves availability unchecked and producer success unknown.
+
+The [operator guide](../skills/agentx/references/sources.md) explains how to
+select an installed reader. Automatic context, Family tools, HTTP catalogues
+and no-argument calls keep their existing directory and audience.
+
 ## Reads and context
 
 The owner MCP transport exposes source_catalogue and source_read. The equivalent

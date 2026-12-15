@@ -136,3 +136,19 @@ test('living source tools bind owner authority and cannot accept a client audien
   expect((await call('source_read', { source: 'secretary', audience: 'owner' }, { source_read })).result.isError).toBe(true);
   expect(source_read).toHaveBeenCalledTimes(1);
 });
+
+test('owner discovery pages call the existing readers only by reference', async () => {
+  const get = async args => (await call('source_catalogue', args)).result;
+  const normal = (await get({})).structuredContent;
+  expect(normal.kind).toBe('living_source_catalogue');
+  const first = (await get({ view: 'discovery', domain: 'mail', limit: 1 })).structuredContent;
+  expect(first.entries[0].reader.arguments).toEqual({ source: 'secretary' });
+  expect(first.nextCatalogueArgs).toEqual({ view: 'discovery', domain: 'mail', offset: 1, limit: 1 });
+  const second = (await get(first.nextCatalogueArgs)).structuredContent;
+  expect(second.entries[0].reader).toMatchObject({ tool: 'mail_recall', requires: ['query'] });
+  expect(second.nextCatalogueArgs).toBeNull();
+  for (const invalid of [{ domain: 'mail' }, { view: 'discovery', audience: 'owner' },
+    { view: 'discovery', limit: 11 }, { view: 'discovery', offset: 1001 }]) {
+    expect((await get(invalid)).isError).toBe(true);
+  }
+});
