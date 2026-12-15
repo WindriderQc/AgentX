@@ -52,3 +52,11 @@ test('details expose the exact constraint snapshot for manual review without par
   expect(view.request.visualPrompt).toBe('Visual description');
   expect(view.request.constraints.items[0].text).toBe('École — façade');
 });
+
+test('declared file precision, loader and licence remain separate from measured facts', () => {
+  const declared = { ...profile, diffusion: 'demo_bf16.safetensors', license: 'Test only' };
+  const view = describe({ ...config, profiles: { first: declared, second: { ...declared, weightDtype: 'fp8_e4m3fn' } } });
+  expect(view.profiles[0]).toMatchObject({ fileType: 'BF16', precision: 'BF16 (declared file)', license: 'Test only' });
+  expect(view.profiles[1]).toMatchObject({ fileType: 'BF16', loaderType: 'fp8_e4m3fn', precision: 'fp8_e4m3fn' });
+  expect(describe({ profiles: { demo: { diffusion: 'maybeBF16x' } } }).profiles[0].precision).toBeNull();
+});

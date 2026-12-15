@@ -276,7 +276,7 @@ globalThis.AgentXImageExpert = { mount({ getContext, apply, restoreBrief, prepar
     $('imagex-explore').disabled = working || !ready || !!inputError(context, ''); $('imagex-new').disabled = working; $('imagex-session').disabled = working;
     $('imagex-stop').hidden = !active(); $('imagex-stop').disabled = pending;
     $('imagex-tab-proposal').disabled = !proposalTurn;
-    if (context.worker) $('imagex-renderer').textContent = `${context.worker.label || 'Local host'} · ${context.worker.gpu || 'Configured GPU'}${context.worker.vramGiB ? ` · ${context.worker.vramGiB} GB` : ''}. AgentX reserves the resources before the computation.`;
+    if (context.eligibleWorkers) $('imagex-renderer').textContent = `Eligible workers · ${context.eligibleWorkers}. Core assigns one at acceptance.`;
     const original = proposalTurn?.context;
     const changed = original && (context.prompt !== original.prompt || context.profile !== original.profile
       || context.width !== original.width || context.height !== original.height || context.referenceCount !== original.referenceCount
