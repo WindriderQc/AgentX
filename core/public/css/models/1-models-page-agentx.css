@@ -67,7 +67,7 @@
 
 /* ── Filter Bar ─────────────────────────────────────────── */
 .filter-bar {
-    background: rgba(18,23,38,0.6); backdrop-filter: blur(12px);
+    background: rgba(27, 28, 20,0.6); backdrop-filter: blur(12px);
     border: 1px solid rgba(255,255,255,0.08);
     border-radius: 12px; padding: 16px 20px; margin-bottom: 16px;
     display: grid; gap: 12px;
@@ -121,12 +121,12 @@
 
 /* ── Table ──────────────────────────────────────────────── */
 .models-table-container {
-    background: rgba(18,23,38,0.6); backdrop-filter: blur(12px);
+    background: rgba(27, 28, 20,0.6); backdrop-filter: blur(12px);
     border: 1px solid rgba(255,255,255,0.08);
     border-radius: 14px; overflow: visible;
 }
 .glass-panel {
-    background: rgba(18,23,38,0.6); backdrop-filter: blur(12px);
+    background: rgba(27, 28, 20,0.6); backdrop-filter: blur(12px);
     border: 1px solid rgba(255,255,255,0.08); border-radius: 14px;
 }
 
@@ -177,7 +177,7 @@
     background: #22c55e; box-shadow: 0 0 6px rgba(34,197,94,0.5);
 }
 .status-dot.idle {
-    background: rgba(148,163,184,0.4); border: 1px solid rgba(148,163,184,0.3);
+    background: rgba(180,172,153,0.4); border: 1px solid rgba(180,172,153,0.3);
 }
 
 /* Host badge */
@@ -241,7 +241,7 @@
     width: 18px; height: 18px; line-height: 18px; text-align: center;
     border-radius: 4px; margin-right: 3px;
 }
-.judge-tier.tier-basic    { background: rgba(100,116,139,0.2); color: var(--text-secondary); }
+.judge-tier.tier-basic    { background: rgba(131,128,108,0.2); color: var(--text-secondary); }
 .judge-tier.tier-standard { background: rgba(59,130,246,0.2);  color: #60a5fa; }
 .judge-tier.tier-advanced { background: rgba(168,85,247,0.2);  color: #c084fc; }
 .judge-tier.tier-premium  { background: rgba(245,158,11,0.2);  color: #fbbf24; }
@@ -328,7 +328,7 @@
 /* Action menu dropdown */
 .action-menu {
     position: absolute; right: 0; top: calc(100% + 6px);
-    background: rgba(18,23,38,0.95); backdrop-filter: blur(12px);
+    background: rgba(27, 28, 20,0.95); backdrop-filter: blur(12px);
     border: 1px solid rgba(255,255,255,0.1); border-radius: 10px;
     box-shadow: 0 10px 40px rgba(0,0,0,0.5);
     min-width: 160px; padding: 6px; z-index: 100;
@@ -361,7 +361,7 @@
 
 .detail-drawer {
     position: fixed; top: 0; right: 0; bottom: 0; width: 520px;
-    background: rgba(13,17,23,0.97); backdrop-filter: blur(20px);
+    background: rgba(19, 20, 14,0.97); backdrop-filter: blur(20px);
     border-left: 1px solid rgba(255,255,255,0.08);
     z-index: 9999; transform: translateX(100%);
     transition: transform 0.3s cubic-bezier(0.16,1,0.3,1);
@@ -439,7 +439,7 @@
     width: min(620px, 100vw);
     background:
         radial-gradient(circle at top right, rgba(124,240,255,0.08), transparent 32%),
-        linear-gradient(180deg, rgba(13,17,23,0.98) 0%, rgba(10,14,20,0.98) 100%);
+        linear-gradient(180deg, rgba(19, 20, 14,0.98) 0%, rgba(15, 16, 11,0.98) 100%);
 }
 
 .stat-popout-drawer .detail-drawer-body {
@@ -504,7 +504,7 @@
 
 .popout-sub-heading {
     font-size: 12px;
-    color: #dbe6f3;
+    color: #eeeae0;
 }
 
 .popout-bar-list {
@@ -548,7 +548,7 @@
 .popout-bar-value {
     font-size: 12px;
     font-weight: 700;
-    color: #e5eef9;
+    color: #f4f1ea;
     white-space: nowrap;
 }
 
@@ -590,7 +590,7 @@
     border-radius: 18px;
     background:
         linear-gradient(180deg, rgba(255,255,255,0.05), rgba(255,255,255,0.03)),
-        rgba(14,19,27,0.95);
+        rgba(21,22,17,0.95);
     border: 1px solid rgba(255,255,255,0.08);
     box-shadow: 0 12px 28px rgba(0,0,0,0.22);
 }
@@ -677,7 +677,7 @@
     border-radius: 999px;
     background: rgba(255,255,255,0.05);
     border: 1px solid rgba(255,255,255,0.08);
-    color: #dce8f5;
+    color: #efece2;
     font-size: 12px;
     max-width: 100%;
     word-break: break-word;
@@ -895,14 +895,14 @@
     align-items: center;
     justify-content: center;
     text-align: center;
-    background: rgba(12,15,26,0.98);
+    background: rgba(20,21,15,0.98);
 }
 
 .comparison-grid-inline .comp-header {
     justify-content: flex-start;
     font-weight: 700;
     color: var(--muted);
-    background: rgba(30,41,59,0.95);
+    background: rgba(45,48,36,0.95);
 }
 
 .comparison-grid-inline .comp-cell.model-header-cell {
@@ -941,7 +941,7 @@
 .modal-overlay.active { opacity: 1; pointer-events: auto; }
 
 .modal-content {
-    background: rgba(18,23,38,0.95); backdrop-filter: blur(20px);
+    background: rgba(27, 28, 20,0.95); backdrop-filter: blur(20px);
     border: 1px solid rgba(255,255,255,0.1); border-radius: 14px;
     width: 90%; max-width: 800px; max-height: 90vh; overflow-y: auto;
     transform: translateY(20px); transition: transform 0.3s;

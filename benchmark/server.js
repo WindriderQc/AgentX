@@ -1,6 +1,11 @@
+const path = require('path');
+require('dotenv').config({
+  path: path.join(__dirname, '.env')
+});
+const { isolatedBoot } = require('../shared/isolatedBoot');
+const ISOLATED_BOOT = isolatedBoot('benchmark', process.env.AGENTX_ISOLATED_BOOT);
 const { createBrowserOriginGuard } = require('../shared/browserOriginGuard');
 const express = require('express');
-const path = require('path');
 const connectDB = require('./config/db');
 const logger = require('./config/logger');
 const {
@@ -14,9 +19,6 @@ const { registerLocalStyleVendorAssets } = require('../shared/localStyleVendorAs
 const { admitOllamaTargetResolved } = require('./src/helpers/ollamaTargetAdmission');
 const { readBoundedJson } = require('./src/helpers/boundedJsonResponse');
 
-require('dotenv').config({
-  path: path.join(__dirname, '.env')
-});
 const { loadCorePublicConfig } = require('./src/clients/coreApiClient');
 
 const PORT = process.env.PORT || 3081;
@@ -217,12 +219,12 @@ app.get('/profiler', require('./routes/profiler-screen-page'), (req, res) => {
     headCss: [
       '<link rel="stylesheet" href="/benchmark/css/redesign-tokens.css">',
       '<link rel="stylesheet" href="/benchmark/css/redesign-components.css">',
-      '<link rel="stylesheet" href="/benchmark/css/model-profiler.css?v=host-telemetry-20260622b">',
+      '<link rel="stylesheet" href="/benchmark/css/model-profiler.css?v=model-list-columns">',
       '<link rel="stylesheet" href="/benchmark/css/profiler-experience.css">', '<link rel="stylesheet" href="/benchmark/css/profiler-coverage.css">',
       '<link rel="stylesheet" href="/benchmark/css/context-proposal.css">',
-      '<link rel="stylesheet" href="/benchmark/css/profiler-lanes.css?v=lane-auto-start-20261019">'
+      '<link rel="stylesheet" href="/benchmark/css/profiler-lanes.css?v=compact-lane-badges">'
     ].join('\n'),
-    footerJs: '<script type="module" src="/benchmark/js/model-profiler/index.js?v=lane-auto-start-20261019"></script>\n<script src="/benchmark/js/model-profiler/recovery.js"></script><script src="/benchmark/js/model-profiler/experience.js"></script><script src="/benchmark/js/model-profiler/coverage.js"></script>'
+    footerJs: '<script type="module" src="/benchmark/js/model-profiler/index.js?v=campaign-confirmation"></script>\n<script src="/benchmark/js/model-profiler/recovery.js"></script><script src="/benchmark/js/model-profiler/experience.js"></script><script src="/benchmark/js/model-profiler/coverage.js"></script>'
   });
 });
 
@@ -374,13 +376,15 @@ app.get('/api/config/status', (_req, res) => res.json(buildEnvStatus({ service: 
 async function start() {
   await connectDB();
 
-  // Prompt-library synchronization is an explicit startup mutation. Keeping
-  // it out of GET /api/benchmark/prompts preserves safe-method semantics while
-  // ensuring a normal service start still presents the canonical library.
-  const benchmarkService = require('./src/services/benchmark');
-  await benchmarkService.seedPrompts();
+  if (!ISOLATED_BOOT) {
+    // Prompt-library synchronization is an explicit startup mutation. Keeping
+    // it out of GET /api/benchmark/prompts preserves safe-method semantics while
+    // ensuring a normal service start still presents the canonical library.
+    const benchmarkService = require('./src/services/benchmark');
+    await benchmarkService.seedPrompts();
 
-  require('./src/services/startupRecovery').startStartupRecovery(app.locals.agentxProfile);
+    require('./src/services/startupRecovery').startStartupRecovery(app.locals.agentxProfile);
+  }
 
   const server = app.listen(PORT, HOST, () => {
     logger.info(`agentx-benchmark listening on ${HOST}:${PORT}`);

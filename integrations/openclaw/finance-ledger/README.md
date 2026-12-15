@@ -20,6 +20,13 @@ validates the category and re-applies every rule to past and future rows.
 (`report: true` marks them reported) for a scheduled delivery.
 `finance_plan` reads the plan or applies changes, `finance_document_link` records decisions on proposed matches, and `finance_statement_deposit` copies selected statements into the finance inbox. Core attributes categorization and link decisions to the configured agent that submitted them.
 
+In a delegated consultation, identify each purchase with a Core transaction
+lookup using the owner's merchant, date or account details. A lookup with
+multiple matches returns choices for the parent to present. A new consultation
+can look up the owner's selection after their reply. The adapter checks the
+whole requested list against this child's lookup receipts before submitting
+transaction decisions to Core. A display limit does not change the match count.
+
 Ledger questions accept `ledger: "perso"` (default) or `ledger: "corp"`.
 `coverage` reads expected accounts and date gaps, with `account`, `from`, `to`.
 Supported

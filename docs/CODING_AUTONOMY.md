@@ -490,8 +490,7 @@ another unrelated job remains unchanged. Record actual worker exit and model
 termination separately. Repeat lost-response/restart scenarios with durable
 identities. Keep live manifests, host inventories, raw logs and dated results
 outside Git. Any operator correction of worker source is labelled assisted and
-cannot count as an autonomous result. Live qualification is tracked in
-[issue #681](https://github.com/WindriderQc/AgentX/issues/681).
+cannot count as an autonomous result.
 
 ### Explicit continuation after administrative recovery
 
@@ -596,6 +595,10 @@ the task status and its dependency barriers remain in force, including original
 UNKNOWN outcomes. An identical retry preserves the same annotation. Archived
 qualifications and closed tasks remain accessible through the history toggle;
 the live panel counts waiting work, blocked cards and review separately.
+The delivery inbox excludes qualification dispositions from action cards and
+counters, including previously accepted Product attempts. Direct merge requests
+for these archived records refuse before GitHub or deployment effects. Task and
+attempt history remain unchanged.
 
 `agentx-benchmark-artifact-tests/v1` is a native network-isolated verifier for
 `artifactComparison*`, paired statistics and paired regression tests. Its Jest

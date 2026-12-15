@@ -111,14 +111,18 @@ photo shows something.
 
 ## Family audience
 
-Children may see household photos and the names on faces (owner decision,
-2026-10-20), but only cards the owner reviewed. With `audience=family`:
+`audience=family` can show pictures and named people. It filters results and
+metadata separately.
 
-- only timeline photos: archived, hidden and locked ones are left out, and
-  their details and thumbnails answer 404;
-- a photo still tagged `AgentX/Relecture/à relire` shows no description and
-  no `AgentX/...` tag; review tags (`AgentX/Relecture/...`,
-  `AgentX/À vérifier/...`) never show.
+- Searches request timeline visibility and exclude the configured private
+  import library. Details, thumbnails and video refuse a known non-timeline
+  item or one from that library. Missing visibility metadata does not itself
+  cause this refusal.
+- The `AgentX/Relecture/à relire` tag suppresses the description and
+  `AgentX/...` tags while review is pending. The picture can still appear.
+  Internal review tags remain hidden.
+- Place-coverage counts use a timeline filter without the private-library
+  exclusion. They can cover more assets than the search results.
 
 `audience` is a product rule, not an access control: on the private network
 any caller may omit it. Family surfaces and family agents must send it.
@@ -168,11 +172,26 @@ or an unknown source mode refuses configuration. Omitting `source` preserves
 the directory plus optional album behavior. These settings neither move nor
 delete any original or old album member.
 
+A pinned Family device can search this selection by filename in an active local
+conversation when the same private configuration contains
+`"conversationLookupEnabled": true`. The default is off. Core rereads the flag
+for searches and preview delivery. Each preview needs a two-minute receipt from
+the issuing device and an active issuing session. Core rechecks frame membership,
+applies orientation to JPEG, PNG or WebP pixels, and encodes a fresh PNG with a
+maximum edge of 1280 pixels. Unsupported or unreadable previews are unavailable.
+The slideshow keeps its own preview transport and activation.
+
+An instance can select a separate [conversation photo scope](FAMILY_CURATED_PHOTO_LOOKUP.md)
+instead of the frame. The optional owner-library scope makes unshared, archived
+and hidden owner photos available on pinned Family devices. Consult its scope
+and exclusions before enabling it.
+
 | Route | Answer |
 |---|---|
 | `GET /api/photos/frame/status` | Enabled state and intervals; no directory or credential. |
 | `GET /api/photos/frame/next?exclude=<previous-id>` | One random `{id, src}`, or `null` when none matches. |
 | `GET /api/photos/frame/:id/image` | Preview image after checking current membership again. |
+| `GET /api/photos/frame/lookup/:receipt/image` | Re-encoded conversation preview bound to its original selection, Family session and device. |
 
 Selection sends one bounded `POST /search/random` to Immich, constrained to
 the configured directory and its descendants, timeline images, available
@@ -240,8 +259,8 @@ when it is off, the on-screen button and touch/click/Escape remain available.
 This feature changes no listening preference and enables no
 new wake word or permanent capture. Family mounts the same component; its Flow
 button opens the existing family voice workshop, without owner workflow data.
-Pinned family devices can GET only frame status, next image and the configured
-image proxy. Library search, metadata and other photo routes remain blocked.
+Pinned family devices can GET only frame status, next image, the configured
+image proxy and their own authorized conversation preview. Library search, metadata and other photo routes remain blocked.
 Browser/OS kiosk startup, screen power, audio permission and real-device voice
 acceptance are separate instance steps.
 

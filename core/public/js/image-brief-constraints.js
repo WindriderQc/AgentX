@@ -5,7 +5,7 @@
 })(typeof window !== 'undefined' ? window : globalThis, function () {
   'use strict';
   var MAX_ITEMS = 20, MAX_TEXT = 300, MAX_TOTAL = 4000, MAX_PROMPT = 8000, MAX_BRIEF = 32000;
-  // KINDS words are part of the prompt block sent to the image model; LABELS name the same kinds on screen.
+  // Keep the old envelope for planning and request identities, never for new rendering.
   var KINDS = { 'exact-text': 'Texte exact à afficher', 'required-element': 'Élément obligatoire', composition: 'Composition ou relation' };
   var LABELS = { 'exact-text': 'Exact text to display', 'required-element': 'Required element', composition: 'Composition or relation' };
   function fail(message) { throw Object.assign(new Error(message), { statusCode: 400 }); }
@@ -50,14 +50,26 @@
   }
   function visual(prompt, value) {
     if (typeof prompt !== 'string') fail('The brief must be text.');
-    var suffix = block(value);
     var text = prompt.trim();
-    // Remove only our exact canonical suffix, never infer intentions from prose.
-    if (suffix && text.endsWith('\n\n' + suffix)) text = text.slice(0, -suffix.length - 2).trim();
+    // Match only envelopes reconstructed from the exact saved constraints.
+    for (var suffix of [renderBlock(value), block(value)]) {
+      if (suffix && text.endsWith('\n\n' + suffix)) return text.slice(0, -suffix.length - 2).trim();
+    }
     return text;
   }
-  function composeWithin(prompt, value, limit, message) {
-    var text = visual(prompt, value), suffix = block(value);
+  function renderBlock(value) {
+    var constraints = validate(value);
+    if (!constraints) return '';
+    return constraints.items.map(function (item) {
+      return item.kind === 'exact-text' ? 'Inscription visible : «' + item.text + '».' : item.text;
+    }).join('\n') + '\nCes indications règlent la scène, sans être imprimées.';
+  }
+  function identityPrompt(prompt, value) {
+    var suffix = block(value);
+    return visual(prompt, value) + (suffix ? '\n\n' + suffix : '');
+  }
+  function composeWithin(prompt, value, limit, message, planning) {
+    var text = visual(prompt, value), suffix = planning ? block(value) : renderBlock(value);
     var composed = text + (suffix ? '\n\n' + suffix : '');
     if (composed.length > limit) fail(message);
     return composed;
@@ -66,8 +78,9 @@
     return composeWithin(prompt, value, MAX_PROMPT, 'Brief and constraints exceed 8,000 characters. Shorten the text before continuing.');
   }
   function composeBrief(prompt, value) {
-    return composeWithin(prompt, value, MAX_BRIEF, 'Brief and constraints exceed 32,000 UTF-16 characters. Shorten the text before continuing.');
+    return composeWithin(prompt, value, MAX_BRIEF, 'Brief and constraints exceed 32,000 UTF-16 characters. Shorten the text before continuing.', true);
   }
   return { MAX_ITEMS: MAX_ITEMS, MAX_TEXT: MAX_TEXT, MAX_TOTAL: MAX_TOTAL, MAX_PROMPT: MAX_PROMPT, MAX_BRIEF: MAX_BRIEF,
-    KINDS: Object.freeze(KINDS), LABELS: Object.freeze(LABELS), validate: validate, block: block, visual: visual, compose: compose, composeBrief: composeBrief };
+    KINDS: Object.freeze(KINDS), LABELS: Object.freeze(LABELS), validate: validate, block: block, renderBlock: renderBlock,
+    visual: visual, compose: compose, composeBrief: composeBrief, identityPrompt: identityPrompt };
 });

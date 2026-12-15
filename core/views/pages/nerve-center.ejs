@@ -4,15 +4,13 @@
   <main class="nc-container" id="main-content">
 
       <!-- Page Header -->
-      <div class="nc-page-header">
-          <div class="nc-header-row">
-              <div>
-                  <div class="nc-eyebrow">AgentX • Command &amp; Control</div>
-                  <h1><i class="fas fa-brain"></i> Nerve Center</h1>
-                  <p>What runs on each GPU and Ollama host, live, and where to change it</p>
-              </div>
+      <header class="ax-head">
+          <h1 class="ax-head__title"><i class="fas fa-brain" aria-hidden="true"></i> Nerve Center</h1>
+          <div class="ax-head__meta">
+              <p class="ax-head__eyebrow">AgentX • Command &amp; Control</p>
+              <p class="ax-head__sub">What runs on each GPU and Ollama host, live, and where to change it</p>
           </div>
-      </div>
+      </header>
 
       <section id="ncHandoffContext" class="nc-context" aria-live="polite" hidden>
           <span class="nc-context-icon"><i class="fas fa-crosshairs"></i></span>
@@ -29,12 +27,9 @@
       <div class="nc-section live" id="sectionLive">
           <div class="nc-section-header">
               <button class="nc-section-toggle" type="button" data-section="sectionLive" aria-expanded="true" aria-controls="sectionLiveBody" aria-labelledby="sectionLiveTitle"></button>
-              <div class="nc-section-title-group">
-                  <i class="fas fa-microchip nc-section-icon" aria-hidden="true"></i>
-                  <div>
-                      <h2 id="sectionLiveTitle">Machines right now</h2>
-                      <span class="nc-section-subtitle">What each GPU holds and runs, its models, and the work reserved on it</span>
-                  </div>
+              <div class="nc-section-title-group ax-head ax-head--section">
+                  <h2 class="ax-head__title" id="sectionLiveTitle"><i class="fas fa-microchip nc-section-icon" aria-hidden="true"></i> Machines right now</h2>
+                  <div class="ax-head__meta"><p class="ax-head__sub">What each GPU holds and runs, its models, and the work reserved on it</p></div>
               </div>
               <div class="nc-section-actions">
                   <i class="fas fa-chevron-down nc-collapse-icon" aria-hidden="true"></i>
@@ -51,12 +46,9 @@
       <div class="nc-section model" id="sectionModel">
           <div class="nc-section-header">
               <button class="nc-section-toggle" type="button" data-section="sectionModel" aria-expanded="true" aria-controls="sectionModelBody" aria-labelledby="sectionModelTitle"></button>
-              <div class="nc-section-title-group">
-                  <i class="fas fa-brain nc-section-icon" aria-hidden="true"></i>
-                  <div>
-                      <h2 id="sectionModelTitle">Principal model and topology</h2>
-                      <span class="nc-section-subtitle">The one place that changes the principal model; the runtime mode of each GPU group</span>
-                  </div>
+              <div class="nc-section-title-group ax-head ax-head--section">
+                  <h2 class="ax-head__title" id="sectionModelTitle"><i class="fas fa-brain nc-section-icon" aria-hidden="true"></i> Principal model and topology</h2>
+                  <div class="ax-head__meta"><p class="ax-head__sub">The one place that changes the principal model; the runtime mode of each GPU group</p></div>
               </div>
               <div class="nc-section-actions">
                   <i class="fas fa-chevron-down nc-collapse-icon" aria-hidden="true"></i>
@@ -78,12 +70,9 @@
       <div class="nc-section ops-watch" id="sectionOpsWatch">
           <div class="nc-section-header">
               <button class="nc-section-toggle" type="button" data-section="sectionOpsWatch" aria-expanded="true" aria-controls="sectionOpsWatchBody" aria-labelledby="sectionOpsWatchTitle"></button>
-              <div class="nc-section-title-group">
-                  <i class="fas fa-binoculars nc-section-icon" aria-hidden="true"></i>
-                  <div>
-                      <h2 id="sectionOpsWatchTitle">Operations watch</h2>
-                      <span class="nc-section-subtitle">What the rules flag, explained in one short report</span>
-                  </div>
+              <div class="nc-section-title-group ax-head ax-head--section">
+                  <h2 class="ax-head__title" id="sectionOpsWatchTitle"><i class="fas fa-binoculars nc-section-icon" aria-hidden="true"></i> Operations watch</h2>
+                  <div class="ax-head__meta"><p class="ax-head__sub">What the rules flag, explained in one short report</p></div>
               </div>
               <div class="nc-section-actions">
                   <span class="nc-section-summary" id="nc-ops-watch-summary"></span>
@@ -101,12 +90,9 @@
       <div class="nc-section health" id="sectionHealth">
           <div class="nc-section-header">
               <button class="nc-section-toggle" type="button" data-section="sectionHealth" aria-expanded="true" aria-controls="sectionHealthBody" aria-labelledby="sectionHealthTitle"></button>
-              <div class="nc-section-title-group">
-                  <i class="fas fa-shield-halved nc-section-icon" aria-hidden="true"></i>
-                  <div>
-                      <h2 id="sectionHealthTitle">Alerts</h2>
-                      <span class="nc-section-subtitle">Failures and expired windows first; completed receipts folded</span>
-                  </div>
+              <div class="nc-section-title-group ax-head ax-head--section">
+                  <h2 class="ax-head__title" id="sectionHealthTitle"><i class="fas fa-shield-halved nc-section-icon" aria-hidden="true"></i> Alerts</h2>
+                  <div class="ax-head__meta"><p class="ax-head__sub">Failures and expired windows first; completed receipts folded</p></div>
               </div>
               <div class="nc-section-actions">
                   <i class="fas fa-chevron-down nc-collapse-icon" aria-hidden="true"></i>
@@ -128,12 +114,9 @@
       <div class="nc-section cluster" id="sectionCluster">
           <div class="nc-section-header">
               <button class="nc-section-toggle" type="button" data-section="sectionCluster" aria-expanded="true" aria-controls="sectionClusterBody" aria-labelledby="sectionClusterTitle"></button>
-              <div class="nc-section-title-group">
-                  <i class="fas fa-server nc-section-icon" aria-hidden="true"></i>
-                  <div>
-                      <h2 id="sectionClusterTitle">Pins and models</h2>
-                      <span class="nc-section-subtitle">Per endpoint: pinned models, keep-alive, CPU threads, swaps and GPU occupancy history</span>
-                  </div>
+              <div class="nc-section-title-group ax-head ax-head--section">
+                  <h2 class="ax-head__title" id="sectionClusterTitle"><i class="fas fa-server nc-section-icon" aria-hidden="true"></i> Pins and models</h2>
+                  <div class="ax-head__meta"><p class="ax-head__sub">Per endpoint: pinned models, keep-alive, CPU threads, swaps and GPU occupancy history</p></div>
               </div>
               <div class="nc-section-actions">
                   <button class="nc-btn" id="btnRefreshCluster" type="button">
@@ -153,12 +136,9 @@
       <div class="nc-section hosts" id="sectionHosts">
           <div class="nc-section-header">
               <button class="nc-section-toggle" type="button" data-section="sectionHosts" aria-expanded="true" aria-controls="sectionHostsBody" aria-labelledby="sectionHostsTitle"></button>
-              <div class="nc-section-title-group">
-                  <i class="fas fa-microchip nc-section-icon" aria-hidden="true"></i>
-                  <div>
-                      <h2 id="sectionHostsTitle">Inference endpoints</h2>
-                      <span class="nc-section-subtitle">Registered Ollama endpoints, GPU or CPU residency, concurrent requests, and adding a host</span>
-                  </div>
+              <div class="nc-section-title-group ax-head ax-head--section">
+                  <h2 class="ax-head__title" id="sectionHostsTitle"><i class="fas fa-microchip nc-section-icon" aria-hidden="true"></i> Inference endpoints</h2>
+                  <div class="ax-head__meta"><p class="ax-head__sub">Registered Ollama endpoints, GPU or CPU residency, concurrent requests, and adding a host</p></div>
               </div>
               <div class="nc-section-actions">
                   <span class="nc-section-summary" id="nc-hosts-summary"></span>
@@ -222,12 +202,9 @@
       <div class="nc-section inference nc-detail-only" id="sectionInference">
           <div class="nc-section-header">
               <button class="nc-section-toggle" type="button" data-section="sectionInference" aria-expanded="true" aria-controls="sectionInferenceBody" aria-labelledby="sectionInferenceTitle"></button>
-              <div class="nc-section-title-group">
-                  <i class="fas fa-network-wired nc-section-icon" aria-hidden="true"></i>
-                  <div>
-                      <h2 id="sectionInferenceTitle">Inference Routing &amp; Activity</h2>
-                      <span class="nc-section-subtitle">GPU fleet, task routing, and recent inference logs</span>
-                  </div>
+              <div class="nc-section-title-group ax-head ax-head--section">
+                  <h2 class="ax-head__title" id="sectionInferenceTitle"><i class="fas fa-network-wired nc-section-icon" aria-hidden="true"></i> Inference Routing &amp; Activity</h2>
+                  <div class="ax-head__meta"><p class="ax-head__sub">GPU fleet, task routing, and recent inference logs</p></div>
               </div>
               <div class="nc-section-actions">
                   <i class="fas fa-chevron-down nc-collapse-icon" aria-hidden="true"></i>
@@ -244,12 +221,9 @@
       <div class="nc-section nc-detail-only" id="sectionAutomations">
           <div class="nc-section-header">
               <button class="nc-section-toggle" type="button" data-section="sectionAutomations" aria-expanded="true" aria-controls="sectionAutomationsBody" aria-labelledby="sectionAutomationsTitle"></button>
-              <div class="nc-section-title-group">
-                  <i class="fas fa-eye nc-section-icon" aria-hidden="true"></i>
-                  <div>
-                      <h2 id="sectionAutomationsTitle">Automation evidence</h2>
-                      <span class="nc-section-subtitle">Configuration, detections and recorded outcomes; read only</span>
-                  </div>
+              <div class="nc-section-title-group ax-head ax-head--section">
+                  <h2 class="ax-head__title" id="sectionAutomationsTitle"><i class="fas fa-eye nc-section-icon" aria-hidden="true"></i> Automation evidence</h2>
+                  <div class="ax-head__meta"><p class="ax-head__sub">Configuration, detections and recorded outcomes; read only</p></div>
               </div>
               <div class="nc-section-actions"><i class="fas fa-chevron-down nc-collapse-icon" aria-hidden="true"></i></div>
           </div>
@@ -262,12 +236,9 @@
       <div class="nc-section inference-health nc-detail-only" id="sectionInferenceHealth">
           <div class="nc-section-header">
               <button class="nc-section-toggle" type="button" data-section="sectionInferenceHealth" aria-expanded="true" aria-controls="sectionInferenceHealthBody" aria-labelledby="sectionInferenceHealthTitle"></button>
-              <div class="nc-section-title-group">
-                  <i class="fas fa-heart-pulse nc-section-icon" aria-hidden="true"></i>
-                  <div>
-                      <h2 id="sectionInferenceHealthTitle">Inference Health</h2>
-                      <span class="nc-section-subtitle">Gate queue, benchmark claims, watchdog, and num_ctx drift</span>
-                  </div>
+              <div class="nc-section-title-group ax-head ax-head--section">
+                  <h2 class="ax-head__title" id="sectionInferenceHealthTitle"><i class="fas fa-heart-pulse nc-section-icon" aria-hidden="true"></i> Inference Health</h2>
+                  <div class="ax-head__meta"><p class="ax-head__sub">Gate queue, benchmark claims, watchdog, and num_ctx drift</p></div>
               </div>
               <div class="nc-section-actions">
                   <span class="nc-muted" id="nc-ih-summary" style="margin-right:12px;font-size:12px;"></span>
@@ -285,12 +256,9 @@
       <div class="nc-section routing nc-detail-only" id="sectionRouting">
           <div class="nc-section-header">
               <button class="nc-section-toggle" type="button" data-section="sectionRouting" aria-expanded="true" aria-controls="sectionRoutingBody" aria-labelledby="sectionRoutingTitle"></button>
-              <div class="nc-section-title-group">
-                  <i class="fas fa-bolt nc-section-icon" aria-hidden="true"></i>
-                  <div>
-                      <h2 id="sectionRoutingTitle">Routing &amp; Host Preferences</h2>
-                      <span class="nc-section-subtitle">Persisted actual-route state and host preferences</span>
-                  </div>
+              <div class="nc-section-title-group ax-head ax-head--section">
+                  <h2 class="ax-head__title" id="sectionRoutingTitle"><i class="fas fa-bolt nc-section-icon" aria-hidden="true"></i> Routing &amp; Host Preferences</h2>
+                  <div class="ax-head__meta"><p class="ax-head__sub">Persisted actual-route state and host preferences</p></div>
               </div>
               <div class="nc-section-actions">
                   <i class="fas fa-chevron-down nc-collapse-icon" aria-hidden="true"></i>
@@ -307,12 +275,9 @@
       <div class="nc-section embeddings nc-detail-only" id="sectionEmbeddings">
           <div class="nc-section-header">
               <button class="nc-section-toggle" type="button" data-section="sectionEmbeddings" aria-expanded="true" aria-controls="nc-embeddings-body" aria-labelledby="sectionEmbeddingsTitle"></button>
-              <div class="nc-section-title-group">
-                  <i class="fas fa-vector-square nc-section-icon" aria-hidden="true"></i>
-                  <div>
-                      <h2 id="sectionEmbeddingsTitle">Embeddings</h2>
-                      <span class="nc-section-subtitle">The model RAG documents are embedded with; a change is a queued full rebuild</span>
-                  </div>
+              <div class="nc-section-title-group ax-head ax-head--section">
+                  <h2 class="ax-head__title" id="sectionEmbeddingsTitle"><i class="fas fa-vector-square nc-section-icon" aria-hidden="true"></i> Embeddings</h2>
+                  <div class="ax-head__meta"><p class="ax-head__sub">The model RAG documents are embedded with; a change is a queued full rebuild</p></div>
               </div>
               <div class="nc-section-actions">
                   <i class="fas fa-chevron-down nc-collapse-icon" aria-hidden="true"></i>
@@ -329,12 +294,9 @@
       <div class="nc-section alerts nc-detail-only" id="sectionAlerts">
           <div class="nc-section-header">
               <button class="nc-section-toggle" type="button" data-section="sectionAlerts" aria-expanded="true" aria-controls="nc-alerts-body" aria-labelledby="sectionAlertsTitle"></button>
-              <div class="nc-section-title-group">
-                  <i class="fas fa-bell nc-section-icon" aria-hidden="true"></i>
-                  <div>
-                      <h2 id="sectionAlertsTitle">Alerts &amp; Rules</h2>
-                      <span class="nc-section-subtitle">Active alerts, severity summary, and configured rules</span>
-                  </div>
+              <div class="nc-section-title-group ax-head ax-head--section">
+                  <h2 class="ax-head__title" id="sectionAlertsTitle"><i class="fas fa-bell nc-section-icon" aria-hidden="true"></i> Alerts &amp; Rules</h2>
+                  <div class="ax-head__meta"><p class="ax-head__sub">Active alerts, severity summary, and configured rules</p></div>
               </div>
               <div class="nc-section-actions">
                   <i class="fas fa-chevron-down nc-collapse-icon" aria-hidden="true"></i>
@@ -351,12 +313,9 @@
       <div class="nc-section config nc-detail-only" id="sectionConfig">
           <div class="nc-section-header">
               <button class="nc-section-toggle" type="button" data-section="sectionConfig" aria-expanded="true" aria-controls="nc-config-body" aria-labelledby="sectionConfigTitle"></button>
-              <div class="nc-section-title-group">
-                  <i class="fas fa-sliders nc-section-icon" aria-hidden="true"></i>
-                  <div>
-                      <h2 id="sectionConfigTitle">Configuration</h2>
-                      <span class="nc-section-subtitle">Instance settings per service: customized, on their default, or not configured</span>
-                  </div>
+              <div class="nc-section-title-group ax-head ax-head--section">
+                  <h2 class="ax-head__title" id="sectionConfigTitle"><i class="fas fa-sliders nc-section-icon" aria-hidden="true"></i> Configuration</h2>
+                  <div class="ax-head__meta"><p class="ax-head__sub">Instance settings per service: customized, on their default, or not configured</p></div>
               </div>
               <div class="nc-section-actions">
                   <i class="fas fa-chevron-down nc-collapse-icon" aria-hidden="true"></i>
@@ -373,12 +332,9 @@
       <div class="nc-section rag nc-detail-only" id="sectionRag">
           <div class="nc-section-header">
               <button class="nc-section-toggle" type="button" data-section="sectionRag" aria-expanded="true" aria-controls="nc-rag-body" aria-labelledby="sectionRagTitle"></button>
-              <div class="nc-section-title-group">
-                  <i class="fas fa-brain nc-section-icon" aria-hidden="true"></i>
-                  <div>
-                      <h2 id="sectionRagTitle">RAG Knowledge Base</h2>
-                      <span class="nc-section-subtitle">Document store, vector health, embedding cache, and recent ingestion</span>
-                  </div>
+              <div class="nc-section-title-group ax-head ax-head--section">
+                  <h2 class="ax-head__title" id="sectionRagTitle"><i class="fas fa-brain nc-section-icon" aria-hidden="true"></i> RAG Knowledge Base</h2>
+                  <div class="ax-head__meta"><p class="ax-head__sub">Document store, vector health, embedding cache, and recent ingestion</p></div>
               </div>
               <div class="nc-section-actions">
                   <i class="fas fa-chevron-down nc-collapse-icon" aria-hidden="true"></i>
@@ -395,12 +351,9 @@
       <div class="nc-section performance nc-detail-only" id="sectionPerformance">
           <div class="nc-section-header">
               <button class="nc-section-toggle" type="button" data-section="sectionPerformance" aria-expanded="true" aria-controls="sectionPerformanceBody" aria-labelledby="sectionPerformanceTitle"></button>
-              <div class="nc-section-title-group">
-                  <i class="fas fa-bolt nc-section-icon" aria-hidden="true"></i>
-                  <div>
-                      <h2 id="sectionPerformanceTitle">Performance</h2>
-                      <span class="nc-section-subtitle">Inference latency, throughput, and cost metrics</span>
-                  </div>
+              <div class="nc-section-title-group ax-head ax-head--section">
+                  <h2 class="ax-head__title" id="sectionPerformanceTitle"><i class="fas fa-bolt nc-section-icon" aria-hidden="true"></i> Performance</h2>
+                  <div class="ax-head__meta"><p class="ax-head__sub">Inference latency, throughput, and cost metrics</p></div>
               </div>
               <div class="nc-section-actions">
                   <i class="fas fa-chevron-down nc-collapse-icon" aria-hidden="true"></i>

@@ -99,3 +99,15 @@ test('the save message says what changed in the Kids Room', () => {
   assert.equal(view.choreSummary({ created: [], updated: [], cancelled: [], waiting: [], errors: [] }), '');
   assert.equal(view.choreSummary(undefined), '');
 });
+
+test('the illustration panel offers, follows and replaces a drawing only for a card without a photo (#1707)', () => {
+  const base = { nickname: 'Fougère', status: 'published', photos: [] };
+  assert.match(view.illustrationHtml(base, true, esc), /data-plant-illustrate>No photo\? Draw an illustration/);
+  assert.equal(view.illustrationHtml(base, false, esc), '');
+  assert.equal(view.illustrationHtml({ ...base, photos: [{ id: 'x' }] }, true, esc), '');
+  assert.match(view.illustrationHtml({ ...base, illustration: { state: 'requested' } }, false, esc), /Drawing an illustration…/);
+  const ready = view.illustrationHtml({ ...base, illustration: { state: 'ready', url: '/api/family/plants/p/illustration' } }, true, esc);
+  assert.match(ready, /src="\/api\/family\/plants\/p\/illustration\?view=manage"/); assert.match(ready, /Draw another/); assert.match(ready, /data-plant-illustration-remove/);
+  assert.doesNotMatch(view.illustrationHtml({ ...base, illustration: { state: 'ready', url: '/x' } }, false, esc), /Draw another/);
+  assert.match(view.illustrationHtml({ ...base, illustration: { state: 'failed' } }, true, esc), /could not be drawn[\s\S]*Try again/);
+});

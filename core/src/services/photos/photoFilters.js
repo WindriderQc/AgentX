@@ -5,7 +5,8 @@
 // knows; nothing the caller asked for is silently dropped.
 
 const { photoError } = require('./immichClient');
-const { familyTimeZone } = require('../../domains/household/family');
+// The household domain also uses frame IDs. Resolve it after the photo modules load.
+const familyTimeZone = value => require('../../domains/household/family').familyTimeZone(value);
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MAX_FILTER_TEXT = 120;

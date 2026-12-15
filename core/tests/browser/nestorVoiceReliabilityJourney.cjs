@@ -30,9 +30,19 @@ window.NestorConversation.openAudio = async (_signal,_onError,options={}) => {
   await fetch('/fixture/audio-opened',{method:'POST'});
   window.emitCaptureRecovery=state=>options.onCaptureRecovery?.({state});
   const audio = { canInterrupt: false,
-    listen(callback) { audio.utterance = callback; }, quiet() {}, close() { window.fakeClosed=(window.fakeClosed||0)+1; }, holdPlayback() {}, resumePlayback() {},
+    listen(callback, speech, options) { audio.utterance = callback; audio.speech = speech; audio.options = options; }, quiet() {}, close() { window.fakeClosed=(window.fakeClosed||0)+1; }, holdPlayback() {}, resumePlayback() {},
     async play(speech) { window.fixturePlaybacks = (window.fixturePlaybacks || 0) + 1; await speech?.body?.cancel(); }, async settle() {} };
-  window.say = () => audio.utterance(new Blob(['speech']), {});
+  let onset;
+  window.preview = id => {
+    onset = performance.now();
+    audio.speech();
+    audio.options.onEarly(new Blob(['draft']), { id, progressive: true });
+  };
+  window.say = () => {
+    const speechOnsetAt = onset ?? performance.now();
+    onset = undefined;
+    return audio.utterance(new Blob(['speech']), { speechOnsetAt });
+  };
   return audio;
 };`;
 
@@ -106,6 +116,11 @@ window.NestorConversation.openAudio = async (_signal,_onError,options={}) => {
   const origin = `http://127.0.0.1:${server.address().port}`;
   browser = await chromium.launch({ headless: true, ...(process.env.AGENTX_BROWSER_EXECUTABLE && { executablePath: process.env.AGENTX_BROWSER_EXECUTABLE }) });
   const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
+  await context.addInitScript(() => {
+    if (!localStorage.getItem('household.conversation.preferences.v2')) {
+      localStorage.setItem('household.conversation.preferences.v2', JSON.stringify({ profiles: { nestor: { language: 'fr' } } }));
+    }
+  });
   await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
   const page = await context.newPage(); page.setDefaultTimeout(10000); page.on('pageerror', error => errors.push(error.message));
   await page.goto(origin + '/fixture');
@@ -147,6 +162,14 @@ window.NestorConversation.openAudio = async (_signal,_onError,options={}) => {
   await listening();assert.equal(recognitionRequests,2,'reconnect does not replay a failed utterance');
   failRecognition=false;heard='Ambiance synthétique';await page.evaluate(()=>say());await listening();
   assert.equal(submissions.length,0,'unaddressed ambient text stays outside Nestor requests');
+  heard='Hey Nestor, une demande en préparation';
+  await page.evaluate(()=>preview(7));
+  await page.waitForFunction(()=>document.getElementById('conversationStatus').textContent.includes('une demande en préparation'));
+  assert.equal(await page.locator('#conversationTranscript').getByText(/en préparation/).count(),0);
+  assert.equal(submissions.length,0,'a provisional caption cannot dispatch a turn');
+  heard='Ambiance synthétique';await page.evaluate(()=>say());await listening();
+  assert.doesNotMatch(await page.locator('#conversationStatus').textContent(),/en préparation|Ambiance synthétique/);
+  assert.equal(submissions.length,0,'a preliminary address does not wake the final capture');
   failRecognition=true;heard='Hey Nestor, une question synthétique';
   await page.evaluate(()=>say());assert.equal(await state(),'recovering');
   await page.locator('#conversationStart').click();await page.clock.fastForward(60000);
@@ -192,7 +215,13 @@ window.NestorConversation.openAudio = async (_signal,_onError,options={}) => {
   const kitchenSession = [...sessions.values()].at(-1);
   const playbacks = await page.evaluate(() => window.fixturePlaybacks);
   heard = 'Hey Nestor, ' + drawingRequest;
+  const written = page.waitForRequest(r => r.url().endsWith('/voice-timings') && r.postDataJSON().timings?.transcriptTiming);
+  await page.evaluate(() => preview(8));
+  await page.waitForFunction(() => document.getElementById('conversationStatus').textContent.includes('bateau'));
   await page.evaluate(() => say()); await listening();
+  const timing = (await written).postDataJSON().timings.transcriptTiming;
+  assert.ok(timing.onsetToDraftMs >= 0 && timing.onsetToDraftMs <= timing.onsetToEndpointMs);
+  assert.ok(timing.onsetToFinalMs >= timing.onsetToEndpointMs);
   assert.ok(drawing, 'the first voice turn requested a drawing');
   const card = page.locator('.display-block[data-kind="image"]');
   assert.equal(await card.count(), 1);
@@ -224,8 +253,11 @@ window.NestorConversation.openAudio = async (_signal,_onError,options={}) => {
   for (const response of pendingPermissions.splice(0)) response.json({ state: 'granted' });
   await ready(); assert.equal(audioOpens, 6);
   await visible(true); await listening(); assert.equal(audioOpens, 7);
-  await visible(false); await visible(true);
-  assert.equal(await state(), 'paused', 'leaving an active conversation still stops capture');
+  await visible(false);
+  assert.equal(await state(), 'paused', 'a hidden Family conversation releases capture');
+  assert.equal(audioOpens, 7);
+  await visible(true); await listening();
+  assert.equal(audioOpens, 8, 'returning to the armed Family conversation reopens capture once');
   assert.deepEqual(errors,[]);
   const result={ok:true,scope:'family',audioOpens,recognitionRequests,liveModelCalls:0,realDevicePermissions:0,submissions:submissions.length,errors};
   fs.writeFileSync(path.join(output,'result.json'),JSON.stringify(result,null,2));console.log(JSON.stringify(result));

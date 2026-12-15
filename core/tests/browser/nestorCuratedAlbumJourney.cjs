@@ -109,13 +109,13 @@ async function journey(ownerLibrary) {
       ownerUnlock: { activeUntil: async () => null }, standardJsonParser: express.json(),
       fail: (res, status) => res.sendStatus(status) });
     app.use('/api/photos', createPhotoRoutes({ service: {}, frame,
-      readAlbumSession: async id => id === session.sessionId ? session : null }));
+      readFrameSession: async id => id === session.sessionId ? session : null }));
     app.get('/assets/household/display-board.js', (req, res) => res.sendFile(path.resolve(__dirname, '../../surfaces/household/public/display-board.js')));
     app.get('/panel', (req, res) => res.send('<section id="text"></section><section id="visual"></section><script src="/assets/household/display-board.js"></script>'));
     app.post('/api/family/fixture-turn', express.json(), async (req, res, next) => {
       try {
         res.json(await replyForTurn(req.familyDevice, session.packId, session, { text: req.body.text, language: 'fr', turnId: 'fixture-turn', signal: new AbortController().signal,
-          album: () => frame,
+          frame: () => frame,
           visuals: { sources: () => { throw Error('Unexpected public search'); } } }));
       } catch (error) { next(error); }
     });
@@ -136,7 +136,7 @@ async function journey(ownerLibrary) {
     assert.equal(found.display.length, 1);
     const block = found.display[0];
     const receiptURL = new URL(block.image.url, site.url);
-    assert.match(receiptURL.pathname, /^\/api\/photos\/frame\/album\/[A-Za-z0-9_-]{43}\/image$/);
+    assert.match(receiptURL.pathname, /^\/api\/photos\/frame\/lookup\/[A-Za-z0-9_-]{43}\/image$/);
     const render = () => page.evaluate(block => {
       const board = DisplayBoard.createScreen({ text: document.querySelector('#text'), visual: document.querySelector('#visual') }, { space: 'family' });
       if (!board.add(block)) throw Error('Photo card was declined');

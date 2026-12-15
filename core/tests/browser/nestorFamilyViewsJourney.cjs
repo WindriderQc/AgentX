@@ -2,6 +2,7 @@
 
 // Curated family views on the real Nestor page (#924): typed and spoken "agrandis",
 // "ferme", "suivant"… act on the content workspace without a model turn.
+// Spoken ISS requests additionally exercise the server-side page matcher.
 // Loopback CPU fixtures only: no model, microphone, speech service or live data.
 // The microphone and speech recognition are simulated; the page, conversation
 // loop and content workspace are the shipped code.
@@ -20,7 +21,7 @@ fs.mkdirSync(output, { recursive: true });
 // A fake microphone: `say()` delivers one finished utterance to the conversation loop.
 const fakeAudio = `window.NestorConversation.openAudio = async () => {
   const audio = { canInterrupt: false,
-    listen(callback) { audio.utterance = callback; }, quiet() {}, close() {}, holdPlayback() {}, resumePlayback() {},
+    listen(callback) { audio.utterance = callback; }, quiet() {}, close() { sessionStorage.setItem('fixture-mic-closed', 'yes'); }, holdPlayback() {}, resumePlayback() {},
     async play() {}, async settle() {} };
   window.say = () => audio.utterance(new Blob(['speech']), {});
   return audio;
@@ -35,12 +36,17 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
   app.use('/js', express.static(path.join(core, 'public/js')));
   app.use('/css', express.static(path.join(core, 'public/css')));
   app.get('/api/voix/player.js', (_req, res) => res.type('js').send(''));
+  app.locals.agentxProfile = 'full';
+  app.get(['/panel', '/dad'], (_req, res, next) => {
+    res.locals.familyDevicePinned = false;
+    next();
+  }, require('../../src/ui/productShell').householdPage(app, path.join(publicDir, 'index.html')));
   app.get('/fixture', (_req, res) => {
     const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8')
       .replace('<!-- product-navigation -->', '<span id="runtimePill"></span>')
       .replace(/  <script src="\/assets\/household\/app.js[^\n]+/, '')
       .replace('</body>', `<script>document.addEventListener('DOMContentLoaded', async () => {
-        window.AvatarDock = undefined;
+        if (!location.search.includes('avatar=1')) window.AvatarDock = undefined;
         ${fakeAudio}
         const api = async (url, options={}) => { const response=await fetch(url,{...options,headers:{'Content-Type':'application/json',...options.headers}}); const body=await response.json(); if(!response.ok)throw Error(body.message||'fixture request failed'); return body.data; };
         try { await mountConversation({app:document.getElementById('app'),api,esc:value=>String(value??''),space:"family",autoStart:false});window.fixtureReady=true; }
@@ -52,25 +58,58 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
   const pages = require('../../public/js/screen-pages').createCatalog([
     {id:'ecosystem',label:'Ecosystem',href:'/diskx?app=ecosystem',mode:'frame'},
     {id:'earth',label:'Earth',href:'/scene/earth',mode:'frame'},
+    {id:'math-lab',label:'Math Lab',href:'/scene/workshop?level=numbers',mode:'frame'},
     {id:'iss',label:'ISS',href:'/scene/iss',mode:'frame'}
   ]);
   const { createReplyChannels } = require('../../surfaces/household/reply-channels');
+  const familyPages = require('../../surfaces/household/family-pages');
   app.get('/api/voice-personas/family/screen-pages',(_req,res)=>res.json({data:{destinations:pages.entries}}));
-  app.get(['/diskx','/scene/earth','/scene/iss'],(req,res)=>res.type('html').send('<!doctype html><title>Synthetic source fixture</title><h1>Fixture scene</h1><p>Render fixture only; no live telemetry.</p>'));
+  require('../../surfaces/household/llmx-page').register({ app, env: {
+    HOUSEHOLD_AVATAR_MODULE_URL: 'https://forge-fixture.invalid/embed/llmx-face.js',
+  }, fetchWithTimeout: async url => {
+    assert.equal(url, 'https://forge-fixture.invalid/embed/llmx-room.js');
+    return new Response('document.querySelector("[data-llmx-root]").textContent="Forge audio was not started";',
+      { headers: { 'content-type': 'text/javascript' } });
+  } });
+  app.get(['/diskx','/scene/earth','/scene/iss','/scene/workshop'],(req,res)=>res.type('html').send('<!doctype html><title>Synthetic source fixture</title><h1>Fixture scene</h1><p>Render fixture only; no live telemetry.</p>'));
   app.get('/api/voice-personas/catalog', (_req, res) => res.json({ data: { personas, runtime: { defaultBackend: 'agentx', hermesConfigured: true } } }));
   app.use('/api/voice-personas/private', (_req, res) => { errors.push('Private API requested by family'); res.sendStatus(403); });
   app.post('/api/voice-personas/family/sessions', (req, res) => {
     const session = { ...req.body, sessionId: randomUUID(), status: 'active', turnCount: 0 };
     sessions.set(session.sessionId, session); res.status(201).json({ data: { session } });
   });
-  // The only model stand-in: every request that reaches it is counted.
-  app.post('/api/voice-personas/family/sessions/:id/turns/text', (req, res) => {
+  // These turns cross the real Household handler, with only the model output
+  // and mic replaced. Other fixture turns exercise existing workspace controls.
+  const {harness} = require('../../surfaces/household/test/fixtures/persona-journey.cjs');
+  const modeledViews = new Map([
+    ["J'aimerais faire des maths en 3D.", 'math-lab'],
+    ['Je veux voir la Terre en 3D.', 'earth'],
+    ["Je veux voir l'ecosysteme.", 'ecosystem'],
+    ['Peux-tu ouvrir la Forge 3D?', 'forge-3d']
+  ]);
+  app.post('/api/voice-personas/family/sessions/:id/turns/text', async (req, res) => {
     submissions.push(req.body.text);
     screens.push(req.body.screen);
     const session = sessions.get(req.params.id); session.turnCount++;
 
+    if (modeledViews.has(req.body.text)) {
+      const h = harness({packId:'kidx_nestor',backend:'agentx',screenPages:{...pages,family:pages},
+        validClientTurnId:()=>true,response: body => {
+          if (body.messages.at(-1).role === 'tool') return 'Fixture view selected.';
+          assert.ok(body.tools.some(tool=>tool.function.name==='family_open_view'));
+          return {message:{tool_calls:[{function:{name:'family_open_view',arguments:{view:modeledViews.get(req.body.text)}}}]}};
+        }});
+      h.session.sessionId=session.sessionId;
+      req.params.sessionId=session.sessionId;
+      await h.handle(req,res,'child',{packId:h.session.packId,modeId:h.session.modeId,scopeId:h.session.scopeId,browser:true});
+      if(res.failure) throw Error(JSON.stringify(res.failure));
+      return;
+    }
     const channels=createReplyChannels({allowPages:true,pageCatalog:pages});
-    channels.push(req.body.text==='describe' ? 'Fixture follow-up.' : '<show kind="page">'+req.body.text+'</show>');
+    const intent=familyPages.resolve(req.body.text,pages);
+    const timingFollowUp=req.body.text==='À quelle heure on peut la voir?';
+    channels.push(intent?.standalone ? '<show kind="page">'+intent.target+'</show>'
+      : timingFollowUp ? 'Fixture ISS timing follow-up.' : req.body.text==='describe' ? 'Fixture follow-up.' : '<show kind="page">'+req.body.text+'</show>');
     const value=channels.end();
     res.type('application/x-ndjson');
     for(const block of value.display) res.write(JSON.stringify({type:'show',block})+'\n');
@@ -89,6 +128,28 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
   browser = await chromium.launch({ headless: true, ...(process.env.AGENTX_BROWSER_EXECUTABLE && { executablePath: process.env.AGENTX_BROWSER_EXECUTABLE }) });
   const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
   await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+  const shell = await context.newPage();
+  // Exercise Core's real nav render and CSS without starting any conversation.
+  await shell.route('**/assets/household/app.js*', route => route.abort());
+  for (const [width, height] of [[1280, 1000], [390, 844]]) {
+    await shell.setViewportSize({ width, height });
+    for (const route of ['/panel', '/dad']) {
+      await shell.goto(origin + route);
+      const badge = shell.locator('.superdad-badge');
+      assert.equal(await badge.count(), 1, 'the owner access status remains available outside full screen');
+      for (const view of ['plein', 'montre']) {
+        await shell.evaluate(value => { document.body.dataset.avatarView = value; }, view);
+        assert.equal(await badge.isVisible(), route === '/dad', 'only Super Dad shows the badge in full-screen Nestor');
+      }
+      await shell.evaluate(() => { document.body.dataset.avatarView = 'menu'; });
+      assert.equal(await badge.isVisible(), true, 'leaving full screen restores the access status');
+      await shell.locator('#nav-trigger-personal-group').click();
+      await shell.locator('#nav-menu-personal-group a[href="/dad"]').waitFor();
+      await shell.locator('#householdTools summary').click();
+      await shell.locator('#readingVoiceSettings').waitFor();
+    }
+  }
+  await shell.close();
   const page = await context.newPage(); page.on('pageerror', error => errors.push(error.message));
   await page.goto(origin + '/fixture');
   await page.waitForFunction(() => window.fixtureReady || window.fixtureError);
@@ -137,10 +198,82 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
     await page.getByRole('button',{name:'Fermer la page',exact:true}).click();
     assert.equal(await frame.count(),0);
   }
+  await page.locator('#conversationStart').click();
+  await page.waitForFunction(() => typeof window.say === 'function');
+  const listening=()=>page.waitForFunction(()=>document.getElementById('conversationPresence').dataset.state==='listening');
+  await listening();
+  heard='Hey Nestor, montre-moi où passe la Station spatiale';
+  await page.evaluate(() => { void window.say(); });
+  await frame.contentFrame().getByRole('heading',{name:'Fixture scene'}).waitFor();
+  assert.equal(await frame.getAttribute('src'),'/scene/iss?view=screen&from=nestor');
+  await listening();
+  heard='À quelle heure on peut la voir?';
+  const before=submissions.length;
+  await page.evaluate(() => { void window.say(); });
+  await page.getByText('Fixture ISS timing follow-up.',{exact:true}).waitFor();
+  assert.equal(submissions[before],heard);
+  assert.equal(screens[before]?.[0]?.page,'iss');
+  assert.equal(await frame.count(),1,'timing follow-up keeps the same ISS view open');
+  await page.getByRole('button',{name:'Fermer la page',exact:true}).click();
   await ask('pipeline');
   await page.waitForFunction(()=>!document.getElementById('conversationMessage').disabled);
   assert.equal(await frame.count(),0,'owner page proposal is discarded by native parser');
+  await listening();
+  for (const [phrase, target] of [...modeledViews].slice(0,3)) {
+    heard = phrase;
+    await page.evaluate(() => { void window.say(); });
+    await frame.contentFrame().getByRole('heading',{name:'Fixture scene'}).waitFor();
+    assert.match(await frame.getAttribute('src'), {
+      'math-lab': /^\/scene\/workshop\?level=numbers&view=screen&from=nestor/,
+      earth: /^\/scene\/earth\?/,
+      ecosystem: /^\/diskx\?app=ecosystem/
+    }[target]);
+    await listening();
+    await page.getByRole('button',{name:'Fermer la page',exact:true}).click();
+  }
+  const beforeForge = submissions.length;
+  await page.evaluate(() => {
+    sessionStorage.removeItem('fixture-mic-closed');
+    window.addEventListener('beforeunload', () => sessionStorage.setItem('fixture-closed-before-unload',
+      sessionStorage.getItem('fixture-mic-closed') || 'no'), { once: true });
+  });
+  heard = 'Peux-tu ouvrir la Forge 3D?';
+  await Promise.all([page.waitForURL(origin + '/llmx?profile=family'),
+    page.evaluate(() => { void window.say(); })]);
+  await page.getByText('Forge audio was not started', { exact: true }).waitFor();
+  assert.equal(await page.evaluate(() => sessionStorage.getItem('fixture-closed-before-unload')), 'yes', 'voice capture was released before navigation');
+  assert.deepEqual(submissions.slice(beforeForge), [heard], 'Forge uses the same single conversational turn');
+  assert.equal(context.pages().length, 1, 'the Family Forge replaces the active conversation page');
+  const wide = await context.newPage();
+  wide.on('pageerror', error => errors.push(error.message));
+  await wide.setViewportSize({width:2560,height:1080});
+  await wide.goto(origin + '/fixture?avatar=1');
+  await wide.waitForFunction(() => window.fixtureReady && AvatarDock.current?.mode === 'scene');
+  await wide.locator('.avatar-dock-stage').click();
+  await wide.waitForFunction(() => typeof window.say === 'function');
+  await wide.locator('.avatar-dock-stage').click();
+  await wide.waitForFunction(() => document.body.dataset.avatarView === 'menu');
+  const wideInput = wide.locator('#conversationMessage');
+  await wideInput.fill('iss');
+  await wide.locator('#conversationText').getByRole('button',{name:'Send',exact:true}).click();
+  const wideFrame = wide.locator('#conversationVisual iframe');
+  await wideFrame.contentFrame().getByRole('heading',{name:'Fixture scene'}).waitFor();
+  await wide.waitForFunction(() => document.querySelector('.avatar-dock').getBoundingClientRect().width <= 320.5);
+  const [scene, dock] = await Promise.all([wideFrame.boundingBox(), wide.locator('.avatar-dock').boundingBox()]);
+  assert.ok(scene.width >= 2560 * .75, `wide Family menu uses the monitor (got ${scene.width}px)`);
+  assert.ok(scene.x + scene.width < dock.x, 'scene and avatar do not overlap');
+  assert.equal(await wideInput.isVisible(), true, 'wide Family menu retains the reply input');
+  await wide.screenshot({path:path.join(output,'family-wide-iss-menu.png')});
+  await wide.setViewportSize({width:390,height:844});
+  assert.ok(await wide.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'narrow menu does not overflow');
+  assert.ok((await wideFrame.boundingBox()).width <= 390, 'narrow ISS fits the viewport');
+  await wide.getByRole('button',{name:'Fermer la page',exact:true}).click();
+  assert.equal(await wideFrame.count(),0);
+  await wide.locator('.avatar-return-full').click();
+  await wide.waitForFunction(() => document.body.dataset.avatarView === 'plein');
+  assert.equal(await wide.locator('#avatarSceneMessage').isVisible(),true);
+  console.log(JSON.stringify({familyWideIssWidth:scene.width,viewport:2560,dockLeft:dock.x}));
   assert.deepEqual(errors,[]);
-  console.log(JSON.stringify({ok:true,scope:'family',views:['ecosystem','earth','iss'],liveModelCalls:0,errors}));
+  console.log(JSON.stringify({ok:true,scope:'family',views:['ecosystem','earth','iss','math-lab','forge-3d'],liveModelCalls:0,errors}));
 })().catch(error=>{console.error(error.stack);process.exitCode=1;})
 .finally(async()=>{await browser?.close();await new Promise(resolve=>server?server.close(resolve):resolve());});

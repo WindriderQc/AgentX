@@ -34,6 +34,21 @@ router.post('/workload-admissions/:admissionId/yield-point', async (req, res) =>
 });
 
 // Read by work that only starts when the household is quiet.
-router.get('/interactive-priority/status', (_req, res) => res.json({ status: 'success', data: interactivePriority.householdIdle() }));
+router.get('/interactive-priority/status', async (req, res, next) => {
+  const data = interactivePriority.householdIdle();
+  if (req.query.codingIdleMinutes !== undefined) {
+    const minutes = Number(req.query.codingIdleMinutes);
+    if (!Number.isInteger(minutes) || minutes < 0 || minutes > 240 || !/^\d+$/.test(req.query.codingIdleMinutes)) {
+      return res.status(400).json({ status: 'error', message: 'codingIdleMinutes must be an integer from 0 to 240' });
+    }
+    try {
+      data.recentCodingHosts = minutes ? await require('../models/InferenceLog').distinct('host', {
+        runtime: { $in: ['codex', 'claude-code'] }, source: 'core-observed',
+        timestamp: { $gte: new Date(Date.now() - minutes * 60000) }
+      }) : [];
+    } catch (err) { return next(err); }
+  }
+  return res.json({ status: 'success', data });
+});
 
 module.exports = router;

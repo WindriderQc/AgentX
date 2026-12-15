@@ -102,6 +102,7 @@
       if (filters.source) params.push('source=' + encodeURIComponent(filters.source));
       if (filters.tags) params.push('tags=' + encodeURIComponent(filters.tags));
       if (filters.limit) params.push('limit=' + encodeURIComponent(filters.limit));
+      if (filters.cursor) params.push('cursor=' + encodeURIComponent(filters.cursor));
       if (filters.offset) params.push('offset=' + encodeURIComponent(filters.offset));
     }
     var qs = params.length ? '?' + params.join('&') : '';
@@ -217,9 +218,10 @@
    * @param {boolean} [dryRun=false]
    * @param {string} [confirmation] - Exact source-bound phrase for destructive runs.
    */
-  async function runCleanup(source, dryRun, confirmation) {
+  async function runCleanup(source, dryRun, confirmation, previewToken) {
     var body = { source: source, dryRun: dryRun !== undefined ? dryRun : false };
     if (confirmation !== undefined) body.confirmation = confirmation;
+    if (previewToken) body.previewToken = previewToken;
     return apiFetch('/rag/api/rag/cleanup', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

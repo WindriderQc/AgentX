@@ -27,8 +27,12 @@ describe('carry-over chain', () => {
     });
 
     test('the historical chain remains inspectable but cannot bridge the parser correction', () => {
-        expect(carriableVersions('2.21.0')).toEqual(SCORER_CARRY_OVER.map(step => step.from));
-        expect(carriableVersions()).toEqual([]);
+        expect(carriableVersions('2.21.0')).toEqual(['2.18.0', '2.19.0', '2.20.0']);
+        expect(carriableVersions()).toEqual(['2.22.0']);
+        expect(carryGrade({ scorer_version: '2.22.0', prompt_category: 'coding', quality_score: 1,
+            scoring_method: 'decomposed' })).toMatchObject({ carried: false });
+        expect(carryGrade({ scorer_version: '2.22.0', prompt_category: 'reasoning', quality_score: 10,
+            scoring_method: 'deterministic' })).toMatchObject({ carried: true, quality_score: 10 });
         expect(carryOverSteps('2.21.0', SCORER_VERSION)).toBeNull();
         for (const step of SCORER_CARRY_OVER) {
             for (const category of Object.keys(step.categories)) expect(ENHANCED_SCORING_CONFIGS).toHaveProperty(category);

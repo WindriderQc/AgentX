@@ -171,10 +171,16 @@ function attachStreamLifecycle(stream, { abortBridge, release, inferenceAdmissio
     relay.destroy(error);
     settle('abandon', error);
   });
-  stream.once('close', () => {
-    if (!stream.readableEnded && !relay.destroyed) relay.destroy();
-    if (!stream.readableEnded) settle('abandon', new Error('Ollama upstream closed before EOF'));
-  });
+  // A Readable can close without emitting either end or error. A silent
+  // destroy would strand every pipe waiting for the relay's readable EOF.
+  const upstreamClosed = () => {
+    if (stream.readableEnded) return;
+    const error = stream.errored || Object.assign(new Error('Ollama upstream closed before EOF'),
+      { code: 'OLLAMA_STREAM_CLOSED_EARLY' });
+    if (!relay.destroyed) relay.destroy(error);
+    settle('abandon', error);
+  };
+  stream.once('close', upstreamClosed);
   // Transform.flush runs only after the upstream readable reaches EOF. The
   // writable-side finish event is therefore the sole success settlement.
   relay.once('finish', () => {
@@ -200,7 +206,8 @@ function attachStreamLifecycle(stream, { abortBridge, release, inferenceAdmissio
     settle('abandon', error);
   };
   abortBridge.signal.addEventListener('abort', cancel, { once: true });
-  stream.pipe(relay);
+  if (stream.destroyed && !stream.readableEnded) upstreamClosed();
+  else stream.pipe(relay);
   return { stream: relay, completion };
 }
 

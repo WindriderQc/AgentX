@@ -4,6 +4,7 @@
  */
 
 const logger = require('../../../config/logger');
+const { generalPromptFilter } = require('../../../../shared/benchmarkQualification');
 const BenchmarkPrompt = require('../../../models/BenchmarkPrompt');
 const { GENERALIST_CATEGORY_WEIGHTS } = require('../../../config/categories');
 const { ENHANCED_SCORING_CONFIGS } = require('../scoring/scoringConfigs');
@@ -30,7 +31,7 @@ async function getCategoryParitySnapshot({ promptCategories = null } = {}) {
         BenchmarkPrompt?.schema?.path('category')?.enumValues || []
     );
 
-    const activePromptCategoriesRaw = promptCategories || await BenchmarkPrompt.distinct('category');
+    const activePromptCategoriesRaw = promptCategories || await BenchmarkPrompt.distinct('category', generalPromptFilter());
     const activePromptCategories = uniqueNormalizedList(activePromptCategoriesRaw);
 
     const drift = {

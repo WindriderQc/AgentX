@@ -23,6 +23,7 @@
       <p data-family-coverage class="muted" role="status"></p><details class="family-agenda"><summary>Due dates in the next 7 days</summary><p class="muted">Recorded task dates. Upcoming repeats appear after approval.</p><div data-family-agenda class="family-agenda-grid"></div></details>
       <p data-family-result class="muted" role="status" aria-live="polite"></p></section>
       <dialog data-family-edit aria-labelledby="familyEditTitle"><form data-family-edit-form><h2 id="familyEditTitle">Edit the task</h2><p class="muted">Changes apply to this routine and its upcoming repeats.</p>
+      <label><span>Reference photo (family frame ID)</span><input name="referencePhotoId" type="text" maxlength="36" spellcheck="false"></label>
       <label><span>Task</span><input name="title" required maxlength="160"></label><label><span>For</span><select name="profileId" required></select></label><div class="family-edit-grid"><label><span>Date</span><input name="dueAt" type="date"></label><label><span>Frequency</span><select name="cadence">${frequency.options()}</select></label><label><span>Stars</span><select name="stars">${[1,2,3,4,5].map(value => `<option>${value}</option>`).join('')}</select></label>${frequency.fields()}</div><label><span>Optional instructions</span><textarea name="note" rows="3" maxlength="1000"></textarea></label><p data-family-edit-status role="status" aria-live="polite"></p><div class="row wrap"><button type="submit" class="primary">Save</button><button type="button" data-family-edit-close>Close</button></div></form></dialog>`;
     const pick = selector => host.querySelector(selector);
     const dialog = pick('dialog'), form = pick('[data-family-edit-form]');
@@ -75,7 +76,7 @@
         if (!edit) return;
         form.elements.profileId.innerHTML = profiles.map(profile => `<option value="${esc(profile.id)}">${esc(profile.displayName)}</option>`).join('');
         if (!profiles.some(profile => profile.id === edit.profileId)) { toast('The profile is archived. Choose an active profile to edit this task.'); }
-        for (const key of ['title', 'note', 'profileId', 'cadence', 'stars']) form.elements[key].value = edit[key] ?? '';
+        for (const key of ['title', 'note', 'profileId', 'cadence', 'stars', 'referencePhotoId']) form.elements[key].value = edit[key] ?? '';
         form.elements.dueAt.value = edit.dueDay || '';
         frequency.fill(form, edit); syncFrequency();
         pick('[data-family-edit-status]').textContent = ''; dialog.showModal(); return;
@@ -97,6 +98,8 @@
     form.onsubmit = async event => {
       event.preventDefault(); if (!edit || saving) return;
       const values = { ref: edit.id, expectedRevision: edit.revision };
+      const photo = form.elements.referencePhotoId.value.trim();
+      if (photo !== (edit.referencePhotoId || '')) values.referencePhotoId = photo || null;
       for (const key of ['title', 'note', 'profileId', 'cadence']) values[key] = form.elements[key].value;
       values.dueAt = form.elements.dueAt.value || null; values.stars = Number(form.elements.stars.value);
       Object.assign(values, frequency.read(form, values.cadence));

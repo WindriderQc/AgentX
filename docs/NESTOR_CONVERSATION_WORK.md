@@ -12,6 +12,23 @@ Core owns acceptance, complete requests, execution metadata, verified task reads
 structured results and presentation receipts. OpenClaw owns the native agent/tool
 loop. Polling the browser projection never starts inference.
 
+## Returning to a personal conversation
+
+When the browser restores a cached page, Nestor keeps the same conversation
+and refreshes its work feed. A full reload during a saved personal turn
+offers **Check reply** before microphone startup. The tab keeps only the
+session ID, client turn ID and timestamp of the latest unconfirmed submission
+in session storage. The reference expires after 24 hours. Family, ephemeral
+and profile-test conversations do not create one.
+
+Checking reads the exact turn and then its saved conversation. A matching
+terminal result opens with the microphone paused. A pending, missing or
+inconsistent receipt leaves the check available. Checking never resubmits
+the request. A disconnect can still cancel execution. Partial text alone
+cannot establish successful delivery. Starting a new conversation, choosing
+ephemeral mode or dismissing the offer clears the reference. Without browser
+storage, recent conversations remain available through history.
+
 ## Boundary with an unchanged OpenClaw
 
 Durable intake, Main-first dispatch, the busy guardian relay, result recovery,
@@ -144,11 +161,13 @@ or requesting review does not prove that a review occurred or that its result wa
 displayed or spoken. Those observations retain their own receipts.
 
 This native attribution applies to the optional personal OpenClaw Main/guardian
-path, including its retained guardian-first records. Family and Hermes compose
-the same tool-free local conversation continuity capability as described below.
+path, including its retained guardian-first records. Interactive surfaces
+share the local conversation continuity capability described below.
 Family remains excluded from personal work and the owner bus.
 
-### Optional Family and Hermes conversational relay
+<a id="optional-family-and-hermes-conversational-relay"></a>
+
+### Local conversation relay
 
 `HOUSEHOLD_CONVERSATION_RELAY_ENABLED=true` opts these surfaces into the existing
 `runtimeServices.inference.conversation` capability. It also requires the existing
@@ -156,6 +175,24 @@ server-owned `AGENTX_CONVERSATION_CONTINUITY_JSON` policy with a resident guardi
 pin on a different local host. Both settings are absent by default. The relay
 changes no pin, model context, route or installed agent permission. This mode is
 independent of the optional second-brain/reviewer scheduling preferences.
+
+The personal and family engines are independent choices at session creation.
+Direct AgentX personal text and voice use their respective configured tasks.
+After a verified pre-dispatch refusal the local backup can answer with recent
+dialogue and the current question, without action tools. Explicit model
+selections, attachments and ephemeral sessions keep their own path.
+On the optional compact voice path the primary alone chooses whether to
+speak or consult. The guardian receives a plain dialogue without that
+decision schema. An unverified decision never starts a second inference.
+OpenCode retains its native journal and model binding. External engines can
+select the same [gateway contract](../core/integrations/runtime-bridges/README.md#interactive-clients)
+on interactive turns independently of the Household switch.
+
+An adapter offering a separate reply during an existing job must observe
+the original running job. Core rechecks the native authority, session key,
+run and turn before dispatch and any permitted guardian read. A changed or
+missing observation stops the relay. Only the original engine can settle
+its job. Hermes implements this observation for detached personal work.
 
 Family first tries its exact configured voice/text task route and pinned context.
 It does not require the personal `daily_operator` route to exist.
@@ -171,7 +208,7 @@ instructions and bounded recent text dialogue, with the complete current human
 message. Its instructions reuse the complete canonical family/mode policy and
 the read-only reply format, without the principal's tool, navigation or image
 action contracts. These extra contracts cannot consume the relay's existing
-input budget. It receives no selected private memory, tools or owner bus. Deterministic
+input budget. It receives no selected private memory, action tools or owner bus. Deterministic
 child safety runs before this path. The next turn tries the unchanged main route.
 
 Hermes initially owns its ordinary native run and tools. Speaking again can detach
@@ -229,8 +266,16 @@ comma-separated; any unknown name disables the offered relay toolset. This
 setting changes neither native agent grants nor the owner bus. The dedicated
 OpenClaw guardian retains its existing tool-deny fences.
 
-The Family/Core and personal Hermes local relay can use only these bounded
-reads. ISS reuses Core's pass computation and server location, with no model
+Family speaks a handoff announcement once when it enters a verified relay
+episode. The next completed Main reply ends that episode. The legacy greeting
+does not prepend another introduction on Family.
+
+The Family/Core and personal Hermes local relay can use these bounded reads.
+Family also inherits public Web search from its existing Family tool catalogue
+when installed, without a second relay opt-in. The model chooses when it needs
+it. The relay permits at most one distinct query per turn, bounds the wait, and
+never offers the owner tool catalogue. Personal Hermes does not inherit Family
+Web search. ISS reuses Core's pass computation and server location, with no model
 coordinates, observer labels or coordinate-bearing viewer URL. Weather reuses
 the family projection and preserves observation/retrieval age separately. Math
 reuses Core's counting (1–100) and non-negative addition (sum 1–20); it evaluates
@@ -366,7 +411,7 @@ is unchanged: model text, declared callers and client approval booleans grant
 no native consent. These receipts control only unadmitted conversation work;
 they cannot amend an admitted request, stop or relaunch a native attempt, or
 perform a business mutation. Native approvals, versioned clarification replies
-and intent amendments remain separate contracts tracked in #664.
+and intent amendments remain separate contracts.
 
 ## Contract
 
@@ -444,7 +489,7 @@ turns, guardian replies and pending or received work during execution. This rout
 cannot select another conversation or run, acquire the legacy worker's task or
 publication permissions, or survive conversation erasure. Context is reference
 data, not an extra request or authorization. This does not implement the separate
-intent-amendment or native-approval bridge tracked in #664.
+intent-amendment or native-approval bridge.
 The complete-context and capacity guarantees below apply to native Main and
 legacy workers alike, preserving each mode's execution permissions.
 
@@ -770,4 +815,3 @@ CPU tests use disposable Mongo, native tool/lifecycle fixtures and process
 interruption. Browser checks distinguish canonical HTTP/DOM playback receipts,
 native model execution and physical-device acceptance. None substitutes for the
 others. Keep runtime manifests, receipts and private content outside public Git.
-Track capability expansion and acceptance in [issue #664](https://github.com/WindriderQc/AgentX/issues/664).

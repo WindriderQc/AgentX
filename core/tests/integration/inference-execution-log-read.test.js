@@ -4,6 +4,7 @@ const express = require('express');
 const request = require('supertest');
 const InferenceLog = require('../../models/InferenceLog');
 const { recordInference } = require('../../src/services/routing/inferenceTelemetry');
+const { telemetryEntry } = require('../../src/services/routing/trustedRuntimeTelemetry');
 const router = require('../../routes/analytics-inference');
 const nerveCenter = require('../../routes/nerve-center');
 
@@ -34,6 +35,30 @@ describe('execution evidence in canonical inference log reads', () => {
     try { await recordInference(entry); }
     finally { process.env.NODE_ENV = originalEnv; }
   }
+
+  test.each([
+    { state: 'primary', reason: null, limited: false, contextReduced: false },
+    { state: 'backup', reason: 'primary_busy', limited: true, contextReduced: true },
+  ])('retains bounded $state continuity on disk and in all three log views', async continuity => {
+    const entry = telemetryEntry(
+      { mode: 'chat', callerDetail: 'openclaw-runtime-bridge' },
+      { model: base.model, hostUrl: base.host, consumerContract: 'openclaw-runtime-v1',
+        conversationContinuity: { ...continuity, detail: 'PRIVATE_CONTENT',
+          relayFor: { sessionKey: 'PRIVATE_CONTENT' } },
+        routing: { degraded: continuity.limited, reason: continuity.reason } },
+      Date.now(), 'success'
+    );
+    await write(entry);
+    const stored = await InferenceLog.findOne({}).lean();
+    expect(stored.routingTrace.continuity).toEqual(continuity);
+    expect(JSON.stringify(stored)).not.toContain('PRIVATE_CONTENT');
+    for (const items of await readLogViews()) {
+      expect(items).toHaveLength(1);
+      expect(items[0]).toMatchObject({ consumerContract: 'openclaw-runtime-v1',
+        status: 'success', fallbackUsed: continuity.limited });
+      expect(items[0].routingTrace.continuity).toEqual(continuity);
+    }
+  });
 
   test('preserves native source, mode and receipt hash for successes and errors without changing rows', async () => {
     const expected = [];

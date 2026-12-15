@@ -56,3 +56,28 @@ test('an unrelated request that names the Web stays on its original conversation
   assert.equal(h.sent.length, 1);
   assert.deepEqual(queries, []);
 });
+
+test('a missing private subject and an ephemeral photo turn never go to inference or the Web', async () => {
+  const { h, queries } = fixture();
+  assert.match((await h.turn('Retrouve une photo dans nos photos.', 'text')).reply.text, /dans nos photos/);
+  h.session.ephemeral = true;
+  assert.match((await h.turn('Montre-moi nos photos de triangle.', 'voice')).reply.text, /pas accessible/);
+  assert.deepEqual(h.sent, []);
+  assert.deepEqual(queries, []);
+});
+
+test('a receipt expires and cannot be claimed by an unverified or unlocked device', () => {
+  const { createFamilyFrameReceipts } = require('../family-frame-receipts');
+  let now = 0;
+  const receipts = createFamilyFrameReceipts({ now: () => now });
+  const pin = { tokenHash: 'fixture-device' };
+  const grantKey = 'b'.repeat(64);
+  assert.equal(receipts.issue(pin, 'session', 'asset'), null);
+  const receipt = receipts.issue(pin, 'session', 'asset', grantKey).split('/').at(-2);
+  for (const device of [null, { ...pin, unverified: true }, { ...pin, unlockedUntil: new Date() }]) {
+    assert.equal(receipts.claim(device, receipt), null);
+  }
+  assert.deepEqual(receipts.claim(pin, receipt), { sessionId: 'session', assetId: 'asset', grantKey });
+  now += 120000;
+  assert.equal(receipts.claim(pin, receipt), null);
+});

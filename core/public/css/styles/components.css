@@ -1,14 +1,17 @@
 :root {
-  --bg: #0c0f1a;
-  --panel: rgba(18, 23, 38, 0.78);
-  --panel-border: rgba(255, 255, 255, 0.06);
-  --border: rgba(255, 255, 255, 0.06);
-  --text: #e8edf5;
-  --text-bright: #fff;
-  --muted: #93a0b5;
+  --bg: #10120c;
+  --bg-glow-left: rgba(126, 160, 98, 0.17);   /* moss */
+  --bg-glow-right: rgba(198, 160, 108, 0.16); /* sand */
+  --bg-grid-line: rgba(236, 224, 198, 0.028);
+  --panel: rgba(27, 28, 20, 0.8);
+  --panel-border: rgba(236, 224, 198, 0.08);
+  --border: rgba(236, 224, 198, 0.08);
+  --text: #efeadd;
+  --text-bright: #fffdf6;
+  --muted: #a9a38f;
   --accent: #7cf0ff;
   --primary: #7cf0ff;  /* Alias for accent */
-  --accent-2: #eeb0ff;
+  --accent-2: #e3c99a;
   --accent-dark: #0b6470;
   --success: #4ade80;
   --success-rgb: 74, 222, 128;
@@ -17,9 +20,9 @@
   --danger: #f87171;
   --shadow: 0 20px 70px rgba(0, 0, 0, 0.35);
   --radius: 16px;
-  --panel-bg: rgba(18, 23, 38, 0.95);
-  --chat-bg: rgba(13, 17, 23, 0.95);
-  --surface-2: rgba(255, 255, 255, 0.08);
+  --panel-bg: rgba(27, 28, 20, 0.95);
+  --chat-bg: rgba(19, 20, 14, 0.95);
+  --surface-2: rgba(236, 224, 198, 0.08);
 }
 
 * {
@@ -34,8 +37,8 @@ button.small, .btn.small { padding: 6px 12px; font-size: 12px; }
 body {
   margin: 0;
   font-family: "Space Grotesk", system-ui, sans-serif;
-  background: radial-gradient(120% 120% at 20% 10%, rgba(124, 240, 255, 0.12), transparent),
-    radial-gradient(100% 120% at 80% 0%, rgba(238, 176, 255, 0.15), transparent),
+  background: radial-gradient(120% 120% at 20% 10%, var(--bg-glow-left), transparent),
+    radial-gradient(100% 120% at 80% 0%, var(--bg-glow-right), transparent),
     var(--bg);
   color: var(--text);
   min-height: 100vh;
@@ -46,8 +49,8 @@ body {
 .bg-grid {
   position: fixed;
   inset: 0;
-  background-image: linear-gradient(rgba(255, 255, 255, 0.02) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.02) 1px, transparent 1px);
+  background-image: linear-gradient(var(--bg-grid-line) 1px, transparent 1px),
+    linear-gradient(90deg, var(--bg-grid-line) 1px, transparent 1px);
   background-size: 24px 24px;
   mask-image: linear-gradient(180deg, transparent 0%, black 8%, black 90%, transparent 100%);
   pointer-events: none;
@@ -102,7 +105,7 @@ body {
 
 .sidebar {
   width: 280px;
-  background: rgba(13, 17, 23, 0.95);
+  background: rgba(19, 20, 14, 0.95);
   backdrop-filter: blur(10px);
   border-right: 1px solid var(--panel-border);
   display: flex;
@@ -367,7 +370,7 @@ body {
 
 .pill {
   border: 1px solid var(--panel-border);
-  background: linear-gradient(140deg, rgba(124, 240, 255, 0.07), rgba(238, 176, 255, 0.07));
+  background: linear-gradient(140deg, rgba(124, 240, 255, 0.07), rgba(227, 201, 154, 0.07));
   padding: 12px 14px;
   border-radius: 12px;
   text-align: right;
@@ -634,7 +637,7 @@ body {
 
 .bubble.user {
   margin-left: auto;
-  background: linear-gradient(135deg, rgba(124, 240, 255, 0.2), rgba(238, 176, 255, 0.2));
+  background: linear-gradient(135deg, rgba(124, 240, 255, 0.2), rgba(227, 201, 154, 0.2));
   border: 1px solid rgba(124, 240, 255, 0.3);
 }
 
@@ -764,7 +767,7 @@ body {
 .panel-head .pill {
   font-size: 10px;
   padding: 3px 8px;
-  background: rgba(12, 15, 26, 0.6);
+  background: rgba(20, 21, 15, 0.6);
   border: 1px solid rgba(124, 240, 255, 0.2);
   display: inline-flex;
   align-items: center;
@@ -877,7 +880,7 @@ select {
 
 /* Style select dropdown options */
 select option {
-  background: rgba(18, 23, 38, 0.95);
+  background: rgba(27, 28, 20, 0.95);
   color: var(--text);
   padding: 10px;
 }
@@ -964,7 +967,7 @@ button:active {
 
 .primary {
   background: linear-gradient(135deg, var(--accent), var(--accent-2));
-  color: #0f172a;
+  color: #1e2015;
   box-shadow: 0 10px 30px rgba(124, 240, 255, 0.35);
 }
 

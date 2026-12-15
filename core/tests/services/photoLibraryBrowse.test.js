@@ -60,6 +60,69 @@ test('suggestions exclude documents, cover art, privacy flags, poor quality and 
   expect((await browse({filter:'frame'})).results[0].sha256).toBe(sha(87));
   expect(await Cards.find({}).sort({_id:1}).lean()).toEqual(before);
 });
+test('music artwork is filtered without hiding family concert photos or changing manual picks', async () => {
+  const rows = Array.from({length: 8}, (_, i) => fixture(91 + i));
+  const set = (i, description, tags) => Object.assign(rows[i].analysis.card.proposal, { description, tags });
+  set(0, 'Affiche graphique sur fond rouge. Un titre et des lettrages dorés.', ['affiche', 'rock']);
+  set(1, 'Image numérique à fond noir avec des étoiles.', ['artwork album', 'typographie']);
+  set(2, 'Photo de famille à un concert rock devant une affiche graphique.', ['musique', 'portrait']);
+  set(3, 'Image carrée présentant un design graphique avec un titre sur fond noir.', ['style punk']);
+  set(4, 'Affiche graphique dans les tons bleus.', ['illustration']);
+  set(5, 'Affiche promotionnelle sur fond blanc.', ['hip-hop']);
+  rows[5].frame = {revision: 1, selected: true};
+  set(6, 'Illustration numérique de style fantasy avec un titre.', ['Couverture']);
+  set(7, 'Illustration de style moderne photographiée dans un musée.', ['couverture']);
+  rows[6].metadata.exif = {exifImageWidth: 640, exifImageHeight: 640};
+  rows[7].metadata.exif = {exifImageWidth: 640, exifImageHeight: 640, make: 'Synthetic Camera'};
+  await Cards.create(rows);
+  expect((await browse({filter: 'suggested'})).results.map(row => row.sha256)).toEqual([sha(93), sha(95), sha(98)]);
+  expect((await browse({filter: 'all'})).total).toBe(8);
+  expect((await browse({filter: 'frame'})).results.map(row => row.sha256)).toEqual([sha(96)]);
+});
+test('source exclusions hide imports from all browsing while preserving an explicit frame choice', async () => {
+  const kept = fixture(91), hidden = fixture(92), selected = fixture(93, { frame: { revision: 1, selected: true } });
+  await Cards.create([kept, hidden, selected]);
+  browse = createPhotoLibraryBrowse({ config: () => config, control, excludedContent: () => [sha(92), sha(93)] });
+  for (const filter of ['all', 'suggested', 'review']) {
+    const result = await browse({ filter });
+    expect(result.results.map(row => row.sha256)).toEqual([sha(91)]);
+    expect(result.summary).toMatchObject({total:1, suggested:1, frame:1, review:1});
+  }
+  expect((await browse({ filter: 'frame' })).results.map(row => row.sha256)).toEqual([sha(93)]);
+  expect(await Cards.countDocuments({})).toBe(3);
+});
+test('a verified folder can be previewed, hidden and restored without changing the frame', async () => {
+  const { hash } = require('../../src/services/photos/phoneLibrary');
+  const { createPhotoFolderVisibility } = require('../../src/services/photos/photoFolderVisibility');
+  const path = 'Private/Example album';
+  const group = hash(path), one = fixture(91), two = fixture(92);
+  one.projection.relativePath = one.projection.runId + '/' + group + '/one.jpg';
+  two.projection.relativePath = two.projection.runId + '/' + group + '/two.jpg';
+  two.frame = {revision: 1, selected: true};
+  await Cards.create([one, two, fixture(93)]);
+  const collection = Cards.db.collection('photo_gallery_folder_visibility');
+  await collection.deleteMany({});
+  const bridge = { call: jest.fn(async () => ({source:{relativePath:path+'/one.jpg'},backup:{sha256:sha(91)}})) };
+  const folders = createPhotoFolderVisibility({ cards:Cards, bridge, config:()=>config, exclusions:()=>[] });
+  browse = createPhotoLibraryBrowse({ config:()=>config, control, hiddenGroups:folders.groups });
+  const plan = await folders.preview({sha256:sha(91)});
+  expect(plan).toEqual({group,label:path,count:2,frameCount:1});
+  await expect(folders.hide({sha256:sha(91),expected:{...plan,count:1}})).rejects.toMatchObject({code:'FOLDER_CONFIRMATION_CHANGED'});
+  await folders.hide({sha256:sha(91),expected:plan});
+  await folders.hide({sha256:sha(91),expected:plan});
+  expect(await folders.list()).toEqual([{group,label:path}]);
+  for (const filter of ['all','suggested','review']) {
+    const view = await browse({filter});
+    expect(view.results.map(row=>row.sha256)).toEqual([sha(93)]);
+    expect(view.summary).toMatchObject({total:1,frame:1});
+  }
+  expect((await browse({filter:'frame'})).results[0].sha256).toBe(sha(92));
+  await folders.restore({group});
+  expect((await browse({})).total).toBe(3);
+  expect(await Cards.countDocuments({})).toBe(3);
+  bridge.call.mockResolvedValueOnce({source:{relativePath:'Wrong/one.jpg'},backup:{sha256:sha(91)}});
+  await expect(folders.preview({sha256:sha(91)})).rejects.toMatchObject({code:'INVALID_FOLDER_SOURCE'});
+});
 test('visual groups span pages and filters; every photo remains accessible and stale identities never group', async () => {
   await Cards.create([fixture(81),fixture(82),fixture(83),fixture(84)]);
   const cards=await Cards.find({}).sort({_id:1}).lean();
@@ -135,4 +198,35 @@ test('owner POST exposes global browsing, keeps GET configuration-only, and pres
     expect(allowedForFamilyDevice({ path: route, method: 'GET' })).toBe(false);
     if (!route.startsWith('/assets/')) expect(demoSurfaceDisabled(route, 'demo')).toBe(true);
   }
+});
+
+test('Media image inventory uses the index independently from photo counts and analysis', async () => {
+  const { readPhotoMediaInventory } = require('../../src/services/photos/photoMediaInventory');
+  const read = jest.fn(async () => ({response:{ok:true},body:{data:{pagination:{total:23},files:[{path:'private'}]}}}));
+  expect(await readPhotoMediaInventory('/mnt/media/example',read)).toEqual({state:'indexed',total:23});
+  const [route, opts] = read.mock.calls[0];
+  expect(route).toBe('/api/v1/storage/files/browse');
+  expect(Object.fromEntries(new URLSearchParams(opts.query))).toMatchObject({root:'/mnt/media/example',limit:'1'});
+  read.mockRejectedValueOnce(new Error('not connected'));
+  expect(await readPhotoMediaInventory('/mnt/media/example',read)).toEqual({state:'unavailable'});
+  expect(await readPhotoMediaInventory('/mnt/media/../example',read)).toEqual({state:'unconfigured'});
+  expect(read).toHaveBeenCalledTimes(2);
+});
+
+test('relaxed index is opt-in, never changes counts, and falls back on an existing strict index',async()=>{
+  const rows=[fixture(81),fixture(82),fixture(83,{frame:{selected:true,revision:1}})];
+  await Cards.create(rows);
+  const entry=(row,relaxedGroupId)=>({sha256:row._id,assetId:row.assetId,groupId:row._id,relaxedGroupId});
+  await Similarity.create({_id:config.libraryId,version:1,observedAt:new Date(),entries:rows.map(row=>entry(row))});
+  const fallback=await browse({filter:'all',similarity:'relaxed'});
+  expect(fallback.total).toBe(3);
+  expect(fallback.similarity).toMatchObject({relaxedAvailable:false,relaxed:false});
+  await Similarity.updateOne({_id:config.libraryId},{$set:{version:2,entries:[entry(rows[0],sha(81)),entry(rows[1],sha(81)),entry(rows[2],sha(83))]}});
+  const strict=await browse({filter:'all',similarity:'grouped'});
+  const relaxed=await browse({filter:'all',similarity:'relaxed'});
+  expect(strict.total).toBe(3);
+  expect(relaxed.total).toBe(2);
+  expect(relaxed.summary).toEqual(strict.summary);
+  expect(relaxed.summary.frame).toBe(1);
+  expect((await browse({filter:'all',similarity:'relaxed',group:sha(81)})).results.map(row=>row.sha256)).toEqual([sha(81),sha(82)]);
 });

@@ -67,6 +67,50 @@ describe('IoT store (integration, real Mongo)', () => {
     iot._reset();
   });
 
+  test.each(['before', 'partial', 'lost reply'])('counts every contribution once after a bulk failure (%s)', async failure => {
+    const start = Math.floor((Date.now() - 3 * HOUR) / HOUR) * HOUR;
+    let at = start;
+    const consumer = iot.createIot({ now: () => new Date(at) });
+    const sizes = [];
+    const failing = {
+      collection(name) {
+        const c = db.collection(name);
+        if (name === store.MINUTES) {
+          const write = c.bulkWrite.bind(c);
+          c.bulkWrite = async (ops, options) => {
+            sizes.push(ops.length);
+            if (sizes.length === 2) {
+              if (failure === 'partial') await write(ops.slice(0, 1), options);
+              if (failure === 'lost reply') await write(ops, options);
+              throw new Error('interrupted bulk');
+            }
+            return write(ops, options);
+          };
+        }
+        return c;
+      }
+    };
+    await consumer.ready(failing);
+    const count = failure === 'partial' ? 502 : 501;
+    for (let i = 0; i < count; i++) {
+      expect(consumer.handleMessage('sensors/dev' + Math.floor(i / 20) + '/m' + i % 20, String(i))).toBe('');
+    }
+    at += 90000;
+    await consumer.tick();
+    expect((await consumer.status(failing)).buckets).toMatchObject({ written: 500, pendingRetry: count - 500 });
+    await store.runRollup(db, new Date(start + 2 * HOUR));
+    await consumer.tick();
+    await consumer.tick();
+    await store.runRollup(db, new Date(start + 2 * HOUR));
+    expect(sizes).toEqual([500, count - 500, count - 500]);
+    for (const documents of [await minutes(), await hours()]) {
+      expect(documents.length).toBe(count);
+      expect(documents.reduce((n, b) => n + b.count, 0)).toBe(count);
+      expect(documents.reduce((n, b) => n + b.mean, 0)).toBe(count * (count - 1) / 2);
+    }
+    expect((await consumer.status(failing)).buckets).toMatchObject({ written: count, pendingRetry: 0 });
+  });
+
   describe('indexes and retention', () => {
     test('minute buckets expire after 90 days and are unique per device, measure and minute; hour buckets never expire', async () => {
       const minuteIndexes = await db.collection(store.MINUTES).indexes();
@@ -559,6 +603,7 @@ describe('IoT store (integration, real Mongo)', () => {
       await service.tick();
       expect(strip(await minutes())).toEqual([{
         device: DEVICE, measure: 'temperature', ts: new Date(T), count: 12, min: 20, max: 21, mean: 20.5, median: 20.5,
+        contributions: [expect.stringMatching(/^[a-f0-9-]{36}$/)],
         first: new Date(T), last: new Date(T + 55_000), parts: 1
       }]);
       const stored = await db.collection('iot_devices').findOne({ _id: DEVICE });

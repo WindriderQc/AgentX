@@ -24,6 +24,7 @@
     "core-brief.js",
     "conversation-work.js",
     "guardian-work.js",
+    "finance-handoff.js",
     "native-read-budget.js",
     "photos.js",
     "presentation.js",

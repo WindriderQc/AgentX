@@ -49,34 +49,47 @@ const keyOf = (bucket) => ({ device: bucket.device, measure: bucket.measure, ts:
 function mergeUpdate(bucket) {
   const prior = { $ifNull: ['$count', 0] };
   const total = { $add: [prior, bucket.count] };
-  return [{
-    $set: {
-      count: total,
-      min: { $min: ['$min', bucket.min] },
-      max: { $max: ['$max', bucket.max] },
-      mean: {
-        $round: [{ $divide: [{ $add: [{ $multiply: [{ $ifNull: ['$mean', 0] }, prior] }, bucket.mean * bucket.count] }, total] }, 6]
-      },
-      median: { $cond: [{ $gt: [prior, bucket.count] }, '$median', bucket.median] },
-      first: { $min: ['$first', bucket.first] },
-      last: { $max: ['$last', bucket.last] },
-      parts: { $add: [{ $ifNull: ['$parts', 0] }, 1] }
-    }
-  }];
+  const fields = {
+    count: total,
+    min: { $min: ['$min', bucket.min] },
+    max: { $max: ['$max', bucket.max] },
+    mean: {
+      $round: [{ $divide: [{ $add: [{ $multiply: [{ $ifNull: ['$mean', 0] }, prior] }, bucket.mean * bucket.count] }, total] }, 6]
+    },
+    median: { $cond: [{ $gt: [prior, bucket.count] }, '$median', bucket.median] },
+    first: { $min: ['$first', bucket.first] },
+    last: { $max: ['$last', bucket.last] },
+    parts: { $add: [{ $ifNull: ['$parts', 0] }, 1] }
+  };
+  if (!bucket.contributionId) return [{ $set: fields }];
+
+  // A bulk operation may commit only some rows or lose its acknowledgement.
+  // Persist the receipt and the arithmetic atomically. Receipts expire with
+  // the minute and stay out of rollups.
+  const receipts = { $ifNull: ['$contributions', []] };
+  fields.contributions = { $concatArrays: [receipts, [bucket.contributionId]] };
+  return [{ $replaceWith: { $cond: [
+    { $in: [bucket.contributionId, receipts] },
+    '$$ROOT',
+    { $mergeObjects: ['$$ROOT', fields] }
+  ] } }];
 }
 
-async function inBatches(collection, operations) {
+async function inBatches(collection, operations, acknowledged) {
   for (let index = 0; index < operations.length; index += WRITE_BATCH) {
-    await collection.bulkWrite(operations.slice(index, index + WRITE_BATCH), { ordered: false });
+    const batch = operations.slice(index, index + WRITE_BATCH);
+    const result = await collection.bulkWrite(batch, { ordered: false });
+    if (result?.acknowledged === false) throw new Error('Unacknowledged bucket write');
+    if (acknowledged) await acknowledged(batch.length);
   }
   return operations.length;
 }
 
 /** Write closed minute buckets, merging into a minute that already has a document. */
-function writeMinuteBuckets(db, buckets) {
+function writeMinuteBuckets(db, buckets, acknowledged) {
   return inBatches(db.collection(MINUTES), buckets.map((bucket) => ({
     updateOne: { filter: keyOf(bucket), update: mergeUpdate(bucket), upsert: true }
-  })));
+  })), acknowledged);
 }
 
 /** Insert minute buckets only where the minute has none (backfill): returns how many were new. */

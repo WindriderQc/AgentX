@@ -40,3 +40,17 @@ test('only active authenticated native foreground delegation receives a source-f
   turns.clear();
   assert.equal((await post()).status,409);
 });
+
+test('a resumed requester needs native lineage and the same still-active foreground entry', async () => {
+  const id = randomUUID(), sessionKey = 'agent:main:household:direct:' + id;
+  const entry = { foregroundRunId: 'resp_' + randomUUID(), abort: new AbortController() };
+  const turns = new Map([[id, entry]]);
+  const context = { agentId: 'main', sessionKey, runId: 'announce:requester-settle:main:' + sessionKey + ':' + randomUUID() + ':yield-1' };
+  const verify = data => isForegroundRun(turns, context, async request => ({ ...request, verified: true, ...data }));
+  assert.equal(await verify({}), true);
+  assert.equal(await verify({ runId: 'resp_' + randomUUID() }), false);
+  assert.equal(await verify({ verified: false }), false);
+  assert.equal(await isForegroundRun(turns, context, async request => {
+    turns.set(id, { ...entry }); return { ...request, verified: true };
+  }), false);
+});

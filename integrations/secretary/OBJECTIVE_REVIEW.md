@@ -97,6 +97,14 @@ Context observations and date observations retain their own excerpt-local
 qualifications. Generation and local validation use these same alternatives,
 without silently dropping a misplaced reference or repairing model output.
 
+New v17 objective identities record the primary mail body anchor policy.
+An exact quoted reply introduction at the start of its attributed segment
+cannot anchor a fact. The authored reply and its dated wording remain eligible.
+Earlier objectives retain the schema selected by their own manifest.
+For a certainly received rejection, the worker rechecks the selected primary
+metadata and peer context against the frozen attribution evidence before
+recording or recovering that gap.
+
 For selected mail input, `quotedSourceRepeatCatalog` identifies quoted excerpts
 whose literal text is already in an earlier member's authored passage in the
 frozen ordered group, with known chronology flags. The existing quote engine

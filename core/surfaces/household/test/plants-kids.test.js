@@ -46,3 +46,12 @@ test('the gallery shows each mood and marks the plants waiting on this child', (
   assert.match(html, /class="jungle-tile mood-thirsty mine"/); assert.match(html, /class="jungle-tile mood-happy"/);
   assert.match(html, /🌿/); assert.match(jungle.galleryHtml([], 'leo', esc), /No plant yet/);
 });
+
+test('a card without a photo shows the parent’s illustration, marked as a drawing; a photo always wins (#1707)', () => {
+  const drawn = { id: 'p9', nickname: 'Fougère', mood: 'happy', needs: {}, photos: [], care: [], illustration: { url: '/api/family/plants/p9/illustration' } };
+  const html = jungle.galleryHtml([drawn], 'leo', esc);
+  assert.match(html, /src="\/api\/family\/plants\/p9\/illustration"/); assert.match(html, /Drawing<\/small>/);
+  const withPhoto = { ...drawn, photos: [{ id: 'x', url: '/api/family/plants/p9/photos/x' }] };
+  assert.doesNotMatch(jungle.cardHtml(withPhoto, 'leo', esc), /illustration|Drawing/);
+  assert.match(jungle.galleryHtml([{ ...drawn, illustration: null }], 'leo', esc), /jungle-no-photo/);
+});

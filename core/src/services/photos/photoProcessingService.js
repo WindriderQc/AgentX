@@ -10,14 +10,18 @@ const { createImmichClient } = require('./immichClient');
 const { createPhotoProcessingImmich } = require('./photoProcessingImmich');
 const { createPhotoProcessingReview } = require('./photoProcessingReview');
 const control = require('./photoProcessingControl');
+const { createPhotoSameScene } = require('./photoSameScene');
 function createPhotoProcessingService(deps = {}) {
   const config = deps.config || loadProcessingConfig, bridge = deps.bridge || createPhotoProcessingBridge({ config });
   const client = deps.client || createImmichClient(), cards = deps.cards || Cards, batches = deps.batches || Batches;
   const immich = deps.immich || createPhotoProcessingImmich({ client, config, bridge });
   const decisions = createPhotoProcessingReview({ client, bridge, immich, config, cards,
     frameConfig: deps.frameConfig || require('./photoFrameService').loadFrameConfig, decisions: deps.decisions });
+  const folders = require('./photoFolderVisibility').createPhotoFolderVisibility({cards, bridge, config});
   const library = require('./photoLibraryBrowse').createPhotoLibraryBrowse({ config,
-    control: deps.control || control, cards, decisions: deps.decisions || Decisions });
+    control: deps.control || control, cards, decisions: deps.decisions || Decisions, hiddenGroups: folders.groups });
+  const mediaPreview = require('./photoMediaPreview').createPhotoMediaPreview({ config, cards, folders });
+  const mediaBrowse = require('./photoMediaBrowse').createPhotoMediaBrowse({ config, cards, folders, read:deps.fetchData, previewLink:mediaPreview.link });
   function status() {
     const fixed = config();
     return { configured: Boolean(fixed), frameEnabled: Boolean(fixed?.frameAlbumId), batchLimit: 24 };
@@ -41,10 +45,11 @@ function createPhotoProcessingService(deps = {}) {
     return { results, control: await (deps.control || control).status(), jobs: jobs.map(row => ({ operationId: row._id, state: row.state, queueId: row.queueId,
       progress: row.progress, error: row.error })), ...status() };
   }
-  return { status, page, library, review: decisions.review, frame: decisions.frame,
+  return { status, page, library, mediaBrowse, mediaPreview:mediaPreview.read, mediaInventory: () => require('./photoMediaInventory').readPhotoMediaInventory(config()?.imageIndexRoot, deps.fetchData), folderPreview: folders.preview, folderHide: folders.hide, folderRestore: folders.restore, folders: folders.list, review: decisions.review, frame: decisions.frame,
     control: () => control.status(), pause: (input, principal) => control.pause(input, principal),
     resume: (input, principal) => control.resume(input, principal),
     enqueueRun: input => require('./photoProcessingRuns').enrollRun(input, deps),
-    enqueue: input => (deps.queue || require('./photoProcessingQueue')).enqueue(input, deps) };
+    enqueue: input => (deps.queue || require('./photoProcessingQueue')).enqueue(input, deps),
+    scene: createPhotoSameScene({ config, cards, client, folders, decisions:deps.decisions || Decisions }) };
 }
 module.exports = { createPhotoProcessingService };

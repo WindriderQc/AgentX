@@ -165,8 +165,10 @@ export function toGeneralistBoardEntry(entry, scoreAxis = 'composite') {
         providerCostNanodollars: entry.providerCostNanodollars || 0,
         qualityCohortFingerprint: entry.qualityCohortFingerprint || null,
         promptCoverage:  entry.promptCoverage || null,
+        catalogProgress: entry.catalogProgress || null,
         stalePrompts:    entry.stalePrompts || [],
         performance: perf,
+        voice: entry.voice || null,
         thinking: perf?.thinking || null,
         attempts: entry.attempts || null
     };

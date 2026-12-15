@@ -7,6 +7,10 @@ const IngestJobSchema = new mongoose.Schema(
     documentId: { type: String },
     status: { type: String, enum: ['success', 'failed', 'partial'], required: true },
     chunksCreated: { type: Number, default: 0 },
+    documentsChanged: Number,
+    documentsUnchanged: Number,
+    documentsFailed: Number,
+    documentsNotAttempted: Number,
     embeddingTimeMs: { type: Number },
     totalTimeMs: { type: Number },
     error: { type: String },
@@ -14,7 +18,7 @@ const IngestJobSchema = new mongoose.Schema(
     textLength: { type: Number, default: 0 },
     createdAt: { type: Date, default: Date.now }
   },
-  { timestamps: false }
+  { timestamps: false, bufferCommands: false }
 );
 
 IngestJobSchema.index({ createdAt: -1 });

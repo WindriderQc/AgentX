@@ -73,7 +73,14 @@ read-only call in that client. Do not restart a shared session for discovery.
   changes. A default zero reservation does not measure zero use. The Nerve
   Center host-preference read exposes the same metadata, with current runtime
   evidence under `live`; its legacy top-level status/models remain persisted.
-- Which model and host serve each task type: `GET /api/router/config`.
+- For the effective configured route of one task, discover the owner tool
+  `task_route` and call it with e.g. `{"taskType":"ops_watch"}`. Cite
+  `checkedAt`, `route.host`, the host name and its registered `residency`.
+  For a role route, report the role and group; the execution host is chosen at
+  dispatch. A missing host or residency is unknown. This reads configuration;
+  model residency in memory and an actual execution require separate evidence.
+  An authorized operator can also read `taskModels` in `GET /api/router/config`.
+  Honor a refused or missing grant in Famille.
 - Usage: `GET /api/analytics/inference/summary?window=7d|30d`,
   `/api/analytics/usage`, `/api/analytics/costs`. Counts include trials and
   Benchmark batches. Quote the exact window, `observedAt`, scope and

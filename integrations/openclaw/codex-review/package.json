@@ -1,0 +1,9 @@
+{
+  "name": "@agentx/openclaw-codex-review",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Agent-scoped tool for admitted public pull request reviews in Codex.",
+  "peerDependencies": { "openclaw": ">=2026.9.4" },
+  "peerDependenciesMeta": { "openclaw": { "optional": true } },
+  "openclaw": { "extensions": ["./index.js"], "compat": { "pluginApi": ">=2026.9.4" } }
+}

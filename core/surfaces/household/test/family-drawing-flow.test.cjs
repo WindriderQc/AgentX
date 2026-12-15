@@ -22,16 +22,16 @@ const pngSha = createHash('sha256').update(png).digest('hex');
 const opId = '12345678-1234-4123-8123-123456789abc';
 const id = number => 'c2345678-1234-4123-8123-' + String(number).padStart(12, '0');
 
-function fixture({ releaseAfter = 1246, grace = 1500, recovery = 'primary', refusal = 'active', acceptError = false, holdOrdinary = false, pictureOutput = drawing, busy = true, visuals = null, illustrated = false, beforeSettle, onFrame, failContext, configured = true, terminalAdmission, legacy = false, continuityAvailable = true, graceEnabled = true } = {}) {
+function fixture({ drawInput = create, releaseAfter = 1246, grace = 1500, recovery = 'primary', refusal = 'active', acceptError = false, holdOrdinary = false, pictureOutput = drawing, busy = true, visuals = null, artx = null, illustrated = false, beforeSettle, beforeAdmission, onFrame, failContext, configured = true, terminalAdmission, legacy = false, continuityAvailable = true, graceEnabled = true } = {}) {
   const images = {}, admitted = [], routes = new Map(), scopeReads = [], accepted = new Set();
   const ordinaryStarted=Promise.withResolvers(), ordinaryRelease=Promise.withResolvers();
-  const policy = journey({ root:routingRoot, weather, create, drawing:pictureOutput, ordinary, ordinaryReply, releaseAfter, recovery, refusal, busy,
+  const policy = journey({ root:routingRoot, weather, create:drawInput, drawing:pictureOutput, ordinary, ordinaryReply, releaseAfter, recovery, refusal, busy,
     whenOrdinary:async()=>{ ordinaryStarted.resolve(); if(holdOrdinary) await ordinaryRelease.promise; } });
   const world = harness({
-    packId:'kidx_nestor', backend:'agentx', conversationImages:images, visuals,
+    packId:'kidx_nestor', backend:'agentx', conversationImages:images, visuals, artx,
     validClientTurnId:x=>typeof x==='string' && x.length===36, continuityExecute:continuityAvailable ? policy.runContinuity : undefined, failContext,
     conversationEnv:{ HOUSEHOLD_CONVERSATION_RELAY_ENABLED:legacy ? 'false' : 'true', HOUSEHOLD_PRIMARY_RELEASE_GRACE_ENABLED:graceEnabled ? 'true' : 'false',
-      HOUSEHOLD_PRIMARY_RELEASE_GRACE_MS:String(grace) }, response:legacy || !continuityAvailable ? drawing : 'UNEXPECTED BASE EXECUTION'
+      HOUSEHOLD_PRIMARY_RELEASE_GRACE_MS:String(grace) }, response:legacy || !continuityAvailable ? pictureOutput : 'UNEXPECTED BASE EXECUTION'
   });
   // Keep router config process-global only for the real run (production reads config via call options, not trust of user input).
   const scoped = { surface:'household', sessionId:world.session.sessionId, packId:'kidx_nestor', scopeId:'family' };
@@ -43,7 +43,9 @@ function fixture({ releaseAfter = 1246, grace = 1500, recovery = 'primary', refu
     accept:async(request, options)=>{
       admitted.push({request,options});
       assert.deepEqual(options.conversation,scoped);
+      await beforeAdmission?.();
       if(acceptError==='unknown') throw Error('Synthetic transport error without acknowledgement');
+      if(acceptError==='refused') throw Object.assign(Error('Synthetic workshop refusal'),{statusCode:503,code:'IMAGE_WORKER_INELIGIBLE'});
       operation={id:opId,state:terminalAdmission || 'queued',runtimeRestored:false};
       if(acceptError==='after_insert') {
         operation.state='unknown';
@@ -280,6 +282,17 @@ test('#1553 known public animal lookup stays separate from explicit creation',as
   assert.equal(searches.length,1); assert.equal(h.admitted.length,1);
 });
 
+test('a polite conditional drawing request goes directly to one receipt without a scene preamble', async () => {
+  const drawInput = 'Est-ce que tu pourrais me dessiner une image de voilier ?';
+  const h = fixture({ busy: false, drawInput });
+  const turn = await h.turn(drawInput, id(905));
+  assert.equal(turn.result.familyDrawing, true);
+  assert.equal(h.admitted.length, 1);
+  assert.equal(h.requests.length, 1);
+  assert.deepEqual(turn.frames.filter(frame => frame.type === 'delta').map(frame => frame.delta), [turn.result.reply.text]);
+  assert.match(turn.result.reply.text, /file d’attente/);
+});
+
 test('qualified explicit draw does not request contextual scenes even if old mode is configured',async()=>{
   const h=fixture({busy:false,illustrated:true});
   const result=await h.turn(create,id(10));
@@ -343,4 +356,151 @@ test('optional near-release grace off makes no busy retry but does not disable v
   assert.match((await held.turn(create,id(1))).result?.reply.text,/Aucune image n’a été lancée/);
   assert.deepEqual(held.requests.map(row=>row.role),['primary']);
   assert.equal(held.admitted.length,0);
+});
+
+test('a conversational Family drawing refusal is spoken and retained before say_end', async () => {
+  const h = fixture({ legacy: true, acceptError: 'unknown' });
+  const turn = await h.turn('Peux-tu imaginer un petit bateau et me faire un joli dessin?', id(892));
+  const spoken = turn.frames.filter(frame => frame.type === 'delta').map(frame => frame.delta).join('');
+  assert.match(spoken, /pas pu confirmer le lancement/);
+  assert.match(turn.result.reply.text, /pas pu confirmer le lancement/);
+  assert.match(turn.result.written.segments.at(-1).text, /pas pu confirmer le lancement/);
+  const correction = turn.frames.findIndex(frame => frame.type === 'delta' && frame.delta.includes('pas pu confirmer'));
+  assert.ok(correction < turn.frames.findIndex(frame => frame.type === 'say_end'));
+  assert.equal(h.admitted.length, 1);
+});
+
+test('a refused conversational Family drawing is not presented as available and the next turn works', async () => {
+  const h = fixture({ legacy: true, acceptError: 'refused' });
+  const turn = await h.turn('Peux-tu imaginer un petit bateau et me faire un joli dessin?', id(893));
+  assert.equal(turn.result.display[0].status, 'failed');
+  assert.equal(turn.result.display[0].operation, undefined);
+  assert.match(turn.result.reply.text, /pas réussi à lancer le dessin/);
+  assert.doesNotMatch(turn.result.reply.text, /à l’écran/);
+  assert.equal(h.admitted.length, 1);
+  const next = await h.turn(ordinary, id(894));
+  assert.ok(next.result?.reply.text);
+  assert.equal(next.frames.filter(frame => frame.type === 'say_end').length, 1);
+});
+
+test('a 503 after durable insertion stays uncertain in the normal Family stream', async () => {
+  const h = fixture({ legacy: true, acceptError: 'after_insert', pictureOutput: 'Bonne idée! ' + drawing });
+  const turn = await h.turn('Peux-tu imaginer un petit bateau et me faire un joli dessin?', id(895));
+  assert.equal(turn.result.display[0].status, 'unknown');
+  assert.match(turn.result.reply.text, /pas pu confirmer le lancement/);
+  assert.equal(h.admitted.length, 1);
+  assert.equal((await h.route()).body.operation.state, 'unknown');
+  const first = turn.frames.findIndex(f => f.type === 'delta' && f.delta.includes('Bonne'));
+  const refusal = turn.frames.findIndex(f => f.type === 'delta' && f.delta.includes('pas pu confirmer'));
+  assert.ok(first >= 0 && first < refusal);
+  assert.equal(turn.frames.filter(f => f.type === 'say_end').length, 1);
+});
+
+test('ordinary Family draws read the scoped receipt instead of pointing at a missing picture', async () => {
+  for (const [receipt, expected] of [
+    ['cancelled', /annul/], ['queued', /file d['’]attente/], ['unknown', /pas pu vérifier/],
+    ['failed', /échoué/], ['archive_failed', /enregistré/]
+  ]) {
+    const h = fixture({ legacy: true, terminalAdmission: receipt, pictureOutput: drawing + drawing });
+    const turn = await h.turn('Peux-tu imaginer un petit bateau et me faire un joli dessin?', id(896));
+    assert.equal(turn.result.display[0].operation.state, receipt);
+    assert.equal(h.admitted.length, 1, 'redundant draw is not submitted');
+    assert.match(turn.result.reply.text, expected);
+    assert.doesNotMatch(turn.result.reply.text, /à l’écran|pas réussi à lancer/);
+    const delta = turn.frames.filter(frame => frame.type === 'delta');
+    assert.equal(delta.length, 1);
+    assert.match(delta[0].delta, expected);
+    const next = await h.turn(ordinary, id(897));
+    assert.ok(next.result?.reply.text);
+  }
+});
+
+function artxRounds(opening, answer, calls = 1) {
+  const artx = { activity() {}, observe: () => ({ status: 'unavailable' }),
+    read: () => ({ status: 'available', current: { snapshotId: 'synthetic-snapshot' } }),
+    present: async () => ({ state: 'selected' }) };
+  let round = 0;
+  const pictureOutput = () => {
+    const select = round++ < calls;
+    const text = select ? opening : answer;
+    return { ok: true, metadata: {}, completion: Promise.resolve({ completed: true, terminalComplete: true }),
+      stream: (async function* () {
+        for (const token of text.match(/[\s\S]{1,3}/g)) yield JSON.stringify({ message: { content: token } }) + '\n';
+        if (select) yield JSON.stringify({ message: { tool_calls: [{ function: { name: 'artx_present', arguments: { mode: 'sky' } } }] } }) + '\n';
+        yield '{"done":true}\n';
+      })() };
+  };
+  return { legacy: true, artx, pictureOutput };
+}
+
+test('Family voice announces only the drawing receipt across an ArtX round', async () => {
+  const opening = 'Je prépare un dessin de voilier.';
+  const answer = opening + '\n\nVoici un dessin de chalutier :\n' + drawing;
+  const h = fixture({ ...artxRounds(opening, answer), terminalAdmission: 'accepted' });
+  const turn = await h.turn('Un petit voilier en image, ça serait possible ?', id(901), { artx: { displayId: 'synthetic-canvas' } });
+  assert.deepEqual(turn.result.tools.receipts.map(row => [row.tool, row.status]), [['artx_present', 'completed']]);
+  assert.equal(h.admitted.length, 1);
+  const notice = 'Ta demande de dessin a été acceptée.';
+  assert.deepEqual(turn.frames.filter(frame => frame.type === 'delta').map(frame => frame.delta), [notice]);
+  assert.equal(turn.frames.filter(frame => frame.type === 'say_end').length, 1);
+  assert.equal(turn.result.reply.text, notice);
+  assert.equal(h.turns[0].replyText, notice);
+  const saved = require('../turn-presentation').presentationForTurn(h.turns[0], { childSafe: true });
+  assert.equal(saved.written.status, 'complete');
+  assert.deepEqual(saved.written.segments.filter(row => row.kind === 'display').map(row => row.blockId), [saved.display[0].id]);
+  assert.equal(saved.display[0].operation.id, opId);
+  assert.equal(saved.display[0].key, 'image:' + opId);
+});
+
+test('a second ArtX attempt is refused and speech reports an unconfirmed drawing only once', async () => {
+  const h = fixture({ ...artxRounds('Je prépare une illustration du lac.', 'Voici une illustration : ' + drawing, 2), acceptError: 'after_insert' });
+  const turn = await h.turn('Et un bateau sur le lac ?', id(902), { artx: { displayId: 'synthetic-canvas' } });
+  assert.equal(h.admitted.length, 1);
+  const spoken = turn.frames.filter(frame => frame.type === 'delta').map(frame => frame.delta);
+  assert.equal(spoken.length, 1);
+  assert.match(spoken[0], /pas pu confirmer/);
+  assert.equal(turn.result.reply.text, spoken[0]);
+});
+
+test('ordinary speech, repetitions outside drawing announcements and genuine explanations survive ArtX', async () => {
+  const sentence = 'Bravo ! ';
+  const h = fixture(artxRounds(sentence, sentence + 'Un voilier se déplace avec le vent. ' + drawing));
+  const turn = await h.turn('Comment avance le voilier ?', id(903), { artx: { displayId: 'synthetic-canvas' } });
+  const spoken = turn.frames.filter(frame => frame.type === 'delta').map(frame => frame.delta).join('');
+  assert.match(spoken, /^Bravo ! Bravo ! Un voilier se déplace avec le vent\./);
+  assert.match(spoken, /file d’attente/);
+  const untouched = fixture(artxRounds('Je prépare une image mentale. ', 'Imagine un bateau bleu.'));
+  const other = await untouched.turn('Un jeu de mémoire ?', id(904), { artx: { displayId: 'synthetic-canvas' } });
+  assert.equal(other.result.reply.text, 'Je prépare une image mentale. Imagine un bateau bleu.');
+  assert.equal(untouched.admitted.length, 0);
+});
+
+test('browser speech chunker can synthesize the first sentence while drawing admission is pending', { timeout: 3000 }, async () => {
+  const { nextSpeechChunkLength } = require(core + '/core/public/js/voice/browser-conversation.js');
+  const waiting = Promise.withResolvers(), release = Promise.withResolvers();
+  const opening = 'Les bateaux flottent parce que leur coque déplace assez d’eau.';
+  let pending = '';
+  const ready = [];
+  const h = fixture({ legacy: true, pictureOutput: opening + drawing, acceptError: 'refused',
+    beforeAdmission: async () => { waiting.resolve(); await release.promise; },
+    onFrame(frame) {
+      if (frame.type === 'delta') {
+        pending += frame.delta;
+        let length;
+        while ((length = nextSpeechChunkLength(pending, !ready.length))) {
+          ready.push(pending.slice(0, length).trim());
+          pending = pending.slice(length);
+        }
+      }
+      if (frame.type === 'say_end' && pending.trim()) { ready.push(pending.trim()); pending = ''; }
+    }
+  });
+  const turn = h.turn('Explique pourquoi ça flotte, puis fais-moi un dessin du bateau.', id(898));
+  await waiting.promise;
+  try { assert.deepEqual(ready, [opening]); } finally { release.resolve(); }
+  const done = await turn;
+  assert.match(ready[1], /pas réussi à lancer/);
+  assert.equal(ready.length, 2);
+  assert.equal(done.frames.filter(frame => frame.type === 'say_end').length, 1);
+  assert.ok((await h.turn(ordinary, id(899))).result?.reply.text);
 });

@@ -7,13 +7,13 @@ const error = (message, code, statusCode) => Object.assign(new Error(message), {
 // The human message and a pending assistant slot are committed together by the
 // existing transcript owner. Completion replaces only that slot, never input.
 function turnIntake({ recordTurn, getTurn, updateTurn, withWrite, replyTextLimit = 16000 }) {
-  async function acceptTurn(input) {
+  async function acceptTurn(input, options) {
     return withWrite(input.sessionId, async () => {
       const query = { sessionId: input.sessionId, packId: input.packId, scopeId: input.scopeId, traceId: input.traceId };
       let previous = await getTurn(query);
       if (!previous) {
         try { return { turn: await recordTurn({ ...input, replyText: '', outcome: 'pending',
-          inputSha256: createHash('sha256').update(input.inputText).digest('hex') }), duplicate: false }; }
+          inputSha256: createHash('sha256').update(input.inputText).digest('hex') }, options), duplicate: false }; }
         catch (cause) { if (cause.code !== 11000) throw cause; previous = await getTurn(query); }
       }
       if (!previous || previous.inputText !== input.inputText

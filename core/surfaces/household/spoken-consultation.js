@@ -5,6 +5,7 @@ const { selectedContextBlock, CURRENT_REQUEST_LABEL } = require('./conversation-
 const { readReplyFrames } = require('./persona-catalog');
 
 const { PRINCIPAL_MODEL_ALIAS } = require('../../src/services/routing/principalAlias');
+const { isFamily } = require('../../src/services/conversations/relayContext');
 
 const decisionSchema = { type: 'object', properties: {
   mode: { type: 'string', enum: ['parler', 'consulter'] }, texte: { type: 'string' }
@@ -62,24 +63,29 @@ async function pinned(hostKey) {
   return { hostUrl, model: pin.model, contextSize: pin.contextSize };
 }
 
-// Include recent complete exchanges. If a current reference cannot fit, let
-// the scoped worker examine it in full instead of silently shortening it.
+// Include recent complete exchanges. If the current reference or dialogue
+// cannot fit the foreground budget, let the scoped worker examine it in full.
 function messagesFor(request) {
-  const { text, spoken, history = [], speechLanguage, pack } = request;
+  const { text, spoken, history = [], speechLanguage, pack, session } = request;
   const system = [pack.systemPrompt, spoken.identity,
     'Réponds brièvement à la demande actuelle dans la langue choisie. Utilise les faits et le dialogue comme références. ' +
     'parler : causerie, explication, culture générale, imagination, faits fournis ou question de clarification. Utilise aussi tes connaissances générales. consulter : il faut vérifier une donnée personnelle ou actuelle absente, agir, lire une source ou approfondir une analyse. ' +
     'Dans ce cas laisse texte vide, Core transmet la demande originale. Une citation ou une demande retirée ne lance rien. ' +
     'Tu ne réalises aucune action. Un travail déjà en cours continue séparément, réponds à la nouvelle question.',
     pack.childSafe ? 'Espace Famille : refuse les données personnelles privées, même par délégation.' : 'Respecte les capacités de cet espace personnel.',
+    request.navigation && 'Pour présenter une vue demandée à l’écran, choisis consulter. Le sélecteur de vues appartient au tour qui suit.',
     speechLanguage ? 'Langue : ' + speechLanguage : ''].filter(Boolean).join('\n');
   const current = spoken.context ? [selectedContextBlock(spoken.context), CURRENT_REQUEST_LABEL, text].join('\n\n') : text;
   if (current.length > 7000) return null;
   const recent = [];
-  for (let i = history.length - 1; i > 0 && recent.length < 4; i -= 2) {
+  const maxMessages = isFamily(session) ? history.length : 4;
+  let remainingChars = 4400;
+  for (let i = history.length - 1; i > 0 && recent.length < maxMessages; i -= 2) {
     const user = history[i - 1], assistant = history[i];
-    if (user.role !== 'user' || assistant.role !== 'assistant' || typeof user.content !== 'string' || typeof assistant.content !== 'string'
-        || user.content.length + assistant.content.length > 2200) return null;
+    if (user.role !== 'user' || assistant.role !== 'assistant' || typeof user.content !== 'string' || typeof assistant.content !== 'string') return null;
+    const chars = user.content.length + assistant.content.length;
+    if (chars > 2200 || chars > remainingChars) return null;
+    remainingChars -= chars;
     recent.unshift({ role: 'user', content: user.content }, { role: 'assistant', content: assistant.content });
   }
   return [{ role: 'system', content: system }, ...recent, { role: 'user', content: current }];
@@ -93,13 +99,16 @@ async function decide(request, inference, consumerContract, env, targetFor = pin
   const body = { mode: 'chat', model: target?.model || PRINCIPAL_MODEL_ALIAS, messages, format: decisionSchema,
     think: false, stream: true, temperature: 0, max_tokens: request.pack.maxTokens,
     callerDetail: 'agentx-household/spoken-dialogue', timeoutMs: 60000 };
-  const routed = principal && principalConversation ? await principalConversation(body) : null;
+  const dialogueHistory = isFamily(request.session) && messages.length > 2 ? { start: 1, count: messages.length - 2 } : undefined;
+  const routed = principal && principalConversation ? await principalConversation(body, dialogueHistory) : null;
   if (['backup', 'status_only'].includes(routed?.metadata?.conversationContinuity?.state)) {
     // The ordinary reply loop owns the original admitted relay stream, tools and receipts.
     return { mode: 'relay', result: routed };
   }
-  const result = routed ?? await inference.execute(body, { ...(target && { hostUrl: target.hostUrl }),
-    consumerContract, signal: request.signal, retry: { enabled: false } });
+  // Only an explicit opt-out is known to precede dispatch. A lost result
+  // must not start a second voice inference.
+  const result = routed === null ? await inference.execute(body, { ...(target && { hostUrl: target.hostUrl }),
+    consumerContract, dialogueHistory, signal: request.signal, retry: { enabled: false } }) : routed;
   if (!result?.ok || !result.stream || !result.completion?.then) throw failure('The local voice stream is unavailable.');
   // A second utterance can stop delivery during generation. Core drains
   // the admitted stream and verifies its release before we acknowledge the stop.

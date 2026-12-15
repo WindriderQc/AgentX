@@ -145,6 +145,7 @@ async function observe(job) {
     if (result.queueRequestId !== job.id || result.hostId !== job.executor.hostId) throw fail('Profiler receipt belongs to another request', 409);
     if (result.launchConfirmed === false) return { operationId, terminal: false, awaitingDispatch: true };
     if (result.queueStatus === 'running') return { operationId, terminal: false, runningConfirmed: true };
+    if (result.queueStatus === 'interrupted') return { operationId, terminal: false, uncertain: true, reason: result.error };
     if (!['completed', 'failed', 'cancelled'].includes(result.queueStatus)) throw fail('Profiler outcome is not terminal', 409);
     receipt = { state: result.queueStatus, authority: 'profiler.host-queue', operationId };
   } else if (job.kind === 'image') {

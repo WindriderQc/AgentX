@@ -3,12 +3,11 @@
 // Transport only. Core owns selection, refusal evidence, reduced context and
 // the admission/settlement of every attempted inference.
 const { applyRoutingHeaders, pipeRuntimeStream, publicError } = require('../common');
-const { settledStream } = require('./settled-stream');
+const { settledStream } = require('../settled-stream');
+const { conversationRequested, continuityHeaders, uncertainInference, unverifiedStream } = require('../conversation');
 
-async function serveContinuity(req, res, { body = req.body || {}, mode, runtimeServices, signal, resolveConversationTarget, noThinkModels }) {
-  if (!['chat', 'generate'].includes(mode) || req.get('x-agentx-continuity') !== 'conversation'
-    || req.get('x-agentx-busy-reply') !== 'conversation' || req.get('x-agentx-benchmark-claims')
-    || body.model === 'agentx-pipeline' || typeof runtimeServices.inference.conversation !== 'function') return false;
+async function serveContinuity(req, res, { body = req.body || {}, mode, runtimeServices, signal, resolveConversationTarget, noThinkModels, onStreamFailure }) {
+  if (!conversationRequested(req, { ...body, mode }) || typeof runtimeServices.inference.conversation !== 'function') return false;
   const declared = String(req.get('x-agentx-think') || '').trim().toLowerCase();
   if (declared && !['on', 'off'].includes(declared)) throw Object.assign(new Error('x-agentx-think must be on or off'),
     { code: 'OPENCLAW_THINK_HEADER_INVALID', statusCode: 400 });
@@ -26,33 +25,54 @@ async function serveContinuity(req, res, { body = req.body || {}, mode, runtimeS
   }, { signal, consumerContract: 'openclaw-runtime-v1',
     primaryTarget: await resolveConversationTarget?.(model) }); }
   catch (error) {
-    if (!signal?.aborted && ['INFERENCE_TIMEOUT', 'INFERENCE_UPSTREAM_UNAVAILABLE', 'RUNTIME_INFERENCE_COMPLETION_FAILED'].includes(error.code)) {
+    if (!signal?.aborted && uncertainInference(error)) {
       const safe = publicError(error);
       res.status(409).json({ error: safe.message, code: safe.code, executionState: 'unknown' });
       return true; // native transport rotation must not replay an uncertain call
     }
     throw error;
   }
-  if (!result) return false;
-  applyRoutingHeaders(res, result.metadata);
-  const continuity = result.metadata?.conversationContinuity;
-  if (continuity) {
-    res.set('X-AgentX-Conversation-State', continuity.state);
-    if (continuity.reason) res.set('X-AgentX-Conversation-Reason', continuity.reason);
-    if (continuity.limited) res.set('X-AgentX-Degraded', 'true');
+  if (result === null) return false;
+  if (typeof result?.ok !== 'boolean') {
+    res.status(409).json({ error: 'Conversation completion is unverified.',
+      code: 'RUNTIME_INFERENCE_COMPLETION_FAILED', executionState: 'unknown' });
+    return true;
   }
+  applyRoutingHeaders(res, result.metadata);
+  continuityHeaders(res, result.metadata);
   if (!result.ok) {
     res.status(result.status >= 500 ? 409 : result.status).json(result.body); return true;
   }
+  if (unverifiedStream(result, body.stream)) {
+    result.stream?.resume();
+    res.status(409).json({ error: 'Missing native stream settlement.',
+      code: 'RUNTIME_INFERENCE_COMPLETION_FAILED', executionState: 'unknown' });
+    return true;
+  }
   if (result.stream) {
     res.status(result.status).type('application/x-ndjson');
+    const delivery = settledStream(result.stream, result.completion, { requireTerminal: true });
+    delivery.once('error', error => {
+      if (signal?.aborted || res.destroyed) return;
+      // A server-initiated reset is not a caller cancellation. Keep the
+      // upstream failure visible while Core finishes quarantining this turn.
+      onStreamFailure?.();
+      if (res.headersSent) return res.destroy(error);
+      res.status(409).type('application/json').json({
+        error: 'Inference stream completion is unverified.',
+        code: 'RUNTIME_INFERENCE_COMPLETION_FAILED', executionState: 'unknown'
+      });
+    });
     if (result.conversationNotice) {
       const text = `${result.conversationNotice}\n\n`;
-      res.write(JSON.stringify({ model: result.metadata.model, created_at: new Date().toISOString(), done: false,
-        ...(mode === 'generate' ? { response: text } : { message: { role: 'assistant', content: text } }) }) + '\n');
+      // Do not commit HTTP 200 solely for a notice. A failure before the
+      // first complete frame must still be able to return a non-retryable 409.
+      delivery.once('data', () => {
+        if (signal?.aborted || res.destroyed) return;
+        res.write(JSON.stringify({ model: result.metadata.model, created_at: new Date().toISOString(), done: false,
+          ...(mode === 'generate' ? { response: text } : { message: { role: 'assistant', content: text } }) }) + '\n');
+      });
     }
-    const delivery = settledStream(result.stream, result.completion);
-    delivery.once('error', error => res.destroy(error));
     pipeRuntimeStream(delivery, res, signal);
   } else if (body.stream === true) {
     // A status-only response needs no model and preserves Ollama's terminal shape.

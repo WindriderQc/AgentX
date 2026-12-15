@@ -25,7 +25,7 @@
 const express = require('express');
 const { createPhotoService } = require('../src/services/photos/photoService');
 const { createPhotoFrameService } = require('../src/services/photos/photoFrameService');
-const { familyAlbumReceipts } = require('../surfaces/household/family-album-receipts');
+const { familyFrameReceipts } = require('../surfaces/household/family-frame-receipts');
 const { requestPrincipal } = require('../src/helpers/requestCaller');
 
 const actor = (req) => String(req.get('x-service-caller') || requestPrincipal(req)).slice(0, 100);
@@ -45,7 +45,7 @@ function sendError(res, error) {
 }
 
 function createPhotoRoutes({ service = createPhotoService(), frame = createPhotoFrameService(), log = console,
-  readAlbumSession = sessionId => require('../src/services/surfaceConversationService').forSurface('household')
+  readFrameSession = sessionId => require('../src/services/surfaceConversationService').forSurface('household')
     .getSession({ sessionId, packId: 'kidx_nestor', scopeId: 'family' }) } = {}) {
   const router = express.Router();
   router.use((_req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
@@ -56,28 +56,24 @@ function createPhotoRoutes({ service = createPhotoService(), frame = createPhoto
   router.get('/status', handle(() => service.status()));
   router.get('/frame/status', handle(() => frame.status()));
   router.get('/frame/next', handle((req) => frame.next(req.query.exclude, req.query.recent)));
-  router.get('/frame/album/:receipt/image', async (req, res) => {
-    const notFound = () => sendError(res, Object.assign(new Error('No such approved photo'), {
-      status: 404, code: 'PHOTOS_NOT_FOUND'
-    }));
-    const receipt = familyAlbumReceipts.claim(req.familyDevice, req.params.receipt);
-    if (!receipt) return notFound();
+  const sendPreview = (res, image) => {
+    res.set({ 'Content-Type': image.contentType, 'Content-Length': String(image.bytes.length),
+      'X-Content-Type-Options': 'nosniff', 'Content-Disposition': 'inline' });
+    return res.end(image.bytes);
+  };
+  router.get('/frame/lookup/:receipt/image', async (req, res) => {
+    const receipt = familyFrameReceipts.claim(req.familyDevice, req.params.receipt);
     try {
-      const session = await readAlbumSession(receipt.sessionId);
-      if (!session || session.status !== 'active' || session.packId !== 'kidx_nestor' || session.scopeId !== 'family') return notFound();
-      const image = await frame.lookupImage(receipt.assetId);
-      res.set({ 'Content-Type': image.contentType, 'Content-Length': String(image.bytes.length),
-        'X-Content-Type-Options': 'nosniff', 'Content-Disposition': 'inline' });
-      return res.end(image.bytes);
+      const session = receipt && await readFrameSession(receipt.sessionId);
+      if (!session || session.sessionId !== receipt.sessionId || session.ephemeral || session.status !== 'active'
+        || session.packId !== 'kidx_nestor' || session.scopeId !== 'family') {
+        return sendError(res, Object.assign(new Error('No such approved photo'), { status: 404, code: 'PHOTOS_NOT_FOUND' }));
+      }
+      return sendPreview(res, await frame.conversationImage(receipt.assetId, receipt.grantKey));
     } catch (error) { return sendError(res, error); }
   });
   router.get('/frame/:id/image', async (req, res) => {
-    try {
-      const image = await frame.image(req.params.id);
-      res.set({ 'Content-Type': image.contentType, 'Content-Length': String(image.bytes.length),
-        'X-Content-Type-Options': 'nosniff', 'Content-Disposition': 'inline' });
-      return res.end(image.bytes);
-    } catch (error) { return sendError(res, error); }
+    try { return sendPreview(res, await frame.image(req.params.id)); } catch (error) { return sendError(res, error); }
   });
   router.get('/search/smart', handle((req) => service.smartSearch(req.query)));
   router.get('/search', handle((req) => service.metadataSearch(req.query)));

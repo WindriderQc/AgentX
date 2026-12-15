@@ -80,3 +80,46 @@ test('routes bind trusted scope, signal a revision conflict, and do not cache pr
   await request(app).put('/preferences').send({ revision: 0, values: {} }).expect(409);
   await request(app).put('/preferences').send({ revision: 1, values: {}, surface: 'family' }).expect(400);
 });
+
+test('the Family editor persists reviewed tool switches beside existing settings and keeps other surfaces scoped', async () => {
+  const switches = require('../../surfaces/household/family-tools').familyToolFields({ HOUSEHOLD_FAMILY_TOOLS: 'web_search' });
+  const family = store.forOwner({ ownerId: 'synthetic-owner', surface: 'family', switches });
+  expect((await family.read()).defaults.tool_web_search).toBe(true);
+  await family.save({ revision: 0, values: { historyContext: true, tool_web_search: false } });
+  expect((await family.read()).values).toMatchObject({ historyContext: true, tool_web_search: false });
+  await expect(family.save({ revision: 1, values: { tool_personal_memory: true } })).rejects.toMatchObject({ statusCode: 400 });
+  await expect(own('playground').save({ revision: 0, values: { tool_web_search: true } })).rejects.toMatchObject({ statusCode: 400 });
+});
+
+test('Family persists a bounded integer history budget and resets to the current default', async () => {
+  const family = own('family');
+  expect((await family.read()).values.historyBudgetTokens).toBe(4096);
+  for (const value of [0, 255, 8193, 256.5, '512']) {
+    await expect(family.save({ revision: 0, values: { historyBudgetTokens: value } })).rejects.toMatchObject({ statusCode: 400 });
+  }
+  await expect(own().save({ revision: 0, values: { historyBudgetTokens: 1024 } })).rejects.toMatchObject({ statusCode: 400 });
+  await family.save({ revision: 0, values: { historyBudgetTokens: 1024 } });
+  expect((await family.read()).values.historyBudgetTokens).toBe(1024);
+  expect((await family.save({ revision: 1, values: {} })).values.historyBudgetTokens).toBe(4096);
+});
+
+test('SuperDad stores the illustration prompt, cadence, window and qualified size separately', async () => {
+  const { createContextualIllustrationSettings } = require('../../src/services/conversations/contextualIllustrationSettings');
+  const sizes = new Map([['768x768', { width: 768, height: 768 }], ['1024x1024', { width: 1024, height: 1024 }]]);
+  const settings = createContextualIllustrationSettings({ preferenceStore: store,
+    options: () => ({ intervalSeconds: 60, defaultSize: '768x768', sizes }) });
+  const initial = await settings.read();
+  expect(initial.values).toMatchObject({ turns: 6, intervalSeconds: 60, size: '768x768' });
+  expect(initial.values.prompt).toMatch(/sujet visuel/);
+  const values = { prompt: 'A fixed prompt with\\na second line', turns: 8, intervalSeconds: 90, size: '1024x1024' };
+  for (const invalid of [{ prompt: ' ' }, { turns: 9 }, { intervalSeconds: 1 }, { size: '4096x4096' }]) {
+    await expect(settings.save({ revision: 0, values: { ...values, ...invalid } })).rejects.toMatchObject({ statusCode: 400 });
+  }
+  await expect(settings.save({ revision: 0, values })).resolves.toMatchObject({ revision: 1, values });
+  expect((await settings.read()).values).toEqual(values);
+  await expect(settings.save({ revision: 0, values })).rejects.toMatchObject({ statusCode: 409 });
+  expect((await own().read()).values).not.toHaveProperty('prompt');
+  sizes.delete('1024x1024');
+  expect((await settings.read()).values.size).toBe('768x768');
+  expect((await settings.read()).values.prompt).toBe(values.prompt);
+});

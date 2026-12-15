@@ -42,7 +42,7 @@ function registerConversationWorkRoutes(router, { works, env = process.env, isFo
       if (!['guardian_tool', 'native_budget'].includes(operation) || !isNativeToolCallId(callId)
           || !input || Object.keys(input).length !== 1 || !isDelegationTool(input.tool)
           || !context || Object.keys(context).some(k => !['agentId', 'sessionKey', 'runId'].includes(k))
-          || isForegroundRun?.(context) !== true) throw sourceTransferError();
+          || (await isForegroundRun?.(context)) !== true) throw sourceTransferError();
       return operation === 'guardian_tool'
         ? { authority: 'core.conversation-works', foreground: true, delegated: false }
         : { authority: 'core.conversation-works', foreground: true, admitted: true };

@@ -5,6 +5,7 @@ const router = express.Router();
 const HostProfile = require('../../models/HostProfile');
 const modelProfiles = require('../../src/services/profiler/modelProfileService');
 const performanceProfiles = require('../../src/services/profiler/modelPerformanceProfileService');
+const { readStageCheckpoint } = require('../../src/services/profiler/profilerStageCheckpoint');
 const contextProfiles = require('../../src/services/modelContextProfileService');
 const { resolveRuntimeArtifactReceipt } = require('../../src/services/profiler/artifactIdentityService');
 const laneCapabilities = require('../../src/services/profiler/laneCapabilityService');
@@ -167,11 +168,14 @@ router.post('/lanes/campaign', async (req, res) => {
   try {
     const data = await laneCapabilities.requestLaneCampaign({
       notBefore: req.body?.notBefore, startBefore: req.body?.startBefore, all: req.body?.all === true,
-      autoStart: req.body?.autoStart === true
+      autoStart: req.body?.autoStart === true, planFingerprint: req.body?.planFingerprint
     });
     return res.status(201).json({ status: 'success', data });
   } catch (err) {
-    return res.status(err.statusCode || 502).json({ status: 'error', error: err.statusCode ? err.message : 'The campaign could not be recorded; nothing was started' });
+    if (err.code === 'LANE_CAMPAIGN_PLAN_CHANGED') {
+      return res.status(409).json({ status: 'error', code: err.code, error: err.message, data: err.plan });
+    }
+    return res.status(err.statusCode || 502).json({ status: 'error', error: err.statusCode ? err.message : 'Check the campaign in Calendar before retrying.' });
   }
 });
 
@@ -181,7 +185,7 @@ router.post('/lanes/measure', async (req, res) => {
     return res.status(201).json({ status: 'success', data });
   } catch (err) {
     const status = err.statusCode || (err.status >= 400 && err.status < 500 ? 409 : 502);
-    return res.status(status).json({ status: 'error', error: err.statusCode ? err.message : 'The request could not be recorded in the heavy-work queue; nothing was started' });
+    return res.status(status).json({ status: 'error', error: err.statusCode ? err.message : 'Check the measurement in Calendar before retrying.' });
   }
 });
 
@@ -256,6 +260,15 @@ router.get('/runtime/:modelName', async (req, res) => {
       code: err.code || 'RUNTIME_ARTIFACT_IDENTITY_UNAVAILABLE',
       error: err.message
     });
+  }
+});
+
+router.get('/checkpoint/:modelName/:hostId', async (req, res) => {
+  try {
+    const data = await readStageCheckpoint(req.params.hostId, normalizeModelTag(req.params.modelName), req.query.driverPreparationId);
+    res.json({ status: 'success', data });
+  } catch (err) {
+    res.status(500).json({ status: 'error', error: err.message });
   }
 });
 

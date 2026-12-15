@@ -21,6 +21,7 @@ function requestedPromptVersion(value) {
 
 // Get active prompt config for a persona.
 const getActivePrompt = async (system, personaName = 'default_chat', options = {}) => {
+    if (options.omitPlaygroundPersona) return { name: 'None', systemPrompt: '', version: null, _id: null };
     if (options.preferSystem === true && typeof system === 'string' && system.trim()) {
         return {
             systemPrompt: system.trim(),

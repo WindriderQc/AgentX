@@ -67,7 +67,7 @@
   display: grid;
   gap: 0.24rem;
   padding: 0.85rem;
-  border: 1px dashed rgba(148, 163, 184, 0.22);
+  border: 1px dashed rgba(180, 172, 153, 0.22);
   border-radius: 7px;
   background: rgba(255, 255, 255, 0.025);
 }
@@ -658,7 +658,7 @@
 }
 
 .seg.sg-w {
-  background: linear-gradient(180deg, #374151, #1f2937);
+  background: linear-gradient(180deg, #43453b, #2b2d24);
   min-width: 20px;
   border-radius: 3px 0 0 3px;
 }
@@ -715,7 +715,7 @@
 
 /* Expanded tooltip (click) */
 .seg-expanded {
-  background: #12122a;
+  background: #1f2117;
   border: 1px solid #444;
   border-radius: 10px;
   padding: 0.6rem 0.8rem;
@@ -820,7 +820,7 @@
 /* Scorecard (right column) — single row: score | bars | 2×2 badges */
 .sc {
   padding: 0.15rem 0.35rem;
-  background: #0f0f1f;
+  background: #181912;
   border-left: 1px solid var(--r-border);
   display: flex;
   align-items: center;

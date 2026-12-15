@@ -239,3 +239,14 @@ test('deleting a loaded document adjusts the next offset so the following docume
   expect(getDocuments).toHaveBeenLastCalledWith({ limit: 200, offset: 199 });
   expect(el('doc-tbody').children.at(-1).dataset.id).toBe('doc-200');
 });
+
+test('document pagination forwards the reviewed query cursor', async () => {
+  const getDocuments = jest.fn()
+    .mockResolvedValueOnce({ data: { documents: docs(200), total: 201, nextCursor: 'opaque' } })
+    .mockResolvedValueOnce({ data: { documents: docs(1, 200), total: 201 } });
+  const { el } = loadPage('documents.js', { getDocuments });
+  await flush();
+  el('btn-more-documents').fire('click');
+  await flush();
+  expect(getDocuments).toHaveBeenLastCalledWith({ limit: 200, offset: 200, cursor: 'opaque' });
+});

@@ -23,8 +23,8 @@ describe('RAG maintenance destructive-action confirmations', () => {
 
   test('binds cleanup confirmation to the selected source and forwards it', () => {
     expect(maintenance).toContain("var expected = 'DELETE STALE DOCUMENTS FROM ' + source;");
-    expect(maintenance).toContain('RAG.runCleanup(source, false, expected)');
-    expect(api).toContain('async function runCleanup(source, dryRun, confirmation)');
+    expect(maintenance).toContain('RAG.runCleanup(source, false, expected, reviewed)');
+    expect(api).toContain('async function runCleanup(source, dryRun, confirmation, previewToken)');
     expect(api).toContain('body.confirmation = confirmation');
   });
 

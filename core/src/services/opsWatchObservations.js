@@ -33,4 +33,17 @@ async function listOpenAlerts() {
   throw new Error('Operations watch alert scan is incomplete');
 }
 
-module.exports = { listOpenAlerts };
+// Use saved source records. The watch never runs the host's package observer.
+async function readPatchIssues() {
+  const {createOperationsService} = require('./operationsJobsService');
+  const {patchCoverage, patchIssues} = require('./operationsPatchCoverage');
+  try {
+    const snapshot = await createOperationsService({mirror: async () => {}}).status();
+    return patchIssues(patchCoverage(snapshot.patchHosts, snapshot.available, Date.now()));
+  } catch {
+    return [{code: 'linux_patch_source_unavailable', severity: 'attention',
+      message: 'Le superviseur des opérations est indisponible. La couverture des correctifs reste inconnue.'}];
+  }
+}
+
+module.exports = { listOpenAlerts, readPatchIssues };

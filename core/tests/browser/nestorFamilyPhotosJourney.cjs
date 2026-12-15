@@ -15,12 +15,21 @@ const output = process.env.SCREEN_COMMANDS_BROWSER_OUTPUT_DIR || '/tmp/agentx-ne
 fs.mkdirSync(output, { recursive: true });
 
 // A fake microphone: `say()` delivers one finished utterance to the conversation loop.
-const fakeAudio = `window.NestorConversation.openAudio = async () => {
-  window.playbackCount = 0;
-  const audio = { canInterrupt: false,
-    listen(callback) { audio.utterance = callback; }, quiet() {}, close() {}, holdPlayback() {}, resumePlayback() {},
+const fakeAudio = `window.NestorConversation.openAudio = async (_signal, onError, options) => {
+  window.playbackCount ??= 0;
+  window.opens = (window.opens || 0) + 1;
+  if (document.hidden) throw Error('Capture attempted on hidden page');
+  window.deviceFault = code => onError(Object.assign(Error(code), { code }));
+  window.lastInput = options.inputDeviceId;
+  const audio = { deviceId: 'synthetic-headset', canInterrupt: false,
+    listen(callback) { audio.utterance = callback; }, quiet() {}, close() { audio.closed = true; }, holdPlayback() {}, resumePlayback() {},
     async play() { window.playbackCount++; }, async settle() {} };
-  window.say = () => audio.utterance(new Blob(['speech']), {});
+  window.say = () => { if (audio.closed) throw Error('Capture closed'); return audio.utterance(new Blob(['speech']), {}); };
+  window.captureActive = () => !audio.closed;
+  if (options.inputDeviceId && window.delayDeviceOpen) {
+    await new Promise(resolve => { window.releaseDevice = resolve; });
+    window.lateAudio = audio;
+  }
   return audio;
 };`;
 
@@ -39,10 +48,13 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
       .replace('<!-- product-navigation -->', '<span id="runtimePill"></span>')
       .replace(/  <script src="\/assets\/household\/app.js[^\n]+/, '')
       .replace('</body>', `<script>document.addEventListener('DOMContentLoaded', async () => {
-        window.AvatarDock = undefined;
+        if (location.search !== '?scene') window.AvatarDock = undefined;
+        else customElements.define('llmx-face', class extends HTMLElement {
+          connectedCallback() { this.dispatchEvent(new Event('llmx-face-ready')); }
+        });
         ${fakeAudio}
         const api = async (url, options={}) => { const response=await fetch(url,{...options,headers:{'Content-Type':'application/json',...options.headers}}); const body=await response.json(); if(!response.ok)throw Error(body.message||'fixture request failed'); return body.data; };
-        try { await mountConversation({app:document.getElementById('app'),api,esc:value=>String(value??''),space:"family",autoStart:false});window.fixtureReady=true; }
+        try { await mountConversation({app:document.getElementById('app'),api,esc:value=>String(value??''),space:"family",autoStart:true});window.fixtureReady=true; }
         catch(error){window.fixtureError=error.stack;}
       });</script></body>`);
     res.type('html').send(html);
@@ -76,6 +88,7 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
   browser = await chromium.launch({ headless: true, ...(process.env.AGENTX_BROWSER_EXECUTABLE && { executablePath: process.env.AGENTX_BROWSER_EXECUTABLE }) });
   const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
   await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+  await context.grantPermissions(['microphone'], { origin });
   const page = await context.newPage(); page.setDefaultTimeout(10000); page.on('pageerror', error => errors.push(error.message));
   await page.goto(origin + '/fixture');
   await page.waitForFunction(() => window.fixtureReady || window.fixtureError);
@@ -89,11 +102,28 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
   assert.equal(await page.locator('.page-presentation').count(), 0);
   assert.equal(await page.locator('#conversationBackend').inputValue(), 'openclaw');
   assert.equal(await page.locator('#conversationBackend option[value=hermes]').count(), 0);
-  await page.locator('#conversationStart').click();
+  const visibility = hidden => page.evaluate(value => {
+    Object.defineProperty(document, 'hidden', { configurable: true, value });
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: value ? 'hidden' : 'visible' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
   const listening = () => page.waitForFunction(() => document.getElementById('conversationPresence').dataset.state === 'listening');
   await listening();
   assert.equal([...sessions.values()].at(-1).agentId, 'family');
   assert.equal([...sessions.values()].at(-1).backend, 'openclaw');
+  const helpButton = page.locator('.conversation-toolbar .voice-help-trigger');
+  const help = page.locator('#voiceCommandHelp');
+  await helpButton.click();
+  assert.equal(await help.isVisible(), true);
+  assert.equal(await help.locator('section').count(), 2, 'no team, personal shortcuts or private screen controls');
+  const examples = await help.locator('dd span').allTextContents();
+  for (const phrase of ['Hey Nestor', 'Arrête', 'Recule', 'Avance', 'Garde cette image',
+    'Dors Nestor', 'Bonne nuit Nestor', 'Bye-bye Nestor', 'Ciao Nestor']) assert.ok(examples.includes(phrase), phrase);
+  await page.screenshot({ path: path.join(output, 'voice-help-family.png') });
+  await page.keyboard.press('Escape');
+  assert.equal(await help.isVisible(), false);
+  assert.equal(await helpButton.evaluate(el => el === document.activeElement), true);
+  assert.equal(submissions.length, 0);
   await page.clock.install();
   const enter = async () => {
     await page.evaluate(() => { document.activeElement?.blur(); document.getElementById('conversationSettings').hidden = true; });
@@ -140,6 +170,12 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
   assert.match(await page.locator('#conversationStatus').textContent(), /En veille|Standby/);
   await enter();
   const playbackBeforeWake = await page.evaluate(() => window.playbackCount);
+  await visibility(true); await visibility(true);
+  assert.equal(await page.evaluate(() => captureActive()), false);
+  await visibility(false); await visibility(false); await listening();
+  assert.equal(await page.evaluate(() => opens), 2);
+  assert.equal(await page.evaluate(() => playbackCount), playbackBeforeWake, 'no greeting replay');
+  assert.equal(sessions.size, 1);
   heard = 'Hey Nestor';
   await page.evaluate(() => say());
   await frame.waitFor({ state: 'hidden' });
@@ -149,10 +185,10 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
   await listening();
   assert.equal(await page.evaluate(() => window.playbackCount), playbackBeforeWake + 1, 'one wake phrase plays one acknowledgement');
   assert.equal(submissions.length, 0, 'wake return creates no model request');
-  heard = 'recule';
+  heard = 'Quelle est la météo dehors ?';
   await page.evaluate(() => say());
   await listening();
-  assert.deepEqual(submissions, ['recule'], 'the first follow-up needs no repeated wake phrase and uses the normal request path');
+  assert.deepEqual(submissions, [heard], 'weather follows wake without a click');
 
   for(const label of ['Settings','Flow','Diagnostic micro']) {
     await enter();
@@ -165,7 +201,92 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
   await enter(); await frame.locator('img').click({position:{x:20,y:20}}); await frame.waitFor({state:'hidden'});
   heard='avance le rendez-vous'; await enter(); await page.evaluate(() => say()); await listening();
   assert.equal(await frame.isVisible(),false,'a real request leaves photos for Nestor');
-  assert.deepEqual(submissions,['recule','avance le rendez-vous']);
+  assert.deepEqual(submissions,['Quelle est la météo dehors ?', 'avance le rendez-vous']);
+  heard = 'Dornestor';
+  await page.evaluate(() => say()); await listening();
+  assert.equal(submissions.length, 2, 'a fused sleep transcript after two answers never starts a third turn');
+  assert.match(await page.locator('#conversationStatus').textContent(), /En veille|Standby/);
+  heard = 'Discussion dans la pièce';
+  await page.evaluate(() => say()); await listening();
+  assert.equal(submissions.length, 2, 'ambient speech remains outside the session');
+  for (const phrase of ['Bye-bye Nestor', 'Ciao Nestor', 'Bonne nuit Nestor']) {
+    heard = 'Hey Nestor, aide vocale';
+    await page.evaluate(() => say()); await listening();
+    assert.equal(await help.isVisible(), true);
+    heard = phrase;
+    await page.evaluate(() => say()); await listening();
+    assert.equal(await help.isVisible(), false);
+    assert.match(await page.locator('#conversationStatus').textContent(), /En veille|Standby/);
+    heard = 'Discussion dans la pièce';
+    await page.evaluate(() => say()); await listening();
+    assert.equal(submissions.length, 2, 'help, farewell and background speech leave the session alone');
+  }
+  await page.locator('#conversationStart').click();
+  await visibility(true); await visibility(false); await page.clock.runFor(100);
+  assert.equal(await page.evaluate(() => captureActive()), false, 'explicit pause survives visibility changes');
+  assert.equal(await page.evaluate(() => opens), 2);
+  // A fresh permission decision can be delayed or revoked while returning.
+  await page.locator('#conversationStart').click(); await listening();
+  await visibility(true);
+  await page.evaluate(() => {
+    window.permissionChecks = [];
+    navigator.permissions.query = () => new Promise(resolve => permissionChecks.push(resolve));
+  });
+  await visibility(false); await visibility(true); await visibility(false);
+  await page.evaluate(() => permissionChecks.shift()({ state: 'granted' }));
+  assert.equal(await page.evaluate(() => captureActive()), false, 'a late grant cannot reopen on a newer visibility cycle');
+  await page.evaluate(() => permissionChecks.shift()({ state: 'denied' }));
+  await visibility(false); await page.clock.runFor(100);
+  assert.equal(await page.evaluate(() => opens), 3, 'revoked permission consumes the visibility resume');
+  // Exercise the mounted Family controls separately from the visibility suspension.
+  for (const scenario of ['ended', 'suspended', 'pause', 'hidden', 'permission', 'selection', 'timeout']) {
+    const fixture = await context.newPage();
+    // The explicit pause check above persisted its intent. Isolate the new device scenarios.
+    await fixture.addInitScript(() => localStorage.removeItem('household.space.family.microphoneWanted'));
+    await fixture.goto(origin + '/fixture');
+    const state = () => fixture.locator('#conversationPresence').getAttribute('data-state');
+    await fixture.waitForFunction(() => document.getElementById('conversationPresence')?.dataset.state === 'listening');
+    const before = sessions.size, plays = await fixture.evaluate(() => playbackCount);
+    await fixture.clock.install();
+    await fixture.evaluate(code => deviceFault(code), scenario === 'suspended' ? 'VOICE_CONTEXT_PAUSED' : 'VOICE_DEVICE_DISCONNECTED');
+    assert.equal(await state(), 'recovering'); assert.equal(await fixture.evaluate(() => captureActive()), false);
+    if (scenario === 'pause') await fixture.locator('#conversationStart').click();
+    if (scenario === 'hidden') await fixture.evaluate(() => {
+      Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    if (scenario === 'permission') await fixture.evaluate(() => { navigator.permissions.query = async () => ({ state: 'denied' }); });
+    if (scenario === 'selection') await fixture.evaluate(() => { AgentXVoiceSettings.inputDevice = () => 'other-synthetic-headset'; });
+    if (scenario === 'timeout') await fixture.evaluate(() => { navigator.permissions.query = () => new Promise(resolve => { window.lateGrant = resolve; }); });
+    await fixture.clock.runFor(2100);
+    if (scenario === 'ended' || scenario === 'suspended') {
+      await fixture.waitForFunction(() => document.getElementById('conversationPresence').dataset.state === 'listening');
+      assert.equal(await fixture.evaluate(() => lastInput), 'synthetic-headset');
+      assert.equal(await fixture.evaluate(() => playbackCount), plays, 'no second greeting');
+      heard = 'Hey Nestor, explique la pluie'; await fixture.evaluate(() => say());
+      assert.match(submissions.at(-1), /explique la pluie/i);
+      assert.equal(await state(), 'listening');
+    } else {
+      if (scenario === 'timeout') {
+        await fixture.clock.runFor(3100); await fixture.evaluate(() => lateGrant({ state: 'granted' }));
+      }
+      assert.equal(await state(), ['pause', 'hidden'].includes(scenario) ? 'paused' : 'error');
+      assert.equal(await fixture.evaluate(() => opens), 1);
+    }
+    assert.equal(sessions.size, before);
+    await fixture.close();
+  }
+  await require('./fixtures/familyDeviceVisibility.cjs')({ context, origin, sessions, submissions,
+    ask: (fixture, text) => { heard = text; return fixture.evaluate(() => say()); } });
+  const scene = await context.newPage();
+  scene.on('pageerror', error => errors.push(error.message));
+  await scene.setViewportSize({ width: 390, height: 844 });
+  await scene.goto(origin + '/fixture?scene');
+  await scene.locator('.avatar-scene-actions .voice-help-trigger').click({ timeout: 6000 });
+  assert.equal(await scene.locator('#voiceCommandHelp').isVisible(), true);
+  await scene.keyboard.press('Escape');
+  assert.equal(await scene.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await scene.close();
   assert.deepEqual(errors,[]);
   console.log(JSON.stringify({ok:true,scope:'family',backend:'openclaw',liveModelCalls:0,submissions:submissions.length,errors}));
 })().catch(error => { console.error(error.stack); process.exitCode=1; })

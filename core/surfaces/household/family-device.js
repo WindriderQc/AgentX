@@ -18,7 +18,7 @@ const COOKIE = 'agentx_family_device';
 const COOKIE_MAX_AGE_MS = 10 * 365 * 24 * 60 * 60 * 1000;
 const CACHE_MS = 30 * 1000;
 
-const FAMILY_PAGES = new Set(['/panel', '/kids', '/kids/sounds', '/kids/plants', '/lecture', '/voice-lab/devices']);
+const FAMILY_PAGES = new Set(['/panel', '/panel/shopping', '/kid', '/kids', '/kids/sounds', '/kids/plants', '/lecture', '/voice-lab/devices']);
 const STATIC_PATHS = [
   /^\/(?:js|css|dist|vendor|img|assets\/household)\//,
   /^\/(?:favicon\.(?:ico|svg)|styles\.css)$/
@@ -46,7 +46,7 @@ function allowedForFamilyDevice(req) {
   if (FAMILY_APIS.some((pattern) => pattern.test(path))) return true;
   if (req.method !== 'GET') return false;
   // Only the configured frame: no library search, metadata or other photo APIs.
-  if (/^\/api\/photos\/frame\/(?:status|next|[0-9a-f-]{36}\/image|album\/[A-Za-z0-9_-]{43}\/image)$/i.test(path)) return true;
+  if (/^\/api\/photos\/frame\/(?:status|next|[0-9a-f-]{36}\/image|lookup\/[A-Za-z0-9_-]{43}\/image)$/i.test(path)) return true;
   if (path === '/diskx') return req.query?.app === 'ecosystem';
   if (['/api/diskx/diskx.js', '/assets/diskx/ecosystem-page.js', '/assets/diskx/diskx.css'].includes(path)) return true;
   if (FAMILY_PAGES.has(path)) return true;

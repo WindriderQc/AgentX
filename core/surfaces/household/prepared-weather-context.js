@@ -37,7 +37,7 @@ async function forTurn(ambient, { timeZone, requestAt = new Date() } = {}) {
     columns: ['local time', 'UTC offset', '°C', 'precipitation %'], coveredHours: hours
   }) : '';
   const relay = [relayCurrent, relayForecast].filter(Boolean).join('\n');
-  return { text, relay: relay.length <= 1600 ? relay : relayCurrent };
+  return { text, relay: relay.length <= 1600 ? relay : relayCurrent, ...(observation && { observation }) };
 }
 
 module.exports = { forTurn };

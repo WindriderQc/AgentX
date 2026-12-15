@@ -2,7 +2,8 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 class Element {
-  constructor(tag) { this.tagName = tag; this.children = []; this.dataset = {}; this.listeners = {}; this.textContent = ''; this.isConnected = true; }
+  constructor(tag) { this.tagName = tag; this.children = []; this.dataset = {}; this.listeners = {}; this.textContent = ''; this.isConnected = true;
+    this.style = new Map(); this.style.setProperty = this.style.set.bind(this.style); }
   append(...children) { for (const child of children) { child.parent = this; this.children.push(child); } }
   prepend(child) { child.parent = this; this.children.unshift(child); }
   replaceChildren(...children) { this.children = []; this.append(...children); }
@@ -48,6 +49,59 @@ test('a preparing drawing becomes an image only after verified completion; all p
   const personal = create(block({ ...pending, statusUrl: pending.statusUrl.replace('/family/', '/private/') }), { space: 'personal', fetcher: async () => new Promise(() => {}) });
   assert.equal(personal.find('a').href, '/images?operation=' + id);
   personal._dispose();
+});
+
+test('Nestor opens an empty frame, paints only real previews in order, and keeps the last until the PNG loads', async () => {
+  const statusUrl = pending.statusUrl.replace('/family/', '/private/');
+  const operation = { ...pending, state: 'queued', statusUrl, dimensions: { width: 576, height: 768 } };
+  const final = { ...operation, ...ready, statusUrl, artifact: { ...ready.artifact, url: statusUrl + '/image' } };
+  let stream, release;
+  const receipt = new Promise(resolve => { release = resolve; });
+  class EventStream {
+    constructor(url) { this.url = url; this.listeners = {}; stream = this; }
+    addEventListener(name, callback) { this.listeners[name] = callback; }
+    preview(step, jpeg) { this.listeners.preview({ data: JSON.stringify({ step, jpeg }) }); }
+    close() { this.closed = true; }
+  }
+  const images = [], paints = [], createElement = global.document.createElement;
+  global.document.createElement = tag => {
+    const element = createElement(tag);
+    if (tag === 'canvas') element.getContext = () => ({ drawImage: image => paints.push(image.src) });
+    if (tag === 'img') { element.naturalWidth = 32; element.naturalHeight = 24; images.push(element); }
+    return element;
+  };
+  const holder = create(block(operation), { EventStream, fetcher: () => receipt });
+  const stage = holder.children.find(child => child.className === 'conversation-drawing-frame');
+  const canvas = stage.find('canvas');
+  try {
+    assert.equal(stage.hidden, false);
+    assert.equal(holder.style.get('--drawing-ratio'), 0.75);
+    assert.equal(canvas.hidden, true);
+    assert.equal(stream.url, statusUrl + '/previews');
+    assert.equal(holder.find('img'), undefined);
+    stream.preview(1, 'AQ==');
+    images[0].listeners.load();
+    stream.preview(2, 'Ag==');
+    images[1].listeners.load();
+    stream.preview(1, 'Aw==');
+    assert.deepEqual(paints, ['data:image/jpeg;base64,AQ==', 'data:image/jpeg;base64,Ag==']);
+    assert.equal(canvas.hidden, false);
+    assert.equal(holder._presentationState(), 'loading');
+    release(response(final));
+    await until(() => holder.find('img'));
+    assert.equal(stream.closed, true);
+    assert.equal(holder.find('img').src, final.artifact.url);
+    assert.equal(stage.hidden, false);
+    assert.equal(holder.find('img').hidden, true);
+    holder.find('img').listeners.load();
+    assert.equal(stage.hidden, true);
+    assert.equal(holder._presentationState(), 'visible');
+    assert.match(holder.text(), /Your image is ready/);
+  } finally {
+    global.document.createElement = createElement;
+    release(response(final));
+    holder._dispose();
+  }
 });
 test('completed without restoration, a forged artifact URL, or an unrelated operation never display an image', async () => {
   for (const operation of [{ ...ready, runtimeRestored: false }, { ...ready, artifact: { ...ready.artifact, url: 'https://external.test/private.png' } },
@@ -99,10 +153,89 @@ test('the kitchen drawing follows the selected conversation language through rec
     screen.add(block(pending));
     assert.match(visual.text(), /Ta demande de dessin est reçue/);
     await until(() => visual.find('img'));
+    visual.find('img').listeners.load();
     assert.match(visual.text(), /Ton image est prête/);
     assert.match(visual.text(), /Télécharger l’image/);
   } finally {
     screen.clear();
     globalThis.fetch = prevFetch;
   }
+});
+
+for (const [event, expected, text, rejected] of [
+  ['load', 'visible', /Ton image est prête/, /Cette image est indisponible/],
+  ['error', 'unavailable', /Cette image est indisponible/, /Ton image est prête/]
+]) {
+  test(`a restored drawing waits for actual image ${event} and an identical poll preserves it`, async () => {
+    let release;
+    const receipt = new Promise(resolve => { release = resolve; });
+    const reads = [];
+    const holder = create(block(ready), { space: 'family', language: 'fr', fetcher: async (url, options) => {
+      reads.push({ url, options }); return receipt;
+    }, displayRetryMs: [] });
+    try {
+      const img = holder.find('img');
+      assert.ok(img);
+      assert.equal(holder._presentationState(), 'loading');
+      assert.doesNotMatch(holder.text(), /Ton image est prête/);
+      img.listeners[event]();
+      assert.equal(holder._presentationState(), expected);
+      assert.match(holder.text(), text);
+      assert.doesNotMatch(holder.text(), rejected);
+      await until(() => reads.length === 1);
+      release(response({ ...ready, artifact: { ...ready.artifact } }));
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(holder._presentationState(), expected);
+      assert.match(holder.text(), text);
+      assert.doesNotMatch(holder.text(), rejected);
+      assert.equal(holder.find('img'), event === 'load' ? img : undefined);
+      assert.equal(reads[0].url, pending.statusUrl);
+      assert.equal(reads[0].options.method, undefined);
+    } finally {
+      release(response(ready));
+      holder._dispose();
+    }
+  });
+}
+
+test('an artifact that briefly fails stays pending, retries the same URL, and is visible only after load', async () => {
+  let reads = 0;
+  const holder = create(block(pending), { space: 'family', language: 'fr', delay: 1, displayRetryMs: [5, 5],
+    fetcher: async () => response(++reads === 1 ? { ...pending, state: 'generating' } : ready) });
+  try {
+    await until(() => holder.find('img'));
+    const first = holder.find('img');
+    assert.equal(first.hidden, true);
+    assert.equal(holder.find('a'), undefined);
+    first.listeners.error();
+    assert.equal(holder._presentationState(), 'loading');
+    assert.doesNotMatch(holder.text(), /indisponible|est prête/);
+    await until(() => holder.find('img'));
+    const second = holder.find('img');
+    assert.notEqual(second, first);
+    assert.equal(second.src, first.src);
+    assert.equal(second.hidden, true);
+    second.listeners.load();
+    assert.equal(second.hidden, false);
+    assert.equal(holder._presentationState(), 'visible');
+    assert.match(holder.text(), /Ton image est prête/);
+    assert.equal(holder.find('a').href, first.src);
+    assert.equal(reads, 2);
+  } finally { holder._dispose(); }
+});
+
+test('persistent artifact failure is reported after the finite retry and never offers download', async () => {
+  const holder = create(block(ready), { space: 'family', language: 'fr', displayRetryMs: [5],
+    fetcher: async () => response(ready) });
+  try {
+    holder.find('img').listeners.error();
+    assert.equal(holder._presentationState(), 'loading');
+    await until(() => holder.find('img'));
+    holder.find('img').listeners.error();
+    assert.equal(holder._presentationState(), 'unavailable');
+    assert.match(holder.text(), /Cette image est indisponible/);
+    assert.equal(holder.find('a'), undefined);
+    await new Promise(resolve => setTimeout(resolve, 15));
+    assert.equal(holder.find('img'), undefined);
+  } finally { holder._dispose(); }
 });

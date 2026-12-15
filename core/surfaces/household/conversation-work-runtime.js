@@ -42,7 +42,7 @@ function registerWorkRuntime({ router, conversations, tasks, agentClient, contin
       ? { tools: 8, web: 4 } : mode === 'native' ? { tools: 16, web: 4, stopAfterWeb: false } : null });
   const native = nativeWorkRuntime({ works, conversations, agentClient, continuity, attachmentStore, screenPages });
   capability.registerRoutes(router, { works, env,
-    isForegroundRun: context => require('./persona-native-start').isForegroundRun(activePersonaTurns, context) });
+    isForegroundRun: context => require('./persona-native-start').isForegroundRun(activePersonaTurns, context, continuity) });
   observer = capability.observe({ works, env, logger,
     attemptSessionKey: native.attemptSessionKey,
     agentFor: row => nativeWork(row) ? 'main' : env.PERSONAL_CONVERSATION_WORK_AGENT_ID,

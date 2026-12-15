@@ -1,16 +1,39 @@
-# Photo requests in Nestor Famille
+# Photo selection for Nestor Famille conversations
 
-Conversation photo lookup is off by default. The instance owns the separate `conversationLookup` grant in `config/photo-frame.json`. The existing idle frame continues using its own settings.
+Conversation lookup is off by default. The private instance file
+`config/photo-frame.json` can select one source for explicit photo requests.
+The idle slideshow keeps its existing directory and album.
 
-| Chosen Immich scope | Grant fields | Search and delivery |
-| --- | --- | --- |
-| Curated album | `enabled: true` and an `albumId` UUID | Check album membership, current timeline visibility, review tags and the exclusion of the processing library. |
-| One owner's library, including unshared photos | `enabled: true`, `source: "owner-library"` and the intended account's `ownerId` UUID | Compare the configured owner with Immich's authenticated `/users/me` response. Check the owner of the search result and the current asset before issuing a receipt. Repeat the account and asset checks at delivery. |
+| Scope | Setting in the frame file | What a pinned Family browser can display |
+|---|---|---|
+| Existing frame | `conversationLookupEnabled` set to `true` | The same timeline selection as the slideshow |
+| Separate curated album | `conversationLookup` with `enabled: true` and an `albumId` UUID | Album members on the timeline with a known library, outside the configured private import library and without a pending review tag |
+| Owner library | `conversationLookup` with `enabled: true`, `source: "owner-library"` and an `ownerId` UUID | The named account’s online timeline, archived and hidden photos, including unshared uploads and imports |
 
-Keep account and album identifiers in private instance configuration. Mixing the two grants, omitting the identity or using an unknown scope disables conversation lookup. The owner-library scope includes online timeline, archived and hidden images belonging to that owner, including uploads without a library ID. Immich's locked folder, trash and other users' assets are excluded. The grant applies to photos requested in conversation. Searching currently matches the original filename. A bounded or failed provider scan reports unavailability.
+**The owner-library grant makes private photos available to people using a
+pinned Family browser.** It bypasses the curated album, private import exclusion
+and pending-review checks for this conversation preview only. It excludes
+the locked folder, trash, offline assets and other users’ photos. Core checks
+the authenticated account and asset owner when searching and delivering.
+The general [Family photo APIs](PHOTOS.md#family-audience) retain their
+existing restrictions.
 
-The shared Family browser needs a verified, locked Family pin and an active Family session. It receives an opaque display receipt valid for two minutes on that browser. Each new byte request checks the live grant. Removing the grant or changing an asset's eligibility prevents a new load. An already displayed copy can remain on screen.
+Keep account and album IDs in private instance configuration. Use only one
+of the two setting names. Including both names, mixing album and owner IDs,
+or supplying an incomplete grant disables conversation lookup. The separate
+album requires the private import library ID from the processing configuration.
+A failed or empty lookup never broadens the selection. Search matches the
+original filename. An incomplete owner scan reports unavailability.
 
-For a photo request with an ambiguous source, Nestor asks whether to use the Family photos or the Web. A source-only follow-up can reuse a recent subject in the same uninterrupted photo exchange. The Web route uses only its approved public labels. Private lookup does not launch an external search.
+The same verified, locked Family browser needs an active Family session to
+load the two-minute receipt. Core checks the issuing selection and current
+asset eligibility, then re-encodes the preview as a PNG without source
+metadata. A receipt cannot be reused for another selection. A photo already
+rendered can remain visible. The browser receives neither the grant nor an
+Immich address.
 
-Run `node core/tests/browser/nestorCuratedAlbumJourney.cjs` with Core dependencies and Playwright. Both modes use a loopback provider, a generated PNG and synthetic device records. The journey checks rendered pixels, another browser, out-of-scope results and revocation on reload. Set `AGENTX_PLAYWRIGHT_MODULE` or `AGENTX_BROWSER_EXECUTABLE` for separately installed browser tooling. Check the intended account and provider contract through the instance operator before enabling real access.
+Run `node core/tests/browser/nestorCuratedAlbumJourney.cjs` and
+`node core/tests/browser/nestorFrameLookupJourney.cjs` with Core dependencies
+and Playwright. Both use loopback providers, synthetic pictures and synthetic
+device records. Set `AGENTX_PLAYWRIGHT_MODULE` or `AGENTX_BROWSER_EXECUTABLE`
+for separately installed browser tooling.

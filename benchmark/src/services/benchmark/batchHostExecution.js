@@ -27,6 +27,7 @@ function createHostBatchRunner(context, executePrompt) {
             claimIdentityFor,
             localTargetByKey,
             completedPairs,
+            usePromptIds,
             isResuming,
             sharedModels,
             resumeRevalidation,
@@ -126,7 +127,7 @@ function createHostBatchRunner(context, executePrompt) {
 
                 for (let repeatIndex = 0; repeatIndex < repeats; repeatIndex++) {
                     // Single-host models retain their legacy checkpoint keys.
-                    const pairKey = completionPairKey(model, prompt, repeatIndex, sharedModels.has(model) ? hostUrl : null);
+                    const pairKey = completionPairKey(model, prompt, repeatIndex, sharedModels.has(model) ? hostUrl : null, usePromptIds);
                     if (completedPairs.has(pairKey)) continue;
 
                     if (await shouldStopBatch(model)) {

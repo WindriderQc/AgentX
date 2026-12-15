@@ -19,11 +19,16 @@ const row = task => ({ pipelineId: String(task.pipelineId), title: clean(task.ti
   ...(Number.isFinite(task.priority) && { priority: task.priority }),
   ...(task.codingAutonomy?.disposition?.kind === 'qualification' && { archivedQualification: true }) });
 
-async function read({ PipelineTask = require('../../models/PipelineTask'), taskIds = [], now = Date.now } = {}) {
+async function readCounts(PipelineTask = require('../../models/PipelineTask')) {
   const counts = Object.fromEntries(STATUSES.map(status => [status, 0]));
   for (const group of await PipelineTask.aggregate([{ $match: scope() }, { $group: { _id: '$status', count: { $sum: 1 } } }])) {
     if (STATUSES.includes(group?._id)) counts[group._id] = Number(group.count) || 0;
   }
+  return counts;
+}
+
+async function read({ PipelineTask = require('../../models/PipelineTask'), taskIds = [], now = Date.now } = {}) {
+  const counts = await readCounts(PipelineTask);
   const first = status => PipelineTask.find({ ...scope(), status }).sort({ priority: 1, pipelineId: 1 }).limit(KEY_TASKS)
     .select('pipelineId title status priority').lean();
   const [blocked, review] = await Promise.all([first('blocked'), first('review')]);
@@ -79,4 +84,4 @@ function sentence(facts, focus = {}, language = 'fr') {
   return blocked.length ? head + (lang === 'en' ? ' Blocked first: ' : ' Bloquées en premier : ') + blocked.map(task => taskPhrase(task, lang)).join(' ; ') + '.' : head;
 }
 
-module.exports = { read, context, sentence, scope, STATUSES };
+module.exports = { read, readCounts, context, sentence, scope, STATUSES };

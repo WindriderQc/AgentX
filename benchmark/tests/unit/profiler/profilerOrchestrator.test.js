@@ -1,7 +1,10 @@
 'use strict';
 
 jest.mock('../../../src/services/hostTestService', () => ({ testModelOnHost: jest.fn() }));
-jest.mock('../../../src/services/contextProbeService', () => ({ probeModelContext: jest.fn() }));
+jest.mock('../../../src/services/contextProbeService', () => ({
+  getConfig: jest.fn(() => ({ timeoutMs: 30000 })),
+  probeModelContext: jest.fn()
+}));
 jest.mock('../../../src/services/profiler/modelProfileService', () => ({
   ...jest.requireActual('../../../src/services/profiler/modelProfileService'),
   updateReadiness: jest.fn(),
@@ -24,6 +27,11 @@ jest.mock('../../../src/services/profiler/settingsService', () => ({ getAll: jes
 jest.mock('../../../src/services/profiler/liveProbeService', () => ({ getLiveProbeStatus: jest.fn() }));
 jest.mock('../../../src/services/profiler/thinkingProfileService', () => ({ profileThinkingBehavior: jest.fn() }));
 jest.mock('../../../src/services/profiler/prefillDecodeMatrix', () => ({ runPrefillDecodeMatrix: jest.fn() }));
+jest.mock('../../../src/services/profiler/voiceProbe', () => ({ runVoiceProbe: jest.fn().mockResolvedValue({ status: 'skipped' }) }));
+jest.mock('../../../src/services/profiler/profilerStageCheckpoint', () => {
+  const actual = jest.requireActual('../../../src/services/profiler/profilerStageCheckpoint');
+  return { ...actual, openStageCheckpoint: jest.fn(actual.openStageCheckpoint) };
+});
 jest.mock('../../../src/clients/ollamaClient', () => ({
   listRunning: jest.fn(),
   generate: jest.fn(),
@@ -54,6 +62,8 @@ const ModelPerformanceProfile = require('../../../models/ModelPerformanceProfile
 const { createProfilerAuthorityReceipt, verifyProfilerAuthorityReceipt } = require('../../../src/services/profiler/profilerAuthorityReceipt');
 const { BSON } = require('mongoose').mongo;
 const orchestrator = require('../../../src/services/profiler/profilerOrchestrator');
+const { openStageCheckpoint } = require('../../../src/services/profiler/profilerStageCheckpoint');
+const { runVoiceProbe } = require('../../../src/services/profiler/voiceProbe');
 
 const MODEL = 'owner/model:8b-q4';
 const HOST_ID = 'host-alpha';
@@ -155,6 +165,43 @@ beforeEach(() => {
 });
 
 describe('profile', () => {
+  it('keeps a settled incomplete matrix resumable after running the subsequent stages', async () => {
+    const preference = jest.spyOn(require('../../../src/services/profiler/contextProposalService'), 'loadHostPreference');
+    preference.mockResolvedValueOnce(null);
+    const values = {
+      throughput: { profileData: { profileDepth: 'full', spill: {} }, hardwareSnapshots: [] },
+      context_probe: { testedNumCtx: 8192 },
+      prefill_decode_matrix: { cells: [{ status: 'pass' }, { status: 'error' }] },
+      long_context_quality: { qualityVerifiedContext: 8192 },
+      load_timing: {}
+    };
+    const stages = { measure: jest.fn(async name => values[name]), summary: () => ({ seriesId: 'fixture' }), finish: jest.fn() };
+    openStageCheckpoint.mockResolvedValueOnce(stages);
+    try {
+      await expect(orchestrator.profile(MODEL, HOST_ID, HOST_URL, 'full', PROFILE_OPTIONS))
+        .rejects.toMatchObject({ code: 'PROFILER_MATRIX_INCOMPLETE' });
+      expect(stages.measure).toHaveBeenCalledWith('long_context_quality', expect.any(Function));
+      expect(runVoiceProbe).toHaveBeenCalledWith(HOST_URL, MODEL, expect.objectContaining({ safeNumCtx: 8192 }));
+      expect(stages.finish).not.toHaveBeenCalled();
+      expect(performanceProfiles.saveProfile).not.toHaveBeenCalled();
+    } finally {
+      preference.mockRestore();
+    }
+  });
+  it('keeps a current Full receipt published when a Quick diagnostic completes', async () => {
+    const prior = { _id: 'full-evidence', modelName: MODEL, hostId: HOST_ID, artifact: ARTIFACT, active: true,
+      profile: { profileDepth: 'full', qualityVerifiedContext: 8192, prefillDecodeMatrix: { cells: [{ status: 'pass' }] } } };
+    const authorityReceipt = createProfilerAuthorityReceipt({ modelName: MODEL, hostId: HOST_ID,
+      artifact: ARTIFACT, profile: prior.profile, evidenceId: prior._id });
+    ModelProfile.findOne.mockReturnValue({ select: jest.fn().mockReturnThis(),
+      lean: jest.fn().mockResolvedValue({ readiness: { [HOST_ID]: { artifact: ARTIFACT, evidenceId: prior._id, authorityReceipt } } }) });
+    ModelPerformanceProfile.findOne.mockReturnValue({ lean: jest.fn().mockResolvedValue(prior) });
+    await expect(orchestrator.profile(MODEL, HOST_ID, HOST_URL, 'quick', PROFILE_OPTIONS)).resolves.toMatchObject({
+      evidenceId: null, retainedEvidenceId: prior._id, retainedProfileDepth: 'full', profile: { profileDepth: 'quick' }
+    });
+    expect(performanceProfiles.saveProfile).not.toHaveBeenCalled();
+    expect(modelProfileService.updateReadiness).not.toHaveBeenCalled();
+  });
   it('keeps saved receipts valid after BSON persists absent probe measurements', async () => {
     contextProbeService.probeModelContext.mockResolvedValue({
       testedNumCtx: 8192,
@@ -173,6 +220,20 @@ describe('profile', () => {
     expect(mockPrepareProfilerAuthorityWrite.mock.calls[0][0].details.profile).toEqual(payload.profile);
     persisted.profile.probeSteps[0].tokPerSec = 999;
     expect(verifyProfilerAuthorityReceipt(readiness, persisted)).toBe(false);
+  });
+
+  it('reports a short placement check and persists its type separately from full-context speed', async () => {
+    const step = { numCtx: 524288, placementOnly: true, requestSucceeded: true, gpuSizeVram: 99,
+      gpuSizeTotal: 100, tokensPerSec: null, passed: false, failureKind: 'capacity' };
+    contextProbeService.probeModelContext.mockImplementationOnce(async (_model, options) => {
+      options.onProgress({ ...step, type: 'step' });
+      return { testedNumCtx: 262144, steps: [step] };
+    });
+    const onProgress = jest.fn();
+    await orchestrator.profile(MODEL, HOST_ID, HOST_URL, 'standard', { ...PROFILE_OPTIONS, onProgress });
+    expect(onProgress).toHaveBeenCalledWith('context_probe', { message: 'Placement check at 512k ctx — 99 of 100 bytes in VRAM' });
+    expect(performanceProfiles.saveProfile.mock.calls[0][0].profile.probeSteps[0])
+      .toMatchObject({ placementOnly: true, tokPerSec: null, passed: false });
   });
 
   it('marks a transport-bounded verified context as a floor in the saved profile', async () => {
@@ -291,6 +352,122 @@ describe('profile', () => {
       }),
       expect.objectContaining({ signal: undefined })
     );
+  });
+
+  it('times the first token on larger samples when the throughput samples streamed no text', async () => {
+    contextProbeService.probeModelContext.mockResolvedValue({
+      status: 'completed', testedNumCtx: 8192, recommendedInteractiveContext: 8192, recommendedDocumentContext: 8192,
+      degradationPct: 0, steps: [{ numCtx: 8192, passed: true, tokensPerSec: 42 }]
+    });
+    hostTestService.testModelOnHost.mockImplementation(async (_model, _host, options) => ({
+      status: 'pass',
+      tokensPerSec: 42,
+      promptTokens: 100,
+      requestedPromptTokens: 100,
+      promptWorkloadMode: 'fixed',
+      numCtx: 8192,
+      latencyMs: 850,
+      // The runtime withholds the reasoning: 32 tokens decoded, none streamed.
+      ...(options.numPredict > 32
+        ? { completionTokens: 300, timeToFirstTokenMs: 3000, ttftMeasurement: 'streamed_wall_clock' }
+        : { completionTokens: 32, timeToFirstTokenMs: null })
+    }));
+
+    const result = await orchestrator.profile(MODEL, HOST_ID, HOST_URL, 'standard', PROFILE_OPTIONS);
+
+    const calls = hostTestService.testModelOnHost.mock.calls.map(call => call[2]);
+    const firstToken = calls.filter(options => options.persistSnapshot === false);
+    expect(calls.filter(options => options.persistSnapshot !== false)).toHaveLength(6);
+    expect(firstToken).toHaveLength(5);
+    expect(firstToken.every(options => options.numPredict === 1024 && options.warmup === false)).toBe(true);
+    expect(result.profile).toEqual(expect.objectContaining({
+      tokensPerSec: 42,
+      ttftMs: 3000,
+      ttftMeasurement: 'streamed_wall_clock',
+      ttftNumPredict: 1024,
+      measurementQuality: expect.objectContaining({ passingSampleCount: 5, ttftSampleCount: 5, ttftSource: 'first_token_samples' })
+    }));
+    expect(result.profile.firstTokenSamples).toHaveLength(5);
+    expect(result.profile.throughputSamples.every(sample => sample.ttftMs === null)).toBe(true);
+    expect(modelProfileService.updateReadiness).toHaveBeenCalledWith(
+      MODEL, HOST_ID, 'profiled',
+      expect.objectContaining({ [`readiness.${HOST_ID}.benchmarkQualified`]: true }),
+      expect.anything()
+    );
+  });
+
+  describe('first load not placed as the host declares', () => {
+    let loadedCtx;
+    function arrange({ verifiedPlacement }) {
+      loadedCtx = null;
+      contextProbeService.probeModelContext.mockResolvedValue({
+        status: 'completed', testedNumCtx: 30720, recommendedInteractiveContext: 16384, recommendedDocumentContext: 30720,
+        degradationPct: 10,
+        steps: [{ numCtx: 30720, passed: true, tokensPerSec: 40 }, { numCtx: 32768, requestSucceeded: true, passed: false, tokensPerSec: 40 }]
+      });
+      // No context is known before the first load: the runtime picks 32768 by itself.
+      hostTestService.testModelOnHost.mockImplementation(async (_model, _host, options) => {
+        loadedCtx = options.numCtx || 32768;
+        return {
+          status: 'pass', tokensPerSec: loadedCtx === 32768 ? 41 : 44, timeToFirstTokenMs: 50, ttftMeasurement: 'streamed_wall_clock',
+          promptTokens: 100, requestedPromptTokens: 100, promptWorkloadMode: 'fixed', numCtx: loadedCtx, latencyMs: 850
+        };
+      });
+      ollamaClient.listRunning.mockImplementation(async () => ({
+        models: loadedCtx === null ? [] : [{
+          name: MODEL, context_length: loadedCtx, size: 1000,
+          size_vram: loadedCtx === 32768 ? 864 : verifiedPlacement
+        }]
+      }));
+    }
+
+    it('measures the baseline again at the verified context and keeps the first observation', async () => {
+      arrange({ verifiedPlacement: 1000 });
+
+      const result = await orchestrator.profile(MODEL, HOST_ID, HOST_URL, 'standard', PROFILE_OPTIONS);
+
+      const contexts = hostTestService.testModelOnHost.mock.calls.map(call => call[2].numCtx);
+      expect(contexts).toEqual([...Array(6).fill(undefined), ...Array(6).fill(30720)]);
+      expect(result.profile).toEqual(expect.objectContaining({
+        tokensPerSec: 44,
+        comparisonNumCtx: 30720,
+        maxVerifiedContext: 30720,
+        spill: expect.objectContaining({ verified: true, spillDetected: false, spillNumCtx: null, lastSafeNumCtx: 30720 }),
+        firstLoadPlacement: { numCtx: 32768, spillDetected: true, sizeTotal: 1000, sizeVram: 864, tokensPerSec: 41 }
+      }));
+      expect(modelProfileService.updateReadiness).toHaveBeenCalledWith(
+        MODEL, HOST_ID, 'profiled',
+        expect.objectContaining({ [`readiness.${HOST_ID}.benchmarkQualified`]: true }),
+        expect.anything()
+      );
+    });
+
+    it('stays unqualified when the verified context is not placed as declared either', async () => {
+      arrange({ verifiedPlacement: 900 });
+
+      const result = await orchestrator.profile(MODEL, HOST_ID, HOST_URL, 'standard', PROFILE_OPTIONS);
+
+      expect(result.profile.spill).toEqual(expect.objectContaining({ verified: true, spillDetected: true, spillNumCtx: 30720 }));
+      expect(modelProfileService.updateReadiness).toHaveBeenCalledWith(
+        MODEL, HOST_ID, 'profiled',
+        expect.objectContaining({ [`readiness.${HOST_ID}.benchmarkQualified`]: false }),
+        expect.anything()
+      );
+    });
+
+    it('keeps the first baseline when the probe verified no smaller context', async () => {
+      arrange({ verifiedPlacement: 1000 });
+      contextProbeService.probeModelContext.mockResolvedValue({
+        status: 'completed', testedNumCtx: 32768, recommendedInteractiveContext: 16384, recommendedDocumentContext: 32768,
+        degradationPct: 10, steps: [{ numCtx: 32768, passed: true, tokensPerSec: 40 }]
+      });
+
+      const result = await orchestrator.profile(MODEL, HOST_ID, HOST_URL, 'standard', PROFILE_OPTIONS);
+
+      expect(hostTestService.testModelOnHost).toHaveBeenCalledTimes(6);
+      expect(result.profile.firstLoadPlacement).toBeUndefined();
+      expect(result.profile.spill).toEqual(expect.objectContaining({ spillDetected: true, spillNumCtx: 32768 }));
+    });
   });
 
   it('probes thinking at the already-loaded throughput context', async () => {

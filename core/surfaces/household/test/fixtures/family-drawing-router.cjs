@@ -21,6 +21,8 @@ function journey({ root, weather, create, drawing, ordinary, ordinaryReply, when
   let count = 0;
   let preparingRelease = null;
   const mocks = {
+    [srvc+'hostPinPrimitives']: require('../../../../src/services/hostPinPrimitives'),
+    [srvc+'budgetAccountingService']: { isCloudModel: () => false },
     [srvc+'runtimePhysicalResources']:{ overlaps:(row,host)=>row.host===host },
     [srvc+'runtimeDeployGate']:{ fencesHost:()=>false },
     [srvc+'hostControlFence']:{ pausedControl:()=>false },

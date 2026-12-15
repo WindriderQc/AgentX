@@ -173,11 +173,15 @@
 
   function pickBrowserVoice(voices, profile, { localOnly = false } = {}) {
     const expected = normalizeSpeechLanguage(profile?.language);
-    const matches = Array.from(voices || []).filter((voice) => normalizeSpeechLanguage(voice.lang) === expected
-      && (!localOnly || voice.localService === true));
-    if (!matches.length) return null;
-    const exactLocale = matches.find((voice) => String(voice.lang || '').toLowerCase() === profile.locale.toLowerCase());
-    return exactLocale || matches.find((voice) => voice.localService) || matches[0];
+    if (!expected) return null;
+    const matches = Array.from(voices || []).filter(voice => normalizeSpeechLanguage(voice.lang) === expected);
+    // A network voice can match the region even when the service is unreachable.
+    // Prefer installed voices in the requested language, then rank by locale.
+    const local = matches.filter(voice => voice.localService === true);
+    const candidates = local.length || localOnly ? local : matches;
+    const locale = String(profile.locale || '').toLowerCase().replace('_', '-');
+    return candidates.find(voice => String(voice.lang || '').toLowerCase().replace('_', '-') === locale)
+      || candidates[0] || null;
   }
 
   return Object.freeze({

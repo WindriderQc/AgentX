@@ -19,8 +19,9 @@
     ];
 
     let payload = null;
-    let filter = 'attention';
-    let query = '';
+    const setting = new URLSearchParams(window.location.search).get('setting') || '';
+    let query = /^[A-Z][A-Z0-9_]{0,120}$/.test(setting) ? setting.toLowerCase() : '';
+    let filter = query ? 'all' : 'attention';
 
     const esc = value => shared.escapeHtml(value == null ? '' : String(value));
 

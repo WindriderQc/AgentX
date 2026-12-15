@@ -43,6 +43,12 @@ function familyWeatherReading(weather, { now = new Date(), timeZone, freshOnly =
   return { text: weatherContext(result, { now, timeZone, asksObservationTime }), coveredWeather };
 }
 
+function freshWindSpeed(observation, now = new Date()) {
+  const { data, status, freshness } = projectWeather(observation, now);
+  return status === 'available' && Date.parse(data.observedAt) <= now && Number.isFinite(freshness?.observationAgeMs) && freshness.observationAgeMs < 30 * 60000
+    && Number.isFinite(data.windKmh) && data.windKmh >= 0 ? data.windKmh : null;
+}
+
 function weatherContext(result, { now, timeZone, asksObservationTime }) {
   if (asksObservationTime && result.data?.observedAt) {
     return '\n\nHousehold weather observation time: ' + JSON.stringify({
@@ -70,4 +76,4 @@ function weatherContext(result, { now, timeZone, asksObservationTime }) {
     + 'Never invent missing values or ask a child for their address.';
 }
 
-module.exports = { readFamilyWeather, familyWeatherReading, observationDetails };
+module.exports = { readFamilyWeather, familyWeatherReading, observationDetails, freshWindSpeed };

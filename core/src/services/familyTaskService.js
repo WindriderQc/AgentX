@@ -63,6 +63,7 @@ async function createTask(routine, source = 'household-parent', sourceKey = null
     priority: routine.priority, dueAt: routine.dueAt, profileId: routine.profileId,
     cadence: routine.cadence, intervalDays: routine.intervalDays, winterIntervalDays: routine.winterIntervalDays,
     stars: routine.stars, completionCount: 0,
+    ...(routine.referencePhotoId && { referencePhotoId: routine.referencePhotoId }),
     familyCancelled: false, source, ...(sourceKey ? { sourceKey } : {}), ...(subjectRef ? { subjectRef } : {}),
     ...initialTransition(pipelineId, { channel: 'family_surface', declaredActor: source })
   });
@@ -159,6 +160,11 @@ async function room(input = {}) {
   return { profile: familyProfile(profile), room: familyRoom(tasks) };
 }
 
+async function readChore({ ref, profileId: id }) {
+  await getProfile(profileId(id));
+  return familyChore(await getTask(ref, id));
+}
+
 async function list(input = {}) {
   const query = { service: 'family' };
   if (input.profileId) query.profileId = cleanProfileId(input.profileId);
@@ -194,7 +200,7 @@ async function create(input = {}, origin = {}) {
 // The parent edits an open routine against the revision shown by Core. A
 // checked-in task must be returned to the child before its instructions change.
 async function update(input = {}) {
-  const allowed = new Set(['ref', 'expectedRevision', 'title', 'note', 'profileId', 'cadence', 'intervalDays', 'winterIntervalDays', 'stars', 'priority', 'dueAt']);
+  const allowed = new Set(['ref', 'expectedRevision', 'title', 'note', 'profileId', 'cadence', 'intervalDays', 'winterIntervalDays', 'stars', 'priority', 'dueAt', 'referencePhotoId']);
   if (Object.keys(input).some(key => !allowed.has(key)) || !Number.isInteger(input.expectedRevision) || input.expectedRevision < 0) {
     throw failure(400, 'FAMILY_CHORE_EDIT_INVALID', 'An exact revision and routine fields are required');
   }
@@ -287,4 +293,4 @@ async function listBySubject(subjectRefs = [], { includeClosed = false } = {}) {
   return { chores: rows.map(task => ({ ...familyChore(task), source: task.source || null, sourceKey: task.sourceKey || null })) };
 }
 
-module.exports = { listBySubject, listProfiles, listProfileDetails, setProfileBirthDate, addProfile, archiveProfile, launch, room, list, create, update, checkIn, approve, reopen, cancel };
+module.exports = { listBySubject, listProfiles, listProfileDetails, setProfileBirthDate, addProfile, archiveProfile, launch, room, readChore, list, create, update, checkIn, approve, reopen, cancel };

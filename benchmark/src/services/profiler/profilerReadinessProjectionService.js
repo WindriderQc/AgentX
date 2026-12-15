@@ -12,10 +12,10 @@ function mapToObject(value) {
   return value instanceof Map ? Object.fromEntries(value) : (value || {});
 }
 
-function authorityFailureReason({ receiptVerified, liveIdentityVerified, evidenceQualified }) {
+function authorityFailureReason({ receiptVerified, liveIdentityVerified, qualificationMatches }) {
   if (!receiptVerified) return 'authority_receipt_invalid';
   if (!liveIdentityVerified) return 'live_artifact_identity_unverified';
-  if (!evidenceQualified) return 'qualification_projection_mismatch';
+  if (!qualificationMatches) return 'qualification_projection_mismatch';
   return null;
 }
 
@@ -30,7 +30,9 @@ async function projectReadinessEntry(modelName, hostId, rawReadiness, evidenceBy
   const resolveIdentity = deps.resolveIdentity || resolveArtifactIdentity;
   const matchIdentities = deps.matchIdentities || identitiesMatch;
   const now = deps.now || (() => new Date());
-  const receiptVerified = verifyReceipt(readiness, evidence, { modelName, hostId });
+  const invalidStates = ['pending_reconciliation', 'authority_invalidated'];
+  const receiptVerified = !invalidStates.includes(readiness.authorityState) && !invalidStates.includes(evidence?.authorityState)
+    && verifyReceipt(readiness, evidence, { modelName, hostId });
   let liveArtifact = null;
   let liveIdentityVerified = false;
   if (receiptVerified && readiness.artifact?.hostUrl) {
@@ -42,14 +44,12 @@ async function projectReadinessEntry(modelName, hostId, rawReadiness, evidenceBy
       liveIdentityVerified = false;
     }
   }
-  const evidenceQualified = evidence?.profile?.benchmarkQualified === true
-    && evidence.stale !== true && readiness.stale !== true
-    && readiness.benchmarkQualified === true
-    && evidence.profile.benchmarkQualified === readiness.benchmarkQualified
-    && !new Set(['pending_reconciliation', 'authority_invalidated']).has(readiness.authorityState)
-    && !new Set(['pending_reconciliation', 'authority_invalidated']).has(evidence?.authorityState);
-  const authorityVerified = receiptVerified && liveIdentityVerified && evidenceQualified;
-  const failureReason = authorityFailureReason({ receiptVerified, liveIdentityVerified, evidenceQualified });
+  const qualificationMatches = typeof evidence?.profile?.benchmarkQualified === 'boolean'
+    && evidence.profile.benchmarkQualified === readiness.benchmarkQualified;
+  const failureReason = authorityFailureReason({ receiptVerified, liveIdentityVerified, qualificationMatches });
+  const stale = readiness.stale === true || evidence?.stale === true || Boolean(failureReason);
+  const authorityVerified = !stale;
+  const evidenceQualified = authorityVerified && evidence.profile.benchmarkQualified;
   // A different Ollama version keeps the evidence usable and is reported as
   // drift so the owner can re-measure (#908). Physical changes still fail
   // the identity match above through the runtime fingerprint.
@@ -60,9 +60,9 @@ async function projectReadinessEntry(modelName, hostId, rawReadiness, evidenceBy
     ...readiness,
     measuredRuntime,
     runtimeDrift,
-    benchmarkQualified: authorityVerified && readiness.benchmarkQualified === true,
-    stale: readiness.stale === true || !authorityVerified,
-    staleReason: readiness.staleReason || failureReason,
+    benchmarkQualified: evidenceQualified,
+    stale,
+    staleReason: stale ? readiness.staleReason || evidence?.staleReason || failureReason : null,
     authorityVerified,
     authority: {
       contract: 'agentx.profiler-readiness/v2',
