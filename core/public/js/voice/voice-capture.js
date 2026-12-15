@@ -22,12 +22,19 @@
       .toLowerCase().replace(/[\p{P}\p{S}]/gu, ' ').replace(/\s+/g, ' ').trim();
   }
 
-  const STANDBY_PHRASES = Object.freeze(['Dors Nestor', 'Bonne nuit Nestor', 'Bye-bye Nestor', 'Ciao Nestor']);
-  // STT may join words, drop the silent s or spell « ciao » phonetically.
-  // Only the spaces between known words are optional. Match the whole utterance.
-  const standbyPatterns = [...STANDBY_PHRASES, 'Dor Nestor', 'Tchao Nestor']
-    .map(phrase => controlWords(phrase).replace(/ /g, ' ?'));
-  const standbyControl = new RegExp('^(?:' + standbyPatterns.join('|') + ')$');
+  const STANDBY_PHRASES = Object.freeze(['Dors Nestor', 'Bonne nuit Nestor', 'Bye-bye Nestor', 'Ciao Nestor', 'Au revoir Nestor']);
+  // STT may join words, drop the silent s, spell « ciao » phonetically or write the
+  // name as it does after « Hey » (see addressedText). The farewell may follow the
+  // name, and a short opener or a closing « merci » may surround it. Match the whole
+  // utterance: a longer sentence that only contains a farewell stays a request.
+  const STANDBY_NAME = 'nest(?:or|er|ore|a|o|ar)s?';
+  const STANDBY_FAREWELL = '(?:dors?|bonne ?nuit|bye(?: ?bye)?|ciao|tchao|au ?revoir)';
+  const STANDBY_OPENER = '(?:ok|okay|bon|allez|merci)';
+  const STANDBY_CALL = '(?:eille|heille|hey|hei|he|eh|ey|oh|ah|yo)';
+  const standbyControl = new RegExp('^(?:'
+    + `(?:${STANDBY_OPENER} )?${STANDBY_FAREWELL} ?${STANDBY_NAME}`
+    + `|(?:(?:${STANDBY_OPENER}|${STANDBY_CALL}) )?${STANDBY_NAME} ${STANDBY_FAREWELL}`
+    + ')(?: merci)?$');
   function isStandbyControl(text) {
     return standbyControl.test(controlWords(text));
   }
