@@ -273,6 +273,13 @@ award ranks across series. The CSV exports the displayed measurements with
 one line per mode. **Test series** keeps complete history and ranks within
 each protocol, including each series' CSV rows.
 
+**Unranked** means the series contains grades but has no eligible score on
+the selected axis. The graded fraction counts attempts, including repeats.
+**Unscored** means no grade is recorded in the available data. **Not tested**
+means there is no series for this mode in the current selection. **Last
+tested** includes later observations even when they cannot replace the
+displayed score. Expand the row to open a newer test separately.
+
 For an intentional comparison, use the fixed 64 questions with the same
 artifact, host, judge, output budget, context and sampling settings. In
 **Judge & Tests**, choose **Force off control** for one run and **Force on

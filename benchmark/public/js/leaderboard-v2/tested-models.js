@@ -54,7 +54,7 @@ export function comparisonRows(series) {
         });
         const row = rows.get(identity);
         row.modes[mode.mode] = mode;
-        row.time = Math.max(row.time, (mode.scored || mode.latest).time);
+        row.time = Math.max(row.time, mode.latest.time);
         row.count += mode.seriesCount;
         row.both = Boolean(row.modes.off?.scored && row.modes.on?.scored);
     }
@@ -89,13 +89,28 @@ function metric(value, unit, dp = 1) {
     return Number.isFinite(value) ? `${value.toFixed(dp)} ${unit}` : '—';
 }
 
+// Observation counts can include repeats and quarantined answers. They
+// describe grading within a series, never coverage of the question bank.
+function observation(entry) {
+    if (!entry) return { state: 'Not tested', count: '' };
+    const { attempts, evaluated } = entry.attempts || {};
+    const counted = Number.isSafeInteger(attempts) && attempts > 0
+        && Number.isSafeInteger(evaluated) && evaluated >= 0 && evaluated <= attempts;
+    return {
+        state: counted && evaluated > 0 ? 'Unranked' : 'Unscored',
+        count: counted ? `${evaluated}/${attempts} graded` : ''
+    };
+}
+
 function score(row, mode) {
     const measurement = row && (row.scored || row.latest);
     const entry = measurement?.entry;
     const label = `<span class="lb-mode-label">${modeNames[mode]}</span>`;
     if (!row?.scored) {
         const note = row ? esc(status(row)) : 'No result for this mode in the selected series';
-        return `<div class="lb-missing" title="${note}">${label}<span><strong>—</strong> ${row ? 'Unscored' : 'Not tested'}</span></div>`;
+        const { state, count } = observation(entry);
+        return `<div class="lb-missing" title="${note}">${label}<span><strong>—</strong> ${state}</span>
+            ${count ? `<span class="lb-attempts">${count}</span>` : ''}</div>`;
     }
     const margin = Number.isFinite(entry.confidence) ? entry.confidence.toFixed(2) : '';
     const speed = metric(entry.tokPerSec, 'tok/s');
@@ -122,9 +137,17 @@ function categoryBars(entry) {
     }).join('')}</div>`;
 }
 
+function seriesLink(key, text) {
+    return `<a href="#cb-series-${esc(encodeURIComponent(key))}" data-open-series="${esc(key)}">${text} ${icon('arrow-right')}</a>`;
+}
+
 function detail(row, includeCoverage) {
     const { entry, seriesKey } = row.scored || row.latest;
-    const series = `<a href="#cb-series-${esc(encodeURIComponent(seriesKey))}" data-open-series="${esc(seriesKey)}">View series ${icon('arrow-right')}</a>`;
+    const series = seriesLink(seriesKey, 'View series');
+    const newer = row.scored && row.latest.time > row.scored.time;
+    const recent = observation(row.latest.entry);
+    const update = newer ? `<p>${seriesLink(row.latest.seriesKey, 'Newer test')} · ${esc(dateLabel(row.latest.entry.latestTimestamp))}
+        · ${recent.state}${recent.count ? ' · ' + recent.count : ''}</p>` : '';
     const version = entry.verdict?.scorerVersion;
     const jsonAndPair = row.scored && (entry.jsonDiagnostics || entry.pairedComparison || entry.unresolvedPeers)
         ? evidenceHtml(entry, { compact: true }) : '';
@@ -141,7 +164,7 @@ function detail(row, includeCoverage) {
           <span>Mean latency <b>${metric(Number.isFinite(entry.avgLatency) ? entry.avgLatency / 1000 : null, 's', 2)}</b></span>
         </div>${categoryBars(entry)}` : ''}
         ${includeCoverage && entry.catalogProgress ? catalogProgressHtml(entry) : ''}
-        ${jsonAndPair}<p class="lb-reason">${esc(status(row))}</p>
+        ${jsonAndPair}<p class="lb-reason">${esc(status(row))}</p>${update}
     </section>`;
 }
 
