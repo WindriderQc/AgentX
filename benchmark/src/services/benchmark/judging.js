@@ -41,6 +41,7 @@ const { applyJudgeCohort, cohortFingerprintForBatch } = require('./qualityCohort
 // hardwareProfileService removed — profiler handles hardware detection now
 const ConcurrencyQueue = require('./ConcurrencyQueue');
 const { applyScoresToResult, judgeResult } = require('./judgeExecutor');
+const { failedJudgeWrite, legacyJudgeError } = require('./judgeDiagnostics');
 const { beginManagedWorkload } = require('./workloadAdmissionLifecycle');
 const { yieldWaitMs } = require('./workloadYield');
 const { judgeDrainBudgetMs, prepareStandaloneJudge } = require('./standaloneJudgePreparation');
@@ -157,7 +158,7 @@ async function judgeBatch(batchId, options = {}) {
     }
 
     const pendingResults = await BenchmarkResult.find(buildJudgeableResultFilter(batchId, { force }))
-        .select('_id prompt_name prompt_level prompt_category')
+        .select('_id prompt_name prompt_level prompt_category success scoring_method judge_error failure_classification error infra_error error_type error_http_status')
         .lean();
 
     if (pendingResults.length === 0) {
@@ -265,19 +266,16 @@ async function judgeBatch(batchId, options = {}) {
                     });
 
                     await BenchmarkResult.updateOne(
-                        { _id: result._id },
-                        {
-                            $set: {
-                                scorer_version: SCORER_VERSION,
-                                scoring_method: 'llm_failed',
-                                quality_explanation: error.message,
-                                judge_model: runJudgeConfig.model || JUDGE_CONFIG.model,
-                                ...(error?.code === 'JUDGE_EXECUTION_CONTRACT_MISMATCH' ? {
-                                    quality_score: null, composite_score: null, needs_review: true,
-                                    review_reason: error.message, judge_execution_contract: runJudgeConfig.execution_contract
-                                } : {})
-                            }
-                        },
+                        { _id: result._id, success: true },
+                        failedJudgeWrite(error, {
+                            scorer_version: SCORER_VERSION,
+                            judge_model: runJudgeConfig.model || JUDGE_CONFIG.model,
+                            judge_host: runJudgeConfig.host || null,
+                            judge_execution_contract: runJudgeConfig.execution_contract || null,
+                            ...(error?.code === 'JUDGE_EXECUTION_CONTRACT_MISMATCH' ? {
+                                needs_review: true, review_reason: error.message
+                            } : {})
+                        }, legacyJudgeError(result)),
                         cancelSignal ? { signal: cancelSignal } : undefined
                     );
                     assertAuthorityActive();

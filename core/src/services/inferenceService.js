@@ -355,7 +355,7 @@ async function executeInferenceOnce(body = {}, {
     const runtime = await prepareInferenceRuntime({
         model, host: target, prompt, messages, system, tools: requestedTools, options, keepAlive,
         think, thinkingMode, taskType, callerDetail: body.callerDetail, claimed,
-        laneName, rawResponseRequested, stream,
+        laneName, rawResponseRequested, stream, signal,
         includeArtifactIdentity: requireProfiledModels() || body.includeArtifactIdentity === true,
     }, lane.route ? 'generate' : 'direct');
     ({ options, keepAlive, numCtxSource } = runtime);
@@ -751,7 +751,7 @@ async function executeInferenceOnce(body = {}, {
         });
         setRouteOutcomeHeader(headers, ROUTE_OUTCOME_CODES.PRE_DISPATCH_ERROR);
         return result(Number.isInteger(err?.statusCode) ? err.statusCode : 500, {
-            status: 'error', ...(/^RUNTIME_INFERENCE_[A-Z_]+$/.test(errorCode) && { code: errorCode }), ...(err?.code === 'HOST_PIN_MISMATCH' && { code: err.code, data: { pin: err.pin } }),
+            status: 'error', ...(/^(?:RUNTIME_INFERENCE_[A-Z_]+|UNSUPPORTED_THINKING_LEVEL|TOOL_EXECUTION_PROFILE_MISMATCH)$/.test(errorCode) && { code: errorCode }), ...(err?.code === 'HOST_PIN_MISMATCH' && { code: err.code, data: { pin: err.pin } }),
             message: err?.message || 'Internal server error',
         });
     }

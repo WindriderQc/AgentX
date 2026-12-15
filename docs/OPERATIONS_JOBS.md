@@ -3,10 +3,11 @@
 `/automations` is Core's shared operations hub. Its catalogue and calendar combine
 server-owned host jobs, Core backups and the official OpenClaw cron inventory.
 Native OpenClaw core functions remain distinct from agent turns and commands.
-The shared System navigation has one entry. `/operations-jobs` redirects here;
-`/cluster-schedule` redirects to the Calendar view, retaining placement, measured
-usage and the heavy-work queue. Agent Ops retains agent dossiers, responsibilities,
-attention and documented obligations without duplicating the native job catalogue.
+The shared System navigation has one entry. `/operations-jobs` redirects here.
+`/cluster-schedule` redirects to `/automations?view=calendar` for placement,
+measured usage and the heavy-work queue. The explicit `?view=screen` form
+renders the embedded schedule. Agent Ops retains agent dossiers,
+responsibilities, attention and documented obligations.
 
 `GET /api/automations` reads each owner independently. Job identity is the owner
 plus its native ID, never its name. Native jobs appear once; obsolete OpenClaw
@@ -51,6 +52,72 @@ preserves the native source filters and watermarks and never synthesizes or appl
 memory. Existing synthesis remains under its native owner. These handlers do not
 invoke inference or change model pins. Heavy coding/qualification work still uses
 [the heavy-work queue](HEAVY_WORK_QUEUE.md) and existing native ownership.
+
+### Mint/APT qualification
+
+The `apt-maintenance-plan` handler runs as an **unprivileged** Linux user and
+has only a simulation action. `apt-maintenance-plan.py` imports Mint's installed
+security classifier, resolves the complete dependency batch with python-apt and
+calls APT with fixed `--simulate --no-remove --only-upgrade` arguments. It never
+refreshes indexes, downloads packages, applies changes, closes applications,
+restarts services or reboots. No configuration or browser field enables an apply
+action. It requires Linux Mint's installed `mintupdate`, `python3-apt` and Gio.
+
+The versioned local policy explicitly allows source packages and trusted origin
+names. Exclusions win over the allowlist, including dependencies. Removals,
+downgrades, new packages, holds, unexpected origins, priority update-tool changes
+and oversized batches refuse qualification. Dpkg audit, real APT exit status for a nonempty batch and
+unchanged package/index/configuration inputs condition the completed receipt.
+The native index-success marker is reported separately: its absence or age never
+becomes proof of fresh signed indexes. A completed simulation is not installation
+coverage, a refreshed index or confirmation that an already running browser uses
+the candidate version.
+
+### Linux patch coverage
+
+Automations shows coverage for the POSIX hosts registered with the operations supervisor, including hosts awaiting a first observation. A native `apt-patch-observation` job on a Debian-family host reads the installed python3-apt cache, the periodic APT success marker, the reboot marker and up to 2 MiB at the end of the current dpkg log. Its worker options are `python` (the system Python with python3-apt) and `stateRoot`. The job uses the regular host-job schedule and immutable request identity.
+
+The private receipt under `stateRoot/observations/<requestId>.json` includes held and pending package names and versions of logged upgrades confirmed against installed versions. Core receives aggregate counts. Held packages and the dated exclusions from a Mint policy simulation are separate. The absence of a reboot marker reports only that observation. Missing log access leaves installed-upgrade coverage unknown. Core ages both the latest observation and the APT success marker using the host's `patchMaxAgeHours` (default 24). An unavailable producer or an old or missing marker leaves current update availability unknown. Opening the page reads saved receipts without contacting package managers. The existing Operations Watch includes unknown coverage, available updates or a reported reboot marker for hosts with an enabled observation job.
+
+### Configuring the Mint planner
+
+Start with `host_jobs/apt-plan.policy.example.json` and a disabled native job:
+
+```json
+{"id":"security-plan","kind":"apt-maintenance-plan","hostId":"terminal",
+ "enabled":false,"schedule":{"type":"weekly","weekday":6,"at":"04:00","timezone":"UTC"},
+ "timeoutSeconds":300}
+```
+
+The worker job adds only local options `python`, `policy` and `stateRoot`.
+The server host sets `platform: "posix"`, `sshTarget`, `python`, `root` and
+`stateRoot`; Windows remains the default transport. POSIX arguments are quoted
+and only named worker verbs and validated identities cross SSH. Worker runs keep
+the existing stable-request receipts and unresolved-outcome fences. Weekly days
+are Monday (0) to Sunday (6); local time follows the configured time zone.
+
+For an executor without an existing trusted SSH entrance, authorize the server's
+public key with an OpenSSH forced command rather than a general login. Use
+`restrict,from="<server-address>",command="/usr/bin/python3 <operations-root>/host_job_ssh.py --root <private-state-root>"`
+before the public key in `authorized_keys`. Verify the executor's host key through
+an independently trusted channel before adding it to the server's known hosts.
+The forced entry accepts only the exact configured Python/worker/state prefix
+and `run`, `status` or `inventory` with bounded identifiers. Shells, extra paths,
+duplicate parameters and arbitrary commands refuse before worker state is opened.
+It delegates to the same worker and adds no scheduler, privilege or apply action.
+
+The existing operations supervisor is the sole owner of this proposed cadence.
+Keep any native Mint automatic-installer timer disabled rather than duplicating
+the same occurrence. The planner checks its policy's real weekly window before
+reading package inputs and again before accepting success, including resume or
+offline catch-up. Direct qualification without `--enforce-window` is read-only
+and reports whether it occurred inside that window. Installation into a runtime
+and enabling its recurrence remain separate operator actions.
+
+Private per-request manifests stay beside the native worker. Core's existing
+operations hub/history/calendar show only the simulation flag, candidate,
+selected and excluded counts, freshness indication and receipt dates. No package
+manifest, policy path or executor privilege is exposed to a browser.
 
 Session transcript archiving runs beside the transcripts and pushes only new or
 changed files; it has no source gate because its own state skips unchanged files.

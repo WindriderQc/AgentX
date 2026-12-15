@@ -88,7 +88,7 @@
   border-radius: 5px;
   font-size: 0.78rem;
   font-weight: 700;
-  background: rgba(148, 163, 184, 0.11);
+  background: rgba(180, 172, 153, 0.11);
   color: var(--r-text-muted);
 }
 .mc-size-s  { background: var(--r-l1-bg); color: var(--r-good-alt); }
@@ -465,7 +465,7 @@
   padding: 0.7rem 0.8rem;
   border: 1px solid var(--r-border);
   border-radius: 8px;
-  background: rgba(10, 12, 24, 0.68);
+  background: rgba(18, 19, 13, 0.68);
   color: var(--r-text);
   cursor: pointer;
   appearance: none;
@@ -503,7 +503,7 @@
   letter-spacing: 0.03em;
 }
 .jrc-selected-card {
-  background: rgba(10, 12, 24, 0.72);
+  background: rgba(18, 19, 13, 0.72);
   border: 1px solid rgba(79, 195, 247, 0.28);
   border-radius: 10px;
   padding: 14px;

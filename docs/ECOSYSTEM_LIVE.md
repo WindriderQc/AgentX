@@ -2,9 +2,10 @@
 
 The owner ecosystem view polls `/api/nerve-center/ecosystem/live` every ten
 seconds while visible. Core publishes the same bounded, dated observation to
-`read_presentation`; GraphysX binds its reference after rendering. No model,
-scanner, scheduler job or workload is started by refresh. Family devices retain
-the static tour and cannot read this owner endpoint.
+`read_presentation`. GraphysX binds its reference after rendering. A refresh
+can run the configured read-only observer over SSH and query Data inventory.
+It starts no model, network scan or scheduler job. Locked family devices
+retain the static tour without access to this owner endpoint.
 
 `AGENTX_INSTANCE_ROOT/config/ecosystem-live.json` maps scene IDs to existing
 Nerve Center `hosts` or `services`. Version 1 remains supported. Version 2

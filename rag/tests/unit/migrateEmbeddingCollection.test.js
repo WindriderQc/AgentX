@@ -151,7 +151,7 @@ describe('migrate-embedding-collection', () => {
     const target = targetStoreWith({
       exists: true,
       points: [
-        { documentId: same.documentId, contentHash: same.contentHash, hash: 'h1' },
+        { ...same },
         { documentId: changed.documentId, contentHash: 'older' }
       ]
     });

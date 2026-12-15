@@ -71,6 +71,119 @@ async function drain(stream) {
 }
 
 describe('trusted runtime services', () => {
+  test('a refused version check before backup admission reaches the next resident host once', async () => {
+    const { createConversationContinuity } = require('../../src/services/routing/conversationContinuity');
+    const hosts = { primary: 'http://127.0.0.1:11434', second: 'http://127.0.0.2:11434', third: 'http://127.0.0.3:11434' };
+    const deps = inferenceDeps({
+      resolveHostKey: url => Object.keys(hosts).find(key => hosts[key] === url),
+      readRuntimeVersion: jest.fn(async url => url === hosts.second ? null : '0.30.10')
+    });
+    deps.assertHostAvailableForConsumer.mockRejectedValueOnce(Object.assign(Error('reserved'), { code: 'BENCHMARK_CLAIM_ACTIVE' }));
+    const resident = { ok: true, json: async () => ({ models: [{ name: 'model-a', context_length: 32768 }] }) };
+    deps.fetch.mockResolvedValueOnce(resident).mockResolvedValueOnce(resident)
+      .mockResolvedValueOnce(response({ body: { model: 'model-a', message: { role: 'assistant', content: 'OK' }, done: true } }));
+    const conversation = createConversationContinuity({ deps, readWork: async () => null,
+      execute: (input, options) => executeRoutedInference(deps, input, options),
+      readPolicy: () => JSON.stringify({ hosts: ['second', 'third'] }),
+      readSnapshot: async () => ({ hosts,
+        tasks: { daily_operator: { model: 'model-a', hostUrl: hosts.primary, hostKey: 'primary', contextSize: 32768, pinAligned: true } } })
+    });
+    const result = await conversation({ mode: 'chat', model: 'agentx-primary', messages: [{ role: 'user', content: 'Bonjour' }] });
+    expect(result.metadata.conversationContinuity).toMatchObject({ state: 'backup', hostKey: 'third' });
+    expect(deps.fetch.mock.calls.map(([url]) => url)).toEqual([
+      hosts.second + '/api/ps', hosts.third + '/api/ps', hosts.third + '/api/chat'
+    ]);
+    expect(deps.beginInferenceAdmission).toHaveBeenCalledTimes(1);
+    expect(deps.beginInferenceAdmission).toHaveBeenCalledWith(expect.objectContaining({ host: hosts.third }));
+  });
+
+  test('a resident conversation pin after an embedder reaches native admission with its own load options', async () => {
+    const { createConversationContinuity } = require('../../src/services/routing/conversationContinuity');
+    const main = 'http://127.0.0.1:11434', backup = 'http://127.0.0.2:11434';
+    const pins = Object.freeze([{ model: 'synthetic-embed', contextSize: 0 },
+      { model: 'model-b', contextSize: 8192, keepAlive: -1, numThread: 6 }]);
+    const deps = inferenceDeps({ resolveHostKey: host => host === main ? 'primary' : 'backup' });
+    deps.hostPreferenceService.getByHost.mockImplementation(async host => ({
+      pinnedModels: host === main ? [{ model: 'model-a', contextSize: 32768 }] : pins
+    }));
+    deps.assertHostAvailableForConsumer.mockRejectedValueOnce(Object.assign(Error('reserved'), { code: 'BENCHMARK_CLAIM_ACTIVE' }));
+    deps.fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ models: [
+      { name: pins[0].model, context_length: 2048 }, { name: pins[1].model, context_length: 8192 }
+    ] }) }).mockResolvedValueOnce(response({ body: { model: 'model-b', message: { role: 'assistant', content: 'OK' }, done: true } }));
+    const conversation = createConversationContinuity({ deps, readWork: async () => null,
+      execute: (input, options) => executeRoutedInference(deps, input, options),
+      readPolicy: () => JSON.stringify({ hosts: ['backup'] }),
+      readSnapshot: async () => ({ hosts: { primary: main, backup },
+        tasks: { daily_operator: { model: 'model-a', hostUrl: main, hostKey: 'primary', contextSize: 32768, pinAligned: true } } })
+    });
+    const result = await conversation({ mode: 'chat', model: 'agentx-primary', messages: [{ role: 'user', content: 'Bonjour' }] });
+    expect(result.metadata.conversationContinuity).toMatchObject({ state: 'backup', hostKey: 'backup', model: 'model-b' });
+    expect(deps.fetch.mock.calls.map(([url]) => url)).toEqual([backup + '/api/ps', backup + '/api/chat']);
+    const payload = JSON.parse(deps.fetch.mock.calls[1][1].body);
+    expect(payload).toMatchObject({ model: 'model-b', keep_alive: -1, options: { num_ctx: 8192, num_thread: 6 } });
+    expect(deps.beginInferenceAdmission).toHaveBeenCalledTimes(1);
+    expect(deps.beginInferenceAdmission).toHaveBeenCalledWith(expect.objectContaining({
+      host: backup, model: 'model-b', runtimeOptions: payload.options, keepAlive: -1
+    }));
+    const admission = await deps.beginInferenceAdmission.mock.results[0].value;
+    expect(admission.markDispatched).toHaveBeenCalledTimes(1);
+    expect(admission.complete).toHaveBeenCalledTimes(1);
+    expect(deps.hostPreferenceService.prepareExclusiveModel).not.toHaveBeenCalled();
+  });
+
+  test('selects whole history after reserving the pinned context for current sources, tools and output', async () => {
+    const { estimateInputTokens } = require('../../src/services/inferenceContractService');
+    const required = [{ role: 'system', content: 'Family policy' }, { role: 'user', content: 'Current source material' }];
+    const earlier = [{ role: 'user', content: 'Earlier request' }, { role: 'assistant', content: 'Older '.repeat(200) }];
+    const recent = [{ role: 'user', content: 'Recent request' }, { role: 'assistant', content: 'Recent answer' }];
+    const current = { role: 'user', content: 'Current question' };
+    const tools = [{ type: 'function', function: { name: 'fixture_read', description: 'Scoped source reader' } }];
+    const selected = [...required, ...recent, current];
+    const output = 32;
+    const contextSize = estimateInputTokens({ messages: selected, tools }).tokens + output;
+    const deps = inferenceDeps();
+    deps.hostPreferenceService.getByHost.mockResolvedValue({ pinnedModels: [{ model: 'model-a', contextSize }] });
+    const sent = await executeRoutedInference(deps, { mode: 'chat', model: 'model-a',
+      messages: [...required, ...earlier, ...recent, current], tools, max_tokens: output },
+    { dialogueHistory: { start: 2, count: 4 } });
+    const payload = JSON.parse(deps.fetch.mock.calls[0][1].body);
+    expect(payload.messages).toEqual(selected);
+    expect(payload.tools).toEqual(tools);
+    expect(payload.options).toMatchObject({ num_ctx: contextSize, num_predict: output });
+    expect(sent.metadata.historyMessageCount).toBe(2);
+    expect(deps.resolveInferenceContract).toHaveBeenCalledWith(expect.objectContaining({ messages: selected, tools }),
+      { includeArtifactIdentity: true });
+  });
+
+  test('a turn-bound tool reaches only a confirmed local target, including after a route change', async () => {
+    const definition = { type: 'function', function: { name: 'scoped_action', parameters: { type: 'object', properties: {} } } };
+    const request = { mode: 'chat', model: 'model-a', messages: [{ role: 'user', content: 'synthetic' }] };
+    const offer = { definitions: [definition], containsResult: false };
+    const host = 'http://127.0.0.1:11434', sent = [];
+    let remote = false;
+    const deps = inferenceDeps({ getTargetForModel: () => host, fetch: async (url, init) => {
+      const body = JSON.parse(init.body);
+      if (url.endsWith('/api/show')) {
+        expect(body).toEqual({ model: 'model-a' });
+        return { ok: true, json: async () => ({ details: { format: 'gguf' }, model_info: { 'general.parameter_count': 10 },
+          ...(remote && { remote_host: 'https://example.invalid' }) }) };
+      }
+      sent.push(body);
+      return response({ body: { model: 'model-a', done: true, message: { role: 'assistant', content: 'synthetic' } } });
+    } });
+    await executeRoutedInference(deps, request, { localToolOffer: offer });
+    expect(offer.granted).toBe(true);
+    expect(sent.at(-1).tools).toEqual([definition]);
+    remote = true;
+    await executeRoutedInference(deps, request, { localToolOffer: offer });
+    expect(offer.granted).toBe(false);
+    expect(sent.at(-1).tools).toBeUndefined();
+    offer.containsResult = true;
+    await expect(executeRoutedInference(deps, { ...request, messages: [{ role: 'tool', content: 'local only' }] }, { localToolOffer: offer }))
+      .rejects.toMatchObject({ code: 'LOCAL_TOOL_RESULT_REQUIRES_LOCAL_MODEL' });
+    expect(sent).toHaveLength(2);
+  });
+
   test('ephemeral errors are redacted at the real attempt recorder and retain admission policy', async () => {
     const deps = inferenceDeps({ fetch: jest.fn(async () => { throw new Error('SYNTHETIC_PRIVATE_PROVIDER_ERROR'); }) });
     await expect(executeRoutedInference(deps, { mode: 'generate', model: 'model-a', prompt: 'SYNTHETIC_PRIVATE_PROMPT' },
@@ -120,7 +233,7 @@ describe('trusted runtime services', () => {
   test('source output and disabled thinking reach Ollama while the resident context stays pinned', async () => {
     const deps = inferenceDeps();
     deps.hostPreferenceService.getByHost.mockResolvedValue({ pinnedModels: [
-      { model: 'model-a', contextSize: 196608, keepAlive: -1 }
+      { model: 'model-a', contextSize: 196608, keepAlive: -1, draftNumPredict: 3 }
     ] });
     const messages = [{ role: 'user', content: 'Implement the reviewed source step' }];
     const tools = [{ type: 'function', function: { name: 'edit', parameters: { type: 'object' } } }];
@@ -128,11 +241,41 @@ describe('trusted runtime services', () => {
       max_tokens: 4096, reasoning_effort: 'none', think: false });
     const payload = JSON.parse(deps.fetch.mock.calls[0][1].body);
     expect(payload.think).toBe(false);
-    expect(payload.options).toEqual({ num_ctx: 196608, num_predict: 4096 });
+    expect(payload.options).toEqual({ num_ctx: 196608, num_predict: 4096, draft_num_predict: 3 });
     expect(payload.keep_alive).toBe(-1);
     expect(payload.messages).toEqual(messages);
     expect(payload.tools).toEqual(tools);
     expect(deps.hostPreferenceService.prepareExclusiveModel).not.toHaveBeenCalled();
+  });
+
+  test('sends an advertised thinking level on its exact host and rejects unsupported effort before dispatch', async () => {
+    const getModelGenerationControls = jest.fn(async () => ({ thinkingLevels: ['low', 'high', 'xhigh'] }));
+    const deps = inferenceDeps({ getModelGenerationControls });
+    const request = { mode: 'chat', model: 'model-a', messages: [{ role: 'user', content: 'Explain.' }], think: 'xhigh' };
+    const result = await executeRoutedInference(deps, request);
+    expect(getModelGenerationControls).toHaveBeenCalledWith('http://ollama.test:11434', 'model-a', expect.any(Object));
+    expect(JSON.parse(deps.fetch.mock.calls[0][1].body).think).toBe('xhigh');
+    expect(result.metadata.thinkingPolicy).toMatchObject({ mode: 'xhigh', think: 'xhigh', source: 'explicit' });
+    await expect(executeRoutedInference(deps, { ...request, think: 'medium' }))
+      .rejects.toMatchObject({ code: 'UNSUPPORTED_THINKING_LEVEL', statusCode: 400 });
+    expect(deps.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  test.each(['medium', 'max'])('keeps an advertised %s gateway effort even when the picker groups it', async effort => {
+    const { describeGenerationControls } = require('../../src/services/modelGenerationControls');
+    const manifest = { renderer: 'qwen4', thinking: { values: [false, 'low', 'medium', 'high', 'xhigh', 'max'], default: 'high' } };
+    const getModelGenerationControls = jest.fn(async () => describeGenerationControls(manifest));
+    const deps = inferenceDeps({ getModelGenerationControls });
+    const request = { mode: 'chat', model: 'model-a', messages: [{ role: 'user', content: 'Explain.' }],
+      think: effort, reasoning_effort: effort };
+    const result = await executeRoutedInference(deps, request);
+    expect(JSON.parse(deps.fetch.mock.calls[0][1].body).think).toBe(effort);
+    expect(result.metadata.thinkingPolicy).toMatchObject({ mode: effort, think: effort, source: 'explicit' });
+
+    manifest.thinking.values = [false, 'low', 'high', 'xhigh'];
+    await expect(executeRoutedInference(deps, request))
+      .rejects.toMatchObject({ code: 'UNSUPPORTED_THINKING_LEVEL', statusCode: 400 });
+    expect(deps.fetch).toHaveBeenCalledTimes(1);
   });
 
   test('vision is verified on the exact routed model and images reach the same admitted request', async () => {
@@ -377,6 +520,88 @@ describe('trusted runtime services', () => {
     expect(admission.abandon).toHaveBeenCalledTimes(1);
     expect(release).toHaveBeenCalledTimes(1);
     expect(deps.recordInference).toHaveBeenCalledWith(expect.objectContaining({ status: 'error', error: 'cancelled' }));
+  });
+
+  test.each(['partial response', 'no complete frame'])('OpenClaw receives one interrupted attempt after %s', async failure => {
+    const http = require('node:http');
+    const express = require('express');
+    const { once } = require('node:events');
+    const { registerOpenClawProtocol } = require('../../integrations/runtime-bridges/openclaw/protocol');
+    const { createConversationContinuity } = require('../../src/services/routing/conversationContinuity');
+    const partial = failure === 'partial response';
+    const sent = '{"message":{"content":"partiel"},"done":false}\n';
+    const quarantine = deferred(), recorded = deferred(), disconnected = deferred();
+    let socket, invocations = 0;
+    const provider = http.createServer((req, res) => {
+      invocations++;
+      req.resume();
+      socket = res.socket;
+      res.writeHead(200, { 'content-type': 'application/x-ndjson' });
+      if (partial) res.write(sent);
+      else res.end('{"message":{"content":"unfinished');
+    });
+    const app = express();
+    const bridge = http.createServer(app);
+    bridge.once('request', (_req, res) => res.once('close', disconnected.resolve));
+    const listen = async server => {
+      server.listen(0, '127.0.0.1');
+      await once(server, 'listening');
+      return 'http://127.0.0.1:' + server.address().port;
+    };
+    try {
+      const hostUrl = await listen(provider);
+      const deps = inferenceDeps({
+        fetch: jest.fn(require('node-fetch')),
+        recordInference: jest.fn(async entry => recorded.resolve(entry))
+      });
+      const admission = await deps.beginInferenceAdmission();
+      deps.beginInferenceAdmission.mockClear().mockResolvedValue(admission);
+      admission.abandon.mockImplementation(() => quarantine.promise);
+      const conversation = createConversationContinuity({ deps,
+        execute: (input, options) => executeRoutedInference(deps, input, options),
+        readPolicy: () => JSON.stringify({ hosts: ['backup'] }),
+        readSnapshot: async () => ({ hosts: { primary: hostUrl, backup: hostUrl },
+          tasks: { daily_operator: { model: 'model-a', hostUrl, hostKey: 'primary', contextSize: 32768, pinAligned: true } } })
+      });
+      app.use(express.json(), registerOpenClawProtocol({ express, runtimeServices: { inference: { conversation } } }));
+      const url = await listen(bridge);
+      const deadline = AbortSignal.timeout(5000);
+      const client = await fetch(url + '/api/chat', { method: 'POST', signal: deadline,
+        headers: { 'content-type': 'application/json', 'x-agentx-continuity': 'conversation', 'x-agentx-busy-reply': 'conversation' },
+        body: JSON.stringify({ model: 'agentx-primary', stream: true, messages: [{ role: 'user', content: 'synthetic' }] })
+      });
+      if (partial) {
+        expect(client.status).toBe(200);
+        const reader = client.body.getReader();
+        let text = '';
+        while (text.length < sent.length) {
+          const { done, value } = await reader.read();
+          expect(done).toBe(false);
+          text += Buffer.from(value).toString();
+        }
+        expect(text).toBe(sent);
+        socket.destroy();
+        await expect(reader.read()).rejects.toThrow();
+        expect(deadline.aborted).toBe(false);
+      } else {
+        expect(client.status).toBe(409);
+        expect(await client.json()).toMatchObject({ executionState: 'unknown', code: 'RUNTIME_INFERENCE_COMPLETION_FAILED' });
+      }
+      await disconnected.promise;
+      quarantine.resolve({ quarantined: true });
+      expect(await recorded.promise).toMatchObject({ status: 'error', outcomeReasonCode: 'terminal_record_unverified',
+        routingTrace: { continuity: { state: 'primary' } } });
+      expect(invocations).toBe(1);
+      expect(deps.fetch).toHaveBeenCalledTimes(1);
+      expect(admission.abandon).toHaveBeenCalledTimes(1);
+      expect(admission.complete).not.toHaveBeenCalled();
+    } finally {
+      quarantine.resolve({ quarantined: true });
+      for (const server of [bridge, provider]) {
+        server.closeAllConnections();
+        await new Promise(resolve => server.close(resolve));
+      }
+    }
   });
 
   test('caller cancellation after admission drains through EOF and releases without quarantine', async () => {
@@ -819,6 +1044,19 @@ describe('trusted runtime services', () => {
     }));
   });
 
+  test('an idle-host request takes both exclusive gates and keeps other residents loaded', async () => {
+    const deps = inferenceDeps();
+    const result = await executeRoutedInference(deps, {
+      mode: 'generate', model: 'model-a', prompt: 'hello'
+    }, { requireIdleHost: true });
+
+    expect(result.ok).toBe(true);
+    expect(deps.beginInferenceAdmission).toHaveBeenCalledWith(expect.objectContaining({ mode: 'exclusive' }));
+    expect(deps.hostGate.acquireExclusive).toHaveBeenCalledTimes(1);
+    expect(deps.hostGate.acquire).not.toHaveBeenCalled();
+    expect(deps.hostPreferenceService.prepareExclusiveModel).not.toHaveBeenCalled();
+  });
+
   test('takes exclusive host admission and releases an idle resident model before inference', async () => {
     const events = [];
     const release = jest.fn(() => events.push('release'));
@@ -1151,7 +1389,7 @@ describe('trusted runtime services', () => {
       hostPreferenceService: {
         getAll: jest.fn(async () => [{
           hostUrl: 'http://ollama.test:11434',
-          pinnedModels: [{ model: 'model-a', contextSize: 32768 }]
+          pinnedModels: [{ model: 'model-a', contextSize: 32768, draftNumPredict: 0 }, { model: 'model-b' }]
         }]),
         getPinnedEntries: (pref) => pref.pinnedModels
       },
@@ -1167,6 +1405,10 @@ describe('trusted runtime services', () => {
       contextSize: 32768,
       contextSource: 'host_preference_pin'
     });
+    const pins = snapshot.tasks.general_chat.hostPreference.pinnedModels;
+    expect(pins[0].draftNumPredict).toBe(0);
+    expect(pins[1]).not.toHaveProperty('draftNumPredict');
+    expect(snapshot.hostPreferences[0].pinnedModels).toEqual(pins);
     expect(snapshot.catalog).toEqual([expect.objectContaining({ model: 'model-a' })]);
     expect(Object.isFrozen(snapshot)).toBe(true);
     expect(Object.isFrozen(snapshot.tasks.general_chat)).toBe(true);

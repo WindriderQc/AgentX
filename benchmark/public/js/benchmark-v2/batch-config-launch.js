@@ -4,8 +4,9 @@
 // inside its functions, so the import cycle is safe at load.
 
 import { esc } from './helpers.js';
+import { suiteRequest } from './batch-config-suite.js';
 import {
-    _currentHost, _deriveLevels, _estimateCount, _harnessTargetMap, _readLevelDepth, LEVELS
+    _currentHost, _selectedSuite, _deriveLevels, _estimateCount, _harnessTargetMap, _readLevelDepth, LEVELS
 } from './batch-config.js';
 import {
     fetchActiveProfilingState, findProfilingForHost, formatProfilingLockout
@@ -238,8 +239,15 @@ async function _launchBatch(container, host, onLaunch) {
     }
 
     // 4. Level depth
-    const depthConfig = _readLevelDepth(container);
-    const levels      = _deriveLevels(depthConfig);
+    const suite = _selectedSuite(container);
+    if (suite && !suite.available) {
+        showErr(suite.error);
+        _publishLaunchStatus(container, 'blocked', 'Prompt suite unavailable', suite.error);
+        return;
+    }
+    const depthConfig = suite ? null : _readLevelDepth(container);
+    const levels = suite ? suite.levels : _deriveLevels(depthConfig);
+    const promptSelection = suite ? suiteRequest(suite) : { levels };
     if (!levels.length) {
         const message = 'All levels are Off — enable at least one.';
         showErr(message);
@@ -277,7 +285,7 @@ async function _launchBatch(container, host, onLaunch) {
                 voting_count: advSettings.voting_count,
                 think: advSettings.think
             },
-            levels,
+            ...promptSelection,
             execution_config: {
                 force_num_ctx: advSettings.force_num_ctx,
                 response_max_tokens: advSettings.response_max_tokens,
@@ -324,7 +332,7 @@ async function _launchBatch(container, host, onLaunch) {
 
     // 6. Build payload — merge advanced settings into judge_config and execution_config
     const think = container.querySelector('#bv2-think')?.value || 'best_qualified';
-    const selectedPromptCount = LEVELS.reduce((sum, level) => sum + _estimateCount(level, depthConfig[level] || 'off'), 0);
+    const selectedPromptCount = suite ? suite.count : LEVELS.reduce((sum, level) => sum + _estimateCount(level, depthConfig[level] || 'off'), 0);
     const repeats = Math.max(1, Math.min(5, Number(advSettings.exec_repeats) || 1));
     const paidCandidateTargets = targets.filter((target) => target?.tier === 'paid_cloud');
     const callsPerCandidate = selectedPromptCount * repeats;
@@ -361,8 +369,8 @@ async function _launchBatch(container, host, onLaunch) {
         host: execHostUrl || 'harness',
         models,
         targets,
-        levels,
-        depth_config: depthConfig,
+        ...promptSelection,
+        ...(suite ? {} : { depth_config: depthConfig }),
         judge_config: {
             model: judge.model,
             host: judge.host,
@@ -377,6 +385,7 @@ async function _launchBatch(container, host, onLaunch) {
         },
         multi_judge:  _readMultiJudgeFromUI(container),
         execution_config: {
+            ...(suite && suite.id !== 'nestor-v1' ? { early_stop_enabled: false } : {}),
             think,
             response_max_tokens: advSettings.response_max_tokens,
             per_test_timeout_ms: advSettings.per_test_timeout_ms,

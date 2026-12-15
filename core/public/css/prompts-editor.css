@@ -358,7 +358,7 @@ body.modal-open {
     background: linear-gradient(135deg, var(--accent), rgb(52, 211, 153));
     border: none;
     border-radius: 8px;
-    color: rgb(17, 24, 39);
+    color: rgb(29, 31, 22);
     font-size: 14px;
     font-weight: 600;
     cursor: pointer;

@@ -78,3 +78,13 @@ describe('embedding collection migration hooks', () => {
     await expect(migrateEmbeddingCollection({ source: 'a', target: 'b', delta: true, prune: true, limit: 1 }, deps)).rejects.toBeInstanceOf(UsageError);
   });
 });
+
+test.each([
+  ['scope', 'owner'], ['sensitivity', 'private'], ['source', 'other'], ['tags', ['new']],
+  ['chunkSize', 700], ['chunkOverlap', 0], ['format', 'markdown'], ['links', ['note']], ['aliases', ['title']]
+])('the delta does not skip changed retrieval field %s', async (key, value) => {
+  const before = { ...doc('note', 'same'), scope: 'household', sensitivity: 'normal' };
+  const { deps } = stores([{ ...before, [key]: value }], [before]);
+  const result = await migrateEmbeddingCollection({ source: 'a', target: 'b', delta: true }, deps);
+  expect(result.migrated).toBe(1);
+});

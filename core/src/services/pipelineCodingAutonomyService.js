@@ -18,6 +18,11 @@ let control;
 let ticking = false;
 const terminal = new Set(['ready_for_review', 'blocked', 'stopped', 'closed']);
 function configureControl(value) { control = value; codeDagCoordinator.configureControl(value); }
+function readExecutorRegistry({ profile }) {
+  if (!control) throw Object.assign(new Error('The coding dispatch bridge is unavailable.'), { code: 'CODING_DISPATCH_UNAVAILABLE' });
+  const executors = control.registeredExecutors().filter(row => !profile || row.profiles.includes(profile));
+  return { source: 'coding-dispatch.registry', checkedAt: new Date().toISOString(), executors };
+}
 async function settings() {
   try { await Settings.updateOne({ _id: ID }, { $setOnInsert: { enabled: false, revision: 0, active: null } }, { upsert: true, writeConcern: WC }); }
   catch (error) { if (error.code !== 11000) throw error; }
@@ -539,7 +544,7 @@ async function tick() {
     if (config.enabled && !config.active) await select(config);
   } finally { ticking = false; }
 }
-module.exports = { configureControl, settings, configure, authorize, status, projection, workerManifest,
+module.exports = { configureControl, readExecutorRegistry, settings, configure, authorize, status, projection, workerManifest,
   stop, recordReview, recover, continueRecovered, tick, campaign, save, readTask, assessReadiness, UUID,
   submitCodeStepPlan: codeDagCoordinator.submitPlan,
   storeCodeStepArtifact: codeDagCoordinator.storeArtifact,

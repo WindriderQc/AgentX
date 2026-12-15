@@ -20,7 +20,7 @@
    ══════════════════════════════════════════════════════════════════════════════ */
 
 .ld-dashboard {
-  background: linear-gradient(135deg, rgba(15,23,42,0.7), rgba(15,23,42,0.3));
+  background: linear-gradient(135deg, rgba(30,32,21,0.7), rgba(30,32,21,0.3));
   border: 1px solid rgba(79, 195, 247, 0.12);
   border-radius: 10px;
   overflow: hidden;
@@ -215,7 +215,7 @@
 .ld-stat-good::before { background: linear-gradient(180deg, #66bb6a, #4fc3f7); box-shadow: 0 0 8px rgba(102,187,106,0.35); }
 .ld-stat-warn::before { background: linear-gradient(180deg, #ffa726, #ff7043); box-shadow: 0 0 8px rgba(255,167,38,0.35); }
 .ld-stat-bad::before  { background: linear-gradient(180deg, #ef5350, #b71c1c); box-shadow: 0 0 8px rgba(239,83,80,0.4); }
-.ld-stat-time::before { background: linear-gradient(180deg, #9575cd, #4fc3f7); box-shadow: 0 0 8px rgba(149,117,205,0.35); }
+.ld-stat-time::before { background: linear-gradient(180deg, #bdae85, #4fc3f7); box-shadow: 0 0 8px rgba(189,174,133,0.35); }
 
 .ld-stat-head {
   display: flex;
@@ -224,7 +224,7 @@
   font-size: 0.58rem;
   font-weight: 800;
   letter-spacing: 0.1em;
-  color: #7a8694;
+  color: #918c7d;
   text-transform: uppercase;
   padding-bottom: 0.25rem;
   margin-bottom: 0.1rem;
@@ -241,7 +241,7 @@
 .ld-stat-hero-val {
   font-size: 1.7rem;
   font-weight: 900;
-  color: #f5f9ff;
+  color: #fcfbf9;
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.01em;
 }
@@ -251,14 +251,14 @@
 .ld-stat-hero-unit {
   font-size: 0.62rem;
   font-weight: 700;
-  color: #7a8694;
+  color: #918c7d;
   text-transform: uppercase;
   letter-spacing: 0.06em;
 }
 .ld-stat-hero-lbl {
   font-size: 0.55rem;
   font-weight: 700;
-  color: #5d6773;
+  color: #6f6d61;
   text-transform: uppercase;
   letter-spacing: 0.08em;
   margin-top: -0.05rem;
@@ -295,13 +295,13 @@
 .ld-stat-sub-val {
   font-size: 0.82rem;
   font-weight: 800;
-  color: #cdd5df;
+  color: #ddd9cf;
   font-variant-numeric: tabular-nums;
 }
 .ld-stat-sub-lbl {
   font-size: 0.54rem;
   font-weight: 700;
-  color: #5d6773;
+  color: #6f6d61;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   white-space: nowrap;
@@ -316,14 +316,14 @@
 .ld-stat-meter-lbl {
   font-size: 0.54rem;
   font-weight: 700;
-  color: #5d6773;
+  color: #6f6d61;
   text-transform: uppercase;
   letter-spacing: 0.06em;
 }
 .ld-stat-meter-val {
   font-size: 0.78rem;
   font-weight: 900;
-  color: #e0e6ed;
+  color: #ebe9e2;
   font-variant-numeric: tabular-nums;
 }
 .ld-meter-good { color: #8ed694; }
@@ -348,7 +348,7 @@
 .ld-stat-meter-fill.ld-meter-bad  { background: linear-gradient(90deg, #ef5350, #e57373); box-shadow: 0 0 6px rgba(239,83,80,0.5); }
 .ld-stat-meter-bar.ld-meter-time { overflow: visible; background: rgba(255,255,255,0.06); }
 .ld-stat-meter-fill.ld-meter-time-fill {
-  background: linear-gradient(90deg, #9575cd, #4fc3f7);
+  background: linear-gradient(90deg, #bdae85, #4fc3f7);
   box-shadow: 0 0 8px rgba(79,195,247,0.4);
 }
 .ld-stat-meter-marker {
@@ -385,11 +385,11 @@
   padding: 0.12rem 0.4rem;
   border-radius: 999px;
   background: rgba(255,255,255,0.05);
-  color: #cdd5df;
+  color: #ddd9cf;
   letter-spacing: 0.04em;
 }
 .ld-chip b { font-weight: 900; font-variant-numeric: tabular-nums; }
-.ld-chip span { color: #7a8694; text-transform: uppercase; font-size: 0.52rem; letter-spacing: 0.06em; }
+.ld-chip span { color: #918c7d; text-transform: uppercase; font-size: 0.52rem; letter-spacing: 0.06em; }
 .ld-chip-good { background: rgba(102,187,106,0.10); }
 .ld-chip-warn { background: rgba(255,167,38,0.12); color: #ffd6a0; }
 .ld-chip-bad  { background: rgba(239,83,80,0.14);  color: #ffb4b1; }
@@ -563,7 +563,7 @@
    ══════════════════════════════════════════════════════════════════════════════ */
 
 .ld-lane {
-  background: linear-gradient(135deg, rgba(15,23,42,0.5), rgba(15,23,42,0.2));
+  background: linear-gradient(135deg, rgba(30,32,21,0.5), rgba(30,32,21,0.2));
   border: 1px solid var(--r-border);
   border-radius: 10px;
   display: flex;

@@ -118,6 +118,7 @@ describe('prompt prefix on the trusted runtime', () => {
     const deps = inferenceDeps({ readRuntimeVersion: async () => '0.30.9' });
     await expect(executeRoutedInference(deps, chat())).rejects.toMatchObject({
       code: 'INFERENCE_CONTEXT_POLICY_UNAVAILABLE', statusCode: 503,
+      failure: { cause: 'INFERENCE_CONTEXT_POLICY_UNAVAILABLE', retryable: false, safeToRetry: true },
     });
     expect(deps.fetch).not.toHaveBeenCalled();
     expect(deps.beginInferenceAdmission).not.toHaveBeenCalled();

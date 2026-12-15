@@ -6,9 +6,10 @@ calls it over the same SSH boundary as the other host controls. It lists the
 threads the triage labelled Urgent or Needs Reply, removes that one label when
 Dad has handled a thread, counts recent Inbox mail the triage has not labelled
 yet, and ranks the senders it most often leaves in Review so Dad can turn them
-into rules. Archived-source reading and preservation commands open bounded
-native archive bytes without Gmail authorization. It never sends, archives or
-trashes.
+into rules. Archived-source reading, preservation and restoration commands open
+bounded native archive bytes without Gmail authorization; restoration qualifies
+and removes a private temporary filesystem copy. It never sends, archives or
+trashes mail.
 """
 
 from __future__ import annotations
@@ -92,11 +93,38 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     preservation.add_argument("--thread", required=True)
     preservation.add_argument("--sha256", required=True)
     preservation.add_argument("--request-id", required=True)
+    restoration = commands.add_parser("restoration")
+    restoration.add_argument("--message", required=True)
+    restoration.add_argument("--thread", required=True)
+    restoration.add_argument("--sha256", required=True)
+    restoration.add_argument("--request-id", required=True)
+    review_restore = commands.add_parser("review-restoration")
+    review_restore.add_argument("--message", required=True)
+    review_restore.add_argument("--thread", required=True)
+    review_restore.add_argument("--sha256", required=True)
+    review_restore.add_argument("--request-id", required=True)
+    storage = commands.add_parser("storage-evidence")
+    storage.add_argument("--message", required=True)
+    storage.add_argument("--thread", required=True)
+    storage.add_argument("--sha256", required=True)
+    storage.add_argument("--request-id", required=True)
+    semantic = commands.add_parser("semantic-review")
+    semantic.add_argument("--message", required=True)
+    semantic.add_argument("--thread", required=True)
+    semantic.add_argument("--sha256", required=True)
+    semantic.add_argument("--request-id", required=True)
+    semantic.add_argument("--resource", type=int)
+    semantic.add_argument("--offset", type=int, default=0)
     findings = commands.add_parser("findings")
     findings.add_argument("--message", required=True)
     findings.add_argument("--thread", required=True)
     findings.add_argument("--sha256", required=True)
     findings.add_argument("--request-id", required=True)
+    mailbox = commands.add_parser("mailbox-scope")
+    mailbox.add_argument("--message", required=True)
+    mailbox.add_argument("--thread", required=True)
+    mailbox.add_argument("--sha256", required=True)
+    mailbox.add_argument("--request-id", required=True)
     return parser.parse_args(argv)
 
 
@@ -125,7 +153,8 @@ def failure(stdout: str, stderr: str, returncode: int) -> MailDeskError:
     return MailDeskError(f"the Gmail request exited {returncode}")
 
 
-def run_gog(args: argparse.Namespace, exact: str, command: list[str], *, readonly: bool = True) -> Any:
+def run_gog(args: argparse.Namespace, exact: str, command: list[str], *, readonly: bool = True,
+            typed_provider_errors: bool = False) -> Any:
     base = [
         args.gog,
         *(["--readonly"] if readonly else []),
@@ -147,10 +176,18 @@ def run_gog(args: argparse.Namespace, exact: str, command: list[str], *, readonl
     except subprocess.TimeoutExpired as exc:
         raise MailDeskError("the Gmail request timed out", "SECRETARY_MAIL_TIMEOUT") from exc
     if result.returncode != 0:
+        if typed_provider_errors:
+            from gmail_provider import GmailProviderError, failure_kind
+            raise GmailProviderError(exact, result.returncode, failure_kind(result))
         raise failure(result.stdout, result.stderr, result.returncode)
     try:
+        if typed_provider_errors:
+            from mailbox_source import unique_pairs, finite_constant
+            if len(result.stdout) > 24 * 1024 * 1024:
+                raise ValueError()
+            return json.loads(result.stdout, object_pairs_hook=unique_pairs, parse_constant=finite_constant)
         return json.loads(result.stdout)
-    except json.JSONDecodeError as exc:
+    except ValueError as exc:
         raise MailDeskError("Gmail returned invalid JSON") from exc
 
 
@@ -343,6 +380,35 @@ def main(argv: list[str] | None = None) -> int:
                           "message": "the Secretary mail request is not valid"}))
         return 0
     try:
+        if args.command == "semantic-review":
+            from archive_semantic_review import SemanticReviewError, probe
+            try:
+                data = probe(args.evidence_root, args.message, args.thread, args.sha256, args.request_id,
+                             resource=args.resource, offset=args.offset)
+            except SemanticReviewError as error:
+                raise MailDeskError(str(error), error.code, error.status) from None
+            print(json.dumps({"status": "success", "data": data}, ensure_ascii=False))
+            return 0
+        if args.command in ("review-restoration", "storage-evidence"):
+            if args.command == "storage-evidence":
+                from archive_storage_evidence import probe
+            else:
+                from archive_review_restoration import probe
+            from archive_review_packet import ReviewPacketError
+            try:
+                data = probe(args.evidence_root, args.message, args.thread, args.sha256, args.request_id)
+            except ReviewPacketError as error:
+                raise MailDeskError(str(error), error.code, error.status) from None
+            print(json.dumps({"status": "success", "data": data}, ensure_ascii=False))
+            return 0
+        if args.command == "restoration":
+            from archive_restoration import RestorationError, probe
+            try:
+                data = probe(args.evidence_root, args.message, args.thread, args.sha256, args.request_id)
+            except RestorationError as error:
+                raise MailDeskError(str(error), error.code, error.status) from None
+            print(json.dumps({"status": "success", "data": data}, ensure_ascii=False))
+            return 0
         if args.command == "findings":
             from archive_findings import FindingsError, probe
             try:
@@ -375,7 +441,14 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if not args.account or not args.keyring_password_file:
             raise MailDeskError("Configure the Secretary account and keyring password file", "SECRETARY_MAIL_CONFIGURATION_INVALID")
-        if args.command == "dossier":
+        if args.command == "mailbox-scope":
+            from mailbox_source import MailboxSourceError, probe
+            try:
+                data = probe(args.message, args.thread, args.sha256, args.request_id, account_selection=args.account,
+                             read=lambda command: run_gog(args, "gmail.get", command, typed_provider_errors=True))
+            except MailboxSourceError as error:
+                raise MailDeskError(str(error), error.code, error.status) from None
+        elif args.command == "dossier":
             from dossier_sources import read_dossier
             from secretary_evidence import Archive
             if not THREAD_ID.fullmatch(args.thread):

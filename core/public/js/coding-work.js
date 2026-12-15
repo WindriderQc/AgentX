@@ -3,7 +3,7 @@
   const $ = id => document.getElementById(id);
   const labels = { queued: 'En attente', in_progress: 'En cours', review: 'À revoir', blocked: 'Bloqué', done: 'Terminé' };
   const reasons = { no_useful_progress: 'Arrêt faute d’avancée utile', model_budget_reserve: 'Réserve du budget modèle atteinte',
-    model_call_limit: 'Nombre maximal d’appels modèle atteint', hard_budget: 'Budget maximal atteint', tests_failed: 'Tests échoués',
+    model_call_limit: 'Nombre maximal d’appels modèle atteint', hard_budget: 'Budget maximal atteint', tests_failed: 'Tests échoués', tests_unknown: 'Preuve des tests à vérifier',
     operator_stop: 'Arrêt demandé par l’opérateur', queue_window_closed: 'Créneau de travail terminé',
     worker_exit: 'Worker terminé', runner_error: 'Erreur du programme d’exécution', no_changes: 'Aucune modification produite',
     authorization_removed: 'Autorisation retirée', model_termination_unverified: 'Fin de l’appel modèle non confirmée' };
@@ -86,6 +86,9 @@
       pane.replaceChildren(node('span', labels[dossier.task.status] || dossier.task.status, 'badge'),
         node('h2', `#${id} · ${dossier.task.title}`), link('Ouvrir dans le Pipeline ↗', `/pipeline?task=${id}`));
       pane.append(node('p', summary.nextAction?.detail || 'Consulte les preuves consignées.', 'notice'));
+      const evidence = node('section', undefined, 'receipt');
+      evidence.innerHTML = window.CodingWorkEvidence.render(dossier.attempts);
+      pane.append(node('p', 'Dossier lu à ' + new Date().toLocaleTimeString('fr-CA') + ' · Actualiser relit les preuves, sans relancer le travail.'), evidence);
       pane.append(details('Demande et critères de réussite', dossier.task.spec || 'Aucune consigne consignée.', true));
       const execution = dossier.execution;
       pane.append(node('h3', 'Exécution et limites'));

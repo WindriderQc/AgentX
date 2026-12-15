@@ -143,3 +143,20 @@ test('a private surface can allow only local device speech in the chosen languag
   await assert.rejects(ladder.speak({ text: 'Texte conservé', language: 'fr', choices }, live()), /unavailable/);
   assert.deepEqual(seen, ['en', 'fr']);
 });
+
+for (const [language, region] of [['fr', 'FR'], ['en', 'US']]) {
+  test('device speech prefers a local ' + language + ' voice even when the network voice has the exact locale', () => {
+    const { pickBrowserVoice, PROFILES } = require('../../../public/js/voice/speech-language');
+    const profile = PROFILES[language];
+    const remote = { lang: profile.locale, localService: false };
+    const unknown = { lang: profile.locale };
+    const other = { lang: language === 'fr' ? 'en-CA' : 'fr-CA', localService: true };
+    const regional = { lang: language + '-' + region, localService: true };
+    const canadian = { lang: profile.locale, localService: true };
+    assert.equal(pickBrowserVoice([remote, regional, canadian], profile), canadian);
+    assert.equal(pickBrowserVoice([unknown, other, remote, regional], profile), regional);
+    assert.equal(pickBrowserVoice([other, remote], profile), remote);
+    assert.equal(pickBrowserVoice([other, remote, unknown], profile, { localOnly: true }), null);
+    assert.equal(pickBrowserVoice([other], profile), null);
+  });
+}

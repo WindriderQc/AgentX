@@ -14,6 +14,7 @@ jest.mock('../../../src/clients/ollamaClient', () => ({
 const { getModelRegistryByName } = require('../../../src/clients/coreApiClient');
 const { getModelDigest } = require('../../../src/services/benchmark/modelDigestService');
 const hostProfiles = require('../../../src/services/profiler/hostProfileService');
+const { syncHostRuntimeSettings } = require('../../../src/services/profiler/hostRuntimeSettingsService');
 const ollama = require('../../../src/clients/ollamaClient');
 const {
   resolveArtifactIdentity,
@@ -59,6 +60,11 @@ describe('profiler artifact identity service', () => {
       registryQualified: true
     });
     expect(identity.runtimeFingerprint).toMatch(/^[a-f0-9]{64}$/);
+  });
+
+  it('refreshes runtime observations for a Full measurement even inside the settings sync interval', async () => {
+    await resolveArtifactIdentity('owner/model:8b-q4', 'host-a', HOST_URL, { refreshRuntimeSettings: true });
+    expect(syncHostRuntimeSettings).toHaveBeenCalledWith({ hostId: 'host-a', hostUrl: HOST_URL }, { force: true });
   });
 
   it('carries the installed Ollama version outside the runtime fingerprint (#908)', async () => {

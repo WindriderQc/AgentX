@@ -3,6 +3,9 @@ const fetch = require('node-fetch');
 const { decode } = require('./codec');
 const { MAX_OUTPUT_PIXELS } = require('./sizes');
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+const MAX_PREVIEW_BYTES = 64 * 1024;
+const MAX_PREVIEW_BASE64 = 4 * Math.ceil(MAX_PREVIEW_BYTES / 3);
+const MAX_PREVIEW_LINE = MAX_PREVIEW_BASE64 + 160;
 
 function createComfyClient(base, fetchImpl = fetch) {
   async function json(route, body, method = body === undefined ? 'GET' : 'POST', timeout = 15000) {
@@ -39,13 +42,38 @@ function createComfyClient(base, fetchImpl = fetch) {
     if (result.name !== name || result.subfolder) throw new Error('Image worker returned an unexpected upload path');
     return result.name;
   }
-  async function submit(id, prompt) {
+  async function submit(id, prompt, { previews = false } = {}) {
     // No retry: ComfyUI does not deduplicate a client-supplied prompt_id.
     let r;
-    try { r = await json('/prompt', { prompt_id: id, client_id: id, prompt }, 'POST', 120000); }
+    try { r = await json('/prompt', { prompt_id: id, client_id: id, prompt, ...(previews && { agentxPreview: true }) }, 'POST', 120000); }
     catch (error) { if (error.status === 400) error.notSubmitted = true; throw error; }
     if (r.prompt_id !== id) throw new Error('Image worker did not retain the operation identity');
     return r;
+  }
+  async function readPreviews(id, { signal, onFrame }) {
+    const response = await fetchImpl(`${base}/api/jobs/${id}/previews`, { signal, timeout: 5000, redirect: 'error' });
+    try {
+      if (!response.ok || response.headers.get('content-type') !== 'application/x-ndjson') return;
+      let pending = '', lastStep = 0;
+      for await (const chunk of response.body) {
+        const lines = (pending + chunk.toString('utf8')).split('\n');
+        pending = lines.pop();
+        if (pending.length > MAX_PREVIEW_LINE) throw new Error('Oversized image preview');
+        for (const line of lines) {
+          if (!line) continue; // Keepalive while ComfyUI loads the model.
+          if (line.length > MAX_PREVIEW_LINE) throw new Error('Oversized image preview');
+          const { jobId, step, total, jpeg } = JSON.parse(line);
+          if (jobId !== id || !Number.isInteger(step) || !Number.isInteger(total)
+            || step <= lastStep || step > total || total > 50 || typeof jpeg !== 'string'
+            || jpeg.length > MAX_PREVIEW_BASE64 || !/^[A-Za-z0-9+/]+={0,2}$/.test(jpeg)) continue;
+          const bytes = Buffer.from(jpeg, 'base64');
+          if (bytes.length < 4 || bytes.length > MAX_PREVIEW_BYTES
+            || bytes.readUInt16BE(0) !== 0xffd8 || bytes.readUInt16BE(bytes.length - 2) !== 0xffd9) continue;
+          lastStep = step;
+          onFrame({ step, total, jpeg });
+        }
+      }
+    } finally { response.body?.destroy(); }
   }
   async function observe(id, { timeoutMs, cancelled, assertOwned, onTerminal }) {
     const end = Date.now() + timeoutMs;
@@ -101,6 +129,6 @@ function createComfyClient(base, fetchImpl = fetch) {
     if (!/^[a-f0-9-]{36}$/.test(jobId || '') || !/^[a-f0-9]{64}$/.test(sha256 || '')) throw new Error('Exact output identity required');
     return json(`/api/jobs/${jobId}/discard-output`, { sha256 });
   }
-  return { json, ready, upload, submit, observe, read, free, discardOutput };
+  return { json, ready, upload, submit, readPreviews, observe, read, free, discardOutput };
 }
 module.exports = { createComfyClient };

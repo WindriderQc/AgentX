@@ -22,6 +22,7 @@ const { assertSupportedRequest } = require('./labIntent');
 const workQueue = require('./workQueue');
 const resourceReceipt = require('./resourceReceipt');
 const illustrations = require('./illustrationStorage');
+const livePreviews = require('./livePreviews');
 const hash = value => crypto.createHash('sha256').update(value).digest('hex');
 const fail = (message, statusCode = 400) => Object.assign(new Error(message), { statusCode });
 const ACTIVE = ['accepted', 'reserving', 'generating', 'archiving', 'restoring'];
@@ -48,12 +49,15 @@ async function initialize() {
 }
 function publicOperation(op) {
   const studioPath = `/images?operation=${op._id}`;
+  const { width, height } = op.request || {};
   let studioUrl;
   try {
     const url = new URL(process.env.CORE_PUBLIC_URL);
     if (['http:', 'https:'].includes(url.protocol)) studioUrl = url.origin + studioPath;
   } catch { /* A local deployment may only have relative browser routes. */ }
   return { id: op._id, state: op.state, profile: op.profile.id, label: op.profile.label,
+    ...(livePreviews.eligible(op) && Number.isInteger(width) && width > 0
+      && Number.isInteger(height) && height > 0 && { dimensions: { width, height } }),
     ...(op.admissionPolicy && { admissionPolicy: op.admissionPolicy }),
     ...(op.illustration && { retention: { epoch: op.illustration.epoch,
       temporary: op.illustration.keep?.state !== 'completed', expiresAt: op.illustration.expiresAt,
@@ -107,7 +111,7 @@ function validate(body, config) {
     ...((protectedItems || policy) && { visualPrompt }),
     ...(protectedItems && { constraints: protectedItems }), ...(policy && { textPolicy: policy }) };
   // Omitted seed remains omitted in the identity: a replay returns the original random seed.
-  const requestHash = hash(JSON.stringify({ ...request, seed: body.seed ?? null, profile: id, references: originals.map(hash),
+  const requestHash = hash(JSON.stringify({ ...request, prompt: textPolicy.identityPrompt(visualPrompt, protectedItems, policy), seed: body.seed ?? null, profile: id, references: originals.map(hash),
     ...(parent && { parent: { ...parent, transform: TRANSFORM } }), ...(recipe && { recipe }), ...(expert && { expert }), ...(referenceSelection && { referenceSelection }) }));
   return { profile: { ...profile, id }, request, requestHash, originals, parent, recipe, expert, referenceSelection };
 }
@@ -117,6 +121,7 @@ async function accept(body, { conversation, signal, opportunisticWorkerId = null
   const config = loadConfig();
   if (!config || !defaultArchive().enabled) throw fail('The local image service is not configured.', 503);
   const input = validate(body, config);
+  const receipt = operation => publicOperation({ ...operation, request: input.request });
   if (illustration !== null) {
     if (opportunisticWorkerId === null) throw fail('Illustrations require immediate admission.');
     illustration = illustrations.validate(conversation, illustration, body);
@@ -135,7 +140,7 @@ async function accept(body, { conversation, signal, opportunisticWorkerId = null
   const prior = await ImageOperation.findOne({ actionKey: body.actionKey }).lean();
   if (prior) {
     if (prior.requestHash !== input.requestHash) throw fail('This identity already belongs to another request.', 409);
-    return publicOperation(prior);
+    return receipt(prior);
   }
   assertRecipe(input.recipe, input.profile);
   const expert = await expertProvenance.resolve(input.expert, input.request, input.profile.id, { selection: input.referenceSelection, originals: input.originals, parent: input.parent });
@@ -150,9 +155,11 @@ async function accept(body, { conversation, signal, opportunisticWorkerId = null
   }
   const choice = await chooseWorker(config, input.profile, { queueHosts: reservedHosts, opportunisticWorkerId, requireOutputRemoval: Boolean(illustration) });
   if (!choice.worker) {
-    const error = fail('The image PC is unavailable or the required model is missing.', 503);
+    const noInventory = choice.tried.some(worker => worker.reason === 'ollama-unavailable');
+    const error = fail(noInventory ? 'No eligible image worker could be selected. Ollama resident inventory is unavailable.'
+      : 'The image PC is unavailable or the required model is missing.', 503);
     await workQueue.refuseBeforeAccept(body, config, input.requestHash, error.message);
-    throw error;
+    throw Object.assign(error, { code: 'IMAGE_WORKER_INELIGIBLE' });
   }
   const worker = choice.worker;
   const client = createComfyClient(worker.workerUrl);
@@ -174,7 +181,7 @@ async function accept(body, { conversation, signal, opportunisticWorkerId = null
   } catch (error) {
     if (error.code !== 11000) throw error;
     const raced = await ImageOperation.findOne({ actionKey: body.actionKey }).lean();
-    if (raced && raced.requestHash === input.requestHash) return publicOperation(raced);
+    if (raced && raced.requestHash === input.requestHash) return receipt(raced);
     throw fail('An image is already in progress or must be recovered. Make a new request once it finishes.', 409);
   }
   try {
@@ -188,7 +195,7 @@ async function accept(body, { conversation, signal, opportunisticWorkerId = null
     await save(id, { state: 'unknown', error: 'Queue registration uncertain. Check the same receipt before any retry.' });
     throw error;
   }
-  return publicOperation(await ImageOperation.findById(id).lean());
+  return receipt(await ImageOperation.findById(id).lean());
 }
 // Server-side callers select the already configured dedicated worker. This is
 // admission policy, not a new client authority, retention mode or warm cache.
@@ -235,6 +242,14 @@ async function archive(id, client, output, temporary = false) {
   return { ...receipt, width: decoded.width, height: decoded.height };
 }
 async function execute(op, config, client) {
+  const controller = new AbortController();
+  try { await runOperation(op, config, client, controller.signal); }
+  finally {
+    controller.abort();
+    livePreviews.finish(op._id);
+  }
+}
+async function runOperation(op, config, client, previewSignal) {
   const start = Date.now();
   let reservation, terminal = true, output, artifact, generationError, resources;
   const phases = [], enter = name => phases.push([name, Date.now()]);
@@ -266,7 +281,16 @@ async function execute(op, config, client) {
       throw new Error('Image execution snapshot could not be retained');
     }
     op.dispatchStarted = true;
-    const submit = async () => { await reservation.assertOwned(); terminal = false; await client.submit(op.jobId, execution.graph); };
+    const submit = async () => {
+      await reservation.assertOwned();
+      terminal = false;
+      const previews = livePreviews.eligible(op) && stats.previews?.contract === livePreviews.CONTRACT;
+      const response = await client.submit(op.jobId, execution.graph, { previews });
+      if (previews && response?.agentxPreview === true) {
+        livePreviews.relay(op._id, previewSignal, options => client.readPreviews(op.jobId, options),
+          () => logger.debug('Image preview stream interrupted', { id: op._id }));
+      }
+    };
     if (op.illustration) await illustrations.submit({ ...op, executionSha256: execution.graphSha256 }, submit); else await submit();
     output = await client.observe(op.jobId, { timeoutMs: config.timeoutMs, cancelled,
       assertOwned: reservation.assertOwned, onTerminal: async () => { terminal = true; } });
@@ -323,7 +347,7 @@ function conversationQuery(conversation) {
 }
 async function getForConversation(id, conversation) {
   await initialize();
-  const op = await ImageOperation.findOne({ _id: id, ...conversationQuery(conversation) }).lean();
+  const op = await ImageOperation.findOne({ _id: id, ...conversationQuery(conversation) }).select('+request').lean();
   if (!op) throw fail('Unknown image in this conversation.', 404);
   return publicOperation(op);
 }
@@ -331,7 +355,7 @@ async function listForConversation(conversation) {
   await initialize();
   return (await ImageOperation.find({ ...conversationQuery(conversation), $or: [
     { illustration: { $exists: false } }, { 'illustration.keep.state': 'completed' }
-  ] }).sort({ createdAt: -1 }).limit(30).lean()).map(publicOperation);
+  ] }).select('+request').sort({ createdAt: -1 }).limit(30).lean()).map(publicOperation);
 }
 async function draft(id) {
   const op = await ImageOperation.findById(id).select('+request').lean();
@@ -402,6 +426,17 @@ async function recover(id) {
   await illustrations.discardWorkerOutput(recovered, client); await illustrations.expireDue();
   return publicOperation(result);
 }
+function illustrationOptions(space) {
+  const config = loadConfig(), plan = config?.illustrated;
+  if (!plan?.spaces.includes(space) || !defaultArchive().enabled) return null;
+  const sizes = new Map();
+  for (const [width, height] of [[512, 512], [768, 768], [1024, 1024], [plan.width, plan.height]]) {
+    if (qualified(config.profiles[plan.profile], width, height))
+      sizes.set(width + 'x' + height, { width, height });
+  }
+  return { ...plan, sizes, defaultSize: plan.width + 'x' + plan.height };
+}
+
 function status() {
   const config = loadConfig();
   const quick = ([config?.conversationProfile, ...Object.keys(config?.profiles || {})]).find(id => {
@@ -413,4 +448,4 @@ function status() {
     illustrated: config?.illustrated || null,
     profiles: Object.entries(config?.profiles || {}).map(([id, p]) => ({ id, label: p.label || id, maxPixels: p.maxPixels, license: p.license || null })) };
 }
-module.exports = { accept, acceptOpportunistic, dispatchQueued, get, getForAction, getForConversation, listForConversation, draft, list, listFinished, cancel, image, retryArchive, recover, status, validate, publicOperation };
+module.exports = { accept, acceptOpportunistic, dispatchQueued, get, getForAction, getForConversation, listForConversation, draft, list, listFinished, cancel, image, retryArchive, recover, status, illustrationOptions, validate, publicOperation };

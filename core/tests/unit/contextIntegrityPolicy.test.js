@@ -92,7 +92,8 @@ test.each([false, true])('an unqualified runtime refuses before admission or inf
   const { dependencies } = scope();
   const execute = stream ? executeAdmittedOllamaStream : executeAdmittedOllamaAttempt;
   const error = await execute(request({ payload: { model: 'exact-artifact', prompt: 'hello' }, stream }), dependencies).catch(e => e);
-  expect(error).toMatchObject({ code: 'INFERENCE_CONTEXT_POLICY_UNAVAILABLE', statusCode: 503 });
+  expect(error).toMatchObject({ code: 'INFERENCE_CONTEXT_POLICY_UNAVAILABLE', statusCode: 503,
+    failure: { cause: 'INFERENCE_CONTEXT_POLICY_UNAVAILABLE', safeToRetry: true, retryable: false } });
   expect(settleAdmissionFailure(error).response).toMatchObject({ status: 503, body: { code: error.code } });
   expect(dependencies.beginInferenceAdmission).not.toHaveBeenCalled();
   expect(wire).toEqual([]);
@@ -110,47 +111,33 @@ test.each([false, true])('a complete native refusal releases admission without r
   expect(admission.abandon).not.toHaveBeenCalled();
 });
 
-test('a Benchmark probe keeps its exact payload only with a workload identity', async () => {
+test('an exclusive profiler probe keeps its exact payload only with a workload identity', async () => {
   const payload = { model: 'exact-artifact', prompt: 'probe', options: { num_ctx: 8192 } };
   const read = jest.fn(async () => null);
   expect(await protectContext(request({ payload, principal: 'benchmark-service',
-    workloadAdmissionId: 'owned', workloadGeneration: 'exact' }), { readRuntimeVersion: read })).toBe(payload);
+    workloadAdmissionId: 'owned', workloadGeneration: 'exact' }), { readRuntimeVersion: read, profilerReservesHost: async () => true })).toBe(payload);
   expect(read).not.toHaveBeenCalled();
   await expect(protectContext(request({ payload, principal: 'benchmark-service' }),
     { readRuntimeVersion: read })).rejects.toMatchObject({ code: 'INFERENCE_CONTEXT_POLICY_UNAVAILABLE' });
 });
 
-test('a Benchmark call on a host its workload shares keeps the protected runner mode', async () => {
-  const payload = { model: 'exact-artifact', prompt: 'judge', options: { num_ctx: 8192 } };
-  const identity = { principal: 'benchmark-service', workloadAdmissionId: 'owned', workloadGeneration: 'exact' };
-  const asked = [];
-  const workloadSharesHost = jest.fn(async query => { asked.push(query); return true; });
-  expect(await protectContext(request({ payload, ...identity }), { fetch, workloadSharesHost }))
-    .toEqual({ ...payload, truncate: false, shift: false });
-  expect(asked).toEqual([{ id: 'owned', generation: 'exact', host: hostUrl }]);
-  // A reserved host stays the workload's own to exercise.
-  expect(await protectContext(request({ payload, ...identity }),
-    { fetch, workloadSharesHost: jest.fn(async () => false) })).toBe(payload);
-});
-
-test('a real shared workload host is recognised, a reserved one is not', async () => {
+test.each(['benchmark', 'judge', 'profiler'])('%s uses production context controls except on an exclusive profiler host', async kind => {
   const coordination = require('../../src/services/runtimeCoordinationService');
-  const { workloadSharesHost } = require('../../src/services/runtimeWorkloadAdmission');
   const reserved = 'http://127.0.0.1:1';
   const workload = await coordination.acquireWorkload({ principal: 'benchmark-service', requestId: 'shared-judge',
-    workloadId: 'synthetic-shared', kind: 'benchmark', hosts: [reserved, hostUrl], sharedHosts: [hostUrl], ttl: 60000 });
+    workloadId: 'synthetic-shared', kind, hosts: [reserved, hostUrl], sharedHosts: [hostUrl], ttl: 60000 });
   expect(workload.acquired).toBe(true);
   try {
-    const proof = { id: workload.admissionId, generation: workload.generation };
-    expect(await workloadSharesHost({ ...proof, host: hostUrl })).toBe(true);
-    expect(await workloadSharesHost({ ...proof, host: reserved })).toBe(false);
-    expect(await workloadSharesHost({ ...proof, generation: 'other', host: hostUrl })).toBe(false);
-    const payload = { model: 'exact-artifact', prompt: 'judge', stream: false, options: { num_ctx: 8192 } };
-    expect(await protectContext(request({ payload, principal: 'benchmark-service',
-      workloadAdmissionId: workload.admissionId, workloadGeneration: workload.generation }), { fetch }))
-      .toEqual({ ...payload, truncate: false, shift: false });
+    const payload = { model: 'exact-artifact', prompt: 'test', stream: false, options: { num_ctx: 8192 } };
+    const identity = { principal: 'benchmark-service', workloadAdmissionId: workload.admissionId,
+      workloadGeneration: workload.generation };
+    const policy = (host, proof = identity) => protectContext(request({ payload, hostUrl: host, ...proof }),
+      { readRuntimeVersion: async () => '0.40.8' });
+    const protectedPayload = { ...payload, truncate: false, shift: false };
+    expect(await policy(hostUrl)).toEqual(protectedPayload);
+    expect(await policy(reserved)).toEqual(kind === 'profiler' ? payload : protectedPayload);
+    expect(await policy(reserved, { ...identity, workloadGeneration: 'other' })).toEqual(protectedPayload);
   } finally {
-    // A workload is released through its recovery protocol; this fixture only needs the slate clean.
     await require('../../models/RuntimeCoordination').updateOne({ _id: 'runtime' }, { $set: { workloads: [] } });
   }
 });
@@ -167,7 +154,7 @@ test('a forged workload identity cannot reach inference', async () => {
 test('a real Core workload keeps the probe intact and releases only its inference', async () => {
   const coordination = require('../../src/services/runtimeCoordinationService');
   const workload = await coordination.acquireWorkload({ principal: 'benchmark-service', requestId: 'qualified-probe',
-    workloadId: 'synthetic-probe', kind: 'benchmark', hosts: [hostUrl], ttl: 60000 });
+    workloadId: 'synthetic-probe', kind: 'profiler', hosts: [hostUrl], ttl: 60000 });
   expect(workload.acquired).toBe(true);
   try {
     version = '0.30.9'; // The controlled probe deliberately exercises this runtime.
@@ -228,4 +215,46 @@ test('a stalled version read has its own bounded timeout', async () => {
     expect(await pending).toBeNull();
     expect(jest.getTimerCount()).toBe(0);
   } finally { jest.useRealTimers(); }
+});
+
+test('does not coerce malformed version responses to a stable release', () => {
+  expect(supportsRefusal(['0.31.5'])).toBe(false);
+});
+
+describe('operator-qualified local builds', () => {
+  const key = 'AGENTX_OLLAMA_QUALIFIED_BUILDS_JSON';
+  const original = process.env[key];
+  afterEach(() => {
+    if (original === undefined) delete process.env[key];
+    else process.env[key] = original;
+  });
+
+  test.each([false, true])('the exact qualified build preserves both refusal flags (stream=%s)', async stream => {
+    version = '0.31.5+transport.42';
+    process.env[key] = JSON.stringify({ [hostUrl]: version });
+    const { dependencies } = scope();
+    const execute = stream ? executeAdmittedOllamaStream : executeAdmittedOllamaAttempt;
+    const payload = { model: 'exact-artifact', stream, prompt: 'test', truncate: true, shift: true };
+    await execute(request({ payload, stream, useChat: false }), dependencies);
+    expect(wire).toEqual([{ url: '/api/generate', payload: { ...payload, truncate: false, shift: false } }]);
+  });
+
+  test.each(['0.30.9+fix', '0.31.5-rc1+fix', '0.31.5+', '0.31.5+v..2', 'custom', '0.31.5+invalid *', null])(
+    'qualification cannot enable %s', async value => {
+      process.env[key] = JSON.stringify({ [hostUrl]: value });
+      await expect(protectContext(request({}), { readRuntimeVersion: async () => value }))
+        .rejects.toMatchObject({ code: 'INFERENCE_CONTEXT_POLICY_UNAVAILABLE' });
+    });
+
+  test('requires the exact host and build, and defaults to refusal on bad configuration', async () => {
+    const build = '0.31.5+fix.1';
+    for (const config of ['', 'null', '[]', '{', JSON.stringify({ [hostUrl + '1']: build }),
+      JSON.stringify({ [hostUrl]: '0.31.5+fix.2' }), JSON.stringify({ [hostUrl]: '*' })]) {
+      process.env[key] = config;
+      await expect(protectContext(request({}), { readRuntimeVersion: async () => build }))
+        .rejects.toMatchObject({ code: 'INFERENCE_CONTEXT_POLICY_UNAVAILABLE' });
+      await expect(protectContext(request({}), { readRuntimeVersion: async () => '0.30.10' }))
+        .resolves.toMatchObject({ truncate: false, shift: false });
+    }
+  });
 });

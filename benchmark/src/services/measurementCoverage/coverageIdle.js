@@ -8,9 +8,8 @@
  * running, and the household quiet for the configured minutes. A bite that
  * has started still yields to a household turn like any batch.
  *
- * Conversations that reach Core through an external agent harness are not
- * distinguishable from that harness's scheduled jobs, so they do not count as
- * activity: the quiet hours are the protection for them.
+ * Active inference and recently observed coding calls defer work on their
+ * hosts. The configured idle interval also protects gaps between file reads.
  */
 
 const MIN_REMAINING_MINUTES = 20;
@@ -46,7 +45,7 @@ async function checkIdle(settings, deps) {
   if (reasons.length) return { idle: false, reasons };
 
   const [runtime, household, activeBatch, activeProfiles] = await Promise.all([
-    deps.getRuntimeActive(), deps.getHouseholdIdle(), deps.getActiveBatch(), deps.getActiveProfiles()
+    deps.getRuntimeActive(), deps.getHouseholdIdle(settings.idleMinutes), deps.getActiveBatch(), deps.getActiveProfiles()
   ]);
   if (runtime.maintenance) reasons.push('maintenance in progress');
   if (runtime.drain) reasons.push('a service recreate is announced');
@@ -57,7 +56,9 @@ async function checkIdle(settings, deps) {
   if (household.activeTurns > 0 || household.idleMs < settings.idleMinutes * 60000) {
     reasons.push(`household active in the last ${settings.idleMinutes} minutes`);
   }
-  return { idle: reasons.length === 0, reasons };
+  const busyHosts = [...new Set([...(household.recentCodingHosts || []),
+    ...(runtime.inferences || []).map(item => item.host)].filter(Boolean))];
+  return { idle: reasons.length === 0, reasons, ...(busyHosts.length && { busyHosts }) };
 }
 
 module.exports = { checkIdle, quietWindow, MIN_REMAINING_MINUTES };

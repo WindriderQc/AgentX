@@ -14,7 +14,7 @@ const control = () => ({ available: true, observedAt: new Date(now).toISOString(
 test('reported stop is a bounded explanation, never permission or release evidence', () => {
   const next = taskNextAction(task);
   expect(next).toMatchObject({ code: 'inspect_blocker', authorization: 'not_granted', attention: true,
-    label: 'Stopped without saved progress' });
+    label: 'Worker progress stalled' });
   expect(next.detail).toContain('45 min · 20 model calls');
   const normalized = outcome.normalize({ ...observation, runtimeReleased: true, command: 'private',
     usage: { ...observation.usage, secret: 'private' } }, '0700');
@@ -89,4 +89,49 @@ test.each([{ reason: 'invented' }, { reason: 'constructor' }, { reason: '__proto
   { finishedAt: '2026-09-01' }, { usage: { workSeconds: -1, modelCalls: 20 } }])('malformed observation %j cannot explain a task', override => {
   expect(() => outcome.normalize({ ...observation, ...override }, '0700')).toThrow();
   expect(outcome.latest({ ...task, feedback: [{ workerOutcome: { ...observation, ...override } }] })).toBeNull();
+});
+
+
+test('unknown test proof is retained as inspection, never a failure or resume permission', () => {
+  const observed = { ...observation, reason: 'tests_unknown' };
+  const changed = { ...task, feedback: [{ workerOutcome: observed }] };
+  const c = control(); c.run.progress.stopReason = 'tests_unknown';
+  expect(outcome.normalize(observed, task.pipelineId).reason).toBe('tests_unknown');
+  expect(outcome.native(changed, c, now).reason).toBe('tests_unknown');
+  expect(outcome.describe(observed)).toMatchObject({ title: 'Test execution proof needs checking', requiresInspection: true });
+  expect(taskNextAction(changed)).toMatchObject({ code: 'inspect_blocker', authorization: 'not_granted' });
+  expect(outcome.canResume(changed, c, now)).toBe(false);
+});
+
+test('a stalled report keeps its registered partial result and the original stop reason', () => {
+  const { ticket } = reconciledReport();
+  const { workerOutcome, reportOutcome } = ticket.feedback[0];
+  workerOutcome.reason = reportOutcome.reason = 'no_useful_progress';
+  reportOutcome.progress = { schema: 'agentx.report-material-progress/v1', verified: true, advanced: true };
+  const next = taskNextAction(ticket);
+  expect(next).toMatchObject({ code: 'inspect_blocker', authorization: 'not_granted', attention: true,
+    label: 'Partial report saved', workerOutcome: { reason: 'no_useful_progress' } });
+  expect(next.detail).toContain('additional source coverage');
+  expect(next.action).toContain('task files');
+  expect(JSON.stringify(next)).not.toContain(reportOutcome.partial.sha256);
+  expect(outcome.canResume(ticket, null, now)).toBe(false);
+  reportOutcome.progress.verified = false;
+  expect(taskNextAction(ticket).label).toBe('Partial report saved');
+  expect(taskNextAction(ticket).detail).not.toContain('additional source coverage');
+});
+
+test.each([
+  row => { row.reportOutcome.requestId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee'; },
+  row => { row.reportOutcome.claimSeq = 1; },
+  row => { row.reportOutcome.reason = 'runner_error'; },
+  row => { row.reportOutcome.partial.sha256 = 'invalid'; },
+  row => { row.reportOutcome.partial.size = 0; },
+  row => { delete row.reportOutcome.partial; },
+  row => { delete row.reportOutcome; },
+])('a stale or incomplete report receipt cannot certify a partial file', mutate => {
+  const { ticket } = reconciledReport();
+  const row = ticket.feedback[0];
+  row.workerOutcome.reason = row.reportOutcome.reason = 'no_useful_progress';
+  mutate(row);
+  expect(taskNextAction(ticket).label).toBe('Worker progress stalled');
 });

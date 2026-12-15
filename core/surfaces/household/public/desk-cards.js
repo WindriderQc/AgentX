@@ -19,8 +19,7 @@
   // ---- To sort: old deadlines to confirm and tasks whose activity passed ----
   function mountTriage(host) {
     host.dataset.mounted = 'true';
-    host.innerHTML = `<div class="row"><div class="grow"><p class="card-kicker">To sort</p><h2>Dossiers à recouper</h2>
-      <p class="muted">Une date ancienne ou une activité passée demande une relecture des derniers courriels, de l’agenda et des documents. Elle ne prouve pas que le dossier est réglé. Les propositions et leurs preuves apparaissent dans Mes actions.</p></div>
+    host.innerHTML = `<div class="row"><div class="grow"><div class="ax-head ax-head--section"><h2 class="ax-head__title">Dossiers à recouper</h2><div class="ax-head__meta"><p class="ax-head__eyebrow">To sort</p></div></div><p class="muted">Une date ancienne ou une activité passée demande une relecture des derniers courriels, de l’agenda et des documents. Elle ne prouve pas que le dossier est réglé. Les propositions et leurs preuves apparaissent dans Mes actions.</p></div>
       <span data-triage-count class="pill">…</span></div><p data-triage-status class="muted" role="status"></p><div data-triage-list class="stack"></div>`;
     const list = host.querySelector('[data-triage-list]');
     const status = (message) => { host.querySelector('[data-triage-status]').textContent = message; };
@@ -73,8 +72,7 @@
   // ---- Ideas to sort: ideas and reminders from the children and Nestor (#13) ----
   function mountIdeas(host) {
     host.dataset.mounted = 'true';
-    host.innerHTML = `<div class="row"><div class="grow"><p class="card-kicker">Ideas to sort</p><h2>Ideas and reminders</h2>
-      <p class="muted">What the kids or Nestor noted for you. Nothing happens before you choose: remember (a fact), personal task, AgentX TODO, a Kids Room chore Nestor proposed, later or reject.</p></div>
+    host.innerHTML = `<div class="row"><div class="grow"><div class="ax-head ax-head--section"><h2 class="ax-head__title">Ideas and reminders</h2><div class="ax-head__meta"><p class="ax-head__eyebrow">Ideas to sort</p></div></div><p class="muted">What the kids or Nestor noted for you. Nothing happens before you choose: remember (a fact), personal task, AgentX TODO, a Kids Room chore Nestor proposed, later or reject.</p></div>
       <span data-ideas-count class="pill">…</span></div><p data-ideas-status class="muted" role="status"></p><div data-ideas-list class="stack"></div>`;
     const list = host.querySelector('[data-ideas-list]');
     const status = (message) => { host.querySelector('[data-ideas-status]').textContent = message; };
@@ -140,8 +138,7 @@
   function mountShopping(host) {
     host.dataset.mounted = 'true';
     const parent = host.dataset.shoppingList === 'dad';
-    host.innerHTML = `<p class="card-kicker">Groceries</p><h2>${parent ? 'Grocery list' : 'Missing something?'}</h2>
-      <p class="muted">${parent ? 'The same list as Nestor. Check off what was bought.' : 'Add what needs buying. Dad will see the list.'}</p>
+    host.innerHTML = `<div class="ax-head ax-head--section"><h2 class="ax-head__title">${parent ? 'Grocery list' : 'Missing something?'}</h2><div class="ax-head__meta"><p class="ax-head__eyebrow">Groceries</p><p class="ax-head__sub">${parent ? 'The same list as Nestor. Check off what was bought.' : 'Add what needs buying. Dad will see the list.'}</p></div></div>
       <form data-shopping-form class="row"><input data-shopping-input maxlength="120" required autocomplete="off" placeholder="milk, apples, bread…" aria-label="Item to buy" class="grow"><button class="primary">Add</button></form>
       <p data-shopping-status class="muted" role="status"></p><ul data-shopping-items class="shopping-items stack"></ul>`;
     const items = host.querySelector('[data-shopping-items]');
@@ -184,10 +181,6 @@
     const capture = document.querySelector('.dad-capture');
     if (capture && !document.querySelector('[data-shopping-list="dad"]')) {
       capture.insertAdjacentHTML('afterend', '<article class="card dad-shopping" data-shopping-list="dad"></article>');
-    }
-    const kids = document.getElementById('kidsContent');
-    if (kids && !document.querySelector('[data-shopping-list="kid"]')) {
-      kids.insertAdjacentHTML('afterend', '<article class="kids-help kids-shopping" data-shopping-list="kid"></article>');
     }
     document.querySelectorAll('[data-dad-triage]:not([data-mounted])').forEach(mountTriage);
     document.querySelectorAll('[data-dad-ideas]:not([data-mounted])').forEach(mountIdeas);

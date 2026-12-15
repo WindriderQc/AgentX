@@ -101,7 +101,7 @@ const scan = async (req, res) => {
     }
 
     await storageAgentService.expireStaleScans(db);
-    const overlapping = await storageAgentService.findOverlappingScan(db, safeRoots);
+    const overlapping = await storageAgentService.reserveLocalScan(db, safeRoots, scan_id);
     if (overlapping) {
       return res.status(409).json({
         status: 'error',

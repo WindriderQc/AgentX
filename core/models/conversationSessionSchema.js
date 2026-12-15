@@ -14,13 +14,15 @@ module.exports = new Schema({
     voice: { type: Object, default: null },
     visual: { type: Object, default: null },
     agentId: { type: String, default: 'main' },
-    backend: { type: String, enum: ['openclaw', 'agentx', 'hermes'], default: null },
+    backend: { type: String, enum: ['openclaw', 'agentx', 'hermes', 'opencode'], default: null },
     // Retained contexts store the explicit OFF choice. Ephemeral contexts live
     // only in the volatile service and never reach this schema.
     ephemeral: { type: Boolean, default: false },
     ephemeralExplicit: { type: Boolean, default: false },
     // Native Hermes dispatch identity and terminal receipt; unresolved work fences new turns.
     hermesRuntime: { type: Object, default: undefined },
+    openCodeModel: { type: String, default: undefined },
+    openCodeRuntime: { type: Object, default: undefined },
     // Core-owned asynchronous collaborator request, dispatch fence and native identity.
     consultation: { type: Object, default: undefined },
     // Consent requests contain metadata only. Captures use canonical attachments.
@@ -35,6 +37,7 @@ module.exports = new Schema({
     agentSessionKeys: { type: Object, default: undefined },
     // The last direct exchange with a member, given once to the conversation's agent.
     teamExchange: { type: Object, default: undefined },
+    familyTidy: { type: Object, default: undefined },
     // Durable Atelier native-analysis dispatch fence; unknown work requires native-owner reconciliation.
     illustrationRetention: { type: Object, default: undefined },
     imageInspection: { type: Object, default: undefined },

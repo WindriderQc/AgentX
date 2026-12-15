@@ -227,6 +227,7 @@
 
     try {
       var params = { limit: 200, offset: offset || 0 };
+      if (append && nextPage && nextPage.cursor) params.cursor = nextPage.cursor;
       if (filters && filters.source) params.source = filters.source;
       if (filters && filters.tags) params.tags = filters.tags;
 
@@ -238,7 +239,8 @@
       documentTotal = Number.isInteger(data.total) && data.total >= 0 ? data.total : null;
       var followingOffset = params.offset + page.length;
       var hasMore = documentTotal === null ? page.length === params.limit : followingOffset < documentTotal;
-      nextPage = page.length && hasMore ? { filters: filters, context: context, offset: followingOffset } : null;
+      nextPage = page.length && (data.nextCursor || (hasMore && !params.cursor))
+        ? { filters: filters, context: context, offset: followingOffset, cursor: data.nextCursor } : null;
       if (append) {
         var knownIds = new Set(allDocuments.map(function (doc) { return doc.documentId; }));
         var firstNewRow = null;

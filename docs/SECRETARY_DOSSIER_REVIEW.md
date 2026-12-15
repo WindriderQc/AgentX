@@ -353,6 +353,130 @@ atomic batch acceptance, complete finding coverage, a current downstream note,
 mailbox approval or an executor. Real archive campaigns use the heavy-work queue
 and their own authorization; source tests use isolated synthetic fixtures.
 
+## Current linked souvenirs in historical reconciliation
+
+`POST /api/secretary/history/decision-state/downstream` takes the same exact
+Gmail source, fresh observation UUID and optional expected fingerprint as
+finding discovery. It composes the existing recorded-finding/native-decision
+scope with current souvenirs already linked by those Core entries. It creates,
+activates, edits, indexes or forgets no note. Unlinked assertions remain
+`not_linked`; they are not silently promoted to selected memory.
+
+The existing owner memory capability supplies bounded `souvenirEvidence` through
+its own personal-space, active, validity and expiry filters. Pending, forgotten,
+expired, out-of-space or missing notes are unavailable. At most 100 selected note
+IDs are read, each projected record is bounded inside Mongo to 512 KiB before
+materialization, and the total is bounded to 8 MiB. No embedding is read or run.
+Family memory callers cannot use this evidence capability.
+
+For an available link, Core binds its revision and opaque content/metadata
+fingerprint, exact history-entry backlink, every expected source hash and full
+kept source context. The keep path and reader share the same source-reference
+projection. Owner corrections to souvenir text, dates, people or places remain
+intact; their current fingerprint is observed without copying them into the
+historical assertion. Source/context mismatches and unfinished replacements
+remain `needs_review`; unavailable links remain held. No note text, quoted
+context or source-reference list leaves this response.
+
+Two memory observations must agree, with intervening and final Core
+membership/decision/privacy fences. The stable
+`agentx.history-downstream-scope/v1` fingerprint includes the existing complete
+finding scope and every selected entry's link state. Responses are private/no-store
+and bounded to 512 KiB without truncated success. This is a dated observation
+of existing links, not an atomic cross-collection snapshot, semantic acceptance,
+recall-index qualification, an authenticated human or a provider approval.
+Tasks, appointments and other downstream capabilities are not inspected here.
+
+`retention_reconcile.py --native-downstream-scope` selects v6 and implies v4's
+finding/message/decision checks. It can also compose the existing v5 restoration
+option. Two complete native downstream observations per selected message must
+match the previously verified finding scope. Shared entries and shared note
+fingerprints must agree across the complete selected message set. Final Core
+and archive disposition checks follow these observations before a new private
+report is written. Missing or changing evidence has no legacy fallback.
+Standard output contains only counts, including current links and unlinked
+entries without double-counting shared assertions; held links return exit 2.
+Each reply is bounded to 1 MiB, the complete capture to 16 MiB and each HTTP
+observation to 60 seconds without automatic retry. Real corpus qualification
+still uses its own authorization and heavy-work queue.
+
+All four global native gaps and false/blocked execution flags remain. A current
+linked note is not a complete downstream disposition, and an unlinked assertion
+is not evidence of either a failed projection or a wish to create memory.
+Older decision/finding contracts and v1–v5 reports keep their original behavior.
+
+The [global selected decision contract](SECRETARY_GLOBAL_DECISIONS.md) composes
+these observations across 1–20 exact messages, with two complete finding passes
+and a final Core membership/privacy fence over the entire selection. Its optional
+v8 report retains all global acceptance/approval gaps and changes no decision.
+
+The [global linked-souvenir contract](SECRETARY_GLOBAL_DOWNSTREAM.md) also
+observes the whole selected downstream graph. Two complete per-message passes
+are fenced by a final joined Core/note query after privacy checks. Optional
+v10 reconciliation detects earlier-note changes during later work; all global
+acceptance/approval gaps remain and no note or index is written.
+
+The [native review evidence manifest](SECRETARY_REVIEW_MANIFEST.md) composes
+decision, souvenir, review-restoration and live-mailbox proofs for the same exact
+selection. Its final common Core/note fence follows every producer call. Optional
+v11 reconciliation binds this canonical snapshot to the verified components and
+local archive, while every cleanup candidate and native approval remains blocked.
+
+The [selected Core restoration contract](SECRETARY_CORE_RESTORATION.md) also
+copies current history records and directly linked active souvenirs as full
+typed BSON, recreates Mongo index definitions and runs the existing Core queries
+on private temporary collections. Optional v12 reconciliation binds that native
+proof to the verified global downstream state; canonical records and all native
+acceptance/approval gaps retain their existing owners and meanings.
+
+## Current live Gmail source in historical reconciliation
+
+`POST /api/secretary/history/decision-state/mailbox` observes one exact selected
+Gmail message through the Secretary's existing native account and SSH transport.
+The owner surface supplies the audience; input contains only the exact
+`source` (`system`, `messageId`, `threadId`, `sourceSha256`), a fresh
+`observationId` UUID and optional previous `expected` fingerprint. Caller
+headers, account names, search queries and approval flags grant no access.
+
+The native `mailbox-scope` command uses only read-only `gmail.get` with
+`--format=raw`, the exact selected message ID, `--gmail-no-send` and the existing
+keyring configuration. It qualifies canonical base64url bytes up to 16 MiB,
+hashes the actual bytes rather than trusting Gmail's estimated size, and returns
+only the hash/length, exact current message/thread IDs, internal date, history
+ID and sorted unique label IDs. History IDs remain decimal strings to avoid
+64-bit rounding. Metadata is bounded to 256 label IDs of 128 characters each.
+Only a typed provider not-found failure becomes `not_found`; authorization,
+timeout, transient, malformed or unknown replies refuse without exposing
+provider content. There is no archive fallback or provider write.
+
+Core requires two fresh native nonces and agreeing observations, followed by a
+final exact Core membership/decision/privacy fence. Conflicting recorded source
+bindings refuse before provider access. Absence, changed original hash/thread,
+draft and Trash remain explicit blockers. `SENT` and `DRAFT` are label
+observations; their absence does not establish receipt, an actor or authorship.
+The native account selector is hashed for consistency, not authenticated as an
+OAuth subject or a person. A matching source does not accept its meaning.
+
+The response is `agentx.history-mailbox-scope/v1`, private/no-store, and bounded
+to 128 KiB; native replies are bounded to 64 KiB. The optional reconciliation
+flag `--native-mailbox-scope` selects v7 and implies v4's finding, message and
+decision checks. It composes existing v5 restoration and v6 downstream options.
+Two complete live scopes per selected message must agree with the already
+verified finding scope's Core pins. Account selector hashes must stay equal
+across the selection. Replies are bounded to 1 MiB each, 16 MiB aggregate and
+60 seconds without automatic retry. Current Gmail internal dates at or beyond
+the explicit cutoff add `live_message_outside_cutoff`. Core/archive disposition
+pins are rechecked after all native calls. Held evidence yields exit 2; failed
+or changing evidence writes no success report. Standard output contains counts;
+native fingerprints and metadata remain in the immutable private report.
+
+These are observations across Gmail and Core, not an atomic snapshot, semantic
+or preservation acceptance, settled downstream state, an authenticated person,
+or a native manifest approval. All four global gaps remain, with
+`mailboxEffects: 0`, `approvalBound: false`, `executionAllowed: false` and
+`cleanupStatus: blocked`. No real mailbox qualification follows from isolated
+tests or installation; real corpus acceptance retains its separate authority.
+
 ## Native preservation of a selected source
 
 `POST /api/secretary/history/:id/preservation` takes only a stable UUID
@@ -368,6 +492,13 @@ The native reader selects its own evidence root, verifies the pinned original,
 every recorded attachment and their full MIME decoding within a 16 MiB total
 read budget, 128 attachments and 4,096 MIME parts. Reads use POSIX no-follow
 file descriptors and refuse missing, escaped, changed or inconsistent sources.
+The final source fence reopens every qualified file and compares its current
+bytes with the buffered qualified bytes, checking metadata before and after.
+Each verification pass rereads at most the same 16 MiB source-set bound; the
+initial source/MIME budget is unchanged. Matching inode/size/timestamps alone
+cannot qualify a late same-size rewrite. Multiple finish passes used by native
+restoration retain the same bound per pass. This is not an atomic filesystem
+snapshot or a guarantee against changes after a completed verification.
 They write no archive, restore directory or provider record. Unsupported
 encapsulated MIME structures remain explicit refusals.
 
@@ -413,6 +544,118 @@ receipt supplies no global preservation acceptance, semantic validation,
 atomic decision reconciliation or exact mailbox-approval binding. Every result
 keeps `executionAllowed: false` and `cleanupStatus: blocked`. No mailbox
 executor, new approval path, migration or actual cleanup is introduced.
+
+### Complete selected restoration scope
+
+`POST /api/secretary/history/preservation-scope` composes existing immutable
+restoration receipts for an explicitly selected set of 1–20 exact Gmail messages.
+It takes a fresh `observationId`, optional previous `expected` fingerprint and
+`checks`: each item has only `entryId`, the retained `requestId`, `snapshotHash`
+and exact `source` (`system`, `messageId`, `threadId`, `sourceSha256`). Duplicate
+messages, missing receipts, byte-only v1 proofs, originally blocked proofs and
+stale assertion/context versions refuse before native restoration starts.
+
+Core rechecks every retained v2 receipt through the existing primary/mirror
+restoration transport with fresh server nonces. Every source must remain current
+and use the same primary/mirror archive identities across the selected set.
+The final bounded Mongo read compares every selected assertion, context and
+receipt after all native calls, with source-erasure checks before and after.
+There is no partial success, new stored receipt, mode upgrade or fallback.
+The database bounds each projected record to 512 KiB and the complete selection
+to 4 MiB; the final snapshot is bounded to 1 MiB without truncation.
+
+`agentx.history-restoration-scope/v1` binds the complete selected source-set hash,
+retained proofs and current entry pins into one fingerprint. Its nonces/timestamps
+stay outside that stable snapshot. A matching expected fingerprint reports
+`observed_match`; a mismatch reports `changed`. All results remain private/no-store.
+The source-set hash is a canonical projection of the selected exact sources,
+not verification of an arbitrary caller-supplied manifest file or other metadata.
+The snapshot proves bounded mechanical coverage, not one atomic observation of
+all files/documents, all archive metadata, physical storage independence,
+semantic interpretation, authenticated human consent or mailbox approval.
+
+`retention_reconcile.py --native-restoration-checks <private-file>` selects v5
+and implies v4 finding/message/decision checks. The private JSON array uses the
+same `checks` fields and must cover every saved disposition exactly once; an
+omission, additional message or different source hash refuses before network
+calls. Two native scope observations must match. After restoration, Core
+membership/decisions and local archive-derived disposition pins are checked
+again before a new immutable private report is written. Original receipts,
+saved dispositions, v1–v4 reports and prior behavior remain unchanged. Standard
+output contains only status/counts. Exit zero means a matching observation,
+never execution authority; all four global gaps and blocked/false flags remain.
+
+Each existing two-copy transport has its unchanged 45-second bound; a full
+20-message request can take up to approximately 15 minutes per pass. The client
+bounds each response to 2 MiB and each observation timeout to 960 seconds, with
+no automatic retry. Real archive restoration is separately authorized queued
+work, even though only private temporary copies are removed. Synthetic CPU
+fixtures do not establish installed reader, two-host or storage acceptance.
+
+### Temporary disk restoration
+
+The explicit [current review-file graph mode](SECRETARY_REVIEW_PACKET_RESTORATION.md)
+also restores original metadata, current packet/review/page receipts, declared
+extractions, compound indexes/member blobs and value lanes. It retains distinct
+v3 preservation receipts and composes them through the v9 private consumer;
+earlier originals/attachments receipts cannot answer this mode.
+
+The same `POST .../:id/preservation` optionally takes
+`verification: "restoration"`. An absent value or `"preservation"` keeps the
+original byte/MIME check. The selected mode belongs to the immutable UUID:
+reusing a UUID cannot upgrade an earlier check or downgrade a restoration.
+The combined limit remains 20 retained checks on the existing assertion.
+Frozen v1 snapshots keep their original contract and hash.
+
+For restoration, the existing primary and mirror transports call
+`restoration --message ... --thread ... --sha256 ... --request-id ...`.
+The native `secretary.archive-restoration/v1` command verifies the selected
+original and recorded attachments with the existing preservation reader, copies
+the exact opened file set into private temporary storage outside the evidence
+archive, and reopens that copy through the same native byte/MIME verification.
+The copied set also contains its raw receipt and complete thread manifest;
+this reads no other message's original and establishes no whole-thread recovery.
+The source is checked again for changes during the operation. Temporary files
+are removed before a successful result; failed copying, verification or cleanup
+cannot yield a successful proof. No provider, account or keyring is needed.
+Temporary paths are opened through no-follow directory descriptors. Cleanup
+is restricted to the journal of files and directories created by this probe;
+unknown or replaced entries refuse cleanup instead of becoming deletion targets.
+Cleanup first captures names atomically with `renameat2(RENAME_NOREPLACE)` into
+private unpredictable slots, then checks the retained inode identity. Unsupported
+platforms and collisions refuse without a weaker replacement operation. The
+native OS account and privileged processes remain trusted: this is not a
+sandbox against a hostile process with the same UID rewriting private slots.
+
+Each read and restored file set stays within 16 MiB, 131 files and 128 recorded
+attachments. The restoration profile also limits relative paths to 32 components
+and creates at most 512 directories below its temporary root. These bounds do
+not change the v1 reader.
+The result retains original machine/archive identities and only hashes, sizes,
+MIME counts and restoration counters. It exposes no source or temporary paths,
+filenames or contents. Its restoration object binds equal source/restored
+file-set hashes, copied file/byte counts and successful temporary removal.
+Disk reopen and synchronization qualify this bounded mechanical recovery;
+they do not prove crash recovery or independent physical storage failure domains.
+
+Core validates both restoration replies under fresh server nonces and still
+requires distinct native machine identities and agreeing selected-source
+content. The resulting snapshot is `agentx.history-preservation/v2`; each
+copy retains its own complete file-set hash. Complete manifests can differ on
+unselected members between copies, while the selected message must agree.
+Changing any copied file on a later read makes that retained receipt stale.
+Unavailable restoration remains unknown or blocked: Core never substitutes
+the earlier byte-only command. `GET` rechecks the stored mode rather than a
+client-selected substitute; discovery exposes the retained mode. Existing
+assertion/context, lost-acknowledgment, capacity and erasure fences apply.
+
+This optional command creates and removes only a bounded temporary copy. It
+writes neither the archive nor mailbox and adds no transport configuration,
+permission, human identity or cleanup approval. Synthetic isolated checks do
+not establish acceptance on a live archive; large real-copy campaigns retain
+their queue and authorization requirements. All four global native gaps and
+blocked/false execution flags remain, including whole-manifest preservation
+acceptance. The receipt qualifies only its exact selected source and files.
 
 ## Catch-up and duplicate candidates
 

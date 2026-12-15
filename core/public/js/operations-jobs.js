@@ -35,6 +35,7 @@
     return `<span class="oj-badge oj-badge-${tone}">${esc(labels[status] || status || '—')}</span>`;
   }
   function cadence(job) {
+    if (job.schedule.type === 'weekly') return `Chaque ${['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'][job.schedule.weekday]} à ${job.schedule.at}`;
     if (job.schedule.type === 'daily') return `Chaque jour à ${job.schedule.at}`;
     const minutes = job.schedule.minutes;
     return minutes < 60 ? `Toutes les ${minutes} minutes` : minutes === 60 ? 'Toutes les heures' : `Toutes les ${minutes / 60} heures`;
@@ -52,6 +53,7 @@
     if (run.state === 'failed') return `Dernière exécution en erreur${run.exitCode != null ? ` · code ${run.exitCode}` : ''}.`;
     if (['running', 'accepted'].includes(run.state)) return 'La demande est reçue. Le résultat sera ajouté à l’historique.';
     const metrics = run.metrics || {};
+    if (metrics.simulationOnly === true) return `Simulation · ${count(metrics.selectedPackages)} paquet(s) proposé(s) sur ${count(metrics.pendingPackages)} en attente · ${count(metrics.excludedPackages)} hors périmètre · aucun paquet installé${metrics.indexesFresh ? '' : ' · fraîcheur des index à confirmer'}`;
     const parts = [];
     if ('sessions' in metrics) parts.push(`${count(metrics.sessions)} session${metrics.sessions === 1 ? '' : 's'}`);
     if ('files' in metrics && (metrics.files > 0 || !metrics.unchanged)) parts.push(`${count(metrics.files)} fichier${metrics.files === 1 ? '' : 's'}`);
@@ -99,6 +101,7 @@
       render();
     } catch {
       state.connected = false;
+      renderPatches();
       $('operationsConnection').innerHTML = badge('unknown');
       $('operationsSupervisor').textContent = 'Connexion au superviseur indisponible';
       $('operationsHeartbeat').textContent = 'Les dernières données restent visibles. Les actions attendent le retour de la connexion.';
@@ -114,7 +117,33 @@
   }
   function empty(title, message, icon = 'fa-inbox') {return `<div class="oj-empty"><i class="fas ${esc(icon)}" aria-hidden="true"></i><h3>${esc(title)}</h3><p>${esc(message)}</p></div>`;}
   function isAttention(job) {return ['failed', 'unknown', 'attention', 'waiting-host'].includes(job.state) || (job.enabled && job.source.code === 'SOURCE_UNAVAILABLE');}
+  function renderPatches() {
+    const panel = $('patchCoveragePanel');
+    const data = state.snapshot?.patchCoverage;
+    panel.hidden = !data?.rows?.length;
+    if (panel.hidden) return;
+    const online = state.connected && data.available;
+    const rows = data.rows.map(row => online ? row : {...row, state: 'unknown', planCurrent: false});
+    $('patchCoverageCount').textContent = `${online ? data.known : 0} / ${data.total} hôtes avec un index récent`;
+    const filter = $('patchCoverageFilter').value;
+    const number = n => n == null ? 'Inconnu' : count(n);
+    const date = t => t ? when(t, true) : 'Inconnue';
+    const selected = rows.filter(row => filter === 'all' || row.state === filter ||
+      (filter === 'exceptions' && ((row.state !== 'unknown' && row.observation?.heldPackages > 0) ||
+        (row.planCurrent && row.plan.excludedPackages > 0))));
+    $('patchCoverageRows').innerHTML = selected.map(row => {
+      const obs = row.observation;
+      const updates = row.state === 'unknown' ? 'Inconnue' : row.state === 'pending'
+        ? `${count(obs.pendingPackages)} disponible(s)` : 'Aucune disponible';
+      const reboot = obs?.rebootMarker == null ? 'Inconnu' : obs.rebootMarker ? 'Marqueur présent' : 'Marqueur absent';
+      const excluded = row.plan ? `${number(row.plan.excludedPackages)} exclu(s) · plan du ${date(row.plan.observedAt)}${row.planCurrent ? '' : ' (fraîcheur à confirmer)'}` : 'Exclusions inconnues';
+      return `<tr>${[row.label, updates, date(obs?.indexUpdatedAt), number(obs?.confirmedUpgrades),
+        `${number(obs?.heldPackages)} retenu(s) · ${excluded}`, reboot, date(obs?.observedAt)].map(value => `<td>${esc(value)}</td>`).join('')}</tr>`;
+    }).join('') || '<tr><td colspan="7">Aucun hôte pour ce filtre.</td></tr>';
+  }
+  $('patchCoverageFilter').addEventListener('change', renderPatches);
   function render() {
+    renderPatches();
     const snapshot = state.snapshot;
     if (!snapshot.available) {
       $('operationsSupervisor').textContent = 'Superviseur à configurer';
@@ -231,6 +260,7 @@
     const form = $('operationsSettingsForm');
     $('settingsTitle').textContent = job.name;
     form.elements.type.value = job.schedule.type;
+    form.elements.weekday.value = job.schedule.weekday ?? 6;
     form.elements.minutes.value = String(job.schedule.minutes || 60);
     if (!form.elements.minutes.value) {
       const option = document.createElement('option'); option.value = String(job.schedule.minutes); option.textContent = `${job.schedule.minutes} minutes`; form.elements.minutes.add(option); form.elements.minutes.value = option.value;
@@ -240,7 +270,7 @@
     $('settingsDependency').textContent = job.gateType ? `${dependency(job)}. La fréquence règle la vérification de la source ; la dépendance reste requise.` : 'Choisissez le rythme adapté à la fraîcheur des données dont vous avez besoin.';
     $('settingsError').textContent = ''; settingsType(); $('operationsSettings').showModal();
   }
-  function settingsType() {const daily = $('operationsSettingsForm').elements.type.value === 'daily'; $('settingsInterval').hidden = daily; $('settingsDaily').hidden = !daily;}
+  function settingsType() {const type = $('operationsSettingsForm').elements.type.value; $('settingsInterval').hidden = type !== 'interval'; $('settingsDaily').hidden = type === 'interval'; $('settingsWeekday').hidden = type !== 'weekly';}
   async function act(action, identifier) {
     const job = state.snapshot.jobs.find(item => item.id === identifier);
     if (!job || job.owner !== 'operations' || !state.connected || !state.snapshot.operationsAvailable) return;
@@ -290,7 +320,8 @@
     event.preventDefault();
     const form = event.currentTarget;
     const schedule = {type: form.elements.type.value, timezone: form.elements.timezone.value.trim()};
-    if (schedule.type === 'daily') schedule.at = form.elements.at.value; else schedule.minutes = Number(form.elements.minutes.value);
+    if (schedule.type === 'weekly') schedule.weekday = Number(form.elements.weekday.value);
+    if (schedule.type !== 'interval') schedule.at = form.elements.at.value; else schedule.minutes = Number(form.elements.minutes.value);
     const submit = form.querySelector('[type="submit"]'); submit.disabled = true;
     try {
       await api(`/${editing}`, {method: 'PATCH', body: JSON.stringify({revision: editRevision, schedule})});

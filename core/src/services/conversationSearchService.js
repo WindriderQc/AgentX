@@ -100,15 +100,16 @@ async function searchConversations(options) {
 
     // Stage 4: Sort results
     const sortStage = buildSortStage(sortBy, hasTextSearch);
-    pipeline.push({ $sort: sortStage });
+    pipeline.push({ $sort: { ...sortStage, _id: -1 } });
 
-    // Stage 5: Pagination
+    // Generate the total and page from the same verified transcript view.
+    const pageStages = [];
     const skip = (page - 1) * limit;
-    pipeline.push({ $skip: skip });
-    pipeline.push({ $limit: limit });
+    pageStages.push({ $skip: skip });
+    pageStages.push({ $limit: limit });
 
     // Stage 6: Project only needed fields (reduce payload)
-    pipeline.push({
+    pageStages.push({
       $project: {
         title: 1,
         model: 1,
@@ -142,15 +143,15 @@ async function searchConversations(options) {
             },
             in: {
               firstUserMessage: {
-                $substr: [
-                  { $arrayElemAt: ['$$userMsgs.content', 0] },
+                $substrCP: [
+                  { $ifNull: [{ $arrayElemAt: ['$$userMsgs.content', 0] }, ''] },
                   0,
                   100
                 ]
               },
               lastAssistantMessage: {
-                $substr: [
-                  { $arrayElemAt: ['$$assistantMsgs.content', -1] },
+                $substrCP: [
+                  { $ifNull: [{ $arrayElemAt: ['$$assistantMsgs.content', -1] }, ''] },
                   0,
                   150
                 ]
@@ -161,17 +162,10 @@ async function searchConversations(options) {
       }
     });
 
-    // Execute search
-    const results = await Conversation.aggregate(pipeline);
-
-    // Get total count for pagination (run count query separately)
-    const countPipeline = [
-      { $match: matchStage }
-    ];
-    countPipeline.push({ $count: 'total' });
-
-    const countResult = await Conversation.aggregate(countPipeline);
-    const totalResults = countResult.length > 0 ? countResult[0].total : 0;
+    pipeline.push({ $facet: { results: pageStages, counts: [{ $count: 'total' }] } });
+    const [view] = await Conversation.aggregate(pipeline);
+    const results = view?.results || [];
+    const totalResults = view?.counts?.[0]?.total || 0;
 
     // Calculate pagination metadata
     const totalPages = Math.ceil(totalResults / limit);

@@ -8,6 +8,8 @@ Node.js/Express services run through Docker Compose, with MongoDB for applicatio
 data, Qdrant for vector search and Ollama for local models. AgentX runs on your
 computer or private network.
 
+[Capabilities and verification](docs/STATUS.md) · [Architecture](docs/ARCHITECTURE.md) · [Operations](docs/OPERATIONS.md)
+
 ## Start locally
 
 Install Git and Docker with Compose v2, then start Docker and clone AgentX:
@@ -89,8 +91,7 @@ Development requires Node.js 24 or newer. From the repository root:
 npm run setup
 npm run test:prepare
 npm test
-npm run test:surfaces --prefix core
-npm run test:shared
+npm run test:surfaces --prefix core  # includes the root shared tests
 npm run build
 npm run check:compose
 ```

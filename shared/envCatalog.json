@@ -165,6 +165,19 @@
       "secret": false,
       "description": "Île tab: JSON list of the terrains Lancer offers, each {id, label, live?}: id is the runner's world directory, live the origin of a world service's stream (e.g. https://host:18794) for a terrain that runs on its own, watched through AGENTX_ISLAND_GRAPHYSX_URL. Unset: the single terrain mesa-island."
     },
+    "AGENTX_ISOLATED_BOOT": {
+      "services": [
+        "benchmark",
+        "core",
+        "data",
+        "rag"
+      ],
+      "forwarded": false,
+      "default": null,
+      "category": "other",
+      "secret": false,
+      "description": "1 suppresses startup workers in isolated recovery exercises. Requires a loopback-only network and disposable databases. Unset or 0 runs normal startup."
+    },
     "AGENTX_LLM_GATEWAY_CLIENTS": {
       "services": [
         "core"
@@ -184,6 +197,16 @@
       "category": "benchmark",
       "secret": false,
       "description": "Comma-separated extra Ollama origins on non-standard ports that the Benchmark setup and profiler may target. Unset: only port 11434 or already configured targets are admitted."
+    },
+    "AGENTX_OLLAMA_QUALIFIED_BUILDS_JSON": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": null,
+      "category": "inference",
+      "secret": false,
+      "description": "Optional JSON map of exact runtime URLs to independently qualified stable Ollama versions with build metadata. Unlisted builds remain ineligible."
     },
     "AGENTX_OPENCLAW_MANIFEST_MAX_AGE_MS": {
       "services": [
@@ -1633,6 +1656,16 @@
       "secret": false,
       "description": "Baseline model for Benchmark host tests."
     },
+    "HOST_TEST_FIRST_TOKEN_NUM_PREDICT": {
+      "services": [
+        "benchmark"
+      ],
+      "forwarded": false,
+      "default": null,
+      "category": "inference",
+      "secret": true,
+      "description": "Maximum generated tokens for the Profiler first-output timing probe, including reasoning before visible text. Defaults to 1024."
+    },
     "HOST_TEST_CONTEXT_FILL_PCT": {
       "services": [
         "benchmark"
@@ -1775,6 +1808,46 @@
       "secret": false,
       "description": "Household conversation engine: auto, agentx or openclaw. auto selects OpenClaw only when its gateway URL and token are set. Unset: auto."
     },
+    "HOUSEHOLD_DEFAULT_LANGUAGE": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": "en",
+      "category": "household",
+      "secret": false,
+      "description": "Language used for the first ambiguous Household turn in automatic mode. Accepts fr or en."
+    },
+    "HOUSEHOLD_FAMILY_PREPARED_WEATHER_CONTEXT": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": "false",
+      "category": "household",
+      "secret": false,
+      "description": "true attaches a dated, prepared weather excerpt to eligible local AgentX Family turns with the source_read grant. With the grant alone the model can request a source without a weather preload."
+    },
+    "HOUSEHOLD_FAMILY_PROMPT_PRIME": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": "false",
+      "category": "household",
+      "secret": false,
+      "description": "true prepares the follow-up of a full Family voice reply on Core inference while it is spoken: one unrecorded request for one discarded token, sent to the model that answered and only while its host is idle, so the next turn only appends to a cached prompt. false: a model that resumes its prompt cache only near the end of the previous prompt reads the whole prompt again on each follow-up."
+    },
+    "HOUSEHOLD_FAMILY_PUBLIC_PICTURES_JSON": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": null,
+      "category": "household",
+      "secret": false,
+      "description": "JSON array of reviewed public Family photographs with names (exact labels), url (HTTPS image), origin (HTTPS source) and credit. The Family model chooses a label. With web allowed, reviewed labels resolve directly and only known animal names can trigger a public search. Unset: legacy Family image lookups."
+    },
     "HOUSEHOLD_FAMILY_TOOLS": {
       "services": [
         "core"
@@ -1783,7 +1856,17 @@
       "default": null,
       "category": "household",
       "secret": false,
-      "description": "Comma-separated Core tools a Famille conversation on the AgentX engine may call, among those Core lists as family-eligible (today: iss_passes). Unset: Famille is offered no tool."
+      "description": "Comma-separated names from the Core Family tool registry offered to a Famille conversation on the AgentX engine. Unset: Famille is offered no tool."
+    },
+    "HOUSEHOLD_FAMILY_WAITING_REACTIONS": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": null,
+      "category": "household",
+      "secret": false,
+      "description": "Waiting reaction on a Famille voice turn: one short fixed phrase from the written catalogue, spoken while the reply is prepared. off: never asked. observe: the choice is made and recorded on the turn, nothing is spoken. on: the phrase is spoken. Unset: off."
     },
     "HOUSEHOLD_GUARDIAN_TOOLS": {
       "services": [
@@ -1794,6 +1877,17 @@
       "category": "household",
       "secret": false,
       "description": "Comma-separated read-only Core tools offered to the temporary Family/Core or personal Hermes local relay: iss_passes, weather, math. Unset or empty: no relay tools. Unknown names disable the relay toolset. This setting changes no native agent grant; reads retain server scopes, occupation checks and bounded per-turn receipts."
+    },
+    "HOUSEHOLD_HERMES_ASSISTANT_NAME": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": null,
+      "category": "household",
+      "secret": false,
+      "description": "Optional assistant name recognized in direct personal Hermes model questions.",
+      "fallback": "Nestor"
     },
     "HOUSEHOLD_HERMES_TOKEN": {
       "services": [
@@ -1815,6 +1909,16 @@
       "secret": false,
       "description": "Server-side HTTP origin of the optional Hermes conversation API. Unset disables this engine."
     },
+    "HOUSEHOLD_PERSONAL_FAMILY_MEMORY_READ": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": "false",
+      "category": "household",
+      "secret": false,
+      "description": "Allow an authorized owner runtime to search current Family notes with the search_family action of personal_memory. Family access to personal notes is unavailable."
+    },
     "HOUSEHOLD_PERSONAL_CONVERSATION_BACKEND": {
       "services": [
         "core"
@@ -1833,7 +1937,7 @@
       "default": null,
       "category": "household",
       "secret": false,
-      "description": "Conversation engine of new Family conversations (Famille, Kids Room, Lecture, native Family voice): agentx or openclaw. It wins over the page's request; existing conversations keep their engine and LLMx scenes are unaffected. Unset or any other value: HOUSEHOLD_CONVERSATION_BACKEND applies.",
+      "description": "Conversation engine of new Family conversations (Famille, Kids Room, Lecture, native Family voice): agentx or openclaw. It wins over the page's request. Family Forge also uses the agentx choice for a new session with no requested engine when the general engine is auto and native engines accept explicit human input only. Existing sessions keep their engine. Unset or any other value: HOUSEHOLD_CONVERSATION_BACKEND applies.",
       "fallback": "HOUSEHOLD_CONVERSATION_BACKEND"
     },
     "HOUSEHOLD_IMAGE_FAMILY_SOURCES": {
@@ -1866,6 +1970,36 @@
       "secret": false,
       "description": "Optional plant import folder relative to the read-only photos mount. Core lists bounded direct files without the Data index; parent import creates drafts and queues serial identification. Unset: import disabled."
     },
+    "HOUSEHOLD_OPENCODE_MODELS": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": null,
+      "category": "inference",
+      "secret": false,
+      "description": "Comma-separated native provider/model references for personal OpenCode conversations. The first entry is the new-thread default."
+    },
+    "HOUSEHOLD_OPENCODE_PASSWORD": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": null,
+      "category": "household",
+      "secret": true,
+      "description": "Server-side OpenCode credential for the personal conversation transport."
+    },
+    "HOUSEHOLD_OPENCODE_URL": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": null,
+      "category": "household",
+      "secret": false,
+      "description": "Private HTTP origin of the native OpenCode server serving personal conversations."
+    },
     "HOUSEHOLD_OWNER_UNLOCK_MINUTES": {
       "services": [
         "core"
@@ -1897,6 +2031,26 @@
       "description": "Optional JSON mapping a Household persona id, or \"*\", to an instance voice \"provider|voice\" (kokoro, windows_sapi or voxcpm). A browser voice selection still wins. Unset: catalog voices.",
       "fallback": "catalog persona voices"
     },
+    "HOUSEHOLD_RELAY_GREETING_EN": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": null,
+      "category": "household",
+      "secret": false,
+      "description": "Optional English greeting before the Household guardian relay status."
+    },
+    "HOUSEHOLD_RELAY_GREETING_FR": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": null,
+      "category": "household",
+      "secret": false,
+      "description": "Optional French greeting before the Household guardian relay status."
+    },
     "HOUSEHOLD_TEAM_MEMBERS": {
       "services": [
         "core"
@@ -1905,7 +2059,7 @@
       "default": null,
       "category": "household",
       "secret": false,
-      "description": "Optional JSON mapping an OpenClaw agent id to the names the owner uses to address it directly in Super Dad (\"Secretary, ...\", \"ask the secretary ...\"). That turn goes to the agent's own session and voice. Unset: every turn stays with the conversation's agent.",
+      "description": "Optional JSON mapping an OpenClaw agent id to the names the owner uses to address it directly in Super Dad (\"Secretary, ...\"). That turn goes to the agent's own session and voice. Unset: every turn stays with the conversation's agent.",
       "fallback": "no direct addressing"
     },
     "HOUSEHOLD_VOICE_MODEL": {
@@ -2218,6 +2372,16 @@
       "category": "bridges",
       "secret": false,
       "description": "Leantime URL for household email actions and agent-ops links. Unset: email actions answer 503."
+    },
+    "LIVEDATA_EC_WEATHER_PREPARE_ENABLED": {
+      "services": [
+        "data"
+      ],
+      "forwarded": true,
+      "default": "false",
+      "category": "operations",
+      "secret": false,
+      "description": "true keeps the configured location's French Environment Canada bulletin warm while Data background jobs, Live Data and the weather feed are enabled. Unset or false: the bulletin is collected on demand."
     },
     "LIVEDATA_LOCATIONS_JSON": {
       "services": [
@@ -3181,6 +3345,16 @@
       "category": "benchmark",
       "secret": false,
       "description": "Interval of profiler projection recovery. Unset: a built-in default."
+    },
+    "PROFILER_VOICE_PROMPT_TOKENS": {
+      "services": [
+        "benchmark"
+      ],
+      "forwarded": false,
+      "default": null,
+      "category": "benchmark",
+      "secret": false,
+      "description": "Comma-separated prompt sizes in tokens for the Full profile voice probe. Unset: 4096, 8192, 16384, 24576."
     },
     "PROMPT_ANALYSIS_MODEL": {
       "services": [

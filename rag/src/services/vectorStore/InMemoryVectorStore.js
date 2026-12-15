@@ -25,6 +25,7 @@ class InMemoryVectorStore extends VectorStoreAdapter {
 
     this.documents.set(documentId, {
       documentId, ...metadata,
+      ...(typeof options.originalText === 'string' ? { originalText: options.originalText } : {}),
       revision: options.initialReplacementRevision || randomUUID(),
       chunkCount: chunks.length,
       createdAt: existingDoc ? existingDoc.createdAt : new Date(),
@@ -124,9 +125,9 @@ class InMemoryVectorStore extends VectorStoreAdapter {
       .map(v => ({ text: v.text, chunkIndex: v.chunkIndex }));
   }
 
-  async deleteDocument(documentId) {
+  async deleteDocument(documentId, condition) {
     const doc = this.documents.get(documentId);
-    if (!doc) return false;
+    if (!doc || (condition && (condition.source !== doc.source || condition.expectedRevision !== (doc.revision ?? null)))) return false;
     this.documents.delete(documentId);
     this.vectors = this.vectors.filter(v => v.documentId !== documentId);
     return true;

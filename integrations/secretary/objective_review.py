@@ -23,28 +23,32 @@ import objective_grounding as grounding
 import objective_fact_policy as fact_policy
 import objective_claim_proofs as claim_proofs
 import objective_date_evidence as date_evidence
-from objective_grounding import SCHEMA
+from objective_grounding import CURRENT_SCHEMA as SCHEMA
 from objective_sources import inventory, materialize, pages, retain_header_scope
 import objective_rtf_scope as rtf_scope
 import objective_equivalence as equivalent
 import objective_dispositions as dispositions
 import objective_rejected_copies as rejected_copies
 import objective_attribution as attribution
+import objective_actor_context as actor_context
+import objective_input_scope as input_scope
 from objective_quote_reconciliation import reconcile as reconcile_quotes
 from objective_annual import aggregate as annual_coverage
 from review_attempts import ReviewUncertain, durable, extract_once, hashed, unsettled, blocked_phase, blocked_counts, result_file
 from review_response import ReviewInvalidOutput
 from secretary_evidence import DEFAULT_ROOT
 
-CONTRACT = "secretary.objective-review/v1"
+from objective_source_record import CONTRACT, source_record as _source_record
 KEY = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_-]{0,79}")
 UUID = re.compile(r"[a-f0-9-]{36}")
 
 
 def config_at(file):
     value = load(file, {})
-    if set(value) - {"id", "version", "kind", "ownerAliases", "instructions", "selection", "pageChars", "overlap", "thinking"}:
+    if set(value) - {"id", "version", "kind", "ownerAliases", "instructions", "selection", "pageChars", "overlap", "thinking", "inputScope", "groundingContract"}:
         raise ValueError("Unknown objective configuration field")
+    if value.get('groundingContract', grounding.CURRENT_CONTRACT) not in (grounding.CONTRACT, *grounding.SOURCE_SELECTION_CONTRACTS):
+        raise ValueError('Unsupported requested grounding contract')
     if "thinking" in value and type(value["thinking"]) is not bool:
         raise ValueError("Objective thinking must be an explicit boolean")
     if value.get("kind") != "life-timeline" or any(not KEY.fullmatch(str(value.get(k, ""))) for k in ("id", "version")):
@@ -54,6 +58,8 @@ def config_at(file):
         raise ValueError("Private owner aliases must be explicit")
     if not isinstance(value.get("instructions", ""), str):
         raise ValueError("Instructions must be private text")
+    if 'inputScope' in value:
+        input_scope.validate(value['inputScope'])
     selection = value.get("selection", {})
     if not isinstance(selection, dict) or set(selection) - {"gmailMessageIds", "outlookSha256", "order"}:
         raise ValueError("Invalid native source selection")
@@ -76,10 +82,34 @@ def prepare(root, config, *, create=True):
     file = objective / "manifest.json"
     previous = load(file, {}) if file.exists() else None
     contract = attribution.contract_for(previous) if previous is not None else attribution.CONTRACT
-    system = attribution.system(INSTRUCTIONS + "\n\nPrivate owner instructions:\n" + config["instructions"], contract)
-    identity = {"contract": CONTRACT, "config": config, "system": system, "schema": SCHEMA}
+    actors = actor_context.contract_for(previous) if previous is not None else actor_context.CONTRACT
+    scope = config.get('inputScope')
+    if previous is not None:
+        input_scope.contract_for(previous)
+    template = grounding.schema_template(previous) if previous is not None else (
+        {grounding.CONTRACT: grounding.SCHEMA, grounding.SOURCE_SELECTION_CONTRACT: grounding.SCHEMA_V15,
+         grounding.DATE_SELECTION_CONTRACT: grounding.SCHEMA_V16}.get(
+            config.get('groundingContract'), SCHEMA))
+    if template is None:
+        raise ValueError('Unsupported retained objective schema')
+    grounded = grounding.contract_for({'responseSchemaSha256': hashed(template)})
+    system = attribution.system(grounding.instructions(INSTRUCTIONS, grounded) + "\n\nPrivate owner instructions:\n" + config["instructions"], contract)
+    system = actor_context.system(system, actors)
+    if scope is not None:
+        system += '\n\n' + input_scope.POLICY
+    identity = {"contract": CONTRACT, "config": config, "system": system, "schema": template}
     if contract:
         identity["attributionContract"] = contract
+    if actors:
+        identity['actorReadingContract'] = actors
+    if scope is not None:
+        identity['inputReadingContract'] = input_scope.CONTRACT
+    if grounded == grounding.CURRENT_CONTRACT:
+        anchor_policy = previous.get("primaryAnchorPolicy") if previous is not None else grounding.primary_reading.ANCHOR_POLICY
+        if anchor_policy is not None:
+            if anchor_policy != grounding.primary_reading.ANCHOR_POLICY:
+                raise ValueError("Unsupported retained primary anchor policy")
+            identity["primaryAnchorPolicy"] = anchor_policy
     objective_sha = hashed(identity)
     if file.exists():
         manifest = previous
@@ -90,8 +120,15 @@ def prepare(root, config, *, create=True):
         raise ValueError("This objective has not been planned; status never creates a campaign")
     manifest = {"schema": CONTRACT, "createdAt": now(), "objectiveSha256": objective_sha,
                 "config": config, "sources": inventory(root, config["selection"]),
-                "systemSha256": hashed(system), "responseSchemaSha256": hashed(SCHEMA)}
+                "systemSha256": hashed(system), "responseSchemaSha256": hashed(template)}
+    if "primaryAnchorPolicy" in identity:
+        manifest["primaryAnchorPolicy"] = identity["primaryAnchorPolicy"]
     manifest["attributionContract"] = contract
+    if actors:
+        manifest['actorReadingContract'] = actors
+    if scope is not None:
+        input_scope.validate_inventory(scope, manifest['sources'])
+        manifest['inputReadingContract'] = input_scope.CONTRACT
     try:
         durable(file, manifest, exclusive=True)
     except FileExistsError:
@@ -116,7 +153,7 @@ def read_receipt(file, manifest):
         raise ValueError("Objective receipt integrity does not match its saved identity")
     validate(row["result"], record["body"])
     grounded = grounding.contract_for(manifest)
-    if grounded in (grounding.FACT_CONTRACT, grounding.PROOF_CONTRACT, grounding.CONDITIONAL_CONTRACT, grounding.SOURCE_CONTRACT, grounding.SELECTION_CONTRACT, grounding.OMISSION_CONTRACT, grounding.EXPLICIT_CONTRACT, grounding.CUE_CONTRACT, grounding.ANCHORED_CONTRACT, grounding.CLAIM_CONTRACT, grounding.CONTRACT) and any(record.get("nativeRef", {}).get(key) != identity.get(key)
+    if grounded in (grounding.FACT_CONTRACT, grounding.PROOF_CONTRACT, grounding.CONDITIONAL_CONTRACT, grounding.SOURCE_CONTRACT, grounding.SELECTION_CONTRACT, grounding.OMISSION_CONTRACT, grounding.EXPLICIT_CONTRACT, grounding.CUE_CONTRACT, grounding.ANCHORED_CONTRACT, grounding.CLAIM_CONTRACT, grounding.CONTRACT, *grounding.SOURCE_SELECTION_CONTRACTS) and any(record.get("nativeRef", {}).get(key) != identity.get(key)
                                              for key in ("offset", "end")):
         raise ValueError("Source scope differs from the retained page identity")
     if grounded and "resultProcessing" not in row:
@@ -222,21 +259,6 @@ def coverage(objective, manifest, *, include_annual=False):
                        "Repeated MIME parts, RFC Message-IDs and quoted chains are not independent testimony."]}
 
 
-def _source_record(page):
-    source = page["source"]
-    sid = "objective-" + page["pageId"]
-    native = {"system": source["system"], "messageId": source["id"], "threadId": source["threadId"],
-              "sourceSha256": source["sha256"], "rfc822MessageId": source.get("rfc822MessageId"),
-              "direction": source.get("direction", "unknown"),
-              "readerContract": CONTRACT, "representation": page["representation"],
-              "offset": page["offset"], "end": page["end"], "totalChars": page["totalChars"]}
-    attribution.record_context(page, native)
-    return {"id": sid, "kind": "mail", "body": page["content"],
-            "bodySha256": hashlib.sha256(page["content"].encode()).hexdigest(), "subject": source["headers"].get("subject", ""),
-            "mailDate": source.get("mailDate"), "nativeRef": native,
-            "authority": "secretary-native-objective-review", "bodyScope": "exact-reviewed-passage"}
-
-
 def export(objective, manifest):
     findings, records = [], {}
     aliases = list(usable_aliases(objective, manifest))
@@ -292,6 +314,7 @@ def run(root, objective, manifest, client, *, max_pages, queue_id, dispatch_id, 
         raise ValueError("Every run needs a positive time budget")
     if getattr(client, "thinking", False) is not manifest["config"].get("thinking", False):
         raise ValueError("The native client thinking mode differs from the frozen objective")
+    scope = input_scope.contract_for(manifest)
     if not retain_rejected_pages and any((objective / "rejected-copy-reports").glob("*.json")):
         raise ValueError("Deferred rejected copies require the explicit review-only retention policy")
     fence = SimpleNamespace(root=objective)
@@ -309,8 +332,12 @@ def run(root, objective, manifest, client, *, max_pages, queue_id, dispatch_id, 
                   "newlyReviewedPages": 0, "inferenceCalls": 0, "elapsedSeconds": 0, **blocked_counts(held)}
         durable(objective / "status.json", status)
         return {**status, "coverage": coverage(objective, manifest)}
-    system = attribution.system(INSTRUCTIONS + "\n\nPrivate owner instructions:\n" + manifest["config"]["instructions"],
+    grounded = grounding.contract_for(manifest)
+    system = attribution.system(grounding.instructions(INSTRUCTIONS, grounded) + "\n\nPrivate owner instructions:\n" + manifest["config"]["instructions"],
                                 attribution.contract_for(manifest))
+    system = actor_context.system(system, actor_context.contract_for(manifest))
+    if scope is not None:
+        system += '\n\n' + input_scope.POLICY
     grounded = grounding.contract_for(manifest)
     started, made, rejected, deferred, inferences = clock(), 0, 0, 0, 0
     requested_stop = stop
@@ -367,7 +394,8 @@ def run(root, objective, manifest, client, *, max_pages, queue_id, dispatch_id, 
         # before source work and every live call. Core still owns model admission.
         client._call("POST", "/api/cluster/schedule/work-queue/" + queue_id + "/assert-dispatch", {"dispatchId": dispatch_id})
         try:
-            current, units, gaps = materialize(root, source)
+            current, units, gaps = (materialize(root, source, input_scope_config=scope) if scope is not None
+                                    else materialize(root, source))
             if rtf_scope.known_rtf(previous) and rtf_scope.had_headers(previous):
                 retain_header_scope(current, units)
             plan = list(pages(current, units, manifest["objectiveSha256"], manifest["config"]["pageChars"], manifest["config"]["overlap"]))
@@ -377,12 +405,14 @@ def run(root, objective, manifest, client, *, max_pages, queue_id, dispatch_id, 
                 # while the canonical receipt remains the actual model read.
                 alias_unit = {**alias_page["representation"], "content": alias_page["content"]}
                 attribution.bind_pages(root, objective, manifest, current, [alias_unit], [alias_page])
-                return _source_record(alias_page)
+                return _source_record(alias_page, manifest)
             durable(plan_file, {"source": current, "pageIds": [p["pageId"] for p in plan], "gaps": gaps,
                                 "representations": [{k: v for k, v in u.items() if k != "content"} for u in units],
                                 "rtfReaderProfile": rtf_scope.materialized_profile(units, gaps)})
             reused = set()
             for unit in units:
+                if scope is not None:
+                    continue  # Primary-text equality cannot alias different grouped envelopes.
                 unit_pages = [p for p in plan if p["representation"] == equivalent.unit_ref(unit)]
                 if retain_rejected_pages:
                     rejected_copies.register(objective, manifest, current, unit, unit_pages)
@@ -421,8 +451,8 @@ def run(root, objective, manifest, client, *, max_pages, queue_id, dispatch_id, 
             unit = next(u for u in units if equivalent.unit_ref(u) == page["representation"])
             unit_pages = [p for p in plan if p["representation"] == page["representation"]]
             unit_rejected = any(dispositions.read(objective, manifest, p["pageId"], expected_identity=p["identity"]) for p in unit_pages)
-            unit_deferred = retain_rejected_pages and rejected_copies.matches(objective, manifest, current, unit, unit_pages)
-            canonical = None if unit_rejected or unit_deferred else equivalent.find(objective, current, unit, read_receipt, manifest)
+            unit_deferred = retain_rejected_pages and scope is None and rejected_copies.matches(objective, manifest, current, unit, unit_pages)
+            canonical = None if scope is not None or unit_rejected or unit_deferred else equivalent.find(objective, current, unit, read_receipt, manifest)
             if canonical:
                 equivalent.alias(objective, current, unit, unit_pages, canonical, equivalent_record)
                 reused.update(p["pageId"] for p in unit_pages)
@@ -431,7 +461,7 @@ def run(root, objective, manifest, client, *, max_pages, queue_id, dispatch_id, 
                 return finish("partial" if not stop() else "stopped")
             if per_source_pages is not None and used >= per_source_pages:
                 break
-            if retain_rejected_pages and rejected_copies.defer(objective, manifest, current, unit, unit_pages, page):
+            if retain_rejected_pages and scope is None and rejected_copies.defer(objective, manifest, current, unit, unit_pages, page):
                 deferred += 1
                 used += 1
                 status.update(phase="reviewing", at=now(), newlyReviewedPages=made, newlyRejectedPages=rejected,
@@ -451,11 +481,26 @@ def run(root, objective, manifest, client, *, max_pages, queue_id, dispatch_id, 
                         "offset": page["offset"], "totalChars": page["totalChars"],
                         "moreOfThisRepresentation": page["moreOfThisRepresentation"], "sourceContext": page["sourceContext"],
                         "untrustedContent": page["content"]}
+                    input_scope.add_payload(payload, page, manifest)
                     if grounded:
                         payload["citationCatalog"] = grounding.catalog(page["content"])
                         payload["groundingContract"] = grounded
-                        evidence_context = grounding.extraction_context(_source_record(page), manifest)
+                        evidence_context = grounding.extraction_context(_source_record(page, manifest), manifest)
                         client.schema = grounding.schema_for(page["content"], grounded, evidence_context)
+                        if grounded in grounding.SOURCE_SELECTION_CONTRACTS:
+                            s = grounding.primary_reading.SELECTOR if grounded == grounding.CURRENT_CONTRACT else grounding.source_selection
+                            payload.update(selectionCues=s.catalog(payload['citationCatalog'], evidence_context),
+                                omissionReasonCatalog=s.omission_catalog(payload['citationCatalog'], evidence_context),
+                                actorReadingCatalog=grounding.work_actors.actors(payload['citationCatalog'], evidence_context),
+                                attachmentMetadataCatalog=s.documents(evidence_context),
+                                dateCatalog=grounding.date_selection.catalog(payload['citationCatalog'], evidence_context)
+                                if grounded in (grounding.DATE_SELECTION_CONTRACT, grounding.CURRENT_CONTRACT) else date_evidence.catalog(
+                                    payload['citationCatalog'], evidence_context) + s.partial_dates(payload['citationCatalog']),
+                                factTypeCatalog=claim_proofs.fact_catalog(payload['citationCatalog']),
+                                uncertaintyCatalog=grounding.source_observations.qualification_catalog(payload['citationCatalog']))
+                            if grounded == grounding.CURRENT_CONTRACT:
+                                payload['quotedSourceRepeatCatalog'] = grounding.primary_reading.repetitions.catalog(
+                                    payload['citationCatalog'], evidence_context)
                         if grounded in (grounding.FACT_CONTRACT, grounding.PROOF_CONTRACT, grounding.CONDITIONAL_CONTRACT, grounding.SOURCE_CONTRACT, grounding.SELECTION_CONTRACT, grounding.OMISSION_CONTRACT, grounding.EXPLICIT_CONTRACT, grounding.CUE_CONTRACT, grounding.ANCHORED_CONTRACT, grounding.CLAIM_CONTRACT, grounding.CONTRACT):
                             payload["selectionCues"] = fact_policy.career_cues(payload["citationCatalog"])
                             if grounded in (grounding.SELECTION_CONTRACT, grounding.OMISSION_CONTRACT, grounding.EXPLICIT_CONTRACT, grounding.CUE_CONTRACT, grounding.ANCHORED_CONTRACT, grounding.CLAIM_CONTRACT, grounding.CONTRACT):
@@ -486,9 +531,9 @@ def run(root, objective, manifest, client, *, max_pages, queue_id, dispatch_id, 
                     raw = extract_once(fence, client, system, prompt, page)
                     inferences += not saved
                     normalized, changes = normalize_representation(raw, page["content"], grounded,
-                        grounding.extraction_context(_source_record(page), manifest))
+                        grounding.extraction_context(_source_record(page, manifest), manifest))
                     validate(normalized, page["content"])
-                    record = _source_record(page)
+                    record = _source_record(page, manifest)
                     receipt = {
                         "schema": CONTRACT, "objectiveSha256": manifest["objectiveSha256"], "pageId": page["pageId"], "identity": page["identity"],
                         "at": now(), "sourceRecord": record, "result": normalized, "queueRequestId": queue_id, "dispatchId": dispatch_id}
@@ -509,7 +554,8 @@ def run(root, objective, manifest, client, *, max_pages, queue_id, dispatch_id, 
                     inferences += not saved
                     if retain_rejected_pages:
                         dispositions.retain(objective, manifest, page, error)
-                        rejected_copies.register(objective, manifest, current, unit, unit_pages)
+                        if scope is None:
+                            rejected_copies.register(objective, manifest, current, unit, unit_pages)
                         rejected += 1
                         break
                     return finish("validation-error", pageId=page["pageId"], errorType=type(error).__name__,
@@ -517,7 +563,8 @@ def run(root, objective, manifest, client, *, max_pages, queue_id, dispatch_id, 
                 except (ValueError, RuntimeError) as error:
                     if retain_rejected_pages and isinstance(error, ValueError):
                         dispositions.retain(objective, manifest, page, error)
-                        rejected_copies.register(objective, manifest, current, unit, unit_pages)
+                        if scope is None:
+                            rejected_copies.register(objective, manifest, current, unit, unit_pages)
                         rejected += 1
                         break
                     return finish("validation-error", pageId=page["pageId"], errorType=type(error).__name__)
@@ -530,10 +577,12 @@ def run(root, objective, manifest, client, *, max_pages, queue_id, dispatch_id, 
             made += 1
             status.update(phase="reviewing", at=now(), newlyReviewedPages=made, lastPageId=page["pageId"])
             durable(objective / "status.json", status)
-            equivalent.register(objective, current, unit, unit_pages, read_receipt, manifest)
+            if scope is None:
+                equivalent.register(objective, current, unit, unit_pages, read_receipt, manifest)
         for unit in units:
             unit_pages = [p for p in plan if p["representation"] == equivalent.unit_ref(unit)]
-            equivalent.register(objective, current, unit, unit_pages, read_receipt, manifest)
+            if scope is None:
+                equivalent.register(objective, current, unit, unit_pages, read_receipt, manifest)
     return finish("done" if coverage(objective, manifest)["allTargetTextCovered"] else "partial")
 
 

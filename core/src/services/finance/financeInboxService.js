@@ -45,7 +45,7 @@ async function moveInto(dir, filePath) {
 function createFinanceInbox({ env = process.env, ingest = ingestDocument, logger = console,
   refreshAlerts = () => require('./financeAlerts').refresh() } = {}) {
   const settings = config(env);
-  const state = { running: false, lastScanAt: null, lastResults: [], timer: null };
+  const state = { pending: null, stopped: false, lastScanAt: null, lastResults: [], timer: null };
 
   async function processFile(filePath, ledger = 'perso') {
     const archiveRoot = ledger === 'corp' ? path.join(settings.archive, 'corp') : settings.archive;
@@ -72,56 +72,82 @@ function createFinanceInbox({ env = process.env, ingest = ingestDocument, logger
     }
   }
 
+  async function pdfs(dir, ledger) {
+    let entries;
+    try {
+      entries = await fs.readdir(dir, { withFileTypes: true });
+    } catch (error) {
+      // A personal-only inbox has no corporate directory. A missing inbox
+      // mount or an unreadable directory is never evidence of an empty scan.
+      if (ledger === 'corp' && error.code === 'ENOENT') return [];
+      throw error;
+    }
+    return entries.filter((entry) => entry.isFile() && /\.pdf$/i.test(entry.name))
+      .map((entry) => ({ filePath: path.join(dir, entry.name), ledger })).sort((a, b) => a.filePath.localeCompare(b.filePath));
+  }
+
+  async function scanFiles() {
+    const files = [...await pdfs(settings.inbox, 'perso'), ...await pdfs(path.join(settings.inbox, 'corp'), 'corp')];
+    const results = [];
+    for (const { filePath, ledger } of files) {
+      const result = await processFile(filePath, ledger);
+      results.push(result);
+      if (result.outcome === 'deferred') break;
+    }
+    if (results.some((result) => ['reconciled', 'needs_review'].includes(result.outcome))) {
+      await refreshAlerts().catch((error) => logger.warn?.(`Finance alerts refresh failed: ${error.message}`));
+    }
+    return results;
+  }
+
   async function scanOnce() {
     if (!settings.enabled) {
       throw Object.assign(new Error('Finance inbox is not configured'), { code: 'FINANCE_INBOX_DISABLED', status: 409 });
     }
-    if (state.running) return { started: false, reason: 'scan_in_progress' };
-    state.running = true;
+    if (state.stopped) return { started: false, reason: 'stopped' };
+    if (state.pending) return { started: false, reason: 'scan_in_progress' };
+    // Manual and scheduled scans own the entire admission, including opening
+    // and releasing Finance's durable reader, even after the HTTP 202 reply.
+    state.pending = require('./financeAccess').withAccess(scanFiles);
     try {
-      const pdfs = async (dir, ledger) => (await fs.readdir(dir, { withFileTypes: true }).catch(() => []))
-        .filter((entry) => entry.isFile() && /\.pdf$/i.test(entry.name))
-        .map((entry) => ({ filePath: path.join(dir, entry.name), ledger })).sort((a, b) => a.filePath.localeCompare(b.filePath));
-      const files = [...await pdfs(settings.inbox, 'perso'), ...await pdfs(path.join(settings.inbox, 'corp'), 'corp')];
-      const results = [];
-      for (const { filePath, ledger } of files) {
-        const result = await processFile(filePath, ledger);
-        results.push(result);
-        if (result.outcome === 'deferred') break;
-      }
+      const results = await state.pending;
       state.lastScanAt = new Date().toISOString();
       state.lastResults = results;
-      if (results.some((result) => ['reconciled', 'needs_review'].includes(result.outcome))) {
-        await refreshAlerts().catch((error) => logger.warn?.(`Finance alerts refresh failed: ${error.message}`));
-      }
       return { started: true, results };
     } finally {
-      state.running = false;
+      state.pending = null;
     }
   }
 
   function start() {
-    if (!settings.enabled || state.timer) return false;
-    state.timer = setInterval(() => {
-      require('./financeAccess').withAccess(scanOnce).catch((error) => logger.warn?.(`Finance inbox scan failed: ${error.message}`));
+    if (!settings.enabled || state.timer || (state.stopped && state.pending)) return false;
+    state.stopped = false;
+    const timer = setInterval(() => {
+      // A queued callback from a cleared timer cannot start work, even if
+      // this process has since regained the singleton lease.
+      if (state.timer !== timer) return;
+      scanOnce().catch((error) => logger.warn?.(`Finance inbox scan failed: ${error.message}`));
     }, settings.pollMs);
-    state.timer.unref?.();
+    state.timer = timer;
+    timer.unref?.();
     return true;
   }
 
-  function stop() {
+  async function stop() {
+    state.stopped = true;
     if (state.timer) clearInterval(state.timer);
     state.timer = null;
+    await state.pending;
   }
 
   function status() {
     return {
       enabled: settings.enabled, pollMs: settings.pollMs, scheduled: Boolean(state.timer),
-      running: state.running, lastScanAt: state.lastScanAt, lastResults: state.lastResults
+      running: Boolean(state.pending), lastScanAt: state.lastScanAt, lastResults: state.lastResults
     };
   }
 
-  return { scanOnce: () => require('./financeAccess').withAccess(scanOnce), start, stop, status, settings };
+  return { scanOnce, start, stop, status, settings };
 }
 
 let shared = null;

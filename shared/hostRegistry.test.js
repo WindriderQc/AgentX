@@ -58,7 +58,8 @@ test('a CPU host publishes the thread count pinned per model', () => {
     const config = createOllamaHostConfig();
     config.setRegisteredHosts([
       { id: 'cpu-a', url: 'http://192.0.2.10:11435', residency: 'cpu', pinThreads: { 'Example:Tag': 4, bare: 6, bad: 0, worse: '8' } },
-      { id: 'primary', url: 'http://192.0.2.10:11434', residency: 'gpu', pinThreads: { 'example:tag': 12 } }
+      { id: 'primary', url: 'http://192.0.2.10:11434', residency: 'gpu', pinThreads: { 'example:tag': 12 },
+        pinDraftCounts: { 'example:tag': 3, bare: 0, invalid: 33 } }
     ]);
     assert.equal(config.getHostPinThreads('http://192.0.2.10:11435', 'example:tag'), 4);
     assert.equal(config.getHostPinThreads('http://192.0.2.10:11435/', 'bare:latest'), 6);
@@ -67,6 +68,10 @@ test('a CPU host publishes the thread count pinned per model', () => {
     assert.equal(config.getHostPinThreads('http://192.0.2.10:11435', 'other:tag'), 0);
     assert.equal(config.getHostPinThreads('http://192.0.2.10:11434', 'example:tag'), 0, 'a GPU host leaves threads to Ollama');
     assert.equal(config.getHostPinThreads('http://192.0.2.77:11435', 'example:tag'), 0);
+    assert.equal(config.getHostPinDraftNumPredict('http://192.0.2.10:11434/', 'Example:Tag'), 3);
+    assert.equal(config.getHostPinDraftNumPredict('http://192.0.2.10:11434', 'bare:latest'), 0);
+    assert.equal(config.getHostPinDraftNumPredict('http://192.0.2.10:11434', 'invalid'), undefined);
+    assert.equal(config.getHostPinDraftNumPredict('http://192.0.2.10:11435', 'example:tag'), undefined);
   });
 });
 

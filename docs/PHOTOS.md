@@ -111,14 +111,18 @@ photo shows something.
 
 ## Family audience
 
-Children may see household photos and the names on faces (owner decision,
-2026-10-20), but only cards the owner reviewed. With `audience=family`:
+`audience=family` can show pictures and named people. It filters results and
+metadata separately.
 
-- only timeline photos: archived, hidden and locked ones are left out, and
-  their details and thumbnails answer 404;
-- a photo still tagged `AgentX/Relecture/à relire` shows no description and
-  no `AgentX/...` tag; review tags (`AgentX/Relecture/...`,
-  `AgentX/À vérifier/...`) never show.
+- Searches request timeline visibility and exclude the configured private
+  import library. Details, thumbnails and video refuse a known non-timeline
+  item or one from that library. Missing visibility metadata does not itself
+  cause this refusal.
+- The `AgentX/Relecture/à relire` tag suppresses the description and
+  `AgentX/...` tags while review is pending. The picture can still appear.
+  Internal review tags remain hidden.
+- Place-coverage counts use a timeline filter without the private-library
+  exclusion. They can cover more assets than the search results.
 
 `audience` is a product rule, not an access control: on the private network
 any caller may omit it. Family surfaces and family agents must send it.
@@ -159,6 +163,14 @@ It is not a browser-supplied path or a directory on the client. Missing,
 invalid or unreadable configuration leaves the feature off. The configuration
 is limited to 4 KiB; inactivity is 30–3600 seconds and rotation 5–3600 seconds.
 The defaults are two minutes and thirty seconds, with no transition effect.
+
+An optional `albumId` extends the source with explicitly selected album images.
+For a curated album to be the complete slideshow, set `source: "album"` with
+that album ID. The configured directory then grants no selection or image access;
+every image delivery rechecks current album membership. Missing album identity
+or an unknown source mode refuses configuration. Omitting `source` preserves
+the directory plus optional album behavior. These settings neither move nor
+delete any original or old album member.
 
 | Route | Answer |
 |---|---|
@@ -223,9 +235,10 @@ skip identical text/state writes and wait while the tab or photo overlay hides
 them. Received work updates remain available when the indicators resume.
 
 Existing speech capture and its `WakeWindow` grammar supply voice return:
-**Hey Nestor** (including existing Eille variants) returns locally without a
-model turn. Addressed close/back/shrink commands also work; ordinary requests
-retain the conversation path. While the existing wake gate is armed, ambient
+**Hey Nestor** on its own (including existing Eille variants) closes the frame
+and plays the usual wake acknowledgement without a model turn. Addressed
+close/back/shrink commands also work. Ordinary requests retain the
+conversation path. While the existing wake gate is armed, ambient
 speech does not exit the photos. The microphone must already be active;
 when it is off, the on-screen button and touch/click/Escape remain available.
 This feature changes no listening preference and enables no
@@ -286,3 +299,23 @@ analysis or conversion job. Immich documents this range-capable endpoint in its
 DiskX opens indexed videos in its media viewer. An unavailable codec, unfinished
 indexing or playback refusal remains explicit. Mock and synthetic browser tests
 do not attest the installed Immich version, its permission grants or real clips.
+
+### Bounded slideshow recency
+
+The frame retains the last 200 successfully decoded image IDs per browser and
+space, in local storage when available. Leaving standby or reconnecting does not
+erase that recency window; disabled or corrupt storage falls back to memory.
+Back/forward navigation remains separate. No global reservation coordinates
+different devices, and no captions, paths or image bytes are persisted here.
+
+`GET /api/photos/frame/next` accepts optional `recent`, a comma-separated list
+of at most 200 UUIDs, oldest first. Core requests one bounded native random
+sample of recent-count plus one and prefers an unseen image. If the eligible
+pool is exhausted, it selects the least recently seen candidate. The immediate
+previous image remains excluded. This avoids repeats within the bounded window
+when an eligible unseen candidate exists, not an infinite no-repeat promise.
+
+History never changes the configured directory/album scope, timeline visibility
+or membership checks. Removed images cannot be served using a retained URL;
+new eligible images can enter the next sample. Playback does not resume photo
+processing, scan a library or call a model.

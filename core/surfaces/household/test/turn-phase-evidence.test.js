@@ -131,3 +131,11 @@ test('retransmitted and cancelled browser snapshots retain qualification without
     assert.equal(row.voiceTimings.holdingPhrase, 0, 'holding does not establish reply playback');
   }
 });
+
+test('OpenCode accepts an operator pin reference without widening the model field to credentials or email', () => {
+  const phase = model => observedTurnPhases({}, { session: { ...session, backend: 'opencode' },
+    metadata: { provider: 'opencode', model }, channel: 'text' }).phaseEvidence;
+  assert.equal(phase('local/agentx-primary@sample').selectedBackend, 'opencode');
+  assert.equal(phase('local/agentx-primary@sample').execution.identity.model, 'local/agentx-primary@sample');
+  assert.equal(phase('test@example.invalid').execution.identity.model, undefined);
+});

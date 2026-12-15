@@ -1,8 +1,7 @@
-const fs = require('fs');
-const path = require('path');
-
-const promptPath = path.resolve(__dirname, '../../data/benchmark-prompts.json');
-const prompts = JSON.parse(fs.readFileSync(promptPath, 'utf8'));
+const prompts = [
+    ...require('../../data/benchmark-prompts.json'),
+    ...require('../../data/benchmark-prompts-focused.json')
+];
 
 function tryParseJson(text) {
     try {

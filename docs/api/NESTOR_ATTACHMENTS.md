@@ -32,8 +32,9 @@ pending card. `POST` accepts only `{ requestId, status: attached | declined,
 attachmentId? }`. Only an existing image in that exact conversation can resolve
 a request as attached. Responses and downloads are private/no-store. A receipt
 contains metadata, never pixels; `attached` confirms an upload, not submission
-of a turn or visual analysis. The model receives the image through the next
-submitted turn, including Hermes' existing multimodal attachment transport.
+of a turn or visual analysis. The submitted turn must reference the attachment
+and use an engine that accepts it. OpenCode refuses attachments. Hermes and
+OpenClaw refuse them when `HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY=true`.
 
 Requests expire after five minutes, with at most one pending and 32 recorded
 identities per conversation. Retrying the same identity returns its original
@@ -48,10 +49,12 @@ composer and fixture HTTP responses; service/Mongo tests separately exercise
 the owner tool, scoping, receipts and erasure. These do not attest deployment,
 a real user-operated browser chooser or a live native model turn.
 
-Files stay in the browser draft until Send. A message is required. On success,
-the draft clears; on failure it remains available for correction/retry. Repeating
-an identical upload in the same conversation reuses the stored attachment. Image
-previews and document links return with the recent conversation after reload.
+A message is required. On Send, the browser uploads the files and then clears
+the draft before it starts the streamed turn. If that turn fails, the browser
+restores the text only if the input is still empty. Check the conversation
+before retrying and reselect files if necessary. Repeating an identical upload
+in the same conversation reuses the stored attachment. Image previews and
+document links return with the recent conversation after reload.
 
 ## Core contract
 

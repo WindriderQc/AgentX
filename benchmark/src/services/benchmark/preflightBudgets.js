@@ -16,6 +16,7 @@
  * the contract. Preflight says so first, in the launch's own words.
  */
 
+const { generalPromptFilter } = require('../../../../shared/benchmarkQualification');
 const { normalizeExecutionConfig } = require('./config');
 const { resolveCandidateContract, resolveContractNumCtx, CONTEXT_NOT_VERIFIED } = require('./inferenceContractSnapshot');
 const { normalizeJudgeNumCtx } = require('../scoring/judgeRuntimeConfig');
@@ -27,7 +28,9 @@ const DEFAULT_JUDGE_NUM_PREDICT = 800;
 function loadSelectedPrompts({ levels, promptIds }) {
     const BenchmarkPrompt = require('../../../models/BenchmarkPrompt');
     const ids = Array.isArray(promptIds) ? [...new Set(promptIds.map(String).filter(Boolean))] : [];
-    const filter = ids.length ? { _id: { $in: ids } } : { level: { $in: Array.isArray(levels) ? levels : [1, 2, 3, 4, 5] } };
+    const filter = ids.length
+        ? { _id: { $in: ids } }
+        : generalPromptFilter('name', { level: { $in: Array.isArray(levels) ? levels : [1, 2, 3, 4, 5] } });
     return BenchmarkPrompt.find(filter).select('category prompt expected_answer reference_answer judge_criteria').lean();
 }
 

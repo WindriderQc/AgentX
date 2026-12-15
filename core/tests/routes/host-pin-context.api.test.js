@@ -23,7 +23,7 @@ app.use(express.json());
 app.use('/api/nerve-center', require('../../routes/nerve-center-host-pins')(req => decodeURIComponent(req.params.hostUrl)));
 
 const url = '/api/nerve-center/host-preferences/http%3A%2F%2Fhost%3A11434/pin/context';
-const gemma = { model: 'gemma4:12b', keepAlive: -1, contextSize: 65536, autoRestore: true };
+const gemma = { model: 'gemma4:12b', keepAlive: -1, contextSize: 65536, autoRestore: true, draftNumPredict: 3 };
 const bge = { model: 'bge-m3:latest', keepAlive: -1, contextSize: 0, autoRestore: true };
 const previous = { maxConcurrentModels: 2, pinnedModels: [gemma, bge] };
 const pref = { hostUrl: 'http://host:11434', status: 'ready', ...previous };
@@ -80,7 +80,7 @@ describe('POST pin/context applies an operator-confirmed context proposal', () =
     const sentContexts = global.fetch.mock.calls.map(([, init]) => JSON.parse(init.body).options.num_ctx);
     expect(sentContexts).toEqual([65536, 65536, 98304, 98304]);
     for (const [, init] of global.fetch.mock.calls) {
-      expect(JSON.parse(init.body)).toMatchObject({ truncate: false, shift: false });
+      expect(JSON.parse(init.body)).toMatchObject({ truncate: false, shift: false, options: { draft_num_predict: 3 } });
     }
     expect(service.updatePreference).not.toHaveBeenCalled();
     expect(coordination.release).toHaveBeenCalledTimes(1);

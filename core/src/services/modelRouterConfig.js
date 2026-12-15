@@ -542,7 +542,8 @@ async function buildRouterConfigPayload(options = {}) {
         hosts: { ...HOSTS },
         taskMetadata: TASK_TYPE_METADATA,
         explainerSteps: ROUTING_EXPLAINER_STEPS,
-        classification,
+        // taskTypes: the lanes a classified turn can land on.
+        classification: { ...classification, taskTypes: Object.keys(CLASSIFIABLE_TASKS) },
         defaults: {
             taskModels: getDefaultTaskModels()
         },

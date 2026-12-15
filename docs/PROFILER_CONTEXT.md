@@ -15,6 +15,45 @@ Keep four different observations separate:
 - **Active context** is the instance's selected runtime contract. A profile or
   transport correction does not itself authorize changing this contract.
 
+## Generation settings and their owners
+
+In **Models → Config**, the local runtime section reads the host pin, selected
+context, workload recommendation and the installed model’s Ollama manifest.
+The manifest declares the available effort levels and sampling defaults. The
+Profiler’s thinking probes compare boolean on/off behavior. A named level in
+the manifest has no measured quality or latency until an evaluation runs at
+that level. Registry overrides and older context tests remain catalogue data.
+Running the Profiler or opening a registry entry does not rewrite a host pin
+or a personal agent profile.
+
+For local chat, Playground **Thinking** applies a task policy in Auto mode.
+An explicit named level must be available on the actual execution target.
+The compatible gateway maps explicit local reasoning effort to Ollama, and
+qualified tool calls use the execution profile tested with tools. **Compare
+turns** shows the effort sent and its source for a completed local chat turn.
+With **Model defaults**, Playground leaves sampling to the loaded model.
+**Custom** preserves operator settings. A compatible Qwen4 renderer also
+offers the [manufacturer’s thinking and direct-answer sampling presets](https://huggingface.co/Qwen/Qwen4-35B-A3B#best-practices).
+Existing saved Playground configurations retain their custom sampling.
+
+In SuperDad **Settings**, selecting Hermes shows its personal provider and
+model. A Core alias also shows its resolved pin and engine default effort
+when available. The Hermes dashboard owns the agent profile. The selected
+persona supplies the style. A single turn may have different settings, for
+example when Core applies a qualified tool profile.
+
+On GPU hosts, Full searches up to the generation model's declared window.
+It keeps the 262,144-token default when that metadata is missing. Standard
+keeps the same default budget. An explicit `maxCtx`, the configured
+`CONTEXT_PROBE_MAX_CTX`, and the CPU host policy bound the search. The
+receipt records the actual upper bound and its source. The model list marks
+a search that passed its budget while the model declares a larger window.
+
+Above 262,144 on GPU, Full checks placement with a small prompt before
+sending the filled samples at a new allocation. An observed spill at the
+exact requested window rejects that candidate and narrows the search. Every
+passing window still requires all filled repetitions.
+
 For normal routed inference, Core sends the HostPreference pin as `options.num_ctx`
 when the caller omits that option. A verified workload recommendation remains
 separate evidence: it does not override the pin or rewrite a Modelfile. If no
@@ -108,6 +147,12 @@ inference step on synthetic text, not the reasoning of a real agent task.
 
 ## Agent-sized prefill
 
+Full issues one unscored request at the fixed grid's context before the
+first cell it needs to measure. That cell's `warmup` records the status,
+latency, token counts and timing of the request. The five steady-state
+repetitions then use fresh prompts. Resuming a partially measured grid
+warms the runner at the first unfinished cell and preserves saved cells.
+
 The Full matrix's fixed cells stop at a 16k prompt. Its `longPrefill` series
 measures 32k, 64k and 128k windows (`PROFILER_MATRIX_LONG_PREFILL_TOKENS`), each
 on its own and filled to 90 %, skipped above the verified safe context, with
@@ -115,6 +160,25 @@ two samples of 32 decoded tokens. It reports the prefill rate
 (`prompt_eval_count` over `prompt_eval_duration`), the time to first token
 (prompt evaluation plus one generated token, from Ollama's timings) and, apart,
 the model load that a new window usually costs.
+
+## Voice responsiveness
+
+A spoken conversation needs the first word within about a second, while an
+assistant turn carries a large standing prompt (instructions, tools, memory).
+The Full profile's `voiceProbe` measures 4k, 8k, 16k and 24k prompts
+(`PROFILER_VOICE_PROMPT_TOKENS`) on one window, the pinned one when it holds
+the largest size, skipped above the verified safe context. Each size runs two
+pairs of turns: a cold turn with a unique first line, evaluated in full, then a
+warm turn repeating that prompt with a short new question, so the prompt cache
+serves the shared prefix. Times come from Ollama's phases as for agent-sized
+prefill; a warm turn evaluating in under half the cold time is a cache hit.
+
+A size is fluent when the warm first word arrives within 1,000 ms and
+generation reaches 15 tok/s. `voiceProbe.summary.fluentPromptTokens` is the
+largest size, counted from the smallest, at which every size is fluent; the
+leaderboard shows it as the voice badge with the per-size cold and warm times.
+The cold time is the first turn after the standing prompt changes. Skip the
+probe with `PROFILER_VOICE_PROBE_ENABLED=false`.
 
 ## Prompt cache
 
@@ -125,6 +189,34 @@ covers only the last one (measured on Ollama's main branch: 5,052 ms, then
 agent-sized prefill sample therefore starts with a line of its own, and the
 evidence says so (`promptIsolation: "unique_first_line"`). Prompt-eval speeds
 and TTFT in profiles without that field may have been served from the cache.
+
+## First token after silent reasoning
+
+The throughput samples send `think: false` and decode a fixed budget
+(`HOST_TEST_NUM_PREDICT`, 64 by default). Some runtimes withhold what a model
+still reasons before it answers: the samples then report generated tokens and
+no streamed text, so they cannot time a first token.
+
+In that case the Profiler takes one first-token sample per required TTFT
+sample. Each repeats the throughput request with a larger decode budget
+(`HOST_TEST_FIRST_TOKEN_NUM_PREDICT`, 1,024 by default) and times the first
+streamed text, the delay a caller waits with thinking off. The evidence keeps
+them apart: `firstTokenSamples`, `ttftNumPredict` and
+`measurementQuality.ttftSource: "first_token_samples"`. Tokens per second, the
+comparison latency and the published host snapshot still come from the
+throughput samples. A model that stays silent through the larger budget has
+no measured first token and is not Benchmark-qualified.
+
+## Baseline after a first load placed elsewhere
+
+A first profile has no context to request, so the runtime picks one, and the
+baseline is measured there. When that load is not placed as the host declares
+and the context search verifies a smaller window, the Profiler measures the
+baseline again at the verified window and repeats the placement check there.
+That second check alone decides `spill`; nothing is tolerated at either size.
+`firstLoadPlacement` keeps the first observation (context, reported sizes,
+speed) beside the baseline that replaced it. Full saves this pass as its own
+resumable stage.
 
 ## Pin context proposals
 
@@ -201,11 +293,71 @@ principal, recoveryId } }` for read-back of the original Core release receipt.
 This action restores/releases nothing. Missing proof keeps replacements fenced;
 a recovered release never turns an incomplete observation into a pass.
 
+Agent workload probe version 2 gives each tool turn up to 1,536 output tokens
+for the twelve-claim fixture. Tool results carry the name of the function that
+produced them. The evidence records the output budget, how many turns reached
+it, and an `output_limit` stop reason when the runtime cuts off a turn before
+returning a complete call.
+
+Version 3 records the expected line and up to 512 characters of each reply
+in the growing conversation. The response contract requires a single
+`CHECK` line with the requested claim ID, verdict and numeric value. The
+source check also recognizes a value introduced by `actual value is` or a
+single `KEY = value` assignment whose key it verifies against the supplied
+file. Free text with no unambiguous supported reading is ungraded.
+Previous profiles show the original parser
+result and any recorded format failure. Each turn includes earlier replies
+in the conversation history.
+
+## Resuming a Full profile
+
+Full saves each completed measurement stage and each measured fixed matrix
+cell under the active native run journal. The record includes the calibration
+for the next cell and the workload that obtained each measurement. A stopped
+run keeps its working data. Its ordinary performance and qualification
+receipt is published only when the profile reaches its normal save step.
+
+After native restoration and release, start Full again on the same model and
+host, through the usual admission. It resumes compatible stages and cells
+and measures the interrupted one. A fresh complete run, a changed artifact,
+runtime version, residency, pin, settings, or superseded context evidence
+starts a new series. The finished profile carries the contributing workloads
+in `stageHistory`. While a run is incomplete, the failure panel and
+`GET /api/profiler/evidence/checkpoint/:modelName/:hostId` expose its saved
+progress. Reading progress never dispatches work.
+
+Full refreshes the Data driver observation at admission and publication. If a
+previously observed driver cannot be revalidated, the saved work stays in
+place until the runtime identity can be checked again.
+
+For a running host queue on Full, send `{"afterCheckpoint":true}` to
+`POST /api/profiler/pipeline/profile-host/:queueId/cancel` to stop after
+the next newly saved stage or cell. Ollama's current request settles
+before the checkpoint and Core restores the pins through native release.
+
+The host queue keeps its progress receipt in MongoDB. A receipt left running
+without a live tracker reports interrupted progress. Core checks runtime
+ownership and release independently. Quick and Standard measurements keep
+the deeper published receipt for an unchanged artifact and runtime. The
+recent-profile filter checks the requested depth.
+
+A matrix cell has one retry after an HTTP 429 before work or a deadline with
+a verified stop receipt. A lost terminal response ends dispatch until native
+recovery settles the original request. Completed stages survive that recovery.
+If a cell still has a settled execution error, the Full run keeps its working
+data and the published profile stays available. A later Full can retry the
+missing cells and reuse the stages that settled.
+
 ## HTTP deadlines
 
 Long non-streaming probes can spend several minutes before response headers.
 The Benchmark Ollama client uses the existing `node-fetch` dependency and HTTP
 agents, with its AbortSignal deadline covering headers and the response body.
+Ollama mutations and Benchmark generation requests to Core close their HTTP
+connection after the response. This keeps a
+queued poll from inheriting the socket while the client validates the previous
+chunked body. The connection pool still bounds concurrency. An incomplete
+generation remains subject to the Profiler's normal recovery procedure.
 Native Node fetch uses a different transport and can impose a separate headers
 deadline before the configured probe budget expires. Do not silently replace
 the client transport or treat a generic `fetch failed` as a model capacity result.

@@ -491,7 +491,7 @@ test('the Live Data feed cards read themselves again every 60 s without touching
 test('Databases and Janitor stay manual, and every tab offers Refresh', async () => {
   const browser = shellBrowser(liveLike(), { hash: '#databases' });
   await browser.render();
-  assert.match(browser.content.innerHTML, /Read when the tab opens and on Refresh\.<\/p><\/div><button class="button" data-action="refresh">Refresh<\/button>/);
+  assert.match(browser.content.innerHTML, /Read when the tab opens and on Refresh\.<\/p><\/div><\/div><button class="button" data-action="refresh">Refresh<\/button>/);
   assert.deepEqual(browser.timers, [], 'no timer on the Databases tab');
   // The refreshers that exist, by tab: nothing for Databases, Janitor, Storage or Files.
   assert.deepEqual([...new Set(browser.refreshers.map((refresher) => refresher.tab))].sort(), ['gpu', 'iot', 'live-data', 'network', 'overview']);
@@ -569,7 +569,7 @@ test('the helper loads first and the phone rules load last', () => {
   // Nothing in the phone sheet applies to a desktop width.
   assert.equal(phone.replace(/\/\*[\s\S]*?\*\//g, '').split(/@media \(max-width: 620px\) \{/)[0].trim(), '');
   assert.match(phone, /\.tabs a \{[^}]*min-height: 44px/);
-  assert.match(phone, /\.hero \.lede \{ display: none; \}/);
+  assert.match(phone, /\.hero\.ax-head \.ax-head__sub \{ display: none; \}/);
   // Stacked tables keep their table roles for assistive technology.
   const app = read('app.js');
   assert.match(app, /const STACKED_TABLES = '\.net-table table, \.activity-table table, table\.report-table, \.stack-table table, \.mqtt-stream table';/);

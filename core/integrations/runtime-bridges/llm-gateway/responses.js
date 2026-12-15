@@ -257,7 +257,7 @@ function responseFromChat(chat, requestedModel, names) {
 
 // Chat-completions SSE (`data:` chunks, `[DONE]`) to Responses SSE events.
 class ChatSseToResponsesSse extends Transform {
-  constructor(requestedModel, names) {
+  constructor(requestedModel, names, deferStart = false) {
     super();
     this.names = names;
     this.buffer = '';
@@ -269,6 +269,13 @@ class ChatSseToResponsesSse extends Transform {
     this.finishReason = null;
     this.finished = false;
     this.response = responseShell({ id: itemId('resp'), model: requestedModel, createdAt: Math.floor(Date.now() / 1000) });
+    // Keep the HTTP response uncommitted until a conversation has content.
+    // An early interruption can then still carry an explicit unknown outcome.
+    if (!deferStart) this._start();
+  }
+
+  _start() {
+    if (this.sequence !== 0) return;
     this._event('response.created', { response: this.response });
     this._event('response.in_progress', { response: this.response });
   }
@@ -373,6 +380,7 @@ class ChatSseToResponsesSse extends Transform {
   }
 
   _chunk(chunk) {
+    this._start();
     if (chunk?.usage) this.usage = chunk.usage;
     const choice = chunk?.choices?.[0];
     if (!choice) return;
@@ -386,6 +394,7 @@ class ChatSseToResponsesSse extends Transform {
 
   _finish() {
     if (this.finished) return;
+    this._start();
     this.finished = true;
     this._closeReasoning();
     this._closeMessage();
@@ -424,7 +433,7 @@ class ChatSseToResponsesSse extends Transform {
 function responsesRender(names) {
   return {
     json: (chat, model) => responseFromChat(chat, model, names),
-    stream: (chatSse, model) => new ChatSseToResponsesSse(model, names)
+    stream: (chatSse, model, deferStart) => new ChatSseToResponsesSse(model, names, deferStart)
   };
 }
 

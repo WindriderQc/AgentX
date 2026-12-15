@@ -16,6 +16,36 @@ SPEC.loader.exec_module(runner)
 original_feedback = runner.feedback
 
 
+class PublicPrBodyTest(unittest.TestCase):
+    def test_manual_publication_never_copies_worker_output(self):
+        for output in ('{"type":"tool","sessionID":"synthetic-session","output":"private fixture"}',
+                       'Worker prose containing synthetic-private-detail', ''):
+            with self.subTest(output=output), mock.patch.object(runner, 'git'), \
+                    mock.patch.object(runner, 'request', side_effect=[[], {'html_url': 'https://example.invalid/pr/1'}]) as send:
+                runner.push_and_open_pr(Path('/synthetic'), 'branch', '0001', 'Synthetic task', output, 'fixture-token')
+                body = send.call_args.args[1]['body']
+                self.assertNotIn('synthetic-session', body)
+                self.assertNotIn('private', body.lower().replace('remain private', ''))
+                self.assertNotIn('Worker prose', body)
+                self.assertNotIn('passed', body)
+                self.assertTrue(send.call_args.args[1]['draft'])
+                self.assertIn('review', body.lower())
+
+    def test_explicit_safe_body_remains_exact_for_create_and_update(self):
+        body = 'Reviewed deterministic evidence capsule.'
+        for existing in ([], [{'number': 1, 'base': {'ref': runner.BASE_BRANCH}, 'html_url': 'https://example.invalid/pr/1'}]):
+            with self.subTest(existing=bool(existing)), mock.patch.object(runner, 'git'), \
+                    mock.patch.object(runner, 'request', side_effect=[existing, {'html_url': 'https://example.invalid/pr/1'}]) as send:
+                runner.push_and_open_pr(Path('/synthetic'), 'branch', '0001', 'Synthetic task', body, 'fixture-token', safe_body=True)
+                self.assertEqual(send.call_args.args[1]['body'], body)
+
+    def test_manual_existing_pr_is_not_rewritten(self):
+        with mock.patch.object(runner, 'git'), mock.patch.object(runner, 'request', return_value=[
+                {'html_url': 'https://example.invalid/pr/1'}]) as send:
+            runner.push_and_open_pr(Path('/synthetic'), 'branch', '0001', 'Synthetic task', 'raw fixture', 'fixture-token')
+            self.assertEqual(send.call_count, 1)
+
+
 class CodingRunTest(unittest.TestCase):
     def test_manual_stop_records_bounded_cause_without_runtime_or_retry_authority(self):
         progress = runner.coding_progress.Progress('0001', '11111111-2222-4333-8444-555555555555')
@@ -258,6 +288,22 @@ class CodingRunTest(unittest.TestCase):
             self.assertEqual(runner.main(), 1)
         publish.assert_not_called()
         self.assertEqual(self.feedback.call_args.args[-1], "blocked")
+
+    def test_unknown_test_stays_local_with_distinct_reason_and_no_failed_claim(self):
+        self.exit_code = 0
+        def worker(workspace, prompt, timeout, progress):
+            progress.last_test = {"name": "node_test", "outcome": "unknown"}
+            return self.worker(workspace, prompt, timeout, progress)
+        with mock.patch.object(runner, "run_worker", worker), \
+                mock.patch.object(runner, "push_and_open_pr") as publish, mock.patch("builtins.print"):
+            self.assertEqual(runner.main(), 1)
+        publish.assert_not_called()
+        self.assertEqual(self.feedback.call_args.kwargs["reason"], "tests_unknown")
+        self.assertIn("no conclusive execution proof", self.feedback.call_args.args[1])
+        self.assertNotIn("failed", self.feedback.call_args.args[1])
+        self.assertEqual(runner.git(self.workspace, "status", "--porcelain"), "")
+        self.assertIn("Do not pipe", self.prompt)
+        self.assertIn("--test-reporter=tap", self.prompt)
 
     def test_a_controlled_stop_cannot_publish_even_if_the_child_returns_zero(self):
         self.exit_code = 0

@@ -1,3 +1,4 @@
+jest.mock('../../src/services/queryExpansion', () => ({ expandQuery: async () => ['related'] }));
 jest.mock('../../src/services/embeddings', () => {
   const make = (config = {}) => ({
     model: config.embeddingModel || 'env-model',
@@ -92,4 +93,50 @@ describe('active embedding profile', () => {
     await rag.upsertDocumentWithChunks('Racing note', { documentId: 'race', source: 'notes' });
     expect(await storeForCollection('docs_b', 8).getDocument('race')).toMatchObject({ documentId: 'race' });
   });
+});
+
+test.each([599999, 600000, 600001])('freeze validity at %i ms governs the swap and subsequent write', async (elapsed) => {
+  const repository = memoryProfileRepository();
+  let clock = 0;
+  const profiles = createProfileService({ repository, env, now: () => new Date(clock) });
+  await profiles.read();
+  await profiles.freeze(0, 'build', 600000);
+  clock = elapsed;
+  const result = await profiles.swap(0, { model: 'model-b', dimension: 8, collection: 'docs_b' }, { buildId: 'build' });
+  expect(Boolean(result)).toBe(elapsed < 600000);
+  const write = jest.fn(async () => 'done');
+  expect(await profiles.writeGuard.run({ profileRevision: result?.revision || 0 }, write)).toBe('done');
+  expect(write).toHaveBeenCalledTimes(1);
+});
+
+test.each([2, 3])('a profile switch to dimension %i cannot redirect hybrid, expanded or linked reads', async (dimension) => {
+  for (const mode of [{}, { hybrid: true }, { expand: true }]) {
+    const old = {
+      searchSimilar: jest.fn(async () => [{ text: 'a', score: 1, metadata: { documentId: 'a', links: ['b'] } }]),
+      findKeywordCandidates: jest.fn(async () => [])
+    };
+    const encoder = { embedBatch: jest.fn(async () => [[1, 0]]) };
+    const next = { searchSimilar: jest.fn(async () => []) };
+    const store = new RagStore({ vectorStore: old, embeddingsService: encoder });
+    const search = store.search('test', { ...mode, followLinks: 1 });
+    store.useProfile({ vectorStore: next, embeddingsService: { embedBatch: async () => [Array(dimension).fill(1)] }, revision: 1 });
+    await search;
+    expect(old.searchSimilar).toHaveBeenCalledTimes(mode.expand ? 3 : 2);
+    expect(old.searchSimilar.mock.calls.map(([vector]) => vector)).toEqual(Array(mode.expand ? 3 : 2).fill([1, 0]));
+    if (mode.hybrid) expect(old.findKeywordCandidates).toHaveBeenCalledTimes(1);
+    expect(next.searchSimilar).not.toHaveBeenCalled();
+  }
+});
+
+test('an in-flight guarded write cannot send old embeddings into the new collection', async () => {
+  const first = { getDocument: async () => null, upsertDocument: jest.fn() };
+  const next = { getDocument: async () => null, upsertDocument: jest.fn() };
+  const rag = new RagStore({ vectorStore: first, embeddingsService: { embedBatch: async () => {
+    rag.useProfile({ vectorStore: next, embeddingsService: { embedBatch: async () => [[0, 1]] }, revision: 1 });
+    return [[1, 0]];
+  } } });
+  rag.setWriteGuard({ run: async (_, write) => write() });
+  await rag.upsertDocumentWithChunks('pinned', { documentId: 'note' });
+  expect(first.upsertDocument.mock.calls[0][2][0].embedding).toEqual([1, 0]);
+  expect(next.upsertDocument).not.toHaveBeenCalled();
 });

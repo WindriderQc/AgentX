@@ -71,6 +71,18 @@ describe('individual host pin mutations', () => {
     expect(same.status).toBe(200);
   });
 
+  it('sends the saved draft setting to a resident runner on apply and rollback', async () => {
+    service.restorePinnedModels.mockResolvedValueOnce({ verified: false, error: 'Runner failed to load' });
+    const model = previous.pinnedModels[0].model;
+    const response = await http.request.patch(url).send({ model, draftNumPredict: 3, expectedDraftNumPredict: null });
+    expect(response.status).toBe(409);
+    expect(service.updatePreference).toHaveBeenCalledWith('http://host:11434', expect.objectContaining({
+      pinnedModels: previous.pinnedModels
+    }));
+    for (const [, options] of service.restorePinnedModels.mock.calls) expect(options.forceWarmModel).toBe(model);
+    expect(service.restorePinnedModels).toHaveBeenCalledTimes(2);
+  });
+
   it('changes only the named pin through PATCH', async () => {
     const response = await http.request.patch(url).send({ model: 'gemma:latest', keepAlive: 600 });
     expect(response.status).toBe(200);

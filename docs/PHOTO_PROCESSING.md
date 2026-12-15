@@ -5,7 +5,85 @@ The copy worker remains independent: it never waits for an inference, Immich
 scan or Core deployment. A phone stays read-only until the owner uses its
 separate selected-cleanup confirmation.
 
+
+### Media inventory and analysis coverage
+
+The Photothèque has a separate **Images sur Media** view. It browses the
+configured Media image root using Data’s existing paginated index, including
+files that lack a processing card. The inventory total counts file paths
+(including copies and active exclusions), not distinct content or USB review
+jobs. A current content fingerprint is necessary to credit the file with a
+saved AgentX analysis. Files without a verified fingerprint are marked
+unconfirmed rather than counted as unanalysed. A preview reads one selected
+file locally; it does not register an analysis, change originals or resume work.
+
+The native processing queue below only accepts verified phone imports. Media
+analysis is a separate workflow: reuse current verified content and existing
+metadata before submitting any remaining inference through the heavy-work
+queue. Do not use the Media file count as its backlog or manufacture USB receipts
+for Media. Keep manual review, frame membership and the analysis pause independent.
+
 ## Flow and ownership
+
+### Global owner photothèque
+
+The Personal menu and DiskX link `/diskx/photos`, which browses completed image proposals from the configured managed
+library across all imports, one entry per content SHA-256. Search, review,
+privacy, frame and quality filters apply in Mongo before bounded 60-card
+pagination. Counts describe photos in the entire eligible collection before filters.
+Suggestions require a positive model proposal, good technical quality, no privacy
+review flag and no prior frame rejection. A conservative text gate excludes
+proposals describing documents, paper sheets, screenshots or cover art; it does
+not reclassify the original analysis or treat OCR alone as document evidence.
+These gates reduce obvious mistakes without guaranteeing editorial suitability.
+Already selected images stay in the frame view. Failed or
+unknown attempts, videos and metadata-only cards remain in the import workbench.
+Ordering has a deterministic content-identity tie breaker. The owner-only
+`POST /api/phone-media/processing` operation `library` returns only the current
+proposal, extracted facts, human choices and bounded pending-decision intent,
+without historical analysis or internal reconciliation journals.
+
+The UI retains filters in its URL, supports a page jump, comfortable/compact
+layouts, a large keyboard-accessible viewer and up to four comparison choices
+across pages. Each card exposes **Ajouter au Cadre**, or removal when selected,
+and **Écarter cette photo**. Rejection records an explicit false frame decision;
+the photo remains in all images and can be selected again. It does not approve
+metadata or reject its entire similar-image group. Human review and frame changes reuse the existing version-checked
+decision services and portable exports. Unacknowledged browser or Core intents
+remain visible and reuse their original identity; other decisions stay disabled
+until reconciliation. Unsaved description edits require confirmation before
+leaving the viewer. Comparisons alone write no decision.
+
+The optional `similarity: "grouped"` view presents one representative per close
+visual group, after filters and before pagination; `similarity: "all"` retains
+every image. Suggestions default to grouped, other views to individual photos.
+`group` opens one SHA-256 group identifier without collapsing its matching
+members. Group counts and matching photo counts remain separate; overview
+counters always count photos. Group representatives use the requested stable
+sort, not an aesthetic ranking. Search can reveal a different member of a group.
+
+Core's replaceable `PhotoLibrarySimilarity` index binds each member to its
+content SHA and exact current Immich asset ID. Missing or stale entries remain
+individual photos, with coverage visible. The operator-only command
+`core/scripts/photo-library-similarity.cjs` reads bounded existing previews,
+computes pHash/dHash plus colour and aspect checks, and atomically publishes one
+library-scoped index. It takes `{ operationId, queueId, dispatchId }` on stdin
+inside Core's configured environment and checks the existing operator queue
+dispatch/window before reads and publication. It never resumes processing,
+scans Immich, calls inference or changes a card, original, frame choice or review.
+At most 10,000 eligible cards are accepted per operation. Interrupted builds
+leave the prior index visible; the same completed operation returns its index.
+Similarities are indicative and require complete-link membership to avoid
+transitive chains. No group authorizes deleting or selecting its members.
+
+Both media entries show the durable photo control, including unknown reads and
+already admitted writers. Browsing never enrolls an import, scans Immich, resumes
+processing or invokes inference. The import's enqueue button is disabled while
+paused or control status is unavailable. Review and frame choices remain usable
+while paused. Garder/Archiver remain occurrence-level labels in the original
+import workbench, linked from the global detail view; neither moves originals.
+
+### Import processing
 
 1. The NAS capability reads existing Media manifests and verification receipts.
    A whole-import watcher revisits pending receipts as new files arrive. The
@@ -133,6 +211,125 @@ canonical originals into cleanup candidates.
 
 ## API and recovery
 
+### Explicit retry after a verified admission refusal
+
+`core/scripts/retry-photo-analysis.cjs` creates one operator-owned attempt for
+an image whose previous result is explicitly `not-attempted` after a reconciled
+`RUNTIME_INFERENCE_ADMISSION_DENIED` before provider dispatch. It refuses ordinary
+failed proposals, unknown outcomes, active claims and changed evidence. Enqueueing
+the same sources still reuses existing results; it does not implicitly retry them.
+
+An execution plan binds `operationId`, new `analysisId`, `previousAnalysisId`,
+`reconciliationId`, content `sha256`, `previousAnalysisSha256`, `configHash`,
+`targetHash`, `queueId`, `dispatchId`, `receiptRef` and the explicit confirmation
+`RETRY_VERIFIED_NOT_ATTEMPTED`. Hashes are SHA-256 of the corresponding JSON
+value: previous analysis, `[libraryId, originalPathPrefix, nasHost]`, and the
+existing routed `{model, host}`. Clients do not configure a different model.
+
+Before execution, plan a diagnostic operator window in Core's heavy-work queue
+with key `photo-analysis-retry:<operationId>`, the existing NAS and analysis
+hosts, and the same private receipt path. Wait for the active batch to finish
+naturally, reserve and begin that exact request through the native operator.
+The script requires its dispatch identity and at least four minutes remaining.
+Pass the reviewed plan as base64 JSON in `PHOTO_ANALYSIS_RETRY`, then run the
+script from Core's application directory. A reviewed standalone operator artifact
+can use `PHOTO_ANALYSIS_RETRY_STDIN=1`; this does not patch or restart the server.
+
+The existing full-batch writer excludes concurrent photo work and maintenance.
+The script rechecks the verified projection and exact Immich asset, takes the
+existing decoded preview and calls Core's analysis capability once. It preserves
+the complete previous analysis under `analysis.retry.previousAnalysis`; the old
+portable card stays immutable. The new card uses a new analysis identity and
+records `retryOf`. EXIF facts, model proposals and human review/frame choices
+remain separate. No original or owner decision is rewritten.
+
+A repeated completed request reads its existing result without another model
+call. A lost claim, provider or export response retains the exact attempt and
+an unknown writer fence; neither elapsed time nor a repeated command permits
+another inference. A malformed but completed response becomes a failed new
+card, without automatic retry. Completion requires portable export, settled
+indexing and release of that attempt's writer. The operator then records its
+native queue receipt and verifies the photo control retains the owner’s chosen
+state. A paused control refuses retry admission too: any temporary opening needs
+explicit owner authorization, and a requested pause is restored before closing
+the operator window. Completion never authorizes a broader FIFO restart.
+
+### Pausing new photo processing
+
+An owner can explicitly reconcile one or two unfinished images **without
+resuming general processing** with
+`core/scripts/reconcile-selected-photo-analyses.cjs`. Its stdin plan names
+`operationId`, `queueId`, `dispatchId`, `configHash`, `targetHash`,
+`controlRevision`, `controlRequestId`, `receiptRef`, the confirmation
+`ANALYZE_ONLY_SELECTED_IMAGES_WHILE_PAUSED`, and at most two `items`. Each item
+binds `sha256`, a new `analysisId`, `previousAnalysisId` (null for a first
+attempt) and `previousAnalysisSha256` (the digest of null when absent).
+Eligible content has no prior analysis, or an exactly identified completed
+invalid proposal (`failed` / `PHOTO_ANALYSIS_INVALID`); running, unknown,
+successful and other failed attempts refuse.
+
+The diagnostic operator queue key is `photo-analysis-reconcile:<operationId>`.
+Its hosts are the current NAS and routed analysis endpoints; its exact receipt,
+dispatch and window must match. The native writer checks a persisted selected
+batch and the unchanged pause receipt at the same CAS boundary as maintenance.
+Normal FIFO admission stays closed throughout, including after a restart or
+when another worker races the selected attempt. Each model dispatch rechecks
+the pause, window, original reference and exact Immich asset. Facts, human
+reviews and frame decisions stay unchanged; previous analyses are retained
+under the new attempt's history, and new cards are exported immutably.
+An uncertain claim, provider call, export or release keeps that exact writer
+fenced for observation. A completed invocation reads back its receipt without
+another model call. There is no automatic retry, scan or general resume.
+
+Historical failed batches retain their original outcomes and release receipts.
+Audit their occurrences against current import receipts, current content cards
+and queued occurrence identities before deciding what remains. An old partial
+progress count does not establish current coverage. Missing occurrences can be
+explicitly enrolled for later processing while the pause remains in force;
+enrollment does not replay their old failed operation.
+
+The owner pauses photo admission through the existing queue operator:
+
+```sh
+agentx-work-queue photo-status
+agentx-work-queue photo-pause --actor operator --id REQUEST_UUID --revision CURRENT_REVISION
+```
+
+`--id` identifies this control intent, not a batch or queue request. Read the
+current revision first and retain the same identity and arguments after a lost
+reply. `photo-status` reports the latest control receipt and any admitted photo
+writers; an uncertain response is a reason to observe, not launch again.
+
+The control is stored on Core's existing runtime coordination document, beside
+the photo writer fence. It has no expiry or scheduled resume and survives Core
+restart. Its admission check and writer acquisition share one atomic boundary.
+Paused processing skips discovery and new claims. Existing admitted work can
+finish; native observation and exact release remain available. An UNKNOWN writer
+keeps its original fence and needs its original reconciliation. Pause never
+cancels a batch or a queue request and never clears an active writer.
+
+Configuration remains present: the managed library's family exclusions, photo
+reads, review and frame choices retain their existing permissions. Public GET
+still returns configuration availability only. The existing owner-only POST
+adds `control`, `pause` and `resume`; control writes accept only a request UUID,
+an expected revision, and the explicit confirmation required for resume.
+
+Resuming requires `photo-resume` with a new control request UUID, the fresh
+revision and `--confirmation RESUME_PHOTO_PROCESSING`. It opens admission;
+native queue windows and resource checks still apply. Retained future
+reservations do not start work while paused. If an old reservation expires,
+move that same request through the native queue before a supervised restart.
+Selecting a later night window is a separate owner decision, never an automatic
+consequence of pausing or elapsed time.
+
+For the first installation, a reviewed copy of this same owner implementation
+can stage the control on the existing runtime document with a legacy model.
+That stored value is not enforced by an older Core: retain the native FIFO hold
+and bounded maintenance drain until the reviewed Core revision is installed.
+Verify the original control identity and paused state after the new process
+starts. Do not replace the shared configuration or remove library exclusions
+to imitate a pause.
+
 ### Draining before Core maintenance
 
 Core records a durable batch writer in the runtime coordination document
@@ -169,11 +366,32 @@ At that boundary, reserve the earliest unstarted FIFO photo request in a future
 window, preserving its identity and selection with the current queue revision.
 If the monitor starts another batch first, the reservation refuses: observe that
 batch and wait for its natural boundary instead. After a lost reservation reply,
-read the same request before any retry. Verify the held request remains unstarted,
-later requests stay behind it and no photo worker still owns a claimed/running
-slot, then deploy through the ordinary maintenance gate.
-Keep the future FIFO reservation in place until the new Core is verified; move
-that same reservation back through the native operator to resume processing.
+read the same request before any retry.
+
+The future reservation prevents dispatch, but an older monitor can still claim
+the worker slot before `begin` rejects that reservation. A free-slot snapshot
+therefore does not establish a safe first-install boundary. Also qualify a
+reversible entry fence on the old monitor, under the owner's maintenance scope,
+and prove that any preflight/configuration read already in flight has settled.
+The reservation keeps those older preflights from crossing dispatch while the
+entry fence prevents later claims. A fresh refusal from the same serialized
+native monitor after fence publication, followed by repeated zero-slot,
+zero-analysis-claim and idle-indexing reads, supplies that quiescence evidence.
+Keep the original process identity and native receipts; elapsed time alone
+does not prove it.
+
+An instance using configuration-loader refusal as this temporary fence keeps
+the configuration file present and verifies that private-library access fails
+closed. Removing the file can remove that library's exclusion from family
+reads. Preserve exact original bytes, ownership, mode and extended attributes;
+record any temporary photo-interface unavailability and the restoration plan.
+
+Only after that evidence, deploy through the ordinary maintenance gate. Keep
+both the entry fence and future FIFO reservation until the new Core and the
+deployment's terminal receipt are verified. Restore the temporary fence exactly
+before moving the same reservation back through its native operator, respecting
+other accepted windows. Observe actual progress and a complete resumed batch,
+with prior result identities and human decisions unchanged.
 If any identity or launch is uncertain, stop the installation and observe it.
 
 `GET /api/phone-media/processing` returns configuration availability only.
@@ -202,7 +420,7 @@ can resume it. A changed album/library cannot redirect an uncertain choice.
 
 Unit/integration/browser checks use synthetic media and mocked Immich/inference.
 For a proven `RUNTIME_INFERENCE_ADMISSION_DENIED` before provider dispatch,
-Core's operator `scripts/reconcile-photo-admission.cjs` can close the exact
+Core's operator `core/scripts/reconcile-photo-admission.cjs` can close the exact
 running claim as a failed, **not-attempted** metadata card. It requires the
 original batch/dispatch/analysis identities, operator evidence that the old
 worker terminated, no overlapping runtime authority and settled indexing.
@@ -274,3 +492,9 @@ remain separate from source/mock qualification.
 
 Container installation, a real external-library scan, physical phone acceptance
 and actual frame delivery are separately verified instance receipts.
+
+## Private registry export
+
+The [portable registry export](PHOTO_PORTABLE_REGISTRY.md) reads the existing
+card and decision collections for an explicit private operator selection.
+It starts no processing and is not a relocation or complete backup.

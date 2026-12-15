@@ -1,7 +1,7 @@
 /**
  * Nerve Center — Live view.
  *
- * One card per physical machine: its GPUs right now, the models each
+ * One card per physical machine: its GPUs, processor and memory right now, the models each
  * Ollama endpoint holds (pinned or not), endpoints parked by the runtime
  * topology, and the heavy-work reservations and Benchmark claims that hold it.
  * Endpoints share a machine card with Pause/Play; pin editing stays in Host settings.
@@ -99,7 +99,7 @@
         return rest || text;
     }
 
-    function buildEndpoint(host, pref, parked) {
+    function buildEndpoint(host, pref, parked, recovery = []) {
         const running = Array.isArray(pref?.live?.runningModels) ? pref.live.runningModels : [];
         const pins = (Array.isArray(pref?.pinnedModels) ? pref.pinnedModels : []).filter(p => p && p.model).map(p => p.model);
         const loadedNames = running.map(m => m?.name).filter(Boolean);
@@ -118,12 +118,21 @@
             vramMiB: running.reduce((sum, m) => sum + (Number(m.sizeVram) > 0 ? Number(m.sizeVram) : 0), 0) / (1024 * 1024),
             pins,
             missingPins: online ? pins.filter(model => !loadedNames.includes(model)) : [],
-            benchmarkClaim: pref?.benchmarkClaim || null
+            benchmarkClaim: pref?.benchmarkClaim || null,
+            recovery
         };
     }
 
     // Group the registered endpoints by machine address, in registry order.
-    function groupMachines({ hosts = [], prefs = [], gpuRows = [], topology = null } = {}) {
+    function groupMachines({ hosts = [], prefs = [], gpuRows = [], topology = null, inferences = [] } = {}) {
+        const recoveryByEndpoint = new Map();
+        for (const row of inferences) {
+            if (row?.quarantined !== true || typeof row.host !== 'string' || !row.host) continue;
+            const key = shared.normalizeHostUrl(row.host);
+            const rows = recoveryByEndpoint.get(key) || [];
+            rows.push(row);
+            recoveryByEndpoint.set(key, rows);
+        }
         const parked = parkedUrls(topology);
         const prefByUrl = new Map(prefs.map(pref => [shared.normalizeHostUrl(pref.hostUrl), pref]));
         const gpuByHost = new Map(gpuRows.map(row => [row.hostId, row]));
@@ -147,7 +156,10 @@
                 || machine.hosts.find(host => host.residency !== 'cpu') || machine.hosts[0];
             const name = main.name || main.id;
             const gpuEntry = withGpu.find(entry => entry.host === main) || withGpu[0] || null;
-            const endpoints = machine.hosts.map(host => buildEndpoint(host, prefByUrl.get(shared.normalizeHostUrl(host.url)), parked));
+            const endpoints = machine.hosts.map(host => {
+                const key = shared.normalizeHostUrl(host.url);
+                return buildEndpoint(host, prefByUrl.get(key), parked, recoveryByEndpoint.get(key));
+            });
             return {
                 name,
                 address: machine.address,
@@ -155,6 +167,7 @@
                 urls: machine.hosts.map(host => host.url),
                 gpus: gpuEntry ? gpuEntry.gpu.gpus : [],
                 telemetry: gpuEntry?.gpu?.telemetry || null,
+                system: gpuEntry?.gpu?.system || machine.hosts.map(host => gpuByHost.get(host.id)?.system).find(Boolean) || null,
                 endpoints,
                 mode: topologyModeFor(topology, machine.hosts.map(host => host.url))
             };
@@ -216,7 +229,9 @@
         const issues = [];
         machine.endpoints.forEach(endpoint => {
             if (endpoint.state === 'down') issues.push(`${machine.name}: ${endpointLabel(endpoint.name, machine.name, endpoint.residency)} unreachable`);
-            if (endpoint.missingPins.length > 0 && !holdsWork(work)) {
+            if (endpoint.recovery.length > 0) {
+                issues.push(`${machine.name}: AgentX recovery required (${endpointLabel(endpoint.name, machine.name, endpoint.residency)})`);
+            } else if (endpoint.missingPins.length > 0 && !holdsWork(work)) {
                 issues.push(`${machine.name}: pin not loaded (${endpoint.missingPins.map(shared.shortModel).join(', ')})`);
             }
         });
@@ -234,9 +249,10 @@
         return `${machine.name}: reserved work holds it${unloaded ? ', pins unloaded until it ends' : ''}`;
     }
 
-    function statusSummary(machines, works = []) {
+    function statusSummary(machines, works = [], recoveryObserved = true) {
         const up = machines.filter(m => m.endpoints.some(e => e.state === 'up')).length;
         const issues = machines.flatMap((m, index) => machineIssues(m, works[index]));
+        if (!recoveryObserved) issues.unshift('Could not check whether AgentX is holding any endpoints for recovery.');
         const held = machines.map((m, index) => heldNote(m, works[index])).filter(Boolean);
         return { up, total: machines.length, issues, held, tone: up < machines.length ? 'critical' : (issues.length ? 'attention' : 'nominal') };
     }
@@ -263,7 +279,79 @@
         </div>`;
     }
 
-    function endpointBlock(endpoint, machine, held) {
+    const known = value => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
+
+    function uptimeText(seconds) {
+        const minutes = Math.floor(Number(seconds) / 60);
+        if (minutes < 60) return `${minutes} min`;
+        const hours = Math.floor(minutes / 60);
+        if (hours < 48) return `${hours} h ${minutes % 60} min`;
+        return `${Math.floor(hours / 24)} d ${hours % 24} h`;
+    }
+
+    // The machine's processor and memory, read beside its GPUs: work on a CPU
+    // endpoint, or any other program, shows here when the GPUs sit idle.
+    function systemRows(system) {
+        if (!system) return '';
+        if (system.ok === false) {
+            return `<div class="nc-muted nc-live-small" title="${esc(system.error || '')}">Processor and memory readings unavailable</div>`;
+        }
+        const row = ({ name, detail, value, valueTitle, pct, label, left, right }) => `<div class="nc-live-gpu nc-live-sys">
+            <div class="nc-live-gpu-head">
+                <span><strong>${esc(name)}</strong>${detail ? ` <span class="nc-muted">${esc(detail)}</span>` : ''}</span>
+                <span class="nc-live-gpu-util" title="${esc(valueTitle)}">${esc(value)}</span>
+            </div>
+            <div class="nc-live-bar" role="img" aria-label="${esc(label)}"><div class="nc-live-bar-fill${pct > 90 ? ' high' : ''}" style="width:${pct ?? 0}%"></div></div>
+            <div class="nc-live-gpu-foot"><span>${esc(left)}</span><span>${esc(right)}</span></div>
+        </div>`;
+        const cpu = known(system.cpuPct) ? Math.min(100, Math.round(Number(system.cpuPct))) : null;
+        const loads = [system.load1, system.load5, system.load15].filter(known).map(value => Number(value).toFixed(1));
+        const total = known(system.memoryTotalMiB) ? Number(system.memoryTotalMiB) : 0;
+        const used = total > 0 && known(system.memoryAvailableMiB) ? Math.max(0, total - Number(system.memoryAvailableMiB)) : null;
+        const ram = used != null ? Math.min(100, Math.round((used / total) * 100)) : null;
+        const swap = known(system.swapUsedMiB) && Number(system.swapUsedMiB) >= 256 ? `swap ${gib(system.swapUsedMiB)} GiB in use` : '';
+        return row({
+            name: 'CPU', detail: known(system.cores) ? `${system.cores} threads` : '',
+            value: cpu == null ? '--' : `${cpu}%`, valueTitle: cpu == null ? 'Processor use appears after the next reading' : 'Processor use since the previous reading',
+            pct: cpu, label: cpu == null ? 'Processor use not measured yet' : `Processor ${cpu}% busy`,
+            left: loads.length ? `load ${loads.join(' / ')}` : '', right: known(system.uptimeSec) ? `up ${uptimeText(system.uptimeSec)}` : ''
+        }) + (total > 0 ? row({
+            name: 'RAM', detail: '', value: ram == null ? '--' : `${ram}%`, valueTitle: 'Memory in use',
+            pct: ram, label: ram == null ? 'Memory use unknown' : `Memory ${ram}% used`,
+            left: used == null ? `${gib(total)} GiB` : `${gib(used)} / ${gib(total)} GiB`, right: swap
+        }) : '');
+    }
+
+    function recoveryBlock(rows, now) {
+        if (!rows.length) return '';
+        const details = rows.slice(0, 3).map(row => {
+            const kind = ['pin-warm', 'pin-restore'].includes(row.kind)
+                ? 'Model warm-up did not report completion'
+                : 'The previous inference did not report a confirmed stop';
+            const model = typeof row.model === 'string' && row.model ? ` · ${esc(shared.shortModel(row.model))}` : '';
+            const time = row.heartbeatAt || row.acquiredAt;
+            const last = time && Number.isFinite(Date.parse(time)) ? ` · last seen ${esc(dayAndTime(time, now))}` : '';
+            return `<li>${kind}${model}${last}</li>`;
+        }).join('');
+        return `<div class="nc-live-warn"><i class="fas fa-triangle-exclamation" aria-hidden="true"></i> <strong>AgentX recovery required</strong>
+            <div class="nc-live-small">AgentX is holding new requests here, even if Ollama answers.</div>
+            <ul class="nc-live-small">${details}${rows.length > 3 ? `<li>${rows.length - 3} more</li>` : ''}</ul>
+            <div class="nc-live-small">Check how the original operation ended before retrying it. <a class="nc-live-recovery-alerts" href="#sectionHealth">See alerts</a>.</div>
+        </div>`;
+    }
+
+    function openRecoveryAlerts(event) {
+        if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        const section = document.getElementById('sectionHealth');
+        if (section?.classList.contains('collapsed')) window.NerveCenter?.toggleSection?.('sectionHealth');
+        const heading = section?.querySelector('h2');
+        if (heading) {
+            heading.tabIndex = -1;
+            heading.focus({ preventScroll: true });
+        }
+    }
+
+    function endpointBlock(endpoint, machine, held, now) {
         const label = endpointLabel(endpoint.name, machine.name, endpoint.residency);
         const stateChip = endpoint.state === 'up' ? '<span class="nc-live-chip ok">up</span>'
             : endpoint.state === 'parked' ? '<span class="nc-live-chip muted" title="Stopped on purpose by the runtime topology">parked</span>'
@@ -274,12 +362,13 @@
                 <span>${esc(shared.shortModel(model.name))}</span>${model.pinned ? '<span class="nc-sr-only"> (pinned)</span>' : ''}</li>`).join('')
             : (endpoint.state === 'up' ? '<li class="nc-muted">Nothing loaded</li>' : '');
         const pinList = esc(endpoint.missingPins.map(shared.shortModel).join(', '));
-        const missing = endpoint.missingPins.length === 0 ? ''
+        const missing = endpoint.missingPins.length === 0 || endpoint.recovery.length ? ''
             : held ? `<div class="nc-muted nc-live-small"><i class="fas fa-pause" aria-hidden="true"></i> Unloaded during reserved work: ${pinList}</div>`
                 : `<div class="nc-live-warn"><i class="fas fa-triangle-exclamation" aria-hidden="true"></i> Pin not loaded: ${pinList}</div>`;
         return `<div class="nc-live-endpoint${endpoint.state === 'parked' ? ' parked' : ''}">
             <div class="nc-live-endpoint-head"><span>${esc(label)}</span>${stateChip}</div>
             ${models ? `<ul class="nc-live-models">${models}</ul>` : ''}
+            ${recoveryBlock(endpoint.recovery, now)}
             ${missing}
         </div>`;
     }
@@ -334,14 +423,15 @@
         return `<span class="nc-live-small nc-muted">${pin ? `Main pin: <span class="nc-live-mode">${esc(shared.shortModel(pin))}</span>` : 'No pin'}</span>`;
     }
 
-    function machineCard(machine, work, now) {
+    function machineCard(machine, work, now, recoveryObserved = true) {
         const issues = machineIssues(machine, work);
         const held = holdsWork(work);
         const reachable = machine.endpoints.some(e => e.state === 'up');
         const badge = !reachable ? '<span class="nc-live-chip danger">down</span>'
             : issues.length ? `<span class="nc-live-chip warn">${issues.length} to check</span>`
                 : held ? '<span class="nc-live-chip warn">busy</span>'
-                    : '<span class="nc-live-chip ok">ok</span>';
+                    : recoveryObserved ? '<span class="nc-live-chip ok">ok</span>'
+                        : '<span class="nc-live-chip muted">reachable</span>';
         const telemetry = machine.telemetry?.sampledAt
             ? `<span class="nc-muted nc-live-small" title="GPU collector sample">read ${esc(shared.timeAgo(machine.telemetry.sampledAt))}</span>` : '';
         const gpus = machine.gpus.length > 0
@@ -357,14 +447,14 @@
         return `<article class="nc-live-card" data-machine="${esc(machine.address)}" aria-label="${esc(machine.name)}">
             <header class="nc-live-card-head">
                 <div class="nc-live-card-title"><h3>${esc(machine.name)}</h3>${mainPin}${mode}${telemetry}</div>
-                ${badge}
+                <div class="nc-live-card-tools"><div class="nc-live-model-slot" data-model-slot="${esc(machine.address)}"></div>${badge}</div>
             </header>
             <div class="nc-live-card-body">
                 ${power}
                 <div class="nc-live-col">
                     <div class="nc-live-gpus">${gpus}${vramOutsideOllamaMiB(machine)
-                        ? `<div class="nc-muted nc-live-small" title="GPU memory in use that the Ollama models here do not account for">About ${gib(vramOutsideOllamaMiB(machine))} GiB used outside Ollama (another program)</div>` : ''}</div>
-                    <div class="nc-live-endpoints">${machine.endpoints.map(e => endpointBlock(e, machine, held)).join('')}</div>
+                        ? `<div class="nc-muted nc-live-small" title="GPU memory in use that the Ollama models here do not account for">About ${gib(vramOutsideOllamaMiB(machine))} GiB used outside Ollama (another program)</div>` : ''}${systemRows(machine.system)}</div>
+                    <div class="nc-live-endpoints">${machine.endpoints.map(e => endpointBlock(e, machine, held, now)).join('')}</div>
                 </div>
                 <div class="nc-live-col nc-live-card-foot">
                     <div class="nc-live-col-title">Work holding it</div>
@@ -373,7 +463,6 @@
                     <button type="button" class="nc-link-btn nc-live-manage" data-host="${esc(machine.mainHostId)}">Manage pins <i class="fas fa-chevron-right" aria-hidden="true"></i></button>
                 </div>
             </div>
-            <div class="nc-live-model-slot" data-model-slot="${esc(machine.address)}"></div>
         </article>`;
     }
 
@@ -586,21 +675,24 @@
             shared.renderSectionLoading(body, 'Reading the machines...');
         }
         try {
-            const [hostsJson, prefsJson, gpuJson, topologyJson, queueJson, healthJson] = await Promise.all([
+            const [hostsJson, prefsJson, gpuJson, topologyJson, queueJson, healthJson, runtimeJson] = await Promise.all([
                 shared.fetchJson('/api/ollama-hosts'),
                 shared.fetchJson('/api/nerve-center/host-preferences').catch(() => ({ data: [] })),
                 shared.fetchJson('/api/nerve-center/inference/gpu-status').catch(() => ({ data: [] })),
                 shared.fetchJson('/api/nerve-center/runtime-topology').catch(() => null),
                 shared.fetchJson('/api/cluster/schedule/heavy-queue').catch(() => null),
-                shared.fetchJson('/api/nerve-center/inference-health').catch(() => null)
+                shared.fetchJson('/api/nerve-center/inference-health').catch(() => null),
+                shared.fetchJson('/api/nerve-center/runtime-coordination/active').catch(() => null)
             ]);
             if (load !== liveLoad) return;
             const now = Date.now();
+            const recoveryObserved = runtimeJson?.status === 'success' && Array.isArray(runtimeJson?.data?.inferences);
             const machines = groupMachines({
                 hosts: hostsJson?.data?.hosts || [],
                 prefs: prefsJson?.data || [],
                 gpuRows: Array.isArray(gpuJson?.data) ? gpuJson.data : [],
-                topology: topologyJson?.status === 'success' ? topologyJson.data : null
+                topology: topologyJson?.status === 'success' ? topologyJson.data : null,
+                inferences: recoveryObserved ? runtimeJson.data.inferences : []
             });
             const queue = queueJson?.data;
             const jobs = queue?.available === false ? [] : (queue?.jobs || []);
@@ -615,11 +707,14 @@
             if (model?.holdsFocus?.()) return;
             model?.detach?.();
             const summaryFocused = Boolean(document.activeElement?.matches?.('.nc-live-waiting > summary'));
-            body.innerHTML = `<div class="nc-live-grid">${machines.map((m, index) => machineCard(m, works[index], now)).join('')}</div>
+            body.innerHTML = `<div class="nc-live-grid">${machines.map((m, index) => machineCard(m, works[index], now, recoveryObserved)).join('')}</div>
                 <div class="nc-live-pair">
                     ${queueCard(jobs, claims, machines, now, Boolean(queue) && queue.available !== false)}
                     ${charts ? '<section class="nc-live-queue nc-live-requests" id="ncLiveRequests" aria-labelledby="ncLiveRequestsTitle" aria-live="off"></section>' : ''}
                 </div>`;
+            body.querySelectorAll('.nc-live-recovery-alerts').forEach(link => {
+                link.addEventListener('click', openRecoveryAlerts);
+            });
             body.querySelectorAll('.nc-live-manage').forEach(button => {
                 button.addEventListener('click', () => openHostSettings(button.dataset.host));
             });
@@ -632,9 +727,10 @@
                 if (summaryFocused) waitingDetails.querySelector('summary')?.focus?.({ preventScroll: true });
             }
             model?.place?.();
+            model?.refresh?.();
             charts?.attach?.({ machines, jobs, machineNameFor });
             window.NerveCenterHosts?.refreshLiveControls?.({ reload: true });
-            renderStatusLine(statusSummary(machines, works), now);
+            renderStatusLine(statusSummary(machines, works, recoveryObserved), now);
         } catch (err) {
             if (load !== liveLoad) return;
             console.error('[NerveCenter] loadLive failed', err);
@@ -661,7 +757,7 @@
     }
 
     window.NerveCenterLive = {
-        loadLive, startLive, groupMachines, parkedUrls, machineWork, machineIssues, statusSummary, jobPhase, endpointLabel, vramOutsideOllamaMiB,
+        loadLive, startLive, groupMachines, parkedUrls, machineWork, machineIssues, statusSummary, jobPhase, endpointLabel, vramOutsideOllamaMiB, systemRows, uptimeText,
         renderMachineCard: machineCard, mainPinLine, renderQueueCard: queueCard, waitReason, durationText
     };
 })();

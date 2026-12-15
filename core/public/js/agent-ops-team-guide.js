@@ -62,7 +62,7 @@
       const known = [...new Set(models.filter(Boolean))];
       dialog.innerHTML = `
         <form method="dialog" class="agent-ops-editor-form">
-          <header><div><span class="agent-ops-kicker">New member</span><h2>Add an agent to the team</h2></div>
+          <header><div class="ax-head ax-head--section"><h2 class="ax-head__title">Add an agent to the team</h2><div class="ax-head__meta"><span class="ax-head__eyebrow">New member</span></div></div>
             <button type="button" class="agent-ops-drawer-close" data-editor-close aria-label="Close"><i class="fas fa-xmark"></i></button></header>
           <p class="agent-ops-editor-note">An agent is created in the agent runtime, which owns its tools, memory and permissions. AgentX prepares the entry; nothing is written from this page.</p>
           <div class="agent-ops-editor-row">

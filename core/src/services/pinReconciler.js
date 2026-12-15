@@ -326,9 +326,7 @@ async function checkAndReloadDefaults(isStopped = () => false) {
         let anyWarmOk = false;
         for (const entry of getWarmOrder(displaced)) {
           const opts = {
-            keepAlive: entry.keepAlive ?? -1,
-            contextSize: entry.contextSize ?? 0,
-            numThread: entry.numThread || 0,
+            ...entry,
             signal,
             assertAuthorityActive: assertActive
           };

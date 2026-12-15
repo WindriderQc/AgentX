@@ -1,4 +1,6 @@
 require('dotenv').config();
+const { isolatedBoot } = require('../shared/isolatedBoot');
+const ISOLATED_BOOT = isolatedBoot('data', process.env.AGENTX_ISOLATED_BOOT);
 
 const express = require('express');
 const { createBrowserOriginGuard } = require('../shared/browserOriginGuard');
@@ -89,18 +91,22 @@ async function start() {
 
   await ensureIndexes(db);
 
-  // Cleanup stale scans from previous session
-  await storageController.cleanupStaleScans(db);
-  // Same repair for janitor runs and actions a crash left in progress. It is
-  // not a background job: it runs whether or not background jobs are enabled.
-  try { await janitorRunner.sweepStaleRuns(db); }
-  catch (e) { log(`[janitorRunner] sweepStaleRuns failed: ${e.message}`, 'warn'); }
+  if (!ISOLATED_BOOT) {
+    // Cleanup stale scans from previous session
+    await storageController.cleanupStaleScans(db);
+    // Same repair for janitor runs and actions a crash left in progress. It is
+    // not a background job: it runs whether or not background jobs are enabled.
+    try { await janitorRunner.sweepStaleRuns(db); }
+    catch (e) { log(`[janitorRunner] sweepStaleRuns failed: ${e.message}`, 'warn'); }
+  }
 
   await new Promise((resolve, reject) => {
     server = app.listen(PORT, HOST, resolve);
     server.once('error', reject);
   });
   log(`agentx-data listening on port ${server.address().port}`);
+
+  if (ISOLATED_BOOT) return server;
 
   // The IoT store listens on the monitor's connection, so it is attached before
   // the monitor connects: the broker replays retained availability and

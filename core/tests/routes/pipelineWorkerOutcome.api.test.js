@@ -37,7 +37,7 @@ test('manual stop persists an explanation and can be reconciled after a lost ack
   expect(before.automationAttemptCount).toBe(0); expect(before.automationAttempts).toEqual([]);
   expect(before.codingAutonomy).toBeUndefined();
   const attention = await harness.request.get(`/api/pipeline/attention?task=${id}`).expect(200);
-  expect(attention.body.data.attention.items[0].label).toBe('Stopped without saved progress');
+  expect(attention.body.data.attention.items[0].label).toBe('Worker progress stalled');
   expect(JSON.stringify(attention.body)).not.toContain(request.text);
   const summary = await harness.request.get(`/api/pipeline/tasks?scope=engineering&view=summary`).expect(200);
   expect(JSON.stringify(summary.body)).not.toContain(request.text);
@@ -91,4 +91,17 @@ test('a legacy manual task without a stored automation counter retains that abse
   const task = await raw(id); expect(task.status).toBe('blocked');
   expect(task.automationAttemptCount).toBeUndefined(); expect(task.automationAttempts).toEqual([]);
   expect(task.feedback.at(-1).workerOutcome.reason).toBe('no_useful_progress');
+});
+
+test('the attention projection retains the matching partial report even if the worker later stalled', async () => {
+  const id = await claimed(), request = body(id);
+  await post(id, request).expect(200);
+  const report = { schema: 'agentx.pipeline-report-result/v1', requestId: request.workerOutcome.requestId, claimSeq: 2,
+    kind: 'blocked', reason: 'no_useful_progress', sourceCommit: 'a'.repeat(40), reportName: 'review.md',
+    partial: { deliverableId: 'b'.repeat(24), sha256: 'c'.repeat(64), size: 123 } };
+  await PipelineTask.updateOne({ pipelineId: id }, { $set: { 'feedback.0.reportOutcome': report } });
+  const attention = await harness.request.get(`/api/pipeline/attention?task=${id}`).expect(200);
+  expect(attention.body.data.attention.items[0].label).toBe('Partial report saved');
+  expect(JSON.stringify(attention.body)).not.toContain(report.partial.sha256);
+  expect((await raw(id)).status).toBe('blocked');
 });

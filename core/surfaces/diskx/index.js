@@ -179,7 +179,8 @@ function renderPage({ roots, attributes, liveEnabled = false, composition = null
 <script src="/js/screen-pages.js?v=1"></script>
 <script type="module" src="${MODULE_ROUTE}"></script>
 ${liveEnabled ? '<script defer src="/js/utils/polling-controller-global.js"></script>\n<script defer src="/assets/diskx/ecosystem-live-page.js"></script>' : ''}
-${ecosystem ? `<script defer src="/js/voice/speech-language.js"></script>
+${ecosystem ? `<script defer src="/js/voice/spoken-time.js"></script>
+<script defer src="/js/voice/speech-language.js"></script>
 <script defer src="/js/voice/voice-capture.js"></script>
 <script defer src="/js/voice/browser-conversation.js"></script>
 <script defer src="/js/voice/speech-ladder.js"></script>
@@ -188,8 +189,8 @@ ${ecosystem ? `<script defer src="/js/voice/speech-language.js"></script>
 <script defer src="/assets/diskx/ecosystem-voice.js"></script>` : ''}
 <script defer src="/assets/diskx/${ecosystem ? 'ecosystem-page' : 'diskx-page'}.js"></script>
 </head>
-<body>
-${ecosystem ? '' : '<nav class="diskx-phone-link"><a href="/diskx/phone">📱 Téléphone · importer, trier et libérer de la place</a></nav>'}
+<body${ecosystem ? '' : ' class="diskx-with-nav"'}>
+${ecosystem ? '' : '<nav class="diskx-utility" aria-label="Photos et imports"><a href="/diskx/photos">Photothèque</a><a href="/diskx/phone">Imports USB</a></nav>'}
 <${tag}${attrs}></${tag}>
 <p id="diskx-status" role="status" aria-live="polite">Chargement de la vue ${title}…</p>
 <noscript><p>DiskX a besoin de JavaScript.</p></noscript>

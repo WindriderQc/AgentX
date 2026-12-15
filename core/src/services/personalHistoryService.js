@@ -7,6 +7,7 @@ const privacy = require('./personalHistoryPrivacy');
 const temporal = require('./personalHistoryTemporal');
 const { SOURCE_SYSTEMS } = require('./personalHistoryContextContract');
 const { projectContext } = require('./personalHistoryContextProjection');
+const tiers = require('./personalHistoryTiers');
 
 const KINDS = ['action', 'fact', 'deliverable', 'invoice', 'calendar', 'contact'];
 const STATES = ['candidate', 'retained', 'resolved', 'dismissed', 'forgotten'];
@@ -150,12 +151,13 @@ async function record(input, { context, importKey } = {}) {
 }
 
 async function list(input = {}) {
-  const filter = { scope: 'owner' };
-  if (input.state === 'pending') filter.$and = [{ $or: [
-    { reviewState: 'candidate' }, { reviewState: 'retained', kind: { $in: ['action', 'deliverable'] } }
+  // A review tier fixes the state and kind it covers.
+  const filter = input.tier ? tiers.filterFor(input.tier, failure) : { scope: 'owner' };
+  if (!input.tier && input.state === 'pending') filter.$and = [{ $or: [
+    { reviewState: 'candidate' }, { reviewState: 'retained', kind: { $in: ['action', 'deliverable', 'invoice'] } }
   ] }];
-  else filter.reviewState = input.state ? enumValue(input.state, STATES) : { $ne: 'forgotten' };
-  if (input.kind) filter.kind = enumValue(input.kind, KINDS);
+  else if (!input.tier) filter.reviewState = input.state ? enumValue(input.state, STATES) : { $ne: 'forgotten' };
+  if (input.kind && !input.tier) filter.kind = enumValue(input.kind, KINDS);
   if (input.source) filter['source.system'] = enumValue(input.source, SOURCE_SYSTEMS);
   if (input.sourceKey) {
     if (!HASH.test(input.sourceKey)) throw failure('sourceKey must be SHA-256');
@@ -171,10 +173,11 @@ async function list(input = {}) {
     const escaped = text(input.query, 300, true).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     filter.$or = ['text', 'actor', 'people', 'places'].map(field => ({ [field]: { $regex: escaped, $options: 'i' } }));
   }
+  const order = tiers.orderFor(input.group, failure);
   const limit = Math.max(1, Math.min(100, Math.trunc(Number(input.limit)) || 30));
   const offset = Math.max(0, Math.trunc(Number(input.offset)) || 0);
   const [rows, total] = await Promise.all([
-    Entry.find(filter).select('-context.sources.body').sort({ sourceDate: 1, _id: 1 }).skip(offset).limit(limit).lean(), Entry.countDocuments(filter)
+    Entry.find(filter).select('-context.sources.body').sort(order || { sourceDate: 1, _id: 1 }).skip(offset).limit(limit).lean(), Entry.countDocuments(filter)
   ]);
   // A kept entry shows its souvenir as it is now, with the owner's corrections.
   const kept = new Map((await notes().souvenirs(rows.map(row => row.souvenirNoteId).filter(Boolean))).map(note => [note.id, note]));
@@ -184,7 +187,7 @@ async function list(input = {}) {
       eventDatePrecision: note.eventDatePrecision, people: note.people, places: note.places, historyContext: note.historyContext || null } } : {}) };
   });
   return { authority: 'agentx.core', entries, total, nextOffset: offset + rows.length < total ? offset + rows.length : null,
-    ordering: 'source-date-oldest-first', eventDateCoverage: 'event-dates-are-independent-of-source-dates' };
+    ordering: order ? `grouped-by-${input.group}` : 'source-date-oldest-first', eventDateCoverage: 'event-dates-are-independent-of-source-dates' };
 }
 
 // Every entry the owner has not forgotten, in one read, for a timeline view
@@ -213,7 +216,7 @@ async function review(id, input = {}) {
   const entry = await Entry.findOne({ _id: id, scope: 'owner' }).lean();
   if (!entry || entry.reviewState === 'forgotten') throw failure('History entry is unavailable', 404);
   if ((entry.reviewHistory || []).length >= 1000) throw failure('History decision capacity reached; retain the existing audit before continuing', 409);
-  if (state === 'resolved' && !['action', 'deliverable'].includes(entry.kind)) throw failure('Only an action or deliverable can be resolved');
+  if (state === 'resolved' && !['action', 'deliverable', 'invoice'].includes(entry.kind)) throw failure('Only an action, deliverable or invoice can be resolved');
   const assertion = input.assertionState === undefined ? entry.assertionState : enumValue(input.assertionState, ASSERTIONS);
   const confirmsContext = state !== 'forgotten' && input.assertionState === 'confirmed' && Boolean(entry.context);
   if (confirmsContext && (!Number.isSafeInteger(input.contextRevision) || input.contextRevision < 1)) throw failure('The displayed contextRevision is required to confirm this assertion');
@@ -272,14 +275,10 @@ async function keepAsSouvenir(id, input = {}) {
   if (defaultPrecision === 'month') defaultDate = defaultDate?.slice(0, 7);
   const precision = input.eventDatePrecision === undefined ? defaultPrecision : enumValue(input.eventDatePrecision, temporal.PRECISIONS);
   const when = eventDate(input.eventDate === undefined ? defaultDate : input.eventDate, precision);
-  const cited = [entry.source, ...(entry.relatedSources || [])];
-  const contextSources = (entry.context?.sources || []).map(source => {
+  for (const source of entry.context?.sources || []) {
     if (digest(source.body) !== source.bodySha256) throw failure('Stored source integrity check failed', 409);
-    return { system: ['media', 'ledger', 'testimony', 'conversation', 'calendar'].includes(source.kind) ? source.kind : 'document', sourceSha256: source.bodySha256 };
-  });
-  const sources = [{ system: 'personal-history', id: String(entry._id) },
-    ...[...new Map([...cited, ...contextSources].map(source => [`${source.system}:${source.sourceSha256}`,
-      { system: source.system, id: source.sourceSha256 }])).values()]];
+  }
+  const sources = require('./personalHistorySouvenirContext').sourceRefs(entry);
   const people = entry.people?.length ? entry.people : entry.actor ? [entry.actor] : [];
   const content = current ? [...new Set([current.title, current.description].filter(Boolean))].join('\n\n') : entry.text;
   const note = await notes().keepSouvenir({ text: souvenirText({ text: content, eventDate: when }, input),
@@ -306,4 +305,6 @@ async function keepAsSouvenir(id, input = {}) {
   return { authority: 'agentx.core', created: note.created, entry: project(row), souvenirNoteId: note.id, souvenir };
 }
 
-module.exports = { normalize, record, list, timeline, review, keepAsSouvenir, project };
+const tierCounts = () => tiers.counts(Entry);
+
+module.exports = { normalize, record, list, tierCounts, timeline, review, keepAsSouvenir, project };

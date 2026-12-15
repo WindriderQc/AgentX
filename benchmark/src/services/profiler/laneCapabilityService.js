@@ -7,6 +7,7 @@
  * and runtime; nothing here starts a model or a measurement.
  */
 
+const { createHash } = require('node:crypto');
 const { buildLaneCapability } = require('./laneCapability');
 const { resolveScope } = require('../measurementCoverage/coverageScope');
 const { resolveArtifactIdentity } = require('./artifactIdentityService');
@@ -29,8 +30,9 @@ function defaults(deps = {}) {
     contextProfile: deps.contextProfile || contextProfiles.findContextProfile,
     performanceProfile: deps.performanceProfile || performanceProfiles.getActiveProfile,
     submit: deps.submit || ((request) => require('../../clients/coreHeavyQueue').submitHeavyWork(request)),
-    reserve: deps.reserve || ((id, body) => require('../../clients/coreHeavyQueue').reserveHeavyWork(id, body)),
-    queue: deps.queue || (() => require('../../clients/coreHeavyQueue').listHeavyWork()),
+    reserve: deps.reserve || ((id, { start, ...body }) =>
+      require('../../clients/coreHeavyQueue').placeHeavyWork(id, { ...body, when: 'at', at: start })),
+    queue: deps.queue || (hosts => require('../../clients/coreHeavyQueue').listHeavyWork(hosts)),
     now: deps.now || (() => new Date())
   };
 }
@@ -180,9 +182,11 @@ function checkWindow(notBefore, startBefore, now) {
 
 /** Lanes that would be measured, each resolved to its Profiler host. */
 async function campaignTargets({ all = false } = {}, deps = {}) {
-  const { lanes } = await listLaneCapabilities(deps);
+  // Read the queue once, after resolving the exact candidate endpoints.
+  const { lanes } = await listLaneCapabilities({ ...deps, queue: async () => null });
   const targets = lanes.filter(lane => lane.capability?.hostId && (all === true || lane.capability.remeasure?.needed === true))
-    .map(lane => ({ model: lane.capability.model, hostUrl: lane.capability.hostUrl, hostId: lane.capability.hostId, hostName: lane.hostName }));
+    .map(lane => ({ model: lane.capability.model, hostUrl: lane.capability.hostUrl, hostId: lane.capability.hostId,
+      hostName: lane.hostName, artifact: lane.capability.artifact }));
   return { targets, skipped: lanes.length - targets.length };
 }
 
@@ -193,58 +197,79 @@ async function campaignTargets({ all = false } = {}, deps = {}) {
 async function planLaneSlots(targets, { notBefore, startBefore }, deps = {}) {
   const d = defaults(deps);
   const now = d.now();
-  checkWindow(notBefore, startBefore, now);
-  const queue = await d.queue().catch(() => null);
-  const jobs = queue?.jobs || [];
-  const own = jobs.filter(job => targets.some(target => job.key === laneRequest(target, target.hostId,
-    new Date(notBefore), new Date(startBefore)).key)).map(job => job.id);
-  return { ...planNight(targets, { notBefore, startBefore, minutes: FULL_PROFILE_MINUTES, jobs, exceptIds: own, now: now.getTime() }),
-    queueRead: Boolean(queue) };
+  const { start, end } = checkWindow(notBefore, startBefore, now);
+  const hosts = d.hosts();
+  const requests = targets.map(target => laneRequest(target, target.hostId, start, end,
+    siblingEndpointsFor(hosts, target.hostUrl)));
+  const queue = await d.queue(requests.flatMap(request => request.hosts)).catch(() => null);
+  const queueRead = Array.isArray(queue?.jobs) && !queue.migrationRequired && queue.available !== false;
+  const jobs = queueRead ? queue.jobs : [];
+  const existing = [], pending = [];
+  for (const [index, target] of targets.entries()) {
+    const request = requests[index];
+    const prior = jobs.find(job => job.key === request.key);
+    const job = prior ? { id: prior.id, state: prior.state, revision: prior.revision } : null;
+    // A response may have been lost. Keep the recorded slot and start mode
+    // visible, and leave it in the occupied intervals for all other lanes.
+    if (prior && prior.state !== 'requested') {
+      existing.push({ ...target, key: request.key, job, start: prior.reservation?.start || null,
+        end: prior.reservation?.end || null, autoStart: prior.reservation?.autoStart === true });
+      continue;
+    }
+    const resourceIds = [...new Set(request.hosts.flatMap(host => queue?.placementResources?.[host] || []))].sort();
+    pending.push({ ...target, request, hosts: request.hosts, resourceIds, job });
+  }
+  const plan = planNight(pending, { notBefore, startBefore, minutes: FULL_PROFILE_MINUTES, jobs, now: now.getTime() });
+  return { ...plan, queueRead, fits: queueRead && plan.fits, existing };
 }
 
-/**
- * Record each lane's Full-profile request and, when it fits tonight, plan
- * its slot. With `autoStart` (the owner's explicit choice) Core launches it
- * at that time; otherwise the owner runs it from Automations → Calendar.
- */
-async function recordAndPlan(targets, { notBefore, startBefore, autoStart = false }, deps = {}) {
+// Authorization covers the immutable intent, installed artifact, endpoints,
+// physical aliases, window and times. Ignore presentation and unrelated jobs.
+function fingerprint(plan, all) {
+  const slots = plan.slots.map(slot => [slot.request, slot.artifact, slot.resourceIds, slot.job,
+    slot.start, slot.end, slot.fits, slot.blockedBy?.map(job => [job.id, job.state])]);
+  return createHash('sha256').update(JSON.stringify([all, plan.windowStart, plan.windowEnd, slots, plan.existing])).digest('hex');
+}
+
+/** Issue only the requests in the checked snapshot. Never calculate a second
+ * set of slots between confirmation and the first write. */
+async function recordAndPlan(plan, autoStart, deps) {
   const d = defaults(deps);
-  const now = d.now();
-  const { start, end } = checkWindow(notBefore, startBefore, now);
-  const plan = await planLaneSlots(targets, { notBefore, startBefore }, deps);
   const results = [];
   for (const slot of plan.slots) {
     const row = { model: slot.model, hostId: slot.hostId, hostName: slot.hostName, machine: slot.machine,
-      start: slot.start, end: slot.end, fits: slot.fits };
+      start: slot.start, end: slot.end, fits: slot.fits, key: slot.request.key };
+    if (slot.blockedBy?.length || !plan.queueRead) {
+      results.push({ ...row, error: plan.queueRead ? 'Waiting for native release' : 'Queue unavailable' });
+      continue;
+    }
     let job;
     try {
-      const request = laneRequest(slot, slot.hostId, start, end, siblingEndpointsFor(d.hosts(), slot.hostUrl));
-      row.key = request.key;
-      job = await d.submit(request);
+      job = await d.submit(slot.request);
       if (!job) throw new Error('Core returned no request');
-    } catch (error) {
-      results.push({ ...row, error: error instanceof LaneMeasureError ? error.message : 'not recorded' });
+    } catch {
+      results.push({ ...row, unconfirmed: true, error: 'Request unconfirmed. Check the queue before retrying.' });
       continue;
     }
     row.job = { id: job.id, state: job.state, revision: job.revision };
-    if (!['requested', 'reserved'].includes(job.state)) {
-      row.planned = false; row.note = `Already ${job.state}; left as it is.`;
+    if (job.state !== 'requested' || (slot.job && (slot.job.id !== job.id || slot.job.revision !== job.revision))) {
+      row.planned = false; row.unconfirmed = true; row.note = 'Request changed. Check the queue before planning again.';
     } else if (!slot.fits) {
-      row.planned = false; row.note = 'Does not fit before the window closes; plan it yourself in Automations → Calendar.';
-    } else if (job.state === 'reserved' && job.reservation?.start === slot.start && job.reservation?.autoStart === autoStart) {
-      row.planned = true; row.autoStart = autoStart;
+      row.planned = false; row.note = 'Does not fit before the window closes. Plan it in Automations → Calendar.';
     } else {
       try {
         const booked = await d.reserve(job.id, { expectedRevision: job.revision, start: slot.start, priority: 5, autoStart });
         row.job = { id: booked.id, state: booked.state, revision: booked.revision };
         row.planned = true; row.autoStart = autoStart;
       } catch (error) {
-        row.planned = false; row.note = `Recorded but not planned: ${coreMessage(error)}`;
+        row.planned = false;
+        row.note = error.status === 409 ? `Recorded but not planned: ${coreMessage(error)}` : 'Slot unconfirmed. Check the queue before retrying.';
+        row.unconfirmed = error.status !== 409;
       }
     }
     results.push(row);
   }
-  return { plan, results };
+  return results;
 }
 
 /**
@@ -264,18 +289,21 @@ async function requestLaneMeasurement({ model, hostUrl, notBefore, startBefore, 
   const hostId = hostIdFor(d.hosts(), host);
   if (!hostId) throw new LaneMeasureError('The lane host is not configured in the Profiler');
   const target = { model: name, hostUrl: host, hostId, hostName: lane.hostName || hostId };
-  const { results } = await recordAndPlan([target], { notBefore, startBefore, autoStart: autoStart === true }, deps);
-  const row = results[0];
-  if (row.error) throw Object.assign(new Error(row.error), { status: 502 });
+  const plan = await planLaneSlots([target], { notBefore, startBefore }, deps);
+  const prior = plan.existing[0];
+  const row = prior ? { ...prior, planned: prior.job.state === 'reserved', note: `Already ${prior.job.state}.` }
+    : (await recordAndPlan(plan, autoStart === true, deps))[0];
+  if (row.error) throw Object.assign(new Error(row.error), { statusCode: plan.queueRead && !row.unconfirmed ? 409 : 502 });
   const request = laneRequest(target, hostId, new Date(notBefore), new Date(startBefore), siblingEndpointsFor(d.hosts(), host));
   return { request, job: row.job, slot: row };
 }
 
 /** Preview of the night campaign: which lanes, when, and whether it fits. */
 async function previewLaneCampaign({ notBefore, startBefore, all = false } = {}, deps = {}) {
+  checkWindow(notBefore, startBefore, defaults(deps).now());
   const { targets, skipped } = await campaignTargets({ all }, deps);
   const plan = await planLaneSlots(targets, { notBefore, startBefore }, deps);
-  return { ...plan, skipped };
+  return { ...plan, skipped, planFingerprint: plan.queueRead ? fingerprint(plan, all === true) : null };
 }
 
 /**
@@ -283,13 +311,17 @@ async function previewLaneCampaign({ notBefore, startBefore, all = false } = {},
  * re-measurement proposal (or every lane with `all`). Each keeps its own
  * stable key, so pressing again returns Core's existing request.
  */
-async function requestLaneCampaign({ notBefore, startBefore, all = false, autoStart = false } = {}, deps = {}) {
+async function requestLaneCampaign({ notBefore, startBefore, all = false, autoStart = false, planFingerprint } = {}, deps = {}) {
   const d = defaults(deps);
-  checkWindow(notBefore, startBefore, d.now());
-  const { targets, skipped } = await campaignTargets({ all }, deps);
-  const { plan, results } = await recordAndPlan(targets, { notBefore, startBefore, autoStart: autoStart === true }, deps);
+  const plan = await previewLaneCampaign({ notBefore, startBefore, all }, deps);
+  if (!plan.queueRead || plan.planFingerprint !== planFingerprint) {
+    throw Object.assign(new Error(plan.queueRead ? 'Review the updated campaign before confirming.' : 'Queue unavailable. Refresh the preview.'),
+      { code: 'LANE_CAMPAIGN_PLAN_CHANGED', statusCode: 409, plan });
+  }
+  const { skipped, existing } = plan;
+  const results = await recordAndPlan(plan, autoStart === true, deps);
   return { requested: results.filter(row => !row.error).length, planned: results.filter(row => row.planned).length,
-    autoStart: autoStart === true, skipped, fits: plan.fits, machines: plan.machines, results, at: d.now().toISOString() };
+    autoStart: autoStart === true, skipped, existing, fits: plan.fits, machines: plan.machines, results, at: d.now().toISOString() };
 }
 
 module.exports = { siblingEndpointsFor, capabilityFor, listLaneCapabilities, requestLaneMeasurement, requestLaneCampaign, previewLaneCampaign, LaneMeasureError };

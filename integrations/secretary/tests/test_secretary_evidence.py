@@ -144,9 +144,11 @@ class EvidenceTests(unittest.TestCase):
         html = f"<p>Preview{padding}</p><p>Please   confirm\u00a0by Friday</p>" + "<div> </div>" * 200 + "<p>Account 42</p>"
         payload = {"message": {"id": "message2", "threadId": "thread02", "payload": {
             "mimeType": "text/html", "body": {"data": base64.urlsafe_b64encode(html.encode()).decode()},
-            "headers": [{"name": "Subject", "value": "Newsletter"}]}}}
+            "headers": [{"name": "Subject", "value": "Newsletter"}, {"name": "Date", "value": "Mon, 1 Jun 2026 10:00:00 +0000"}]}}}
         page = module.Archive(self.root, lambda _: payload).read_source({"kind": "message", "id": "message2"})
         self.assertFalse(page["bodyTruncated"])
+        self.assertEqual(page["date"], page["headers"]["date"])
+        self.assertEqual(page["dateSource"], "RFC 5322 Date header (email origination date)")
         self.assertEqual(page["body"], "Preview\nPlease confirm by Friday\n\nAccount 42")
 
     def test_invoice_pages_fill_unknown_fields_and_keep_conflicting_readings_visible(self):

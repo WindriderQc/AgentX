@@ -1,18 +1,16 @@
 <main class="model-evidence-shell" aria-labelledby="benchmark-page-title">
-  <h1 id="benchmark-page-title" class="r-sr-only">Compare models</h1>
-
-  <section class="evaluation-hero">
-    <div class="evaluation-hero-copy">
-      <div class="evaluation-eyebrow">Agent X Evaluation</div>
-      <h2>Find the best model for the job.</h2>
-      <p>Compare quality, speed and reliability with a guided run. Open the full laboratory only when you need judge policy, prompt depth or execution controls.</p>
+  <header class="ax-head evaluation-head">
+    <h1 id="benchmark-page-title" class="ax-head__title"><i class="fas fa-scale-balanced" aria-hidden="true"></i> Find the best model for the job.</h1>
+    <div class="ax-head__meta">
+      <p class="ax-head__eyebrow">Agent X Evaluation</p>
+      <p class="ax-head__sub">Compare quality, speed and reliability with a guided run. Open the full laboratory only when you need judge policy, prompt depth or execution controls.</p>
     </div>
     <div id="evaluation-readiness" class="evaluation-readiness is-loading" role="status" aria-live="polite">
       <span class="evaluation-readiness-icon" aria-hidden="true"><i class="fas fa-circle-notch fa-spin"></i></span>
       <span><strong id="evaluation-readiness-label">Checking evaluation…</strong><small id="evaluation-readiness-detail">Confirming models, host profile and history</small></span>
       <button id="evaluation-refresh" class="evaluation-icon-button" type="button" aria-label="Refresh evaluation status" title="Refresh status"><i class="fas fa-rotate-right" aria-hidden="true"></i></button>
     </div>
-  </section>
+  </header>
 
   <section class="evaluation-actions" aria-label="Evaluation actions">
     <a id="evaluation-primary-action" class="evaluation-action-card is-primary" href="#benchmark-cockpit">

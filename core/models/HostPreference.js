@@ -34,7 +34,9 @@ const PinnedModelEntrySchema = new mongoose.Schema({
     type: Number,
     min: 1,
     max: 256
-  }
+  },
+  // Speculative draft length for this model on this host. Zero disables drafting.
+  draftNumPredict: { type: Number, min: 0, max: 32, validate: Number.isSafeInteger }
 }, { _id: false });
 
 const BenchmarkResidentSnapshotSchema = new mongoose.Schema({

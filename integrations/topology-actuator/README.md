@@ -1,9 +1,8 @@
 # Runtime topology actuator
 
 A small privileged program on a GPU host that applies the runtime units of one
-declared topology mode (#360, phase 3). Core never gets a shell on the host: it
-reaches the actuator through an SSH key whose `authorized_keys` entry forces
-this program, and the program accepts four commands only.
+declared topology mode. Core reaches the actuator through an SSH key whose
+`authorized_keys` entry forces this program. It accepts four remote commands.
 
 | Command | Effect |
 |---|---|
@@ -13,7 +12,7 @@ this program, and the program accepts four commands only.
 | `rollback --request-id ID [--reason R]` | Back to the last confirmed mode, with the same stop, wait and start sequence. |
 
 Mode names come from the configuration file. Request ids match
-`[A-Za-z0-9][A-Za-z0-9._:-]{0,119}`; reasons are lowercase words with `_`.
+`[A-Za-z0-9][A-Za-z0-9._:-]{0,119}`. Reasons match `[a-z][a-z0-9_]{0,39}`.
 Anything else is refused with exit code 2, and the refused text is never
 echoed back.
 
