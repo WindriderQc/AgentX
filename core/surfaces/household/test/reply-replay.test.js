@@ -215,8 +215,16 @@ test('an explicit rejection is preserved when no retained turn exists', async ()
 test('invalid, failed or unrelated 202 receipts cannot display a reply', async () => {
   const { options, calls } = lostResponse(() => assert.fail('Unexpected history lookup'));
   const reply = { text: 'Unrelated answer' };
-  for (const saved of [undefined, { reply, turnId: 'different' }, { reply, sessionId: 'different' }, { reply, outcome: 'failed' }]) {
+  for (const saved of [undefined, { reply, turnId: 'different' }, { reply, sessionId: 'different' }, { reply, outcome: 'failed' }, { reply, interrupted: true }]) {
     assert.equal(await replay.savedReply({ ...options, saved }), null);
   }
   assert.deepEqual(calls, []);
+});
+
+test('an older reply receipt cannot pass off a matching interrupted history row as a completed answer', async () => {
+  const { options, events, calls } = lostResponse(turn => ({ turns: [{ ...turn, interrupted: true }] }));
+  const saved = { reply: { text: 'Partial text' }, traceId: 'trace' };
+  assert.equal(await replay.savedReply({ ...options, saved }), null);
+  assert.deepEqual(calls, ['/sessions/personal-session/history']);
+  assert.deepEqual(events, []);
 });
