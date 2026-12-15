@@ -55,9 +55,22 @@ function speaksMeasurement(text, weather) {
   return false;
 }
 
+// A prepared bulletin is optional context for the principal. Keep qualitative
+// answers unless they disclaim the available reading or give a conflicting unit.
+function needsPreparedRepair(text) {
+  const words = speechText(text).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[’']/g, ' ').replace(/\s+/g, ' ').trim();
+  return !words || /°|\b(?:degres?|degrees?|celsius|fahrenheit|km|kilometres?|kilometers?)\b/.test(words)
+    || /\b(?:indisponibles?|inaccessibles?|impossible|pas acces|je (?:ne |n )?(?:peux pas|sais pas|ai pas))\b/.test(words)
+    || /\b(?:unavailable|unable|cannot|can t|don t (?:know|have)|no access|not available)\b/.test(words);
+}
+
 function projectionFor(weather, language) {
   if (!weather) return null;
-  return text => speaksMeasurement(text, weather) ? text : observationSpeech(weather, language);
+  return text => {
+    if (speaksMeasurement(text, weather) || (weather.prepared && !needsPreparedRepair(text))) return text;
+    return observationSpeech(weather, language);
+  };
 }
 
 function busyReply(prepared, coveredWeather, language) {
