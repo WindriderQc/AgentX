@@ -324,6 +324,7 @@ tests mark the conversation step outside the test. The signal history plots
 observed microphone levels, while detailed receipts expand on demand. Playback
 scheduling, completion and interruption remain distinct. TTS example text follows
 the selected test language, including natural speech and number presets. The
+French number preset includes a negative temperature and wind speed. The
 English shortcut selects English for that test without saving a conversation
 preference. Custom text is a separate in-memory draft per language while the
 workshop is open. Selecting a preset replaces only that language’s draft; no
@@ -624,6 +625,21 @@ The shared speech cleanup removes display markup while preserving prose and
 emergency phone numbers; stored text stays unchanged. This contract needs
 resource-line qualification: removing links or table-shaped lines can omit
 information needed in the spoken reply.
+
+### French numbers and measurements
+
+Core prepares the same French wording for file synthesis, streaming and
+browser speech. It reads a signed value such as \`−12,5 °C\` as « moins douze
+virgule cinq degrés Celsius ». Either decimal separator works. Each fractional
+digit is spoken, so \`0.05 mm\` keeps the zero after the decimal point. Common
+symbols for distance, speed, mass, time, volume, temperature, pressure,
+electricity and percentages expand with French agreement.
+
+This conversion covers up to six whole-number digits and preserves identifiers
+with leading zeros. A lone \`- 5 kg\` is a negative measurement. In a Markdown
+list the dash followed by a space is a bullet, so write \`- -5 kg\` or use the
+mathematical minus sign \`−\` for a negative item. The written answer retains
+its original notation.
 
 ### Family waiting reactions
 

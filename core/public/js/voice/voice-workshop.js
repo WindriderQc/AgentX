@@ -7,7 +7,7 @@
   const examples = {
     initial: { fr:'Bonjour ! Prenons le temps de vérifier les mots, les nombres et les pauses.', en:'Hello! Let’s take the time to check the words, the numbers, and the pauses.' },
     natural: { fr:'Salut ! On prend le temps de se parler. Comment se passe ta journée ?', en:'Hi! Let’s take some time to chat. How is your day going?' },
-    numbers: { fr:'Un, deux, un, deux. Sept, dix-sept et soixante-dix. Rendez-vous le 7 septembre, à 14 h 30.', en:'One, two, one, two. Seven, seventeen, and seventy. Let’s meet on September 7 at 2:30 p.m.' },
+    numbers: { fr:'Un, deux, un, deux. Sept, dix-sept et soixante-dix. Rendez-vous le 7 septembre, à 14 h 30. Il fait −12,5 °C. Le vent souffle à 32 km/h.', en:'One, two, one, two. Seven, seventeen, and seventy. Let’s meet on September 7 at 2:30 p.m.' },
     english: { fr:'Bonjour ! Vérifions le rythme, les nombres et les pauses. Sept, dix-sept, soixante-dix.', en:'Hello! Let’s check the rhythm, the numbers, and the pauses. Seven, seventeen, seventy.' },
   };
   const number = (x, suffix = '') => Number.isFinite(x) ? Math.round(x).toLocaleString('fr-CA') + suffix : 'Non mesuré';

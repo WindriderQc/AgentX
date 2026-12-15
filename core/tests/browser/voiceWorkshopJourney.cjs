@@ -221,6 +221,7 @@ assert.equal(await page.evaluate(() => window.playbackEvents.filter(e => e === '
 await page.locator('[data-field="testVoice"]').selectOption('voxcpm|gazz');await page.locator('[data-preset="numbers"]').click();assert.equal(await page.locator('[data-field="testVoice"]').inputValue(),'voxcpm|gazz','a text preset preserves the selected voice within its language');
 const frenchNumbers = await speechText.inputValue();
 assert.match(frenchNumbers, /^Un, deux/);
+assert.ok(frenchNumbers.includes('−12,5 °C') && frenchNumbers.includes('32 km/h'));
 await testLanguage.selectOption('en');
 assert.match(await speechText.inputValue(), /^One, two/);
 assert.equal(await speechText.getAttribute('lang'), 'en');
