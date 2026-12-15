@@ -110,7 +110,7 @@ async function getGroupedByCategory() {
   const models = await getModel().find({ isActive: true }).lean();
 
   // Build dynamically from schema enum so new categories are never silently dropped
-  const categoryEnum = getModel().schema.path('categories').caster.enumValues || [];
+  const categoryEnum = getModel().schema.path('categories').getEmbeddedSchemaType().enumValues || [];
   const grouped = Object.fromEntries(categoryEnum.map(c => [c, []]));
 
   models.forEach(model => {

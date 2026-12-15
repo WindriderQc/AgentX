@@ -40,7 +40,8 @@ async function run(serviceDir, args = process.argv.slice(2)) {
   const log = fs.createWriteStream(path.join(outputDir, 'run.log'));
   const workerMode = args.some(arg => /^--(?:runInBand|maxWorkers)(?:=|$)/.test(arg) || /^-w(?:\d+)?$/.test(arg));
   console.log(`[test-run ${id}] log: ${path.join(outputDir, 'run.log')}`);
-  const child = spawn(process.execPath, ['--max-old-space-size=4096', '--require', path.join(__dirname, 'ownerWatchdog.js'), jestBin,
+  // MongoDB driver 7 imports Node's os module dynamically during the client handshake in Jest's VM.
+  const child = spawn(process.execPath, ['--experimental-vm-modules', '--max-old-space-size=4096', '--require', path.join(__dirname, 'ownerWatchdog.js'), jestBin,
     ...(!workerMode ? ['--maxWorkers=2'] : []), ...args], {
     cwd: serviceDir, env, windowsHide: true, detached: process.platform !== 'win32', stdio: ['inherit', 'pipe', 'pipe']
   });

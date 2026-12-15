@@ -167,8 +167,9 @@ async function ingestDocument(filePath, {
 async function backfillFlow() {
   const missing = { flowCents: null };
   const liability = await FinanceTransaction.updateMany({ ...missing, accountCode: { $regex: LIABILITY_CODE } },
-    [{ $set: { flowCents: { $multiply: ['$amountCents', -1] } } }]);
-  const cash = await FinanceTransaction.updateMany(missing, [{ $set: { flowCents: '$amountCents' } }]);
+    [{ $set: { flowCents: { $multiply: ['$amountCents', -1] } } }], { updatePipeline: true });
+  const cash = await FinanceTransaction.updateMany(missing,
+    [{ $set: { flowCents: '$amountCents' } }], { updatePipeline: true });
   return { updated: liability.modifiedCount + cash.modifiedCount };
 }
 

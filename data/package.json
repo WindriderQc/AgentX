@@ -20,7 +20,7 @@
     "csvtojson": "^2.0.14",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
-    "mongodb": "^6.5.0",
+    "mongodb": "~7.9.1",
     "mqtt": "^5.16.0",
     "pidusage": "^4.0.1",
     "winston": "^3.17.0",
@@ -29,7 +29,7 @@
   "devDependencies": {
     "jest": "^30.5.2",
     "supertest": "^7.1.4",
-    "mongodb-memory-server": "^10.2.1"
+    "mongodb-memory-server": "^12.0.0"
   },
   "engines": {
     "node": ">=24"

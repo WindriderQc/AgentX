@@ -97,7 +97,8 @@ test('JudgeGroundTruth rejects every Mongoose identity rewrite surface', async (
         .rejects.toMatchObject(IMMUTABLE);
     await expect(JudgeGroundTruth.updateOne(
         { _id: row._id },
-        [{ $set: { judge_identity_fingerprint: JUDGE_B } }]
+        [{ $set: { judge_identity_fingerprint: JUDGE_B } }],
+        { updatePipeline: true }
     )).rejects.toMatchObject(IMMUTABLE);
     await expect(JudgeGroundTruth.updateOne(
         { _id: row._id },
@@ -155,7 +156,7 @@ test('qualified JudgeGroundTruth rows are append-only while diagnostic validatio
         .rejects.toMatchObject(QUALIFIED_IMMUTABLE);
     await expect(JudgeGroundTruth.findOneAndDelete({ _id: row._id }))
         .rejects.toMatchObject(QUALIFIED_IMMUTABLE);
-    await expect(JudgeGroundTruth.findOneAndRemove({ _id: row._id }))
+    await expect(JudgeGroundTruth.findByIdAndDelete(row._id))
         .rejects.toMatchObject(QUALIFIED_IMMUTABLE);
     await expect((await JudgeGroundTruth.findById(row._id)).deleteOne())
         .rejects.toMatchObject(QUALIFIED_IMMUTABLE);
@@ -408,7 +409,8 @@ test('CalibrationBaseline rejects every Mongoose identity rewrite surface and un
         .rejects.toMatchObject(IMMUTABLE);
     await expect(CalibrationBaseline.updateOne(
         { _id: row._id },
-        [{ $set: { judge_identity_fingerprint: JUDGE_B } }]
+        [{ $set: { judge_identity_fingerprint: JUDGE_B } }],
+        { updatePipeline: true }
     )).rejects.toMatchObject(IMMUTABLE);
     await expect(CalibrationBaseline.updateOne(
         { _id: row._id },
@@ -494,7 +496,8 @@ test('CalibrationBaseline rejects caller-supplied ratification state on every or
         .rejects.toBeDefined();
     await expect(CalibrationBaseline.updateOne(
         { _id: row._id },
-        [{ $set: { active: true, identity_active_slot: JUDGE_A } }]
+        [{ $set: { active: true, identity_active_slot: JUDGE_A } }],
+        { updatePipeline: true }
     )).rejects.toBeDefined();
     await expect(CalibrationBaseline.updateOne(
         { _id: row._id },
@@ -888,7 +891,7 @@ test('all model deletion surfaces preserve active and inactive baselines byte-fo
         .rejects.toMatchObject(STATE_IMMUTABLE);
     await expect(CalibrationBaseline.findOneAndDelete({ _id: active._id }))
         .rejects.toMatchObject(STATE_IMMUTABLE);
-    await expect(CalibrationBaseline.findOneAndRemove({ _id: inactive._id }))
+    await expect(CalibrationBaseline.findByIdAndDelete(inactive._id))
         .rejects.toMatchObject(STATE_IMMUTABLE);
     await expect((await CalibrationBaseline.findById(active._id)).deleteOne())
         .rejects.toMatchObject(STATE_IMMUTABLE);
