@@ -7,24 +7,25 @@
   <title>AgentX · Image Lab</title>
   <link rel="icon" href="/images/labo/favicon.svg">
   <link rel="stylesheet" href="/images/labo/comparisons.css">
+  <script defer src="/images/labo/blind-review.js"></script>
   <script defer src="/images/labo/comparisons.js"></script>
 </head>
 <body>
-  <header>
+  <noscript>Enable JavaScript to compare images. / Activez JavaScript pour comparer les images.</noscript>
+  <header id="lab-header" hidden>
     <nav>
       <strong><img width="32" height="32" src="/images/labo/favicon.svg" alt="">AgentX</strong>
       <a href="/images" data-fr="← Retour à l’atelier">← Back to workshop</a>
     </nav>
   </header>
-  <main>
+  <main id="lab-browser" hidden>
     <div class="intro">
       <div>
-        <h1 data-fr="Laboratoire d’images">Image Lab</h1>
+        <h1 tabindex="-1" data-fr="Laboratoire d’images">Image Lab</h1>
         <p data-fr="Comparez les résultats archivés en lecture seule.">Compare archived results in this read-only view.</p>
       </div>
       <button type="button" id="reload" disabled data-fr="Actualiser">Refresh</button>
     </div>
-    <noscript>Enable JavaScript to compare images. / Activez JavaScript pour comparer les images.</noscript>
     <div class="summary">
       <p id="summary" role="status" data-fr="Lecture des archives…">Reading archive…</p>
       <p id="snapshot"></p>
@@ -43,6 +44,10 @@
         <p id="scope"></p>
         <div id="evidence"></div>
       </details>
+      <div class="review-launch">
+        <button type="button" id="blind-start" aria-describedby="blind-help" data-fr="Comparer à l’aveugle" disabled>Blind review</button>
+        <p id="blind-help"></p>
+      </div>
       <div id="pair"></div>
     </section>
     <section>
@@ -54,6 +59,43 @@
       <strong data-fr="Occupation relevée par Core">Occupancy reported by Core</strong>
       <p id="occupancy"></p>
     </footer>
+  </main>
+  <main id="blind-review" aria-labelledby="blind-title" hidden>
+    <div class="intro">
+      <h1 id="blind-title" tabindex="-1" data-fr="Comparaison à l’aveugle">Blind review</h1>
+      <button type="button" id="blind-close" data-fr="Retour au laboratoire">Back to Lab</button>
+    </div>
+    <p id="blind-status" role="status"></p>
+    <div id="blind-content" hidden>
+      <div class="review-toolbar">
+        <label for="blind-zoom" data-fr="Affichage">View</label>
+        <select id="blind-zoom">
+          <option value="0" data-fr="Ajuster">Fit</option>
+          <option value="1">100%</option>
+          <option value="2">200%</option>
+        </select>
+        <p id="pan-help" data-fr="En zoomant, faites défiler une image pour déplacer les deux.">When zoomed in, scroll either image to move both.</p>
+      </div>
+      <div id="blind-pair"></div>
+      <section id="blind-decision" aria-labelledby="decision-title">
+        <h2 id="decision-title" data-fr="Votre choix">Your choice</h2>
+        <p id="vote-help" data-fr="Décrivez un détail visible dans chaque image avant de voter. Votre vote révèle les résultats et fige les notes.">Describe a visible detail in each image before voting. Your vote reveals the results and locks your notes.</p>
+        <div class="votes" role="group" aria-labelledby="decision-title" aria-describedby="vote-help">
+          <button type="button" data-vote="A" disabled data-fr="Choisir A">Choose A</button>
+          <button type="button" data-vote="B" disabled data-fr="Choisir B">Choose B</button>
+          <button type="button" data-vote="tie" disabled data-fr="Égalité">Tie</button>
+          <button type="button" data-vote="reject-both" disabled data-fr="Rejeter les deux">Reject both</button>
+        </div>
+      </section>
+      <section id="blind-result" hidden>
+        <h2 id="blind-verdict" tabindex="-1"></h2>
+        <div id="blind-identities"></div>
+        <div class="review-launch">
+          <button type="button" id="blind-export" data-fr="Télécharger le vote JSON">Download JSON vote</button>
+          <p data-fr="Le fichier privé contient vos notes, les chemins des originaux et leurs empreintes. Le retour au laboratoire efface le vote de la page.">The private file contains your notes, original paths and hashes. Returning to the Lab clears the vote from this page.</p>
+        </div>
+      </section>
+    </div>
   </main>
   <template id="candidate">
     <article>

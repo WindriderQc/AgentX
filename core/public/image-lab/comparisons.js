@@ -87,6 +87,18 @@
     image.src = preview || original;
   }
 
+  const review = globalThis.ImageLabBlindReview?.mount({ file, label, name, node, join });
+  if (!review) $('blind-help').textContent = label('Blind review unavailable.', 'Comparaison à l’aveugle indisponible.');
+
+  function initialPair(group, count, available = count) {
+    const selection = [0, 1].slice(0, available).map(index => {
+      const saved = group.defaultPair?.[index];
+      return Number.isInteger(saved) && saved >= 0 && saved < count ? saved : index;
+    });
+    if (selection.length === 2 && selection[0] === selection[1]) selection[1] = selection[0] === 0 ? 1 : 0;
+    return selection;
+  }
+
   function showPair(group) {
     const items = group.items.filter(record);
     const count = items.length;
@@ -94,21 +106,20 @@
     const pair = $('pair');
     pair.replaceChildren();
     if (!count) {
+      review?.reset();
       pair.append(node('p', label('No results in this group.', 'Aucun résultat dans ce groupe.')));
       return;
     }
-    const selection = [0, 1].slice(0, Math.min(items.length, 2)).map(index => {
-      const saved = group.defaultPair?.[index];
-      return Number.isInteger(saved) && saved >= 0 && saved < count ? saved : index;
-    });
-    if (selection[0] === selection[1]) selection[1] = selection[0] === 0 ? 1 : 0;
-
-    const render = () => selection.forEach((current, side) => {
-      const article = pair.children[side];
-      if (article.dataset.index === String(current)) return;
-      article.dataset.index = article.querySelector('select').value = String(current);
-      showItem(article, items[current], current === count);
-    });
+    const selection = initialPair(group, count, items.length);
+    const render = () => {
+      review?.select(group.id, selection.map(index => index < count ? items[index] : null));
+      selection.forEach((current, side) => {
+        const article = pair.children[side];
+        if (article.dataset.index === String(current)) return;
+        article.dataset.index = article.querySelector('select').value = String(current);
+        showItem(article, items[current], current === count);
+      });
+    };
     selection.forEach((_, side) => {
       const article = $('candidate').content.firstElementChild.cloneNode(true);
       article.querySelector('.letter').textContent = side === 0 ? 'A' : 'B';
@@ -215,12 +226,61 @@
   }
 
   async function refresh() {
+    review?.reset();
     $('reload').disabled = true;
     $('catalogues').replaceChildren();
     await Promise.all([readGroups(), readCatalogue('scenes', label('Scenes', 'Scènes')),
       readCatalogue('edit', label('Edits', 'Retouches')), readCatalogue('finish16', label('Finishing', 'Finition'))]);
     $('reload').disabled = false;
   }
+  // Blind deep links never build labelled cards or load previews or recipe lists
+  // before the reviewer exits, even if the archive or a pair is unavailable.
+  let direct = location.hash === '#blind' || location.hash.startsWith('#blind=');
+  async function openBlindLink() {
+    $('blind-status').textContent = label('Reading archive…', 'Lecture des archives…');
+    $('blind-review').hidden = false;
+    if (!review) {
+      $('blind-status').textContent = $('blind-help').textContent;
+      return;
+    }
+    try {
+      const data = await read('lab');
+      if (!direct) return;
+      const groups = data.groups.filter(group => record(group) && Array.isArray(group.items));
+      const ordinal = /^#blind=([1-9][0-9]*)$/.exec(location.hash);
+      const group = location.hash === '#blind' ? groups.find(g => g.items.filter(record).length >= 2)
+        : ordinal && groups[Number(ordinal[1]) - 1];
+      if (!group) {
+        $('blind-status').textContent = label('Comparison unavailable. Return to the Lab to choose a pair.',
+          'Comparaison indisponible. Revenez au laboratoire pour choisir une paire.');
+        return;
+      }
+      $('comparisons').dataset.group = text(group.id);
+      const items = group.items.filter(record);
+      review.select(group.id, initialPair(group, items.length).map(index => items[index]));
+      if ($('blind-start').disabled) $('blind-status').textContent = $('blind-help').textContent;
+      else await review.begin();
+    } catch {
+      if (direct) $('blind-status').textContent = label('Could not read the comparison. Check the archive or refresh.',
+        'Impossible de lire la comparaison. Vérifiez les archives ou actualisez.');
+    }
+  }
+
+  function browse() {
+    $('lab-header').hidden = $('lab-browser').hidden = false;
+    $('blind-review').hidden = true;
+    refresh();
+  }
+  $('blind-close').onclick = () => {
+    review?.close();
+    if (direct) {
+      direct = false;
+      history.replaceState(null, '', location.pathname + location.search);
+      browse();
+      $('lab-browser').querySelector('h1').focus();
+    } else $('blind-start').focus();
+  };
   $('reload').onclick = refresh;
-  refresh();
+  if (direct) openBlindLink();
+  else browse();
 })();
