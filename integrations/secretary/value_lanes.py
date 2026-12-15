@@ -93,21 +93,32 @@ def classify(tid, message, labels, *, contact, invoices, owner, wrote_to, domain
     return "person", "direct"
 
 
-def label(archive, important_domains=()):
-    root = archive.root
-    rows = list(messages(archive))
+def classification(root, rows, important_domains=(), *, existing=None):
+    """Classify one snapshot in memory. Keep decisions from an earlier private domain list."""
+    prior = existing or {}
     owner, wrote_to = correspondents(rows)
     contact, invoices = threads_of(root, "contact"), threads_of(root, "invoices")
     domains = tuple(PUBLIC_DOMAINS) + tuple(d.lower().lstrip("@.") for d in important_domains)
     result, counts = {}, {lane: Counter() for lane in LANES}
     for tid, message, labels in rows:
-        lane, reason = classify(tid, message, labels, contact=contact, invoices=invoices,
-                                owner=owner, wrote_to=wrote_to, domains=domains)
+        saved = prior.get(message["id"])
+        if saved is not None:
+            if saved.get("threadId") != tid or saved.get("lane") not in LANES:
+                raise ValueError("Saved classification does not match the archived message")
+            lane, reason = saved["lane"], saved["reason"]
+        else:
+            lane, reason = classify(tid, message, labels, contact=contact, invoices=invoices,
+                                    owner=owner, wrote_to=wrote_to, domains=domains)
         result[message["id"]] = {"threadId": tid, "lane": lane, "reason": reason}
         counts[lane][reason] += 1
     report = {"schema": "agentx.secretary-value-lanes/v1", "at": now(), "messages": result,
               "counts": {lane: dict(sorted(c.items())) for lane, c in counts.items()}}
-    save(root / LANES_NAME, report)
+    return report
+
+
+def label(archive, important_domains=()):
+    report = classification(archive.root, list(messages(archive)), important_domains)
+    save(archive.root / LANES_NAME, report)
     return report
 
 
