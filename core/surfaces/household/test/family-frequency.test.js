@@ -19,6 +19,9 @@ test('frequency labels describe intervals and their winter variant', () => {
   assert.equal(kidLabel({ cadence: 'interval', intervalDays: 7, currentIntervalDays: 14 }), 'every 14 days');
   assert.equal(kidLabel({ cadence: 'daily' }), 'every day');
   assert.equal(kidLabel({ cadence: 'once' }), 'once');
+  // The Kids Room reads the same rhythm in French.
+  assert.equal(kidLabel({ cadence: 'interval', intervalDays: 7, currentIntervalDays: 14 }, 'fr'), 'tous les 14 jours');
+  assert.deepEqual(['daily', 'weekly', 'once'].map(cadence => kidLabel({ cadence }, 'fr')), ['chaque jour', 'chaque semaine', 'une fois']);
 });
 
 test('the frequency select offers every N days and its fields stay bounded', () => {

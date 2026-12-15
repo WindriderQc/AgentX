@@ -17,9 +17,7 @@ const { requireExactConfirmation } = require('../../src/helpers/exactConfirmatio
 const BenchmarkResult = require('../../models/BenchmarkResult');
 const BenchmarkBatch = require('../../models/BenchmarkBatch');
 
-function parseBool(value) {
-    return ['1', 'true', 'yes', 'on'].includes(String(value || '').toLowerCase());
-}
+const { generalistLeaderboardOptions, visibleTargets } = require('./leaderboardOptions');
 
 /**
  * GET /api/benchmark/summary
@@ -48,16 +46,13 @@ router.get('/dashboard', async (req, res) => {
     try {
         const { sort, modelCategory, promptCategory, tag } = req.query;
         const sortBy = sort || 'latency';
-        const includeUnavailableModels = parseBool(req.query.includeUnavailableModels);
-        const includeCloud = String(req.query.includeCloud ?? 'true').toLowerCase() !== 'false';
 
         const dashboard = await benchmarkService.getDashboard({
             sortBy,
             modelCategory,
             promptCategory,
             tag,
-            includeUnavailableModels,
-            includeCloud
+            ...visibleTargets(req.query)
         });
 
         res.json({
@@ -206,34 +201,7 @@ router.get('/judge-leaderboard', async (req, res) => {
  */
 router.get('/generalist-leaderboard', async (req, res) => {
     try {
-        // ?axis=composite|quality|deterministic|subjective. Defaults to
-        // composite (latency-aware headline). axis=quality preserves the
-        // pre-2026-05 behavior (judge quality only, no latency component).
-        const axisRaw = String(req.query.axis || 'composite').toLowerCase();
-        const axis = ['composite', 'quality', 'deterministic', 'subjective'].includes(axisRaw) ? axisRaw : 'composite';
-        // ?hostScope=primary limits rankings to the primary configured
-        // Ollama host. ?hostScope=current includes every configured host.
-        // ?hostScope=all preserves the historical archive view.
-        const hostScopeRaw = String(req.query.hostScope || 'all').toLowerCase();
-        const hostScope = hostScopeRaw === 'primary' ? 'primary'
-            : hostScopeRaw === 'current' ? 'current'
-            : 'all';
-        // ?challengeScope=advanced limits rankings to L4-L5 hard prompts.
-        // ?challengeScope=foundation limits rankings to L1-L3 prompts and
-        // disables the hard-level penalty for that intentional cohort view.
-        const challengeScopeRaw = String(req.query.challengeScope || 'all').toLowerCase();
-        const challengeScope = ['advanced', 'foundation'].includes(challengeScopeRaw)
-            ? challengeScopeRaw
-            : 'all';
-        const includeUnavailableModels = parseBool(req.query.includeUnavailableModels);
-        const includeCloud = String(req.query.includeCloud ?? 'true').toLowerCase() !== 'false';
-        const data = await benchmarkService.getGeneralistLeaderboard({
-            axis,
-            hostScope,
-            challengeScope,
-            includeUnavailableModels,
-            includeCloud, residency: ['cpu', 'gpu'].includes(String(req.query.residency)) ? String(req.query.residency) : null
-        });
+        const data = await benchmarkService.getGeneralistLeaderboard(generalistLeaderboardOptions(req.query));
 
         res.json({
             status: 'success',

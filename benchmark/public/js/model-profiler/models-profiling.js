@@ -51,7 +51,7 @@ export function _showFeedback(container, modelName, html) {
 const STEPS_BY_DEPTH = {
   quick:    ['Warmup', 'Throughput', 'Spill detection', 'Thinking behavior', 'Save'],
   standard: ['Warmup', 'Throughput', 'Spill detection', 'Thinking behavior', 'Context probe', 'Save'],
-  full:     ['Warmup', 'Throughput', 'Spill detection', 'Thinking behavior', 'Context probe', 'Throughput curve', 'Generation stability', 'Prefill / decode matrix', 'Long-context quality', 'Agent workload', 'Concurrency', 'Load timing', 'Save'],
+  full:     ['Warmup', 'Throughput', 'Spill detection', 'Thinking behavior', 'Context probe', 'Throughput curve', 'Generation stability', 'Prefill / decode matrix', 'Long-context quality', 'Agent workload', 'Concurrency', 'Voice responsiveness', 'Load timing', 'Save'],
 };
 
 // Nominal wall-clock estimate per depth (seconds) — matches UI hint text
@@ -209,6 +209,23 @@ function _heroStat(tokPerSec, baseline) {
   </div>`;
 }
 
+function _renderContextChart(steps) {
+  if (!steps.length) return '';
+  const points = steps.map(step => {
+    // Older saved profiles mark only the short request inside samples.
+    const placement = step.placementOnly || step.samples?.some(sample => sample?.placementOnly);
+    const speed = placement ? null : step.tokPerSec;
+    const label = speed == null ? 'Throughput unavailable' : `${Number(speed).toFixed(1)} tok/s`;
+    return { ctx: Number(step.numCtx) || 0, speed, label: placement ? 'Placement check only' : label };
+  });
+  const max = Math.max(1, ...points.map(point => point.speed || 0));
+  const bars = points.map(({ ctx, speed, label }) => `<div class="mp-prof-ctx-bar-wrap" title="${ctx} ctx → ${label}">
+    <div class="mp-prof-ctx-bar" style="height:${Math.round(((speed || 0) / max) * 100)}%"></div>
+    <div class="mp-prof-ctx-label">${ctx >= 1024 ? Math.round(ctx / 1024) + 'k' : ctx}</div>
+  </div>`);
+  return `<div class="mp-prof-ctx-chart">${bars.join('')}</div>`;
+}
+
 function _renderSpillBadge(profile) {
   if (!profile?.spill) return '';
   if (profile.spill.verified !== true) {
@@ -280,6 +297,9 @@ function _renderAgentWorkloadEvidence(workload) {
   const s = workload.summary;
   const session = workload.session || {};
   const turns = (session.turns || []).filter(row => row.status === 'pass');
+  const audited = workload.version >= 3;
+  const sourceChecks = turns.filter(row => typeof row.sourceCorrect === 'boolean');
+  const passed = sourceChecks.filter(row => row.sourceCorrect).length;
   const sec = value => (value != null ? `${(value / 1000).toFixed(1)} s` : '—');
   const ctx = value => (value ? _ctxLabel(value) : '—');
   let html = `<table class="mp-extras-table">
@@ -287,7 +307,8 @@ function _renderAgentWorkloadEvidence(workload) {
     <thead><tr><th>Measure</th><th>Result</th><th>Meaning</th></tr></thead>
     <tbody>
       <tr><td>Session speed knee</td><td>${ctx(s.sessionLatencyKneeContext)}</td><td>Largest session size while each call stayed under twice the opening ${sec(session.baselineLatencyMs)}</td></tr>
-      <tr><td>Session accuracy</td><td>${ctx(s.sessionAccuracyContext)}</td><td>Largest session size with every answer exact (${session.correctTurns ?? 0}/${turns.length} turns)</td></tr>
+      <tr><td>Session response contract</td><td>${ctx(s.sessionAccuracyContext)}</td><td>${audited ? 'Largest session with every source check correct in the requested format' : 'Largest session accepted by the original parser'} (${session.correctTurns ?? 0}/${turns.length} turns)</td></tr>
+      ${audited && turns.length ? `<tr><td>Source checks</td><td>${passed} correct · ${sourceChecks.length - passed} incorrect · ${turns.length - sourceChecks.length} ungraded</td><td>Claim ID, verdict and source value across the conversation</td></tr>` : ''}
       <tr><td>Structured output</td><td>${s.reliableOutputItems ? `${s.reliableOutputItems} items · ${s.reliableOutputTokens} tok` : 'none complete'}</td><td>Largest JSON answer returned complete and exact</td></tr>
       <tr><td>Verification</td><td>${ctx(s.verificationVerifiedContext)}</td><td>Largest context where every planted documentation mismatch was found</td></tr>
       <tr><td>Tool turns</td><td>${s.reliableToolTurns ?? 0} valid · ${s.toolChecksCorrect ?? 0}/${s.toolChecksTotal ?? 0} checks right</td><td>Consecutive valid tool calls (${workload.tools?.stopReason || 'unknown'})</td></tr>
@@ -296,8 +317,16 @@ function _renderAgentWorkloadEvidence(workload) {
   if (turns.length) {
     html += `<table class="mp-extras-table">
       <caption>Growing session, turn by turn</caption>
-      <thead><tr><th>Turn</th><th>Session</th><th>Call</th><th>Answer</th></tr></thead>
-      <tbody>${turns.map(row => `<tr><td>${row.turn}</td><td>${ctx(row.contextTokens)}</td><td>${sec(row.latencyMs)}</td><td>${row.correct ? 'exact' : 'wrong'}</td></tr>`).join('')}</tbody>
+      <thead><tr><th>Turn</th><th>Session</th><th>Call</th><th>Response contract</th>${audited ? '<th>Source check</th>' : ''}</tr></thead>
+      <tbody>${turns.map(row => {
+        let contract = row.correct ? (audited ? 'Exact' : 'Parser accepted') : 'Unclassified';
+        if (row.failure === 'format') contract = 'Format mismatch';
+        if (row.failure === 'wrong_answer') contract = 'Incorrect claim, verdict or value';
+        const source = row.sourceCorrect === true ? 'Correct' : row.sourceCorrect === false ? 'Incorrect' : 'Ungraded';
+        const evidence = typeof row.answerPreview === 'string'
+          ? `<details><summary>View reply</summary><div>Expected <code>${escAttr(row.expected)}</code></div><div>Source key <code>${escAttr(row.sourceKey)}</code></div><div>Received <code>${escAttr(row.answerPreview)}${row.answerTruncated ? '…' : ''}</code></div></details>` : '';
+        return `<tr><td>${row.turn}</td><td>${ctx(row.contextTokens)}</td><td>${sec(row.latencyMs)}</td><td>${contract}${evidence}</td>${audited ? `<td>${source}</td>` : ''}</tr>`;
+      }).join('')}</tbody>
     </table>`;
   }
   return html;
@@ -609,7 +638,10 @@ export async function _runProfiling(container, btn, modelName, hostId, depth, ap
     // Poll for real progress
     let completionProposal = null;
     const result = await new Promise((resolve, reject) => {
+      let readingProgress = false;
       const poll = setInterval(async () => {
+        if (readingProgress) return;
+        readingProgress = true;
         try {
           const progress = await api.getProfileProgress(profileId);
           const stepIdx = progress.stepsCompleted || 0;
@@ -670,7 +702,13 @@ export async function _runProfiling(container, btn, modelName, hostId, depth, ap
             reject(new Error(progress.profileStatus === 'cancelled' ? (progress.statusMessage || 'Profile cancelled') : (progress.error || 'Profile failed')));
           }
         } catch (pollErr) {
-          // Tolerate transient poll errors
+          if (pollErr.status === 404) {
+            clearInterval(poll);
+            reject(Object.assign(new Error('Live progress is unavailable. Check runtime recovery before starting another profile.'),
+              { progressLost: true }));
+          }
+        } finally {
+          readingProgress = false;
         }
       }, 1500);
     });
@@ -712,17 +750,7 @@ export async function _runProfiling(container, btn, modelName, hostId, depth, ap
       }
     }
 
-    const maxT = Math.max(...probeSteps.map(s => s.tokPerSec || 0), 1);
-    const chart = probeSteps.length ? `<div class="mp-prof-ctx-chart">
-      ${probeSteps.map(s => {
-        const t = s.tokPerSec || 0;
-        const pct = Math.round((t / maxT) * 100);
-        const c = s.numCtx || 0;
-        return `<div class="mp-prof-ctx-bar-wrap" title="${c} ctx → ${Number(t).toFixed(1)} tok/s">
-          <div class="mp-prof-ctx-bar" style="height:${pct}%"></div>
-          <div class="mp-prof-ctx-label">${c >= 1024 ? Math.round(c/1024)+'k' : c}</div>
-        </div>`;
-      }).join('')}</div>` : '';
+    const chart = _renderContextChart(probeSteps);
 
     const spillBadge = _renderSpillBadge(p);
     const fullExtras = depth === 'full' ? _renderFullDepthExtras(p) : '';
@@ -731,7 +759,9 @@ export async function _runProfiling(container, btn, modelName, hostId, depth, ap
     const qualification = benchmarkQualified
       ? '<div class="mp-prof-qualification mp-prof-qualification--ok">Benchmark qualified</div>'
       : `<div class="mp-prof-qualification mp-prof-qualification--warn">Not benchmark qualified${p?.qualificationFailures?.length ? `: ${p.qualificationFailures.join(', ')}` : ''}</div>`;
-    const finalMetrics = qualification + renderMetricsRow()
+    const retained = result?.retainedProfileDepth
+      ? `<div class="mp-prof-busy-hint">Existing ${escAttr(result.retainedProfileDepth)} evidence remains published.</div>` : '';
+    const finalMetrics = qualification + retained + renderMetricsRow()
       + (spillBadge ? `<div class="mp-prof-spill-row">${spillBadge}</div>` : '')
       + fullExtras;
 
@@ -777,11 +807,18 @@ export async function _runProfiling(container, btn, modelName, hostId, depth, ap
       });
     } else {
       pushActivity(`Failed: ${err.message}`);
+      let savedHint = '';
+      if (depth === 'full' && api.getStageCheckpoint) {
+        const saved = await api.getStageCheckpoint(modelName, hostId).catch(() => null);
+        if (saved?.stages?.length || saved?.matrixCells) {
+          savedHint = `<div class="mp-prof-busy-hint">${saved.stages.length} stages and ${Number(saved.matrixCells)} matrix cells saved. After runtime release, start Full again to resume compatible measurements.</div>`;
+        }
+      }
       showPanel(lastStepIdx, null, {
         statuses: steps.map((_, i) => i < lastStepIdx ? 'done' : i === lastStepIdx ? 'error' : 'pending'),
         panelCls: ' mp-prof-panel--err',
-        title: 'Profile Failed',
-        metrics: renderMetricsRow() + `<div class="mp-prof-err">${err.message}</div>`
+        title: err.progressLost ? 'Profile Progress Lost' : 'Profile Failed',
+        metrics: renderMetricsRow() + `<div class="mp-prof-err">${err.message}</div>` + savedHint
       });
     }
     if (btn) { btn.textContent = 'Profile'; btn.disabled = false; }

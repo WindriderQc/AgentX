@@ -7,12 +7,9 @@ const express = require('express'), { chromium } = require('playwright');
 const core = path.resolve(__dirname, '../..'), reportDir = process.env.WORK_CLARITY_REPORT_DIR;
 if (!reportDir || path.resolve(reportDir).startsWith(path.resolve(core, '..') + path.sep)) throw Error('Set WORK_CLARITY_REPORT_DIR outside the checkout');
 fs.mkdirSync(reportDir, { recursive: true });
-const row = (id, requestText, extra = {}) => {
-  const requestSha256 = createHash('sha256').update(requestText).digest('hex');
-  return { id, sessionId: 'synthetic-session', turnId: id, requestText, state: 'queued', revision: 1,
-    pending: true, controllable: true, classification: 'native_work', receivedAt: '2026-01-02T14:25:30Z',
-    controlBasis: { version: 2, workId: id, revision: 1, requestSha256 }, controlReceipts: [], ...extra };
-};
+const row = (id, requestText, extra = {}) => ({ id, sessionId: 'synthetic-session', turnId: id, requestText, state: 'queued', revision: 1,
+  controlBasis: { version: 2, workId: id, revision: 1, requestSha256: createHash('sha256').update(requestText).digest('hex') },
+  pending: true, controllable: true, classification: 'native_work', receivedAt: '2026-01-02T14:25:30Z', ...extra });
 let server, browser;
 (async () => {
   const app = express(); app.use('/assets/household', express.static(core + '/surfaces/household/public'));
@@ -27,31 +24,40 @@ let server, browser;
     <section id="transcript"><strong>Nestor</strong><p>Vous pouvez continuer la conversation pendant le travail.</p></section>
     <label for="message">Votre message</label><textarea id="message" rows="2" placeholder="Écrire à Nestor…"></textarea></main>
     <script src="/assets/household/conversation-work.js"></script><script>
-      window.posts=[];window.offline=false;window.language='fr';window.cursor=3;window.dispatch=null;
+      window.posts=[];window.receipts=[];window.readings=[];window.offline=false;window.language='fr';window.cursor=4;window.dispatch=null;
       window.rows=${JSON.stringify([
         row('request-a', 'Montre-moi la page d’activité.'),
         row('request-b', 'Lis mon prochain rendez-vous.'),
-        row('request-c', 'Explique ce résultat.', { classification: 'native_review', state: 'running', controllable: false, attempt: { id: 'synthetic-native' } })
+        row('request-c', 'Explique ce résultat.', { classification: 'native_review', state: 'running', controllable: false, attempt: { id: 'synthetic-native' } }),
+        row('request-d', 'Explique le ciel de nuit.', { state: 'completed', pending: false, controllable: false,
+          result: { deliveryId: 'sky-answer', version: 2, text: 'La réponse conservée sur le ciel de nuit.', presentation: 'interrupted', automaticSpeech: false } })
       ])};
+      const conversation={state:'listening',session:{sessionId:'synthetic-session'},async interject(reply,options){
+        readings.push({text:reply.text,readAloud:options.readAloud});options.onScheduled();return true;
+      }};
+      document.getElementById('voice').onclick=event=>{
+        const resuming=conversation.state==='paused';conversation.state=resuming?'listening':'paused';
+        event.currentTarget.textContent=resuming?'Pause de la voix':'Reprendre la voix';
+        if(resuming)void feed.naturalPause();else feed.refresh();
+      };
       window.feed=NestorWork.create({host:document.getElementById('work'),base:'/sessions',getLanguage:()=>language,
-        getConversation:()=>({state:'paused'}),pollMs:60000,api:async(url,options)=>{
+        getConversation:()=>conversation,pollMs:60000,api:async(url,options)=>{
           if(offline)throw Error('offline');
           if(options?.method==='POST'){
-            const command=JSON.parse(options.body);posts.push({url,...command});
+            const command=JSON.parse(options.body);
+            if(url.endsWith('/receipt')){receipts.push({url,...command});return {claimToken:'fixture-claim'};}
+            posts.push({url,...command});
             const id = url.split('/').at(-2);
             const row = rows.find(row => row.id === id);
             for (const key of ['version', 'workId', 'revision', 'requestSha256']) {
               if (command[key] !== row.controlBasis[key]) throw Error('Unexpected control basis');
             }
-            const state = { cancel: 'cancelled', pause: 'paused', resume: 'queued' }[command.action];
-            const revision = row.revision + 1;
-            const commandReceipt = { version: 2, requestId: command.requestId, workId: id, action: command.action,
-              requestSha256: row.controlBasis.requestSha256, baseRevision: row.revision, revision, state };
-            row.controlReceipts.push(commandReceipt);
-            row.controlBasis.revision = revision;
-            Object.assign(row, { state, revision, pending: state !== 'cancelled', controllable: state !== 'cancelled' });
-            cursor++;
-            return { id, state, revision, commandReceipt };
+            row.revision++;cursor++;
+            row.state=command.action==='cancel'?'cancelled':command.action==='pause'?'paused':'queued';row.pending=row.state!=='cancelled';row.controllable=row.pending;
+            row.controlBasis.revision=row.revision;
+            const commandReceipt={...command,baseRevision:command.revision,revision:row.revision,state:row.state};
+            (row.controlReceipts??=[]).push(commandReceipt);
+            return {...structuredClone(row),commandReceipt};
           }
           return {items:structuredClone(rows),cursor,dispatch,hasMore:false};
         }});feed.follow('synthetic-session');
@@ -88,6 +94,16 @@ let server, browser;
     assert.match(await first.innerText(), /État indisponible/);
     await page.evaluate(async () => { offline=false; await feed.poll(); });
     assert.equal(await first.getByRole('button', { name: /Annuler/ }).isDisabled(), false);
+    const answer = page.locator('[data-work-id="request-d"]');
+    await page.getByRole('button', { name: 'Pause de la voix', exact: true }).click();
+    await answer.getByRole('button', { name: /Écouter cette réponse/ }).click();
+    await answer.getByText('Reprenez la voix pour écouter cette réponse.', { exact: true }).waitFor();
+    assert.deepEqual(await page.evaluate(() => receipts.map(receipt => receipt.stage)), ['displayed']);
+    await page.getByRole('button', { name: 'Reprendre la voix', exact: true }).click();
+    await answer.getByText('Réponse présentée', { exact: true }).waitFor();
+    assert.deepEqual(await page.evaluate(() => receipts.map(receipt => [receipt.stage, receipt.resultVersion])),
+      [['displayed', 2], ['replay', 2], ['started', 2], ['completed', 2]]);
+    assert.deepEqual(await page.evaluate(() => readings), [{ text: 'La réponse conservée sur le ciel de nuit.', readAloud: true }]);
     // Untrusted user text stays text, including a long request with identical prefixes.
     const longRequest = row('request-long', 'Long request '.repeat(40) + '<img src=x onerror="window.injected=true">');
     await page.evaluate(async item => { rows.push(item); cursor++; await feed.poll(); }, longRequest);

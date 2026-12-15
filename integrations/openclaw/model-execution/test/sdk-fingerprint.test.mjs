@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
@@ -25,10 +25,18 @@ test('native transport fingerprint changes with dependency code at the same vers
   try {
     await fixture(root);
     const before = await googleSdkFingerprint(root);
+    const path = join(root, 'package.json');
+    const manifest = JSON.parse(await readFile(path, 'utf8'));
+    manifest.version = '2099.1.1';
+    await writeFile(path, JSON.stringify(manifest, null, 2));
+    assert.equal(await googleSdkFingerprint(root), before);
+    await writeFile(path, JSON.stringify({ ...manifest, type: 'module' }));
+    assert.notEqual(await googleSdkFingerprint(root), before);
+    await writeFile(path, JSON.stringify(manifest));
     await writeFile(join(root, 'node_modules/@google/genai/dist/node/index.mjs'), 'export const attempts = 5;');
     const changedDependency = await googleSdkFingerprint(root);
     assert.notEqual(changedDependency, before);
-    assert.equal(qualifiedModelApi('2026.9.4', 'google-generative-ai', changedDependency), null);
+    assert.equal(qualifiedModelApi('google-generative-ai', changedDependency), null);
     await writeFile(join(root, 'dist/node/index.mjs'), 'export const context = "added";');
     assert.notEqual(await googleSdkFingerprint(root), changedDependency);
     await rm(join(root, 'node_modules/@openclaw/ai/dist'), { recursive: true });

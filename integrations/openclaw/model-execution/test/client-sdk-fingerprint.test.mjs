@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
@@ -27,6 +27,13 @@ test('client identity binds dependency bytes, layout, optional peers and the bas
   try {
     const before = await clientSdkFingerprint(root, 'sdk-code', 'client');
     assert.notEqual(await clientSdkFingerprint(root, 'different-sdk-code', 'client'), before);
+    const path = join(root, 'node_modules/dependency/package.json');
+    const manifest = JSON.parse(await readFile(path, 'utf8'));
+    await writeFile(path, JSON.stringify({ ...manifest, version: '2099.1.1' }));
+    assert.equal(await clientSdkFingerprint(root, 'sdk-code', 'client'), before);
+    await writeFile(path, JSON.stringify({ ...manifest, type: 'module' }));
+    assert.notEqual(await clientSdkFingerprint(root, 'sdk-code', 'client'), before);
+    await writeFile(path, JSON.stringify(manifest));
     await writeFile(join(root, 'node_modules/dependency/index.mjs'), 'export const attempts = 5;');
     const changed = await clientSdkFingerprint(root, 'sdk-code', 'client'); assert.notEqual(changed, before);
     await pkg(root, 'node_modules/client/node_modules/dependency', 'dependency');

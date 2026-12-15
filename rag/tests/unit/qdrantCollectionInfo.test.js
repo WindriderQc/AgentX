@@ -1,3 +1,8 @@
+jest.mock('../../src/services/vectorStore/documentPublications', () => {
+  const actual = jest.requireActual('../../src/services/vectorStore/documentPublications');
+  const { memoryPublicationsDb } = require('../helpers/memoryPublications');
+  return { ...actual, mongoPublications: (name, db = memoryPublicationsDb()) => actual.mongoPublications(name, () => db) };
+});
 jest.mock('../../src/utils/fetchWithTimeout', () => jest.fn());
 
 const fetch = require('../../src/utils/fetchWithTimeout');
@@ -83,7 +88,7 @@ describe('Qdrant payload indexes', () => {
     expect(body.filter).toEqual({
       should: [{ key: 'text', match: { text: 'ia' } }, { key: 'text', match: { text: 'locale' } }],
       must: [{ key: 'scope', match: { value: 'household' } }],
-      must_not: [{ key: 'invalidatedAtMs', range: { lte: expect.any(Number) } }]
+      must_not: [{ key: 'invalidatedAtMs', range: { lte: expect.any(Number) } }, { key: 'staged', match: { value: true } }]
     });
     expect(body.limit).toBe(500);
     expect(body.with_payload.include).toEqual(expect.arrayContaining(['text', 'documentId']));

@@ -13,11 +13,13 @@ const { captureWritten } = require('../../src/services/conversations/writtenPres
 const written = require('../../public/js/conversation-written');
 const body = 'Un détail utile qui reste entièrement disponible à l’écran. '.repeat(90) + 'DERNIER_DETAIL_UNIQUE';
 const source = `Voici les points essentiels. <show kind="text" title="Explication complète">${body}</show> Dernière réserve.`;
+const pauseRequest = 'Fixture interrupted voice request';
+const pauseAnswer = 'La réponse initiale reste disponible après la pause.';
 const persona = { id: 'nestor', name: 'Nestor', version: 1, voice: { provider: 'voxcpm', source: 'instance', voices: { fr: 'gazz', en: 'gazz' } } };
 const sessions = new Map(), calls = [], speech = [], errors = [];
 const mime = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.svg': 'image/svg+xml' };
-function wav() {
-  const pcm = Buffer.alloc(12000), header = Buffer.alloc(44);
+function wav(seconds = 0.25) {
+  const pcm = Buffer.alloc(48000 * seconds), header = Buffer.alloc(44);
   for (let i = 0; i < pcm.length / 2; i++) pcm.writeInt16LE(Math.round(2000 * Math.sin(i * 2 * Math.PI * 220 / 24000)), i * 2);
   header.write('RIFF'); header.writeUInt32LE(pcm.length + 36, 4); header.write('WAVEfmt ', 8);
   header.writeUInt32LE(16, 16); header.writeUInt16LE(1, 20); header.writeUInt16LE(1, 22);
@@ -32,7 +34,7 @@ const server = http.createServer(async (req, res) => {
     if (p.startsWith('/api/')) {
       const raw = Buffer.concat(await Array.fromAsync(req));
       const input = req.headers['content-type']?.includes('application/json') && raw.length ? JSON.parse(raw) : {};
-      calls.push({ path: p, method: req.method, channel: input.channel });
+      calls.push({ path: p, method: req.method, channel: input.channel, lookup: url.searchParams.get('turnId') || undefined });
       if (p === '/api/voix/player.js') { res.setHeader('Content-Type', 'text/javascript'); return res.end(fs.readFileSync(root + '/integrations/voix/app/web/voice-audio.js')); }
       if (p === '/api/voice-personas/catalog') return json({ personas: [persona], runtime: { defaultBackend: 'agentx', openclawConfigured: false } });
       if (p === '/api/voice-personas/private/agents') return json({ agents: [{ id: 'main', name: 'Main', personalNotes: true }] });
@@ -40,7 +42,9 @@ const server = http.createServer(async (req, res) => {
         voices: ['fr', 'en'].map(language => ({ id: 'gazz', name: 'Gazz', provider: 'voxcpm', language, available: true })) });
       if (p === '/api/household/avatar/llmx-face.js') { res.statusCode = 503; return json({ error: 'Avatar is absent in this fixture' }); }
       if (p.endsWith('/synthesize/stream')) { speech.push(input.text); res.setHeader('Content-Type', 'audio/wav');
-        res.setHeader('X-Voix-Provider', 'voxcpm'); res.setHeader('X-Voix-Voice', 'gazz'); res.setHeader('X-Voix-Language', 'fr'); return res.end(wav()); }
+        res.setHeader('X-Voix-Provider', 'voxcpm'); res.setHeader('X-Voix-Voice', 'gazz'); res.setHeader('X-Voix-Language', 'fr');
+        return res.end(wav(input.text === pauseAnswer ? 2 : undefined)); }
+      if (p.endsWith('/transcribe')) return json({ text: pauseRequest, language: 'fr', detectedLanguage: 'fr' });
       if (p.includes('conversation-preferences')) return json({ revision: 0, preferences: {} });
       if (p.endsWith('/sessions/recap/latest')) return json({ recap: null });
       if (p.endsWith('/sessions/recent')) return json({ sessions: [...sessions.values()].map(({ session }) => session).reverse() });
@@ -51,7 +55,18 @@ const server = http.createServer(async (req, res) => {
         sessions.set(session.sessionId, { session, turns: [] }); return json({ session });
       }
       const match = /\/private\/sessions\/([^/]+)(.*)/.exec(p), state = match && sessions.get(match[1]);
-      if (state && match[2] === '/history') return json({ session: state.session, turns: state.turns, policy: { maximumDisplayedTurns: 100 } });
+      if (state && match[2] === '/history') {
+        if (url.searchParams.has('turnId')) {
+          const turn = state.turns.find(row => row.clientTurnId === url.searchParams.get('turnId'));
+          return json({ turn });
+        }
+        return json({ session: state.session, turns: state.turns, policy: { maximumDisplayedTurns: 100 } });
+      }
+      if (state && match[2] === '/voice-timings') {
+        const turn = state.turns.find(row => row.clientTurnId === input.turnId);
+        if (turn) turn.voiceTimings = input.timings;
+        return json({ turnId: input.turnId, voiceTimings: turn?.voiceTimings });
+      }
       if (state && match[2] === '/turns/text') {
         if (input.text === 'Fixture replay request') { const previous = state.turns.at(-1); res.statusCode = 202;
           return json({ traceId: previous.traceId, reply: { text: previous.replyText, language: 'fr' } }); }
@@ -59,10 +74,12 @@ const server = http.createServer(async (req, res) => {
         const event = (type, value = {}) => res.write(JSON.stringify({ type, ...value }) + '\n');
         const channels = createReplyChannels({ onWritten: value => event('written', value),
           onSay: delta => event('delta', { delta }), onShow: block => event('show', { block }) });
-        for (let i = 0; i < source.length; i += 31) channels.push(source.slice(i, i + 31));
+        const text = input.text === pauseRequest ? pauseAnswer : source;
+        for (let i = 0; i < text.length; i += 31) channels.push(text.slice(i, i + 31));
         const parsed = channels.end(), traceId = crypto.randomUUID();
         const presentation = captureWritten({ draft: parsed.written, traceId });
-        const turn = { ...presentation, traceId, clientTurnId: input.turnId, inputText: input.text,
+        const turn = { ...presentation, traceId, clientTurnId: input.turnId, inputText: input.text, sessionId: state.session.sessionId,
+          channel: input.channel, outcome: 'completed', textRetention: 'full', speechLanguage: 'fr',
           replyText: parsed.say, display: storedDisplay(parsed.display), createdAt: new Date().toISOString() };
         state.turns.push(turn); state.session.turnCount++; state.session.lastTurnAt = turn.createdAt;
         event('say_end'); event('done', { data: { ...presentation, traceId, session: state.session,
@@ -89,15 +106,19 @@ const server = http.createServer(async (req, res) => {
   let page;
   try {
     const context = await browser.newContext();
+    await context.route('**/*', route => new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
     await context.grantPermissions(['clipboard-read', 'clipboard-write']);
     await context.addInitScript(() => {
       localStorage.setItem('household.avatar.personal.layout', 'cache');
       localStorage.setItem('household.conversation.preferences.v2', JSON.stringify({ personaId: 'nestor', profiles: { nestor: { language: 'fr' } } }));
       navigator.permissions.query = async () => ({ state: 'prompt' });
+      window.captureCalls = 0;
       navigator.mediaDevices.getUserMedia = async () => {
+        window.captureCalls++;
         const audio = new AudioContext(), destination = audio.createMediaStreamDestination();
         const oscillator = audio.createOscillator(), gain = audio.createGain();
         gain.gain.value = 0; oscillator.connect(gain); gain.connect(destination); oscillator.start(); await audio.resume();
+        window.fixtureSay = () => { gain.gain.value = 0.06; setTimeout(() => { gain.gain.value = 0; }, 650); };
         for (const track of destination.stream.getTracks()) track.addEventListener('ended', () => audio.close());
         return destination.stream;
       };
@@ -136,7 +157,9 @@ const server = http.createServer(async (req, res) => {
     await page.locator('#conversationMessage').fill('Fixture request during voice'); await page.locator('#conversationMessage').press('Enter');
     await page.waitForFunction(() => document.querySelectorAll('.written-reply-body').length === 2);
     await page.waitForFunction(() => document.getElementById('conversationPresence').dataset.state === 'listening');
-    assert.ok(calls.some(call => call.channel === 'voice'));
+    const turns = [...sessions.values()][0].turns;
+    assert.deepEqual(turns.map(turn => turn.channel), ['text', 'text'],
+      'typing while listening stays a text input even when the answer is spoken');
     assert.ok(speech.some(text => text?.includes('points essentiels')));
     assert.ok(speech.every(text => !text?.includes('DERNIER_DETAIL_UNIQUE')));
     await page.locator('#conversationStart').click();
@@ -148,10 +171,156 @@ const server = http.createServer(async (req, res) => {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth + 1), false);
     await transcript.evaluate(node => { node.scrollTop = node.querySelector('.conversation-message.assistant:last-of-type').offsetTop; });
     await page.screenshot({ path: report + '/complete-written-mobile.png' });
+
+    await page.locator('#conversationStart').click();
+    await page.waitForFunction(() => document.getElementById('conversationPresence').dataset.state === 'listening');
+    await page.evaluate(() => window.fixtureSay());
+    await page.waitForFunction(() => document.getElementById('conversationPresence').dataset.state === 'speaking');
+    await page.locator('#conversationStart').click();
+    assert.equal(turns.at(-1).inputText, pauseRequest);
+    assert.equal(turns.at(-1).channel, 'voice', 'a microphone transcription is a voice input');
+    const replay = transcript.getByRole('button', { name: 'Réécouter cette réponse', exact: true });
+    await replay.waitFor();
+    await page.reload();
+    await page.locator('#conversationResume button').first().click();
+    await replay.waitFor();
+    assert.equal(await replay.count(), 1, 'only the interrupted voice answer is eligible after reload');
+    const beforeReplay = calls.length, beforeSpeech = speech.length;
+    await replay.click();
+    await transcript.getByText('Relecture terminée.', { exact: true }).waitFor();
+    assert.deepEqual(speech.slice(beforeSpeech), [pauseAnswer]);
+    assert.deepEqual(calls.slice(beforeReplay).filter(row => row.method === 'POST').map(row => row.path),
+      ['/api/voix/synthesize/stream']);
+    assert.equal(await page.evaluate(() => window.captureCalls), 0, 'replay leaves the microphone closed');
+    assert.equal(await page.locator('#conversationPresence').getAttribute('data-state'), 'paused');
+
+    const failed = { ...turns.at(-1), outcome: 'failed', traceId: crypto.randomUUID(), clientTurnId: crypto.randomUUID() };
+    turns.push(failed, { ...failed, written: undefined, replyText: '', traceId: crypto.randomUUID(), clientTurnId: crypto.randomUUID() });
+    await page.reload();
+    await page.locator('#conversationResume button').first().click();
+    const failures = transcript.locator('[data-outcome="failed"]');
+    await failures.nth(1).waitFor();
+    assert.deepEqual(await failures.getByText('Échec de la réponse', { exact: true }).allTextContents(),
+      ['Échec de la réponse', 'Échec de la réponse']);
+    assert.equal(await failures.first().locator('summary').innerText(), 'Échec de la réponse');
+    assert.equal(await failures.first().locator('.written-reply-body').innerText(), pauseAnswer);
+    assert.equal(await failures.getByRole('button', { name: 'Réécouter cette réponse' }).count(), 0);
+
+    // A gateway can lose the response even though Core has retained the turn.
+    // Deliver only the failure or a partial stream to the production client.
+    const input = page.locator('#conversationMessage');
+    for (const failure of ['gateway', 'truncated', 'empty response', 'broken receipt']) {
+      const start = calls.length, count = turns.length;
+      await page.route('**/turns/text', async route => {
+        const response = await route.fetch();
+        if (failure === 'gateway') return route.fulfill({ status: 502, body: 'Gateway lost the response' });
+        if (failure === 'empty response') return route.fulfill({ status: 204 });
+        if (failure === 'broken receipt') return route.fulfill({ status: 202, body: '{"data":' });
+        const partial = (await response.text()).split('\n').find(line => line.includes('"written"'));
+        await route.fulfill({ response, body: partial + '\n' });
+      }, { times: 1 });
+      await input.fill('Fixture ' + failure); await input.press('Enter');
+      await page.waitForFunction(() => document.querySelector('#conversationText button').disabled === false);
+      assert.equal(turns.length, count + 1);
+      const saved = turns.at(-1);
+      assert.deepEqual(calls.slice(start).filter(row => row.lookup).map(row => row.lookup), [saved.clientTurnId], failure);
+      assert.equal(calls.slice(start).filter(row => row.path.endsWith('/turns/text')).length, 1);
+      assert.equal(await input.inputValue(), '');
+      assert.equal(await transcript.locator('.written-reply-body').last().innerText(), expected);
+      assert.equal(await transcript.locator('.conversation-message.assistant').last().getAttribute('data-turn'), saved.clientTurnId);
+    }
+    const sends = calls.filter(row => row.path.endsWith('/turns/text')).length;
+    await page.reload();
+    await page.locator('#conversationResume button').first().click();
+    const restored = transcript.locator(`.conversation-message.user[data-turn="${turns.at(-1).clientTurnId}"]`);
+    await restored.waitFor();
+    assert.match(await restored.innerText(), /Fixture broken receipt/);
+    assert.equal(await transcript.locator('.written-reply-body').last().innerText(), expected);
+    assert.equal(calls.filter(row => row.path.endsWith('/turns/text')).length, sends, 'reload only reads the saved session');
+
+    // Playback happens after the answer is committed and rendered. Its failure
+    // must not put the already answered request back in the composer.
+    await page.locator('#conversationStart').click();
+    await page.waitForFunction(() => document.getElementById('conversationPresence').dataset.state === 'listening');
+    for (const outcome of ['cancelled', 'failed']) {
+      const previous = speech.length;
+      await page.route('**/turns/text', async route => {
+        const response = await route.fetch();
+        turns.at(-1).outcome = outcome;
+        await route.fulfill({ response, body: JSON.stringify({ type: 'delta', delta: 'UNSPOKEN_FRAGMENT' }) + '\n' });
+      }, { times: 1 });
+      await input.fill('Fixture interrupted ' + outcome); await input.press('Enter');
+      await transcript.getByText(outcome === 'cancelled' ? /Demande annulée|Request cancelled/ :
+        /Échec de la réponse\. Consulte|Response failed\. Check/).last().waitFor();
+      await page.waitForFunction(() => document.getElementById('conversationPresence').dataset.state === 'listening');
+      assert.deepEqual(speech.slice(previous), [], 'never synthesize an interrupted fragment or a terminal receipt');
+      assert.equal(await input.inputValue(), '');
+    }
+    await page.route('**/synthesize/stream', route => route.fulfill({ status: 503, body: 'Synthetic audio outage' }));
+    await input.fill('Fixture failed playback'); await input.press('Enter');
+    await page.waitForFunction(() => document.getElementById('conversationPresence').dataset.state === 'error');
+    assert.equal(turns.at(-1).inputText, 'Fixture failed playback');
+    assert.equal(await transcript.locator('.written-reply-body').last().innerText(), expected);
+    assert.equal(await input.inputValue(), '', 'a playback error is not a rejected message');
+    await page.unroute('**/synthesize/stream');
+
+    await page.route('**/turns/text', route => route.fulfill({ status: 502 }), { times: 1 });
+    await page.route(/\/history\?turnId=/, route => route.fulfill({ status: 404 }), { times: 1 });
+    await input.fill('Fixture uncertain request'); await input.press('Enter');
+    await transcript.getByText(/Résultat incertain|Result unconfirmed/).waitFor();
+    assert.equal(await input.inputValue(), '', 'no ambiguous request ready to resend on Enter');
+
+    // Cancel the old read by leaving its conversation. Nothing may appear in
+    // the new composer when the abandoned request settles.
+    const read = page.waitForRequest(request => request.url().includes('/history?turnId='));
+    await page.route('**/turns/text', route => route.fulfill({ status: 502, body: 'Gateway lost the response' }), { times: 1 });
+    await input.fill('Fixture abandoned request'); await input.press('Enter');
+    await read;
+    await page.locator('#conversationNew').click();
+    await page.waitForFunction(() => document.querySelector('#conversationText button').disabled === false);
+    assert.equal(await input.inputValue(), '', 'no old message in the new conversation');
+    assert.equal(await transcript.locator('.conversation-message').count(), 0);
+
+    // Only the synthetic browser goes offline. Keep the real transport, fallback ladder
+    // and device speech adapter, with synthetic voices and no audible output.
+    await context.setOffline(true);
+    const deviceSpeech = await page.evaluate(async () => {
+      const supportsLocalFlag = typeof SpeechSynthesisVoice === 'function' && 'localService' in SpeechSynthesisVoice.prototype;
+      const native = speechSynthesis.getVoices();
+      const flags = native.map(voice => typeof voice.localService);
+      const calls = [];
+      const voices = [];
+      Object.defineProperty(window, 'speechSynthesis', { value: Object.assign(new EventTarget(), {
+        getVoices: () => voices,
+        speak(item) {
+          calls.push({ lang: item.voice?.lang, localService: item.voice?.localService });
+          item.onstart();
+          item.onend();
+        }
+      }) });
+      window.SpeechSynthesisUtterance = class { constructor(text) { this.text = text; } };
+      const transport = AgentXVoiceTransport.create();
+      const ladder = AgentXSpeechLadder.createSpeechLadder({ request: transport.requestSpeech, deviceVoice: () => true });
+      const signal = new AbortController().signal;
+      const result = await ladder.speak({ text: 'Bonjour.', language: 'fr', choices: [{ provider: 'fixture' }] }, signal);
+      const playback = NestorConversation.speakWithBrowser(result.browserSpeech, signal);
+      voices.push({ lang: 'fr-CA', localService: false }, { lang: 'fr-FR', localService: true });
+      speechSynthesis.dispatchEvent(new Event('voiceschanged'));
+      await playback;
+      return { offline: !navigator.onLine, supportsLocalFlag, flags, calls };
+    });
+    assert.equal(deviceSpeech.offline, true);
+    assert.equal(deviceSpeech.supportsLocalFlag, true);
+    assert.ok(deviceSpeech.flags.every(type => type === 'boolean'));
+    assert.deepEqual(deviceSpeech.calls, [{ lang: 'fr-FR', localService: true }]);
+
     assert.deepEqual(errors, []);
     fs.writeFileSync(report + '/result.json', JSON.stringify({ passed: true, mode: 'synthetic CPU browser',
-      checks: ['typed complete answer', 'late fragment refused', 'playback interruption preserves source', 'copy and collapse', 'history reload', 'voice projection', '202 recovery without generation', 'mobile layout'],
-      calls, speech, errors }, null, 2));
+      checks: ['typed complete answer', 'late fragment refused', 'playback interruption preserves source', 'copy and collapse', 'history reload', 'typed while listening', 'microphone channel', 'voice projection', '202 recovery without generation', 'mobile layout', 'exact interrupted answer replay with microphone closed', 'failed and empty answers visible without playback after reload'],
+      recovery: ['lost gateway response', 'truncated stream', 'empty response', 'broken 202 receipt', 'reload without another send',
+        'typed message retained after audio failure', 'unconfirmed result visible', 'no stale draft after leaving during recovery',
+        'confirmed cancellation', 'unsaid fragments suppressed after a failed or cancelled turn'],
+      calls, speech, deviceSpeech, errors }, null, 2));
     console.log(JSON.stringify({ passed: true, report }));
   } catch (error) {
     const state = page && await page.evaluate(() => ({ state: document.getElementById('conversationPresence')?.dataset.state,

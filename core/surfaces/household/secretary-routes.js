@@ -35,7 +35,8 @@ async function lifeAtlasPending() {
 
 function registerSecretaryRoutes(app, {
   express, standardJsonParser, envelope, personalTasks, fail, CORE_SELF_URL, coreBriefingReads,
-  bridgeProjection, secretaryMail, familyTasks, models, knowledgeState, mongoose, dossiers
+  bridgeProjection, secretaryMail, familyTasks, models, knowledgeState, mongoose, dossiers,
+  scheduleReminder = require('../../src/services/personalPreparationReminder').scheduleReminder
 }) {
   const secretary = express.Router();
   secretary.use(standardJsonParser);
@@ -126,6 +127,10 @@ function registerSecretaryRoutes(app, {
     }
   });
   // Human page only. Never advertised or relayed as a model tool.
+  secretary.post('/tasks/preparation-reminder', async (req, res) => {
+    try { return envelope(res, await scheduleReminder(req.body || {})); }
+    catch (error) { return fail(res, error.status || 500, error.message, error.code || 'PERSONAL_REMINDER_FAILED'); }
+  });
   secretary.post('/tasks/edit', async (req, res) => {
     try {
       return envelope(res, { task: await personalTasks.edit(req.body || {}) });

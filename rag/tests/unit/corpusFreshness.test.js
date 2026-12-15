@@ -7,7 +7,7 @@
  */
 
 jest.mock('mongoose', () => ({ ...jest.requireActual('mongoose'), connection: { readyState: 1 } }));
-jest.mock('../../models/IngestJob', () => ({ findOne: jest.fn() }));
+jest.mock('../../models/IngestJob', () => ({ findOne: jest.fn(), aggregate: jest.fn() }));
 jest.mock('../../models/SearchEvent', () => ({ create: jest.fn(), aggregate: jest.fn(), findOne: jest.fn() }));
 
 const mongoose = require('mongoose');
@@ -44,7 +44,25 @@ describe('RAG corpus freshness', () => {
     });
     expect(validateSignal(freshness.signal).ok).toBe(true);
     expect(freshness.signal.freshness).toMatchObject({ state: 'fresh', observedAt: at.toISOString(), ttlMs: RAG_CORPUS_STALE_AFTER_MS });
-    expect(IngestJob.findOne).toHaveBeenCalledWith({ status: 'success' });
+    expect(IngestJob.findOne).toHaveBeenCalledWith({ status: 'success', documentsChanged: { $ne: 0 } });
+  });
+
+  it('separates the last recorded change from the last attempt in the summary', async () => {
+    const app = require('express')();
+    app.use('/api/rag', require('../../routes/telemetry.routes'));
+    const change = new Date(Date.now() - 60_000);
+    const attempt = new Date();
+    IngestJob.findOne.mockReturnValue(chain({ createdAt: change }));
+    IngestJob.aggregate
+      .mockResolvedValueOnce([{ total: 3, successCount: 2, avgTotalTimeMs: 20, lastAttemptAt: attempt }])
+      .mockResolvedValueOnce([{ total: 3, success: 2, partial: 1, failed: 0 }]);
+    const res = await require('supertest')(app).get('/api/rag/telemetry/ingest/summary');
+    expect(res.status).toBe(200);
+    expect(res.body.data).toMatchObject({
+      lastIngestAt: change.toISOString(), lastAttemptAt: attempt.toISOString(),
+      successRate: 66.67, last24h: { total: 3, success: 2, partial: 1, failed: 0 }
+    });
+    expect(IngestJob.findOne).toHaveBeenCalledWith({ status: 'success', documentsChanged: { $ne: 0 } });
   });
 
   it('is stale when the last successful ingest is older than the rule', async () => {

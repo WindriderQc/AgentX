@@ -17,7 +17,7 @@ const DISPLAYED_TURNS = 500;
 
 function createBrowserSessionControls({
   personas, conversations, envelope, cleanText, fail, activePersonaTurns,
-  validClientTurnId, nestorClient, memberWork = null, reconcileConversation = null
+  validClientTurnId, nestorClient, memberWork = null, desktopHistory, reconcileConversation = null
 }) {
   // modeId narrows a space to the one mode its turn route accepts, so nothing it
   // lists or resumes is refused on the first turn.
@@ -72,7 +72,40 @@ function createBrowserSessionControls({
         if (!pack.modes.some((mode) => mode.id === session.modeId)) {
           return fail(res, 409, 'This session uses a retired mode and cannot be resumed.', 'VOICE_PERSONA_SESSION_MODE_UNAVAILABLE');
         }
-        const nativeRecovery = reconcileConversation ? await Promise.resolve().then(() => reconcileConversation(session))
+        // A read-only view of the bound native session. Never settle, replay or
+        // import a Desktop prompt into personal memory on a background refresh.
+        if (req.query?.desktop === '1') {
+          res.set?.('Cache-Control', 'private, no-store');
+          if (consumer || packId !== 'personal_operator' || session.backend !== 'opencode' || !desktopHistory) {
+            return fail(res, 404, 'Desktop history unavailable.');
+          }
+          try {
+            const snapshot = await desktopHistory(session, req.query.revision,
+              () => loadSessionAuditRows(conversations, session, pack, { limit: DISPLAYED_TURNS }));
+            return envelope(res, snapshot || { sessionId: null, turns: [] });
+          } catch {
+            return fail(res, 503, 'Historique OpenCode temporairement indisponible.', 'OPENCODE_HISTORY_UNAVAILABLE');
+          }
+        }
+        const recoverable = reconcileConversation && !(['opencode', 'hermes'].includes(session.backend) && activePersonaTurns?.has(session.sessionId));
+        if (req.query?.turnId !== undefined) {
+          const { turnId } = req.query;
+          if (prefix !== '/private' || consumer || session.scopeId !== 'personal' || !validClientTurnId(turnId)) {
+            return fail(res, 400, 'An exact personal turn is required.', 'VOICE_PERSONA_TURN_LOOKUP_INVALID');
+          }
+          const lookup = { sessionId: session.sessionId, packId, scopeId: session.scopeId, clientTurnId: turnId };
+          let turn = await conversations.getTurn(lookup);
+          const runtime = session.backend === 'opencode' ? session.openCodeRuntime : session.backend === 'hermes' ? session.hermesRuntime : null;
+          if ((!turn || turn.outcome === 'pending') && runtime?.turnId === turnId && recoverable) {
+            await Promise.resolve().then(() => reconcileConversation(session)).catch(() => null);
+            turn = await conversations.getTurn(lookup);
+          }
+          res.set?.('Cache-Control', 'private, no-store');
+          return turn && turn.outcome !== 'pending'
+            ? envelope(res, { turn: publicAudit(turn) })
+            : envelope(res, { turn: null, ...(session.backend === 'opencode' && { pending: Boolean(turn) }) }, 202);
+        }
+        const nativeRecovery = recoverable ? await Promise.resolve().then(() => reconcileConversation(session))
           .catch(() => ({ state: 'unknown' })) : null;
         // `turns` is what the page shows: the saved conversation, not the model window that bounds `history`.
         const rows = await loadSessionAuditRows(conversations, session, pack, { limit: DISPLAYED_TURNS });
@@ -81,7 +114,7 @@ function createBrowserSessionControls({
           const [completed] = await conversations.listTurns({ sessionId: session.sessionId, packId, scopeId: session.scopeId,
             source: 'graphysx-llmx', outcome: 'completed' }, { sort: { createdAt: -1 }, limit: 1 });
           if (completed?.replyText?.trim()) {
-            const language = spokenReplyLanguage(completed.replyText, completed.inputText || '');
+            const language = spokenReplyLanguage(completed.replyText, completed.inputText || '', completed.speechLanguage);
             lastReply = { turnId: completed.clientTurnId, reply: { text: completed.replyText, language,
               speech: personaCatalog.speechFor(session.persona, language, session.voice) } };
           }
@@ -110,8 +143,6 @@ function createBrowserSessionControls({
       if (!validClientTurnId(clientTurnId)) return fail(res, 400, 'A valid turnId is required', 'VOICE_INTERRUPTION_INVALID');
       const entry = activePersonaTurns.get(req.params.sessionId);
       let timer;
-      // A stop reaches the team members still working in the background as well.
-      if (req.body?.stop === true) memberWork?.cancel(req.params.sessionId);
       try {
         if (entry) {
           if (entry.clientTurnId !== clientTurnId) {
@@ -127,6 +158,7 @@ function createBrowserSessionControls({
                 || (consumer === 'llmx' && (!entry.llmx || snapshot.modeId !== sessionScope.modeId))) {
               wrongScope = true; return true;
             }
+            if (req.body?.stop === true) memberWork?.cancel(req.params.sessionId);
             // Speaking over a team member does not cancel it; only an explicit stop does.
             if (req.body?.stop !== true && entry.detach?.()) { detached = true; return true; }
             entry.interrupted = true;
@@ -142,8 +174,9 @@ function createBrowserSessionControls({
           if (detached) return envelope(res, { interrupted: false, detached: true, turnId: clientTurnId });
           if (entry.error && !entry.executionSettled) throw entry.error;
         }
-        if (consumer === 'llmx' && !await conversations.getSession({ sessionId: cleanText(req.params.sessionId, 64),
+        if (!entry && (consumer === 'llmx' || req.body?.stop === true) && !await conversations.getSession({ sessionId: cleanText(req.params.sessionId, 64),
           ...sessionScope, status: 'active' })) return fail(res, 404, 'Conversation not found in this space', 'VOICE_PERSONA_SESSION_NOT_FOUND');
+        if (!entry && req.body?.stop === true) memberWork?.cancel(req.params.sessionId);
         // Short replies may have finished generating before playback is interrupted.
         // Mark the same existing audit so history never implies it was fully heard.
         const audit = await conversations.updateTurn({

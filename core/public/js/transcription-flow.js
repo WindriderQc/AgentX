@@ -48,8 +48,8 @@
   }
   function mount(container) {
     const node = (tag, text, cls) => { const n = document.createElement(tag); if(text != null)n.textContent=text; if(cls)n.className=cls; return n; };
-    const heading = node('div', null, 'tr-flow-heading'), intro=node('div');
-    intro.append(node('p', 'SUIVRE LE CHEMIN', 'tr-eyebrow'), node('h2', 'De l’URL au texte'));
+    const heading = node('div', null, 'tr-flow-heading'), intro=node('div', null, 'ax-head ax-head--section'), meta=node('div', null, 'ax-head__meta');
+    meta.append(node('p', 'Suivre le chemin', 'ax-head__eyebrow')); intro.append(node('h2', 'De l’URL au texte', 'ax-head__title'), meta);
     const reset=node('button', 'Voir le principe', 'tr-button'); reset.type='button';
     const fold=node('button','Réduire','tr-button');fold.type='button';
     fold.setAttribute('aria-controls','transcriptionFlowNodes transcriptionFlowDetail');

@@ -146,7 +146,7 @@ describe('embedding index build', () => {
 
   test('after a restart an unfinished build is failed and its freeze released', async () => {
     const { builds, repository, profiles, profileRepository } = await setup();
-    repository.rows.set(OTHER, { _id: OTHER, status: 'finalizing', startedAt: new Date().toISOString(), model: 'model-b', dimension: 8 });
+    repository.rows.set(OTHER, { _id: OTHER, status: 'finalizing', fromRevision: 0, sourceCollection: 'docs', sourceDimension: 4, sourceModel: 'model-a', startedAt: new Date().toISOString(), model: 'model-b', dimension: 8 });
     await profiles.freeze(0, OTHER, 60000);
     await builds.recoverInterrupted();
     expect(repository.rows.get(OTHER)).toMatchObject({ status: 'failed' });
@@ -190,4 +190,80 @@ test('a failed durable build insert response is not labeled no-start, even with 
   expect(failure.message).toBe('Synthetic insert reply lost');
   expect(failure.notStarted).toBeUndefined();
   expect(repository.rows.get(BUILD)).toMatchObject({ status: 'copying' });
+});
+
+describe('embedding switch integrity', () => {
+  const household = { scope: 'household', sensitivity: 'normal' };
+  const owner = { scope: 'owner', sensitivity: 'private' };
+  test.each([[household, owner], [owner, household]])('reclassifies unchanged text from %j to %j before serving', async (before, after) => {
+    let serving;
+    let injected = false;
+    const store = {
+      ...collectionStores,
+      ragStoreFor(spec) {
+        const target = collectionStores.ragStoreFor(spec);
+        const upsert = target.upsertDocumentWithChunks.bind(target);
+        target.upsertDocumentWithChunks = async (text, metadata) => {
+          const result = await upsert(text, metadata);
+          if (!injected && metadata.documentId === 'alpha') {
+            injected = true;
+            await serving.upsertDocumentWithChunks(text, { source: 'docs', documentId: 'alpha', ...after });
+          }
+          return result;
+        };
+        return target;
+      }
+    };
+    const context = await setup({ stores: store });
+    serving = context.serving;
+    await serving.upsertDocumentWithChunks('Alpha document text', { source: 'docs', documentId: 'alpha', ...before });
+    await context.builds.start({ buildId: BUILD, model: 'model-b', dimension: 8 });
+    await context.builds.settled(BUILD);
+    expect(await context.builds.get(BUILD)).toMatchObject({ status: 'activated', progress: { finalPass: { migrated: 1 } } });
+    expect(await serving.getDocument('alpha')).toMatchObject(after);
+    const results = await serving.searchSimilarChunks('Alpha', { filters: household });
+    expect(results.map(hit => hit.metadata.documentId)).toEqual(after === household ? ['alpha'] : []);
+  });
+
+  test('refuses a mismatched classification even after an acknowledged copy', async () => {
+    const stores = {
+      ...collectionStores,
+      ragStoreFor(spec) {
+        const target = collectionStores.ragStoreFor(spec);
+        const upsert = target.upsertDocumentWithChunks.bind(target);
+        target.upsertDocumentWithChunks = (text, metadata) => upsert(text, { ...metadata, ...household });
+        return target;
+      }
+    };
+    const { builds, profiles } = await setup({ stores });
+    await builds.start({ buildId: BUILD, model: 'model-b', dimension: 8 });
+    await builds.settled(BUILD);
+    expect(await builds.get(BUILD)).toMatchObject({ status: 'failed', error: expect.stringContaining('classification') });
+    expect((await profiles.read()).revision).toBe(0);
+  });
+
+  test('recognizes the committed swap after restart and keeps divergent evidence nonterminal', async () => {
+    const { builds, repository, profiles } = await setup();
+    await builds.start({ buildId: BUILD, model: 'model-b', dimension: 8 });
+    await builds.settled(BUILD);
+    expect((await profiles.read()).activatedBuildId).toBe(BUILD);
+    const pending = repository.rows.get(BUILD);
+    Object.assign(pending, { status: 'finalizing', finishedAt: null, profileRevision: null });
+    await builds.recoverInterrupted();
+    expect(pending).toMatchObject({ status: 'activated', profileRevision: 1, error: null });
+    repository.rows.set(OTHER, { ...pending, _id: OTHER, status: 'finalizing', finishedAt: null, profileRevision: null });
+    await builds.recoverInterrupted();
+    expect(await builds.get(OTHER)).toMatchObject({ status: 'finalizing', error: expect.stringContaining('Uncertain') });
+  });
+
+  test('reconciles a lost swap response without another copy', async () => {
+    const { builds, profileRepository, serving } = await setup();
+    const swap = profileRepository.swap;
+    profileRepository.swap = jest.fn(async (...args) => { await swap(...args); throw new Error('Reply lost'); });
+    await builds.start({ buildId: BUILD, model: 'model-b', dimension: 8 });
+    await builds.settled(BUILD);
+    expect(profileRepository.swap).toHaveBeenCalledTimes(1);
+    expect(await builds.get(BUILD)).toMatchObject({ status: 'activated', profileRevision: 1, error: null });
+    expect(serving.embeddingsService.model).toBe('model-b');
+  });
 });

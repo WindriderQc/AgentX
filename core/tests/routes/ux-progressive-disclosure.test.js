@@ -83,7 +83,7 @@ describe('simple-to-expert UX contract', () => {
     const expertStart = html.indexOf('<div class="chat-expert-strip"');
     const simpleCommand = html.slice(commandStart, expertStart);
 
-    expect(simpleCommand).toContain('Take the controls');
+    expect(simpleCommand).toContain('Configuration AgentX');
     expect(simpleCommand).toContain('aria-expanded="false"');
     expect(simpleCommand).not.toMatch(/>\s*(?:Host|Route|VRAM|Thinking)\s*</);
     expect(html).toContain('id="chatExpertStrip" aria-hidden="true" inert');
@@ -97,8 +97,10 @@ describe('simple-to-expert UX contract', () => {
     const source = fs.readFileSync(chatMainPath, 'utf8');
 
     expect(html).toContain('What are we working on?');
-    expect(html).toContain('data-chat-starter="Help me brainstorm a few fresh approaches to: "');
-    expect(html).toContain('id="composerModeBtn"');
+    // The empty state is the question and the composer; no canned starter buttons.
+    expect(html).not.toContain('data-chat-starter');
+    expect(html).not.toContain('chat-welcome__starters');
+    expect(html).not.toContain('id="composerModeBtn"');
     expect(html).toContain('id="chatRouteRecoveryStatus"');
     expect(html).not.toMatch(/Pick a model/i);
     expect(source).toContain("state.history.length === 0 ? welcomeMarkup : ''");
@@ -143,7 +145,7 @@ describe('simple-to-expert UX contract', () => {
     expect(mainSource).toContain("? 'Chat route needs attention'");
     expect(mainSource).toContain(": 'Model setup needed'");
     expect(mainSource).toContain("recoverable ? 'warning' : 'error'");
-    expect(mainSource).toContain("document.querySelectorAll('[data-chat-starter]')");
+    expect(mainSource).not.toContain('data-chat-starter');
     expect(configSource).toContain("fetchWithDeadline('/api/models/routing'");
     expect(configSource).toContain('but that model is not installed. Take the controls');
     expect(demoSource).toContain("'Chat route needs attention'");

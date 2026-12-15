@@ -178,7 +178,7 @@ class RagStore {
     try {
       const originalText = await this.vectorStore.getDocumentOriginalText(existing.documentId);
       if (typeof originalText !== 'string') {
-        await this.vectorStore.setDocumentOriginalText(existing.documentId, text);
+        await this.vectorStore.setDocumentOriginalText(existing.documentId, text, existing.revision);
         logger.info(`Backfilled originalText for unchanged document "${existing.documentId}"`);
       }
     } catch (err) {
@@ -197,9 +197,9 @@ class RagStore {
     const existing = await this._findExistingIdentity(identity, text, documentId, metadata.hash);
     const requestedClassification = memoryClassification(metadata);
     const stored = existing || await this.vectorStore.getDocument(documentId);
-    const classification = requestedClassification.scope
-      ? requestedClassification : memoryClassification(stored || {});
     const restoring = metadata.restoreFactMetadata === true;
+    const classification = restoring || requestedClassification.scope
+      ? requestedClassification : memoryClassification(stored || {});
     const fact = mergeMemoryFactMetadata(metadata, restoring ? {} : stored || {});
     const validity = mergeMemoryValidity(metadata, restoring ? {} : stored || {},
       { recordId: documentId, validFrom: fact.validFrom });
@@ -291,21 +291,11 @@ class RagStore {
     // Only the create/resume primitive may stamp ownership. Normal edits and
     // validity rewrites drop it, even if they reproduce the original content.
     if (replacementKey) payload.replacementWrite = writeReceipt(documentId, payload, replacementKey);
-    const result = await this.vectorStore.upsertDocument(documentId, payload, chunks,
-      replacementKey ? { initialReplacementRevision: payload.replacementWrite.revision } : {});
-
-    // Persist original (pre-chunking) text so reindex can re-chunk from
-    // source-of-truth instead of joining overlapping chunks (which would
-    // duplicate overlap regions on every run). Part of the reindex-overlap fix.
-    // Failure here is logged but non-fatal: this document will be flagged
-    // as unreindexable until re-ingested from source. Reindex now
-    // throws on missing originalText rather than silently falling back to
-    // chunk-concat (which is the very bug this fix removed).
-    try {
-      await this.vectorStore.setDocumentOriginalText(documentId, text);
-    } catch (err) {
-      logger.warn(`Failed to persist originalText for "${documentId}" — document will be unreindexable until re-ingested from source`, { error: err.message });
-    }
+    const result = await this.vectorStore.upsertDocument(documentId, payload, chunks, {
+      originalText: text,
+      expectedRevision: stored?.revision ?? null,
+      ...(replacementKey ? { initialReplacementRevision: payload.replacementWrite.revision } : {})
+    });
 
     logger.info(`Upserted document "${documentId}" — ${chunks.length} chunks`);
     return result;
@@ -330,9 +320,22 @@ class RagStore {
     this.writeGuard = guard;
   }
 
+  _runWrite(work) {
+    if (!this.writeGuard) return work(this);
+    return this.writeGuard.run(this, () => {
+      // The guard retries an overtaken write. Pin each individual attempt
+      // too, so the first encoder cannot send a batch to the next collection.
+      const attempt = new RagStore({
+        vectorStore: this.vectorStore, embeddingsService: this.embeddingsService,
+        chunkSize: this.defaultChunkSize, chunkOverlap: this.defaultChunkOverlap
+      });
+      attempt.identityLocks = this.identityLocks;
+      return work(attempt);
+    });
+  }
+
   async upsertDocumentWithChunks(text, metadata = {}) {
-    if (!this.writeGuard) return this._upsertDocumentWithChunks(text, metadata);
-    return this.writeGuard.run(this, () => this._upsertDocumentWithChunks(text, metadata));
+    return this._runWrite(store => store._upsertDocumentWithChunks(text, metadata));
   }
 
   async _upsertDocumentWithChunks(text, metadata) {
@@ -356,6 +359,8 @@ class RagStore {
    * and expansion is reported as not applied.
    */
   async search(query, options = {}) {
+    // Hold one encoder and collection across expansion, ranking and linked reads.
+    const { embeddingsService, vectorStore } = this;
     const applied = appliedSearchModes(options);
     const useHybrid = applied.hybrid;
     const useExpansion = applied.expand;
@@ -372,14 +377,14 @@ class RagStore {
     if (useHybrid) {
       const [vectorResults, keywordResults] = await Promise.all([
         (async () => {
-          const [queryEmbedding] = await this.embeddingsService.embedBatch([query]);
-          return this.vectorStore.searchSimilar(queryEmbedding, {
+          const [queryEmbedding] = await embeddingsService.embedBatch([query]);
+          return vectorStore.searchSimilar(queryEmbedding, {
             ...options,
             topK: candidateTopK * 2 // fetch extra for RRF merge
           });
         })(),
         // The Minimum score slider applies to keyword hits too, on their own 0-1 scale.
-        keywordSearch(this.vectorStore, query, {
+        keywordSearch(vectorStore, query, {
           topK: candidateTopK * 2,
           filters: options.filters,
           minScore: options.minScore,
@@ -410,8 +415,8 @@ class RagStore {
       const perQueryTopK = Math.max(Math.ceil(candidateTopK / queriesToSearch.length), 2);
 
       const searchPromises = queriesToSearch.map(async (q) => {
-        const [embedding] = await this.embeddingsService.embedBatch([q]);
-        return this.vectorStore.searchSimilar(embedding, {
+        const [embedding] = await embeddingsService.embedBatch([q]);
+        return vectorStore.searchSimilar(embedding, {
           ...options,
           topK: perQueryTopK
         });
@@ -443,8 +448,8 @@ class RagStore {
     }
     // ── Standard vector search ──
     else {
-      const [queryEmbedding] = await this.embeddingsService.embedBatch([query]);
-      results = await this.vectorStore.searchSimilar(queryEmbedding, {
+      const [queryEmbedding] = await embeddingsService.embedBatch([query]);
+      results = await vectorStore.searchSimilar(queryEmbedding, {
         ...options,
         topK: candidateTopK
       });
@@ -459,7 +464,7 @@ class RagStore {
     }
 
     if (options.followLinks && results.length > 0) {
-      results = results.concat(await this._linkedResults(query, results, options));
+      results = results.concat(await this._linkedResults(query, results, options, embeddingsService, vectorStore));
     }
 
     // An explicit history read says, per result, whether the fact still holds.
@@ -491,15 +496,15 @@ class RagStore {
    * context even when the query alone would not rank it; it never replaces
    * a direct result.
    */
-  async _linkedResults(query, results, options) {
+  async _linkedResults(query, results, options, embeddingsService, vectorStore) {
     const limit = Math.max(0, Math.min(options.followLinks === true ? 2 : Math.trunc(Number(options.followLinks)) || 0, 3));
     const targets = [...new Set(results.flatMap((result) => result.metadata?.links || []))];
     if (!limit || !targets.length) return [];
     const seen = new Set(results.map((result) => result.metadata?.documentId));
-    const [embedding] = await this.embeddingsService.embedBatch([query]);
+    const [embedding] = await embeddingsService.embedBatch([query]);
     // Labels and source filters carry over; the link target replaces a note-name filter.
     const { noteName: _noteName, ...filters } = options.filters || {};
-    const hits = await this.vectorStore.searchSimilar(embedding, {
+    const hits = await vectorStore.searchSimilar(embedding, {
       topK: 20,
       minScore: 0,
       filters: { ...filters, linkTarget: targets },
@@ -522,19 +527,16 @@ class RagStore {
     return this.vectorStore.listDocuments(filters, pagination);
   }
 
-  async deleteDocument(documentId) {
-    if (!this.writeGuard) return this.vectorStore.deleteDocument(documentId);
-    return this.writeGuard.run(this, () => this.vectorStore.deleteDocument(documentId));
+  async deleteDocument(documentId, ...conditions) {
+    return this._runWrite(store => store.vectorStore.deleteDocument(documentId, ...conditions));
   }
 
   async createReplacementDocument(documentId, input) {
-    const write = () => createReplacement(this, documentId, input);
-    return this.writeGuard ? this.writeGuard.run(this, write) : write();
+    return this._runWrite(store => createReplacement(store, documentId, input));
   }
 
   async deleteReplacementDocument(documentId, input) {
-    const write = () => deleteReplacement(this, documentId, input);
-    return this.writeGuard ? this.writeGuard.run(this, write) : write();
+    return this._runWrite(store => deleteReplacement(store, documentId, input));
   }
 
   /**
@@ -543,8 +545,7 @@ class RagStore {
    * the fingerprint the caller reviewed.
    */
   async setDocumentValidity(documentId, input = {}) {
-    if (!this.writeGuard) return this._setDocumentValidity(documentId, input);
-    return this.writeGuard.run(this, () => this._setDocumentValidity(documentId, input));
+    return this._runWrite(store => store._setDocumentValidity(documentId, input));
   }
 
   async _setDocumentValidity(documentId, input) {
@@ -586,11 +587,12 @@ class RagStore {
   }
 
   async getStats() {
-    const storeStats = await this.vectorStore.getStats();
-    const health = await this.vectorStore.healthCheck();
+    const { embeddingsService, vectorStore } = this;
+    const storeStats = await vectorStore.getStats();
+    const health = await vectorStore.healthCheck();
     return {
       ...storeStats,
-      embeddingModel: this.embeddingsService.model,
+      embeddingModel: embeddingsService.model,
       vectorStore: health,
     };
   }

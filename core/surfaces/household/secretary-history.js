@@ -11,6 +11,17 @@ const restorationScope = require('../../src/services/personalHistoryRestorationS
 const downstreamScope = require('../../src/services/personalHistoryDownstreamScope');
 const mailboxScope = require('../../src/services/personalHistoryMailboxScope');
 const globalDecisions = require('../../src/services/personalHistoryGlobalDecisions');
+const globalDownstream = require('../../src/services/personalHistoryGlobalDownstream');
+const reviewManifest = require('../../src/services/personalHistoryReviewManifest');
+const coreRestoration = require('../../src/services/personalHistoryCoreRestoration');
+const manifestConfirmation = require('../../src/services/personalHistoryManifestConfirmation');
+const currentConfirmation = require('../../src/services/personalHistoryManifestConfirmationCurrent');
+const decisionAcceptance = require('../../src/services/personalHistoryDecisionAcceptance');
+const storageScope = require('../../src/services/personalHistoryStorageScope');
+const preservationAcceptance = require('../../src/services/personalHistoryPreservationAcceptance');
+const semanticReview = require('../../src/services/personalHistorySemanticReview');
+const semanticAcceptance = require('../../src/services/personalHistorySemanticAcceptance');
+const mailboxApproval = require('../../src/services/personalHistoryMailboxApproval');
 
 function registerSecretaryHistoryRoutes({ router, envelope, fail, sourceReviewDeps = { audience: 'owner' },
   preservationDeps = { audience: 'owner' }, decisionStateDeps = { audience: 'owner' }, messageScopeDeps = { audience: 'owner' },
@@ -21,6 +32,7 @@ function registerSecretaryHistoryRoutes({ router, envelope, fail, sourceReviewDe
   };
   const sourceResponse = (res, action) => { res.set('Cache-Control', 'private, no-store'); return respond(res, action); };
   router.get('/history', (req, res) => respond(res, () => history.list(req.query)));
+  router.get('/history/tiers', (_req, res) => respond(res, () => history.tierCounts()));
   router.get('/history/timeline', (_req, res) => respond(res, () => history.timeline()));
   router.post('/history/decision-state/discover', (req, res) => sourceResponse(res,
     () => messageScope.discover(req.body, messageScopeDeps)));
@@ -30,10 +42,47 @@ function registerSecretaryHistoryRoutes({ router, envelope, fail, sourceReviewDe
     () => globalDecisions.discover(req.body, findingScopeDeps)));
   router.post('/history/decision-state/downstream', (req, res) => sourceResponse(res,
     () => downstreamScope.discover(req.body, findingScopeDeps)));
+  router.post('/history/decision-state/downstream/global', (req, res) => sourceResponse(res,
+    () => globalDownstream.discover(req.body, findingScopeDeps)));
   router.post('/history/decision-state/mailbox', (req, res) => sourceResponse(res,
     () => mailboxScope.discover(req.body, mailboxScopeDeps)));
   router.post('/history/preservation-scope', (req, res) => sourceResponse(res,
     () => restorationScope.observe(req.body, preservationDeps)));
+  router.post('/history/review-manifest', (req, res) => sourceResponse(res,
+    () => reviewManifest.discover(req.body, { audience: findingScopeDeps.audience,
+      findings: findingScopeDeps, preservation: preservationDeps, mailbox: mailboxScopeDeps })));
+  router.post('/history/core-restoration', (req, res) => sourceResponse(res,
+    () => coreRestoration.discover(req.body, findingScopeDeps)));
+  router.post('/history/storage-scope', (req, res) => sourceResponse(res,
+    () => storageScope.discover(req.body, preservationDeps)));
+  const confirmationDeps = { audience: findingScopeDeps.audience, findings: findingScopeDeps,
+    preservation: preservationDeps, mailbox: mailboxScopeDeps };
+  router.post('/history/manifest-confirmations', (req, res) => sourceResponse(res,
+    () => manifestConfirmation.prepare(req.body, confirmationDeps)));
+  router.get('/history/manifest-confirmations/:requestId', (req, res) => sourceResponse(res,
+    () => manifestConfirmation.get(req.params.requestId, confirmationDeps)));
+  router.post('/history/manifest-confirmations/:requestId/reopen', (req, res) => sourceResponse(res,
+    () => manifestConfirmation.reopen(req.params.requestId, req.body, confirmationDeps)));
+  router.post('/history/manifest-confirmations/:requestId/confirm', (req, res) => sourceResponse(res,
+    () => manifestConfirmation.confirm(req.params.requestId, req.body, confirmationDeps)));
+  router.post('/history/manifest-confirmations/:requestId/current', (req, res) => sourceResponse(res,
+    () => currentConfirmation.discover(req.params.requestId, req.body, confirmationDeps)));
+  router.post('/history/manifest-confirmations/:requestId/decision-acceptance', (req, res) => sourceResponse(res,
+    () => decisionAcceptance.discover(req.params.requestId, req.body, confirmationDeps)));
+  router.post('/history/manifest-confirmations/:requestId/preservation-acceptance', (req, res) => sourceResponse(res,
+    () => preservationAcceptance.discover(req.params.requestId, req.body, confirmationDeps)));
+  router.post('/history/manifest-confirmations/:requestId/semantic-reviews', (req, res) => sourceResponse(res,
+    () => semanticReview.prepare(req.params.requestId, req.body, confirmationDeps)));
+  router.post('/history/manifest-confirmations/:requestId/semantic-acceptance', (req, res) => sourceResponse(res,
+    () => semanticAcceptance.discover(req.params.requestId, req.body, confirmationDeps)));
+  for (const mode of ['preview', 'confirm', 'current']) {
+    router.post(`/history/manifest-confirmations/:requestId/mailbox-approval/${mode}`, (req, res) => sourceResponse(res,
+      () => mailboxApproval[mode](req.params.requestId, req.body, confirmationDeps)));
+  }
+  router.get('/history/semantic-reviews/:requestId', (req, res) => sourceResponse(res,
+    () => semanticReview.get(req.params.requestId, confirmationDeps)));
+  for (const action of ['reopen', 'read', 'decide']) router.post(`/history/semantic-reviews/:requestId/${action}`, (req, res) => sourceResponse(res,
+    () => semanticReview[action](req.params.requestId, req.body, confirmationDeps)));
   router.get('/history/:id/decision-state', (req, res) => sourceResponse(res,
     () => decisionState.get(req.params.id, req.query, decisionStateDeps)));
   router.post('/history/:id/decision-state/check', (req, res) => sourceResponse(res,

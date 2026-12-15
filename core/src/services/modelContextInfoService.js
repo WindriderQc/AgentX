@@ -19,6 +19,7 @@
  */
 
 const logger = require('../../config/logger');
+const { describeGenerationControls, readOllamaModelManifest } = require('./modelGenerationControls');
 const { resolveTarget } = require('../helpers/ollamaUtils');
 const { modelLookupNames, modelsMatch } = require('../helpers/modelNameNormalization');
 const { resolveArtifactIdentity } = require('./artifactIdentityService');
@@ -56,28 +57,6 @@ function pickContextLengthFromModelInfo(modelInfo) {
     }
   }
   return null;
-}
-
-async function showModelOnHost(hostUrl, model, callerSignal = null, timeoutMs = 5000) {
-  if (callerSignal?.aborted) return null;
-  const fetchFn = await getFetch();
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const res = await fetchFn(`${hostUrl}/api/show`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ name: model }),
-      signal: callerSignal ? AbortSignal.any([callerSignal, controller.signal]) : controller.signal
-    });
-    if (!res.ok) return null;
-    return await res.json();
-  } catch (err) {
-    logger.debug('[modelContextInfo] /api/show failed', { hostUrl, model, error: err.message });
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 async function fromHostPreferencePin(model, hostUrl) {
@@ -188,6 +167,7 @@ async function getContextInfo(model, hostUrlRaw, options = {}) {
   let num_ctx = null;
   let source = 'unresolved';
   let maxContextLength = null;
+  let manifest = null;
   let profileMeta = null;
   let pinMeta = null;
 
@@ -201,14 +181,14 @@ async function getContextInfo(model, hostUrlRaw, options = {}) {
   }
 
   if (hostUrl) {
-    const data = await showModelOnHost(hostUrl, model, signal);
-    if (data) {
-      const parsed = parseNumCtxFromParameters(data.parameters);
+    manifest = await readOllamaModelManifest(hostUrl, model, { signal, fetchImpl: await getFetch() });
+    if (manifest) {
+      const parsed = parseNumCtxFromParameters(manifest.parameters);
       if (!num_ctx && parsed) {
         num_ctx = parsed;
         source = 'modelfile';
       }
-      maxContextLength = pickContextLengthFromModelInfo(data.model_info);
+      maxContextLength = pickContextLengthFromModelInfo(manifest.model_info);
     }
   }
 
@@ -234,6 +214,7 @@ async function getContextInfo(model, hostUrlRaw, options = {}) {
     num_ctx,
     source,
     workload,
+    generationControls: describeGenerationControls(manifest),
     artifactDigest: artifact?.digest || null,
     runtimeFingerprint: artifact?.runtimeFingerprint || null,
     ...(pinMeta?.pinnedModel ? { pinnedModel: pinMeta.pinnedModel } : {}),

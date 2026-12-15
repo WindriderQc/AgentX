@@ -1,5 +1,6 @@
 'use strict';
 const { jsonMutationDuration } = require('./profilerMutationObservation');
+const { MAX_FULL_PHASE_REPEATS } = require('./profilerQualification');
 
 /**
  * Fixed prefill/decode profiler matrix.
@@ -217,10 +218,13 @@ async function _runCell(hostUrl, modelName, cellPlan, numCtx, timeoutMs, signal 
     };
   } catch (err) {
     if (signal?.aborted) throw (signal.reason instanceof Error ? signal.reason : err);
+    if (err.retainAdmission || err.code === 'BENCHMARK_CLAIM_LOST' || err.code === 'BENCHMARK_CLAIM_STOPPED') throw err;
     return {
       prefillTokens,
       decodeTokens,
       status: 'error',
+      retryReason: err.status === 429 ? 'throttled_before_work'
+        : err.deadlineAbort && err.stopProof ? 'deadline_stop_verified' : null,
       requestedPromptTokens: prefillTokens,
       promptTokens: null,
       promptCoveragePct: null,
@@ -338,6 +342,7 @@ function aggregateCellSamples(samples, plan, numCtx, minimumSamples) {
  * @param {number} [options.timeoutMs]     - per-cell timeout (default 120000)
  * @param {number[]} [options.prefillTokens]
  * @param {number[]} [options.decodeTokens]
+ * @param {boolean} [options.warmup] - record one unscored request at the grid context before fresh samples
  * @param {function} [options.onProgress]  - ({ index, total, cell }) per completed cell
  * @param {object|false} [options.longPrefill] - options of the agent-sized prefill
  *   series (longPrefillSeries.js), or false to skip it
@@ -349,13 +354,14 @@ async function runPrefillDecodeMatrix(hostUrl, modelName, options = {}) {
     ? Number(options.timeoutMs)
     : 120000;
   const notify = typeof options.onProgress === 'function' ? options.onProgress : () => {};
-  const repeats = Math.max(1, Math.min(10, Number.parseInt(options.repeats, 10) || DEFAULT_REPEATS));
+  const repeats = Math.max(1, Math.min(MAX_FULL_PHASE_REPEATS, Number.parseInt(options.repeats, 10) || DEFAULT_REPEATS));
 
   const { cells: plannedCells, numCtx } = planMatrix(prefillTokens, decodeTokens, options.safeNumCtx);
   const cells = [];
   const total = plannedCells.length;
   let index = 0;
   let fillScale = 1;
+  let needsWarmup = options.warmup === true;
 
   for (const plan of plannedCells) {
     options.assertClaimActive?.();
@@ -383,13 +389,34 @@ async function runPrefillDecodeMatrix(hostUrl, modelName, options = {}) {
       continue;
     }
 
+    const cellKey = 'p' + plan.prefillTokens + 'd' + plan.decodeTokens;
+    const saved = options.stageCheckpoint?.readCell?.(cellKey);
+    if (saved) {
+      cells.push(saved.cell);
+      fillScale = saved.nextFillScale;
+      notify({ index, total, cell: saved.cell, resumed: true });
+      continue;
+    }
+    let warmup;
+    if (needsWarmup) {
+      // Changing num_ctx can reload the runner. Preserve that first request
+      // separately, even when its timing looks like the steady-state samples.
+      warmup = await _runCell(hostUrl, modelName, plan, numCtx, timeoutMs, options.signal, fillScale);
+      options.assertClaimActive?.();
+      needsWarmup = false;
+    }
     const samples = [];
     let calibrationRetries = 0;
+    let retried = null;
     while (samples.length < repeats) {
       const repeat = samples.length + 1;
       options.assertClaimActive?.();
       const sample = await _runCell(hostUrl, modelName, plan, numCtx, timeoutMs, options.signal, fillScale);
       options.assertClaimActive?.();
+      if (sample.retryReason && !retried) {
+        retried = { repeat, reason: sample.retryReason };
+        continue;
+      }
       fillScale = nextFillScale(fillScale, plan.prefillTokens, sample.promptTokens);
       if (sample.status === 'prompt_underfill' && calibrationRetries < MAX_CALIBRATION_RETRIES_PER_CELL) {
         calibrationRetries += 1;
@@ -418,7 +445,12 @@ async function runPrefillDecodeMatrix(hostUrl, modelName, options = {}) {
       if (sample.status !== 'pass') break;
     }
     const result = aggregateCellSamples(samples, plan, numCtx, repeats);
+    if (warmup) result.warmup = warmup;
+    if (retried) result.retry = retried;
     cells.push(result);
+    if (result.status !== 'error') {
+      await options.stageCheckpoint?.saveCell?.(cellKey, { cell: result, nextFillScale: fillScale });
+    }
     notify({ index, total, cell: result });
 
     if (result.status === 'error') {

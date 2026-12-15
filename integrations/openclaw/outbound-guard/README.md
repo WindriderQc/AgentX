@@ -1,25 +1,32 @@
 # AgentX Outbound Guard (OpenClaw plugin)
 
-Enforces ADR 0003 rule 3 for the native `message` tool: before an agent sends,
-edits, deletes, polls or takes any other channel action toward a destination
-that is not one of the owner's own conversations, OpenClaw asks the owner
-(allow once or deny; an unanswered request is denied).
+The native `message` tool applies ADR 0003 rule 3 using the session's
+provenance, action and destination.
 
-These pass without a prompt:
+- Read-only actions (`read`, `reactions`, `pins`, `search`, info and list actions)
+  pass without prompting.
+- A background session can send only to an explicit `ownerTargets` destination
+  with a channel. Other writes are blocked, including edits and deletions.
+- For interactive use, a listed owner destination includes its forum topics
+  and threads. A reply without an explicit destination passes without prompting
+  only in an `owner_turn` session.
+- Other interactive writes require one-time approval. A denial or five minutes
+  without a decision prevents the action.
 
-- read-only actions (`read`, `reactions`, `pins`, `search`, info and list actions);
-- a reply in the current conversation (no explicit `target`);
-- a destination listed in `ownerTargets`, including its forum topics and threads.
+Keep instance values outside Git when editing `openclaw.json`.
 
-Configuration in `openclaw.json` (instance values stay outside Git):
+Merge the relevant entries into the existing configuration. Preserve other
+plugins, paths and settings.
 
 ```json
-"plugins": {
-  "load": { "paths": ["<checkout>/integrations/openclaw/outbound-guard"] },
-  "entries": {
-    "outbound-guard": {
-      "enabled": true,
-      "config": { "ownerTargets": ["telegram:<owner chat id>", "telegram:<household group id>"] }
+{
+  "plugins": {
+    "load": { "paths": ["<checkout>/integrations/openclaw/outbound-guard"] },
+    "entries": {
+      "outbound-guard": {
+        "enabled": true,
+        "config": { "ownerTargets": ["telegram:<owner chat id>", "telegram:<household group id>"] }
+      }
     }
   }
 }

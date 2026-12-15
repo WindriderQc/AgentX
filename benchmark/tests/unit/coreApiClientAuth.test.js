@@ -363,6 +363,17 @@ describe('Core API client scoped outbound execution', () => {
       .toThrow('not registered');
   });
 
+  test('previews only lane endpoints and confirms exact times using the registered placement operation', async () => {
+    const queue = require('../../src/clients/coreHeavyQueue');
+    const host = 'http://fixture:11434';
+    await queue.listHeavyWork([host, host]);
+    expect(new URL(fetch.mock.calls[0][0]).searchParams.getAll('placementHost')).toEqual([host]);
+    const slot = { when: 'at', at: '2026-10-17T03:00:00.000Z', priority: 5, expectedRevision: 1, autoStart: true };
+    await queue.placeHeavyWork('fixture-id', slot);
+    expect(fetch.mock.calls[1][0]).toContain('/work-queue/fixture-id/place');
+    expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual(slot);
+  });
+
   test('loads bounded Core public configuration through the exact config operation', async () => {
     fetch.mockImplementationOnce(async (url) => response(url, {
       body: JSON.stringify({
@@ -501,7 +512,7 @@ describe('Core API client scoped outbound execution', () => {
     const refused = { status: 'error', data: { acquired: false, reason: 'a conflicting workload blocks workload admission' } };
     fetch.mockImplementationOnce(async url => response(url, { status: 409, body: JSON.stringify(refused) }));
     await expect(acquireWorkloadAdmission('batch-refused', { hosts: ['http://ollama:11434'] })).rejects.toMatchObject({
-      code: 'WORKLOAD_ADMISSION_REJECTED', statusCode: 409, message: 'a conflicting workload blocks workload admission'
+      code: 'WORKLOAD_ADMISSION_REJECTED', statusCode: 409, admissionRefused: true, message: 'a conflicting workload blocks workload admission'
     });
     expect(fetch).toHaveBeenCalledTimes(1);
   });

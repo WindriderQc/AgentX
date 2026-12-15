@@ -29,16 +29,18 @@ Copies live in `$CLAUDE_CONFIG_DIR/skills/agentx` (default `~/.claude`) and
    same files with the same bytes (`served.md` only through its revision, since
    its generation time always changes). An instance sheet edited under an
    unchanged revision therefore still counts as a change.
-4. Only when a copy differs, writes the new copy to
+4. When a copy differs or `--force` is set, writes the new copy to
    `<runtime home>/.agentx-skill-sync/new`, checks it reads back equal, moves
    the old copy aside, renames the new one into place and removes the old one.
    A rename failure puts the old copy back; a later run also restores a copy
    left aside by an interrupted run.
 
-Any failure (Core unreachable, HTTP error, damaged zip, missing file or
-revision) exits 1 and leaves every installed copy as it was. Usage errors exit
-2. A copy edited in place is overwritten on the next run: edit the reviewed
-source in `skills/agentx/` instead.
+A download or archive validation failure exits 1 before touching installed
+copies. Installation failures also exit 1. Each runtime updates independently,
+so a successful update stays installed if a different runtime fails. Inspect
+each runtime's status and rerun `--check` to verify the installed copies.
+Usage errors exit 2. A copy edited in place is overwritten on the next run.
+Edit the reviewed source in `skills/agentx/` instead.
 
 A deployment schedules it once a day per machine (a systemd user timer, a
 Windows scheduled task) and records where in its own instance notes.

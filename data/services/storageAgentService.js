@@ -10,7 +10,7 @@ const ACTIVE_WINDOW_MS = 90_000;
 const MAX_HASH_FILES = 20_000;
 const MAX_HASH_BYTES = 250 * 1024 * 1024 * 1024;
 const MAX_METADATA_PROBE_PATHS = 1_000;
-const ACTIVE_SCAN_STATUSES = Object.freeze(['queued', 'running', 'hashing']);
+const { ACTIVE: ACTIVE_SCAN_STATUSES, findOverlappingScan, reserveScan, reserveLocalScan } = require('./scanAdmission');
 // The collector heartbeats a running scan every 30 s (60 s at most) and polls
 // for queued work every 15 s. The queued bound exceeds the nightly job's 4 h
 // wait, since one collector serves its queued scans one after the other.
@@ -126,26 +126,6 @@ async function hasActiveSource(db, source) {
   return !!(await db.collection(SCANNERS).findOne({ lastSeen: { $gt: cutoff }, sources: source }));
 }
 
-function normalizeRoot(root) {
-  return String(root || '').replace(/[\\/]+$/, '');
-}
-
-function rootsOverlap(left, right) {
-  const a = normalizeRoot(left);
-  const b = normalizeRoot(right);
-  return a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
-}
-
-// A scan that completes removes the rows under its roots that it did not stamp,
-// so two scans may never be active on overlapping roots at the same time.
-async function findOverlappingScan(db, roots = []) {
-  const active = await db.collection(SCANS).find({ status: { $in: ACTIVE_SCAN_STATUSES } }).toArray();
-  return active.find(doc => {
-    const existing = doc.config?.roots || doc.roots;
-    return Array.isArray(existing) && existing.some(root => roots.some(wanted => rootsOverlap(root, wanted)));
-  }) || null;
-}
-
 // Fails external scans whose collector went silent, and queued scans nobody
 // claimed. It only changes the scan record: the index rows are never pruned here.
 async function expireStaleScans(db, now = new Date()) {
@@ -213,20 +193,6 @@ async function enqueueScan(db, input = {}) {
   }
 
   await expireStaleScans(db);
-  const overlapping = await findOverlappingScan(db, [sourceConfig.canonicalRoot]);
-  if (overlapping) {
-    // The nightly job only needs a scan id to wait on: join the scan already
-    // queued or running for this source instead of starting a second one.
-    if (overlapping.config?.external === true && overlapping.config.source === source) {
-      return { ok: true, coalesced: true, scan: overlapping };
-    }
-    return {
-      ok: false,
-      conflict: true,
-      error: `scan ${overlapping._id} is already ${overlapping.status} on an overlapping root`
-    };
-  }
-
   const scanId = new ObjectId().toHexString();
   const now = new Date();
   const hashMode = ['none', 'all', 'candidates'].includes(input.hashMode) ? input.hashMode : 'candidates';
@@ -248,7 +214,21 @@ async function enqueueScan(db, input = {}) {
       hash_max_bytes: boundedNumber(input.hashMaxBytes, 50 * 1024 * 1024 * 1024, MAX_HASH_BYTES)
     }
   };
-  await db.collection(SCANS).insertOne(doc);
+  const overlapping = await findOverlappingScan(db, doc.config.roots) || await reserveScan(db, doc);
+  if (overlapping) {
+    // The nightly job only needs a scan id to wait on: join the scan already
+    // queued or running for this source instead of starting a second one.
+    if (overlapping.config?.external === true && overlapping.config.source === source &&
+        overlapping.config.roots?.length === 1 && overlapping.config.roots[0] === sourceConfig.canonicalRoot) {
+      return { ok: true, coalesced: true, scan: overlapping };
+    }
+    return {
+      ok: false,
+      conflict: true,
+      error: `scan ${overlapping._id} is already ${overlapping.status} on an overlapping root`
+    };
+  }
+
   await activityEvents.scanQueued(db, doc);
   return { ok: true, scan: doc };
 }
@@ -295,6 +275,7 @@ module.exports = {
   listVolumes,
   hasActiveSource,
   findOverlappingScan,
+  reserveLocalScan,
   expireStaleScans,
   touchScanHeartbeat,
   enqueueScan,

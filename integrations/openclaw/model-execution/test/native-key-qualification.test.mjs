@@ -115,8 +115,12 @@ for (const spec of specs) {
     try {
       const target = (await h.backend.catalogue()).models.find(value => value.model === h.ref);
       assert.equal(target.isolation.singleCallQualified, true, `unqualified SDK bytes: ${target.nativeTransportFingerprint}`);
-      assert.equal(qualifiedModelApi('2026.9.4', spec.api, 'changed'), null);
-      assert.equal(qualifiedModelApi('2026.11.1', spec.api, target.nativeTransportFingerprint), null);
+      assert.equal(qualifiedModelApi(spec.api, 'changed'), null);
+      const versionOnly = await h.backendWith({ version: '2099.1.1' }).catalogue();
+      const versionOnlyTarget = versionOnly.models.find(value => value.model === h.ref);
+      assert.equal(versionOnly.runtimeVersion, '2099.1.1');
+      assert.equal(versionOnlyTarget.isolation.singleCallQualified, true);
+      assert.equal(versionOnlyTarget.fingerprint, target.fingerprint);
       const field = spec.reasoning ? 'azureTransportFingerprint' : 'mistralTransportFingerprint';
       const changed = h.backendWith({ [field]: 'changed' });
       assert.equal((await changed.catalogue()).models.find(value => value.model === h.ref).isolation.singleCallQualified, false);

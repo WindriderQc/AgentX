@@ -1,4 +1,5 @@
 'use strict';
+const Images = require('../../models/ImageOperation');
 const RuntimeCoordination = require('../../models/RuntimeCoordination');
 const coordination = require('../../src/services/runtimeCoordinationService');
 jest.mock('../../src/services/hostPinPrimitives', () => {
@@ -6,7 +7,9 @@ jest.mock('../../src/services/hostPinPrimitives', () => {
   return { ...real, fetchRunningModelInfosStrict: jest.fn() };
 });
 jest.mock('../../src/services/hostModelRuntime', () => ({ warmDefaultModel: jest.fn(), unloadModel: jest.fn() }));
-jest.mock('../../src/services/pinThreadLookup', () => ({ pinNumThread: jest.fn().mockResolvedValue(8) }));
+jest.mock('../../src/services/pinThreadLookup', () => ({
+  pinRunnerOptions: jest.fn(async (_host, model) => model === 'gemma:12b' ? { numThread: 8, draftNumPredict: 3 } : {})
+}));
 jest.mock('../../src/services/benchmarkRuntimeSnapshot', () => ({
   ...jest.requireActual('../../src/services/benchmarkRuntimeSnapshot'), captureBenchmarkRuntime: jest.fn()
 }));
@@ -54,7 +57,9 @@ describe('image GPU handoff and original-job recovery', () => {
     await reservation.verified({ jobTerminal: true });
     await reservation.restore();
     expect(warmDefaultModel.mock.calls.map(c => c[1])).toEqual(['gemma:12b', 'qllama/bge-m3:f16']);
-    expect(warmDefaultModel.mock.calls[0][2]).toMatchObject({ contextSize: 114688, keepAlive: -1, numThread: 8 });
+    expect(warmDefaultModel.mock.calls[0][2]).toMatchObject({ contextSize: 114688, keepAlive: -1, numThread: 8, draftNumPredict: 3, loadOnly: true });
+    expect(warmDefaultModel.mock.calls[1][2].loadOnly).not.toBe(true);
+    expect(warmDefaultModel.mock.calls[1][2]).not.toHaveProperty('draftNumPredict');
     expect((await RuntimeCoordination.findById('runtime').lean()).workloads).toHaveLength(0);
     expect(await coordination.acquireInference({ principal: 'chat', requestId: 'after', host, model: 'gemma:12b' })).toMatchObject({ acquired: true });
   });
@@ -123,6 +128,68 @@ describe('image GPU handoff and original-job recovery', () => {
     expect(unloadModel).not.toHaveBeenCalled();
     expect((await RuntimeCoordination.findById('runtime').lean()).workloads).toHaveLength(0);
   });
+  test.each([[undefined], [false], ['true']])(
+    'opportunistic admission refuses an undeclared resident while its worker opt-in is %p', async immediateUnloadsResidents => {
+      const op = { _id: 'opportunistic-no-opt-in', admissionPolicy: 'opportunistic' };
+      const config = { ollamaHosts: [host], worker: { id: 'desk', keepResidents: ['qllama/bge-m3:f16'], immediateUnloadsResidents } };
+      await expect(reserve(config, op, jest.fn(async changes => Object.assign(op, changes)), async () => false))
+        .rejects.toMatchObject({ message: expect.stringContaining('never unload'), runtimeUnknown: false });
+      expect(unloadModel).not.toHaveBeenCalled();
+      expect(running).toEqual(snap.residents.map(runningInfo));
+      expect((await RuntimeCoordination.findById('runtime').lean()).workloads).toHaveLength(0);
+    });
+  test.each([
+    ['its other residents, leaving the kept one loaded', ['qllama/bge-m3:f16'], ['gemma:12b']],
+    ['every resident when none is kept', undefined, ['qllama/bge-m3:f16', 'gemma:12b']]
+  ])('an opted-in worker lets an immediate image unload %s, then restores the exact snapshot', async (_name, keepResidents, unloaded) => {
+    const op = { _id: 'opportunistic-opt-in-' + unloaded.length, admissionPolicy: 'opportunistic' };
+    const persist = jest.fn(async changes => Object.assign(op, changes));
+    const config = { ollamaHosts: [host], worker: { id: 'desk', immediateUnloadsResidents: true, ...(keepResidents && { keepResidents }) } };
+    const reservation = await reserve(config, op, persist, async () => false);
+    expect(unloadModel.mock.calls.map(c => c[1])).toEqual(unloaded);
+    expect(running.map(r => r.name)).toEqual(keepResidents || []);
+    expect(op.snapshot[host].residents.map(r => r.model)).toEqual(['qllama/bge-m3:f16', 'gemma:12b']);
+    expect((await coordination.acquireInference({ principal: 'chat', requestId: 'during-immediate', host, model: 'gemma:12b' })).acquired).toBe(false);
+    await reservation.verified({ jobTerminal: true });
+    await reservation.restore();
+    expect(unloadModel).toHaveBeenCalledTimes(unloaded.length);
+    expect(warmDefaultModel.mock.calls.map(c => c[1])).toEqual(['gemma:12b', 'qllama/bge-m3:f16']);
+    expect(warmDefaultModel.mock.calls[0][2]).toMatchObject({ contextSize: 114688, keepAlive: -1 });
+    expect(running).toHaveLength(2);
+    expect(running).toEqual(expect.arrayContaining(snap.residents.map(runningInfo)));
+    expect((await RuntimeCoordination.findById('runtime').lean()).workloads).toHaveLength(0);
+  });
+  test('an opted-in immediate image still makes one acquisition attempt and never waits for a busy host', async () => {
+    const acquire = jest.spyOn(coordination, 'acquireWorkload');
+    try {
+      expect(await coordination.acquireInference({ principal: 'chat', requestId: 'busy-host', host, model: 'agentx-primary' })).toMatchObject({ acquired: true });
+      await expect(reserve({ ollamaHosts: [host], drainMs: 60000, worker: { id: 'desk', immediateUnloadsResidents: true } },
+        { _id: 'opportunistic-opt-in-busy', admissionPolicy: 'opportunistic' }, jest.fn(), async () => false)).rejects.toThrow('GPU busy');
+      expect(acquire).toHaveBeenCalledTimes(1);
+      expect(captureBenchmarkRuntime).not.toHaveBeenCalled();
+      expect(unloadModel).not.toHaveBeenCalled();
+    } finally { acquire.mockRestore(); }
+  });
+  test('an opted-in immediate image refuses an inexact snapshot before any unload', async () => {
+    captureBenchmarkRuntime.mockResolvedValue({ ...snap, exact: false });
+    const op = { _id: 'opportunistic-opt-in-inexact', admissionPolicy: 'opportunistic' };
+    await expect(reserve({ ollamaHosts: [host], worker: { id: 'desk', immediateUnloadsResidents: true } }, op,
+      jest.fn(async changes => Object.assign(op, changes)), async () => false))
+      .rejects.toMatchObject({ message: expect.stringContaining('exact GPU resident snapshot'), runtimeUnknown: false });
+    expect(unloadModel).not.toHaveBeenCalled();
+    expect((await RuntimeCoordination.findById('runtime').lean()).workloads).toHaveLength(0);
+  });
+  test('an opted-in immediate image stays fenced when a resident outside its snapshot appears during the unload', async () => {
+    unloadModel.mockImplementation(async (_host, name) => {
+      running = [...running.filter(r => r.name !== name), runningInfo(resident('stranger:1b', 2048))];
+      return { status: 'ok' };
+    });
+    const op = { _id: 'opportunistic-opt-in-stranger', admissionPolicy: 'opportunistic' };
+    await expect(reserve({ ollamaHosts: [host], worker: { id: 'desk', keepResidents: ['qllama/bge-m3:f16'], immediateUnloadsResidents: true } }, op,
+      jest.fn(async changes => Object.assign(op, changes)), async () => false))
+      .rejects.toMatchObject({ message: 'GPU residents were not unloaded', runtimeUnknown: true });
+    expect((await RuntimeCoordination.findById('runtime').lean()).workloads).toHaveLength(1);
+  });
   test('the bound image executor reserves its physical aliases before Ollama unload', async () => {
     const original = process.env.AGENTX_RUNTIME_RESOURCES_JSON;
     const workerUrl = 'http://image-worker:8188', alias = 'http://image-gpu:11435';
@@ -156,6 +223,75 @@ describe('image GPU handoff and original-job recovery', () => {
     expect(unloadModel).not.toHaveBeenCalled();
     expect(await RuntimeCoordination.countDocuments()).toBe(0);
   });
+  test('snapshot timeout before mutation is terminal only with the original PREPARED release receipt', async () => {
+    const realRelease = coordination.release;
+    const release = jest.spyOn(coordination, 'release').mockImplementationOnce(async (...args) => {
+      await realRelease(...args);
+      throw new Error('Lost Mongo acknowledgment');
+    });
+    try {
+      captureBenchmarkRuntime.mockRejectedValueOnce(new Error('timed out'));
+      await expect(heldOperation('image-read-timeout')).rejects.toMatchObject({
+        message: expect.stringContaining('Ollama resident inventory'), runtimeUnknown: false });
+      expect((await RuntimeCoordination.findById('runtime').lean()).workloads).toHaveLength(0);
+      expect(unloadModel).not.toHaveBeenCalled();
+    } finally { release.mockRestore(); }
+  });
+
+  test.each([false, true])('lost acquisition reconciles only its native lease or receipt (already released=%s)', async alreadyReleased => {
+    const realAcquire = coordination.acquireWorkload;
+    const acquire = jest.spyOn(coordination, 'acquireWorkload').mockImplementationOnce(async (...args) => {
+      const lease = await realAcquire(...args);
+      if (alreadyReleased) await coordination.release('workload', { id: lease.admissionId, generation: lease.generation, principal: 'core-local-images' });
+      throw new Error('Lost admission acknowledgment');
+    });
+    const op = { _id: 'image-lost-acquisition', state: 'unknown', dispatchStarted: false };
+    const persist = jest.fn(async changes => Object.assign(op, changes));
+    try {
+      await expect(reserve({ ollamaHosts: [host], drainMs: 1 }, op, persist, async () => false)).rejects.toMatchObject({ runtimeUnknown: true });
+      expect(persist).toHaveBeenCalledWith({ admission: { phase: 'acquiring', hosts: [host] } });
+      expect((await RuntimeCoordination.findById('runtime').lean()).workloads).toHaveLength(alreadyReleased ? 0 : 1);
+      const client = { submit: jest.fn(), json: jest.fn() };
+      expect(await recoverOperation(op, client, persist, jest.fn())).toMatchObject({ state: 'failed', runtimeRestored: true });
+      expect((await RuntimeCoordination.findById('runtime').lean()).workloads).toHaveLength(0);
+      expect(unloadModel).not.toHaveBeenCalled();
+      expect(client.submit).not.toHaveBeenCalled(); expect(client.json).not.toHaveBeenCalled();
+    } finally { acquire.mockRestore(); }
+  });
+
+  test('a restarted acquisition stays unknown without an exact matching host receipt; legacy pre-admission work can settle', async () => {
+    const id = 'image-no-visible-admission', other = 'http://other-worker:11434';
+    const op = await Images.create({ _id: id, actionKey: id, requestHash: 'synthetic', profile: { id: 'fixture' }, request: {}, state: 'unknown' });
+    const persist = changes => Images.updateOne({ _id: id }, { $set: changes });
+    const acquire = jest.spyOn(coordination, 'acquireWorkload').mockRejectedValueOnce(new Error('No response'));
+    try {
+      await expect(reserve({ ollamaHosts: [host], drainMs: 1 }, op, persist, async () => false)).rejects.toMatchObject({ runtimeUnknown: true });
+      const retained = await Images.findById(id).select('+admission +snapshot').lean();
+      expect(retained.admission).toEqual({ phase: 'acquiring', hosts: [host] });
+      await expect(recoverOperation(retained, {}, persist, jest.fn())).rejects.toMatchObject({ statusCode: 409 });
+      const wrongHost = await coordination.acquireWorkload({ principal: 'core-local-images', requestId: id, workloadId: id, kind: 'images', hosts: [other] });
+      expect(wrongHost.acquired).toBe(true);
+      await expect(recoverOperation(retained, {}, persist, jest.fn())).rejects.toMatchObject({ statusCode: 409 });
+      expect((await Images.findById(id).lean()).state).toBe('unknown');
+      expect((await RuntimeCoordination.findById('runtime').lean()).workloads).toHaveLength(1);
+      const legacy = { _id: 'legacy-no-admission', state: 'unknown' };
+      const saveLegacy = jest.fn(async fields => Object.assign(legacy, fields));
+      expect(await recoverOperation(legacy, {}, saveLegacy, jest.fn())).toMatchObject({ state: 'failed', runtimeRestored: true });
+    } finally { acquire.mockRestore(); await Images.deleteOne({ _id: id }); }
+  });
+
+  test('an unconfirmed pre-mutation release stays unknown and retains its original admission', async () => {
+    const release = jest.spyOn(coordination, 'release').mockRejectedValueOnce(new Error('Release unavailable'));
+    const op = { _id: 'image-lost-release', state: 'unknown', dispatchStarted: false };
+    const persist = jest.fn(async changes => Object.assign(op, changes));
+    try {
+      captureBenchmarkRuntime.mockRejectedValueOnce(new Error('timed out'));
+      await expect(reserve({ ollamaHosts: [host], drainMs: 1 }, op, persist, async () => false)).rejects.toMatchObject({ runtimeUnknown: true });
+      expect(op.admission.admissionId).toBeTruthy();
+      expect(await recoverOperation(op, {}, persist, jest.fn())).toMatchObject({ state: 'failed', runtimeRestored: true });
+    } finally { release.mockRestore(); }
+  });
+
   test('loss of an unload acknowledgement keeps the runtime fenced', async () => {
     unloadModel.mockRejectedValue(new Error('lost unload response'));
     await expect(heldOperation('image-unload')).rejects.toMatchObject({ runtimeUnknown: true });
@@ -168,6 +304,33 @@ describe('image GPU handoff and original-job recovery', () => {
     expect(fetchRunningModelInfosStrict).toHaveBeenCalledTimes(2);
     await reservation.verified({ jobTerminal: true });
     await reservation.restore();
+  });
+  test('a failed load preserves the GPU fence and exposes only the HTTP status, without a second warm', async () => {
+    const { reservation } = await heldOperation('image-load-http-error');
+    warmDefaultModel.mockImplementationOnce(jest.requireActual('../../src/services/hostModelRuntime').warmDefaultModel);
+    const call = jest.spyOn(global, 'fetch').mockResolvedValue({ ok: false, status: 500, text: async () => 'private diagnostic' });
+    try {
+      await reservation.verified({ jobTerminal: true });
+      await expect(reservation.restore()).rejects.toThrow(/^GPU resident restoration failed \(HTTP 500\)$/);
+      expect(call).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(call.mock.calls[0][1].body)).toMatchObject({ prompt: '', keep_alive: -1, options: { num_ctx: 114688 } });
+      expect(warmDefaultModel).toHaveBeenCalledTimes(1);
+    } finally {
+      call.mockRestore();
+      await reservation.quarantine('load refused');
+    }
+    expect((await RuntimeCoordination.findById('runtime').lean()).workloads).toHaveLength(1);
+  });
+  test.each(['digest', 'context_length'])('an acknowledged load with a changed %s still blocks release', async field => {
+    const { reservation } = await heldOperation('image-mismatch-' + field);
+    warmDefaultModel.mockImplementationOnce(async (_host, name) => {
+      running.push({ ...runningInfo(snap.residents.find(r => r.model === name)), [field]: field === 'digest' ? 'different' : 4096 });
+      return { status: 'ok' };
+    });
+    await reservation.verified({ jobTerminal: true });
+    try { await expect(reservation.restore()).rejects.toThrow('unverified'); }
+    finally { await reservation.quarantine('restoration mismatch'); }
+    expect((await RuntimeCoordination.findById('runtime').lean()).workloads).toHaveLength(1);
   });
   test('a spilled restored resident never counts as successful restoration', async () => {
     const { reservation } = await heldOperation('image-spill');

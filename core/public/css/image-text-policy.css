@@ -1,4 +1,4 @@
-.image-text-policy { margin: 1rem 0; padding: 1rem 0; border-block: 1px solid var(--border-color, #334155); }
+.image-text-policy { margin: 1rem 0; padding: 1rem 0; border-block: 1px solid var(--border-color, #444739); }
 .image-text-policy .image-text-toggle { display: flex; align-items: center; gap: .7rem; font-weight: 600; }
 .image-text-policy .image-text-toggle input { width: auto; margin: 0; }
 .image-text-policy-labels { list-style: none; padding: 0; display: grid; gap: .8rem; }

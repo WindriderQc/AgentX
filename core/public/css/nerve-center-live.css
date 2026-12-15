@@ -149,10 +149,6 @@
 .nc-live-queue-when { font-weight: 700; font-variant-numeric: tabular-nums; }
 .nc-live-queue-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.nc-model-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 14px; align-items: start; }
-.nc-model-cell > .nc-host-card { margin-bottom: 0; }
-.nc-model-cell:empty { display: none; }
-
 .nc-watch-line + .nc-watch-line { margin-top: 4px; }
 .nc-watch-repeat { color: var(--muted); font-size: 0.75rem; font-weight: 700; }
 .nc-watch-report { white-space: normal; }
@@ -161,17 +157,13 @@
 .nc-feed-folded > summary { cursor: pointer; color: var(--muted); font-size: 0.82rem; padding: 6px 0; }
 
 @media (max-width: 640px) {
-    .nc-live-grid, .nc-model-grid { grid-template-columns: minmax(0, 1fr); }
+    .nc-live-grid { grid-template-columns: minmax(0, 1fr); }
     .nc-live-queue-list li { grid-template-columns: minmax(0, 1fr); gap: 2px; }
     .nc-group-heading .nc-btn { margin-left: 0; width: 100%; justify-content: center; }
 }
 
 .nc-status-held { display: flex; flex-wrap: wrap; gap: 4px 14px; flex: 1 1 100%; margin: 0; padding: 0; list-style: none; font-size: 0.82rem; color: var(--muted); }
 .nc-status-held li::before { content: "\23F8  "; }
-.nc-topology-details > summary { cursor: pointer; color: var(--muted); font-size: 0.82rem; padding: 6px 0; }
-
-.nc-model-cell > .nc-host-card { display: block; }
-.nc-model-cell > .nc-host-card:hover { transform: none; box-shadow: none; }
 
 #sectionClusterBody .nc-host-card { scroll-margin-top: 90px; }
 
@@ -196,8 +188,8 @@
 .nc-gauge { margin: 0; width: 116px; text-align: center; }
 .nc-gauge svg { display: block; width: 104px; height: 61px; margin: 0 auto; overflow: visible; }
 .nc-gauge path { fill: none; stroke-width: 9; stroke-linecap: round; }
-.nc-gauge-track { stroke: rgba(148, 163, 184, 0.22); }
-.nc-gauge-fill.idle { stroke: #94a3b8; }
+.nc-gauge-track { stroke: rgba(180, 172, 153, 0.22); }
+.nc-gauge-fill.idle { stroke: #b4ac99; }
 .nc-gauge-fill.working { stroke: #2dd4bf; }
 .nc-gauge-fill.hard { stroke: #f59e0b; }
 .nc-gauge-needle { stroke: var(--text-bright); stroke-width: 2; stroke-linecap: round; transition: all 0.6s ease; }
@@ -210,11 +202,11 @@
 .nc-gauge-label { font-size: 0.7rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 .nc-power-chart, .nc-activity { display: flex; flex-direction: column; gap: 3px; }
-.nc-power-chart svg, .nc-activity svg { display: block; width: 100%; height: 70px; border-radius: 6px; background: rgba(148, 163, 184, 0.06); }
+.nc-power-chart svg, .nc-activity svg { display: block; width: 100%; height: 70px; border-radius: 6px; background: rgba(180, 172, 153, 0.06); }
 .nc-activity svg { height: 72px; }
 .nc-power-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 2px 8px; color: var(--muted); font-size: 0.72rem; }
 .nc-power-axis { display: flex; justify-content: space-between; color: var(--muted); font-size: 0.68rem; }
-.nc-power-grid { stroke: rgba(148, 163, 184, 0.25); stroke-width: 1; stroke-dasharray: 3 4; vector-effect: non-scaling-stroke; }
+.nc-power-grid { stroke: rgba(180, 172, 153, 0.25); stroke-width: 1; stroke-dasharray: 3 4; vector-effect: non-scaling-stroke; }
 .nc-power-line { fill: none; stroke-width: 2; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
 .nc-power-line.s0, .nc-power-dot.s0 { stroke: #2dd4bf; fill: #2dd4bf; }
 .nc-power-line.s1, .nc-power-dot.s1 { stroke: #a78bfa; fill: #a78bfa; }
@@ -250,9 +242,7 @@
     .nc-gauge-needle { transition: none; }
 }
 
-/* The principal model and topology panel, inside the machine that hosts the principal model. */
-.nc-live-model-slot { margin-top: 4px; padding-top: 14px; border-top: 1px solid var(--panel-border); }
-.nc-live-model-slot:empty { display: none; }
+/* The principal model line; its dock styles live in nerve-center-model.css. */
 .nc-live-principal { color: #c4b5fd; font-weight: 600; }
 .nc-live-principal i { margin-right: 2px; }
 
@@ -283,10 +273,10 @@
 .nc-activity-legend i.heavy { background: rgba(245, 158, 11, 0.45); }
 .nc-activity-plot { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px; align-items: stretch; }
 .nc-activity-scale { display: flex; flex-direction: column; justify-content: space-between; min-width: 1.6em; text-align: right; color: var(--muted); font-size: 0.68rem; font-variant-numeric: tabular-nums; line-height: 1; padding: 2px 0; }
-.nc-activity-grid { stroke: rgba(148, 163, 184, 0.35); stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
+.nc-activity-grid { stroke: rgba(180, 172, 153, 0.35); stroke-width: 1; stroke-dasharray: 3 3; vector-effect: non-scaling-stroke; }
 .nc-activity-hit { fill: transparent; cursor: pointer; outline: none; }
-.nc-activity-minute:hover .nc-activity-hit, .nc-activity-hit:focus-visible { fill: rgba(148, 163, 184, 0.14); }
-.nc-activity-minute.selected .nc-activity-hit { fill: rgba(148, 163, 184, 0.22); }
+.nc-activity-minute:hover .nc-activity-hit, .nc-activity-hit:focus-visible { fill: rgba(180, 172, 153, 0.14); }
+.nc-activity-minute.selected .nc-activity-hit { fill: rgba(180, 172, 153, 0.22); }
 .nc-activity-bar { pointer-events: none; }
 .nc-activity-ticks { position: relative; height: 1.1em; margin-left: calc(1.6em + 6px); color: var(--muted); font-size: 0.68rem; font-variant-numeric: tabular-nums; }
 .nc-activity-ticks span { position: absolute; transform: translateX(-50%); white-space: nowrap; }

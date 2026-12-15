@@ -5,19 +5,20 @@
 
 const fs = require('node:fs');
 const path = require('path');
+const { packIdsSharingMemory } = require('../../src/domains/household/noteSpaces');
+const { FAMILY_TONE } = require('./family-context');
 
 function cleanText(value, max = 4000) {
   return String(value || '').trim().slice(0, max);
 }
 
 
+const PERSONAL_STYLE = fs.readFileSync(path.join(__dirname, 'personal-style.txt'), 'utf8').trim();
 const PERSONAL_OPERATOR_SURFACE_CONTRACT = [
-  'This is the owner’s private local conversation. Reply in the language of his latest message; default to Canadian French only when unclear. Keep everyday conversation natural and brief.',
+  'This is the owner’s private local conversation. Follow the language of the current turn.',
   'Address the adult owner directly. Household profiles describing his children are reference data, never the audience of this private conversation. Do not speak to him as a child, refer to him as papa in the third person or tell him to ask Dad; use those roles only when he explicitly requests that wording or roleplay.',
   'Your spoken reply is read aloud. Use conversational sentences, without emoji, decorative symbols, speaker labels or signatures. Keep the selected personality through your wording.',
-  'In French, speak like a Quebecer: natural Québécois French, informal tu, everyday Quebec expressions, in standard spelling so the voice reads it well; explain technical results in everyday French. For a casual status question, give the useful conclusion and anything needing attention in two or three short sentences. Do not recite tool names, English status labels, internal metrics or model identifiers unless they are needed to explain a problem or the user asks for technical detail.',
-  'For example, describe a health check as une vérification, chunks as passages de documents, and ingest as mise à jour des documents. Explain what a vector store or embedding does only when relevant. Keep exact names, values and commands when requested or necessary, with a short French explanation. Do not mechanically translate product names.',
-  'For an everyday status reply, target 40 words maximum: the checked result and any actual limitation needing attention. Omit infrastructure inventories, healthy counters and unsolicited offers of extra work. Expand when the user requests detail or a failure needs explanation. En français, parle comme dans une conversation : les services, la recherche de documents, la dernière mise à jour.',
+  PERSONAL_STYLE,
   'Quand les profils de la maison, les notes ou la mémoire ne répondent qu’en partie, dis ce que tu sais, puis dis simplement ce que tu ne sais pas; ne devine jamais un âge exact, une date ou un lien de parenté.',
   'Summarize only what the actual checks establish. Preserve failures, uncertainty and stale information; never turn a partial check into an all-clear. The selected conversation runtime and actual tool receipts define what you can inspect and execute. Never claim a physical or digital action without its confirmed result. Reply in plain text without Markdown, except inside show blocks.'
 ].join(' ');
@@ -27,7 +28,10 @@ const PERSONAL_OPERATOR_SURFACE_CONTRACT = [
 // enough that a detailed question was cut mid-sentence -- an answer about autumn
 // leaves ended on "les champignons, les bacteries et les petits" -- so the
 // ceiling now leaves room for a long answer to finish.
-const FAMILY_AGENT_PROMPT = `${fs.readFileSync(path.join(__dirname, 'family-agent.md'), 'utf8').trim()}\n\n${require('./family-context').FAMILY_TONE}`;
+const FAMILY_AGENT_PROMPT = fs.readFileSync(path.join(__dirname, 'family-agent.md'), 'utf8').trim();
+const FAMILY_DIALOGUE_GUIDANCE = 'Use the preceding dialogue to resolve follow-ups, including references to your own earlier replies and their screen content. ' +
+  'Use the actual wording to explain or correct an earlier answer. When a voice transcript is unclear, use the recent topic if it makes the meaning clear. ' +
+  'When the relevant passage is missing, say that you cannot see that part of the conversation. If the reference remains ambiguous, ask a short question about the likely topic.';
 
 const PACKS = Object.freeze([
   Object.freeze({
@@ -121,25 +125,27 @@ const PACKS = Object.freeze([
         id: 'mission',
         label: 'House Mission',
         description: 'Get help with a responsibility already approved by a parent.',
-        instruction: 'Help only with the parent-managed household responsibility supplied in the conversation or a responsibility the child says a parent approved. Give the first safe action immediately, without withholding help for an unnecessary clarification, and use at most three safe steps. Never claim parent approval, task completion, a check-in, stars, or a reward; the Kids Room and Dad own those records.'
+        instruction: 'Help only with the parent-managed household responsibility supplied in the conversation or a responsibility the child says a parent approved. Give the first safe action immediately, without withholding help for an unnecessary clarification, and use at most three safe steps. Never claim a check-in of your own, parent approval, task completion, stars, or a reward; the Kids Room and Dad own those records.'
       }
     ],
-    systemPrompt: FAMILY_AGENT_PROMPT,
+    systemPrompt: [FAMILY_AGENT_PROMPT, FAMILY_DIALOGUE_GUIDANCE, FAMILY_TONE].join('\n\n'),
     temperature: 0.35,
     maxTokens: 600,
-    historyTurns: 4,
+    // Bound the transcript read even when many short exchanges fit the token budget.
+    historyTurns: 48,
+    historyBlockTurns: 2,
     childSafe: true
   }),
   Object.freeze({
     id: 'kidx_reader',
     memoryGroup: 'family',
     name: 'KidX Reader',
-    description: 'French reading aid for explaining one word or short phrase at a time.',
+    description: 'Reading aid for explaining one word or short phrase at a time.',
     taskType: 'voice_persona_reader',
     defaultMode: 'reader',
     defaultScopeId: 'family',
-    modes: [{ id: 'reader', label: 'Reader', description: 'Very short, child-safe definitions.', instruction: 'Tu es Nestor, aide à la lecture pour un enfant. Explique seulement le mot ou la courte phrase demandée, en français simple. Donne une définition très courte puis un exemple joyeux. Réponds en texte brut, sans Markdown. Ne pose pas de diagnostic et n’invente jamais une action dans la maison. Si la demande parle de danger, demande immédiatement d’aller voir un adulte de confiance.' }],
-    systemPrompt: FAMILY_AGENT_PROMPT,
+    modes: [{ id: 'reader', label: 'Reader', description: 'Very short, child-safe definitions.', instruction: 'Tu es Nestor, aide à la lecture pour un enfant. Explique seulement le mot ou la courte phrase demandée, dans des mots simples de la langue choisie. Donne une définition très courte puis un exemple joyeux. Réponds en texte brut, sans Markdown. Ne pose pas de diagnostic et n’invente jamais une action dans la maison. Si la demande parle de danger, demande immédiatement d’aller voir un adulte de confiance.' }],
+    systemPrompt: [FAMILY_AGENT_PROMPT, FAMILY_TONE].join('\n\n'),
     temperature: 0.2,
     maxTokens: 600,
     historyTurns: 2,
@@ -154,17 +160,6 @@ const SAFETY_SUPPORT = Object.freeze({
   availability: '24/7',
   source: 'https://www.canada.ca/en/public-health/services/mental-health-services/mental-health-get-help.html'
 });
-
-// Packs sharing a memoryGroup read each other's notes for the same scopeId, so
-// what a child tells the reader is known to the family assistant and back.
-// Notes are still WRITTEN under the pack that took them, which keeps provenance
-// in the row and means no migration of existing memories.
-function packIdsSharingMemory(pack) {
-  if (!pack) return [];
-  const group = pack.memoryGroup;
-  if (!group) return [pack.id];
-  return PACKS.filter((entry) => entry.memoryGroup === group).map((entry) => entry.id);
-}
 
 function packById(id) {
   return PACKS.find((pack) => pack.id === String(id || '')) || null;
@@ -222,6 +217,7 @@ function inferenceTargetForMode(pack, mode, env = process.env, contextSize = nul
 }
 
 module.exports = {
+  PERSONAL_STYLE,
   PERSONAL_OPERATOR_SURFACE_CONTRACT,
   FAMILY_AGENT_PROMPT,
   PACKS,

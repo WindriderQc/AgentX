@@ -444,7 +444,41 @@ describe('hostPreferenceService', () => {
       }
     });
 
-    it('uses the embeddings endpoint for embedding-only warmup', async () => {
+    it('loads a generative image restore target without decoding a token, preserving the exact pin options', async () => {
+      const call = jest.spyOn(global, 'fetch').mockResolvedValue({
+        ok: true, text: async () => JSON.stringify({ done: true, done_reason: 'load', response: '' })
+      });
+      try {
+        await expect(service.warmDefaultModel('http://warm-host:11434', 'test-model', {
+          loadOnly: true, keepAlive: 80, contextSize: 65536, numThread: 8, draftNumPredict: 3
+        })).resolves.toMatchObject({ status: 'ok' });
+        expect(call).toHaveBeenCalledTimes(1);
+        const [url, options] = call.mock.calls[0];
+        expect(url).toBe('http://warm-host:11434/api/generate');
+        expect(JSON.parse(options.body)).toEqual({
+          model: 'test-model', prompt: '', stream: false, truncate: false, shift: false, keep_alive: 80,
+          options: { num_predict: 1, num_ctx: 65536, num_thread: 8, draft_num_predict: 3 }
+        });
+      } finally { call.mockRestore(); }
+    });
+
+    it.each([
+      { done: false, done_reason: 'load' },
+      { done: true },
+      { done: true, done_reason: 'stop' },
+      { done: true, done_reason: 'load', response: 'unexpected generation' },
+      { done: true, done_reason: 'load', error: { code: 'failed' } },
+      { done: true, done_reason: 'load', error: 'failed' }
+    ])('refuses an unconfirmed load receipt without a second request: %j', async receipt => {
+      const call = jest.spyOn(global, 'fetch').mockResolvedValue({ ok: true, text: async () => JSON.stringify(receipt) });
+      try {
+        await expect(service.warmDefaultModel('http://warm-host:11434', 'test-model', { loadOnly: true }))
+          .resolves.toMatchObject({ status: 'error' });
+        expect(call).toHaveBeenCalledTimes(1);
+      } finally { call.mockRestore(); }
+    });
+
+    it.each([undefined, true])('uses the embeddings endpoint for embedding-only warmup (loadOnly=%s)', async loadOnly => {
       const originalFetch = global.fetch;
       global.fetch = jest.fn(async () => ({
         ok: true,
@@ -453,7 +487,7 @@ describe('hostPreferenceService', () => {
 
       try {
         const result = await service.warmDefaultModel('http://warm-host:11434', 'nomic-embed-text:v1.5', {
-          keepAlive: -1
+          keepAlive: -1, loadOnly
         });
 
         expect(result.status).toBe('ok');
@@ -887,6 +921,68 @@ describe('hostPreferenceService', () => {
       }
     });
 
+    it.each([
+      [3, true], [0, true], [undefined, true], [3, false]
+    ])('force-warms only the selected resident with draft length %s (warm ok=%s)', async (draftNumPredict, warmOk) => {
+      const hostUrl = 'http://draft-host:11434';
+      const model = 'generative:latest', embedding = 'qllama/bge-m3:f16';
+      await HostPreference.create({ hostUrl, hostKey: 'primary', pinnedModels: [
+        { model, draftNumPredict, contextSize: 4096 }, { model: embedding, contextSize: 8192 }
+      ] });
+      const residents = [
+        { name: model, size: 200, size_vram: 200, context_length: 4096 },
+        { name: embedding, size: 100, size_vram: 100, context_length: 8192 }
+      ];
+      const requests = [];
+      const originalFetch = global.fetch;
+      global.fetch = jest.fn(async (url, opts) => {
+        if (url.endsWith('/api/ps')) return { ok: true, json: async () => ({ models: residents }) };
+        requests.push(JSON.parse(opts.body));
+        return { ok: warmOk, text: async () => warmOk ? '{"done":true}' : 'failed to warm runner' };
+      });
+      try {
+        const result = await service.restorePinnedModels(hostUrl, { forceWarmModel: 'generative' });
+        expect(result.verified).toBe(warmOk);
+        expect(requests).toHaveLength(1);
+        expect(requests[0]).toMatchObject({ model, keep_alive: -1 });
+        expect(requests[0].options).toEqual({ num_predict: 1, num_ctx: 4096,
+          ...(draftNumPredict !== undefined && { draft_num_predict: draftNumPredict }) });
+        expect(result.results[1]).toMatchObject({ model: embedding, status: 'already_loaded' });
+      } finally {
+        global.fetch = originalFetch;
+      }
+    });
+
+    it.each([0, 100])('the restore shortcut respects CPU placement with %i VRAM bytes', async sizeVram => {
+      const hostUrl = 'http://synthetic-cpu:11435';
+      const model = 'synthetic-chat';
+      const { setRegisteredHosts } = require('../../src/helpers/ollamaHostConfig');
+      await HostPreference.create({ hostUrl, hostKey: 'synthetic-cpu', status: 'ready',
+        pinnedModels: [{ model, contextSize: 2048 }] });
+      const originalFetch = global.fetch;
+      setRegisteredHosts([{ id: 'synthetic-cpu', url: hostUrl, residency: 'cpu' }]);
+      global.fetch = jest.fn(async () => ({ ok: true, json: async () => ({ models: [
+        { name: model, size: 100, size_vram: sizeVram, context_length: 2048 }
+      ] }) }));
+      let now = Date.now();
+      const clock = jest.spyOn(Date, 'now').mockImplementation(() => (now += 20_000));
+      try {
+        const result = await service.restorePinnedModels(hostUrl);
+        if (sizeVram === 0) {
+          expect(result).toMatchObject({ verified: true, status: 'ready', results: [{ status: 'already_loaded' }] });
+          expect(global.fetch).toHaveBeenCalledTimes(1);
+        } else {
+          expect(result).toMatchObject({ verified: false, status: 'error',
+            verification: { statuses: [{ vramSpill: { expected: 'cpu', sizeVram } }] } });
+        }
+        expect(global.fetch.mock.calls.every(([url]) => url === hostUrl + '/api/ps')).toBe(true);
+      } finally {
+        clock.mockRestore();
+        global.fetch = originalFetch;
+        setRegisteredHosts([]);
+      }
+    });
+
     it('restorePinnedModels does not report success when all names are loaded but the embedding spills', async () => {
       const hostUrl = 'http://spill-restore-host:11434';
       await HostPreference.create({ hostUrl, hostKey: 'primary', status: 'ready', pinnedModels: [
@@ -1065,13 +1161,30 @@ describe('hostPreferenceService', () => {
         expect(after.pinnedModels[1]).toMatchObject({ keepAlive: -1, autoRestore: true });
       });
 
+      it('persists the draft length on one pin, enforces its expected value and can restore the model default', async () => {
+        await service.addPinnedModel(HOST_URL, 'gen:latest');
+        await service.addPinnedModel(HOST_URL, 'other', { draftNumPredict: 32 });
+        const update = (expectedDraftNumPredict, draftNumPredict) =>
+          service.updatePinnedModel(HOST_URL, 'gen', { expectedDraftNumPredict, draftNumPredict });
+        await update(null, 3);
+        await expect(update(null, 0)).rejects.toMatchObject({ code: 'HOST_PIN_CONFLICT', statusCode: 409 });
+        expect((await service.getPinStatus(HOST_URL)).pinnedModels[0].draftNumPredict).toBe(3);
+        await update(3, 0);
+        expect((await service.getPinStatus(HOST_URL)).pinnedModels[0].draftNumPredict).toBe(0);
+        await update(0, null);
+        const pins = (await service.getByHost(HOST_URL)).pinnedModels;
+        expect(pins[0]).not.toHaveProperty('draftNumPredict');
+        expect(pins[1].draftNumPredict).toBe(32);
+      });
+
       it('treats the latest alias as the same pin', async () => {
         await service.addPinnedModel(HOST_URL, 'bge-m3:latest');
         await service.addPinnedModel(HOST_URL, 'bge-m3');
         expect((await service.getByHost(HOST_URL)).pinnedModels).toHaveLength(1);
       });
 
-      it.each([{ keepAlive: -2 }, { contextSize: 1.2 }, { autoRestore: 'false' }])('rejects invalid options %j', async opts => {
+      it.each([{ keepAlive: -2 }, { contextSize: 1.2 }, { autoRestore: 'false' },
+        ...[-1, 33, '3', 1.2].map(draftNumPredict => ({ draftNumPredict }))])('rejects invalid options %j', async opts => {
         await expect(service.addPinnedModel(HOST_URL, 'bge-m3', opts)).rejects.toMatchObject({ code: 'HOST_PIN_INVALID' });
         expect((await service.getByHost(HOST_URL)).pinnedModels).toHaveLength(0);
       });

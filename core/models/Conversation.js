@@ -23,7 +23,10 @@ const MessageSchema = new mongoose.Schema({
     performance: {
       totalDuration: { type: Number }, // nanoseconds
       loadDuration: { type: Number },  // nanoseconds
+      promptEvalDuration: { type: Number }, // nanoseconds, when reported by Ollama
       evalDuration: { type: Number },  // nanoseconds
+      firstTokenMs: { type: Number },  // Core dispatch to first output frame on a streamed call
+      promptCacheVerdict: String,
       tokensPerSecond: { type: Number }
     },
     parameters: mongoose.Schema.Types.Mixed, // Snapshot of options used (temp, top_k, etc)

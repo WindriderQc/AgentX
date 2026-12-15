@@ -174,3 +174,20 @@ memory-profile tests keep the narrow bus unchanged. Runtime tool discovery,
 queued model execution, native Google writes and device notification delivery
 are separate acceptance observations. Use disposable calendar resources for
 provider checks and retain identities/receipts outside public Git.
+
+## Preparing a personal action
+
+In My day the owner can add preparation days, a margin and personal prerequisite
+IDs to an accepted action with a deadline. Core computes the start day in the
+household time zone using civil days. The 7, 30 and 90 day filters include preparation starts and
+deadlines within the selected window. The briefing identifies preparation that should already be under
+way and reports unfinished or unknown prerequisites.
+
+Choosing a specific time and creating a preparation reminder records the
+approved request on the task before sending it to Google Calendar. A double
+click, reload or lost response reuses the same event identity. A later change
+to the task leaves the accepted event in place. If the request is uncertain
+and the task has changed, recovery only checks the original event. The task
+list exposes its request ID and event ID. Use the existing Calendar tool to
+read the current event and apply an explicitly requested move or cancellation
+with its current ETag. Google records the event and owns popup delivery.

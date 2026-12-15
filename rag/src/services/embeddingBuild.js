@@ -78,7 +78,7 @@ function createBuildService({
   const running = new Map();
 
   async function saveProgress(id, summary, total) {
-    await repository.update(id, IN_PROGRESS, { progress: summaryProgress(summary, total) });
+    await repository.update(id, ['copying'], { progress: summaryProgress(summary, total) });
   }
 
   async function copy(build, options, total) {
@@ -106,11 +106,17 @@ function createBuildService({
     if (!frozen) throw fail('The serving embedding profile changed during the build', 409, 'EMBEDDING_PROFILE_CHANGED');
     try {
       // Writes accepted before the freeze, and deletions, reach the new collection.
-      const { summary, targetStore } = await copy(build, { delta: true, prune: true }, total);
+      const { summary, targetStore } = await copy(build, { delta: true, prune: true, verifyClassification: true }, total);
       const info = await targetStore.getCollectionInfo();
       if (summary.documents > 0 && info?.vectorSize !== build.dimension) {
         throw fail(`The new collection holds vectors of size ${info?.vectorSize}, not ${build.dimension}`, 409, 'EMBEDDING_DIMENSION_MISMATCH');
       }
+      // Persist the final pass before the switch, so recovery can complete
+      // the same receipt after either acknowledgement is lost.
+      const claim = await repository.update(build._id, ['finalizing'], {
+        progress: { ...build.progress, finalPass: { migrated: summary.migrated, pruned: summary.pruned } }
+      });
+      if (!claim) throw fail('Build is no longer finalizing', 409, 'EMBEDDING_BUILD_CONFLICT');
       const next = { model: build.model, dimension: build.dimension, collection: build.targetCollection };
       const swapped = await profiles.swap(build.fromRevision, next, { buildId: build._id });
       if (!swapped) throw fail('The serving embedding profile changed before the switch', 409, 'EMBEDDING_PROFILE_CHANGED');
@@ -122,6 +128,34 @@ function createBuildService({
     }
   }
 
+  // Serialize with a possible in-flight swap by withdrawing this build's
+  // freeze first. The durable profile is the authority if a reply was lost.
+  async function reconcile(build, failure) {
+    const id = build._id;
+    await profiles.thaw(id);
+    const profile = await profiles.read();
+    const { active } = profile;
+    const activated = profile.activatedBuildId === id && profile.revision === build.fromRevision + 1
+      && active.collection === build.targetCollection && active.model === build.model && active.dimension === build.dimension;
+    if (activated) {
+      profiles.apply(servingRagStore(), profile);
+      await repository.update(id, ['finalizing'], {
+        status: 'activated', finishedAt: profile.activatedAt || now(), profileRevision: profile.revision, error: null
+      });
+      return;
+    }
+    if (profile.revision === build.fromRevision && active.collection === build.sourceCollection
+        && active.model === build.sourceModel && active.dimension === build.sourceDimension && profile.activatedBuildId !== id) {
+      await repository.update(id, IN_PROGRESS, failure);
+      return;
+    }
+    // Keep Core's request open and block a second build until reconciled.
+    await repository.update(id, IN_PROGRESS, {
+      status: 'finalizing', error: 'Uncertain embedding switch: profile revision, build id or target does not match. Reconcile before retrying.'
+    });
+    logger.warn('Uncertain embedding switch', { buildId: id, revision: profile.revision });
+  }
+
   async function run(build) {
     const id = build._id;
     let total = null;
@@ -130,22 +164,26 @@ function createBuildService({
       total = Number.isFinite(stats?.documentCount) ? stats.documentCount : null;
       const { summary } = await copy(build, {}, total);
       const copied = summaryProgress(summary, total);
-      await repository.update(id, ['copying'], { status: 'finalizing', progress: copied });
+      const pending = await repository.update(id, ['copying'], { status: 'finalizing', progress: copied });
+      if (!pending) return;
       if (cancelled.has(id)) throw new CancelledError('build cancelled');
-      const finished = await finalize(build, total);
+      const finished = await finalize(pending, total);
       await repository.update(id, ['finalizing'], {
-        status: 'activated', finishedAt: now(), profileRevision: finished.swapped.revision,
-        // The copy's counts, and what the final pass added or removed after it.
-        progress: { ...copied, finalPass: { migrated: finished.summary.migrated, pruned: finished.summary.pruned } }
+        status: 'activated', finishedAt: now(), profileRevision: finished.swapped.revision
       });
       logger.info('Embedding build activated', { buildId: id, model: build.model, collection: build.targetCollection });
     } catch (err) {
       const status = err instanceof CancelledError ? 'cancelled' : 'failed';
-      await repository.update(id, IN_PROGRESS, {
-        status, finishedAt: now(), error: status === 'failed' ? String(err.message).slice(0, 1000) : null,
-        ...(err.summary ? { progress: summaryProgress(err.summary, total) } : {})
-      });
-      logger.warn(`Embedding build ${status}; the previous index keeps serving`, { buildId: id, error: err.message });
+      logger.warn('Embedding build interrupted', { buildId: id, error: err.message });
+      try {
+        await reconcile(build, {
+          status, finishedAt: now(), error: status === 'failed' ? String(err.message).slice(0, 1000) : null,
+          ...(err.summary ? { progress: summaryProgress(err.summary, total) } : {})
+        });
+      } catch (recoveryError) {
+        // Leave the request nonterminal. Startup recovery reads the same id.
+        logger.error('Cannot reconcile embedding build', { buildId: id, error: recoveryError.message });
+      }
     } finally {
       cancelled.delete(id);
       running.delete(id);
@@ -197,12 +235,11 @@ function createBuildService({
     return view(await repository.update(id, ['copying'], { cancelRequested: true }) || build);
   }
 
-  /** A build this process no longer runs (restart) cannot resume: the previous index keeps serving. */
+  /** Recover the durable receipt only. Never restart the copy. */
   async function recoverInterrupted() {
     for (const build of await repository.listInProgress()) {
       if (running.has(build._id)) continue;
-      await profiles.thaw(build._id);
-      await repository.update(build._id, IN_PROGRESS, {
+      await reconcile(build, {
         status: 'failed', finishedAt: now(), error: 'Interrupted by a RAG restart before the switch; the previous index keeps serving'
       });
     }

@@ -27,11 +27,12 @@ async function getRuntimeActive() {
 }
 
 /** { activeTurns, lastTurnEndedAt, idleMs }: how long the household has been quiet. */
-async function getHouseholdIdle() {
-  const body = await coreRequest('/api/nerve-center/interactive-priority/status', {
+async function getHouseholdIdle(codingIdleMinutes) {
+  const body = await coreRequest(`/api/nerve-center/interactive-priority/status?codingIdleMinutes=${codingIdleMinutes}`, {
     operationId: CORE_OPERATIONS.HOUSEHOLD_IDLE,
   });
-  return body?.data || { activeTurns: 0, idleMs: 0 };
+  if (!Array.isArray(body?.data?.recentCodingHosts)) throw new Error('Recent coding activity unavailable');
+  return body.data;
 }
 
 module.exports = { getRoutingConfig, getRuntimeActive, getHouseholdIdle };

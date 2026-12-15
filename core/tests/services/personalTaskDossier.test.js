@@ -86,9 +86,14 @@ describe('personal dossier evidence and human decisions in Core', () => {
     native.sourceHash = 'b'.repeat(64);
     await expect(decide(proposed)).rejects.toMatchObject({ code: 'PERSONAL_DOSSIER_SOURCES_CHANGED' });
     expect((await Task.findOne({ pipelineId: task.id })).title).toBe(task.title);
+    expect((await dossiers.get(proposed.id)).stale).toBe(true);
+    expect((await personal.listPersonalTasks()).tasks[0].dossierReview).toBeUndefined();
+    expect((await Dossier.findById(proposed.id)).proposalHash).toBe(proposed.proposalHash);
     native.sourceHash = 'a'.repeat(64);
+    const second = await propose(await read());
     deps.calendar.operate.mockResolvedValue({ events: [{ id: 'new-event', status: 'cancelled', updated: '2030-02-20T16:00:00Z' }] });
-    await expect(decide(proposed)).rejects.toMatchObject({ code: 'PERSONAL_DOSSIER_SOURCES_CHANGED' });
+    await expect(decide(second)).rejects.toMatchObject({ code: 'PERSONAL_DOSSIER_SOURCES_CHANGED' });
+    expect((await personal.listPersonalTasks()).tasks[0].dossierReview).toBeUndefined();
   });
 
   test('v2 citations retain Unicode spans and attribution through a saved read and proposal', async () => {
@@ -216,6 +221,21 @@ describe('personal dossier evidence and human decisions in Core', () => {
     const review = await read();
     expect(review.evidenceSignals).toHaveLength(1);
     await expect(signals.route({ ...finding, text: 'A changed finding under an existing key' })).rejects.toMatchObject({ status: 409 });
+  });
+
+  test('a new linked finding retires the displayed recommendation while preserving its cited source and human task', async () => {
+    const old = await propose(await read());
+    expect((await personal.listPersonalTasks()).tasks[0].dossierReview.id).toBe(old.id);
+    await signals.route({ kind: 'recheck', key: 'c'.repeat(32), threadId, messageId,
+      sourceDate: '2020-01-01T10:00:00Z', text: 'A correction was received.', owner: '', sourceStatus: 'uncertain' });
+    const snapshot = (await personal.listPersonalTasks()).tasks[0];
+    expect(snapshot.dossierReview).toBeUndefined();
+    expect(snapshot.title).toBe(task.title);
+    const saved = await dossiers.get(old.id);
+    expect(saved).toMatchObject({ stale: true, proposalHash: old.proposalHash });
+    expect(saved.sources[0].text).toBe(source().text);
+    await expect(decide(old)).rejects.toMatchObject({ status: 409 });
+    expect((await propose(await read())).stale).toBe(false);
   });
 
   test('an unlinked historical signal preserves uncertainty without manufacturing a personal task', async () => {

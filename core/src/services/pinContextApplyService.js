@@ -19,7 +19,7 @@ const { withContextRefusal } = require('./routing/contextIntegrityPolicy');
 const { hasActiveBenchmarkClaim } = require('./benchmarkClaimService');
 const { hasActiveSessionHold } = require('./hostSessionHoldService');
 const {
-  getPinnedEntries, pinNamesMatch, isEmbeddingModelName, verifyPinnedEntriesLoaded
+  draftPredictOptions, getPinnedEntries, pinNamesMatch, isEmbeddingModelName, verifyPinnedEntriesLoaded
 } = require('./hostPinPrimitives');
 
 const SPEED_PROMPT = 'In one short sentence, say what a context window is.';
@@ -111,6 +111,7 @@ async function measureShortPromptSpeed(hostUrl, entry, {
           options: {
             num_predict: SPEED_NUM_PREDICT,
             temperature: 0,
+            ...draftPredictOptions(entry),
             ...(entry.contextSize > 0 ? { num_ctx: entry.contextSize } : {})
           }
         })),

@@ -1,0 +1,152 @@
+'use strict';
+
+const BenchmarkBatch = require('../../../models/BenchmarkBatch');
+const BenchmarkResult = require('../../../models/BenchmarkResult');
+const { fingerprint } = require('../../../../shared/workerContract');
+const { buildPromptFingerprint, normalizeBatchTargets } = require('../../../../shared/benchmarkTargetContract');
+const { loadCatalogPrompts } = require('./promptComparison');
+const { loadCoverageSets, qualityCoverageMatch } = require('./catalogProgress');
+const { cohortFingerprintForBatch } = require('./qualityCohort');
+
+function refuse(message, statusCode = 409) {
+    throw Object.assign(new Error(message), { statusCode, code: 'BENCHMARK_CATALOG_COMPLETION' });
+}
+
+function validateSelection(input, confirmed) {
+    const fields = confirmed ? ['model', 'host', 'cohort', 'token'] : ['model', 'host', 'cohort'];
+    if (!input || Object.keys(input).length !== fields.length
+        || fields.some(key => typeof input[key] !== 'string' || !input[key].trim() || input[key].length > 500)
+        || !/^[a-f0-9]{64}$/.test(input.cohort) || (confirmed && !/^[a-f0-9]{64}$/.test(input.token))) {
+        refuse('Select an exact model, host and series from the ranking.', 400);
+    }
+}
+
+// A completion runs one target. Its comparison roster comes from a terminal
+// original batch, never from the browser or a subsequent one-target completion.
+async function sourceBatches(cohorts) {
+    const sources = new Map();
+    if (!cohorts.length) return sources;
+    const rows = await BenchmarkBatch.find({
+        quality_cohort_fingerprint: { $in: cohorts }, catalog_completion: null,
+        status: { $in: ['completed', 'stopped', 'failed', 'interrupted'] },
+        judge_status: { $ne: 'running' }, authority_state: 'authoritative',
+        'inference_contract_campaign.candidates.0': { $exists: true },
+        'judge_config.execution_contract': { $exists: true }
+    }).select('quality_cohort_fingerprint targets judge_config execution_config execution_mode inference_contract_campaign')
+        .sort({ started_at: -1, _id: -1 }).lean();
+    for (const source of rows) {
+        const cohort = source.quality_cohort_fingerprint;
+        if (sources.has(cohort)) continue;
+        try {
+            const judge = source.judge_config;
+            const candidates = source.inference_contract_campaign.candidates;
+            const targets = normalizeBatchTargets({ targets: source.targets });
+            if (!judge?.execution_contract?.artifact?.digest || judge.target?.executionKind !== 'ollama'
+                || !source.execution_config || targets.length !== candidates.length
+                || !targets.every(t => t.executionKind === 'ollama' && t.tier === 'local'
+                    && candidates.some(c => c.host === t.host && c.model === t.model && c.artifactDigest))) continue;
+            // Rebuilding with today's scorer also rejects stale generations.
+            if (await cohortFingerprintForBatch(source, judge) !== cohort) continue;
+            sources.set(cohort, { ...source, targets });
+        } catch {
+            // Historical, incomplete contracts stay visible but cannot authorize work.
+        }
+    }
+    return sources;
+}
+
+async function resumableCohorts(cohorts) {
+    return new Set((await sourceBatches(cohorts)).keys());
+}
+
+function rosterFor(targets) {
+    const hosts = new Map();
+    for (const { host, model } of targets) {
+        if (!hosts.has(host)) hosts.set(host, []);
+        hosts.get(host).push(model);
+    }
+    return [...hosts];
+}
+
+async function assertNoPending({ model, host, cohort }, fingerprints, exceptBatch) {
+    // An answer already waiting for grading must not cause a second inference.
+    const pending = await BenchmarkResult.exists({
+        model, host, quality_cohort_fingerprint: cohort, success: true, scoring_method: 'pending',
+        excluded_from_leaderboard: { $ne: true }, infra_error: { $ne: true },
+        prompt_fingerprint: { $in: fingerprints }, ...(exceptBatch && { batch_id: { $ne: exceptBatch } })
+    });
+    if (pending) refuse('Answers are awaiting grading. Finish grading and refresh the ranking first.');
+}
+
+async function planCompletion(input, confirmed = false) {
+    validateSelection(input, confirmed);
+    const { model, host, cohort } = input;
+    const source = (await sourceBatches([cohort])).get(cohort);
+    const target = source?.targets.find(t => t.host === host && t.model === model);
+    if (!target) refuse('This series has no compatible local batch with the current grading protocol.');
+    const catalog = await loadCatalogPrompts();
+    const sets = await loadCoverageSets([cohort], catalog);
+    const done = sets.get(cohort)?.get(model + '@@' + host);
+    if (!done?.size) refuse('No current scored questions in this series. Start a new benchmark.');
+    const remaining = [...catalog].filter(([key]) => !done.has(key))
+        .sort((a, b) => a[1].level - b[1].level || a[0].localeCompare(b[0]));
+    if (!remaining.length) refuse('This model already covers the current catalog in this series.');
+    await assertNoPending(input, remaining.map(([key]) => key));
+    const covered = done.size, total = catalog.size, missing = remaining.length;
+    const sourceId = String(source._id);
+    const token = fingerprint({ model, host, cohort, sourceId,
+        catalog: [...catalog].map(([key, p]) => [key, p.id]).sort(), done: [...done].sort() });
+    if (confirmed && token !== input.token) refuse('Coverage or the catalog changed. Review the updated remainder.');
+    const selection = { model, host, cohort, token };
+    return {
+        preview: { ...selection, covered, total, missing, targets: [{ model, host, missing }], testCount: missing },
+        selection,
+        source,
+        body: {
+            targets: [target],
+            levels: [...new Set(remaining.map(([, p]) => p.level))],
+            prompt_ids: remaining.map(([, p]) => p.id),
+            judge_config: source.judge_config,
+            execution_config: { ...source.execution_config, repeats: 1, early_stop_enabled: false },
+            execution_mode: source.execution_mode,
+            run_name: 'Complete ranking · ' + missing + ' missing questions',
+            tags: ['catalog-completion']
+        }
+    };
+}
+
+// Re-read after library synchronization and admission. A stale confirmation
+// can only fail, never expand into a different set or an unrestricted run.
+async function freezeCompletion(selection, targets, prompts, executionConfig, judgeConfig) {
+    const { body, source } = await planCompletion(selection, true);
+    if (targets.length !== 1 || targets[0].model !== selection.model || targets[0].host !== selection.host
+        || prompts.length !== body.prompt_ids.length || prompts.some((p, i) => String(p._id) !== body.prompt_ids[i])
+        || executionConfig.repeats !== 1 || executionConfig.early_stop_enabled !== false
+        || await cohortFingerprintForBatch({ ...source, execution_config: executionConfig }, judgeConfig) !== selection.cohort) {
+        refuse('Batch settings or the judge no longer match this series.');
+    }
+    return { ...selection, sourceBatchId: String(source._id), roster: rosterFor(source.targets) };
+}
+
+// Run under the native host claim. The real inference snapshot for the
+// original roster must reproduce the cohort before even one answer is made.
+// On resume only this batch's own settled cells can be skipped by checkpoint.
+async function verifyCompletionRun(completion, batchId, targets, prompts, actualCohort) {
+    const { model, host, cohort } = completion;
+    if (cohort !== actualCohort || targets.length !== 1 || targets[0].host !== host || targets[0].model !== model) {
+        refuse('The active artifacts, runtime, judge or generation settings changed. Cannot extend this series.');
+    }
+    const catalog = await loadCatalogPrompts();
+    const keys = prompts.map(buildPromptFingerprint);
+    if (!keys.length || keys.some((key, i) => catalog.get(key)?.id !== String(prompts[i]._id))) {
+        refuse('A selected question changed. Refresh the ranking.');
+    }
+    const covered = await BenchmarkResult.exists({
+        ...qualityCoverageMatch([cohort], catalog), model, host, batch_id: { $ne: batchId },
+        prompt_fingerprint: { $in: keys }
+    });
+    if (covered) refuse('Another batch already covered part of this selection. Refresh the ranking.');
+    await assertNoPending(completion, keys, batchId);
+}
+
+module.exports = { planCompletion, resumableCohorts, freezeCompletion, verifyCompletionRun };

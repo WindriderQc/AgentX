@@ -13,6 +13,26 @@ function activeResourceSummary(processRef) {
   return counts;
 }
 
+// server.close() stops new connections and reaps *currently* idle ones.
+// An active HTTP/1 socket can otherwise be reused indefinitely by a proxy.
+// Finish the current response, then retire the socket if it is reused.
+// Already streaming replies and their normal completion handlers stay intact.
+function closeHttpListener(server) {
+  if (!server) return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    const retire = (_request, response) => {
+      response.shouldKeepAlive = false;
+      response.setHeader('Connection', 'close');
+    };
+    server.prependListener('request', retire);
+    server.close(error => {
+      server.removeListener('request', retire);
+      if (error) reject(error);
+      else resolve();
+    });
+  });
+}
+
 function createServerShutdown({ stop, close, drain, flush, disconnect, logger,
   timeoutMs = SHUTDOWN_TIMEOUT_MS, lingerMs = POST_DRAIN_LINGER_MS, processRef = process }) {
   let stopping = false;
@@ -63,4 +83,4 @@ function createServerShutdown({ stop, close, drain, flush, disconnect, logger,
   return { get stopping() { return stopping; }, run };
 }
 
-module.exports = { createServerShutdown, SHUTDOWN_TIMEOUT_MS, POST_DRAIN_LINGER_MS };
+module.exports = { closeHttpListener, createServerShutdown, SHUTDOWN_TIMEOUT_MS, POST_DRAIN_LINGER_MS };

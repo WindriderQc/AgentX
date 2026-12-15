@@ -36,7 +36,7 @@
   overflow-x:auto;
   border:1px solid var(--studio-border);
   border-radius:14px;
-  background:#14222c;
+  background:#212319;
   padding:12px
 }
 .guide-scroll svg {
@@ -46,7 +46,7 @@
   height:auto
 }
 .guide-map text {
-  fill:var(--text-primary,#e7edf4);
+  fill:var(--text-primary,#f2f0e9);
   font-size:14px
 }
 .guide-map .guide-title {
@@ -68,12 +68,12 @@
   letter-spacing:.12em
 }
 .guide-box {
-  fill:#101b24;
+  fill:#1b1c14;
   stroke:var(--studio-border);
   stroke-width:1.5
 }
 .guide-step {
-  fill:#14222c;
+  fill:#212319;
   stroke:var(--studio-border);
   stroke-width:1
 }
@@ -84,13 +84,13 @@
   stroke-dasharray:2 5
 }
 .guide-gpu {
-  fill:#101b24;
-  stroke:var(--text-primary,#e7edf4);
+  fill:#1b1c14;
+  stroke:var(--text-primary,#f2f0e9);
   stroke-width:1.5
 }
 .guide-ink {
   fill:none;
-  stroke:var(--text-primary,#e7edf4);
+  stroke:var(--text-primary,#f2f0e9);
   stroke-width:1.5
 }
 .guide-wire {
@@ -109,7 +109,7 @@
 .guide-cards article {
   border:1px solid var(--studio-border);
   border-radius:14px;
-  background:#14222c;
+  background:#212319;
   padding:18px 20px;
   min-width:0
 }
@@ -150,7 +150,7 @@
   padding:14px 0
 }
 .guide-messages dt {
-  color:var(--text-primary,#e7edf4);
+  color:var(--text-primary,#f2f0e9);
   font-weight:600
 }
 .guide-messages dd {

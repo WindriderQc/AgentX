@@ -410,6 +410,25 @@ these observations across 1–20 exact messages, with two complete finding passe
 and a final Core membership/privacy fence over the entire selection. Its optional
 v8 report retains all global acceptance/approval gaps and changes no decision.
 
+The [global linked-souvenir contract](SECRETARY_GLOBAL_DOWNSTREAM.md) also
+observes the whole selected downstream graph. Two complete per-message passes
+are fenced by a final joined Core/note query after privacy checks. Optional
+v10 reconciliation detects earlier-note changes during later work; all global
+acceptance/approval gaps remain and no note or index is written.
+
+The [native review evidence manifest](SECRETARY_REVIEW_MANIFEST.md) composes
+decision, souvenir, review-restoration and live-mailbox proofs for the same exact
+selection. Its final common Core/note fence follows every producer call. Optional
+v11 reconciliation binds this canonical snapshot to the verified components and
+local archive, while every cleanup candidate and native approval remains blocked.
+
+The [selected Core restoration contract](SECRETARY_CORE_RESTORATION.md) also
+copies current history records and directly linked active souvenirs as full
+typed BSON, recreates Mongo index definitions and runs the existing Core queries
+on private temporary collections. Optional v12 reconciliation binds that native
+proof to the verified global downstream state; canonical records and all native
+acceptance/approval gaps retain their existing owners and meanings.
+
 ## Current live Gmail source in historical reconciliation
 
 `POST /api/secretary/history/decision-state/mailbox` observes one exact selected

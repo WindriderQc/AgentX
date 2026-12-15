@@ -1,7 +1,8 @@
 'use strict';
 
 /**
- * CPU threads for requests Benchmark sends straight to an Ollama host.
+ * Runner defaults for Benchmark requests to a pinned model: reuse the CPU
+ * thread count and speculative draft length unless the experiment sets them.
  *
  * On a CPU-resident host the pin of a model carries its thread count (Core's
  * host registry publishes it). A probe without it lets Ollama start its
@@ -12,11 +13,19 @@
 const hostConfig = require('../helpers/ollamaHostConfig');
 
 function withPinThreads(hostUrl, body) {
-  if (!body || typeof body !== 'object' || !body.model || body.options?.num_thread != null) return body;
+  if (!body || typeof body !== 'object' || !body.model) return body;
   // An unload request carries no generation options.
   if (body.keep_alive === 0 || body.keep_alive === '0') return body;
-  const threads = typeof hostConfig.getHostPinThreads === 'function' ? hostConfig.getHostPinThreads(hostUrl, body.model) : 0;
-  return threads ? { ...body, options: { ...(body.options || {}), num_thread: threads } } : body;
+  const defaults = {};
+  if (body.options?.num_thread == null) {
+    const threads = hostConfig.getHostPinThreads?.(hostUrl, body.model);
+    if (threads) defaults.num_thread = threads;
+  }
+  if (body.options?.draft_num_predict == null) {
+    const draft = hostConfig.getHostPinDraftNumPredict?.(hostUrl, body.model);
+    if (draft != null) defaults.draft_num_predict = draft;
+  }
+  return Object.keys(defaults).length ? { ...body, options: { ...body.options, ...defaults } } : body;
 }
 
 module.exports = { withPinThreads };

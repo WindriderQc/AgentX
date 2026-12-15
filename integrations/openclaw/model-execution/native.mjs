@@ -26,31 +26,29 @@ function publicParameters(params) {
   return exposed;
 }
 
-// Model mode opens per runtime version and API, after the installed-SDK test
-// proves one HTTP attempt and an exactly verified payload. `true` is applied,
-// `false` is refused before dispatch, `null` is checked on each final payload.
-const QUALIFIED_MODEL_APIS = { '2026.9.4': {
+// Model mode is admitted by API. Installed-SDK tests exercise the actual
+// transport. The service checks every final payload for requested parameters.
+const QUALIFIED_MODEL_APIS = {
   'openai-completions': { temperature: true, seed: true, topP: true, jsonResponseFormat: true },
   'anthropic-messages': { temperature: null, seed: false, topP: false, jsonResponseFormat: false },
   'openai-responses': { temperature: null, seed: false, topP: false, jsonResponseFormat: false }
-} };
+};
 const GOOGLE_SDK_FINGERPRINTS = new Set([
-  '41bbf77413b39227c85120e1a4bc2aa1f104f41f60f29341dedb57ff6bc5765f',
-  'cfad322578d04c51596f5745c29aec4686b98fa42caf75bfedce1b616747d65a'
+  '28ad93cd2551a0d54fb315ed32fb493b529bbaf9a210c8ff20c3aa203fcc536f',
+  'f1ca75e48d9660aaabed6750338d428bd8ed69532d4a300d07fff5c2178f26fc'
 ]);
 const KEY_SDK_FINGERPRINTS = {
-  'azure-openai-responses': ['35c117cefd6a115da7e5f89a1c03dbb1a7f1982f6ead8425594bd394f2f1f3af', '5616a3d7a32dacb898935f900c40535f5bda5cf232c6b5f9ce9d494f9d40b4d5'],
-  'mistral-conversations': ['82338a944b12ad99bfd3140e29c98bb4341a867ac4496f9dc1f36849d5fcee23', 'c724e0b9d73a1b81f89f775aecda097fa23332b94f0dfc3cd163b7d845c34652']
+  'azure-openai-responses': ['4cc656b59633d8543244325ab6ed2f5c4b8cd2d839a1d078e21733864adbab67', '00d15d3a85a46f3f44c826f6e005873a93ca80d3336ab439700e788ecc92ac90'],
+  'mistral-conversations': ['dc2704042aeed6c4c242adb349bb77358f1b222e4982bdffc78254c857c011b6', '5b5722919cc50fe658589719d8ec7341efb1e5a431ef08861aa30117c16a925c']
 };
 const azureModelRouteOnly = () => ['AZURE_OPENAI_BASE_URL', 'AZURE_OPENAI_RESOURCE_NAME', 'AZURE_OPENAI_API_VERSION', 'AZURE_OPENAI_DEPLOYMENT_NAME_MAP']
   .every(key => !process.env[key]);
-export const qualifiedModelApi = (version, api, transportFingerprint) => {
-  if (Object.hasOwn(KEY_SDK_FINGERPRINTS, api)) return version === '2026.9.4' && KEY_SDK_FINGERPRINTS[api].includes(transportFingerprint)
+export const qualifiedModelApi = (api, transportFingerprint) => {
+  if (Object.hasOwn(KEY_SDK_FINGERPRINTS, api)) return KEY_SDK_FINGERPRINTS[api].includes(transportFingerprint)
     ? { temperature: true, seed: false, topP: false, jsonResponseFormat: false } : null;
-  if (['google-generative-ai', 'google-vertex'].includes(api)) return version === '2026.9.4' && GOOGLE_SDK_FINGERPRINTS.has(transportFingerprint)
+  if (['google-generative-ai', 'google-vertex'].includes(api)) return GOOGLE_SDK_FINGERPRINTS.has(transportFingerprint)
     ? { temperature: true, seed: false, topP: false, jsonResponseFormat: false } : null;
-  const apis = Object.hasOwn(QUALIFIED_MODEL_APIS, version) ? QUALIFIED_MODEL_APIS[version] : null;
-  return apis && Object.hasOwn(apis, api) ? apis[api] : null;
+  return Object.hasOwn(QUALIFIED_MODEL_APIS, api) ? QUALIFIED_MODEL_APIS[api] : null;
 };
 
 export async function loadNativeSdk() {
@@ -154,7 +152,7 @@ export function createNativeBackend(api, { loadSdk = loadNativeSdk } = {}) {
           : model.api === 'azure-openai-responses' ? { nativeTransportFingerprint: sdk.azureTransportFingerprint, nativeRouteMode: azureModelRouteOnly() ? 'model-configuration' : 'unqualified' }
           : model.api === 'mistral-conversations' ? { nativeTransportFingerprint: sdk.mistralTransportFingerprint, nativeReasoningMode: model.reasoning ? 'unqualified' : 'non-reasoning' } : {};
         const qualified = (vertex && transport.nativeAuthMode !== 'api-key') || transport.nativeRouteMode === 'unqualified' || transport.nativeReasoningMode === 'unqualified'
-          ? null : qualifiedModelApi(sdk.version, model.api, transport.nativeTransportFingerprint);
+          ? null : qualifiedModelApi(model.api, transport.nativeTransportFingerprint);
         const billing = local ? { kind: 'local', source: 'native-local-model', rates: null } : billingFor(model, configured);
         models.set(ref, {
           model: ref, name: model.name || model.id, contextWindow: model.contextWindow, maxTokens: model.maxTokens, ...transport,
@@ -164,7 +162,7 @@ export function createNativeBackend(api, { loadSdk = loadNativeSdk } = {}) {
           modelVersion: 'unknown', modelVersionSource: 'not-observed', authScope: agentId,
           isolation: { singleCallQualified: Boolean(qualified), noMemory: true, noAgentPrompt: true, noTools: true, noRuntimeFallback: true,
             providerRouting: model.provider === 'openrouter' ? Boolean(routing?.allow_fallbacks === false && Array.isArray(routing?.only) && routing.only.length === 1 && typeof routing.only[0] === 'string' && routing.only[0].trim().length > 0) : true },
-          fingerprint: fingerprint(withoutSecrets({ model, params, providerParams, runtimeVersion: sdk.version, parameterApi: sdk.parameterApiFingerprint, plugin: sdk.pluginFingerprint, ...transport }))
+          fingerprint: fingerprint(withoutSecrets({ model, params, providerParams, parameterApi: sdk.parameterApiFingerprint, plugin: sdk.pluginFingerprint, ...transport }))
         });
       }
     }

@@ -1,3 +1,8 @@
+jest.mock('../../src/services/vectorStore/documentPublications', () => {
+  const actual = jest.requireActual('../../src/services/vectorStore/documentPublications');
+  const { memoryPublicationsDb } = require('../helpers/memoryPublications');
+  return { ...actual, mongoPublications: (name, db = memoryPublicationsDb()) => actual.mongoPublications(name, () => db) };
+});
 jest.mock('../../src/utils/fetchWithTimeout', () => jest.fn());
 
 const fetch = require('../../src/utils/fetchWithTimeout');
@@ -54,10 +59,10 @@ describe('bounded corpus traversal payloads', () => {
     expect(requests[0].with_payload.include).toEqual(['text', 'chunkIndex']);
   });
 
-  test('replacement and original-text updates fetch only IDs; original-text reads stay lossless', async () => {
+  test('replacement and original-text updates read only identity metadata', async () => {
     store._collectionVerified = true;
     await store.upsertDocument('doc-1', {}, [{ chunkIndex: 0, text: 'new', embedding: [1] }]);
-    expect(requests[0].with_payload).toBe(false);
+    expect(requests[0].with_payload.include).toEqual(['revision']);
     expect(await store.getDocumentOriginalText('doc-1')).toBe('complete source');
     await store.setDocumentOriginalText('doc-1', 'updated');
     expect(requests[1].with_payload.include).toEqual(['originalText']);
@@ -134,7 +139,7 @@ describe('complete corpus reads beyond 10,000 points', () => {
     await expect(store.listDocuments()).rejects.toThrow('Qdrant scroll failed');
   });
 
-  test('long documents retain their final passage and remove every other revision on replacement', async () => {
+  test('long legacy documents retain their final passage and replacement targets only legacy points', async () => {
     const original = fetch.getMockImplementation();
     fetch.mockImplementation(async (url, options) => {
       const response = await original(url, options);
@@ -150,8 +155,7 @@ describe('complete corpus reads beyond 10,000 points', () => {
     store._collectionVerified = true;
     await store.upsertDocument('large-source', { source: 'api' }, [{ chunkIndex: 0, text: 'replacement', embedding: [1, 0] }]);
     const deletion = JSON.parse(fetch.mock.calls.find(([url]) => new URL(url).pathname.endsWith('/points/delete'))[1].body);
-    expect(deletion.filter.must).toEqual([{ key: 'documentId', match: { value: 'large-source' } }]);
-    expect(deletion.filter.must_not).toEqual([{ key: 'revision', match: { value: expect.any(String) } }]);
+    expect(deletion.filter.must).toEqual([{ key: 'documentId', match: { value: 'large-source' } }, { is_empty: { key: 'revision' } }]);
   });
 });
 
@@ -427,26 +431,23 @@ describe('QdrantVectorStore.upsertDocument', () => {
     expect(points[0].id).toBe(store._generatePointId('doc-1', revision, 0));
   });
 
-  it('deletes every other revision of the document after re-upserting it', async () => {
+  it('never cleans up other staged revisions when replacing legacy points', async () => {
     // scroll — the document exists
     fetch.mockResolvedValueOnce(mockOk({
       result: { points: [{ id: 'old-uuid-1' }] }
     }));
-    // upsert batch, then cleanup
-    fetch.mockResolvedValueOnce(mockOk());
-    fetch.mockResolvedValueOnce(mockOk());
+    // upsert batch, publication, hide predecessor and cleanup
+    fetch.mockResolvedValue(mockOk());
 
     const result = await store.upsertDocument('doc-1', { source: 'test' }, [
       { text: 'new content', embedding: [0.5, 0.6], chunkIndex: 0 }
     ]);
 
-    expect(fetch).toHaveBeenCalledTimes(3);
-    const revision = JSON.parse(fetch.mock.calls[1][1].body).points[0].payload.revision;
-    const deleteCall = fetch.mock.calls[2];
+    expect(fetch).toHaveBeenCalledTimes(5);
+    const deleteCall = fetch.mock.calls[4];
     expect(deleteCall[0]).toContain('/points/delete');
     expect(JSON.parse(deleteCall[1].body)).toEqual({ filter: {
-      must: [{ key: 'documentId', match: { value: 'doc-1' } }],
-      must_not: [{ key: 'revision', match: { value: revision } }]
+      must: [{ key: 'documentId', match: { value: 'doc-1' } }, { is_empty: { key: 'revision' } }]
     } });
     expect(result.status).toBe('updated');
   });
@@ -464,7 +465,7 @@ describe('QdrantVectorStore.upsertDocument', () => {
     const result = await store.upsertDocument('big-doc', {}, chunks);
     expect(result.chunkCount).toBe(250);
 
-    // scroll (1) + 3 upsert batches + cleanup (1) = 5
+    // Read, three batches and one publication.
     expect(fetch).toHaveBeenCalledTimes(5);
 
     // Verify batch sizes: 100, 100, 50
@@ -557,14 +558,14 @@ describe('QdrantVectorStore.searchSimilar', () => {
 
     const body = JSON.parse(fetch.mock.calls[0][1].body);
     expect(body.filter.must).toBeUndefined();
-    expect(body.filter.must_not).toEqual([{ key: 'invalidatedAtMs', range: { lte: expect.any(Number) } }]);
+    expect(body.filter.must_not).toEqual([{ key: 'invalidatedAtMs', range: { lte: expect.any(Number) } }, { key: 'staged', match: { value: true } }]);
     expect(body.filter.must_not[0].range.lte).toBeGreaterThanOrEqual(before);
   });
 
   it('an explicit history read omits the current-fact exclusion', async () => {
     fetch.mockResolvedValueOnce(mockOk({ result: [] }));
     await store.searchSimilar([0.1], { includeHistory: true });
-    expect(JSON.parse(fetch.mock.calls[0][1].body).filter).toBeUndefined();
+    expect(JSON.parse(fetch.mock.calls[0][1].body).filter.must_not).toEqual([{ key: 'staged', match: { value: true } }]);
   });
 
   it('keeps caller filters beside the current-fact exclusion', async () => {
@@ -572,7 +573,7 @@ describe('QdrantVectorStore.searchSimilar', () => {
     await store.searchSimilar([0.1], { filters: { scope: 'household' } });
     const { filter } = JSON.parse(fetch.mock.calls[0][1].body);
     expect(filter.must).toEqual([{ key: 'scope', match: { value: 'household' } }]);
-    expect(filter.must_not).toEqual([{ key: 'invalidatedAtMs', range: { lte: expect.any(Number) } }]);
+    expect(filter.must_not).toEqual([{ key: 'invalidatedAtMs', range: { lte: expect.any(Number) } }, { key: 'staged', match: { value: true } }]);
   });
 
   it('throws on search failure', async () => {
@@ -678,7 +679,7 @@ describe('QdrantVectorStore.listDocuments', () => {
     await store.listDocuments({ source: 'api' });
 
     const body = JSON.parse(fetch.mock.calls[0][1].body);
-    expect(body.filter).toEqual({ must: [{ key: 'source', match: { value: 'api' } }] });
+    expect(body.filter.must).toEqual([{ key: 'source', match: { value: 'api' } }]);
   });
 
   it('filters and returns canonical source/content identity metadata', async () => {
@@ -881,6 +882,7 @@ describe('QdrantVectorStore originalText get/set', () => {
     expect(scrollCall[0]).toContain('/points/scroll');
     const scrollBody = JSON.parse(scrollCall[1].body);
     expect(scrollBody.filter).toEqual({
+      must_not: [{ key: 'staged', match: { value: true } }],
       must: [
         { key: 'documentId', match: { value: 'doc-1' } },
         { key: 'chunkIndex', match: { value: 0 } }
@@ -1030,9 +1032,9 @@ describe('QdrantVectorStore replaced facts (#896)', () => {
     });
     await store.findKeywordCandidates(['backup']);
     await store.findKeywordCandidates(['backup'], { includeHistory: true });
-    expect(bodies[0].filter.must_not).toEqual([{ key: 'invalidatedAtMs', range: { lte: expect.any(Number) } }]);
+    expect(bodies[0].filter.must_not).toEqual([{ key: 'invalidatedAtMs', range: { lte: expect.any(Number) } }, { key: 'staged', match: { value: true } }]);
     expect(bodies[0].with_payload.include).toEqual(expect.arrayContaining(['invalidatedAt', 'supersededBy']));
-    expect(bodies[1].filter.must_not).toBeUndefined();
+    expect(bodies[1].filter.must_not).toEqual([{ key: 'staged', match: { value: true } }]);
   });
 
   test('the numeric twin of invalidatedAt is indexed for range filters', () => {

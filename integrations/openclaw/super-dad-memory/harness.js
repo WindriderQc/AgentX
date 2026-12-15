@@ -2,6 +2,9 @@ import { digest, nowIso, readState, updateState } from "./store.js";
 import { verifiedIssResult } from './iss-evidence.js';
 import { nativeActionProvenance } from '../action-provenance.mjs';
 import { isNativeToolCallId } from '../../../shared/nativeToolCallId.cjs';
+import { createWorkQueueClient, morningQueueExample } from './work-queue.js';
+import { createCoreFinanceBriefClient } from './core-finance-brief.js';
+import { lifeAtlasBrief } from './core-atlas.js';
 
 export function decodeResult(result) {
   if (result?.isError) return { error: "tool_error" };
@@ -82,6 +85,10 @@ export async function recordTool(workspace, event, context, { config, pluginConf
   const soundTool = ['agentx__get_sound', 'get_sound'].includes(tool);
   const soundId = !failed && soundTool && data?.status === 'available'
     && /^[a-z][a-z0-9-]{0,63}$/.test(data?.sound?.id || '') ? data.sound.id : null;
+  // A published family plant Core picked (#1707); Core shows its card only from this receipt.
+  const plantTool = ['agentx__get_plant', 'get_plant'].includes(tool);
+  const plantId = !failed && plantTool && data?.status === 'available'
+    && /^[a-f0-9]{24}$/.test(data?.plant?.id || '') ? data.plant.id : null;
   const localImage = ['local_image', 'imagex'].includes(tool) && data?.ok === true && data?.operation?.id;
   const imageOperation = !failed && localImage && event.params?.action === 'create'
     && data.acceptedAction?.operationId === data.operation.id
@@ -127,6 +134,7 @@ export async function recordTool(workspace, event, context, { config, pluginConf
     : tool === 'work_queue' ? Boolean(queueRequest || queueRead)
     : tool === "personal_memory" ? data?.ok === true
     : soundTool ? Boolean(soundId)
+    : plantTool ? Boolean(plantId)
     : healthTool ? healthResult
     : /agentx__(add|update|complete)_personal_task/.test(tool) ? Boolean(task?.id && task?.status)
       : tool === "agentx__list_personal_tasks" ? Array.isArray(data?.tasks)
@@ -142,6 +150,7 @@ export async function recordTool(workspace, event, context, { config, pluginConf
       observed: event.result !== undefined,
       provenance: nativeActionProvenance(context, config, pluginConfig),
       ...(soundId ? { soundId } : {}),
+      ...(plantId ? { plantId } : {}),
       ...(imageOperation ? { imageOperation } : {}),
       ...(queueRequest ? { queueRequest } : {}),
       ...(workRead ? { workRead: { id: data.receipt.id, tool: data.receipt.tool } } : {}),
@@ -169,7 +178,44 @@ export async function recordRun(workspace, event, context, { config, pluginConfi
 }
 
 // Core owns connection state; this harness reports only its read coverage.
-export function briefingFromCore(data) {
+export function briefingFromCore(data, queue) {
   if (typeof data?.text !== "string" || !data.text) throw new Error("Personal briefing unavailable");
-  return { calendar: "not_consulted", ...data, deliveryState: "not_requested" };
+  const brief = { calendar: "not_consulted", ...data, deliveryState: "not_requested" };
+  if (queue === undefined) return brief;
+
+  const summary = queue?.summary;
+  const counts = summary?.counts;
+  const slots = summary?.reservations;
+  let line = 'Travaux lourds — file de Core indisponible.';
+  brief.workQueueSummary = null;
+  brief.workQueueExample = null;
+  if (queue?.authority === 'core.heavy-work-queue' && summary?.schema === 'agentx.heavy-work-summary/v1'
+    && [counts?.automatic_queue, counts?.action_required, slots?.total, slots?.upcoming, slots?.open, slots?.expired, slots?.invalid]
+      .every(value => Number.isSafeInteger(value) && value >= 0)) {
+    brief.workQueueSummary = summary;
+    const invalid = slots.invalid ? `, à vérifier ${slots.invalid}` : '';
+    line = `Travaux lourds — ${counts.automatic_queue} en file automatique, ${counts.action_required} en attente d’action. `
+      + `Réservations ${slots.total} (à venir ${slots.upcoming}, ouvertes ${slots.open}, expirées ${slots.expired}${invalid}).`;
+    if (counts.automatic_queue) line += ' Départ automatique soumis à la fenêtre et à l’admission native.';
+    brief.workQueueExample = morningQueueExample(queue.jobs);
+  }
+  // Core orders the personal lines by priority. Keep its urgent lines at the top of the six-line reminder.
+  const queueLines = brief.workQueueExample ? [line, brief.workQueueExample.text] : [line];
+  brief.lines = [...data.text.split('\n').slice(0, 6 - queueLines.length), ...queueLines];
+  brief.text = brief.lines.join('\n');
+  return brief;
+}
+
+export async function readMorningBriefing(baseUrl, { includeWorkQueue } = {}, fetchImpl = fetch) {
+  const personal = await agentxRead(baseUrl, 'personal_briefing', {}, fetchImpl);
+  const readQueue = createWorkQueueClient({ baseUrl, fetchImpl });
+  const queue = includeWorkQueue === true ? await readQueue({ action: 'list', limit: 5 }).catch(() => null) : undefined;
+  const brief = briefingFromCore(personal, queue);
+  try { brief.workQueue = await readQueue({ action: 'notifications', limit: 5 }); }
+  catch (error) { brief.workQueue = { available: false, warning: error.message }; }
+  const finance = await createCoreFinanceBriefClient({ baseUrl, fetchImpl })().catch(() => null);
+  if (finance) brief.finance = finance;
+  const lifeAtlas = await lifeAtlasBrief({ baseUrl, fetchImpl }).catch(() => null);
+  if (lifeAtlas) brief.lifeAtlas = lifeAtlas;
+  return brief;
 }

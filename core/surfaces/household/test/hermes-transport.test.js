@@ -77,11 +77,11 @@ test('Hermes preserves the selected ecosystem observation and its clarification 
   assert.equal(post.tools, undefined);
 });
 
-test('native local fallback remains the same run and is reported explicitly', async () => {
+test('a served custom model retains its identity without assuming it was a fallback', async () => {
   const f = fixture({ terminal: { runtime: { provider: 'custom', model: 'synthetic-local' } } });
   const result = await f.run(f.request);
   assert.equal(result.metadata.model, 'synthetic-local');
-  assert.equal(result.metadata.routing.degraded, true);
+  assert.equal(result.metadata.routing?.degraded, undefined);
   assert.equal(f.calls.filter(call => call.path === '/v1/runs').length, 1);
 });
 
@@ -314,6 +314,11 @@ test('inconsistent final output refuses success without repeating already stream
   await assert.rejects(f.run(f.request), { code: 'HERMES_OUTPUT_MISMATCH' });
   assert.deepEqual(f.deltas, ['Bonjour!']);
   assert.equal(f.saved().receipt.output, 'Another answer');
+  assert.equal(f.saved().deliveryError, 'HERMES_OUTPUT_MISMATCH');
+  const count = f.calls.length;
+  await assert.rejects(f.run(f.request), { code: 'HERMES_OUTPUT_MISMATCH' });
+  assert.deepEqual(f.deltas, ['Bonjour!']);
+  assert.equal(f.calls.length, count);
 });
 
 test('native boundary whitespace normalization still delivers the complete final suffix', async () => {
@@ -346,4 +351,69 @@ test('a foreign receipt never settles the native fence and diagnostics retain sa
     return true;
   });
   assert.equal(f.saved().state, 'running');
+});
+
+function withInterim({ delta = 'The answer', output = 'The answer is 42.', marker = {}, separator = '\n\n' } = {}) {
+  const commentary = ['Checking a source.', 'Another source is available.'];
+  const events = commentary.flatMap(text => [
+    { event: 'message.delta', delta: '\n\n' + text },
+    { event: 'message.interim', text, already_streamed: true, ...marker },
+    { event: 'tool.started', tool: 'synthetic_read' },
+    { event: 'tool.completed', tool: 'synthetic_read' }
+  ]);
+  if (delta) events.push({ event: 'message.delta', delta: separator + delta });
+  events.push({ event: 'run.completed' });
+  return fixture({ fetch: async path => {
+    if (path === '/v1/runs') return reply({ run_id: 'run_synthetic' });
+    if (path.endsWith('/events')) return stream(events.map(event => ({ run_id: 'run_synthetic', ...event })));
+    return reply(completed({ output }));
+  } });
+}
+
+test('only confirmed interim phases are excluded when completing a streamed Hermes answer', async () => {
+  const output = 'The answer is 42.';
+  for (const delta of ['The answer', output]) {
+    const f = withInterim({ delta, output });
+    const result = await f.run(f.request);
+    assert.equal(result.text, output);
+    assert.equal(f.saved().receipt.output, output);
+    assert.equal(f.deltas.join(''), '\n\nChecking a source.\n\nAnother source is available.\n\n' + output);
+    assert.equal(result.tools.receipts.length, 2);
+  }
+  const whole = 'Checking a source.\n\nAnother source is available.\n\n' + output;
+  const f = withInterim({ output: whole });
+  assert.equal((await f.run(f.request)).text, whole);
+  assert.equal(f.deltas.join('').trim(), whole);
+});
+
+test('confirmed commentary is separated from an answer with no leading whitespace', async () => {
+  for (const [delta, expected] of [['The answer', ['\n\nThe answer', ' is 42.']], ['', ['\n\nThe answer is 42.']]]) {
+    const f = withInterim({ delta, separator: '' });
+    const result = await f.run(f.request);
+    assert.equal(result.text, 'The answer is 42.');
+    assert.deepEqual(f.deltas.slice(-expected.length), expected);
+  }
+});
+
+test('an unconfirmed, altered or conflicting stream still fails after interim commentary', async () => {
+  for (const options of [{ marker: { already_streamed: false } }, { marker: { text: 'A different update.' } },
+    { marker: { run_id: undefined } }, { delta: 'A different answer.' }]) {
+    const f = withInterim(options);
+    await assert.rejects(f.run(f.request), { code: 'HERMES_OUTPUT_MISMATCH' });
+    assert.equal(f.deltas.length, 3);
+    assert.equal(f.saved().state, 'completed');
+  }
+});
+
+test('the personal voice conversation separates visible interim progress from a terminal-only answer', async () => {
+  const { harness } = require('./fixtures/persona-journey.cjs');
+  const f = withInterim({ delta: '' });
+  const journey = harness({ packId: 'personal_operator', backend: 'hermes', conversationEnv: env, hermesClient: f.run });
+  await journey.turn('A synthetic question', 'voice');
+  assert.equal(journey.turns.length, 1);
+  const turn = journey.turns[0];
+  for (const text of [turn.replyText, turn.written.segments.map(segment => segment.text).join('')]) {
+    assert.equal(text.replace(/\s+/g, ' ').trim(), 'Checking a source. Another source is available. The answer is 42.');
+  }
+  assert.equal(f.saved().receipt.output, 'The answer is 42.');
 });

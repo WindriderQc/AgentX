@@ -12,10 +12,13 @@
   'use strict';
   const MODES = ['scene', 'bulle', 'quart', 'moitie'];
   const DEFAULT_MODE = 'scene';
+  const DEFAULT_TINT = '#52cfc5';
   const MODULE_URL = '/api/household/avatar/llmx-face.js';
   // A math picture waits for Nestor's first word so the cubes move while he explains them;
   // a silent or text-only turn still shows it after this long.
   const SCENE_HOLD_MS = 2500;
+  const IDLE_RETURN_MS = 120000;
+  const BUSY_STATES = new Set(['starting', 'hearing', 'transcribing', 'waiting', 'thinking', 'preparing', 'speaking', 'reviewing', 'resuming', 'recovering']);
   const storageKey = space => 'household.avatar.' + space + '.layout';
 
   // Conversation states (browser-conversation.js) → the face's observable phases.
@@ -50,18 +53,20 @@
   function sceneCaption(scene) {
     if (!scene) return '';
     if (scene.kind === 'add') return `${scene.a} + ${scene.b} = ${scene.a + scene.b}`;
+    if (scene.kind === 'subtract') return `${scene.a} − ${scene.b} = ${scene.a - scene.b}`;
     return scene.kind === 'count' ? `Counting to ${scene.to}` : '';
   }
 
   // The scene's three views: plein (Nestor fills the screen), montre (he stands in the corner
   // beside what he shows) and menu (the page, its menus and the transcript). Something shown
-  // while the page is open stays there; closing the page returns to it. When Nestor goes back
-  // to waiting for "Hey Nestor", he takes the screen again.
+  // while the page is open stays there; closing the page returns to it. Voice sleep changes
+  // the face's animation, not what is shown. Only app inactivity can return without a click.
   function nextView(view, event, shown = false) {
+    if (event === 'return-full' || event === 'idle-return') return 'plein';
     if (event === 'tap') return view === 'menu' ? (shown ? 'montre' : 'plein') : 'menu';
     if (view === 'menu') return view;
     if (event === 'show') return 'montre';
-    return ['close', 'clear', 'sleep'].includes(event) ? 'plein' : view;
+    return ['close', 'clear'].includes(event) ? 'plein' : view;
   }
 
   function readMode(space) {
@@ -93,7 +98,7 @@
     };
   }
 
-  function mount({ space = 'personal', documentRef = root.document, status = null, onTap = null, onSend = null } = {}) {
+  function mount({ space = 'personal', documentRef = root.document, status = null, onTap = null, onSend = null, idleReturnMs = IDLE_RETURN_MS, nowMs = () => root.performance.now() } = {}) {
     const doc = documentRef;
     root.AvatarDock.current?.dispose();
     const family = space === 'family';
@@ -102,13 +107,16 @@
     dock.setAttribute('aria-label', family ? 'Nestor, face' : 'Your agent, face');
     dock.innerHTML = `<div class="avatar-dock-stage"><div class="avatar-dock-orb" aria-hidden="true"></div></div>
       <div class="avatar-dock-bar" role="toolbar" aria-label="Face size">
-        <button type="button" data-mode="scene" title="Interactive full screen">⛶</button>
-        <button type="button" data-mode="bulle" title="Bubble">●</button>
-        <button type="button" data-mode="quart" title="Quarter screen">◱</button>
-        <button type="button" data-mode="moitie" title="Half screen">◧</button>
-        <button type="button" data-mode="cache" title="Hide the face">×</button>
-      </div>
-      <button type="button" class="avatar-dock-reopen" title="Show the face">${family ? 'Nestor' : 'Face'}</button>`;
+        <button type="button" data-mode="bulle" title="Bulle" aria-label="Bulle">●</button>
+        <button type="button" data-mode="quart" title="Quart d’écran" aria-label="Quart d’écran">◱</button>
+        <button type="button" data-mode="moitie" title="Demi-écran" aria-label="Demi-écran">◧</button>
+        <button type="button" data-mode="cache" title="Masquer l’avatar" aria-label="Masquer l’avatar">×</button>
+      </div>`;
+    const returnFull = doc.createElement('button');
+    returnFull.type = 'button';
+    returnFull.className = 'avatar-return-full';
+    returnFull.textContent = 'Avatar plein écran';
+    returnFull.setAttribute('aria-keyshortcuts', 'Control+Alt+N');
     // The scene's own controls stay reachable on a touchscreen, where nothing hovers.
     const sceneBar = doc.createElement('div');
     sceneBar.className = 'avatar-scene-bar';
@@ -118,13 +126,13 @@
     // typing to him, and closing what he shows.
     sceneBar.innerHTML = `<p class="avatar-scene-status" aria-hidden="true"></p>
       <p class="avatar-scene-reply" aria-hidden="true" hidden></p>
-      <div class="avatar-scene-actions"><form class="avatar-scene-input"${onSend ? '' : ' hidden'}><label class="sr-only" for="avatarSceneMessage">Message to ${family ? 'Nestor' : 'your agent'}</label><input id="avatarSceneMessage" type="text" maxlength="4000" autocomplete="off" enterkeyhint="send" placeholder="Write to ${family ? 'Nestor' : 'your agent'}…"><button type="submit">Send</button></form><button type="button" data-scene="close" aria-label="Close display" hidden>Close</button></div>`;
+      <div class="avatar-scene-actions"><form class="avatar-scene-input"${onSend ? '' : ' hidden'}><label class="sr-only" for="avatarSceneMessage">Message to ${family ? 'Nestor' : 'your agent'}</label><input id="avatarSceneMessage" type="text" maxlength="4000" autocomplete="off" enterkeyhint="send" placeholder="Write to ${family ? 'Nestor' : 'your agent'}…"><button type="submit">Send</button></form>${family ? '' : '<div class="avatar-scene-agent-switch"></div>'}<button type="button" data-scene="close" aria-label="Close display" hidden>Close</button></div>`;
     // The household's clock while Nestor fills the screen. A space may add a short reading
     // beside the date in .avatar-scene-line (Famille adds the weather).
     const clock = doc.createElement('div');
     clock.className = 'avatar-scene-clock';
     clock.innerHTML = '<time class="avatar-scene-time"></time><div class="avatar-scene-line"><span class="avatar-scene-date"></span></div>';
-    doc.body.append(dock, sceneBar, clock);
+    doc.body.append(dock, sceneBar, clock, returnFull);
     const execution = root.AvatarExecution?.mount({ container: sceneBar, space, documentRef: doc });
     const sceneStatus = sceneBar.querySelector('.avatar-scene-status');
     const sceneReply = sceneBar.querySelector('.avatar-scene-reply');
@@ -139,13 +147,37 @@
     renderClock();
     const clockTimer = setInterval(renderClock, 15000);
     const stage = dock.querySelector('.avatar-dock-stage');
+    stage.tabIndex = -1;
     const orb = dock.querySelector('.avatar-dock-orb');
     // The mask's receipt for the current picture and the recorded turn it belongs to (#131);
     // sent once both are known, in whichever order they arrive.
     let pendingReceipt = null, recordedTurn = null, heldScene = null, sceneTimer = null;
-    let face = null, lastFacePresence = null, lastOrbLevel = null;
+    let face = null, faceStatus = 'idle', useCloud = false, lastFacePresence = null, lastOrbLevel = null;
     let mode = readMode(space), disposed = false, view = 'plein', shown = false, pagePresented = false;
-    let state = 'idle', wasAsleep = false, hostBusy = false, toolPulses = 0, tint = '#52cfc5', sample = null;
+    let state = 'idle', hostBusy = false, toolPulses = 0, tint = DEFAULT_TINT, sample = null;
+    const editable = element => element?.closest?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])');
+    const photosShowing = () => Boolean(doc.querySelector?.('.nestor-idle-photos:not([hidden])'));
+    let lastActivity = nowMs(), composing = false, pointerHeld = false;
+    const touch = () => { lastActivity = nowMs(); };
+    const controls = new AbortController(), listen = { capture: true, passive: true, signal: controls.signal };
+    const protectedView = () => {
+      const active = doc.activeElement;
+      const draft = sceneInput.value.length || doc.getElementById('conversationMessage')?.value?.length
+        || doc.querySelector?.('#conversationDraftFiles:not(:empty)');
+      return doc.hidden || doc.hasFocus?.() === false || photosShowing() || composing || pointerHeld || draft
+        || BUSY_STATES.has(state) || doc.querySelector?.('[data-conversation-busy="true"]')
+        || editable(active) || active?.tagName === 'IFRAME'
+        || doc.querySelector?.('iframe:hover, .nestor-ambient-visit:not([hidden])')
+        || [...doc.querySelectorAll('dialog[open], [aria-modal="true"]:not([hidden])')].some(node => node.getClientRects().length > 0);
+    };
+    for (const event of ['pointermove', 'click', 'wheel', 'scroll', 'input', 'focusin', 'focusout', 'visibilitychange'])
+      doc.addEventListener(event, touch, listen);
+    doc.addEventListener('pointerdown', () => { pointerHeld = true; touch(); }, listen);
+    for (const event of ['pointerup', 'pointercancel']) doc.addEventListener(event, () => { pointerHeld = false; touch(); }, listen);
+    doc.addEventListener('compositionstart', () => { composing = true; touch(); }, listen);
+    doc.addEventListener('compositionend', () => { composing = false; touch(); }, listen);
+    root.addEventListener('blur', () => { pointerHeld = false; touch(); }, listen);
+
     const meter = createTokenMeter();
     let resolveReady, readySettled = false;
     const ready = new Promise(resolve => { resolveReady = resolve; });
@@ -191,6 +223,7 @@
       if (scene) { dock.dataset.view = view; doc.body.dataset.avatarView = view; }
       else { delete dock.dataset.view; delete doc.body.dataset.avatarView; }
       sceneBar.hidden = !scene || view === 'menu';
+      returnFull.hidden = scene && view === 'plein' || photosShowing();
       sceneClose.hidden = view !== 'montre';
       sceneBar.querySelector('.avatar-scene-actions').hidden = !onSend && sceneClose.hidden;
       clock.hidden = !scene || view !== 'plein';
@@ -202,11 +235,36 @@
       if (dock.parentElement !== parent) parent.append(dock);
     }
     function sceneEvent(event) {
+      if (event === 'show' || event === 'tap') touch();
       if (event === 'show') shown = true;
-      if (['close', 'clear', 'sleep'].includes(event)) shown = false;
+      if (['close', 'clear'].includes(event)) shown = false;
       view = nextView(view, event, shown);
       applyView();
     }
+    function faceFull(event = 'return-full', focus = false) {
+      if (photosShowing() || mode === 'scene' && view === 'plein') return false;
+      view = nextView(view, event, shown); // Preserve the scene/content and every draft.
+      if (mode !== 'scene') setMode(DEFAULT_MODE);
+      else applyView();
+      touch();
+      if (focus) stage.focus({ preventScroll: true });
+      return true;
+    }
+    returnFull.addEventListener('click', () => faceFull('return-full', true), { signal: controls.signal });
+    doc.addEventListener('keydown', event => {
+      touch();
+      if (event.defaultPrevented || event.repeat || event.isComposing || composing || editable(event.target)
+          || event.getModifierState?.('AltGraph') || !event.ctrlKey || !event.altKey || event.metaKey || event.shiftKey
+          || event.key.toLowerCase() !== 'n') return;
+      if (faceFull('return-full', true)) event.preventDefault();
+    }, { signal: controls.signal });
+    const idleReturn = setInterval(() => {
+      // Do not override an explicitly selected fixed size. Its button remains available.
+      if (photosShowing()) { returnFull.hidden = true; touch(); return; }
+      returnFull.hidden = mode === 'scene' && view === 'plein';
+      if (mode !== 'scene' || view === 'plein' || protectedView()) { touch(); return; }
+      if (nowMs() - lastActivity >= idleReturnMs) faceFull('idle-return');
+    }, 1000);
     sceneClose.addEventListener('click', () => sceneEvent('close'));
     // The page's own composer sends it, so a typed line follows the same path as one typed
     // in the conversation (privacy choice, voice in progress, a failed send kept there).
@@ -222,11 +280,8 @@
     dock.querySelector('.avatar-dock-bar').addEventListener('click', event => {
       const button = event.target.closest('[data-mode]');
       if (!button) return;
-      // Choosing the scene again from the open page returns to it.
-      if (button.dataset.mode === 'scene') view = shown ? 'montre' : 'plein';
       setMode(button.dataset.mode);
     });
-    dock.querySelector('.avatar-dock-reopen').addEventListener('click', () => setMode(DEFAULT_MODE));
     stage.addEventListener('click', () => {
       if (mode === 'bulle') setMode('quart');
       // A tap on the full-screen face first wakes or resumes Nestor when he waits for it.
@@ -249,11 +304,8 @@
       // mutate the concealed face/orb; the renderer's visibility observer pauses it.
       if (doc.hidden || mode === 'cache' || doc.querySelector?.('.nestor-idle-photos:not([hidden])')) return;
       const value = presence();
-      const asleep = ['listening', 'hearing'].includes(state) && !!sample?.asleep?.();
-      if (asleep && !wasAsleep) sceneEvent('sleep');
-      wasAsleep = asleep;
       // The face keeps animating on its own; an identical host sample adds no signal.
-      if (face && (!lastFacePresence || Object.keys(value).some(key => value[key] !== lastFacePresence[key]))) {
+      if (!useCloud && face && (!lastFacePresence || Object.keys(value).some(key => value[key] !== lastFacePresence[key]))) {
         face.presence = value; lastFacePresence = value;
       }
       if (orb.dataset.phase !== value.phase) orb.dataset.phase = value.phase;
@@ -264,13 +316,12 @@
     const onPresence = event => {
       const detail = event.detail || {};
       if (detail.state && detail.state !== state) {
-        state = detail.state;
+        state = detail.state; touch();
         if (!['transcribing', 'waiting', 'thinking', 'preparing'].includes(state)) { hostBusy = false; meter.reset(); }
         if (state === 'speaking') releaseScene();
       }
       if (typeof detail.sample === 'object' && detail.sample) sample = detail.sample;
-      const color = detail.visual && /^#[0-9a-f]{6}$/i.test(detail.visual.color || '') ? detail.visual.color : null;
-      if (color && color !== tint) { tint = color; face?.setAttribute('tint', tint); dock.style.setProperty('--avatar-tint', tint); }
+      if ('visual' in detail) setVisual(detail.visual);
     };
     const onActivity = event => {
       const detail = event.detail || {};
@@ -321,34 +372,68 @@
     root.addEventListener('persona-scene-receipt', onSceneReceipt);
     dock.style.setProperty('--avatar-tint', tint);
 
-    loadFace().then(ok => {
+    function faceFailed() {
       if (disposed) return;
-      if (!ok) { showRenderer('orb'); return; }
-      const element = doc.createElement('llmx-face');
-      element.setAttribute('tint', tint);
-      // A conversation needs the assembled portrait, not the Forge's entry
-      // choreography. Its simulation clock can run slowly at low frame rates;
-      // native intro="off" still emits ready only after a successful render.
-      element.setAttribute('intro', 'off');
-      // Density follows the device, not the window: a narrow desktop window at load must not
-      // pin the dense mask to its coarsest level for the whole visit. Weak hardware is capped
-      // by the element itself.
-      if (root.matchMedia?.('(pointer: coarse)').matches) element.setAttribute('level', 'balanced');
-      element.addEventListener('llmx-face-ready', () => { if (face === element) showRenderer('face'); }, { once: true });
-      element.addEventListener('llmx-face-error', () => {
-        element.remove();
-        if (face === element) face = null;
-        showRenderer('orb');
-      }, { once: true });
-      face = element;
-      stage.append(element);
-    }).catch(() => showRenderer('orb'));
+      face?.remove();
+      face = null;
+      faceStatus = 'failed';
+      if (!useCloud) showRenderer('orb');
+    }
+
+    function mountFace() {
+      faceStatus = 'loading';
+      loadFace().then(ok => {
+        if (disposed) return;
+        if (useCloud) { faceStatus = 'idle'; return; }
+        if (!ok) return faceFailed();
+        const element = doc.createElement('llmx-face');
+        element.setAttribute('tint', tint);
+        // The portrait signals readiness after its first assembled frame.
+        element.setAttribute('intro', 'off');
+        // Density follows the device as the dock changes size.
+        if (root.matchMedia?.('(pointer: coarse)').matches) element.setAttribute('level', 'balanced');
+        element.addEventListener('llmx-face-ready', () => {
+          faceStatus = 'ready';
+          if (!useCloud) showRenderer('face');
+        }, { once: true });
+        element.addEventListener('llmx-face-error', faceFailed, { once: true });
+        face = element;
+        stage.append(element);
+      }).catch(faceFailed);
+    }
+
+    function setVisual(visual) {
+      const color = /^#[0-9a-f]{6}$/i.test(visual?.color || '') ? visual.color : DEFAULT_TINT;
+      if (color !== tint) {
+        tint = color;
+        face?.setAttribute('tint', tint);
+        dock.style.setProperty('--avatar-tint', tint);
+      }
+      const cloud = !family && visual?.style === 'cloud';
+      if (cloud === useCloud && dock.dataset.renderer) return;
+      useCloud = cloud;
+      if (useCloud) showRenderer('cloud');
+      else if (faceStatus === 'ready') showRenderer('face');
+      else if (faceStatus === 'failed') showRenderer('orb');
+      else {
+        dock.dataset.renderer = 'orb';
+        if (faceStatus === 'idle') mountFace();
+      }
+    }
+    setVisual(null);
 
     const handle = {
       get mode() { return mode; },
       get view() { return mode === 'scene' ? view : null; },
       ready,
       setMode,
+      setVisual,
+      agentSwitcherHost: sceneBar.querySelector('.avatar-scene-agent-switch'),
+      sceneBar,
+      showTranscript() {
+        if (mode === 'scene' && view !== 'menu') sceneEvent('tap');
+      },
+      hasDraft: () => Boolean(sceneInput.value.trim()),
       // Nestor's last reply, written under him while he fills the screen.
       reply: showReply,
       dispose() {
@@ -358,6 +443,8 @@
         finishReady('orb');
         clearInterval(tick);
         clearInterval(clockTimer);
+        clearInterval(idleReturn);
+        controls.abort();
         clearTimeout(sceneTimer);
         root.removeEventListener('persona-presence', onPresence);
         root.removeEventListener('persona-activity', onActivity);
@@ -369,6 +456,7 @@
         delete doc.body.dataset.avatarMode;
         delete doc.body.dataset.avatarView;
         dock.remove();
+        returnFull.remove();
         sceneBar.remove();
         clock.remove();
         if (root.AvatarDock.current === handle) root.AvatarDock.current = null;

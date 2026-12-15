@@ -120,7 +120,7 @@
     font-size: 0.8rem;
 }
 
-.nc-input::placeholder { color: rgba(147, 160, 181, 0.6); }
+.nc-input::placeholder { color: rgba(177, 170, 151, 0.6); }
 
 .nc-input:focus {
     outline: none;
@@ -356,7 +356,7 @@ select.nc-input { cursor: pointer; }
     border: 1px solid rgba(255, 255, 255, 0.06);
     border-radius: 5px;
     background: rgba(0, 0, 0, 0.25);
-    color: #cbd5e1;
+    color: #dedace;
     font-family: 'IBM Plex Mono', ui-monospace, monospace;
     font-size: 0.76rem;
     white-space: nowrap;
@@ -377,7 +377,7 @@ select.nc-input { cursor: pointer; }
     display: inline-grid;
     place-items: center;
     min-width: 36px;
-    color: rgba(147, 160, 181, 0.55);
+    color: rgba(177, 170, 151, 0.55);
     font-size: 0.78rem;
 }
 

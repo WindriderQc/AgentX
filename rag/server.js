@@ -1,5 +1,7 @@
 const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '.env') });
+const { isolatedBoot } = require('../shared/isolatedBoot');
+const ISOLATED_BOOT = isolatedBoot('rag', process.env.AGENTX_ISOLATED_BOOT);
 
 const connectDB = require('./config/db');
 const logger = require('./config/logger');
@@ -78,11 +80,12 @@ async function start() {
   await connectDB();
   // Serve the stored embedding profile before accepting a search or a write.
   await getProfileService().configure(getRagStore());
-  await recoverInterruptedBuilds();
+  if (!ISOLATED_BOOT) await recoverInterruptedBuilds();
   server = app.listen(PORT, HOST, () => {
     logger.info(`agentx-rag listening on ${HOST}:${PORT}`);
   });
 
+  if (ISOLATED_BOOT) return;
   // Detached on purpose: the port must accept connections (and the container
   // healthcheck must pass) while the embedding host is still coming up.
   warmEmbeddingConnection().catch((err) => {

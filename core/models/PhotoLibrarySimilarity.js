@@ -4,6 +4,6 @@ const mongoose = require('mongoose');
 const schema = new mongoose.Schema({
   _id: String, version: Number, operationId: String, observedAt: Date,
   algorithm: String, sourceCount: Number, failedCount: Number,
-  entries: [{ _id: false, sha256: String, assetId: String, groupId: String }],
+  entries: [{ _id: false, sha256: String, assetId: String, groupId: String, relaxedGroupId: String }],
 }, { collection: 'photo_library_similarity' });
 module.exports = mongoose.models.PhotoLibrarySimilarity || mongoose.model('PhotoLibrarySimilarity', schema);

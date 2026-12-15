@@ -26,6 +26,31 @@ async function run(response, item) {
 }
 
 describeLocal('authored fixtures, executed locally', () => {
+    test.each([
+        {
+            name: 'Palindrome Check Function',
+            implementation: lines('def is_palindrome(text):',
+                '    chars = [ch.lower() for ch in text if ch.isascii() and ch.isalnum()]',
+                '    return chars == chars[::-1]'),
+            failures: ['accented-letter', 'unicode-digit']
+        },
+        {
+            name: 'Evaluate Integer RPN Stack',
+            implementation: lines('import operator', 'def evaluate_rpn(tokens):',
+                '    operations = {"+": operator.add, "-": operator.sub, "*": operator.mul, "/": lambda a,b: int(a / b)}',
+                '    stack = []', '    for token in tokens:', '        if token in operations:',
+                '            b, a = stack.pop(), stack.pop()', '            stack.append(operations[token](a, b))',
+                '        else:', '            stack.append(int(token))', '    return stack.pop()'),
+            failures: ['large-negative-quotient', 'large-positive-quotient']
+        }
+    ])('$name rejects a previously undetected limitation', async ({ name, implementation, failures }) => {
+        const item = catalog.find(prompt => prompt.name === name);
+        const reference = await run(item.reference_answer || item.expected_answer, item);
+        expect(reference.status).toBe('passed');
+        const limited = await run(implementation, item);
+        expect(limited.cases.filter(result => !result.passed).map(result => result.id)).toEqual(failures);
+    });
+
     test('each calibration reference answer passes its own tests', async () => {
         for (const item of calibration.filter((entry) => entry.reference_tests)) {
             const execution = await run(item.expected_answer, item);
