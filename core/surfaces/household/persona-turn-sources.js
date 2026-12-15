@@ -6,8 +6,7 @@ const { requestsPipelineStatus } = require('./native-pipeline-policy');
 const { prepareTimerReply } = require('./personal-kitchen-timer');
 const { spokenReplyLanguage } = require('./persona-prompt');
 
-// Async only for the chore check-in, which reads the family rooms before it answers.
-async function qualifyTurnSources(session, text, { env, inputOnly, consult, isLlmX, attachmentIds, entry, kitchenTimer, ownerPages, choreCheckIn }) {
+async function qualifyTurnSources(session, text, { env, inputOnly, consult, isLlmX, attachmentIds, entry, kitchenTimer, ownerPages, choreCheckIn, familyWeather }) {
   if (protectedSourcesLocalOnly(env)) {
     // A missing or rewritten selector cannot detach a native journal. Preserve
     // the original identity for reconciliation instead of replaying it locally.
@@ -24,6 +23,11 @@ async function qualifyTurnSources(session, text, { env, inputOnly, consult, isLl
   if (localPipeline) return () => require('./pipeline-turn-facts').statusReply(text, spokenReplyLanguage('', text), entry.abort.signal);
   if (ownerPages && !attachmentIds?.length) entry.familyPage = require('./family-pages').kidsTasksView(text, ownerPages);
   if (kitchenTimer && !attachmentIds?.length) return prepareTimerReply(text, session, entry, kitchenTimer);
+  if (familyWeather && session.scopeId === 'family' && !inputOnly && !isLlmX && !consult && !attachmentIds?.length
+    && env?.HOUSEHOLD_FAMILY_PREPARED_WEATHER_CONTEXT === 'true' && require('./family-tools').familyToolNames(env).includes('source_read')) {
+    const weather = await require('./family-weather-speech').prepareWeatherReply(text, familyWeather, env.PLANNING_TIME_ZONE);
+    if (weather) return weather;
+  }
   // Someone on /kids or in Famille says a chore is done: Core checks it in and answers from the receipt.
   return choreCheckIn?.said && !isLlmX && !consult && !attachmentIds?.length && session.ephemeral !== true
     ? require('./chore-check-in').prepareChoreCheckIn({ ...choreCheckIn, session }) : null;
