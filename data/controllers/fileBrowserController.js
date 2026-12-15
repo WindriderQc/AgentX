@@ -3,6 +3,7 @@ const { formatFileSize } = require('../utils/file-operations');
 const { formatFilePath } = require('../utils/fileHelpers');
 const { categoryToExts } = require('../utils/categories');
 const dedupScanner = require('../services/dedupScanner');
+const media = require('../../shared/photoMediaIndex');
 
 function escapeRegex(value) {
   return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -55,6 +56,53 @@ function currentHashExpression() {
 }
 
 class FileBrowserController {
+  // DiskX needs one bounded inventory read across pages, independent of the
+  // review queue. Leave path and metadata fields in Data.
+  static async imageIdentities(req, res) {
+    res.set('Cache-Control', 'private, no-store');
+    const { root } = req.query;
+    if (Object.keys(req.query).length !== 1 || !media.validRoot(root)) {
+      return res.status(400).json({ status: 'error', code: 'INVALID_IMAGE_ROOT',
+        message: 'Provide only the absolute root of the image inventory.' });
+    }
+    const counts = new Map();
+    let total = 0, skipped = 0, unidentified = 0;
+    try {
+      const files = req.app.locals.db.collection('nas_files').find({
+        ...pathScope(root), ext: { $in: media.extensions.split(',') }
+      }, {
+        projection: { _id: 0, path: 1, sha256: 1, size: 1, mtime: 1, hash_fingerprint: 1 },
+        limit: media.MAX_FILES + 1, batchSize: 1000, timeoutMS: 5000
+      });
+      for await (const file of files) {
+        if (res.destroyed) return;
+        if (++total > media.MAX_FILES) {
+          return res.status(422).json({ status: 'error', code: 'IMAGE_INVENTORY_LIMIT',
+            message: 'The image inventory exceeds the file limit.' });
+        }
+        const relative = media.indexedPath(root, file.path);
+        if (!relative || media.spotify.test(relative)) {
+          skipped++;
+          continue;
+        }
+        const hash = file.sha256;
+        if (typeof hash !== 'string' || !media.SHA.test(hash)) {
+          unidentified++;
+          continue;
+        }
+        // Old hashes let Core honor source exclusions, but can never attest
+        // that the current bytes have already been analyzed.
+        const row = counts.get(hash) || [hash, 0, 0];
+        row[media.currentHash(file) ? 1 : 2]++;
+        counts.set(hash, row);
+      }
+    } catch {
+      return res.status(503).json({ status: 'error', code: 'IMAGE_INVENTORY_UNAVAILABLE',
+        message: 'The full image inventory could not be read.' });
+    }
+    return res.json({ status: 'success', data: { total, skipped, unidentified, identities: [...counts.values()] } });
+  }
+
   static async browseFiles(req, res, next) {
     try {
       const db = req.app.locals.db;
