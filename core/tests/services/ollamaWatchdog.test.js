@@ -90,9 +90,10 @@ function makeMockFetch(handlers) {
 }
 
 // The pin lookup performs real Mongo I/O before the executor arms its deadline.
-// Let that I/O run and advance the deadline only after the transport is listening.
+// Keep MongoDB's pool queue running while advancing watchdog deadlines.
+const timerOptions = { doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] };
 function hangingProbe() {
-  jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate'] });
+  jest.useFakeTimers(timerOptions);
   let dispatched;
   const started = new Promise(resolve => { dispatched = resolve; });
   const generate = (_url, { signal }) => new Promise((_resolve, reject) => {
@@ -128,7 +129,7 @@ test('manual and periodic cycles publish distinct observation origins without ch
   await watchdog.runNow();
   const manual = watchdog.getStats().history.at(-1);
   expect(manual).toMatchObject({ type: 'context_skip', origin: 'manual', operationId: expect.any(String) });
-  jest.useFakeTimers();
+  jest.useFakeTimers(timerOptions);
   try {
     watchdog.start();
     await jest.advanceTimersByTimeAsync(watchdog.getStats().config.probeIntervalMs);
