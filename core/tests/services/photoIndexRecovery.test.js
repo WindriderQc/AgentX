@@ -197,6 +197,20 @@ test('the standalone owner works with a legacy batch schema without changing a l
   expect((await failed()).indexRecovery.phase).toBe('released'); expect(await releases()).toHaveLength(1);
 });
 
+test.each(['batch', 'queue'])('a %s change during the last index observation preserves the UNKNOWN writer', async owner => {
+  let reads = 0;
+  deps.pause = async () => {
+    if (++reads !== 2) return; // Second stable-read pair follows the prepared failure.
+    if (owner === 'batch') await Batches.updateOne({ _id: first.operationId }, { $set: { items: [uuid()] } });
+    else await queue.settle(first.queueId,
+      { operationId: first.operationId, state: 'failed', authority: 'unrelated-test' }, 'test');
+  };
+  await expect(recovery.reconcile(input, deps)).rejects.toMatchObject({ code: 'PHOTO_INDEX_RECOVERY_REFUSED' });
+  expect((await failed()).indexRecovery.phase).toBe('prepared');
+  expect(await writer.held(await failed(), 'UNKNOWN')).toBeTruthy();
+  expect(await releases()).toHaveLength(0);
+});
+
 test('a holder admitted at the final CAS boundary cannot be cleared by the photo recovery', async () => {
   const update = Runtime.findOneAndUpdate.bind(Runtime);
   jest.spyOn(Runtime, 'findOneAndUpdate').mockImplementation((...args) => {

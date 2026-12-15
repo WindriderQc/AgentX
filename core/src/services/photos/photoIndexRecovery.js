@@ -155,7 +155,7 @@ function releaseKey(row, r) {
     processingId: row._id, queueId: row.queueId, dispatchId: row.dispatchId, processId: row.processId, inputHash: r.inputHash };
 }
 const matches = (a, b) => a && Object.entries(b).every(([k, v]) => a[k] === v);
-async function release(row, r, d) {
+async function release(row, r, input, d) {
   const key = releaseKey(row, r), runtime = await runtimeFor(row, d);
   const previous = runtime.releaseReceipts?.find(x => matches(x, key));
   if (previous || r.phase === 'released') {
@@ -168,6 +168,14 @@ async function release(row, r, d) {
   await noAnalyses(row, selection(row), d);
   const observed = await effects(row, selection(row), d);
   await noAnalyses(row, selection(row), d);
+  // The upstream observations can take time. A changed batch or independent
+  // queue settlement must not release the original writer on stale evidence.
+  const current = await d.batches.findById(row._id).lean();
+  const prepared = stored(current, input, r.inputHash);
+  if (current.workerSlot !== 'photo-processing' || prepared.phase !== 'prepared'
+    || digest(prepared) !== digest(r))
+    throw refuse('The prepared failure changed during the final index observation');
+  await jobFor(current, d);
   // The batch's terminal failure and complete intent are durable *before* this
   // CAS. Its original slot stays held until queue settlement. Runtime removal
   // and its bounded release proof commit atomically in the existing journal.
@@ -216,7 +224,7 @@ async function reconcile(input, deps = {}) {
   const currentJob = await jobFor(row, d, true);
   if (r.phase === 'released' && currentJob.state === 'failed' && matches(r.release, releaseKey(row, r)))
     return result(row, r, true);
-  const receipt = await release(row, r, d);
+  const receipt = await release(row, r, input, d);
   await d.batches.updateOne({ _id: row._id, 'indexRecovery.operationId': input.operationId,
     'indexRecovery.inputHash': inputHash }, { $set: { 'indexRecovery.phase': 'released', 'indexRecovery.release': receipt } },
   { strict: false, writeConcern: WC });

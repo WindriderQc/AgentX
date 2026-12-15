@@ -467,8 +467,10 @@ From Core's working directory, supply a bounded base64 JSON plan in
 The terminal failure intent is saved on the existing batch before release.
 Only its exact `UNKNOWN` writer, with no other writer, maintenance, workload or
 inference, can be removed by a compare-and-set that atomically records its proof
-in the existing runtime release journal. Fresh stable upstream reads precede that
-CAS. Another holder or changed identity refuses; no holder is force-cleared.
+in the existing runtime release journal. After fresh stable upstream reads, Core
+rechecks the prepared batch, worker slot and uncertain queue dispatch before the
+runtime CAS. The operator lease still covers concurrent operator changes across
+these records. Another holder or changed identity refuses release.
 The batch retains the release receipt and the native queue receives the same
 failed outcome. A terminal queue or a missing writer without that original
 release proof cannot substitute for it.
