@@ -12,6 +12,8 @@ const DEFAULT_NUM_CTX = 4096;
 const DEFAULT_NUM_PREDICT = 512;
 const DEFAULT_CONTRACT_RETRY_NUM_PREDICT = 2048;
 const DEFAULT_STRESS_RETRY_NUM_PREDICT = 4096;
+const FULL_STRESS_NUM_PREDICT = 16384;
+const FULL_STRESS_TIMEOUT_MS = 300000;
 const DEFAULT_TIMEOUT_MS = 120000;
 const FINAL_ANSWER_RE = /\bFINAL\s*:\s*42\b/i;
 const THINKING_PROBE_PROMPT = [
@@ -191,7 +193,7 @@ function analyzeThinkingResponse(data = {}, requestedThink = false, latencyMs = 
   };
 }
 
-async function _probeCall({ hostUrl, modelName, requestedThink, probe, numCtx, numPredict, timeoutMs, signal, attempt = 1 }) {
+async function _probeCall({ hostUrl, modelName, requestedThink, probe, numCtx, numPredict, timeoutMs, signal, attempt = 1, recordBudget = false }) {
   const startedAt = Date.now();
   const prompt = probe?.prompt || THINKING_PROBE_PROMPT;
   const promptHash = _hashPrompt(prompt);
@@ -209,7 +211,7 @@ async function _probeCall({ hostUrl, modelName, requestedThink, probe, numCtx, n
         seed: 7
       }
     }, { timeoutMs, signal });
-    return analyzeThinkingResponse(data, requestedThink, jsonMutationDuration(data, Date.now() - startedAt), null, {
+    const result = analyzeThinkingResponse(data, requestedThink, jsonMutationDuration(data, Date.now() - startedAt), null, {
       probeName: probe?.name || null,
       promptHash,
       finalAnswerRegex: probe?.finalAnswerRegex,
@@ -217,6 +219,10 @@ async function _probeCall({ hostUrl, modelName, requestedThink, probe, numCtx, n
       attempt,
       numPredict
     });
+    // completionTokens may be estimated from text. Only the runtime count
+    // can attest that the request actually exhausted its output budget.
+    if (recordBudget) result.reportedEvalCount = data.eval_count ?? null;
+    return result;
   } catch (err) {
     if (signal?.aborted) throw (signal.reason instanceof Error ? signal.reason : err);
     return analyzeThinkingResponse({}, requestedThink, Date.now() - startedAt, err, {
@@ -243,52 +249,35 @@ function _retryReason(probe, result, numPredict) {
   return `contracted think=true probe hit num_predict=${numPredict} while thinking was present`;
 }
 
-async function _probeCallWithRetry({ hostUrl, modelName, requestedThink, probe, numCtx, numPredict, timeoutMs, signal, assertClaimActive }) {
-  const first = await _probeCall({
-    hostUrl,
-    modelName,
-    requestedThink,
-    probe,
-    numCtx,
-    numPredict,
-    timeoutMs,
-    signal,
-    attempt: 1
-  });
-  assertClaimActive?.();
-  const retryReason = requestedThink ? _retryReason(probe, first, numPredict) : null;
-  const retryNumPredict = retryReason
-    ? Math.max(numPredict, _positiveInt(probe.retryNumPredict, numPredict))
-    : numPredict;
-
-  if (!retryReason || retryNumPredict <= numPredict) {
-    return {
-      ...first,
-      attempts: [_compactAttempt(first)].filter(Boolean)
-    };
+async function _probeCallWithRetry({ hostUrl, modelName, requestedThink, probe, numCtx, numPredict, timeoutMs, signal, assertClaimActive, depth }) {
+  const fullStress = depth === 'full' && probe.name === 'reasoning_stress'
+    && numCtx >= 32768 && numPredict === DEFAULT_NUM_PREDICT;
+  const attempts = [];
+  async function run(budget, deadline = timeoutMs) {
+    signal?.throwIfAborted();
+    const result = await _probeCall({
+      hostUrl, modelName, requestedThink, probe, numCtx, numPredict: budget, timeoutMs: deadline,
+      signal, attempt: attempts.length + 1, recordBudget: fullStress
+    });
+    assertClaimActive?.();
+    signal?.throwIfAborted();
+    attempts.push(_compactAttempt(result));
+    return result;
   }
 
-  const second = await _probeCall({
-    hostUrl,
-    modelName,
-    requestedThink,
-    probe,
-    numCtx,
-    numPredict: retryNumPredict,
-    timeoutMs,
-    signal,
-    attempt: 2
-  });
-  assertClaimActive?.();
+  const first = await run(numPredict);
+  let retryReason = requestedThink ? _retryReason(probe, first, numPredict) : null;
+  const retryNumPredict = _positiveInt(probe.retryNumPredict, numPredict);
+  if (!retryReason || retryNumPredict <= numPredict) return { ...first, attempts };
 
-  return {
-    ...second,
-    retried: true,
-    retryReason,
-    initialNumPredict: numPredict,
-    numPredict: retryNumPredict,
-    attempts: [_compactAttempt(first), _compactAttempt(second)].filter(Boolean)
-  };
+  let last = await run(retryNumPredict);
+  if (fullStress && retryNumPredict === DEFAULT_STRESS_RETRY_NUM_PREDICT
+      && attempts.every(a => a.ok && a.thinkingOnlyResponse && a.responseTruncated && a.reportedEvalCount === a.numPredict)) {
+    retryReason += ' and the second attempt also exhausted its budget without a visible answer';
+    last = await run(FULL_STRESS_NUM_PREDICT, FULL_STRESS_TIMEOUT_MS);
+  }
+
+  return { ...last, retried: true, retryReason, initialNumPredict: numPredict, attempts };
 }
 
 function _supportSignal(control, think) {
@@ -407,7 +396,8 @@ async function profileThinkingBehavior(modelName, hostUrl, options = {}) {
     thinkProbes[probe.name] = await _probeCallWithRetry({
       hostUrl, modelName, requestedThink: true, probe, numCtx, numPredict, timeoutMs,
       signal: options.signal,
-      assertClaimActive: options.assertClaimActive
+      assertClaimActive: options.assertClaimActive,
+      depth: options.depth
     });
     const attempts = Array.isArray(thinkProbes[probe.name].attempts) ? thinkProbes[probe.name].attempts.length : 1;
     probeAttempts += attempts;

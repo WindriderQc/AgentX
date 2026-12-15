@@ -280,6 +280,13 @@ A/B** for the other. Check thinking qualification before starting. Complete
 each series independently if the additional coverage is useful. A mixed
 policy can vary by level and cannot substitute for either control.
 
+A Full profile can check a reasoning budget above 4,096 tokens. For the
+stress probe only, the measured context must be at least 32,768 and the
+runtime must confirm both earlier attempts used all 512 then 4,096 tokens
+without a visible answer. The final attempt has up to 16,384 tokens and
+300 seconds. The same answer checks apply and the profile records each
+attempt. Standard and Quick keep their original budgets.
+
 The quality view compares an eligible entry against its series leader on
 the same prompt fingerprints. Both must have a known, consistent reasoning
 mode. The paired bootstrap resamples questions 2,000 times within category

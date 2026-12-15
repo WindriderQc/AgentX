@@ -181,6 +181,7 @@ async function measureInitialProfile({
     notify('thinking_behavior', { message: 'Checking think=true behavior and visible-answer safety…' });
     try {
       thinkingProfile = await profileThinkingBehavior(modelName, hostUrl, {
+        depth,
         numCtx: testResult.numCtx || null,
         maxNumCtx: testResult.numCtx || undefined,
         numPredict: 512,
