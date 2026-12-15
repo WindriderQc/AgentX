@@ -550,19 +550,21 @@
     }
     async exchange(blob, epoch, capture = {}) {
       const previous = this.activeTurn;
-      // A sound heard over a reply that kept playing is still recognized when it ends.
       const overReply = !!previous?.candidate && !previous.candidate.held && !!previous.replyStarted;
       if (!this.current(epoch) || !(overReply || ['listening', 'hearing'].includes(this.state))) return;
       this.cancelWakeAck();
       const wakeFollowup = this.captureFollowup;
       const recognitionLanguage = this.selection.language;
       this.audio.quiet();
+      // The transcribing state clears the tentative caption.
+      const draftAt = overReply ? undefined : this.io.firstCaptionAt?.();
       if (!overReply) this.show('transcribing');
       const turn = { epoch, id: root.crypto.randomUUID(), request: new AbortController(), speech: new AbortController(), interrupted: false };
-      // The end of the person's speech has just been decided: a surface that keeps
-      // voice timings gets this turn's timeline from that moment.
-      if (this.io.timings && VoiceTimeline) turn.timeline = new VoiceTimeline(this.io.now);
-      if (turn.timeline) turn.timeline.boundary = capture.boundary;
+      if (this.io.timings && VoiceTimeline) {
+        turn.timeline = new VoiceTimeline(this.io.now);
+        turn.timeline.boundary = capture.boundary;
+        if (this.io.firstCaptionAt) turn.timeline.bindTranscript(capture.speechOnsetAt, draftAt);
+      }
       turn.timeline?.measure('silenceMs', capture.silenceMs); turn.timeline?.measure('audioMs', capture.audioMs);
       if (!overReply) this.io.transcriptionStarted?.(turn.id);
       const lifetimeSignal = this.abort.signal;
@@ -671,15 +673,13 @@
         if (afterListening && this.current(epoch)) await afterListening();
       }
     }
-    // Report the first reply signal and any changed evidence at the end of the turn.
     reportTimeline(turn) {
       void turn.timeline?.report(values => this.io.timings(turn.session, turn.id, values), () => turn.interrupted, turn.requestEnded);
     }
-    // One model turn, spoken or typed: stream the reply, speak it clause by
-    // clause, play a structured recording, then listen again.
     async respond(turn, text, epoch, detectedLanguage, { inputChannel = 'voice', attachments = [], preferredLanguage = this.selection.language, requestPolicy = this.io.requestPolicy?.() } = {}) {
       this.activeTurn = turn;
       this.io.message('user', text, false, null, attachments);
+      turn.timeline?.transcriptWritten();
       this.show('thinking'); this.turnPending = true;
       let pending = '', streamed = false, firstChunk = true, speechError = null, speechFailure = 'synthesis_error', playback = Promise.resolve();
       let synthesis = Promise.resolve(), prefetchSlot = Promise.resolve();

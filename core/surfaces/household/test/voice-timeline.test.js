@@ -27,6 +27,30 @@ function loop(overrides = {}) {
   return { conversation, audio, clock, sent, say: capture => utterance(new Blob(['sample']), capture), beginSpeech: () => speech() };
 }
 
+test('the first caption and final message are timed from the current speech onset', async t => {
+  const h = loop({ firstCaptionAt: () => 750, message(role) { if (role === 'user') h.clock.at += 25; } });
+  t.after(() => h.conversation.stop());
+  await h.conversation.start({ language: 'fr' });
+  await h.say({ speechOnsetAt: 100 });
+  const timing = { onsetToEndpointMs: 900, onsetToDraftMs: 650, onsetToFinalMs: 1525 };
+  assert.deepEqual(h.sent[0].timings.transcriptTiming, timing);
+  assert.deepEqual(normalizeVoiceTimings(h.sent[0].timings).transcriptTiming, timing);
+  // A draft left over from a previous onset cannot qualify a later turn.
+  await h.say({ speechOnsetAt: h.clock.at - 200 });
+  assert.deepEqual(h.sent.at(-1).timings.transcriptTiming, { onsetToEndpointMs: 200, onsetToFinalMs: 825 });
+});
+
+test('invalid caption order, absolute timestamps and text stay out of transcript timing', () => {
+  const normalize = transcriptTiming => normalizeVoiceTimings({ sttDone: 300, transcriptTiming }).transcriptTiming;
+  assert.equal(normalize({ onsetToDraftMs: 30 }), undefined);
+  assert.equal(normalize({ onsetToEndpointMs: MAX_OFFSET_MS + 1 }), undefined);
+  for (const invalid of [-1, null, '1', NaN, Infinity]) {
+    assert.deepEqual(normalize({ onsetToEndpointMs: 50, onsetToDraftMs: invalid, onsetToFinalMs: invalid }), { onsetToEndpointMs: 50 });
+  }
+  assert.deepEqual(normalize({ onsetToEndpointMs: 50, onsetToDraftMs: 60, onsetToFinalMs: 40, text: 'private', onsetAt: 20 }),
+    { onsetToEndpointMs: 50 });
+});
+
 test('a mark keeps its first offset from the end of speech; unknown marks are ignored', () => {
   const clock = { at: 50 };
   const timeline = new VoiceTimeline(() => clock.at);

@@ -16,6 +16,15 @@
         evidence.boundary.sinceSustainedMs = Math.round(boundary.sinceSustainedMs);
       }
     }
+    const written = input.transcriptTiming;
+    if (duration(written?.onsetToEndpointMs)) {
+      const { onsetToEndpointMs, onsetToDraftMs, onsetToFinalMs } = written;
+      evidence.transcriptTiming = { onsetToEndpointMs: Math.round(onsetToEndpointMs) };
+      if (duration(onsetToDraftMs) && onsetToDraftMs <= onsetToEndpointMs)
+        evidence.transcriptTiming.onsetToDraftMs = Math.round(onsetToDraftMs);
+      if (duration(onsetToFinalMs) && onsetToFinalMs >= onsetToEndpointMs)
+        evidence.transcriptTiming.onsetToFinalMs = Math.round(onsetToFinalMs);
+    }
     if (['separate', 'joined'].includes(wake?.mode)) {
       evidence.wake = { mode: wake.mode };
       if (duration(wake.onsetToEndpointMs)) {
@@ -141,6 +150,15 @@
       if (MEASURES.includes(name) && typeof value === 'number' && Number.isFinite(value) && value >= 0) this.measures[name] = Math.round(value);
     }
     // Absolute times stay on this page. The turn stores offsets on the same browser clock.
+    bindTranscript(onsetAt, draftAt) {
+      if (!Number.isFinite(onsetAt) || !duration(this.origin - onsetAt)) return;
+      this.transcriptTiming = { onsetToEndpointMs: this.origin - onsetAt };
+      if (Number.isFinite(draftAt)) this.transcriptTiming.onsetToDraftMs = draftAt - onsetAt;
+    }
+    transcriptWritten() {
+      const timing = this.transcriptTiming;
+      if (timing) timing.onsetToFinalMs ??= timing.onsetToEndpointMs + (this.now() - this.origin);
+    }
     bindWake({ mode, onsetAt, recognizedAt, ackSignalAt }) {
       this.wake = { mode };
       if (Number.isFinite(onsetAt)) {

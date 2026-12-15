@@ -777,6 +777,16 @@ Family shows a provisional caption for an addressed or open conversation
 as local recognition returns. This text is never submitted to Core as a
 message. Only the final recognition can wake Nestor or execute a command.
 
+Family reports `voiceTimings.transcriptTiming` when the browser observed a
+speech onset for the recorded utterance. All offsets here start at that
+detector event, including on a follow-up after a separate wake word.
+`onsetToDraftMs` ends at the first provisional caption written to the page.
+It stays absent if none was observed. `onsetToEndpointMs` ends at the origin
+of the turn timeline. `onsetToFinalMs` ends after inserting the final user
+message, including any time spent resolving the turn. The browser sends
+only durations. These events establish DOM updates. Screen paint and
+the acoustic boundaries of the spoken words remain unmeasured.
+
 During playback, the echo check compares recognized words with clauses that
 have reached the player. A short fragment such as “le train ou le bateau” can
 match playback verbatim. A correction such as “le bateau, pas le train” remains
