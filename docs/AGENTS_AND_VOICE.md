@@ -753,7 +753,7 @@ turn’s playback evidence. Missing onset or output, and
 unclassified turns, retain a status without a duration. A listener is needed
 to establish the first word heard and whether it answered the question.
 
-`boundary.reason` reports `silence` or `soft_tail_limit`; `sinceFullLevelMs`
+`boundary.reason` reports `silence`, `soft_tail_limit` or `transient_tail_limit`. The field `sinceFullLevelMs`
 counts samples since speech last crossed the onset threshold. `silenceMs`
 counts consecutive samples since the last detected speech, including softer
 syllables. With pulsing noise those two durations can diverge.
@@ -765,6 +765,17 @@ recent room noise. A softer ending after a pause can supersede an early
 transcription before the request reaches the conversation. After the last
 block at the onset level, quieter sound may extend capture by up to one
 extra silence window. This bounds the delay in a room with pulsing noise.
+
+During progressive recognition, after a pause of at least 160 ms, a short
+impact above the threshold still invalidates the previous transcript. A new
+run of speech lasting 80 ms (or the configured shorter onset) resets the
+silence window. A transient cutoff requires at least 120 ms of quiet at
+the end. The whole clip stays available for recognition. For this boundary,
+`sinceSustainedMs` measures the time since the last sustained sound.
+
+Family shows a provisional caption for an addressed or open conversation
+as local recognition returns. This text is never submitted to Core as a
+message. Only the final recognition can wake Nestor or execute a command.
 
 During playback, the echo check compares recognized words with clauses that
 have reached the player. A short fragment such as “le train ou le bateau” can

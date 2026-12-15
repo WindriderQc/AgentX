@@ -483,3 +483,12 @@ test('a browser turn filters equipment before reporting or posting and keeps val
   }
   assert.equal(equipmentReceipt({ recognition: { mode: 'progressive' } }).recognitionMode, 'progressive');
 });
+
+test('short transient tail evidence is numeric, bounded and retained with the original silence measurement', () => {
+  const boundary = { reason: 'transient_tail_limit', sinceFullLevelMs: 148.4, sinceSustainedMs: 1075.9, text: 'discarded' };
+  const data = normalizeVoiceTimings({ requestSent: 12, silenceMs: 148, boundary });
+  assert.deepEqual(data.boundary, { reason: 'transient_tail_limit', sinceFullLevelMs: 148, sinceSustainedMs: 1076 });
+  assert.equal(data.silenceMs, 148);
+  boundary.sinceSustainedMs = -1;
+  assert.equal(normalizeVoiceTimings({ requestSent: 12, boundary }).boundary.sinceSustainedMs, undefined);
+});

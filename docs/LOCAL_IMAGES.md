@@ -704,7 +704,10 @@ reports progress; `.../:id/image` serves the verified archive. Core reserves
 the bound worker endpoint and configured Ollama consumers, records the exact resident snapshot before mutation,
 unloads them, computes, releases worker memory, and restores the original
 digests, contexts, lifetime policy and GPU placement before marking completion.
-It does not edit benchmarked Modelfiles or context settings.
+For text models Core uses an empty prompt to load the resident and requires
+a terminal `done_reason=load` receipt with no generated text. Embedding models
+retain their native warmup. The final inventory check still verifies placement,
+digest, expiry and context. No benchmarked Modelfile or context setting changes.
 
 An offline worker is refused immediately. A busy GPU has only the bounded
 admission/drain window; expiration requires a new explicit request. There is

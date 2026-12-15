@@ -90,3 +90,73 @@ test('only a final covered transcript becomes a conversation request', async () 
   await exchange; assert.deepEqual(words, ['final words']); assert.equal(regular, 0);
   assert.equal(receipts.at(-1).recognition.mode, 'progressive'); c.stop();
 });
+
+test('short repeated impacts above the microphone threshold cannot indefinitely postpone the final transcript', () => {
+  for (const rate of [16000, 44100, 48000]) {
+    const e = new Endpoint(rate);
+    e.progressive = true; e.earlySilenceMs = 200;
+    const quiet = new Float32Array(1024), impact = new Float32Array(1024).fill(.04);
+    const frames = seconds => Math.ceil(rate * seconds / 1024);
+    for (let i = 0; i < frames(.8); ++i) e.push(impact);
+    let clip;
+    for (let i = 1; i <= frames(10) && !clip; ++i) {
+      clip = e.push(i % frames(.32) === 0 ? impact : quiet);
+    }
+    assert.ok(clip, 'a single noisy frame every 320ms used to keep this utterance open');
+    const tail = (clip.length - frames(.8) * 1024) / rate;
+    assert.ok(tail >= 1 && tail <= 1.35, String(tail));
+    assert.equal(e.completedBoundary.reason, 'transient_tail_limit');
+    assert.ok(e.completedBoundary.sinceSustainedMs >= 1000);
+    const events = e.drain();
+    assert.ok(events.some(event => event.type === 'resumed'));
+    if (e.completedEarlyId != null) {
+      const saved = events.find(event => event.type === 'early' && event.id === e.completedEarlyId);
+      assert.ok(clip.slice(saved.samples.length).every(value => value === 0), 'no stale partial recognition');
+    }
+  }
+});
+
+test('the last word can start across the deadline and invalidates a stale speculative result', () => {
+  const e = new Endpoint(1000);
+  e.progressive = true; e.earlySilenceMs = 200;
+  const voice = new Float32Array(20).fill(.04), quiet = new Float32Array(20);
+  for (let i = 0; i < 25; ++i) e.push(voice);
+  for (let i = 0; i < 49; ++i) assert.equal(e.push(quiet), null);
+  const [first] = e.drain();
+  for (let i = 0; i < 7; ++i) assert.equal(e.push(i === 2 ? quiet : voice), null);
+  assert.deepEqual(e.drain(), [{ type: 'resumed', id: first.id }]);
+  for (let i = 0; i < 49; ++i) assert.equal(e.push(quiet), null);
+  const complete = e.push(quiet);
+  assert.equal(complete.length, 2620);
+  assert.equal(e.completedBoundary.reason, 'silence');
+  assert.notEqual(e.completedEarlyId, first.id);
+});
+
+test('tentative captions respect standby, the current utterance, abort and hidden pages', async () => {
+  const window = { AgentXVoiceCapture: require('../../../public/js/voice/voice-capture') };
+  const document = { hidden: false };
+  const code = require('node:fs').readFileSync(require.resolve('../public/conversation-settings'), 'utf8');
+  require('node:vm').runInNewContext(code, { window, document });
+  const status = { textContent: '' }, conversation = { state: 'hearing', selection: { wakeWord: true } };
+  const caption = window.ConversationSettings.liveCaption({ status, current: () => conversation, french: () => true });
+  const control = new AbortController();
+  const offer = async text => { await caption.observe(Promise.resolve({ text }), control.signal); await tick(); };
+  await offer('une conversation dans la pièce');
+  await offer('Hey Nestor');
+  await offer('Hey Nestor, stop');
+  assert.equal(status.textContent, '');
+  await offer('Hey Nestor, trouve un livre');
+  assert.match(status.textContent, /provisoire.*trouve un livre/);
+  const pending = deferred();
+  assert.equal(caption.observe(pending.promise, control.signal), pending.promise);
+  caption.reset();
+  conversation.captureFollowup = true;
+  await offer('sur les oiseaux');
+  pending.resolve({ text: 'résultat tardif' });
+  await tick();
+  document.hidden = true;
+  await offer('hors écran');
+  document.hidden = false; control.abort();
+  await offer('ancien son');
+  assert.match(status.textContent, /provisoire.*sur les oiseaux/);
+});

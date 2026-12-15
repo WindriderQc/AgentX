@@ -28,14 +28,19 @@ async function restoreSnapshots(snapshots, assertOwned) {
         }
       }
       const remaining = () => resident.keepAlive === -1 ? -1 : Math.max(1, Math.ceil((new Date(resident.expiresAt) - Date.now()) / 1000));
-      const options = { keepAlive: remaining(), contextSize: resident.contextLength,
+      // Restore text models with a load receipt and the exact inventory check below.
+      // Embeddings retain their native warmup.
+      const options = { keepAlive: remaining(), contextSize: resident.contextLength, loadOnly: !isEmbeddingModelName(resident.model),
         ...await require('../pinThreadLookup').pinRunnerOptions(host, resident.model) };
       const started = Date.now();
       let r = await warmDefaultModel(host, resident.model, options);
       if (r.status === 'ok' && options.keepAlive !== -1 && Date.now() - started > 1000) {
         await assertOwned(); r = await warmDefaultModel(host, resident.model, { ...options, keepAlive: remaining() });
       }
-      if (r.status !== 'ok') throw new Error('GPU resident restoration failed');
+      if (r.status !== 'ok') {
+        const detail = Number.isInteger(r.httpStatus) ? ` (HTTP ${r.httpStatus})` : '';
+        throw new Error('GPU resident restoration failed' + detail);
+      }
     }
     await assertOwned();
     const running = await fetchRunningModelInfosStrict(host);

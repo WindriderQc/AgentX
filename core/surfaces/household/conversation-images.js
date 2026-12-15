@@ -116,7 +116,11 @@ function createConversationImages({ conversations, service = images, visuals = n
           if (qualified || !edit || !/Resolution not qualified/.test(error.message)) throw error;
           return service.accept({ ...request, width: quick.width, height: quick.height }, options);
         });
-        Object.assign(block, card(operation, session, block.title || 'Your drawing', description));
+        // The Family transcript already refers to this draw block's ID.
+        // The operation and its key identify the live image independently.
+        const admitted = card(operation, session, block.title || 'Your drawing', description);
+        if (space === 'family' && block.id) admitted.id = block.id;
+        Object.assign(block, admitted);
       } catch (error) {
         if (signal.aborted) return;
         if (space === 'family') {

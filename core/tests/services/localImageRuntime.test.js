@@ -57,7 +57,8 @@ describe('image GPU handoff and original-job recovery', () => {
     await reservation.verified({ jobTerminal: true });
     await reservation.restore();
     expect(warmDefaultModel.mock.calls.map(c => c[1])).toEqual(['gemma:12b', 'qllama/bge-m3:f16']);
-    expect(warmDefaultModel.mock.calls[0][2]).toMatchObject({ contextSize: 114688, keepAlive: -1, numThread: 8, draftNumPredict: 3 });
+    expect(warmDefaultModel.mock.calls[0][2]).toMatchObject({ contextSize: 114688, keepAlive: -1, numThread: 8, draftNumPredict: 3, loadOnly: true });
+    expect(warmDefaultModel.mock.calls[1][2].loadOnly).not.toBe(true);
     expect(warmDefaultModel.mock.calls[1][2]).not.toHaveProperty('draftNumPredict');
     expect((await RuntimeCoordination.findById('runtime').lean()).workloads).toHaveLength(0);
     expect(await coordination.acquireInference({ principal: 'chat', requestId: 'after', host, model: 'gemma:12b' })).toMatchObject({ acquired: true });
@@ -303,6 +304,33 @@ describe('image GPU handoff and original-job recovery', () => {
     expect(fetchRunningModelInfosStrict).toHaveBeenCalledTimes(2);
     await reservation.verified({ jobTerminal: true });
     await reservation.restore();
+  });
+  test('a failed load preserves the GPU fence and exposes only the HTTP status, without a second warm', async () => {
+    const { reservation } = await heldOperation('image-load-http-error');
+    warmDefaultModel.mockImplementationOnce(jest.requireActual('../../src/services/hostModelRuntime').warmDefaultModel);
+    const call = jest.spyOn(global, 'fetch').mockResolvedValue({ ok: false, status: 500, text: async () => 'private diagnostic' });
+    try {
+      await reservation.verified({ jobTerminal: true });
+      await expect(reservation.restore()).rejects.toThrow(/^GPU resident restoration failed \(HTTP 500\)$/);
+      expect(call).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(call.mock.calls[0][1].body)).toMatchObject({ prompt: '', keep_alive: -1, options: { num_ctx: 114688 } });
+      expect(warmDefaultModel).toHaveBeenCalledTimes(1);
+    } finally {
+      call.mockRestore();
+      await reservation.quarantine('load refused');
+    }
+    expect((await RuntimeCoordination.findById('runtime').lean()).workloads).toHaveLength(1);
+  });
+  test.each(['digest', 'context_length'])('an acknowledged load with a changed %s still blocks release', async field => {
+    const { reservation } = await heldOperation('image-mismatch-' + field);
+    warmDefaultModel.mockImplementationOnce(async (_host, name) => {
+      running.push({ ...runningInfo(snap.residents.find(r => r.model === name)), [field]: field === 'digest' ? 'different' : 4096 });
+      return { status: 'ok' };
+    });
+    await reservation.verified({ jobTerminal: true });
+    try { await expect(reservation.restore()).rejects.toThrow('unverified'); }
+    finally { await reservation.quarantine('restoration mismatch'); }
+    expect((await RuntimeCoordination.findById('runtime').lean()).workloads).toHaveLength(1);
   });
   test('a spilled restored resident never counts as successful restoration', async () => {
     const { reservation } = await heldOperation('image-spill');
