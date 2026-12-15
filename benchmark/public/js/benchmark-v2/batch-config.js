@@ -21,7 +21,7 @@ import {
 } from './batch-config-models.js';
 import {
     _buildAdvancedSettings, _loadAdvancedSettings, _readAdvancedSettings, _updateAdvancedSummary,
-    _wireAdvancedSettings
+    _wireAdvancedSettings, clearReasoningBudget
 } from './batch-config-advanced.js';
 import { _buildMultiJudgeCard, _wireMultiJudgeCard } from './batch-config-multijudge.js';
 import { _wireSubmit } from './batch-config-launch.js';
@@ -302,7 +302,7 @@ function _buildForm(host, config, judgeRoster, onlineHosts, harnessTargets = [],
       <!-- Persistence disclosure -->
       <div class="bf-persist-strip">
         <span class="bf-persist-dot"></span>
-        <span class="bf-persist-text">Config auto-saved to this browser</span>
+        <span class="bf-persist-text">Custom settings saved in this browser</span>
         <div class="bf-persist-links">
           <button type="button" class="bf-link-btn" id="bv2-reset-defaults">Reset defaults</button>
           <button type="button" class="bf-link-btn" id="bv2-export-config">Export</button>
@@ -677,6 +677,7 @@ function _wireThinkPersist(container) {
 
 function _applyLastBatchAdvancedSettings(container, lastBatch, reset = false) {
     if (!lastBatch) return;
+    clearReasoningBudget(container);
     const current = reset
         ? { ...ADV_JUDGE_DEFAULTS, ...ADV_PIPELINE_DEFAULTS, ...ADV_FAIRNESS_DEFAULTS }
         : _loadAdvancedSettings();
@@ -717,6 +718,7 @@ function _applyLastBatchAdvancedSettings(container, lastBatch, reset = false) {
 }
 
 function _applySmokeExecutionPreset(container) {
+    clearReasoningBudget(container);
     const current = _loadAdvancedSettings();
     current.response_max_tokens = 400;
     current.per_test_timeout_ms = 120000;

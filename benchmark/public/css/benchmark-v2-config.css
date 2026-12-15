@@ -937,3 +937,23 @@
 
 .dc.dy { background: rgba(102, 187, 106, 0.12); color: var(--r-good);  }
 .dc.dn { background: rgba(239,  83,  80, 0.12); color: var(--r-error); }
+
+.bf-reasoning-budget {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  padding: 0.75rem;
+  margin: 0.65rem 0;
+  border: 1px solid var(--r-border);
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 0.86rem;
+  line-height: 1.45;
+  color: var(--r-text);
+}
+.bf-reasoning-budget > span { display: grid; gap: 0.15rem; }
+.bf-reasoning-budget input { margin: 0.2rem 0 0; accent-color: var(--r-active); }
+.bf-reasoning-budget small { color: var(--r-text-dim); font-size: 0.78rem; }
+.bf-reasoning-budget:has(:checked) { border-color: var(--r-active); }
+.bf-reasoning-budget:has(:checked) strong { color: var(--r-active); }
+.bf-reasoning-budget:has(:disabled) { cursor: default; color: var(--r-text-dim); }
