@@ -18,7 +18,8 @@ export function initialPromptSelection(savedSuite, savedDepth) {
 
 export function suiteRequest(suite) {
     const levels = suite.levels;
-    // Full is a live catalog preset. Only the fixed suites carry an explicit manifest.
+    // A ranking level is an explicit subset of the general catalog, never a server suite.
+    if (suite.rankingLevel) return { levels, prompt_ids: suite.prompt_ids };
     return suite.id === FULL
         ? { levels, depth_config: Object.fromEntries(levels.map(level => [level, 'full'])) }
         : { levels, prompt_suite: suite.id, prompt_ids: suite.prompt_ids };
@@ -43,9 +44,51 @@ function resolveSuite(id, label, manifest, catalog) {
     return { id, label, available: true, count: ids.length, prompt_ids: ids, levels, prompts };
 }
 
+// Keep the exact IDs and their execution levels in the browser's selection key.
+// Reopening a saved choice after membership changes requires a new selection.
+function rankingSelections(general, qualification, challenge) {
+    const reserved = new Set([qualification, challenge].filter(Array.isArray).flat().map(p => p?._id));
+    const buckets = new Map();
+    const seen = new Set();
+    for (const p of general) {
+        if (p?.ranking_level == null) continue;
+        if (!Number.isSafeInteger(p.ranking_level) || p.ranking_level < 1
+            || !Number.isInteger(p.level) || p.level < 1 || p.level > 5
+            || typeof p._id !== 'string' || !/^[a-f0-9]{24}$/.test(p._id)
+            || seen.has(p._id) || reserved.has(p._id)) return [];
+        seen.add(p._id);
+        if (!buckets.has(p.ranking_level)) buckets.set(p.ranking_level, []);
+        buckets.get(p.ranking_level).push(p);
+    }
+    return [...buckets].sort(([a], [b]) => a - b).map(([rankingLevel, prompts]) => {
+        const label = `Ranking level ${rankingLevel}`;
+        prompts.sort((a, b) => a.level - b.level || a._id.localeCompare(b._id));
+        const id = `ranking-level-${rankingLevel}:${prompts.map(p => p.level + p._id).join(',')}`;
+        if (prompts.length > 100) return unavailableSuite(id, label, 'Explicit selections are limited to 100 prompts.');
+        const levels = [...new Set(prompts.map(p => p.level))];
+        return { id, label, rankingLevel, available: true, count: prompts.length, prompts, levels,
+            prompt_ids: prompts.map(p => p._id),
+            hint: `Runs every question at this difficulty again, including completed ones. Execution levels ${levels.map(l => 'L' + l).join(', ')}.` };
+    });
+}
+
+export function selectionFromConfig(suites, config) {
+    if (config?.prompt_suite && config.prompt_suite !== 'custom') return config.prompt_suite;
+    if (!config?.prompt_ids?.length) return 'custom';
+    // A template or previous batch contains just the IDs, as the server has
+    // no ranking-level suite. Never silently widen an unmatched selection.
+    for (const suite of suites.values()) {
+        if (suite.rankingLevel && suite.prompt_ids.length === config.prompt_ids.length
+            && suite.prompt_ids.every((id, i) => id === config.prompt_ids[i])
+            && suite.levels.length === config.levels?.length
+            && suite.levels.every((level, i) => level === config.levels[i])) return suite.id;
+    }
+    return 'ranking-level-unavailable';
+}
+
 export function resolvePromptSuites(manifests, generalPrompts, qualificationPrompts, challengePrompts) {
     const advertised = Array.isArray(manifests) ? manifests : [];
-    return new Map(Array.from(SUITE_LABELS, ([id, label]) => {
+    const suites = new Map(Array.from(SUITE_LABELS, ([id, label]) => {
         if (id === FULL) {
             const prompts = Array.isArray(generalPrompts) ? generalPrompts : [];
             const levels = [1, 2, 3, 4, 5];
@@ -63,12 +106,20 @@ export function resolvePromptSuites(manifests, generalPrompts, qualificationProm
         if (id === QUICK) suite.hint = 'Runs a fixed sample. Complete the remaining prompts from the leaderboard.';
         return [id, suite];
     }));
+    const general = Array.isArray(generalPrompts) ? generalPrompts : [];
+    for (const selection of rankingSelections(general, qualificationPrompts, challengePrompts)) {
+        suites.set(selection.id, selection);
+    }
+    return suites;
 }
 
 export function selectedPromptSuite(suites, id) {
     if (!id || id === 'custom') return null;
     const active = suites.get(id);
     if (active) return active;
+    if (String(id).startsWith('ranking-level-')) {
+        return unavailableSuite(id, 'Saved selection', 'The saved questions no longer match a complete ranking level. Choose a new selection.');
+    }
     const retired = id === 'core-v1' ? 'Fixed core v1' : id === 'ranking-v1' ? 'Ranking core v1' : null;
     const message = retired ? `${retired} was retired.` : 'This prompt suite is unavailable.';
     return unavailableSuite(id, retired || id, `${message} Choose a new prompt selection to launch a batch.`);
@@ -78,10 +129,12 @@ export function buildSuiteSelect(suites, selected) {
     const current = selectedPromptSuite(suites, selected);
     const choices = [...suites.values()];
     if (current && !suites.has(current.id)) choices.push(current);
-    const options = choices.map(suite => `<option value="${esc(suite.id)}" data-prompt-count="${suite.count}" data-level-count="${suite.levels.length}"
+    const options = list => list.map(suite => `<option value="${esc(suite.id)}" data-prompt-count="${suite.count}" data-level-count="${suite.levels.length}"
         ${suite.id === selected ? 'selected' : ''} ${suite.available ? '' : `disabled title="${esc(suite.error)}"`}>${esc(suite.label)}${suite.available ? ` (${suite.count} prompts)` : ' (unavailable)'}</option>`);
+    const ranking = choices.filter(s => s.rankingLevel);
     return `<label class="bf-field-mini"><span>Prompt selection</span>
       <select class="bf-select" id="bv2-prompt-suite">
-        <option value="custom">Custom test depth</option>${options.join('')}
+        <option value="custom">Custom test depth (execution L1–L5)</option>${options(choices.filter(s => !s.rankingLevel)).join('')}
+        ${ranking.length ? `<optgroup label="General catalog by difficulty">${options(ranking).join('')}</optgroup>` : ''}
       </select></label><small id="bv2-prompt-suite-status" role="status" aria-live="polite"></small>`;
 }

@@ -203,16 +203,20 @@ the native generation has stopped or that recovery has completed.
 
 ## Comparing a fixed set of questions
 
-Difficulty runs from 1 to 5. Each response earns a quality score from 0 to 10.
+The general catalog has ten [ranking difficulty levels](ranking-levels.md).
+Its original five execution levels still control inference settings, the
+scoring profile and the identity of archived prompts. Quality runs from
+0 to 10. Selecting a ranking level in the launcher starts a fresh run of
+the exact general prompts at that difficulty, including completed ones.
 
 **Quick ranking** (`ranking-v2`) is the initial choice on a new browser.
-It fixes 64 questions across eight categories and all five levels. Selection
+It fixes 64 questions across eight categories and all ten ranking levels. Selection
 favors agreement with pairwise order in broad historical evaluations. The
 short run estimates order, and its scores can differ from full scores.
 The usual coverage and calibration rules still apply.
 
-**Full ranking** starts a fresh run of every general prompt across all five
-levels. It uses full depth without a suite ID or an explicit list of IDs.
+**Full ranking** starts a fresh run of all 165 general prompts across all
+five execution levels. It uses full depth without a suite ID or an explicit list of IDs.
 To reuse existing answers, choose completion on the leaderboard instead.
 The launcher preserves previous selections, including custom test depth.
 Light depth samples a prompt per category and selected level.
@@ -270,10 +274,38 @@ the most graded attempts. A short retest stays accessible in the details.
 Separate labels preserve mixed or unknown settings. Expand the row for dates,
 category scores, JSON checks, judge caveats and links to the underlying series.
 The **Both modes** filter requires two measured scores. It does not establish
-identical prompts, budgets, sampling or judges. Sorting a column does not
-award ranks across series. The CSV exports the displayed measurements with
-one line per mode. **Test series** keeps complete history and ranks within
-each protocol, including each series' CSV rows.
+identical prompts, budgets, sampling or judges.
+
+The default view shows **Quality** across all execution levels, sorted by
+reasoning off. Sort by either mode independently. Each mode shows descriptive
+positions only when at least two comparable entries cover the whole selection.
+A tied score gets the same position. Search and **Both modes** keep these
+positions. An order across protocols cannot establish statistical superiority.
+**Test series** keeps the full history and ranks within each protocol.
+The optional duel in the details examines gaps on common questions.
+
+When sorting a score column, complete entries come first. Among partial
+entries the table orders by average level completion, then score. Compute
+each level's fraction of distinct covered questions and average the fractions
+over levels containing questions in the selection. Each such level has the
+same weight. The progress bar shows distinct covered questions over all
+questions. Neither calculation adds a penalty to the existing generalist score.
+
+Select a ranking level, the quick sample or a domain in this view to inspect
+a subset of the same series. The subset shows the mean of question means
+with one vote per covered question. The unfiltered headline retains the
+scoring profile and its original weights. Details retain full-catalog
+progress and the completion action always covers the whole catalog.
+CSV exports one line per displayed mode with the selection, coverage,
+descriptive position and original score in separate columns.
+
+For a complete configuration with a known on or off mode, **Repeatability**
+shows repeated questions and how many have different grades. A fixed sample
+takes the first two questions per domain by a deterministic hash of the
+prompt fingerprint. The estimate counts extra generations to reach three
+distinct recorded seeds per sampled question. Missing seed histories are
+reported separately. The time estimate uses observed generation latencies
+and excludes grading. Opening the plan launches no inference.
 
 **Unranked** means the series contains grades but has no eligible score on
 the selected axis. The graded fraction counts attempts, including repeats.
@@ -306,9 +338,10 @@ This requires a rankable direct model, intact input, a current prompt and
 no other exclusion. Category averages, uncertainty and paired comparisons
 include the zero. Only series with a real grade can rank. The other axes
 keep their original grades. The details and series CSV report the number
-of zeros as `budgetFailures`. No judge grade is written. Catalog completion
-and speed still use graded responses. Repeating a question cannot remove a
-prior failure and results with different budgets remain separate.
+of zeros as `budgetFailures`. No judge grade is written. A confirmed zero
+covers the question for catalog completion. Speed uses graded responses only.
+Repeating a question cannot remove a prior failure and results with different
+budgets remain separate.
 
 A Full profile can check a reasoning budget above 4,096 tokens. For the
 stress probe only, the measured context must be at least 32,768 and the
@@ -326,7 +359,7 @@ category and level combinations. The displayed difference is the row score
 minus the reference score on a ten-point scale. Win and loss counts use
 per-question means before weighting.
 
-A 95% interval containing zero marks a statistical tie within the series.
+A 95% interval containing zero leaves the paired comparison inconclusive.
 This describes uncertainty from question selection. It cannot establish
 equivalence, account for judge bias or estimate run-to-run variation.
 Intervals describe individual comparisons without a multiple-testing
@@ -341,13 +374,51 @@ format checks for a standalone document and any required key set or exact
 layout. A correct answer in a Markdown fence can therefore pass content and
 fail format. These measures do not change grades or completion eligibility.
 
+### Reading a duel
+
+Expand a model and select **View duel** on an available quality comparison.
+The first value belongs to that entry and the second to the named reference.
+The mean duration covers the attempts that contribute to each side of the
+quality gap, including confirmed budget failures. It excludes judging and
+stays unavailable if any contributing attempt lacks a positive duration.
+Timing on the main table continues to cover graded answers only.
+
+For up to 512 paired questions the service removes one whole question at a
+time from both sides, recomputes the displayed scores, and lists up to five
+questions with the largest absolute changes in the rounded difference.
+The count of sign reversals excludes exact ties. A change can reflect
+coverage penalties as well as the grades themselves. A large change
+identifies a question to inspect. It does not estimate its generation
+variance. Questions alone in their category and level stay fixed across
+bootstrap draws. A repeat count or a difference in grades across attempts
+does not identify the source of that variation. Uneven attempts retain
+their original weights. The duel never dispatches work.
+
+### Saved-answer checks
+
+For complete visible answers the results explorer compares supported
+numeric keys, numeric pairs and closed single-line keys independently of
+the recorded score. It accepts a single unambiguous wrapper for the value
+check. For a closed line it compares the whole key with the recorded case
+policy and displays the saved format verdict. It never runs a stored
+regular expression. A numeric pair can have the right shape and wrong
+values. Missing evidence, ambiguous extra text and unsupported contracts
+can leave the check unknown or absent. A key match alone cannot verify
+other instructions. The JSON view also distinguishes an unreadable document
+from one that was parsed and differed from the reference.
+
+These are read-only projections. They neither replace recorded evidence
+nor change the scorer, ranking, profile qualification or completion plan.
+
 ## Completing a ranked model
 
 Each scored entry with prompt fingerprints shows its distinct general
-questions with a valid quality score against the current catalog. This
-count spans all levels, even in a filtered view. It belongs to one model,
-one host and one quality cohort. Duplicate answers count once. Failed,
-excluded, obsolete and ungraded results provide no coverage. Coverage and
+questions with a valid quality score or a confirmed exhausted reasoning
+budget against the current catalog. Each model, host and quality cohort
+has separate counters. Reasoning on and off progress independently.
+Duplicate answers count once. If a question has both a grade and a confirmed
+failure it counts as graded for coverage. Other failures, exclusions,
+obsolete prompts and pending grades provide no coverage. Coverage and
 grader qualification are independent. The peer comparison still reports
 the prompts in common with other models.
 

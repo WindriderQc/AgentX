@@ -762,6 +762,18 @@ function renderEvidenceScope() {
 
 // A diagnostic of the saved answer, independent of the score at run time.
 function renderAnswerChecks(result) {
+    const answer = result?.answer_diagnostics;
+    if (answer) {
+        const label = answer.kind === 'tuple' ? 'Number pair' : answer.kind === 'number' ? 'Number' : 'Full line';
+        const match = answer.contentCorrect == null ? 'Unknown' : answer.contentCorrect ? 'Matches key' : 'Differs from key';
+        const format = answer.formatCompliant == null ? 'Unknown' : answer.formatCompliant ? 'Pass' : 'Fail';
+        const formatLabel = answer.kind === 'exact' ? 'Recorded format' : 'Output format';
+        return `<div class="expanded-field" role="group" aria-label="Answer diagnostics">
+            <strong>${label} · ${match}</strong>
+            <div>${formatLabel} · ${format}</div>
+            <small>These checks leave the recorded grade unchanged.</small>
+        </div>`;
+    }
     const check = result?.json_diagnostics;
     if (!check) {
         if (!Number.isFinite(result?.semantic_score) || !Number.isFinite(result?.format_score)) return '';
@@ -777,7 +789,7 @@ function renderAnswerChecks(result) {
             ? 'No unambiguous JSON object or array could be read.'
             : check.formatCompliant ? 'The response can be read directly.' : 'The JSON layout differs from the contract.';
     return `<div class="expanded-field" role="group" aria-label="JSON diagnostics">
-        <strong>JSON content · ${check.contentCorrect ? 'Correct' : 'Incorrect'}</strong>
+        <strong>JSON content · ${check.source === 'invalid' ? 'Unknown' : check.contentCorrect ? 'Correct' : 'Incorrect'}</strong>
         <div>Raw JSON format · ${check.formatCompliant ? 'Pass' : 'Fail'}</div>
         <small>${detail} These checks leave the recorded grade unchanged.</small>
     </div>`;

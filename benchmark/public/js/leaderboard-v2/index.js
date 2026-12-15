@@ -153,7 +153,7 @@ function restoreShell(main, hosts = [], { series, selectedSeries, models, select
                 </label>
             </div>
             <div class="r-fgroup">
-                <span class="r-fgroup-label"><i class="fas fa-gauge-high" aria-hidden="true"></i> Difficulty</span>
+                <span class="r-fgroup-label"><i class="fas fa-gauge-high" aria-hidden="true"></i> Execution levels</span>
                 <div class="r-seg">
                     <button type="button" class="r-seg-btn" data-challenge-scope="foundation" title="Only L1-L3 foundation prompts">Foundation</button>
                     <button type="button" class="r-seg-btn" data-challenge-scope="advanced" title="Only L4-L5 hard prompts">Hard L4-L5</button>
@@ -173,7 +173,11 @@ function restoreShell(main, hosts = [], { series, selectedSeries, models, select
         ${selectedSeries && seriesView ? '<button class="lb-button lb-all-link" type="button" data-lb-all>← All series</button>' : ''}
         ${comparing ? `<div class="lb-note">
             <span class="lb-note-text">${provisional ? '<span class="lb-provisional" title="Open a row for calibration and judge details">Provisional</span>' : ''}
-            Widest coverage · Scores / 10 · Test conditions may differ</span>
+            <span data-lb-explanation>Scores / 10 · Test conditions may differ</span></span>
+            <div class="lb-scope" data-lb-scope hidden>
+                <select data-lb-level aria-label="Ranking difficulty"></select>
+                <select data-lb-domain aria-label="Ranking domain"></select>
+            </div>
             <select class="lb-compact-sort" data-lb-mobile-sort aria-label="Sort models"></select>
             <span data-lb-count aria-live="polite"></span>
         </div><div id="tested-models"></div>` : ''}
@@ -205,10 +209,10 @@ function restoreShell(main, hosts = [], { series, selectedSeries, models, select
 
 let _filtersOpen = false;
 let _seriesView = false;
-const tableState = { sort: 'time', ascending: false, query: '', both: false };
+const tableState = { sort: 'off', ascending: false, query: '', both: false };
 
 // Module-level state — survives re-init() calls so chip clicks pick the right axis
-let _currentAxis = 'composite';
+let _currentAxis = 'quality';
 // Host filtering is now a single coherent control. _hostScope is the configured
 // fleet ('current') or the full archive ('all'); _selectedHost narrows to one
 // host URL and always implies 'current' scope. Default to the full archive so
@@ -305,7 +309,7 @@ function wireAxisChip(main, leaderboardMeta = {}, coverageRes = null) {
     reasoning?.addEventListener('change', () => {
         _reasoningMode = reasoning.value;
         tableState.both = false;
-        if (!['time', 'model'].includes(tableState.sort)) Object.assign(tableState, { sort: 'time', ascending: false });
+        if (!['time', 'model'].includes(tableState.sort)) Object.assign(tableState, { sort: _reasoningMode === 'all' ? 'off' : _reasoningMode, ascending: false });
         init();
     });
 
@@ -359,7 +363,7 @@ function wireAxisChip(main, leaderboardMeta = {}, coverageRes = null) {
         const hardNote = _challengeScope === 'advanced' && _currentAxis !== 'deterministic' && hard?.ready !== true
             ? ` <span class="r-vs-dot">·</span> Hard L4–L5 judge evidence is provisional: ${hard ? `${hard.cells_meeting_target || 0}/${hard.total_cells || 14} cells meet the human calibration target` : 'human calibration coverage unknown'}`
             : '';
-        summaryEl.innerHTML = `<i class="fas fa-eye" aria-hidden="true"></i> <span class="r-vs-text">Showing <b>${axisLabel}</b> results across <b>${hostLabel}</b>, scored on <b>${diffLabel}</b> · <b>${reasoningLabel}</b>${cloudNote}${archiveNote}.${hardNote}</span>`;
+        summaryEl.innerHTML = `<i class="fas fa-eye" aria-hidden="true"></i> <span class="r-vs-text">Showing <b>${axisLabel}</b> results across <b>${hostLabel}</b>, scored on <b data-lb-summary-scope>${diffLabel}</b> · <b>${reasoningLabel}</b>${cloudNote}${archiveNote}.${hardNote}</span>`;
         const compactSummary = main.querySelector('#filter-summary-value');
         const parts = [axisLabel, _challengeScope === 'all' ? 'All levels' : diffLabel,
             _hostScope === 'all' ? 'All hosts' : hostLabel,

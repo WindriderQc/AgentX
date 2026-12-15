@@ -83,14 +83,21 @@ function rowValues(entry, group, kind) {
 
 const diagnosticColumns = ['jsonAttempts', 'jsonContentCorrect', 'jsonRawFormat', 'pairedReference',
     'pairedReferenceHost', 'pairedSeries', 'pairedPrompts', 'gap', 'gap95Low', 'gap95High', 'unresolved',
-    'budgetFailures', 'outputTokenLimit', 'contextWindow'];
+    'budgetFailures', 'outputTokenLimit', 'contextWindow',
+    'catalogCovered', 'catalogTotal', 'budgetOnlyQuestions', 'coreCovered', 'coreTotal',
+    'rankingLevelVersion', 'levelSelection', 'domainSelection', 'selectionCovered', 'selectionTotal',
+    'meanLevelCoveragePercent', 'selectionScore', 'descriptivePosition'];
 
-function diagnosticValues(row) {
+function diagnosticValues(row, selection) {
+    const p = row.catalogProgress;
     const json = row.jsonDiagnostics;
     const pair = row.pairedComparison;
     return [json?.total, json?.contentCorrect, json?.formatCompliant, pair?.reference?.model, pair?.reference?.host,
         pair?.reference?.cohort, pair?.prompts, pair?.gap, pair?.low, pair?.high, pair?.unresolved,
-        row.budgetFailures, row.executionBudget?.output, row.executionBudget?.context].map(v => v ?? '');
+        row.budgetFailures, row.executionBudget?.output, row.executionBudget?.context,
+        p?.covered, p?.total, p?.budgetOnly, p?.core?.covered, p?.core?.total, p?.version,
+        selection?.level, selection?.domain, selection?.covered, selection?.total,
+        selection && fixed(selection.coverage * 100, 2), selection && fixed(selection.score, 2), selection?.position].map(v => v ?? '');
 }
 
 /** One line per headline and per history row, in display order. */
@@ -100,7 +107,7 @@ export function buildCsvFromGroups(groups) {
     const lines = [headers.join(',')];
     for (const group of groups || []) {
         const values = rowValues(group.headline, group, 'headline');
-        if (series) values.push(...diagnosticValues(group.headline), group.headline.reasoningMode || 'unknown', group.tie?.withRank ?? '');
+        if (series) values.push(...diagnosticValues(group.headline, group.selection), group.headline.reasoningMode || 'unknown', group.tie?.withRank ?? '');
         lines.push(values.map(value => csvCell(value)).join(','));
         for (const row of group.history || []) {
             const history = rowValues(row, group, 'history');

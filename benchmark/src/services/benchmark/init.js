@@ -10,6 +10,7 @@ const BenchmarkPrompt = require('../../../models/BenchmarkPrompt');
 const BenchmarkBatch = require('../../../models/BenchmarkBatch');
 const { isGeneralPrompt, isQualificationPrompt, isChallengePrompt } = require('../../../../shared/benchmarkQualification');
 const { promptSuites } = require('./promptSuites');
+const { rankingLevelFor, RANKING_LEVEL_VERSION } = require('./rankingLevels');
 const { validateCategoryParity } = require('./categoryParity');
 const { validateReferenceTests } = require('../scoring/referenceTests');
 
@@ -277,6 +278,10 @@ async function getPrompts() {
     return {
         prompts,
         by_level: byLevel,
+        // The execution manifest hashes every field on a prompt, including
+        // its original level. Classification belongs outside that manifest.
+        ranking_level_version: RANKING_LEVEL_VERSION,
+        ranking_levels: Object.fromEntries(prompts.map(p => [String(p._id), rankingLevelFor(p)])),
         qualification_prompts: catalog.filter(isQualificationPrompt),
         challenge_prompts: catalog.filter(isChallengePrompt),
         prompt_suites: promptSuites(catalog),

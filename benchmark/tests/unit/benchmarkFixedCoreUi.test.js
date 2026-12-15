@@ -19,7 +19,7 @@ const ranking = {
 };
 
 const nestor = { id: 'nestor-v1', available: true, count: 10, levels: [4, 5], prompt_ids: qualification.map(p => p._id) };
-function setup(meta = [ranking, nestor, challenge], mode = 'ranking-v2') {
+function setup(meta = [ranking, nestor, challenge], mode = 'ranking-v2', general = catalog) {
     const preflight = jest.fn().mockResolvedValue({ data: { ready: true, checks: {} } });
     const onLaunch = jest.fn();
     const error = { style: {} };
@@ -36,7 +36,7 @@ function setup(meta = [ranking, nestor, challenge], mode = 'ranking-v2') {
     };
     const host = { url: 'http://localhost:11434' };
     const ctx = vm.createContext({
-        meta, catalog, qualification, challengePrompts, mode, host, esc: String, preflight, document: { querySelector: () => null, getElementById: () => null },
+        meta, catalog: general, qualification, challengePrompts, mode, host, esc: String, preflight, document: { querySelector: () => null, getElementById: () => null },
         CustomEvent: class {}, fetchActiveProfilingState: async () => ({}), findProfilingForHost: () => [],
         getSelectedJudge: () => ({ host: host.url, model: 'judge' }), _readAdvancedSettings: () => ({ exec_repeats: 3 }),
         _readMultiJudgeFromUI: () => null
@@ -136,4 +136,79 @@ test.each(['core-v1', 'ranking-v1'])('retired %s restored from the browser or a 
     await ui.launch();
     expect(ui.preflight).not.toHaveBeenCalled();
     expect(ui.onLaunch).not.toHaveBeenCalled();
+});
+
+const { rankingLevelFor } = require('../../src/services/benchmark/rankingLevels');
+const levelsCatalog = [
+    ...require('../../data/benchmark-prompts.json'),
+    ...require('../../data/benchmark-prompts-hard.json')
+].map((prompt, i) => ({ ...catalog[i], level: prompt.level, ranking_level: rankingLevelFor(prompt) }));
+
+function levelOptions(ui) {
+    const group = ui.ctx.picker.match(/<optgroup label="General catalog by difficulty">([\s\S]*?)<\/optgroup>/);
+    return [...(group?.[1] || '').matchAll(/<option value="([^"]+)" data-prompt-count="(\d+)" data-level-count="(\d+)"[^>]*>Ranking level (\d+) /g)]
+        .map(([, id, count, depth, level]) => ({ id, count: Number(count), depth: Number(depth), level: Number(level) }));
+}
+
+test('ranking levels select exactly the corresponding general IDs in both requests and estimates', async () => {
+    const general = [...levelsCatalog, { _id: 'a'.repeat(24), ranking_level: null, level: 5 }];
+    const { ctx } = setup([], 'custom', general);
+    const options = levelOptions({ ctx });
+    expect(options.map(o => o.level)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(ctx.picker).toContain('Custom test depth (execution L1–L5)');
+    const all = [];
+    for (const { id, count, depth, level } of options) {
+        const ui = setup([], id, [...general].reverse());
+        const prompts = general.filter(p => p.ranking_level === level);
+        const execution = [...new Set(prompts.map(p => p.level))].sort();
+        const ids = prompts.sort((a, b) => a.level - b.level || a._id.localeCompare(b._id)).map(p => p._id);
+        expect(ui.ctx.choice.prompts).toEqual(prompts);
+        expect(count).toBe(ids.length);
+        expect(depth).toBe(execution.length);
+        expect(ui.ctx.readComparisonWorkload(ui.container)).toMatchObject({ testCount: count * 6, promptCount: count });
+        await ui.launch();
+        for (const send of [ui.preflight, ui.onLaunch]) {
+            expect(send).toHaveBeenCalledTimes(1);
+            const payload = send.mock.calls[0][0];
+            expect(payload.levels).toEqual(execution);
+            expect(payload.prompt_ids).toEqual(ids);
+            expect(payload).not.toHaveProperty('prompt_suite');
+            expect(payload).not.toHaveProperty('depth_config');
+        }
+        const submitted = ui.onLaunch.mock.calls[0][0];
+        expect(submitted.execution_config).toMatchObject({ repeats: 3, early_stop_enabled: false });
+        expect(ctx.selectionFromConfig(ctx.resolvePromptSuites([], general), submitted)).toBe(id);
+        all.push(...submitted.prompt_ids);
+    }
+    expect(all.sort()).toEqual(levelsCatalog.map(p => p._id).sort());
+});
+
+test('missing, enlarged or ambiguous level selections never fall through to custom depth', async () => {
+    const general = [{ ...catalog[0], ranking_level: 7 }];
+    const { id } = levelOptions(setup([], 'custom', general))[0];
+    for (const changed of [[], [...general, { ...catalog[1], ranking_level: 7 }], [...general, ...general],
+        [{ ...general[0], level: 2 }], [{ ...general[0], level: 6 }], [{ ...general[0], _id: '' }],
+        [...general, { ...qualification[0], ranking_level: 7 }], [...general, { ...challengePrompts[0], ranking_level: 7 }]]) {
+        const ui = setup([], id, changed);
+        const choices = ui.ctx.resolvePromptSuites([], changed, qualification, challengePrompts);
+        const saved = ui.ctx.selectionFromConfig(choices, { prompt_ids: [general[0]._id], levels: [1] });
+        expect(ui.ctx.selectedPromptSuite(choices, saved).available).toBe(false);
+        expect(ui.ctx.readComparisonWorkload(ui.container).testCount).toBe(0);
+        await ui.launch();
+        expect(ui.preflight).not.toHaveBeenCalled();
+        expect(ui.onLaunch).not.toHaveBeenCalled();
+    }
+});
+
+test('changing a difficulty selection during preflight cancels launch', async () => {
+    const { id } = levelOptions(setup([], 'custom', levelsCatalog))[0];
+    const ui = setup([], id, levelsCatalog);
+    ui.preflight.mockImplementation(async () => {
+        ui.selector.value = 'general-full';
+        return { data: { ready: true, checks: {} } };
+    });
+    await ui.launch();
+    expect(ui.preflight).toHaveBeenCalledTimes(1);
+    expect(ui.onLaunch).not.toHaveBeenCalled();
+    expect(ui.error.textContent).toContain('Prompt selection changed');
 });

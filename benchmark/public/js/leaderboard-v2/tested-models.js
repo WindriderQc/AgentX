@@ -3,6 +3,7 @@
 import { esc, reasonLabel, shortCohort } from './verdict.js';
 import { formatDate } from './cohort-history.js';
 import { catalogProgressHtml } from './catalog-completion.js';
+import { rankModels, rankingDetail, wireRankingFilters } from './ranking-view.js';
 import { evidenceHtml } from './paired-evidence.js';
 import { buildCsvFromGroups, csvFilename, downloadCsv } from './leaderboard-csv.js';
 import { CATEGORY_KEYS, BENCHMARK_CATEGORY_META } from '../benchmark-categories.js';
@@ -73,7 +74,11 @@ export function comparisonRows(series) {
 
 export function visibleRows(rows, { query = '', both = false, sort = 'time', ascending = false }) {
     const terms = query.toLowerCase().trim().split(/\s+/);
-    const value = row => sort === 'time' ? row.time : row.modes[sort]?.scored?.entry.score;
+    const value = row => {
+        if (sort === 'time') return row.time;
+        const item = row.modes[sort];
+        return item?.selection ? item.selection.score : item?.scored?.entry.score;
+    };
     return rows.filter(row => {
         const haystack = (row.model + ' ' + (row.host || '')).toLowerCase();
         return (!both || row.both) && terms.every(word => haystack.includes(word));
@@ -81,6 +86,13 @@ export function visibleRows(rows, { query = '', both = false, sort = 'time', asc
         const left = value(a), right = value(b);
         if ((left == null) !== (right == null)) return left == null ? 1 : -1;
         const name = a.model.localeCompare(b.model) || (a.host || '').localeCompare(b.host || '');
+        const av = a.modes[sort]?.selection, bv = b.modes[sort]?.selection;
+        // On a score sort, complete samples come first in either direction.
+        // Incomplete observations order by average level coverage, then grade.
+        if (left != null && right != null && (av || bv)) {
+            const difference = (bv?.coverage ?? -1) - (av?.coverage ?? -1);
+            if (difference) return difference;
+        }
         const byField = sort === 'model' ? name : left - right;
         return (ascending ? byField : -byField) || b.time - a.time || name;
     });
@@ -90,7 +102,7 @@ function status(row) {
     const entry = (row.scored || row.observed).entry;
     if (!row.scored) return reasonLabel(entry.filterReason || entry.verdict?.reasons?.[0] || 'no_score');
     const notes = [];
-    if (!entry.fullScopeEligible) notes.push('partial coverage');
+    if (!entry.fullScopeEligible || entry.catalogProgress?.missing) notes.push('partial coverage');
     if (!entry.verdict?.authoritative) notes.push('provisional', ...(entry.verdict?.authorityReasons || []).map(reasonLabel));
     return notes.join(' · ') || 'Validated';
 }
@@ -120,19 +132,29 @@ function score(row, mode) {
         const note = row ? esc(status(row)) : 'No result for this mode in the selected series';
         const { state, count } = observation(entry);
         return `<div class="lb-missing" title="${note}">${label}<span><strong>—</strong> ${state}</span>
-            ${count ? `<span class="lb-attempts">${count}</span>` : ''}</div>`;
+            ${count && !row.selection?.focused ? `<span class="lb-attempts">${count}</span>` : ''}</div>`;
+    }
+    const view = row.selection;
+    const position = view?.position ? `<span class="lb-position" title="Descriptive position among complete entries in this mode">#${view.position}</span>` : '';
+    const caution = view?.covered && !view.complete
+        ? `<small class="lb-tie" title="Mean percentage of questions covered across the selected levels. Each level counts equally.">Partial · ${(100 * view.coverage).toFixed(1)}% by level</small>` : '';
+    if (view?.focused) {
+        const labelText = view.covered ? 'Mean grade per question in this selection' : 'No scored questions in this selection';
+        return `${label}<div class="lb-measure" title="${labelText}">
+            <div class="lb-grade">${position}<strong>${Number.isFinite(view.score) ? view.score.toFixed(2) : '—'}</strong></div>
+            ${caution}${view.total ? catalogProgressHtml({ catalogProgress: { ...view, missing: view.total - view.covered } },
+                { compact: true, focused: true }) : '<small class="lb-count">No questions</small>'}
+        </div>`;
     }
     const margin = Number.isFinite(entry.confidence) ? entry.confidence.toFixed(2) : '';
     const speed = metric(entry.tokPerSec, 'tok/s');
     const time = Number.isFinite(entry.avgLatency)
         ? `<span class="lb-latency">${metric(entry.avgLatency / 1000, 's')} · </span>` : '';
     const progress = entry.catalogProgress ? catalogProgressHtml(entry, { compact: true }) : '';
-    const tie = entry.pairedComparison?.sameSeries && entry.pairedComparison.unresolved || entry.unresolvedPeers;
-    const caution = tie ? '<small class="lb-tie" title="No clear lead at 95% on matched prompts">Statistical tie</small>' : '';
     return `${label}<div class="lb-measure" title="${esc(dateLabel(entry.latestTimestamp) + ' · ' + status(row))}">
-        <div class="lb-grade"><strong>${entry.score.toFixed(2)}</strong>${margin ? `<span>±${margin}</span>` : ''}${caution}</div>
+        <div class="lb-grade">${position}<strong>${entry.score.toFixed(2)}</strong>${margin ? `<span>±${margin}</span>` : ''}</div>
         <span class="lb-speed" title="Mean latency and total output tokens per second on scored answers">${time}${speed}</span>
-        ${progress || `<small class="lb-count">${esc(entry.testCount)} results</small>`}
+        ${caution}${progress || `<small class="lb-count">${esc(entry.testCount)} results</small>`}
         ${entry.budgetFailures ? `<small class="lb-count lb-budget">${esc(entry.budgetFailures)} × 0 · Output limit</small>` : ''}
     </div>`;
 }
@@ -180,18 +202,20 @@ function detail(row, includeCoverage) {
         <div class="lb-detail-title"><h3>${esc(row.modeLabel)}</h3>${series}</div>
         <p>${esc(measurements.join(' · '))}</p>
         ${row.scored ? `<div class="lb-detail-metrics">
-          <span>Score <b>${entry.score.toFixed(2)}/10</b></span>
+          <span>${row.selection?.focused ? 'Overall score' : 'Score'} <b>${entry.score.toFixed(2)}/10</b></span>
           <span>Speed <b>${metric(entry.tokPerSec, 'tok/s')}</b></span>
           <span>Mean latency <b>${metric(Number.isFinite(entry.avgLatency) ? entry.avgLatency / 1000 : null, 's', 2)}</b></span>
         </div>${categoryBars(entry)}` : ''}
-        ${includeCoverage && entry.catalogProgress ? catalogProgressHtml(entry) : ''}
+        ${(includeCoverage || row.selection?.focused) && entry.catalogProgress ? catalogProgressHtml(entry) : ''}
+        ${entry.catalogProgress?.byLevel ? rankingDetail(entry) : ''}
         ${jsonAndPair}<p class="lb-reason">${esc(status(row))}</p>${update}
     </section>`;
 }
 
 function modelCell(row, id, open, latest, showAdditional) {
     const modes = Object.values(row.modes);
-    const additional = modes.filter(r => !['on', 'off'].includes(r.mode) && r.scored);
+    const focused = modes.some(item => item.selection?.focused);
+    const additional = focused ? [] : modes.filter(r => !['on', 'off'].includes(r.mode) && r.scored);
     const unavailable = modes.every(m => m.latest.entry.host_available === false);
     const host = `${icon('server')} ${esc(row.host || 'Unknown host')}${unavailable ? ' · Unavailable' : ''}`;
     const extra = additional.map(m => `<span class="lb-other" title="${esc(m.modeLabel)}">${m.mode === 'mixed' ? 'Mixed' : 'Unknown'} ${m.scored?.entry.score.toFixed(2) ?? '—'}</span>`).join('');
@@ -228,24 +252,52 @@ function column(key, label, glyph, state) {
 // of each mode on a separate line. Ranks belong to the detailed series view.
 export function modelExportRows(rows) {
     return rows.flatMap(row => ['off', 'on', 'mixed', 'unknown'].flatMap(k => {
+        if ((row.modes.off?.selection?.focused || row.modes.on?.selection?.focused)
+            && !row.modes[k]?.selection?.total) return [];
         const item = row.modes[k];
         if (!item) return [];
         const { group } = item.scored || item.observed;
-        return [{ ...group, withinSeries: true, displayedRank: null, rankScope: '', history: [] }];
+        return [{ ...group, withinSeries: true, displayedRank: null, rankScope: '', history: [],
+            selection: item.selection }];
     }));
 }
 
 export function renderTestedModels(container, series, options = {}) {
-    const rows = comparisonRows(series);
+    const allRows = comparisonRows(series);
+    let rows = allRows;
     const state = options.state || { sort: 'time', ascending: false, query: '', both: false };
     const single = options.mode && options.mode !== 'all' && Object.hasOwn(modeNames, options.mode);
     const modes = single ? [options.mode] : ['off', 'on'];
-    const paired = rows.filter(r => r.both).length;
     const open = state.open || (state.open = new Set());
     container.hidden = false;
+    const compact = options.controls?.querySelector('#filter-summary-value');
+    const baseSummary = compact?.textContent;
+    const expanded = options.controls?.querySelector('[data-lb-summary-scope]');
+    const baseScope = expanded?.textContent;
+    const scope = options.controls && wireRankingFilters(options.controls, allRows, state, () => draw());
     const draw = () => {
+        const focused = scope && (state.level || state.domain);
+        if (scope) rankModels(allRows, state);
+        if (compact) {
+            const subset = [state.level === 'core' ? 'Quick sample' : state.level === 'null' ? 'Unclassified'
+                : state.level ? 'Level ' + state.level : '', state.domain && BENCHMARK_CATEGORY_META[state.domain]?.label];
+            const label = subset.filter(Boolean).join(' · ');
+            compact.textContent = focused ? baseSummary.replace('All levels', label) : baseSummary;
+            if (expanded) expanded.textContent = focused ? label : baseScope;
+        }
+        rows = focused ? allRows.filter(row => row.modes.on?.selection?.total || row.modes.off?.selection?.total) : allRows;
+        const description = options.controls?.querySelector('[data-lb-explanation]');
+        if (description && scope) description.textContent = (focused ? 'Mean per question' : 'Quality / 10')
+            + (['on', 'off'].includes(state.sort) ? ' · Complete first' : '')
+            + ' · Positions are descriptive across series';
+        const overview = options.controls?.querySelector('#leaderboard-cohort-overview');
+        if (overview) overview.hidden = Boolean(focused);
         const selected = visibleRows(rows, state);
+        const empty = focused && !rows.length ? 'No catalog questions match this difficulty and domain.'
+            : rows.length ? 'Clear the search or change the mode selection.' : 'Try different filters.';
         const headers = modes.map(k => column(k, modeNames[k], { off: 'bolt', on: 'brain' }[k], state)).join('');
+        const pairCount = options.controls?.querySelector('[data-lb-both] span');
+        if (pairCount) pairCount.textContent = rows.filter(row => row.both).length;
         const summary = options.controls?.querySelector('[data-lb-count]');
         if (summary) summary.textContent = selected.length === rows.length
             ? `${rows.length} ${rows.length === 1 ? 'entry' : 'entries'}`
@@ -253,10 +305,10 @@ export function renderTestedModels(container, series, options = {}) {
         const tools = options.controls?.querySelector('[data-lb-export]');
         if (tools) tools.disabled = !selected.length;
         container.innerHTML = selected.length ? `<table>
-            <caption class="lb-sr">Scores out of ten for each model, host and reasoning setting. Widest prompt coverage first, newest on a tie.</caption>
+            <caption class="lb-sr">Scores out of ten for each model, host and reasoning setting. Each mode uses the widest eligible series, newest on a tie.</caption>
             <thead><tr>${column('model', 'Model &amp; host', null, state)}${headers}${column('time', 'Last tested', null, state)}</tr></thead>
             ${selected.map((r, i) => tableRow(r, i, modes, open.has(r.identity))).join('')}
-          </table>` : `<div class="lb-empty">No matching results. ${rows.length ? 'Clear the search or change the mode selection.' : 'Try different filters.'}</div>`;
+          </table>` : `<div class="lb-empty">No matching results. ${empty}</div>`;
     };
     draw();
     if (!options.controls) return;
@@ -280,7 +332,6 @@ export function renderTestedModels(container, series, options = {}) {
     const both = controls.querySelector('[data-lb-both]');
     both.hidden = modes.length !== 2;
     both.setAttribute('aria-pressed', String(state.both));
-    both.querySelector('span').textContent = paired;
     both.addEventListener('click', () => {
         state.both = !state.both;
         both.setAttribute('aria-pressed', String(state.both));

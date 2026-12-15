@@ -294,3 +294,33 @@
 @media (max-width: 700px) {
     .cb-row > .cb-paired { padding-inline: .55rem; }
 }
+
+.cb-duel {
+    flex: 1 0 100%;
+    min-width: 0;
+    border-block-start: 1px solid var(--lb-line, #ffffff20);
+    color: var(--lb-mid, var(--r-text-dim));
+    font-variant-numeric: tabular-nums;
+}
+.cb-duel summary {
+    padding-block: .7rem;
+    color: var(--mode-color, var(--r-accent, #58c8eb));
+    font-weight: 600;
+    cursor: pointer;
+}
+.cb-duel summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.cb-duel-body { max-width: 44rem; display: grid; gap: .4rem; }
+.cb-duel h4 { margin: .65rem 0 0; font-size: .92rem; color: var(--r-text); }
+.cb-duel ol { margin: .15rem 0 .5rem; padding: 0; list-style: none; }
+.cb-duel li, .cb-duel-metric {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: .15rem .6rem;
+}
+.cb-duel li { padding-block: .5rem; border-bottom: 1px solid var(--lb-line, #ffffff20); }
+.cb-duel li div:first-child { flex: 1 1 9rem; }
+.cb-duel li div:last-child { text-align: end; color: var(--r-text); }
+.cb-duel li small { color: var(--lb-faint, var(--r-text-dim)); }
+.cb-duel-next { margin-block: .25rem; color: var(--r-text); }

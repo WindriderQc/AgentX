@@ -27,7 +27,7 @@ const BenchmarkPrompt = require('../../../models/BenchmarkPrompt');
 const { buildPromptFingerprint } = require('../../../../shared/benchmarkTargetContract');
 const { resumableCohorts } = require('../../../src/services/benchmark/catalogCompletion');
 const { loadCatalogPrompts } = require('../../../src/services/benchmark/promptComparison');
-const { loadCoverageSets } = require('../../../src/services/benchmark/catalogProgress');
+const { catalogProgress, loadCoverageSets } = require('../../../src/services/benchmark/catalogProgress');
 const service = require('../../../src/services/benchmark');
 const qualification = require('../../../data/benchmark-prompts-focused.json');
 const host = 'http://test.example:11434';
@@ -65,7 +65,11 @@ test('the 64 common questions are a partial catalog and the 101 additional answe
     const quick = Array.from({ length: 64 }, (_, i) => answer(i));
     await BenchmarkResult.collection.insertMany([...quick, answer(0), answer(165)]);
     const first = await service.getGeneralistLeaderboard({ axis: 'quality' });
-    const partial = { covered: 64, missing: 101, total: 165, canComplete: true };
+    const partial = {
+        covered: 64, graded: 64, budgetOnly: 0, missing: 101, total: 165, canComplete: true,
+        version: expect.any(String),
+        byLevel: [{ level: null, covered: 64, total: 165, graded: 64, budgetOnly: 0 }]
+    };
     expect(first.groups[0].headline).toMatchObject({
         totalTests: 65, catalogProgress: partial,
         promptCoverage: { boardPrompts: 64, covered: 64, missingCount: 0 }
@@ -76,7 +80,9 @@ test('the 64 common questions are a partial catalog and the 101 additional answe
     await BenchmarkResult.collection.insertMany(Array.from({ length: 101 }, (_, i) => answer(i + 64)));
     const { series } = await service.getGeneralistLeaderboard({ series: 'all' });
     expect(series[0].groups[0].headline.catalogProgress).toEqual({
-        covered: 165, missing: 0, total: 165, canComplete: false
+        covered: 165, graded: 165, budgetOnly: 0, missing: 0, total: 165, canComplete: false,
+        version: expect.any(String),
+        byLevel: [{ level: null, covered: 165, total: 165, graded: 165, budgetOnly: 0 }]
     });
     expect(resumableCohorts).toHaveBeenCalledTimes(1);
 });
@@ -119,9 +125,31 @@ test('coverage counts distinct current valid quality results, including zero and
     ]);
     const scores = await loadCoverageSets([cohort], await loadCatalogPrompts());
     expect([...scores.keys()]).toEqual([cohort]);
-    expect(scores.get(cohort).get(model + '@@' + host)).toEqual(new Set([
-        buildPromptFingerprint(prompts[0]), buildPromptFingerprint(prompts[1])
-    ]));
+    const valid = new Set([buildPromptFingerprint(prompts[0]), buildPromptFingerprint(prompts[1])]);
+    expect(scores.get(cohort).get(model + '@@' + host)).toEqual({ covered: valid, graded: valid });
+});
+
+test('progress is ordered by editorial level, with missing and unclassified prompts retained', () => {
+    const catalog = new Map([
+        ['hard', { level: 5, rankingLevel: 10, inCore: true }],
+        ['custom', { level: 3, rankingLevel: null }],
+        ['known', { level: 3, rankingLevel: 4, inCore: true }],
+        ['missing', { level: 2, rankingLevel: 4, inCore: true }],
+        ['new', { level: 1, rankingLevel: 1 }]
+    ]);
+    const progress = catalogProgress(catalog, {
+        covered: new Set(['hard', 'known', 'custom']), graded: new Set(['known', 'custom'])
+    });
+    expect(progress).toEqual({
+        version: expect.any(String), total: 5, covered: 3, graded: 2, budgetOnly: 1, missing: 2,
+        core: { covered: 2, total: 3 },
+        byLevel: [
+            { level: 1, total: 1, covered: 0, graded: 0, budgetOnly: 0 },
+            { level: 4, total: 2, covered: 1, graded: 1, budgetOnly: 0 },
+            { level: 10, total: 1, covered: 1, graded: 0, budgetOnly: 1 },
+            { level: null, total: 1, covered: 1, graded: 1, budgetOnly: 0 }
+        ]
+    });
 });
 
 test('an edit reopens only that exercise, preserving the untouched scores and the comparison history', async () => {
@@ -131,7 +159,7 @@ test('an edit reopens only that exercise, preserving the untouched scores and th
         await BenchmarkPrompt.updateOne({ _id: first._id }, { $set: { prompt: 'Revised exercise' } });
         const board = await service.getGeneralistLeaderboard({ series: 'all', axis: 'quality' });
         const group = board.series[0].groups[0];
-        expect(group.headline.catalogProgress).toEqual({ covered: 1, total: 165, missing: 164, canComplete: true });
+        expect(group.headline.catalogProgress).toMatchObject({ covered: 1, total: 165, missing: 164, canComplete: true });
         expect(group.history).toHaveLength(1);
         expect(group.history[0].promptContentStale).toBe(true);
         expect(group.history[0].catalogProgress).toBeUndefined();
@@ -180,8 +208,8 @@ test('JSON diagnostics stay with the displayed answers, host, model and series, 
 test('series show uncertainty on paired questions without mixing modes, partial sets or repeats', async () => {
     const direct = { think: false, think_mode: 'final_only' };
     const rows = Array.from({ length: 45 }, (_, i) => [
-        answer(i, { execution_settings: direct }),
-        answer(i, { model: 'same', execution_settings: direct, quality_score: i % 2 ? 9 : 7 }),
+        answer(i, { execution_settings: direct, latency: 2000 }),
+        answer(i, { model: 'same', execution_settings: direct, latency: 1000, quality_score: i % 2 ? 9 : 7 }),
         answer(i, { model: 'lower', execution_settings: direct, quality_score: 4 }),
         answer(i, { model: 'thinking', execution_settings: { think: true, think_mode: 'explicit_thinking' } }),
         answer(i + 1, { model: 'shifted', execution_settings: direct, quality_score: 3 })
@@ -195,8 +223,18 @@ test('series show uncertainty on paired questions without mixing modes, partial 
     const find = name => directSeries.groups.find(g => g.model === name).headline;
     expect(find('same').pairedComparison).toMatchObject({
         prompts: 45, wins: 22, losses: 23, ties: 0, unresolved: true, sameSeries: true,
-        reference: { model, host, cohort }
+        reference: { model, host, cohort },
+        details: {
+            candidate: { attempts: 46, repeated: 1, varied: 0, meanMs: null },
+            reference: { attempts: 45, repeated: 0, meanMs: 2000 },
+            unequalCounts: 1, fixedPrompts: 0
+        }
     });
+    const { questions } = find('same').pairedComparison.details;
+    expect(questions).toHaveLength(5);
+    expect(Object.keys(questions[0]).sort()).toEqual(
+        ['candidate', 'category', 'impact', 'level', 'name', 'reference', 'without']
+    );
     expect(find('same').pairedComparison.low).toBeLessThan(0);
     expect(find('same').pairedComparison.high).toBeGreaterThan(0);
     expect(find(model).unresolvedPeers).toBe(1);
