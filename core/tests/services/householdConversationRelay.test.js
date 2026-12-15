@@ -18,7 +18,7 @@ const PRIMARY = 'http://127.0.0.1:11434', GUARDIAN = 'http://127.0.0.2:11434';
 const tick = () => new Promise(resolve => setTimeout(resolve, 5));
 async function until(fn) { for (let i = 0; i < 400; i++) { if (await fn()) return; await tick(); } throw Error('Fixture did not reach its expected boundary'); }
 let world, originalFetch;
-async function fixture(backend = 'hermes', enabled = true, { richFamilyPresentation = false, guardianTools = '', personal = false } = {}) {
+async function fixture(backend = 'hermes', enabled = true, { richFamilyPresentation = false, guardianTools = '', personal = false, kitchenTimer } = {}) {
   const pack = packs.packById(backend === 'hermes' || personal ? 'personal_operator' : 'kidx_nestor');
   const session = await conversations.createSession({ sessionId: randomUUID(), packId: pack.id, scopeId: pack.defaultScopeId,
     modeId: pack.defaultMode, backend, status: 'active', agentId: pack.childSafe ? 'family' : 'main', turnCount: 0,
@@ -85,8 +85,8 @@ async function fixture(backend = 'hermes', enabled = true, { richFamilyPresentat
     return { ok: true, body: { message: { content: ['synthetic-main', 'synthetic-thinker'].includes(input.model) ? 'Réponse du principal.' : 'Je peux continuer la discussion.' } },
       metadata: { model: input.model } };
   });
-  const continuity = createConversationContinuity({ execute: local, readPolicy: () => JSON.stringify({ hosts: ['guardian'] }),
-    readSnapshot: async () => ({ hosts: { primary: PRIMARY, guardian: GUARDIAN }, tasks: Object.fromEntries(
+  const continuity = createConversationContinuity({ execute: local, readPolicy: () => JSON.stringify({ hosts: state.relayHosts || ['guardian'] }),
+    readSnapshot: async () => ({ hosts: { primary: PRIMARY, guardian: GUARDIAN, vocal: 'http://127.0.0.3:11434' }, tasks: Object.fromEntries(
       ['daily_operator', 'general_chat', 'voice_persona_chat', 'nestor_answer_light'].filter(name => !state.familyOnly || name !== 'daily_operator').map(name => [name,
         { model: 'synthetic-main', hostUrl: PRIMARY, pinAligned: true, contextSize: 32768 }])) }),
     deps: { hostPreferenceService: { getByHost: async () => ({ pinnedModels: state.backup ? [{ model: 'synthetic-guardian', contextSize: 8192 }] : [] }) },
@@ -100,7 +100,7 @@ async function fixture(backend = 'hermes', enabled = true, { richFamilyPresentat
   const activePersonaTurns = new Map(), memberWork = createMemberWork({ conversations });
   const envelope = (res, data, code = 200) => res.status(code).json({ data });
   const fail = (res, code, message, error) => res.status(code).json({ message, code: error });
-  const handler = createPersonaTurnHandler({ logger: null, runtimeServices: { attachments: { ids: () => [] } }, conversations,
+  const handler = createPersonaTurnHandler({ logger: null, kitchenTimer, runtimeServices: { attachments: { ids: () => [] } }, conversations,
     conversationEnv: env, executeConversation: execute, requireNativeAgent: async () => { throw Error('No OpenClaw runtime'); },
     familyTasks: { listProfileDetails: async () => ({ profiles: [] }), listProfiles: async () => ({ profiles: [] }), room: async () => ({ room: { available: [] } }) },
     ownerMemory: {}, familyMemory: {}, notesFor: () => ({ search: async () => ({ notes: [] }) }),
@@ -930,6 +930,27 @@ test('over-budget compact handoff falls back to one full-context call without cl
     }
     expect(last.endsWith(question)).toBe(true);
   } finally { pin.mockRestore(); }
+});
+
+test('Family voice with a local timer uses only its configured guardian and returns to the primary', async () => {
+  world = await fixture('agentx', true, { kitchenTimer: {} });
+  Object.assign(world.env, { HOUSEHOLD_SPOKEN_HOST: 'agentx-primary', HOUSEHOLD_THINKER_HOST: 'primary',
+    HOUSEHOLD_SPOKEN_RELAY_HOST: 'vocal' });
+  world.state.relayHosts = ['guardian', 'vocal'];
+  const voice = done(await world.send('Raconte une blague.').expect(200));
+  expect(voice.tools.conversationRelay).toMatchObject({ hostKey: 'vocal', completed: true });
+  expect(world.state.inference[0].format).toBeUndefined();
+  const typed = done(await world.send('Explique les nuages.', randomUUID(), 'text').expect(200));
+  expect(typed.tools.conversationRelay.hostKey).toBe('guardian');
+  world.state.relayHosts = ['guardian'];
+  const unavailable = done(await world.send('Une autre blague ?').expect(200));
+  expect(unavailable.tools.conversationContinuity.state).toBe('status_only');
+  world.state.busy = false;
+  const returned = done(await world.send('Continuons.').expect(200));
+  expect(returned.reply.text).toBe('Réponse du principal.');
+  expect(world.state.inference.map(input => input.model)).toEqual([
+    'synthetic-main', 'synthetic-guardian', 'synthetic-main', 'synthetic-guardian', 'synthetic-main', 'synthetic-main'
+  ]);
 });
 
 test('Family voice stays seamless across relay, return and a new relay', async () => {

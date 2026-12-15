@@ -4,6 +4,7 @@ const spoken = require('./spoken-consultation');
 const { readReplyFrames, replyLimitError } = require('./persona-catalog');
 const { sumUsage } = require('../../src/services/conversations/turnAccounting');
 const { fingerprint, isFamily } = require('../../src/services/conversations/relayContext');
+const { PRINCIPAL_MODEL_ALIAS } = require('../../src/services/routing/principalAlias');
 const { surfaceDialogue } = require('../../src/services/routing/conversationIntent');
 
 // Router task of a spoken turn on Core inference; typed turns keep the pack's task.
@@ -22,6 +23,11 @@ function familyRelayInstructions(session, pack, env) {
 }
 
 function relayOptions(request, env, body, taskRequiresPrimary, usePrincipal = false) {
+  // Local tools (including the timer) bypass the short spoken decision.
+  // Keep the voice guardian restriction without changing the task or the tool offer.
+  const familyVoice = request.backend === 'agentx' && request.pack.childSafe && isFamily(request.session)
+    && !request.relayOccupation && !request.model && !taskRequiresPrimary
+    && env.HOUSEHOLD_SPOKEN_HOST === PRINCIPAL_MODEL_ALIAS && spoken.enabled(request.session, request.channel, env);
   const familyInstructions = request.pack.childSafe && [
     familyRelayInstructions(request.session, request.pack, env),
     request.preparedRelayContext || request.relayForecastContext || (request.guardianTools?.names.includes('weather') ? '' : request.familyWeatherContext)
@@ -48,7 +54,7 @@ function relayOptions(request, env, body, taskRequiresPrimary, usePrincipal = fa
     ...(request.relayOccupation && { observeOccupation: request.relayOccupation, occupationAuthority: request.backend,
       origin: request.relayOrigin, followUpTurnId: request.turnId }),
     ...(familyInstructions && { familyInstructions }),
-    ...(usePrincipal && { relayHostKey: env.HOUSEHOLD_SPOKEN_RELAY_HOST }),
+    ...((usePrincipal || familyVoice) && { relayHostKey: env.HOUSEHOLD_SPOKEN_RELAY_HOST }),
     // Only the spoken principal chooses between speaking and consulting.
     // Its guardian answers the dialogue in ordinary text.
     relayRequest: usePrincipal ? { ...body, format: undefined, messages: body.messages.slice(1) }
