@@ -109,14 +109,14 @@ async function allSeriesScope(base, scoreField) {
     ] }) : base;
     // Preserve every attempted model. Only scored results on obsolete prompt
     // content get a separate historical row; pending/failed rows have no grade.
-    const staleScoredPrompt = { $and: [
-        { $eq: ['$attemptReason', 'scored'] },
+    const stalePrompt = { $and: [
         { $in: ['$quality_cohort_fingerprint', pinned] },
         { $not: [{ $in: [{ $ifNull: ['$prompt_fingerprint', ''] }, promptScope.fingerprints] }] }
     ] };
+    const staleScoredPrompt = { $and: [{ $eq: ['$attemptReason', 'scored'] }, stalePrompt] };
     const [nonComparableRows, modes] = await Promise.all([
         observations(attemptScope(base), staleScoredPrompt, scoreField),
-        reasoningByEntry(summaryMatch)
+        reasoningByEntry(base, stalePrompt)
     ]);
     return {
         selectedQualityCohortFingerprint: null,
@@ -139,7 +139,8 @@ function groupSeries(rows, promptSets, scope, mode = 'all') {
     const byCohort = new Map();
     for (const row of rows) {
         const cohort = row.qualityCohortFingerprint;
-        const reasoningMode = scope.reasoningModes.get(entryKey(row.model, row.host, cohort)) || 'unknown';
+        const modes = row.promptContentStale ? scope.reasoningModes.historical : scope.reasoningModes.current;
+        const reasoningMode = modes.get(entryKey(row.model, row.host, cohort)) || 'unknown';
         if (mode !== 'all' && mode !== reasoningMode) continue;
         row.reasoningMode = reasoningMode;
         // A roster can enable thinking for only some contenders. Partition

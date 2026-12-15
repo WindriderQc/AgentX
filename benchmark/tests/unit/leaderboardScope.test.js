@@ -239,3 +239,38 @@ test('one adaptive cohort can expose different rankings without promoting mixed 
     ]);
   }
 });
+
+test('literal request modes are resolved only when consistent, and schema defaults cannot establish off', async () => {
+  const make = (model, think_mode, think, rest = {}) => row({
+    model, execution_settings: { think_mode, think }, ...rest
+  });
+  const defaults = new BenchmarkResult().toObject().execution_settings;
+  expect(defaults).toMatchObject({ think_mode: null, think: false });
+  await BenchmarkResult.collection.insertMany([
+    make('literal-on', 'on', true), make('literal-off', 'off', false),
+    make('contradiction', 'off', true), make('contradiction-2', 'on', false),
+    make('legacy-on', null, true), row({ model: 'default', execution_settings: defaults }),
+    make('harness', 'off', false, { execution_target: { executionKind: 'harness', tier: 'local' } })
+  ]);
+  const { series } = await service.getGeneralistLeaderboard({ series: 'all', axis: 'quality' });
+  const models = mode => series.find(s => s.reasoningMode === mode)?.groups.map(g => g.model).sort();
+  expect(models('on')).toEqual(['legacy-on', 'literal-on']);
+  expect(models('off')).toEqual(['literal-off']);
+  expect(models('unknown')).toEqual(['contradiction', 'contradiction-2', 'default', 'harness']);
+});
+
+test('retired prompt answers retain their own mode without changing the current ranking', async () => {
+  const settings = think => ({ think_mode: 'best_qualified', think });
+  await BenchmarkResult.collection.insertMany([
+    row({ execution_settings: settings(true) }),
+    row({ execution_settings: settings(false), prompt_fingerprint: 'retired' }),
+    row({ execution_settings: settings(false), prompt_fingerprint: 'retired-2' })
+  ]);
+  const options = { series: 'all', axis: 'quality' };
+  const current = await service.getGeneralistLeaderboard({ ...options, reasoningMode: 'on' });
+  expect(current.series).toMatchObject([{ groups: [{ headline: { reasoningMode: 'on', totalTests: 1 }, history: [] }] }]);
+  const history = await service.getGeneralistLeaderboard({ ...options, reasoningMode: 'off' });
+  expect(history.series).toMatchObject([{ groups: [{ comparable: false, rank: null, headline: {
+    reasoningMode: 'off', totalTests: 2, promptContentStale: true, generalistScore: null
+  } }] }]);
+});

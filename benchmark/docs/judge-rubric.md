@@ -259,7 +259,9 @@ Use `series=all` on the generalist leaderboard and optionally filter by
 `reasoningMode` (`all`, `on`, `off`, `mixed` or `unknown`). Each mode gets
 a separate ranking within each protocol. The mode comes from the resolved
 request settings across levels. A reasoning trace alone cannot identify a
-mode. The model index shows the most recent scored entry per host and mode.
+mode. A false flag without a recorded mode can be a schema default and remains
+unknown. Retired prompts keep their own mode, separate from the current
+catalog. The model index shows the most recent scored entry per host and mode.
 
 The quality view compares an eligible entry against its series leader on
 the same prompt fingerprints. Both must have a known, consistent reasoning
