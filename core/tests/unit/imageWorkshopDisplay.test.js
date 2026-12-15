@@ -32,6 +32,22 @@ test('new generic sizes and restored drafts stay within the Core envelope', () =
   }
 });
 
+test('the creation default uses only qualified dimensions and keeps the ordinary presets available', () => {
+  const general = { id: 'general', maxPixels: 4300800, maxEdge: 2752, sizes: [
+    { width: 2048, height: 2048, ratio: '1:1' }, { width: 2400, height: 1792, ratio: '4:3' }] };
+  const creation = { id: 'new', creationOnly: true, maxPixels: 4194304, maxEdge: 2048,
+    qualifiedSizes: [{ width: 1024, height: 1024 }, { width: 2048, height: 2048 }] };
+  const defaults = references => display.defaultFormats(general, creation, [], undefined, references);
+  const ids = choices => Object.fromEntries(choices.map(s => [s.value, s.profile]));
+  expect(ids(defaults(0))).toEqual({ '1024,1024': 'new', '2048,2048': 'new', '2400,1792': 'general' });
+  for (const count of [1, 2]) expect(ids(defaults(count))).toEqual({
+    '1024,1024': 'general', '2048,2048': 'general', '2400,1792': 'general' });
+  expect(display.fits(creation, 768, 768)).toBe(false);
+  expect(display.fits(creation, 1024, 1024)).toBe(true);
+  expect(display.formats({ ...creation, qualifiedSizes: undefined }, [{ width: 1024, height: 1024 }])).toEqual([]);
+  expect(ids(display.formats(creation, general.sizes))).toEqual({ '1024,1024': 'new', '2048,2048': 'new' });
+});
+
 test('old receipts keep only recorded totals and do not acquire worker measurements', () => {
   expect(display.receipt({ timings: { totalMs: 89500 } })).toEqual([['Execution total', '1 min 29.5 s']]);
   expect(display.receipt({ timings: { waitMs: -1 }, resources: { status: 'stale', executionMs: 2345 } })).toEqual([]);

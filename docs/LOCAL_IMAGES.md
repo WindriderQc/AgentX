@@ -14,7 +14,8 @@ the household photo library. Human studio access follows the deployment's
 trusted LAN boundary. Native agents retain their separate permission policies.
 
 The Workshop starts with the brief, format and recipe. A new brief uses the
-instance's `defaultProfile`. **Quick sketch** selects the quick profile exposed
+instance's general `defaultProfile` unless a configured `creationProfile`
+covers its format and it has no references. **Quick sketch** selects the quick profile exposed
 by `GET /api/images/status` when available. **Default recipe** returns to the
 configured choice. The displayed licence is information from the profile.
 The shortcuts change no deployment settings or permissions. **Lettering** and
@@ -636,6 +637,34 @@ envelope, so a 2400 × 1792 creation can be retouched without reducing its
 original. Uploaded references retain their 4,194,304-pixel limit. Parent
 references retain the original framing, ordered lineage and source/worker hashes.
 
+### Optional creation profile
+
+A deployment may qualify a text-only recipe on a separate worker. Configure
+the worker's profile list and explicitly restrict older workers to their
+existing profiles. A worker without a list accepts every declared profile.
+Verify the component hashes, node catalogue and actual output for each
+approved format before enabling the profile. The readiness check confirms
+the advertised filenames and graph compatibility. It cannot verify the
+contents of weights on disk.
+
+The `flux3-distilled` family requires `creationOnly: true`, 16 steps, four
+distinct safetensors basenames (`diffusion`, `encoder`, `captioner`, `vae`),
+a declared recipe ID and version, a pixel ceiling and a nonempty
+`qualifiedSizes` list of exact width and height pairs. Pin the creation
+template's system instruction as `captionInstruction` and its UTF-8 SHA-256
+as `captionInstructionSha256`. This instruction is part of the exported
+graph. Keep secrets and private data out of it. The worker expands the
+brief locally before sampling. The original input seed controls the image.
+
+Leave `creationProfile` unset for manual selection. Set it to the profile ID
+to opt in for new briefs and API requests that omit a profile. A parent,
+uploaded image, sketch or unqualified creation size keeps the general
+profile. The general profile must accept edits. Explicit selections stay
+pinned and incompatible inputs are rejected. **Default recipe** resumes
+automatic selection. Conversation shortcuts and illustrated mode keep
+their own profiles. To undo the default, remove only `creationProfile` and
+reload the Workshop.
+
 ### Immediate admission
 
 Server-side consumers can call `imageService.acceptOpportunistic(body,
@@ -857,7 +886,8 @@ authority and are not automatically exposed by conversation adapters.
 
 The graph is the exact stored `JSON.stringify(graph)` byte sequence, verified
 against its durable SHA. A frozen verifier accepts only the closed topology and
-fields of known builder v1 Klein/Qwen graphs, bound to the recorded parameters,
+fields of known builder v1 Klein/Qwen, v2 Turbo and v3 text-only creation
+graphs, bound to the recorded parameters,
 model filenames, reference order and operation ID. It never replaces a missing
 graph with the current workflow or profile. Each request verifies the recorded
 images' SHA, size, MIME and decoded dimensions and rechecks the Mongo snapshot

@@ -17,12 +17,16 @@
     const workers = display.eligible(view, recipe.id);
     const rows = [[t('Eligible workers', 'Machines admissibles'), workers.length ? workers.map(display.hardware).join(' → ')
       : Array.isArray(view.workers) ? t('None configured', 'Aucune machine configurée') : t('Unavailable', 'Indisponible')],
+    [t('Use', 'Usage'), recipe.id === view.creationProfile
+      ? t('Default for new images without references at supported sizes.', 'Par défaut pour les nouvelles images sans référence aux formats compatibles.') : null],
     [t('Steps', 'Étapes'), recipe.steps], [t('Maximum area', 'Surface maximale'), recipe.maxPixels && mp(recipe.maxPixels)],
+    [t('Supported sizes', 'Formats pris en charge'), recipe.qualifiedSizes?.map(s => `${s.width} × ${s.height}`).join(', ')],
     [t('File label', 'Type déclaré du fichier'), recipe.fileType], [t('Loader', 'Chargement'), recipe.loaderType],
     [t('Precision', 'Précision'), !recipe.fileType && !recipe.loaderType ? recipe.precision : null],
     [t('Generator', 'Générateur'), recipe.diffusion], [t('Text encoder', 'Encodeur de texte'), recipe.encoder],
-    [t('Decoder', 'Décodeur'), recipe.vae], ['Licence', recipe.license],
-    [t('With a reference', 'Avec référence'), recipe.editingFraming === 'first-reference'
+    [t('Caption encoder', 'Encodeur de légende'), recipe.captioner], [t('Decoder', 'Décodeur'), recipe.vae], ['Licence', recipe.license],
+    [t('With a reference', 'Avec référence'), recipe.creationOnly
+      ? t('Choose an editing recipe.', 'Choisissez une recette de retouche.') : recipe.editingFraming === 'first-reference'
       ? t('Image 1 sets framing. The selected size sets target area.', 'Le cadrage suit l’image 1. La taille choisie fixe la surface visée.')
       : t('Uses the requested format.', 'Utilise le format demandé.')]];
     for (const [label, value] of rows) {

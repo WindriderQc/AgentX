@@ -77,6 +77,91 @@ async function paste(page, id, text) {
   await page.waitForFunction(({ id, text }) => document.getElementById(id).value === text, { id, text });
 }
 async function enabled(page, id) { await page.waitForFunction(id => !document.getElementById(id).disabled, id); }
+async function creationDefaults(context, url, device) {
+  const page = await context.newPage();
+  page.on('pageerror', error => errors.push(error.message));
+  const recipe = { id: 'draw', label: 'New picture', creationOnly: true, qualifiedSizes: [{ width: 1024, height: 1024 }],
+    captioner: 'caption-fixture.safetensors', maxPixels: 4194304, declaredIdentity: { id: 'drawing', version: '2' } };
+  const extra = { creationProfile: recipe.id, profiles: [...profiles, recipe] };
+  const posts = [];
+  await page.route('**/api/images/status', route => route.fulfill({ json: { ok: true, ...imageService.status(), ...extra } }));
+  await page.route('**/api/images/workshop', async route => route.fulfill({ json: { ok: true, ...await workshop.overview(), ...extra } }));
+  await page.route('**/api/images/operations', async route => {
+    if (route.request().method() !== 'POST') return route.continue();
+    posts.push(route.request().postDataJSON());
+    return route.fulfill({ json: { ok: true, operation: operation(parentId) } });
+  });
+  await page.route('**/api/images/operations/*/draft', route => route.fulfill({ json: { ok: true,
+    draft: { profile: 'quality', prompt: 'Historical description', width: 1024, height: 1024, seed: 13 } } }));
+  const profile = page.locator('#image-profile'), size = page.locator('#image-size');
+  const file = page.locator('#image-references');
+  const reference = { name: 'fixture.png', mimeType: 'image/png', buffer: imageBytes };
+  await page.goto(url); await enabled(page, 'image-new');
+  assert.equal(await profile.inputValue(), 'draw');
+  assert.equal(await size.inputValue(), '1024,1024');
+  assert.match(await page.textContent('#image-components'), /caption-fixture/);
+  await page.locator('#image-prompt').fill('A cabin in daylight');
+  await size.selectOption('1280,768');
+  assert.equal(await profile.inputValue(), 'quality');
+  await size.selectOption('1024,1024');
+  assert.equal(await profile.inputValue(), 'draw');
+  await file.setInputFiles(reference);
+  assert.equal(await profile.inputValue(), 'quality');
+  assert.equal(await size.inputValue(), '1024,1024');
+  await file.setInputFiles([]);
+  assert.equal(await profile.inputValue(), 'draw');
+  await page.locator('#image-gallery button').first().click();
+  await page.locator('#image-use-reference').click();
+  assert.equal(await profile.inputValue(), 'quality');
+  await page.locator('#image-selected-reference button').click();
+  assert.equal(await profile.inputValue(), 'draw');
+  await page.locator('#image-quick').click();
+  await file.setInputFiles(reference); await file.setInputFiles([]);
+  assert.equal(await profile.inputValue(), 'fast');
+  await profile.selectOption('quality');
+  await file.setInputFiles(reference); await file.setInputFiles([]);
+  assert.equal(await profile.inputValue(), 'quality');
+  await profile.selectOption('draw');
+  assert.equal(await page.locator('#image-size option').count(), 1);
+  await file.setInputFiles(reference);
+  assert.equal(await profile.inputValue(), 'draw');
+  assert.match(await page.textContent('#image-create-help'), /editing recipe/);
+  assert.equal(await page.locator('#image-create').isDisabled(), true);
+  await page.locator('#image-form').evaluate(form => form.requestSubmit());
+  await page.locator('#image-default').click();
+  assert.equal(await profile.inputValue(), 'quality');
+  await file.setInputFiles([]);
+  assert.equal(await profile.inputValue(), 'draw');
+  await open(page, 'image-layout-guide'); await page.locator('#image-layout-new').click();
+  await page.locator('#image-layout-add').click(); await page.locator('#image-layout-name').fill('Cabin');
+  await page.locator('#image-layout-attach').click();
+  await page.waitForFunction(() => document.getElementById('image-profile').value === 'quality');
+  await page.locator('#image-layout-remove-reference').click();
+  assert.equal(await profile.inputValue(), 'draw');
+  assert.equal(posts.length, 0);
+  await page.locator('#image-create').click(); await page.locator('#image-download').waitFor();
+  assert.equal(posts.length, 1);
+  assert.deepEqual([posts[0].profile, posts[0].recipeId, posts[0].recipeVersion, posts[0].references], ['draw', 'drawing', '2', []]);
+  await page.goto(url + '?operation=' + parentId); await enabled(page, 'image-new');
+  assert.equal(await profile.inputValue(), 'quality');
+  await file.setInputFiles(reference); await file.setInputFiles([]);
+  assert.equal(await profile.inputValue(), 'quality');
+  await page.locator('#image-new').click();
+  assert.equal(await profile.inputValue(), 'draw');
+  await page.goto(url + '/guide?lang=fr'); await page.locator('#guide-recipes article').first().waitFor();
+  assert.match(await page.locator('#guide-recipes article').last().textContent(), /sans référence.*1024 × 1024.*caption-fixture.*retouche/);
+  const queued = { ...operation(parentId), state: 'queued', runtimeRestored: false, artifact: undefined };
+  await page.route('**/api/images/operations', route => route.fulfill({ json: { ok: true, operations: [queued] } }));
+  await page.route('**/api/images/operations/' + parentId, route => route.fulfill({ json: { ok: true, operation: queued } }));
+  await page.goto(url); await page.locator('#image-stages li.current').waitFor();
+  assert.equal(await profile.inputValue(), 'quality');
+  assert.equal(await profile.isDisabled(), true);
+  assert.equal(await size.isDisabled(), true);
+  assert.equal(await file.isDisabled(), true);
+  assert.equal(posts.length, 1);
+  await page.close();
+  checks.push(`${device}: creation defaults follow the format and reference slots. Pinned recipes and historical drafts survive changes. Only one explicit text-only request was simulated.`);
+}
 async function open(page, id) { const selector = ['seed-settings', 'brief-plan-instruction'].includes(id) ? '.' + id : '#' + id; if (!(await page.locator(selector).evaluate(el => el.open))) await page.locator(selector + ' > summary').click(); }
 (async () => {
   const app = express(); app.set('view engine', 'ejs'); app.set('views', path.join(core, 'views'));
@@ -462,6 +547,7 @@ async function open(page, id) { const selector = ['seed-settings', 'brief-plan-i
       assert.equal(requests.length, beforeTracking);
       checks.push('Queue, interrupted receipt read, restoration and verified completion use one operation and no writes.');
     }
+    await creationDefaults(offlineContext, url, device);
     await offlineContext.close(); await context.close();
   }
   const after = sourcePaths.map(file => ({ file, sha256: hash(fs.readFileSync(path.join(tree, file))) }));
