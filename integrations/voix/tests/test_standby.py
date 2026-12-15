@@ -80,6 +80,7 @@ def test_standby_does_not_run_extra_temperature_passes(monkeypatch):
     def transcribe(audio, **opts):
         assert opts["beam_size"] == 5
         assert opts["temperature"] == 0.0
+        assert opts["no_repeat_ngram_size"] == 5
         assert opts["language"] == "fr" and opts["vad_filter"]
         return iter([]), SimpleNamespace(duration_after_vad=0, language="fr")
 

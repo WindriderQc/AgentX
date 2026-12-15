@@ -117,7 +117,9 @@ Do not use the dedicated endpoint for a general speech backup or a health
 check. An HTTP probe would start an otherwise idle worker.
 
 The worker uses CPU int8, offline loading, no startup warmup and a single
-decode pass at zero temperature. The normal speech service retains its previous decoding
+decode pass at zero temperature. The standby blocks repeated five-token
+sequences to bound loops on unclear audio. Check intentional repetition as part
+of voice qualification. The normal speech service retains its previous decoding
 settings. Validate recognition with representative short and ambiguous
 utterances before use. When the idle interval elapses with no connections
 or outstanding requests, the worker exits and the socket remains available.
