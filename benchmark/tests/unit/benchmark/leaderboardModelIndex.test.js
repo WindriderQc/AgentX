@@ -51,3 +51,44 @@ test.each([[undefined, '1'], [false, '0']])('sends the archive selection to the 
     expect(request.searchParams.get('series')).toBe('all');
     expect(request.searchParams.get('includeUnavailableModels')).toBe(expected);
 });
+
+test('retains an independent index entry and CSV mode per reasoning setting', () => {
+    const text = loadLeaderboardTextModules();
+    const view = loadBrowserModule('leaderboard-v2/view-model.js', 'groupsFromResponse', text);
+    const { comparisonSeries } = loadBrowserModule('leaderboard-v2/comparison-series.js',
+        'comparisonSeries', { ...text, ...view });
+    const fixture = require('../../fixtures/leaderboard-grouped.json');
+    const sources = ['on', 'off', 'mixed', 'unknown'].map((reasoningMode, i) => {
+        const row = structuredClone(fixture.generalistRes.data.groups[0]);
+        row.headline.reasoningMode = reasoningMode;
+        row.headline.generalistScore = 50 + i;
+        row.history = [{ ...row.headline }];
+        return { qualityCohortFingerprint: 'same-roster', reasoningMode, groups: [row] };
+    });
+    const series = comparisonSeries({ series: sources }, {});
+    expect(new Set(series.map(s => s.key)).size).toBe(4);
+    expect(new Set(series.map(s => s.groups[0].key)).size).toBe(4);
+    expect(testedModelRows(series).map(r => [r.mode, r.scored.entry.score])).toEqual([
+        ['on', 5], ['off', 5.1], ['mixed', 5.2], ['unknown', 5.3]
+    ]);
+    const mount = {};
+    renderTestedModels(mount, series);
+    expect(mount.innerHTML.match(/<table>/g)).toHaveLength(4);
+    expect(mount.innerHTML).toContain('Reasoning on');
+    expect(mount.innerHTML).toContain('Reasoning off');
+    expect(mount.innerHTML).toContain('Mixed reasoning');
+    expect(mount.innerHTML).toContain('Unknown reasoning mode');
+    const csv = text.buildCsvFromGroups(series.map(s => ({ ...s.groups[0], withinSeries: true })));
+    const [header, ...rows] = csv.split('\n');
+    expect(header).toContain('reasoningMode');
+    expect(rows.map(r => r.split(',').at(-2))).toEqual(['on', 'on', 'off', 'off', 'mixed', 'mixed', 'unknown', 'unknown']);
+});
+
+test('requests only the selected reasoning ranking alongside difficulty and availability', () => {
+    const { fetchGeneralistLeaderboard } = loadBrowserModule('leaderboard-v2/api.js', 'fetchGeneralistLeaderboard',
+        { URLSearchParams, apiFetch: url => new URL(url, 'http://test.invalid') });
+    const request = fetchGeneralistLeaderboard('quality', 'current', 'advanced', true, true, 'on');
+    expect(Object.fromEntries(request.searchParams)).toMatchObject({
+        reasoningMode: 'on', series: 'all', challengeScope: 'advanced', includeUnavailableModels: '1'
+    });
+});

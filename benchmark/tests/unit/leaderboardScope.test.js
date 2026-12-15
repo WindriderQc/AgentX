@@ -198,3 +198,44 @@ test('a persisted execution outage contributes coverage but no score, including 
     });
   }
 });
+
+test('one adaptive cohort can expose different rankings without promoting mixed rows through filters', async () => {
+  const make = (model, think, rest = {}) => row({
+    model, execution_settings: { think_mode: 'best_qualified', think }, ...rest
+  });
+  const hard = await BenchmarkPrompt.create({
+    name: 'addition challenge', category: 'math', level: 5, prompt: 'What is 9+5?', expected_answer: '14'
+  });
+  const advanced = {
+    prompt_name: hard.name, prompt_level: 5, prompt_fingerprint: buildPromptFingerprint(hard.toObject())
+  };
+  await BenchmarkResult.collection.insertMany([
+    make('on-a', true, { ...advanced, quality_score: 8 }),
+    make('on-a', false, { ...advanced, quality_score: null, success: false }),
+    make('on-b', true, { ...advanced, quality_score: 5 }),
+    make('off', false, { ...advanced, quality_score: 10 }),
+    make('adaptive', false),
+    make('adaptive', true, advanced),
+    make('legacy', undefined, { ...advanced, execution_settings: {} }),
+    make('native', false, { ...advanced, execution_settings: { think_mode: 'native', think: false } })
+  ]);
+  const params = { series: 'all', axis: 'quality', challengeScope: 'advanced' };
+  const all = await service.getGeneralistLeaderboard(params);
+  expect(all.reasoningMode).toBe('all');
+  expect(all.series).toHaveLength(4);
+  const series = Object.fromEntries(all.series.map(s => [s.reasoningMode, s]));
+  expect(series.on.groups.map(g => [g.model, g.rank])).toEqual([['on-a', 1], ['on-b', 2]]);
+  expect(series.on.groups[0].headline.attempts.attempts).toBe(2);
+  expect(series.off.groups).toMatchObject([{ model: 'off', rank: null }]);
+  expect(series.mixed.groups).toMatchObject([{ model: 'adaptive', rank: null }]);
+  expect(series.unknown.groups.map(g => g.model).sort()).toEqual(['legacy', 'native']);
+  for (const [mode, group] of Object.entries(series)) {
+    expect(group.qualityCohortFingerprint).toBe('common');
+    for (const item of group.groups) expect(item.headline.reasoningMode).toBe(mode);
+    const scoped = await service.getGeneralistLeaderboard({ ...params, reasoningMode: mode });
+    expect(scoped.reasoningMode).toBe(mode);
+    expect(scoped.series.map(s => s.groups.map(g => [g.model, g.rank]))).toEqual([
+      group.groups.map(g => [g.model, g.rank])
+    ]);
+  }
+});

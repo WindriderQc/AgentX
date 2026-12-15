@@ -253,6 +253,38 @@ is terminal. Other deterministic checks may defer to a judge, and executed
 code still receives secondary grades. Inspect both fully solved exercises
 and passed cases when comparing code.
 
+### Reading the comparison
+
+Use `series=all` on the generalist leaderboard and optionally filter by
+`reasoningMode` (`all`, `on`, `off`, `mixed` or `unknown`). Each mode gets
+a separate ranking within each protocol. The mode comes from the resolved
+request settings across levels. A reasoning trace alone cannot identify a
+mode. The model index shows the most recent scored entry per host and mode.
+
+The quality view compares an eligible entry against its series leader on
+the same prompt fingerprints. Both must have a known, consistent reasoning
+mode. The paired bootstrap resamples questions 2,000 times within category
+and level, keeping repeats together and recomputing both generalist scores.
+It requires at least 32 questions and at least 10 more questions than occupied
+category and level combinations. The displayed difference is the row score
+minus the reference score on a ten-point scale. Win and loss counts use
+per-question means before weighting.
+
+A 95% interval containing zero marks a statistical tie within the series.
+This describes uncertainty from question selection. It cannot establish
+equivalence, account for judge bias or estimate run-to-run variation.
+Intervals describe individual comparisons without a multiple-testing
+adjustment. A separate descriptive comparison is possible across complete
+single-entry series sharing the mode, judge names, tier and scorer family.
+These comparisons never confer ranks or ties across protocols.
+
+JSON diagnostics use scored responses with a JSON reference and a matching
+task contract. Each attempt counts once, including repetitions. Content
+checks the parsed answer against the reference or semantic validator. Raw
+format checks for a standalone document and any required key set or exact
+layout. A correct answer in a Markdown fence can therefore pass content and
+fail format. These measures do not change grades or completion eligibility.
+
 ## Completing a ranked model
 
 Each scored entry with prompt fingerprints shows its distinct general

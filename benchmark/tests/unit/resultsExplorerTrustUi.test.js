@@ -48,6 +48,30 @@ describe('Results Explorer trust surface', () => {
         expect(sharedLayout).not.toContain('class="demo-profile-home"');
     });
 
+    test('explains a content-only JSON pass in the results row and the inspector', () => {
+        const { renderTableRow } = loadExplorerHelpers();
+        const result = {
+            _id: 'fixture', model: 'test', response: 'wrapped',
+            quality_score: 4.5, json_diagnostics: { contentCorrect: true, formatCompliant: false, source: 'wrapped' }
+        };
+        const html = renderTableRow(result);
+        expect(html).toContain('JSON content · Correct');
+        expect(html).toContain('Raw JSON format · Fail');
+        expect(html).toContain('Markdown');
+        expect(html).toContain('4.5');
+        expect(inspector).toContain('window.renderAnswerChecks(r)');
+        expect(renderTableRow({ ...result, json_diagnostics: null })).not.toContain('JSON content');
+    });
+
+    test('shows recorded non-JSON components only when both exist, preserving zero scores', () => {
+        const { renderTableRow } = loadExplorerHelpers();
+        const result = { _id: 'fixture', model: 'test', semantic_score: 8, format_score: 0 };
+        const html = renderTableRow(result);
+        expect(html).toContain('Recorded content · 8.0/10');
+        expect(html).toContain('Recorded format · 0.0/10');
+        expect(renderTableRow({ ...result, format_score: null })).not.toContain('Recorded content');
+    });
+
     test('renders age and explicit legacy scoring independently', () => {
         const { renderEvidenceAge, formatRecordedAt } = loadExplorerHelpers();
         const html = renderEvidenceAge({

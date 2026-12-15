@@ -166,6 +166,11 @@ export function toGeneralistBoardEntry(entry, scoreAxis = 'composite') {
         qualityCohortFingerprint: entry.qualityCohortFingerprint || null,
         promptCoverage:  entry.promptCoverage || null,
         catalogProgress: entry.catalogProgress || null,
+        reasoningMode: entry.reasoningMode || 'unknown',
+        jsonDiagnostics: entry.jsonDiagnostics || null,
+        pairedComparison: entry.pairedComparison || null,
+        pairedScope: entry.pairedScope === true,
+        unresolvedPeers: entry.unresolvedPeers || 0,
         stalePrompts:    entry.stalePrompts || [],
         performance: perf,
         voice: entry.voice || null,
@@ -202,6 +207,10 @@ export function toBoardGroup(group, { scoreAxis = 'composite', hostNameMap = {} 
     const convert = (row) => {
         const entry = toGeneralistBoardEntry(row, scoreAxis);
         if (hostName) entry.hostName = hostName;
+        const ref = entry.pairedComparison?.reference;
+        if (ref) entry.pairedComparison = {
+            ...entry.pairedComparison, reference: { ...ref, hostName: hostNameMap[ref.host] }
+        };
         return entry;
     };
     const headline = convert(group.headline);

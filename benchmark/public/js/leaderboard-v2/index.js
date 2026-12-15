@@ -16,7 +16,7 @@ import { renderCombinedBoard }    from './combined-board.js';
 import { renderCategoryMap }       from './category-map.js';
 import { renderScoringSystem }     from './scoring-system.js';
 import { groupsFromResponse }      from './view-model.js';
-import { comparisonSeries }        from './comparison-series.js';
+import { comparisonSeries, REASONING_LABELS } from './comparison-series.js';
 import { wireCatalogCompletion } from './catalog-completion.js';
 import { renderTestedModels }      from './tested-models.js';
 import { esc }                     from './verdict.js';
@@ -100,6 +100,13 @@ function restoreShell(main, hosts = [], { series, selectedSeries, models, select
                 </div>
                 <small class="r-axis-help" id="rank-axis-help">Composite combines quality, speed and latency. Selecting it shows local models only.</small>
             </div>
+            <label class="r-fgroup cb-series-filter">
+                <span class="r-fgroup-label">Reasoning</span>
+                <select id="reasoning-mode" aria-describedby="reasoning-help">
+                    ${Object.entries(REASONING_LABELS).map(([key, label]) => `<option value="${key}"${key === _reasoningMode ? ' selected' : ''}>${label}</option>`).join('')}
+                </select>
+                <small class="r-axis-help" id="reasoning-help">Uses the request settings across all levels. Mixed means some prompts used reasoning and others did not.</small>
+            </label>
             ${models?.length ? `<label class="r-fgroup cb-series-filter">
                 <span class="r-fgroup-label">Series containing</span>
                 <select id="series-model">
@@ -180,6 +187,7 @@ let _currentAxis = 'composite';
 let _hostScope = 'all';
 let _selectedHost = null;
 let _challengeScope = 'all';
+let _reasoningMode = 'all';
 let _includeUnavailableModels = true;
 let _includeCloud = true;
 
@@ -262,6 +270,12 @@ function wireAxisChip(main, leaderboardMeta = {}, coverageRes = null) {
         });
     });
 
+    const reasoning = bar.querySelector('#reasoning-mode');
+    reasoning?.addEventListener('change', () => {
+        _reasoningMode = reasoning.value;
+        init();
+    });
+
     // Difficulty (challenge cohort)
     bar.querySelectorAll('[data-challenge-scope]').forEach(btn => {
         const scope = btn.dataset.challengeScope;
@@ -295,6 +309,7 @@ function wireAxisChip(main, leaderboardMeta = {}, coverageRes = null) {
             : _selectedHost
                 ? (bar.querySelector('.r-host-opt.is-active .r-host-opt-name')?.textContent?.trim() || 'one host')
                 : 'every configured host';
+        const reasoningLabel = REASONING_LABELS[leaderboardMeta.reasoningMode || _reasoningMode] || REASONING_LABELS.unknown;
         const diffLabel = _challengeScope === 'foundation'
             ? 'foundation prompts (L1–L3)'
             : _challengeScope === 'all'
@@ -310,9 +325,10 @@ function wireAxisChip(main, leaderboardMeta = {}, coverageRes = null) {
         const hardNote = _challengeScope === 'advanced' && _currentAxis !== 'deterministic' && hard?.ready !== true
             ? ` <span class="r-vs-dot">·</span> Hard L4–L5 judge evidence is provisional: ${hard ? `${hard.cells_meeting_target || 0}/${hard.total_cells || 14} cells meet the human calibration target` : 'human calibration coverage unknown'}`
             : '';
-        summaryEl.innerHTML = `<i class="fas fa-eye" aria-hidden="true"></i> <span class="r-vs-text">Showing <b>${axisLabel}</b> results across <b>${hostLabel}</b>, scored on <b>${diffLabel}</b>${cloudNote}${archiveNote}.${hardNote}</span>`;
+        summaryEl.innerHTML = `<i class="fas fa-eye" aria-hidden="true"></i> <span class="r-vs-text">Showing <b>${axisLabel}</b> results across <b>${hostLabel}</b>, scored on <b>${diffLabel}</b> · <b>${reasoningLabel}</b>${cloudNote}${archiveNote}.${hardNote}</span>`;
         const compactSummary = bar.querySelector('#filter-summary-value');
-        if (compactSummary) compactSummary.textContent = `${axisLabel} · ${diffLabel}`;
+        const shortMode = reasoningLabel === REASONING_LABELS.all ? 'All modes' : reasoningLabel;
+        if (compactSummary) compactSummary.textContent = `${axisLabel} · ${shortMode} · ${diffLabel}`;
     }
 }
 
@@ -332,7 +348,7 @@ async function init() {
     try {
         [dashboardRes, generalistRes, hostsRes, coverageRes] = await Promise.all([
             fetchDashboard(_includeUnavailableModels, _includeCloud),
-            fetchGeneralistLeaderboard(_currentAxis, _hostScope, _challengeScope, _includeUnavailableModels, _includeCloud),
+            fetchGeneralistLeaderboard(_currentAxis, _hostScope, _challengeScope, _includeUnavailableModels, _includeCloud, _reasoningMode),
             fetchHosts().catch(() => ({ hosts: [] })),
             fetchGroundTruthGaps().catch(() => null)
         ]);
@@ -406,7 +422,7 @@ export async function renderLeaderboardPage(main, { dashboardRes, generalistRes,
     // Charts compare entries only within one selected protocol.
     const showSeriesCharts = !series || visibleSeries.length === 1;
     const testedModels = main.querySelector('#tested-models');
-    if (testedModels && visibleSeries.length) renderTestedModels(testedModels, visibleSeries);
+    if (testedModels && visibleSeries?.length) renderTestedModels(testedModels, visibleSeries);
     else hideInactiveSurface(testedModels);
     // Headline rows in the server's own shape (podium and hero read those
     // fields), and their board entries (category map and the model board).
@@ -466,7 +482,8 @@ export async function renderLeaderboardPage(main, { dashboardRes, generalistRes,
     // --- Step 3: podium (comparable verdicts only; performance already on the rows) ---
     const podiumEl = main.querySelector('#podium');
     const categoryWeights = generalistRes?.data?.categoryWeights || null;
-    if (series && (!showSeriesCharts || !boardGroups.some(group => group.rank != null))) hideInactiveSurface(podiumEl);
+    if (series && (!showSeriesCharts || !boardGroups.some(group => group.rank != null)
+        || boardGroups.some(group => group.headline.unresolvedPeers))) hideInactiveSurface(podiumEl);
     else if (podiumEl) {
         try {
             renderPodium(podiumEl, rawHeadlines, { categoryWeights });

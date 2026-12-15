@@ -30,6 +30,7 @@ const BenchmarkResult = require('../../../models/BenchmarkResult');
 const { GENERALIST_AGGREGATION_OPTIONS } = require('./generalistScoreConstants');
 const { entryGroupId } = require('./leaderboardPerformance');
 const { buildPromptFingerprint } = require('../../../../shared/benchmarkTargetContract');
+const { jsonReference } = require('../scoring/jsonDiagnostics');
 
 const MISSING_PROMPTS_LISTED = 25;
 
@@ -41,7 +42,8 @@ async function loadCatalogPrompts() {
             id: String(prompt._id),
             name: prompt.name,
             category: prompt.category,
-            level: prompt.level
+            level: prompt.level,
+            ...(jsonReference(prompt) && { jsonReference: true })
         });
     }
     return catalog;
