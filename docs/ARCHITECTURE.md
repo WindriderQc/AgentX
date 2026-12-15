@@ -883,11 +883,18 @@ individual model decision; Core remains the owner of business data.
 Dated mail digests do not belong in notes. Core's mail journal
 (`MailJournalEntry`, `mailJournalService`) keeps one owner-only entry per thread
 or message: when it happened, who, a short summary and a reference to the
-private evidence. Recording the same thread again replaces its entry, and Mongo
-removes entries `MAIL_JOURNAL_RETENTION_DAYS` (default 365) after the mail's
-date. The mail assistant and owner Nestor reach it with the OpenClaw
-`mail_journal` tool through `/api/consumers/nestor/v1/mail-journal`; a lasting
-fact drawn from mail is still saved as one note. There is no household reader.
+private evidence. Recording the same thread and message replaces its entry
+unless `preserveExisting` is true. Retention starts at the mail's date
+(`MAIL_JOURNAL_RETENTION_DAYS`, default 365, zero disables expiry). Searches
+exclude expired digests immediately, even before Mongo removes them.
+
+The owner MCP tool `mail_journal` and OpenClaw's relay through
+`/api/consumers/nestor/v1/mail-journal` use the same Core service. To open
+a `mail_recall` link with `system: "mail_journal"`, pass its `id` as
+`entryId` with `action: "search"`. All filters apply together. A missing
+or expired digest returns an empty page. Continue a live search with the
+same filters and `pagination.nextOffset` as `offset` until it is null.
+Lasting facts from mail belong in notes. There is no household reader.
 
 Sensitive identifiers (NIQ, NAS, REEE, account numbers named as such, and card
 numbers that pass the Luhn check) never stay in a note or journal text when

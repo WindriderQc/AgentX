@@ -75,4 +75,70 @@ describe('mail journal with real Mongo', () => {
     expect((await journal.search({ threadId: 'same-thread', messageId: 'message-1' })).entries.map(row => row.messageId)).toEqual(['message-1']);
     expect((await journal.search({ threadId: 'same-thread', messageId: 'message-3' })).total).toBe(0);
   });
+
+  test('counts and pages exclude non-owner and expired rows even before Mongo removes them', async () => {
+    // Use a future clock so even a running TTL monitor will leave all five rows in place.
+    const cutoff = new Date('2099-10-01T00:00:00Z');
+    const rows = await MailJournalEntry.collection.insertMany([
+      { scope: 'owner', expiresAt: null }, { scope: 'owner', expiresAt: new Date(+cutoff + 1) },
+      { scope: 'owner', expiresAt: cutoff }, { scope: 'owner', expiresAt: new Date(+cutoff - 1) },
+      { scope: 'family', expiresAt: null }
+    ].map((fields, i) => ({ ...fields, key: 'key-' + i, threadId: 'thread-' + i, occurredAt: now, summary: 'Synthetic invoice' })));
+    const search = input => journal.search(input, { now: cutoff });
+    expect(await search({})).toMatchObject({ total: 2, pagination: { returned: 2, nextOffset: null } });
+    expect(await search({ query: 'invoice', limit: 1, offset: 1 })).toMatchObject({
+      total: 2, pagination: { returned: 1, nextOffset: null }
+    });
+    for (const i of [2, 3, 4]) {
+      expect(await search({ entryId: String(rows.insertedIds[i]) })).toMatchObject({ total: 0, entries: [] });
+    }
+    expect(await MailJournalEntry.countDocuments()).toBe(5);
+  });
+
+  test('a recall link opens just its own digest through the Nestor HTTP route and owner MCP', async () => {
+    const express = require('express');
+    const request = require('supertest');
+    const routes = require('../../routes/nestor-consumer-v1');
+    const { handleOwnerMcp } = require('../../src/services/mcpOwnerTools');
+    const { attach } = require('../../src/services/ownerContextLinks');
+    const app = express();
+    const path = '/api/consumers/nestor/v1';
+    const execute = jest.fn();
+    app.use(path, express.json(), routes({ runtimeServices: { inference: { execute } } }));
+    const post = args => request(app).post(path + '/mail-journal').send(args);
+    const mcp = args => handleOwnerMcp({ jsonrpc: '2.0', id: 1, method: 'tools/call',
+      params: { name: 'mail_journal', arguments: args } }).then(reply => reply.result);
+    const threadId = 'synthetic-shared';
+    const base = { action: 'record', threadId, occurredAt: new Date().toISOString(), subject: 'Synthetic shared subject' };
+    const first = await post({ ...base, messageId: 'm1', summary: 'First digest', sourceRef: 'fixture:m1' }).expect(200);
+    await post({ ...base, messageId: 'm2', summary: 'Second digest' }).expect(200);
+    const { results } = await attach([{ metadata: { source: 'owner-recall', provenance: { threadId, messageId: 'm1' } } }]);
+    const link = results[0].links.find(row => row.system === 'mail_journal' && row.relation === 'same_message');
+    expect(link.id).toBe(first.body.data.entry.id);
+    const args = { action: 'search', entryId: link.id };
+    const exact = await post(args).expect('Cache-Control', 'no-store').expect(200);
+    expect(exact.body.data).toMatchObject({ entries: [first.body.data.entry], total: 1 });
+    expect(await mcp(args)).toMatchObject({ isError: false, structuredContent:
+      { entries: [{ id: link.id, messageId: 'm1', summary: 'First digest', sourceRef: 'fixture:m1' }], total: 1 } });
+    for (const other of [{ messageId: 'm2' }, { threadId: 'another' }, { query: 'Second' }, { entryId: '0'.repeat(24) }]) {
+      expect((await post({ ...args, ...other }).expect(200)).body.data).toMatchObject({ entries: [], total: 0 });
+    }
+    const page = await mcp({ action: 'search', threadId, limit: 1 });
+    expect(page.structuredContent.pagination.nextOffset).toBe(1);
+    const continuation = { action: 'search', threadId, limit: 1, offset: page.structuredContent.pagination.nextOffset };
+    const next = await post(continuation).expect(200);
+    expect(next.body.data).toMatchObject({ entries: [{ id: link.id }], pagination: { offset: 1, nextOffset: null } });
+    expect(JSON.parse((await mcp(continuation)).content[0].text)).toEqual(next.body.data);
+    const invalid = [{ entryId: '' }, { entryId: null }, { entryId: 'z'.repeat(24) }, { entryId: { $ne: null } },
+      { offset: false }, { offset: -1 }, { offset: 0.5 }, { offset: Number.MAX_SAFE_INTEGER + 1 }, { id: link.id },
+      { preserveExisting: true }, { summary: 'x' }, { scope: 'family' }, { operation: 'record' }];
+    for (const extra of invalid) {
+      expect((await post({ action: 'search', ...extra }).expect(400)).body.code).toBe('MAIL_JOURNAL_INVALID');
+    }
+    for (const extra of [{ entryId: link.id }, { offset: 0 }]) {
+      await post({ ...base, messageId: 'm1', summary: 'Invalid replacement', ...extra }).expect(400);
+    }
+    expect((await post(args).expect(200)).body.data.entries).toEqual([first.body.data.entry]);
+    expect(execute).not.toHaveBeenCalled();
+  });
 });
