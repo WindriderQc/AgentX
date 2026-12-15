@@ -474,7 +474,12 @@ While recognition uses the peer, the Core instance checks the primary
 `/health` in the background every 15 seconds, even when the room is silent.
 Activity shares the same probe. Two consecutive successful checks with
 recognition available stop the timer and restore the primary for new requests.
-A transcription already on the peer finishes there. Extension clients check
+A transcription already on the peer finishes there. A GPU-only primary may
+report recognition unavailable until its next successful decode. After two
+consecutive checks confirming that GPU backoff expired and no retry is running,
+Core lets one incoming utterance try the primary. Other requests stay on the
+peer until the normal two availability checks succeed. Health checks never
+load a model or initiate transcription. Extension clients check
 for recovery only on demand. `GET /api/voix/upstream` reports
 `stt.active`, `stt.primaryHealthy`, `stt.checkedAt`
 and `stt.recoveryProbes` when configured. A peer reply carries

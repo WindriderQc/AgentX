@@ -166,6 +166,60 @@ test('only two consecutive spaced decoder checks restore future requests without
   assert.deepEqual(calls, [primary + controls, primary + controls, ...Array(10).fill(peer + controls), primary + controls]);
 });
 
+test('a GPU-only primary can recover on one real utterance after backoff without warmup', async () => {
+  let now = 1000, finish, ready = false;
+  const calls = [], probes = [];
+  const recognition = { available: false, degraded: true, cpu_fallback_enabled: false, retrying: false, retry_after_seconds: 30 };
+  const upstream = selector({ now: () => now, fetchImpl: async url => {
+    probes.push(url);
+    return Response.json({ recognition: ready ? { available: true } : recognition });
+  } });
+  const send = () => upstream.send(transcript, async url => {
+    calls.push(url);
+    if (url.startsWith(peer) || ready) return success();
+    if (calls.length === 1) return unavailable();
+    return new Promise(resolve => { finish = resolve; });
+  }, post);
+  const check = async () => {
+    now += 15000;
+    await upstream.status();
+    await tick();
+    return (await upstream.status()).stt;
+  };
+  assert.equal((await send()).upstream, 'stt-fallback');
+  await check();
+  recognition.retry_after_seconds = 0;
+  await check();
+  assert.equal((await send()).upstream, 'stt-fallback');
+  recognition.retrying = true;
+  await check();
+  recognition.retrying = false;
+  await check();
+  assert.equal((await send()).upstream, 'stt-fallback');
+  assert.equal((await check()).primaryHealthy, false);
+  assert.deepEqual(probes, Array(5).fill(primary + '/health'));
+  assert.deepEqual(calls, [primary + transcript, peer + transcript, peer + transcript, peer + transcript]);
+  const failedTrial = send();
+  await tick();
+  assert.equal(calls.at(-1), primary + transcript);
+  finish(unavailable());
+  assert.equal((await failedTrial).upstream, 'stt-fallback');
+  await check();
+  assert.equal((await send()).upstream, 'stt-fallback');
+  assert.equal(calls.at(-1), peer + transcript);
+  await check();
+  const trial = send();
+  await tick();
+  assert.equal(calls.at(-1), primary + transcript);
+  assert.equal((await send()).upstream, 'stt-fallback');
+  ready = true;
+  finish(success());
+  assert.equal((await trial).upstream, 'primary');
+  assert.equal((await check()).active, 'stt-fallback');
+  assert.equal((await check()).active, 'primary');
+  assert.equal((await send()).upstream, 'primary');
+});
+
 test('the instance restores the primary in silence while the original peer request stays on that peer', async t => {
   t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
   for (const [key, value] of Object.entries({ VOIX_BASE_URL: primary, VOIX_STT_FALLBACK_URL: peer, VOIX_FALLBACK_URL: '' })) {

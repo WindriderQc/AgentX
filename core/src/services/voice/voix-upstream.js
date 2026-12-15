@@ -25,7 +25,7 @@ function createSelector({
   probeTimeoutMs = PROBE_TIMEOUT_MS
 } = {}) {
   let probe = { base: '', healthy: null, checkedAt: 0, recoveryProbes: 0 };
-  let inflight = null, recoveryTimer = null;
+  let inflight = null, recoveryTimer = null, trialInFlight = false;
 
   const bases = () => {
     const primary = cleanBase(primaryUrl());
@@ -56,19 +56,26 @@ function createSelector({
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), probeTimeoutMs);
     if (autoRecover) timer.unref?.();
-    let healthy = false;
+    let healthy = false, retryEligible = false;
     try {
       const response = await fetchImpl(`${base}/health`, { signal: controller.signal });
       healthy = response.ok;
       if (recognitionOnly && healthy) {
         // The primary can be reachable while its decoder is unavailable.
         const health = await response.json();
-        healthy = (health?.recognition?.available ?? (health?.status === 'ok')) === true;
+        const recognition = health?.recognition;
+        healthy = (recognition?.available ?? (health?.status === 'ok')) === true;
+        // A GPU-only decoder keeps available=false until a real decode succeeds.
+        // Expired backoff permits a trial, never a declaration of health.
+        retryEligible = recognition?.available === false && recognition.degraded === true
+          && recognition.cpu_fallback_enabled === false && recognition.retrying === false
+          && recognition.retry_after_seconds === 0;
       } else response.body?.cancel?.().catch?.(() => {});
     } catch { healthy = false; } finally { clearTimeout(timer); }
     if (recognitionOnly && initial !== probe) return probe.healthy;
     const recoveryProbes = recognitionOnly && healthy ? initial.recoveryProbes + 1 : 0;
-    probe = { base, healthy: recognitionOnly ? recoveryProbes >= 2 : healthy, checkedAt: now(), recoveryProbes };
+    const trialProbes = retryEligible && !trialInFlight ? (initial.trialProbes || 0) + 1 : 0;
+    probe = { base, healthy: recognitionOnly ? recoveryProbes >= 2 : healthy, checkedAt: now(), recoveryProbes, trialProbes };
     scheduleRecovery();
     return probe.healthy;
   }
@@ -115,8 +122,17 @@ function createSelector({
   // answers are the caller's to handle. canRetry() lets a caller veto the
   // retry, e.g. when its browser already disconnected.
   async function send(pathname, attempt, { canRetry = () => true } = {}) {
-    const first = await urlFor(pathname);
-    const backup = bases().fallback;
+    let first = await urlFor(pathname);
+    const { primary, fallback: backup } = bases();
+    const trial = recognitionOnly && first.upstream === 'fallback' && primary && primary === probe.base
+      && probe.trialProbes >= 2 && !trialInFlight;
+    if (trial) {
+      // Only this caller's utterance can try the decoder. Concurrent requests
+      // stay on the peer until two normal health observations restore routing.
+      trialInFlight = true;
+      probe.trialProbes = 0;
+      first = { url: primary + pathname, upstream: 'primary' };
+    }
     const retryable = first.upstream === 'primary' && Boolean(backup);
     let response;
     try {
@@ -130,6 +146,8 @@ function createSelector({
       if (!retryable || !canRetry(error) || (recognitionOnly && error?.name === 'AbortError')) throw error;
       markPrimaryDown();
       return { response: await attempt(`${backup}${pathname}`), upstream: 'fallback' };
+    } finally {
+      if (trial) trialInFlight = false;
     }
     if (retryable && RETRY_STATUSES.has(response.status) && canRetry(null)) {
       response.body?.cancel?.().catch?.(() => {});
