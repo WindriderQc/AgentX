@@ -368,7 +368,7 @@ function createVisuals({ env = process.env, fetchImpl = (...args) => globalThis.
     router.get('/family/visuals/generated', (req, res) => sendGenerated(req, res, { family: true }));
   }
 
-  return { sources, present, reviewedFamilyPicturesEnabled, publicWebHint, register, sendFile, sendGenerated, bytesFor };
+  return { sources, present, reviewedFamilyPicturesEnabled, publicWebHint, hasReviewedFamilyPicture: label => Boolean(reviewedPictures().get(pictureName(label))), register, sendFile, sendGenerated, bytesFor };
 }
 
 module.exports = { createVisuals, searchTerms, parseRoots, publicAddress, IMAGE_TYPES, SOURCE_LABELS, householdImageMount };

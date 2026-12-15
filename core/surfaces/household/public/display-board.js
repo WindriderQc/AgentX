@@ -112,9 +112,15 @@
 
   // A picture Core found; the model never supplied its address. Web images load
   // directly over https without a referrer, household files through Core.
+  function isFramePhoto(block) {
+    return block.source === 'photos' && (block.key?.startsWith('family-picture:') || block.image?.url?.startsWith('/api/photos/frame/'));
+  }
   function pictureUrl(block, space) {
     const url = block.status === 'found' && block.image?.url;
     if (!url) return '';
+    if (isFramePhoto(block)) {
+      return space === 'family' && /^\/api\/photos\/frame\/lookup\/[A-Za-z0-9_-]{43}\/image$/.test(url) ? url : '';
+    }
     if (block.source === 'family-task') {
       const frame = /^\/api\/photos\/frame\/[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\/image$/i;
       return space === 'family' && frame.test(url) ? url : '';
@@ -129,13 +135,15 @@
     if (block.source === 'local' && root.ConversationImages) return root.ConversationImages.create(block, { space, language });
     const image = block.image;
     const taskPhoto = block.source === 'family-task' || block.source === 'family-plant';
+    const framePhoto = isFramePhoto(block);
+    const missing = language === 'en' ? 'This photo is no longer available.' : 'Cette photo n’est plus disponible.';
     const href = pictureUrl(block, space);
     if (taskPhoto && !href) return node('p', 'display-block-note', block.body);
-    if (!href) return node('p', 'display-block-note', 'No image found for “' + block.body + '”.');
+    if (!href) return node('p', 'display-block-note', framePhoto ? missing : 'No image found for “' + block.body + '”.');
     const figure = node('figure', 'display-block-figure');
     const img = node('img');
     img.src = href; img.alt = block.title || block.body; img.loading = 'lazy'; img.decoding = 'async'; img.referrerPolicy = 'no-referrer';
-    img.addEventListener('error', () => figure.replaceChildren(node('p', 'display-block-note', taskPhoto && language !== 'en'
+    img.addEventListener('error', () => figure.replaceChildren(node('p', 'display-block-note', framePhoto ? missing : taskPhoto && language !== 'en'
       ? (block.source === 'family-plant' ? 'L’image de cette plante est indisponible.' : 'La photo de cette tâche est indisponible.') : 'This image is no longer available.')), { once: true });
     const caption = node('figcaption', 'display-block-caption');
     caption.append(node('span', '', image.sourceLabel || block.source || ''));

@@ -23,7 +23,9 @@ async function recentBlocks({ conversations, session }) {
 async function recentShown({ conversations, session, operations = [] }) {
   const available = new Set(operations.filter(ready).map(op => op.id));
   return (await recentBlocks({ conversations, session })).filter(block => block.source === 'local'
-    ? Boolean(block.operation?.id && available.has(block.operation.id)) : block.status === 'found' && block.image?.url).slice(0, LIMITS.listed);
+    ? Boolean(block.operation?.id && available.has(block.operation.id))
+    // A temporary frame receipt grants display on its issuing browser only.
+    : block.status === 'found' && block.image?.url && !String(block.image.url).startsWith('/api/photos/frame/lookup/')).slice(0, LIMITS.listed);
 }
 
 function contextText(shown) {

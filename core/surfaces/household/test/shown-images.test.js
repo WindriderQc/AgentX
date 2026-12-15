@@ -53,6 +53,13 @@ test('pictures on screen are numbered newest first, without missing ones', async
   assert.equal(contextText([]), '');
 });
 
+test('device-bound frame previews are never offered as drawing references', async () => {
+  const receipt = picture('Private', '/api/photos/frame/lookup/' + 'a'.repeat(43) + '/image', 'photos');
+  const conversations = { listTurns: async () => [{ display: [receipt] }, ...turns] };
+  const shown = await recentShown({ conversations, session: family, operations: [ready] });
+  assert.deepEqual(shown.map(block => block.title), ['Renard roux', 'Dragon', 'Cabane']);
+});
+
 test('a change edits the named picture, fitted, in its own shape', async () => {
   const { calls, events, reads, complete } = fixture();
   const display = [change(1)];

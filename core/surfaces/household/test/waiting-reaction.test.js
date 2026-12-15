@@ -213,6 +213,12 @@ test('turns outside an ordinary Family voice reply never ask for a reaction', as
   await streamedTurn(typed.h, 'Raconte-moi une histoire de dragon.', { channel: 'text' });
   assert.deepEqual(typed.live(), [], 'a typed turn');
 
+  const privatePhoto = await family({ [ENV]: 'on' });
+  await streamedTurn(privatePhoto.h, 'Montre-moi nos photos de triangle.');
+  await streamedTurn(privatePhoto.h, 'Please show me a picture of the beach in our photos.');
+  assert.deepEqual(privatePhoto.live(), [], 'private photo turns never send the subject to the reaction classifier');
+  assert.deepEqual(privatePhoto.h.sent, []);
+
   const flagged = await family({ [ENV]: 'on' });
   const events = await streamedTurn(flagged.h, 'Je suis triste, raconte-moi une histoire.');
   assert.deepEqual(flagged.live(), [], 'a turn the Family safety check flags');
