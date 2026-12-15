@@ -290,7 +290,7 @@ function exhausted(overrides = {}) {
   });
 }
 
-test('a proven empty budget exhaustion costs zero on quality without creating a grade or erasing a completion gap', async () => {
+test('a proven empty budget exhaustion costs zero on quality and closes the gap without creating a grade', async () => {
   const prompt = await BenchmarkPrompt.create({ name: 'other', category: 'math', level: 1,
     prompt: 'What is 3 + 2?', expected_answer: '5' });
   const missing = { prompt_name: prompt.name, prompt_fingerprint: buildPromptFingerprint(prompt.toObject()) };
@@ -306,7 +306,7 @@ test('a proven empty budget exhaustion costs zero on quality without creating a 
     expect(entry.headline).toMatchObject({
       budgetFailures: 1, totalTests: 2, weightedSum: 40, promptCoverage: { covered: 2 },
       executionBudget: { output: 2048, context: 8192 },
-      catalogProgress: { covered: 1, total: 2, missing: 1 }, attempts: { attempts: 2, evaluated: 1 },
+      catalogProgress: { covered: 2, graded: 1, budgetOnly: 1, total: 2, missing: 0, canComplete: false }, attempts: { attempts: 2, evaluated: 1 },
       performance: { rows: 1 }, scorerVersions: { '2.21.0': 1 }
     });
     expect(entry.rank).toBe(2);
@@ -316,8 +316,31 @@ test('a proven empty budget exhaustion costs zero on quality without creating a 
   }
   const { series } = await service.getGeneralistLeaderboard({ axis: 'composite', includeCloud: false, series: 'all' });
   expect(series.flatMap(s => s.groups).find(g => g.model === 'model-a').headline)
-    .toMatchObject({ totalTests: 1, budgetFailures: 0, weightedSum: 80 });
+    .toMatchObject({
+      totalTests: 1, budgetFailures: 0, weightedSum: 80,
+      catalogProgress: { covered: 2, graded: 1, budgetOnly: 1, missing: 0 }
+    });
   expect(await BenchmarkResult.countDocuments({ excluded_from_leaderboard: true, quality_score: null })).toBe(2);
+});
+
+test('repeated budget failures count once, and a stored grade wins for the same prompt', async () => {
+  const mode = { execution_settings: exhausted().execution_settings };
+  const second = (await BenchmarkPrompt.create({ name: 'second', category: 'math', level: 3,
+    prompt: 'A different exercise.' })).toObject();
+  const fields = { prompt_name: second.name, prompt_level: second.level, prompt_fingerprint: buildPromptFingerprint(second) };
+  await BenchmarkResult.collection.insertMany([
+    row(mode), exhausted(), exhausted(fields), exhausted(fields),
+    row({ ...fields, ...mode, model: 'other' }), row({ ...fields, ...mode, host: 'other' }),
+    row({ ...fields, execution_settings: { think: false }, quality_cohort_fingerprint: 'direct' })
+  ]);
+  const load = async () => {
+    const { series } = await service.getGeneralistLeaderboard({ axis: 'quality', series: 'all' });
+    return series.flatMap(s => s.groups).find(g => g.model === 'model-a' && g.host === HOST &&
+        g.headline.qualityCohortFingerprint === 'common').headline.catalogProgress;
+  };
+  expect(await load()).toMatchObject({ covered: 2, graded: 1, budgetOnly: 1, total: 2, missing: 0 });
+  await BenchmarkResult.collection.insertOne(row({ ...fields, ...mode, quality_score: 0 }));
+  expect(await load()).toMatchObject({ covered: 2, graded: 2, budgetOnly: 0, total: 2, missing: 0 });
 });
 
 test('the penalty cannot admit diagnostics, infrastructure errors, other exclusions or incomplete cap evidence', async () => {
@@ -332,10 +355,15 @@ test('the penalty cannot admit diagnostics, infrastructure errors, other exclusi
       { response_tokens: 100 }, { thinking_only_response: false }, { visible_response_budget: false }]
       .map(change => ({ truncation: { ...truncation, ...change } }))
   ];
-  await BenchmarkResult.collection.insertMany([row(), ...exclusions.map(exhausted)]);
+  const other = (await BenchmarkPrompt.create({ name: 'other', category: 'math', level: 1,
+    prompt: 'A different exercise.' })).toObject();
+  await BenchmarkResult.collection.insertMany([row(), ...exclusions.map(change => exhausted({
+    prompt_name: other.name, prompt_fingerprint: buildPromptFingerprint(other), ...change
+  }))]);
   const result = await service.getGeneralistLeaderboard({ axis: 'quality', series: 'all' });
   expect(result.series.flatMap(s => s.groups).find(g => g.comparable).headline)
-    .toMatchObject({ weightedSum: 80, totalTests: 1, budgetFailures: 0 });
+    .toMatchObject({ weightedSum: 80, totalTests: 1, budgetFailures: 0,
+      catalogProgress: { covered: 1, graded: 1, budgetOnly: 0, total: 2, missing: 1 } });
 });
 
 test('a charged thinking failure keeps an adaptive protocol mixed across level filters', async () => {

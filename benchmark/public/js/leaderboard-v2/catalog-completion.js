@@ -9,12 +9,12 @@ function validCounts(progress) {
         && progress.missing === progress.total - progress.covered;
 }
 
-export function catalogProgressHtml(entry, { compact = false } = {}) {
+export function catalogProgressHtml(entry, { compact = false, focused = false } = {}) {
     const progress = entry.catalogProgress;
     if (!validCounts(progress)) return '';
     const { covered, total, missing, canComplete } = progress;
     const { model, host, qualityCohortFingerprint: cohort } = entry;
-    const label = 'Distinct general prompts with valid scores in this series, across all levels';
+    const label = focused ? 'Distinct questions covered in this selection' : 'Distinct questions with a grade or confirmed budget failure in this series, across all levels';
     const unit = missing === 1 ? 'prompt' : 'prompts';
     const full = `Complete ${missing} missing ${unit}`;
     const mode = { on: 'reasoning on', off: 'reasoning off' }[entry.reasoningMode];
@@ -45,8 +45,8 @@ export function checkedPlan(response, source) {
 }
 
 function confirmationHtml(plan) {
-    return `<p><strong>${plan.covered}/${plan.total}</strong> general prompts have valid scores across all levels in this series.</p>
-        <p>This starts a live batch using the model and judge hosts. Only the ${plan.missing} missing ${plan.missing === 1 ? 'prompt' : 'prompts'} will run, once each. Valid answers will be reused.</p>`;
+    return `<p><strong>${plan.covered}/${plan.total}</strong> general prompts are covered across all levels in this series.</p>
+        <p>This starts a live batch using the model and judge hosts. Only the ${plan.missing} missing ${plan.missing === 1 ? 'prompt' : 'prompts'} will run, once each. Graded answers and confirmed budget failures will be retained.</p>`;
 }
 
 function planDialog(source, mode) {

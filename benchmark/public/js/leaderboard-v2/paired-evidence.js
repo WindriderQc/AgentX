@@ -44,7 +44,7 @@ export function evidenceHtml(entry, { compact = false, generalist = true } = {})
     const items = [];
     if (entry.budgetFailures > 0) {
         items.push(`<span><strong>${esc(entry.budgetFailures)} × 0</strong> · Output limit reached without a final answer.
-            <small>Counts toward quality. Coverage and speed use graded answers only.</small></span>`);
+            <small>Counts toward quality and catalog completion. Speed uses graded answers only.</small></span>`);
     }
     if (json?.total > 0) {
         const note = 'Scored attempts with JSON references in this view, including repeats. Content can be correct inside Markdown. Raw format requires standalone JSON and the requested layout or keys when specified.';

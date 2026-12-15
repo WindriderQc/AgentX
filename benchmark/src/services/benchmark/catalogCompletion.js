@@ -5,7 +5,7 @@ const BenchmarkResult = require('../../../models/BenchmarkResult');
 const { fingerprint } = require('../../../../shared/workerContract');
 const { buildPromptFingerprint, normalizeBatchTargets } = require('../../../../shared/benchmarkTargetContract');
 const { loadCatalogPrompts } = require('./promptComparison');
-const { loadCoverageSets, qualityCoverageMatch } = require('./catalogProgress');
+const { loadCoverageSets, qualityCoverageMatch, catalogProgress } = require('./catalogProgress');
 const { cohortFingerprintForBatch } = require('./qualityCohort');
 
 function refuse(message, statusCode = 409) {
@@ -86,20 +86,22 @@ async function planCompletion(input, confirmed = false) {
     if (!target) refuse('This series has no compatible local batch with the current grading protocol.');
     const catalog = await loadCatalogPrompts();
     const sets = await loadCoverageSets([cohort], catalog);
-    const done = sets.get(cohort)?.get(model + '@@' + host);
-    if (!done?.size) refuse('No current scored questions in this series. Start a new benchmark.');
+    const evidence = sets.get(cohort)?.get(model + '@@' + host);
+    if (!evidence?.graded.size) refuse('No current scored questions in this series. Start a new benchmark.');
+    const done = evidence.covered;
     const remaining = [...catalog].filter(([key]) => !done.has(key))
         .sort((a, b) => a[1].level - b[1].level || a[0].localeCompare(b[0]));
     if (!remaining.length) refuse('This model already covers the current catalog in this series.');
     await assertNoPending(input, remaining.map(([key]) => key));
-    const covered = done.size, total = catalog.size, missing = remaining.length;
+    const progress = catalogProgress(catalog, evidence);
+    const { missing } = progress;
     const sourceId = String(source._id);
     const token = fingerprint({ model, host, cohort, sourceId,
         catalog: [...catalog].map(([key, p]) => [key, p.id]).sort(), done: [...done].sort() });
     if (confirmed && token !== input.token) refuse('Coverage or the catalog changed. Review the updated remainder.');
     const selection = { model, host, cohort, token };
     return {
-        preview: { ...selection, covered, total, missing, targets: [{ model, host, missing }], testCount: missing },
+        preview: { ...selection, ...progress, targets: [{ model, host, missing }], testCount: missing },
         selection,
         source,
         body: {
