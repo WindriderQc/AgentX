@@ -101,10 +101,16 @@
   const starters = globalThis.AgentXImageStarters?.mount({
     getContext: () => ({ locked: locked() || !config?.configured, referenceCount: referenceCount(),
       profiles: workshop?.profiles || [], hasPrompt: !!$('image-prompt').value.trim() }),
-    apply: prompt => {
+    apply: (prompt, policy) => {
+      if (policy && !textPolicy?.applyStarter(policy)) {
+        $('image-starter-status').textContent = 'The text controls are unavailable. Your brief is unchanged.';
+        return;
+      }
       draftExpert = null;
       ++draftEpoch; $('image-prompt').value = prompt; $('image-draft-source').hidden = true;
-      $('image-status').textContent = 'Template prepared. Replace the bracketed passages and check the references before creating.';
+      $('image-status').textContent = policy
+        ? 'Two passes selected. Check your exact text and choose a wide format for the invitation.'
+        : 'Template prepared. Replace the bracketed passages and check the references before creating.';
       controls();
       $('image-prompt').focus();
     }

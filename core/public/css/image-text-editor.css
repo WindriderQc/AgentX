@@ -71,3 +71,18 @@
   .text-editor-actions > .quiet-button { flex: 1 1 100%; text-align: center; }
   .text-editor-grid { grid-template-columns: 1fr; }
 }
+.image-text-editor .text-editor-review {
+  border: 1px solid var(--studio-border, #434538);
+  border-radius: 10px;
+  padding: 12px;
+  margin-block: 14px;
+  font-size: 14px;
+  line-height: 1.5;
+  background: #191a14;
+}
+.text-editor-review ul, #image-text-warnings { padding-left: 18px; }
+#image-text-next { color: var(--studio-accent, #a8e6d3); }
+#image-text-warnings { color: #ffe4a5; font-size: 13px; line-height: 1.55; }
+.text-editor-review .text-editor-checkbox { align-items: flex-start; margin: 8px 0; }
+.text-editor-review input[type=checkbox] { margin-top: 3px; }
+.text-editor-review .quiet-button { white-space: normal; }

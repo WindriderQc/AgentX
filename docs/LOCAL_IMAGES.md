@@ -68,13 +68,30 @@ pre-fix action replays its saved operation rather than rendering again. Planning
 keeps its separate 32,000-unit envelope; every new render remains within 8,000
 UTF-16 units including all added instructions.
 
-Two passes render blank label areas, then offer **Deuxième passe :
-préparer les textes prévus** on the archived result. This opens verified Canvas
-layers with exact labels prefilled at provisional positions. Placement hints
-remain visible while the user clicks to position each label before PNG, SVG or
-JSON export. The second pass is browser typography and invokes no image model.
-Hermes receives no rendered image and cannot verify these placements. Manual
-one- or two-pass preparation remains available when Hermes is unavailable.
+**Invitation · Été à Québec** prepares a French scene with an open horizontal
+band across the middle third. Select 16:9 for a wide card. Applying this
+starter selects two passes and preserves any existing labels, including
+hidden drafts, and exact-text constraints. With no such text, it offers
+“Été à Québec — 14 h 30” as an editable title. Check the wording and
+time before creation. Only the visual description and scene rules go to
+the renderer.
+
+On a two-pass result, expand **Exact, editable text** and inspect the raw
+image for stray writing and available space. **Reject this background** sets
+aside the planned placement for this selection without deleting the archive
+or requesting another render. To proceed, choose **Background ready · place
+exact text**. The editor verifies the original and opens the exact labels,
+including protected text, as provisional layers. The sample invitation title
+starts centered. Review placement and spelling before download.
+
+The preview warns about possible clipping, contrast below 4.5:1 on solid
+label backgrounds and signs of fallback fonts. Review transparent labels,
+accented glyphs and line breaks visually. A font substitution check cannot
+verify every glyph. Enter sets explicit line breaks shared by PNG, SVG and
+the JSON project. Proofreading checks reset on edits and remain local to
+the editor. Exports stay available with warnings. The browser handles
+typography without inference. Hermes receives no rendered image. Manual
+one- and two-pass preparation work when Hermes is unavailable.
 
 The closed `textPolicy` snapshot contains version 1, enabled, strategy and labels
 with id, text and placement. It allows 20 labels, 300 Unicode characters per

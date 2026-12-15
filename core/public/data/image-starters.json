@@ -29,6 +29,19 @@
       "tips": ["Put the exact text in quotation marks and keep it short.", "Choose a portrait format in the Requested format field. Check every letter in the produced image."]
     },
     {
+      "id": "french-invitation",
+      "title": "Invitation · Été à Québec",
+      "description": "A wide summer invitation with an open band across the middle. Add a French title as a separate editable layer.",
+      "prompt": "Illustration estivale à la gouache de Québec au bord du fleuve. En haut, un ciel doré, les toits du Vieux-Québec et les silhouettes des clochers. Au premier plan, des branches et des fleurs sauvages dans les coins inférieurs. Au milieu, laisser une large bande horizontale de brume claire unie et dégagée sur toute la largeur, haute d’un tiers de l’image.",
+      "referenceCount": 0,
+      "preferredFamily": "klein",
+      "textPolicy": {
+        "version": 1, "enabled": true, "strategy": "two-pass",
+        "labels": [{ "id": "starter-invitation-title", "text": "Été à Québec — 14 h 30", "placement": "Au centre de la bande de brume claire" }]
+      },
+      "tips": ["Choose 16:9 for a wide invitation. Keep the middle third clear.", "Check your date and time under Text in the image. The sample title appears only if you have no exact text.", "After creation, check the empty band before placing the title in the editor."]
+    },
+    {
       "id": "precise-edit",
       "title": "Targeted edit",
       "description": "A precisely described change to a chosen image.",
