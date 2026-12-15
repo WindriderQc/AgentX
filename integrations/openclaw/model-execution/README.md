@@ -10,8 +10,10 @@ restricts the auth scopes and agent profiles exposed to AgentX. Set
 `maxRequestCostNanodollars` for paid model calls; its default is zero. Never put
 provider credentials or instance configuration in this directory.
 
-Both execution routes require native gateway authentication. The gateway stays
-private. AgentX's existing gateway URL/token identify the service. The native
+All three routes under `/api/agentx/execution` require native gateway
+authentication. Use `GET /models` for the catalogue, `POST /model` for a
+generation and `GET /model-terminal?ref=...` to read terminal evidence.
+Keep the gateway private. AgentX's existing gateway URL/token identify the service. The native
 agent Responses endpoint retains its existing agent mode and continuity path.
 
 Run `npm test` here. The installed-SDK tests use the actual registry, payload

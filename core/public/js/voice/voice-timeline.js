@@ -2,7 +2,7 @@
    person's speech was decided. Browser timing, not an acoustic measurement. */
 (function (root) {
   'use strict';
-  const MARKS = Object.freeze(['sttDone', 'requestSent', 'firstDelta', 'holdingPhrase', 'firstAudio',
+  const MARKS = Object.freeze(['sttDone', 'requestSent', 'firstDelta', 'holdingPhrase', 'holdingEnd', 'firstAudio',
     'firstFrameScheduled', 'firstSignalScheduled', 'firstClause', 'ttsRequested', 'ttsReady', 'firstAudioBytes', 'firstSignalOutput', 'clipRequested', 'clipStarted', 'clipEnded']);
   const OUTCOMES = Object.freeze(['completed', 'user_paused', 'interrupted', 'playback_error']);
   const STOP_REASONS = Object.freeze(['user_pause', 'barge_in', 'spoken_stop', 'button_stop', 'suspended', 'session_ended', 'request_error', 'synthesis_error', 'playback_error', 'clip_error', 'device_disconnected']);
@@ -10,8 +10,20 @@
   const duration = ms => Number.isFinite(ms) && ms >= 0 && ms <= MAX_OFFSET_MS;
   function captureEvidence(input) {
     const evidence = {}, wake = input.wake, boundary = input.boundary;
-    if (['silence', 'soft_tail_limit'].includes(boundary?.reason) && duration(boundary.sinceFullLevelMs)) {
+    if (['silence', 'soft_tail_limit', 'transient_tail_limit'].includes(boundary?.reason) && duration(boundary.sinceFullLevelMs)) {
       evidence.boundary = { reason: boundary.reason, sinceFullLevelMs: Math.round(boundary.sinceFullLevelMs) };
+      if (boundary.reason === 'transient_tail_limit' && duration(boundary.sinceSustainedMs)) {
+        evidence.boundary.sinceSustainedMs = Math.round(boundary.sinceSustainedMs);
+      }
+    }
+    const written = input.transcriptTiming;
+    if (duration(written?.onsetToEndpointMs)) {
+      const { onsetToEndpointMs, onsetToDraftMs, onsetToFinalMs } = written;
+      evidence.transcriptTiming = { onsetToEndpointMs: Math.round(onsetToEndpointMs) };
+      if (duration(onsetToDraftMs) && onsetToDraftMs <= onsetToEndpointMs)
+        evidence.transcriptTiming.onsetToDraftMs = Math.round(onsetToDraftMs);
+      if (duration(onsetToFinalMs) && onsetToFinalMs >= onsetToEndpointMs)
+        evidence.transcriptTiming.onsetToFinalMs = Math.round(onsetToFinalMs);
     }
     if (['separate', 'joined'].includes(wake?.mode)) {
       evidence.wake = { mode: wake.mode };
@@ -25,8 +37,20 @@
     return evidence;
   }
   const clipId = value => typeof value === 'string' && /^[a-z0-9-]{1,64}$/.test(value);
-  function playbackEvidence(input = {}) {
-    return { ...([...OUTCOMES, 'failed'].includes(input.playbackOutcome) && { playbackOutcome: input.playbackOutcome }),
+  const MAX_SEGMENTS = 4096;
+  const previousReply = new WeakMap();
+  function playbackCounts(input) {
+    if (!input || typeof input !== 'object' || Array.isArray(input)) return;
+    const { replySegments, repeatedReplySegments, noticeSegments } = input;
+    if (![replySegments, repeatedReplySegments, noticeSegments].every(n => Number.isInteger(n) && n >= 0 && n <= MAX_SEGMENTS)) return;
+    if ((!replySegments && !noticeSegments) || repeatedReplySegments > Math.max(0, replySegments - 1)) return;
+    return { replySegments, repeatedReplySegments, noticeSegments };
+  }
+  function playbackEvidence(input = {}, marks = input) {
+    const counts = playbackCounts(input.playbackCounts);
+    const consistent = counts && Boolean(counts.replySegments) === duration(marks.firstSignalScheduled);
+    return { ...(consistent && { playbackCounts: counts }),
+      ...([...OUTCOMES, 'failed'].includes(input.playbackOutcome) && { playbackOutcome: input.playbackOutcome }),
       ...(STOP_REASONS.includes(input.stopReason) && { stopReason: input.stopReason }),
       ...(Number.isInteger(input.repairFragments) && input.repairFragments >= 1 && input.repairFragments <= 4 && { repairFragments: input.repairFragments }),
       ...(Array.isArray(input.repairRecognitionIds) && input.repairRecognitionIds.length <= 4 && { repairRecognitionIds: input.repairRecognitionIds.filter(id => typeof id === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id)) }),
@@ -126,6 +150,15 @@
       if (MEASURES.includes(name) && typeof value === 'number' && Number.isFinite(value) && value >= 0) this.measures[name] = Math.round(value);
     }
     // Absolute times stay on this page. The turn stores offsets on the same browser clock.
+    bindTranscript(onsetAt, draftAt) {
+      if (!Number.isFinite(onsetAt) || !duration(this.origin - onsetAt)) return;
+      this.transcriptTiming = { onsetToEndpointMs: this.origin - onsetAt };
+      if (Number.isFinite(draftAt)) this.transcriptTiming.onsetToDraftMs = draftAt - onsetAt;
+    }
+    transcriptWritten() {
+      const timing = this.transcriptTiming;
+      if (timing) timing.onsetToFinalMs ??= timing.onsetToEndpointMs + (this.now() - this.origin);
+    }
     bindWake({ mode, onsetAt, recognizedAt, ackSignalAt }) {
       this.wake = { mode };
       if (Number.isFinite(onsetAt)) {
@@ -142,17 +175,44 @@
       if (this.speech) return;
       this.speech = equipmentReceipt({ ttsProvider: meta?.provider, ttsVoice: meta?.voice, ttsLanguage: meta?.language });
     }
+    // Called once per segment with nonzero PCM. Only the first reply signal
+    // triggers an early write. The terminal snapshot carries the final counts.
+    recordSegmentSignal(text, notice, estimate) {
+      if (this.playbackOutcome) return false;
+      const counts = this.playbackCounts ??= { replySegments: 0, repeatedReplySegments: 0, noticeSegments: 0 };
+      if (notice) {
+        previousReply.delete(this);
+        counts.noticeSegments = Math.min(MAX_SEGMENTS, counts.noticeSegments + 1);
+        return false;
+      }
+      if (counts.replySegments >= MAX_SEGMENTS) return false;
+      counts.replySegments++;
+      // Keep one significant segment only in page memory, outside the receipt.
+      const segment = text.trim().replace(/\s+/g, ' ');
+      if (previousReply.get(this) === segment) counts.repeatedReplySegments++;
+      if (segment.split(' ').filter(word => /[\p{L}\p{N}]/u.test(word)).length >= 5) previousReply.set(this, segment);
+      else previousReply.delete(this);
+      if (counts.replySegments !== 1) return false;
+      this.mark('firstSignalScheduled');
+      if (Number.isFinite(estimate?.aheadMs)) {
+        this.mark('firstSignalOutput', estimate.aheadMs);
+        this.measure('outputLatencyMs', estimate.outputLatencyMs);
+        this.measure('playbackQueueMs', estimate.queueMs);
+      }
+      return true;
+    }
     planClip(id) { if (this.playbackOutcome) return; if (clipId(id) && !this.clipId) { this.clipId = id; this.mark('clipRequested'); } }
     completeClip() { if (this.clipId && !this.clipOutcome) { this.mark('clipEnded'); this.clipOutcome = 'completed'; } }
     finish(outcome, reason) {
       if (!OUTCOMES.includes(outcome) || this.playbackOutcome) return;
+      previousReply.delete(this);
       this.playbackOutcome = outcome; if (STOP_REASONS.includes(reason)) this.stopReason = reason;
       if (this.clipId && !this.clipOutcome) { this.clipOutcome = outcome; if (this.marks.clipStarted !== undefined) this.mark('clipEnded'); }
     }
     values(interrupted = false) { return { ...this.marks, ...this.measures, interrupted: interrupted === true,
       ...(this.sttModel && { sttModel: this.sttModel }), ...this.speech,
       ...(this.recognition && { recognition: { ...this.recognition } }),
-      ...captureEvidence(this), ...playbackEvidence(this) }; }
+      ...captureEvidence(this), ...playbackEvidence(this, this.marks) }; }
     // Serialize changed snapshots: late completion/interruption must not be
     // lost after first scheduling, and an earlier response cannot overwrite it.
     async report(send, interrupted = () => false, ended = Promise.resolve()) {

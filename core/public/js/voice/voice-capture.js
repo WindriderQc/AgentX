@@ -22,6 +22,23 @@
       .toLowerCase().replace(/[\p{P}\p{S}]/gu, ' ').replace(/\s+/g, ' ').trim();
   }
 
+  const STANDBY_PHRASES = Object.freeze(['Dors Nestor', 'Bonne nuit Nestor', 'Bye-bye Nestor', 'Ciao Nestor', 'Au revoir Nestor']);
+  // STT may join words, drop the silent s, spell « ciao » phonetically or write the
+  // name as it does after « Hey » (see addressedText). The farewell may follow the
+  // name, and a short opener or a closing « merci » may surround it. Match the whole
+  // utterance: a longer sentence that only contains a farewell stays a request.
+  const STANDBY_NAME = 'nest(?:or|er|ore|a|o|ar)s?';
+  const STANDBY_FAREWELL = '(?:dors?|bonne ?nuit|bye(?: ?bye)?|ciao|tchao|au ?revoir)';
+  const STANDBY_OPENER = '(?:ok|okay|bon|allez|merci)';
+  const STANDBY_CALL = '(?:eille|heille|hey|hei|he|eh|ey|oh|ah|yo)';
+  const standbyControl = new RegExp('^(?:'
+    + `(?:${STANDBY_OPENER} )?${STANDBY_FAREWELL} ?${STANDBY_NAME}`
+    + `|(?:(?:${STANDBY_OPENER}|${STANDBY_CALL}) )?${STANDBY_NAME} ${STANDBY_FAREWELL}`
+    + ')(?: merci)?$');
+  function isStandbyControl(text) {
+    return standbyControl.test(controlWords(text));
+  }
+
   function addressedText(text) {
     const value = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
     // Local STT can hear « Eille Nestor » as « Hey, Nesta » or similar variants.
@@ -40,7 +57,7 @@
     take() { const wake = this.pending; this.pending = null; return wake; }
     static standalone(text) { return addressedText(text) === ''; }
     accept(text, followup = this.active()) {
-      if (/^(?:dors nestor|bonne nuit nestor)$/.test(controlWords(text))) {
+      if (isStandbyControl(text)) {
         this.arm(); return { text: '', activated: false, standby: true };
       }
       const remainder = addressedText(text);
@@ -55,6 +72,7 @@
       this.frames = []; this.preRoll = []; this.preSamples = 0;
       this.voiceSamples = 0; this.silenceSamples = 0; this.belowOnsetSamples = 0; this.total = 0;
       this.onsetGap = 0;
+      this.sinceSustained = 0; this.resumeSamples = 0;
       this.speaking = false;
       this.level = 0; this.backgroundLevel = null;
       this.earlyId = null; this.earlyTaken = false; this.events = [];
@@ -98,6 +116,16 @@
         throw Object.assign(new Error('This utterance is longer than the accepted size. Pause between ideas, then turn the microphone back on. No partial message was sent.'), { code: 'VOICE_CAPTURE_LIMIT' });
       }
       this.frames.push(samples); this.total += samples.length; this.heard += samples.length;
+      // Once there is a clear pause, a single loud frame (dishes, keys)
+      // must not restart a whole silence window. Keep every frame for STT
+      // and invalidate old snapshots immediately, even on an isolated sound.
+      if (this.progressive) {
+        if (this.silenceSamples >= this.rate * .06) this.resumeSamples = 0;
+        if (voiced) this.resumeSamples += samples.length;
+        const resumed = this.resumeSamples >= this.rate * Math.min(this.minimumVoiceMs, 80) / 1000;
+        this.sinceSustained = voiced && (this.sinceSustained < this.rate * .16 || resumed)
+          ? 0 : this.sinceSustained + samples.length;
+      }
       this.silenceSamples = voiced ? 0 : this.silenceSamples + samples.length;
       this.belowOnsetSamples = energy >= this.threshold ? 0 : this.belowOnsetSamples + samples.length;
       if (voiced) this.lastSpeechSample = this.total;
@@ -115,7 +143,10 @@
       // Pulsing room noise can look like soft syllables indefinitely. Allow
       // one extra silence window after the last full-level speech.
       const silenceLimit = this.rate * this.endSilenceMs / 1000;
-      if (this.silenceSamples < silenceLimit && this.belowOnsetSamples < 2 * silenceLimit) {
+      // A word starting just before the deadline can still qualify. Never cut
+      // while a candidate is sounding or during its short consonant gaps.
+      const transientLimit = this.progressive && this.sinceSustained >= silenceLimit && this.silenceSamples >= this.rate * .12;
+      if (!transientLimit && this.silenceSamples < silenceLimit && this.belowOnsetSamples < 2 * silenceLimit) {
         const pause = this.earlySilenceMs && !voiced && this.earlySilenceMs < this.endSilenceMs
           && this.silenceSamples >= this.rate * this.earlySilenceMs / 1000;
         // Whole-clip speculation is bounded to short turns. Long turns keep the
@@ -133,7 +164,8 @@
       const result = join(), completedSilenceMs = this.silenceSamples / this.rate * 1000;
       // The pause that started recognition ran to the end of the turn: that text is the turn's.
       const completedEarlyId = this.offeredSpeechSample === this.lastSpeechSample ? this.earlyId : null, pending = this.events, sequence = this.earlySeq;
-      const boundary = { reason: this.silenceSamples >= silenceLimit ? 'silence' : 'soft_tail_limit',
+      const reason = this.silenceSamples >= silenceLimit ? 'silence' : transientLimit ? 'transient_tail_limit' : 'soft_tail_limit';
+      const boundary = { reason, ...(reason === 'transient_tail_limit' && { sinceSustainedMs: this.sinceSustained / this.rate * 1000 }),
         sinceFullLevelMs: this.belowOnsetSamples / this.rate * 1000 };
       this.reset();
       this.completedBoundary = boundary;
@@ -202,7 +234,7 @@
     return /^(?:sous(?:titrage|titres?)(?:st501|(?:societe)?radiocanada))+$/.test(value);
   }
 
-  const api = { WakeWindow, addressedText, controlWords, isStopControl, isSubtitleArtifact, Endpoint, SilenceGate, SpeculativeRecognition, TURN_END_SILENCE_MS, INTERRUPTION_END_SILENCE_MS,
+  const api = { STANDBY_PHRASES, WakeWindow, addressedText, controlWords, isStopControl, isStandbyControl, isSubtitleArtifact, Endpoint, SilenceGate, SpeculativeRecognition, TURN_END_SILENCE_MS, INTERRUPTION_END_SILENCE_MS,
     MINIMUM_VOICE_MS, EARLY_RECOGNITION_SILENCE_MS, RECOGNITION_WARM_INTERVAL_MS, MAX_CAPTURE_BYTES };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.AgentXVoiceCapture = api;

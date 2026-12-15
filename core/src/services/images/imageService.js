@@ -111,7 +111,7 @@ function validate(body, config) {
     ...((protectedItems || policy) && { visualPrompt }),
     ...(protectedItems && { constraints: protectedItems }), ...(policy && { textPolicy: policy }) };
   // Omitted seed remains omitted in the identity: a replay returns the original random seed.
-  const requestHash = hash(JSON.stringify({ ...request, seed: body.seed ?? null, profile: id, references: originals.map(hash),
+  const requestHash = hash(JSON.stringify({ ...request, prompt: textPolicy.identityPrompt(visualPrompt, protectedItems, policy), seed: body.seed ?? null, profile: id, references: originals.map(hash),
     ...(parent && { parent: { ...parent, transform: TRANSFORM } }), ...(recipe && { recipe }), ...(expert && { expert }), ...(referenceSelection && { referenceSelection }) }));
   return { profile: { ...profile, id }, request, requestHash, originals, parent, recipe, expert, referenceSelection };
 }

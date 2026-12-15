@@ -75,6 +75,16 @@ test('own phrases are short, new, never built-in and never name Nestor', () => {
   ]) assert.ok(validate(list).error, reason);
 });
 
+test('custom screen phrases cannot intercept a complete sleep control', () => {
+  const aliases = ['dornestor', 'dorsnestor', 'dor', 'dors', 'bonne nuit', 'bye bye', 'byebyenestor', 'ciao', 'tchao'].map(phrase => ({ phrase, action: 'close' }));
+  for (const control of ['Dornestor', 'DorsNestor.', 'Dor, Nestor', 'Dors Nestor', 'Bonne nuit, Nestor.',
+    'Bye-bye, Nestor', 'ByeByeNestor', 'Ciao Nestor', 'Tchao Nestor']) {
+    assert.equal(parse(control, aliases), null, control);
+  }
+  for (const phrase of ['dornestor', 'byebyenestor', 'ciaonestor']) assert.ok(validate([{ phrase, action: 'close' }]).error, phrase);
+  assert.equal(parse('dors', aliases).action, 'close');
+});
+
 test('the name or a wake phrase marks the command as addressed', () => {
   assert.deepEqual(parse('agrandis'), { action: 'expand', addressed: false });
   assert.deepEqual(parse('Nestor, agrandis'), { action: 'expand', addressed: true });
@@ -111,8 +121,8 @@ test('the page loads screen commands before the conversation, and only Nestor mo
   assert.match(page, /const screenWords = family \? null : window\.NestorScreenCommandsEditor\?\.mount\(/);
   assert.match(page, /const screenCommand = family \? null : window\.NestorScreenCommands\?\.handler\(board, \{ phrases: \(\) => screenWords\?\.phrases\(\) \|\| \[\] \}\)/);
   assert.match(page, /afterReply: openFamilyForge/);
-  assert.match(page, /localControl: \(text, options\) => quickAgents\?\.localControl\(text\) \|\| \(framed && window\.IllustratedFrame\?\.localControl\(text, options\)\)\s+\|\| idlePhotos\?\.localControl\(text, options\) \|\| screenCommand\?\.\(text, options\) \|\| null/,
-    'spoken handoffs precede the frame keep, idle photos and the personal screen handler');
+  assert.match(page, /localControl: \(text, options\) => quickAgents\?\.localControl\(text\) \|\| \(framed && window\.IllustratedFrame\?\.localControl\(text, options\)\)\s+\|\| idlePhotos\?\.localControl\(text, options\) \|\| screenCommand\?\.\(text, options\) \|\| voiceHelp\?\.localControl\(text, options\) \|\| null/,
+    'spoken handoffs precede the frame keep, idle photos, personal screen commands and the voice guide');
   assert.match(page, /if \(!drafts\.hasFiles\(\) && \(\(framed && window\.IllustratedFrame\?\.localControl\(typed\.value, \{ followup: true \}\)\) \|\| screenCommand\?\.\(typed\.value\)\)\)/,
     'typed keep and screen commands share the files filter; files mean a request');
 });

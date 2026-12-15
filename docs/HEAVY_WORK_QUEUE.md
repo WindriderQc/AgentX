@@ -19,11 +19,11 @@ node integrations/operations/heavy-work-queue.cjs reserve --core <core-origin> -
 node integrations/operations/heavy-work-queue.cjs run --core <core-origin> --actor operator --id <request-id> --revision <current-revision>
 ```
 
-`run` explicitly launches the saved request. Some kinds start without a person
-at the slot: an image already accepted by Core's image service, and a Profiler,
-embedding reindex, topology or local transcription request whose reservation the owner marked
-`autoStart: true` (see below). No
-queued command is executed. Existing approval requirements still apply. Smaller
+`run` explicitly launches the saved request. Native image, plant and photo
+observers can also dispatch their accepted work. Other eligible executors
+require `autoStart: true` for automatic launch. See
+[Automatic start and Run now](#automatic-start-and-run-now). No queued
+command is executed. Existing approval requirements still apply. Smaller
 priority numbers appear first; the owner chooses the slot and launch. Benchmark
 uses `<core-origin>/benchmark` unless `--benchmark` names a verified service origin.
 
@@ -154,6 +154,10 @@ Supported executors:
   serializes gallery projection, Immich indexing and routed image analysis.
   Lost outcomes retain their original fences; upstream queues and runtime
   admission must release before completion. See [phone processing](PHOTO_PROCESSING.md).
+- **Pipeline report** campaigns use `other` with `{mode: "pipeline-report", pipelineId}`.
+  Core schedules the campaign from the task's report controls, checks its
+  budget and starts the worker in the admitted window. Core owns settlement
+  and the release receipt. See [private report authority](CODING_AUTONOMY.md#private-report-authority).
 - **Diagnostic/other** requests may be planned without an executor or may use
   `{mode: "operator", receiptRef: "<out-of-Git receipt reference>"}` for custom
   coding checks. The explicit operator protocol below starts no command.
@@ -172,18 +176,18 @@ remain an independent dimension. Reads never grant permission or probe activity.
 
 `requested → reserved → dispatching → running → completed/failed/cancelled`.
 Ambiguous effects become `uncertain`. Intent is immutable. Submission keys replay
-the same identity; changed content under a used key refuses. Edits need the
-current revision. One Mongo CAS serializes all planned host/device windows using
-Core's physical-resource aliases; unmapped endpoints remain independent.
+the same identity. Changed content under a used key refuses. Direct edits
+require the current revision. A Mongo compare-and-swap serializes placement
+and reservations. Retries retain the revision supplied by the caller.
 
 The dispatch mark is durable before the effect. Concurrent sessions cannot both
 begin a request. Early/expired manual/API starts refuse. `startBefore` bounds the durable dispatch time, not every subsequent inference. A dispatch recorded within its start window may continue only until its reservation end; it does not admit a late or replacement dispatch. Running/uncertain work
 stays fenced after the estimated end. Topology changes require reconciliation.
 The Core observer reads existing executor receipts every 15 seconds. It also
 dispatches images explicitly accepted by the image service, once, within their
-15-minute start window, and Profiler and embedding reindex requests reserved
-with `autoStart: true` once their slot opens. It never starts Benchmark/operator requests, repeats
-an uncertain dispatch or releases native authority. A completed result
+15-minute start window, and eligible reservations with `autoStart: true` once
+their slot opens. It never repeats an uncertain dispatch or releases native
+authority. A completed result
 does not settle the request while overlapping native workloads or inference
 admissions remain held, including quarantined or uncertain outcomes.
 
@@ -202,14 +206,19 @@ related work is dispatching, running or uncertain. An estimated end does not
 promise a reservable slot before that work records its native release. Once
 released, the original waiting request can be placed with its current revision.
 
-Placement treats a machine as one resource: work reserved on any of
-its endpoints, or on the same physical device, pushes the slot after it. It
-honours the request's `notBefore`/`startBefore`; when nothing fits it answers
-`HEAVY_QUEUE_NO_SLOT` with the earliest possible start and books nothing. The
-booking itself still goes through `reserve`'s overlap check. The same
-placement (`shared/heavyWorkPlacement.js`) plans the Profiler's lane campaign.
-Automations → Calendrier's slot dialog offers the three choices and shows the
-slot before saving.
+Placement groups endpoints on a machine and checks physical resource aliases
+for `at`, `asap` and `tonight`. A topology window may contain its authorized
+requests. Adjacent slots can meet at their boundary. A concurrent change to
+the same request requires a fresh read and a new decision. Automatic
+placement can recompute a free slot if another request moved.
+
+The Profiler uses `shared/heavyWorkPlacement.js` and Core's aliases to plan
+lane campaigns. Read `GET /benchmark/api/profiler/evidence/lanes/campaign/plan`
+and review the targets and window. Send `planFingerprint` from that response
+with the same inputs to `POST /benchmark/api/profiler/evidence/lanes/campaign`.
+On 409 `LANE_CAMPAIGN_PLAN_CHANGED`, review the updated plan. An unavailable
+queue cannot confirm a campaign. Check the calendar before retrying an
+interrupted submission.
 
 Above the paginated queue, **En cours maintenant** separates current activity
 from scheduled work. A queue execution is confirmed only when it matches a
@@ -273,25 +282,26 @@ they never launch or release it. Fit completion and queue settlement require
 native restoration/release. See [pinned context fit](PROFILER_CONTEXT.md#pinned-context-fit-after-ollama-drift)
 for its bounded evidence and native cancellation/recovery.
 
-Reserving a Profiler, embedding reindex or topology request
-(`POST /:id/reserve`) accepts `autoStart: true`. It is the owner's consent for that slot only and is refused
-for every other kind; changing the slot replaces it. When the slot opens, the
-Core observer launches the request through the same path as `run`: executor
-host check, durable dispatch mark, window assertion, then the Profiler start or
-the RAG build with the queue request identity. A refusal before the mark (host busy, executor changed)
-retries on the next sweep while the window stays open. A launch whose answer is
-lost becomes `uncertain`, is never retried, and waits for the owner; the
-observer finds a build RAG did receive by that identity. `POST /:id/run` with
-`expectedRevision` is the same launch for a reserved Profiler, embedding
-reindex or topology request inside its slot; Automations → Calendar shows it as **Run now** and
-labels each reservation with who starts it.
+`POST /:id/reserve` accepts `autoStart: true` for requests with a supported
+executor for Profiler (except `pinned-fit`), embedding reindex, topology,
+transcription, `pipeline-report` or Benchmark `coverage`. The flag grants
+consent for that reservation. Replacing the slot replaces the flag. Ordinary
+Benchmark batches and operator jobs do not qualify.
+
+When the slot opens, the observer uses the same launch path as `POST /:id/run`
+with the current `expectedRevision`. A refusal before dispatch can be retried
+during the window. If a launch response is lost, reconcile the original
+identity with the executor before taking further action. Automations →
+Calendar shows **Run now** on supported reservations.
 
 The Profiler's **Measure lanes tonight** (and a lane card's **Measure tonight**)
 records one request per lane and plans the slots itself: one lane at a time per
 machine (two endpoints on one machine still share its memory bandwidth),
 machines in parallel, after work already reserved there. A lane whose slot
-would end after the window is recorded without a slot. The owner chooses the
-automatic start in the preview; Core still refuses any overlapping slot.
+would end after the window is recorded without a slot. When the campaign is
+submitted, the Profiler reads targets and plans slots again. The preview does
+not freeze either. If approval covers only the previewed set, leave automatic
+start off and verify the saved requests before launching them.
 
 Use `reconcile --id …` on demand. Cancel unstarted requests with `cancel --id …
 --revision …`. Cancel running work in its native executor, then reconcile.

@@ -3,7 +3,7 @@
 How the decomposed judge grades one response, and why each rule exists. The
 question bank is `src/services/decomposedJudgeQuestions.js`; the aggregation is
 `src/services/decomposedJudge.js`; per-category weights and the primary
-dimension are `src/services/scoring/scoringConfigs.js`. Scorer version 2.23.0.
+dimension are `src/services/scoring/scoringConfigs.js`. See the [scorer version and compatibility rules](../src/services/scoring/scorerVersion.js).
 
 ## One question per call
 
@@ -167,7 +167,11 @@ tiebreaker never resolves a disagreement.
 - The generalist leaderboard attaches `graderQualification` to every row. A
   comparable verdict orders models judged on the same terms; it is
   **authoritative** only when every judge behind the row is qualified for the
-  row's scorer version. Otherwise the rank is shown as provisional, carries no
+  row's scorer version and independent of the candidate. A contributing judge
+  identified as the same model (`self_judged`) or sharing a model family by
+  name (`judge_same_family`) makes the verdict provisional. Family detection
+  is a name heuristic and cannot establish shared weights across aliases.
+  A provisional rank carries no
   medal, and `verdict.authorityReasons` / `graderCauses` say why. Scores stay
   visible either way. The deterministic axis does not depend on a judge.
 - `GET /api/benchmark/results/:id` returns a `qualification_card` that answers
@@ -196,3 +200,73 @@ Disconnecting the calibration caller aborts its shared judge signal. The owner
 hands uncertain admission to durable recovery and drains its heartbeat rather
 than releasing the admission without proof. This handoff is not evidence that
 the native generation has stopped or that recovery has completed.
+
+## Comparing a fixed set of questions
+
+Difficulty runs from 1 to 5. Each response earns a quality score from 0 to 10.
+
+**Quick ranking** (`ranking-v2`) is the initial choice on a new browser.
+It fixes 64 questions across eight categories and all five levels. Selection
+favors agreement with pairwise order in broad historical evaluations. The
+short run estimates order, and its scores can differ from full scores.
+The usual coverage and calibration rules still apply.
+
+**Full ranking** starts a fresh run of every general prompt across all five
+levels. It uses full depth without a suite ID or an explicit list of IDs.
+To reuse existing answers, choose completion on the leaderboard instead.
+The launcher preserves previous selections, including custom test depth.
+Light depth samples a prompt per category and selected level.
+
+**Nestor qualification v1** (`nestor-v1`) isolates ten French-language tasks
+on evidence, scheduling, intent, permission and data handling. These tasks
+use synthetic inputs and measure stated decisions. Use the dedicated tool
+qualification harness to verify real calls. Results remain available in
+batch history. General sampling and leaderboard scores exclude these tasks.
+
+Read `data.prompt_suites` from `GET /api/benchmark/prompts`. General prompts
+are in `data.prompts` and qualification prompts in `data.qualification_prompts`.
+For an available suite, send its `id` as `prompt_suite`, its exact `levels` and
+ordered `prompt_ids` to preflight and batch launch. Omit `depth_config`.
+Select a current suite when reopening a template saved with the retired
+`core-v1` or `ranking-v1`. Explicit selections must also stay within one scope.
+
+A missing, duplicated or changed member makes the suite unavailable. The
+server validates the selection again after library synchronization. Local
+document IDs stay outside the digest. Publish a new suite ID and digest
+when revising the contract. Keep the question's text or reference aligned
+with its checks so earlier results remain distinguishable.
+
+Fixed selection controls only the questions. Compare the scorer, judge and
+generation settings independently. On the strict tasks a conclusive mismatch
+is terminal. Other deterministic checks may defer to a judge, and executed
+code still receives secondary grades. Inspect both fully solved exercises
+and passed cases when comparing code.
+
+## Completing a ranked model
+
+Each scored entry with prompt fingerprints shows its distinct general
+questions with a valid quality score against the current catalog. This
+count spans all levels, even in a filtered view. It belongs to one model,
+one host and one quality cohort. Duplicate answers count once. Failed,
+excluded, obsolete and ungraded results provide no coverage. Coverage and
+grader qualification are independent. The peer comparison still reports
+the prompts in common with other models.
+
+Use **Complete** on a partial row to review the number of missing prompts
+before starting a live batch. A current local campaign with a reproducible
+roster, judge and execution settings is required. Benchmark rechecks all
+candidate contracts but executes only the selected model and host. It
+generates one answer per missing prompt. The ranking presets and completion
+disable early stopping for low scores. A question awaiting grading blocks
+completion until the answer has been graded. After scoring, refresh the
+leaderboard to see cumulative coverage. Use **Full ranking** for a fresh run.
+
+The read-only `GET /api/benchmark/completion` preview takes `model`, `host`
+and `cohort`. To confirm, send only `completion` containing these fields and
+the returned `token` to `POST /api/benchmark/batch`. Benchmark derives the IDs
+from the current catalog and repeats the check after synchronization.
+A changed preview requires a new review. A 64-question sample of a
+165-question catalog yields one batch of 101 when all 64 have valid scores.
+The 100-ID limit still applies to caller-supplied lists. The original
+preflight, single active batch rule, workload admission and host claims
+also apply to completion.

@@ -338,7 +338,7 @@ describe('chatService', () => {
                 pinnedModels: [{
                     model: 'ax/gemma4:31b-it-qat',
                     keepAlive: -1,
-                    contextSize: 49152,
+                    contextSize: 49152, draftNumPredict: 3,
                     autoRestore: true
                 }]
             });
@@ -352,7 +352,7 @@ describe('chatService', () => {
 
             expect(buildOllamaPayload).toHaveBeenCalledWith(expect.objectContaining({
                 model: 'ax/gemma4:31b-it-qat',
-                options: expect.objectContaining({ num_ctx: 49152, keep_alive: -1 })
+                options: expect.objectContaining({ num_ctx: 49152, keep_alive: -1, draft_num_predict: 3 })
             }));
             expect(result.numCtx).toBe(49152);
             expect(result.stats.meta.numCtx).toBe(49152);

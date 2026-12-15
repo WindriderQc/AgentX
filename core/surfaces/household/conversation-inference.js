@@ -4,6 +4,7 @@ const spoken = require('./spoken-consultation');
 const { readReplyFrames, replyLimitError } = require('./persona-catalog');
 const { sumUsage } = require('../../src/services/conversations/turnAccounting');
 const { fingerprint, isFamily } = require('../../src/services/conversations/relayContext');
+const { surfaceDialogue } = require('../../src/services/routing/conversationIntent');
 
 // Router task of a spoken turn on Core inference; typed turns keep the pack's task.
 function voiceTask(env = process.env) {
@@ -35,7 +36,9 @@ function relayOptions(request, env, body, taskRequiresPrimary, usePrincipal = fa
     familyHandoffOnly: request.session.packId === 'kidx_nestor' && request.session.scopeId === 'family',
     previousFamilyRelay: request.previousFamilyRelay,
     relayGreeting: env[request.speechLanguage === 'en' ? 'HOUSEHOLD_RELAY_GREETING_EN' : 'HOUSEHOLD_RELAY_GREETING_FR'],
-    taskRoute: !usePrincipal && !request.relayOccupation, requireOccupied: true, relayTools: request.guardianTools,
+    taskRoute: !usePrincipal && !request.relayOccupation && !request.model,
+    requireOccupied: Boolean(usePrincipal || request.pack.childSafe || request.relayOccupation),
+    relayTools: request.pack.childSafe || request.relayOccupation ? request.guardianTools : null,
     allowUnavailable: !request.relayOccupation && request.pack.childSafe, requiresFamilyPrimary: taskRequiresPrimary,
     ...(env.HOUSEHOLD_PRIMARY_RELEASE_GRACE_ENABLED === 'true' && !request.relayOccupation && request.streaming === true && request.channel === 'voice'
       && request.session.packId === 'kidx_nestor' && request.session.scopeId === 'family' && request.pack.childSafe && {
@@ -43,10 +46,14 @@ function relayOptions(request, env, body, taskRequiresPrimary, usePrincipal = fa
         windowMs: Number(env.HOUSEHOLD_PRIMARY_RELEASE_GRACE_MS) || 1500 },
       onPrimaryWait: () => request.onWaiting?.({ reason: 'primary_active' })
     }),
-    ...(request.relayOccupation && { observeOccupation: request.relayOccupation }),
+    ...(request.relayOccupation && { observeOccupation: request.relayOccupation, occupationAuthority: request.backend,
+      origin: request.relayOrigin, followUpTurnId: request.turnId }),
     ...(familyInstructions && { familyInstructions }),
     ...(usePrincipal && { relayHostKey: env.HOUSEHOLD_SPOKEN_RELAY_HOST }),
-    relayRequest: { ...body, messages: usePrincipal ? body.messages.slice(1) : [...(request.history || []), { role: 'user', content: request.text }] }
+    // Only the spoken principal chooses between speaking and consulting.
+    // Its guardian answers the dialogue in ordinary text.
+    relayRequest: usePrincipal ? { ...body, format: undefined, messages: body.messages.slice(1) }
+      : { ...body, messages: [...(request.history || []), { role: 'user', content: request.text }] }
   };
 }
 
@@ -56,6 +63,9 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
   // conversations keep their pack's task: they need its structured replies.
   const taskType = request.channel === 'voice' && !session.llmx ? voiceTask(env) : pack.taskType;
   let thinker = null, frontUsage = null, pendingRelay = null;
+  // A previous reply may still be preparing its next turn's prompt (family-prompt-prime.js).
+  const prime = require('./family-prompt-prime'), primed = prime.applies(request, env);
+  await prime.settled();
   if (request.spoken) {
     const decision = await spoken.decide(request, inference, consumerContract, env, spoken.pinned, async (body, dialogueHistory) => {
       if (env.HOUSEHOLD_CONVERSATION_RELAY_ENABLED !== 'true' || !inference.conversation) return null;
@@ -97,11 +107,14 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
   const dialogueHistory = isFamily(session) && !session.llmx && prepared.length > 1
     ? { start: withReference ? 2 : 1, count: prepared.length - 1 } : undefined;
   let conversation = [{ role: 'system', content: instructions }, ...conversationMessages];
+  const turnStart = conversation.slice(0, -1);
+  let primeBase = null; // the first request of this reply, replayed as the next turn's beginning
   let result, streamed = '', toolCalls = [], toolsOffered = Boolean(toolset || localTimer), rounds = 0;
   let relay = null, relaySource = null, emittedModelChars = 0, relayContinuation = null, relayEndReason = null;
   const fragment = () => ({ ...relaySource, completed: false,
     fragment: { observation: 'reply_parser_input', modelChars: emittedModelChars, playback: 'unverified' } });
-  let emittedText = false;
+  let emittedText = false, continuityConsidered = false;
+  let drawingSpeech;
   const emit = delta => {
     if (delta) emittedText = true;
     onDelta?.(delta);
@@ -143,15 +156,19 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
       };
       if (localToolOffer) options.localToolOffer = localToolOffer;
       if (containsTimerResult) options.sourcePolicy = 'local-only';
-      const eligible = !thinker && env.HOUSEHOLD_CONVERSATION_RELAY_ENABLED === 'true' && !session.ephemeral && !session.llmx && !request.openTarget
-        && !rounds && !receipts.length && (pack.childSafe && session.packId === 'kidx_nestor' || request.relayOccupation);
+      if (primed && !rounds && !thinker) primeBase ??= { body, localToolOffer };
+      const eligible = !continuityConsidered && !thinker && !rounds && !receipts.length
+        && (backend === 'agentx' || request.relayOccupation) && surfaceDialogue(request, env);
+      continuityConsidered = true;
       if (request.relayOccupation && request.attachments?.length) return require('../../src/services/routing/conversationContinuityContext')
         .statusResult(body, 'Le relais sans outils ne peut pas analyser ces pièces jointes. La demande native d’origine est conservée.', 'relay_attachments_unavailable');
       if (eligible && inference.conversation) {
         const continued = await inference.conversation({ ...body, ...(request.relayOccupation ? { model: 'agentx-primary' } : {}) }, {
           ...options, ...relayOptions(request, env, body, taskRequiresPrimary)
         });
-        if (continued) {
+        if (continued !== null) {
+          if (typeof continued?.ok !== 'boolean') throw Object.assign(new Error('Conversation outcome unverified'),
+            { code: 'RUNTIME_INFERENCE_COMPLETION_FAILED' });
           if (localToolOffer) toolset = localToolOffer.granted ? combined : baseTools;
           return continued;
         }
@@ -184,7 +201,7 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
     if (result?.metadata?.conversationContinuity?.state === 'status_only') toolsOffered = false;
     // A model whose runtime refuses tools answers the turn without them.
     if (!thinker && toolsOffered && !result?.ok && /does not support tools/i.test(JSON.stringify(result?.body?.error || ''))) {
-      toolsOffered = false;
+      toolsOffered = false; primeBase = false;
       if (toolset?.names.some(name => name === 'family_kitchen_timer' || name === 'family_tidy_session')) {
         conversation = [{ ...conversation[0], content: conversation[0].content
           + '\nThe inference runtime refused tools on this turn. Ignore earlier tool-availability instructions. If asked about the kitchen timer or the tidying session, explain that current status, pictures and changes could not be verified.' }, ...conversation.slice(1)];
@@ -201,10 +218,14 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
     }
     request.onExecution?.({ model: result.metadata?.model || '', backend: 'agentx', continuity: result.metadata?.conversationContinuity || null });
     const finishSoundAnswer = Boolean(streamed.trim() && receipts.some(row => row.tool === 'get_sound'));
+    if (!rounds && !relaySource && result.stream && offerTools && toolset?.names?.includes('artx_present')
+        && backend === 'agentx' && session.packId === 'kidx_nestor' && session.scopeId === 'family' && request.channel === 'voice') {
+      drawingSpeech = require('./family-picture-intent').artxSpeech(emit);
+    }
     let frames = { text: '', toolCalls: [] };
     if (result.stream && result.conversationNotice) { streamed += result.conversationNotice + '\n\n'; onDelta?.(result.conversationNotice + '\n\n'); }
     try {
-      if (result.stream) frames = await readReplyFrames(result.stream, finishSoundAnswer ? () => {} : emit, signal);
+      if (result.stream) frames = await readReplyFrames(result.stream, finishSoundAnswer ? () => {} : drawingSpeech?.push || emit, signal);
     } finally {
       if (result.stream) {
         if (!result.completion?.then) throw new Error('Core does not expose verified stream completion. Update the paired Product release.');
@@ -217,6 +238,7 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
     }
     const message = result.body?.message;
     const text = frames.text || message?.content || result.body?.response || result.body?.choices?.[0]?.message?.content || '';
+    toolCalls = result.stream ? frames.toolCalls : (Array.isArray(message?.tool_calls) ? message.tool_calls : []);
     if (finishSoundAnswer) {
       // A model can explain before its tool call and repeat that explanation
       // after it. Preserve what the listener already received exactly once.
@@ -224,8 +246,7 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
         : text.startsWith(streamed) ? text.slice(streamed.length) : '\n\n' + text;
       streamed += extra;
       if (emittedText && extra) emit(extra);
-    } else streamed += text;
-    toolCalls = result.stream ? frames.toolCalls : (Array.isArray(message?.tool_calls) ? message.tool_calls : []);
+    } else streamed += drawingSpeech && !signal?.aborted ? drawingSpeech.finish(text, offerTools ? toolCalls : []) : text;
     if (!toolsOffered || !toolset || !toolCalls.length || signal?.aborted || rounds >= toolset.maxRounds) break;
     rounds += 1;
     const calls = toolCalls.slice(0, toolset.maxCallsPerRound);
@@ -251,6 +272,8 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
       : 'Je n’ai pas pu terminer la demande d’affichage.';
     onDelta?.(streamed);
   }
+  if (primeBase && !relay && !relaySource && !signal?.aborted) prime.start({ sessionId: session.sessionId, inference, consumerContract, base: primeBase,
+    metadata: result.metadata, prefix: turnStart, history: { start: withReference ? 2 : 1, count: prepared.length - 1 }, text: request.text, reply: streamed });
   const tools = result.metadata?.conversationContinuity?.state === 'status_only'
 
       ? { status: 'not_run', authority: 'agentx/core', receipts: [], reason: 'automatic_service_notice',

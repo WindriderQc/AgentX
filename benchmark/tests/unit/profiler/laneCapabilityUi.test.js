@@ -232,6 +232,16 @@ describe('measurement state and the night plan', () => {
     expect(ui.renderCampaignPlan({ slots: [] })).toBe('');
   });
 
+  it('identifies the active request without publishing a release time or calling the lane late', () => {
+    const html = ui.renderCampaignPlan({ slots: [{ model: 'test', machine: 'fixture', fits: false,
+      blockedBy: [{ id: '<holder>', state: 'uncertain' }], start: null, end: null }] });
+    expect(html).toContain('Waiting for &lt;holder&gt; (uncertain)');
+    expect(html).not.toContain('Ends after');
+    expect(html).not.toContain('Done by');
+    expect(ui.renderCampaignPlan({ existing: [{ model: 'test', job: { id: 'receipt', state: 'reserved' }, autoStart: true }] }))
+      .toContain('automatic · receipt');
+  });
+
   it('summarizes what was planned and who starts it', () => {
     expect(ui.campaignResultText({ autoStart: true, planned: 2, results: [{ planned: true }, { planned: true }, { planned: false }] }))
       .toBe('2 planned; Core starts each one at its time. 1 recorded without a slot.');
@@ -274,4 +284,34 @@ test('shows unknown instead of zero for historical missing concurrency measureme
   const html = ui.renderLaneCard(item);
   expect(html).not.toContain('0 %');
   expect(html).toContain('unknown');
+});
+
+it('confirms only the displayed fingerprint and asks again after a changed campaign', async () => {
+  const controls = {};
+  for (const name of ['', '-panel', '-text', '-plan', '-auto', '-confirm', '-cancel', '-status']) {
+    controls[name] = { addEventListener(event, fn) { this[event] = fn; }, focus() {}, setAttribute() {}, closest() { return this; } };
+  }
+  const root = { querySelector: selector => selector.startsWith('#profiler-lanes-campaign')
+    ? controls[selector.slice('#profiler-lanes-campaign'.length)] : null };
+  const plan = id => ({ queueRead: true, planFingerprint: id, machines: [{}],
+    slots: [{ hostId: 'fixture', model: id, fits: true, machine: 'fixture', start: NOW.toISOString(), end: NOW.toISOString() }] });
+  const fetch = jest.fn()
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ status: 'success', data: plan('before') }) })
+    .mockResolvedValueOnce({ status: 409, json: async () => ({ status: 'error', code: 'LANE_CAMPAIGN_PLAN_CHANGED',
+      error: 'Review again', data: plan('after') }) })
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ status: 'success', data: { results: [], planned: 1 } }) });
+  const { initCampaign } = loadBrowserModule('model-profiler/lanes.js', 'initCampaign', {
+    ...ui, campaignTargets: () => [lane()], fetch, URLSearchParams
+  });
+  initCampaign(root);
+  await controls[''].click();
+  expect(controls['-plan'].innerHTML).toContain('before');
+  controls['-auto'].checked = true;
+  await controls['-confirm'].click();
+  expect(JSON.parse(fetch.mock.calls[1][1].body)).toMatchObject({ planFingerprint: 'before', autoStart: true });
+  expect(controls['-status'].textContent).toBe('Review again');
+  expect(controls['-plan'].innerHTML).toContain('after');
+  expect(fetch).toHaveBeenCalledTimes(2);
+  await controls['-confirm'].click();
+  expect(JSON.parse(fetch.mock.calls[2][1].body)).toMatchObject({ planFingerprint: 'after', autoStart: true });
 });

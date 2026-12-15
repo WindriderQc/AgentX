@@ -6,8 +6,10 @@ declare the same token for `dsh-studio` in Core's `AGENTX_LLM_GATEWAY_CLIENTS`,
 with `"admission": "immediate"` for a person at the keyboard. Studio refuses to
 start without it. It declares image input and uses the following-model alias `agentx-primary`. Core resolves that name to its
 `daily_operator` route on every request. Concrete model names keep explicit
-selection. The isolated Coding Team worker also uses DSH, with its own task
-claim, frozen concrete model and native capacity receipts.
+selection. The isolated Coding Team worker uses the host's configured
+[execution harness](CODING_TEAM_ARCHITECTURE.md). DSH is the default.
+The worker has its own task claim, frozen concrete model and native capacity
+receipts.
 
 Nerve Center's **Principal model** card (the brain icon on the machine card that hosts it) selects
 Standard or Abliterated, two models the operator names in the same card (a fresh install names none). Renaming the

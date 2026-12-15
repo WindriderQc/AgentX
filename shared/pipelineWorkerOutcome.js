@@ -11,7 +11,7 @@
   const SCHEMA = 'agentx.pipeline-worker-outcome/v1';
   const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
   const REASONS = {
-    no_useful_progress: ['Stopped without saved progress', 'The worker reached its time limit without recent saved changes or completed tests.', 'Ask the team to save a first deliverable early, then improve it as the review continues.'],
+    no_useful_progress: ['Worker progress stalled', 'The worker stopped after progress stalled.', 'Check task files and recent results before deciding what remains.'],
     no_changes: ['No changes delivered', 'The worker finished without a saved change.', 'Clarify the expected deliverable and where it should be saved.'],
     model_output_limit: ['Model response limit reached', 'The worker could not finish within the response limit.', 'Ask for smaller steps and an early saved draft.'],
     model_call_limit: ['Model call limit reached', 'The worker used its allowed model calls.', 'Review any saved work and clarify what remains.'],
@@ -66,25 +66,40 @@
       startedAt: progress.startedAt, finishedAt: progress.activityAt, usage: progress.usage }, task.pipelineId); }
     catch { return null; }
   }
-  function describe(outcome) {
+  // A stop reason describes the end of a run. Earlier work may already be
+  // registered in Core. Never borrow a checkpoint from a different claim.
+  function matchingPartial(report, outcome) {
+    const saved = report?.partial;
+    return Boolean(outcome && report?.schema === 'agentx.pipeline-report-result/v1'
+      && report.kind === 'blocked' && report.reason === outcome.reason && report.requestId === outcome.requestId
+      && report.claimSeq === outcome.claimSeq && /^[a-f0-9]{40}$/.test(report.sourceCommit || '')
+      && /^[a-f0-9]{24}$/.test(saved?.deliverableId || '') && /^[a-f0-9]{64}$/.test(saved?.sha256 || '')
+      && Number.isSafeInteger(saved?.size) && saved.size > 0);
+  }
+  function describe(outcome, task) {
     if (!outcome) return null;
-    const [title, detail, suggestion] = REASONS[outcome.reason];
-    return { title, detail, suggestion, facts: `${Math.round(outcome.usage.workSeconds / 60)} min · ${outcome.usage.modelCalls} model calls`,
+    const report = outcome.reason === 'no_useful_progress' && task?.pipelineId === outcome.pipelineId
+      ? (task.feedback || []).slice().reverse().find(row => row.workerOutcome)?.reportOutcome : null;
+    const partial = matchingPartial(report, outcome);
+    const advanced = report?.progress?.schema === 'agentx.report-material-progress/v1'
+      && report.progress.verified === true && report.progress.advanced === true;
+    const [title, detail, suggestion] = partial ? [
+      'Partial report saved',
+      advanced ? 'Core recorded additional source coverage before progress stalled. The review remains incomplete.'
+        : 'Core recorded a partial report for this run. The review remains incomplete.',
+      'Open the partial report in task files and check the remaining scope before deciding whether to continue.'
+    ] : REASONS[outcome.reason];
+    return { title, detail, suggestion, partial, facts: `${Math.round(outcome.usage.workSeconds / 60)} min · ${outcome.usage.modelCalls} model calls`,
       requiresInspection: ['model_termination_unverified', 'runner_error', 'tests_unknown'].includes(outcome.reason) };
   }
   function canResume(task, control, now = Date.now()) {
     const outcome = native(task, control, now);
     const recorded = latest(task);
     const report = (task.feedback || []).slice().reverse().find(row => row.workerOutcome)?.reportOutcome;
-    const saved = report?.partial;
     // Core only registers a stopped report after its native calls terminate.
     // A reconciled private checkpoint can retain runner_error as its original
     // diagnostic; that label must not permanently hide its continuation form.
-    const recoveredReport = recorded?.reason === 'runner_error' && report?.schema === 'agentx.pipeline-report-result/v1'
-      && report.kind === 'blocked' && report.reason === 'runner_error' && report.requestId === recorded.requestId
-      && report.claimSeq === recorded.claimSeq && /^[a-f0-9]{40}$/.test(report.sourceCommit || '')
-      && /^[a-f0-9]{24}$/.test(saved?.deliverableId || '') && /^[a-f0-9]{64}$/.test(saved?.sha256 || '')
-      && Number.isSafeInteger(saved?.size) && saved.size > 0
+    const recoveredReport = recorded?.reason === 'runner_error' && matchingPartial(report, recorded)
       && task.reportBudget?.latest?.requestId === report.requestId && task.reportBudget.latest.state === 'blocked'
       && task.reportBudget.latest.sourceCommit === report.sourceCommit
       && typeof report.reportName === 'string' && control?.run?.reportName === report.reportName

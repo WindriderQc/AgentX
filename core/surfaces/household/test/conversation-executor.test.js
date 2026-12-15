@@ -7,6 +7,19 @@ const { conversationBackend, familyConversationBackend, voiceTask, createConvers
 
 const configured = { OPENCLAW_GATEWAY_URL: 'http://test.invalid', OPENCLAW_GATEWAY_TOKEN: 'fixture' };
 
+test('OpenCode text turns work with the Household attachment store installed', async () => {
+  const received = [];
+  const execute = createConversationExecutor({ env: {}, opencodeClient: async input => {
+    received.push(input.text);
+    return { text: 'Native reply' };
+  } });
+  const turn = { ...request(), backend: 'opencode', attachmentStore: { prepare: () => assert.fail('Unexpected attachment conversion') },
+    session: { sessionId: 'synthetic-personal', packId: 'personal_operator', scopeId: 'personal' } };
+  assert.equal((await execute(turn)).text, 'Native reply');
+  await assert.rejects(execute({ ...turn, attachments: [{ id: 'fixture' }] }), { code: 'HOUSEHOLD_NATIVE_SOURCE_TRANSFER_BLOCKED' });
+  assert.deepEqual(received, [turn.text]);
+});
+
 test('confirmed Core recaps reach both personal transports without crossing into family', async () => {
   let corePayload, nativePayload, reads = 0;
   const personalRecaps = { read: async () => { reads++; return { recap: { summary: 'Synthetic confirmed point', nextStep: '', takeaway: '' } }; }, latest: async () => null };

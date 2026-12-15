@@ -6,6 +6,7 @@
 // a caller's `signal` is carried to every read, and once it aborts no further
 // read starts (#189).
 const { frozenCopy } = require('../../helpers/frozenCopy');
+const { validDraftNumPredict } = require('../../../../shared/ollamaDraftOptions');
 
 function positiveInteger(value) {
   const parsed = Number(value);
@@ -26,7 +27,8 @@ function sanitizeHostPreference(pref, getPinnedEntries) {
       model: entry.model,
       contextSize: positiveInteger(entry.contextSize),
       keepAlive: entry.keepAlive ?? null,
-      autoRestore: entry.autoRestore ?? null
+      autoRestore: entry.autoRestore ?? null,
+      ...(validDraftNumPredict(entry.draftNumPredict) && { draftNumPredict: entry.draftNumPredict })
     }))
   };
 }

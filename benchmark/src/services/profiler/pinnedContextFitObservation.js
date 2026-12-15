@@ -1,4 +1,5 @@
 'use strict';
+const { validDraftNumPredict, draftPredictOptions } = require('../../../../shared/ollamaDraftOptions');
 const { generate } = require('../../clients/ollamaClient');
 const { resolveArtifactIdentity, resolveRuntimeArtifactReceipt, digestsMatch } = require('./artifactIdentityService');
 const { loadHostPreference } = require('./contextProposalService');
@@ -8,7 +9,8 @@ const { stableSerialize, exactModelNamesMatch } = require('../../../../shared/ar
 const fail = (message, code = 'PINNED_FIT_CHANGED') => Object.assign(new Error(message), { code, statusCode: 409 });
 const pinSet = pref => (pref?.pinnedModels || []).map(pin => ({
   model: pin.model, contextSize: pin.contextSize || 0, keepAlive: pin.keepAlive ?? -1,
-  autoRestore: pin.autoRestore !== false, ...(pin.numThread > 0 && { numThread: pin.numThread })
+  autoRestore: pin.autoRestore !== false, ...(validDraftNumPredict(pin.draftNumPredict) && { draftNumPredict: pin.draftNumPredict }),
+  ...(pin.numThread > 0 && { numThread: pin.numThread })
 }));
 
 async function assertTarget(row, signal) {
@@ -45,7 +47,7 @@ async function observeFit(row, lease, cancellation, { assertQueue } = {}) {
   // One bounded allocation/load, no context ladder or semantic qualification.
   const reply = await generate(row.hostUrl, {
     model: row.model, prompt: '', stream: false, keep_alive: pin.keepAlive,
-    options: { num_ctx: row.numCtx, num_predict: 1, ...(pin.numThread > 0 && { num_thread: pin.numThread }) }
+    options: { num_ctx: row.numCtx, num_predict: 1, ...draftPredictOptions(pin), ...(pin.numThread > 0 && { num_thread: pin.numThread }) }
   }, { signal, timeoutMs: 60_000, benchmarkClaim: lease.identityFor(row.hostUrl) });
   if (reply?.done !== true) throw Object.assign(fail('Ollama returned no terminal load receipt', 'PINNED_FIT_RESPONSE_INCOMPLETE'), { retainAdmission: true });
   cancellation.assertNotCancelled();

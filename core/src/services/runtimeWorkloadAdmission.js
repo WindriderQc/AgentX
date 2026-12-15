@@ -207,18 +207,26 @@ async function assertWorkloadAdmission({ id, generation, principal, workloadId, 
   };
 }
 
-// True when this live workload holds the host as shared: other callers keep
-// using the models resident there while the workload runs.
-async function workloadSharesHost({ id, generation, host } = {}) {
+async function matchesWorkloadHost({ id, generation, host }, criteria) {
   id = clean(id);
   generation = clean(generation);
   host = canonicalHost(host);
   if (!id || !generation || !host) return false;
   const state = await RuntimeCoordination.findOne({
     _id: 'runtime',
-    workloads: { $elemMatch: { admissionId: id, generation, sharedHosts: host, expiresAt: { $gt: new Date() } } }
+    workloads: { $elemMatch: { admissionId: id, generation, ...criteria(host), expiresAt: { $gt: new Date() } } }
   }).select('_id').lean();
   return Boolean(state);
+}
+
+function workloadSharesHost(query = {}) {
+  return matchesWorkloadHost(query, host => ({ sharedHosts: host }));
+}
+
+function profilerReservesHost(query = {}) {
+  return matchesWorkloadHost(query, host => ({
+    principal: 'benchmark-service', kind: 'profiler', hosts: host, sharedHosts: { $ne: host }
+  }));
 }
 
 // True when a live workload holds the host, shared or reserved. A Benchmark
@@ -239,5 +247,6 @@ module.exports = {
   isWorkloadRecoveryRequired,
   assertWorkloadAdmission,
   workloadSharesHost,
+  profilerReservesHost,
   hostHeldByWorkload
 };

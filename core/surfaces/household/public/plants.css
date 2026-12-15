@@ -176,3 +176,10 @@
 .plant-import-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 1rem; margin-block: 1rem; }
 .plant-import-photo { display: flex; flex-direction: column; gap: .5rem; overflow-wrap: anywhere; }
 .plant-import-photo img { width: 100%; height: 120px; object-fit: contain; }
+/* An illustration standing in for a missing photo (#1707). */
+.jungle-drawn { position: relative; display: block; }
+.jungle-drawn-label { position: absolute; top: .6rem; right: .6rem; padding: .2rem .55rem; border-radius: 999px; background: rgba(7, 16, 24, .78); color: #dbe7f0; font-size: .75rem; font-weight: 700; }
+.plant-illustration { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: .8rem; align-items: center; margin: 0; }
+.plant-illustration img { width: 132px; height: 132px; border-radius: 16px; object-fit: cover; }
+.plant-illustration figcaption { display: grid; gap: .5rem; color: var(--soft); }
+.plant-illustration-offer { display: grid; gap: .5rem; justify-items: start; }

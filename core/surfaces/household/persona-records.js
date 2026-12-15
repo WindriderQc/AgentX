@@ -78,6 +78,10 @@ function publicSession(doc) {
     visual: value?.visual || null,
     agentId: agentIdFor(value || {}),
     backend: value?.backend || null,
+    ...(value?.backend === 'opencode' ? {
+      openCodeModel: value.openCodeModel || value.openCodeRuntime?.model || null,
+      openCodeSessionId: value.openCodeRuntime?.sessionId || null,
+    } : {}),
     ephemeral: value?.ephemeral === true,
     ephemeralExplicit: value?.ephemeralExplicit === true,
     agentSessionKey: value?.agentSessionKey || null,
@@ -119,6 +123,7 @@ function publicAudit(doc) {
     interrupted: doc?.interrupted === true,
     ...(doc?.voiceTimings ? { voiceTimings: publicVoiceTimings(doc.voiceTimings, doc.phaseEvidence?.responseKind) } : {}),
     ...(doc?.serverTimings ? { serverTimings: doc.serverTimings } : {}),
+    ...(doc?.waitingReaction ? { waitingReaction: doc.waitingReaction } : {}),
     ...(doc?.phaseEvidence ? { phaseEvidence: doc.phaseEvidence } : {}),
     ...(doc?.adviceRefs?.length ? { adviceRefs: doc.adviceRefs.map(ref => ({ source: ref.source,
       ...(ref.adviceId ? { adviceId: ref.adviceId } : {}), ...(ref.workId ? { workId: ref.workId } : {}),

@@ -18,33 +18,36 @@ function machineOf(hostUrl) {
   try { return new URL(hostUrl).hostname.toLowerCase(); } catch { return String(hostUrl || '').toLowerCase(); }
 }
 
-/** Intervals already taken on each machine by queue requests. */
-function busyByMachine(jobs = [], { exceptIds = [], now = Date.now() } = {}) {
-  const busy = new Map();
-  for (const job of Array.isArray(jobs) ? jobs : []) {
-    if (!BUSY_STATES.includes(job?.state) || exceptIds.includes(job.id)) continue;
-    const active = job.state !== 'reserved';
-    const start = active ? now : Date.parse(job.reservation?.start);
-    // Running work past its estimate still holds the machine until it ends.
-    const end = active ? Math.max(now, Date.parse(job.reservation?.end) || now) + MINUTE : Date.parse(job.reservation?.end);
-    if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
-    for (const key of new Set((job.hosts || []).map(machineOf))) {
-      if (!busy.has(key)) busy.set(key, []);
-      busy.get(key).push({ start, end, id: job.id, title: job.title });
-    }
+const machinesOf = job => [...new Set((job.hosts || [job.hostUrl]).filter(Boolean).map(machineOf))];
+
+function sharesMachine(target, job, machines = machinesOf(target)) {
+  return machinesOf(job).some(machine => machines.includes(machine));
+}
+
+/** Estimated completion never releases an active request. Only reserved work
+ * occupies a finite interval. Callers omit their own topology bracket. */
+function availability(target, jobs) {
+  const machines = machinesOf(target);
+  const blockedBy = [], taken = [];
+  for (const job of jobs) {
+    if (!BUSY_STATES.includes(job.state) || (target.id && target.id === job.id)) continue;
+    if (!sharesMachine(target, job, machines)
+      && !(job.resourceIds || []).some(id => target.resourceIds?.includes(id))) continue;
+    const { id, title, state, reservation } = job;
+    const entry = { id, title, state, reservation };
+    const start = Date.parse(reservation?.start), end = Date.parse(reservation?.end);
+    if (state !== 'reserved' || !(start < end)) blockedBy.push(entry);
+    else taken.push({ start, end, job: entry });
   }
-  return busy;
+  return { machine: machines.join(', '), blockedBy, taken };
 }
 
 /** First start at or after `from` that overlaps none of `taken`. */
 function firstFree(from, minutes, taken) {
   let start = from;
-  for (let guard = 0; guard < 500; guard += 1) {
-    const end = start + minutes * MINUTE;
-    const clash = taken.filter(slot => slot.start < end && slot.end > start)
-      .reduce((late, slot) => (!late || slot.end > late.end ? slot : late), null);
-    if (!clash) return start;
-    start = clash.end;
+  for (const slot of [...taken].sort((a, b) => a.start - b.start)) {
+    if (slot.start >= start + minutes * MINUTE) break;
+    start = Math.max(start, slot.end);
   }
   return start;
 }
@@ -99,20 +102,17 @@ function nightWindow(now = Date.now(), { timeZone = 'UTC', spec = DEFAULT_NIGHT 
  * windowEnd). `fits` is false when the slot would end after the window.
  */
 function planSlots(targets, { windowStart, windowEnd, minutes, jobs = [], exceptIds = [], now = Date.now() }) {
-  const busy = busyByMachine(jobs, { exceptIds, now });
+  const booked = jobs.filter(job => !exceptIds.includes(job.id));
   const from = Math.max(windowStart, now);
   return targets.map(target => {
     const length = Number(target.minutes) > 0 ? Number(target.minutes) : minutes;
-    const machines = [...new Set((target.hosts || [target.hostUrl]).map(machineOf))];
-    const taken = machines.flatMap(key => busy.get(key) || []);
+    const { machine, blockedBy, taken } = availability(target, booked);
+    if (blockedBy.length) return { ...target, machine, start: null, end: null, fits: false, blockedBy };
     const start = firstFree(from, length, taken);
     const end = start + length * MINUTE;
-    for (const key of machines) {
-      if (!busy.has(key)) busy.set(key, []);
-      busy.get(key).push({ start, end, id: target.id || null, title: target.title || target.model || null });
-    }
-    return { ...target, machine: machines.join(', '), start: new Date(start).toISOString(), end: new Date(end).toISOString(),
-      fits: Number.isFinite(windowEnd) ? end <= windowEnd : true };
+    const reservation = { start: new Date(start).toISOString(), end: new Date(end).toISOString() };
+    booked.push({ ...target, state: 'reserved', reservation });
+    return { ...target, machine, ...reservation, fits: Number.isFinite(windowEnd) ? end <= windowEnd : true };
   });
 }
 
@@ -124,11 +124,11 @@ function planNight(targets, { notBefore, startBefore, minutes, jobs = [], except
   const machines = [...new Set(slots.map(slot => slot.machine))].map(machine => {
     const own = slots.filter(slot => slot.machine === machine);
     return { machine, lanes: own.length, minutes: own.length * minutes,
-      lastEnd: own.reduce((last, slot) => (slot.end > last ? slot.end : last), own[0].end), fits: own.every(slot => slot.fits) };
+      lastEnd: own.reduce((last, slot) => (!last || slot.end > last ? slot.end : last), null), fits: own.every(slot => slot.fits) };
   });
   return { windowStart: new Date(windowStart).toISOString(), windowEnd: new Date(windowEnd).toISOString(),
     windowMinutes: Math.max(0, Math.round((windowEnd - windowStart) / MINUTE)), minutesPerLane: minutes,
     fits: slots.every(slot => slot.fits), slots, machines };
 }
 
-module.exports = { BUSY_STATES, DEFAULT_NIGHT, machineOf, busyByMachine, firstFree, nightWindow, parseWindow, planSlots, planNight };
+module.exports = { BUSY_STATES, DEFAULT_NIGHT, machineOf, sharesMachine, availability, firstFree, nightWindow, parseWindow, planSlots, planNight };

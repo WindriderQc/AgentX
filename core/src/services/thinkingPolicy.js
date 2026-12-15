@@ -75,7 +75,8 @@ async function resolveTargetThinkingPolicy(input, deps = {}) {
     let levels = [];
     if (isThinkingLevel(mode)) {
         const getControls = deps.getModelGenerationControls || require('./modelGenerationControls').getModelGenerationControls;
-        levels = (await getControls(input.host, input.model, { signal: input.signal })).thinkingLevels;
+        const controls = await getControls(input.host, input.model, { signal: input.signal });
+        levels = controls.advertisedThinkingLevels ?? controls.thinkingLevels;
     }
     return (deps.resolveThinkingPolicy || resolveThinkingPolicy)({ ...input, thinkingLevels: levels });
 }

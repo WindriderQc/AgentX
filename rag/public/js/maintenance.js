@@ -33,6 +33,7 @@
 
   var currentSource = '';
   var staleCount = 0;
+  var previewToken = null;
   var actionConfirmationResolve = null;
   var actionConfirmationOpener = null;
 
@@ -111,6 +112,7 @@
     cleanupActions.style.display = 'none';
     cleanupResult.innerHTML = '';
     staleCount = 0;
+    previewToken = null;
 
     try {
       var res = await RAG.getLatestManifest(source);
@@ -146,10 +148,13 @@
     cleanupActions.style.display = 'none';
     cleanupResult.innerHTML = '';
     staleCount = 0;
+    previewToken = null;
 
     try {
       var res = await RAG.getDeletionPreview(source);
+      if (currentSource !== source) return;
       var data = res.data;
+      previewToken = data.previewToken;
 
       var manifestFiles = data.manifestFiles || 0;
       var indexedDocs = data.indexedDocs || 0;
@@ -181,9 +186,10 @@
         html += '</tbody></table>';
       }
 
+      if (data.roots) html = '<p>Compared roots: ' + esc(data.roots.join(', ')) + '</p>' + html;
       driftResults.innerHTML = html;
 
-      if (staleCount > 0) {
+      if (staleCount > 0 && previewToken) {
         cleanupActions.style.display = 'block';
       }
     } catch (err) {
@@ -196,6 +202,8 @@
   }
 
   async function performCleanup(source) {
+    var reviewed = previewToken;
+    if (!reviewed || sourceInput.value.trim() !== source) return;
     var expected = 'DELETE STALE DOCUMENTS FROM ' + source;
     var confirmed = await requestActionConfirmation({
       title: 'Delete stale documents?',
@@ -204,13 +212,13 @@
       expected: expected,
       submitLabel: 'Delete stale documents'
     }, btnCleanup);
-    if (!confirmed) return;
+    if (!confirmed || reviewed !== previewToken || currentSource !== source) return;
 
     cleanupResult.innerHTML = '<p class="loading">Cleaning up...</p>';
     btnCleanup.disabled = true;
 
     try {
-      var res = await RAG.runCleanup(source, false, expected);
+      var res = await RAG.runCleanup(source, false, expected, reviewed);
       var data = res.data;
       var stats = data.stats || {};
       var succeeded = stats.succeeded || 0;
@@ -227,7 +235,11 @@
       // Refresh drift check
       await checkDrift(source);
     } catch (err) {
-      if (err.status === 404) {
+      if (err.status === 409) {
+        previewToken = null;
+        cleanupActions.style.display = 'none';
+        showError(cleanupResult, 'The preview changed. Check drift again before deleting.');
+      } else if (err.status === 404) {
         showBannerInfo(cleanupResult, 'Cleanup API not available');
       } else {
         showError(cleanupResult, 'Cleanup failed: ' + (err.detail || err.message || 'Unknown error'));
@@ -316,6 +328,13 @@
     }
     currentSource = source;
     checkManifest(source);
+  });
+
+  sourceInput.addEventListener('input', function () {
+    currentSource = '';
+    previewToken = null;
+    cleanupActions.style.display = 'none';
+    driftActions.style.display = 'none';
   });
 
   sourceInput.addEventListener('keydown', function (e) {

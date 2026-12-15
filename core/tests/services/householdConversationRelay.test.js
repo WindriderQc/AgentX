@@ -18,8 +18,8 @@ const PRIMARY = 'http://127.0.0.1:11434', GUARDIAN = 'http://127.0.0.2:11434';
 const tick = () => new Promise(resolve => setTimeout(resolve, 5));
 async function until(fn) { for (let i = 0; i < 400; i++) { if (await fn()) return; await tick(); } throw Error('Fixture did not reach its expected boundary'); }
 let world, originalFetch;
-async function fixture(backend = 'hermes', enabled = true, { richFamilyPresentation = false, guardianTools = '' } = {}) {
-  const pack = packs.packById(backend === 'hermes' ? 'personal_operator' : 'kidx_nestor');
+async function fixture(backend = 'hermes', enabled = true, { richFamilyPresentation = false, guardianTools = '', personal = false } = {}) {
+  const pack = packs.packById(backend === 'hermes' || personal ? 'personal_operator' : 'kidx_nestor');
   const session = await conversations.createSession({ sessionId: randomUUID(), packId: pack.id, scopeId: pack.defaultScopeId,
     modeId: pack.defaultMode, backend, status: 'active', agentId: pack.childSafe ? 'family' : 'main', turnCount: 0,
     persona: { id: 'nestor', version: 1, name: 'Nestor', identity: 'Synthetic personality.', voice: {} }, voice: { language: 'fr' } });
@@ -44,11 +44,13 @@ async function fixture(backend = 'hermes', enabled = true, { richFamilyPresentat
         state.releases.push(resolve); options.signal?.addEventListener('abort', resolve, { once: true });
       });
       options.signal?.throwIfAborted();
+      if (state.streamedText) yield Buffer.from('data: ' + JSON.stringify({ event: 'message.delta', run_id: id, delta: state.streamedText }) + '\n\n');
       run.done = true;
       yield Buffer.from('data: ' + JSON.stringify({ event: run.cancelled ? 'run.cancelled' : 'run.completed', run_id: id }) + '\n\n');
     })() };
     if (state.holdStatus) await new Promise(resolve => { state.releaseStatus = resolve; });
     if (state.nativeUnavailable) return { ok: false, status: 503 };
+    if (run.receipt) return Response.json(run.receipt);
     return Response.json({ run_id: state.foreignRun ? 'run_foreign' : id, status: run.cancelled ? 'cancelled' : run.done ? 'completed' : 'running',
       completed: run.done, partial: state.partial === true, output: state.nativeOutput || 'Résultat natif original vérifié.', runtime: { provider: 'synthetic', model: 'synthetic-main' } });
   });
@@ -85,7 +87,7 @@ async function fixture(backend = 'hermes', enabled = true, { richFamilyPresentat
   });
   const continuity = createConversationContinuity({ execute: local, readPolicy: () => JSON.stringify({ hosts: ['guardian'] }),
     readSnapshot: async () => ({ hosts: { primary: PRIMARY, guardian: GUARDIAN }, tasks: Object.fromEntries(
-      ['daily_operator', 'voice_persona_chat', 'nestor_answer_light'].filter(name => !state.familyOnly || name !== 'daily_operator').map(name => [name,
+      ['daily_operator', 'general_chat', 'voice_persona_chat', 'nestor_answer_light'].filter(name => !state.familyOnly || name !== 'daily_operator').map(name => [name,
         { model: 'synthetic-main', hostUrl: PRIMARY, pinAligned: true, contextSize: 32768 }])) }),
     deps: { hostPreferenceService: { getByHost: async () => ({ pinnedModels: state.backup ? [{ model: 'synthetic-guardian', contextSize: 8192 }] : [] }) },
       assertHostAvailableForConsumer: async () => {}, modelsMatch: (a, b) => a === b,
@@ -121,9 +123,11 @@ async function fixture(backend = 'hermes', enabled = true, { richFamilyPresentat
   const app = express(); app.use(express.json());
   app.post('/sessions/:sessionId/turns/text', (req, res) => handler(req, res, pack.childSafe ? 'child' : 'private',
     pack.childSafe ? { browser: true, packId: pack.id, modeId: pack.defaultMode, scopeId: pack.defaultScopeId } : null));
-  require('../../surfaces/household/browser-session-controls').createBrowserSessionControls({ personas: app, conversations,
+  const mountControls = require('../../surfaces/household/browser-session-controls').createBrowserSessionControls({ personas: app, conversations,
     activePersonaTurns, envelope, fail, cleanText: value => String(value || ''), validClientTurnId: () => true, memberWork,
-    reconcileConversation: execute.reconcile })('', pack.id, pack.defaultScopeId);
+    reconcileConversation: execute.reconcile });
+  mountControls('', pack.id, pack.defaultScopeId);
+  if (!pack.childSafe) mountControls('/private', pack.id, pack.defaultScopeId);
   const send = (text, id = randomUUID(), channel = 'voice', stream = true) => request(app).post(`/sessions/${session.sessionId}/turns/text`).send({ text, turnId: id, channel, stream });
   return { ...state, state, session, app, send, execute, local, env, activePersonaTurns, memberWork, release: () => { state.held = false; state.releases.forEach(resolve => resolve()); } };
 }
@@ -132,6 +136,27 @@ const done = response => events(response).find(event => event.type === 'done')?.
 beforeEach(() => { originalFetch = global.fetch; });
 afterEach(async () => { world?.release(); await until(() => !world || world.activePersonaTurns.size === 0
   && world.memberWork.active(world.session.sessionId).length === 0); global.fetch = originalFetch; });
+
+test.each(['voice', 'text'])('direct personal %s returns to its original task with one attributed exchange and no replay', async channel => {
+  world = await fixture('agentx', true, { personal: true });
+  world.state.unreachable = true;
+  const id = randomUUID(), question = 'Explique les nuages.';
+  const first = await world.send(question, id, channel).expect(200);
+  expect(done(first).reply.text).toContain('Je peux continuer la discussion.');
+  expect(world.state.inference.map(call => call.model)).toEqual(['synthetic-main', 'synthetic-guardian']);
+  expect(world.state.inference[1].tools).toBeUndefined();
+  await world.send(question, id, channel).expect(202);
+  expect(world.state.inference).toHaveLength(2);
+  world.state.busy = false;
+  const next = await world.send('Continuons.', randomUUID(), channel).expect(200);
+  expect(done(next).reply.text).toBe('Réponse du principal.');
+  const resumed = world.state.inference.at(-1);
+  expect(resumed.taskType).toBe(channel === 'voice' ? 'voice_persona_chat' : 'general_chat');
+  expect(resumed.messages[0].content).toContain('explicitly identify any necessary correction');
+  expect(JSON.stringify(resumed.messages).match(/Temporary relay reply/g)).toHaveLength(1);
+  expect(JSON.stringify(resumed.messages)).toContain(question);
+  expect(world.state.runs).toHaveLength(0);
+});
 
 test.each(['voice', 'text'])('Family %s relays on a real admission conflict, retains child safety and returns to its unchanged primary route', async channel => {
   world = await fixture('agentx');
@@ -400,6 +425,66 @@ test('Family deterministic danger protection still precedes primary and guardian
   expect(world.state.runs).toHaveLength(0);
 });
 
+test.each([true, false])('a divergent Hermes reply stays failed after return and history reads (reconnect first: %s)', async reconnectFirst => {
+  world = await fixture();
+  world.release();
+  const id = randomUUID(), url = '/private/sessions/' + world.session.sessionId + '/history';
+  const question = 'Raconte une histoire.';
+  world.state.streamedText = 'Le début réellement reçu.';
+  world.state.nativeOutput = 'Une réponse différente.';
+  const interrupted = await world.send(question, id, 'text').expect(200);
+  expect(events(interrupted)).toContainEqual(expect.objectContaining({ type: 'error', code: 'HERMES_OUTPUT_MISMATCH' }));
+  expect(done(interrupted)).toBeUndefined();
+  // The HTTP error ends the stream before the handler's finally settles the turn.
+  await until(() => world.activePersonaTurns.size === 0);
+  const saved = await conversations.getSession({ sessionId: world.session.sessionId });
+  expect(saved.hermesRuntime.deliveryError).toBe('HERMES_OUTPUT_MISMATCH');
+  const read = async turnId => (await request(world.app).get(url).query({ turnId }).expect(200)).body.data.turn;
+  const first = await read(id);
+  const key = 'agentx:personal:' + world.session.sessionId;
+  expect(first).toMatchObject({ outcome: 'failed', replyText: world.state.streamedText,
+    toolEvidence: { runId: world.state.runs[0].id, sessionKey: key } });
+  const history = async () => (await request(world.app).get(url).expect(200)).body.data;
+  if (reconnectFirst) {
+    const reconnect = await history();
+    expect(reconnect.turns).toEqual([first]);
+    expect(reconnect.policy.nativeRecovery.state).toBe('failed');
+    await world.send(question, id, 'text').expect(202);
+    expect(world.state.runs).toHaveLength(1);
+  } else {
+    // A receipt written before the upgrade has no delivery marker.
+    await conversations.updateSession({ sessionId: world.session.sessionId }, { $unset: { 'hermesRuntime.deliveryError': 1 } });
+  }
+  world.state.streamedText = '';
+  world.state.nativeOutput = 'Le retour est confirmé.';
+  const nextId = randomUUID();
+  await world.send('Continue le jeu.', nextId, 'text').expect(200);
+  await until(() => world.activePersonaTurns.size === 0);
+  const returned = await read(nextId);
+  expect(returned).toMatchObject({ outcome: 'completed', replyText: world.state.nativeOutput,
+    toolEvidence: { runId: world.state.runs[1].id, sessionKey: key } });
+  for (let i = 0; i < 2; i++) expect((await history()).turns).toEqual([first, returned]);
+  expect(await read(id)).toEqual(first);
+  expect(world.state.runs).toHaveLength(2);
+});
+
+test('a restart between a mismatched receipt and settlement cannot publish the divergent answer', async () => {
+  world = await fixture();
+  const { sessionId, packId, scopeId, modeId } = world.session;
+  const id = randomUUID(), runId = 'run_diverged', sessionKey = 'agentx:personal:' + sessionId;
+  const inputText = 'Demande originale.';
+  await conversations.acceptTurn({ sessionId, packId, scopeId, modeId, traceId: id, clientTurnId: id, inputText, channel: 'text' });
+  await conversations.updateSession({ sessionId }, { $set: { hermesRuntime: {
+    state: 'completed', runId, sessionKey, turnId: id, requestText: inputText, deliveryError: 'HERMES_OUTPUT_MISMATCH',
+    receipt: { status: 'completed', run_id: runId, output: 'Texte contradictoire.' } } } });
+  for (let i = 0; i < 2; i++) {
+    const { body } = await request(world.app).get(`/private/sessions/${sessionId}/history`).expect(200);
+    expect(body.data.policy.nativeRecovery.state).toBe('failed');
+    expect(body.data.turns).toMatchObject([{ traceId: id, outcome: 'failed', replyText: '', toolEvidence: { runId, sessionKey } }]);
+  }
+  expect(world.state.runs).toHaveLength(0);
+});
+
 test('history reconnect recovers the original completed Hermes receipt after restart without launching or replaying anything', async () => {
   world = await fixture(); const id = randomUUID(), nativeId = 'run_retained';
   await conversations.acceptTurn({ sessionId: world.session.sessionId, packId: world.session.packId, scopeId: world.session.scopeId,
@@ -412,11 +497,98 @@ test('history reconnect recovers the original completed Hermes receipt after res
   expect(history.body.data.policy.nativeRecovery).toEqual({ state: 'completed' });
   expect(history.body.data.turns).toHaveLength(1);
   expect(history.body.data.turns[0]).toMatchObject({ traceId: id, inputText: 'Demande originale.', replyText: 'Résultat natif original vérifié.', outcome: 'completed',
-    toolEvidence: { runId: nativeId } });
+    toolEvidence: { runId: nativeId, sessionKey: 'agentx:personal:' + world.session.sessionId } });
   await request(world.app).get(`/sessions/${world.session.sessionId}/history`).expect(200);
   expect((await conversations.readTurns({ sessionId: world.session.sessionId, packId: world.session.packId, scopeId: world.session.scopeId }))).toHaveLength(1);
   expect(world.state.runs).toHaveLength(0); expect(world.state.inference).toHaveLength(0);
   expect((await conversations.getSession({ sessionId: world.session.sessionId })).hermesRuntime.key).toBe('original-stable-key');
+});
+
+async function retainedHermesTurn() {
+  const { sessionId, packId, scopeId, modeId } = world.session;
+  const id = randomUUID(), runId = 'run_retained', sessionKey = 'agentx:personal:' + sessionId;
+  const inputText = 'Demande originale.', scope = { sessionId, packId, scopeId };
+  const receipt = { tool: 'synthetic_read', status: 'completed', authority: 'hermes', runId };
+  await conversations.acceptTurn({ ...scope, modeId, traceId: id, clientTurnId: id, inputText, channel: 'text' });
+  const journal = { state: 'running', runId, sessionKey, key: 'original-key', turnId: id, requestText: inputText, toolReceipts: [receipt] };
+  await conversations.updateSession({ sessionId }, { $set: { hermesRuntime: journal } });
+  return { id, inputText, runId, sessionKey, receipt, journal, read: () => conversations.getTurn({ ...scope, traceId: id }),
+    lookup: () => request(world.app).get(`/private/sessions/${sessionId}/history`).query({ turnId: id }) };
+}
+
+test.each(['failed', 'cancelled', 'interrupted'])('a recovered %s Hermes run closes its pending turn after an outage without replay', async status => {
+  world = await fixture();
+  const { id, inputText, runId, sessionKey, receipt, read, lookup } = await retainedHermesTurn();
+  const native = { run_id: runId, status, error: 'Synthetic private diagnostic' };
+  world.state.active.set(runId, { receipt: native });
+  world.state.nativeUnavailable = true;
+  await lookup().expect(202);
+  expect((await read()).outcome).toBe('pending');
+  world.state.nativeUnavailable = false;
+  await world.send(inputText, id, 'text').expect(202);
+  const response = await lookup().expect(200);
+  expect(response.body.data.turn).toMatchObject({ traceId: id, replyText: '', outcome: status === 'cancelled' ? 'cancelled' : 'failed',
+    toolEvidence: { authority: 'hermes', runId, sessionKey, error: 'HERMES_RUN_' + status.toUpperCase(), receipts: [receipt] } });
+  expect(response.text).not.toContain(native.error);
+  expect((await conversations.getSession({ sessionId: world.session.sessionId })).hermesRuntime.receipt).toEqual(native);
+  const calls = global.fetch.mock.calls.length;
+  world.state.nativeUnavailable = true;
+  await request(world.app).get(`/private/sessions/${world.session.sessionId}/history`).expect(200);
+  expect(global.fetch).toHaveBeenCalledTimes(calls);
+  expect(world.state.runs).toHaveLength(0);
+  expect(world.state.inference).toHaveLength(0);
+});
+
+test('the next personal request archives an interrupted run before replacing its journal without a history read', async () => {
+  world = await fixture();
+  const { id, inputText, runId, read } = await retainedHermesTurn();
+  world.state.active.set(runId, { receipt: { run_id: runId, status: 'interrupted' } });
+  world.release();
+  const next = randomUUID();
+  await world.send('La suite du jeu.', next, 'text').expect(200);
+  await until(() => world.activePersonaTurns.size === 0);
+  expect(await read()).toMatchObject({ outcome: 'failed', toolEvidence: { runId, error: 'HERMES_RUN_INTERRUPTED' } });
+  await world.send(inputText, id, 'text').expect(202);
+  expect(world.state.runs).toHaveLength(1);
+  expect(await conversations.getSession({ sessionId: world.session.sessionId })).toMatchObject({
+    backend: 'hermes', scopeId: 'personal', hermesRuntime: { state: 'completed', turnId: next, runId: world.state.runs[0].id } });
+});
+
+test('a provisional Hermes receipt can become complete for the same run after restart', async () => {
+  world = await fixture();
+  const { runId, lookup, journal, read } = await retainedHermesTurn();
+  const partial = { run_id: runId, status: 'completed', partial: true, output: 'Début' };
+  await conversations.updateSession({ sessionId: world.session.sessionId }, { $set: {
+    hermesRuntime: { ...journal, state: 'completed', receipt: partial } } });
+  const native = { receipt: partial };
+  world.state.active.set(runId, native);
+  await lookup().expect(202);
+  native.receipt = { run_id: 'run_unrelated', status: 'completed', output: 'Réponse étrangère' };
+  await lookup().expect(202);
+  expect((await read()).outcome).toBe('pending');
+  native.receipt = { run_id: runId, status: 'completed', output: 'Début et fin.' };
+  const response = await lookup().expect(200);
+  expect(response.body.data.turn).toMatchObject({ outcome: 'completed', replyText: 'Début et fin.', toolEvidence: { runId } });
+  expect(world.state.runs).toHaveLength(0);
+});
+
+test('a stale read of a provisional receipt cannot replace a confirmed result for the same Hermes run', async () => {
+  world = await fixture();
+  const { runId, lookup, journal } = await retainedHermesTurn();
+  const sessionId = world.session.sessionId;
+  const provisional = { ...journal, state: 'completed', receipt: { run_id: runId, status: 'completed', partial: true, output: 'Début' } };
+  await conversations.updateSession({ sessionId }, { $set: { hermesRuntime: provisional } });
+  world.state.active.set(runId, { receipt: { run_id: runId, status: 'interrupted' } });
+  world.state.holdStatus = true;
+  const pending = lookup().then(value => value);
+  await until(() => world.state.releaseStatus);
+  const confirmed = { run_id: runId, status: 'completed', output: 'Réponse confirmée.' };
+  await conversations.updateSession({ sessionId }, { $set: { 'hermesRuntime.receipt': confirmed } });
+  world.state.releaseStatus();
+  expect((await pending).status).toBe(202);
+  expect((await conversations.getSession({ sessionId })).hermesRuntime.receipt).toEqual(confirmed);
+  const response = await lookup().expect(200);
+  expect(response.body.data.turn).toMatchObject({ outcome: 'completed', replyText: confirmed.output });
 });
 
 test('a stale history reconciliation cannot overwrite a newer Hermes journal or fabricate a result', async () => {
@@ -688,6 +860,7 @@ test('Family can supply more than nine short exchanges to direct speech and its 
   const followup = 'Et qu’est-ce qu’on disait à ce sujet ?';
   const next = await world.send(followup).expect(200);
   expect(done(next).tools.conversationRelay).toMatchObject({ role: 'relay', completed: true });
+  expect(world.state.inference.at(-1).format).toBeUndefined();
   expect(world.state.inference.at(-1).messages.slice(1)).toEqual([
     ...dialogue,
     { role: 'user', content: first },

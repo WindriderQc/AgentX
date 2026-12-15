@@ -56,16 +56,15 @@ history to stay local, the stricter option below takes precedence.
 
 ### Household sources restricted to local inference
 
-Set `HOUSEHOLD_PROTECTED_SOURCES_LOCAL_ONLY=true` on Core when household inputs
-and sources must stay on the instance. Configure Core's AgentX / Ollama inference
-hosts for local models. New household sessions select this engine before their
-first turn. The setting covers children, family notes, health, legal and
-financial sources, unclassified input, attachments, recaps and prior turns.
-There is no external-source opt-in in this mode. Cloud qualification uses
-synthetic fixtures.
+With `HOUSEHOLD_PROTECTED_SOURCES_LOCAL_ONLY=true` the browser offers only
+AgentX / Ollama for new household sessions. Configure Core's inference hosts
+for local models. The server also allows **OpenCode** under this setting.
+It assumes that the server and its provider are local. The flag alone cannot
+establish where either runs. Before handling private sources, verify the
+OpenCode endpoint, its provider and model routing, or leave OpenCode unconfigured.
 
-Retained Hermes and OpenClaw sessions remain readable. A new turn in a retained
-native session returns `HOUSEHOLD_PROTECTED_SOURCES_LOCAL_ONLY`. The user can
+Retained Hermes and OpenClaw sessions remain readable. A new turn in either
+returns `HOUSEHOLD_PROTECTED_SOURCES_LOCAL_ONLY`. The user can
 start a new local session. A native run with a known identity can still be
 observed or stopped. A lost Hermes dispatch without a run identity requires
 native reconciliation because replay would submit the original private payload.
@@ -151,12 +150,27 @@ An interruption requests the native run's stop and waits for terminal status.
 An uncertain result retains its fence and blocks replacement. A lost acceptance
 is reconciled using exactly the stored body and key, for at most fifteen minutes;
 older uncertainty requires native-owner reconciliation before any new launch.
-A completed turn whose stream was lost is recoverable from its terminal receipt.
-Repeating the same latest browser identity returns the saved terminal result.
-No Core-level retry through a different agent loop occurs.
+A pending turn whose stream was lost can be recovered from a matching terminal
+receipt. If the final answer diverges from the streamed text, Core records
+`HERMES_OUTPUT_MISMATCH`. The delivered turn remains failed and its fragment
+stays visible. A native completion cannot replace a settled answer, failure
+or cancellation on reconnect, history reads or the next request. Reads defer
+recovery while a live turn is still settling. Repeating the latest browser
+identity retains its delivery outcome.
+A provisional completion is rechecked against the same native run. A confirmed
+failure, interruption or cancellation closes the original pending turn before
+another request can replace its journal. A late read cannot replace a newer
+receipt. No Core-level retry through a different agent loop occurs.
 
-An optional [conversation relay](NESTOR_CONVERSATION_WORK.md#optional-family-and-hermes-conversational-relay)
-lets a new spoken turn use the existing tool-free local guardian while an exact
+On a lost delivery the browser reads the exact retained personal turn by
+session and client turn ID. It never resubmits that prompt automatically.
+A confirmed cancellation stops pending speech. An unresolved result directs
+the user to the original history. A voice playback error after successful
+delivery leaves the written answer in place. Family and ephemeral conversations
+do not use this retained-history recovery path.
+
+An optional [conversation relay](NESTOR_CONVERSATION_WORK.md#local-conversation-relay)
+lets a new spoken turn use the existing local guardian while an exact
 detached Hermes run is still transported and freshly observed running. The
 original action, native session and result stay with Hermes. Missing native
 proof gives a status, never a guessed busy state or another dispatch. This is

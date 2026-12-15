@@ -31,6 +31,22 @@ it('preserves private no-store receipts and native caller attribution', async ()
   expect((await queue.get(created.body.data.id)).presentation).toBeUndefined();
 });
 
+it('returns only the requested placement aliases without initializing or changing the queue', async () => {
+  const previous = process.env.AGENTX_RUNTIME_RESOURCES_JSON;
+  const endpoint = 'http://127.0.0.1:11435';
+  process.env.AGENTX_RUNTIME_RESOURCES_JSON = JSON.stringify([{ id: 'device', endpoints: [endpoint, ...input.hosts] }]);
+  try {
+    const preview = await request(app).get('/queue').query({ placementHost: endpoint }).expect(200);
+    expect(preview.body.data.placementResources).toEqual({ [endpoint]: ['device'] });
+    expect(await Queue.countDocuments()).toBe(0);
+    await request(app).get('/queue').query({ placementHost: 'malformed' }).expect(400);
+    expect((await request(app).get('/queue').expect(200)).body.data.placementResources).toBeUndefined();
+  } finally {
+    if (previous === undefined) delete process.env.AGENTX_RUNTIME_RESOURCES_JSON;
+    else process.env.AGENTX_RUNTIME_RESOURCES_JSON = previous;
+  }
+});
+
 it('refuses cross-site browser writes before creating a queue record', async () => {
   await request(app).post('/queue').set('sec-fetch-site', 'cross-site').send(input).expect(403);
   expect(await Queue.countDocuments()).toBe(0);

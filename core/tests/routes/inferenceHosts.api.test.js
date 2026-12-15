@@ -108,11 +108,13 @@ describe('inference host registry API', () => {
   it('lists the CPU threads pinned per model, for Benchmark probes', async () => {
     await registry.create({ id: 'cpu-a', url: 'http://192.168.50.99:11435', residency: 'cpu' });
     await HostPreference.updateOne({ hostUrl: 'http://192.168.50.99:11435' },
-      { $set: { pinnedModels: [{ model: 'example:26b', numThread: 6 }, { model: 'other:1b' }] } });
+      { $set: { pinnedModels: [{ model: 'example:26b', numThread: 6, draftNumPredict: 3 }, { model: 'other:1b' }, { model: 'disabled', draftNumPredict: 0 }] } });
     const listed = await http.request.get('/api/nerve-center/inference-hosts');
     const byId = Object.fromEntries(listed.body.data.hosts.map(host => [host.id, host.pinThreads]));
     expect(byId['cpu-a']).toEqual({ 'example:26b': 6 });
     expect(byId.primary).toEqual({});
+    const cpu = listed.body.data.hosts.find(host => host.id === 'cpu-a');
+    expect(cpu.pinDraftCounts).toEqual({ 'example:26b': 3, disabled: 0 });
   });
 
   it('removes a host only with confirmation and once nothing depends on it', async () => {

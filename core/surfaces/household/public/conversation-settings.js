@@ -161,5 +161,58 @@
     const selected = window.AgentXVoiceSettings?.inputDevice('family');
     return grant?.state === 'granted' && !document.hidden && (!selected || selected === deviceId);
   }
-  window.ConversationSettings = { mount, voiceStatus, renderMicrophone, startVoiceOnArrival, watchVisibility, canReopenFamilyDevice };
+  function describeListening(el, wake, family) {
+    el('conversationListeningHint').textContent = wake.checked ? 'Say “Hey/Eille/Oh/Ah/Yo Nestor”, then speak naturally.' : 'Open conversation: speak freely while the mic is on.';
+    el('conversationWakeHint').textContent = wake.checked ? 'Say “Hey Nestor” to begin and “Bye-bye Nestor” for standby.' : 'The microphone listens while it is on.';
+  }
+  // The closed Settings button still shows the modes in force.
+  function summary(el, backend, family, wake, language, open, privacyChoice, ocPicker) {
+    const parts = backend === 'opencode' ? ['OpenCode', ocPicker?.summary()].filter(Boolean) : family || backend === 'hermes' ? [] : [open.checked ? 'Abliterated' : 'Standard'];
+    parts.push(wake.checked ? 'Hey Nestor' : 'Open mic', language.value.toUpperCase());
+    if (!family && privacyChoice.snapshot().ephemeral) parts.push('Éphémère');
+    el('conversationSettingsSummary').textContent = parts.join(' · ');
+    el('conversationSettingsToggle').dataset.abliterated = String(!family && open.checked && backend !== 'hermes');
+  }
+  function historyButton(session, family) {
+    const personaName = session.persona?.name || "Nestor";
+    const button = document.createElement('button'); button.type = 'button'; button.className = 'button conversation-history-item';
+    const preview = session.lastTurn?.inputPreview || session.lastTurn?.replyPreview || '';
+    const customLabel = session.label && session.label !== personaName ? session.label : '';
+    button.innerHTML = '<strong></strong><span class="conversation-history-preview"></span><span class="conversation-history-meta"></span><span class="conversation-history-date"></span>';
+    button.querySelector('strong').textContent = customLabel || preview || personaName;
+    const previewNode = button.querySelector('.conversation-history-preview');
+    previewNode.textContent = preview; previewNode.hidden = !customLabel || !preview;
+    button.querySelector('.conversation-history-meta').textContent = (family ? 'Family' : 'Super Dad') + ' · ' + personaName.split(' ·')[0] + (session.backend === 'opencode' ? ' · OpenCode · ' + (session.openCodeModel || 'ancien fil') + ' · ' + session.sessionId.slice(-8) : '');
+    const stamp = session.lastTurnAt || session.createdAt, date = stamp ? new Date(stamp) : null;
+    const when = date && Number.isFinite(date.getTime()) ? date.toLocaleString('en-CA', { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : 'Date unavailable';
+    const count = Number.isFinite(session.turnCount) ? ' · ' + session.turnCount + (session.turnCount === 1 ? ' message' : ' messages') : '';
+    button.querySelector('.conversation-history-date').textContent = when + count;
+    return button;
+  }
+  // Show only a tentative local caption. The conversation loop alone decides
+  // when to accept speech, run a command, or submit the final transcript.
+  function liveCaption({ status, current, french }) {
+    let generation = 0, firstAt;
+    return {
+      firstCaptionAt: () => firstAt,
+      reset() { generation++; firstAt = undefined; },
+      observe(request, signal) {
+        const version = generation;
+        if (!request) return request;
+        Promise.resolve(request).then(result => {
+          const conversation = current(), capture = window.AgentXVoiceCapture;
+          if (version !== generation || signal.aborted || document.hidden || conversation.state !== 'hearing') return;
+          const raw = String(typeof result === 'string' ? result : result?.text || '').trim();
+          const armed = conversation.selection?.wakeWord && !conversation.captureFollowup;
+          const text = capture.addressedText(raw) ?? (armed ? '' : raw);
+          if (!text || capture.isSubtitleArtifact(text) || capture.isStandbyControl(text) || capture.isStopControl(text)) return;
+          const excerpt = text.length > 140 ? '…' + text.slice(-139) : text;
+          status.textContent = (french() ? 'Transcription provisoire · ' : 'Live draft · ') + excerpt;
+          firstAt ??= window.performance?.now?.() ?? Date.now();
+        }).catch(() => {});
+        return request;
+      }
+    };
+  }
+  window.ConversationSettings = { liveCaption, historyButton, summary, describeListening, mount, voiceStatus, renderMicrophone, startVoiceOnArrival, watchVisibility, canReopenFamilyDevice };
 }());

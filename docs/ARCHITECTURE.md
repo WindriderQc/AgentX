@@ -1,8 +1,10 @@
 # Architecture
 
-See [private LAN access](PARENTAL_ACCESS.md) and the illustrated
-[local voice ID proposal](VOICE_ID.md). Human access has no account or code;
-voice identity is not implemented.
+[Components](#components) · [Ownership](#ownership) · [Access and identity](#access-and-identity) · [Surfaces](#surfaces) · [Decisions](#decisions)
+
+The [private LAN](PARENTAL_ACCESS.md) is the human access boundary. AgentX
+has no user accounts or shared human code. [Voice access](VOICE_ID.md)
+does not establish speaker identity.
 
 ## Components
 
@@ -159,11 +161,12 @@ is strict and never changes model
 
 ### Fallback matrix
 
-Four mechanisms may retry or substitute a model call. None escalates to cloud.
+Five mechanisms may retry or substitute a model call. None escalates to cloud.
 Cloud execution requires an explicitly configured and selected consumer lane.
 
 | Mechanism | Applies to | Trigger | Requested vs used | Replay of an executed request | Control |
 | --- | --- | --- | --- | --- | --- |
+| [Local conversation continuity](OPERATIONS.md#local-conversation-continuity) | Interactive text and voice, independent of the engine | Proven refusal before dispatch or a separate follow-up during verified native work | Principal, bounded resident backup or automatic notice without inference | Never moves an in-flight turn or repeats an action | Core policy and explicit surface, request or client opt-in |
 | Transport retry (`core/src/services/routing/inferenceRetry.js`) | Trusted-runtime inference (`runtimeServices.inference.execute`) whose caller opts in; today OpenClaw pipeline turns. Household turns and OpenClaw conversations only wait for a reserved host to yield. | Failure marked `retryable` and `safeToRetry`: workload reservation or transient admission conflict, request not sent, provider 429/503. Up to 6 attempts within 120 s, exponential backoff. | Same model and host; attempts and causes reported as `retry` progress. | No. An unknown outcome is not retryable, and a returned stream is never re-entered. | Caller option `retry.enabled`; interactive wait at most 60 s. |
 | Task fallback ladder (`core/src/services/routing/taskFallbackLadder.js`) | Seven light tasks with a configured ladder; strict tasks never degrade. | Before dispatch: primary unconfigured, down, claimed, held, blocked, quarantined, busy or VRAM-spilled. After dispatch: one move to the next rung on a refusal proven before output. | `fallbackFrom` / `fallbackTo` marker, `X-AgentX-Degraded*` headers, `routing.degraded` on chat. | No. Only pre-dispatch refusal codes or `ollamaRequestNotSent` move the request (`refusedBeforeDispatch`). | `AGENTX_TASK_FALLBACKS_JSON`, `AGENTX_TASK_FALLBACK_WAIT_MS`. |
 | Degraded fallback (`core/src/services/routing/degradedFallback.js`) | `/api/inference/generate` and Core inference for `quick_chat`, `buddy_reaction`, `nestor_answer_light`, or a route-managed request with `allowCrossModelFallback`. | Connection failure, pre-response timeout, HTTP 502/503/504, verified missing model. Same model on another approved host, or an operator-pinned qualified model. | `agentx_degraded` (`requested`, `primary`, `actual`, `modelChanged`) and `X-AgentX-Degraded-Primary-Model` / `-Actual-Model`. | Possibly: a non-streamed request that timed out or lost its connection may have run on the first host. Nothing reached the client: streaming requests are never retried, and only one retry happens. | `DEGRADED_FALLBACK=true`. |
@@ -283,6 +286,26 @@ both interval fields.
   helper with the question ready. Family Nestor turns receive a bounded
   summary of the published cards (needs, toxicity, mood) as their only source
   about the plants, next to the chore summary.
+- With `family_plant_show` granted, a Famille turn on the AgentX engine can show
+  one plant card (`family-plant-tool.js`). The model names the plant in words.
+  Core picks it among the published cards: exact nickname, then a nickname in
+  the words, then a species or its first word. Several matches return
+  `ambiguous` and nothing is shown. The `family-plant` image block carries
+  only a Core plant photo or illustration address, which the display board
+  accepts in Famille only. The receipt records the plant shown. On the
+  OpenClaw engine, the agent calls the `get_plant` MCP tool with the same
+  selection. The harness records a verified receipt with the plant id, and
+  Core shows the card only from a verified `get_plant` receipt of the same run
+  (`turn-receipts.js`), re-read from the published card.
+- A card without a photo can carry a child-friendly illustration
+  (`householdPlantIllustration.js`). The parent asks for it on the Plants page.
+  Local images draw it through the heavy-work queue with the family prefix,
+  from the species alone (never the nickname). The card keeps the receipt
+  (operation, idempotency key, sha256) and the archive keeps the bytes, which
+  are checked against the receipt when served from
+  `/api/family/plants/:id/illustration`. Ma jungle shows it, marked as a
+  drawing, only while the card has no photo. Without local images the action
+  is not offered.
 - `POST /api/family/plants/:id/export-vault` files a published card in the
   vault inbox as a `Plante` note (`src/domains/household/plantNote.js`): the
   template's typed properties, its sections and its sources, marked
@@ -498,9 +521,10 @@ Ordinary admitted Ollama calls preserve complete input with `truncate: false`;
 generation and chat also disable context shifting with `shift: false`. The
 shared buffered and streaming executors qualify the runtime before admission.
 An unavailable or unqualified stable version returns
-`INFERENCE_CONTEXT_POLICY_UNAVAILABLE` without dispatch. Benchmark/Profiler
-requests retain their exact probes only under a Core-owned workload identity
-validated by distributed admission. Internal session-hold warmups retain their
+`INFERENCE_CONTEXT_POLICY_UNAVAILABLE` without dispatch. Benchmark warmup,
+scoring and judging use the same context controls as production. Profiler
+retains its exact probe payload on a host its live workload reserves exclusively.
+Internal session-hold warmups retain their
 own runtime preparation contract. Neither caller context values nor benchmarked
 Modelfiles are rewritten by this policy.
 
@@ -572,7 +596,7 @@ independent. A shared browser editor applies presets only after confirmation.
 Surfaces use the selected optional context, inference and background-work switches;
 saved content remains available for manual reading and export. Settings changes
 invalidate obsolete background results.
-Famille preferences are editable through the private parental space. Access,
+Famille preferences are editable from the family settings in the personal interface. Access,
 transcript integrity and deterministic safety checks remain mandatory. Native
 OpenClaw memory, history and tools retain their own configuration authority.
 
@@ -625,6 +649,11 @@ reuses only the longest prefix identical to the previous request:
   household members, approved knowledge, routines, save receipts, the sound
   note, the reply language, a team member's last exchange, the reviewer's
   advice) in one delimited reference block, then the request.
+
+With `HOUSEHOLD_FAMILY_PROMPT_PRIME=true`, a full Family voice reply on Core
+inference sends the model the beginning of its follow-up while it is spoken
+(`family-prompt-prime.js`; see OPERATIONS.md), for a model that resumes its
+cache only near the end of the previous prompt.
 
 Core inference history is rebuilt from the recorded turns, so it contains what
 was said and never an earlier reference block; a native session keeps the
@@ -876,16 +905,46 @@ request can reach; none of them replaces another.
 | Mechanism | What it decides | What it does not do |
 |---|---|---|
 | Runtime profile (`demo`/`full`, `shared/agentxRuntimeProfile.js`) | Which surfaces and APIs this installation serves | Authenticate anyone or restrict who reaches a served route |
-| [Parental access](PARENTAL_ACCESS.md) | Whether a browser session, or a bearer carrying the configured code, reaches adult pages and private data through the gateway | Identify a person; it is one shared-device boundary |
+| [Private LAN gateway](PARENTAL_ACCESS.md) | Which configured network clients can reach the gateway | Distinguish adults from children or verify a browser user |
 | Specialized tokens (for example runtime bridges and external consumers) | Whether one integration's own routes accept a caller | Grant anything beyond those routes |
 | Memory audiences (`memoryReadService.forAudience`, Memory Policy V2 labels) | Which memory an already-admitted caller's request reads, owner or household | Admit the caller; it is an information filter |
 | Browser origin guard (`shared/browserOriginGuard.js`) | CORS for AgentX's own origins; refusal of state-changing requests a browser marks cross-site | Stop non-browser clients, or act as adult access or a firewall |
-| User identity (`core/src/helpers/userHelpers.js`) | Nothing yet: every request runs as user `default` | Separate people's conversations, profiles or memory |
+| User identity (`core/src/helpers/userHelpers.js`) | Uses the identity in response locals when supplied, otherwise `default` | Separate people's conversations, profiles or memory |
 
-Requests without browser headers (curl, harnesses, service-to-service calls)
-keep the trusted-network contract: backend ports are bound to loopback, and
-the LAN gateway is the only browser entry. Exposing a port or a route that
-bypasses the gateway removes the parental boundary.
+The example gateway binds to the configured interface and filters remote IPs.
+Keep backend ports on loopback and limit gateway access to trusted devices.
+A person using an allowed device can reach personal pages. A request without
+browser headers cannot rely on browser-origin checks for isolation.
+
+### Personal conversation backends
+
+**The conversation scope, session engine and inference route are separate choices.**
+Core owns the decision to use a limited local reply in
+[`conversationContinuity.js`](../core/src/services/routing/conversationContinuity.js).
+The [intent checks](../core/src/services/routing/conversationIntent.js) constrain
+the current human request. An adapter supplies protocol translation and evidence
+for work it actually owns. A new engine can use the shared HTTP contract without
+implementing a fallback ladder. It needs a native observer to offer a distinct
+follow-up during a running job. The original job and its receipt stay with that
+observer. An engine change does not migrate a native session.
+
+The local default follows Core's pinned route through `agentx-primary` or a
+surface's configured task. A cloud specialist requires a separate explicit
+delegation with its own scope, cost and result tracking. It is never an
+automatic response to an unavailable local model. Family has its own backend,
+task, child policy and read permissions regardless of the personal default.
+
+`core/surfaces/household/conversation-executor.js` resolves `auto` to
+configured OpenClaw or Core. Hermes and OpenCode require explicit configuration
+and selection. The family lane has its own resolution. Personal OpenCode takes
+the current text and maintains native history. Its turn path refuses attachments
+and application events. Check [conversation paths](AGENTS_AND_VOICE.md#conversation-paths)
+before moving a conversation between runtimes.
+
+`HOUSEHOLD_OPENCODE_MODELS` supplies the allowed native choices. The first
+valid entry is the default, even when offline. An unavailable selection fails
+instead of silently choosing a replacement. Verify the native session and
+outcome before retrying an interrupted turn.
 
 ## Surfaces
 
@@ -898,8 +957,8 @@ Core owns the common home (`/`, `/portal`, `/ecosystem`).
 `shared/productSpaces.js` defines the browser destination catalogue;
 `shared/productNavigation.js` applies profile filtering and configured service
 authorities. `core/src/ui/productShell.js` renders the same EJS navigation in
-static surfaces. The landing exposes no private application content; adult
-pages and APIs retain the parental gateway guard.
+static surfaces. The landing is a navigation surface. Hiding a
+destination there cannot restrict direct access to the corresponding API.
 
 - `core/surfaces/household`: Nestor, Family, Reader and
   animal-sound UI. Its HTTP and MCP handlers call Core capabilities and declare
