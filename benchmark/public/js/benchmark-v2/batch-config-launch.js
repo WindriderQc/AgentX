@@ -257,9 +257,9 @@ async function _launchBatch(container, host, onLaunch) {
     const advSettings = _readAdvancedSettings(container);
     const think = container.querySelector('#bv2-think')?.value || 'best_qualified';
     const preset = container.querySelector('#bv2-reasoning-budget');
-    const usePreset = preset?.checked;
-    if (usePreset && (cloudModelCbs.length || cloudJudgeTarget || think !== 'true')) {
-        const message = 'Choose local models and a local judge, or turn off the reasoning budget preset.';
+    const budget = preset?.value;
+    if (budget && (cloudModelCbs.length || cloudJudgeTarget || think !== 'true')) {
+        const message = 'Choose local models and a local judge, or choose “Use current settings” for the reasoning budget.';
         showErr(message);
         _publishLaunchStatus(container, 'blocked', 'Launch blocked', message);
         return;
@@ -341,7 +341,7 @@ async function _launchBatch(container, host, onLaunch) {
 
     // 6. Build payload — merge advanced settings into judge_config and execution_config
     // A changed preset needs its own context verification before any launch.
-    if (container.querySelector('#bv2-reasoning-budget') !== preset || preset?.checked !== usePreset
+    if (container.querySelector('#bv2-reasoning-budget') !== preset || preset?.value !== budget
         || (container.querySelector('#bv2-think')?.value || 'best_qualified') !== think) {
         const message = 'Reasoning settings changed during preflight. Review them and launch again.';
         showErr(message);
