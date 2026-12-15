@@ -20,13 +20,16 @@
     <p class="hero-note ax-head__actions">Une suggestion ouvre une piste. Le choix reste le tien.</p>
   </header>
   <section id="analysis-control" class="control-note" aria-label="État des analyses" role="status"><strong>Vérification de l’état des analyses…</strong><span>La consultation ne lance aucune analyse.</span></section>
-  <section class="collection-summary" aria-label="Vue d’ensemble des images analysées">
-    <div><strong id="total-count">—</strong><span>imports USB analysés et visibles</span></div>
-    <div><strong id="suggested-count">—</strong><span>suggestions à choisir</span></div>
-    <div><strong id="review-count">—</strong><span>fiches à relire</span></div>
-    <div><strong id="frame-count">—</strong><span>dans le Cadre Photo</span></div>
+  <section class="collection-summary" aria-label="Suivi de la photothèque">
+    <div><strong id="media-pending-count">—</strong><span>Images Media à analyser</span></div>
+    <div><strong id="review-count">—</strong><a href="?filter=review#collection" id="review-imports">Imports USB à trier <span aria-hidden="true">→</span></a></div>
+    <div><strong id="suggested-count">—</strong><span>Suggestions pour le cadre</span></div>
+    <div><strong id="frame-count">—</strong><span>Dans le Cadre Photo</span></div>
   </section>
-  <p id="media-inventory" class="scope-note" role="status">L’inventaire Media est distinct du tri des imports USB.</p>
+  <div class="inventory-notes">
+    <p id="media-inventory" role="status">Vérification des empreintes de l’index Media…</p>
+    <p><b id="total-count">—</b> fiches d’import analysées et visibles. Le tri porte sur les fiches encore à relire.</p>
+  </div>
   <nav class="library-tabs media-modes" aria-label="Source des images"><a id="mode-imports" href="#collection" aria-current="true">Imports analysés et Cadre</a><a id="mode-media" href="#media">Images sur Media</a></nav>
   <section id="media-collection" class="global-library" aria-labelledby="media-title" hidden>
     <div class="collection-heading"><div class="ax-head ax-head--section"><h2 class="ax-head__title" id="media-title" tabindex="-1">Images sur Media</h2><div class="ax-head__meta"><p class="eyebrow">INVENTAIRE EN LECTURE SEULE</p></div></div><button id="media-refresh" type="button">Actualiser</button></div>

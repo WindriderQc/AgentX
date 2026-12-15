@@ -3,24 +3,10 @@ const path = require('node:path').posix;
 const { fetchData } = require('../dataServiceClient');
 const { loadExcludedGalleryContent } = require('./photoLibrarySourceExclusions');
 const { groupPatterns } = require('./photoFolderVisibility');
-const { extensions, validRoot } = require('./photoMediaInventory');
+const { extensions, validRoot, indexedPath, currentHash, spotify } = require('../../../../shared/photoMediaIndex');
 const { fail } = require('./importFiles');
-
-const SHA = /^[a-f0-9]{64}$/;
-const images = new Set(extensions.split(','));
-const { spotify } = require('./photoMediaPreview');
 const safeId = value => typeof value === 'string' && /^[A-Za-z0-9-]{1,80}$/.test(value);
 
-function indexedPath(root, value) {
-  if (typeof value !== 'string' || value.length > 2048 || /[\x00-\x1f\\]/.test(value) ||
-      path.normalize(value) !== value || !value.startsWith(root + '/')) return '';
-  const relative = value.slice(root.length + 1);
-  return images.has(path.extname(relative).slice(1).toLowerCase()) ? relative : '';
-}
-function currentHash(file) {
-  return SHA.test(file.sha256 || '') && typeof file.size === 'number' && typeof file.mtime === 'number' &&
-    file.hash_fingerprint === file.size + ':' + file.mtime ? file.sha256 : '';
-}
 function createPhotoMediaBrowse({ config, cards, folders, read = fetchData, excluded = loadExcludedGalleryContent,
   previewLink = () => '' }) {
   return async function browse({ page = 1, search = '' } = {}) {

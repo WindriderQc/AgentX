@@ -26,6 +26,7 @@ router.get('/scan/:scan_id', storageController.getStatus);
 
 // --- File Browser ---
 router.get('/files/browse', fileBrowserController.browseFiles);
+router.get('/files/image-identities', fileBrowserController.imageIdentities);
 router.patch('/files/:id', fileBrowserController.updateFile);
 router.get('/files/stats', fileBrowserController.getStats);
 router.get('/files/tree', fileBrowserController.getDirectoryTree);

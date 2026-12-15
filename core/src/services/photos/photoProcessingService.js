@@ -20,6 +20,7 @@ function createPhotoProcessingService(deps = {}) {
   const folders = require('./photoFolderVisibility').createPhotoFolderVisibility({cards, bridge, config});
   const library = require('./photoLibraryBrowse').createPhotoLibraryBrowse({ config,
     control: deps.control || control, cards, decisions: deps.decisions || Decisions, hiddenGroups: folders.groups });
+  const mediaInventory = require('./photoMediaInventory').createPhotoMediaInventory({ config, cards, folders, read:deps.fetchData });
   const mediaPreview = require('./photoMediaPreview').createPhotoMediaPreview({ config, cards, folders });
   const mediaBrowse = require('./photoMediaBrowse').createPhotoMediaBrowse({ config, cards, folders, read:deps.fetchData, previewLink:mediaPreview.link });
   function status() {
@@ -45,7 +46,8 @@ function createPhotoProcessingService(deps = {}) {
     return { results, control: await (deps.control || control).status(), jobs: jobs.map(row => ({ operationId: row._id, state: row.state, queueId: row.queueId,
       progress: row.progress, error: row.error })), ...status() };
   }
-  return { status, page, library, mediaBrowse, mediaPreview:mediaPreview.read, mediaInventory: () => require('./photoMediaInventory').readPhotoMediaInventory(config()?.imageIndexRoot, deps.fetchData), folderPreview: folders.preview, folderHide: folders.hide, folderRestore: folders.restore, folders: folders.list, review: decisions.review, frame: decisions.frame,
+  return { status, page, library, mediaBrowse, mediaPreview:mediaPreview.read, mediaInventory,
+    folderPreview: folders.preview, folderHide: folders.hide, folderRestore: folders.restore, folders: folders.list, review: decisions.review, frame: decisions.frame,
     control: () => control.status(), pause: (input, principal) => control.pause(input, principal),
     resume: (input, principal) => control.resume(input, principal),
     enqueueRun: input => require('./photoProcessingRuns').enrollRun(input, deps),

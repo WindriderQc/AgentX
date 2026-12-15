@@ -81,6 +81,31 @@ function buildApp(overrides = {}) {
 describe('File Browser Routes', () => {
   beforeEach(() => jest.clearAllMocks());
 
+  describe('GET /api/v1/storage/files/image-identities', () => {
+    const route = '/api/v1/storage/files/image-identities';
+    test.each([{}, { root: '/' }, { root: 'relative' }, { root: '/abc/../def' },
+      { root: ['/a', '/b'] }, { root: '/images', limit: 100 }])('rejects %j before reading', async query => {
+      const app = buildApp();
+      await request(app).get(route).query(query).expect(400);
+      expect(app.locals.db.collection).not.toHaveBeenCalled();
+    });
+
+    test('a cursor failure discards the entire prefix and emits no paths', async () => {
+      const app = buildApp();
+      const files = app.locals.db.collection('nas_files');
+      files.find.mockImplementation(async function* () {
+        yield { path: '/images/a.jpg' };
+        throw new Error('Failure at /images/a.jpg');
+      });
+      const { body } = await request(app).get(route).query({ root: '/images' }).expect(503);
+      expect(body).toEqual({ status: 'error', code: 'IMAGE_INVENTORY_UNAVAILABLE', message: expect.any(String) });
+      expect(JSON.stringify(body)).not.toContain('/images');
+      expect(files.find).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+        timeoutMS: 5000, limit: 100001, projection: { _id: 0, path: 1, sha256: 1, size: 1, mtime: 1, hash_fingerprint: 1 }
+      }));
+    });
+  });
+
   // ── GET /files/browse ──
 
   describe('GET /api/v1/storage/files/vault-inventory', () => {

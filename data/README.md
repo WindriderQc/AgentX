@@ -72,6 +72,17 @@ Household requests only the image formats it can serve, so newer videos in an
 album do not fill its 25-candidate window. It still searches file and folder
 names in the same inventory; no image content or EXIF is indexed.
 
+`GET /api/v1/storage/files/image-identities` accepts only `root`, a normalized
+absolute directory below `/`. It reads indexed image records for DiskX without
+opening files or starting a scan. `total` counts indexed files before exclusions,
+`skipped` counts invalid paths and Spotify caches, and `unidentified` counts
+remaining files without a usable SHA-256. Each `identities` entry holds the
+SHA-256, copy count with a current size and modification fingerprint, and copy
+count with a stale or absent fingerprint. Core applies gallery exclusions and
+matches only current identities to analysis cards. Paths stay in Data.
+The read fails as a whole above 100,000 indexed files (422) or if the MongoDB
+cursor fails or exceeds its five-second limit (503).
+
 Enable Compose profile `data` when needed. Data does not read `AGENTX_PROFILE`:
 it starts in either profile and reads only its own collections of the shared
 database, and its database browser lists only its allowlisted collections. Core uses `DATAAPI_BASE_URL`; the
