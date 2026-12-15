@@ -117,7 +117,7 @@ const fakeAudio = `window.NestorConversation.openAudio = async (_signal, onError
   assert.equal(await help.isVisible(), true);
   assert.equal(await help.locator('section').count(), 2, 'no team, personal shortcuts or private screen controls');
   const examples = await help.locator('dd span').allTextContents();
-  for (const phrase of ['Hey Nestor', 'Arrête', 'Recule', 'Avance', 'Garde cette image',
+  for (const phrase of ['Hey Nestor', 'Arrête', 'Recule', 'Avance', 'Garde cette image', 'Que fait Big Brain ?',
     'Dors Nestor', 'Bonne nuit Nestor', 'Bye-bye Nestor', 'Ciao Nestor']) assert.ok(examples.includes(phrase), phrase);
   await page.screenshot({ path: path.join(output, 'voice-help-family.png') });
   await page.keyboard.press('Escape');
