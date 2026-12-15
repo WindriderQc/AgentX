@@ -168,6 +168,8 @@ export function toGeneralistBoardEntry(entry, scoreAxis = 'composite') {
         qualityCohortFingerprint: entry.qualityCohortFingerprint || null,
         promptCoverage:  entry.promptCoverage || null,
         catalogProgress: entry.catalogProgress || null,
+        rankingCells: entry.rankingCells || null,
+        rankingStability: entry.rankingStability || null,
         reasoningMode: entry.reasoningMode || 'unknown',
         jsonDiagnostics: entry.jsonDiagnostics || null,
         pairedComparison: entry.pairedComparison || null,
