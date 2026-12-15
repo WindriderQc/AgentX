@@ -961,7 +961,7 @@ describe('Benchmark System - Integration Tests', () => {
             expect(response.body.data.total_tests).toBe(2 * promptsAtLevels);
         });
 
-        it.each([['ranking-v2', 64], ['nestor-v1', 10]])('freezes only the %s manifest at launch', async (id, count) => {
+        it.each([['ranking-v2', 64], ['nestor-v1', 10], ['challenge-v1', 12]])('freezes only the %s manifest at launch', async (id, count) => {
             const { body } = await api.post('/api/benchmark/prompts/sync').expect(200);
             const suite = body.data.prompt_suites.find(item => item.id === id);
             const { body: launch } = await api.post('/api/benchmark/batch').send({

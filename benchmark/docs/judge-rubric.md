@@ -217,6 +217,16 @@ To reuse existing answers, choose completion on the leaderboard instead.
 The launcher preserves previous selections, including custom test depth.
 Light depth samples a prompt per category and selected level.
 
+**Advanced challenge** (`challenge-v1`) is an optional set of twelve level 5
+problems spanning counting, constraint solving, code traces, multi-step
+transforms and planning. Each requires one JSON object and uses a strict
+deterministic check. See the batch history for these results. General sampling,
+the leaderboard and qualification exclude the challenges. The challenge has
+no effect on the 165-question completion target or the quick selection.
+Regenerate the answer keys with `node benchmark/scripts/hard-prompts/challenge.cjs`
+from the repository root. The solver tests also exercise correct, incorrect
+and malformed answers. Actual discrimination requires observed results.
+
 **Nestor qualification v1** (`nestor-v1`) isolates ten French-language tasks
 on evidence, scheduling, intent, permission and data handling. These tasks
 use synthetic inputs and measure stated decisions. Use the dedicated tool
@@ -224,7 +234,8 @@ qualification harness to verify real calls. Results remain available in
 batch history. General sampling and leaderboard scores exclude these tasks.
 
 Read `data.prompt_suites` from `GET /api/benchmark/prompts`. General prompts
-are in `data.prompts` and qualification prompts in `data.qualification_prompts`.
+are in `data.prompts`, challenges in `data.challenge_prompts` and qualification
+prompts in `data.qualification_prompts`.
 For an available suite, send its `id` as `prompt_suite`, its exact `levels` and
 ordered `prompt_ids` to preflight and batch launch. Omit `depth_config`.
 Select a current suite when reopening a template saved with the retired
