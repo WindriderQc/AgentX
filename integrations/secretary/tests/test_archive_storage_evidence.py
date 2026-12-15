@@ -322,7 +322,8 @@ class StorageEvidenceTests(unittest.TestCase):
         self.assertEqual(value['data']['contract'], evidence.CONTRACT)
         for hidden in (str(self.root), '/dev/', 'naa.'):
             self.assertNotIn(hidden, output.getvalue())
-        for flag in ('--host', '--device', '--sysfs-root', '--proc-root', '--serial', '--physical-disk-id'):
+        for flag in ('--host', '--device', '--sysfs-root', '--proc-root', '--serial', '--physical-disk-id',
+                     '--pool', '--dataset', '--vdev', '--device-number', '--volume-guid', '--topology'):
             output = io.StringIO()
             with redirect_stdout(output), patch('sys.stderr', io.StringIO()): desk.main(args + [flag, 'caller-input'])
             self.assertEqual(json.loads(output.getvalue())['code'], 'SECRETARY_MAIL_BAD_REQUEST')

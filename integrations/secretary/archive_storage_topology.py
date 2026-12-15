@@ -1,4 +1,4 @@
-"""Read bounded Linux kernel topology; report hashes, never storage acceptance.
+"""Read bounded native storage topology; report hashes, never storage acceptance.
 
 Only retained source descriptors select mounts/devices. These internal read
 ports have no CLI/configuration override. The OS account and its kernel view
@@ -102,7 +102,7 @@ class KernelMetadata:
             if split < 6 or len(fields) != split + 4 or not fields[0].isdigit() \
                     or not DEVICE.fullmatch(fields[2]) or fields[0] in result:
                 raise Unqualified('mount_metadata_invalid')
-            result[fields[0]] = (fields[2], fields[split + 1])
+            result[fields[0]] = (fields[2], fields[split + 1], fields[split + 2])
         return result
 
     def signature(self):
@@ -125,6 +125,14 @@ def hardware_text(value):
     if re.search(r'VIRTUAL|QEMU|VMWARE|VBOX|VIRTIO|LOGICAL|RAID|ELASTIC BLOCK|AMAZON|MSFT', value):
         raise Unqualified('device_transport_unsupported')
     return value
+
+
+def whole_disk_id(wwid):
+    # The same SCSI page 83 identifier hashes identically on Linux and Windows.
+    wwid = identifier(wwid)
+    if not WWID.fullmatch(wwid) or not re.search(r'[1-9A-F]', wwid.split('.', 1)[1]):
+        raise Unqualified('disk_identifier_invalid')
+    return digest(json.dumps(['whole-disk-wwid', wwid], separators=(',', ':')).encode())
 
 
 def physical_id(metadata, path):
@@ -175,9 +183,7 @@ def physical_id(metadata, path):
         wwid = next(iter(wwids))
         # A fixed identity family prevents the same disk becoming disjoint
         # across hosts when only one host exposes its serial tuple.
-        if not WWID.fullmatch(wwid) or not re.search(r'[1-9A-F]', wwid.split('.', 1)[1]):
-            raise Unqualified('disk_identifier_invalid')
-        identity = ['whole-disk-wwid', wwid]
+        return whole_disk_id(wwid)
     return digest(json.dumps(identity, separators=(',', ':')).encode())
 
 
@@ -228,23 +234,33 @@ def capture(files):
     metadata = KernelMetadata()
     ids, blockers = set(), set()
     try:
-        if sys.platform != 'linux':
-            raise Unqualified('kernel_metadata_unsupported')
-        mounts = metadata.mounts()
         descriptors = [files.fd, *(record[0] for _, record in sorted(files.files.items()))]
         if not 2 <= len(descriptors) <= 257:
             raise Unqualified('source_file_set_invalid')
-        for fd in descriptors:
-            try:
+        if sys.platform == 'linux':
+            mounts = metadata.mounts()
+            pools = {}
+
+            def observe(fd):
                 device = metadata.device(fd)
                 mount = mounts.get(metadata.mount_id(fd))
                 if mount is None or mount[0] != device:
                     raise Unqualified('mount_metadata_invalid')
+                if mount[1] == 'zfs':
+                    from archive_storage_zfs import pool_disks
+                    return pool_disks(metadata, mount[2], pools)
                 if mount[1] not in ('ext4', 'xfs'):
                     raise Unqualified('mount_type_unsupported')
-                # Re-read each device chain for every FD, including archive
-                # root; caching across descriptors would hide late remaps.
-                ids.update(disks(metadata, device, {}, set()))
+                return disks(metadata, device, {}, set())
+        elif sys.platform == 'win32':
+            from archive_storage_windows import WindowsMetadata
+            observe = WindowsMetadata(metadata.observations).disks
+        else:
+            raise Unqualified('kernel_metadata_unsupported')
+        # Re-read each device chain for every FD, including archive root.
+        for fd in descriptors:
+            try:
+                ids.update(observe(fd))
                 if len(ids) > MAX_DISKS:
                     raise Unqualified('device_topology_too_large')
             except Unqualified as error:
@@ -257,5 +273,8 @@ def capture(files):
         blockers.add('kernel_metadata_unavailable')
     if not ids and not blockers:
         blockers.add('disk_identifier_unavailable')
+    if len(blockers) > 16:
+        # The v1 storage envelope bounds its sorted generic reasons to 16.
+        blockers = {'device_topology_ambiguous'}
     return {'physicalDiskIdsSha256': sorted(ids) if not blockers else [],
             'blockers': sorted(blockers)}, metadata.signature()

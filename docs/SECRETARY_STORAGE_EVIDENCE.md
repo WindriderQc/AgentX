@@ -10,8 +10,10 @@ The producer restores the selected current review graph through the existing
 private-custody copy/reread/removal mechanism. Its internal post-restoration
 callback retains every qualified source descriptor and the archive-root
 descriptor. It reads their native Linux `mnt_id` and device numbers, resolves
-them against `/proc/self/mountinfo`, and requires ext4 or XFS for every descriptor.
-It traverses bounded sysfs partition parents and block-device slaves. Partitions
+them against `/proc/self/mountinfo` and checks the filesystem type of every
+descriptor. For ext4 and XFS it starts from the mount's device number. OpenZFS
+requires the complete pool observation below. Both paths traverse bounded
+sysfs partition parents and block-device slaves. Partitions
 collapse to whole disks; NVMe namespaces collapse to their PCIe controller's
 serial, model and vendor. Local SCSI/ATA devices require a nonzero NAA/EUI WWID;
 missing WWIDs never fall back to another identifier family. SCSI/USB bridges
@@ -46,6 +48,51 @@ byte, MIME and custody bounds still apply. Unsupported or inaccessible native
 metadata produces only an unqualified observation; invalid or changing source
 bytes still refuse the restoration entirely. Source tests, installation and
 real-instance acceptance remain separate evidence.
+
+## OpenZFS on Linux
+
+For each retained descriptor on a ZFS mount, only the kernel mount source
+selects the filesystem and pool. The optional native
+[py-libzfs](https://github.com/truenas/py-libzfs) binding opens the named
+filesystem and active pool in a fresh context. A missing binding, access
+refusal, snapshot or unsupported dataset name holds the observation. There is
+no CLI fallback, cache file, saved inventory or caller-supplied device list.
+
+The reader checks the active [OpenZFS vdev tree](https://github.com/openzfs/zfs/blob/master/include/sys/fs/zfs.h)
+including pool and vdev GUIDs, online states and every child of disk, mirror
+and RAID-Z configurations. A pool with spares, cache, separate logs,
+allocation classes, replacements, file vdevs, unsupported shapes or unresolved
+leaves stays unqualified. The tree is limited to 128 nodes, depth 16 and
+32 children per parent. The same whole-disk and sysfs limits apply.
+
+Each leaf must retain a local `/dev/disk/by-id/wwn-0x…` link, optionally to
+a partition. Its NAA WWID must agree with the single underlying whole disk
+observed by sysfs. Any additional persistent device link must agree on the
+block number. A bare `/dev/sd…`, a pool GUID or a successful mirror job cannot
+identify a disk. The union includes every leaf, even for a single selected
+file. Duplicate disk leaves, mapping changes or a changed pool identity
+invalidate the observation. Activity counters do not identify a pool.
+
+## Windows observation boundary
+
+The internal Win32 reader starts from retained handles. It checks the local
+NTFS volume GUID, one stable [disk extent](https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ns-winioctl-volume_disk_extents),
+physical drive number, ATA/SAS/SATA transport and a single unambiguous
+device-associated binary NAA or EUI in the
+[storage identifier descriptor](https://learn.microsoft.com/en-us/windows/win32/api/winioctl/ns-winioctl-storage_device_id_descriptor).
+It opens volume and drive handles with zero desired access. Each query is
+limited to 64 KiB and the descriptor to 32 identifiers. Ambiguous identifiers,
+spanned or virtual storage, NVMe, bridges and network shares remain unsupported.
+The WWID hash uses the same namespace as Linux. Drive letters, paths and
+serial-number fallbacks never become whole-device identities.
+
+**Native Windows review restoration remains unavailable.** The current
+producer requires Linux no-follow directory descriptors, private ownership,
+atomic no-replace operations and a native machine identity. It returns
+`SECRETARY_REVIEW_PACKET_UNSUPPORTED` when the required custody primitives
+are missing, before observing storage. The internal reader cannot satisfy
+or bypass this gate. A Linux-mounted Windows share remains unqualified.
+Synthetic handle tests do not establish successful restoration on Windows.
 
 ## Core selected-set observation
 
