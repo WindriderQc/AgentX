@@ -8,7 +8,7 @@ const path = require('path');
 const logger = require('../../../config/logger');
 const BenchmarkPrompt = require('../../../models/BenchmarkPrompt');
 const BenchmarkBatch = require('../../../models/BenchmarkBatch');
-const { isQualificationPrompt } = require('../../../../shared/benchmarkQualification');
+const { isGeneralPrompt, isQualificationPrompt, isChallengePrompt } = require('../../../../shared/benchmarkQualification');
 const { promptSuites } = require('./promptSuites');
 const { validateCategoryParity } = require('./categoryParity');
 const { validateReferenceTests } = require('../scoring/referenceTests');
@@ -17,7 +17,8 @@ const PROMPT_LIBRARY_FILES = [
     'benchmark-prompts.json',
     // Level 5 prompts with a computed answer, built by scripts/hard-prompts.
     'benchmark-prompts-hard.json',
-    'benchmark-prompts-focused.json'
+    'benchmark-prompts-focused.json',
+    'benchmark-prompts-challenge.json'
 ];
 
 function promptIdentityKey(prompt) {
@@ -270,13 +271,14 @@ async function cleanupStaleBatches() {
  */
 async function getPrompts() {
     const { prompts: catalog } = await BenchmarkPrompt.getAllGroupedByLevel();
-    const prompts = catalog.filter(p => !isQualificationPrompt(p));
+    const prompts = catalog.filter(isGeneralPrompt);
     const byLevel = {};
     for (const prompt of prompts) (byLevel[prompt.level] ??= []).push(prompt);
     return {
         prompts,
         by_level: byLevel,
         qualification_prompts: catalog.filter(isQualificationPrompt),
+        challenge_prompts: catalog.filter(isChallengePrompt),
         prompt_suites: promptSuites(catalog),
         total: prompts.length
     };

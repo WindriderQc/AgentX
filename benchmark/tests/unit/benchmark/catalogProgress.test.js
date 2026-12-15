@@ -139,3 +139,68 @@ test('an edit reopens only that exercise, preserving the untouched scores and th
         await BenchmarkPrompt.updateOne({ _id: first._id }, { $set: { prompt: first.prompt } });
     }
 });
+
+test('JSON diagnostics stay with the displayed answers, host, model and series, including repetitions', async () => {
+    const [hard, easy] = (await BenchmarkPrompt.insertMany([4, 2].map(level => ({
+        name: 'structured-' + level, prompt: 'Return JSON ' + level, category: 'instruction', level,
+        expected_answer: '{"answer":8}'
+    })))).map(p => p.toObject());
+    const json = (p, fields) => answer(0, {
+        prompt_fingerprint: buildPromptFingerprint(p), prompt: p.prompt, prompt_name: p.name,
+        prompt_level: p.level, prompt_category: p.category, expected_answer: p.expected_answer,
+        response: p.expected_answer, ...fields
+    });
+    try {
+        await BenchmarkResult.collection.insertMany([
+            json(hard), json(hard, { response: '```json\n{"answer":8}\n```', quality_score: 4.5 }),
+            json(hard, { response: '{"answer":7}', quality_score: 0 }),
+            json(hard, { excluded_from_leaderboard: true }), json(hard, { infra_error: true }),
+            json(hard, { prompt_fingerprint: 'retired' }), json(hard, { quality_score: null }),
+            json(hard, { quality_cohort_fingerprint: 'other' }), json(hard, { model: 'another' }),
+            json(hard, { host: 'other-host' }), json(easy), answer(4)
+        ]);
+        const options = { series: 'all', axis: 'quality' };
+        const { series } = await service.getGeneralistLeaderboard({ ...options, challengeScope: 'advanced' });
+        const group = series.find(s => s.qualityCohortFingerprint === cohort)
+            .groups.find(g => g.model === model && g.host === host);
+        expect(group.headline.jsonDiagnostics).toEqual({
+            total: 3, contentCorrect: 2, formatCompliant: 2, contentOnly: 1, both: 1
+        });
+        expect(group.history.every(r => !r.jsonDiagnostics)).toBe(true);
+        const all = await service.getGeneralistLeaderboard(options);
+        expect(all.series.find(s => s.qualityCohortFingerprint === cohort)
+            .groups.find(g => g.model === model && g.host === host).headline.jsonDiagnostics)
+            .toEqual({ total: 4, contentCorrect: 3, formatCompliant: 3, contentOnly: 1, both: 2 });
+        expect(await BenchmarkResult.countDocuments({ quality_score: 4.5 })).toBe(1);
+    } finally {
+        await BenchmarkPrompt.deleteMany({ _id: { $in: [hard._id, easy._id] } });
+    }
+});
+
+test('series show uncertainty on paired questions without mixing modes, partial sets or repeats', async () => {
+    const direct = { think: false, think_mode: 'final_only' };
+    const rows = Array.from({ length: 45 }, (_, i) => [
+        answer(i, { execution_settings: direct }),
+        answer(i, { model: 'same', execution_settings: direct, quality_score: i % 2 ? 9 : 7 }),
+        answer(i, { model: 'lower', execution_settings: direct, quality_score: 4 }),
+        answer(i, { model: 'thinking', execution_settings: { think: true, think_mode: 'explicit_thinking' } }),
+        answer(i + 1, { model: 'shifted', execution_settings: direct, quality_score: 3 })
+    ]).flat();
+    await BenchmarkResult.collection.insertMany([...rows,
+        answer(0, { model: 'same', execution_settings: direct, quality_score: 7 }),
+        answer(90, { execution_settings: direct, excluded_from_leaderboard: true })
+    ]);
+    const { series } = await service.getGeneralistLeaderboard({ series: 'all', axis: 'quality' });
+    const directSeries = series.find(s => s.reasoningMode === 'off');
+    const find = name => directSeries.groups.find(g => g.model === name).headline;
+    expect(find('same').pairedComparison).toMatchObject({
+        prompts: 45, wins: 22, losses: 23, ties: 0, unresolved: true, sameSeries: true,
+        reference: { model, host, cohort }
+    });
+    expect(find('same').pairedComparison.low).toBeLessThan(0);
+    expect(find('same').pairedComparison.high).toBeGreaterThan(0);
+    expect(find(model).unresolvedPeers).toBe(1);
+    expect(find('lower').pairedComparison).toMatchObject({ prompts: 45, low: -4, high: -4, unresolved: false });
+    expect(find('shifted').pairedComparison).toBeUndefined();
+    expect(series.find(s => s.reasoningMode === 'on').groups[0].headline.pairedComparison).toBeUndefined();
+});

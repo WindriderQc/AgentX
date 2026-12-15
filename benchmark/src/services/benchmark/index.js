@@ -34,6 +34,8 @@ const {
 const { getLeaderboardPerformanceSummary, scorerVersionsByEntry, entryKey } = require('./leaderboardPerformance');
 const { voiceByEntry, voiceKey } = require('./leaderboardVoice');
 const { groupLeaderboard } = require('./leaderboardGrouping');
+const { annotatePairedRanking } = require('./pairedRanking');
+const { annotateJsonDiagnostics } = require('./jsonDiagnostics');
 const { annotateCatalogProgress } = require('./catalogProgress');
 const { assessLeaderboardRows } = require('./judgeQualification');
 const { leaderboardScope, groupSeries, observationDetails } = require('./leaderboardSeries');
@@ -363,7 +365,10 @@ class BenchmarkService {
             return (b.generalistScore ?? -Infinity) - (a.generalistScore ?? -Infinity);
         });
 
-        await annotateCatalogProgress(leaderboard, promptScope);
+        await Promise.all([
+            annotateCatalogProgress(leaderboard, promptScope),
+            annotateJsonDiagnostics(leaderboard, promptScope, scoreMatch)
+        ]);
         const metadata = {
             categoryWeights,
             confidenceWeighted: leaderboard.some(row => row.confidenceWeighted),
@@ -386,7 +391,12 @@ class BenchmarkService {
                     : null
         };
         if (allSeries) {
-            return { ...metadata, series: groupSeries(leaderboard, promptSets, promptScope) };
+            const reasoningMode = options.reasoningMode || 'all';
+            const series = groupSeries(leaderboard, promptSets, promptScope, reasoningMode);
+            await annotatePairedRanking(series, scoreMatch, categoryWeights, {
+                scoreField, difficultyPenaltyEnabled: challengeScope !== 'foundation'
+            });
+            return { ...metadata, reasoningMode, series };
         }
 
         const grouped = groupLeaderboard(leaderboard, { selectedQualityCohortFingerprint });

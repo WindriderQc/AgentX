@@ -217,6 +217,16 @@ To reuse existing answers, choose completion on the leaderboard instead.
 The launcher preserves previous selections, including custom test depth.
 Light depth samples a prompt per category and selected level.
 
+**Advanced challenge** (`challenge-v1`) is an optional set of twelve level 5
+problems spanning counting, constraint solving, code traces, multi-step
+transforms and planning. Each requires one JSON object and uses a strict
+deterministic check. See the batch history for these results. General sampling,
+the leaderboard and qualification exclude the challenges. The challenge has
+no effect on the 165-question completion target or the quick selection.
+Regenerate the answer keys with `node benchmark/scripts/hard-prompts/challenge.cjs`
+from the repository root. The solver tests also exercise correct, incorrect
+and malformed answers. Actual discrimination requires observed results.
+
 **Nestor qualification v1** (`nestor-v1`) isolates ten French-language tasks
 on evidence, scheduling, intent, permission and data handling. These tasks
 use synthetic inputs and measure stated decisions. Use the dedicated tool
@@ -224,7 +234,8 @@ qualification harness to verify real calls. Results remain available in
 batch history. General sampling and leaderboard scores exclude these tasks.
 
 Read `data.prompt_suites` from `GET /api/benchmark/prompts`. General prompts
-are in `data.prompts` and qualification prompts in `data.qualification_prompts`.
+are in `data.prompts`, challenges in `data.challenge_prompts` and qualification
+prompts in `data.qualification_prompts`.
 For an available suite, send its `id` as `prompt_suite`, its exact `levels` and
 ordered `prompt_ids` to preflight and batch launch. Omit `depth_config`.
 Select a current suite when reopening a template saved with the retired
@@ -241,6 +252,40 @@ generation settings independently. On the strict tasks a conclusive mismatch
 is terminal. Other deterministic checks may defer to a judge, and executed
 code still receives secondary grades. Inspect both fully solved exercises
 and passed cases when comparing code.
+
+### Reading the comparison
+
+Use `series=all` on the generalist leaderboard and optionally filter by
+`reasoningMode` (`all`, `on`, `off`, `mixed` or `unknown`). Each mode gets
+a separate ranking within each protocol. The mode comes from the resolved
+request settings across levels. A reasoning trace alone cannot identify a
+mode. A false flag without a recorded mode can be a schema default and remains
+unknown. Retired prompts keep their own mode, separate from the current
+catalog. The model index shows the most recent scored entry per host and mode.
+
+The quality view compares an eligible entry against its series leader on
+the same prompt fingerprints. Both must have a known, consistent reasoning
+mode. The paired bootstrap resamples questions 2,000 times within category
+and level, keeping repeats together and recomputing both generalist scores.
+It requires at least 32 questions and at least 10 more questions than occupied
+category and level combinations. The displayed difference is the row score
+minus the reference score on a ten-point scale. Win and loss counts use
+per-question means before weighting.
+
+A 95% interval containing zero marks a statistical tie within the series.
+This describes uncertainty from question selection. It cannot establish
+equivalence, account for judge bias or estimate run-to-run variation.
+Intervals describe individual comparisons without a multiple-testing
+adjustment. A separate descriptive comparison is possible across complete
+single-entry series sharing the mode, judge names, tier and scorer family.
+These comparisons never confer ranks or ties across protocols.
+
+JSON diagnostics use scored responses with a JSON reference and a matching
+task contract. Each attempt counts once, including repetitions. Content
+checks the parsed answer against the reference or semantic validator. Raw
+format checks for a standalone document and any required key set or exact
+layout. A correct answer in a Markdown fence can therefore pass content and
+fail format. These measures do not change grades or completion eligibility.
 
 ## Completing a ranked model
 

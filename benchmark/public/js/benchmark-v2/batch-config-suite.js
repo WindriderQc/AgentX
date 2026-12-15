@@ -4,9 +4,11 @@ import { esc } from './helpers.js';
 export const SK_SUITE = 'bv2_promptSuite';
 const QUICK = 'ranking-v2';
 const FULL = 'general-full';
+const CHALLENGE = 'challenge-v1';
 const SUITE_LABELS = new Map([
     [QUICK, 'Quick ranking'],
     [FULL, 'Full ranking'],
+    [CHALLENGE, 'Advanced challenge'],
     ['nestor-v1', 'Nestor qualification v1']
 ]);
 
@@ -41,7 +43,7 @@ function resolveSuite(id, label, manifest, catalog) {
     return { id, label, available: true, count: ids.length, prompt_ids: ids, levels, prompts };
 }
 
-export function resolvePromptSuites(manifests, generalPrompts, qualificationPrompts) {
+export function resolvePromptSuites(manifests, generalPrompts, qualificationPrompts, challengePrompts) {
     const advertised = Array.isArray(manifests) ? manifests : [];
     return new Map(Array.from(SUITE_LABELS, ([id, label]) => {
         if (id === FULL) {
@@ -54,8 +56,10 @@ export function resolvePromptSuites(manifests, generalPrompts, qualificationProm
                 : unavailableSuite(id, label, 'The full general catalog is unavailable.')];
         }
         const candidates = advertised.filter(suite => suite?.id === id);
-        const catalog = id === 'nestor-v1' ? qualificationPrompts : generalPrompts;
+        const catalog = id === CHALLENGE ? challengePrompts
+            : id === 'nestor-v1' ? qualificationPrompts : generalPrompts;
         const suite = resolveSuite(id, label, candidates.length === 1 ? candidates[0] : null, catalog);
+        if (id === CHALLENGE) suite.hint = 'Difficult problems with computed answers. Results stay in batch history and do not change the general ranking.';
         if (id === QUICK) suite.hint = 'Runs a fixed sample. Complete the remaining prompts from the leaderboard.';
         return [id, suite];
     }));

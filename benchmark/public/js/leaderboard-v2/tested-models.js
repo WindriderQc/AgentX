@@ -1,4 +1,5 @@
-// One entry per model and host across the series in view. Keep the latest
+import { evidenceHtml } from './paired-evidence.js';
+// One entry per model, host and reasoning mode. Keep the latest
 // eligible score, including zero, and its own date and protocol.
 import { catalogProgressHtml } from './catalog-completion.js';
 import { formatDate } from './cohort-history.js';
@@ -9,10 +10,14 @@ export function testedModelRows(series) {
     for (const item of series) {
         for (const group of item.groups) {
             const entry = group.headline;
-            const pair = JSON.stringify([group.model, group.host]);
+            const mode = item.reasoningMode || entry.reasoningMode || 'unknown';
+            const pair = JSON.stringify([mode, group.model, group.host]);
             let row = entries.get(pair);
             if (!row) {
-                row = { model: group.model, host: group.hostName || group.host, seriesCount: 0 };
+                row = {
+                    model: group.model, host: group.hostName || group.host, seriesCount: 0,
+                    mode, modeLabel: item.modeLabel || 'Unknown reasoning mode'
+                };
                 entries.set(pair, row);
             }
             row.seriesCount++;
@@ -22,8 +27,10 @@ export function testedModelRows(series) {
                 && (!row.scored || measured.time > row.scored.time)) row.scored = measured;
         }
     }
+    const order = ['on', 'off', 'mixed', 'unknown'];
     return [...entries.values()].sort((a, b) =>
-        (b.scored?.entry.score ?? -Infinity) - (a.scored?.entry.score ?? -Infinity)
+        order.indexOf(a.mode) - order.indexOf(b.mode)
+        || (b.scored?.entry.score ?? -Infinity) - (a.scored?.entry.score ?? -Infinity)
         || a.model.localeCompare(b.model) || (a.host || '').localeCompare(b.host || ''));
 }
 
@@ -34,6 +41,8 @@ function testedRow(row) {
     const version = entry.verdict?.scorerVersion;
     const seriesLabel = [formatDate(entry.latestTimestamp), version && `scorer ${version}`].filter(Boolean).join(' · ');
     const progress = entry.catalogProgress ? catalogProgressHtml(entry) : '';
+    const diagnostics = entry.jsonDiagnostics || entry.pairedComparison || entry.unresolvedPeers
+        ? evidenceHtml(entry, { compact: true }) : '';
     const evidence = [];
     if (row.scored) {
         if (!progress) evidence.push(entry.promptCoverage ? `${entry.promptCoverage.covered} prompts` : `${entry.testCount} scored results`);
@@ -48,7 +57,7 @@ function testedRow(row) {
         <td><strong>${score}</strong>${margin ? `<small>${margin}</small>` : ''}</td>
         <td><a href="#cb-series-${esc(encodeURIComponent(seriesKey))}">${esc(seriesLabel || 'View series')}</a>
         <small>${row.seriesCount} series</small></td>
-        <td>${progress}${esc(evidence.join(' · '))}</td></tr>`;
+        <td>${progress}${diagnostics}${esc(evidence.join(' · '))}</td></tr>`;
 }
 
 export function renderTestedModels(container, series) {
@@ -59,9 +68,15 @@ export function renderTestedModels(container, series) {
         container.replaceChildren();
         return;
     }
+    const byMode = new Map();
+    for (const row of rows) {
+        if (!byMode.has(row.mode)) byMode.set(row.mode, []);
+        byMode.get(row.mode).push(row);
+    }
     container.innerHTML = `<h2>All tested models</h2>
-        <p>Each model and host shows its most recent scored series. Scores from different test conditions are ordered for reference.</p>
+        <p>Each mode shows the latest scored series per model and host. Scores across different series are for reference.</p>
+        ${[...byMode.values()].map(section => `<h3>${esc(section[0].modeLabel)}</h3>
         <div class="cb-tested-scroll"><table><thead><tr><th scope="col">Model and host</th>
         <th scope="col">Score / 10</th><th scope="col">Test series</th><th scope="col">Evidence</th></tr></thead>
-        <tbody>${rows.map(testedRow).join('')}</tbody></table></div>`;
+        <tbody>${section.map(testedRow).join('')}</tbody></table></div>`).join('')}`;
 }

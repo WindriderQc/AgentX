@@ -1,7 +1,9 @@
 'use strict';
 
 const { fingerprint } = require('../../../../shared/workerContract');
-const { QUALIFICATION_PROMPT_NAMES, isQualificationPrompt } = require('../../../../shared/benchmarkQualification');
+const {
+    QUALIFICATION_PROMPT_NAMES, isQualificationPrompt, CHALLENGE_PROMPT_NAMES, isChallengePrompt
+} = require('../../../../shared/benchmarkQualification');
 const BenchmarkPrompt = require('../../../models/BenchmarkPrompt');
 
 // Versioned contracts are independent of installation-specific Mongo IDs.
@@ -50,6 +52,11 @@ const suites = [
         id: 'nestor-v1',
         names: QUALIFICATION_PROMPT_NAMES,
         digest: 'ac84917d72036c4874c4fdcabb51b1bf768178b405bc4a25e1701addd9bdd435'
+    },
+    {
+        id: 'challenge-v1',
+        names: CHALLENGE_PROMPT_NAMES,
+        digest: '04af195ea2231529c10420ade47e93ef37efdf4124b2e42cf284148e0ec3789e'
     }
 ];
 
@@ -85,12 +92,15 @@ function fail(message, statusCode) {
 async function validatePromptSuite({ prompt_suite, prompt_ids, levels, depth_config }, prompts) {
     if (prompt_suite == null) {
         // Also catch a saved explicit selection without a suite tag. A targeted
-        // rerun of only qualification or only general prompts remains valid.
+        // rerun within one catalog remains valid.
         if (!Array.isArray(prompt_ids) || prompt_ids.length < 2) return;
         if (!prompts && prompt_ids.some(id => !/^[a-f0-9]{24}$/i.test(String(id)))) {
             fail('Invalid prompt ID in the requested selection.', 400);
         }
         const picked = prompts || await BenchmarkPrompt.find({ _id: { $in: prompt_ids } }, 'name');
+        if (picked.some(isChallengePrompt) && picked.some(p => !isChallengePrompt(p))) {
+            fail('Run the challenge separately from general and qualification prompts.', 400);
+        }
         if (picked.some(isQualificationPrompt) && picked.some(p => !isQualificationPrompt(p))) {
             fail('Run Nestor qualification separately from general benchmark prompts.', 400);
         }

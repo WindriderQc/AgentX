@@ -198,3 +198,79 @@ test('a persisted execution outage contributes coverage but no score, including 
     });
   }
 });
+
+test('one adaptive cohort can expose different rankings without promoting mixed rows through filters', async () => {
+  const make = (model, think, rest = {}) => row({
+    model, execution_settings: { think_mode: 'best_qualified', think }, ...rest
+  });
+  const hard = await BenchmarkPrompt.create({
+    name: 'addition challenge', category: 'math', level: 5, prompt: 'What is 9+5?', expected_answer: '14'
+  });
+  const advanced = {
+    prompt_name: hard.name, prompt_level: 5, prompt_fingerprint: buildPromptFingerprint(hard.toObject())
+  };
+  await BenchmarkResult.collection.insertMany([
+    make('on-a', true, { ...advanced, quality_score: 8 }),
+    make('on-a', false, { ...advanced, quality_score: null, success: false }),
+    make('on-b', true, { ...advanced, quality_score: 5 }),
+    make('off', false, { ...advanced, quality_score: 10 }),
+    make('adaptive', false),
+    make('adaptive', true, advanced),
+    make('legacy', undefined, { ...advanced, execution_settings: {} }),
+    make('native', false, { ...advanced, execution_settings: { think_mode: 'native', think: false } })
+  ]);
+  const params = { series: 'all', axis: 'quality', challengeScope: 'advanced' };
+  const all = await service.getGeneralistLeaderboard(params);
+  expect(all.reasoningMode).toBe('all');
+  expect(all.series).toHaveLength(4);
+  const series = Object.fromEntries(all.series.map(s => [s.reasoningMode, s]));
+  expect(series.on.groups.map(g => [g.model, g.rank])).toEqual([['on-a', 1], ['on-b', 2]]);
+  expect(series.on.groups[0].headline.attempts.attempts).toBe(2);
+  expect(series.off.groups).toMatchObject([{ model: 'off', rank: null }]);
+  expect(series.mixed.groups).toMatchObject([{ model: 'adaptive', rank: null }]);
+  expect(series.unknown.groups.map(g => g.model).sort()).toEqual(['legacy', 'native']);
+  for (const [mode, group] of Object.entries(series)) {
+    expect(group.qualityCohortFingerprint).toBe('common');
+    for (const item of group.groups) expect(item.headline.reasoningMode).toBe(mode);
+    const scoped = await service.getGeneralistLeaderboard({ ...params, reasoningMode: mode });
+    expect(scoped.reasoningMode).toBe(mode);
+    expect(scoped.series.map(s => s.groups.map(g => [g.model, g.rank]))).toEqual([
+      group.groups.map(g => [g.model, g.rank])
+    ]);
+  }
+});
+
+test('literal request modes are resolved only when consistent, and schema defaults cannot establish off', async () => {
+  const make = (model, think_mode, think, rest = {}) => row({
+    model, execution_settings: { think_mode, think }, ...rest
+  });
+  const defaults = new BenchmarkResult().toObject().execution_settings;
+  expect(defaults).toMatchObject({ think_mode: null, think: false });
+  await BenchmarkResult.collection.insertMany([
+    make('literal-on', 'on', true), make('literal-off', 'off', false),
+    make('contradiction', 'off', true), make('contradiction-2', 'on', false),
+    make('legacy-on', null, true), row({ model: 'default', execution_settings: defaults }),
+    make('harness', 'off', false, { execution_target: { executionKind: 'harness', tier: 'local' } })
+  ]);
+  const { series } = await service.getGeneralistLeaderboard({ series: 'all', axis: 'quality' });
+  const models = mode => series.find(s => s.reasoningMode === mode)?.groups.map(g => g.model).sort();
+  expect(models('on')).toEqual(['legacy-on', 'literal-on']);
+  expect(models('off')).toEqual(['literal-off']);
+  expect(models('unknown')).toEqual(['contradiction', 'contradiction-2', 'default', 'harness']);
+});
+
+test('retired prompt answers retain their own mode without changing the current ranking', async () => {
+  const settings = think => ({ think_mode: 'best_qualified', think });
+  await BenchmarkResult.collection.insertMany([
+    row({ execution_settings: settings(true) }),
+    row({ execution_settings: settings(false), prompt_fingerprint: 'retired' }),
+    row({ execution_settings: settings(false), prompt_fingerprint: 'retired-2' })
+  ]);
+  const options = { series: 'all', axis: 'quality' };
+  const current = await service.getGeneralistLeaderboard({ ...options, reasoningMode: 'on' });
+  expect(current.series).toMatchObject([{ groups: [{ headline: { reasoningMode: 'on', totalTests: 1 }, history: [] }] }]);
+  const history = await service.getGeneralistLeaderboard({ ...options, reasoningMode: 'off' });
+  expect(history.series).toMatchObject([{ groups: [{ comparable: false, rank: null, headline: {
+    reasoningMode: 'off', totalTests: 2, promptContentStale: true, generalistScore: null
+  } }] }]);
+});

@@ -1,3 +1,4 @@
+import { evidenceHtml } from './paired-evidence.js';
 // combined-board.js — Compact model index + complete model evidence sheet.
 //
 // One row per model and host: rank, score, category profile, speed and any
@@ -387,14 +388,16 @@ function renderRow(entry, index, championMap, readinessMap, { provisional = fals
   // authoritative verdict (a qualified grader) and the generalist rank; a
   // comparable rank without one is marked provisional.
   const authoritative = comparable && isAuthoritative(entry);
-  const canMedal = authoritative && !provisional && !scopeLabel && shownPosition != null && shownPosition <= 3;
+  const canMedal = !tie && !entry.unresolvedPeers && authoritative && !provisional && !scopeLabel && shownPosition != null && shownPosition <= 3;
   const provisionalRank = comparable && !authoritative && shownPosition != null;
   const provisionalTitle = provisionalRank
     ? ` — provisional: ${authorityReasons(entry).map(humanizeReason).join(' ')}`
     : '';
   // A rank inside the uncertainty of the rank above it is a tie, not a lead.
   const tiedRank = !scopeLabel && tie ? tie : null;
-  const tieTitle = tiedRank
+  const tieTitle = tiedRank?.paired
+    ? ` — no clear lead for #${tiedRank.withRank} on paired prompts (95% gap interval ${entry.pairedComparison.low.toFixed(2)} to ${entry.pairedComparison.high.toFixed(2)})`
+    : tiedRank
     ? ` — tied with #${tiedRank.withRank}: the gap (${tiedRank.gap.toFixed(2)}) is inside the combined uncertainty (±${tiedRank.margin.toFixed(2)})`
     : '';
   const rankNote = tiedRank
@@ -516,6 +519,8 @@ function renderRow(entry, index, championMap, readinessMap, { provisional = fals
   const partsStrong = parts ? `raw quality ${parts.quality != null ? parts.quality.toFixed(2) : '—'}` : `${tests} results`;
   const scoreMargin = comparable && entry.confidence != null ? ` ±${entry.confidence.toFixed(2)}` : '';
   const progress = entry.catalogProgress ? catalogProgressHtml(entry) : '';
+  const evidence = entry.jsonDiagnostics || entry.pairedComparison || entry.unresolvedPeers
+    ? evidenceHtml(entry, { generalist: !scopeLabel }) : '';
   const coverageLabel = entry.promptCoverage ? `${entry.promptCoverage.covered}/${entry.promptCoverage.boardPrompts} prompts` : `${tests} results`;
   const partsSmall = parts ? [progress ? '' : coverageLabel, scoreAdjustments(parts)].filter(Boolean).join(' · ') : (confidence === '—' ? 'uncertainty unknown' : `${confidence} uncertainty`);
   const summary = `<button type="button" class="cb-row-open" data-detail-key="${key}"
@@ -556,7 +561,7 @@ function renderRow(entry, index, championMap, readinessMap, { provisional = fals
       </div>
     </header>
 
-    ${progress}
+    ${progress}${evidence}
     <section class="cb-detail-provenance" aria-label="Execution provenance">
       <div><span>Host</span><strong>${esc(hostName)}</strong><small>${esc(entry.host || 'Host identity unavailable')}</small></div>
       <div><span>Source</span><strong>${esc(entry.provider || 'ollama')} · ${esc(tierLabel)}</strong><small>${esc(`${agentTarget ? `agent · ${agentConfig}` : harnessLabel ? harnessLabel.replace(/^ · /, '') : 'direct model'}${pricingLabel}`)}</small></div>
@@ -611,7 +616,7 @@ function renderRow(entry, index, championMap, readinessMap, { provisional = fals
     </footer>
   </div>`;
 
-  return `<article class="cb-row${leaderCls}${comparable ? ' cb-comparable' : ' cb-not-comparable'}" data-group-key="${esc(rowGroup.key || '')}">${summary}${progress}<template data-cb-detail="${key}">${detail}</template></article>`;
+  return `<article class="cb-row${leaderCls}${comparable ? ' cb-comparable' : ' cb-not-comparable'}" data-group-key="${esc(rowGroup.key || '')}">${summary}${progress}${evidence}<template data-cb-detail="${key}">${detail}</template></article>`;
 }
 
 // ---------------------------------------------------------------------------
@@ -685,6 +690,18 @@ export function tieMarks(rankedList) {
   let leader = null;
   for (const group of rankedList) {
     const entry = group.headline;
+    // The server compares matching prompt sets. Never substitute a tie
+    // from marginal error bars for a paired result or an unmatched series.
+    if (entry?.pairedScope) {
+      const pair = entry.pairedComparison;
+      if (pair?.sameSeries && pair.unresolved) {
+        const ref = rankedList.find(g => g.headline.model === pair.reference.model
+          && g.headline.host === pair.reference.host && g.headline.qualityCohortFingerprint === pair.reference.cohort);
+        if (ref?.displayedRank != null) marks.set(group, { withRank: ref.displayedRank, paired: true });
+      }
+      leader = null;
+      continue;
+    }
     const score = Number(entry?.score);
     const margin = Number(entry?.confidence);
     if (!Number.isFinite(score) || !Number.isFinite(margin) || entry?.confidence == null) {

@@ -760,6 +760,29 @@ function renderEvidenceScope() {
     scope.textContent = `Showing ${start}–${end} of ${paginationState.total} matching results, newest first by default. Charts and detailed aggregates summarize this visible page.`;
 }
 
+// A diagnostic of the saved answer, independent of the score at run time.
+function renderAnswerChecks(result) {
+    const check = result?.json_diagnostics;
+    if (!check) {
+        if (!Number.isFinite(result?.semantic_score) || !Number.isFinite(result?.format_score)) return '';
+        return `<div class="expanded-field" role="group" aria-label="Recorded score components">
+            <strong>Recorded content · ${result.semantic_score.toFixed(1)}/10</strong>
+            <div>Recorded format · ${result.format_score.toFixed(1)}/10</div>
+            <small>The recorded content score can include a format penalty.</small>
+        </div>`;
+    }
+    const detail = check.source === 'wrapped'
+        ? 'The JSON was embedded in other text or Markdown.'
+        : check.source === 'invalid'
+            ? 'No unambiguous JSON object or array could be read.'
+            : check.formatCompliant ? 'The response can be read directly.' : 'The JSON layout differs from the contract.';
+    return `<div class="expanded-field" role="group" aria-label="JSON diagnostics">
+        <strong>JSON content · ${check.contentCorrect ? 'Correct' : 'Incorrect'}</strong>
+        <div>Raw JSON format · ${check.formatCompliant ? 'Pass' : 'Fail'}</div>
+        <small>${detail} These checks leave the recorded grade unchanged.</small>
+    </div>`;
+}
+
 // Render expanded row content
 function renderExpandedContent(result) {
     return `
@@ -777,6 +800,7 @@ function renderExpandedContent(result) {
             </div>
             <div class="expanded-section">
                 <h4>Scoring Details</h4>
+                ${renderAnswerChecks(result)}
                 <div class="expanded-field">
                     <label>Quality Score</label>
                     <div class="value">${result.quality_score != null ? result.quality_score.toFixed(1) : 'N/A'}</div>

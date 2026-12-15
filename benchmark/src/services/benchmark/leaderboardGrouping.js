@@ -240,7 +240,11 @@ function groupLeaderboard(rows, { selectedQualityCohortFingerprint = null } = {}
         if (a.comparable !== b.comparable) return a.comparable ? -1 : 1;
         const byScore = (b.headline.generalistScore ?? -Infinity) - (a.headline.generalistScore ?? -Infinity);
         if (byScore) return byScore;
-        return timeValue(b.latestTimestamp) - timeValue(a.latestTimestamp);
+        // Mongo's group order can vary between the all-modes view and a
+        // filtered request, even with the exact same scores and timestamps.
+        return timeValue(b.latestTimestamp) - timeValue(a.latestTimestamp)
+            || String(a.model).localeCompare(String(b.model))
+            || String(a.host).localeCompare(String(b.host));
     });
     let rank = 0;
     for (const group of groups) group.rank = group.comparable ? ++rank : null;

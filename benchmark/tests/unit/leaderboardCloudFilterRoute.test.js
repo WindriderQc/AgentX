@@ -44,6 +44,13 @@ describe('leaderboard cloud filter route', () => {
     expect(mockGetGeneralistLeaderboard.mock.calls[2][0]).toMatchObject({ series: 'all', includeUnavailableModels: false });
   });
 
+  test.each(['on', 'off', 'mixed', 'unknown'])('requests the %s reasoning ranking', async reasoningMode => {
+    await harness.request.get('/api/benchmark/generalist-leaderboard').query({ series: 'all', reasoningMode }).expect(200);
+    expect(mockGetGeneralistLeaderboard.mock.calls[0][0]).toMatchObject({
+      series: 'all', includeUnavailableModels: true, reasoningMode
+    });
+  });
+
   test('passes includeCloud=false to server-side ranking and statistics', async () => {
     await harness.request.get('/api/benchmark/generalist-leaderboard?includeCloud=false').expect(200);
     expect(mockGetGeneralistLeaderboard).toHaveBeenCalledWith(expect.objectContaining({ includeCloud: false }));

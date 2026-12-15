@@ -74,10 +74,10 @@ let _harnessCatalogEnabled = false;
  * @param {Array}       opts.benchmarkedModels — base model names with successful benchmark history
  */
 export function renderBatchConfig(container, options) {
-    const { host = null, modelProfiles = [], benchmarkedModels = [], prompts = [], qualificationPrompts = [], promptSuites = [], config = {}, judgeRoster = null, harnessTargets = [], harnessCatalogEnabled = false, harnessCatalogMeta = {}, lastBatch = null, onLaunch } = options;
+    const { host = null, modelProfiles = [], benchmarkedModels = [], prompts = [], qualificationPrompts = [], challengePrompts = [], promptSuites = [], config = {}, judgeRoster = null, harnessTargets = [], harnessCatalogEnabled = false, harnessCatalogMeta = {}, lastBatch = null, onLaunch } = options;
     _lastBatch = lastBatch;
     _promptCatalog = Array.isArray(prompts) ? prompts : [];
-    _promptSuites = resolvePromptSuites(promptSuites, _promptCatalog, qualificationPrompts);
+    _promptSuites = resolvePromptSuites(promptSuites, _promptCatalog, qualificationPrompts, challengePrompts);
     _currentHost = host;
     _modelProfiles = modelProfiles;
     _benchmarkedModelSet = new Set((benchmarkedModels || []).map(normModel).filter(Boolean));

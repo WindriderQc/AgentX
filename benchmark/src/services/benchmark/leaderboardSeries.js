@@ -4,7 +4,8 @@ const { generalPromptFilter } = require('../../../../shared/benchmarkQualificati
 const BenchmarkResult = require('../../../models/BenchmarkResult');
 const { GENERALIST_AGGREGATION_OPTIONS } = require('./generalistScoreConstants');
 const { groupLeaderboard } = require('./leaderboardGrouping');
-const { attemptScope, attemptFields, summarizeAttempts } = require('./leaderboardPerformance');
+const { reasoningByEntry } = require('./leaderboardReasoning');
+const { attemptScope, attemptFields, summarizeAttempts, entryKey } = require('./leaderboardPerformance');
 const { selectComparisonCohort } = require('./qualityCohort');
 const {
     annotatePromptCoverage, annotateSharedWithLeader, currentPromptClause,
@@ -108,17 +109,21 @@ async function allSeriesScope(base, scoreField) {
     ] }) : base;
     // Preserve every attempted model. Only scored results on obsolete prompt
     // content get a separate historical row; pending/failed rows have no grade.
-    const staleScoredPrompt = { $and: [
-        { $eq: ['$attemptReason', 'scored'] },
+    const stalePrompt = { $and: [
         { $in: ['$quality_cohort_fingerprint', pinned] },
         { $not: [{ $in: [{ $ifNull: ['$prompt_fingerprint', ''] }, promptScope.fingerprints] }] }
     ] };
+    const staleScoredPrompt = { $and: [{ $eq: ['$attemptReason', 'scored'] }, stalePrompt] };
+    const [nonComparableRows, modes] = await Promise.all([
+        observations(attemptScope(base), staleScoredPrompt, scoreField),
+        reasoningByEntry(base, stalePrompt)
+    ]);
     return {
         selectedQualityCohortFingerprint: null,
         scoreMatch: { ...summaryMatch, ...hasCohort },
         summaryMatch,
-        promptScope,
-        nonComparableRows: await observations(attemptScope(base), staleScoredPrompt, scoreField)
+        promptScope: { ...promptScope, reasoningModes: modes },
+        nonComparableRows
     };
 }
 
@@ -130,15 +135,24 @@ function leaderboardScope(base, allSeries, scoreField) {
 // All rows have already passed the caller's host, availability, residency,
 // difficulty and source filters. Each visible cohort supplies its own verdict,
 // prompt coverage and ranks. No score from a different cohort enters here.
-function groupSeries(rows, promptSets, scope) {
+function groupSeries(rows, promptSets, scope, mode = 'all') {
     const byCohort = new Map();
     for (const row of rows) {
         const cohort = row.qualityCohortFingerprint;
-        if (!byCohort.has(cohort)) byCohort.set(cohort, []);
-        byCohort.get(cohort).push(row);
+        const modes = row.promptContentStale ? scope.reasoningModes.historical : scope.reasoningModes.current;
+        const reasoningMode = modes.get(entryKey(row.model, row.host, cohort)) || 'unknown';
+        if (mode !== 'all' && mode !== reasoningMode) continue;
+        row.reasoningMode = reasoningMode;
+        // A roster can enable thinking for only some contenders. Partition
+        // before ranking or measuring shared coverage, keeping the original
+        // cohort fingerprint intact for the completion and evidence APIs.
+        const key = JSON.stringify([cohort, reasoningMode]);
+        if (!byCohort.has(key)) byCohort.set(key, []);
+        byCohort.get(key).push(row);
     }
     const series = [];
-    for (const [cohort, members] of byCohort) {
+    for (const members of byCohort.values()) {
+        const { qualityCohortFingerprint: cohort, reasoningMode } = members[0];
         const grouped = groupLeaderboard(members, { selectedQualityCohortFingerprint: cohort });
         const singleContender = grouped.comparableCount === 1;
         const firstComparable = grouped.groups.find(group => group.comparable);
@@ -154,6 +168,7 @@ function groupSeries(rows, promptSets, scope) {
             group.latestTimestamp && (!latest || group.latestTimestamp > latest) ? group.latestTimestamp : latest, null);
         series.push({
             qualityCohortFingerprint: cohort,
+            reasoningMode,
             latestTimestamp,
             groups: grouped.groups,
             comparison: {
