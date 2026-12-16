@@ -874,7 +874,7 @@ describe('RouteDecision attribution is populated', () => {
   });
 });
 
-describe('a Benchmark workload on a pinned host it only shares (#901)', () => {
+describe('a Benchmark workload on a shared or reserved pinned host (#901)', () => {
   const app = express();
   app.use(express.json());
   app.use('/api', apiRoutes);
@@ -918,6 +918,29 @@ describe('a Benchmark workload on a pinned host it only shares (#901)', () => {
     await judge('pinned-model').expect(200);
     expect(JSON.parse(capture.opts.body).options).toMatchObject({ num_ctx: 196608 });
   });
+
+  test.each(['benchmark-judge', 'benchmark-decomposed-judge'])(
+    'a reserved %s keeps the exact pinned runner without changing its scoring controls', async callerDetail => {
+      const capture = {};
+      mockOllamaOk(capture);
+      workloadSharesHost.mockResolvedValueOnce(false);
+      const lookup = jest.spyOn(require('../../src/services/pinThreadLookup'), 'pinRunnerOptions')
+        .mockResolvedValueOnce({ draftNumPredict: 3, keepAlive: -1 });
+      const options = { num_ctx: 196608, num_predict: 800, seed: 7, temperature: 0.1 };
+      try {
+        await request(app).post('/api/inference/generate').set('X-AgentX-Caller', 'benchmark-service')
+          .send({ model: 'pinned-model', prompt: 'score this', callerDetail, options, think: true,
+            workloadAdmissionId: 'workload-admission-judge', workloadGeneration: 'workload-generation-judge' })
+          .expect(200);
+        expect(lookup).toHaveBeenCalledWith(pin.hostUrl, 'pinned-model', { judgeContext: options.num_ctx });
+        expect(JSON.parse(capture.opts.body)).toMatchObject({
+          model: 'pinned-model', keep_alive: -1, options: { ...options, draft_num_predict: 3 }
+        });
+      } finally {
+        lookup.mockRestore();
+      }
+    }
+  );
 
   test('a host the workload reserves remains owned by the workload', async () => {
     mockOllamaOk();

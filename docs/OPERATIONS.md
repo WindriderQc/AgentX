@@ -2833,7 +2833,11 @@ of proposed tokens per step. Core sends the pinâ€™s `draftNumPredict` as Ollamaâ
 `draft_num_predict` during load, restore and routed inference for this model on
 this host. Select **Model default** to inherit the artifact and runtime defaults,
 **Off (0)** to disable drafting, or a count from 1 to 32. Changing this value
-can reload the runner. To apply it through the API, PATCH the individual pin
+can reload the runner and evict other resident models. A direct Benchmark
+judge that reserves the host and requests the pinned model and context
+also inherits the draft setting and permanent residency unless it supplies
+explicit options. A different context keeps its own load settings.
+To change the draft count through the API, PATCH the individual pin
 with `model`, `draftNumPredict` and the previously read `expectedDraftNumPredict`.
 Use JSON `null` for the model default in either field.
 

@@ -66,6 +66,15 @@ async function prepareInferenceRuntime(request, policy, overrides = {}) {
         if (options.draft_num_predict == null) Object.assign(options, draftPredictOptions(pin));
       }
     }
+  } else if (claimedDirect && ['benchmark-judge', 'benchmark-decomposed-judge'].includes(request.callerDetail)
+    && Number.isSafeInteger(options.num_ctx) && options.num_ctx > 0) {
+    // Standalone judging reserves the host. Falling back to the runner's
+    // draft default can reload an otherwise identical pin and evict a peer.
+    const lookup = deps.pinRunnerOptions || require('./pinThreadLookup').pinRunnerOptions;
+    const pin = await lookup(host, model, { judgeContext: options.num_ctx });
+    if (options.num_thread == null && pin.numThread) options.num_thread = pin.numThread;
+    if (options.draft_num_predict === undefined) Object.assign(options, draftPredictOptions(pin));
+    if (keepAlive === undefined && options.keep_alive === undefined) keepAlive = pin.keepAlive;
   } else if (options.num_thread == null) {
     // Evaluation keeps its exact options, except the pin's CPU threads: they
     // describe the host, not the model. Without them a CPU host capped below

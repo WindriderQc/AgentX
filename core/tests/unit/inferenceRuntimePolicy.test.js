@@ -176,6 +176,32 @@ describe('caller runtime compatibility', () => {
     expect((await prepareInferenceRuntime(request, policy, deps)).options).not.toHaveProperty('draft_num_predict');
   });
 
+  test('a reserved judge preserves explicit runner settings and inherits only missing values', async () => {
+    const deps = { ...makeDeps(), pinRunnerOptions: jest.fn(async () => ({ numThread: 6, draftNumPredict: 3, keepAlive: -1 })) };
+    const options = { num_ctx: 8192, draft_num_predict: 0, num_thread: 2, num_predict: 23 };
+    const request = { model: 'example', claimed: true, callerDetail: 'benchmark-judge', keepAlive: 0, options };
+    const explicit = await prepareInferenceRuntime(request, 'direct', deps);
+    expect(explicit.options).toEqual(options);
+    expect(explicit.keepAlive).toBe(0);
+    const partial = await prepareInferenceRuntime({
+      ...request, keepAlive: undefined, options: { num_ctx: 8192, keep_alive: 0 }
+    }, 'direct', deps);
+    expect(partial.options).toEqual({ num_ctx: 8192, keep_alive: 0, draft_num_predict: 3, num_thread: 6 });
+    expect(partial.keepAlive).toBeUndefined();
+  });
+
+  test.each(['benchmark', 'profiler', 'benchmark-judge-validation'])(
+    'direct %s keeps its pinned thread count without judge overrides', async callerDetail => {
+      const deps = { ...makeDeps(), pinNumThread: async () => 4, pinRunnerOptions: jest.fn() };
+      const result = await prepareInferenceRuntime({
+        model: 'example', claimed: true, callerDetail, options: { num_ctx: 8192 }
+      }, 'direct', deps);
+      expect(result.options).toEqual({ num_ctx: 8192, num_thread: 4 });
+      expect(result.keepAlive).toBeUndefined();
+      expect(deps.pinRunnerOptions).not.toHaveBeenCalled();
+    }
+  );
+
   test('claimed direct evaluation runs at the CPU threads of the pin and keeps every other option exact', async () => {
     const deps = { ...makeDeps(), pinNumThread: jest.fn(async () => 4) };
     const options = { num_ctx: 2048, num_predict: 13, temperature: 0 };
