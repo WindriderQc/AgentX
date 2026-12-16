@@ -1,6 +1,6 @@
 // Catalog progress belongs to a single model, host and quality cohort. The
 // current board subset and number of attempts cannot tell us which IDs to run.
-import { previewCompletion, startCompletion } from './api.js';
+import { previewCompletion, startCompletion, gradePending } from './api.js';
 import { esc, shortCohort } from './verdict.js';
 
 function validCounts(progress) {
@@ -43,6 +43,32 @@ export function checkedPlan(response, source) {
         throw new Error('No matching completion plan. Refresh the leaderboard before trying again.');
     }
     return p;
+}
+
+// An interrupted run may have saved an answer before the judge stopped.
+// Confirm only a server-selected slice of one batch, never a fresh inference.
+function checkedGrading(error, source) {
+    const g = error.payload?.grading;
+    if (error.status !== 409 || error.payload?.code !== 'BENCHMARK_CATALOG_COMPLETION' || !g
+        || g.model !== source.model || g.host !== source.host || g.cohort !== source.cohort || g.limit !== source.limit
+        || !Array.isArray(g.batches) || !g.batches.length || g.batches.some(id => typeof id !== 'string' || !/^[a-f0-9]{24}$/.test(id))
+        || !Number.isSafeInteger(g.pending) || g.pending < 1) return null;
+    if (g.token === undefined && g.batchId === undefined) return g;
+    if (!g.batches.includes(g.batchId) || !Number.isSafeInteger(g.count) || g.count < 1
+        || g.count > Math.min(g.pending, source.limit ?? g.pending)
+        || typeof g.judgeHost !== 'string' || !g.judgeHost || typeof g.token !== 'string' || !/^[a-f0-9]{64}$/.test(g.token)) return null;
+    return g;
+}
+
+const refresh = '<a href="">Refresh ranking</a>';
+
+function gradingHtml(g) {
+    return `<p><strong>${g.pending} saved ${g.pending === 1 ? 'answer needs' : 'answers need'} grading.</strong>
+        No answers will be generated again.</p>
+        <p>${g.batches.length === 1 ? 'Batch' : 'Batches'} · ${g.batches.join(', ')}</p>` +
+        (g.batchId ? `<p>Use the original judge on ${esc(g.judgeHost)} for ${g.count}
+            ${g.count === 1 ? 'answer' : 'answers'} in batch ${g.batchId}. Existing grades stay unchanged.</p>`
+            : `<p>Grading is unavailable while a batch is active or its judge settings differ. ${refresh} to check again.</p>`);
 }
 
 function confirmationHtml(plan) {
@@ -88,7 +114,7 @@ export function wireCatalogCompletion(main) {
     // guard, even when client-side sorting replaces their DOM nodes.
     let pending = false;
     let current;
-    const submitted = new Set();
+    const submitted = new Map();
     main.addEventListener('click', async event => {
         const button = event.target.closest('button[data-completion]');
         if (!button || pending || current?.open || !main.contains(button)) return;
@@ -110,14 +136,16 @@ export function wireCatalogCompletion(main) {
             dismiss.focus();
         };
         if (submitted.has(key)) {
-            finish(`A launch was already requested. Check the live batch and refresh the leaderboard. ${monitor}`);
+            const batchId = submitted.get(key);
+            finish(batchId ? `Grading was already requested for batch ${batchId}. ${refresh} to check coverage.`
+                : `A launch was already requested. Check the live batch and refresh the leaderboard. ${monitor}`);
             return;
         }
-        let plan, revision = 0;
+        let plan, grading, revision = 0;
         const review = async () => {
             if (pending || !dialog.open) return;
             const request = ++revision;
-            plan = null;
+            plan = grading = null;
             launch.hidden = true;
             status.textContent = 'Checking for missing prompts…';
             const choice = size.value === 'all' ? source : { ...source, limit: Number(size.value) };
@@ -129,19 +157,31 @@ export function wireCatalogCompletion(main) {
                 launch.textContent = `Run ${plan.testCount} ${plan.testCount === 1 ? 'test' : 'tests'}`;
                 launch.hidden = false;
             } catch (error) {
-                if (dialog.open && request === revision) finish(esc(error.message));
+                if (!dialog.open || request !== revision) return;
+                grading = checkedGrading(error, choice);
+                if (!grading) return finish(esc(error.message));
+                if (!grading.batchId) return finish(gradingHtml(grading));
+                status.innerHTML = gradingHtml(grading);
+                launch.textContent = `Grade ${grading.count} saved ${grading.count === 1 ? 'answer' : 'answers'}`;
+                launch.hidden = false;
             }
         };
         size.addEventListener('change', review);
         launch.addEventListener('click', async () => {
-            if (!plan || !dialog.open || pending || submitted.has(key)) return;
+            if ((!plan && !grading?.batchId) || !dialog.open || pending || submitted.has(key)) return;
             pending = true;
-            submitted.add(key);
+            submitted.set(key, grading?.batchId);
             size.disabled = launch.disabled = dismiss.disabled = true;
             const keepOpen = e => e.preventDefault();
             dialog.addEventListener('cancel', keepOpen);
-            status.textContent = 'Starting batch…';
+            status.textContent = grading ? 'Requesting grading…' : 'Starting batch…';
             try {
+                if (grading) {
+                    const result = await gradePending(grading);
+                    if (result?.status !== 'success' || result.data?.pending_count !== grading.count) throw new Error('Missing grading receipt.');
+                    finish(`Grading requested for batch ${grading.batchId}. ${refresh} after grading to check coverage before running more tests.`);
+                    return;
+                }
                 const result = await startCompletion({ ...source, token: plan.token, limit: plan.limit });
                 if (result?.status !== 'success' || !result.data?.batch_id) throw new Error('Missing batch receipt.');
                 finish(`Batch ${esc(result.data.batch_id)} started. ${monitor} and refresh this page after scoring to see updated coverage.`);
@@ -149,6 +189,8 @@ export function wireCatalogCompletion(main) {
                 if (error.status >= 400 && error.status < 500) {
                     submitted.delete(key);
                     finish(`${esc(error.message)} Refresh the leaderboard to check current coverage.`);
+                } else if (grading) {
+                    finish(`Grading unconfirmed for batch ${grading.batchId}. ${refresh} to check its status before retrying.`);
                 } else {
                     finish(`Launch unconfirmed. Check the live batch before retrying. ${monitor} · ${esc(error.message)}`);
                 }

@@ -48,7 +48,9 @@ router.get('/completion', async (req, res) => {
         const { preview } = await require('../../src/services/benchmark/catalogCompletion').planCompletion(req.query);
         res.set('Cache-Control', 'no-store').json({ status: 'success', data: preview });
     } catch (error) {
-        res.status(error.statusCode || 500).json({ status: 'error', code: error.code, error: error.message });
+        res.set('Cache-Control', 'no-store').status(error.statusCode || 500).json({
+            status: 'error', code: error.code, error: error.message, grading: error.grading
+        });
     }
 });
 

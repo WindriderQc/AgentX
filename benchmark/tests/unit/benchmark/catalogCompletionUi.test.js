@@ -91,7 +91,7 @@ function page(apiFetch) {
         },
         body: { append: d => dialogs.push(d) }
     };
-    const endpoints = loadBrowserModule('leaderboard-v2/api.js', 'previewCompletion, startCompletion', { apiFetch, URLSearchParams });
+    const endpoints = loadBrowserModule('leaderboard-v2/api.js', 'previewCompletion, startCompletion, gradePending', { apiFetch, URLSearchParams });
     const { wireCatalogCompletion } = loadBrowserModule(modulePath, 'wireCatalogCompletion', { ...text, ...endpoints, document });
     wireCatalogCompletion(main);
     wireCatalogCompletion(main);
@@ -118,7 +118,7 @@ test('only explicit confirmation submits once, even across duplicated row button
     await Promise.all([ui.launch(), ui.launch(), ui.open()]);
     expect(apiFetch).toHaveBeenCalledTimes(3);
     expect(apiFetch).toHaveBeenLastCalledWith('/benchmark/api/benchmark/batch',
-        { method: 'POST', body: { completion: { ...source, limit: 8, token: capped(8).data.token } } });
+        { method: 'POST', headers: { 'X-Service-Caller': 'benchmark-ui' }, body: { completion: { ...source, limit: 8, token: capped(8).data.token } } });
     expect(ui.field('[role="status"]').innerHTML).toContain('batch-1');
     expect(ui.field('[role="status"]').innerHTML).toContain('href="/benchmark/"');
     ui.field('[data-dismiss]').events.click();
@@ -210,4 +210,59 @@ test('the small-batch preview rejects unbounded or inflated responses', async ()
         await ui.launch();
         expect(apiFetch).toHaveBeenCalledTimes(1);
     }
+});
+
+
+const batchId = 'a'.repeat(24);
+const pendingToken = 'd'.repeat(64);
+const pendingError = patch => Object.assign(new Error('Waiting for grades'), {
+    status: 409, payload: { code: 'BENCHMARK_CATALOG_COMPLETION', grading: {
+        ...source, limit: 8, token: pendingToken, pending: 9, count: 2, batchId,
+        batches: [batchId, 'b'.repeat(24)], judgeHost: '<device>', ...patch
+    } }
+});
+
+test('grading after interruption requires its own confirmation, launches no model and offers a ranking refresh', async () => {
+    const apiFetch = jest.fn().mockRejectedValueOnce(pendingError()).mockResolvedValueOnce({
+        status: 'success', data: { pending_count: 2 }
+    });
+    const ui = page(apiFetch);
+    await ui.open();
+    expect(apiFetch).toHaveBeenCalledTimes(1);
+    const prompt = ui.field('[role="status"]').innerHTML;
+    expect(prompt).toContain('9 saved answers');
+    expect(prompt).toContain(batchId);
+    expect(prompt).toContain('b'.repeat(24));
+    expect(prompt).toContain('&lt;device&gt;');
+    expect(ui.field('[data-launch]').textContent).toBe('Grade 2 saved answers');
+    await Promise.all([ui.launch(), ui.launch(), ui.open()]);
+    expect(apiFetch).toHaveBeenCalledTimes(2);
+    expect(apiFetch).toHaveBeenLastCalledWith(`/benchmark/api/benchmark/batch/${batchId}/rejudge-pending`, {
+        method: 'POST', headers: { 'X-Service-Caller': 'benchmark-ui' },
+        body: { completion: { ...source, limit: 8, token: pendingToken } }
+    });
+    expect(ui.field('[role="status"]').innerHTML).toContain('Refresh ranking');
+    expect(ui.field('[data-launch]').hidden).toBe(true);
+});
+
+test.each([{ cohort: 'other' }, { limit: 4 }, { count: 9 }, { batchId: 'c'.repeat(24) }, { token: '' },
+    { batches: ['<tag>'] }, { batchId: undefined, token: undefined }])(
+    'does not offer a grading action with an unavailable or mismatched preview %j', async patch => {
+        const apiFetch = jest.fn().mockRejectedValueOnce(pendingError(patch));
+        const ui = page(apiFetch);
+        await ui.open();
+        expect(ui.field('[data-launch]').hidden).toBe(true);
+        await ui.launch();
+        expect(apiFetch).toHaveBeenCalledTimes(1);
+    });
+
+test('an unconfirmed grading request cannot be repeated by reopening another ranking row', async () => {
+    const apiFetch = jest.fn().mockRejectedValueOnce(pendingError()).mockRejectedValueOnce(new Error('Disconnected'));
+    const ui = page(apiFetch);
+    await ui.open();
+    await ui.launch();
+    expect(ui.field('[role="status"]').innerHTML).toContain('Grading unconfirmed');
+    ui.field('[data-dismiss]').events.click();
+    await ui.open();
+    expect(apiFetch).toHaveBeenCalledTimes(2);
 });

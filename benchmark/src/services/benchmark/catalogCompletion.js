@@ -8,8 +8,8 @@ const { loadCatalogPrompts } = require('./promptComparison');
 const { loadCoverageSets, qualityCoverageMatch, catalogProgress } = require('./catalogProgress');
 const { cohortFingerprintForBatch } = require('./qualityCohort');
 
-function refuse(message, statusCode = 409) {
-    throw Object.assign(new Error(message), { statusCode, code: 'BENCHMARK_CATALOG_COMPLETION' });
+function refuse(message, statusCode = 409, grading) {
+    throw Object.assign(new Error(message), { statusCode, code: 'BENCHMARK_CATALOG_COMPLETION', grading });
 }
 
 function validateSelection(input, confirmed) {
@@ -94,18 +94,41 @@ function rosterFor(targets) {
     return [...hosts];
 }
 
-async function assertNoPending({ model, host, cohort }, fingerprints, exceptBatch) {
-    // An answer already waiting for grading must not cause a second inference.
-    const pending = await BenchmarkResult.exists({
+function pendingFilter({ model, host, cohort }, fingerprints) {
+    return {
         model, host, quality_cohort_fingerprint: cohort, success: true, scoring_method: 'pending',
         excluded_from_leaderboard: { $ne: true }, infra_error: { $ne: true },
-        prompt_fingerprint: { $in: fingerprints }, ...(exceptBatch && { batch_id: { $ne: exceptBatch } })
-    });
-    if (pending) refuse('Answers are awaiting grading. Finish grading and refresh the ranking first.');
+        prompt_fingerprint: { $in: fingerprints }
+    };
 }
 
-async function planCompletion(input, confirmed = false) {
-    const limit = validateSelection(input, confirmed);
+// Review one batch at a time. The browser receives a receipt for the exact
+// pending rows, never a client-editable list of results or judge overrides.
+async function pendingPlan({ model, host, cohort }, remaining, limit) {
+    const selection = { model, host, cohort };
+    const filter = pendingFilter(selection, remaining.map(([key]) => key));
+    const rows = await BenchmarkResult.find(filter).select('batch_id').sort({ _id: 1 }).lean();
+    if (!rows.length) return null;
+    const batches = [...new Set(rows.map(row => String(row.batch_id)).filter(id => /^[a-f0-9]{24}$/.test(id)))];
+    const preview = { ...selection, limit, batches, pending: rows.length };
+    const batch = await BenchmarkBatch.findOne({
+        _id: { $in: batches }, quality_cohort_fingerprint: cohort, authority_state: 'authoritative',
+        status: { $in: ['completed', 'stopped', 'failed', 'interrupted'] },
+        judge_status: { $ne: 'running' }, 'judge_config.target.executionKind': 'ollama',
+        'judge_config.multi_judge.enabled': { $ne: true }
+    }).select('judge_config execution_config inference_contract_campaign').sort({ _id: 1 }).lean();
+    if (!batch || !batch.judge_config?.execution_contract?.artifact?.digest
+        || await cohortFingerprintForBatch(batch, batch.judge_config) !== cohort) return { preview };
+    const batchId = String(batch._id);
+    const ids = rows.filter(row => String(row.batch_id) === batchId).slice(0, limit).map(row => String(row._id));
+    const token = fingerprint({ ...selection, limit, batchId, ids });
+    return {
+        preview: { ...preview, batchId, count: ids.length, token, judgeHost: batch.judge_config.host },
+        scope: { ...selection, ids }
+    };
+}
+
+async function remainder(input) {
     const { model, host, cohort } = input;
     const source = (await sourceBatches([cohort])).get(cohort);
     const target = source?.targets.find(t => t.host === host && t.model === model);
@@ -118,7 +141,25 @@ async function planCompletion(input, confirmed = false) {
     const remaining = [...catalog].filter(([key]) => !done.has(key))
         .sort((a, b) => a[1].level - b[1].level || a[0].localeCompare(b[0]));
     if (!remaining.length) refuse('This model already covers the current catalog in this series.');
-    await assertNoPending(input, remaining.map(([key]) => key));
+    return { source, target, catalog, evidence, done, remaining };
+}
+
+async function confirmPendingGrading(batchId, input) {
+    const limit = validateSelection(input, true);
+    const { remaining } = await remainder(input);
+    const plan = await pendingPlan(input, remaining, limit);
+    if (!plan?.scope || plan.preview.batchId !== batchId || plan.preview.token !== input.token) {
+        refuse('Pending answers changed. Check the ranking before grading.');
+    }
+    return plan.scope;
+}
+
+async function planCompletion(input, confirmed = false) {
+    const limit = validateSelection(input, confirmed);
+    const { model, host, cohort } = input;
+    const { source, target, catalog, evidence, done, remaining } = await remainder(input);
+    const pending = await pendingPlan(input, remaining, limit);
+    if (pending) refuse('Answers are awaiting grading. Finish grading and refresh the ranking first.', 409, pending.preview);
     const progress = catalogProgress(catalog, evidence);
     const { missing } = progress;
     const prompts = limit ? nextPrompts(catalog, done, limit) : remaining.map(([, prompt]) => prompt);
@@ -178,7 +219,9 @@ async function verifyCompletionRun(completion, batchId, targets, prompts, actual
         prompt_fingerprint: { $in: keys }
     });
     if (covered) refuse('Another batch already covered part of this selection. Refresh the ranking.');
-    await assertNoPending(completion, keys, batchId);
+    if (await BenchmarkResult.exists({ ...pendingFilter(completion, keys), batch_id: { $ne: batchId } })) {
+        refuse('Answers are awaiting grading. Finish grading and refresh the ranking first.');
+    }
 }
 
-module.exports = { planCompletion, resumableCohorts, freezeCompletion, verifyCompletionRun };
+module.exports = { planCompletion, confirmPendingGrading, resumableCohorts, freezeCompletion, verifyCompletionRun };

@@ -384,11 +384,20 @@ router.post('/batch/:id/rejudge-pending', async (req, res) => {
         if (!validateObjectId(req.params.id, res, 'Batch ID')) return;
         if (await rejectMissingBatch(req.params.id, res)) return;
         const requestBody = req.body || {};
-        const concurrency = parsePositiveInt(requestBody.concurrency, 2);
+        const scoped = Object.hasOwn(requestBody, 'completion');
+        if (scoped && Object.keys(requestBody).length !== 1) {
+            return res.status(400).json({ status: 'error', error: 'Ranking recovery cannot override the judge or selection.' });
+        }
+        const pendingScope = scoped && await require('../../src/services/benchmark/catalogCompletion')
+            .confirmPendingGrading(req.params.id, requestBody.completion);
+        const concurrency = scoped ? 1 : parsePositiveInt(requestBody.concurrency, 2);
         const requestedJudgeConfig = requestBody.judge_config || {};
-        const multiJudge = resolveMultiJudge(requestBody.multi_judge);
+        const multiJudge = resolveMultiJudge(scoped ? 'off' : requestBody.multi_judge);
 
-        const preflight = await preflightJudgeBatch(req.params.id, { force: false });
+        const preflight = await preflightJudgeBatch(req.params.id, { force: false, pendingScope });
+        if (pendingScope && preflight.pendingCount !== pendingScope.ids.length) {
+            return res.status(409).json({ status: 'error', error: 'Pending answers changed. Refresh the ranking.' });
+        }
         const readiness = await resolveReadyJudgeTarget({
             host: requestedJudgeConfig.host || preflight.judgeConfig?.host,
             model: requestedJudgeConfig.model || preflight.judgeConfig?.model
@@ -410,6 +419,7 @@ router.post('/batch/:id/rejudge-pending', async (req, res) => {
             judgeConfig,
             concurrency,
             force: false,
+            ...(pendingScope && { pendingScope }),
             multiJudge
         });
         completion.catch(err => {
@@ -426,7 +436,7 @@ router.post('/batch/:id/rejudge-pending', async (req, res) => {
         });
     } catch (err) {
         logger.error('Failed to start rejudge', { error: err.message, batchId: req.params.id });
-        res.status(mapJudgeStartErrorStatus(err)).json({ status: 'error', error: err.message });
+        res.status(err.statusCode || mapJudgeStartErrorStatus(err)).json({ status: 'error', error: err.message });
     }
 });
 
