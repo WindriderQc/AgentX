@@ -17,6 +17,21 @@ saved AgentX analysis. Files without a verified fingerprint are marked
 unconfirmed rather than counted as unanalysed. A preview reads one selected
 file locally; it does not register an analysis, change originals or resume work.
 
+Browser previews and verified Media analysis use the same local resize path.
+Core checks the opened file, digest and privacy rules before decoding. If
+Sharp cannot decode a HEIF image with HEVC compression, its metadata must
+still pass the 40 million pixel limit. A short-lived Node process uses the
+pinned `libheif-js` WebAssembly decoder on the verified bytes. It reads the
+primary image, applies HEIF container transforms and checks the dimensions
+again. Only the JPEG preview returns to the caller, at most 1200 by 900
+pixels with no enlargement. The original stays read-only.
+
+One HEVC child can run per Core or CLI process, with at most one waiting
+reader. The child has a 15-second deadline, 512 MiB of WebAssembly memory
+and a 64 MiB V8 old-space limit. The Linux image also uses `prlimit` from
+`util-linux` to cap CPU time and virtual address space. A rejected, corrupt
+or timed-out preview leaves the image unavailable before any model attempt.
+
 The owner summary separates two decisions before applying page filters.
 
 - **Images Media à analyser** counts distinct current SHA-256 identities
