@@ -188,6 +188,15 @@ describe('priority for an opted-in service provider', () => {
     expect(priority.householdTurnActive()).toBe(false);
   });
 
+  test('a delayed poll cannot restart inference beyond the deadline shared with the role wait', async () => {
+    const run = jest.fn().mockRejectedValueOnce(reserved()).mockResolvedValue({ ok: true });
+    const timing = options();
+    const wait = () => timing.wait(5001);
+    await expect(withInferenceRetry(run, { ...timing, workloadWaitUntil: 5000, wait }))
+      .rejects.toMatchObject({ code: 'BENCHMARK_CLAIM_ACTIVE' });
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
   test('a disconnected caller cancels before another attempt', async () => {
     const controller = new AbortController();
     const run = jest.fn().mockRejectedValue(reserved());

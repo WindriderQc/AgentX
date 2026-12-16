@@ -113,6 +113,8 @@ async function withInferenceRetry(operation, options = {}) {
 
 async function interactiveWait(operation, options, priority, { host, signal, now, wait, waitMs, service }) {
   const startedAt = now();
+  const deadline = service && Number.isFinite(options.workloadWaitUntil)
+    ? Math.min(startedAt + waitMs, options.workloadWaitUntil) : startedAt + waitMs;
   let notified = false;
   for (;;) {
     try {
@@ -123,16 +125,18 @@ async function interactiveWait(operation, options, priority, { host, signal, now
         || !INTERACTIVE_CAUSES.has(failure.cause) || failure.safeToRetry !== true) throw error;
       if (service && (failure.retryable !== true || error.claimSource === 'manual'
         || !['BENCHMARK_CLAIM_ACTIVE', 'RUNTIME_INFERENCE_ADMISSION_DENIED'].includes(error.code))) throw error;
-      if (now() - startedAt + INTERACTIVE_POLL_MS >= waitMs) {
+      if (now() + INTERACTIVE_POLL_MS >= deadline) {
         if (!service) priority.noteBusy();
         throw error;
       }
       await priority.requestYield(host).catch(() => {});
+      if (service && now() + INTERACTIVE_POLL_MS >= deadline) throw error;
       if (!service && !notified) {
         notified = true;
         priority.noteWaiting(host);
       }
       await wait(INTERACTIVE_POLL_MS, undefined, { signal });
+      if (service && now() >= deadline) throw error;
     }
   }
 }

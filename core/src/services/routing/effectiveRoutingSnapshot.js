@@ -58,6 +58,7 @@ function buildRoleTaskSnapshot(taskType, role, resolution, routerConfig, prefere
   const topology = {
     role, group: resolution?.group || null, mode: resolution?.mode || null,
     reason: resolution?.ok ? null : (resolution?.reason || 'unresolved'),
+    ...(resolution?.configuredModeAvailable === false && { configuredModeAvailable: false }),
     laneContext: resolution?.laneContext ?? null,
     ...(resolution?.requestedRole && { requestedRole: resolution.requestedRole })
   };

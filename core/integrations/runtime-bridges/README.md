@@ -129,7 +129,16 @@ Only a retryable workload reservation before dispatch requests a yield.
 The owner keeps its claims and pauses between requests once all its in-flight
 work has settled. This includes a judge reserved on a separate host.
 
-The wait budget is 45 seconds per inference. After a successful response the
+The principal role and workload share one 45-second wait budget per inference.
+Before dispatch, Core checks a temporarily unresolved principal again every
+five seconds for `none_active`, `transitional` and `topology_switch_in_progress`.
+The principal read joins an ongoing refresh or awaits a new snapshot when the
+held one is five seconds old. A conflict, an invalid declaration, a missing
+pin on a resolved target or a group with no configured mode capable of serving
+the role fails immediately. Every attempt uses the normal role and pin checks.
+Once inference starts the bridge never repeats the resolution loop.
+
+After a successful response the
 same Core process allows 20 seconds for another tool call on that host while
 the workload is yielding. A provider deadline or disconnect can end the wait
 sooner. A long prompt, an owner without a yield point or a manual claim can

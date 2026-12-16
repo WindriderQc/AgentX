@@ -90,7 +90,8 @@ test('only an opted-in principal automation waits, without any fallback or synth
   const b = bridge(snapshot(), deps, wait);
   const optIn = { 'x-agentx-workload-yield': 'wait' };
   const response = await b.run('OpenClaw generate', {}, optIn);
-  expect(b.calls[0].options.retry).toEqual({ waitForWorkload: true, interactiveWaitMs: 45000 });
+  expect(b.calls[0].options.retry).toMatchObject({ waitForWorkload: true, interactiveWaitMs: 45000,
+    workloadWaitUntil: expect.any(Number) });
   expect(response.statusCode).toBe(409);
   expect(response.jsonBody.code).toBe('BENCHMARK_CLAIM_ACTIVE');
   for (const extra of [{ 'x-agentx-report': 'bound' }, { 'x-agentx-pipeline': 'bound' },
@@ -104,6 +105,109 @@ test('only an opted-in principal automation waits, without any fallback or synth
   expect(wait).not.toHaveBeenCalled();
   expect(deps.fetch).not.toHaveBeenCalled();
   expect(b.services.routing.planFallback).not.toHaveBeenCalled();
+});
+
+describe('scheduled OpenClaw role transitions', () => {
+  const headers = { 'x-agentx-workload-yield': 'wait' };
+  const unavailable = (reason, extra = {}) => ({ ...snapshot(), principalTopology: {
+    model: null, topology: { role: 'conversation', group: 'test', reason, ...extra }
+  } });
+  const start = 2_000_000;
+  let poll;
+  beforeEach(() => {
+    jest.useFakeTimers({ now: start, doNotFake: ['hrtime', 'nextTick', 'performance', 'queueMicrotask',
+      'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
+    poll = jest.spyOn(require('node:timers/promises'), 'setTimeout').mockImplementation(async delay => {
+      jest.setSystemTime(Date.now() + delay);
+    });
+  });
+  afterEach(() => { jest.restoreAllMocks(); jest.useRealTimers(); });
+
+  test.each(['none_active', 'transitional', 'topology_switch_in_progress'])('%s refreshes the principal and dispatches once', async reason => {
+    const { createRoutingSnapshotCache } = require('../../src/services/routing/routingSnapshotCache');
+    const build = jest.fn().mockResolvedValueOnce(unavailable(reason)).mockResolvedValueOnce(snapshot());
+    const cache = createRoutingSnapshotCache({ build, ttlMs: () => 90_000, staleMs: () => 300_000 });
+    const deps = dependencies();
+    const b = bridge(null, deps);
+    b.services.routing.getEffectiveSnapshot = cache.get;
+    const res = await b.run('OpenClaw chat', { messages: [{ role: 'tool', content: 'Synthetic continuation' }] }, headers);
+    expect(res.statusCode).toBe(200);
+    expect(poll).toHaveBeenCalledTimes(1);
+    expect(build).toHaveBeenCalledTimes(2);
+    expect(build).toHaveBeenLastCalledWith(expect.objectContaining({ principalOnly: true, includeCatalog: false }));
+    expect(b.calls).toHaveLength(1);
+    expect(b.calls[0].options.retry.workloadWaitUntil).toBe(start + 45_000);
+    expect(deps.fetch).toHaveBeenCalledTimes(1);
+  });
+
+  test('role recovery after 40 s leaves only 5 s for a claim, then returns a real 409', async () => {
+    const deps = dependencies();
+    const priority = require('../../src/services/interactivePriorityService');
+    jest.spyOn(priority, 'requestYield').mockResolvedValue({ requested: true });
+    deps.assertHostAvailableForConsumer.mockRejectedValue(Object.assign(new Error('reserved'), {
+      code: 'BENCHMARK_CLAIM_ACTIVE', claimSource: 'benchmark', statusCode: 503
+    }));
+    const wait = jest.fn(async delay => jest.setSystemTime(Date.now() + delay));
+    const b = bridge(null, deps, wait);
+    b.services.routing.getEffectiveSnapshot = async () => Date.now() - start < 40_000 ? unavailable('none_active') : snapshot();
+    const res = await b.run('OpenClaw chat', {}, headers);
+    expect(res.statusCode).toBe(409);
+    expect(res.jsonBody.code).toBe('BENCHMARK_CLAIM_ACTIVE');
+    expect(poll).toHaveBeenCalledTimes(8);
+    expect(wait).toHaveBeenCalledTimes(2);
+    expect(Date.now() - start).toBe(44_000);
+    expect(deps.fetch).not.toHaveBeenCalled();
+  });
+
+  test('a role still unavailable at the end keeps its refusal and dispatches nothing', async () => {
+    const b = bridge(unavailable('none_active'), dependencies());
+    const res = await b.run('OpenClaw generate', {}, headers);
+    expect(res.statusCode).toBe(409);
+    expect(res.jsonBody).toMatchObject({ code: 'PRINCIPAL_MODEL_UNAVAILABLE', data: { reason: 'none_active' } });
+    expect(poll).toHaveBeenCalledTimes(8);
+    expect(b.calls).toHaveLength(0);
+  });
+
+  test.each(['conflict', 'topology_invalid', 'unknown_group', 'endpoint_has_no_pin', 'role_not_in_active_mode',
+    'none_active'])('no waiting on a known configuration error (%s)', async reason => {
+    const b = bridge(unavailable(reason, reason === 'none_active' ? { configuredModeAvailable: false } : {}), dependencies());
+    const res = await b.run('OpenClaw chat', {}, headers);
+    expect(res.statusCode).toBe(409);
+    expect(poll).not.toHaveBeenCalled();
+    expect(b.calls).toHaveLength(0);
+  });
+
+  test('a role refusal after inference starts cannot reopen the resolution loop', async () => {
+    const b = bridge(snapshot(), dependencies());
+    const execute = jest.spyOn(b.services.inference, 'execute').mockRejectedValue(Object.assign(new Error('changed'), {
+      code: 'PRINCIPAL_MODEL_UNAVAILABLE', reason: 'none_active', statusCode: 409
+    }));
+    const res = await b.run('OpenClaw chat', {}, headers);
+    expect(res.statusCode).toBe(409);
+    expect(execute).toHaveBeenCalledTimes(1);
+    expect(poll).not.toHaveBeenCalled();
+  });
+
+  test('a late snapshot cannot dispatch after the shared deadline', async () => {
+    const b = bridge(null, dependencies());
+    b.services.routing.getEffectiveSnapshot = async () => {
+      jest.setSystemTime(start + 45_001);
+      return snapshot();
+    };
+    const res = await b.run('OpenClaw chat', {}, headers);
+    expect(res.statusCode).toBe(409);
+    expect(res.jsonBody.code).toBe('PRINCIPAL_MODEL_UNAVAILABLE');
+    expect(b.calls).toHaveLength(0);
+  });
+
+  test('a disconnect during a transition stops resolution before any further snapshot', async () => {
+    const { servicePrincipal } = require('../../src/services/routing/servicePrincipal');
+    const controller = new AbortController();
+    const read = jest.fn().mockResolvedValue(unavailable('none_active'));
+    await expect(servicePrincipal(read, { signal: controller.signal,
+      wait: async () => controller.abort(new Error('disconnected')) })).rejects.toThrow('disconnected');
+    expect(read).toHaveBeenCalledTimes(1);
+  });
 });
 
 test('scheduled OpenClaw requests wait for a separate judge host and its owner resumes with the same admission', async () => {
