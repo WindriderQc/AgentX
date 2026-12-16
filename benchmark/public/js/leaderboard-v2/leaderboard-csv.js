@@ -86,7 +86,7 @@ const diagnosticColumns = ['jsonAttempts', 'jsonContentCorrect', 'jsonRawFormat'
     'budgetFailures', 'outputTokenLimit', 'contextWindow',
     'catalogCovered', 'catalogTotal', 'budgetOnlyQuestions', 'coreCovered', 'coreTotal',
     'rankingLevelVersion', 'levelSelection', 'domainSelection', 'selectionCovered', 'selectionTotal',
-    'meanLevelCoveragePercent', 'selectionScore', 'descriptivePosition'];
+    'meanLevelCoveragePercent', 'selectionScore', 'descriptivePosition', 'comparisonStatus'];
 
 function diagnosticValues(row, selection) {
     const p = row.catalogProgress;
@@ -97,7 +97,7 @@ function diagnosticValues(row, selection) {
         row.budgetFailures, row.executionBudget?.output, row.executionBudget?.context,
         p?.covered, p?.total, p?.budgetOnly, p?.core?.covered, p?.core?.total, p?.version,
         selection?.level, selection?.domain, selection?.covered, selection?.total,
-        selection && fixed(selection.coverage * 100, 2), selection && fixed(selection.score, 2), selection?.position].map(v => v ?? '');
+        selection && fixed(selection.coverage * 100, 2), selection && fixed(selection.score, 2), selection?.position, selection?.status].map(v => v ?? '');
 }
 
 /** One line per headline and per history row, in display order. */

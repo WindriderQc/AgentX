@@ -135,14 +135,14 @@ function score(row, mode) {
             ${count && !row.selection?.focused ? `<span class="lb-attempts">${count}</span>` : ''}</div>`;
     }
     const view = row.selection;
-    const position = view?.position ? `<span class="lb-position" title="Descriptive position among complete entries in this mode">#${view.position}</span>` : '';
-    const caution = view?.covered && !view.complete
+    const evidence = view?.status ? `<small class="lb-tie">${esc(view.status)}</small>` : '';
+    const caution = view?.covered && view.covered < view.total
         ? `<small class="lb-tie" title="Mean percentage of questions covered across the selected levels. Each level counts equally.">Partial · ${(100 * view.coverage).toFixed(1)}% by level</small>` : '';
     if (view?.focused) {
         const labelText = view.covered ? 'Mean grade per question in this selection' : 'No scored questions in this selection';
         return `${label}<div class="lb-measure" title="${labelText}">
-            <div class="lb-grade">${position}<strong>${Number.isFinite(view.score) ? view.score.toFixed(2) : '—'}</strong></div>
-            ${caution}${view.total ? catalogProgressHtml({ catalogProgress: { ...view, missing: view.total - view.covered } },
+            <div class="lb-grade"><strong>${Number.isFinite(view.score) ? view.score.toFixed(2) : '—'}</strong></div>
+            ${evidence}${caution}${view.total ? catalogProgressHtml({ catalogProgress: { ...view, missing: view.total - view.covered } },
                 { compact: true, focused: true }) : '<small class="lb-count">No questions</small>'}
         </div>`;
     }
@@ -152,9 +152,9 @@ function score(row, mode) {
         ? `<span class="lb-latency">${metric(entry.avgLatency / 1000, 's')} · </span>` : '';
     const progress = entry.catalogProgress ? catalogProgressHtml(entry, { compact: true }) : '';
     return `${label}<div class="lb-measure" title="${esc(dateLabel(entry.latestTimestamp) + ' · ' + status(row))}">
-        <div class="lb-grade">${position}<strong>${entry.score.toFixed(2)}</strong>${margin ? `<span>±${margin}</span>` : ''}</div>
+        <div class="lb-grade"><strong>${entry.score.toFixed(2)}</strong>${margin ? `<span>±${margin}</span>` : ''}</div>
         <span class="lb-speed" title="Mean latency and total output tokens per second on scored answers">${time}${speed}</span>
-        ${caution}${progress || `<small class="lb-count">${esc(entry.testCount)} results</small>`}
+        ${evidence}${caution}${progress || `<small class="lb-count">${esc(entry.testCount)} results</small>`}
         ${entry.budgetFailures ? `<small class="lb-count lb-budget">${esc(entry.budgetFailures)} × 0 · Output limit</small>` : ''}
     </div>`;
 }
@@ -280,7 +280,7 @@ export function renderTestedModels(container, series, options = {}) {
         if (scope) rankModels(allRows, state);
         if (compact) {
             const subset = [state.level === 'core' ? 'Quick sample' : state.level === 'null' ? 'Unclassified'
-                : state.level ? 'Level ' + state.level : '', state.domain && BENCHMARK_CATEGORY_META[state.domain]?.label];
+                : state.level ? 'Level ' + state.level : '', state.domain && options.controls.querySelector('[data-lb-domain]')?.selectedOptions?.[0]?.textContent];
             const label = subset.filter(Boolean).join(' · ');
             compact.textContent = focused ? baseSummary.replace('All levels', label) : baseSummary;
             if (expanded) expanded.textContent = focused ? label : baseScope;
@@ -289,7 +289,8 @@ export function renderTestedModels(container, series, options = {}) {
         const description = options.controls?.querySelector('[data-lb-explanation]');
         if (description && scope) description.textContent = (focused ? 'Mean per question' : 'Quality / 10')
             + (['on', 'off'].includes(state.sort) ? ' · Complete first' : '')
-            + ' · Positions are descriptive across series';
+            + (focused ? ' · Descriptive only. Role samples use catalog questions. Voice and patch execution are untested.'
+                : ' · A lead requires matching settings, authoritative grading, full paired 95% intervals excluding zero against every complete peer and three seeds per control.');
         const overview = options.controls?.querySelector('#leaderboard-cohort-overview');
         if (overview) overview.hidden = Boolean(focused);
         const selected = visibleRows(rows, state);

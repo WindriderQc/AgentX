@@ -4,6 +4,13 @@
 import { esc } from './verdict.js';
 import { BENCHMARK_CATEGORY_META } from '../benchmark-categories.js';
 
+// These are question filters, not production workload measurements.
+const profiles = new Map([
+    ['brain', ['Big Brain', ['agent', 'coding', 'reasoning', 'math']]],
+    ['assistant', ['Nestor', ['instruction', 'translation']]],
+    ['development', ['Coding Team', ['coding', 'agent']]]
+]);
+
 function totals(cells, core) {
     let covered = 0, total = 0, sum = 0;
     const levels = new Map();
@@ -27,10 +34,54 @@ export function selectionFor(entry, { level = '', domain = '' } = {}) {
     const cells = entry?.rankingCells;
     if (!cells?.length) return null;
     const focused = Boolean(level || domain);
-    const view = totals(cells.filter(c => (!domain || domain === c.category)
-        && (!level || level === 'core' || String(c.level) === level)), level === 'core');
+    const profile = profiles.get(domain);
+    const selected = cells.filter(c => (!domain || (profile ? profile[1].includes(c.category) : domain === c.category))
+        && (!level || level === 'core' || String(c.level) === level));
+    const view = totals(selected, level === 'core');
+    if (profile) {
+        view.profile = profile[0];
+        view.missingDomains = profile[1].filter(key => !selected.some(c => c.category === key
+            && (level === 'core' ? c.coreTotal : c.total) > 0));
+    }
     if (!focused) view.score = entry.score;
-    return { ...view, focused, level, domain, complete: view.total > 0 && view.covered === view.total };
+    return { ...view, focused, level, domain, complete: !view.missingDomains?.length && view.total > 0 && view.covered === view.total };
+}
+
+// Only a full matched comparison can support a lead. Never reuse the
+// generalist bootstrap interval for a subset or infer a tie from margins.
+function comparisonStatus(items, focused) {
+    if (focused) return 'Descriptive subset';
+    if (items.length < 2) return 'No complete peer';
+    const [leader, ...peers] = items.map(item => item.scored.entry);
+    const cohort = leader.qualityCohortFingerprint;
+    const budget = leader.executionBudget;
+    if (!cohort || ![budget?.output, budget?.context].every(n => Number.isInteger(n) && n > 0))
+        return 'Protocol unknown';
+    if (peers.some(e => e.qualityCohortFingerprint !== cohort
+        || e.executionBudget?.output !== budget.output || e.executionBudget?.context !== budget.context))
+        return 'Different test settings';
+    const scorer = leader.verdict?.scorerVersion;
+    const judges = entry => JSON.stringify([...(entry.judgeModels || [])].sort());
+    if (!scorer || !leader.judgeModels?.length || peers.some(e =>
+        e.verdict?.scorerVersion !== scorer || judges(e) !== judges(leader))) return 'Check scorer and judges';
+    if (items.some(i => i.scored.entry.verdict?.authoritative !== true)) return 'Provisional grading';
+    if (leader.unresolvedPeers || peers.some(e => e.score === leader.score)) return 'No clear lead';
+    for (const item of items.slice(1)) {
+        const pair = item.scored.entry.pairedComparison;
+        const ref = pair?.reference;
+        if (pair?.sameSeries !== true || !ref || ref.model !== leader.model || ref.host !== leader.host
+            || ref.cohort !== cohort || pair.prompts !== items[0].selection.total
+            || pair.prompts !== item.selection.total || ![pair.low, pair.high, pair.gap].every(Number.isFinite)
+            || pair.low > pair.high || Math.abs(pair.gap - (item.selection.score - leader.score)) > 0.011)
+            return 'Needs matched prompts';
+        if (pair.unresolved !== false || pair.high >= 0 || pair.gap >= 0) return 'No clear lead';
+    }
+    if (items.some(i => {
+        const panel = i.scored.entry.rankingStability?.panel;
+        return !panel?.questions?.length || panel.additional !== 0 || panel.unknown !== 0
+            || !panel.questions.every(q => Number.isInteger(q.seeds) && q.seeds >= 3);
+    })) return 'Repeat panel pending';
+    return '';
 }
 
 // Do not rank an incomplete run as though the missing levels were observed.
@@ -44,11 +95,13 @@ export function rankModels(rows, scope) {
             if (!item) continue;
             const view = selectionFor(item.scored?.entry, scope);
             item.selection = view || (focused ? { level: scope.level, domain: scope.domain, focused, total: 0, covered: 0, coverage: 0, score: null } : null);
-            if (view?.complete && Number.isFinite(view.score)) complete.push(view);
+            if (view?.complete && Number.isFinite(view.score)) complete.push(item);
+            else if (view?.missingDomains?.length) view.status = 'Missing domains: ' + view.missingDomains.join(', ');
         }
-        complete.sort((a, b) => b.score - a.score);
-        if (complete.length > 1) complete.forEach((view, i) => {
-            view.position = i && complete[i - 1].score === view.score ? complete[i - 1].position : i + 1;
+        complete.sort((a, b) => b.selection.score - a.selection.score);
+        const reason = comparisonStatus(complete, focused);
+        complete.forEach(({ selection: view }, i) => {
+            view.status = reason || (i ? 'Behind leader' : 'Paired lead');
         });
     }
     for (const row of rows) {
@@ -71,6 +124,10 @@ export function wireRankingFilters(main, rows, state, change) {
         + (cells.some(c => c.coreTotal) ? '<option value="core">Quick sample</option>' : '')
         + levels.map(l => `<option value="${esc(String(l))}">${l == null ? 'Unclassified' : 'Level ' + esc(l)}</option>`).join('');
     domain.innerHTML = '<option value="">All domains</option>'
+        + '<optgroup label="Role samples · one vote per question">'
+        + [...profiles].map(([id, [label, keys]]) =>
+            `<option value="${id}">${label} · ${keys.map(categoryLabel).join(' + ')}</option>`).join('')
+        + '</optgroup>'
         + categories.map(c => `<option value="${esc(c)}">${esc(categoryLabel(c))}</option>`).join('');
     for (const [control, key] of [[level, 'level'], [domain, 'domain']]) {
         control.value = state[key] || '';
