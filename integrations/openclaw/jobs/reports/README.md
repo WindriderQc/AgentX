@@ -37,6 +37,15 @@ characters.
 `~/.openclaw/gateway.systemd.env`. `AGENTX_OPERATOR_TOKEN` comes from the
 environment or `~/.config/agentx/aiops.env`.
 
+## Personal task briefing
+
+`openclaw_personal_briefing.py` relays Core's French text verbatim. A focused
+brief contains exactly one reply prompt with the task number and revision
+from `focus`, including revision zero. Without a focus there is no prompt.
+An inconsistent response fails before printing the brief or replacing the
+optional private `--render-receipt` file. This receipt identifies the render.
+Delivery and any later task change require separate evidence.
+
 ## Morning briefing
 
 `openclaw_morning_briefing.py [--report-url URL] [--timeout S] [--exception-only]`

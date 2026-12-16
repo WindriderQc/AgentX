@@ -56,13 +56,18 @@ def validate(envelope, now):
             or data["text"] != "\n".join(lines) or len(data["text"].encode()) > 3800):
         raise ValueError("Invalid brief")
     focus = data["focus"]
-    if focus is not None:
+    prompts = [line for line in lines if line.lstrip().startswith("Pour la tâche #")]
+    if focus is None:
+        if prompts:
+            raise ValueError("Unexpected task prompt")
+    else:
         if (not isinstance(focus, dict) or not isinstance(focus.get("id"), str)
                 or not focus["id"].isascii() or not focus["id"].isdigit()
-                or not any(line.startswith(f'Pour la tâche #{focus["id"]} ') for line in lines)):
+                or type(focus.get("revision")) is not int or focus["revision"] < 0):
+            raise ValueError("Invalid focus")
+        prefix = f'Pour la tâche #{focus["id"]} (v{focus["revision"]}) : '
+        if len(prompts) != 1 or not prompts[0].startswith(prefix) or not prompts[0][len(prefix):].strip():
             raise ValueError("Focus mismatch")
-        if "revision" in focus and (type(focus["revision"]) is not int or focus["revision"] < 0):
-            raise ValueError("Invalid revision")
     return data
 
 
