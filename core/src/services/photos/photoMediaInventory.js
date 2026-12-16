@@ -1,4 +1,5 @@
 'use strict';
+const { mediaResults } = require('./photoMediaResults');
 const { fetchData } = require('../dataServiceClient');
 const { SHA, MAX_FILES, validRoot, extensions } = require('../../../../shared/photoMediaIndex');
 const { loadExcludedGalleryContent } = require('./photoLibrarySourceExclusions');
@@ -42,7 +43,7 @@ async function coverage(data, { cards, folders, libraryId, excluded }) {
   const groups = inventoryGroups(data, new Set(excluded()));
   const rules = groupPatterns(await folders.groups(libraryId));
   const ids = [...groups.copies.keys()];
-  let analyzed = 0;
+  const analyzed = new Set();
   const deadline = Date.now() + 5000;
   // Project only the proof of analysis and the source group, never the proposal.
   for (let start = 0; start < ids.length; start += 2000) {
@@ -59,11 +60,16 @@ async function coverage(data, { cards, folders, libraryId, excluded }) {
       if (rules.some(rule => rule.test(row.source || ''))) {
         groups.hidden += groups.copies.get(row._id);
         groups.copies.delete(row._id);
-      } else if (row.analyzed) analyzed++;
+      } else if (row.analyzed) analyzed.add(row._id);
     }
+    const missing = ids.slice(start, start + 2000).filter(id => groups.copies.has(id) && !analyzed.has(id));
+    const remaining = deadline - Date.now();
+    if (remaining <= 0) throw Error('Image coverage timed out');
+    const media = await mediaResults(libraryId, missing, { proofOnly:true, maxTimeMS:remaining });
+    for (const id of media.keys()) analyzed.add(id);
   }
   const distinct = groups.copies.size;
-  return { distinct, analyzed, pending:distinct - analyzed, unconfirmed:groups.unconfirmed,
+  return { distinct, analyzed:analyzed.size, pending:distinct - analyzed.size, unconfirmed:groups.unconfirmed,
     duplicates:data.total - groups.hidden - groups.unconfirmed - distinct, excluded:groups.hidden };
 }
 

@@ -43,6 +43,57 @@ metadata before submitting any remaining inference through the heavy-work
 queue. Do not use the Media file count as its backlog or manufacture USB receipts
 for Media. Keep manual review, frame membership and the analysis pause independent.
 
+### Operator batches for Images sur Media
+
+`core/scripts/photo-media-analysis.cjs` accepts a single JSON object on stdin
+in the Core environment. Keep input, output, searches and queue receipts outside
+Git. The command never creates a USB receipt or an Immich asset. It leaves the
+USB admission control, owner review and frame decisions untouched.
+
+1. Prepare a read-only selection. For example, from the repository root run
+   `printf '%s' '{"op":"plan","page":1,"limit":1}' | node core/scripts/photo-media-analysis.cjs`.
+   Optional `search` uses the same indexed search as the browser. One page
+   contains at most 36 paths. Keep the returned `plan` unchanged. The optional
+   limit is one or two distinct current SHA-256 values. Planning reads no
+   originals and performs no inference. It skips exclusions, stale or missing
+   fingerprints, unsupported preview formats, files over 24 MiB, USB-owned
+   content and existing Media attempts. A page can be exhausted while later
+   pages still have candidates. Select another page explicitly.
+2. A null `queue` means no selection or no dedicated target. Configure
+   `mediaAnalysisHostId` in private `config/photo-import/processing.json`
+   with the exact Core inference host ID. Its first explicit `pinnedModels`
+   entry owns the model and context. The plan binds the endpoint and pin.
+   Prepare a fresh plan after provisioning. This command never changes a
+   pin, submits a queue request or falls back to the shared analysis route.
+3. With approval for the exact images, use the returned queue fields
+   (`kind`, `key`, `hosts`, `estimatedMinutes`) in an
+   [operator request](HEAVY_WORK_QUEUE.md#custom-coding-work). Supply the
+   session and task reference, permitted window, title and executor
+   `{ "mode": "operator", "receiptRef": "..." }`. Reserve it and save
+   the dispatch from `begin-operator`. Send the script `op` set to `run`,
+   the original `plan` object, `queueId`, `dispatchId`, `receiptRef` and
+   `confirmation` set to `ANALYZE_ONLY_SELECTED_MEDIA`. The command rechecks
+   the queue, current route and available window per image, requiring over
+   four minutes remaining. It verifies vision support, checks the current
+   index page and rehashes the opened original under the read-only photo
+   mount. Only a bounded JPEG preview goes through Core's local inference
+   admission. Images run sequentially.
+4. For an interruption or a lost reply, send `op` set to `status` and the
+   same `plan`. Each library and SHA-256 has one durable Mongo record in
+   `photo_media_analyses`. A completed image is reused, including when a
+   later page contains a copy. After confirming the original process has
+   stopped, the same active dispatch can continue pending images. A running
+   or uncertain record requires checking its original attempt. An invalid
+   model response also stays held. No timeout, new plan or restart repeats
+   those images. A fresh page can select other eligible content. Complete
+   the original operator receipt only after proving native release.
+
+The Media browser shows the saved description under **Description proposée**.
+A completed USB description takes precedence. Hidden sources and obsolete
+fingerprints do not contribute to coverage. Media-only proposals remain
+separate from the USB review queue and portable registry. Opening the page
+runs no operator command.
+
 ## Flow and ownership
 
 ### Global owner photothèque
