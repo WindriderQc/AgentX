@@ -444,6 +444,7 @@ export function _wireAdvancedSettings(container) {
         // Repopulate inputs
         container.querySelectorAll('[data-adv-key]').forEach(el => {
             const k = el.dataset.advKey;
+            if (k === 'exec_repeats' && el.disabled) return;
             if (el.type === 'checkbox') {
                 el.checked = !!current[k];
             } else if (el.tagName === 'SELECT') {

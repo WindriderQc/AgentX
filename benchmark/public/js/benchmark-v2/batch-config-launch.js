@@ -3,7 +3,7 @@
 // state (current host, harness targets) and depth helpers from that module only
 // inside its functions, so the import cycle is safe at load.
 
-import { esc } from './helpers.js';
+import { esc, smallBatchError } from './helpers.js';
 import { suiteRequest } from './batch-config-suite.js';
 import {
     _currentHost, _selectedSuite, _deriveLevels, _estimateCount, _harnessTargetMap, _readLevelDepth, LEVELS
@@ -257,6 +257,14 @@ async function _launchBatch(container, host, onLaunch) {
     }
     const advSettings = _readAdvancedSettings(container);
     const think = container.querySelector('#bv2-think')?.value || 'best_qualified';
+    if (suite?.smallBatch) {
+        const message = smallBatchError(modelCbs, judge.targetId, think);
+        if (message) {
+            showErr(message);
+            _publishLaunchStatus(container, 'blocked', 'Launch blocked', message);
+            return;
+        }
+    }
     const preset = container.querySelector('#bv2-reasoning-budget');
     const budget = preset?.value;
     if (budget && (cloudModelCbs.length || cloudJudgeTarget || think !== 'true')) {
@@ -297,6 +305,7 @@ async function _launchBatch(container, host, onLaunch) {
             },
             ...promptSelection,
             execution_config: {
+                ...(suite?.smallBatch ? { repeats: 1 } : {}),
                 force_num_ctx: advSettings.force_num_ctx,
                 response_max_tokens: advSettings.response_max_tokens,
                 answer_contract_mode: advSettings.answer_contract_mode,
@@ -347,6 +356,17 @@ async function _launchBatch(container, host, onLaunch) {
         _publishLaunchStatus(container, 'blocked', 'Launch blocked', message);
         return;
     }
+    if (suite?.smallBatch) {
+        const selected = container.querySelectorAll('.bv2-model-cb:checked');
+        const currentJudge = getSelectedJudge(container);
+        if (selected.length !== 1 || selected[0] !== modelCbs[0] || currentJudge.targetId
+            || currentJudge.host !== judge.host || currentJudge.model !== judge.model) {
+            const message = 'Model or judge changed during preflight. Review the selection and launch again.';
+            showErr(message);
+            _publishLaunchStatus(container, 'blocked', 'Launch blocked', message);
+            return;
+        }
+    }
     // A changed preset needs its own context verification before any launch.
     if (container.querySelector('#bv2-reasoning-budget') !== preset || preset?.value !== budget
         || (container.querySelector('#bv2-think')?.value || 'best_qualified') !== think) {
@@ -356,7 +376,7 @@ async function _launchBatch(container, host, onLaunch) {
         return;
     }
     const selectedPromptCount = suite ? suite.count : LEVELS.reduce((sum, level) => sum + _estimateCount(level, depthConfig[level] || 'off'), 0);
-    const repeats = Math.max(1, Math.min(5, Number(advSettings.exec_repeats) || 1));
+    const repeats = suite?.smallBatch ? 1 : Math.max(1, Math.min(5, Number(advSettings.exec_repeats) || 1));
     const paidCandidateTargets = targets.filter((target) => target?.tier === 'paid_cloud');
     const callsPerCandidate = selectedPromptCount * repeats;
     let maxCalls = paidCandidateTargets.length * callsPerCandidate;
