@@ -266,6 +266,18 @@
 .cb-completion-dialog p { margin-block: .7rem; color: var(--r-text-muted); }
 .cb-completion-dialog strong { color: var(--r-text); }
 .cb-completion-dialog a { color: var(--r-active); }
+.cb-batch-size { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .8rem; font-weight: 600; }
+.cb-batch-size select {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 2.75rem;
+    padding: .4rem;
+    border: 1px solid var(--r-border);
+    border-radius: .5rem;
+    color: var(--r-text);
+    background: var(--r-bg-inner);
+    font: inherit;
+}
 .cb-completion-dialog footer { display: flex; gap: .5rem; justify-content: flex-end; flex-wrap: wrap; margin-top: 1rem; }
 .cb-completion-dialog [data-dismiss] { color: var(--r-text); border-color: var(--r-border); }
 .cb-completion-dialog button:disabled { opacity: .65; cursor: wait; }
@@ -294,3 +306,33 @@
 @media (max-width: 700px) {
     .cb-row > .cb-paired { padding-inline: .55rem; }
 }
+
+.cb-duel {
+    flex: 1 0 100%;
+    min-width: 0;
+    border-block-start: 1px solid var(--lb-line, #ffffff20);
+    color: var(--lb-mid, var(--r-text-dim));
+    font-variant-numeric: tabular-nums;
+}
+.cb-duel summary {
+    padding-block: .7rem;
+    color: var(--mode-color, var(--r-accent, #58c8eb));
+    font-weight: 600;
+    cursor: pointer;
+}
+.cb-duel summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+.cb-duel-body { max-width: 44rem; display: grid; gap: .4rem; }
+.cb-duel h4 { margin: .65rem 0 0; font-size: .92rem; color: var(--r-text); }
+.cb-duel ol { margin: .15rem 0 .5rem; padding: 0; list-style: none; }
+.cb-duel li, .cb-duel-metric {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: .15rem .6rem;
+}
+.cb-duel li { padding-block: .5rem; border-bottom: 1px solid var(--lb-line, #ffffff20); }
+.cb-duel li div:first-child { flex: 1 1 9rem; }
+.cb-duel li div:last-child { text-align: end; color: var(--r-text); }
+.cb-duel li small { color: var(--lb-faint, var(--r-text-dim)); }
+.cb-duel-next { margin-block: .25rem; color: var(--r-text); }

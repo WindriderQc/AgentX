@@ -38,7 +38,7 @@ function budgetFailureExpression() {
 }
 
 // Preserve the host, level, lane, current prompt and cohort restrictions.
-// Persisted grades, validity flags, timings and completion stay unchanged.
+// Completion counts these same terminal failures without storing a grade.
 function qualityRankingMatch(graded) {
     return { $or: [graded, { $and: [attemptScope(graded), {
         scoring_method: 'response_contract_failed',

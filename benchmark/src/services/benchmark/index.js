@@ -34,7 +34,7 @@ const {
 const { getLeaderboardPerformanceSummary, scorerVersionsByEntry, entryKey } = require('./leaderboardPerformance');
 const { voiceByEntry, voiceKey } = require('./leaderboardVoice');
 const { groupLeaderboard } = require('./leaderboardGrouping');
-const { annotatePairedRanking } = require('./pairedRanking');
+const { annotateQualityRanking } = require('./pairedRanking');
 const { qualityRankingMatch } = require('./leaderboardBudget');
 const { annotateJsonDiagnostics } = require('./jsonDiagnostics');
 const { annotateCatalogProgress } = require('./catalogProgress');
@@ -401,7 +401,8 @@ class BenchmarkService {
         if (allSeries) {
             const reasoningMode = options.reasoningMode || 'all';
             const series = groupSeries(leaderboard, promptSets, promptScope, reasoningMode);
-            await annotatePairedRanking(series, rankingMatch, categoryWeights, {
+            await annotateQualityRanking(series, rankingMatch, categoryWeights, {
+                catalog: challengeFilterApplied ? null : promptScope.catalog,
                 scoreField, difficultyPenaltyEnabled: challengeScope !== 'foundation'
             });
             return { ...metadata, reasoningMode, series };

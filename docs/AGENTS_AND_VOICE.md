@@ -236,7 +236,11 @@ An instance can bind `HOUSEHOLD_SPOKEN_HOST` and `HOUSEHOLD_THINKER_HOST` to
 Core host keys. With `agentx-primary` as the spoken host, ordinary microphone
 turns use Core's principal pin. When conversation continuity is enabled,
 `HOUSEHOLD_SPOKEN_RELAY_HOST` can select one of its approved resident hosts
-for the guardian. Each new turn checks the principal again.
+for the guardian. This restriction also applies to local Family microphone
+dialogue when the kitchen timer or another local tool bypasses the short
+spoken decision. If the configured guardian is unavailable, Core gives a
+status instead of silently using another host. Typed dialogue keeps the
+general continuity policy. Each new turn checks the principal again.
 In local Family and private Practical conversations the spoken model answers
 from the scoped short context or requests a
 consultation. It receives no tools. The second host's pin takes the original

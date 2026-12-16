@@ -472,6 +472,7 @@ function status() {
   const p = config?.profiles[quick];
   return { configured: Boolean(config && defaultArchive().enabled), defaultProfile: config?.defaultProfile || null,
     ...(config?.creationProfile && { creationProfile: config.creationProfile }),
+    ...(config?.familyCreationProfile && { familyCreationProfile: { id: config.familyCreationProfile, width: 1024, height: 1024 } }),
     conversationProfile: p ? { id: quick, width: Math.min(1024, Math.floor(Math.sqrt(p.maxPixels) / 32) * 32), height: Math.min(1024, Math.floor(Math.sqrt(p.maxPixels) / 32) * 32) } : null,
     illustrated: config?.illustrated || null,
     profiles: Object.entries(config?.profiles || {}).map(([id, p]) => ({ id, label: p.label || id, maxPixels: p.maxPixels, license: p.license || null,

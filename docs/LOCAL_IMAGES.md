@@ -661,9 +661,13 @@ to opt in for new briefs and API requests that omit a profile. A parent,
 uploaded image, sketch or unqualified creation size keeps the general
 profile. The general profile must accept edits. Explicit selections stay
 pinned and incompatible inputs are rejected. **Default recipe** resumes
-automatic selection. Conversation shortcuts and illustrated mode keep
-their own profiles. To undo the default, remove only `creationProfile` and
-reload the Workshop.
+automatic selection. Remove `creationProfile` and reload the Atelier to undo its default.
+
+Independently, `familyCreationProfile` selects a creation profile qualified
+at 1024 × 1024 for explicit new Family drawings by voice or keyboard. The
+quick conversation preset is still required. It handles changes to a picture
+and remains the default when this setting is absent. Private conversations
+and illustrated mode keep their own presets.
 
 ### Immediate admission
 
@@ -919,10 +923,10 @@ Telegram keeps the existing global operation path and studio delivery contract.
 Famille and personal Core/Ollama conversations can request one new drawing
 with `<show kind="image" source="draw" title="caption">description</show>`.
 Household processes it only after conversation execution releases its LLM
-reservation, applies family drawing restrictions, and supplies fixed quick
-parameters. Family has no arbitrary generation POST, uploads, references,
-private tools or custom graphs. A conversational change generates a newly
-described scene; faithful reference edits belong to the atelier.
+reservation, applies family drawing restrictions, and supplies fixed
+parameters. Family has no arbitrary generation POST, uploads, private tools
+or custom graphs. For a change the user can refer to a numbered picture
+already available in this conversation. The quick profile handles edits.
 
 Scoped `GET .../sessions/:sessionId/images`, `.../images/:id` and
 `.../images/:id/image` recover receipts and serve only the session's images.

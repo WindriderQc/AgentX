@@ -38,6 +38,17 @@ afterAll(() => {
   else process.env.LOCAL_IMAGES_CONFIG = saved;
 });
 
+test('Family creation is independent of the studio default and requires a qualified square', () => {
+  config();
+  expect(status().familyCreationProfile).toBeUndefined();
+  config({ creationProfile: undefined, familyCreationProfile: 'creator' });
+  expect(status().familyCreationProfile).toEqual({ id: 'creator', width: 1024, height: 1024 });
+  expect(status().conversationProfile.id).toBe('general');
+  for (const id of ['absent', 'general', 'constructor', null]) expect(() => config({ familyCreationProfile: id })).toThrow(/Family/);
+  expect(() => config({ familyCreationProfile: 'creator', profiles: { ...manifest.profiles, creator: {
+    ...candidate, qualifiedSizes: [{ width: 512, height: 512 }] } } })).toThrow(/Family/);
+});
+
 test('only unpinned creations at a listed size use the creation worker', () => {
   const c = config();
   const select = changes => validate({ ...body, ...changes }, c);

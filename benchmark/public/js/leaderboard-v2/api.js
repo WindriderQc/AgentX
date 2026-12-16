@@ -71,11 +71,14 @@ export function fetchResults(params = {}) {
     return apiFetch(`${BASE}/results/advanced?${qs}`);
 }
 
-export function previewCompletion({ model, host, cohort }) {
+export function previewCompletion({ model, host, cohort, limit }) {
     const query = new URLSearchParams({ model, host, cohort });
+    if (limit !== undefined) query.set('limit', String(limit));
     return apiFetch(`${BASE}/completion?${query}`, { cache: 'no-store' });
 }
 
-export function startCompletion({ model, host, cohort, token }) {
-    return apiFetch(`${BASE}/batch`, { method: 'POST', body: { completion: { model, host, cohort, token } } });
+export function startCompletion({ model, host, cohort, token, limit }) {
+    const completion = { model, host, cohort, token };
+    if (limit !== undefined) completion.limit = limit;
+    return apiFetch(`${BASE}/batch`, { method: 'POST', body: { completion } });
 }

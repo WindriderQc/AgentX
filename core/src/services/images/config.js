@@ -126,6 +126,11 @@ function loadConfig() {
       || !Object.hasOwn(c.profiles, c.creationProfile) || !c.profiles[c.creationProfile].creationOnly)) {
     throw new Error('Unknown creation profile');
   }
+  if (c.familyCreationProfile !== undefined) {
+    const id = c.familyCreationProfile;
+    if (typeof id !== 'string' || !Object.hasOwn(c.profiles, id) || !c.profiles[id].creationOnly
+        || !qualified(c.profiles[id], 1024, 1024)) throw new Error('Family creation requires a qualified 1024 square creation profile');
+  }
   c.workers = normalizeWorkers(c);
   c.illustrated = illustrated(c);
   if (c.illustrated === undefined) delete c.illustrated;

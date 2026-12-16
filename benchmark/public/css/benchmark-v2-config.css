@@ -953,6 +953,8 @@
   line-height: 1.4;
 }
 .bf-judge-tests-grid .bf-select { width: 100%; min-width: 0; box-sizing: border-box; }
+#bv2-prompt-suite { display: block; max-width: 100%; box-sizing: border-box; }
+@media (max-width: 360px) { #bv2-prompt-suite { font-size: .8rem; } }
 .bf-reasoning-budget select:focus-visible { outline: 2px solid var(--r-active); outline-offset: 2px; }
 .bf-reasoning-budget select:has(option:checked:not([value=""])) { border-color: var(--r-active); }
 .bf-reasoning-budget select:disabled { cursor: default; color: var(--r-text-dim); }

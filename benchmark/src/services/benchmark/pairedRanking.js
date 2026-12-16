@@ -5,16 +5,14 @@
 // No pairing across partial manifests, modes or score scales.
 const { createHash } = require('node:crypto');
 const { setImmediate: yieldLoop } = require('node:timers/promises');
-const BenchmarkResult = require('../../../models/BenchmarkResult');
+const { identity, questionEvidence, attachRankingEvidence } = require('./rankingEvidence');
 const { calculateGeneralistScoreFromCategories } = require('./generalistScoreCalculator');
 const { getProfileGeneralistParams } = require('./generalistScoreAggregation');
-const { GENERALIST_AGGREGATION_OPTIONS } = require('./generalistScoreConstants');
-const { qualityRankingStages } = require('./leaderboardBudget');
+const { pairedDetails } = require('./pairedDetails');
 
 const DRAWS = 2000;
 const MIN_PAIRS = 32;
 const cache = new Map();
-const identity = row => JSON.stringify([row.model, row.host || '', row.qualityCohortFingerprint]);
 
 function scoreSample(sample, side, weights, params, options) {
     const categories = Object.create(null);
@@ -77,9 +75,10 @@ async function pairedInterval(left, right, weights, params, options) {
         }
         draws.sort((a, b) => a - b);
         const low = draws[Math.floor(DRAWS * 0.025)], high = draws[Math.ceil(DRAWS * 0.975) - 1];
+        const gap = Math.round((scores[0] - scores[1]) * 10) / 100;
         return { scores, low, high, unresolved: low <= 0 && high >= 0, wins, losses,
             ties: pairs.length - wins - losses, prompts: pairs.length, draws: DRAWS,
-            gap: Math.round((scores[0] - scores[1]) * 10) / 100 };
+            gap, details: pairedDetails(pairs, grade, gap, strata) };
     };
     if (cache.size >= 96) cache.delete(cache.keys().next().value);
     const result = compute().catch(error => { cache.delete(key); throw error; });
@@ -120,35 +119,28 @@ function comparisonPairs(series) {
     return pairs;
 }
 
-async function annotatePairedRanking(series, match, weights, { scoreField, difficultyPenaltyEnabled }) {
+// Collect the quality evidence even when there is no eligible pair. Only
+// the optional comparison below requires a second configuration.
+async function annotateQualityRanking(series, match, weights, { scoreField, difficultyPenaltyEnabled, catalog }) {
     for (const { groups } of series) {
         for (const { headline } of groups) headline.pairedScope = true;
     }
     if (scoreField !== 'quality_score') return;
     const pairs = comparisonPairs(series);
-    if (!pairs.length) return;
-    const cohorts = new Set(pairs.flatMap(p => [p.leader.qualityCohortFingerprint, p.peer.qualityCohortFingerprint]));
-    const [rows, params] = await Promise.all([
-        BenchmarkResult.aggregate([
-            ...qualityRankingStages({ $and: [match, { quality_cohort_fingerprint: { $in: [...cohorts] },
-                prompt_fingerprint: { $type: 'string' } }] }),
-            { $match: { quality_score: { $gte: 0, $lte: 10 } } },
-            { $group: {
-                _id: { model: '$model', host: '$host', qualityCohortFingerprint: '$quality_cohort_fingerprint',
-                    question: '$prompt_fingerprint' },
-                category: { $first: '$prompt_category' }, level: { $first: '$prompt_level' },
-                sum: { $sum: '$quality_score' }, count: { $sum: 1 },
-                confidence: { $sum: '$judge_confidence' }, known: { $sum: { $cond: [{ $isNumber: '$judge_confidence' }, 1, 0] } }
-            } }
-        ], GENERALIST_AGGREGATION_OPTIONS),
-        getProfileGeneralistParams()
-    ]);
-    const byEntry = new Map();
-    for (const { _id, ...row } of rows) {
-        const key = identity(_id);
-        if (!byEntry.has(key)) byEntry.set(key, new Map());
-        byEntry.get(key).set(_id.question, row);
+    const entries = catalog?.size ? series.flatMap(s => s.groups
+        .filter(g => g.comparable && g.headline.catalogProgress && !g.headline.filtered)
+        .map(g => g.headline)) : [];
+    if (!pairs.length && !entries.length) return;
+    const cohorts = new Set(entries.map(row => row.qualityCohortFingerprint));
+    for (const { peer, leader } of pairs) {
+        cohorts.add(peer.qualityCohortFingerprint);
+        cohorts.add(leader.qualityCohortFingerprint);
     }
+    const [byEntry, params] = await Promise.all([
+        questionEvidence(match, cohorts),
+        pairs.length ? getProfileGeneralistParams() : null
+    ]);
+    attachRankingEvidence(entries, byEntry, catalog);
     for (const { peer, leader, sameSeries } of pairs) {
         const left = byEntry.get(identity(peer)), right = byEntry.get(identity(leader));
         if (left?.size !== peer.promptCoverage?.covered || right?.size !== leader.promptCoverage?.covered) continue;
@@ -162,4 +154,4 @@ async function annotatePairedRanking(series, match, weights, { scoreField, diffi
     }
 }
 
-module.exports = { annotatePairedRanking, pairedInterval, comparisonPairs };
+module.exports = { annotateQualityRanking, pairedInterval, comparisonPairs };
