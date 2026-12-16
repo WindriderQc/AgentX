@@ -5,6 +5,7 @@ jest.mock('../../config/logger', () => ({
     error: jest.fn(), warn: jest.fn(), info: jest.fn(), debug: jest.fn()
 }));
 jest.mock('../../models/BenchmarkResult', () => ({ aggregate: jest.fn() }));
+jest.mock('../../src/clients/coreApiClient', () => ({ getDedicationStatuses: jest.fn() }));
 jest.mock('../../src/services/scoring/questionDiscrimination', () => ({
     computeDiscriminationStats: jest.fn(),
     getDiscriminationSummary: jest.fn()
@@ -17,6 +18,7 @@ jest.mock('../../src/services/benchmark/judgeReadiness', () => ({
 }));
 
 const BenchmarkResult = require('../../models/BenchmarkResult');
+const { getDedicationStatuses } = require('../../src/clients/coreApiClient');
 const { getJudgeReadiness } = require('../../src/services/benchmark/judgeReadiness');
 const router = require('../../routes/benchmark/judgeDefaults');
 
@@ -29,6 +31,10 @@ function app() {
 
 describe('judge roster host-bound evaluation evidence', () => {
     test('shows distinct evaluation counts for the same model on different hosts', async () => {
+        getDedicationStatuses.mockResolvedValue([
+            { host: 'http://host-a:11434/', pinnedModels: [{ model: 'qwen2.5:14b', contextSize: 8192 }] },
+            { host: 'http://host-b:11434', pinnedModels: [{ model: 'qwen2.5:7b', contextSize: 1024 }] }
+        ]);
         getJudgeReadiness.mockResolvedValue({
             ready: true,
             hosts: [
@@ -52,8 +58,14 @@ describe('judge roster host-bound evaluation evidence', () => {
         const response = await request(app()).get('/judge-roster').expect(200);
         const panels = response.body.data.hostPanels;
 
-        expect(panels[0].judges[0]).toMatchObject({ evalCount: 24, evidenceHost: 'http://host-a:11434' });
-        expect(panels[1].judges[0]).toMatchObject({ evalCount: 3, evidenceHost: 'http://host-b:11434' });
+        expect(panels[0].pinStatusAvailable).toBe(true);
+        expect(getDedicationStatuses).toHaveBeenCalledWith({ signal: expect.any(AbortSignal) });
+        expect(panels[0].judges[0]).toMatchObject({
+            evalCount: 24, evidenceHost: 'http://host-a:11434', pinned: true, pinnedContext: 8192
+        });
+        expect(panels[1].judges[0]).toMatchObject({
+            evalCount: 3, evidenceHost: 'http://host-b:11434', pinned: false, pinnedContext: null
+        });
         expect(BenchmarkResult.aggregate.mock.calls[0][0]).toEqual(expect.arrayContaining([
             expect.objectContaining({
                 $group: expect.objectContaining({
@@ -61,5 +73,28 @@ describe('judge roster host-bound evaluation evidence', () => {
                 })
             })
         ]));
+    });
+
+    test('keeps the roster usable without pins and excludes embedding-only models from judge suggestions', async () => {
+        getDedicationStatuses.mockRejectedValue(new Error('Core unavailable'));
+        getJudgeReadiness.mockResolvedValue({
+            ready: false,
+            hosts: [{
+                hostUrl: 'http://host-a:11434', hostName: 'A', hostId: 'a',
+                models: [{ name: 'qllama/bge-m3:f16', size: 1 }, { name: 'qwen:test', size: 2 }]
+            }]
+        });
+        BenchmarkResult.aggregate.mockResolvedValue([]);
+        const response = await request(app()).get('/judge-roster').expect(200);
+        expect(response.body.data.hostPanels[0]).toMatchObject({
+            pinStatusAvailable: false,
+            judges: [{ modelName: 'qwen:test', pinned: null, pinnedContext: null }]
+        });
+    });
+
+    test('rejects an embedding-only judge before probing or writing a default', async () => {
+        const response = await request(app()).put('/judge-defaults')
+            .send({ hostUrl: 'http://host-a:11434', judgeModel: 'qllama/bge-m3:f16' }).expect(400);
+        expect(response.body.error).toMatch(/embedding/i);
     });
 });
