@@ -54,7 +54,8 @@ const { query } = require('../../src/services/photos/photoLibraryBrowse');
       calls.push(input);
       return {state:'indexed',page:input.page,limit:36,total:100,
         results:[{name:input.page===1?'avant-analyse.jpg':'page-suivante.jpg',directory:'Démo',
-          state:'pending',preview:'/api/phone-media/processing/media-preview?token=fixture'}]};
+          state:'pending',preview:'/api/phone-media/processing/media-preview?token=fixture'},
+          {name:'deja-analysee.jpg',directory:'Démo',state:'analyzed',description:'<img> Plage de démonstration'}]};
     },
     folders:async()=>folderHidden?[folder]:[],
     folderPreview:async input=>{assert.equal(input.sha256,rows[0].sha256);return folder;},
@@ -98,12 +99,15 @@ const { query } = require('../../src/services/photos/photoLibraryBrowse');
     assert.match(await pending.textContent(),/^1\s550$/);
     assert.equal(await page.locator('#review-count').textContent(),'82');
     assert.match(await page.locator('#media-inventory').textContent(),/22\s000 fichiers à identifier/);
-    assert.match(await page.locator('#analysis-control').textContent(),/Analyses en pause/);
+    assert.match(await page.locator('#analysis-control').textContent(),/Analyses en pause pour les imports USB/);
     await page.screenshot({path:path.join(report,'photo-library-desktop.png'),fullPage:false});
     assert(!calls.some(c=>c.op==='mediaBrowse'));
     await page.getByRole('link',{name:'Images sur Media',exact:true}).click();
     await page.getByText('avant-analyse.jpg',{exact:true}).waitFor();
     await page.getByText('À analyser dans AgentX',{exact:true}).waitFor();
+    await page.locator('#media-cards summary',{hasText:'Description proposée'}).click();
+    await page.getByText('<img> Plage de démonstration',{exact:true}).waitFor();
+    assert.equal(await page.locator('#media-cards details img').count(),0);
     assert.equal(mediaPreviews,0);
     await page.getByRole('button',{name:'Voir la photo',exact:true}).click();
     await page.locator('#media-viewer-body').filter({hasText:'Aperçu indisponible'}).waitFor();

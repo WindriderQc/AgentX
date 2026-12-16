@@ -27,15 +27,22 @@ function createPhotoMediaPreview({ config, cards, folders, excluded = loadExclud
   }
   async function read(token) {
     if (active >= 2 || typeof token !== 'string' || !/^[\w-]{40,14000}$/.test(token)) return null;
-    let file;
-    active++;
     try {
       const tokenBytes = Buffer.from(token,'base64url');
       const decipher = createDecipheriv('aes-256-gcm',digestKey,tokenBytes.subarray(0,12));
       decipher.setAuthTag(tokenBytes.subarray(12,28));
       const [root,relative,expiration] = JSON.parse(Buffer.concat([decipher.update(tokenBytes.subarray(28)),decipher.final()]).toString('utf8'));
+      if (!Number.isSafeInteger(expiration) || expiration <= now()) return null;
+      return localPreview(root, relative);
+    } catch { return null; }
+  }
+  async function localPreview(root, relative, expected) {
+    if (active >= 2) return null;
+    let file;
+    active++;
+    try {
       const fixed = config(), options = settings();
-      if (!Number.isSafeInteger(expiration) || expiration <= now() || !validRoot(root) || !validRelative(relative) ||
+      if (!validRoot(root) || !validRelative(relative) ||
           !fixed?.libraryId || fixed.imageIndexRoot !== root || options.root !== root) return null;
       const mount = await fs.promises.realpath(path.join(options.mountBase,'photos'));
       const target = await fs.promises.realpath(path.join(mount,relative));
@@ -56,6 +63,7 @@ function createPhotoMediaPreview({ config, cards, folders, excluded = loadExclud
       const after = await file.stat();
       if (length !== before.size || after.size !== before.size || after.mtimeMs !== before.mtimeMs || after.ctimeMs !== before.ctimeMs) return null;
       const bytes = buffer.subarray(0,length), sha = createHash('sha256').update(bytes).digest('hex');
+      if (expected && (sha !== expected.sha256 || fixed.libraryId !== expected.libraryId)) return null;
       if (excluded().includes(sha)) return null;
       const groups = await folders.groups(fixed.libraryId);
       if (groups.length) {
@@ -66,10 +74,11 @@ function createPhotoMediaPreview({ config, cards, folders, excluded = loadExclud
     } catch { return null; }
     finally { try { await file?.close(); } catch {} active--; }
   }
-  return {link,read};
+  return { link, read,
+    verified:({ relative, root, sha256, libraryId }) => localPreview(root, relative, {sha256, libraryId}) };
 }
 
 const defaultResize = bytes => require('sharp')(bytes,{limitInputPixels:40000000})
   .rotate().resize({width:1200,height:900,fit:'inside',withoutEnlargement:true}).jpeg({ quality:80 }).toBuffer();
 
-module.exports = { createPhotoMediaPreview, spotify };
+module.exports = { createPhotoMediaPreview, spotify, validRelative, MAX_BYTES };
