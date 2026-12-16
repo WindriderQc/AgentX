@@ -140,3 +140,55 @@ or systemd timer; a missed run is caught up on the next one.
 The transfer copies only requested regular-file bytes with the listed size;
 tar links, metadata and unrequested paths are ignored. It does not require the
 `tarfile` extraction filter added in Python 3.11.4.
+
+## Bounded ranking runs
+
+`ranking_operator.py` is a Linux operator for an already approved local
+ranking plan. It calls Benchmark's normal batch and completion APIs and
+[Core's operator protocol](../../docs/HEAVY_WORK_QUEUE.md#stopping-one-benchmark-batch).
+It never enables the general coverage job or changes the judge default.
+Python 3.11+, SSH with a verified host key, and a remote Linux queue wrapper
+with access to a private receipt directory are required.
+
+Create a private directory containing `plan.json` and an empty `receipts/`.
+The plan comes from a reviewed installation inventory. Keep the directory
+outside Git. Invoke the script with the directory for a read-only preview.
+An explicit `--tick` follows one outstanding dispatch or starts at most one
+new batch. A user timer may repeat that command on the same directory.
+Use a single durable directory per campaign, including across upgrades.
+
+| Plan fields | Source and purpose |
+|---|---|
+| `origin`, `actor`, `key`, `source` | Private gateway origin, stable caller, lowercase campaign prefix, Core coding source with session ref and task or issue |
+| `ssh`, `wrapper`, `bucket` | SSH alias, absolute queue wrapper path and remote private receipt directory |
+| `targets` | Ordered entries with unique `id`, ascending numeric `priority`, `host` URL, `hostId`, `model`, `digest`, `mode` (on/off), optional `runtime`, `cpu` and `protected`. Set `prior` to the map of cohort to covered count returned by `rows_for` and each row's catalog progress. These existing series remain separate. |
+| `execution` | Reviewed per-mode native execution settings, including `think`, one repeat, disabled early stop and verified `force_num_ctx` |
+| `pins`, `judge` | Host URL to `pins_of` snapshot of host preferences. The judge uses the resident host, hostId, model, digest, runtime fingerprint in `runtime` and pin window in `context`. Protect this endpoint in both services. |
+| `catalog`, `scoringProfile` | `ranking_plan.catalog_hash` of the prompts response and `ranking_plan.fingerprint` of the scoring profile, both on the API data objects |
+| `scorer`, `references`, `referenceCount` | Approved scoring version, reference fingerprint and count from the native full judge qualification |
+| `maxJudgeTokens`, `maxJudgeTimeout` | Maximum judge output tokens and timeout in milliseconds |
+| `strictPilotRecord` | Optional reviewed qualification ID for the resident pin. A failed qualification permits only strict deterministic numeric and JSON items without semantic fallback. Without this field the operator waits for a qualified judge. |
+
+A first batch uses one question. Later batches use at most four, with
+one question for slow runs or a reasoning judge. The operator waits at
+least two minutes after actual release. Without a qualifying configuration
+it only requests explicit strict items. An ordinary deterministic mismatch
+can fall through to a judge, so those items wait. The first passing full
+qualification can open a separate series if its settings differ from
+the strict pilot. The operator never merges these series. Once judge-based
+grading starts, a changed judge contract requires review. A scorer, catalog
+or protected pin change also needs review.
+
+Create `STOP` in the plan directory (or the optional absolute `stopFile`)
+to prevent more launches. Leave the observer running until Core accepts the
+receipt. Check `status.json`, the last selection in `series.json` and
+the exact request, dispatch, batch, claim timeline and receipt in
+`receipts/`. A native stop or failed progress parks the affected target.
+An unresolved dispatch, invalid release or unexpected exclusive judge
+claim fences the campaign. The observer reconciles lost launch responses
+by the original batch tag or completion token. If it cannot identify one
+matching batch, investigate that exact request before any more work.
+Never remove a sent marker or create a replacement request to bypass it.
+
+Run the isolated Python tests with
+`python3 -B -m unittest discover -s integrations/operations/tests -p 'test_ranking_*.py'`.
