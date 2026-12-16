@@ -17,6 +17,7 @@
     creation: 'Local creation',
     missing: 'This image is no longer available.',
     download: 'Download the image',
+    decorate: 'Add a sticker',
     gone: 'This request is no longer available in the conversation.',
     retry: 'Connection interrupted. Checking the drawing…',
   };
@@ -41,6 +42,7 @@
     creation: 'Création locale',
     missing: 'Cette image est indisponible.',
     download: 'Télécharger l’image',
+    decorate: 'Ajouter un autocollant',
     gone: 'Cette demande est introuvable dans la conversation.',
     retry: 'Connexion interrompue. Vérification du dessin…',
   };
@@ -101,7 +103,7 @@
     const operation = block.operation;
     let timer, displayTimer, controller, disposed = false;
     let drawing;
-    holder._dispose = () => { disposed = true; clearTimeout(timer); clearTimeout(displayTimer); controller?.abort(); drawing?.hide(); };
+    holder._dispose = () => { disposed = true; clearTimeout(timer); clearTimeout(displayTimer); controller?.abort(); drawing?.hide(); releaseDrawing(); };
     if (!valid(operation, space)) { status.textContent = block.body || labels.unavailable; return holder; }
     const statusUrl = operation.statusUrl, id = operation.id;
     // The workshop is the adult Atelier: a family drawing stays in its conversation.
@@ -118,8 +120,14 @@
       return known ? labels.states[state] : labels.states.unknown;
     }
     let figure, artifactKey;
+    function releaseDrawing() {
+      if (!holder.dataset?.familyDrawing) return;
+      delete holder.dataset.familyDrawing;
+      root.FamilyComposer?.closeForDrawing?.(statusUrl + '/image');
+    }
     function clearFigure() {
       clearTimeout(displayTimer);
+      releaseDrawing();
       figure?.remove();
       figure = null; artifactKey = null;
     }
@@ -133,6 +141,15 @@
         const download = node('a', labels.download); download.href = url; download.download = 'image-' + id + '.png';
         drawing?.hide();
         img.hidden = false; current.hidden = false; current.append(download);
+        if (family && block.presentation !== 'illustration' && root.FamilyComposer) {
+          holder.dataset.familyDrawing = 'ready';
+          const decorate = node('button', labels.decorate);
+          decorate.type = 'button'; decorate.className = 'family-compose-open';
+          decorate.addEventListener('click', () => {
+            if (!disposed && figure === current) root.FamilyComposer.open({ language, imageUrl: url, use: 'sticker' });
+          });
+          current.append(decorate);
+        }
         presentationState = 'visible';
         status.textContent = labels.states.completed;
       }, { once: true });
