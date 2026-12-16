@@ -266,6 +266,18 @@
 .cb-completion-dialog p { margin-block: .7rem; color: var(--r-text-muted); }
 .cb-completion-dialog strong { color: var(--r-text); }
 .cb-completion-dialog a { color: var(--r-active); }
+.cb-batch-size { display: flex; flex-wrap: wrap; align-items: center; gap: .45rem .8rem; font-weight: 600; }
+.cb-batch-size select {
+    flex: 1 1 auto;
+    min-width: 0;
+    min-height: 2.75rem;
+    padding: .4rem;
+    border: 1px solid var(--r-border);
+    border-radius: .5rem;
+    color: var(--r-text);
+    background: var(--r-bg-inner);
+    font: inherit;
+}
 .cb-completion-dialog footer { display: flex; gap: .5rem; justify-content: flex-end; flex-wrap: wrap; margin-top: 1rem; }
 .cb-completion-dialog [data-dismiss] { color: var(--r-text); border-color: var(--r-border); }
 .cb-completion-dialog button:disabled { opacity: .65; cursor: wait; }
