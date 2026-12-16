@@ -16,6 +16,10 @@ function registerVoixRoutes(app, {
   voixUpstream = getVoiceUpstream(), interceptTranscript = null
 }) {
   const voix = express.Router();
+  const quiet = require('./voice-quiet').createVoiceQuiet();
+  voix.use(['/transcribe', '/synthesize'], quiet.observe);
+  app.use('/api/voice-personas/family/sessions/:id/turns', quiet.observe);
+  voix.get('/quiet', quiet.status);
   voix.get('/health', async (_req, res) => {
     try { return envelope(res, await upstreamJson('/health')); }
     catch (error) { return fail(res, error.status || 503, error.message, error.code || 'VOIX_UNAVAILABLE'); }

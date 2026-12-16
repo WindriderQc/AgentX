@@ -12,6 +12,14 @@ const keyFor = plan => 'photo-media:' + digest(plan);
 const validPage = ({page, search}) => Number.isSafeInteger(page) && page >= 1 && page <= 10000
   && typeof search === 'string' && search.length <= 120 && !/[\x00-\x1f]/.test(search);
 function validate(input) {
+  if (input?.op === 'next') {
+    const { cursor = null, maxPages = 8, limit = 1, search = '' } = input;
+    if (!allowed(input, ['op','cursor','maxPages','limit','search']) || !validPage({page:1,search})
+      || ![1,2].includes(limit) || !Number.isSafeInteger(maxPages) || maxPages < 1 || maxPages > 24
+      || !(cursor === null || (typeof cursor === 'string' && /^[A-Za-z0-9_-]{1,200}$/.test(cursor))))
+      throw refuse('Choose a Media cursor, at most 24 pages and one or two images');
+    return;
+  }
   if (input?.op === 'plan') {
     const { page = 1, search = '', limit = 1 } = input;
     if (!allowed(input, ['op','page','search','limit']) || !validPage({page, search}) || ![1,2].includes(limit))
@@ -36,10 +44,21 @@ function scope(config) {
   return digest([config.libraryId, config.imageIndexRoot, config.nasHost]);
 }
 
+// Only root-relative, literal path segments on the reviewed LAN origin.
+// No scheme-relative URLs, escapes, dot segments, parameters or fragments.
+function readinessPath(value) {
+  if (value === undefined) return undefined;
+  if (typeof value !== 'string' || value.length > 128 ||
+    !/^(?:\/[A-Za-z0-9][A-Za-z0-9_-]*)+$/.test(value))
+    throw refuse('Invalid Media readiness path');
+  return value;
+}
+
 // Dedicated, optional lane. A missing alias, unknown host or absent primary pin
 // never resolves via the shared "analysis" route or a default chat host.
 async function resolveMediaTarget(config, deps = {}) {
   const alias = config.mediaAnalysisHostId;
+  const path = readinessPath(config.mediaAnalysisReadinessPath);
   if (!alias || typeof alias !== 'string') return null;
   await (deps.registry || require('../inferenceHostRegistry')).load();
   const target = (deps.hosts || require('../../helpers/ollamaHostConfig')).getConfiguredHosts()
@@ -52,7 +71,11 @@ async function resolveMediaTarget(config, deps = {}) {
   if (!preference?.pinnedModels?.length) return null;
   const [pin] = prefs.getPinnedEntries(preference);
   if (typeof pin?.model !== 'string' || !pin.model.trim()) return null;
-  return { host:target.url, model:pin.model, route:digest([alias, target.url, pin]) };
+  // Keep existing unguarded plans valid. Adding, changing or removing a
+  // readiness endpoint requires a new plan but cannot hide a prior receipt.
+  const identity = [alias, target.url, pin];
+  if (path) identity.push(path);
+  return { host:target.url, model:pin.model, route:digest(identity), ...(path && { readinessPath:path }) };
 }
 
 async function assertWindow(input, config, target, deps) {
@@ -72,4 +95,26 @@ async function checkVision(target) {
     messages:[{images:['capability-check']}], model:target.model, hostUrl:target.host, fetch:require('node-fetch'),
   });
 }
-module.exports = { validate, scope, keyFor, resolveMediaTarget, assertWindow, checkVision, refuse };
+
+async function checkReadiness(target) {
+  const path = readinessPath(target.readinessPath);
+  if (!path) return;
+  hosts([target.host]);
+  const url = new URL(path, target.host);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 2000);
+  try {
+    const response = await require('node-fetch')(url.href, {
+      method:'GET', redirect:'error', signal:controller.signal, size:1024, compress:false,
+      headers:{ Accept:'application/json', 'Cache-Control':'no-store' },
+    });
+    const type = response.headers.get('content-type') || '';
+    const body = await response.json();
+    if (response.status === 200 && /^application\/json(?:\s*;\s*charset=utf-8)?$/i.test(type)
+      && body?.contract === 'agentx.media-analysis-readiness/v1' && body.ready === true
+      && Object.keys(body).length === 2) return;
+  } catch { /* A failed or ambiguous check cannot open a Media attempt. */ }
+  finally { clearTimeout(timer); }
+  throw refuse('Media host is not ready. No attempt opened for this image.');
+}
+module.exports = { validate, scope, keyFor, resolveMediaTarget, assertWindow, checkVision, checkReadiness, refuse };
