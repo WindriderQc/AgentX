@@ -27,6 +27,11 @@ jest.mock('../../src/services/qualityScorer', () => {
     };
 });
 
+jest.mock('../../src/services/benchmark/modelWarmup', () => ({
+    ...jest.requireActual('../../src/services/benchmark/modelWarmup'),
+    warmupModel: jest.fn(async () => ({}))
+}));
+
 // Mock judge model validation to bypass network calls in tests
 jest.mock('../../src/services/benchmark/harnessBrokerClient', () => ({
     ...jest.requireActual('../../src/services/benchmark/harnessBrokerClient'),
@@ -2632,9 +2637,10 @@ describe('Benchmark System - Integration Tests', () => {
             const completion = { ...selection, token: plan.token };
             await post({ completion, prompt_ids: rest }).expect(400);
             await post({ host, models: [model], levels: quick.levels, prompt_ids: rest }).expect(400);
-            const launched = await post({ completion });
+            const launched = await post({ completion }).set('X-Service-Caller', 'session-ranking');
             expect([launched.status, launched.body.error]).toEqual([200, undefined]);
             const batch = await BenchmarkBatch.findById(launched.body.data.batch_id).lean();
+            expect(batch.control_caller).toBe('session-ranking');
             expect(batch.models).toEqual([model]);
             expect(batch.catalog_completion.roster).toEqual([[host, [model, 'test-second']]]);
             expect(batch.execution_config).toMatchObject({ temperature: 0.13, seed: 73, repeats: 1, early_stop_enabled: false });
@@ -2742,6 +2748,77 @@ describe('Benchmark System - Integration Tests', () => {
             await BenchmarkResult.collection.insertOne(exhausted(rest[1]));
             await expect(verify()).rejects.toThrow('Another batch already covered');
         });
+
+        it('recovers only confirmed pending answers from a stopped ranking batch without replaying the model', async () => {
+            const { selection, rest, result } = await quickRun();
+            const query = { ...selection, limit: 1 };
+            const { token } = (await preview(query).expect(200)).body.data;
+            const launch = await post({ completion: { ...query, token } }).expect(200);
+            const batchId = launch.body.data.batch_id;
+            const originalId = result(rest[0]).batch_id;
+            const batch = await BenchmarkBatch.findById(batchId).lean();
+            const picked = batch.prompt_ids[0];
+            const other = rest.filter(p => p !== picked);
+            const original = await BenchmarkBatch.findById(originalId).lean();
+            await BenchmarkBatch.updateOne({ _id: batchId }, {
+                $set: { status: 'stopped', judge_status: 'none',
+                    inference_contract_campaign: original.inference_contract_campaign }, $unset: { active_slot: 1 }
+            });
+            const pending = id => ({ ...result(id), batch_id: batchId, quality_score: null, scoring_method: 'pending' });
+            const [target, ...untouched] = await BenchmarkResult.insertMany([
+                pending(picked), pending(other[0]), { ...pending(other[1]), model: 'test-second' },
+                { ...pending(other[2]), scoring_method: 'llm_failed' },
+                { ...pending(other[3]), quality_cohort_fingerprint: 'b'.repeat(64) },
+                { ...pending(other[4]), excluded_from_leaderboard: true },
+                { ...result(other[5]), batch_id: batchId, scoring_method: 'deterministic', quality_cohort_fingerprint: 'b'.repeat(64) }
+            ]);
+            const historical = () => BenchmarkResult.find({ _id: { $in: untouched.map(row => row._id) } }).sort({ _id: 1 }).lean();
+            const before = await historical();
+            const grade = body => api.post(`/api/benchmark/batch/${batchId}/rejudge-pending`).send(body);
+            const { grading } = (await preview(query).expect(409)).body;
+            expect(grading).toMatchObject({ ...query, batches: [batchId], batchId, count: 1, pending: 2, judgeHost: host });
+            const completion = { ...query, token: grading.token };
+            await grade({ completion, force: true }).expect(400);
+            await grade({ completion, judge_config: { model: 'different' } }).expect(400);
+            await grade({ completion: { ...completion, limit: 2 } }).expect(409);
+            await grade({ completion: { ...completion, token } }).expect(409);
+            await api.post(`/api/benchmark/batch/${originalId}/rejudge-pending`).send({ completion }).expect(409);
+            await post({ completion }).expect(409);
+            const res = await grade({ completion }).expect(200);
+            expect(res.body.data).toMatchObject({ pending_count: 1, concurrency: 1 });
+            for (let i = 0; i < 100; i++) {
+                if ((await BenchmarkBatch.findById(batchId).lean()).judge_status === 'completed') break;
+                await wait(20);
+            }
+            expect(await BenchmarkResult.findById(target._id).lean()).toMatchObject({
+                quality_score: 8, quality_cohort_fingerprint: selection.cohort, response: 'Test answer'
+            });
+            expect(await historical()).toEqual(before);
+            expect(await BenchmarkBatch.countDocuments()).toBe(2);
+            await grade({ completion }).expect(409);
+            const next = (await preview(query).expect(409)).body.grading;
+            expect(next).toMatchObject({ pending: 1, count: 1 });
+            // A separate judge finishes while this call is in flight. Neither
+            // the late verdict nor the failure handler may erase its score.
+            const { scoreResponse } = require('../../src/services/qualityScorer');
+            scoreResponse.mockImplementationOnce(async () => {
+                await BenchmarkResult.updateOne({ _id: untouched[0]._id }, {
+                    $set: { scoring_method: 'decomposed', quality_score: 9 }
+                });
+                return { scoring_method: 'llm_judge', quality_score: 3 };
+            });
+            await grade({ completion: { ...query, token: next.token } }).expect(200);
+            for (let i = 0; i < 100; i++) {
+                if ((await BenchmarkResult.findById(untouched[0]._id).lean()).quality_score !== null
+                    && (await BenchmarkBatch.findById(batchId).lean()).judge_status === 'completed') break;
+                await wait(20);
+            }
+            expect(await BenchmarkResult.findById(untouched[0]._id).lean()).toMatchObject({
+                scoring_method: 'decomposed', quality_score: 9, quality_cohort_fingerprint: selection.cohort
+            });
+            expect((await preview(query).expect(200)).body.data).toMatchObject({ covered: 66, missing: 99 });
+            expect(await BenchmarkBatch.countDocuments()).toBe(2);
+        }, 30_000);
 
         it('rejects stale previews, pending grades, invalid selectors and outdated launch conditions', async () => {
             const { selection, rest, result } = await quickRun();

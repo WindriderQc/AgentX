@@ -37,12 +37,12 @@ async function invalidateAmbiguousJudgeWrite(resultId, phase) {
     return receipt;
 }
 
-async function persistJudgeUpdate(resultId, update, cancellationConfig, phase) {
+async function persistJudgeUpdate(resultId, update, cancellationConfig, phase, guard) {
     throwIfJudgeCancelled(cancellationConfig);
     const signal = cancellationSignal(cancellationConfig);
     try {
         const receipt = await BenchmarkResult.updateOne(
-            { _id: resultId, success: { $ne: false } },
+            guard || { _id: resultId, success: { $ne: false } },
             update,
             signal ? { signal } : undefined
         );
@@ -231,7 +231,8 @@ async function applyScoresToResult(resultId, scores, resultData, cancellationCon
             'truncation.judge_tokens': scores.truncation?.judge_tokens ?? null
         }, failure, resultData.legacyJudgeError || legacyJudgeError(resultData)),
         cancellationConfig,
-        'judge score persistence'
+        'judge score persistence',
+        resultData.guard
     );
 
     return {
@@ -244,9 +245,9 @@ async function applyScoresToResult(resultId, scores, resultData, cancellationCon
     };
 }
 
-async function judgeResult(resultId, judgeConfig = {}, batchHardwareSnapshot = null, multiJudgeConfig = null) {
+async function judgeResult(resultId, judgeConfig = {}, batchHardwareSnapshot = null, multiJudgeConfig = null, guard = null) {
     throwIfJudgeCancelled(judgeConfig);
-    const result = await BenchmarkResult.findById(resultId);
+    const result = await (guard ? BenchmarkResult.findOne(guard) : BenchmarkResult.findById(resultId));
     throwIfJudgeCancelled(judgeConfig);
     if (!result) {
         throw new Error(`Result not found: ${resultId}`);
@@ -261,7 +262,7 @@ async function judgeResult(resultId, judgeConfig = {}, batchHardwareSnapshot = n
     const originalPrompt = await findOriginalPrompt(result);
     throwIfJudgeCancelled(judgeConfig);
     const promptData = buildPromptData(result, originalPrompt);
-    const resultData = buildResultScoreContext(result);
+    const resultData = { ...buildResultScoreContext(result), guard };
     const mergedConfig = resolveJudgeConfig(judgeConfig, {
         resultDefaults: { judge_model: result.judge_model, judge_host: result.judge_host }
     });

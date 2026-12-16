@@ -4,6 +4,7 @@
 import { apiFetch } from '../utils/api.js';
 
 const BASE = '/benchmark/api/benchmark';
+const controlHeaders = { 'X-Service-Caller': 'benchmark-ui' };
 
 // ── Hosts ────────────────────────────────────────────────────────────────────
 
@@ -39,13 +40,16 @@ export const fetchActiveBatch = () => apiFetch(`${BASE}/batches/active`);
 export const fetchBatchProgress = (id) => apiFetch(`${BASE}/batch/${id}?include_heavy=true&include_all_results=true`);
 
 /** POST /api/benchmark/batch — start a new benchmark batch */
-export const startBatch = (config) => apiFetch(`${BASE}/batch`, { method: 'POST', body: config });
+export const startBatch = (config) => apiFetch(`${BASE}/batch`, { method: 'POST', headers: controlHeaders, body: config });
 
 /** POST /api/benchmark/batch/:id/stop — request a graceful stop */
-export const stopBatch = (id) => apiFetch(`${BASE}/batch/${id}/stop`, { method: 'POST' });
+export const stopBatch = (id, confirmCaller) => apiFetch(`${BASE}/batch/${id}/stop`, {
+    method: 'POST', headers: controlHeaders,
+    body: { reason: 'ui_stop', confirm_caller: confirmCaller }
+});
 
 /** POST /api/benchmark/batch/:id/resume — resume a stopped/failed/interrupted batch */
-export const resumeBatch = (id, body = {}) => apiFetch(`${BASE}/batch/${id}/resume`, { method: 'POST', body });
+export const resumeBatch = (id, body = {}) => apiFetch(`${BASE}/batch/${id}/resume`, { method: 'POST', headers: controlHeaders, body });
 
 /** POST /api/benchmark/batch/:id/recover — mark a stuck running batch as stopped */
 export const recoverBatch = (id) => apiFetch(`${BASE}/batch/${id}/recover`, { method: 'POST' });

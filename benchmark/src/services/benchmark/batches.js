@@ -536,7 +536,8 @@ async function getBatch(batchId, {
     // Shows what's currently executing AND what's being judged in parallel.
     const currentTest = batch.current_test || {};
     const isExecuting = currentTest.stage === 'executing' || currentTest.stage === 'warmup';
-    const isJudging = judgeStats.pending > 0 || (Number(batch.judge_completed) || 0) < actualJudgeableCount;
+    const isJudging = (['running', 'judging'].includes(batch.status) || batch.judge_status === 'running')
+        && (judgeStats.pending > 0 || (Number(batch.judge_completed) || 0) < actualJudgeableCount);
     const pipelineActivity = {
         executing: isExecuting ? {
             model: currentTest.model || null,

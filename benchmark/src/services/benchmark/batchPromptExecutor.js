@@ -388,7 +388,7 @@ function createPromptExecutor(context) {
             }
         } catch (err) {
             if (wasControllerStoppedByUser(testController) || batchCancellationController.signal.aborted) {
-                logger.info('Cancelled in-flight benchmark request after user stop', {
+                logger.info('Cancelled in-flight benchmark request after stop request', {
                     batchId,
                     model,
                     prompt: prompt.name,

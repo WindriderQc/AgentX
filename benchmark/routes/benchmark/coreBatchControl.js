@@ -7,7 +7,7 @@ const express = require('express');
 const router = express.Router();
 const logger = require('../../config/logger');
 const benchmarkService = require('../../src/services/benchmark');
-const { stopJudging } = require('../../src/services/benchmark/judging');
+const { batchCaller, stopIntent } = require('../../src/services/benchmark/batchControlIdentity');
 const BenchmarkBatch = require('../../models/BenchmarkBatch');
 const BenchmarkResult = require('../../models/BenchmarkResult');
 const BenchmarkPrompt = require('../../models/BenchmarkPrompt');
@@ -34,14 +34,13 @@ const {
 router.post('/batch/:id/stop', async (req, res) => {
     try {
         if (!validateObjectId(req.params.id, res, 'Batch ID')) return;
-        const { batch, alreadyStopped, managedLocally } = await benchmarkService.stopBatch(req.params.id);
-
-        // Also stop any active judging
-        stopJudging(req.params.id);
+        // The orchestrator cancels its own judge queue. A later standalone
+        // grading operation on this same batch has its own stop endpoint.
+        const { batch, alreadyStopped, managedLocally } = await benchmarkService.stopBatch(req.params.id, stopIntent(req));
         // A live in-process orchestrator owns its claim/dedication teardown and
         // releases them only after every cancelled task has settled. Direct
         // release remains the recovery path for an orphaned/non-local batch.
-        const claimReleaseHosts = managedLocally ? [] : releaseStoppedBatchClaims(batch);
+        const claimReleaseHosts = managedLocally || alreadyStopped ? [] : releaseStoppedBatchClaims(batch);
 
         res.json({
             status: 'success',
@@ -50,12 +49,22 @@ router.post('/batch/:id/stop', async (req, res) => {
                 batch_id: batch._id,
                 status: batch.status,
                 already_stopped: alreadyStopped,
+                judge_status: batch.judge_status,
+                judge_total: batch.judge_total,
+                judge_completed: batch.judge_completed,
+                stop_request: batch.stop_request || null,
+                control_caller: batch.control_caller || null,
                 cleanup_managed_by_runner: managedLocally === true,
                 claim_release_started: claimReleaseHosts.length > 0,
                 claim_release_hosts: claimReleaseHosts
             }
         });
     } catch (err) {
+        if (err.statusCode === 409 || err.statusCode === 400) {
+            return res.status(err.statusCode).json({
+                status: 'error', code: err.code, error: err.message, control_caller: err.controlCaller
+            });
+        }
         logger.error('Failed to stop batch', { error: err.message });
 
         const statusCode = err.message.includes('not found') ? 404 : 500;
@@ -101,6 +110,7 @@ router.post('/batch/:id/resume', async (req, res) => {
             };
         }
         const data = await benchmarkService.resumeBatch(req.params.id, {
+            controlCaller: batchCaller(req),
             judgeConfig: resumedJudgeConfig,
             paidApproval: req.body?.paid_approval || null
         });

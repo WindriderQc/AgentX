@@ -1,5 +1,5 @@
 /**
- * Batch stop: durable user stop transition, in-flight request abort and
+ * Batch stop: durable stop transition, in-flight request abort and
  * authoritative reconciliation from results.
  */
 
@@ -10,20 +10,27 @@ const { abortActiveBatchRequests } = require('./batchOrchestrator');
 const { buildIdleCurrentTest } = require('./batchHelpers');
 const { getActiveBatchId } = require('./batchActiveState');
 
-async function stopBatch(batchId) {
+const STOPPABLE = ['pending', 'running', 'judging'];
+
+async function stopBatch(batchId, { caller = null, reason = null, confirmCaller = null } = {}) {
     const stoppedAt = new Date();
     const managedLocally = getActiveBatchId() === String(batchId);
-    // Establish the user stop as durable truth before interrupting work. This
-    // small atomic write releases the singleton slot even if authoritative
-    // counter reconciliation later fails.
+    const request = { caller, reason, scope: 'batch', requested_at: stoppedAt, confirmed_caller: confirmCaller };
+    // Scope the transition to the caller in the same write as the stop.
+    // Older batches have no caller. Only the winning write records provenance.
+    const callers = [null];
+    if (caller) callers.push(caller);
+    if (caller && reason && confirmCaller) callers.push(confirmCaller);
     let batch = await BenchmarkBatch.findOneAndUpdate(
         {
             _id: batchId,
-            status: { $in: ['pending', 'running'] }
+            status: { $in: STOPPABLE },
+            control_caller: { $in: callers }
         },
         {
             $set: {
                 status: 'stopped',
+                stop_request: request,
                 judge_status: 'stopped',
                 completed_at: stoppedAt,
                 last_activity_at: stoppedAt,
@@ -32,13 +39,20 @@ async function stopBatch(batchId) {
                 execution_pid: null
             }
         },
-        { new: true }
+        { returnDocument: 'after' }
     );
 
     if (!batch) {
         batch = await BenchmarkBatch.findById(batchId);
         if (!batch) {
             throw new Error('Batch not found');
+        }
+        if (STOPPABLE.includes(batch.status)) {
+            const error = Object.assign(new Error('Another caller controls this batch. Confirm the current caller and provide a reason to stop it.'), {
+                code: 'BATCH_STOP_CONFIRMATION_REQUIRED', statusCode: 409, controlCaller: batch.control_caller
+            });
+            logger.warn('Batch stop withheld pending confirmation', { batchId, caller, controlCaller: batch.control_caller });
+            throw error;
         }
         if (batch.status === 'stopped') {
             // Safe to repeat: already-aborted controllers are ignored.
@@ -54,8 +68,9 @@ async function stopBatch(batchId) {
         timestamp: stoppedAt,
         event: 'stop_requested',
         success: false,
-        error: null
-    }).catch(() => {});
+        error: null,
+        details: { ...request, control_caller: batch.control_caller || null }
+    }).catch(err => logger.warn('Failed to record batch stop timeline', { batchId, error: err.message }));
 
     try {
         batch = await batch.reconcileFromResults({ status: 'stopped' });
@@ -72,7 +87,7 @@ async function stopBatch(batchId) {
         // first abort pass.
         abortActiveBatchRequests(batchId);
     }
-    logger.info('Batch stopped by user', { batchId });
+    logger.info('Batch stop accepted', { batchId, ...request, controlCaller: batch.control_caller || null });
 
     return { batch, alreadyStopped: false, managedLocally };
 }

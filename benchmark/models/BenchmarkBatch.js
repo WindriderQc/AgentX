@@ -139,12 +139,12 @@ const BenchmarkBatchSchema = new mongoose.Schema({
         index: true
     },
     authority_reconciliation_reason: { type: String, default: null },
-    // Captured when a batch lands in a terminal failure status. Null otherwise.
-    // Populated by markAsCompleted(status, reason) at batch finalization.
-    // Known values: 'zero_cells_executed' | 'incomplete_cells' | 'high_failure_rate' | null.
-    failure_reason: {
-        type: String,
-        default: null
+    failure_reason: { type: String, default: null },
+    control_caller: { type: String, default: null },
+    stop_request: {
+        type: new mongoose.Schema({
+            caller: String, reason: String, scope: String, requested_at: Date, confirmed_caller: String
+        }, { _id: false }), default: null
     },
     // Singleton slot used to enforce one active benchmark batch at a time.
     // Combined with a partial unique index on active statuses to close race windows.

@@ -113,6 +113,8 @@ async function resumeBatch(batchId, options = {}) {
         spend_grant: batch.spend_grant,
         batch_contract_fingerprint: batch.batch_contract_fingerprint,
         status: batch.status,
+        control_caller: batch.control_caller ?? null,
+        stop_request: batch.stop_request ?? null,
         active_slot: batch.active_slot,
         execution_started_at: batch.execution_started_at,
         execution_pid: batch.execution_pid
@@ -120,6 +122,8 @@ async function resumeBatch(batchId, options = {}) {
     batch.spend_grant = renewedSpendGrant;
     batch.batch_contract_fingerprint = batchContractFingerprint;
     batch.status = 'running';
+    batch.control_caller = options.controlCaller || batch.control_caller || null;
+    batch.stop_request = null;
     batch.active_slot = 'benchmark_singleton';
     batch.execution_started_at = null;
     batch.execution_pid = null;

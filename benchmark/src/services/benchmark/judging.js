@@ -65,6 +65,13 @@ function buildJudgeableResultFilter(batchId, options = {}) {
         response: { $type: 'string', $nin: ['', null] }
     };
 
+    if (options.pendingScope) {
+        const { ids, model, host, cohort } = options.pendingScope;
+        return {
+            ...filter, _id: { $in: ids }, model, host, quality_cohort_fingerprint: cohort,
+            scoring_method: 'pending', quality_score: null, excluded_from_leaderboard: { $ne: true }, infra_error: { $ne: true }
+        };
+    }
     if (!force) {
         // Pending also covers a judged result the judge could not evaluate.
         filter.$or = [
@@ -157,7 +164,9 @@ async function judgeBatch(batchId, options = {}) {
         throw new Error('Cannot judge while batch is still running');
     }
 
-    const pendingResults = await BenchmarkResult.find(buildJudgeableResultFilter(batchId, { force }))
+    const { pendingScope } = options;
+    const resultFilter = buildJudgeableResultFilter(batchId, { force, pendingScope });
+    const pendingResults = await BenchmarkResult.find(resultFilter)
         .select('_id prompt_name prompt_level prompt_category success scoring_method judge_error failure_classification error infra_error error_type error_http_status')
         .lean();
 
@@ -167,7 +176,9 @@ async function judgeBatch(batchId, options = {}) {
 
     assertAuthorityActive();
     const lockUpdate = await BenchmarkBatch.updateOne(
-        { _id: batchId, judge_status: { $ne: 'running' } },
+        { _id: batchId, judge_status: { $ne: 'running' },
+            ...(pendingScope && { status: batch.status, authority_state: 'authoritative',
+                quality_cohort_fingerprint: pendingScope.cohort }) },
         {
             $set: {
                 judge_status: 'running',
@@ -228,6 +239,9 @@ async function judgeBatch(batchId, options = {}) {
             quality_cohort_fingerprint: await cohortFingerprintForBatch(batch, preparedConfig) };
         assertAuthorityActive();
 
+        if (pendingScope && runJudgeConfig.quality_cohort_fingerprint !== pendingScope.cohort) {
+            throw new Error('The judge no longer matches the selected ranking series.');
+        }
         for (const result of pendingResults) {
             assertAuthorityActive();
             if (job.stopped) {
@@ -240,8 +254,12 @@ async function judgeBatch(batchId, options = {}) {
                     return;
                 }
 
+                // A separate judge can finish this row after preview or even during inference.
+                // Guard the read, verdict and failure writes against replacing that grade.
+                const guard = pendingScope ? { ...resultFilter, _id: result._id } : null;
                 try {
-                    await judgeResult(result._id.toString(), runJudgeConfig, batchHardwareSnapshot, runJudgeConfig.multi_judge || null);
+                    await judgeResult(result._id.toString(), runJudgeConfig, batchHardwareSnapshot,
+                        runJudgeConfig.multi_judge || null, guard);
                     assertAuthorityActive();
                     judged++;
                     judgedResultIds.push(result._id);
@@ -266,7 +284,7 @@ async function judgeBatch(batchId, options = {}) {
                     });
 
                     await BenchmarkResult.updateOne(
-                        { _id: result._id, success: true },
+                        guard || { _id: result._id, success: true },
                         failedJudgeWrite(error, {
                             scorer_version: SCORER_VERSION,
                             judge_model: runJudgeConfig.model || JUDGE_CONFIG.model,
@@ -336,7 +354,9 @@ async function judgeBatch(batchId, options = {}) {
 
         // Only completed verdicts move to this runtime cohort. Older verdicts
         // and results left pending by a partial run retain their identity.
-        if (finalStatus !== 'stopped' && judged > 0) {
+        // Ranking recovery keeps the original cohort. Each selected verdict
+        // already records it. Never reclassify the batch's other rows.
+        if (!pendingScope && finalStatus !== 'stopped' && judged > 0) {
             await applyJudgeCohort(batchId, runJudgeConfig, { signal: cancelSignal, resultIds: judgedResultIds });
             assertAuthorityActive();
         }

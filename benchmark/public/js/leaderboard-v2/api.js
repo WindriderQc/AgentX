@@ -80,5 +80,13 @@ export function previewCompletion({ model, host, cohort, limit }) {
 export function startCompletion({ model, host, cohort, token, limit }) {
     const completion = { model, host, cohort, token };
     if (limit !== undefined) completion.limit = limit;
-    return apiFetch(`${BASE}/batch`, { method: 'POST', body: { completion } });
+    return apiFetch(`${BASE}/batch`, { method: 'POST', headers: { 'X-Service-Caller': 'benchmark-ui' }, body: { completion } });
+}
+
+export function gradePending({ batchId, model, host, cohort, token, limit }) {
+    const completion = { model, host, cohort, token };
+    if (limit !== undefined) completion.limit = limit;
+    return apiFetch(`${BASE}/batch/${batchId}/rejudge-pending`, {
+        method: 'POST', headers: { 'X-Service-Caller': 'benchmark-ui' }, body: { completion }
+    });
 }
