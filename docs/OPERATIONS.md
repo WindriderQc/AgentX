@@ -2136,23 +2136,32 @@ Each unmet requirement is one line of `warnings`, naming the categories.
 These are warnings: they never block a launch, and the catalog is not
 lowered for a judge that does not meet them.
 
-`POST /api/benchmark/judge/calibrate-accuracy` freezes the judge's automatic
-context and exact installed identity before scoring. The response reports its
-resolved `judge_config`; a full default run retains that snapshot in its
-qualification record. Each saved case includes judge prompts and raw responses,
+`POST /api/benchmark/judge/calibrate-accuracy` freezes the judge's resolved
+context and exact installed identity before scoring. To qualify an existing
+pin, select its host and installed model and let Core resolve the window.
+Compare the returned `judge_config` with the pin. A full run retains that
+snapshot in its qualification record. Each saved case includes judge prompts and raw responses,
 per-question answers, dimension scores, caps, secondary bounds, language gates
 and attention evidence. `GET /api/benchmark/judge/qualifications/:id` returns
 these diagnostics; the summary list omits them. Older records may have no raw
 evidence. Identity drift or workload cancellation stops the run.
 
-For a small diagnostic, pass `case_ids` from `benchmark/data/judge-calibration-set.json`.
-The same request accepts `num_ctx`, `num_predict`, `timeout` (milliseconds) and `think`
-with the batch judge validation and warnings. Selected cases or explicit operator
-settings produce `diagnostic: true`, `valid: false` and a skipped
-`qualification_record`. They never publish or withdraw judge qualification,
-even if every selected case passes. Qualification readers match the exact frozen
-judge artifact, runtime, settings, scorer version and reference set. Omit these
-diagnostic fields to run the full default qualification.
+For a diagnostic, select a strict subset of `case_ids` from
+`benchmark/data/judge-calibration-set.json`. Partial coverage produces
+`diagnostic: true`, `valid: false` and a skipped `qualification_record`.
+It cannot publish or withdraw a qualification. Omitting `case_ids` or
+including every reference case allows a full assessment, even with explicit
+settings such as `num_ctx`, `num_predict`, `timeout` (milliseconds) or `think`.
+Read the stored record and its current assessment in
+`GET /api/benchmark/judge/qualifications`. The exact judge artifact, runtime,
+settings, scorer version and reference set must match.
+
+Selection, qualification and independence are separate checks. A per-host
+default applies to new batches that leave the judge model unspecified.
+An explicit judge in a saved plan takes precedence. A qualified judge can
+still rate itself or a model of the same family. The leaderboard flags
+such comparisons as non-independent. Use another family for an independent
+comparison when the selected score depends on the judge.
 
 Batches launched before this rule ran under Core's default output reserve
 (at most 4,096 tokens), which cut long reasoning. They keep their own quality
