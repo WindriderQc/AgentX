@@ -36,6 +36,7 @@ jest.mock('../../../src/services/benchmark/harnessBrokerClient', () => ({
 }));
 
 jest.mock('../../../src/clients/coreApiClient', () => ({
+    getDedicationStatuses: jest.fn(async () => []),
     acquireWorkloadAdmission: jest.fn(async (workloadId, options = {}) => ({
         acquired: true,
         admissionId: `admission-${workloadId}`,
@@ -68,6 +69,25 @@ describe('startBatch prompt-scoped level persistence', () => {
 
     afterEach(() => {
         jest.restoreAllMocks();
+    });
+
+    it('refuses a direct launch that would shrink a protected judge before acquiring or writing anything', async () => {
+        const saved = process.env;
+        const host = 'http://judge:11434';
+        process.env = { ...saved, AGENTX_BENCHMARK_PROTECTED_HOSTS: host };
+        const save = jest.spyOn(BenchmarkBatch.prototype, 'save').mockResolvedValue({});
+        coreApiClient.getDedicationStatuses.mockResolvedValueOnce([{
+            host, pinnedModels: [{ model: 'resident', contextSize: 32768 }]
+        }]);
+        try {
+            await expect(startBatch({ host: 'http://candidate:11434', models: ['candidate'], levels: [1],
+                coverage_request_id: 'test-request', judge_config: { host, model: 'resident', num_ctx: 8192 } }))
+                .rejects.toMatchObject({ code: 'BENCHMARK_HOST_PROTECTED', coverageCreationRefused: true });
+            expect(coreApiClient.acquireWorkloadAdmission).not.toHaveBeenCalled();
+            expect(require('../../../src/services/benchmark/init').seedPrompts).not.toHaveBeenCalled();
+            expect(require('../../../src/services/benchmark/harnessBrokerClient').createSpendGrant).not.toHaveBeenCalled();
+            expect(save).not.toHaveBeenCalled();
+        } finally { process.env = saved; }
     });
 
     it('derives a non-empty valid level set from explicit prompts before the real model save boundary', async () => {

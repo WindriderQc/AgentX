@@ -71,6 +71,7 @@ async function acquireWorkloadAdmission(workloadId, options = {}) {
       batchId: expectedBatchId,
       hosts: expectedHosts,
       ...(requestedSharedHosts.length && { sharedHosts: requestedSharedHosts }),
+      ...(options.judges && { judges: options.judges }),
       recoveryRequestId,
       ttlMs: options.ttlMs || null
     })

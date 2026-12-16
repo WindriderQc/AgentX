@@ -21,6 +21,17 @@
       "secret": false,
       "description": "Credential-free HTTP(S) origin of the external benchmark harness broker. Unset while BENCHMARK_HARNESS_ENABLED=true: broker calls fail with HARNESS_BROKER_NOT_CONFIGURED (503)."
     },
+    "AGENTX_BENCHMARK_PROTECTED_HOSTS": {
+      "services": [
+        "benchmark",
+        "core"
+      ],
+      "forwarded": true,
+      "default": null,
+      "category": "inference",
+      "secret": false,
+      "description": "Comma-separated HTTP(S) host origins reserved for daily use. Benchmark may only share an existing pin as a compatible judge. Empty disables this protection."
+    },
     "AGENTX_BROWSER_ORIGINS": {
       "services": [
         "benchmark",

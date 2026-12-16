@@ -61,6 +61,7 @@ async function resumeBatch(batchId, options = {}) {
         campaignKind: batch.campaign_kind || 'model',
         executionMode: batch.execution_mode || 'latency'
     });
+    const scope = await resolveBatchAdmissionScope(normalizedTargets, batch.judge_config);
     const renewedSpendGrant = await createSpendGrant({
         batchId,
         batchFingerprint: batchContractFingerprint,
@@ -76,7 +77,7 @@ async function resumeBatch(batchId, options = {}) {
     const resumeTtlMs = batch.execution_config?.estimated_duration_ms || null;
     await acquireWorkloadAdmission(batchId, {
         requestId: `benchmark:${batchId}`,
-        ...await resolveBatchAdmissionScope(normalizedTargets, batch.judge_config),
+        ...scope,
         batchId,
         ttlMs: resumeTtlMs
     });

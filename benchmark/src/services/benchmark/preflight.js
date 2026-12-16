@@ -1,17 +1,7 @@
-/**
- * Benchmark Pre-flight Validation
- * ================================
- *
- * Checks to run before starting a benchmark batch:
- * - Target models are loaded and responsive on their hosts
- * - Judge model passes basic connectivity check
- * - Prompt coverage meets minimums per category
- * - No orphaned running batches
- *
- * Used by: batch start API, CI automation
- */
+/** Benchmark pre-flight validation for the batch API and CI. */
 
 const logger = require('../../../config/logger');
+const { resolveBatchAdmissionScope } = require('./batchAdmissionScope');
 const { generalPromptFilter } = require('../../../../shared/benchmarkQualification');
 const BenchmarkPrompt = require('../../../models/BenchmarkPrompt');
 const BenchmarkBatch = require('../../../models/BenchmarkBatch');
@@ -599,7 +589,16 @@ async function checkOrphanedBatches() {
  * @returns {Object} Full pre-flight report
  */
 async function runPreflight(options = {}) {
-    const { targets = [], judgeConfig = {}, levels = [1, 2, 3, 4, 5], promptIds = null, prompt_ids = null, executionConfig = {} } = options;
+    const { targets = [], levels = [1, 2, 3, 4, 5], promptIds = null, prompt_ids = null, executionConfig = {} } = options;
+    const judgeConfig = options.judgeConfig || {};
+    if (process.env.AGENTX_BENCHMARK_PROTECTED_HOSTS?.trim()) {
+        try {
+            await resolveBatchAdmissionScope(targets, { ...judgeConfig, host: judgeConfig.target?.host || judgeConfig.host || JUDGE_CONFIG.host });
+        } catch (error) {
+            if (!error.admissionRefused) throw error;
+            return { ready: false, issues: [error.message], warnings: [], checks: { dedication: { ok: false, code: error.code } } };
+        }
+    }
     const uniqueTargets = [...new Map(
         (targets || [])
             .map((target) => ({
