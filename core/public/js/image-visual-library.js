@@ -41,7 +41,15 @@
       $('error').hidden = !error;
       if (error) $('feedback').scrollIntoView({ block: 'nearest' });
     };
-    const blocked = () => busy || Boolean(pending) || destroyed;
+    const sharing = root.ImageVisualSharing?.init({
+      fetchImpl, requestOptions, listen, refresh,
+      onConflict() {
+        selected = null; inspect();
+        feedback('', 'This visual or its Family copy changed. Select it again to check the latest version.');
+        void browse(offset);
+      }
+    });
+    const blocked = () => busy || Boolean(pending) || destroyed || Boolean(sharing?.locked());
     function currentRender() {
       const { operation: op, locked } = getContext() || {};
       return !locked && op?.state === 'completed' && op.runtimeRestored === true &&
@@ -49,6 +57,7 @@
     }
     function refresh() {
       const disabled = blocked(), result = currentRender();
+      sharing?.disable(busy || Boolean(pending) || destroyed);
       $('file').disabled = disabled;
       $('result').disabled = disabled || !result;
       $('draft').disabled = disabled;
@@ -92,11 +101,12 @@
       }
       $('tags').hidden = Boolean(draft) || !selected?.aliases.length;
       $('tags').textContent = selected?.aliases.join(' · ') || '';
+      void sharing?.select(draft ? null : selected);
       if (draft) {
         $('save').textContent = draft.item ? 'Save new version' : 'Save visual';
         $('change').hidden = !draft.item;
         $('save-help').textContent = (draft.item && !file ? 'Keep the current file or choose a replacement. ' : '') +
-          (draft.item ? 'Existing projects keep their version. ' : '') +
+          (draft.item ? 'Existing projects and Family copies keep their version. ' : '') +
           'Original files can include private metadata such as location.';
       }
       refresh();
@@ -253,7 +263,7 @@
       if (item) payload.expectedVersion = item.version;
       if (archive) {
         const message = item.archived ? 'Restore this visual to your library?' :
-          'Archive this visual? Existing projects keep their copy. You can restore it later.';
+          'Archive this visual? Existing projects keep their copy. Archiving does not withdraw a shared Family copy.';
         if (!root.confirm(message)) return;
         payload.archived = !item.archived;
       } else {
@@ -293,14 +303,16 @@
     }
 
     listen(panel, 'toggle', () => {
-      if (panel.open) void browse(offset);
-      else stopListing();
+      if (!panel.open) { stopListing(); return; }
+      if (selected && !draft && !blocked()) void sharing?.select(selected);
+      void browse(offset);
     });
     listen($('search'), 'input', () => {
       stopListing();
       searchTimer = root.setTimeout(() => browse(), 200);
     });
     listen($('archived'), 'change', () => {
+      if (blocked()) return;
       if (!draft) { selected = null; inspect(); }
       return browse();
     });
@@ -329,7 +341,7 @@
     listen($('retry'), 'click', () => pending ? send() : browse(offset));
     for (const action of ['layer', 'background']) listen($(action), 'click', () => use(action));
     listen(root, 'beforeunload', event => {
-      if (pending || draft) { event.preventDefault(); event.returnValue = ''; }
+      if (pending || draft || sharing?.locked()) { event.preventDefault(); event.returnValue = ''; }
     });
     inspect();
     if (panel.open) void browse();
@@ -337,7 +349,7 @@
       refresh,
       open() { panel.open = true; panel.scrollIntoView({ block: 'start' }); refresh(); },
       destroy() {
-        destroyed = true; stopListing();
+        destroyed = true; stopListing(); sharing?.destroy();
         events.forEach(remove => remove());
         $('list').replaceChildren(); $('preview').removeAttribute('src');
         selected = draft = pending = existing = null;
