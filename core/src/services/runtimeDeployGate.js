@@ -112,7 +112,7 @@ function blocker(fields) {
 }
 
 // service: core (Core alone), benchmark (Benchmark and its runner), all.
-function deployBlockers(state, { service = 'all', now = new Date() } = {}) {
+function deployBlockers(state, { service = 'all', now = new Date(), voiceBusy = false } = {}) {
   if (!DEPLOY_SERVICES.includes(service)) service = 'all';
   const blockers = [];
   for (const item of state?.workloads || []) {
@@ -123,6 +123,11 @@ function deployBlockers(state, { service = 'all', now = new Date() } = {}) {
       state: item.recoveryState || null, reason, cancel: cancelRoute(item) }));
   }
   if (service === 'benchmark') return { service, allowed: blockers.length === 0, blockers };
+  if (voiceBusy) {
+    blockers.push(blocker({ type: 'conversation', kind: 'voice', id: 'quiet-window', owner: 'core',
+      reason: 'Core has not observed a full minute of voice inactivity',
+      cancel: 'none; wait for a quiet window and retry' }));
+  }
   for (const item of state?.coreWriters || []) {
     blockers.push(blocker({ type: 'core-writer', kind: item.kind, drainable: item.state === 'ACTIVE',
       id: item.operationId, hosts: item.hosts || [], owner: 'core-photo-processing',

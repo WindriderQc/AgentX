@@ -449,6 +449,30 @@ cut, and the launcher prints its verdict:
 - Both, or every service when none is named, take the global `runtime-deploy`
   lease, refused while any workload or inference is active.
 
+For both `core-recreate` and `runtime-deploy`, Core checks the voice
+surface's quiet signal just before attempting a new lease. The same
+`conversation` blocker appears in the deployment verdict. With the voice
+surface enabled, wait a full minute from startup or the end of the last
+transcription, family turn or synthesis request. An open stream keeps
+the gate closed. The check covers pauses between turns even when no
+inference is running. The signal is local to the Core process and cannot
+see speech before the first request reaches Core. A new turn that starts
+after the check may still encounter maintenance. Keep scheduled interactive
+tests outside deployment windows.
+
+For other instance activity such as a scheduled job between tool calls,
+the Bash launcher accepts `AGENTX_RUNTIME_DEPLOY_GUARD` in its environment.
+Set it to an absolute path to a trusted executable. Before each lease
+attempt, including retries after a build or drain, the launcher passes
+the lease scope and published Core base URL as separate arguments.
+Use a read-only check. Exit zero to allow the normal Core lease request.
+A refusal, invalid executable, missing `timeout` command or timeout
+(15 seconds, then up to two seconds for termination) blocks the attempt.
+Guard output is discarded. Leave the variable unset to omit the check.
+The guard applies to `agentx action deploy` through the Bash launcher.
+First startup without Core, a Benchmark-only verdict, operator recovery
+with `--force-runtime` and the PowerShell launcher do not invoke this hook.
+
 Restarting or upgrading one Ollama machine takes a host lease instead:
 `POST /api/nerve-center/maintenance-leases` with
 `{ "scope": "host", "hosts": ["http://<host>:11434"], "requestId": "…" }`.

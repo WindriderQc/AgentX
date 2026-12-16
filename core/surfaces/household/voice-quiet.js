@@ -18,11 +18,12 @@ function createVoiceQuiet({ now = () => performance.now(), quietMs = 60000 } = {
     res.once('close', done);
     next();
   }
+  const isQuiet = () => active === 0 && now() - since >= quietMs;
   function status(_req, res) {
     res.set('Cache-Control', 'private, no-store');
-    res.json({ contract: 'agentx.voice-quiet/v1', quiet: active === 0 && now() - since >= quietMs });
+    res.json({ contract: 'agentx.voice-quiet/v1', quiet: isQuiet() });
   }
-  return { observe, status };
+  return { observe, status, isQuiet };
 }
 
 module.exports = { createVoiceQuiet };

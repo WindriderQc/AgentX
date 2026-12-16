@@ -86,6 +86,45 @@ describe('runtime maintenance and benchmark workload coordination', () => {
           ]) } } } });
   });
 
+  test.each(['core-recreate', 'runtime-deploy'])('%s defers through speech and the gap between turns', async scope => {
+    let clock = 0;
+    const quiet = require('../../surfaces/household/voice-quiet').createVoiceQuiet({ now: () => clock });
+    const request = { principal: 'operator', requestId: 'deploy', scope, isVoiceQuiet: quiet.isQuiet };
+    const serviceName = scope === 'core-recreate' ? 'core' : 'all';
+    const verdict = () => service.listDeployBlockers({ service: serviceName, isVoiceQuiet: quiet.isQuiet });
+    const busy = { blockers: [expect.objectContaining({ type: 'conversation', kind: 'voice', drainable: false })] };
+    clock += 60_000;
+    await expect(verdict()).resolves.toMatchObject({ allowed: true });
+    // Speech starts after the pre-build check. There are no active inferences.
+    const stream = new (require('node:events').EventEmitter)();
+    quiet.observe({ method: 'POST' }, stream, () => {});
+    clock += 70_000;
+    await expect(service.acquireMaintenance(request)).resolves.toMatchObject({ acquired: false, ...busy });
+    stream.emit('close');
+    clock += 59_999;
+    await expect(verdict()).resolves.toMatchObject({ allowed: false, ...busy });
+    await expect(service.acquireMaintenance(request)).resolves.toMatchObject({ acquired: false, ...busy });
+    await expect(service.listDeployBlockers({ service: 'benchmark', isVoiceQuiet: quiet.isQuiet }))
+      .resolves.toMatchObject({ allowed: true });
+    expect((await RuntimeCoordination.findById('runtime').lean()).maintenance).toBeNull();
+    clock++;
+    const acquired = await service.acquireMaintenance(request);
+    expect(acquired.acquired).toBe(true);
+    // A retry must return the same proof even if another turn has arrived.
+    quiet.observe({ method: 'POST' }, stream, () => {});
+    await expect(service.acquireMaintenance(request)).resolves.toMatchObject({
+      acquired: true, idempotent: true, leaseId: acquired.leaseId, generation: acquired.generation
+    });
+    stream.emit('finish');
+  });
+
+  test('a local voice witness only gates deploys and requires a positive reading', async () => {
+    const request = { principal: 'operator', requestId: 'guard', isVoiceQuiet: () => null };
+    await expect(service.acquireMaintenance(request)).resolves.toMatchObject({ acquired: false });
+    await expect(service.acquireMaintenance({ ...request, scope: 'host', hosts: ['http://localhost:1234'] }))
+      .resolves.toMatchObject({ acquired: true });
+  });
+
   test('workload admission linearizes before maintenance and blocks it until exact release', async () => {
     const workload = await service.acquireWorkload({
       principal: 'benchmark-service',

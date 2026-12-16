@@ -52,6 +52,7 @@ test('routes observe the speech payload before reading it, excluding warmup and 
     '/api/voice-personas/family/sessions/a/turns/text'];
   for (const path of paths) assert.equal((await fetch(root + path, { method: 'POST' })).status, 204);
   assert.equal((await fetch(root + '/api/voice-personas/family/sessions/a/warm', { method: 'POST' })).status, 404);
+  assert.equal(app.locals.isVoiceQuiet(), false);
   const result = await fetch(root + '/api/voix/quiet');
   assert.deepEqual(await result.json(), { contract: 'agentx.voice-quiet/v1', quiet: false });
   assert.deepEqual(seen, paths);
