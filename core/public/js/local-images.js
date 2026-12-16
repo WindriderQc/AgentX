@@ -31,7 +31,7 @@
   const textEditor = globalThis.ImageTextEditor?.init({ getContext: () => ({ operation, details: shownDetails, locked: locked() }) });
   const imageCompare = globalThis.ImageCompare?.init({ getContext: () => ({ operation, details: shownDetails, locked: locked() }) });
   const protectedComposition = globalThis.ImageProtectedComposition?.init({ getContext: () => ({ operation, details: shownDetails, locked: locked() }) });
-  let followDefaults = false;
+  let followDefaults = false, viewingQueuedRecipe = false;
   const recipe = id => workshop?.profiles.find(p => p.id === id) || config?.profiles.find(p => p.id === id);
   const currentRecipe = () => recipe($('image-profile').value);
   let creation = null;
@@ -334,6 +334,18 @@
   function show(op, source = origin) {
     operation = op; origin = source;
     const busy = ACTIVE.includes(op.state), ready = op.state === 'completed' && op.runtimeRestored === true && op.artifact;
+    // A plain visit can find an earlier operation in progress. Show its
+    // recorded recipe while locked, then restore the new brief defaults.
+    if (starting && source === 'generation' && busy && creation && recipe(op.profile)) {
+      viewingQueuedRecipe = true;
+      followDefaults = false;
+      $('image-profile').value = op.profile;
+      renderRecipe();
+    } else if (viewingQueuedRecipe && !busy && op.state !== 'unknown') {
+      viewingQueuedRecipe = false;
+      followDefaults = true;
+      renderRecipe({ reset: true });
+    }
     resetExport(ready);
     $('image-receipt').open = false;
     $('image-result-title').textContent = busy ? 'Your image is taking shape' : source === 'library' ? 'Library image' : 'Request result';
