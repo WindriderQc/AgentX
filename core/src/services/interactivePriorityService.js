@@ -23,6 +23,15 @@ const BUSY_MESSAGE = 'Nestor est occupé par un autre travail sur son ordinateur
 
 const state = { activeTurns: 0, lastTurnEndedAt: 0, lastBusyAt: 0 };
 const waiting = new EventEmitter();
+const serviceGrace = new Map();
+
+// Give a tool continuation time to arrive on the same host. Unlike a human
+// turn this does not alter household idle time or pause unrelated workloads.
+function serviceTurnEnded(host, now = Date.now()) {
+  for (const [key, until] of serviceGrace) if (until <= now) serviceGrace.delete(key);
+  const key = canonicalHost(host);
+  if (key) serviceGrace.set(key, now + TURN_GRACE_MS);
+}
 
 // A turn subscribes for its duration; the first refused call notifies it so the
 // person sees that Nestor is waiting instead of a silent pause.
@@ -92,9 +101,11 @@ function ordinaryInferenceOn(runtime, hosts) {
 
 function demandActive(workload, runtime, nowMs) {
   if (!workload.yieldRequestedAt) return false;
+  const reserved = (workload.hosts || []).filter(host => !(workload.sharedHosts || []).includes(host));
   return nowMs - new Date(workload.yieldRequestedAt).getTime() < REQUEST_FRESH_MS
     || householdTurnActive(nowMs)
-    || ordinaryInferenceOn(runtime, (workload.hosts || []).filter(host => !(workload.sharedHosts || []).includes(host)));
+    || reserved.some(host => serviceGrace.get(host) > nowMs)
+    || ordinaryInferenceOn(runtime, reserved);
 }
 
 // Called by the workload owner before each prompt. While household demand is
@@ -139,6 +150,7 @@ module.exports = {
   INTERACTIVE_WAIT_MS,
   TURN_GRACE_MS,
   beginHouseholdTurn,
+  serviceTurnEnded,
   householdTurnActive,
   householdIdle,
   noteBusy,

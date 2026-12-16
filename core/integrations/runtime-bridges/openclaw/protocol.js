@@ -24,6 +24,15 @@ const {
 
 const OPENCLAW_CONSUMER_CONTRACT = 'openclaw-runtime-v1';
 
+// A dedicated automation provider may wait for the principal's shared
+// admission. This never opts it into conversation, degradation or a busy reply.
+function waitForWorkload(req, mode, principalTarget) {
+  return Boolean(principalTarget) && mode !== 'embed'
+    && req.get('x-agentx-workload-yield') === 'wait'
+    && !req.get('x-agentx-busy-reply') && !req.get('x-agentx-continuity')
+    && !Object.keys(req.headers || {}).some(name => /^x-agentx-(?:benchmark|coding|code-|report|pipeline)/i.test(name));
+}
+
 function modelDetails(task) {
   return {
     parent_model: '',
@@ -236,8 +245,10 @@ function registerOpenClawProtocol({
         // A conversational provider (e.g. Telegram) outranks evaluation work,
         // like a household turn. The wait stays under the gateway's provider
         // timeout (~50 s observed), so a still-busy host gets the busy reply.
-        ...(!pipeline && allowBusyReply && { retry: { interactive: true,
+        ...(!pipeline && !benchmarkClaims && allowBusyReply && { retry: { interactive: true,
           interactiveWaitMs: fallbackTask ? PRIMARY_WAIT_WITH_FALLBACK_MS : 45000 } }),
+        ...(!pipeline && !benchmarkClaims && waitForWorkload(req, mode, principalTarget)
+          && { retry: { waitForWorkload: true, interactiveWaitMs: 45000 } }),
         ...(pipeline && { attribution: pipeline.attribution,
           ...(pipeline.codingCapacity && { codingCapacity: pipeline.codingCapacity, hostUrl: pipeline.hostUrl }),
           retry: { enabled: true, maxAttempts: 6, maxElapsedMs: Math.min(120000, request.timeoutMs) },

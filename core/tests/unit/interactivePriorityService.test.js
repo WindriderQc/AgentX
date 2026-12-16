@@ -115,6 +115,14 @@ describe('household priority over evaluation workloads (#62)', () => {
       admissionGeneration: 'other' })).resolves.toBe(false);
   });
 
+  test('a service continuation on a different host leaves this workload free to resume', async () => {
+    const admission = await workload();
+    await priority.requestYield(HOST, new Date(Date.now() - 15_000));
+    priority.serviceTurnEnded('http://service-only.test:11434');
+    expect(await priority.yieldPoint(proof(admission))).toMatchObject({ yield: false, yielded: false });
+    expect(priority.householdTurnActive()).toBe(false);
+  });
+
   test('a turn records busy only after its own start', () => {
     const startedAt = Date.now();
     expect(priority.busySince(startedAt)).toBe(false);
