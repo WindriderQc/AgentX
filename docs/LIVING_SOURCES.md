@@ -150,7 +150,9 @@ or brief freshness read, never directory injection.
 
 The private Accountant `freshness` section ties `latestTransactionDate`
 to `latestTransactionSource` for the same newest personal row. A reconciled
-reference contains the statement ID, period and membership method. A confirmed
+reference contains the statement ID, period and membership method. The
+`freshness.note` returned by both `source_read` and `team_brief` gives the
+period to cite only while the statement is reconciled. A confirmed
 statement proves neither a merchant receipt nor the time of the last import.
 `empty` means there was no personal row. For `unverified`, the date can be
 known but the statement cannot be cited. The Family audience has no access.
