@@ -170,7 +170,11 @@ Use a single durable directory per campaign, including across upgrades.
 | `strictPilotRecord` | Optional reviewed qualification ID for the resident pin. A failed qualification permits only strict deterministic numeric and JSON items without semantic fallback. Without this field the operator waits for a qualified judge. |
 
 A first batch uses one question. Later batches use at most four, with
-one question for slow runs or a reasoning judge. The operator waits at
+one question for slow runs or a reasoning judge. With a complete native
+timeline, the size estimate counts loading and restoration once per batch.
+It measures the interval from first test through last grade and uses the
+slowest observed rate. The four-minute sizing target never releases a claim.
+An incomplete timeline uses the entire recorded duration. The operator waits at
 least two minutes after actual release. Without a qualifying configuration
 it only requests explicit strict items. An ordinary deterministic mismatch
 can fall through to a judge, so those items wait. The first passing full

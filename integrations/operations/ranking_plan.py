@@ -130,6 +130,41 @@ def preview(get, selection, limit, covered, total):
     return dict(params, token=result['token'])
 
 
+def active_seconds(events, batch, count):
+    # Use the whole interval, including any overlap between generating
+    # the next answer and judging the previous one. Incomplete traces fall
+    # back to the more conservative dispatch-to-receipt duration.
+    def times(kind):
+        return [e.get('time_since_start_ms') for e in events
+                if e.get('batchId') == batch and e.get('event') == kind]
+
+    starts, tests = times('test_start'), times('test_complete')
+    judges, released = times('judge_complete'), times('benchmark_claim_released')
+    if not (len(starts) == len(tests) == len(judges) == count and len(released) == 1
+            and all(type(t) is int and t >= 0 for t in starts + tests + judges + released)
+            and min(starts) <= min(tests) <= min(judges)
+            and max(starts) <= max(tests) <= max(judges) <= released[0]):
+        return None
+    return (max(judges) - min(starts)) / 1000
+
+
+def batch_size(runs):
+    if not runs:
+        return 1
+    fixed = per_test = 0
+    for run in runs:
+        elapsed = run['seconds']
+        active = run.get('activeSeconds')
+        if active is None or not 0 < active <= elapsed:
+            active = elapsed
+        fixed = max(fixed, elapsed - active)
+        per_test = max(per_test, active / run['count'])
+    cap = 1 if per_test > 100 else 2 if per_test > 55 else 4
+    # Account for the slowest observed setup and restoration once per
+    # batch. Four minutes is a sizing target, never a release deadline.
+    return max(1, min(cap, int((240 - fixed) / max(1, per_test))))
+
+
 def propose(config, target, judge, catalog, rows, history, get):
     """Each release can park its own target. A series always resumes by its native token."""
     key = target['id']
@@ -176,9 +211,7 @@ def propose(config, target, judge, catalog, rows, history, get):
     blocked = ready(get, target, mode == 'on', execution['force_num_ctx'])
     if blocked:
         return skip(blocked)
-    slow = max((r['seconds'] / r['count'] for r in runs), default=0)
-    limit = min(total - before, 1 if not runs or slow > 100 or judge['settings']['think']
-                or target.get('cpu') else 2 if slow > 55 else 4)
+    limit = min(total - before, 1 if judge['settings']['think'] or target.get('cpu') else batch_size(runs))
     selection = dict(host=target['host'], model=target['model'], cohort=co)
     if co and not budget_only:
         try:

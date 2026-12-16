@@ -298,3 +298,42 @@ class OperatorTests(unittest.TestCase):
         self.assertEqual(calls, ['submit', 'reserve', 'begin-operator', 'finish-operator', 'show'])
         self.assertEqual(self.o.ledger()[0][0]['covered'], 1)
         self.assertEqual(self.o.report.call_args.args[0], 'cooldown')
+
+
+    def test_previous_pilot_duration_is_optional_and_cached_by_batch(self):
+        pilot = dict(RUN, tag=self.o.tag, seconds=120, batch='native')
+        events = [dict(batchId='native', event=kind, time_since_start_ms=at)
+                  for kind, at in [('test_start', 40000), ('test_complete', 40500),
+                                   ('judge_complete', 41000), ('benchmark_claim_released', 95000)]]
+        self.o.api = Mock(side_effect=[TimeoutError('read failed'), {'timeline': events}, {'timeline': events}])
+        sample = dict(pilot)
+        self.o.recover_timing(sample, preview=True)
+        self.assertEqual(plan.batch_size([sample]), 1)
+        self.o.recover_timing(sample, preview=True)
+        self.assertEqual(plan.batch_size([sample]), 4)
+        self.assertFalse(self.o.path('timing').exists())
+        self.o.recover_timing(dict(pilot), preview=False)
+        self.o.recover_timing(pilot, preview=False)
+        self.assertEqual(self.o.api.call_count, 3)
+        self.assertEqual(pilot['activeSeconds'], 1)
+        self.assertFalse(self.o.path('receipt').exists())
+
+
+class SizingTests(unittest.TestCase):
+    def test_fixed_cost_only_once(self):
+        self.assertEqual(plan.batch_size([]), 1)
+        self.assertEqual(plan.batch_size([dict(RUN, seconds=110)]), 1)
+        self.assertEqual(plan.batch_size([dict(RUN, seconds=110, activeSeconds=2)]), 4)
+        self.assertEqual(plan.batch_size([dict(RUN, seconds=230, activeSeconds=10)]), 2)
+        self.assertEqual(plan.batch_size([dict(RUN, seconds=250, activeSeconds=2)]), 1)
+        self.assertEqual(plan.batch_size([dict(RUN, seconds=150, activeSeconds=140)]), 1)
+
+    def test_incomplete_or_foreign_timeline_never_accelerates(self):
+        events = [dict(batchId='test', event=event, time_since_start_ms=at)
+                  for event, at in [('test_start', 40000), ('test_complete', 40500),
+                                    ('judge_complete', 41000), ('benchmark_claim_released', 95000)]]
+        self.assertEqual(plan.active_seconds(events, 'test', 1), 1)
+        self.assertIsNone(plan.active_seconds(events, 'other', 1))
+        self.assertIsNone(plan.active_seconds(events, 'test', 2))
+        self.assertIsNone(plan.active_seconds(events[:-1], 'test', 1))
+        self.assertIsNone(plan.active_seconds(events + events, 'test', 1))
