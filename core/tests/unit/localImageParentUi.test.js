@@ -365,6 +365,21 @@ test('a lost connection survives a reload with only the original key and draft d
   expect(resumed.get('image-pending').hidden).toBe(true);
 });
 
+test('a lost creation keeps its automatic format after reload and the same brief cannot dispatch again', async () => {
+  const options = { creation: true, requested: '', lookup: missingReceipt };
+  const first = await studio({ ...options, failFirst: true });
+  await first.fire('image-form', 'submit');
+  expect(first.post).toHaveLength(1);
+  expect(first.post[0]).toMatchObject({ profile: 'creator', width: 1024, height: 1024 });
+  const resumed = await studio({ ...options, sessionStorage: first.sessionStorage });
+  await clickPending(resumed, 'Work on a different image');
+  await resumed.fire('image-form', 'submit');
+  expect(resumed.post).toHaveLength(0);
+  expect(resumed.get('image-profile').value).toBe('creator');
+  expect(resumed.get('image-size').value).toBe('1024,1024');
+  expect(pendingButtons(resumed).map(el => el.textContent)).toContain('Check again');
+});
+
 test('an absent receipt can be set aside, but even after reload the same brief cannot post a replacement', async () => {
   const ui = await studio({ failFirst: true, lookup: missingReceipt });
   await ui.fire('image-form', 'submit');

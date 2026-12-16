@@ -536,7 +536,11 @@
       const quick = config.profiles.find(p => p.id === config.conversationProfile?.id);
       $('image-quick').hidden = !quick;
       $('image-default').hidden = !creation && (!quick || quick.id === config.defaultProfile);
-      if (config.profiles.length) renderRecipe(); controls();
+      // An interrupted submission must see the same default recipe and size
+      // before the tab checks its original request or opens a saved draft.
+      followDefaults = !!creation;
+      if (config.profiles.length) renderRecipe({ reset: followDefaults });
+      controls();
       $('image-status').textContent = config.configured ? 'Ready. One request at a time. Use the library to view your creations.' : 'The local image service is not configured.';
       const ops = await loadHistory(), requestedId = new URLSearchParams(location.search).get('operation');
       if (await pending.resume()) return;
@@ -544,7 +548,6 @@
       else {
         const current = ops.find(x => ACTIVE.includes(x.state) || x.state === 'unknown') || ops.find(x => x.state === 'archive_failed');
         if (current) show(current, 'generation');
-        else if (creation) { followDefaults = true; renderRecipe({ reset: true }); }
       }
     } catch (error) { $('image-status').textContent = error.message; }
     finally { starting = false; controls(); }
