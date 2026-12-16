@@ -498,6 +498,14 @@ and `stt.recoveryProbes` when configured. A peer reply carries
 `X-Voix-Upstream: stt-fallback`. Household shows the recognition notice until
 a later recognition reply uses the primary, even if synthesis is already primary.
 
+`GET /api/voix/quiet` returns `{ "contract": "agentx.voice-quiet/v1", "quiet": true }`
+only after a full minute without a transcription, synthesis or Family session
+turn POST on this Core process. Startup, open requests and recent disconnects
+keep it false. No audio or caller information is returned. A background worker
+on a shared terminal must also check local activity and native admission.
+An unavailable or stale signal should block new work. The signal does not
+detect speech before upload or interrupt an already admitted job.
+
 Nerve Center's Diagnostics also reports when recent Core voice and reviewer
 calls share a configured model and endpoint with a recorded one-slot limit.
 The read reuses the host-preferences observation; it starts no probe or model
