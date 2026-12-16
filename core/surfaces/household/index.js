@@ -488,6 +488,7 @@ function register(api) {
   require('./screen-capture-routes').registerScreenCaptureRoutes(personas, { envelope, fail });
   const conversationImages = require('./conversation-images').createConversationImages({ conversations, visuals });
   conversationImages.register(personas);
+  personas.use('/family/visuals', require('../../routes/family-visuals').createRouter());
   const presentationCompanion = require('./presentation-companion').registerPresentationCompanion({ router: personas,
     conversations, memory: ownerMemory, inference: runtimeServices.inference, catalog: screenPages, consumerContract: HOUSEHOLD_CONSUMER_CONTRACT,
     env: conversationEnv, envelope, fail, logger, preferenceStore, images: conversationImages });
