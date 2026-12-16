@@ -58,10 +58,10 @@ test('a mode has its own coverage and order, partial scores never pass a complet
     const on = [group('A', 'on', 1, 'abc'), group('B', 'on', 9), group('C', 'on', 8), group('D', 'on', 9)];
     const rows = comparisonRows([{ reasoningMode: 'off', groups: off }, { reasoningMode: 'on', groups: on }]);
     rankModels(rows, {});
-    const order = sort => visibleRows(rows, { sort }).map(r => [r.model, r.modes[sort].selection.position]);
-    expect(order('off')).toEqual([['A',1], ['B',2], ['D',undefined], ['C',undefined]]);
-    expect(order('on')).toEqual([['B',1], ['D',1], ['C',3], ['A',undefined]]);
-    expect(visibleRows(rows, { query: 'B', sort: 'off' })[0].modes.off.selection.position).toBe(2);
+    const order = sort => visibleRows(rows, { sort }).map(r => [r.model, r.modes[sort].selection.status]);
+    expect(order('off')).toEqual([['A','Protocol unknown'], ['B','Protocol unknown'], ['D',undefined], ['C',undefined]]);
+    expect(order('on')).toEqual([['B','Protocol unknown'], ['D','Protocol unknown'], ['C','Protocol unknown'], ['A',undefined]]);
+    expect(visibleRows(rows, { query: 'B', sort: 'off' })[0].modes.off.selection.status).toBe('Protocol unknown');
     const [a] = visibleRows(rows, { sort: 'off' });
     expect(a.modes.off.selection.covered).toBe(4);
     expect(a.modes.on.selection.covered).toBe(3);
@@ -109,4 +109,78 @@ test('partial rows explain their ordering and filtered rows never report attempt
     expect(score(row.modes.off, 'off')).not.toContain('Partial');
     expect(score(row.modes.on, 'on')).toContain('Unranked');
     expect(score(row.modes.on, 'on')).not.toContain('11/11 graded');
+});
+
+function duel() {
+    const groups = [group('A', 'off', 7.22), group('B', 'off', 7.12)];
+    for (const { headline } of groups) {
+        headline.verdict = { authoritative: true, scorerVersion: '1.0' };
+        headline.judgeModels = ['judge'];
+        headline.executionBudget = { output: 8192, context: 32768 };
+        headline.rankingStability.panel = { additional: 0, unknown: 0, questions: [{ seeds: 3 }] };
+    }
+    groups[1].headline.pairedComparison = {
+        sameSeries: true, reference: { model: 'A', host: 'one', cohort: 'off' },
+        low: -0.2, high: -0.01, gap: -0.1, prompts: 4, unresolved: false
+    };
+    return comparisonRows([{ reasoningMode: 'off', groups }]);
+}
+
+test.each([
+    ['Different test settings', e => { e.executionBudget.output = 32000; }],
+    ['Different test settings', e => { e.executionBudget.context = 65536; }],
+    ['Different test settings', e => { e.qualityCohortFingerprint = 'other'; }],
+    ['Check scorer and judges', e => { e.verdict.scorerVersion = '2.0'; }],
+    ['Check scorer and judges', e => { e.judgeModels = ['other']; }],
+    ['Provisional grading', e => { e.verdict.authoritative = false; }],
+    ['No clear lead', e => { e.pairedComparison.high = 0; }],
+    ['No clear lead', e => { e.pairedComparison.unresolved = true; }],
+    ['Needs matched prompts', e => { e.pairedComparison.prompts = 3; }],
+    ['Needs matched prompts', e => { e.pairedComparison.reference.host = 'other'; }],
+    ['Needs matched prompts', e => { delete e.pairedComparison; }],
+    ['Repeat panel pending', e => { e.rankingStability.panel.questions[0].seeds = 1; }]
+])('withholds a lead and explains %s', (status, change) => {
+    const rows = duel();
+    change(rows[1].modes.off.scored.entry);
+    rankModels(rows, {});
+    expect(rows.map(r => r.modes.off.selection.status)).toEqual([status, status]);
+    const csv = text.buildCsvFromGroups(modelExportRows(rows));
+    expect(csv).toContain('comparisonStatus');
+    expect(csv).toContain(status);
+});
+
+test('paired evidence never transfers to a focused score or an incomplete opponent', () => {
+    const rows = duel();
+    rankModels(rows, {});
+    expect(rows.map(r => r.modes.off.selection.status)).toEqual(['Paired lead', 'Behind leader']);
+    rankModels(rows, { domain: 'math' });
+    expect(rows[0].modes.off.selection.status).toBe('Descriptive subset');
+    rows[1].modes.off.scored.entry.rankingCells[0].covered = 0;
+    rankModels(rows, {});
+    expect(rows[0].modes.off.selection.status).toBe('No complete peer');
+});
+
+test('role samples count each question once and report missing domains', () => {
+    const entry = { rankingCells: ['coding','agent','reasoning','math','instruction','translation','creative']
+        .map((category, i) => ({ category, level: 1, total: 1, covered: 1, sum: i })) };
+    expect(selectionFor(entry, { domain: 'brain' })).toMatchObject({ score: 1.5, total: 4, complete: true });
+    expect(selectionFor(entry, { domain: 'assistant' })).toMatchObject({ score: 4.5, total: 2 });
+    expect(selectionFor(entry, { domain: 'development' })).toMatchObject({ score: 0.5, total: 2 });
+    entry.rankingCells.shift();
+    expect(selectionFor(entry, { domain: 'brain' })).toMatchObject({ complete: false, missingDomains: ['coding'] });
+});
+
+test('model table shows the reason instead of an ordinal and registers the role filters', () => {
+    const { score } = loadBrowserModule('leaderboard-v2/tested-models.js', 'score',
+        { ...text, catalogProgressHtml: () => '' });
+    const rows = duel();
+    rows[1].modes.off.scored.entry.executionBudget.output = 32000;
+    rankModels(rows, {});
+    const html = score(rows[0].modes.off, 'off');
+    expect(html).toContain('Different test settings');
+    expect(html).not.toContain('#1');
+    const controls = {};
+    const main = { querySelector: key => controls[key] ||= { addEventListener() {} } };
+    expect(scope.wireRankingFilters(main, rows, {}, () => {})).toBe(true);
+    expect(controls['[data-lb-domain]'].innerHTML).toContain('Coding Team');
 });
