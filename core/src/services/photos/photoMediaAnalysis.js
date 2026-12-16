@@ -28,6 +28,26 @@ function certifiedRefusal(error) {
 const eligible = row => row.sha && !row.card && (!row.result || row.result.state === 'refused') && validRelative(row.relative)
   && Number.isSafeInteger(row.file.size) && row.file.size > 0 && row.file.size <= MAX_BYTES;
 
+const unique = rows => new Set(rows.map(row => row.sha).filter(Boolean));
+
+// A position in the live index is not authority to read a file or resume a
+// dispatch. Its checksum catches accidental reuse in another library/search.
+function cursorFor(library, search, page, after) {
+  const checksum = digest(['photo-media-cursor/v1',library,search,page,after]);
+  return Buffer.from(JSON.stringify([page,after,checksum])).toString('base64url');
+}
+
+function position(cursor, library, search) {
+  if (cursor === null) return { page:1, after:'' };
+  try {
+    const [page,after] = JSON.parse(Buffer.from(cursor,'base64url').toString());
+    if (Number.isSafeInteger(page) && page >= 1 && page <= 10000
+      && typeof after === 'string' && (after === '' || /^[a-f0-9]{64}$/.test(after))
+      && cursorFor(library,search,page,after) === cursor) return { page, after };
+  } catch { /* malformed cursors never silently start another pass */ }
+  throw refuse('Use the original Media cursor with its library and search');
+}
+
 function createMediaAnalysis(deps = {}) {
   const config = deps.config || loadProcessingConfig;
   const cards = deps.cards || Cards;
@@ -40,10 +60,8 @@ function createMediaAnalysis(deps = {}) {
     return data;
   }
 
-  async function prepare(fixed, { page:pageNumber = 1, search = '', limit = 1 }) {
-    const data = await page(fixed, {page:pageNumber, search});
-    const unique = rows => new Set(rows.map(row => row.sha).filter(Boolean));
-    const available = [...unique(data.rows.filter(eligible))];
+  async function prepare(fixed, data, { search = '', limit = 1 }, available) {
+    const pageNumber = data.page;
     const items = available.slice(0, limit);
     const target = await resolve(fixed);
     const plan = { operationId:randomUUID(), scope:scope(fixed), route:target?.route || null,
@@ -55,6 +73,32 @@ function createMediaAnalysis(deps = {}) {
       unidentifiedPaths:data.rows.filter(row => !row.sha).length,
       held:unique(data.rows.filter(row => row.result && !row.analyzed && row.result.state !== 'refused')).size,
       morePages:pageNumber * data.limit < data.total } };
+  }
+
+  // Read one bounded slice per invocation. An unchanged cursor selects the
+  // same SHA order even when Data returns tied timestamps in another order on
+  // a page. A new pass revisits content that moved between pages.
+  async function next(fixed, { cursor = null, maxPages = 8, limit = 1, search = '' }) {
+    const library = scope(fixed);
+    let { page:pageNumber, after } = position(cursor, library, search);
+    for (let pagesRead = 1; ; pagesRead++) {
+      const data = await page(fixed, {page:pageNumber,search});
+      if (data.total > data.limit * 10000) throw refuse('Narrow the Media search to at most 10000 pages');
+      // Even certified refusals belong to their original operator. Automatic
+      // selection considers only content with no existing dispatch receipt.
+      const available = [...unique(data.rows.filter(row => eligible(row) && !row.result && row.sha > after))].sort();
+      const more = pageNumber * data.limit < data.total;
+      if (available.length || !more || pagesRead === maxPages) {
+        const batch = available.length ? await prepare(fixed, data, {search,limit}, available)
+          : { plan:null, queue:null, pageSummary:null };
+        const nextCursor = available.length > limit
+          ? cursorFor(library, search, pageNumber, available[limit - 1])
+          : more ? cursorFor(library, search, pageNumber + 1, '') : null;
+        return { ...batch, nextCursor, pagesRead, passComplete:nextCursor === null };
+      }
+      pageNumber++;
+      after = '';
+    }
   }
 
   async function observe(fixed, plan) {
@@ -133,7 +177,11 @@ function createMediaAnalysis(deps = {}) {
   return async function execute(input) {
     validate(input);
     const fixed = config(), currentScope = scope(fixed);
-    if (input.op === 'plan') return prepare(fixed, input);
+    if (input.op === 'next') return next(fixed, input);
+    if (input.op === 'plan') {
+      const data = await page(fixed, input);
+      return prepare(fixed, data, input, [...unique(data.rows.filter(eligible))]);
+    }
     const plan = input.plan;
     if (plan.scope !== currentScope) throw refuse('The reviewed Media scope changed');
     const status = await observe(fixed, plan);

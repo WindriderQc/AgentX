@@ -57,8 +57,8 @@ USB admission control, owner review and frame decisions untouched.
    limit is one or two distinct current SHA-256 values. Planning reads no
    originals and performs no inference. It skips exclusions, stale or missing
    fingerprints, unsupported preview formats, files over 24 MiB, USB-owned
-   content and existing Media attempts. A page can be exhausted while later
-   pages still have candidates. Select another page explicitly.
+   content and held attempts. A certified refusal remains selectable by
+   an explicit operator. Use `next` below for bounded progress across pages.
 2. A null `queue` means no selection or no dedicated target. Configure
    `mediaAnalysisHostId` in private `config/photo-import/processing.json`
    with the exact Core inference host ID. Its first explicit `pinnedModels`
@@ -118,6 +118,44 @@ A completed USB description takes precedence. Hidden sources and obsolete
 fingerprints do not contribute to coverage. Media-only proposals remain
 separate from the USB review queue and portable registry. Opening the page
 runs no operator command.
+
+### Selecting the next Media batch
+
+To find work during a scheduled window, send this JSON on stdin to the
+same CLI. All fields except `op` are optional. This example uses the defaults.
+
+```json
+{"op":"next","cursor":null,"limit":1,"maxPages":8,"search":""}
+```
+
+Each call reads at most `maxPages` Data index pages (1–24). It stops at
+the first page with eligible content and prepares the usual `plan`, `queue`
+and `pageSummary` for up to `limit` distinct images (1–2) on that page.
+The command reads no originals, probes no model, creates no attempts and
+submits no work. It skips every existing Media receipt, including a certified
+refusal, and every USB card. The explicit operator retains their recovery.
+
+- `pagesRead` counts the pages read by this invocation. If no candidate was
+  found, `plan`, `queue` and `pageSummary` are null. Continue with
+  `nextCursor` when present. A nonempty plan with a null queue means the
+  dedicated target is missing. Resolve that before advancing.
+- Keep the opaque `nextCursor` and exact plan together outside Git **before**
+  submitting anything. Plan preparation generates a fresh operation ID.
+  If a reply is lost, reconcile the saved queue request and use `status`
+  with the original plan. Advance only after handling the selection or
+  explicitly deferring unstarted work. An uncertain dispatch retains its
+  identity and requires independent reconciliation.
+- Pass the saved cursor as `cursor` with the same library and search. An
+  unreadable index or invalid cursor refuses the call. Retain the last good
+  cursor on failure. Within a page, ascending SHA-256 order advances past
+  the last selection even if the item is still pending. This keeps one
+  unreadable file from monopolizing a pass.
+- `passComplete:true` and `nextCursor:null` mark the end of this traversal.
+  Handle any returned plan first. Data pages use the existing live inventory
+  order. Insertions, index refreshes or tied timestamps can move files between
+  pages. Start another pass with a null cursor in a later window and use
+  `mediaInventory` for coverage. Completion of a pass alone cannot prove
+  that every indexed file has a description.
 
 ## Flow and ownership
 
