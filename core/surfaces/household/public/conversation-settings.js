@@ -205,7 +205,8 @@
           const raw = String(typeof result === 'string' ? result : result?.text || '').trim();
           const armed = conversation.selection?.wakeWord && !conversation.captureFollowup;
           const text = capture.addressedText(raw) ?? (armed ? '' : raw);
-          if (!text || capture.isSubtitleArtifact(text) || capture.isStandbyControl(text) || capture.isStopControl(text)) return;
+          const language = capture.standbyLanguage(conversation.selection?.language, conversation.session);
+          if (!text || capture.isSubtitleArtifact(text) || capture.isStandbyControl(text, language) || capture.isStopControl(text)) return;
           const excerpt = text.length > 140 ? '…' + text.slice(-139) : text;
           status.textContent = (french() ? 'Transcription provisoire · ' : 'Live draft · ') + excerpt;
           firstAt ??= window.performance?.now?.() ?? Date.now();

@@ -35,8 +35,15 @@
     + `(?:${STANDBY_OPENER} )?${STANDBY_FAREWELL} ?${STANDBY_NAME}`
     + `|(?:(?:${STANDBY_OPENER}|${STANDBY_CALL}) )?${STANDBY_NAME} ${STANDBY_FAREWELL}`
     + ')(?: merci)?$');
-  function isStandbyControl(text) {
-    return standbyControl.test(controlWords(text));
+  const speechLanguage = typeof module !== 'undefined' && module.exports ? require('./speech-language') : root.NestorSpeech;
+  function standbyLanguage(preference, session) {
+    return speechLanguage.explicitSpeechLanguage(preference) || session?.defaultLanguage;
+  }
+  function isStandbyControl(text, language) {
+    const words = controlWords(text);
+    // A bilingual decoder can render French « dors » as an English word.
+    // Require the exact name and no extra words for these ambiguous sounds.
+    return standbyControl.test(words) || (language === 'fr' && /^(?:daw|dog) ?nestor$/.test(words));
   }
 
   function addressedText(text) {
@@ -56,8 +63,8 @@
     record(mode, onsetAt) { this.pending = { mode, onsetAt, recognizedAt: this.now() }; }
     take() { const wake = this.pending; this.pending = null; return wake; }
     static standalone(text) { return addressedText(text) === ''; }
-    accept(text, followup = this.active()) {
-      if (isStandbyControl(text)) {
+    accept(text, followup = this.active(), language) {
+      if (isStandbyControl(text, language)) {
         this.arm(); return { text: '', activated: false, standby: true };
       }
       const remainder = addressedText(text);
@@ -234,7 +241,7 @@
     return /^(?:sous(?:titrage|titres?)(?:st501|(?:societe)?radiocanada))+$/.test(value);
   }
 
-  const api = { STANDBY_PHRASES, WakeWindow, addressedText, controlWords, isStopControl, isStandbyControl, isSubtitleArtifact, Endpoint, SilenceGate, SpeculativeRecognition, TURN_END_SILENCE_MS, INTERRUPTION_END_SILENCE_MS,
+  const api = { STANDBY_PHRASES, WakeWindow, addressedText, controlWords, isStopControl, standbyLanguage, isStandbyControl, isSubtitleArtifact, Endpoint, SilenceGate, SpeculativeRecognition, TURN_END_SILENCE_MS, INTERRUPTION_END_SILENCE_MS,
     MINIMUM_VOICE_MS, EARLY_RECOGNITION_SILENCE_MS, RECOGNITION_WARM_INTERVAL_MS, MAX_CAPTURE_BYTES };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.AgentXVoiceCapture = api;
