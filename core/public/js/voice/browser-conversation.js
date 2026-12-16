@@ -7,7 +7,7 @@
   const spokenPresentation = typeof module !== 'undefined' && module.exports ? require('./spoken-presentation') : root.AgentXSpokenPresentation;
   const PlaybackHold = (typeof module !== 'undefined' && module.exports ? require('./playback-hold') : root.NestorPlaybackHold)?.PlaybackHold;
   const VoiceTimeline = (typeof module !== 'undefined' && module.exports ? require('./voice-timeline') : root.AgentXVoiceTimeline)?.VoiceTimeline;
-  const { WakeWindow, controlWords, isStopControl, isStandbyControl, isSubtitleArtifact, Endpoint, SilenceGate, SpeculativeRecognition, TURN_END_SILENCE_MS, INTERRUPTION_END_SILENCE_MS, MINIMUM_VOICE_MS,
+  const { WakeWindow, controlWords, isStopControl, standbyLanguage, isStandbyControl, isSubtitleArtifact, Endpoint, SilenceGate, SpeculativeRecognition, TURN_END_SILENCE_MS, INTERRUPTION_END_SILENCE_MS, MINIMUM_VOICE_MS,
     EARLY_RECOGNITION_SILENCE_MS, RECOGNITION_WARM_INTERVAL_MS, MAX_CAPTURE_BYTES } =
     typeof module !== 'undefined' && module.exports ? require('./voice-capture') : root.AgentXVoiceCapture;
   // Capture while this script is evaluating; currentScript is null once the user opens the microphone.
@@ -599,8 +599,8 @@
             captureBytes: blob.size, recognitionMode: offered ? early.progressive ? 'progressive' : 'early' : 'complete' });
         if (!stopControl && isSubtitleArtifact(text)) { text = ''; captureOutcome = 'subtitle_artifact'; }
         if (previous?.candidate && !stopControl && isSpokenEcho(text, previous.spoken)) { text = ''; captureOutcome = 'echo'; }
-        // Reserve the complete farewell before screen aliases or agent handoffs.
-        const standby = !stopControl && isStandbyControl(text);
+        const controlLanguage = standbyLanguage(recognitionLanguage, this.session);
+        const standby = !stopControl && isStandbyControl(text, controlLanguage);
         const local = !stopControl && !standby && text.trim()
           ? this.io.localControl?.(text, { followup: !this.selection.wakeWord || wakeFollowup }) : null;
         if (local) {
@@ -629,7 +629,7 @@
           return;
         }
         if (text.trim() && (standby || this.selection.wakeWord || (this.io.wakeReply && WakeWindow.standalone(text)))) {
-          const accepted = this.wake.accept(text, wakeFollowup);
+          const accepted = this.wake.accept(text, wakeFollowup, controlLanguage);
           captureOutcome = accepted.standby ? 'local' : accepted.activated ? 'activation' : accepted.text ? 'recognized' : 'not_addressed';
           if (accepted.standby) {
             if (!this.selection.wakeWord) this.selection = { ...this.selection, wakeWord: true };

@@ -145,8 +145,18 @@ test('tentative captions respect standby, the current utterance, abort and hidde
   await offer('une conversation dans la pièce');
   await offer('Hey Nestor');
   await offer('Hey Nestor, stop');
+  conversation.captureFollowup = true;
+  conversation.session = { defaultLanguage: 'fr' };
+  conversation.selection.language = 'auto';
+  await offer('Daw-Nestor !');
+  await offer('DOG NESTOR.');
   assert.equal(status.textContent, '');
   assert.equal(caption.firstCaptionAt(), undefined);
+  conversation.selection.language = 'en';
+  await offer('Dog Nestor!');
+  assert.match(status.textContent, /Dog Nestor!/);
+  caption.reset();
+  conversation.captureFollowup = false;
   await offer('Hey Nestor, trouve un livre');
   assert.equal(caption.firstCaptionAt(), 100);
   now = 200;

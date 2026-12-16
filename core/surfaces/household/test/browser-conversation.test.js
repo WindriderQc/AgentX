@@ -465,6 +465,47 @@ for (const sleep of [...sleepPhrases, 'Dors, Nestor !', '« Bonne nuit, Nestor. 
   });
 }
 
+test('French sleep homophones stay local even when the decoder guesses English', async () => {
+  for (const [language, defaultLanguage, wakeWord, phrase] of [
+    ['fr', 'en', false, 'DAW-Nestor !'], ['auto', 'fr', true, 'DOG NESTOR.'],
+    ['fr-en', 'fr', false, 'DawNestor!'], ['fr', 'fr', true, 'Dog… Nestor']
+  ]) {
+    const events = [];
+    const h = harness({
+      createSession: async () => ({ sessionId: 'voice', defaultLanguage }),
+      transcribe: async () => ({ text: phrase, detectedLanguage: 'en' }),
+      localControl: () => events.push('screen'),
+      enteredStandby: () => events.push('standby')
+    });
+    try {
+      await h.conversation.start({ wakeWord, language });
+      h.conversation.wake.extend(); h.beginSpeech();
+      await h.say();
+      assert.deepEqual(events, ['standby'], phrase);
+      assert.equal(h.conversation.selection.wakeWord, true);
+      assert.equal(h.conversation.wake.active(), false);
+      assert.deepEqual(h.messages, []);
+    } finally { h.conversation.stop(); }
+  }
+});
+
+test('English content and longer speech with a French sleep homophone remain requests', async () => {
+  for (const [language, defaultLanguage, phrase] of [
+    ['en', 'fr', 'Dog Nestor'], ['auto', 'en', 'Daw Nestor'], ['auto', undefined, 'Dog Nestor'],
+    ['fr', 'fr', 'Mon dog, Nestor.'], ['fr', 'fr', 'Dog Nestor, merci.'], ['fr', 'fr', 'Nestor, dog !'],
+    ['fr', 'fr', 'Daw Nester'], ['fr', 'fr', 'DawNestor demain'], ['fr', 'fr', 'Dog'], ['fr', 'fr', 'Do it all.']
+  ]) {
+    const h = harness({ createSession: async () => ({ sessionId: 'voice', defaultLanguage }), transcribe: async () => phrase });
+    try {
+      await h.conversation.start({ wakeWord: true, language });
+      h.conversation.wake.extend(); h.beginSpeech();
+      await h.say();
+      assert.equal(h.messages[0]?.text, phrase);
+      assert.equal(h.conversation.wake.active(), true);
+    } finally { h.conversation.stop(); }
+  }
+});
+
 test('standby takes precedence over screen and handoff aliases even with an open mic', async () => {
   for (const phrase of sleepPhrases) {
     const selection = Object.freeze({ wakeWord: false, language: 'fr' });
