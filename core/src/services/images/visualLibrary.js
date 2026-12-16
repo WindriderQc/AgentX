@@ -1,20 +1,12 @@
 'use strict';
 
-const { createHash, randomUUID } = require('node:crypto');
+const { randomUUID } = require('node:crypto');
 const Revision = require('../../../models/ImageVisualRevision');
 const { sniff } = require('../imageArchive');
 
-const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
+const { MAX_BYTES, MAX_PIXELS, MAX_EDGE, hash, error, invalid, missing, conflict, keys, uuid, label, integer } = require('./visualValidation');
 const CATEGORIES = ['logo', 'photo', 'character', 'background', 'other'];
-const MAX_BYTES = 8 * 1024 * 1024;
-const MAX_PIXELS = 16_000_000;
-const MAX_EDGE = 8192;
-const hash = value => createHash('sha256').update(value).digest('hex');
 const fold = value => value.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
-const error = (statusCode, code, message) => Object.assign(new Error(message), { statusCode, code });
-const invalid = message => error(400, 'VISUAL_INVALID', message);
-const missing = () => error(404, 'VISUAL_NOT_FOUND', 'This visual or version is unavailable.');
-const conflict = () => error(409, 'VISUAL_CONFLICT', 'The visual has changed. Refresh the library and check this version.');
 function duplicate(current, sha256) {
   const message = current.sha256 === sha256 ? 'This original is already in the library.'
     : 'This original is already stored in an earlier revision.';
@@ -22,25 +14,6 @@ function duplicate(current, sha256) {
 }
 let indexes;
 const ready = () => indexes ||= Revision.createIndexes().catch(err => { indexes = null; throw err; });
-
-function keys(value, allowed) {
-  if (!value || typeof value !== 'object' || Array.isArray(value) ||
-      Object.keys(value).some(k => !allowed.includes(k))) throw invalid('Unknown visual fields.');
-}
-
-function uuid(value) {
-  if (typeof value !== 'string' || !UUID.test(value)) throw invalid('A valid visual or request identifier is required.');
-  return value.toLowerCase();
-}
-
-function label(value, max, allowEmpty = false) {
-  const normalized = typeof value === 'string' && value.length <= max && !/[\p{Cc}\p{Cs}]/u.test(value)
-    ? value.trim().normalize('NFC') : null;
-  if (normalized === null || normalized.length > max || (!allowEmpty && !normalized)) {
-    throw invalid('Check the length and spelling of the visual name, aliases or search.');
-  }
-  return normalized;
-}
 
 function details({ name, aliases = [], category }) {
   if (!CATEGORIES.includes(category)) throw invalid('Choose a visual category.');
@@ -50,12 +23,6 @@ function details({ name, aliases = [], category }) {
 
 function fields({ visualId: id, version, name, aliases, category, archived, sha256, width, height, mime }) {
   return { id, version, name, aliases, category, archived, sha256, width, height, mime };
-}
-
-function integer(value, min, max) {
-  if (typeof value !== 'string' || !/^(?:0|[1-9]\d{0,15})$/.test(value) ||
-      Number(value) < min || Number(value) > max) throw invalid('Invalid page or version number.');
-  return Number(value);
 }
 
 async function list(query) {
