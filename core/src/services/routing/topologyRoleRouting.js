@@ -95,6 +95,18 @@ function routeKey(route) {
   return `${route?.group || ''}\u0000${route?.role || ''}`;
 }
 
+// An inactive group can mean either unloaded models or a configuration
+// that can never supply the requested role. The principal may use pooled
+// only in a mode that does not declare a conversation endpoint.
+function configuredModeAvailable(group, role) {
+  return group.modes.some(({ endpoints }) => {
+    if (!endpoints.every(endpoint => endpoint.registered !== false && endpoint.pins?.length)) return false;
+    const target = endpoints.find(endpoint => endpoint.role === role)
+      || (role === 'conversation' && endpoints.find(endpoint => endpoint.role === 'pooled'));
+    return Boolean(target?.pins?.[0]?.model && target.pins[0].contextSize > 0);
+  });
+}
+
 /**
  * A role resolver with a short cache of the topology description, shared by
  * concurrent callers. A changed declaration discards what is held.
@@ -157,8 +169,14 @@ function createRoleResolver({
     try { observed = await description(); } catch { return refused(route, groupId, 'topology_unavailable'); }
     if (observed?.valid === false) return refused(route, groupId, 'topology_invalid');
     const found = topology.resolveRole(observed, groupId, route.role);
-    if (!found.url) return refused(route, groupId, found.reason, found.mode);
-    const group = observed.groups.find(entry => entry.id === groupId);
+    const group = observed?.groups?.find(entry => entry.id === groupId);
+    if (!found.url) {
+      if (['none_active', 'transitional'].includes(found.reason) && group?.modes && !configuredModeAvailable(group, route.role)) {
+        return remember(route, { ok: false, role: route.role, group: groupId, mode: null,
+          reason: found.reason, configuredModeAvailable: false });
+      }
+      return refused(route, groupId, found.reason, found.mode);
+    }
     const mode = group.modes.find(entry => entry.id === found.mode);
     const endpoint = mode.endpoints.find(entry => entry.url === found.url);
     const pin = endpoint?.pins?.[0];

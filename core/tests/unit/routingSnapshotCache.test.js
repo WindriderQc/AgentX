@@ -349,6 +349,27 @@ describe('routing snapshot cache', () => {
     expect(counts.routerConfig).toBe(2);
   });
 
+  test('a transition poll joins a stale refresh without changing the cache policy for other readers', async () => {
+    const next = deferred();
+    let now = 0;
+    const build = jest.fn().mockResolvedValueOnce('old').mockReturnValueOnce(next.promise);
+    const cache = createRoutingSnapshotCache({ build, ttlMs: () => 5000, staleMs: () => 300_000, now: () => now });
+    const options = { principalOnly: true, includeCatalog: false };
+    expect(await cache.get(options)).toBe('old');
+    now = 5000;
+    expect(await cache.get(options)).toBe('old');
+    const current = cache.get({ ...options, maxAgeMs: 5000 });
+    const leaving = new AbortController();
+    const cancelled = cache.get({ ...options, maxAgeMs: 5000, signal: leaving.signal });
+    leaving.abort(new Error('disconnected'));
+    await expect(cancelled).rejects.toThrow('disconnected');
+    expect(await cache.get(options)).toBe('old');
+    expect(build).toHaveBeenCalledTimes(2);
+    next.resolve('current');
+    expect(await current).toBe('current');
+    expect(await cache.get(options)).toBe('current');
+  });
+
   test('disabled sharing still refreshes an in-flight read invalidated by a host write', async () => {
     const first = deferred();
     const build = jest.fn().mockReturnValueOnce(first.promise).mockResolvedValue({ runtime: 'current' });
