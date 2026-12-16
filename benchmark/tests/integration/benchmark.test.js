@@ -2637,9 +2637,10 @@ describe('Benchmark System - Integration Tests', () => {
             const completion = { ...selection, token: plan.token };
             await post({ completion, prompt_ids: rest }).expect(400);
             await post({ host, models: [model], levels: quick.levels, prompt_ids: rest }).expect(400);
-            const launched = await post({ completion });
+            const launched = await post({ completion }).set('X-Service-Caller', 'session-ranking');
             expect([launched.status, launched.body.error]).toEqual([200, undefined]);
             const batch = await BenchmarkBatch.findById(launched.body.data.batch_id).lean();
+            expect(batch.control_caller).toBe('session-ranking');
             expect(batch.models).toEqual([model]);
             expect(batch.catalog_completion.roster).toEqual([[host, [model, 'test-second']]]);
             expect(batch.execution_config).toMatchObject({ temperature: 0.13, seed: 73, repeats: 1, early_stop_enabled: false });

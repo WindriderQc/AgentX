@@ -35,6 +35,7 @@ const { freezeJudgeConfig } = require('./judgeExecutionContract');
 
 async function startBatch({
     completion = null,
+    controlCaller = null,
     coverage_request_id,
     coverageBatchId,
     host,
@@ -176,6 +177,7 @@ async function startBatch({
     const batch = new BenchmarkBatch({
         ...(coverage_request_id && { coverage_request_id }),
         _id: plannedBatchId,
+        control_caller: controlCaller,
         host: defaultHost,
         models: displayModels,
         targets: normalizedTargets,

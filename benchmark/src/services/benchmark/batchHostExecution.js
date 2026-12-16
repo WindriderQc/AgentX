@@ -131,7 +131,7 @@ function createHostBatchRunner(context, executePrompt) {
                     if (completedPairs.has(pairKey)) continue;
 
                     if (await shouldStopBatch(model)) {
-                        logger.info('Batch execution stopped by user', { batchId });
+                        logger.info('Batch execution stopped on request', { batchId });
                         handleGracefulStop();
                         return { stopped: true, cancelled: false };
                     }

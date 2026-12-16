@@ -756,7 +756,14 @@ function _finishLive(batch) {
     const detail = outcome.querySelector('#batch-outcome-detail');
     const labels = { completed: 'Comparison complete', failed: 'Comparison failed', stopped: 'Comparison stopped', interrupted: 'Comparison interrupted' };
     if (title) title.textContent = labels[batch.status];
-    if (detail) detail.textContent = batch.failure_reason
+    if (detail && batch.status === 'stopped') {
+        const request = batch.stop_request;
+        const origin = request?.caller ? `Declared caller: ${request.caller}` : 'Caller unknown';
+        const reason = request?.reason ? ` (${request.reason.replaceAll('_', ' ')})` : '';
+        const pending = Math.max(0, (batch.judge_total || 0) - (batch.judge_completed || 0));
+        detail.textContent = `${origin}${reason}. This stop applies to this batch only.`
+            + (pending ? ` Awaiting grading: ${pending}.` : '');
+    } else if (detail) detail.textContent = batch.failure_reason
         || (batch.status === 'completed'
             ? 'Results and diagnostics remain below. Start a new comparison when you are ready.'
             : 'Review the diagnostics below. Return to configuration to adjust settings or resume remaining work.');
@@ -1075,12 +1082,17 @@ async function _handleStop() {
 
     const requestedBatchId = _batchId;
     const requestedLiveSession = _liveSession;
+    const caller = _lastBatch?.control_caller;
+    const otherCaller = caller && caller !== 'benchmark-ui' ? caller : undefined;
+    if (otherCaller && !window.confirm(`Stop this batch started by ${otherCaller}? This interrupts its active work.`)) {
+        return false;
+    }
     _stopRequestInFlight = true;
     _setStopControl('pending', 'Waiting for stop acknowledgement\u2026');
     _clearErrorBanner();
 
     try {
-        const response = await stopBatch(requestedBatchId);
+        const response = await stopBatch(requestedBatchId, otherCaller);
         const acknowledgedStatus = response?.data?.status;
         if (response?.status !== 'success' || !TERMINAL_STATUSES.has(acknowledgedStatus)) {
             throw new Error('The service did not acknowledge a terminal batch state');

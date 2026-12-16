@@ -164,15 +164,6 @@ async function getAuthoritativeJudgeCounters(batchId) {
  * @returns {Promise<Object>}
  */
 async function getJudgingStatus(batchId) {
-    const job = activeJudgingJobs.get(batchId);
-    if (job) {
-        return {
-            active: true,
-            stopped: job.stopped,
-            ...job.queue.getStatus()
-        };
-    }
-
     const batch = await BenchmarkBatch.findById(batchId)
         .select('status judge_status judge_total judge_completed judge_failed')
         .lean();
@@ -183,11 +174,11 @@ async function getJudgingStatus(batchId) {
 
     // While execution or judging is actively running, $inc operations are in flight.
     // Self-healing $set would race with those and roll back progress.
-    const isActive = batch.status === 'running' || batch.judge_status === 'running';
-
-    if (isActive) {
+    const job = activeJudgingJobs.get(batchId);
+    if (job || batch.status === 'running' || batch.judge_status === 'running') {
         return {
-            active: false,
+            ...(job && { ...job.queue.getStatus(), stopped: job.stopped }),
+            active: Boolean(job),
             judge_status: batch.judge_status || 'none',
             judge_total: batch.judge_total,
             judge_completed: batch.judge_completed,

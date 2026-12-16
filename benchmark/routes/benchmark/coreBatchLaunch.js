@@ -38,6 +38,7 @@ const {
     buildActiveBatchConflict,
     buildActiveProfilingConflict
 } = require('./coreShared');
+const { batchCaller } = require('../../src/services/benchmark/batchControlIdentity');
 const { checkJudgeLimits } = require('../../src/services/benchmark/judgeLaunchLimits');
 const { validateExecutionPolicy } = require('../../src/services/benchmark/executionPolicy');
 const { batchBoundary } = require('../../src/services/measurementCoverage/coverageNativeLaunch');
@@ -394,6 +395,7 @@ router.post('/batch', batchBoundary(async (req, res) => {
         if (req.body.requestId) await res.locals.assertCoverageDispatch();
         res.locals.coverageMayHaveStarted = true;
         const data = await benchmarkService.startBatch({
+            controlCaller: batchCaller(req),
             ...(completion && { completion }),
             coverage_request_id: req.body.requestId,
             coverageBatchId: res.locals.coverageBatchId,

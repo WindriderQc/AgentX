@@ -167,6 +167,29 @@ invoke live inference, load/unload models, render images, run a Profiler or
 benchmark campaign, or occupy shared compute for minutes go through the queue.
 Preflight/preparation that invokes a model is itself heavy work.
 
+## Stopping one Benchmark batch
+
+Use the same session-specific `X-Service-Caller` label for batch creation,
+resume and stop. Benchmark also accepts `X-AgentX-Caller` as a fallback.
+These are self-declared labels on the private API. They cannot establish
+who was at the keyboard. Missing labels on older batches remain unknown.
+
+A competing job waits for the native release. A priority label or an available
+Stop button does not grant permission to interrupt another session. For an
+authorized interruption, check the batch ID and `control_caller` first.
+`POST /api/benchmark/batch/:id/stop` returns 409 on a different caller.
+Only after confirming the intended interruption, supply the exact current
+label as `confirm_caller` with a short reason code such as `maintenance`
+and declare your own caller. Never automatically acknowledge a conflict.
+Read the winning `stop_request` on the batch and the `stop_requested`
+timeline event. A repeated request preserves that record.
+
+The stop applies to this batch only. Wait for native teardown and the Core
+receipt before starting more work. If ranking completion reports pending
+answers, review the affected batch in the leaderboard and confirm grading
+only. Queue live work from coding sessions as usual. Refresh the ranking
+after grading before selecting more questions.
+
 ## State, recovery and history
 
 The shared [work lifecycle](WORK_LIFECYCLE.md) defines task/issue routing and
