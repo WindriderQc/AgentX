@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
-from ranking_plan import API, PINS, inspect, pins_of, require, rows_for
+from ranking_plan import API, PINS, active_seconds, inspect, pins_of, require, rows_for
 from ranking_queue import Queue
 
 
@@ -159,7 +159,8 @@ class Operator:
             if rec.get('violation'):
                 raise ValueError('shared judge or strict scoring violation: ' + self.tag)
             if rec.get('progress'):
-                history.append(dict(rec['progress'], finished=final['finishedAt'], job=final['id']))
+                history.append(dict(rec['progress'], finished=final['finishedAt'], job=final['id'],
+                                    batch=rec.get('batch'), tag=self.tag))
         require(len(pending) <= 1, 'multiple unresolved requests')
         history.sort(key=lambda r: datetime.fromisoformat(r['finished']))
         return history, pending
@@ -233,6 +234,7 @@ class Operator:
         progress = dict(target=line['id'], judgeKey=line['judge']['key'], cohort=co, count=line['count'],
                         covered=covered, graded=counts.get('graded'), budgetOnly=counts.get('budgetOnly'),
                         strict=line['strict'], methods=methods, prompts=batch['prompt_ids'], hold=hold,
+                        activeSeconds=active_seconds(events, batch_id, line['count']),
                         seconds=round((now() - datetime.fromisoformat(job['dispatchedAt'])).total_seconds()))
         self.receipt(job, status, after, batch=batch_id, nativeState=batch['status'], stop=batch.get('stop_request'),
                      acquired=acquired, shared=sharing, release=releases, progress=progress, violation=violation)
@@ -372,6 +374,26 @@ class Operator:
         write(self.path('launch'), result)
         self.collect(job, line, result['batch_id'])
 
+    def recover_timing(self, item, preview):
+        # Reading old timing is optional and can never block receipt
+        # reconciliation or amend the release evidence.
+        if (item['hold'] or 'activeSeconds' in item or item['seconds'] <= 55
+                or item['count'] != 1 or not item['batch']):
+            return
+        path = self.log / (item['tag'] + '-timing.json')
+        if path.exists():
+            saved = read(path)
+            if saved['batch'] == item['batch']:
+                item['activeSeconds'] = saved['active']
+            return
+        try:
+            events = self.api(API + 'batch/' + item['batch'] + '/timeline')['timeline']
+        except (OSError, ValueError, KeyError):
+            return
+        item['activeSeconds'] = active_seconds(events, item['batch'], 1)
+        if not preview:
+            write(path, dict(batch=item['batch'], active=item['activeSeconds']))
+
     def tick(self, preview=False):
         history, pending = self.ledger()
         if pending:
@@ -389,6 +411,8 @@ class Operator:
             status = read(self.root / 'status.json')
             if status['state'] == 'waiting' and status.get('nextRead', '') > iso():
                 return
+        for item in history:
+            self.recover_timing(item, preview)
         lines = inspect(self.config, self.api, history)
         jobs = self.queue.jobs()
         selected = None
