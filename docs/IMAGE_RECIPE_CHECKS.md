@@ -74,6 +74,12 @@ contents. Input images are placeholders.
 
 ## Experimental graph
 
+The installation check covers the FLUX.2 Klein and Qwen recipes. A
+`flux3-distilled` result here checks the experimental TextGenerateV2 graph.
+It does not verify an installed [creation profile](LOCAL_IMAGES.md#optional-creation-profile).
+The production creation builder v3 uses TextGenerate and its own pinned
+instruction. Check that worker's catalogue and the saved execution separately.
+
 The offline `flux3-distilled` adapter takes 16 steps, a distinct `captioner`
 part under `text_encoders`, and no loader override or sampling setting.
 Provide the pinned public Comfy template files as `creation.json` and
@@ -97,7 +103,7 @@ The check targets stock ComfyUI. It rejects versions predating
 [TextGenerateV2 in 0.44](https://github.com/Comfy-Org/ComfyUI/blob/v0.44.0/comfy_extras/nodes_textgen.py)
 and checks the actual schema, including the optional controls the graph
 supplies. A pass cannot qualify a precision, guarantee memory fit, establish
-output quality or enable dispatch. The candidate stays outside Core's profile
-parser and live builder. Follow the [heavy-work queue](HEAVY_WORK_QUEUE.md)
+output quality or enable dispatch. The experimental edit graph stays
+outside Core’s live builder. Follow the [heavy-work queue](HEAVY_WORK_QUEUE.md)
 for any model invocation and the [live qualification checks](LOCAL_IMAGES.md#qualification)
 before changing placement.
