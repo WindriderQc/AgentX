@@ -7,7 +7,7 @@ const { createPhotoFolderVisibility } = require('./photoFolderVisibility');
 const { createPhotoMediaPreview, validRelative, MAX_BYTES } = require('./photoMediaPreview');
 const { readMediaPage } = require('./photoMediaBrowse');
 const { resultId } = require('./photoMediaResults');
-const { validate, scope, keyFor, resolveMediaTarget, assertWindow, checkVision, refuse } = require('./photoMediaAdmission');
+const { validate, scope, keyFor, resolveMediaTarget, assertWindow, checkVision, checkReadiness, refuse } = require('./photoMediaAdmission');
 const { hosts, digest } = require('../heavyWorkQueueContract');
 const { TrustedRuntimeServiceError } = require('../routing/trustedRuntimeError');
 const engine = require('./photoAnalysis');
@@ -88,6 +88,12 @@ function createMediaAnalysis(deps = {}) {
     // Recheck the route and reservation after reading the mounted original.
     const fresh = config();
     await assertWindow(input, fresh, await resolve(fresh), deps);
+    if (target.readinessPath) {
+      await checkReadiness(target);
+      // A short probe can still cross the admission deadline or a route change.
+      const checked = config();
+      await assertWindow(input, checked, await resolve(checked), deps);
+    }
     if (await cards.exists({ _id:sha256, libraryId })) throw refuse('The USB owner now holds this content');
     const _id = resultId(libraryId, sha256), analysisId = randomUUID();
     const proof = { _id, analysisId, state:'running' };

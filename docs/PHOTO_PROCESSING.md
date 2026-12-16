@@ -91,6 +91,28 @@ USB admission control, owner review and frame decisions untouched.
    those images. A fresh page can select other eligible content. Complete
    the original operator receipt only after proving native release.
 
+The private `processing.json` can also set `mediaAnalysisReadinessPath` to
+`/agentx/media/ready` or another same-origin path. Use up to 128 ASCII
+characters, slash-separated segments starting with a letter or digit and
+containing only letters, digits, hyphens and underscores. With this option
+the Media operator checks readiness for **each** image after verifying the
+original and before claiming it. The GET sends no photo data, follows no
+redirects and has a two-second deadline. Only HTTP 200 with
+`Content-Type: application/json` (optional UTF-8 charset) and the following
+two fields in at most 1,024 bytes opens an attempt.
+
+```json
+{"contract":"agentx.media-analysis-readiness/v1","ready":true}
+```
+
+Serve a fresh result from the same gate that controls generation. A closed
+gate can return HTTP 503. A refusal, timeout or malformed probe leaves that
+image untouched and stops the batch. Check `status` and resume explicitly
+within the original active reservation. Changing this option requires a new
+plan. Omitting it preserves the previous behavior. This check cannot reserve
+the gate. If it closes after the probe, an ambiguous inference result remains
+held under its original identity. Readiness never clears existing attempts.
+
 The Media browser shows the saved description under **Description proposée**.
 A completed USB description takes precedence. Hidden sources and obsolete
 fingerprints do not contribute to coverage. Media-only proposals remain
