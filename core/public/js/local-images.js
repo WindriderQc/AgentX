@@ -28,7 +28,15 @@
     onChange: () => { ++draftEpoch; draftExpert = null; queueMicrotask(controls); },
     onAdvice: () => expert?.planTexts()
   });
-  const textEditor = globalThis.ImageTextEditor?.init({ getContext: () => ({ operation, details: shownDetails, locked: locked() }) });
+  const projectContext = () => ({ operation, details: shownDetails, locked: locked() });
+  const textEditor = globalThis.ImageTextEditor?.init({ getContext: projectContext });
+  const visuals = globalThis.ImageVisualLibrary?.init({ editor: textEditor, getContext: projectContext });
+  if (visuals) {
+    document.querySelectorAll('a[href="#image-visual-library"]').forEach(link => {
+      link.addEventListener('click', event => { event.preventDefault(); visuals.open(); });
+    });
+    if (location.hash === '#image-visual-library') visuals.open();
+  }
   const imageCompare = globalThis.ImageCompare?.init({ getContext: () => ({ operation, details: shownDetails, locked: locked() }) });
   const protectedComposition = globalThis.ImageProtectedComposition?.init({ getContext: () => ({ operation, details: shownDetails, locked: locked() }) });
   let followDefaults = false, viewingQueuedRecipe = false;
@@ -178,6 +186,7 @@
     starters?.refresh();
     expert?.refresh();
     textEditor?.refresh();
+    visuals?.refresh();
     imageCompare?.refresh();
     protectedComposition?.refresh();
     constraints?.refresh();
@@ -260,6 +269,7 @@
   }
   function renderResultFacts() {
     textEditor?.refresh();
+    visuals?.refresh();
     imageCompare?.refresh();
     protectedComposition?.refresh();
     if (!operation) return;
