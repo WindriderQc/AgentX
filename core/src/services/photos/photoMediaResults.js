@@ -11,7 +11,10 @@ async function mediaResults(libraryId, ids, { proofOnly = false, maxTimeMS = 400
   if (proofOnly) {
     query.state = 'completed';
     query['analysis.proposal.description'] = { $type:'string', $ne:'' };
-  } else fields['analysis.proposal.description'] = 1;
+  } else {
+    fields['analysis.proposal.description'] = 1;
+    fields.analysisId = 1;
+  }
   const rows = await results.find(query, fields).maxTimeMS(maxTimeMS).lean();
   return new Map(rows.filter(row => row._id === resultId(libraryId, row.sha256)).map(row => [row.sha256, row]));
 }

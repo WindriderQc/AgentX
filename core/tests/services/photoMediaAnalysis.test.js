@@ -208,3 +208,48 @@ test('abrupt stop after claim retains the original dispatch identity across a re
   await expect(again(input)).rejects.toMatchObject({code:'PHOTO_MEDIA_REFUSED'});
   expect(deps.inference.execute).not.toHaveBeenCalled();
 });
+
+function refusal(code, changes = {}) {
+  const { TrustedRuntimeServiceError } = require('../../src/services/routing/trustedRuntimeError');
+  const cause = Object.assign(new Error('local refusal'), {
+    code, statusCode:503, retry:{attempts:1}, failure:{safeToRetry:true}, ...changes,
+  });
+  return new TrustedRuntimeServiceError('refused', {code,statusCode:503,cause});
+}
+
+test.each(['INFERENCE_CONTEXT_POLICY_UNAVAILABLE','RUNTIME_INFERENCE_ADMISSION_DENIED'])(
+  'a certified %s refusal requires explicit admission again and preserves the refusal identity',async code => {
+    const request = await dispatch(1);
+    deps.inference.execute.mockRejectedValueOnce(refusal(code));
+    await expect(execute(request)).rejects.toThrow('before dispatch');
+    const observation = await execute({op:'status',plan:request.plan});
+    expect(observation.items[0]).toMatchObject({state:'refused',refusal:code});
+    const previous = observation.items[0].analysisId;
+    expect((await execute({op:'plan'})).plan.items).toEqual(request.plan.items);
+    job.state = 'cancelled';
+    await expect(execute(request)).rejects.toThrow();
+    expect(deps.inference.execute).toHaveBeenCalledTimes(1);
+    job.state = 'dispatching';
+    const attempts = await Promise.allSettled([execute(request),createMediaAnalysis(deps)(request)]);
+    expect(attempts.some(result => result.status === 'fulfilled')).toBe(true);
+    const record = await Results.findOne({sha256:request.plan.items[0]}).lean();
+    expect(record.state).toBe('completed');
+    expect(record.analysisId).not.toBe(previous);
+    expect(record.refusals).toMatchObject([{code,analysisId:previous,dispatchId:request.dispatchId}]);
+    expect(deps.inference.execute).toHaveBeenCalledTimes(2);
+  });
+
+test.each(['copied','lost','dispatched','quarantine','retry','timeout','unsafe'])(
+  'ambiguous %s failure stays held even with a retry hint',async kind => {
+    const code = 'RUNTIME_INFERENCE_ADMISSION_DENIED';
+    const changes = { lost:{inferenceAdmissionLost:true}, dispatched:{inferenceWaits:{}},
+      quarantine:{inferenceQuarantineError:Error()}, retry:{retry:{attempts:2}}, unsafe:{failure:{safeToRetry:false}} };
+    const error = kind === 'copied' ? Object.assign(Error(),{code,statusCode:503,failure:{safeToRetry:true}})
+      : refusal(kind === 'timeout' ? 'INFERENCE_TIMEOUT' : code,changes[kind]);
+    const input = await dispatch(1);
+    deps.inference.execute.mockRejectedValueOnce(error);
+    await expect(execute(input)).rejects.toThrow();
+    await expect(execute(input)).rejects.toThrow();
+    expect((await execute({op:'status',plan:input.plan})).items[0].state).toBe('uncertain');
+    expect(deps.inference.execute).toHaveBeenCalledTimes(1);
+  });

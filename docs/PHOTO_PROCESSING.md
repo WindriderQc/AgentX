@@ -82,7 +82,10 @@ USB admission control, owner review and frame decisions untouched.
    same `plan`. Each library and SHA-256 has one durable Mongo record in
    `photo_media_analyses`. A completed image is reused, including when a
    later page contains a copy. After confirming the original process has
-   stopped, the same active dispatch can continue pending images. A running
+   stopped, the same active dispatch can continue pending images. A
+   `refused` receipt means Core confirmed that nothing reached the model.
+   Correct the cause, verify the reservation, then explicitly invoke `run`
+   again. Prior refusal receipts and attempt IDs are retained. A running
    or uncertain record requires checking its original attempt. An invalid
    model response also stays held. No timeout, new plan or restart repeats
    those images. A fresh page can select other eligible content. Complete
