@@ -49,14 +49,14 @@ function response() {
   return res;
 }
 
-function bridge(current, deps) {
+function bridge(current, deps, wait) {
   const calls = [];
   const services = {
     routing: { getEffectiveSnapshot: async () => current, hasFallbackLadder: () => true,
       planFallback: jest.fn(async () => { throw new Error('Role aliases must not plan a fallback'); }) },
     inference: { execute: (request, options) => {
       calls.push({ request, options });
-      return executeRoutedInference(deps, request, options);
+      return executeRoutedInference(deps, request, wait ? { ...options, retry: { ...options.retry, wait } } : options);
     } }
   };
   const routes = new Map();
@@ -80,6 +80,94 @@ function bridge(current, deps) {
     }
   };
 }
+
+test('only an opted-in principal automation waits, without any fallback or synthetic reply', async () => {
+  const deps = dependencies();
+  deps.assertHostAvailableForConsumer.mockRejectedValue(Object.assign(new Error('manual hold'), {
+    code: 'BENCHMARK_CLAIM_ACTIVE', claimSource: 'manual', statusCode: 503
+  }));
+  const wait = jest.fn();
+  const b = bridge(snapshot(), deps, wait);
+  const optIn = { 'x-agentx-workload-yield': 'wait' };
+  const response = await b.run('OpenClaw generate', {}, optIn);
+  expect(b.calls[0].options.retry).toEqual({ waitForWorkload: true, interactiveWaitMs: 45000 });
+  expect(response.statusCode).toBe(409);
+  expect(response.jsonBody.code).toBe('BENCHMARK_CLAIM_ACTIVE');
+  for (const extra of [{ 'x-agentx-report': 'bound' }, { 'x-agentx-pipeline': 'bound' },
+    { 'x-agentx-benchmark-cell': 'bound' }, { 'x-agentx-workload-yield': 'other' }]) {
+    await b.run('OpenClaw chat', {}, { ...optIn, ...extra });
+    expect(b.calls.at(-1).options.retry).toBeUndefined();
+  }
+  await b.run('OpenClaw chat', { model: 'lane-pin' }, optIn);
+  expect(b.calls.at(-1).request.model).toBe('lane-pin');
+  expect(b.calls.at(-1).options.retry).toBeUndefined();
+  expect(wait).not.toHaveBeenCalled();
+  expect(deps.fetch).not.toHaveBeenCalled();
+  expect(b.services.routing.planFallback).not.toHaveBeenCalled();
+});
+
+test('scheduled OpenClaw requests wait for a separate judge host and its owner resumes with the same admission', async () => {
+  const coordination = require('../../src/services/runtimeCoordinationService');
+  const Runtime = require('../../models/RuntimeCoordination');
+  const priority = require('../../src/services/interactivePriorityService');
+  const prefs = require('../../src/services/hostPreferenceService');
+  const headers = { 'x-agentx-workload-yield': 'wait' };
+  const principal = 'benchmark-service';
+  const batchId = 'synthetic-cpu-batch';
+  await Runtime.deleteMany({});
+  await Runtime.create({ _id: 'runtime', workloads: [], inferences: [] });
+  const admission = await coordination.acquireWorkload({ principal, requestId: batchId, workloadId: batchId,
+    kind: 'benchmark', hosts: ['http://generator.test:11434', HOST], ttl: 120_000 });
+  expect(admission.acquired).toBe(true);
+  const proof = { principal, admissionId: admission.admissionId, generation: admission.generation };
+  const claim = { batchId, source: 'benchmark', admissionId: proof.admissionId, admissionGeneration: proof.generation,
+    admissionPrincipal: principal, claimGeneration: 'fixture-claim' };
+  const pref = jest.spyOn(prefs, 'getByHost').mockResolvedValue({ benchmarkClaim: claim });
+  const deps = dependencies();
+  deps.beginInferenceAdmission = jest.fn(require('../../src/services/inferenceAdmissionService').beginInferenceAdmission);
+  deps.assertHostAvailableForConsumer = jest.fn(require('../../src/services/benchmarkClaimGuard').assertHostAvailableForConsumer);
+  const wait = jest.fn(async () => {
+    expect(deps.fetch).not.toHaveBeenCalled();
+    expect(await priority.yieldPoint({ ...proof, inFlight: 1 })).toMatchObject({ yield: true, yielded: false });
+    expect(await priority.yieldPoint({ ...proof, inFlight: 0 })).toMatchObject({ yield: true, yielded: true });
+  });
+  const b = bridge(snapshot(), deps, wait);
+  try {
+    const start = Date.now();
+    jest.useFakeTimers({ now: start, doNotFake: ['hrtime', 'nextTick', 'performance', 'queueMicrotask',
+      'setImmediate', 'clearImmediate', 'setInterval', 'clearInterval', 'setTimeout', 'clearTimeout'] });
+    const plain = await b.run('OpenClaw chat');
+    expect(plain.statusCode).toBe(409);
+    expect(plain.jsonBody.code).toBe('BENCHMARK_CLAIM_ACTIVE');
+    expect(wait).not.toHaveBeenCalled();
+    const first = await b.run('OpenClaw chat', {}, headers);
+    expect(first.statusCode).toBe(200);
+    expect(first.jsonBody.message.content).toBe('ok');
+    expect(wait).toHaveBeenCalledTimes(1);
+    expect(deps.fetch).toHaveBeenCalledTimes(1);
+    expect(priority.householdTurnActive()).toBe(false);
+    jest.setSystemTime(start + 15_000);
+    expect(await priority.yieldPoint(proof)).toMatchObject({ yield: true, yielded: true });
+    const followUp = await b.run('OpenClaw chat', { messages: [{ role: 'tool', content: 'Synthetic result' }] }, headers);
+    expect(followUp.statusCode).toBe(200);
+    expect(wait).toHaveBeenCalledTimes(1);
+    expect(deps.beginInferenceAdmission).toHaveBeenCalledTimes(2);
+    expect(deps.fetch).toHaveBeenCalledTimes(2);
+    expect(b.services.routing.planFallback).not.toHaveBeenCalled();
+    jest.setSystemTime(start + 25_000);
+    expect(await priority.yieldPoint(proof)).toMatchObject({ yield: true, yielded: true });
+    jest.setSystemTime(start + 36_000);
+    expect(await priority.yieldPoint(proof)).toMatchObject({ yield: false, yielded: false });
+    expect(await priority.claimYielded(claim)).toBe(false);
+    const resumed = await coordination.acquireInference({ principal, host: HOST, model: 'judge', requestId: 'next-judge',
+      workloadAdmissionId: proof.admissionId, workloadGeneration: proof.generation });
+    expect(resumed.acquired).toBe(true);
+  } finally {
+    jest.useRealTimers();
+    pref.mockRestore();
+    await Runtime.deleteMany({});
+  }
+});
 
 describe.each(['OpenAI', 'OpenClaw chat', 'OpenClaw generate'])('%s principal alias', transport => {
   it('dispatches an exact fit on the resolved host and records its role', async () => {

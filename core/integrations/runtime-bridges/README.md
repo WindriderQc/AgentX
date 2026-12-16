@@ -119,6 +119,25 @@ Hermes's provider fallback list is owned by Hermes. The runtime export
 unless `HERMES_AUTHORITY_MODEL` names another model, so a principal switch
 never leaves Hermes on the previous model.
 
+### Scheduled work on the principal model
+
+An OpenClaw provider dedicated to time-sensitive tasks such as mail triage
+can send `x-agentx-workload-yield: wait` on `/api/chat` and `/api/generate`
+with `agentx-primary`. Keep its fallback list empty and omit the conversation
+and busy-reply headers. Core checks the model, pin and reservation normally.
+Only a retryable workload reservation before dispatch requests a yield.
+The owner keeps its claims and pauses between requests once all its in-flight
+work has settled. This includes a judge reserved on a separate host.
+
+The wait budget is 45 seconds per inference. After a successful response the
+same Core process allows 20 seconds for another tool call on that host while
+the workload is yielding. A provider deadline or disconnect can end the wait
+sooner. A long prompt, an owner without a yield point or a manual claim can
+still return 409. The job gets no substitute answer. No tool, partial stream
+or uncertain generation is replayed. Embeddings, benchmark cells, coding and
+report providers and explicit model selections do not opt in through this
+header. The default provider behavior is unchanged.
+
 ### Ollama conversation providers
 
 OpenClaw chat and generate providers can use the same two

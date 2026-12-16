@@ -1718,6 +1718,12 @@ The ladder is chosen before dispatch. `DEGRADED_FALLBACK=true` is separate:
 one retry after a failed dispatch, normally of the same model on another host,
 for three interactive lanes.
 
+For scheduled OpenClaw tasks requiring the principal's actual answer, use a
+[dedicated provider with workload waiting](../core/integrations/runtime-bridges/README.md#scheduled-work-on-the-principal-model).
+The `x-agentx-workload-yield: wait` header allows a bounded wait for cooperative
+release before dispatch. A reservation that persists returns 409. Keep this
+provider separate from conversation providers that accept a busy message.
+
 OpenClaw's conversation provider asks for an exact model rather than a task.
 With `OPENCLAW_CONVERSATION_FALLBACK_TASK=nestor_answer_light` it borrows that
 task's ladder; unset, it keeps its busy reply. Only turns carrying

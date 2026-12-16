@@ -5,10 +5,10 @@
  *
  * Before each of its inference requests a workload passes Core's yield point
  * with its admission proof and the number of its own requests still in
- * flight. While a household turn waits for a host of the workload, Core
+ * flight. While a priority caller waits for a host of the workload, Core
  * answers `yield: true`: the request waits and asks again after
  * `retryAfterMs`. Once none of the workload's requests is in flight, Core
- * marks it yielded and serves the household turn; the next answer without
+ * marks it yielded and serves the caller; the next answer without
  * `yield` lets the request go.
  *
  * The passes of one workload are serialized, and a request counts as in
@@ -26,7 +26,7 @@ const DEFAULT_RETRY_MS = 2000;
 const states = new Map();
 
 function stateFor(workloadId) {
-    if (!states.has(workloadId)) states.set(workloadId, { inFlight: 0, gate: Promise.resolve(), waitedMs: 0 });
+    if (!states.has(workloadId)) states.set(workloadId, { inFlight: 0, gate: Promise.resolve(), waitedMs: 0, waitStarted: null });
     return states.get(workloadId);
 }
 
@@ -85,21 +85,19 @@ async function enterInference(workloadId, { signal = null } = {}) {
     try {
         await previous;
         let yielded = false;
-        let waitStarted = null;
         for (;;) {
             if (signal?.aborted) throw abortError(signal);
             const answer = await askYieldPoint(key, proof, state.inFlight);
             if (answer.yield !== true) break;
             if (answer.yielded === true) yielded = true;
-            if (waitStarted === null) {
-                waitStarted = Date.now();
-                logger.info('Benchmark workload waits for a household turn', { workloadId: key, inFlight: state.inFlight });
+            if (state.waitStarted === null) {
+                state.waitStarted = Date.now();
+                logger.info('Benchmark workload waits for a priority caller', { workloadId: key, inFlight: state.inFlight });
             }
             await sleep(Number(answer.retryAfterMs) > 0 ? Number(answer.retryAfterMs) : DEFAULT_RETRY_MS, signal);
         }
-        if (waitStarted !== null) {
-            state.waitedMs += Date.now() - waitStarted;
-            logger.info('Benchmark workload resumes after a household turn', { workloadId: key, yielded, waitedMs: Date.now() - waitStarted });
+        if (state.waitStarted !== null) {
+            logger.info('Benchmark workload resumes after yielding', { workloadId: key, yielded, waitedMs: Date.now() - state.waitStarted });
         }
         state.inFlight += 1;
         let released = false;
@@ -112,6 +110,12 @@ async function enterInference(workloadId, { signal = null } = {}) {
             }
         };
     } finally {
+        // The gate serializes waits. Close this interval exactly once, even
+        // when the owner cancels before the next yield-point response.
+        if (state.waitStarted !== null) {
+            state.waitedMs += Math.max(0, Date.now() - state.waitStarted);
+            state.waitStarted = null;
+        }
         open();
     }
 }
@@ -144,9 +148,11 @@ async function runPromptAfterYield(workloadId, { rewarm, signal = null }, runPro
     }
 }
 
-/** Time the workload spent waiting for household turns, for budgets that should not count it. */
+/** Include the open interval so a drain cannot time out before a long yield ends. */
 function yieldWaitMs(workloadId) {
-    return states.get(String(workloadId || ''))?.waitedMs || 0;
+    const state = states.get(String(workloadId || ''));
+    if (!state) return 0;
+    return state.waitedMs + (state.waitStarted === null ? 0 : Math.max(0, Date.now() - state.waitStarted));
 }
 
 /** Drop a finished workload's local state. */
