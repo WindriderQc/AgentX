@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 'use strict';
+// stdin accepts plan (one page), next (bounded selection), status or run.
+// Only run can open an analysis attempt. The caller owns the pass cursor.
 // Operator only. Keep the exact plan and the native queue receipt private.
 const mongoose = require('mongoose');
 // Keep stdout parseable even when the runtime reports missing optional services.

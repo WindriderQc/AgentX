@@ -12,6 +12,14 @@ const keyFor = plan => 'photo-media:' + digest(plan);
 const validPage = ({page, search}) => Number.isSafeInteger(page) && page >= 1 && page <= 10000
   && typeof search === 'string' && search.length <= 120 && !/[\x00-\x1f]/.test(search);
 function validate(input) {
+  if (input?.op === 'next') {
+    const { cursor = null, maxPages = 8, limit = 1, search = '' } = input;
+    if (!allowed(input, ['op','cursor','maxPages','limit','search']) || !validPage({page:1,search})
+      || ![1,2].includes(limit) || !Number.isSafeInteger(maxPages) || maxPages < 1 || maxPages > 24
+      || !(cursor === null || (typeof cursor === 'string' && /^[A-Za-z0-9_-]{1,200}$/.test(cursor))))
+      throw refuse('Choose a Media cursor, at most 24 pages and one or two images');
+    return;
+  }
   if (input?.op === 'plan') {
     const { page = 1, search = '', limit = 1 } = input;
     if (!allowed(input, ['op','page','search','limit']) || !validPage({page, search}) || ![1,2].includes(limit))
