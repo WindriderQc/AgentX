@@ -2659,6 +2659,62 @@ describe('Benchmark System - Integration Tests', () => {
             await post({ completion }).expect(409);
         });
 
+        it('binds each short run to its preview and skips settled answers on the next run', async () => {
+            const { selection, quick, result } = await quickRun(true);
+            const query = { ...selection, limit: 8 };
+            const plan = (await preview(query).expect(200)).body.data;
+            expect(plan).toMatchObject({ limit: 8, testCount: 8, covered: 64, missing: 101 });
+            const completion = { ...query, token: plan.token };
+            await post({ completion: { ...selection, token: plan.token } }).expect(409);
+            await post({ completion: { ...completion, limit: 16 } }).expect(409);
+            await post({ completion: { ...completion, limit: '8' } }).expect(400);
+            await post({ completion: { ...completion, limit: null } }).expect(400);
+            await post({ completion: { ...completion, prompt_ids: [] } }).expect(400);
+            for (const limit of ['0', '1.5', '101', '-2', 'all', '08', '', ['8', '8']]) {
+                await preview({ ...selection, limit }).expect(400);
+            }
+            const start = async c => {
+                const launched = await post({ completion: c }).expect(200);
+                const batch = await BenchmarkBatch.findById(launched.body.data.batch_id).lean();
+                expect(batch.quality_cohort_fingerprint).toBe(selection.cohort);
+                expect(batch.execution_config).toMatchObject({ repeats: 1, early_stop_enabled: false });
+                expect(batch.models).toEqual([model]);
+                expect(runPreflight.mock.calls.at(-1)[0].prompt_ids).toEqual(batch.prompt_ids);
+                return batch;
+            };
+            const first = await start(completion);
+            expect(first.total_tests).toBe(8);
+            expect(first.catalog_completion.limit).toBe(8);
+            expect(first.prompt_ids).toHaveLength(8);
+            expect(first.prompt_ids.some(id => quick.prompt_ids.includes(id))).toBe(false);
+            await BenchmarkBatch.updateOne({ _id: first._id }, {
+                $set: { status: 'completed', judge_status: 'completed' }, $unset: { active_slot: 1 }
+            });
+            const graded = first.prompt_ids.map(id => ({ ...result(id), batch_id: String(first._id) }));
+            await BenchmarkResult.insertMany(graded);
+            await post({ completion }).expect(409);
+            const next = (await preview(query).expect(200)).body.data;
+            expect(next).toMatchObject({ covered: 72, missing: 93, testCount: 8 });
+            const second = await start({ ...query, token: next.token });
+            expect(new Set([...first.prompt_ids, ...second.prompt_ids]).size).toBe(16);
+            expect(await BenchmarkBatch.countDocuments({ catalog_completion: { $ne: null } })).toBe(2);
+        }, 30_000);
+
+        it('prioritizes missing quick questions and caps the last run at the actual remainder', async () => {
+            const { selection, rest, result, quick } = await quickRun();
+            const missed = quick.prompt_ids.slice(0, 2);
+            await BenchmarkResult.deleteMany({ model, host, prompt_id: { $in: missed } });
+            await BenchmarkResult.insertMany(rest.slice(0, -1).map(result));
+            const plan = (await preview({ ...selection, limit: 8 }).expect(200)).body.data;
+            expect(plan).toMatchObject({ covered: 162, missing: 3, testCount: 3, limit: 8 });
+            await post({ completion: { ...selection, token: plan.token, limit: 4 } }).expect(409);
+            const launch = await post({ completion: { ...selection, token: plan.token, limit: 8 } }).expect(200);
+            const batch = await BenchmarkBatch.findById(launch.body.data.batch_id).lean();
+            expect(batch.prompt_ids.slice(0, 2).sort()).toEqual(missed.sort());
+            expect(batch.prompt_ids[2]).toEqual(rest.at(-1));
+            expect(batch.total_tests).toBe(3);
+        }, 30_000);
+
         it('excludes confirmed budget failures at preview, confirmation and admission', async () => {
             const { selection, rest, result, prompts } = await quickRun(true);
             const { EXECUTION_REVIEW_REASONS: reasons } = require('../../src/services/benchmark/executionReview');
@@ -2695,6 +2751,7 @@ describe('Benchmark System - Integration Tests', () => {
             await post({ completion: selection }).expect(400);
             const pending = await BenchmarkResult.create({ ...result(rest[0]), quality_score: null, scoring_method: 'pending' });
             await preview(selection).expect(409);
+            await preview({ ...selection, limit: 8 }).expect(409);
             await post({ completion: { ...selection, token } }).expect(409);
             await BenchmarkResult.updateOne({ _id: pending._id }, { $set: { scoring_method: 'decomposed', quality_score: 0 } });
             await post({ completion: { ...selection, token } }).expect(409);

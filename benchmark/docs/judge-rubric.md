@@ -422,21 +422,36 @@ obsolete prompts and pending grades provide no coverage. Coverage and
 grader qualification are independent. The peer comparison still reports
 the prompts in common with other models.
 
-Use **Complete** on a partial row to review the number of missing prompts
-before starting a live batch. A current local campaign with a reproducible
+To start with **Small batch (8 prompts)**, choose a single local model, a
+local judge and an explicit thinking policy. This runs one prompt per
+domain from Quick ranking, once each. Use this choice only for a fresh
+series. Selecting it again repeats the same eight prompts.
+
+Use **Resume** on a partial row to review one live batch. The dialog
+defaults to eight missing prompts. Choose one, four, eight, sixteen or
+explicitly select the entire remainder. Limited runs finish missing Quick
+ranking prompts first and rotate through domains. The limit bounds the
+number of candidate answers. Model loading, generation, judging and
+restoration times vary. No further batch starts automatically.
+
+A current local campaign with a reproducible
 roster, judge and execution settings is required. Benchmark rechecks all
 candidate contracts but executes only the selected model and host. It
-generates one answer per missing prompt. The ranking presets and completion
+generates one answer per selected prompt. The ranking presets and completion
 disable early stopping for low scores. A question awaiting grading blocks
 completion until the answer has been graded. After scoring, refresh the
 leaderboard to see cumulative coverage. Use **Full ranking** for a fresh run.
 
 The read-only `GET /api/benchmark/completion` preview takes `model`, `host`
-and `cohort`. To confirm, send only `completion` containing these fields and
-the returned `token` to `POST /api/benchmark/batch`. Benchmark derives the IDs
+and `cohort`, plus an optional integer `limit` from 1 through 100.
+`missing` counts the full remainder. `testCount` counts this batch alone.
+To confirm, send only `completion` containing these fields (including the
+same numeric limit if selected) and the returned `token` to
+`POST /api/benchmark/batch`. Benchmark derives the IDs
 from the current catalog and repeats the check after synchronization.
-A changed preview requires a new review. A 64-question sample of a
-165-question catalog yields one batch of 101 when all 64 have valid scores.
+A changed preview requires a new review. Omitting the limit retains the full
+remainder behavior. After 64 valid scores out of 165, the default dialog
+offers eight of 101. With all eight scored, the next preview has 93 remaining.
 The 100-ID limit still applies to caller-supplied lists. The original
 preflight, single active batch rule, workload admission and host claims
 also apply to completion.

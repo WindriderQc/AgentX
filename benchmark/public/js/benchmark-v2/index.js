@@ -188,13 +188,14 @@ function _setStopControl(state = 'ready', message = '') {
 
 function _getWorkflowState() {
     const host = $infrastructure ? getSelectedHost($infrastructure) : null;
-    const { modelCount, promptCount, testCount, repeatLabel } = readComparisonWorkload($batchConfig);
+    const { modelCount, promptCount, testCount, repeatLabel, selectionError } = readComparisonWorkload($batchConfig);
     const localModelCount = $batchConfig ? $batchConfig.querySelectorAll('.bv2-model-cb:checked:not([data-execution-kind="harness"])').length : 0;
     const cloudModelCount = modelCount - localModelCount;
     const judge = $batchConfig ? getSelectedJudge($batchConfig) : {};
 
     let blockedReason = '';
-    if (!host && localModelCount > 0) blockedReason = 'Select an execution host';
+    if (selectionError) blockedReason = selectionError;
+    else if (!host && localModelCount > 0) blockedReason = 'Select an execution host';
     else if (modelCount === 0) blockedReason = 'Select at least one profiled model';
     else if (!judge.model) blockedReason = 'Choose a judge model';
     else if (promptCount <= 0) blockedReason = 'Enable at least one test level';

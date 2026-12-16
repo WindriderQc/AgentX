@@ -35,12 +35,12 @@ test('the index and ranked rows use their own series, not peer coverage, attempt
     index.renderTestedModels(target, series);
     expect(target.innerHTML).toContain('64/165<span class="lb-sr"> prompts</span>');
     expect(target.innerHTML).not.toMatch(/19\/19|165\/165|248\/165|older/);
-    expect(target.innerHTML).toContain('Complete 101 missing');
+    expect(target.innerHTML).toContain('Resume · 101 missing');
     expect(target.innerHTML).toContain('&amp; more');
     await board.renderCombinedBoard(target, series.flatMap(item => item.groups), series);
     const [first, older] = target.innerHTML.split('data-series="older"');
     expect(first).toContain('64/165 prompts');
-    expect(first).toContain('Complete 101 missing');
+    expect(first).toContain('Resume · 101 missing');
     expect(first).toContain('compared on 19 of the 19 prompts');
     expect(first).not.toContain('19/19 prompts');
     expect(first).not.toMatch(/<button[^>]*cb-row-open[^>]*>[^]*?<button[^>]*data-completion[^>]*>[^]*?<\/button>\s*<\/button>/);
@@ -68,6 +68,9 @@ test.each([{ cohort: 'other' }, { total: 160 }, { token: '' }, { targets: [] }, 
         expect(() => progress.checkedPlan({ status: 'success', data: { ...preview.data, ...patch } }, source)).toThrow();
     });
 
+const capped = limit => ({ status: 'success', data: { ...preview.data, limit,
+    testCount: Math.min(limit, preview.data.missing), token: 'review-' + limit } });
+
 function page(apiFetch) {
     const element = () => ({
         events: {}, setAttribute() {}, focus() {}, contains: () => true,
@@ -80,7 +83,7 @@ function page(apiFetch) {
         createElement() {
             const dialog = element();
             const fields = {};
-            dialog.querySelector = key => fields[key] ||= element();
+            dialog.querySelector = key => fields[key] ||= key === '[data-limit]' ? { ...element(), value: '8' } : element();
             dialog.showModal = () => { dialog.open = true; };
             dialog.close = () => { dialog.open = false; dialog.events.close(); };
             dialog.remove = () => {};
@@ -100,22 +103,22 @@ function page(apiFetch) {
 }
 
 test('only explicit confirmation submits once, even across duplicated row buttons', async () => {
-    const apiFetch = jest.fn().mockResolvedValueOnce(preview).mockResolvedValueOnce(preview)
+    const apiFetch = jest.fn().mockResolvedValueOnce(capped(8)).mockResolvedValueOnce(capped(8))
         .mockResolvedValueOnce({ status: 'success', data: { batch_id: 'batch-1' } });
     const ui = page(apiFetch);
     await ui.open();
     const url = new URL(apiFetch.mock.calls[0][0], 'https://fixture.invalid');
     expect(url.pathname).toBe('/benchmark/api/benchmark/completion');
-    expect(Object.fromEntries(url.searchParams)).toEqual(source);
+    expect(Object.fromEntries(url.searchParams)).toEqual({ ...source, limit: '8' });
     expect(ui.field('[role="status"]').innerHTML).toContain('64/165');
-    expect(ui.field('[data-launch]').textContent).toBe('Run 101 tests');
+    expect(ui.field('[data-launch]').textContent).toBe('Run 8 tests');
     ui.field('[data-dismiss]').events.click();
     expect(apiFetch).toHaveBeenCalledTimes(1);
     await ui.open();
     await Promise.all([ui.launch(), ui.launch(), ui.open()]);
     expect(apiFetch).toHaveBeenCalledTimes(3);
     expect(apiFetch).toHaveBeenLastCalledWith('/benchmark/api/benchmark/batch',
-        { method: 'POST', body: { completion: { ...source, token: preview.data.token } } });
+        { method: 'POST', body: { completion: { ...source, limit: 8, token: capped(8).data.token } } });
     expect(ui.field('[role="status"]').innerHTML).toContain('batch-1');
     expect(ui.field('[role="status"]').innerHTML).toContain('href="/benchmark/"');
     ui.field('[data-dismiss]').events.click();
@@ -125,7 +128,7 @@ test('only explicit confirmation submits once, even across duplicated row button
 
 test('a stale preview is read-only and escaped, and a lost launch reply never submits again', async () => {
     const apiFetch = jest.fn().mockRejectedValueOnce(Object.assign(new Error('stale <tag>'), { status: 409 }))
-        .mockResolvedValueOnce(preview).mockRejectedValueOnce(new Error('disconnected'));
+        .mockResolvedValueOnce(capped(8)).mockRejectedValueOnce(new Error('disconnected'));
     const ui = page(apiFetch);
     await ui.open();
     expect(ui.field('[role="status"]').innerHTML).toBe('stale &lt;tag&gt;');
@@ -156,6 +159,55 @@ test('the two progress actions preview their own exact model, host and cohort', 
     expect(actions).toEqual(groups.map(s => ({
         model: s.groups[0].model, host: s.groups[0].host, cohort: 'cohort-' + s.key
     })));
-    expect(mount.innerHTML).toContain('Finish 101');
-    expect(mount.innerHTML).toContain('Finish 100');
+    expect(mount.innerHTML).toContain('Resume · 101 missing');
+    expect(mount.innerHTML).toContain('Resume · 100 missing');
+});
+
+test('a stale unrestricted preview cannot replace a smaller selection or start it early', async () => {
+    let resolve;
+    const apiFetch = jest.fn().mockResolvedValueOnce(capped(8))
+        .mockImplementationOnce(() => new Promise(r => { resolve = r; }))
+        .mockResolvedValueOnce(capped(1))
+        .mockResolvedValueOnce({ status: 'success', data: { batch_id: 'short' } });
+    const ui = page(apiFetch);
+    await ui.open();
+    const select = ui.field('[data-limit]');
+    select.value = 'all';
+    const old = select.events.change();
+    expect(apiFetch.mock.calls[1][0]).not.toContain('limit=');
+    expect(ui.field('[data-launch]').hidden).toBe(true);
+    await ui.launch();
+    expect(apiFetch).toHaveBeenCalledTimes(2);
+    select.value = '1';
+    await select.events.change();
+    resolve(preview);
+    await old;
+    expect(ui.field('[data-launch]').textContent).toBe('Run 1 test');
+    expect(ui.field('[role="status"]').innerHTML).toContain('100 left');
+    await ui.launch();
+    expect(apiFetch.mock.calls[3][1].body.completion).toEqual({ ...source, limit: 1, token: 'review-1' });
+});
+
+test('only a deliberate all-remaining choice confirms an unbounded completion', async () => {
+    const apiFetch = jest.fn().mockResolvedValueOnce(capped(8)).mockResolvedValueOnce(preview)
+        .mockResolvedValueOnce({ status: 'success', data: { batch_id: 'full' } });
+    const ui = page(apiFetch);
+    await ui.open();
+    const size = ui.field('[data-limit]');
+    size.value = 'all';
+    await size.events.change();
+    expect(ui.field('[data-launch]').textContent).toBe('Run 101 tests');
+    await ui.launch();
+    expect(apiFetch.mock.calls[2][1].body.completion).toEqual({ ...source, token: preview.data.token });
+});
+
+test('the small-batch preview rejects unbounded or inflated responses', async () => {
+    for (const response of [preview, capped(16), { ...preview, data: { ...preview.data, limit: 8 } }]) {
+        const apiFetch = jest.fn().mockResolvedValueOnce(response);
+        const ui = page(apiFetch);
+        await ui.open();
+        expect(ui.field('[data-launch]').hidden).toBe(true);
+        await ui.launch();
+        expect(apiFetch).toHaveBeenCalledTimes(1);
+    }
 });

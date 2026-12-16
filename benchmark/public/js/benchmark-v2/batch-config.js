@@ -91,16 +91,10 @@ export function renderBatchConfig(container, options) {
 
     _wireModelTools(container.querySelector('#bv2-model-checklist'), host);
     const selector = container.querySelector('#bv2-prompt-suite');
-    const depthControls = container.querySelector('#bv2-custom-prompt-controls');
-    const updateSuite = () => {
-        const suite = _selectedSuite(container);
-        depthControls.disabled = depthControls.hidden = Boolean(suite);
-        container.querySelector('#bv2-prompt-suite-status').textContent = suite?.error || suite?.hint || '';
-    };
-    updateSuite();
+    _syncSuiteControls(container);
     selector.addEventListener('change', () => {
         save(SK_SUITE, selector.value);
-        updateSuite();
+        _syncSuiteControls(container);
         _notifyConfigChanged(container);
     });
     _wireDepthPersist(container);
@@ -528,6 +522,18 @@ function _selectedSuite(container) {
     return selectedPromptSuite(_promptSuites, container.querySelector('#bv2-prompt-suite')?.value || 'ranking-level-unavailable');
 }
 
+function _syncSuiteControls(container) {
+    const suite = _selectedSuite(container);
+    const depth = container.querySelector('#bv2-custom-prompt-controls');
+    depth.disabled = depth.hidden = Boolean(suite);
+    container.querySelector('#bv2-prompt-suite-status').textContent = suite?.error || suite?.hint || '';
+    // The single pass only applies here. Keep the user's repeat count for other selections.
+    const repeats = container.querySelector('#bv2-adv-exec_repeats');
+    if (suite?.smallBatch) repeats.value = '1';
+    else if (repeats.disabled) repeats.value = _loadAdvancedSettings().exec_repeats;
+    repeats.disabled = Boolean(suite?.smallBatch);
+}
+
 function _levelCounts(level) {
     const prompts = _promptCatalog.filter(p => Number(p.level) === Number(level));
     return { prompts: prompts.length, categories: new Set(prompts.map(p => p.category)).size };
@@ -593,7 +599,7 @@ function _wireDepthPersist(container) {
     container.addEventListener('config-changed', () => _updateDepthSummary(container));
     // Radio changes
     container.addEventListener('change', e => {
-        if (e.target.id === 'bv2-adv-exec_repeats') _updateDepthSummary(container);
+        if (['bv2-adv-exec_repeats', 'bv2-think', 'bv2-reasoning-budget'].includes(e.target.id)) _updateDepthSummary(container);
         if (!e.target.classList.contains('bv2-depth-radio')) return;
         const cfg = _readLevelDepth(container);
         save(SK_DEPTH, JSON.stringify(cfg));
@@ -762,7 +768,8 @@ function _readLevelDepth(container) {
 function _updateDepthSummary(container) {
     const el = container.querySelector('#bv2-depth-summary');
     if (!el) return;
-    const { activeLevels, promptCount, modelCount, repeatLabel, testCount, estimatedMinutes } = readComparisonWorkload(container);
+    const { activeLevels, promptCount, modelCount, repeatLabel, testCount, estimatedMinutes, selectionError } = readComparisonWorkload(container);
+    if (selectionError) { el.textContent = selectionError; return; }
     const timeStr = estimatedMinutes > 0 ? ` \u00B7 est. ~${estimatedMinutes}min` : '';
     el.innerHTML = `<span class="dm-summary-levels">${activeLevels} execution level${activeLevels !== 1 ? 's' : ''} active</span> \u00B7 ~${promptCount} prompts \u00D7 ${modelCount} model${modelCount !== 1 ? 's' : ''}${repeatLabel} = <span class="dm-summary-tests">~${testCount} tests</span>${timeStr}`;
 }

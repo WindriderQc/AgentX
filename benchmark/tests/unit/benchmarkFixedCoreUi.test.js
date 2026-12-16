@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 const { batchConfigScript } = require('../helpers/batchConfigSource');
+const { BENCHMARK_CATEGORY_KEYS: CATEGORY_KEYS } = require('../../../shared/benchmarkCategories');
 
 const catalog = Array.from({ length: 165 }, (_, i) => ({
     _id: i.toString(16).padStart(24, '0'), level: i % 5 + 1, category: 'test'
@@ -25,10 +26,16 @@ function setup(meta = [ranking, nestor, challenge], mode = 'ranking-v2', general
     const error = { style: {} };
     const selector = { value: mode, selectedOptions: [{ dataset: {} }] };
     const contenders = ['red', 'blue'].map(value => ({ value, dataset: {} }));
+    const repeats = { value: '3' };
+    const think = { value: 'best_qualified' };
+    const cloudJudge = { value: '' };
+    const status = {};
     const container = {
         dataset: {}, dispatchEvent: jest.fn(),
         querySelector: selectorName => ({
-            '#bv2-prompt-suite': selector, '#bv2-adv-exec_repeats': { value: '3' }, '#bv2-form-error': error
+            '#bv2-prompt-suite': selector, '#bv2-adv-exec_repeats': repeats, '#bv2-form-error': error,
+            '#bv2-think': think, '#bv2-prompt-suite-status': status, '#bv2-custom-prompt-controls': {},
+            'input[name="bv2-cloud-judge"]:checked': cloudJudge
         })[selectorName] || null,
         querySelectorAll: query => query.includes('model-cb') ? contenders : [
             { dataset: { promptCount: 1, level: 1, depth: 'single' } }
@@ -38,7 +45,8 @@ function setup(meta = [ranking, nestor, challenge], mode = 'ranking-v2', general
     const ctx = vm.createContext({
         meta, catalog: general, qualification, challengePrompts, mode, host, esc: String, preflight, document: { querySelector: () => null, getElementById: () => null },
         CustomEvent: class {}, fetchActiveProfilingState: async () => ({}), findProfilingForHost: () => [],
-        getSelectedJudge: () => ({ host: host.url, model: 'judge' }), _readAdvancedSettings: () => ({ exec_repeats: 3 }),
+        CATEGORY_KEYS, getSelectedJudge: () => ({ host: host.url, model: 'judge', targetId: cloudJudge.value }),
+        _loadAdvancedSettings: () => ({ exec_repeats: 3 }), _readAdvancedSettings: () => ({ exec_repeats: 3 }),
         _readMultiJudgeFromUI: () => null
     });
     const helpers = fs.readFileSync(path.join(__dirname, '../../public/js/benchmark-v2/helpers.js'), 'utf8').replace(/^export /gm, '');
@@ -49,8 +57,11 @@ function setup(meta = [ranking, nestor, challenge], mode = 'ranking-v2', general
         globalThis.choice = selectedPromptSuite(_promptSuites, mode);
         globalThis.picker = buildSuiteSelect(_promptSuites, mode);
     `, ctx);
-    if (ctx.choice) Object.assign(selector.selectedOptions[0].dataset, { promptCount: ctx.choice.count, levelCount: ctx.choice.levels.length });
-    return { ctx, selector, container, preflight, error, onLaunch, launch: () => ctx._launchBatch(container, host, onLaunch) };
+    if (ctx.choice) Object.assign(selector.selectedOptions[0].dataset, {
+        promptCount: ctx.choice.count, levelCount: ctx.choice.levels.length, smallBatch: String(!!ctx.choice.smallBatch)
+    });
+    return { ctx, selector, container, contenders, repeats, think, cloudJudge, status, preflight, error, onLaunch,
+        launch: () => ctx._launchBatch(container, host, onLaunch) };
 }
 
 test.each([ranking, nestor, challenge])('$id sends only its own ordered catalog selection to preflight and launch', async suite => {
@@ -211,4 +222,99 @@ test('changing a difficulty selection during preflight cancels launch', async ()
     expect(ui.preflight).toHaveBeenCalledTimes(1);
     expect(ui.onLaunch).not.toHaveBeenCalled();
     expect(ui.error.textContent).toContain('Prompt selection changed');
+});
+
+// Put two consecutive prompts per category in the Quick manifest, which runs
+// in reverse catalog order. Other general questions are outside Quick.
+const general = catalog.map((p, i) => ({ ...p, category: CATEGORY_KEYS[Math.floor(i / 2) % 8] }));
+const firstPerCategory = CATEGORY_KEYS.map(category =>
+    ranking.prompt_ids.find(id => general.find(p => p._id === id).category === category));
+
+function smallBatch() {
+    const picker = setup([ranking], 'custom', general).ctx.picker;
+    expect(picker).toContain('Small batch (8 prompts)');
+    const id = picker.match(/value="(small-batch:[^"]+)"[^>]+data-small-batch="true"/)[1];
+    const ui = setup([ranking], id, [...general].reverse());
+    ui.contenders.pop();
+    ui.think.value = 'false';
+    return ui;
+}
+
+test.each(['false', 'true'])('small batch with thinking %s sends exactly one pass of the eight Quick categories', async think => {
+    const ui = smallBatch();
+    ui.think.value = think;
+    expect(ui.ctx.choice.prompts.map(p => p.category)).toEqual(CATEGORY_KEYS);
+    expect(ui.ctx.readComparisonWorkload(ui.container)).toMatchObject({ modelCount: 1, repeats: 1, testCount: 8, promptCount: 8 });
+    await ui.launch();
+    for (const send of [ui.preflight, ui.onLaunch]) {
+        expect(send).toHaveBeenCalledTimes(1);
+        const payload = send.mock.calls[0][0];
+        expect(payload).toMatchObject({ prompt_ids: firstPerCategory, levels: [1, 2, 3, 4, 5],
+            execution_config: { repeats: 1, think } });
+        expect(payload.targets).toHaveLength(1);
+        expect(payload).not.toHaveProperty('prompt_suite');
+        expect(payload).not.toHaveProperty('depth_config');
+    }
+    const submitted = ui.onLaunch.mock.calls[0][0];
+    expect(submitted.execution_config.early_stop_enabled).toBe(false);
+    const choices = ui.ctx.resolvePromptSuites([ranking], general);
+    expect(ui.ctx.selectionFromConfig(choices, submitted)).toBe(ui.selector.value);
+    expect(ui.ctx.initialPromptSelection(ui.selector.value, null)).toBe(ui.selector.value);
+});
+
+test('a small batch locks the repeat control only while selected and explains how to continue', () => {
+    const ui = smallBatch();
+    ui.ctx._syncSuiteControls(ui.container);
+    expect(ui.repeats).toMatchObject({ value: '1', disabled: true });
+    expect(ui.status.textContent).toMatch(/Force off or Force on.*Runtime varies.*Resume on the leaderboard/);
+    ui.selector.value = 'ranking-v2';
+    ui.ctx._syncSuiteControls(ui.container);
+    expect(ui.repeats).toMatchObject({ value: 3, disabled: false });
+});
+
+test.each([
+    ['multiple models', ui => ui.contenders.push({ value: 'other', dataset: {} })],
+    ['external candidate', ui => { ui.contenders[0].dataset.executionKind = 'harness'; }],
+    ['external judge', ui => { ui.cloudJudge.value = 'external'; }],
+    ['diagnostic mode', ui => { ui.think.value = 'auto'; }],
+    ['mixed mode', ui => { ui.think.value = 'best_qualified'; }]
+])('small batch blocks %s before preflight', async (_, change) => {
+    const ui = smallBatch();
+    change(ui);
+    const workload = ui.ctx.readComparisonWorkload(ui.container);
+    expect(workload.testCount).toBe(0);
+    expect(workload.selectionError).toMatch(/one local model|Force off/);
+    await ui.launch();
+    expect(ui.error.textContent).toBe(workload.selectionError);
+    expect(ui.preflight).not.toHaveBeenCalled();
+    expect(ui.onLaunch).not.toHaveBeenCalled();
+});
+
+test('a change of candidate during preflight blocks the small batch', async () => {
+    const ui = smallBatch();
+    ui.preflight.mockImplementation(async () => {
+        ui.contenders.push({ value: 'other', dataset: {} });
+        return { data: { ready: true, checks: {} } };
+    });
+    await ui.launch();
+    expect(ui.onLaunch).not.toHaveBeenCalled();
+    expect(ui.error.textContent).toContain('Model or judge changed');
+});
+
+test('a saved small batch never expands after a Quick manifest or category change', async () => {
+    const { ctx, selector } = smallBatch();
+    for (const [manifest, prompts] of [
+        [{ ...ranking, available: false }, general],
+        [{ ...ranking, prompt_ids: [...ranking.prompt_ids].reverse() }, general],
+        [ranking, catalog],
+        [ranking, [...general, general.find(p => p._id === firstPerCategory[0])]]
+    ]) {
+        const choices = ctx.resolvePromptSuites([manifest], prompts);
+        const restored = ctx.selectionFromConfig(choices, ctx.suiteRequest(ctx.choice));
+        expect(ctx.selectedPromptSuite(choices, restored).available).toBe(false);
+        const ui = setup([manifest], selector.value, prompts);
+        await ui.launch();
+        expect(ui.preflight).not.toHaveBeenCalled();
+        expect(ui.onLaunch).not.toHaveBeenCalled();
+    }
 });
