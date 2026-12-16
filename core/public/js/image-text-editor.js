@@ -210,6 +210,16 @@
         throw notice('The image dimensions do not match the project.');
       return decoded;
     }
+    async function layerBitmap(source) {
+      const decoded = await checkedBitmap(source);
+      // Pin the native pixels once. Drawing an HTML image at several scales
+      // can otherwise make a later export depend on the decoder's cache.
+      if (typeof root.createImageBitmap === 'function') return root.createImageBitmap(decoded);
+      const canvas = document.createElement('canvas');
+      canvas.width = source.width; canvas.height = source.height;
+      canvas.getContext('2d').drawImage(decoded, 0, 0);
+      return canvas;
+    }
     async function install(candidate, token, fromImport) {
       await engine.verifySource(candidate);
       if (stale(token)) return;
@@ -218,7 +228,7 @@
       if (stale(token)) return;
       const bitmaps = new Map();
       for (const layer of candidate.layers || []) {
-        bitmaps.set(layer.id, await checkedBitmap(layer.source));
+        bitmaps.set(layer.id, await layerBitmap(layer.source));
         if (stale(token)) return;
       }
       project = candidate; image = decoded; dirty = false; imported = fromImport;
@@ -265,7 +275,7 @@
           else items.push(layers.makeLayer(id, displayName, source, items));
           // Check the cumulative decoded budget before allocating the next bitmap.
           engine.validate({ ...project, schema: engine.LAYER_SCHEMA, layers: items });
-          images.set(id, await checkedBitmap(source));
+          images.set(id, await layerBitmap(source));
           if (stale(token)) return false;
         }
         busy = false;

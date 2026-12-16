@@ -171,6 +171,47 @@ async function exercise(page, url, width) {
   const onArchive = await save();
   assert.equal(onArchive.source.operationId, operation.id);
   assert.equal(onArchive.layers[0].source.sha256, sha(replacement));
+  // Exercise a much smaller rotated placement after first drawing at native
+  // size. Reopening starts directly at the final scale with a cold decoder.
+  await open(); await click('text-open');
+  await set('layer-source', file('paper.png', png(1024, 1024, () => [65, 95, 110, 255])));
+  await visible('text-workspace');
+  const large = png(625, 612, (x, y) => [180, 225, 82, (x + y * 2) % 37 < 18 ? 255 : 0]);
+  await set('layer-files', file('stripes.png', large));
+  await visible('layer-options');
+  await click('layer-native'); await page.click('[data-anchor="8"]');
+  await download(page, 'png');
+  await page.fill('#image-layer-scale', '10');
+  await page.fill('#image-layer-angle', '-12');
+  const canvas = page.locator('#image-text-canvas');
+  const rect = await canvas.boundingBox();
+  await canvas.click({ position: { x: rect.width * .77, y: rect.height * .66 } });
+  const scaled = await save();
+  assert.equal(scaled.layers[0].rotation, -12);
+  assert.equal(scaled.layers[0].width, .1);
+  const firstExport = PNG.sync.read(await download(page, 'png'));
+  const reference = await page.evaluate(async layer => {
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 1024;
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = 'rgb(65,95,110)';
+    ctx.fillRect(0, 0, 1024, 1024);
+    const image = new Image();
+    image.src = layer.source.dataUrl;
+    await image.decode();
+    const original = await createImageBitmap(image);
+    ctx.translate(layer.x * 1024, layer.y * 1024);
+    ctx.rotate(layer.rotation * Math.PI / 180);
+    const w = layer.width * 1024, h = w * original.height / original.width;
+    ctx.drawImage(original, -w / 2, -h / 2, w, h);
+    original.close();
+    return canvas.toDataURL().split(',')[1];
+  }, scaled.layers[0]);
+  assert(firstExport.data.equals(PNG.sync.read(Buffer.from(reference, 'base64')).data), 'Export uses full resolution');
+  await open(); await click('text-open');
+  await reopen(scaled); await visible('layer-options');
+  const nextExport = PNG.sync.read(await download(page, 'png'));
+  assert(firstExport.data.equals(nextExport.data), 'Rotated downscaled pixels must survive reopening');
   assert.ok(requests.every(([method, p]) => method === 'GET' || p.startsWith('/api/images/visuals')), 'No generation or inspection');
   assert.deepEqual(errors, []);
   console.log(width + 'px: original, search, composition, transparency, placement, exports, archive, restore and reopen passed.');
