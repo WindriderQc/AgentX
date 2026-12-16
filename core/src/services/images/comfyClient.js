@@ -29,6 +29,15 @@ function createComfyClient(base, fetchImpl = fetch) {
     ]) {
       if (!nodes[node]?.input?.required?.[input]?.[0]?.includes(value)) throw new Error('Image model is not installed');
     }
+    if (profile.family === 'flux3-distilled') {
+      if (!nodes.CLIPLoader.input.required.clip_name[0].includes(profile.captioner)) throw new Error('Image captioner is not installed');
+      const { width, height } = profile.qualifiedSizes[0];
+      const graph = require('./distilledCreation').creationGraph(profile, { width, height, seed: 1, prompt: 'test' }, [],
+        '00000000-0000-4000-8000-000000000001');
+      // PreviewAny accepts any linked output. This graph always feeds it a string.
+      if (nodes.PreviewAny?.input?.required?.source?.[0] === '*') nodes.PreviewAny.input.required.source[0] = 'STRING';
+      if (require('./qualification/graphCheck').graphIssues(graph, nodes).length) throw new Error('Incompatible image creation worker');
+    }
     return stats;
   }
   async function upload(bytes, name) {

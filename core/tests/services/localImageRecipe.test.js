@@ -193,3 +193,27 @@ test.each(['missing', 'changed-bytes'])('a non-null acknowledged write with %s g
   const accepted = await service.accept(body()); await terminal(accepted.id);
   expect(changed).toBe(true); expect(client.submit).not.toHaveBeenCalled();
 });
+
+test('a creation default journals builder v3 through Mongo and exports the same graph after removal', async () => {
+  const captionInstruction = 'Synthetic caption instructions';
+  const creation = { ...makeProfile('flux3-distilled'), creationOnly: true, steps: 16,
+    qualifiedSizes: [{ width: 512, height: 768 }], captioner: 'caption.safetensors',
+    captionInstruction, captionInstructionSha256: sha(captionInstruction) };
+  const base = loadConfig();
+  loadConfig.mockReturnValue({ ...base, profiles: { ...base.profiles, creation }, creationProfile: 'creation' });
+  const input = body(), accepted = await service.accept(input), done = await terminal(accepted.id);
+  expect(done).toMatchObject({ state: 'completed', profile: 'creation', runtimeRestored: true });
+  expect(submittedRecords).toHaveLength(1);
+  const { stored, graph } = submittedRecords[0];
+  expect(stored.execution).toMatchObject({ builder: { version: 3 }, graphSha256: sha(JSON.stringify(graph)) });
+  expect(stored.execution.graph).toEqual(graph);
+  expect(graph.caption.inputs.system_prompt).toBe(captionInstruction);
+  expect((await service.accept(input)).id).toBe(accepted.id);
+  expect(client.submit).toHaveBeenCalledTimes(1);
+  configure();
+  const archive = require('../../src/services/images/recipeExport');
+  const manifest = await archive.manifest(accepted.id);
+  expect(manifest.execution.builder.version).toBe(3);
+  expect(JSON.stringify(manifest)).not.toContain(captionInstruction);
+  expect((await archive.part(accepted.id, 'graph.json')).bytes).toEqual(Buffer.from(JSON.stringify(graph)));
+});

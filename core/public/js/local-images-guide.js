@@ -8,8 +8,9 @@
     if (recipe.description) card.append(node('p', recipe.description));
     const list = node('dl');
     const rows = [['Steps', recipe.steps], ['Maximum size', recipe.maxPixels ? mp(recipe.maxPixels) : null], ['Precision', recipe.precision],
-      ['Generator', recipe.diffusion], ['Text encoder', recipe.encoder], ['Decoder', recipe.vae],
-      ['With a reference', recipe.editingFraming === 'first-reference' ? 'The result takes the format of the first attached image.' : 'The result keeps the requested format.']];
+      ['Generator', recipe.diffusion], ['Text encoder', recipe.encoder], ['Caption encoder', recipe.captioner], ['Decoder', recipe.vae],
+      ['Supported sizes', recipe.qualifiedSizes?.map(s => `${s.width} × ${s.height}`).join(', ')],
+      ['With a reference', recipe.creationOnly ? 'Choose an editing recipe.' : recipe.editingFraming === 'first-reference' ? 'The result takes the format of the first attached image.' : 'The result keeps the requested format.']];
     for (const [label, value] of rows) { if (value === undefined || value === null || value === '') continue;
       const row = node('div'); row.append(node('dt', label), node('dd', String(value))); list.append(row); }
     card.append(list); return card;

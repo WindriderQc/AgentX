@@ -27,7 +27,9 @@
   const textEditor = globalThis.ImageTextEditor?.init({ getContext: () => ({ operation, details: shownDetails, locked: locked() }) });
   const imageCompare = globalThis.ImageCompare?.init({ getContext: () => ({ operation, details: shownDetails, locked: locked() }) });
   const protectedComposition = globalThis.ImageProtectedComposition?.init({ getContext: () => ({ operation, details: shownDetails, locked: locked() }) });
-  const currentRecipe = () => workshop?.profiles.find(p => p.id === $('image-profile').value) || config?.profiles.find(p => p.id === $('image-profile').value);
+  let creation, followDefaults = false;
+  const recipeById = id => workshop?.profiles.find(p => p.id === id) || config?.profiles.find(p => p.id === id);
+  const currentRecipe = () => recipeById($('image-profile').value);
   const genericSizes = [...$('image-size').options].map(option => [option.value, option.textContent]);
   const shape = (w, h) => w === h ? 'Square' : w > h ? 'Landscape' : 'Portrait';
   const referenceCount = () => (selectedReference ? 1 : 0) + $('image-references').files.length + (guideReference ? 1 : 0);
@@ -58,9 +60,9 @@
       return { locked: locked(), width, height, referenceCount: referenceCount(), guideAttached: !!guideReference }; },
     onReference: value => {
       if (locked() || referenceCount() - (guideReference ? 1 : 0) >= 2) throw new Error('Two references at most, including the sketch and the parent.');
-      guideReference = value; ++referenceEpoch; ++draftEpoch; draftExpert = null; updateFormMode();
+      guideReference = value; ++referenceEpoch; ++draftEpoch; draftExpert = null; inputsChanged();
     },
-    onRemoveReference: () => { if (locked()) return; guideReference = null; ++referenceEpoch; ++draftEpoch; draftExpert = null; updateFormMode(); }
+    onRemoveReference: () => { if (locked()) return; guideReference = null; ++referenceEpoch; ++draftEpoch; draftExpert = null; inputsChanged(); }
   });
   const expert = globalThis.AgentXImageExpert?.mount({
     prepareReferences: sessionId => references.inspect(sessionId),
@@ -128,9 +130,11 @@
     catch (error) { valid = false; renderError = error.message; }
     $('image-render-preview').hidden = !finalPrompt;
     $('image-render-prompt').textContent = finalPrompt;
-    $('image-create').disabled = block || !config?.configured || !hasBrief || referenceCount() > 2 || !valid;
+    const problem = recipeProblem();
+    $('image-create').disabled = block || !!problem || !config?.configured || !hasBrief || referenceCount() > 2 || !valid;
     $('image-create-help').textContent = block ? 'Wait for the current request to finish before starting another image.'
       : !config?.configured ? 'The local render service is unavailable.'
+      : problem ? problem
       : !hasBrief ? 'Describe your image in the brief to begin.'
       : referenceCount() > 2 ? 'Remove a reference: two images at most.'
       : !valid ? renderError || 'Prepare a version of at most 8,000 characters, constraints included: refine the brief or shorten it here.'
@@ -159,22 +163,56 @@
       : `Requested format: ${dimensions(w, h)}. The actual dimensions appear under the produced image.`;
     controls();
   }
-  function renderRecipe() {
-    const p = currentRecipe(); if (!p) return;
+  const sizeValue = s => `${s.width},${s.height}`;
+  function recipeProblem() {
+    if (!$('image-size').value) return 'Choose a recipe with an available format.';
+    const p = currentRecipe();
+    if (!p?.creationOnly) return '';
+    if (referenceCount()) return 'This recipe creates from text only. Choose an editing recipe or remove the references.';
+    return p.qualifiedSizes?.some(s => sizeValue(s) === $('image-size').value) ? '' : 'Choose a supported size.';
+  }
+  function inputsChanged() {
+    if (followDefaults) renderRecipe();
+    else updateFormMode();
+  }
+  function renderRecipe(reset = false) {
+    if (!config) return;
+    const general = recipeById(config.defaultProfile);
+    const base = followDefaults ? general : currentRecipe(); if (!base) return;
+    const previous = reset ? genericSizes[0][0] : $('image-size').value;
+    const formats = new Map();
+    const add = (value, label, recipe) => {
+      const [w, h] = value.split(',').map(Number);
+      if (w * h <= recipe.maxPixels && Math.max(w, h) <= (recipe.maxEdge || 2048)) formats.set(value, { label, recipe });
+    };
+    if (!base.creationOnly) {
+      if (base.sizes?.length) {
+        for (const s of base.sizes) add(sizeValue(s), `${shape(s.width, s.height)} ${s.ratio} · ${dimensions(s.width, s.height)}`, base);
+      } else for (const [value, label] of genericSizes) add(value, label, base);
+    }
+    // Preserve the editing presets even while the default follows the selected size.
+    const creator = followDefaults ? creation : base.creationOnly ? base : null;
+    for (const s of creator?.qualifiedSizes || []) {
+      add(sizeValue(s), dimensions(s.width, s.height), followDefaults && referenceCount() ? general : creator);
+    }
+    const choice = formats.has(previous) ? previous : formats.keys().next().value;
+    const p = formats.get(choice)?.recipe || base;
+    $('image-profile').value = p.id;
+    const worker = workshop?.workers?.find(w => !w.profiles || w.profiles.includes(p.id)) || workshop?.worker;
+    $('image-host').textContent = worker?.label || 'Host not specified';
+    $('image-gpu').textContent = worker?.gpu ? `${worker.gpu}${worker.vramGiB ? ` · ${worker.vramGiB} GB VRAM` : ''} · configured hardware` : 'Hardware not specified';
     $('image-recipe-summary').replaceChildren();
     const heading = node('div', undefined, 'recipe-top'); heading.append(node('strong', p.label), node('span', p.steps ? `${p.steps} steps` : 'Steps not specified', 'recipe-pill'));
-    const summary = node('p', p.description || (p.steps <= 8 ? 'Few-step recipe to explore an idea or prepare an edit.' : 'Recipe with more steps to work on a proposal. Object consistency still needs review.'));
+    const summary = node('p', p.description || (p.creationOnly ? 'Create a new image from text. Choose an editing recipe to use a reference.' : p.steps <= 8 ? 'Few-step recipe to explore an idea or prepare an edit.' : 'Recipe with more steps to work on a proposal. Object consistency still needs review.'));
     const limits = node('div', undefined, 'recipe-limits');
     limits.append(node('span', `Maximum area: ${mp(p.maxPixels)}`), node('span', p.precision || 'Precision not specified'));
     $('image-recipe-summary').append(heading, summary, limits);
-    facts($('image-components'), [['Diffusion', p.diffusion], ['Encoder', p.encoder], ['VAE', p.vae]]);
-    // A model with published sizes offers exactly those; the others keep the generic list.
-    const previous = $('image-size').value, sizes = p.sizes?.length
-      ? p.sizes.map(s => [`${s.width},${s.height}`, `${shape(s.width, s.height)} ${s.ratio} · ${s.width} × ${s.height} · ${mp(s.width * s.height)}`]) : genericSizes;
-    $('image-size').replaceChildren(...sizes.map(([value, label]) => { const option = node('option', label); option.value = value;
-      const [w, h] = value.split(',').map(Number); option.disabled = w * h > p.maxPixels; return option; }));
-    const enabled = [...$('image-size').options].filter(option => !option.disabled);
-    $('image-size').value = (enabled.find(option => option.value === previous) || enabled[0])?.value || '';
+    facts($('image-components'), [['Diffusion', p.diffusion], ['Encoder', p.encoder], ['Caption encoder', p.captioner], ['VAE', p.vae]]);
+    $('image-size').replaceChildren(...[...formats].map(([value, { label, recipe }]) => {
+      const option = node('option', label + (recipe.id === p.id ? '' : ' · ' + recipe.label));
+      option.value = value; return option;
+    }));
+    $('image-size').value = choice || '';
     updateFormMode();
   }
   function renderResultFacts() {
@@ -286,9 +324,10 @@
       constraints?.setValue(draft.constraints);
       textPolicy?.setValue(draft.textPolicy, draft.constraints);
       draftExpert = op.expert ? { sessionId: op.expert.sessionId, turnId: op.expert.turnId } : null;
+      followDefaults = false;
       $('image-prompt').value = draft.visualPrompt ?? draft.prompt; $('image-seed').value = draft.seed ?? ''; $('image-profile').value = draft.profile; renderRecipe();
       const size = `${draft.width},${draft.height}`, p = currentRecipe();
-      if (![...$('image-size').options].some(o => o.value === size) && [draft.width, draft.height].every(x => Number.isInteger(x) && x >= 256 && x <= (p.maxEdge || 2048) && x % 32 === 0) && draft.width * draft.height <= p.maxPixels) {
+      if (!p.creationOnly && ![...$('image-size').options].some(o => o.value === size) && [draft.width, draft.height].every(x => Number.isInteger(x) && x >= 256 && x <= (p.maxEdge || 2048) && x % 32 === 0) && draft.width * draft.height <= p.maxPixels) {
         const option = node('option', `Previous format · ${dimensions(draft.width, draft.height)}`); option.value = size; $('image-size').append(option);
       }
       if ([...$('image-size').options].some(o => o.value === size && !o.disabled)) $('image-size').value = size;
@@ -333,8 +372,8 @@
   }
   $('image-form').addEventListener('input', () => { ++draftEpoch; controls(); });
   $('image-search').addEventListener('input', renderHistory);
-  $('image-size').addEventListener('change', updateFormMode);
-  $('image-profile').addEventListener('change', renderRecipe);
+  $('image-size').addEventListener('change', inputsChanged);
+  $('image-profile').addEventListener('change', () => { followDefaults = false; renderRecipe(); });
   $('image-reuse-brief').addEventListener('click', () => { if (!locked() && operation) void applyDraft(operation); });
   $('image-export-prepare').addEventListener('click', () => { void prepareExport(); });
   $('image-new').addEventListener('click', () => {
@@ -344,6 +383,7 @@
     resetExport(false);
     // The inline proposal remains an independent draft when the creation form resets.
     const proposed = $('imagex-proposal-prompt').value;
+    followDefaults = !!creation;
     $('image-form').reset(); $('image-profile').value = config.defaultProfile;
     $('imagex-proposal-prompt').value = proposed; $('imagex-proposal-panel').hidden = true;
     constraints?.reset();
@@ -352,7 +392,7 @@
     $('image-text-open').hidden = false;
     $('image-reference-previews').replaceChildren(); $('image-placeholder').hidden = false;
     $('image-result-title').textContent = 'Your next result'; $('image-preview-help').textContent = 'An image selected in the library is shown here.';
-    $('image-status').textContent = 'New brief. Choose a recipe and a format.'; renderRecipe(); renderHistory(); $('image-prompt').focus();
+    $('image-status').textContent = 'New brief. Choose a recipe and a format.'; renderRecipe(followDefaults); renderHistory(); $('image-prompt').focus();
   });
   $('image-references').addEventListener('change', () => {
     ++referenceEpoch; draftExpert = null; $('image-reference-previews').replaceChildren();
@@ -362,7 +402,7 @@
       item.append(img, node('span', `Image ${i + (selectedReference ? 2 : 1)} · ${file.name}`)); $('image-reference-previews').append(item);
     });
     if (files.length) { const remove = node('button', 'Remove attached files', 'quiet-button'); remove.type = 'button'; remove.addEventListener('click', () => { $('image-references').value = ''; $('image-references').dispatchEvent(new Event('change')); }); $('image-reference-previews').append(remove); }
-    updateFormMode();
+    inputsChanged();
   });
   $('image-text-open').addEventListener('click', () => { textEditor?.open(); });
   $('image-use-reference').addEventListener('click', () => {
@@ -383,6 +423,7 @@
   $('image-form').addEventListener('keydown', event => { if (event.key === 'Enter' && event.target instanceof HTMLInputElement) event.preventDefault(); });
   $('image-form').addEventListener('submit', async event => {
     event.preventDefault(); if (locked() || !config?.configured) return;
+    if (recipeProblem()) return controls();
     pendingSubmit = true; controls(); ++draftEpoch;
     try {
       const files = [...$('image-references').files], ref = selectedReference;
@@ -420,12 +461,14 @@
     try {
       config = await api('/status');
       try { workshop = await api('/workshop'); } catch { workshop = { profiles: [], worker: null }; }
+      if (config.creationProfile && config.profiles.some(p => p.id === config.creationProfile) && recipeById(config.creationProfile)?.creationOnly) {
+        creation = recipeById(config.creationProfile);
+        followDefaults = true;
+      }
       for (const p of config.profiles) { const recipe = workshop.profiles.find(item => item.id === p.id);
-        const option = node('option', `${p.label}${recipe?.steps ? ` · ${recipe.steps} steps` : ''} · max ${mp(p.maxPixels)}`);
+        const option = node('option', `${p.label}${p.creationOnly ? ' · Text only' : ''}${recipe?.steps ? ` · ${recipe.steps} steps` : ''} · max ${mp(p.maxPixels)}`);
         option.value = p.id; $('image-profile').append(option); }
       $('image-profile').value = config.defaultProfile;
-      $('image-host').textContent = workshop.worker?.label || 'Host not specified';
-      $('image-gpu').textContent = workshop.worker?.gpu ? `${workshop.worker.gpu}${workshop.worker.vramGiB ? ` · ${workshop.worker.vramGiB} GB VRAM` : ''} · configured hardware` : 'Hardware not specified';
       if (config.profiles.length) renderRecipe(); controls();
       $('image-status').textContent = config.configured ? 'Ready. One request at a time. Use the library to view your creations.' : 'The local image service is not configured.';
       const ops = await loadHistory(), requestedId = new URLSearchParams(location.search).get('operation');

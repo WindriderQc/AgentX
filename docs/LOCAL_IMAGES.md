@@ -563,6 +563,38 @@ envelope, so a 2400 × 1792 creation can be retouched without reducing its
 original. Uploaded references retain their 4,194,304-pixel limit. Parent
 references retain the original framing, ordered lineage and source/worker hashes.
 
+### Optional creation profile
+
+A deployment may qualify a text-only recipe on a separate worker. Configure
+the worker's profile list and explicitly restrict older workers to their
+existing profiles. A worker without a list accepts every declared profile.
+Verify the component hashes, node catalogue and actual output for each
+approved format before enabling the profile. The readiness check confirms
+the advertised filenames and graph compatibility. It cannot verify the
+contents of weights on disk.
+
+The `flux3-distilled` family requires `creationOnly: true`, 16 steps, four
+distinct safetensors basenames (`diffusion`, `encoder`, `captioner`, `vae`),
+a declared recipe ID and version, a pixel ceiling and a nonempty
+`qualifiedSizes` list of exact width and height pairs. Pin the creation
+template's system instruction as `captionInstruction` and its UTF-8 SHA-256
+as `captionInstructionSha256`. This instruction is part of the exported
+graph. Keep secrets and private data out of it. The worker expands the
+brief locally before sampling. The original input seed controls the image.
+
+Leave `creationProfile` unset for manual selection. Set it to the profile ID
+to opt in for new briefs and API requests that omit a profile. A parent,
+uploaded image, sketch or unqualified creation size keeps the general
+profile. The general profile must accept edits. Explicit selections stay
+pinned and incompatible inputs are rejected. Remove `creationProfile`
+and reload the Atelier to undo its default.
+
+Independently, `familyCreationProfile` selects a creation profile qualified
+at 1024 × 1024 for explicit new Family drawings by voice or keyboard. The
+quick conversation preset is still required. It handles changes to a picture
+and remains the default when this setting is absent. Private conversations
+and illustrated mode keep their own presets.
+
 ### Immediate admission
 
 Server-side consumers can call `imageService.acceptOpportunistic(body,
@@ -765,7 +797,8 @@ authority and are not automatically exposed by conversation adapters.
 
 The graph is the exact stored `JSON.stringify(graph)` byte sequence, verified
 against its durable SHA. A frozen verifier accepts only the closed topology and
-fields of known builder v1 Klein/Qwen graphs, bound to the recorded parameters,
+fields of known builder v1 Klein/Qwen, v2 Turbo and v3 text-only creation
+graphs, bound to the recorded parameters,
 model filenames, reference order and operation ID. It never replaces a missing
 graph with the current workflow or profile. Each request verifies the recorded
 images' SHA, size, MIME and decoded dimensions and rechecks the Mongo snapshot
@@ -797,10 +830,10 @@ Telegram keeps the existing global operation path and studio delivery contract.
 Famille and personal Core/Ollama conversations can request one new drawing
 with `<show kind="image" source="draw" title="caption">description</show>`.
 Household processes it only after conversation execution releases its LLM
-reservation, applies family drawing restrictions, and supplies fixed quick
-parameters. Family has no arbitrary generation POST, uploads, references,
-private tools or custom graphs. A conversational change generates a newly
-described scene; faithful reference edits belong to the atelier.
+reservation, applies family drawing restrictions, and supplies fixed
+parameters. Family has no arbitrary generation POST, uploads, private tools
+or custom graphs. For a change the user can refer to a numbered picture
+already available in this conversation. The quick profile handles edits.
 
 Scoped `GET .../sessions/:sessionId/images`, `.../images/:id` and
 `.../images/:id/image` recover receipts and serve only the session's images.

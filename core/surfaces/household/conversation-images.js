@@ -108,7 +108,8 @@ function createConversationImages({ conversations, service = images, visuals = n
         const prompt = (space === 'family' ? 'Age-appropriate illustration for children.\n' : '')
           + (edit ? 'Edit the reference image. Keep its subject, composition and style, except for this change:\n' : '') + description;
         const actionKey = 'household:' + createHash('sha256').update(JSON.stringify([scopeFor(session), turnId, 'image'])).digest('hex');
-        const request = { actionKey, prompt, profile: quick.id, width: quick.width, height: quick.height,
+        const preset = space === 'family' && !edit && config.familyCreationProfile || quick;
+        const request = { actionKey, prompt, profile: preset.id, width: preset.width, height: preset.height,
           ...(edit && { ...edit.size, references: [edit.reference] }) };
         const options = { conversation: scopeFor(session), signal };
         // A profile that only qualifies its square preset still edits, in that preset.
