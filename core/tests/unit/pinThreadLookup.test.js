@@ -39,3 +39,16 @@ test('restores the draft setting and sends it on a GPU watchdog probe', async ()
   await expect(watchdogProbeOptions(gpu, 'example', 8192))
     .resolves.toEqual({ num_predict: 1, num_ctx: 8192, draft_num_predict: 3 });
 });
+
+test('only a matching judge context and pin inherit draft and permanent residency', async () => {
+  const gpu = 'http://judge:11434';
+  await HostPreference.create({ hostUrl: gpu, hostKey: 'judge', pinnedModels: [
+    { model: 'example:latest', contextSize: 8192, draftNumPredict: 0, numThread: 4 },
+    { model: 'another:latest', contextSize: 8192, keepAlive: 30 }
+  ] });
+  const exact = { judgeContext: 8192 };
+  await expect(pinRunnerOptions(gpu, 'example', exact)).resolves.toEqual({ numThread: 4, draftNumPredict: 0, keepAlive: -1 });
+  await expect(pinRunnerOptions(gpu, 'example', { judgeContext: 4096 })).resolves.toEqual({ numThread: 4 });
+  await expect(pinRunnerOptions(gpu, 'another', exact)).resolves.toEqual({});
+  await expect(pinRunnerOptions(gpu, 'other', exact)).resolves.toEqual({});
+});

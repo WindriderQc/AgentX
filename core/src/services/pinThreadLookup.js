@@ -5,7 +5,7 @@ const HostPreference = require('../../models/HostPreference');
 const { draftPredictOptions, getPinnedEntries, pinNamesMatch, positiveInteger } = require('./hostPinPrimitives');
 
 // A restore or a probe must reproduce the pinned runner's load options.
-async function pinRunnerOptions(hostUrl, model) {
+async function pinRunnerOptions(hostUrl, model, { judgeContext } = {}) {
   // Never wait on a disconnected database: Mongoose would buffer the query.
   if (!hostUrl || !model || mongoose.connection.readyState !== 1) return {};
   try {
@@ -13,10 +13,15 @@ async function pinRunnerOptions(hostUrl, model) {
     const entry = getPinnedEntries(pref).find(item => pinNamesMatch(item.model, model));
     if (!entry) return {};
     const numThread = positiveInteger(entry.numThread);
-    return {
-      ...(numThread && { numThread }),
-      ...(entry.draftNumPredict != null && { draftNumPredict: entry.draftNumPredict })
-    };
+    // A judge may be measuring a different context. In that case only
+    // CPU threads belong to the host and carry over from the pin.
+    const options = numThread ? { numThread } : {};
+    if (judgeContext !== undefined) {
+      if (entry.contextSize !== judgeContext) return options;
+      if (entry.keepAlive === -1) options.keepAlive = -1;
+    }
+    if (entry.draftNumPredict != null) options.draftNumPredict = entry.draftNumPredict;
+    return options;
   } catch {
     return {};
   }
