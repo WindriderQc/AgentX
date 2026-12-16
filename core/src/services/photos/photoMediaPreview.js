@@ -4,12 +4,13 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { loadExcludedGalleryContent } = require('./photoLibrarySourceExclusions');
 const { groupPatterns } = require('./photoFolderVisibility');
+const { MAX_BYTES, MAX_PIXELS, jpegPreview, decodeHeic } = require('./photoHeicPreview');
 const { validRoot, spotify } = require('../../../../shared/photoMediaIndex');
 const pictureExt = /\.(?:jpe?g|png|webp|gif|avif|heic|heif|tiff?)$/i;
 const validRelative = value => typeof value === 'string' && value.length <= 2048 && !/[\x00-\x1f\\]/.test(value)
   && path.posix.normalize(value) === value && !value.startsWith('/') && !value.startsWith('../')
   && pictureExt.test(value) && !spotify.test(value);
-const MAX_BYTES = 24 * 1024 * 1024, LIFE = 30 * 60 * 1000;
+const LIFE = 30 * 60 * 1000;
 
 function createPhotoMediaPreview({ config, cards, folders, excluded = loadExcludedGalleryContent,
   settings = () => {
@@ -78,7 +79,17 @@ function createPhotoMediaPreview({ config, cards, folders, excluded = loadExclud
     verified:({ relative, root, sha256, libraryId }) => localPreview(root, relative, {sha256, libraryId}) };
 }
 
-const defaultResize = bytes => require('sharp')(bytes,{limitInputPixels:40000000})
-  .rotate().resize({width:1200,height:900,fit:'inside',withoutEnlargement:true}).jpeg({ quality:80 }).toBuffer();
+async function defaultResize(bytes) {
+  const sharp = require('sharp');
+  try {
+    return await jpegPreview(sharp(bytes, { limitInputPixels:MAX_PIXELS }).rotate());
+  } catch (error) {
+    // Some Sharp builds can inspect HEVC in a HEIF container but lack its
+    // pixel decoder. Never use another decoder to bypass a metadata limit.
+    if (bytes.toString('latin1',4,8) !== 'ftyp') throw error;
+    const metadata = await sharp(bytes, { limitInputPixels:MAX_PIXELS }).metadata();
+    return decodeHeic(bytes, metadata);
+  }
+}
 
 module.exports = { createPhotoMediaPreview, spotify, validRelative, MAX_BYTES };

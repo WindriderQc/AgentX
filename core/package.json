@@ -46,6 +46,7 @@
     "helmet": "^8.1.0",
     "jpeg-js": "0.4.4",
     "js-yaml": "5.4.2",
+    "libheif-js": "1.23.7",
     "marked": "18.0.11",
     "mongoose": "^9.13.5",
     "node-fetch": "^2.7.0",
