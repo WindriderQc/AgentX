@@ -7,7 +7,8 @@ import { zonedInstant } from './backlog-reading.js';
 import { buildReadCommand, runGog, unwrapExternalText } from './gmail.js';
 
 const directory = config => path.join(config.evidenceRoot || path.dirname(config.triageStateFile), 'transport-state', 'gmail-journal-outbox');
-const terminal = value => value.recorded === true || ['already journaled', 'older than the journal retention'].includes(value.reason);
+const terminal = value => value.recorded === true ||
+  (!value.retryable && ['already journaled', 'older than the journal retention'].includes(value.reason));
 
 export async function stageJournal(config, params, reading) {
   if (reading && (reading.messageId !== params.messageId || reading.threadId !== params.threadId)) {

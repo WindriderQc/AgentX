@@ -884,7 +884,10 @@ Dated mail digests do not belong in notes. Core's mail journal
 (`MailJournalEntry`, `mailJournalService`) keeps one owner-only entry per thread
 or message: when it happened, who, a short summary and a reference to the
 private evidence. Recording the same thread and message replaces its entry
-unless `preserveExisting` is true. Retention starts at the mail's date
+unless `preserveExisting` is true and the previous digest is still readable.
+A retry within retention can replace an expired digest before Mongo removes
+it. Only one conditional delivery wins, even during concurrent retries.
+Retention starts at the mail's date
 (`MAIL_JOURNAL_RETENTION_DAYS`, default 365, zero disables expiry). Searches
 exclude expired digests immediately, even before Mongo removes them.
 

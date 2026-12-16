@@ -23,9 +23,9 @@ test("the Secretary's own digest is kept, and a journal failure never throws", a
   const kept = await journalTriage(config, entry, async () => reply(200, { ok: true, entries: [{ threadId: "t1", messageId: "m1" }] }));
   assert.deepEqual(kept, { recorded: false, reason: "already journaled" });
   const down = await journalTriage(config, entry, async () => reply(503, null));
-  assert.deepEqual(down, { recorded: false, reason: "refused" });
+  assert.deepEqual(down, { recorded: false, retryable: true, reason: "refused" });
   const offline = await journalTriage(config, entry, async () => { throw new Error("connect ECONNREFUSED"); });
-  assert.deepEqual(offline, { recorded: false, reason: "connect ECONNREFUSED" });
+  assert.deepEqual(offline, { recorded: false, retryable: true, reason: "connect ECONNREFUSED" });
   const old = await journalTriage(config, entry, async (_url, init) => reply(200, JSON.parse(init.body).action === "search"
     ? { ok: true, entries: [] } : { ok: true, recorded: false, reason: "older than the journal retention" }));
   assert.deepEqual(old, { recorded: false, reason: "older than the journal retention" });

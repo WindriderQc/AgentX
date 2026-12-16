@@ -133,9 +133,11 @@ catch-up cadence while deliveries wait. An interrupted prepared intent first
 rechecks its exact message labels. Core's journal identity reconciles a lost
 acknowledgement without creating duplicate digests. The desk reports pending
 deliveries separately from classified mail. No extra scheduler is installed.
-Delivery uses Core's atomic `preserveExisting` insertion, so a fuller digest
-recorded after the lookup also survives a delayed triage delivery. Install this
-Core contract before loading the updated adapter.
+Delivery uses Core's atomic `preserveExisting` write, so a fuller live digest
+recorded after the lookup survives a delayed triage delivery. A retry within
+retention can replace an expired digest awaiting TTL cleanup. If Core reports
+an existing digest after a lookup missed it, the outbox requires a second
+successful lookup of that exact message before releasing the delivery.
 
 Gmail hooks record the trusted native session origin and hashed session/run/call
 references in the existing private audit log, without input or output content.

@@ -90,29 +90,37 @@ async function record(input = {}, { now = new Date(), days = retentionDays() } =
   values.summary = (await sealText(values.summary, { seenIn: 'mail-journal' })).text;
   values.subject = (await sealText(values.subject, { seenIn: 'mail-journal' })).text;
   const key = `${threadId}\n${messageId}`;
-  const update = preserve ? { $setOnInsert: { key, ...values } } : { $set: values, $setOnInsert: { key } };
-  const write = upsert => MailJournalEntry.findOneAndUpdate({ key }, update,
-    { new: true, upsert, runValidators: true, includeResultMetadata: true });
+  // A conditional delivery may replace a logically expired digest even while
+  // Mongo's TTL monitor still holds its unique key. A live digest must win.
+  const filter = { key, scope: 'owner', ...(preserve ? { expiresAt: { $lte: now } } : {}) };
+  const write = upsert => MailJournalEntry.findOneAndUpdate(filter, { $set: values },
+    { returnDocument: 'after', upsert, runValidators: true, includeResultMetadata: true });
   let result;
   try {
     result = await write(true);
   } catch (failure) {
     if (failure.code !== 11000) throw failure;
-    // A concurrent first record won; retain the caller's insert/update policy.
+    if (preserve) {
+      const existing = await MailJournalEntry.findOne({ key, scope: 'owner', ...liveAt(now) }).lean();
+      if (!existing) throw failure; // Never acknowledge a delivery without a readable digest.
+      return { ok: true, authority: 'agentx.core', recorded: false, created: false,
+        reason: 'already journaled', entry: project(existing) };
+    }
     result = await write(false);
+    if (!result.value) throw failure;
   }
   const created = Boolean(result.lastErrorObject?.upserted);
-  return { ok: true, authority: 'agentx.core', recorded: !preserve || created, created,
-    ...(preserve && !created ? { reason: 'already journaled' } : {}), entry: project(result.value) };
+  return { ok: true, authority: 'agentx.core', recorded: true, created, entry: project(result.value) };
 }
 
+const liveAt = now => ({ $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }] });
 const escapeRegex = value => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 async function search(input = {}, { now = new Date() } = {}) {
   checkFields(input, 'search', SEARCH);
   // TTL deletion is asynchronous. Apply the same owner and expiry rules as
   // recall links to the records and the count, even when opening a known id.
-  const filter = { scope: 'owner', $and: [{ $or: [{ expiresAt: null }, { expiresAt: { $gt: now } }] }] };
+  const filter = { scope: 'owner', $and: [liveAt(now)] };
   if (Object.hasOwn(input, 'entryId')) {
     if (typeof input.entryId !== 'string' || !/^[a-f0-9]{24}$/i.test(input.entryId)) throw error('entryId must be 24 hexadecimal characters');
     filter._id = input.entryId;
