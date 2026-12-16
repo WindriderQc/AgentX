@@ -82,10 +82,14 @@ async function save(id, changes, unset = {}) {
 function validate(body, config) {
   if (!body || typeof body !== 'object' || typeof body.actionKey !== 'string' || !/^[a-zA-Z0-9:_.-]{8,160}$/.test(body.actionKey)) throw fail('A request identity is required.');
   if (typeof body.prompt !== 'string' || !body.prompt.trim() || body.prompt.length > 8000) throw fail('Describe the image in at most 8,000 characters.');
-  const id = body.profile || config.defaultProfile;
-  const profile = config.profiles[id];
-  if (!profile) throw fail('Profil image inconnu.');
   const width = Number(body.width || 1024), height = Number(body.height || 1024);
+  const editing = Boolean(body.parent || body.references?.length || body.referenceSelection?.length);
+  const creation = config.creationProfile && config.profiles[config.creationProfile];
+  const id = body.profile || (!editing && creation && qualified(creation, width, height)
+    ? config.creationProfile : config.defaultProfile);
+  if (typeof id !== 'string' || !Object.hasOwn(config.profiles, id)) throw fail('Profil image inconnu.');
+  const profile = config.profiles[id];
+  if (editing && profile.creationOnly) throw fail('Ce profil de création ne prend pas de référence. Choisissez un profil de retouche.');
   if (!qualified(profile, width, height)) throw fail('Resolution not qualified for this profile.');
   const seed = body.seed === undefined ? crypto.randomInt(0, 2 ** 48 - 1) : Number(body.seed);
   if (!Number.isSafeInteger(seed) || seed < 0) throw fail('Graine invalide.');
@@ -444,8 +448,11 @@ function status() {
   });
   const p = config?.profiles[quick];
   return { configured: Boolean(config && defaultArchive().enabled), defaultProfile: config?.defaultProfile || null,
+    ...(config?.creationProfile && { creationProfile: config.creationProfile }),
+    ...(config?.familyCreationProfile && { familyCreationProfile: { id: config.familyCreationProfile, width: 1024, height: 1024 } }),
     conversationProfile: p ? { id: quick, width: Math.min(1024, Math.floor(Math.sqrt(p.maxPixels) / 32) * 32), height: Math.min(1024, Math.floor(Math.sqrt(p.maxPixels) / 32) * 32) } : null,
     illustrated: config?.illustrated || null,
-    profiles: Object.entries(config?.profiles || {}).map(([id, p]) => ({ id, label: p.label || id, maxPixels: p.maxPixels, license: p.license || null })) };
+    profiles: Object.entries(config?.profiles || {}).map(([id, p]) => ({ id, label: p.label || id, maxPixels: p.maxPixels, license: p.license || null,
+      ...(p.creationOnly && { creationOnly: true, qualifiedSizes: p.qualifiedSizes }) })) };
 }
 module.exports = { accept, acceptOpportunistic, dispatchQueued, get, getForAction, getForConversation, listForConversation, draft, list, listFinished, cancel, image, retryArchive, recover, status, illustrationOptions, validate, publicOperation };

@@ -28,7 +28,7 @@ class Element {
   focus() {}
 }
 const settle = async () => { for (let i = 0; i < 60; i++) await Promise.resolve(); };
-async function studio({ failFirst = false, lineage, requested = parentId, availableRecipe, historicalRecipe, execution, exportFailure, exportPending, starterFailure = false,
+async function studio({ creation = false, failFirst = false, lineage, requested = parentId, availableRecipe, historicalRecipe, execution, exportFailure, exportPending, starterFailure = false,
   constraintsEnabled = false, draftConstraints, expert, expertEnabled = false } = {}) {
   const elements = new Map();
   const get = id => { if (!elements.has(id)) elements.set(id, new Element()); return elements.get(id); };
@@ -57,6 +57,12 @@ async function studio({ failFirst = false, lineage, requested = parentId, availa
     else if (url.endsWith('/details')) data = { details: detail(requested) };
     else if (url.endsWith('/operations')) data = { operations: [archived(parentId)] };
     else data = { operation: { ...archived(requested), ...(expert && { expert }) } };
+    if (creation && data.profiles) {
+      data.creationProfile = 'creator';
+      data.profiles[0].sizes = [{ width: 2048, height: 2048, ratio: '1:1' }];
+      data.profiles.push({ id: 'creator', label: 'New', maxPixels: 1048576, creationOnly: true, qualifiedSizes: [{ width: 1024, height: 1024 }] });
+      data.workers = [{ label: 'Editor', profiles: ['quality'] }, { label: 'Creator', profiles: ['creator'] }];
+    }
     return { ok: true, json: async () => ({ ok: true, ...data }) };
   });
   const context = vm.createContext({ document: { getElementById: get, createElement: tag => {
@@ -305,4 +311,38 @@ test('leaving an image while its export is pending discards stale download links
   expect(ui.get('image-export').hidden).toBe(true);
   expect(ui.get('image-export-links').querySelectorAll('a')).toHaveLength(0);
   expect(ui.post).toHaveLength(0);
+});
+
+test('a new brief follows the qualified creation default, size and references', async () => {
+  const ui = await studio({ creation: true, requested: '' });
+  const profile = ui.get('image-profile'), size = ui.get('image-size'), files = ui.get('image-references');
+  expect(profile.value).toBe('creator');
+  expect(ui.get('image-host').textContent).toBe('Creator');
+  size.value = '2048,2048'; await ui.fire('image-size', 'change');
+  expect(profile.value).toBe('quality');
+  size.value = '1024,1024'; await ui.fire('image-size', 'change');
+  expect(profile.value).toBe('creator');
+  files.files = [{ type: 'image/png', name: 'fixture.png' }]; await ui.fire('image-references', 'change');
+  expect(profile.value).toBe('quality');
+  expect(ui.get('image-host').textContent).toBe('Editor');
+  expect(size.value).toBe('1024,1024');
+  files.files = []; await ui.fire('image-references', 'change');
+  await ui.fire('image-form', 'submit');
+  expect(ui.post[0]).toMatchObject({ profile: 'creator', width: 1024, height: 1024 });
+});
+
+test('drafts and explicit recipes stay pinned and a text-only recipe rejects an edit before POST', async () => {
+  const ui = await studio({ creation: true });
+  expect(ui.get('image-profile').value).toBe('quality');
+  await ui.fire('image-use-reference');
+  ui.get('image-profile').value = 'creator'; await ui.fire('image-profile', 'change');
+  expect(ui.get('image-size').options.map(o => o.value)).toEqual(['1024,1024']);
+  expect(ui.get('image-create').disabled).toBe(true);
+  await ui.fire('image-form', 'submit');
+  expect(ui.post).toHaveLength(0);
+  await ui.fire('image-new');
+  expect(ui.get('image-profile').value).toBe('creator');
+  ui.get('image-profile').value = 'quality'; await ui.fire('image-profile', 'change');
+  expect(ui.get('image-profile').value).toBe('quality');
+  expect(ui.get('image-size').value).toBe('2048,2048');
 });

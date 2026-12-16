@@ -84,6 +84,19 @@ test('family drawing selects bounded quick parameters once and stores a durable 
   assert.match(images.contract(family, 'openclaw'), /not a native tool/);
 });
 
+test('only new Family drawings use the optional creation preset, including dedicated voice requests', async () => {
+  for (const [session, qualified, profile] of [[family, false, 'create'], [family, true, 'create'], [privateSession, false, 'quick']]) {
+    const f = fixture();
+    f.service.status = () => ({ configured: true, conversationProfile: { id: 'quick', width: 768, height: 768 },
+      familyCreationProfile: { id: 'create', width: 1024, height: 1024 } });
+    await f.complete([draw('Two birds')], { session, qualified, backend: 'agentx', pack: packs.packById(session.packId) });
+    assert.equal(f.calls.length, 1);
+    assert.equal(f.calls[0].body.profile, profile);
+    assert.equal(f.calls[0].body.width, session === family ? 1024 : 768);
+    if (session === family) assert.match(f.calls[0].body.prompt, /Age-appropriate/);
+  }
+});
+
 test('ephemeral Ollama keeps bounded image actions and their refusal rules without native-tool permissions', async () => {
   const session = { ...privateSession, sessionId: 'ephemeral-synthetic', ephemeral: true };
   const f = fixture(), display = [draw('Two robots in a cardboard car')];

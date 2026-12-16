@@ -4,6 +4,9 @@ const { SAMPLING, SIGMAS, validateSampling } = require('./qwenTurbo');
 // Server-owned graphs. Callers select a qualified profile, never arbitrary nodes.
 function workflow(profile, { prompt, seed, width, height }, references, id) {
   validateSampling(profile);
+  if (profile.family === 'flux3-distilled' && profile.creationOnly === true) {
+    return require('./distilledCreation').creationGraph(profile, { prompt, seed, width, height }, references, id);
+  }
   const graph = {};
   const add = (key, class_type, inputs) => { graph[key] = { class_type, inputs }; return [key, 0]; };
   const model = add('model', 'UNETLoader', { unet_name: profile.diffusion, weight_dtype: profile.weightDtype || 'default' });

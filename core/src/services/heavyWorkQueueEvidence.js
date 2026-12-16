@@ -55,11 +55,11 @@ async function preDispatch(job) {
       return;
     }
     if (!config || !config.profiles[job.executor.profile || config.defaultProfile]) throw fail('Image executor is not configured', 409);
+    const input = require('./images/imageService').validate(job.executor, config);
     // A planned image may run on any worker of its profile whose hosts it reserved.
-    const options = candidates(config, job.executor.profile || config.defaultProfile);
+    const options = candidates(config, input.profile.id);
     const matching = options.find(worker => { try { exactHosts(job, worker.ollamaHosts); return true; } catch { return false; } });
     if (!matching) exactHosts(job, options[0].ollamaHosts);
-    const input = require('./images/imageService').validate(job.executor, config);
     const prior = await Images.findOne({ actionKey: job.executor.actionKey }).select('requestHash').lean();
     if (prior && prior.requestHash !== input.requestHash) throw fail('Image actionKey already names another request', 409);
   } else if (job.kind === 'embedding-reindex') {

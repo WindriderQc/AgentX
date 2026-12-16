@@ -1,7 +1,8 @@
 'use strict';
 const fs = require('node:fs');
 const net = require('node:net');
-const { limits, qualified } = require('./sizes');
+const { validateCreation } = require('./distilledCreation');
+const { limits, withinLimits, qualified } = require('./sizes');
 const { declaredRecipe } = require('./recipeExecution');
 const { validateSampling } = require('./qwenTurbo');
 const { workersOf, workerFor, candidates, scoped } = require('./workers');
@@ -99,9 +100,9 @@ function illustrated(c) {
 function loadConfig() {
   if (!process.env.LOCAL_IMAGES_CONFIG) return null;
   const c = JSON.parse(fs.readFileSync(process.env.LOCAL_IMAGES_CONFIG, 'utf8'));
-  if (!c.profiles || !c.profiles[c.defaultProfile]) throw new Error('Missing default image profile');
+  if (!c.profiles || !Object.hasOwn(c.profiles, c.defaultProfile) || !c.profiles[c.defaultProfile] || c.profiles[c.defaultProfile].creationOnly) throw new Error('Missing default image profile');
   for (const [id, p] of Object.entries(c.profiles)) {
-    if (!/^[a-z0-9-]{1,50}$/.test(id) || !['klein', 'qwen21'].includes(p.family)) throw new Error('Invalid image profile');
+    if (!/^[a-z0-9-]{1,50}$/.test(id) || !['klein', 'qwen21', 'flux3-distilled'].includes(p.family)) throw new Error('Invalid image profile');
     for (const key of ['diffusion', 'encoder', 'vae']) {
       if (!/^[a-zA-Z0-9_.-]+\.safetensors$/.test(p[key] || '')) throw new Error('Invalid image model filename');
     }
@@ -109,6 +110,26 @@ function loadConfig() {
     validateSampling(p);
     if (!Number.isInteger(p.maxPixels) || p.maxPixels < 262144 || p.maxPixels > limits(p.family).maxPixels) throw new Error('Invalid image pixel budget');
     if (p.recipe !== undefined) p.recipe = declaredRecipe(p.recipe);
+    if (p.family === 'flux3-distilled') {
+      validateCreation(p);
+      const sizes = p.qualifiedSizes;
+      if (!p.recipe || !Array.isArray(sizes) || !sizes.length || sizes.length > 32
+          || sizes.some(s => !s || Object.keys(s).length !== 2 || !withinLimits(p, s.width, s.height))
+          || new Set(sizes.map(s => s.width + 'x' + s.height)).size !== sizes.length) {
+        throw new Error('A creation profile needs a declared recipe and distinct qualified sizes');
+      }
+    } else if (p.creationOnly !== undefined || p.qualifiedSizes !== undefined || p.captioner !== undefined) {
+      throw new Error('Creation settings require a supported creation profile');
+    }
+  }
+  if (c.creationProfile !== undefined && (typeof c.creationProfile !== 'string'
+      || !Object.hasOwn(c.profiles, c.creationProfile) || !c.profiles[c.creationProfile].creationOnly)) {
+    throw new Error('Unknown creation profile');
+  }
+  if (c.familyCreationProfile !== undefined) {
+    const id = c.familyCreationProfile;
+    if (typeof id !== 'string' || !Object.hasOwn(c.profiles, id) || !c.profiles[id].creationOnly
+        || !qualified(c.profiles[id], 1024, 1024)) throw new Error('Family creation requires a qualified 1024 square creation profile');
   }
   c.workers = normalizeWorkers(c);
   c.illustrated = illustrated(c);
