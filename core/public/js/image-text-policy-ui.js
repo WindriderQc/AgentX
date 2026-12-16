@@ -52,6 +52,16 @@ globalThis.AgentXImageTextPolicy = { mount({ getContext, onChange = () => {}, on
   });
   $('image-text-policy-advice').addEventListener('click', () => { if (!getContext().locked) onAdvice(); });
   return { getValue, getError, refresh,
+    applyStarter(value) {
+      const context = getContext(), policy = engine.validate(value);
+      if (context.locked || !policy?.enabled || policy.strategy !== 'two-pass') return false;
+      // Keep even unfinished labels and labels hidden when lettering was switched off.
+      if (!labels.length && !context.constraints?.items.some(item => item.kind === 'exact-text')) labels = policy.labels;
+      $('image-text-enabled').checked = true;
+      $('image-text-strategy').value = policy.strategy;
+      render(); onChange();
+      return true;
+    },
     setValue(value, protectedItems) {
       const policy = engine.validate(value) || { version: 1, enabled: !!protectedItems?.items.some(item => item.kind === 'exact-text'), strategy: 'single-pass', labels: [] };
       labels = policy.labels; $('image-text-enabled').checked = policy.enabled; $('image-text-strategy').value = policy.strategy; render(); onChange();

@@ -119,7 +119,7 @@ function validate(body, config) {
     ...(parent && { parent: { ...parent, transform: TRANSFORM } }), ...(recipe && { recipe }), ...(expert && { expert }), ...(referenceSelection && { referenceSelection }) }));
   return { profile: { ...profile, id }, request, requestHash, originals, parent, recipe, expert, referenceSelection };
 }
-async function accept(body, { conversation, signal, opportunisticWorkerId = null, illustration = null } = {}) {
+async function prepareImage(body, { conversation, signal, opportunisticWorkerId = null, illustration = null } = {}) {
   assertSupportedRequest(body);
   await initialize();
   const config = loadConfig();
@@ -144,7 +144,7 @@ async function accept(body, { conversation, signal, opportunisticWorkerId = null
   const prior = await ImageOperation.findOne({ actionKey: body.actionKey }).lean();
   if (prior) {
     if (prior.requestHash !== input.requestHash) throw fail('This identity already belongs to another request.', 409);
-    return receipt(prior);
+    return { prior: receipt(prior) };
   }
   assertRecipe(input.recipe, input.profile);
   const expert = await expertProvenance.resolve(input.expert, input.request, input.profile.id, { selection: input.referenceSelection, originals: input.originals, parent: input.parent });
@@ -168,6 +168,17 @@ async function accept(body, { conversation, signal, opportunisticWorkerId = null
   const worker = choice.worker;
   const client = createComfyClient(worker.workerUrl);
   signal?.throwIfAborted();
+  return { worker, client, input, prepared, referenceStorage, expert, conversation, illustration, opportunisticWorkerId, receipt };
+}
+async function accept(body, options) {
+  // A refusal is definitive only before the operation write starts. Once a write
+  // was attempted even an error response may hide a durable operation.
+  const submission = await prepareImage(body, options).catch(error => {
+    if (error.statusCode) error.beforeAcceptance = true;
+    throw error;
+  });
+  if (submission.prior) return submission.prior;
+  const { worker, client, input, prepared, referenceStorage, expert, conversation, illustration, opportunisticWorkerId, receipt } = submission;
   const id = crypto.randomUUID();
   let op;
   try {
@@ -255,6 +266,7 @@ async function execute(op, config, client) {
 }
 async function runOperation(op, config, client, previewSignal) {
   const start = Date.now();
+  const waitMs = start - op.createdAt?.getTime?.();
   let reservation, terminal = true, output, artifact, generationError, resources;
   const phases = [], enter = name => phases.push([name, Date.now()]);
   const cancelled = async () => (await ImageOperation.findById(op._id).select('cancelRequested').lean())?.cancelRequested === true;
@@ -316,7 +328,8 @@ async function runOperation(op, config, client, previewSignal) {
     : output ? 'archive_failed' : generationError?.cancelled ? 'cancelled' : 'failed';
   const end = Date.now();
   await save(op._id, { state, error: generationError?.message || null,
-    timings: { totalMs: end - start, phasesMs: resourceReceipt.phaseDurations(phases, end) }, ...(resources && { resources }) },
+    timings: { ...(Number.isSafeInteger(waitMs) && waitMs >= 0 && { waitMs }),
+      totalMs: end - start, phasesMs: resourceReceipt.phaseDurations(phases, end) }, ...(resources && { resources }) },
     state === 'unknown' ? {} : { workerSlot: 1, references: 1, admission: 1 });
   try {
     await require('../heavyWorkQueueEvidence').reconcile(op.queueRequestId, 'core-images');
@@ -339,6 +352,16 @@ async function getForAction(id, actionKey) {
   const op = await ImageOperation.findOne({ _id: id, actionKey }).lean();
   if (!op) throw fail('Unknown image operation for this request.', 404);
   return publicOperation(op);
+}
+// A lost Workshop reply leaves the tab with its action key only. Match the
+// same scope as the Workshop library, without starting recovery or a worker.
+async function studioAction(actionKey) {
+  if (typeof actionKey !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(actionKey)) {
+    throw fail('A Workshop action ID is required.');
+  }
+  const op = await ImageOperation.findOne({ actionKey, conversation: { $exists: false } }).select('_id').lean();
+  if (!op) throw fail('No Workshop receipt found for this action yet.', 404);
+  return op._id;
 }
 function normalizeConversation(conversation) {
   const keys = ['surface', 'sessionId', 'packId', 'scopeId'];
@@ -455,4 +478,4 @@ function status() {
     profiles: Object.entries(config?.profiles || {}).map(([id, p]) => ({ id, label: p.label || id, maxPixels: p.maxPixels, license: p.license || null,
       ...(p.creationOnly && { creationOnly: true, qualifiedSizes: p.qualifiedSizes }) })) };
 }
-module.exports = { accept, acceptOpportunistic, dispatchQueued, get, getForAction, getForConversation, listForConversation, draft, list, listFinished, cancel, image, retryArchive, recover, status, illustrationOptions, validate, publicOperation };
+module.exports = { accept, acceptOpportunistic, dispatchQueued, get, getForAction, studioAction, getForConversation, listForConversation, draft, list, listFinished, cancel, image, retryArchive, recover, status, illustrationOptions, validate, publicOperation };

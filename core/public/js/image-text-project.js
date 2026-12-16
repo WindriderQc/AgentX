@@ -202,6 +202,48 @@
     };
   }
 
+  function luminance(color) {
+    var hex = color.length === 4 ? color.slice(1).replace(/./g, '$&$&') : color.slice(1);
+    return [0.2126, 0.7152, 0.0722].reduce(function (sum, weight, i) {
+      var channel = parseInt(hex.slice(i * 2, i * 2 + 2), 16) / 255;
+      return sum + weight * (channel <= 0.04045 ? channel / 12.92 : Math.pow((channel + 0.055) / 1.055, 2.4));
+    }, 0);
+  }
+
+  function contrast(foreground, background) {
+    if (!background) return null;
+    var a = luminance(foreground), b = luminance(background);
+    return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+  }
+
+  // Inspect the same layout used by Canvas and SVG. Never change approved text or positions.
+  function review(project, context) {
+    var width = project.source.width, height = project.source.height;
+    context.save();
+    try {
+      // A change between generic families suggests fallback. This cannot prove glyph coverage.
+      context.font = '32px ' + FONT_FAMILY.replace('sans-serif', 'monospace');
+      var sample = 'Été à Québec — 14 h 30', mono = context.measureText(sample).width;
+      context.font = '32px ' + FONT_FAMILY.replace('sans-serif', 'serif');
+      var fallback = context.measureText(sample).width !== mono;
+      context.direction = 'ltr';
+      var labels = project.labels.map(function (label) {
+        context.textAlign = label.align;
+        var position = layout(project, label, context), box = position.background;
+        var padding = label.background ? 0 : label.fontSize * 0.2;
+        var outside = box.x + padding < 0 || box.y + padding < 0 ||
+          box.x + box.width - padding > width || box.y + box.height - padding > height;
+        var clipped = outside || position.lines.some(function (line, index) {
+          var metrics = context.measureText(line), baseline = position.baseline + index * position.lineHeight;
+          return position.x - metrics.actualBoundingBoxLeft < 0 || position.x + metrics.actualBoundingBoxRight > width ||
+            baseline - metrics.actualBoundingBoxAscent < 0 || baseline + metrics.actualBoundingBoxDescent > height;
+        });
+        return { clipped: clipped, contrast: contrast(label.color, label.background) };
+      });
+      return { fallback: fallback, labels: labels };
+    } finally { context.restore(); }
+  }
+
   function svg(project) {
     project = validate(project);
     var source = project.source;
@@ -403,6 +445,6 @@
     MAX_LABELS: MAX_LABELS, MAX_TEXT_LENGTH: MAX_TEXT_LENGTH, MAX_EDGE: MAX_EDGE, MAX_PIXELS: MAX_PIXELS,
     MIN_FONT_SIZE: MIN_FONT_SIZE, MAX_FONT_SIZE: MAX_FONT_SIZE, FONT_FAMILY: FONT_FAMILY,
     create: create, validate: validate, stringify: stringify, parse: parse,
-    svg: svg, draw: draw, hashBytes: hashBytes, verifySource: verifySource
+    svg: svg, draw: draw, review: review, hashBytes: hashBytes, verifySource: verifySource
   };
 });

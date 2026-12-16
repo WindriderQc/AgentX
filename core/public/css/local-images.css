@@ -8,48 +8,7 @@
   color:var(--text-primary,#f2f0e9);
   font-family:var(--font-body,inherit)
 }
-.studio-header {
-  margin-bottom:32px
-}
-.studio-host {
-  display:flex;
-  align-items:flex-start;
-  gap:12px;
-  padding:16px 20px;
-  border:1px solid var(--studio-border);
-  border-radius:14px;
-  background:#212319;
-  min-width:240px;
-  max-width:380px
-}
-.studio-dot {
-  width:8px;
-  height:8px;
-  border-radius:50%;
-  background:var(--studio-accent);
-  margin-top:6px;
-  flex:none
-}
-.studio-host>div {
-  display:flex;
-  flex-direction:column;
-  gap:6px;
-  overflow-wrap:anywhere
-}
-.studio-host-label {
-  font-size:10px;
-  text-transform:uppercase;
-  letter-spacing:.14em;
-  color:var(--studio-muted)
-}
-.studio-host strong {
-  font-size:15px
-}
-.studio-host #image-gpu {
-  font-size:12px;
-  line-height:1.5;
-  color:var(--studio-muted)
-}
+.studio-header { margin-bottom:12px; }
 .image-layout {
   display:grid;
   grid-template-columns:minmax(330px,.92fr) minmax(360px,1.08fr);
@@ -158,16 +117,6 @@
   color:#b1c4c9;
   line-height:1.6;
   margin:10px 0
-}
-.recipe-limits {
-  display:flex;
-  flex-wrap:wrap;
-  gap:6px 14px;
-  font-size:11px;
-  color:#d3e5df
-}
-.recipe-components {
-  margin-bottom:24px
 }
 .image-studio summary {
   font-size:12px;
@@ -361,7 +310,7 @@
   list-style:none;
   padding:0;
   display:grid;
-  grid-template-columns:repeat(4,minmax(0,1fr));
+  grid-template-columns:repeat(auto-fit,minmax(80px,1fr));
   gap:8px;
   margin:16px 0 0
 }
@@ -394,7 +343,7 @@
 }
 .image-result {
   position:sticky;
-  top:24px
+  top:62px
 }
 .image-result .panel-heading {
   margin-bottom:14px
@@ -583,10 +532,6 @@
   display:none!important
 }
 @media(max-width:1050px) {
-  .studio-host {
-    min-width:190px;
-    max-width:270px
-  }
   .image-studio {
     padding:32px 22px 60px
   }
@@ -606,11 +551,6 @@
   }
 }
 @media(max-width:760px) {
-  .studio-host {
-    box-sizing:border-box;
-    max-width:none;
-    width:100%
-  }
   .image-layout {
     grid-template-columns:minmax(0,1fr)
   }
@@ -681,11 +621,16 @@
   display:flex;
   flex-wrap:wrap;
   gap:10px 24px;
-  margin:0 0 24px;
-  padding:14px 0;
+  margin:0 0 14px;
+  padding:0 6px;
   border-block:1px solid var(--studio-border);
+  position:sticky;
+  top:0;
+  z-index:5;
+  align-items:center;
+  background:var(--bg-primary,#161811);
 }
-.image-journey a { color:#d2e5df; text-decoration:none; font-size:12px; line-height:1.6; }
+.image-journey a { display:flex; align-items:center; min-height:44px; color:#d2e5df; text-decoration:none; font-size:12px; line-height:1.6; }
 .image-journey span { color:var(--studio-accent); margin-right:6px; }
 .image-compose #image-prompt { margin-bottom:0; }
 .brief-assistance { margin:16px 0 22px; padding:16px; border:1px solid #3d5b50; border-radius:12px; background:#182923; }
@@ -699,12 +644,10 @@
 .imagex-brief-proposal #imagex-apply { border:0; border-radius:9px; padding:12px; font:inherit; font-size:12px; cursor:pointer; }
 .image-review { border-top:1px solid var(--studio-border); margin-top:22px; padding-top:22px; scroll-margin-top:24px; }
 .image-review h3 { font-size:18px; margin:0; }
-.recipe-description { margin:0 0 20px; }
-.recipe-description .recipe-components { margin-bottom:0; }
-#image-result { scroll-margin-top:24px; }
+#image-result { scroll-margin-top:62px; }
 #image-text-open { margin-top:16px; }
 @media(max-width:760px) {
-  .image-journey { gap:8px; flex-direction:column; }
+  .image-journey { gap:8px; justify-content:space-between; }
   .brief-assistance,.imagex-brief-proposal { padding:13px; }
   .image-compose textarea,.imagex-panel textarea,.imagex-panel select { font-size:16px; }
   .imagex-panel > summary { padding:16px; }
@@ -714,6 +657,62 @@
 .brief-plan-instruction textarea { min-height:80px; margin-bottom:0; }
 .image-studio .studio-guide-link { white-space:normal; }
 #image-render-prompt { white-space:pre-wrap; overflow-wrap:anywhere; max-height:250px; overflow:auto; font:12px/1.6 ui-monospace,monospace; }
-.recipe-description .studio-host { min-width:0; max-width:none; margin-top:14px; }
+
 .imagex-recovery { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem; }
 .imagex-recovery > p { flex-basis: 100%; margin: 0; }
+#image-link-label { font-weight:inherit; }
+#image-operation-link { display:inline-block; max-width:100%; overflow-wrap:anywhere; font-size:12px; margin-top:8px; }
+#image-operation-link[hidden] { display:none; }
+.image-journey a:hover, .image-intents a:hover, .image-intents button:hover { text-decoration:underline; }
+#image-journey-format { font-size:11px; color:var(--studio-muted); margin-left:8px; }
+.image-studio :is(input,select,button,summary,textarea,a,[id]) { scroll-margin-block:84px 16px; }
+.image-studio .image-settings {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(215px,100%),1fr));
+  gap:6px 12px;
+}
+.image-settings>div { min-width:0; }
+.image-intents { display:flex; flex-wrap:wrap; gap:6px; }
+.image-intents button,.image-intents a,#image-pending button {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  box-sizing:border-box;
+  padding:6px 10px;
+  min-height:36px;
+  background:#1a2b24;
+  color:var(--studio-accent);
+  border:1px solid #3d5b50;
+  border-radius:8px;
+  font:inherit;
+  font-size:12px;
+  cursor:pointer;
+  text-decoration:none;
+}
+.recipe-overview, .review-selection, #image-pending {
+  color:#d2e5df;
+  background:#161811;
+  padding:12px 14px;
+  border-radius:10px;
+  font-size:13px;
+  line-height:1.55;
+  overflow-wrap:anywhere;
+}
+.recipe-overview p { margin:0 0 6px; }
+.recipe-overview details { margin:0; }
+.recipe-overview summary { cursor:pointer; color:var(--studio-accent); }
+#image-gpu { color:var(--studio-muted); margin:10px 0; }
+#image-reference-help { overflow-wrap:anywhere; }
+#image-format-change { color:#f5d796; }
+#image-pending { margin-bottom:12px; border:1px solid #9a7840; }
+#image-pending button { margin:0 8px 8px 0; }
+@media(max-width:760px) {
+  .image-studio { padding:12px 10px 40px; }
+  .image-compose, .image-result { padding:14px; }
+  .image-studio .panel-heading { margin-bottom:12px; }
+  .image-journey span { display:none; }
+  .image-journey a:nth-child(2) { flex-direction:column; justify-content:center; }
+  #image-journey-format { margin:0; font-size:10px; }
+  .image-compose #image-prompt { min-height:105px; }
+  .image-intents button, .image-intents a { min-height:44px; }
+}

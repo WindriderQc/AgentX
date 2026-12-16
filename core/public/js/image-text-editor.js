@@ -10,7 +10,7 @@
     const events = [], urls = new Set(), invalidFields = new Set();
     let project = null, image = null, selected = null, dirty = false, imported = false;
     let busy = false, epoch = 0, contextKey = '', request = null, destroyed = false;
-    let plannedHints = new Map();
+    let plannedHints = new Map(), rejected = false, reviewedProject = null;
 
     function listen(element, name, handler) {
       element.addEventListener(name, handler);
@@ -31,8 +31,9 @@
     }
     function currentLabel() { return project?.labels.find(label => label.id === selected); }
     function plannedLabels() {
-      const policy = context().details?.request?.textPolicy;
-      return readyOperation() && policy?.enabled && policy.strategy === 'two-pass' ? policy.labels : [];
+      const request = context().details?.request, policy = request?.textPolicy;
+      if (!readyOperation() || !policy?.enabled || policy.strategy !== 'two-pass') return [];
+      return root.ImageTextPolicy?.known(policy, request.constraints) ?? policy.labels;
     }
     function error(message = '') { $('error').textContent = message; $('error').hidden = !message; }
     // Errors raised by this editor already speak to the person; engine errors are rephrased.
@@ -59,7 +60,13 @@
     function controls() {
       panel.hidden = !readyOperation() && !project && !panel.open;
       $('prepare').disabled = busy || !readyOperation();
-      if ($('planned')) { $('planned').hidden = !plannedLabels().length; $('planned').disabled = busy || !readyOperation(); }
+      const hasPlan = plannedLabels().length > 0;
+      $('next').hidden = $('review').hidden = !hasPlan;
+      $('planned').hidden = !hasPlan || rejected;
+      $('planned').disabled = busy || !hasPlan || rejected;
+      $('reject').textContent = rejected ? 'Review this background again' : 'Reject this background';
+      $('reject').disabled = busy || !hasPlan;
+      $('rejection').hidden = !hasPlan || !rejected;
       $('file').disabled = busy;
       $('workspace').hidden = !project;
       $('add').disabled = busy || !project || project.labels.length >= engine.MAX_LABELS;
@@ -69,6 +76,27 @@
       for (const name of ['png', 'svg', 'json']) $(name).disabled = busy || !project || invalidFields.size > 0;
       if (!busy) status(describe());
     }
+    function review(ctx) {
+      if (reviewedProject === project) return;
+      reviewedProject = project;
+      for (const id of ['spelling', 'position', 'readability']) $(id).checked = false;
+      $('proof').hidden = !project.labels.length;
+      const warnings = $('warnings');
+      warnings.replaceChildren();
+      warnings.hidden = true;
+      if (!project.labels.length) return;
+      function warn(text) {
+        const item = document.createElement('li'); item.textContent = text;
+        warnings.append(item); warnings.hidden = false;
+      }
+      const report = engine.review(project, ctx);
+      if (report.fallback) warn('Arial and Helvetica may be unavailable. Check accents and line lengths in the exported file.');
+      report.labels.forEach((label, index) => {
+        if (label.clipped) warn(`Label ${index + 1} may be clipped. Move it, reduce its size or add a line break.`);
+        if (label.contrast !== null && label.contrast < 4.5) warn(`Label ${index + 1} has low contrast. Choose more distinct text and background colors.`);
+      });
+      if (report.labels.some(label => label.contrast === null)) warn('Check transparent labels against the image. Use a solid background if needed.');
+    }
     function paint() {
       if (!project || !image) return;
       const canvas = $('canvas'), ctx = canvas.getContext('2d');
@@ -76,6 +104,7 @@
       if (canvas.width !== project.source.width) canvas.width = project.source.width;
       if (canvas.height !== project.source.height) canvas.height = project.source.height;
       engine.draw(ctx, project, image);
+      review(ctx);
       const label = currentLabel();
       if (label) {
         const x = label.x * canvas.width, y = label.y * canvas.height;
@@ -188,10 +217,15 @@
         if (stale(token)) return;
         let candidate = engine.create({ operationId: op.id, sha256: op.artifact.sha256.toLowerCase(),
           width: op.artifact.width, height: op.artifact.height, dataUrl });
-        if (labels.length) candidate = engine.validate({ ...candidate, labels: labels.map((label, index) => ({
-          id: `planned-${index}`, text: label.text, x: .08, y: .08 + index * .84 / labels.length,
-          fontSize: Math.max(12, Math.min(40, Math.round(op.artifact.width / 40))), color: '#ffffff', background: '#162231', align: 'left'
-        })) });
+        if (labels.length) candidate = engine.validate({ ...candidate, labels: labels.map((label, index) => {
+          const identity = { id: `planned-${index}`, text: label.text };
+          if (label.id === 'starter-invitation-title') {
+            return { ...identity, x: .5, y: .45, fontSize: Math.max(12, Math.round(op.artifact.width * .058)),
+              color: '#132d49', background: '#fff7de', align: 'center' };
+          }
+          return { ...identity, x: .08, y: .08 + index * .84 / labels.length,
+            fontSize: Math.max(12, Math.min(40, Math.round(op.artifact.width / 40))), color: '#ffffff', background: '#162231', align: 'left' };
+        }) });
         await install(candidate, token, false);
         if (!stale(token)) { plannedHints = new Map(labels.map((label, index) => [`planned-${index}`, label.placement || 'to choose on the render'])); dirty = !!labels.length; renderFields(); }
       } catch (err) { fail(err, token); } finally { finish(token); }
@@ -253,7 +287,7 @@
     function refresh() {
       const next = key();
       if (next !== contextKey) {
-        contextKey = next; epoch++; request?.abort(); request = null; busy = false;
+        contextKey = next; epoch++; request?.abort(); request = null; busy = false; rejected = false;
       }
       controls();
     }
@@ -263,7 +297,14 @@
       return { refresh() {}, destroy() {} };
     }
     listen($('prepare'), 'click', () => prepare()); listen($('file'), 'change', importFile);
-    if ($('planned')) listen($('planned'), 'click', () => prepare(plannedLabels()));
+    listen($('planned'), 'click', () => {
+      const labels = plannedLabels();
+      if (!rejected && labels.length) return prepare(labels);
+    });
+    listen($('reject'), 'click', () => {
+      if (busy || !plannedLabels().length) return;
+      rejected = !rejected; controls();
+    });
     listen($('add'), 'click', add); listen($('delete'), 'click', remove);
     listen($('label'), 'change', () => { selected = $('label').value; error(); renderFields(); paint(); });
     listen($('content'), 'input', () => {
@@ -299,7 +340,7 @@
     refresh();
     return { refresh, open() { panel.hidden = false; panel.open = true; $('file').focus(); }, destroy() {
       destroyed = true; epoch++; request?.abort(); events.forEach(removeListener => removeListener());
-      urls.forEach(url => URL.revokeObjectURL(url)); urls.clear(); image = null; project = null;
+      urls.forEach(url => URL.revokeObjectURL(url)); urls.clear(); image = null; project = null; reviewedProject = null;
     } };
   }
 

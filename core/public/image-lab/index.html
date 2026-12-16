@@ -3,19 +3,118 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>AgentX · Image Lab</title>
-  <style>
-    body { max-width: 48rem; margin: 4rem auto; padding: 0 1.25rem; font: 16px/1.6 system-ui, sans-serif; color: #172033; }
-    a { color: #09687c; }
-    .note { padding: 1rem 1.25rem; border: 1px solid #d8e2f0; border-radius: .75rem; background: #f7f9fc; }
-  </style>
+  <link rel="icon" href="/images/labo/favicon.svg">
+  <link rel="stylesheet" href="/images/labo/comparisons.css">
+  <script defer src="/images/labo/blind-review.js"></script>
+  <script defer src="/images/labo/comparisons.js"></script>
 </head>
 <body>
-  <main>
-    <h1>Image Lab</h1>
-    <p>The lab compares image recipes and instance-owned trial lots without making campaign evidence part of the AgentX distribution.</p>
-    <p class="note">No instance lab site is configured. Set <code>IMAGE_ARCHIVE_DIR</code> and provide the reviewed site under <code>atelier-site/</code>.</p>
-    <p><a href="/images">Return to the image workshop</a></p>
+  <noscript>Enable JavaScript to compare images. / Activez JavaScript pour comparer les images.</noscript>
+  <header id="lab-header" hidden>
+    <nav>
+      <strong><img width="32" height="32" src="/images/labo/favicon.svg" alt="">AgentX</strong>
+      <a href="/images" data-fr="← Retour à l’atelier">← Back to workshop</a>
+    </nav>
+  </header>
+  <main id="lab-browser" hidden>
+    <div class="intro">
+      <div>
+        <h1 tabindex="-1" data-fr="Laboratoire d’images">Image Lab</h1>
+        <p data-fr="Comparez les résultats archivés en lecture seule.">Compare archived results in this read-only view.</p>
+      </div>
+      <button type="button" id="reload" disabled data-fr="Actualiser">Refresh</button>
+    </div>
+    <div class="summary">
+      <p id="summary" role="status" data-fr="Lecture des archives…">Reading archive…</p>
+      <p id="snapshot"></p>
+    </div>
+    <section id="comparisons" hidden>
+      <div class="controls">
+        <label><span data-fr="Comparaison">Comparison</span><select id="group"></select></label>
+        <button type="button" id="previous" data-fr="← Précédente">← Previous</button>
+        <button type="button" id="next" data-fr="Suivante →">Next →</button>
+      </div>
+      <h2 id="group-title" aria-live="polite"></h2>
+      <p id="description"></p>
+      <details id="context">
+        <summary data-fr="Brief et conditions de l’essai">Brief and trial conditions</summary>
+        <p id="brief"></p>
+        <p id="scope"></p>
+        <div id="evidence"></div>
+      </details>
+      <div class="review-launch">
+        <button type="button" id="blind-start" aria-describedby="blind-help" data-fr="Comparer à l’aveugle" disabled>Blind review</button>
+        <p id="blind-help"></p>
+      </div>
+      <div id="pair"></div>
+    </section>
+    <section>
+      <h2 data-fr="Recettes d’essai">Trial recipes</h2>
+      <p data-fr="Ces fiches documentent des essais. La disponibilité de chaque recette se vérifie dans l’atelier.">These records describe trials. Check the workshop for available recipes.</p>
+      <div id="catalogues"></div>
+    </section>
+    <footer>
+      <strong data-fr="Occupation relevée par Core">Occupancy reported by Core</strong>
+      <p id="occupancy"></p>
+    </footer>
   </main>
+  <main id="blind-review" aria-labelledby="blind-title" hidden>
+    <div class="intro">
+      <h1 id="blind-title" tabindex="-1" data-fr="Comparaison à l’aveugle">Blind review</h1>
+      <button type="button" id="blind-close" data-fr="Retour au laboratoire">Back to Lab</button>
+    </div>
+    <p id="blind-status" role="status"></p>
+    <div id="blind-content" hidden>
+      <div class="review-toolbar">
+        <label for="blind-zoom" data-fr="Affichage">View</label>
+        <select id="blind-zoom">
+          <option value="0" data-fr="Ajuster">Fit</option>
+          <option value="1">100%</option>
+          <option value="2">200%</option>
+        </select>
+        <p id="pan-help" data-fr="En zoomant, faites défiler une image pour déplacer les deux.">When zoomed in, scroll either image to move both.</p>
+      </div>
+      <div id="blind-pair"></div>
+      <section id="blind-decision" aria-labelledby="decision-title">
+        <h2 id="decision-title" data-fr="Votre choix">Your choice</h2>
+        <p id="vote-help" data-fr="Décrivez un détail visible dans chaque image avant de voter. Votre vote révèle les résultats et fige les notes.">Describe a visible detail in each image before voting. Your vote reveals the results and locks your notes.</p>
+        <div class="votes" role="group" aria-labelledby="decision-title" aria-describedby="vote-help">
+          <button type="button" data-vote="A" disabled data-fr="Choisir A">Choose A</button>
+          <button type="button" data-vote="B" disabled data-fr="Choisir B">Choose B</button>
+          <button type="button" data-vote="tie" disabled data-fr="Égalité">Tie</button>
+          <button type="button" data-vote="reject-both" disabled data-fr="Rejeter les deux">Reject both</button>
+        </div>
+      </section>
+      <section id="blind-result" hidden>
+        <h2 id="blind-verdict" tabindex="-1"></h2>
+        <div id="blind-identities"></div>
+        <div class="review-launch">
+          <button type="button" id="blind-export" data-fr="Télécharger le vote JSON">Download JSON vote</button>
+          <p data-fr="Le fichier privé contient vos notes, les chemins des originaux et leurs empreintes. Le retour au laboratoire efface le vote de la page.">The private file contains your notes, original paths and hashes. Returning to the Lab clears the vote from this page.</p>
+        </div>
+      </section>
+    </div>
+  </main>
+  <template id="candidate">
+    <article>
+      <label><span class="letter"></span><select></select></label>
+      <div class="picture"></div>
+      <div class="caption">
+        <h3></h3>
+        <p class="model"></p>
+        <p class="facts"></p>
+        <p class="timing"></p>
+        <p class="links"></p>
+        <details>
+          <summary data-fr="Détails enregistrés">Recorded details</summary>
+          <p class="status"></p>
+          <p class="note"></p>
+          <code></code>
+        </details>
+      </div>
+    </article>
+  </template>
 </body>
 </html>
