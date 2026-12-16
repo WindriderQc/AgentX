@@ -253,3 +253,124 @@ test.each(['copied','lost','dispatched','quarantine','retry','timeout','unsafe']
     expect((await execute({op:'status',plan:input.plan})).items[0].state).toBe('uncertain');
     expect(deps.inference.execute).toHaveBeenCalledTimes(1);
   });
+
+describe('optional operator readiness gate', () => {
+  const gate = '/agentx/media/ready';
+  const ok = {contract:'agentx.media-analysis-readiness/v1', ready:true};
+  const json = JSON.stringify(ok);
+  let server, address, calls, respond, fixed;
+  beforeEach(async () => {
+    calls = [];
+    respond = res => res.end(json);
+    server = require('node:http').createServer(async (req, res) => {
+      let body = '';
+      for await (const chunk of req) body += chunk;
+      calls.push({ method:req.method, path:req.url, body, cache:req.headers['cache-control'] });
+      res.setHeader('Content-Type','application/json; charset=utf-8');
+      respond(res);
+    });
+    await new Promise(resolve => server.listen(0,'127.0.0.1',resolve));
+    address = 'http://127.0.0.1:'+server.address().port;
+    fixed = { ...deps.config(), mediaAnalysisHostId:'dedicated', mediaAnalysisReadinessPath:gate };
+    const registry = { load:async () => {} };
+    const hosts = { getConfiguredHosts:() => [{id:'dedicated',url:address}] };
+    const prefs = { getByHost:async () => ({pinnedModels:[{model:'fixture-pin'}]}), getPinnedEntries:p => p.pinnedModels };
+    deps.config = () => fixed;
+    deps.target = config => resolveMediaTarget(config,{registry, hosts, prefs});
+    execute = createMediaAnalysis(deps);
+  });
+  afterEach(async () => {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+  });
+
+  test('each new image needs a fresh GET after verification, and a closed second gate leaves only that image pending',async () => {
+    const input = await dispatch(2);
+    const verify = jest.spyOn(deps.preview,'verified');
+    expect(calls).toEqual([]);
+    respond = res => {
+      if (calls.length === 2) res.statusCode = 503;
+      res.end(json);
+    };
+    await expect(execute(input)).rejects.toThrow('not ready');
+    expect(verify).toHaveBeenCalledTimes(2);
+    const progress = await execute({op:'status',plan:input.plan});
+    expect(progress.items.map(row => row.state)).toEqual(['completed','pending']);
+    expect(await Results.countDocuments()).toBe(1);
+    expect(deps.inference.execute).toHaveBeenCalledTimes(1);
+    expect(calls).toEqual(Array(2).fill({method:'GET',path:gate,body:'',cache:'no-store'}));
+    expect((await execute(input)).completed).toBe(2);
+    expect(calls).toHaveLength(3);
+    expect(deps.inference.execute).toHaveBeenCalledTimes(2);
+    expect((await execute(input)).completed).toBe(2);
+    expect(calls).toHaveLength(3);
+    expect(await control.status()).toEqual(paused);
+  });
+
+  test('no probe for changed original, old plan or missing option',async () => {
+    const input = await dispatch(1);
+    const original = path.join(dir,'photos','red.png');
+    const bytes = await fs.readFile(original);
+    await fs.writeFile(original,'changed');
+    await expect(execute(input)).rejects.toThrow('original changed');
+    await fs.writeFile(original,bytes);
+    fixed.mediaAnalysisReadinessPath = '/different';
+    await expect(execute(input)).rejects.toThrow('exact Media plan');
+    delete fixed.mediaAnalysisReadinessPath;
+    await expect(execute(input)).rejects.toThrow('exact Media plan');
+    const unguarded = await dispatch(1);
+    expect(unguarded.plan.route).toBe(require('../../src/services/heavyWorkQueueContract')
+      .digest(['dedicated', address, {model:'fixture-pin'}]));
+    expect((await execute(unguarded)).completed).toBe(1);
+    expect(calls).toEqual([]);
+  });
+
+  test('rejects paths that could select another origin, escape or be reinterpreted',async () => {
+    for (const value of [null, false, '', {}, 'relative', 'https://example.invalid', '//example.invalid/path',
+      '/a//b','/a/../b','/a/./b','/a%2fb','/x?y','/a#x','/a\\b','/foo\n','/trailing/','/'+'x'.repeat(128)]) {
+      fixed.mediaAnalysisReadinessPath = value;
+      await expect(execute({op:'plan'})).rejects.toThrow('Invalid Media readiness path');
+    }
+    expect(calls).toEqual([]);
+  });
+
+  test.each(['closed','wrong-contract','truthy','extra','html','invalid','oversized','redirect','partial','timeout'])(
+    'a %s probe never claims the image',async kind => {
+      const input = await dispatch(1);
+      respond = res => {
+        if (kind === 'timeout') return res.write('{');
+        if (kind === 'partial') res.statusCode = 206;
+        if (kind === 'redirect') {
+          res.statusCode = 302;
+          res.setHeader('Location',address+'/other');
+        }
+        if (kind === 'html') res.setHeader('Content-Type','text/html');
+        const alternatives = { closed:{ready:false}, 'wrong-contract':{contract:'v2'}, truthy:{ready:1}, extra:{detail:1} };
+        const data = JSON.stringify({...ok,...alternatives[kind]});
+        res.end(kind === 'invalid' ? '{' : kind === 'oversized' ? ' '.repeat(1024)+data : data);
+      };
+      await expect(execute(input)).rejects.toThrow('not ready');
+      expect(calls).toHaveLength(1);
+      expect(deps.inference.execute).not.toHaveBeenCalled();
+      expect(await Results.countDocuments()).toBe(0);
+    });
+
+  test('a reservation ending during the probe prevents the claim',async () => {
+    const input = await dispatch(1);
+    respond = res => { job.state = 'cancelled'; res.end(json); };
+    await expect(execute(input)).rejects.toThrow('exact Media plan');
+    expect(calls).toHaveLength(1);
+    expect(deps.inference.execute).not.toHaveBeenCalled();
+    expect(await Results.countDocuments()).toBe(0);
+  });
+
+  test('after a successful readiness check a generation 503 stays uncertain and cannot replay',async () => {
+    const input = await dispatch(1);
+    deps.inference.execute.mockResolvedValueOnce({ok:false,status:503});
+    await expect(execute(input)).rejects.toThrow('original Media result');
+    await expect(execute(input)).rejects.toThrow('unresolved image');
+    expect((await execute({op:'status',plan:input.plan})).items[0].state).toBe('uncertain');
+    expect(calls).toHaveLength(1);
+    expect(deps.inference.execute).toHaveBeenCalledTimes(1);
+  });
+});
