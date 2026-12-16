@@ -91,6 +91,17 @@ describe('focused prompt library', () => {
 
 describe('targeted answers in the existing library', () => {
     test.each([
+        ['Compounding Discount', 'The total is $100 - 25 = 75.\n\n75'],
+        ['Compound Interest Growth', 'P = 1000.\nA \\approx 1160.75\n\n1160.75']
+    ])('%s separates numeric correctness from the number-only format', async (name, response) => {
+        const prompt = new BenchmarkPrompt(baseline.find(p => p.name === name)).toObject();
+        expect(await scoreResponse({ prompt, response, skipLLM: true })).toMatchObject({
+            deterministic_pass: true, quality_score: 10, scoring_method: 'deterministic',
+            format_compliant: false, format_score: 4
+        });
+    });
+
+    test.each([
         ['Linear Equation', '6', '17'],
         ['Compounding Discount', '75', '100'],
         ['Compound Interest Growth', (1000 * (1 + 0.05 / 4) ** 12).toFixed(2), '1160.76'],
