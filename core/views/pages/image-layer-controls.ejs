@@ -1,0 +1,44 @@
+<div id="image-layer-bar" class="text-editor-actions" hidden>
+  <span id="image-layer-count"></span>
+  <button type="button" class="quiet-button" id="image-layer-undo">Undo image edit</button>
+  <button type="button" class="quiet-button" id="image-layer-redo">Redo</button>
+  <button type="button" class="quiet-button" id="image-layer-plain" aria-pressed="false">View background</button>
+</div>
+<div id="image-layer-manager" hidden>
+  <label for="image-layer-select">Image layers · front first</label>
+  <select id="image-layer-select"></select>
+  <div id="image-layer-options" hidden>
+    <div class="layer-tools">
+      <label class="text-editor-checkbox"><input type="checkbox" id="image-layer-show">Visible</label>
+      <label class="text-editor-checkbox"><input type="checkbox" id="image-layer-lock">Lock</label>
+      <span class="image-help" id="image-layer-dimensions"></span>
+    </div>
+    <fieldset id="image-layer-transform">
+      <legend>Placement</legend>
+      <div class="layer-transform-grid">
+        <div id="image-layer-anchors" role="group" aria-label="Align on the background">
+          <% ['Top left','Top center','Top right','Middle left','Center','Middle right','Bottom left','Bottom center','Bottom right'].forEach(function(name,index){ %>
+            <button type="button" class="quiet-button" data-anchor="<%= index %>" aria-label="<%= name %>" title="<%= name %>"><%= ['↖','↑','↗','←','•','→','↙','↓','↘'][index] %></button>
+          <% }); %>
+        </div>
+        <div class="layer-sliders">
+          <label>Width <output id="image-layer-percent" for="image-layer-scale"></output>
+            <input id="image-layer-scale" type="range" min="0.1" max="200" step="0.1">
+          </label>
+          <label>Rotation <output id="image-layer-degrees" for="image-layer-angle"></output>
+            <input id="image-layer-angle" type="range" min="-180" max="180" step="1">
+          </label>
+        </div>
+      </div>
+      <div class="text-editor-actions">
+        <button type="button" class="quiet-button" id="image-layer-native">Original size</button>
+        <button type="button" class="quiet-button" id="image-layer-forward">Move forward</button>
+        <button type="button" class="quiet-button" id="image-layer-back">Move back</button>
+        <label class="quiet-button text-editor-import">Replace<input id="image-layer-replace" type="file" accept="image/png,image/jpeg"></label>
+        <button type="button" class="quiet-button" id="image-layer-remove">Remove layer</button>
+      </div>
+    </fieldset>
+    <p class="image-help">Drag a picture or click to place it. Arrow keys move one pixel. Hold Shift for ten. Resizing keeps proportions.</p>
+    <p id="image-layer-warning" role="status" hidden></p>
+  </div>
+</div>

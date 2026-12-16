@@ -2,7 +2,7 @@
   <header class="ax-head studio-header">
     <h1 class="ax-head__title"><i class="fas fa-image" aria-hidden="true"></i> From idea to image.</h1>
     <div class="ax-head__meta"><p class="ax-head__eyebrow">Image Workshop · AgentX</p>
-      <p class="ax-head__sub"><a class="studio-guide-link" href="/images/guide">Guide ↗</a> <a class="studio-guide-link" href="/images/labo/">Comparison Lab ↗</a></p></div>
+      <p class="ax-head__sub"><a class="studio-guide-link" href="#image-visual-library">My visuals ↓</a> <a class="studio-guide-link" href="/images/guide">Guide ↗</a> <a class="studio-guide-link" href="/images/labo/">Comparison Lab ↗</a></p></div>
   </header>
   <nav class="image-journey" aria-label="Creation journey">
     <a href="#image-prompt"><span>01</span> Brief</a>
@@ -132,8 +132,8 @@
         <p class="image-help" id="image-receipt-note"></p>
       </details>
       <div class="result-actions"><a id="image-download" class="quiet-button" hidden download>Download the original</a><button id="image-reuse-brief" type="button" class="quiet-button" hidden>Reuse the brief and settings</button><button id="image-use-reference" type="button" class="reference-button" hidden>Attach this image to edit it</button></div>
-      <p id="image-improve-help" class="image-help" hidden>Review the details and your constraints. Attach this image to prepare an edit, or add exact text with the editor.</p>
-      <button id="image-text-open" type="button" class="quiet-button">Reopen a JSON text project</button>
+      <p id="image-improve-help" class="image-help" hidden>Attach the image to redraw it, or place logos and text on the original below.</p>
+      <button id="image-text-open" type="button" class="quiet-button">Use a photo or reopen a project</button>
       <%- include('image-text-editor') %>
       <%- include('image-compare') %>
       <%- include('image-protected-composition') %>
@@ -147,6 +147,7 @@
       </details>
     </section>
   </div>
+  <%- include('image-visual-library') %>
   <%- include('image-expert') %>
   <section class="image-history" aria-labelledby="image-library-title">
     <div class="library-heading"><div class="ax-head ax-head--section"><h2 class="ax-head__title" id="image-library-title">Kept creations</h2><div class="ax-head__meta"><p class="ax-head__eyebrow">Library</p><p class="ax-head__sub">Clicking opens a preview. To prepare another request, then choose “Reuse the brief” or “Attach this image”.</p></div></div><label class="library-search" for="image-search">Filter creations<input id="image-search" type="search" placeholder="Model, date, dimensions…"></label></div>

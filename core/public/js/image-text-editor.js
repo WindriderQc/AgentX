@@ -9,6 +9,7 @@
     const $ = name => document.getElementById(`image-text-${name}`);
     const events = [], urls = new Set(), invalidFields = new Set();
     let project = null, image = null, selected = null, dirty = false, imported = false;
+    let layerImages = new Map(), layers, projectKey = 0;
     let busy = false, epoch = 0, contextKey = '', request = null, destroyed = false;
     let plannedHints = new Map(), rejected = false, reviewedProject = null;
 
@@ -40,7 +41,9 @@
     function notice(message) { return Object.assign(new Error(message), { notice: true }); }
     function friendlyError(err) {
       const message = err.message || '';
-      if (message.includes('SHA-256')) return 'The original image’s fingerprint does not match the project.';
+      if (message.includes('SHA-256')) return 'An image fingerprint does not match the project.';
+      if (/^Embedded images exceed|^An image layer exceeds|^Choose a PNG|^A project can contain|^Animated PNG/.test(message)) return message;
+      if (message.startsWith('File size')) return 'Each picture must be between 1 byte and 8 MiB.';
       if (/Source (dimensions|width|height|exceeds)/.test(message)) return 'The image dimensions are invalid or exceed the editor’s limits.';
       if (message.startsWith('Label text exceeds')) return `The text is limited to ${engine.MAX_TEXT_LENGTH} characters.`;
       if (message.startsWith('Label text contains')) return 'This text contains a character incompatible with SVG.';
@@ -49,11 +52,12 @@
     }
     function status(message) { $('status').textContent = message; }
     function describe() {
-      if (!project) return 'Choose an archived image or reopen a project.';
+      if (!project) return 'Open a photo, choose a saved result or reopen a project. PNG and JPEG files up to 8 MiB.';
       const op = context().operation;
       const same = op?.id === project.source.operationId &&
         op.artifact?.sha256?.toLowerCase() === project.source.sha256;
-      const origin = imported ? 'Reopened project, independent of the selection.' : same ?
+      const origin = imported ? 'Reopened project, independent of the selection.' :
+        project.source.operationId === 'file-background' ? 'Working on a separate background.' : same ?
         'Project of the selected image.' : 'Project kept; the library selection changed.';
       return `${origin}${dirty ? ' Changes to save as JSON.' : ''}`;
     }
@@ -68,12 +72,21 @@
       $('reject').disabled = busy || !hasPlan;
       $('rejection').hidden = !hasPlan || !rejected;
       $('file').disabled = busy;
+      if (layers) {
+        layers.sync();
+        document.getElementById('image-layer-source').disabled = busy;
+        $('prepare').hidden = !readyOperation();
+        $('label-heading').hidden = $('label').hidden = !project?.labels.length || !!layers.current();
+        $('placement').hidden = !!layers.current() || layers.plain() || !currentLabel();
+        $('placement-hint').hidden = $('placement').hidden || !plannedHints.get(selected);
+      }
       $('workspace').hidden = !project;
-      $('add').disabled = busy || !project || project.labels.length >= engine.MAX_LABELS;
+      $('add').disabled = busy || !project || invalidFields.size > 0 || project.labels.length >= engine.MAX_LABELS;
       $('label').disabled = busy || !project?.labels.length;
-      $('fields').disabled = busy || !currentLabel();
+      $('fields').disabled = busy || !currentLabel() || !!layers?.current() || !!layers?.plain();
+      $('fields').hidden = !currentLabel() || !!layers?.current();
       $('background').disabled = busy || !currentLabel() || $('transparent').checked;
-      for (const name of ['png', 'svg', 'json']) $(name).disabled = busy || !project || invalidFields.size > 0;
+      for (const name of ['png', 'svg', 'json']) $(name).disabled = busy || !project || invalidFields.size > 0 || !!layers?.plain();
       if (!busy) status(describe());
     }
     function review(ctx) {
@@ -103,8 +116,11 @@
       if (!ctx) throw notice('The preview cannot be shown in this browser.');
       if (canvas.width !== project.source.width) canvas.width = project.source.width;
       if (canvas.height !== project.source.height) canvas.height = project.source.height;
-      engine.draw(ctx, project, image);
+      const preview = layers?.preview(project) || project;
+      engine.draw(ctx, preview, image, layerImages);
       review(ctx);
+      if (layers?.plain()) return;
+      if (layers?.current()) { layers.outline(ctx, preview); return; }
       const label = currentLabel();
       if (label) {
         const x = label.x * canvas.width, y = label.y * canvas.height;
@@ -146,6 +162,7 @@
     function fullColor(value) { return value.length === 4 ? `#${value.slice(1).split('').map(x => x + x).join('')}` : value; }
     function changeLabel(changes, fields = false) {
       if (busy || !currentLabel()) return;
+      layers?.select('');
       const labels = project.labels.map(label => label.id === selected ? { ...label, ...changes } : label);
       try {
         project = engine.validate({ ...project, labels }); dirty = true;
@@ -187,18 +204,96 @@
         result.src = dataUrl;
       });
     }
+    async function checkedBitmap(source) {
+      const decoded = await decode(source.dataUrl);
+      if (decoded.naturalWidth !== source.width || decoded.naturalHeight !== source.height)
+        throw notice('The image dimensions do not match the project.');
+      return decoded;
+    }
+    async function layerBitmap(source) {
+      const decoded = await checkedBitmap(source);
+      // Pin the native pixels once. Drawing an HTML image at several scales
+      // can otherwise make a later export depend on the decoder's cache.
+      if (typeof root.createImageBitmap === 'function') return root.createImageBitmap(decoded);
+      const canvas = document.createElement('canvas');
+      canvas.width = source.width; canvas.height = source.height;
+      canvas.getContext('2d').drawImage(decoded, 0, 0);
+      return canvas;
+    }
     async function install(candidate, token, fromImport) {
       await engine.verifySource(candidate);
       if (stale(token)) return;
-      const decoded = await decode(candidate.source.dataUrl);
+      if (candidate.layers?.length && !layers) throw notice('Image layers are unavailable. Reload the workshop.');
+      const decoded = await checkedBitmap(candidate.source);
       if (stale(token)) return;
-      if (decoded.naturalWidth !== candidate.source.width || decoded.naturalHeight !== candidate.source.height) {
-        throw notice('The image dimensions do not match the project.');
+      const bitmaps = new Map();
+      for (const layer of candidate.layers || []) {
+        bitmaps.set(layer.id, await layerBitmap(layer.source));
+        if (stale(token)) return;
       }
       project = candidate; image = decoded; dirty = false; imported = fromImport;
+      projectKey++; layerImages = bitmaps; layers?.reset();
       selected = project.labels[0]?.id || null;
-      $('source').textContent = `Original: ${project.source.width} × ${project.source.height} pixels · operation ${project.source.operationId}`;
+      const origin = project.source.operationId.startsWith('file-') ? 'embedded background' : 'operation ' + project.source.operationId;
+      $('source').textContent = `Original: ${project.source.width} × ${project.source.height} pixels · ${origin}`;
       panel.open = true; renderList(); renderFields(); paint();
+    }
+    async function openPhoto(file) {
+      if (busy || !file || !replaceAllowed()) return false;
+      const { token } = start('Checking the background…');
+      try {
+        const source = await engine.sourceFromFile(file, 'file-background');
+        if (stale(token)) return false;
+        await install(engine.create(source), token, false);
+        if (stale(token)) return false;
+        plannedHints.clear();
+        return true;
+      } catch (err) { fail(err, token); return false; } finally { finish(token); }
+    }
+    async function addPictures(files, { replace = false, name } = {}) {
+      if (!project || busy || !files.length || !layers) return false;
+      if (invalidFields.size) { error('Correct the text fields before adding a picture.'); return false; }
+      const old = replace ? layers.current() : null;
+      if (replace && (!old || old.locked || files.length !== 1)) return false;
+      const items = [...(project.layers || [])];
+      if (!replace && files.length + items.length > engine.MAX_LAYERS) {
+        error('Choose fewer pictures. A project can contain up to eight image layers.'); return false;
+      }
+      const { token } = start('Checking image layers…');
+      try {
+        const images = new Map(layerImages);
+        let id;
+        for (const file of files) {
+          const title = (name || file.name || 'Image').replace(/[\u0000-\u001f\u007f-\u009f]/g, ' ').trim();
+          const displayName = Array.from(title).slice(0, engine.MAX_LAYER_NAME).join('') || 'Image';
+          let next = 1;
+          while (items.some(item => item.id === 'image-' + next)) next++;
+          id = old?.id || 'image-' + next;
+          const source = await engine.sourceFromFile(file, 'file-' + id);
+          if (stale(token)) return false;
+          if (old) items[items.indexOf(old)] = layers.alignNative({ ...old, name: displayName, source });
+          else items.push(layers.makeLayer(id, displayName, source, items));
+          // Check the cumulative decoded budget before allocating the next bitmap.
+          engine.validate({ ...project, schema: engine.LAYER_SCHEMA, layers: items });
+          images.set(id, await layerBitmap(source));
+          if (stale(token)) return false;
+        }
+        busy = false;
+        return layers.apply(items, images, id);
+      } catch (err) { fail(err, token); return false; } finally { finish(token); }
+    }
+    async function useVisual(file, { as, name }) {
+      if (destroyed || busy) return false;
+      panel.hidden = false; panel.open = true;
+      let installed = false;
+      if (as === 'background') installed = await openPhoto(file);
+      else if (as === 'layer') {
+        if (!project && readyOperation() && !await prepare()) return false;
+        if (project) installed = await addPictures([file], { name });
+        else if ($('error').hidden) error('Choose a background first.');
+      }
+      if (!destroyed) (installed ? $('canvas') : panel).scrollIntoView({ block: 'center' });
+      return installed;
     }
     async function prepare(labels = []) {
       const op = readyOperation();
@@ -227,7 +322,10 @@
             fontSize: Math.max(12, Math.min(40, Math.round(op.artifact.width / 40))), color: '#ffffff', background: '#162231', align: 'left' };
         }) });
         await install(candidate, token, false);
-        if (!stale(token)) { plannedHints = new Map(labels.map((label, index) => [`planned-${index}`, label.placement || 'to choose on the render'])); dirty = !!labels.length; renderFields(); }
+        if (stale(token)) return false;
+        plannedHints = new Map(labels.map((label, index) => [`planned-${index}`, label.placement || 'to choose on the render']));
+        dirty = !!labels.length; renderFields();
+        return true;
       } catch (err) { fail(err, token); } finally { finish(token); }
     }
     async function importFile() {
@@ -257,7 +355,7 @@
         if (format === 'png') {
           const canvas = document.createElement('canvas');
           canvas.width = project.source.width; canvas.height = project.source.height;
-          engine.draw(canvas.getContext('2d'), project, image);
+          engine.draw(canvas.getContext('2d'), project, image, layerImages);
           const blob = await new Promise(resolve => canvas.toBlob(resolve, 'image/png'));
           if (stale(token)) return;
           if (!blob) throw notice('The PNG cannot be exported.');
@@ -275,7 +373,7 @@
         fontSize: Math.min(engine.MAX_FONT_SIZE, Math.max(16, Math.round(project.source.width / 35))),
         color: '#ffffff', background: '#162231', align: 'left' };
       project = engine.validate({ ...project, labels: [...project.labels, label] });
-      selected = label.id; dirty = true; error(); renderList(); renderFields(); paint(); $('content').focus();
+      selected = label.id; layers?.select(''); dirty = true; error(); renderList(); renderFields(); paint(); $('content').focus();
     }
     function remove() {
       if (busy || !currentLabel()) return;
@@ -296,6 +394,24 @@
       error('The text editor cannot be loaded. Reload the page.');
       return { refresh() {}, destroy() {} };
     }
+    if (root.ImageLayerEditor) {
+      layers = root.ImageLayerEditor.mount({
+        state: () => ({ project, images: layerImages, busy, invalid: !!invalidFields.size }),
+        commit(next, images) {
+          project = next; layerImages = images; dirty = true;
+          error(); controls(); paint();
+        },
+        paint(sync = true) { if (sync) controls(); paint(); },
+        listen, error
+      });
+      for (const id of ['source', 'files', 'replace']) {
+        const input = document.getElementById('image-layer-' + id);
+        listen(input, 'change', () => {
+          const files = Array.from(input.files || []); input.value = '';
+          return id === 'source' ? openPhoto(files[0]) : addPictures(files, { replace: id === 'replace' });
+        });
+      }
+    }
     listen($('prepare'), 'click', () => prepare()); listen($('file'), 'change', importFile);
     listen($('planned'), 'click', () => {
       const labels = plannedLabels();
@@ -306,7 +422,7 @@
       rejected = !rejected; controls();
     });
     listen($('add'), 'click', add); listen($('delete'), 'click', remove);
-    listen($('label'), 'change', () => { selected = $('label').value; error(); renderFields(); paint(); });
+    listen($('label'), 'change', () => { layers?.select(''); selected = $('label').value; error(); renderFields(); paint(); });
     listen($('content'), 'input', () => {
       $('count').textContent = `${Array.from($('content').value).length} / ${engine.MAX_TEXT_LENGTH} characters`;
       changeLabel({ text: $('content').value });
@@ -323,14 +439,14 @@
     listen($('background'), 'input', () => changeLabel({ background: $('background').value }));
     listen($('transparent'), 'change', () => changeLabel({ background: $('transparent').checked ? null : $('background').value }));
     listen($('canvas'), 'click', event => {
-      if (busy || invalidFields.size || !currentLabel()) return;
+      if (busy || invalidFields.size || layers?.current() || layers?.plain() || !currentLabel()) return;
       const bounds = $('canvas').getBoundingClientRect();
       changeLabel({ x: Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width)),
         y: Math.max(0, Math.min(1, (event.clientY - bounds.top) / bounds.height)) }, true);
     });
     listen($('canvas'), 'keydown', event => {
       const label = currentLabel(), directions = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
-      if (busy || invalidFields.size || !label || !directions[event.key]) return;
+      if (busy || invalidFields.size || layers?.current() || layers?.plain() || !label || !directions[event.key]) return;
       event.preventDefault(); const [dx, dy] = directions[event.key], step = event.shiftKey ? 10 : 1;
       changeLabel({ x: Math.max(0, Math.min(1, label.x + dx * step / project.source.width)),
         y: Math.max(0, Math.min(1, label.y + dy * step / project.source.height)) }, true);
@@ -338,9 +454,11 @@
     for (const format of ['png', 'svg', 'json']) listen($(format), 'click', () => exportFile(format));
     listen(root, 'beforeunload', event => { if (dirty) { event.preventDefault(); event.returnValue = ''; } });
     refresh();
-    return { refresh, open() { panel.hidden = false; panel.open = true; $('file').focus(); }, destroy() {
+    return { refresh, useVisual, hasProject: () => !!project, projectKey: () => projectKey,
+      open() { panel.hidden = false; panel.open = true; $('file').focus(); }, destroy() {
       destroyed = true; epoch++; request?.abort(); events.forEach(removeListener => removeListener());
       urls.forEach(url => URL.revokeObjectURL(url)); urls.clear(); image = null; project = null; reviewedProject = null;
+      layerImages.clear(); layers?.reset();
     } };
   }
 

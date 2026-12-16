@@ -77,7 +77,7 @@ hidden drafts, and exact-text constraints. With no such text, it offers
 time before creation. Only the visual description and scene rules go to
 the renderer.
 
-On a two-pass result, expand **Exact, editable text** and inspect the raw
+On a two-pass result, expand **Compose** and inspect the raw
 image for stray writing and available space. **Reject this background** sets
 aside the planned placement for this selection without deleting the archive
 or requesting another render. To proceed, choose **Background ready · place
@@ -266,23 +266,64 @@ shown. A plain visit resumes a pending action in this tab first, then checks
 for an active or uncertain operation or a failed archive. Otherwise it opens
 with an empty preview.
 
-The result panel's **Exact, editable text** editor places text over a
+The result panel's **Compose** editor places images and text over a
 verified archived original in the browser. Select a completed image and choose
-**Add text to this image** to start a project. Labels have editable wording,
+**Use this result as background** to start a project. Labels have editable wording,
 position, size, alignment, text colour and an optional background. Positioning
 uses the image's native dimensions, including when its preview is scaled.
 This finishing step runs on the browser CPU and creates no generation request
 or GPU reservation. The archived original and its ordinary download stay intact.
 
-Download the composition as PNG, as a standalone SVG containing the source
-image and editable text, or as an editable JSON project. The project embeds
-the original PNG/JPEG bytes, their SHA-256 and dimensions, and the labels under
-`agentx.image-text-project/v1`. **Reopen a JSON project** restores it without archive
-access, including on a plain visit with no selected operation. Imported projects
-are checked for bounded image data, dimensions and matching SHA before image
-decoding. An operation ID in an imported file records provenance; it does not
-grant archive access. Text and source bytes remain in the browser and downloaded
-files; saving a derived composition to Core's library is not part of this editor.
+**Use a photo or reopen a project** also works without a generation. Choose
+**Open a photo** for a local background, then **Add images** for up to eight
+layers. These files stay in the browser. PNG keeps its transparency. JPEG
+keeps the whole rectangle. A layer takes no generation reference slot. Drag
+on the preview or use the nine placement buttons and arrow keys. Set width,
+rotation, visibility, stacking order and lock. The layer selector returns to
+text editing. Text sits above the image layers. Undo and redo apply only to
+image layer edits in the open project and retain a bounded history.
+
+PNG flattens the visible composition. SVG embeds visible images and editable
+text. Keep SVG and JSON private because embedded originals can carry metadata.
+**Save the JSON project** includes hidden layers. Text-only v1 files remain
+readable. Layered projects use `agentx.image-text-project/v2` with embedded
+PNG/JPEG bytes, SHA-256, dimensions, labels and placement data. Each new file
+is limited to 8 MiB. All sources in v2, including the background and hidden
+layers, must fit 24 MiB and 16 million decoded pixels together. **Reopen a
+JSON project** checks sizes, dimensions and hashes before browser decoding.
+Opening a project needs neither archive nor library access. An operation ID
+in an imported file records provenance and grants no access.
+
+**My visuals** at `/images#image-visual-library` explicitly saves an original
+file or a verified result to this Core instance, independently of recent
+creations. Anyone with access to the private Workshop can use this shared
+library. It is outside Family mode and has no per-person accounts.
+Choose a name, category and optional comma-separated aliases. Search ignores
+case and accents. Select a saved visual to add a layer to the open project or
+start a new background. If no project is open, a selected completed result
+can serve as the background for the first layer. A new version, archive or
+restore never rewrites the copies embedded in projects. Archive hides the
+item from the active list and retains its bytes. **Archived only** shows it
+for restoration. Saving the library item does not save a composition.
+
+Core keeps immutable revisions in MongoDB (`image_visual_revisions`), including
+the original bytes and metadata, an oriented PNG thumbnail up to 256 px,
+and content digests. Back up this collection as private data. Each file
+is a static PNG or JPEG up to 8 MiB, 8192 px per side and 16 million pixels.
+The library reads only the latest metadata when listing. Changes that reuse
+identical bytes point to a prior content revision. A duplicate import offers
+the existing visual. Edits and archive changes bind to the expected revision.
+On a lost write response keep the tab open and choose **Retry the same request**.
+The request ID and original payload stay in that tab's memory until resolved.
+
+The private `/api/images/visuals` route supports GET with `q`, `archived`,
+`offset` and `limit`, POST to create, POST `/:id/versions` to revise and
+POST `/:id/archive` to change visibility. GET `/:id/versions/:version/image`
+and `/thumbnail` verify the stored digest before serving the selected bytes.
+All responses use private, no-store caching. For a browser check with
+Playwright and disposable MongoDB, run
+`node core/tests/browser/imageVisualJourney.cjs` from the repository root.
+It uses synthetic sources and makes no model requests.
 
 **Compare with the parent original** reads and verifies both canonical archives
 against the stored lineage, SHA and dimensions. It offers side-by-side views,
