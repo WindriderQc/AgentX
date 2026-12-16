@@ -7,6 +7,7 @@ const composition = require('../src/services/images/protectedComposition');
 
 function createRouter(images = service, workshop = presentation, exports = recipeExport, compositions = composition) {
   const router = express.Router();
+  router.use('/visuals', require('./image-visuals').createRouter());
   const wrap = handler => async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
     try { await handler(req, res); }
