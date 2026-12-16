@@ -37,6 +37,7 @@ async function acquireBenchmarkClaims(hostUrls, batchId, estimatedDurationMs, cl
         batchId: claimOptions.source === 'benchmark' || !claimOptions.source ? batchId : null,
         hosts: claimOptions.admissionHosts || hostUrls,
         sharedHosts: claimOptions.sharedHosts || [],
+        ...(claimOptions.judges && { judges: claimOptions.judges }),
         ttlMs: estimatedDurationMs
     });
     // A host Core granted as shared (a judge-only host) gets no claim: its

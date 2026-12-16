@@ -1,6 +1,7 @@
 'use strict';
 
 const RuntimeCoordination = require('../../models/RuntimeCoordination');
+const { assertBenchmarkHosts } = require('../../../shared/benchmarkProtectedHosts');
 const { admitsHosts, blocksHosts } = require('./hostControlFence');
 const { resourceTopology, resourcesFor, topologyGuard, topologyMatches, resourceFailure } = require('./runtimePhysicalResources');
 const {
@@ -24,7 +25,7 @@ function effectiveSharedHosts(topology, hosts, sharedHosts) {
   return requested.filter(host => !resourcesFor(topology, [host]).some(id => unsharedResources.includes(id)));
 }
 
-async function acquireWorkload({ principal, requestId, workloadId, kind, batchId, hosts, sharedHosts, recoveryRequestId, ttl } = {}) {
+async function acquireWorkload({ principal, requestId, workloadId, kind, batchId, hosts, sharedHosts, judges, recoveryRequestId, ttl } = {}) {
   principal = clean(principal);
   requestId = clean(requestId);
   workloadId = clean(workloadId);
@@ -55,6 +56,24 @@ async function acquireWorkload({ principal, requestId, workloadId, kind, batchId
       return { acquired: false, recoveryRequired: true, reason: 'expired workload requires fenced recovery adoption' };
     }
     return { acquired: true, ...existing, idempotent: true };
+  }
+  if (kind === 'benchmark' || kind === 'benchmark-cloud') {
+    try {
+      await assertBenchmarkHosts({
+        hosts, sharedHosts, judges,
+        conflictsWithReserved: protectedHosts => resourcesFor(topology, protectedHosts)
+          .some(id => unsharedResourceIds.includes(id)),
+        loadPins: async () => {
+          const preferences = require('./hostPreferenceService');
+          return (await preferences.getAll()).map(pref => ({
+            hostUrl: pref.hostUrl, pinnedModels: preferences.getPinnedEntries(pref)
+          }));
+        }
+      });
+    } catch (error) {
+      if (!error.admissionRefused) throw error;
+      return { acquired: false, code: error.code, reason: error.message };
+    }
   }
   const now = new Date();
   const duration = ttlMs(ttl);
@@ -167,7 +186,7 @@ async function recoverWorkloadAcquisition({ principal, requestId, workloadId, ki
     principal, requestId, workloadId, released: !original && receipt?.released === true };
 }
 
-async function assertWorkloadAdmission({ id, generation, principal, workloadId, host } = {}) {
+async function assertWorkloadAdmission({ id, generation, principal, workloadId, host, requireReserved = false } = {}) {
   id = clean(id);
   generation = clean(generation);
   principal = clean(principal);
@@ -189,7 +208,8 @@ async function assertWorkloadAdmission({ id, generation, principal, workloadId, 
       workloadId,
       cancellation: null,
       expiresAt: { $gt: new Date() },
-      ...(host ? { hosts: host } : {})
+      ...(host ? { hosts: host } : {}),
+      ...(host && requireReserved ? { sharedHosts: { $ne: host } } : {})
     } }
   }).lean();
   if (!state) return { admitted: false, reason: 'workload admission proof is absent, expired, or does not cover this host' };

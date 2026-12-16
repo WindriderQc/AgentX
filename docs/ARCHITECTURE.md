@@ -545,6 +545,18 @@ models never load together on a pinned host. The launch pre-flight says which
 of the two applies. An exclusive handoff still waits for the batch, and Core
 does not share a host that sits on the same GPU as one the workload reserves.
 
+Instances may set `AGENTX_BENCHMARK_PROTECTED_HOSTS` to a comma-separated
+list of Ollama HTTP(S) origins, including ports, in Core and Benchmark. The
+empty default preserves normal scheduling. New benchmark batches cannot
+reserve a listed endpoint or an exclusive endpoint on the same configured
+physical resource. A separate judge can still share the protected endpoint
+when Core confirms its exact pinned model and context. An unspecified
+context inherits the pin. Missing pin evidence or malformed configuration
+blocks admission. Benchmark checks this before launch and resume, and Core
+enforces it after computing the effective sharing set. Existing admissions
+remain recoverable and release through their original owners. This setting
+does not stop a running batch or change a pin.
+
 Content writes and erasure share a durable Mongo owner fence, including across
 Core workers. Erasure closes admission before waiting for an existing writer,
 then deletes the owner's pages, payload chunks and exchange packets. It leaves

@@ -102,6 +102,7 @@ router.post('/host-preferences/:hostUrl(*)/benchmark-claim', async (req, res) =>
       generation: admissionGeneration,
       principal: requestPrincipal(req),
       workloadId: batchId,
+      requireReserved: true,
       host: hostUrl
     });
     if (!admission.admitted) {
@@ -370,6 +371,7 @@ router.post('/workload-admissions', async (req, res) => {
       batchId: req.body?.batchId,
       hosts: req.body?.hosts,
       sharedHosts: req.body?.sharedHosts,
+      judges: req.body?.judges,
       recoveryRequestId: req.body?.recoveryRequestId,
       ttl: req.body?.ttlMs
     });

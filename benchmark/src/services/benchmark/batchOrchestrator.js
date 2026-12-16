@@ -328,6 +328,7 @@ async function runBatchOrchestrator({
             kind: admissionScope.kind,
             admissionHosts: admissionScope.hosts,
             sharedHosts: admissionScope.sharedHosts,
+            ...(admissionScope.judges && { judges: admissionScope.judges }),
             source: 'benchmark'
         });
     } catch (error) {
