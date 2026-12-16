@@ -1,6 +1,6 @@
 <details id="image-visual-library" class="visual-library">
   <summary>My visuals <span>· Private Workshop library</span></summary>
-  <p class="image-help">Keep named originals on this server for later projects. Anyone with access to the private Workshop can use them. Adding a visual to the editor does not send it to a model.</p>
+  <p class="image-help">Anyone with access to this private Workshop can use these originals. Family sees only the copies you choose to share. Adding a visual to the editor does not send it to a model.</p>
   <div class="visual-actions">
     <label class="quiet-button visual-file" for="image-visual-file"><span id="image-visual-file-label">Import a file</span>
       <input type="file" id="image-visual-file" accept="image/png,image/jpeg" aria-describedby="image-visual-limits">
@@ -47,6 +47,7 @@
           <button type="button" class="quiet-button" id="image-visual-archive">Archive</button>
         </div>
       </div>
+      <%- include('image-visual-sharing') %>
       <fieldset id="image-visual-draft" hidden>
         <legend>Visual details</legend>
         <label for="image-visual-name">Name

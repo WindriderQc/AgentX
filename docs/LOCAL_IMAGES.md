@@ -325,6 +325,54 @@ Playwright and disposable MongoDB, run
 `node core/tests/browser/imageVisualJourney.cjs` from the repository root.
 It uses synthetic sources and makes no model requests.
 
+### Share a sticker or a fixed background with Family
+
+In **My visuals**, select an original and choose **Share with Family**. Enter
+a separate name and optional aliases. Select **Sticker**, **Background** or
+both. Review the actual copy on the grid, light or dark background and
+confirm. Inspect the picture itself for sensitive information. No private
+name or alias is prefilled. Workshop access follows the existing
+[LAN access policy](PARENTAL_ACCESS.md). A Family device pin limits the
+browser's access. It does not authenticate a parent.
+
+On `/panel`, choose **Stickers & backgrounds** or decorate a finished
+conversation drawing. Try “Add the club logo as a sticker” or “Use Lake as
+the background”. Typed and transcribed placement commands are handled in
+Core after the normal child safety checks. Matching uses only active copies
+for the requested role. A unique match can be placed directly, multiple
+matches require a tap, and a missing match opens the picker without naming
+private items. When there is no active drawing, choose a shared background
+first. The browser can place up to eight stickers and export a flat PNG.
+Closing the dialog ends the edit. Future conversation edits use the original
+drawing. No family copy becomes a model reference, ambient picture, photo
+search result or attachment through this flow.
+
+Editing or archiving a Workshop original leaves the published version in
+place. **Update Family copy** compares the current and proposed images.
+**Withdraw from Family** revokes future reads, including old thumbnails.
+The dialog checks the current grants during editing, on resume, periodically
+while visible, and before and after encoding a download. A stale project
+cannot export its previous pixels. An unavailable connection hides previews
+until the check succeeds. Withdrawal cannot recall files already downloaded.
+
+The private `/api/images/visuals/:id/family` endpoint reads and changes the
+share using an expected version and a stable request UUID. Source revisions
+are explicit. Repeat an uncertain write with the same body. Private previews
+and published copies use the same PNG conversion without source metadata,
+including orientation correction and clearing RGB under fully transparent
+pixels. The result must fit 8 MiB. Back up `family_visual_revisions` as
+private data alongside the Workshop originals. Withdrawal retains revision
+history. The Family reader at `/api/voice-personas/family/visuals` accepts
+`?use=sticker` or `?use=background` and optional `q`. Its image and thumbnail
+paths bind an opaque share ID, current version and authorized use. Responses
+are private and non-cacheable.
+
+Run `node core/tests/browser/familyVisualJourney.cjs` with Playwright and
+disposable MongoDB to check sharing and withdrawal between an ordinary
+Workshop browser and a pinned Family browser.
+
+### Compare and review a result
+
 **Compare with the parent original** reads and verifies both canonical archives
 against the stored lineage, SHA and dimensions. It offers side-by-side views,
 native-pixel zoom and synchronized scrolling. A sliding overlay is available

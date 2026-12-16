@@ -139,7 +139,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     addEventListener: (...args) => languageField.addEventListener(...args)
   };
   const kitchenTimer = window.FamilyKitchenTimer?.mount({ host: app, api, getLanguage: () => language.value, surface: family ? 'family' : 'personal' });
-  // Shown, never spoken (#167): secrets exist only in the private space.
+  const familyVisuals = family ? window.FamilyVisualControls?.mount({ host: app, language, getSession: () => conversation.session }) : null;
   const board = window.DisplayBoard.createScreen({ text: el('conversationBoard'), visual: el('conversationVisual') }, { secrets: !family, space: family ? 'family' : 'personal', getLanguage: () => language.value });
   const companion = family ? null : window.NestorPresentationCompanion?.create({ host: app.querySelector('.conversation-live'),
     board, api, base: sessionBase, getSession: () => conversation.session });
@@ -147,8 +147,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   const screenWords = family ? null : window.NestorScreenCommandsEditor?.mount({ host: app.querySelector('.page-presentation-actions'), api });
   let idlePhotos = null;
   const screenCommand = family ? null : window.NestorScreenCommands?.handler(board, { phrases: () => screenWords?.phrases() || [] });
-  // The avatar dock paces a math picture to Nestor's first word; the Images zone draws it.
-  // Shown live: in the avatar's interactive scene Nestor steps aside and that zone comes first.
+  // The avatar dock paces a math picture to Nestor's first word. The Images zone draws it.
   const show = block => {
     companion?.explicit();
     if (!board.add(block)) return;
@@ -181,7 +180,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   });
   const pagePicker = family ? null : window.NestorScreenPicker.mount({ host: app.querySelector('.conversation-toolbar'), onShow: show });
   window.addEventListener('nestor-review-destination', event => { if (!family && event.detail) show(event.detail); });
-  const clearBoard = () => { companion?.reset(); board.clear(); window.IllustratedFrame?.clear(); activity('clear'); };
+  const clearBoard = () => { familyVisuals?.close(); companion?.reset(); board.clear(); window.IllustratedFrame?.clear(); activity('clear'); };
   window.addEventListener('persona-scene', event => {
     const detail = event.detail || {};
     if (detail.space === (family ? 'family' : 'personal') && detail.scene) show({ key: 'scene', kind: 'scene', title: detail.caption || '', scene: detail.scene });
@@ -478,6 +477,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       const event = JSON.parse(line);
       workflow?.stream(turnId, event);
       if (event.type === 'timer') kitchenTimer?.apply(event.timer);
+      if (event.type === 'family-visuals' && family && current()) familyVisuals?.open(event);
       if (event.type === 'accepted') { workAccepted = true; void work?.poll(); }
       if (event.type === 'error') throw Object.assign(new Error(event.message), { reportedError: true });
       if (event.type === 'written' && !interruptedTurns.has(turnId) && writing.push(event)) showWritten(writing.snapshot());
@@ -1028,7 +1028,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       return;
     }
     disposeVoiceListeners(); captureRequests?.dispose(); drafts.clear(); progress?.dispose(); visit?.dispose();
-    pagePicker?.dispose(); work?.dispose(); conversation.stop(); void openHold.release({ watch: false });
+    familyVisuals?.close(); pagePicker?.dispose(); work?.dispose(); conversation.stop(); void openHold.release({ watch: false });
   }, { signal: voiceEvents.signal });
   el('runtimePill').textContent = 'ready';
   conversation.show('idle');

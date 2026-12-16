@@ -28,6 +28,38 @@ const block = operation => ({ key: 'image:' + id, kind: 'image', source: 'local'
 const response = operation => ({ ok: true, json: async () => ({ ok: true, operation }) });
 async function until(predicate) { for (let i = 0; i < 100; i++) { if (predicate()) return; await new Promise(resolve => setTimeout(resolve, 5)); } assert.fail('UI did not reach expected state'); }
 
+test('only an explicit loaded Family drawing opens the composer, which follows the card lifecycle', () => {
+  const calls = [], closed = [], holders = [];
+  globalThis.FamilyComposer = { open: options => calls.push(options), closeForDrawing: url => closed.push(url) };
+  try {
+    const holder = create(block(ready), { space: 'family', language: 'fr', fetcher: null });
+    holders.push(holder);
+    assert.equal(holder.find('button'), undefined);
+    holder.find('img').listeners.load();
+    assert.equal(holder.dataset.familyDrawing, 'ready');
+    assert.equal(holder.find('button').textContent, 'Ajouter un autocollant');
+    holder.find('button').listeners.click();
+    assert.deepEqual(calls, [{ language: 'fr', use: 'sticker', imageUrl: ready.artifact.url }]);
+    holder._dispose();
+    assert.equal(holder.dataset.familyDrawing, undefined);
+    assert.deepEqual(closed, [ready.artifact.url]);
+    holder.find('button').listeners.click();
+    assert.equal(calls.length, 1);
+    const privateUrl = ready.statusUrl.replace('/family/', '/private/');
+    const personal = create(block({ ...ready, statusUrl: privateUrl, artifact: { ...ready.artifact, url: privateUrl + '/image' } }),
+      { space: 'personal', fetcher: null });
+    const illustration = create({ ...block(ready), presentation: 'illustration' }, { space: 'family', fetcher: null });
+    holders.push(personal, illustration);
+    for (const card of [personal, illustration]) {
+      card.find('img').listeners.load();
+      assert.equal(card.find('button'), undefined);
+    }
+  } finally {
+    holders.forEach(holder => holder._dispose());
+    delete globalThis.FamilyComposer;
+  }
+});
+
 test('a preparing drawing becomes an image only after verified completion; all polling is read-only', async () => {
   const reads = [];
   const holder = create(block(pending), { space: 'family', delay: 5, fetcher: async (url, options) => {
