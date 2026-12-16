@@ -31,6 +31,10 @@ function fixture(t, { partial = false, unavailable = false } = {}) {
   t.mock.method(mongoose.Connection.prototype, 'openUri', () => assert.fail('No database is allowed'));
   t.mock.method(require('./config/logger'), 'error', () => {});
   const sources = {
+    financeQuery: { latestPersonalEvidence: async () => ({
+      latestTransactionDate: '2026-02-24', latestTransactionSource: { status: 'reconciled',
+        membership: 'rowKeys', statementId: 'synthetic-statement', periodStart: '2026-02-01', periodEnd: '2026-02-28' },
+    }) },
     emailActions: { recent: async () => {
       if (partial) throw new Error('Synthetic action source unavailable');
       return { actions: [{ threadId: RECORDS[0].threadId, action: 'Synthetic reply needed',
@@ -102,6 +106,16 @@ test('owner MCP and OpenClaw preserve the same complete Secretary brief', async 
   assert.deepEqual(result.metadata.mail, { source: 'agentx.core.secretary.mail', windowAsOf: AS_OF,
     freshness: { status: 'unknown', sourceUpdatedAt: null } });
   assert.deepEqual(f.calls, [input, input]);
+});
+
+test('the private Accountant citation survives owner MCP and OpenClaw without attesting an import', async t => {
+  const f = fixture(t);
+  const result = await f.both({ member: 'comptable', section: 'freshness', asOf: AS_OF });
+  const { freshness } = result.sections;
+  assert.equal(freshness.latestTransactionDate, '2026-02-24');
+  assert.equal(freshness.latestTransactionSource.statementId, 'synthetic-statement');
+  assert.match(freshness.note, /reconciled statement for 2026-02-01 to 2026-02-28/);
+  assert.equal(freshness.publication.lastAppliedAt, null);
 });
 
 test('both transports retain unavailable sections and the same record continuation', async t => {

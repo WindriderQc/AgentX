@@ -4,6 +4,7 @@ const Transaction = require('../../models/FinanceTransaction');
 const { latestPersonalEvidence } = require('../../src/services/finance/financeQueryService');
 const { keyOf } = require('../../src/services/finance/financeTransactionIdentity');
 const { forAudience } = require('../../src/services/livingSourceService');
+const { handleOwnerMcp } = require('../../src/services/mcpOwnerTools');
 
 const input = { source:'comptable', section:'freshness' };
 const owner = forAudience('owner');
@@ -13,12 +14,36 @@ const statement = { fileName:'private-file.pdf', fileSha256:'d'.repeat(64), ledg
   accounts:[{ accountKey, code:'X', openingCents:0, closingCents:7354, transactionCount:1 }] };
 const transaction = { accountKey, accountCode:'X', date:'2026-01-12', description:'private-shop',
   fingerprint:'private-fingerprint', occurrence:1, amountCents:7354, flowCents:7354 };
+async function readOwner(name, args) {
+  const { result } = await handleOwnerMcp({ jsonrpc: '2.0', id: 1, method: 'tools/call',
+    params: { name, arguments: args } });
+  expect(result.isError).toBe(false);
+  expect(JSON.parse(result.content[0].text)).toEqual(result.structuredContent);
+  return result.structuredContent;
+}
 async function add(changes={}, row={}) {
   const bill = await Statement.create({...statement,...changes});
   await Transaction.create({...transaction,statementId:bill._id,...row});
   return bill;
 }
 beforeEach(async()=>{ await Statement.deleteMany({}); await Transaction.deleteMany({}); });
+test('owner source and brief cite only the statement for the latest transaction, then withdraw it on conflict', async () => {
+  const brief = () => readOwner('team_brief', { member: 'comptable', section: 'freshness' });
+  expect((await brief()).sections.freshness.note).toContain('No personal transactions');
+  const bill = await add({ rowKeys: [keyOf(transaction)] });
+  const source = await readOwner('source_read', input);
+  const evidence = source.data.sections.freshness;
+  expect(evidence.note).toContain('reconciled statement for 2026-01-01 to 2026-01-31');
+  expect(evidence.latestTransactionSource.statementId).toBe(String(bill._id));
+  expect((await brief()).sections.freshness).toEqual(evidence);
+  expect(JSON.stringify(evidence)).not.toMatch(/private-|fileSha256|amountCents|flowCents|transactionId|accountKey/);
+  await Statement.updateOne({ _id: bill._id }, { $set: { status: 'needs_review' } });
+  const changed = (await readOwner('source_read', source.nextReadArgs)).data.sections.freshness;
+  expect(changed.latestTransactionDate).toBe(transaction.date);
+  expect(changed.note).toContain('Do not cite a statement');
+  expect(JSON.stringify(changed)).not.toMatch(/2026-01-01|2026-01-31|statementId/);
+  expect((await brief()).sections.freshness).toEqual(changed);
+});
 test('owner can trace the newest personal row to its reconciled statement without disclosing row details',async()=>{
   const bill = await add({rowKeys:[keyOf(transaction)]});
   await add({ledger:'corp'}, {date:'2026-01-23',ledger:'corp'});

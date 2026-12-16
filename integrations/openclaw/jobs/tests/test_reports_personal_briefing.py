@@ -61,6 +61,26 @@ class PersonalBriefing(unittest.TestCase):
         data.update(focus=None, lines=["Bonjour", "Rien d'urgent"], text="Bonjour\nRien d'urgent")
         self.assertEqual(self.invoke(result), (0, data["text"] + "\n", ""))
 
+    def test_focus_requires_one_matching_id_and_revision_before_render(self):
+        prompt = "Pour la tâche #0012 (v3) : faite ?"
+        focus = {"id": "0012", "revision": 3}
+        for target, prompts in [
+            (None, [prompt]), (focus, []), (focus, [prompt, prompt]),
+            (focus, [prompt, prompt.replace("0012", "0013")]),
+            ({"id": "0012"}, [prompt]), ({"id": "0012", "revision": 4}, [prompt]),
+            ({"id": "0012", "revision": True}, [prompt.replace("v3", "v1")]),
+            (focus, [prompt.replace("0012", "0013")]),
+            (focus, [prompt.replace("v3", "v30")]), (focus, [prompt.replace(" (v3)", "")]),
+        ]:
+            with self.subTest(target=target, prompts=prompts), TemporaryDirectory() as folder:
+                result = sample()
+                lines = ["Bonjour", "Aujourd'hui : #0012 Exemple", *prompts]
+                result["result"]["structuredContent"].update(focus=target, lines=lines, text="\n".join(lines))
+                path = Path(folder) / "render.json"
+                path.write_text("previous")
+                self.assert_rejected(result, args=["--render-receipt", str(path)])
+                self.assertEqual(path.read_text(), "previous")
+
     def test_no_partial_or_stale_success_or_leaked_error(self):
         for override in [
             {"lines": ["Bonjour"] * 7}, {"text": "private"}, {"sourceCoverage": {}},

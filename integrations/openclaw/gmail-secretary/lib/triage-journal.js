@@ -24,15 +24,24 @@ export async function journalTriage(config, entry, fetchImpl = globalThis.fetch)
   };
   try {
     if (!entry.messageId) throw new Error("An exact messageId is required for the triage journal");
-    const existing = await post({ action: "search", threadId: entry.threadId, messageId: entry.messageId, limit: 1 });
-    if (Array.isArray(existing.entries) && existing.entries.some(row => row.threadId === entry.threadId && row.messageId === entry.messageId)) {
+    const readable = async () => {
+      const existing = await post({ action: "search", threadId: entry.threadId, messageId: entry.messageId, limit: 1 });
+      return Array.isArray(existing.entries) && existing.entries.some(row => row.threadId === entry.threadId && row.messageId === entry.messageId);
+    };
+    if (await readable()) {
       return { recorded: false, reason: "already journaled" };
     }
     const saved = await post({ action: "record", preserveExisting: true, threadId: entry.threadId, messageId: entry.messageId, occurredAt: entry.occurredAt, summary: entry.summary,
       ...(entry.subject && { subject: entry.subject }), ...(entry.counterpart && { counterpart: entry.counterpart }),
       tags: ["triage", triageTag(entry.category)].filter(Boolean) });
-    return saved.recorded === true ? { recorded: true } : { recorded: false, reason: String(saved.reason || "not recorded").slice(0, 200) };
+    if (saved.recorded === true) return { recorded: true };
+    // Earlier Core versions could acknowledge an expired row still awaiting
+    // TTL cleanup. Keep the outbox until the exact digest is readable.
+    if (saved.reason === "already journaled" && !await readable()) {
+      return { recorded: false, reason: "Existing digest is unavailable" };
+    }
+    return { recorded: false, reason: String(saved.reason || "not recorded").slice(0, 200) };
   } catch (error) {
-    return { recorded: false, reason: String(error?.message || "mail journal unavailable").slice(0, 200) };
+    return { recorded: false, retryable: true, reason: String(error?.message || "mail journal unavailable").slice(0, 200) };
   }
 }

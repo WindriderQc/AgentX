@@ -103,6 +103,23 @@ test('a lost Core acknowledgement replays by exact message identity without repl
   assert.equal(writes, 1);
 });
 
+test('a hidden expired digest or a transport error cannot acknowledge a pending delivery', async t => {
+  const settings = await config(t), staged = await stageJournal(settings, entry);
+  const stale = async (_url, init) => success(JSON.parse(init.body).action === 'search'
+    ? { entries: [] } : { recorded: false, reason: 'already journaled' });
+  assert.equal((await commitJournal(settings, staged, stale)).queued, true);
+  const failed = async () => { throw new Error('already journaled'); };
+  assert.deepEqual(await flushJournal(settings, { fetchImpl: failed }), { pending: 1, delivered: 0 });
+  let readable = false;
+  const race = async (_url, init) => {
+    if (JSON.parse(init.body).action === 'search') return success({ entries: readable ? [entry] : [] });
+    readable = true;
+    return success({ recorded: false, reason: 'already journaled' });
+  };
+  assert.deepEqual(await flushJournal(settings, { fetchImpl: race }), { pending: 0, delivered: 1 });
+  assert.deepEqual(await flushJournal(settings, { fetchImpl: race }), { pending: 0, delivered: 0 });
+});
+
 test('round-robin retries do not let unconfirmed classifications starve ready digests', async t => {
   const settings = await config(t), staged = [];
   for (let n = 0; n < 4; n++) staged.push(await stageJournal(settings, { ...entry, messageId: `message00${n}` }));
