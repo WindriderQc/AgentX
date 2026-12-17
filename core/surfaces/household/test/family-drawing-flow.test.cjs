@@ -525,3 +525,40 @@ test('browser speech chunker can synthesize the first sentence while drawing adm
   assert.equal(done.frames.filter(frame => frame.type === 'say_end').length, 1);
   assert.ok((await h.turn(ordinary, id(899))).result?.reply.text);
 });
+
+test('named logos use the primary for the scene alone and the active browser for the plan', async t => {
+  const library = require('../../../src/services/images/familyVisuals');
+  const rows = ['Mont', 'Vague'].map((name,i)=>({id:id(701+i),name,version:2,uses:['sticker']}));
+  t.mock.method(library,'list',async use=>{assert.equal(use,'sticker');return rows;});
+  for (const channel of ['text','voice']) {
+    const h = fixture({ busy:false, drawInput:'dessine un bateau' });
+    const turn = await h.turn('Nestor, dessine un bateau avec les logos Mont et Vague.', id(730), { channel });
+    assert.equal(h.admitted.length,1);
+    assert.match(h.admitted[0].request.prompt,/uncluttered space/);
+    assert.equal(h.requests.length,1);
+    assert.equal(h.requests[0].role,'primary');
+    assert.doesNotMatch(h.requests[0].text,/Mont|Vague/);
+    const show = turn.frames.find(frame=>frame.type==='show');
+    assert.deepEqual(show.logoPlan,{layout:'frame',items:rows.map(({id,version})=>({id,version,role:'badge'}))});
+    for(const row of rows) assert(!JSON.stringify([h.requests,h.turns,h.admitted,turn.result]).includes(row.id));
+    await h.turn('Nestor, dessine un bateau avec les logos Mont et Vague.',id(730),{channel});
+    assert.equal(h.admitted.length,1);
+  }
+});
+
+test('unknown or ambiguous shares stop before inference, unavailable primary never supplies a plan',async t=>{
+  const library = require('../../../src/services/images/familyVisuals');
+  const rows = ['Mont','Mont','Vague'].map((name,i)=>({id:id(771+i),name,version:1,uses:['sticker']}));
+  t.mock.method(library,'list',async()=>rows);
+  const h = fixture({busy:false,drawInput:'Dessine un bateau'});
+  const missing=await h.turn('Dessine un bateau avec les logos Inconnu et Vague.',id(761));
+  assert.match(missing.result.reply.text,/trouve pas/);
+  const duplicate=await h.turn('Dessine un bateau avec les logos Mont et Vague.',id(762));
+  assert.match(duplicate.result.reply.text,/même nom/);
+  assert.equal(h.admitted.length+h.requests.length,0);
+  rows.shift();
+  const unavailable=fixture({busy:false,drawInput:'Dessine un bateau',continuityAvailable:false});
+  const blocked=await unavailable.turn('Dessine un bateau avec les logos Mont et Vague.',id(763));
+  assert(!blocked.frames.some(frame=>frame.logoPlan));
+  assert.equal(unavailable.sent.length+unavailable.admitted.length,0);
+});

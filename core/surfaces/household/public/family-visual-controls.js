@@ -29,12 +29,31 @@
       const use = event?.use || (imageUrl ? 'sticker' : 'background');
       if (!['sticker', 'background'].includes(use)) return;
       if (event?.choices && (!Array.isArray(event.choices) || !event.choices.length)) return;
+      if (event?.plan) {
+        if (!imageUrl) {
+          const status = host.querySelector('#conversationStatus');
+          if (status) status.textContent = locale() === 'en' ? 'Show a finished drawing first.' : 'Affiche d’abord un dessin terminé.';
+          return;
+        }
+        return root.FamilyComposer.open({ language: event.language || locale(), imageUrl, plan: event.plan });
+      }
       root.FamilyComposer.open({ language: event?.language || locale(), use,
         ...(use === 'sticker' && imageUrl && { imageUrl }), ...(event?.choices && { choices: event.choices }) });
     }
+    // Bind the plan to this live card only. A late render can be reopened
+    // manually but must not interrupt a later turn, a hidden tab or an edit.
+    function planned(card, plan, current) {
+      const sessionId = getSession()?.sessionId;
+      return { ...card, openLogos(imageUrl, automatic) {
+        if (!sessionId || sessionId !== getSession()?.sessionId || imageUrl !== card.operation.statusUrl + '/image') return;
+        if (automatic && (!current() || document.hidden || document.querySelector('dialog[open]') ||
+            drawing(host, getSession()) !== imageUrl)) return;
+        root.FamilyComposer.open({ language: locale(), imageUrl, plan });
+      } };
+    }
     button.addEventListener('click', () => open());
     host.querySelector('.conversation-toolbar').append(button);
-    return { open, close: () => root.FamilyComposer.close() };
+    return { open, planned, close: () => root.FamilyComposer.close() };
   }
 
   root.FamilyVisualControls = { mount };

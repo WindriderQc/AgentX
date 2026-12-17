@@ -14,12 +14,19 @@ const sticker = { id: '11111111-1111-4111-8111-111111111111', version: 1, name: 
 const other = { ...sticker, id: '22222222-2222-4222-8222-222222222222', name: 'Lune' };
 const background = { ...sticker, id: '33333333-3333-4333-8333-333333333333', name: 'Ciel', uses: ['background'],
   aliases: [], width: 800, height: 600 };
+function plan(layout = 'rink') {
+  return { layout, items: [other, sticker].map(({ id, version }, i) => ({
+    id, version, role: layout === 'frame' ? 'badge' : i ? 'board' : 'team'
+  })) };
+}
 const tick = () => new Promise(resolve => setImmediate(resolve));
 
 function fixture() {
   const elements = {}, listeners = {}, reads = [], downloads = [], closed = [];
   const context = {
     stickers: [sticker, other], backgrounds: [background], ready: true, enabled: true,
+    hash: 'a'.repeat(64), calls: [],
+    layout: { detected: true, placements: [{ x: .25, y: .5, size: 20 }, { x: .75, y: .2, size: 10 }] },
     reads, downloads, closed, get: id => elements['fc-' + id],
     async event(name) { listeners[name](); await tick(); }
   };
@@ -60,18 +67,22 @@ function fixture() {
   const document = { ...events, body: new Element('body'), createElement: tag => new Element(tag) };
   const window = {
     ...events,
+    FamilyLogoLayout: { arrange(input) { context.calls.push(input); return context.layout; } },
     async fetch(url, options) {
       reads.push([url, options]);
       if (!context.enabled) throw new Error('unavailable');
       if (url === statusUrl) return { ok: context.ready, json: async () => ({ ok: true,
-        operation: { statusUrl, id: drawingId, state: 'completed', runtimeRestored: true, artifact: { url: imageUrl, sha256: 'a'.repeat(64) } } }) };
+        operation: { statusUrl, id: drawingId, state: 'completed', runtimeRestored: true, artifact: { url: imageUrl, sha256: context.hash } } }) };
       if ([api + '?use=sticker', api + '?use=background'].includes(url)) return { ok: true, json: async () =>
         ({ ok: true, items: url.endsWith('sticker') ? context.stickers : context.backgrounds }) };
       const item = url === imageUrl ? background : [...context.stickers, ...context.backgrounds].find(entry =>
         entry.uses.some(role => url === [api, entry.id, entry.version, role, 'image'].join('/')));
       return { ok: Boolean(item), blob: async () => ({ type: 'image/png', width: item.width, height: item.height, url }) };
     },
-    createImageBitmap: async blob => ({ ...blob, close: () => closed.push(blob.url) }),
+    createImageBitmap: async blob => {
+      context.onDecode?.(blob.url);
+      return { ...blob, close: () => closed.push(blob.url) };
+    },
     confirm: () => true
   };
   const url = { createObjectURL: () => 'blob:collage', revokeObjectURL() {} };
@@ -208,5 +219,120 @@ test('a revoked background clears the surface, leaving no way to download the fo
   assert.equal(get('save').disabled, true);
   assert.equal(get('undo').disabled, true);
   assert.equal(get('background')['aria-pressed'], 'true');
+  editor.close();
+});
+
+test('only a bounded plan for a scoped drawing may place logos', () => {
+  const { editor, reads } = fixture();
+  const valid = plan();
+  const item = valid.items[0];
+  for (const options of [
+    { plan: valid }, { imageUrl, plan: valid, choices: [sticker] }, { imageUrl, plan: valid, use: 'background' },
+    { imageUrl: '/api/images/original', plan: valid }, { imageUrl, plan: { ...valid, layout: 'other' } }
+  ]) assert.equal(editor.open(options), null);
+  for (const items of [[], [null], new Array(9).fill(item), [{ ...item, id: '../other' }],
+    [{ ...item, version: 0 }], [{ ...item, role: 'other' }]]) {
+    assert.equal(editor.open({ imageUrl, plan: { layout: 'rink', items } }), null);
+  }
+  assert.equal(reads.length, 0);
+});
+
+test('a drawing receives editable logos in requested order once and undo removes the whole layout', async () => {
+  const { editor, get, event, state, reads } = fixture();
+  const request = plan();
+  request.items[0].url = '/private';
+  editor.open({ imageUrl, plan: request });
+  request.items.reverse();
+  await tick();
+  const input = state.calls[0];
+  assert.equal(input.background.url, imageUrl);
+  assert.deepEqual(JSON.parse(JSON.stringify(input.plan)), plan());
+  const urls = [other, sticker].map(s => [api, s.id, 1, 'sticker', 'image'].join('/'));
+  assert.deepEqual(Array.from(input.icons, i => i.url), urls);
+  assert.deepEqual(get('layers').children.map(e => e.textContent), ['1 · Lune', '2 · Étoile']);
+  assert.equal(get('status').dataset.tone, 'success');
+  assert.equal(get('save').disabled, false);
+  get('canvas').trigger('keydown', { key: 'ArrowRight', preventDefault() {}, stopPropagation() {} });
+  await event('offline'); await event('online');
+  state.check(); await tick();
+  get('save').click(); await tick();
+  assert.deepEqual(state.export, [[imageUrl, 0, 0], [urls[0], 125, 240, 150, 120], [urls[1], 564, 90, 75, 60]]);
+  get('undo').click(); await tick();
+  assert.deepEqual(get('canvas').paints[2], [urls[1], 563, 90, 75, 60]);
+  get('undo').click(); await tick();
+  assert.equal(get('layers').children.length, 0);
+  assert.equal(get('undo').disabled, true);
+  assert.equal(state.calls.length, 1);
+  assert(reads.every(([url]) => url.startsWith(api) || [imageUrl, statusUrl].includes(url)));
+  editor.close();
+});
+
+test('a fallback marks approximate board positions, not ordinary framing', async () => {
+  const { editor, get, state } = fixture();
+  state.layout.detected = false;
+  for (const language of ['fr', 'en']) {
+    editor.open({ imageUrl, language, plan: plan() }); await tick();
+    assert.equal(get('status').dataset.tone, 'warning');
+    assert.match(get('status').textContent, language === 'fr' ? /bandes/ : /boards/);
+    assert.equal(get('layers').children.length, 2);
+    assert.equal(get('save').disabled, false);
+    editor.close();
+  }
+  editor.open({ imageUrl, language: 'en', plan: plan('frame') }); await tick();
+  assert.equal(get('status').dataset.tone, 'success');
+  assert.match(get('status').textContent, /resize/);
+  editor.close();
+});
+
+test('a version change before or during decoding places no logos and never substitutes a new version', async () => {
+  for (const stage of ['before', 'during', 'after']) {
+    const { editor, get, state, reads, closed } = fixture();
+    const replace = () => { state.stickers = [{ ...sticker, version: 2 }, other]; };
+    if (stage === 'before') replace();
+    else state.onDecode = url => { if (url.includes(stage === 'during' ? other.id : sticker.id)) replace(); };
+    editor.open({ imageUrl, plan: plan() }); await tick();
+    assert.equal(state.calls.length, 0);
+    assert.equal(get('layers').children.length, 0);
+    assert.deepEqual(get('canvas').paints, [[imageUrl, 0, 0]]);
+    assert.match(get('status').textContent, /Aucun logo/);
+    assert(!reads.some(([url]) => url.endsWith('/2/sticker/image')));
+    if (stage === 'before') assert(!reads.some(([url]) => url.endsWith('/sticker/image')));
+    else assert.equal(closed.filter(url => url.endsWith('/sticker/image')).length, stage === 'during' ? 1 : 2);
+    editor.close();
+  }
+});
+
+test('the arrangement respects the total decode budget and pinned drawing revision', async () => {
+  const { editor, get, state } = fixture();
+  state.stickers = [sticker, other].map(row => ({ ...row, width: 6000, height: 2600 }));
+  editor.open({ imageUrl, plan: plan() }); await tick();
+  assert.equal(state.calls.length, 0);
+  assert.match(get('status').textContent, /trop grandes/);
+  assert.equal(get('layers').children.length, 0);
+  editor.close();
+  state.stickers = [sticker, other];
+  state.onDecode = url => { if (url === imageUrl) state.hash = 'b'.repeat(64); };
+  editor.open({ imageUrl, plan: plan() }); await tick();
+  assert.equal(state.calls.length, 0);
+  assert.equal(get('save').disabled, true);
+  assert.equal(get('canvas').hidden, true);
+  editor.close();
+});
+
+test('offline loading can resume and a revoked auto-placement still blocks export', async () => {
+  const { editor, get, state, event, downloads } = fixture();
+  state.enabled = false;
+  editor.open({ imageUrl, plan: plan() }); await tick();
+  assert.equal(get('retry').hidden, false);
+  state.enabled = true;
+  await event('online');
+  assert.equal(get('layers').children.length, 2);
+  state.encode = done => { state.stickers = [other]; done({}); };
+  get('save').click(); await tick();
+  assert.equal(downloads.length, 0);
+  assert.equal(get('layers').children.length, 1);
+  assert.equal(get('undo').disabled, true);
+  assert.equal(state.calls.length, 1);
+  assert.match(get('status').textContent, /retirée/);
   editor.close();
 });

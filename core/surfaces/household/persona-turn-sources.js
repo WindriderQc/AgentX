@@ -25,7 +25,8 @@ async function qualifyTurnSources(session, text, { env, inputOnly, consult, isLl
   if (kitchenTimer && !attachmentIds?.length) return prepareTimerReply(text, session, entry, kitchenTimer);
   if (familyVisualEvent && !isLlmX && !consult && !attachmentIds?.length && !session.ephemeral
     && session.packId === 'kidx_nestor' && session.scopeId === 'family' && session.modeId === 'family') {
-    const prepare = require('./family-visual-intent').prepare(text, familyVisualEvent);
+    const prepare = require('./family-logo-turn').prepare(text, familyVisualEvent, entry);
+    if (entry.logoRequest) return null;
     if (prepare) {
       entry.visualPlacement = true;
       return prepare;
