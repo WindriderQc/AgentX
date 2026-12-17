@@ -1,36 +1,106 @@
-/* A live personal video and its history reference share only the canonical
-   watch link. Never load an address from a message as a frame source. */
+/* Search results wait for an explicit choice. External URLs are built from
+   validated IDs only. History stays offline until a video is requested. */
 (function (root) {
   'use strict';
 
-  function create({ block, actions, node, history }) {
-    const id = /^https:\/\/www\.youtube\.com\/watch\?v=([\w-]{11})$/.exec(block.body)?.[1];
-    if (!id || block.partial) return null;
+  function results({ choices, history, node, choose }) {
+    const list = node('ol', 'youtube-choices');
+    list.setAttribute('aria-label', 'Vidéos YouTube');
+    choices.forEach(({ id, title }, index) => {
+      const row = node('li');
+      const button = node('button', 'youtube-choice');
+      button.type = 'button';
+      button.append(node('span', 'youtube-number', String(index + 1)));
+      if (!history) {
+        const thumbnail = node('img', 'youtube-preview');
+        thumbnail.alt = '';
+        thumbnail.referrerPolicy = 'no-referrer';
+        thumbnail.addEventListener('error', () => thumbnail.remove(), { once: true });
+        thumbnail.src = 'https://i.ytimg.com/vi/' + id + '/mqdefault.jpg';
+        button.append(thumbnail);
+      }
+      button.append(node('span', 'youtube-title', title));
+      button.addEventListener('click', () => choose(index + 1));
+      row.append(button);
+      list.append(row);
+    });
+    return list;
+  }
 
+  function create({ block, actions, node, history, heading }) {
+    const id = /^https:\/\/www\.youtube\.com\/watch\?v=([\w-]{11})$/.exec(block.body)?.[1];
+    const choices = block.choices;
+    if (block.partial) return null;
+    if (choices === undefined) {
+      if (!id) return null;
+    } else if (!Array.isArray(choices) || !choices.length || choices.length > 5
+      || choices.some(item => typeof item?.id !== 'string' || !/^[\w-]{11}$/.test(item.id)
+        || typeof item.title !== 'string' || !item.title.trim() || item.title.length > 200)) return null;
+
+    const originalTitle = heading.textContent;
+    const back = node('button', 'display-block-action', 'Retour à la liste');
+    back.type = 'button';
     const open = node('a', 'display-block-action', 'Ouvrir sur YouTube');
-    open.href = block.body;
-    open.target = '_blank';
     open.rel = 'noopener noreferrer';
     const expand = node('button', 'display-block-action', 'Plein écran');
     const exit = node('button', 'display-block-action', 'Quitter le plein écran');
     const load = node('button', 'display-block-action', 'Afficher la vidéo');
     expand.type = exit.type = load.type = 'button';
-    actions.append(open, expand);
+    actions.append(back, open, expand);
     const player = node('div', 'youtube-player');
     player.append(exit, load);
-    let frame = null, windowed = false, pending = false;
+    const list = choices && results({ choices, history, node, choose });
+    if (list) player.append(list);
+    let frame = null, windowed = false, pending = false, number = 0;
+    let fullscreenOnChoice = !history && block.fullscreen === true;
+
+    function controls() {
+      back.hidden = !list || !frame;
+      open.hidden = expand.hidden = Boolean(list && !frame);
+      load.hidden = Boolean(list || frame);
+      if (list) list.hidden = Boolean(frame);
+      if (open.hidden) {
+        open.removeAttribute('href');
+        open.removeAttribute('target');
+      } else {
+        open.href = 'https://www.youtube.com/watch?v=' + (choices ? choices[number - 1].id : id);
+        open.target = '_blank';
+      }
+      heading.textContent = list && frame ? choices[number - 1].title : originalTitle;
+    }
+
+    function choose(index, fullscreen = false) {
+      if (frame || !choices?.[index - 1]) return false;
+      number = index;
+      mount();
+      const large = fullscreen || fullscreenOnChoice;
+      fullscreenOnChoice = false;
+      if (large) enlarge();
+      else {
+        frame.focus({ preventScroll: true });
+        frame.scrollIntoView({ block: 'center' });
+      }
+      return true;
+    }
+    function showList() {
+      stop();
+      const button = list.children[number - 1]?.firstElementChild;
+      button?.focus({ preventScroll: true });
+      button?.scrollIntoView({ block: 'nearest' });
+    }
 
     function mount() {
       if (frame) return;
+      const item = choices ? choices[number - 1] : { id, title: block.title };
       frame = node('iframe', 'youtube-frame');
-      frame.title = block.title || 'Vidéo YouTube';
+      frame.title = item.title || 'Vidéo YouTube';
       frame.allow = 'fullscreen; encrypted-media; picture-in-picture';
       frame.allowFullscreen = true;
       // YouTube requires an embedding origin. No conversation path or query.
       frame.referrerPolicy = 'strict-origin';
-      frame.src = 'https://www.youtube-nocookie.com/embed/' + id + '?playsinline=1&fs=1';
+      frame.src = 'https://www.youtube-nocookie.com/embed/' + item.id + '?playsinline=1&fs=1';
       player.append(frame);
-      load.hidden = true;
+      controls();
     }
     const native = () => frame && document.fullscreenElement === frame;
     const expanded = () => Boolean(windowed || native() || pending);
@@ -60,7 +130,7 @@
       exit.focus({ preventScroll: true });
     }
     async function enlarge() {
-      if (expanded()) return;
+      if (expanded() || (list && !frame)) return;
       mount();
       if (frame.requestFullscreen && document.fullscreenEnabled && root.navigator.userActivation?.isActive !== false) {
         const current = frame;
@@ -79,15 +149,18 @@
       shrink();
       frame?.remove();
       frame = null;
-      load.hidden = false;
+      controls();
     }
 
+    if (list) back.addEventListener('click', showList);
     expand.addEventListener('click', enlarge);
     exit.addEventListener('click', shrink);
     load.addEventListener('click', mount);
-    player._video = { enlarge, shrink, expanded, stop };
+    player._video = { enlarge, shrink, expanded, stop, picking: () => Boolean(list && !frame),
+      ...(list && { choose, showList, count: choices.length }) };
     player._dispose = stop;
-    if (!history) mount();
+    if (!history && !list) mount();
+    else controls();
     return player;
   }
   root.NestorYoutubePlayer = Object.freeze({ create });

@@ -3,7 +3,8 @@
 const { youtubeUrl } = require('./transcriptionContract');
 
 const MAX_QUERY = 200;
-const MAX_RESULTS = 25;
+const MAX_CANDIDATES = 25;
+const MAX_CHOICES = 5;
 const TIMEOUT_MS = 4000;
 
 // Share Core's HTTPS and video ID checks with transcription. Extra forms are
@@ -37,10 +38,10 @@ function terms(text) {
 // General search can return unrelated videos, generic "- YouTube" titles,
 // and redirects. Prefer topical matches, then instructional titles for how-to
 // requests, then the provider's own order.
-function bestVideo(results, wanted, howTo) {
-  if (!Array.isArray(results)) return null;
-  let best = null, score = 0;
-  for (const row of results.slice(0, MAX_RESULTS)) {
+function rankedVideos(results, wanted, howTo) {
+  if (!Array.isArray(results)) return [];
+  const videos = [];
+  for (const row of results.slice(0, MAX_CANDIDATES)) {
     const id = videoId(row?.url);
     if (!id || typeof row.title !== 'string') continue;
     const title = row.title.slice(0, 500).replace(/<[^>]*>|[<>\p{C}]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
@@ -48,30 +49,29 @@ function bestVideo(results, wanted, howTo) {
     const matches = [...wanted].filter(word => words.has(word)).length;
     if (matches < Math.min(wanted.size, 2)) continue;
     const rank = 2 * matches + Number(howTo && HOW_TO.test(title));
-    if (rank > score) {
-      best = { id, title };
-      score = rank;
-    }
+    videos.push({ id, title, rank });
   }
-  return best;
+  return videos.sort((a, b) => b.rank - a.rank);
 }
 
-async function resolveYoutubeVideo(input, { env = process.env, fetchImpl = globalThis.fetch, language = 'fr', signal } = {}) {
-  if (signal?.aborted || typeof input !== 'string' || input.length > 2048) return null;
+async function searchVideos(input, minimum, { env = process.env, fetchImpl = globalThis.fetch, language = 'fr', signal } = {}) {
+  if (signal?.aborted || typeof input !== 'string' || input.length > 2048) return [];
   const query = input.trim();
   const id = videoId(query);
-  if (id) return { id, title: 'YouTube' };
+  if (id) return [{ id, title: 'YouTube' }];
 
   // Never forward a refused URL, markup, or SearXNG engine override as a topic.
-  if (!query || query.length > MAX_QUERY || /[:<>@\\]|\/\/|\w\.\p{L}{2,}\b|(?:^|\s)!\S/iu.test(query)) return null;
+  if (!query || query.length > MAX_QUERY || /[:<>@\\]|\/\/|\w\.\p{L}{2,}\b|(?:^|\s)!\S/iu.test(query)) return [];
   const base = String(env.SEARXNG_URL || '').trim().replace(/\/+$/, '');
   const wanted = terms(query);
-  if (!base || !wanted.size) return null;
+  if (!base || !wanted.size) return [];
 
   // "engines" alone selects YouTube. Adding "categories=videos" would also
-  // select all the other video engines. Fall back once if the engine is absent.
+  // select all the other video engines. A targeted web search may supplement
+  // a short list, but never reorder or relabel the first engine's choices.
+  const choices = new Map();
   for (const search of [{ engines: 'youtube', q: query }, { categories: 'general', q: 'site:youtube.com ' + query }]) {
-    if (signal?.aborted) return null;
+    if (signal?.aborted) return [];
     const params = new URLSearchParams({ ...search, format: 'json', safesearch: '1',
       language: /^en\b/i.test(language) ? 'en' : 'fr' });
     const deadline = AbortSignal.timeout(TIMEOUT_MS);
@@ -81,11 +81,23 @@ async function resolveYoutubeVideo(input, { env = process.env, fetchImpl = globa
       if (!response.ok || requestSignal.aborted) continue;
       const body = await response.json();
       if (requestSignal.aborted) continue;
-      const video = bestVideo(body?.results, wanted, HOW_TO.test(query));
-      if (video) return video;
-    } catch { /* A search outage leaves the card unresolved. Keep queries out of logs. */ }
+      for (const { id, title } of rankedVideos(body?.results, wanted, HOW_TO.test(query))) {
+        if (!choices.has(id)) choices.set(id, { id, title });
+        if (choices.size === MAX_CHOICES) break;
+      }
+      if (choices.size >= minimum) break;
+    } catch { /* Keep earlier matches and keep queries out of logs. */ }
   }
-  return null;
+  return signal?.aborted ? [] : [...choices.values()];
 }
 
-module.exports = { resolveYoutubeVideo };
+function resolveYoutubeVideos(input, options) {
+  return searchVideos(input, 3, options);
+}
+
+async function resolveYoutubeVideo(input, options) {
+  const [video] = await searchVideos(input, 1, options);
+  return video || null;
+}
+
+module.exports = { resolveYoutubeVideo, resolveYoutubeVideos };

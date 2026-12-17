@@ -285,8 +285,10 @@ saw its pixels. Describe only the image actually supplied to your turn. The
 flow is unavailable in family, ephemeral and LLMx conversations, or without a
 supported HTTPS/localhost browser. It grants no continuous screen access.
 
-- In personal Nestor, say or type “Montre-moi une vidéo sur…” followed by a
-  public topic or “Ouvre” followed by a YouTube link. The player accepts
+- In personal Nestor, “Montre-moi une vidéo sur…” and a public topic
+  show up to five numbered YouTube choices. Tap a title, type a number or
+  say “ouvre la deuxième”. “Retour à la liste” restores those same choices.
+  “Ouvre” and a YouTube link open its player directly. The player accepts
   “plein écran” and “quitte le plein écran”. Press Play to start. Voice can
   fill the window when native fullscreen needs a tap. A selected title gives
   no evidence of the video's contents or playback.

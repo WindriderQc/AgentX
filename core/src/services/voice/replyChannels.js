@@ -423,6 +423,8 @@ function storedDisplay(display = []) {
   return display.map(block => block.kind === 'secret'
     ? { id: block.id, kind: 'secret', title: block.title, body: '', redacted: true }
     : { id: block.id, kind: block.kind, title: block.title, body: block.body,
+      ...(block.kind === 'video' && Array.isArray(block.choices)
+        ? { choices: block.choices.slice(0, 5).map(({ id, title }) => ({ id, title })) } : {}),
       ...(block.partial ? { partial: true } : {}),
       ...(block.key && (block.kind === 'text' || block.source === 'family-task') ? { key: block.key } : {}),
       ...(block.kind === 'image' ? { source: block.source || '', status: block.status || 'missing', image: block.image || null,

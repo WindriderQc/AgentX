@@ -93,6 +93,24 @@
   });
   const wrap = body => new RegExp(`^(?:(${ADDRESS}) )?(?:${body})${POLITE}(?: (${NAME}))?${POLITE}$`);
   const PATTERNS = Object.entries(COMMANDS).map(([action, forms]) => [action, wrap(forms.join('|'))]);
+  const VIDEO_LIST = wrap('(?:retour|reviens|retourne) (?:a la liste(?: des videos)?|aux videos|aux resultats)|(?:back to|show) (?:the )?(?:list|results)');
+  const VIDEO_NUMBER = wrap('(?:(?:ouvre|mets?|joue|lance|choisis|prends?|montre moi|je veux|play|open|select|show me) )?'
+    + '(?:(?:la|le|the) )?(?:video )?(?:(?:numero|number) )?([1-9]|[a-z]+)(?: video| one)?( (?:en |in )?(?:plein ecran|full ?screen))?');
+  const NUMBERS = ['un une premier premiere one first', 'deux deuxieme seconde two second', 'trois troisieme three third',
+    'quatre quatrieme four fourth', 'cinq cinquieme five fifth'];
+
+  // Numbered choices belong to a visible video list only. Keep aliases and
+  // ordinary utterances such as "two" available everywhere else.
+  function videoCommand(text) {
+    const input = normalize(text);
+    if (!input || input.length > 80 || capture?.isStandbyControl?.(text)) return null;
+    const list = VIDEO_LIST.exec(input);
+    if (list) return { action: 'videoList', addressed: Boolean(list[1] || list[2]) };
+    const match = VIDEO_NUMBER.exec(input);
+    if (!match) return null;
+    const number = Number(match[2]) || NUMBERS.findIndex(group => group.split(' ').includes(match[2])) + 1;
+    return number ? { action: 'videoChoice', number, fullscreen: Boolean(match[3]), addressed: Boolean(match[1] || match[4]) } : null;
+  }
   const MAX_CUSTOM = 40, MAX_PHRASE = 40, MAX_WORDS = 5;
 
   function normalize(text) {
@@ -160,9 +178,9 @@
   // wake word is required and the conversation is on standby.
   function handler(screen, { phrases = () => [] } = {}) {
     return (text, { followup = true } = {}) => {
-      const command = parse(text, phrases());
+      const command = parse(text, phrases()) || videoCommand(text);
       if (!command || (!followup && !command.addressed) || typeof screen?.command !== 'function') return null;
-      const result = screen.command(command.action);
+      const result = screen.command(command.action, command);
       return result ? { ...result, addressed: command.addressed } : null;
     };
   }

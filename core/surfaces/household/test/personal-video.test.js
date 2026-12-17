@@ -6,7 +6,7 @@ const { harness } = require('./fixtures/persona-journey.cjs');
 const { videoRequest } = require('../personal-video');
 const { presentationEvidence } = require('../screen-context');
 const { presentationForTurn } = require('../turn-presentation');
-const { parse } = require('../public/screen-commands');
+const { handler, parse } = require('../public/screen-commands');
 const { text } = require('../../../public/js/conversation-written');
 
 const packId = 'personal_operator';
@@ -16,6 +16,10 @@ const watch = 'https://www.youtube.com/watch?v=' + id;
 test('French and English requests isolate the topic or direct URL and optional full-screen preference', () => {
   for (const [request, input, full = false] of [
     ['montre moi une video sur comment faire des avions en papier', 'comment faire des avions en papier'],
+    ['montre moi une liste de video possible sur les avions en papier', 'les avions en papier'],
+    ['Peux-tu me montrer des vidéos YouTube sur les volcans ?', 'les volcans'],
+    ['Affiche les vidéos qui montrent les aurores', 'les aurores'],
+    ['Show me a list of YouTube videos about foxes', 'foxes'],
     ['Hey Nestor, peux-tu me montrer une vidéo YouTube sur les volcans, s’il te plaît ?', 'les volcans'],
     ['Mets-moi une vidéo en plein écran sur les volcans', 'les volcans', true],
     ['Montre-moi en plein écran une vidéo de ski', 'ski', true],
@@ -26,16 +30,19 @@ test('French and English requests isolate the topic or direct URL and optional f
   ]) assert.deepEqual(videoRequest(request), { input, full }, request);
   for (const request of ['Explique cette vidéo', 'Ne montre pas de vidéo sur les volcans', 'Affiche une vidéo de mes vacances',
     'Montre-moi une vidéo', 'Montre-moi une vidéo sur YouTube', 'Play my videos', 'Montre-moi une vidéo sur le pain et donne la recette',
-    'Show me a video about https://example.test', 'Affiche ma liste', 'Recette de pain', 'Transcris ' + watch]) {
+    'Show me a video about https://example.test', 'Affiche ma liste', 'Recette de pain', 'Transcris ' + watch,
+    'Montre une liste de vidéos possibles', 'Montre des vidéos de mes vacances', 'Ouvre la vidéo numéro deux']) {
     assert.equal(videoRequest(request), null, request);
   }
 });
 
-test('personal voice resolves one video and sends a live card, without reading the link or retaining fullscreen', async t => {
+test('a voice search presents choices without speaking titles, preselecting one or retaining fullscreen', async t => {
   const calls = [];
+  const choices = [{ id, title: 'Tutoriel avion en papier' }, { id: '12345abcDEF', title: 'Avion en papier' },
+    { id: 'other_onE-1', title: 'Avion en papier pour débutants' }];
   t.mock.method(globalThis, 'fetch', async url => {
     calls.push(new URL(url));
-    return Response.json({ results: [{ title: 'Tutoriel avion en papier', url: watch + '&list=private' }] });
+    return Response.json({ results: choices.map(({ title, id }) => ({ title, url: 'https://youtu.be/' + id + '?si=discard' })) });
   });
   const run = harness({ packId, backend: 'hermes',
     conversationEnv: { SEARXNG_URL: 'https://search.test', HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY: 'true' },
@@ -47,13 +54,43 @@ test('personal voice resolves one video and sends a live card, without reading t
   await run.handle({ params: { sessionId: run.session.sessionId }, body }, res, 'private');
   assert.equal(res.failure, undefined);
   assert.deepEqual(calls.map(url => url.searchParams.get('q')), ['comment faire un avion en papier']);
-  const expected = { id: 'b1', kind: 'video', title: 'Tutoriel avion en papier', body: watch };
+  const topic = 'comment faire un avion en papier';
+  const expected = { id: 'b1', kind: 'video', title: topic, body: topic, choices };
   assert.deepEqual(events.filter(e => e.type === 'show').map(e => e.block), [{ ...expected, fullscreen: true }]);
   assert.doesNotMatch(events.filter(e => e.type === 'delta').map(e => e.delta).join(''), /https|papier/);
   const done = events.find(e => e.type === 'done').data;
   assert.equal(done.tools.receipts[0].browserApplied, false);
+  assert.match(done.reply.text, /numéro/);
   assert.deepEqual(run.turns[0].display, [expected]);
-  assert.ok(text(presentationForTurn(run.turns[0])).includes(watch));
+  const saved = text(presentationForTurn(run.turns[0]));
+  for (const [index, choice] of choices.entries()) {
+    assert.ok(saved.includes((index + 1) + '. ' + choice.title + ' (https://www.youtube.com/watch?v=' + choice.id + ')'));
+  }
+  assert.doesNotMatch(saved, /discard/);
+});
+
+test('even a single topic result waits for confirmation', async t => {
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ results: [{ title: 'Les volcans', url: watch }] }));
+  const run = harness({ packId, backend: 'agentx', conversationEnv: { SEARXNG_URL: 'https://search.test' } });
+  const response = await run.turn('Montre-moi des vidéos sur les volcans', 'text');
+  assert.deepEqual(response.display[0].choices, [{ id, title: 'Les volcans' }]);
+  assert.match(response.reply.text, /numéro un/);
+});
+
+test('short choices and return commands respect wake, explicit aliases and the active workspace', () => {
+  const run = handler({ command: (action, options) => ({ ...options, action }) });
+  for (const [phrase, number] of [['1', 1], ['numéro deux', 2], ['ouvre la troisième vidéo', 3],
+    ['Nestor, mets la vidéo numéro 4', 4], ['play the fifth one', 5]]) {
+    assert.equal(run(phrase).number, number, phrase);
+  }
+  assert.equal(run('Nestor, la deuxième en plein écran', { followup: false }).fullscreen, true);
+  assert.equal(run('Retour à la liste').action, 'videoList');
+  assert.equal(run('la première', { followup: false }), null);
+  assert.equal(run('la première étape de la recette'), null);
+  assert.equal(run('choisis la deuxième et explique'), null);
+  assert.equal(handler({ command: () => null })('2'), null);
+  const alias = handler({ command: action => ({ action }) }, { phrases: () => [{ phrase: 'deux', action: 'next' }] });
+  assert.equal(alias('deux').action, 'next');
 });
 
 test('direct links work offline in personal sessions and an unavailable search reports no result', async () => {
@@ -61,6 +98,7 @@ test('direct links work offline in personal sessions and an unavailable search r
     const run = harness({ packId, backend, conversationEnv: { HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY: 'true' } });
     const linked = await run.turn('Ouvre https://youtu.be/' + id + '?si=discard', 'text');
     assert.equal(linked.display[0].body, watch);
+    assert.equal(linked.display[0].choices, undefined);
     const missing = await run.turn('Montre une vidéo sur les volcans', 'text');
     assert.equal(missing.display, undefined);
     assert.equal(missing.tools.receipts[0].outcome, 'unavailable');
