@@ -8,7 +8,7 @@ const { multiJudgeScore, shouldEscalateToMultiJudge, AGREEMENT_REVIEW_THRESHOLD 
 const { normalizeScoringCategory, DEFAULT_SCORING_CATEGORY } = require('../scoring/scoringConfigs');
 const { throwIfJudgeCancelled } = require('../scoring/judgeCall');
 const { executionReviewReason } = require('./executionReview');
-const { buildJudgeQualificationContract } = require('./judgeQualificationContract');
+const { buildJudgeQualificationContract, qualificationContractFingerprint } = require('./judgeQualificationContract');
 
 function cancellationSignal(config = {}) {
     return config.cancelSignal || config.signal || null;
@@ -270,9 +270,22 @@ async function judgeResult(resultId, judgeConfig = {}, batchHardwareSnapshot = n
     multiJudgeConfig = multiJudgeConfig || mergedConfig.multi_judge || null;
     mergedConfig.multi_judge = multiJudgeConfig;
 
+    // Recovery can find a task still running after its result was written.
+    // Repeating the deterministic shortcut would erase the recorded probes.
+    if (result.scoring_method === 'decomposed' && result.scorer_version === SCORER_VERSION
+        && result.deterministic_type === 'numeric' && result.correctness_source === 'deterministic'
+        && result.composite_formula === 'deterministic_only' && !multiJudgeConfig?.enabled) {
+        const prior = qualificationContractFingerprint(result.judge_qualification_contract);
+        if (prior && prior === qualificationContractFingerprint(buildJudgeQualificationContract(mergedConfig))) {
+            const { quality_score, scoring_method, composite_score, judge_confidence, needs_review, review_reason } = result;
+            return { quality_score, scoring_method, composite_score, judge_confidence, needs_review, review_reason };
+        }
+    }
+
     const baseScores = await scoreResponse({
         response: result.response,
         prompt: promptData,
+        ...(mergedConfig.skipLLM && { skipLLM: true }),
         judgeConfig: mergedConfig,
         _batchHardwareSnapshot: batchHardwareSnapshot
     });
@@ -290,7 +303,10 @@ async function judgeResult(resultId, judgeConfig = {}, batchHardwareSnapshot = n
     });
 
     if (!useMultiJudge) {
-        return applyScoresToResult(resultId, baseScores, resultData, mergedConfig);
+        const scores = baseScores.scoring_method === 'deterministic' && baseScores.deterministic_type === 'numeric'
+            ? await require('./numericReasoningJudge').withNumericReasoning(result, promptData, baseScores, mergedConfig)
+            : baseScores;
+        return applyScoresToResult(resultId, scores, resultData, mergedConfig);
     }
 
     if (multiJudgeConfig?._escalation) {

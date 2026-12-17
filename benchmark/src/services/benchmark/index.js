@@ -385,7 +385,9 @@ class BenchmarkService {
             annotateJsonDiagnostics(leaderboard, promptScope, scoreMatch)
         ]);
         const metadata = {
-            ...(options.evidence === 'generations' ? { evidence: 'generations' } : { scorerVersion: SCORER_VERSION }),
+            ...(options.evidence === 'generations' ? { evidence: 'generations' } : {
+                scorerVersion: SCORER_VERSION, numericPolicy: require('./numericAssessment').NUMERIC_POLICY
+            }),
             categoryWeights,
             confidenceWeighted: leaderboard.some(row => row.confidenceWeighted),
             axis,

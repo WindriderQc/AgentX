@@ -12,6 +12,7 @@ const { resolveReadyJudgeTarget } = require('./judgeReadiness');
 const { freezeJudgeConfig } = require('./judgeExecutionContract');
 const { buildJudgeQualificationContract, qualificationContractFingerprint } = require('./judgeQualificationContract');
 const { validateSource, replayGrade } = require('./gradeReplay');
+const { REASONING_PURPOSE, sourceFingerprint } = require('./numericReasoningReplay');
 const { check, validateRequest, intentHash, verifyDispatch, judgeFor } = require('./gradeReplayRequest');
 
 const workload = id => 'grade-replay:' + id;
@@ -29,6 +30,7 @@ function receipt(doc) {
         state, runtimeReleased, sources, grades, errorCode: code } = doc;
     return {
         requestId: _id, queueRequestId, dispatchId, scorerVersion, qualificationId, qualificationFingerprint,
+        ...(doc.purpose && { purpose: doc.purpose }),
         state, runtimeReleased, workloadId: workload(_id), errorCode: code || null,
         sourceIds: sources.map(s => s.resultId),
         grades: ['completed', 'partial'].includes(state) ? grades.map(({ resultId, promptId, responseSha256, score, rejected, rejectionReason }) =>
@@ -38,7 +40,7 @@ function receipt(doc) {
     };
 }
 
-async function loadInputs({ sources, scorerVersion, qualificationFingerprint }) {
+async function loadInputs({ sources, scorerVersion, qualificationFingerprint, purpose }) {
     const read = async (model, key) => {
         const rows = await model.find({ _id: { $in: sources.map(s => s[key]) } }).lean();
         return new Map(rows.map(row => [String(row._id), row]));
@@ -46,9 +48,20 @@ async function loadInputs({ sources, scorerVersion, qualificationFingerprint }) 
     const [rows, prompts, batches] = await Promise.all([
         read(Result, 'resultId'), read(Prompt, 'promptId'), read(Batch, 'batchId')
     ]);
+    const reasoning = purpose === REASONING_PURPOSE;
+    const historical = new Map();
+    if (reasoning && [...rows.values()].some(row => row.scorer_version !== scorerVersion)) {
+        const { currentReplays } = require('./currentReplays');
+        for (const { id, fields } of await currentReplays([...rows.keys()])) historical.set(String(id), fields);
+    }
     return sources.map(source => {
-        const input = { source, scorerVersion, qualificationFingerprint, row: rows.get(source.resultId),
+        const row = rows.get(source.resultId);
+        const input = { source, scorerVersion, qualificationFingerprint, row,
             prompt: prompts.get(source.promptId), batch: batches.get(source.batchId) };
+        if (reasoning) {
+            input.purpose = purpose;
+            input.base = row?.scorer_version === scorerVersion ? row : historical.get(source.resultId);
+        }
         validateSource(input);
         return input;
     });
@@ -99,11 +112,13 @@ async function execute(request) {
             }
             const { resultId, promptId, responseSha256 } = input.source;
             grades.push({ resultId, promptId, responseSha256, originalScore: input.row.quality_score,
+                ...(input.purpose && { sourceFingerprint: sourceFingerprint(input) }),
                 originalScorer: input.row.scorer_version, ...(rejectionFields || { score }) });
         }
         const fresh = await loadInputs(request);
-        check(fresh.every(({ row }, i) => row.quality_score === grades[i].originalScore
-            && row.scorer_version === grades[i].originalScorer), 'REPLAY_SOURCE_CHANGED', 409);
+        check(fresh.every((input, i) => input.row.quality_score === grades[i].originalScore
+            && input.row.scorer_version === grades[i].originalScorer
+            && (!input.purpose || sourceFingerprint(input) === grades[i].sourceFingerprint)), 'REPLAY_SOURCE_CHANGED', 409);
         await judgeFor(request, categories);
         lifecycle.assertActive();
     } catch (err) {
@@ -158,8 +173,9 @@ async function startReplay(request) {
     const { requestId, ...values } = request;
     const doc = { ...values, _id: requestId, intentHash: intentHash(request),
         judgeModel: record.judge_model, judgeHost: record.judge_host, state: 'running',
-        runtimeReleased: false, grades: [], reservations: request.sources.map(s =>
-            [s.resultId, request.scorerVersion, request.qualificationFingerprint].join('/')) };
+        runtimeReleased: false, grades: [], reservations: request.sources.map(s => request.purpose === REASONING_PURPOSE
+            ? [s.resultId, request.purpose].join('/')
+            : [s.resultId, request.scorerVersion, request.qualificationFingerprint].join('/')) };
     try {
         await Replay.create(doc);
     } catch (err) {

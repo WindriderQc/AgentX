@@ -11,6 +11,7 @@
 
 import { levelBadge } from '../components/level-badge.js';
 import { scoreColor } from '../components/score-color.js';
+import { renderNumericAssessment } from '../components/numeric-assessment.js';
 import { renderRawCuratedJudgePanes, wireRawCuratedJudgePanes } from '../components/raw-response.js';
 import { fmtMs, fmtNum } from '../utils/format.js';
 
@@ -511,7 +512,7 @@ function judgePathBreadcrumb(s) {
 
 function judgingDecisionTree(s) {
     const method = s.scoring_method || 'pending';
-    const score = s.quality_score ?? s.composite_score;
+    const score = s.quality_score ?? (s.numericAssessment ? null : s.composite_score);
     const color = score != null ? scoreColor(score) : '#666';
     const display = score != null ? Number(score).toFixed(1) : '—';
     const conf = s.judge_confidence;
@@ -565,7 +566,7 @@ function judgingDecisionTree(s) {
         const matchCls  = (score != null && score >= 9) ? 'jdt-ev-match' : (score != null && score > 0) ? 'jdt-ev-partial' : 'jdt-ev-mismatch';
 
         evidenceHTML = `<div class="jdt-evidence">
-            <div class="jdt-ev-head">EVALUATION EVIDENCE</div>
+            <div class="jdt-ev-head">${s.numericAssessment ? 'RECORDED EVALUATION' : 'EVALUATION EVIDENCE'}</div>
             ${expectedAns != null ? `<div class="jdt-ev-row">
                 <span class="jdt-ev-label">Expected</span>
                 <span class="jdt-ev-val jdt-ev-expected">${esc(String(expectedAns))}</span>
@@ -598,14 +599,14 @@ function judgingDecisionTree(s) {
                 </div>
             </div>`;
         }).join('');
-        dimsHTML = `<div class="jdt-dims"><div class="jdt-ev-head">SCORING DIMENSIONS</div>${rows}</div>`;
+        dimsHTML = `<div class="jdt-dims"><div class="jdt-ev-head">${s.numericAssessment ? 'RECORDED DIMENSIONS' : 'SCORING DIMENSIONS'}</div>${rows}</div>`;
     }
 
     // ── LLM reasoning ──
     let reasoningHTML = '';
     if (s.quality_explanation && method !== 'deterministic' && method !== 'quick') {
         reasoningHTML = `<div class="jdt-reasoning">
-            <div class="jdt-ev-head">JUDGE REASONING</div>
+            <div class="jdt-ev-head">${s.numericAssessment ? 'RECORDED JUDGE EXPLANATION' : 'JUDGE REASONING'}</div>
             <div class="jdt-reasoning-text">${esc(s.quality_explanation)}</div>
         </div>`;
     }
@@ -703,13 +704,14 @@ function judgingDecisionTree(s) {
         <div class="jdt-panel-head">
             <div class="jdt-breadcrumb">${judgePathBreadcrumb(s)}</div>
             <div class="jdt-score-inline">
+                ${s.numericAssessment ? '<span>Recorded quality</span>' : ''}
                 <span class="jdt-score-val" style="color:${color}">${display}</span>
                 <span class="jdt-score-of">/10</span>
             </div>
             ${metaParts.length ? `<div class="jdt-meta">${metaParts.join('<span class="jdt-meta-sep">·</span>')}</div>` : ''}
         </div>
-        ${methodDescHTML}
-        <div class="jdt-route">${routeHTML}</div>
+        ${s.numericAssessment ? renderNumericAssessment(s) : `${methodDescHTML}
+        <div class="jdt-route">${routeHTML}</div>`}
         ${evidenceHTML}
         ${dimsHTML}
         ${reasoningHTML}

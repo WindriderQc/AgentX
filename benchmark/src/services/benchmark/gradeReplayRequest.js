@@ -6,6 +6,7 @@ const { listQualifications, getQualificationRecord, assessJudgeCategories } = re
 const { buildJudgeQualificationContract, qualificationContractFingerprint } = require('./judgeQualificationContract');
 const { assessJudgeModels, modelFamily } = require('./judgeIndependence');
 const { SCORER_VERSION } = require('../scoring/scorerVersion');
+const { REASONING_PURPOSE } = require('./numericReasoningReplay');
 
 function check(value, code = 'REPLAY_INVALID_REQUEST', statusCode = 400) {
     if (!value) throw Object.assign(new Error(code), { code, statusCode });
@@ -20,7 +21,8 @@ const exact = (obj, names) => obj && typeof obj === 'object' && !Array.isArray(o
     && Object.keys(obj).sort().join(' ') === names.split(' ').sort().join(' ');
 
 function validateRequest(body) {
-    check(exact(body, 'requestId queueRequestId dispatchId scorerVersion qualificationId qualificationFingerprint sources'));
+    const keys = 'requestId queueRequestId dispatchId scorerVersion qualificationId qualificationFingerprint sources';
+    check(body?.purpose === REASONING_PURPOSE ? exact(body, keys + ' purpose') : exact(body, keys));
     check(matches(requestIdPattern, body.requestId) && matches(uuid, body.queueRequestId) && matches(uuid, body.dispatchId));
     check(matches(objectId, body.qualificationId) && matches(hash, body.qualificationFingerprint)
         && typeof body.scorerVersion === 'string' && /^\d+\.\d+\.\d+$/.test(body.scorerVersion));
@@ -37,8 +39,8 @@ function validateRequest(body) {
 
 // The queue title binds the owner-approved selection even before the native
 // worker knows the Core dispatch ID. Input keys are a closed ASCII vocabulary.
-function intentHash({ scorerVersion, qualificationId, qualificationFingerprint, sources }) {
-    const json = JSON.stringify({ scorerVersion, qualificationId, qualificationFingerprint, sources },
+function intentHash({ scorerVersion, qualificationId, qualificationFingerprint, sources, purpose }) {
+    const json = JSON.stringify({ scorerVersion, qualificationId, qualificationFingerprint, sources, purpose },
         (_, v) => v && typeof v === 'object' && !Array.isArray(v)
             ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v);
     return createHash('sha256').update(json).digest('hex');

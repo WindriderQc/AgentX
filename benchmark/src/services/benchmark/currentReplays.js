@@ -28,6 +28,14 @@ function gradeFields(row, source, job, score) {
         // A repaired attention failure belongs to its native series.
         quality_cohort_fingerprint: row.scorer_version === SCORER_VERSION ? source.cohort : regradedCohort(source, job),
         attention_check: score.attention_check ?? null,
+        ...(row.deterministic_scoring?.type === 'numeric' && {
+            quality_breakdown: score.quality_breakdown ?? null,
+            deterministic_type: score.deterministic_type ?? null,
+            deterministic_details: score.deterministic_details ?? null,
+            deterministic_mismatch: score.deterministic_mismatch ?? null,
+            deterministic_pass: score.deterministic_pass ?? null,
+            matched_expected: score.matched_expected ?? null
+        }),
         scorer_version: SCORER_VERSION, numeric_scorer_version: null,
         quality_score: score.quality_score, composite_score: composite.composite_score,
         deterministic_score: score.deterministic_score ?? null, subjective_score: score.subjective_score ?? null,
@@ -55,8 +63,9 @@ async function qualifiedReplayJobs(jobs) {
     });
 }
 
-async function currentReplays() {
-    const jobs = await Replay.find({ scorerVersion: SCORER_VERSION, runtimeReleased: true,
+async function currentReplays(resultIds) {
+    const jobs = await Replay.find({ scorerVersion: SCORER_VERSION, runtimeReleased: true, purpose: { $exists: false },
+        ...(resultIds && { 'sources.resultId': { $in: resultIds } }),
         state: { $in: ['completed', 'partial'] } }, { 'grades.score.judge_prompt': 0, 'grades.score.judge_raw_response': 0 })
         .sort({ finishedAt: -1, _id: -1 }).lean();
     if (!jobs.length) return [];
@@ -95,4 +104,4 @@ async function currentReplays() {
     return [...replacements.values()];
 }
 
-module.exports = { currentReplays, qualifiedReplayJobs };
+module.exports = { currentReplays, qualifiedReplayJobs, regradedCohort };
