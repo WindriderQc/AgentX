@@ -82,6 +82,31 @@ test.each([true, false])('cloud=%s excludes edited prompts from score, speed and
   expect(group.history[0].performance).toBeUndefined();
 });
 
+test('numeric revisions count scored results only in their original series', async () => {
+  const revised = { numeric_scorer_version: '2.24.0', quality_score: 10, scoring_method: 'deterministic' };
+  await BenchmarkResult.collection.insertMany([
+    row(revised), row(revised), row({ quality_score: 4 }),
+    row({ ...revised, excluded_from_leaderboard: true }),
+    row({ ...revised, prompt_fingerprint: 'old-content' }),
+    row({ model: 'model-b' }), row({ quality_cohort_fingerprint: 'other' })
+  ]);
+  const options = { axis: 'quality', includeCloud: false };
+  const { series } = await service.getGeneralistLeaderboard({ ...options, series: 'all' });
+  const common = series.find(s => s.qualityCohortFingerprint === 'common').groups;
+  const revisedGroup = common.find(g => g.model === 'model-a');
+  expect(revisedGroup.headline).toMatchObject({
+    totalTests: 3, scorerVersions: { '2.21.0': 3 }, numericScoreRevisions: { '2.24.0': 2 },
+    performance: { score: { mean: 8 } }, catalogProgress: { covered: 1 }
+  });
+  expect(revisedGroup.comparable).toBe(true);
+  expect(revisedGroup.history[0]).not.toHaveProperty('numericScoreRevisions');
+  expect(common.find(g => g.model === 'model-b').headline).not.toHaveProperty('numericScoreRevisions');
+  expect(series.find(s => s.qualityCohortFingerprint === 'other').groups[0].headline)
+    .not.toHaveProperty('numericScoreRevisions');
+  const selected = await service.getGeneralistLeaderboard(options);
+  expect(selected.groups.find(g => g.model === 'model-a').headline.numericScoreRevisions).toEqual({ '2.24.0': 2 });
+});
+
 test('local-only legacy evidence without a cohort remains unranked', async () => {
   await BenchmarkResult.collection.insertMany([row({ quality_cohort_fingerprint: null })]);
   const result = await service.getGeneralistLeaderboard({ includeCloud: false });

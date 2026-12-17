@@ -21,6 +21,23 @@ test('shows every model and host once and uses the newest eligible score, includ
     expect(rows[0].seriesCount).toBe(2);
 });
 
+test('numeric revision provenance belongs only to the revised measurement', () => {
+    const text = loadLeaderboardTextModules();
+    const { toBoardGroup } = loadBrowserModule('leaderboard-v2/view-model.js', 'toBoardGroup', text);
+    const source = structuredClone(require('../../fixtures/leaderboard-grouped.json').generalistRes.data.groups[0]);
+    source.headline.numericScoreRevisions = { '2.24.0': 2 };
+    source.history = [{ ...source.headline, numericScoreRevisions: null }];
+    const group = toBoardGroup(source);
+    const message = '2 numeric grades revised with v2.24.0';
+    expect(text.provenanceHtml(group.headline)).toContain(message);
+    expect(text.historyHtml(group)).not.toContain('numeric grade');
+    const mount = {};
+    renderTestedModels(mount, [{ key: 'first', groups: [group] }]);
+    expect(mount.innerHTML).toContain(message);
+    group.history[0].numericScoreRevisions = { '2.24.0': 1 };
+    expect(text.historyHtml(group)).toContain('1 numeric grade revised with v2.24.0');
+});
+
 test('the all-model index flags the scored series when the candidate judged its answers', () => {
     const mount = {};
     const row = group('Candidate', 'east', 8, '2026-12-01', {

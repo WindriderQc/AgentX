@@ -1,7 +1,7 @@
 // One model and host per row. The two settings are observations with
 // independent dates, provenance and completion plans, never a merged rank.
 import { esc, reasonLabel, shortCohort } from './verdict.js';
-import { formatDate } from './cohort-history.js';
+import { formatDate, numericRevisionText } from './cohort-history.js';
 import { catalogProgressHtml } from './catalog-completion.js';
 import { rankModels, rankingDetail, wireRankingFilters } from './ranking-view.js';
 import { evidenceHtml } from './paired-evidence.js';
@@ -196,6 +196,7 @@ function detail(row, includeCoverage) {
         ? evidenceHtml(entry, { compact: true }) : '';
     const measurements = [
         dateLabel(entry.latestTimestamp), version && 'Scorer ' + version,
+        numericRevisionText(entry.numericScoreRevisions),
         entry.qualityCohortFingerprint && shortCohort(entry.qualityCohortFingerprint), budgetLabel(entry)
     ].filter(Boolean);
     return `<section class="lb-evidence lb-${row.mode}">

@@ -296,6 +296,7 @@ class BenchmarkService {
             // generations are different scales and cannot be averaged.
             const versions = scorerVersionsByRow.get(key) || null;
             row.scorerVersions = versions ? versions.counts : {};
+            if (versions?.numericScoreRevisions) row.numericScoreRevisions = versions.numericScoreRevisions;
             if (versions?.mixed) {
                 row.rankable = false;
                 row.filterReason = row.filterReason || 'mixed_scorer_versions';

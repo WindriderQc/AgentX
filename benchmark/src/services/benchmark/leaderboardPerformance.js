@@ -266,7 +266,11 @@ async function attemptsByEntry(scopeMatch, scoreField) {
 async function scorerVersionsByEntry(scoreMatch, { groupByCohort = false } = {}) {
     const rows = await BenchmarkResult.aggregate([
         { $match: scoreMatch },
-        { $group: { _id: entryGroupId(groupByCohort), scorerVersions: { $push: { $ifNull: ['$scorer_version', null] } } } }
+        { $group: {
+            _id: entryGroupId(groupByCohort),
+            scorerVersions: { $push: { $ifNull: ['$scorer_version', null] } },
+            numericRevisions: { $push: '$numeric_scorer_version' }
+        } }
     ]);
     const byEntry = new Map();
     for (const row of rows) {
@@ -274,7 +278,12 @@ async function scorerVersionsByEntry(scoreMatch, { groupByCohort = false } = {})
         const majorMinors = new Set(Object.keys(counts).map(majorMinor).filter(Boolean));
         const { model, host, cohort } = row._id;
         const key = groupByCohort ? entryKey(model, host, cohort) : `${model}@@${host || ''}`;
-        byEntry.set(key, { counts, mixed: majorMinors.size > 1 });
+        // Count revised grades separately to preserve the scorer family
+        // used for comparisons and judge qualification.
+        const revisions = (row.numericRevisions || []).filter(v => typeof v === 'string' && /^\d+\.\d+\.\d+$/.test(v));
+        const summary = { counts, mixed: majorMinors.size > 1 };
+        if (revisions.length) summary.numericScoreRevisions = countBy(revisions);
+        byEntry.set(key, summary);
     }
     return byEntry;
 }
