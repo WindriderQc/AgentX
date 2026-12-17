@@ -16,6 +16,7 @@ from uuid import uuid4
 
 from ranking_plan import API, PINS, REPLAY, active_seconds, inspect, leaderboard, pins_of, require, rows_for
 from ranking_queue import Queue
+from ranking_repairs import repair_result
 
 
 def now():
@@ -149,55 +150,6 @@ def subscription_batch(batch, line, head):
                     for r in batch['results']))
 
 
-def repair_result(config, target, line, batch, result):
-    """Compare the single persisted answer with the approved and frozen budgets."""
-    goal = line['body']['execution_config']
-    actual = batch.get('execution_config') or {}
-    campaign = batch.get('inference_contract_campaign') or {}
-    candidates = campaign.get('candidates') or []
-    if len(candidates) != 1:
-        return False
-    candidate = candidates[0]
-    contract = candidate.get('contract') or {}
-    artifact = contract.get('artifact') or {}
-    context = contract.get('contextBudget') or {}
-    mode = candidate.get('mode') or {}
-    frozen = candidate.get('execution') or {}
-    settings = result.get('execution_settings') or {}
-    truncation = result.get('truncation') or {}
-    think, budget, window = goal['think'], goal['response_max_tokens'], goal['force_num_ctx']
-    profile = goal.get('sampling_profile', 'controlled')
-    score = result.get('quality_score')
-    return (batch.get('execution_mode') == 'latency' and not batch.get('catalog_completion')
-            and batch['prompt_ids'] == line['body']['prompt_ids'] == [result.get('prompt_id')]
-            and all(actual.get(k) == v for k, v in goal.items())
-            and actual.get('response_max_tokens_source') == 'caller'
-            and settings.get('sampling_profile') == (frozen.get('sampling') or {}).get('profile') == profile
-            and settings.get('think') is mode.get('think') is think and mode.get('sendThink') is True
-            and settings.get('think_mode') == mode.get('name') == ('explicit_thinking' if think else 'final_only')
-            and settings.get('rankable_mode') is mode.get('rankable') is True
-            and result.get('model') == candidate.get('model') == target['model']
-            and result.get('host') == candidate.get('host') == target['host']
-            and artifact.get('runtimeFingerprint') == target['runtime']
-            and (result.get('model_digest') == settings.get('artifact_digest') == candidate.get('artifactDigest')
-                 == artifact.get('digest') == target['digest'])
-            and candidate.get('contractFingerprint') and campaign.get('requestFingerprint')
-            and settings.get('inference_contract_fingerprint') == candidate['contractFingerprint']
-            == (contract.get('snapshot') or {}).get('fingerprint')
-            and settings.get('inference_contract_request_fingerprint') == campaign['requestFingerprint']
-            and context.get('windowTokens') == frozen.get('num_ctx') == settings.get('num_ctx') == window
-            and frozen.get('num_predict_source') == 'caller'
-            and (context.get('output') or {}).get('reservedTokens') == frozen.get('num_predict')
-            == settings.get('num_predict') == truncation.get('response_limit') == budget
-            and result.get('quality_cohort_fingerprint') == batch.get('quality_cohort_fingerprint')
-            and result.get('scorer_version') == config['scorer'] and result.get('success') is True
-            and not result.get('excluded_from_leaderboard') and not result.get('judge_error')
-            and type(score) in (int, float) and 0 <= score <= 10
-            and not result.get('response_truncated') and not any(truncation.get(k) for k in (
-                'response_truncated', 'input_truncated', 'hidden_response_cap', 'thinking_only_response'))
-            and isinstance(result.get('response'), str) and bool(result['response'].strip()))
-
-
 class Operator:
     def __init__(self, directory):
         self.root = directory
@@ -256,7 +208,10 @@ class Operator:
             if rec.get('violation'):
                 raise ValueError('shared judge or strict scoring violation: ' + self.tag)
             if rec.get('progress'):
-                history.append(dict(rec['progress'], finished=final['finishedAt'], job=final['id'],
+                progress = dict(rec['progress'])
+                if progress.get('repairFingerprint') and progress.get('hold') and final['state'] == 'completed':
+                    progress['receiptSha256'] = final['releaseReceipt']['receiptSha256']
+                history.append(dict(progress, finished=final['finishedAt'], job=final['id'],
                                     batch=rec.get('batch'), tag=self.tag))
         require(len(pending) <= 1, 'multiple unresolved requests')
         history.sort(key=lambda r: datetime.fromisoformat(r['finished']))

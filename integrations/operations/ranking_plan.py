@@ -9,6 +9,8 @@ from functools import cache
 from urllib.error import HTTPError
 from urllib.parse import quote, urlencode
 
+from ranking_repairs import reviewed_limit
+
 API = '/benchmark/api/benchmark/'
 PINS = '/api/nerve-center/host-preferences'
 REPLAY = 'grade-replay'
@@ -386,7 +388,10 @@ def propose(config, target, judge, catalog, rows, history, get):
     if target['model'].casefold() == config['judge']['model'].casefold():
         return skip('self-judging')
     previous = [r for r in history if r['target'] == key]
-    if any(r['hold'] for r in previous):
+    # A reviewed, fully released failure can close only its own slot.
+    # Re-read the evidence here and again in the post-reservation inspection.
+    if any(r['hold'] and not (repair and judge and judge['qualified'] and
+                              reviewed_limit(config, target, judge, r, get, API)) for r in previous):
         return skip('review receipt')
     if not judge:
         return skip('judge unavailable')
