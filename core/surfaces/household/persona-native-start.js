@@ -3,6 +3,17 @@
 const { requesterSettleChild } = require('../../../shared/nativeDelegation.cjs');
 const { agentIdFor } = require('./conversation-agent');
 
+function turnExecution(event, channels, entry, backend) {
+  return evidence => {
+    const continuity = evidence.continuity;
+    if (backend !== 'opencode' && continuity && continuity.state !== 'primary') {
+      if (continuity.state === 'status_only') entry.statusLanguage = continuity.speechLanguage;
+      channels?.streamSpeech();
+    }
+    event('execution', { evidence });
+  };
+}
+
 function turnActivity(event, channels) {
   return activity => {
     if (activity?.agentId === 'hermes' && activity.kind === 'interim') channels?.releaseInterimSpeech();
@@ -52,4 +63,4 @@ async function isForegroundRun(activeTurns, context, continuity) {
   } catch { return false; }
 }
 
-module.exports = { nativeTurnStarted, isForegroundRun, turnActivity };
+module.exports = { nativeTurnStarted, isForegroundRun, turnActivity, turnExecution };

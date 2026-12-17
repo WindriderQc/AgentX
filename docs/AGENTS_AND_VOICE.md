@@ -218,6 +218,10 @@ fallbacks by name and colour; nothing shows before a turn. A tap opens the detai
 Family answers directly during a guardian handoff. A verified activity is
 relevant when it blocks a request, or when someone asks “Que fait Big Brain ?”
 The local Family relay answers that question from Core without inference.
+When verified maintenance prevents a spoken Family reply and no relay
+can answer, Core asks the listener to try again. This automatic notice
+uses the selected language or, in bilingual mode, `HOUSEHOLD_DEFAULT_LANGUAGE`
+(French by default). A misheard turn cannot switch the notice language.
 The personal Hermes relay keeps its configurable greeting.
 Until a model receipt arrives, it says that confirmation is pending; completed
 replies are labelled as the last reply. Personal pending requests use the existing
@@ -1027,8 +1031,10 @@ Pocket workers declare the language of their loaded model in health. A French
 worker is not advertised or dispatched as English; missing language evidence is
 unavailable rather than guessed. Household can use an explicitly matching English
 browser voice through its existing final fallback. For either supported language,
-the picker prefers a voice marked local on the device, then the exact locale
-within that group. When no local voice matches, a matching network voice remains
+the picker prefers installed voices. It prioritizes those labelled Natural,
+Neural, Enhanced, Premium or Piper, then the exact locale within the preferred
+group. A basic installed voice remains available if it is the only local option.
+When no local voice matches, a matching network voice remains
 eligible only if the caller allows it. Voice discovery waits briefly
 for Chrome and cancellation also cancels that wait. Fluency and speaker delivery
 still require device acceptance. Deploy the speech service and worker together
