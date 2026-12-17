@@ -193,7 +193,9 @@ test("a thread/message mismatch refuses before any label mutation", async () => 
 
 test("archaeology searches archived received mail and excludes sent, drafts, Spam and Trash", () => {
   const query = backlogQuery(new Date(0), new Date("2026-10-01"));
-  assert.ok(query.startsWith(MAILBOX_BACKLOG_QUERY));
+  assert.equal(query, `${MAILBOX_BACKLOG_QUERY} before:1790812800`);
+  assert.equal(backlogQuery(new Date("2026-09-01"), new Date("2026-10-01")),
+    `${MAILBOX_BACKLOG_QUERY} after:1788220799 before:1790812800`);
   assert.ok(query.includes("in:anywhere"));
   assert.ok(!query.includes("in:inbox"));
   for (const excluded of ["sent", "drafts", "spam", "trash"]) assert.ok(query.includes(`-in:${excluded}`));
@@ -222,14 +224,53 @@ test("legacy Inbox cursor cannot skip old archives; empty month does not mean em
       if (!args.includes("search")) return { body: "Old archived receipt" };
       const query = args[args.indexOf("search") + 1];
       queries.push(query);
-      const after = Number(query.match(/after:(-?\d+)/)[1]) * 1000;
+      const lower = query.match(/after:(-?\d+)/);
+      if (lower && Number(lower[1]) <= 0) return [];
+      const after = lower ? Number(lower[1]) * 1000 : -Infinity;
       const before = Number(query.match(/before:(\d+)/)[1]) * 1000;
       return date > after && date < before ? [{ id: "old", threadId: "old-thread", date: "2008-06-05 12:00" }] : [];
     });
     assert.equal(result.message.id, "old");
-    assert.ok(queries[0].includes("after:-1"));
+    assert.ok(!queries[0].includes("after:"));
     assert.equal(JSON.parse(await readFile(triageStateFile, "utf8")).scope, "mailbox");
   } finally { await rm(dir, { recursive: true }); }
+});
+
+test("a mailbox cursor retries from the beginning before declaring the archive empty", async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "secretary-cursor-"));
+  t.after(() => rm(dir, { recursive: true }));
+  const triageStateFile = path.join(dir, "cursor.json");
+  await writeFile(triageStateFile, JSON.stringify({ scope: "mailbox", cursorMonth: "2024-04" }));
+  const queries = [];
+  const result = await findOldestBacklogMessage({ ...config, triageStateFile }, "oldest", async ({ args }) => {
+    if (!args.includes("search")) return { body: "Restored message" };
+    const query = args[args.indexOf("search") + 1];
+    queries.push(query);
+    const after = query.match(/after:(-?\d+)/);
+    const before = Number(query.match(/before:(\d+)/)[1]);
+    const restored = Date.parse("2011-01-01T00:00:00Z") / 1000;
+    return (!after || (Number(after[1]) > 0 && Number(after[1]) < restored)) && before > restored
+      ? [{ id: "restored", threadId: "thread", date: "2011-01-01 00:00" }] : [];
+  });
+  assert.ok(queries[0].includes("after:"));
+  assert.ok(!queries[1].includes("after:"));
+  assert.equal(result.message.id, "restored");
+});
+
+test("a genuinely empty mailbox needs only one full-history check", async t => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "secretary-empty-"));
+  t.after(() => rm(dir, { recursive: true }));
+  const triageStateFile = path.join(dir, "cursor.json");
+  let reads = 0;
+  const result = await findOldestBacklogMessage({ ...config, triageStateFile }, "oldest", async ({ args }) => {
+    assert.ok(args.includes("search"));
+    assert.ok(!args.some(arg => arg.includes("after:")));
+    reads++;
+    return { messages: null };
+  });
+  assert.equal(reads, 1);
+  assert.equal(result.status, "empty");
+  assert.equal(JSON.parse(await readFile(triageStateFile, "utf8")).cursorMonth, result.cursorMonth);
 });
 
 test("wrapped Gmail label names can be verified without exposing wrapper syntax", () => {
