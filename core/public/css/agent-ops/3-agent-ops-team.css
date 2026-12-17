@@ -61,6 +61,7 @@
 .agent-ops-routing ul { display: flex; flex-wrap: wrap; gap: 8px 20px; list-style: none; margin: 0; padding: 0; }
 .agent-ops-routing li { overflow-wrap: anywhere; }
 .agent-ops-routing strong { margin-left: 4px; color: #8fdcec; }
+.agent-ops-routing li small { margin-left: 4px; color: var(--ops-muted); white-space: nowrap; }
 .agent-ops-routing li span { color: #fcd34d; }
 
 /* Roles and tools carry less than a member: quieter, shorter cards. */
