@@ -113,6 +113,37 @@ with the reference. A correct result with working can still fail a
 The change applies to numeric checks across categories. Grades from earlier
 versions stay in their original series without automatic carry-over.
 
+### Replaying saved numbers
+
+An operator can run a one-time correction in the Benchmark container with
+`MONGODB_URI` set. Preview the entire eligible population, including previous
+passes. Review the IDs, old and new grades, and skipped counts before applying
+the digest returned by the preview. Set `PREVIEW_DIGEST` to that value.
+
+```sh
+node scripts/replay-numeric-grades.js --dry-run
+node scripts/replay-numeric-grades.js --apply "$PREVIEW_DIGEST"
+node scripts/replay-numeric-grades.js --dry-run
+```
+
+This replay uses the 2.24.0 scorer on embedded 2.23.0 strict numeric math
+answers with a number-only contract. It makes no model calls. It requires
+an authoritative completed batch, a matching prompt and contract, a complete
+response, a reproducible composite score and an unchanged format result. It
+leaves excluded, reviewed and judge-dependent answers alone.
+
+A changed grade and its previous values in `scorer_history` are stored in
+one conditional update per answer. A changed preview prevents any writes.
+If a write conflicts or the process is interrupted, preview again to see
+which corrections remain. A second pass skips revised answers.
+
+The leaderboard uses the corrected quality and composite scores. It shows
+`numeric_scorer_version` counts separately from the source `scorer_version`.
+The original batch, cohort, coverage, timing and judge qualification remain
+intact. This correction does not authorize continuing a batch under new
+settings. The results explorer shows both grades, their versions and the
+revision date.
+
 ## Executable correctness
 
 A coding prompt that carries `reference_tests` is not read by the judge for
