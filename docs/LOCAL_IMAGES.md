@@ -994,6 +994,48 @@ model failure. The native attempt remains in the audit; its text cannot cancel
 an accepted image. This receipt observation neither generates another image nor
 grants tools to a fallback model. A later status reads the same verified artifact.
 
+### Integrated ImageX execution and restart checks
+
+Core runs the [ComfyUI adapter](../core/src/services/images/comfyExecution.js)
+in process. Both immediate and queued drawings enter through the same dispatch
+callback. Core grants the worker slot, owns the GPU lease and validates the
+stored references. The adapter checks the selected worker, uploads those
+references and builds a plan for the original job ID. Core saves the graph,
+verifies its digest and checks ownership before sending it. Each plan allows
+one submission, including when the acknowledgement is lost. Across restarts,
+the durable operation and queue records protect against replay.
+
+The [queue evidence reader](../core/src/services/images/operationEvidence.js)
+looks up a receipt by action key and the known operation ID. A manual dispatch
+whose reply was lost can discover its original ID by action key. Observing a
+receipt never starts a worker. The separate recovery interface can inspect
+the original history and release worker memory. It has no submission method.
+Core verifies resident restoration and the archived bytes before Family can
+download the result.
+
+A worker restart can leave the drawing unconfirmed while the conversation
+continues. Family retains the same card and session-scoped status link. A
+complete Core process restart can also disconnect a live client. Reopening a
+session reads the original receipt, without turning the drawing in history
+into another creation instruction.
+
+Run these checks from the repository root with Core dependencies and the
+disposable test MongoDB available.
+
+```sh
+npm test --prefix core -- --runInBand --runTestsByPath \
+  tests/unit/comfyExecution.test.js tests/unit/imageOperationEvidence.mongo.test.js \
+  tests/integration/imageExecutionRestart.process.test.js
+node --test core/surfaces/household/test/family-image-restart.test.js
+```
+
+The process test kills a disposable Core worker after the operation write,
+after GPU admission and after the loopback worker records the graph. It counts
+HTTP submissions, including duplicates with the same ID. A separate turn
+restarts the loopback worker during a Family text answer, then reads the PNG
+through the original card. The tests use synthetic chat replies, a fixed PNG
+and an empty resident inventory. They require no model or GPU.
+
 ## Historical recipe downloads
 
 The atelier offers an explicit **Export the recipe and its images** action for

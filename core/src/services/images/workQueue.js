@@ -2,6 +2,7 @@
 const queue = require('../heavyWorkQueueService');
 const evidence = require('../heavyWorkQueueEvidence');
 const Images = require('../../../models/ImageOperation');
+const { actionIdentity } = require('./operationEvidence');
 const { hosts, fail } = require('../heavyWorkQueueContract');
 const WC = { w: 1, j: true };
 
@@ -14,7 +15,7 @@ async function refuseBeforeAccept(body, config, requestHash, reason) {
     || require('./imageService').validate(job.executor, config).requestHash !== requestHash) {
     throw fail('Queued image differs from this request', 409);
   }
-  if (await Images.exists({ actionKey: body.actionKey })) throw fail('Original image receipt must be reconciled', 409);
+  if (await actionIdentity(body.actionKey)) throw fail('Original image receipt must be reconciled', 409);
   await queue.assertDispatch(job.id, body.queueDispatchId);
   await queue.refused(job.id, { dispatchId: body.queueDispatchId, code: 'IMAGE_WORKER_UNAVAILABLE', reason }, 'core-images', 'core-launch-refusal');
   await evidence.reconcile(job.id, 'core-images');
