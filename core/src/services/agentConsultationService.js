@@ -3,19 +3,25 @@
 const { createHash } = require('node:crypto');
 const hash = text => createHash('sha256').update(text).digest('hex');
 const fail = (message, code = 'CONSULTATION_INVALID') => Object.assign(new Error(message), { code });
+const { MEMBERS, selectRoute } = require('./agentConsultationRoutes');
+const { createHermesConsultations, nativeKey } = require('./hermesConsultation');
+const { requireProtectedBackend, nativeInputOnly, sourceTransferError } = require('./conversations/protectedSources');
 const scope = { packId: 'personal_operator', scopeId: 'personal' };
 
 // A replaceable harness asks Core to consult an installed native collaborator.
 // Requests, dispatch fences, answers and evidence live in canonical conversations.
 // A lost response NEVER authorizes another launch, even after a process restart.
-function createConsultations({ conversations, execute, observe, env = process.env } = {}) {
+function createConsultations({ conversations, execute, observe, fetchImpl, recordUsage, env = process.env } = {}) {
   conversations ||= require('./surfaceConversationService').forSurface('agent-consultations');
   const native = require('../../surfaces/household/personal-continuity');
   observe ||= native.createNestorClient({ env });
   execute ||= require('../../surfaces/household/conversation-agent').createAgentClient({ env, continuity: observe });
+  const hermes = createHermesConsultations({ env, conversations, fetchImpl, recordUsage });
+  const isHermes = row => row.consultation.runtime === 'hermes';
   const pending = new Map();
   const query = sessionId => ({ sessionId, ...scope });
   const view = row => ({ authority: 'agentx.core', requestId: row.consultation.requestId, member: row.agentId,
+    runtime: row.consultation.runtime || 'openclaw', profile: row.consultation.profile || row.agentId,
     state: row.consultation.state, sessionId: row.sessionId,
     sessionKey: row.consultation.sessionKey, runId: row.consultation.runId || null,
     ...(row.consultation.reason ? { reason: row.consultation.reason } : {}),
@@ -23,7 +29,7 @@ function createConsultations({ conversations, execute, observe, env = process.en
     instruction: 'Poll this same requestId. Never launch a replacement for a running or uncertain request.' });
   async function result(row) {
     let turn = await conversations.getTurn({ ...query(row.sessionId), traceId: row.consultation.requestId });
-    if (turn && !turn.toolEvidence?.toolChecks && row.consultation.runId) {
+    if (!isHermes(row) && turn && !turn.toolEvidence?.toolChecks && row.consultation.runId) {
       try {
         const native = await observe({ operation: 'turn', sessionKey: row.consultation.sessionKey, runId: row.consultation.runId });
         if (native.ok === true && native.authority === 'openclaw.nestor' && native.operation === 'turn'
@@ -79,7 +85,7 @@ function createConsultations({ conversations, execute, observe, env = process.en
     }
   }
   async function status(row) {
-    if (row.consultation.state === 'failed' && row.consultation.failureReceipt) return view(row);
+    if (row.consultation.state === 'failed' && (isHermes(row) || row.consultation.failureReceipt)) return view(row);
     if (row.consultation.state === 'completed') return result(row);
     if (pending.has(row.sessionId)) {
       let timer;
@@ -87,6 +93,11 @@ function createConsultations({ conversations, execute, observe, env = process.en
       finally { clearTimeout(timer); }
       row = await conversations.getSession(query(row.sessionId));
       return row.consultation.state === 'completed' ? result(row) : view(row);
+    }
+    if (isHermes(row)) {
+      await hermes.observe(row);
+      const current = await conversations.getSession(query(row.sessionId));
+      return current.consultation.state === 'completed' ? result(current) : view(current);
     }
     // Read-only reconciliation; absence of a receipt is never proof of failure.
     try {
@@ -120,21 +131,32 @@ function createConsultations({ conversations, execute, observe, env = process.en
       if (!row) throw fail('No such consultation.', 'CONSULTATION_NOT_FOUND');
       return status(row);
     }
-    if (!['secretary', 'comptable', 'leadx', 'cloudx', 'main'].includes(input.member)
+    if (!MEMBERS.includes(input.member)
       || typeof input.question !== 'string' || !input.question.trim() || input.question.length > 8000) throw fail('Choose an installed collaborator and a complete question of at most 8000 characters.');
     const question = input.question.trim();
     if (!row) {
-      const catalog = await observe({ operation: 'agents' });
-      if (!catalog.agents?.some(agent => agent.id === input.member && !agent.internal)) throw fail('The requested collaborator is not installed.', 'CONSULTATION_MEMBER_UNAVAILABLE');
+      const { runtime, profile, routeId } = selectRoute(env, input.member);
+      requireProtectedBackend(runtime, env);
+      if (nativeInputOnly(runtime, env)) throw sourceTransferError();
+      if (runtime === 'openclaw') {
+        const catalog = await observe({ operation: 'agents' });
+        if (!catalog.agents?.some(agent => agent.id === input.member && !agent.internal)) throw fail('The requested collaborator is not installed.', 'CONSULTATION_MEMBER_UNAVAILABLE');
+      }
+      const sessionKey = runtime === 'hermes' ? nativeKey({ agentId: input.member, sessionId })
+        : `agent:${input.member}:household:direct:${sessionId}`;
       row = await conversations.ensureSession({ ...query(sessionId),
-        agentId: input.member, modeId: 'standard', status: 'active', label: `Consultation: ${input.member}`,
-        consultation: { requestId: input.requestId.toLowerCase(), question, state: 'received', sessionKey: `agent:${input.member}:household:direct:${sessionId}` } });
+        agentId: input.member, backend: runtime, modeId: 'standard', status: 'active', label: `Consultation: ${input.member}`,
+        consultation: { requestId: input.requestId.toLowerCase(), question, state: 'received', sessionKey,
+          runtime, profile, ...(routeId && { routeId }) } });
     }
     if (row.agentId !== input.member || row.consultation.question !== question) throw fail('This requestId already belongs to another request.', 'CONSULTATION_ID_CONFLICT');
     const claimed = await conversations.updateSession({ ...query(sessionId), 'consultation.state': 'received' },
       { $set: { 'consultation.state': 'dispatching' } });
     if (!claimed) return status(await conversations.getSession(query(sessionId)));
-    const work = launch(claimed).finally(() => pending.delete(sessionId));
+    const work = (isHermes(claimed) ? hermes.launch(claimed) : launch(claimed))
+      // A storage outage can also prevent recording uncertainty. The durable
+      // dispatch fence remains authoritative for the next status read.
+      .catch(() => {}).finally(() => pending.delete(sessionId));
     pending.set(sessionId, work);
     return view(claimed);
   }

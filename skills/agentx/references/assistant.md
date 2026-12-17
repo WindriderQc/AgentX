@@ -207,6 +207,10 @@ request needs the collaborator's own capability.
   seconds per pending call, so call again without adding `sleep`; honor any
   returned retry delay. Report only the returned answer and evidence. If
   uncertain, keep polling the original identity; never submit a replacement.
+- When owner discovery includes `reviewer`, use it for an independent technical
+  review of supplied text or a small diff. Include the relevant excerpt and
+  the expected behavior. The reviewer cannot inspect a repository, run tests
+  or approve changes. Core selects the installed runtime for each role.
 - The authorized Secretary workflow uses `add_email_action` for an
   inspected thread in the restricted Leantime Email Actions project. Keep
   the exact Gmail thread ID and verify the returned card. Owner-task

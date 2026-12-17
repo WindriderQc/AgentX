@@ -17,6 +17,7 @@ function personalMemoryTool(familyRead) {
   { action: { type: 'string', enum: actions }, id: string(24), text: string(4000), query: string(4000),
     kind: { type: 'string', enum: ['fact', 'preference', 'decision'] }, expiresAt: string(40), limit: integer(50), offset: integer(10000, 0), includeHistory: { type: 'boolean' } }, ['action'], false);
 }
+const { MEMBERS, describeRoutes } = require('./agentConsultationRoutes');
 const TOOLS = [
   tool('pipeline_executors', 'Read the current Pipeline dispatch registry and its configured admission flags. Filter by work profile (code, report or autonomous). An enabled executor with acceptNewWork accepts that profile by configuration. This read does not probe capacity or start work.',
     { profile: { type: 'string', enum: ['code', 'report', 'autonomous'] } }),
@@ -92,7 +93,7 @@ const TOOLS = [
         namespace: string(80), id: string(160), pipelineId: string(4) }, ['kind']) }, ['action']),
   tool('consult_team', 'Consult an installed native collaborator with its tools and permissions. secretary: live Gmail/actions; comptable: ledger/budgets/alerts; leadx: Pipeline; cloudx: approved heavy reasoning; main: existing SuperDad workflows including Web reading and coding delegation. Use direct Core tools when sufficient. request starts one async run; status reads its result. Generate one UUID requestId per authorized request and retain it across all retries. Poll status; dispatch/running/uncertain is NOT completion. Never replace an uncertain request. Include the full owner request and relevant context. Mail sending and destructive actions require explicit owner authorization; existing specialist approvals and heavy-work admission remain in force.',
     { action: { type: 'string', enum: ['request', 'status'] }, requestId: { type: 'string', format: 'uuid' },
-      member: { type: 'string', enum: ['secretary', 'comptable', 'leadx', 'cloudx', 'main'] }, question: string(8000) }, ['action', 'requestId'], false),
+      member: { type: 'string', enum: MEMBERS }, question: string(8000) }, ['action', 'requestId'], false),
 ];
 const bad = message => Object.assign(new Error(message), { code: 'INVALID_ARGUMENTS' });
 const bounded = (value, max, fallback) => value === undefined ? fallback : Number.isInteger(value) && value >= 1 && value <= max ? value : (() => { throw bad('Invalid limit'); })();
@@ -180,7 +181,18 @@ async function handleOwnerMcp(message, deps = {}) {
   if (message.method === 'ping') return reply({});
   const tools = personalCanReadFamily()
     ? TOOLS.map(item => item.name === 'personal_memory' ? personalMemoryTool(true) : item) : TOOLS;
-  if (message.method === 'tools/list') return reply({ tools });
+  if (message.method === 'tools/list') {
+    const members = describeRoutes().map(row => row.member);
+    const reviewer = members.includes('reviewer');
+    return reply({ tools: tools.map(item => {
+      if (item.name !== 'consult_team') return item;
+      const schema = item.inputSchema;
+      return { ...item,
+        description: !members.length ? 'Consultations unavailable. Only poll status of existing requests.' : item.description + (reviewer ? ' reviewer: independent technical review of the supplied text or diff.' : ''),
+        inputSchema: { ...schema, properties: { ...schema.properties,
+          member: members.length ? { type: 'string', enum: members } : { type: 'string', maxLength: 0 } } } };
+    }) });
+  }
   if (message.method !== 'tools/call') return error(-32601, 'Method not found');
   const { name, arguments: input = {} } = message.params || {};
   const definition = tools.find(tool => tool.name === name);
