@@ -571,7 +571,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   const voiceNotice = text => { ladderNotice = text || ''; renderVoiceNotice(); };
   const noteUpstream = (state, channel) => { voixUpstream = NestorVoixUpstream.observe(voixUpstream, state, channel); renderVoiceNotice(); };
   void api('/api/voix/upstream').then(noteUpstream, () => {});
-  const transport = AgentXVoiceTransport.create({ onUpstream: noteUpstream });
+  const transport = AgentXVoiceTransport.create({ onUpstream: noteUpstream, recognitionSource: family ? 'family-final' : 'personal-final' });
   const voiceLadder = AgentXSpeechLadder.createSpeechLadder({
     maintenance: family && runtime?.maintenanceSpeech,
     request: transport.requestSpeech, deviceVoice: () => Boolean(window.speechSynthesis),
@@ -688,11 +688,11 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     transcriptionDone: (turnId, values) => { latestVoiceTimings = values || {}; workflow?.timings(turnId, values); },
     transcriptionEnded: (turnId, receipt) => workflow?.captureEnd(turnId, receipt),
     transcribeEarly: (blob, lang, signal) => {
-      const request = speechFallback.state().active ? null : transport.transcribe(blob, lang, signal);
+      const request = speechFallback.state().active ? null : transport.transcribe(blob, lang, signal,
+        !family ? 'personal-preview' : conversation.selection?.wakeWord && !conversation.captureFollowup ? 'family-standby-preview' : 'family-preview');
       return family ? caption.observe(request, signal) : request;
     },
-    firstCaptionAt: family ? caption.firstCaptionAt : undefined,
-    warm: transport.warm,
+    firstCaptionAt: family ? caption.firstCaptionAt : undefined, warm: transport.warm,
     // The voice loop's timeline of a spoken turn, kept by Core on that recorded turn.
     timings: (session, turnId, timings) => { latestVoiceTimings = timings; profileTest?.timings(space, turnId, timings); voiceHealth.turn(turnId, timings); workflow?.timings(turnId, timings); renderVoiceNotice(); return api(`${sessionBase}/${encodeURIComponent(session.sessionId)}/voice-timings`,
       { method: 'POST', keepalive: true, body: JSON.stringify({ turnId, timings }) }).then(receipt => {

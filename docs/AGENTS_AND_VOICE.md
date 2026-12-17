@@ -894,6 +894,15 @@ before turn completion. Failures fall through to the complete recording. Stop
 and interruption detection retain their separate control path. Ending capture
 cancels active and waiting speculation.
 
+Core logs a `VoiX transcription burst` summary when a 60-second window
+starting on the first nonempty upload reaches 12 uploads or 16 MiB. These
+are upload counts, including previews reused at the end of a turn. The
+browser's `X-AgentX-Recognition` label is a diagnostic hint only. Unknown
+and missing labels count as `other`. The independent Family device count
+covers requests bearing the Family restriction. No audio, words, raw
+labels or device identifiers enter the summary. It never changes
+admission, the quiet signal or failover.
+
 The speech worker releases each generated prefix immediately and retains only
 forty milliseconds for its final fade, rather than waiting for the next complete
 model chunk. Lead-in protection, final silence, complete sample totals and native
