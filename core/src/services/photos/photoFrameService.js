@@ -158,7 +158,8 @@ function createPhotoFrameService({ client = createImmichClient(), config = () =>
       await reference(id, conversationSettings());
       const preview = await client.image('/assets/' + id + '/thumbnail?size=preview');
       const clean = await require('./conversationPreview').encode(preview);
-      conversationSettings();
+      // The image may have left the frame during download or conversion.
+      await reference(id, conversationSettings());
       return clean;
     },
   };
