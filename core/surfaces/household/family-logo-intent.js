@@ -20,6 +20,7 @@ const limits = { team: 2, board: 4, badge: 8 };
 
 function parse(text) {
   if (typeof text !== 'string' || !text.trim() || text.length > 240 || /[\n\r<>;:]/.test(text)) return null;
+  text = text.replace(/^(?:(?:hey|ok)\s+)?nestor[, ]+\s*/i, '');
   // Keep offsets to return the original drawing subject, accents included.
   const tokens = [...text.matchAll(/[\p{L}\p{N}\p{M}]+|[,&+]/gu)];
   const phrase = tokens.map(([word]) => fold(word).replace(/[&+]/, 'and')).join(' ')
@@ -27,9 +28,8 @@ function parse(text) {
   if (/\b(?:pas|sans|sauf|jamais|aucune?|except|without|don t|do not|not|never|no|photos?|galerie|gallery|albums?|immich|shopping|courses|liste|list|puis|then|ensuite)\b/.test(phrase)
       || /\b(?:et|and) (?:donne|montre|dessine|cree|genere|ouvre|ajoute|cherche|explique|draw|show|add|find|open|give|explain)\b/.test(phrase)) return null;
   const action = draw.test(phrase) ? 'draw' : 'place';
-  const command = phrase.replace(/^(?:hey |ok )?nestor (?:, )?/, '');
-  if (action === 'place' && !placement.test(command)) return null;
-  let body = action === 'place' ? command.replace(placement, '')
+  if (action === 'place' && !placement.test(phrase)) return null;
+  let body = action === 'place' ? phrase.replace(placement, '')
     .replace(/ (?:sur|dans|on|to) (?:mon|ma|le|la|ce|cette|my|the|this) (?:dessin|image|affiche|drawing|picture|poster)$/, '') : phrase;
   const matchup = rink.test(body) && versus.test(body) && !/\b(?:contre les bandes|against the boards)\b/.test(body);
   if (!mark.test(body) && !matchup && !(boards.test(body) && / (?:et|and|,) /.test(body))) return null;

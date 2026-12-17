@@ -8,10 +8,12 @@ const wordsOf = text => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').re
 
 // This classifies intent, never the safety of the supplied subject. Only the
 // already authorized local Family principal can propose a drawing description.
-function explicitCreation({ session, text, backend, available, turnId, safety, channel }) {
-  if (!family(session) || backend !== 'agentx' || channel !== 'voice' || available !== true || session.ephemeral || !turnId
+function explicitCreation({ session, text, backend, available, turnId, safety, channel, logoRequest = false }) {
+  const supported = channel === 'voice' || (logoRequest && channel === 'text');
+  if (!family(session) || backend !== 'agentx' || !supported || available !== true || session.ephemeral || !turnId
       || safety?.flagIds?.length || typeof text !== 'string' || text.length > 220) return false;
-  const words = wordsOf(text).replace(/^est[- ]ce que tu (peux|pourrais) /, '$1-tu ').replace(/\b(peux|pourrais)-? tu\b/g, '$1-tu');
+  const request = logoRequest ? text.replace(/^(?:(?:hey|ok)\s+)?nestor[, ]+\s*/i, '').replace(/\bvs\.(?=\s)/gi, 'vs') : text;
+  const words = wordsOf(request).replace(/^est[- ]ce que tu (peux|pourrais) /, '$1-tu ').replace(/\b(peux|pourrais)-? tu\b/g, '$1-tu');
   if (/[\n\r:;<>]/.test(words) || /\b(?:et|puis|and|then|ensuite)\s+(?:(?:donne|montre|dessine|cree|genere|trouve|cherche|explique)r?|ouvre|ouvrir|give|open|draw|create|show|search|explain)\b/.test(words)) return false;
   return /^(?:dessine(?:(?:-| )moi)?|(?:peux-tu|pourrais-tu) (?:me )?dessiner) (?:un |une |le |la |des |l')[\p{L}][\p{L} '\-,]*[ ?!.]*$/u.test(words)
     || /^(?:(?:cree|genere|fais)(?:(?:-| )moi)?|(?:peux-tu|pourrais-tu) (?:me )?(?:creer|generer|faire)) (?:une (?:belle |jolie )?(?:image|illustration)|un (?:beau |joli )?dessin) (?:de |d')[\p{L}][\p{L} '\-,]*[ ?!.]*$/u.test(words)
@@ -43,7 +45,7 @@ function localFailure(language, { uncertain = false, primary = false } = {}) {
       : 'Nestor n’est pas disponible pour préparer ce dessin. Aucune image n’a été lancée.');
 }
 
-async function completeQualified({ result, session, pack, backend, language, images, turnId, signal }) {
+async function completeQualified({ result, session, pack, backend, language, images, turnId, signal, layout }) {
   const continuity = result.metadata?.conversationContinuity;
   const primary = continuity?.state === 'primary';
   if (continuity?.state === 'status_only' && continuity.reason === 'family_primary_required') {
@@ -60,7 +62,7 @@ async function completeQualified({ result, session, pack, backend, language, ima
   if (display.length !== 1 || display[0].kind !== 'image' || display[0].source !== 'draw'
       || display[0].partial === true || display[0].from) return { reply: localFailure(language, { primary }), display: [] };
   signal.throwIfAborted();
-  await images.complete({ session, pack, backend, display, turnId, signal, qualified: true, onShow() {} });
+  await images.complete({ session, pack, backend, display, turnId, signal, qualified: true, layout, onShow() {} });
   const operation = display[0].operation;
   const reply = operation ? operationNotice(operation, language)
     : localFailure(language, { primary, uncertain: display[0].status !== 'not_submitted' });
@@ -88,7 +90,8 @@ function publish({ entry, replyText, display, signal, event, speechText }) {
   entry.generated = replyText;
   event('delta', { delta: speechText(replyText) });
   event('say_end');
-  display.forEach(block => event('show', { block }));
+  display.forEach(block => event('show', { block,
+    ...(entry.logoDrawing && block.operation && { logoPlan: entry.logoDrawing.plan }) }));
 }
 
 function qualificationFailure(error, isPicture, signal) {

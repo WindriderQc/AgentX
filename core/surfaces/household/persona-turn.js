@@ -151,7 +151,7 @@ function createPersonaTurnHandler({
           turnId: clientTurnId, text: userText, attachmentIds: req.body?.attachmentIds, signal: abort.signal });
         if (saved) return envelope(res, saved, 202);
       }
-      const localReply = await require('./persona-turn-sources').qualifyTurnSources(session, userText, { env: conversationEnv, inputOnly, consult, isLlmX, attachmentIds: req.body?.attachmentIds, entry, familyWeather: pack.id === VOIX_FAMILY_PACK_ID && req.body?.channel === 'voice' && selectedBackend === 'agentx' && toolEnabled(features, 'source_read') ? ambient : null,
+      let localReply = await require('./persona-turn-sources').qualifyTurnSources(session, userText, { env: conversationEnv, inputOnly, consult, isLlmX, attachmentIds: req.body?.attachmentIds, entry, familyWeather: pack.id === VOIX_FAMILY_PACK_ID && req.body?.channel === 'voice' && selectedBackend === 'agentx' && toolEnabled(features, 'source_read') ? ambient : null,
         familyVisualEvent: streaming && requiredSession?.browser && access === 'child' ? data => event('family-visuals', data) : null,
         kitchenTimer: ownerScreen ? kitchenTimer : null, ownerPages: ownerScreen ? screenPages : null, choreCheckIn: { said: require('./chore-check-in').wordsFor({ access, requiredSession, pack, familyPackId: VOIX_FAMILY_PACK_ID, body: req.body, text: userText, preferences: preferences?.values }), familyTasks, conversations, logger } });
       if (clientTurnId) entry.snapshot = { sessionId: session.sessionId, packId: pack.id, modeId: session.modeId, scopeId: session.scopeId };
@@ -213,8 +213,9 @@ function createPersonaTurnHandler({
       const childBoundary = childBoundaryReply(pack, safety, userText);
       const mathPicture = !localReply && !isLlmX && !childBoundary && !safety.deterministicEscalation ? await mathPictureForConversation(userText, { pack, session, language: preferredSpeechLanguage, conversations }) : null;
       const mathTurn = mathPicture?.answeredBy === 'core' ? mathPicture : null;
-      const pictureRequest = !localReply && !entry.familyPage && !isLlmX && !consult && !entry.workId && !entry.attachments.length && familyPictureIntent.explicitCreation({ session,
+      const pictureRequest = !localReply && !entry.familyPage && !isLlmX && !consult && !entry.workId && !entry.attachments.length && familyPictureIntent.explicitCreation({ session, logoRequest: entry.logoRequest,
         backend: conversationBackend(session.backend, conversationEnv), channel: req.body?.channel, turnId: clientTurnId, safety, text: userText, available: executeConversation.familyPrimaryConfigured });
+      if (entry.logoRequest) localReply = await require('./family-logo-turn').drawing(entry, userText, pictureRequest, childBoundary || mathTurn || safety.deterministicEscalation);
       entry.familyPage ||= !entry.visualPlacement && !pictureRequest && !isLlmX && (pack.id === VOIX_FAMILY_PACK_ID || navigation) ? await familyPages.forTurn(userText, pagesFor(pack), conversations, session, { companion: pack.id === VOIX_FAMILY_PACK_ID, navigation }) : null;
       let backend, picture = false, replyText, sceneProposal = null, display = [];
       const clipPlayer = (!requiredSession || requiredSession.browser === true) && req.body?.soundPlayback === true;
@@ -225,8 +226,7 @@ function createPersonaTurnHandler({
       let continuity = { status: 'not-required', source: 'session-audit', messageCount: 0 };
       let toolEvidence = null;
       let metadata = { model: '', hostKey: '', routingSource: 'deterministic' };
-      let routeTier = 'deterministic';
-      let adviceRefs = [];
+      let routeTier = 'deterministic', adviceRefs = [];
       let fallbackUsed = false;
       let fallbackReason = '';
       let holdState = null;
@@ -478,7 +478,7 @@ function createPersonaTurnHandler({
         const run = executeConversation({ backend, spoken, localTimer, navigation: offeredView, session: turnSession, ...(inputOnly && { [householdUserText]: userText }), ...(guardianSession ? { canonicalSession: session,
           ...(entry.performance?.guardian?.model && { model: entry.performance.guardian.model }),
           guardianStreaming: true, maxOutputTokens: 1024 } : {}), pack: isOpening ? { ...pack, maxTokens: 180 }
-          : sceneEnabled ? { ...pack, maxTokens: 4096 } : pack, text: userText,
+          : sceneEnabled ? { ...pack, maxTokens: 4096 } : pack, text: picture && entry.logoDrawing ? entry.logoDrawing.sceneText : userText,
           history: picture || features.historyContext === false ? [] : guardianSession ? dedicatedGuardian.history(history) : history, streaming, channel: req.body?.channel,
           conversationFeatures: picture ? { ...features, historyContext: false } : features, requiresFamilyPrimary: picture, turnId: clientTurnId || crypto.randomUUID(), hermesInstructions,
           ...(preferredSpeechLanguage ? { speechLanguage: preferredSpeechLanguage, automaticLanguage: !explicitSpeechLanguage(preference) } : {}),
@@ -549,7 +549,7 @@ function createPersonaTurnHandler({
           channels.end({ completed: true, finalNotice });
           finishSpeech();
         }
-        const qualified = picture && await familyPictureIntent.completeQualified({ result, session, pack, backend, language: replyLanguage, images: conversationImages, turnId: clientTurnId, signal: abort.signal });
+        const qualified = picture && await familyPictureIntent.completeQualified({ result, layout: entry.logoDrawing?.plan.layout, session, pack, backend, language: replyLanguage, images: conversationImages, turnId: clientTurnId, signal: abort.signal });
         if (qualified) { display = qualified.display; knowledge.status = 'not-required-explicit-drawing'; }
         const parsed = sceneEnabled ? llmx.sceneReply(result.text, req.llmx.sceneContext) : { text: qualified ? qualified.reply : channels ? channels.end().say : result.text, sceneProposal: null };
         replyText = plainReply(parsed.text);

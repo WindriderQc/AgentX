@@ -23,6 +23,7 @@ const frame = { layout: 'frame', items: [layer(pine, 'badge'), layer(moon, 'badg
 test('draw a matchup, keeping the original subject and only opaque, role-specific references', async () => {
   for (const [text, sceneText] of [
     ['Dessine une patinoire Eclairs vs Vents, avec Grand Pin et La Grande Lune sur les bandes.', 'Dessine une patinoire'],
+    ['Nestor, dessine une patinoire Éclairs vs. Vents avec GP et Lune sur les bandes.', 'dessine une patinoire'],
     ['Dessine une patinoire de hockey de l’Éclair du Nord contre les Vents du Sud avec les logos GP et Lune sur les bandes', 'Dessine une patinoire de hockey'],
     ['Dessine une patinoire éclairée avec les logos des Éclairs et des Vents sur la glace et ceux de Grand Pin et La Grande Lune sur les bandes', 'Dessine une patinoire éclairée'],
     ['Dessine une patinoire avec les Éclairs contre les Vents et les logos GP et Lune sur les bandes', 'Dessine une patinoire'],
