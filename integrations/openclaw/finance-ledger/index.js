@@ -1,6 +1,6 @@
 import { createPurchaseSelection } from './purchase-selection.js';
 import { definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
-import { createCoreAlertsClient, createCoreDocumentLinkClient, createCoreFinanceClient, createCorePlanClient, createCoreRulesClient, createCoreStatementDepositClient, financeContext } from "./core-finance.js";
+import { ledgerInputSchema, createCoreAlertsClient, createCoreDocumentLinkClient, createCoreFinanceClient, createCorePlanClient, createCoreRulesClient, createCoreStatementDepositClient, financeContext } from "./core-finance.js";
 
 const receipt = value => ({ content: [{ type: "text", text: JSON.stringify(value) }], details: value });
 
@@ -58,27 +58,7 @@ export default definePluginEntry({
           + "(toVerify, outside every total: say they need checking), and bank statements found in mail (statements, each with a status: "
           + "fillsGap = fills a missing month, alreadyIngested, unknown; offer to deposit the fillsGap ones with finance_statement_deposit "
           + "only after the owner's yes). If nothing matches, say so; never estimate.",
-        parameters: {
-          type: "object",
-          properties: {
-            action: { type: "string", enum: ["balances", "transactions", "monthly", "yearly", "insights", "categories", "uncategorized", "rules", "statements", "coverage", "documents", "goals", "review"] },
-            ledger: { type: "string", enum: ["perso", "corp"] },
-            account: { type: "string", maxLength: 80 },
-            from: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
-            to: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$" },
-            q: { type: "string", maxLength: 80 },
-            category: { type: "string", maxLength: 60 },
-            tag: { type: "string", maxLength: 60 },
-            excludeCategory: { type: "string", maxLength: 60 },
-            excludeTag: { type: "string", maxLength: 500 },
-            minCents: { type: "integer", minimum: 1 },
-            months: { type: "integer", minimum: 3, maximum: 60 },
-            limit: { type: "integer", minimum: 1, maximum: 200 },
-            status: { type: "string", enum: ["reconciled", "needs_review"] },
-          },
-          required: ["action"],
-          additionalProperties: false,
-        },
+        parameters: ledgerInputSchema(),
         async execute(_callId, params) {
           return receipt(selection.observe(context, await ask(params)));
         },
