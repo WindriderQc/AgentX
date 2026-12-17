@@ -238,7 +238,8 @@
     const holder = node('div', 'display-page-holder');
     const timings = root.AgentXJourneyTimings;
     if (['diskx', 'ecosystem'].includes(target.page)) timings?.open(presentationId, target.page);
-    holder.dataset.state = 'loading';
+    const host = href.startsWith('/') ? '' : new URL(href).host;
+    const destination = host ? host + ' · ' : '';
     const open = node('a', 'display-block-action', 'Ouvrir dans un onglet');
     open.href = pages.url(target, { screen: false });
     open.target = '_blank'; open.rel = 'noopener noreferrer';
@@ -250,10 +251,22 @@
     status.setAttribute('role', 'status');
     holder.append(status);
     if (pages.mode(target) !== 'frame') {
-      status.textContent = 'Ouvrez ce service dans un onglet. Nestor reste disponible ici; il ne voit pas le contenu de cet onglet.';
+      holder.dataset.state = 'external';
+      status.textContent = destination + 'Nestor ne voit pas le contenu de cet onglet.';
       return holder;
     }
-    status.textContent = 'Ouverture de la page… Si elle reste vide ou demande une connexion, utilisez « Ouvrir dans un onglet ».';
+    const messages = {
+      loading: 'Chargement de la page…',
+      visible: 'Page affichée.',
+      unavailable: 'Vue indisponible. Essayez « Ouvrir dans un onglet ».',
+      external: 'Nestor ne peut pas vérifier le contenu de ce cadre externe. Si la page reste vide, ouvrez-la dans un onglet.'
+    };
+    function showState(state) {
+      if (holder.dataset.state === state) return;
+      holder.dataset.state = state;
+      status.textContent = destination + messages[state];
+    }
+    showState(host ? 'external' : 'loading');
     const frame = node('iframe', 'display-block-page');
     let frameHref = href;
     if (target.page === 'ecosystem') {
@@ -264,25 +277,27 @@
     frame.title = block.title || pages.label(target); frame.loading = 'lazy';
     frame.referrerPolicy = 'no-referrer';
     if (!href.startsWith('/')) frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups');
-    let stopTimings;
+    let stopTimings, reads;
+    const events = new AbortController();
+    const reset = () => { reads?.abort(); stopTimings?.(); stopTimings = null; };
+    const refresh = () => {
+      const result = root.AgentXPresentationObservation?.inspectPage?.(target, frame, host ? 'external' : 'unavailable');
+      showState(result?.status || (host ? 'external' : 'unavailable'));
+    };
     frame.addEventListener('load', () => {
+      reset();
       timings?.mark(presentationId, 'frameLoadedAt');
-      stopTimings?.();
+      refresh();
       try {
+        if (host || !frame.contentDocument) return;
+        reads = new AbortController();
+        frame.contentWindow.addEventListener('agentx-screen-read', refresh, { signal: reads.signal });
         const child = frame.contentWindow.AgentXJourneyTimings;
         const update = () => timings?.absorb(presentationId, child?.snapshot().presentations[0]);
         update(); stopTimings = child?.subscribe(update);
-      } catch { /* An external page supplies no timing receipt. */ }
-      // A cross-origin load event does not prove successful service rendering.
-      try {
-        const doc = frame.contentDocument;
-        holder.dataset.state = doc?.body && doc.location.href !== 'about:blank' ? 'visible' : 'unavailable';
-        status.textContent = doc?.body && doc.location.href !== 'about:blank'
-          ? 'Page ouverte à côté de la conversation.'
-          : 'Le service contrôle son affichage intégré. Si la page reste vide, ouvrez-la dans un onglet.';
-      } catch { holder.dataset.state = 'external'; status.textContent = 'Le service contrôle son affichage intégré. Si la page reste vide, ouvrez-la dans un onglet.'; }
-    });
-    frame.addEventListener('error', () => { holder.dataset.state = 'unavailable'; status.textContent = 'Affichage intégré indisponible. Ouvrez le service dans un onglet.'; });
+      } catch { /* A cross-origin redirect supplies no read events or timing receipt. */ }
+    }, { signal: events.signal });
+    frame.addEventListener('error', () => { reset(); showState('unavailable'); }, { signal: events.signal });
     const expand = node('button', 'display-block-action display-page-expand', 'Agrandir');
     expand.type = 'button';
     expand.addEventListener('click', () => {
@@ -296,7 +311,7 @@
     holder._screenTarget = target;
     const stopVisibility = space === 'family' && target.page === 'kids-tasks' && href.startsWith('/')
       ? watchFamilyTaskFrame(frame) : null;
-    holder._dispose = () => { stopVisibility?.(); stopTimings?.(); frame.src = 'about:blank'; };
+    holder._dispose = () => { events.abort(); stopVisibility?.(); reset(); frame.src = 'about:blank'; };
     return holder;
   }
 
