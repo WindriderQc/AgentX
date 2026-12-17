@@ -51,6 +51,21 @@ def released(line):
 
 
 class SubscriptionSelectionTests(unittest.TestCase):
+    def test_shared_timer_alternates_with_eligible_local_contenders(self):
+        local = dict(id='local', priority=1)
+        pinned = dict(id='pin', priority=0)
+        other = dict(id='other', priority=2)
+        targets = [other, ENTRY, local, pinned]
+        self.assertEqual(plan.ordered_targets(targets, []), [pinned, ENTRY, local, other])
+        self.assertEqual(plan.ordered_targets(targets, [dict(target=ENTRY['id'])]), [pinned, local, other, ENTRY])
+        self.assertEqual(plan.ordered_targets(targets, [dict(target='local')]), [pinned, ENTRY, local, other])
+        mixed = dict(CONFIG, targets=[local, ENTRY])
+        line = plan.propose(mixed, ENTRY, GOOD, CATALOG, {}, [], lambda _: BROKER)
+        self.assertEqual(line['status'], 'ready')
+        self.assertEqual(line['body']['targets'], [PROFILE])
+        with self.assertRaisesRegex(ValueError, 'plan drift'):
+            plan.propose(dict(CONFIG, targets=[ENTRY, ENTRY]), ENTRY, GOOD, CATALOG, {}, [], Mock())
+
     def test_only_reviewed_subscription_and_single_plan(self):
         for change in (dict(available=False), dict(mode='native_agent'), dict(tier='paid_cloud'),
                        dict(billing='paid'), dict(billing='free'), dict(adapter=dict(name='other')),

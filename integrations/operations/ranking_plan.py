@@ -281,7 +281,7 @@ def propose(config, target, judge, catalog, rows, history, get):
     info = dict(id=key, mode=target['mode'], model=target['model'], host=target['host'],
                 priority=target['priority'], total=total, covered=0)
     if 'subscription' in target:
-        require(target == subscription_target(subscription) and config['targets'] == [target]
+        require(target == subscription_target(subscription) and [t for t in config['targets'] if 'subscription' in t] == [target]
                 and config['judge'].get('qualificationContract'), 'subscription plan drift')
         info['batchHost'] = 'harness'
 
@@ -384,6 +384,17 @@ def propose(config, target, judge, catalog, rows, history, get):
     return dict(info, status='ready', body=body, judge=judge, count=limit, strict=strict, hosts=hosts)
 
 
+def ordered_targets(targets, history):
+    """Keep pinned local priority, alternating the remaining work by lane."""
+    last = history[-1]['target'] if history else None
+    after_subscription = any('subscription' in t and t['id'] == last for t in targets)
+    def order(t):
+        if 'subscription' in t:
+            return (2 if after_subscription else 0, 0)
+        return (-1 if t['priority'] == 0 else 1, t['priority'])
+    return sorted(targets, key=order)
+
+
 def inspect(config, get, history):
     catalog = get(API + 'prompts')
     require(catalog_hash(catalog) == config['catalog'] and
@@ -401,13 +412,16 @@ def inspect(config, get, history):
         for p in prefs[host]), 'judge pin changed')
     series = leaderboard(get, any('subscription' in t for t in config['targets']))
     lines = []
-    for t in sorted(config['targets'], key=lambda target: target['priority']):
+    for t in ordered_targets(config['targets'], history):
         if 'subscription' not in t and (not prefs.get(t['host']) or prefs[t['host']] != config['pins'][t['host']]):
             lines.append(dict(id=t['id'], status='pin changed'))
             continue
         try:
             lines.append(propose(config, t, judge, catalog, rows_for(series, t), history, get))
         except HTTPError as exc:
+            if 'subscription' in t and exc.code in (502, 503, 504):
+                lines.append(dict(id=t['id'], status='subscription unavailable'))
+                continue
             if exc.code not in (404, 409, 422):
                 raise
             lines.append(dict(id=t['id'], status='profile or ranking unavailable'))

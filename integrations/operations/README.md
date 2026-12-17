@@ -195,8 +195,8 @@ The operator repeats these checks after reservation and before dispatch.
 
 ### One isolated subscription model
 
-A separately approved subscription campaign uses its own private directory,
-unique `key`, `actor` and remote receipt bucket. Keep the reviewed local
+A standalone subscription plan uses a private directory, unique `key`,
+`actor` and remote receipt bucket. Keep the reviewed local
 judge, its exact `qualificationContract`, host pins, prompt catalogue,
 scoring protocol and stop signal. Set `execution` to `{}` and construct
 `targets` from the exact entry approved for this run. For example, with
@@ -210,10 +210,17 @@ profile, = [t for t in catalog["targets"] if t["id"] == approved_id]
 plan["targets"] = [subscription_target(profile)]
 ```
 
+An existing local campaign may append one approved subscription target
+to its target list under its lock, retaining its local execution settings.
+After pinned local work, selection alternates between that target and the
+highest priority eligible local contender. An unavailable target yields to
+other work. Both share one timer, journal, stop signal and cooldown.
+Each batch contains only one candidate.
+
 The operator checks that the broker still offers the same isolated model,
 with included billing, no paid grant or fallback, and server-side sampling.
 It requests reasoning, one call per prompt and a three-minute timeout.
-The provider's native output ceiling is 128,000 tokens. The operator
+The receipt identifies the provider's native output ceiling. The operator
 accepts a result only if the worker reports at most 16,384 output tokens.
 This post-call check cannot limit actual subscription consumption.
 Only the shared judge host is scheduled in Core. Acquisition and release
