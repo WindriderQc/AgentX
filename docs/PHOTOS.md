@@ -181,6 +181,22 @@ applies orientation to JPEG, PNG or WebP pixels, and encodes a fresh PNG with a
 maximum edge of 1280 pixels. Unsupported or unreadable previews are unavailable.
 The slideshow keeps its own preview transport and activation.
 
+For direct spoken photo requests on Family, an instance can also set
+`"conversationLookupMode": "frame-only"`. With the lookup flag above,
+ordinary photo requests search the frame directly. An explicit Web photo
+request receives a local scope explanation. Neither case starts a drawing
+or sends the subject to a public provider. Without this mode, an ambiguous
+photo request asks which source to use.
+
+In frame-only mode a clean filename miss can make one Immich similarity
+query, scoped to the same timeline images in the frame directory or album.
+Core checks the current result against frame membership before issuing a
+preview receipt and repeats the check at delivery. Similarity ranks the
+closest candidate and cannot certify what the picture depicts. The reply
+describes the result accordingly. A disabled or unavailable source never
+falls back to a wider collection. Media analysis proposals do not establish
+frame eligibility.
+
 | Route | Answer |
 |---|---|
 | `GET /api/photos/frame/status` | Enabled state and intervals; no directory or credential. |

@@ -91,6 +91,14 @@ async function journey() {
     }
     res.json({ assets: { items: rows } });
   });
+  const ranked = [];
+  upstream.post('/api/search/smart', (req, res) => {
+    const { query, size, filter } = req.body;
+    assert.equal(size, 1);
+    assert.deepEqual(filter.or, [{ originalPath:{ startsWith:prefix+'/' } }, { albumIds:{ any:[albumId] } }]);
+    ranked.push(query);
+    res.json({ assets:{ items:[assets[1]] } });
+  });
   upstream.get('/api/assets/:id', (req, res) => res.json(assets.find(row => row.id === req.params.id)));
   upstream.get('/api/assets/:id/thumbnail', (req, res) => {
     assert.equal(req.query.size, 'preview');
@@ -293,6 +301,20 @@ async function journey() {
     assert.match((await ask('Montre-moi nos photos de cube.')).reply.text, /pas accessible/);
     assert.deepEqual(h.sent, []);
     assert.deepEqual(thumbnails, [assets[0].id, assets[0].id, assets[0].id, assets[1].id, assets[1].id, assets[1].id]);
+    members.add(assets[1].id);
+    setConfig({ conversationLookupEnabled:true, conversationLookupMode:'frame-only' });
+    const rankedPhoto = await ask('Est-ce que tu peux me montrer une photo de randonnée en montagne ?');
+    assert.match(rankedPhoto.reply.text, /^Voici la photo du Cadre[^.!?]+\.$/);
+    assert.deepEqual(ranked, ['randonnée en montagne']);
+    const src = rankedPhoto.display[0].image.url;
+    const image = page.locator('img[src="' + src + '"]');
+    await image.waitFor({ state:'visible' });
+    await image.evaluate(el => el.decode());
+    assert.equal((await get(second, src)).status(), 404);
+    const restricted = await ask('Montre-moi une photo de montagne sur le Web.');
+    assert.match(restricted.reply.text, /seulement montrer les photos du Cadre/);
+    assert.deepEqual(ranked, ['randonnée en montagne']);
+    assert.deepEqual(h.sent, []);
     assert.deepEqual(errors, []);
     console.log('PASS default off, Family voice, metadata-free PNG/JPEG previews, panorama orientation, lazy expiry, revocation and slideshow isolation');
   } finally {
