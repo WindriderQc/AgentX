@@ -321,7 +321,7 @@ class Operator:
                 and all(result[k] == body[k] for k in ('scorerVersion', 'qualificationId', 'qualificationFingerprint')),
                 'replay identity mismatch')
         state = result['state']
-        require(state in ('running', 'completed', 'failed', 'refused'), 'uncertain replay, reconcile ' + self.tag)
+        require(state in ('running', 'completed', 'partial', 'failed', 'refused'), 'uncertain replay, reconcile ' + self.tag)
         if state == 'running' or result.get('runtimeReleased') is not True:
             self.report('observing', job=job['id'], replay=self.tag, target=REPLAY,
                         before=line['covered'], count=line['count'])
@@ -333,14 +333,21 @@ class Operator:
 
         grades = result.get('grades') or []
         methods = ('deterministic', 'quick', 'reference', 'decomposed', 'llm_judge')
-        verified = (state == 'completed' and not result.get('errorCode') and isinstance(grades, list)
+        def rejected(g):
+            return (isinstance(g, dict) and g.get('rejected') == 'GRADE_REPLAY_SCORE'
+                    and 'quality_score' not in g and 'scoring_method' not in g)
+        skips = [g.get('resultId') for g in grades if rejected(g)] if isinstance(grades, list) else []
+        verified = (state == ('partial' if skips else 'completed')
+                    and not result.get('errorCode') and isinstance(grades, list)
                     and len(grades) == len(ids) and all(
                         isinstance(g, dict) and all(g.get(k) == s[k] for k in ('resultId', 'promptId', 'responseSha256'))
-                        and type(g.get('quality_score')) in (int, float) and 0 <= g['quality_score'] <= 10
-                        and g.get('scoring_method') in methods for s, g in zip(sources, grades)))
-        covered = line['covered'] + (len(ids) if verified else 0)
+                        and (rejected(g) or ('rejected' not in g and type(g.get('quality_score')) in (int, float)
+                                            and 0 <= g['quality_score'] <= 10 and g.get('scoring_method') in methods))
+                        for s, g in zip(sources, grades)))
+        covered = line['covered'] + (len(ids) - len(skips) if verified else 0)
         progress = dict(target=REPLAY, count=len(ids), covered=covered, total=line['total'],
                         judgeKey=body['qualificationFingerprint'], sourceIds=ids, hold=not verified,
+                        rejectedIds=skips if verified else [],
                         replayFingerprint=line['replayFingerprint'], prompts=[s['promptId'] for s in sources],
                         seconds=round((now() - datetime.fromisoformat(job['dispatchedAt'])).total_seconds()))
         self.receipt(job, 'completed' if verified else 'failed', after, nativeState=state, replay=result,

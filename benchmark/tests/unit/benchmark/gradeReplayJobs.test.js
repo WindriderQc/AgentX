@@ -158,3 +158,20 @@ test('pairs only the exact current prompt and judge, once per series, without av
     expect(compare({ ...input, anchors: [{ ...anchor, judge_qualification_contract: null }] }).anchor).toBeNull();
     expect(compare({ ...input, replays: [{ ...replay, runtimeReleased: false }] }).rows).toEqual([]);
 });
+
+test('an unusable verdict is isolated without dropping the other answers or inventing a zero', async () => {
+    const second = { ...item, resultId: '4'.repeat(24) };
+    const body = { ...request, sources: [item, second] };
+    getHeavyWork.mockResolvedValue({ ...queue, title: 'Replay ' + intentHash(body) });
+    Result.find.mockReturnValue({ lean: async () => [original, { ...original, _id: second.resultId }] });
+    replayGrade.mockRejectedValueOnce(Object.assign(new Error('attention'), { code: 'GRADE_REPLAY_SCORE', statusCode: 422 }));
+    await startReplay(body);
+    await new Promise(setImmediate);
+    const result = await readReplay(request.requestId);
+    expect(result.state).toBe('partial');
+    expect(result.runtimeReleased).toBe(true);
+    expect(result.grades[0]).toEqual({ resultId: item.resultId, promptId: item.promptId,
+        responseSha256: item.responseSha256, rejected: 'GRADE_REPLAY_SCORE' });
+    expect(result.grades[1].quality_score).toBe(9);
+    expect(Result.updateOne).not.toHaveBeenCalled();
+});

@@ -234,6 +234,24 @@ class ReplayDispatch(unittest.TestCase):
             self.assertEqual(self.o.receipt.call_args.args[1], 'failed')
             self.assertTrue(self.o.receipt.call_args.kwargs['progress']['hold'])
 
+    def test_unusable_single_grade_is_parked_without_losing_the_remaining_work(self):
+        self.o.tick()
+        self.completed()
+        self.reply.update(state='partial')
+        grade, = self.reply['grades']
+        self.reply['grades'] = [dict(resultId=grade['resultId'], promptId=grade['promptId'],
+                                     responseSha256=grade['responseSha256'], rejected='GRADE_REPLAY_SCORE')]
+        self.o.tick()
+        history, pending = self.o.ledger()
+        self.assertFalse(pending)
+        self.assertEqual(history[0]['covered'], 0)
+        self.assertEqual(history[0]['rejectedIds'], [source(0)['resultId']])
+        line = plan.replay_proposal(self.cfg, GOOD, catalog(3), history)
+        self.assertEqual(line['status'], 'ready')
+        self.assertEqual(line['covered'], 0)
+        self.assertEqual(line['rejected'], 1)
+        self.assertNotIn(source(0), line['body']['sources'])
+
     def test_verified_failure_parks_replays_only(self):
         self.o.tick()
         self.reply.update(state='refused', runtimeReleased=True, errorCode='SOURCE_CHANGED')

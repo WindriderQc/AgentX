@@ -17,7 +17,7 @@ const schema = new Schema({
     sources: { type: [Schema.Types.Mixed], immutable: true },
     intentHash: { type: String, required: true, immutable: true },
     reservations: { type: [String], default: undefined },
-    state: { type: String, enum: ['running', 'refused', 'completed', 'failed', 'uncertain'], required: true },
+    state: { type: String, enum: ['running', 'refused', 'completed', 'partial', 'failed', 'uncertain'], required: true },
     runtimeReleased: { type: Boolean, required: true },
     errorCode: String,
     qualificationContract: Schema.Types.Mixed,

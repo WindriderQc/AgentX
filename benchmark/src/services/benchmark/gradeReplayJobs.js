@@ -24,8 +24,10 @@ function receipt(doc) {
         requestId: _id, queueRequestId, dispatchId, scorerVersion, qualificationId, qualificationFingerprint,
         state, runtimeReleased, workloadId: workload(_id), errorCode: code || null,
         sourceIds: sources.map(s => s.resultId),
-        grades: state === 'completed' ? grades.map(({ resultId, promptId, responseSha256, score }) =>
-            ({ resultId, promptId, responseSha256, quality_score: score.quality_score, scoring_method: score.scoring_method })) : []
+        grades: ['completed', 'partial'].includes(state) ? grades.map(({ resultId, promptId, responseSha256, score, rejected }) =>
+            ({ resultId, promptId, responseSha256, ...(rejected ? { rejected } : {
+                quality_score: score.quality_score, scoring_method: score.scoring_method
+            }) })) : []
     };
 }
 
@@ -78,10 +80,19 @@ async function execute(request) {
         for (const input of inputs) {
             lifecycle.assertActive();
             started = true;
-            const score = await replayGrade({ ...input, judgeConfig });
+            let score, rejected;
+            try {
+                score = await replayGrade({ ...input, judgeConfig });
+            } catch (err) {
+                // Only a settled, unusable verdict is local to one answer.
+                // Transport, source and authority failures still stop the batch.
+                if (err.code !== 'GRADE_REPLAY_SCORE' || err.statusCode !== 422
+                    || err.retainAdmission || lifecycle.signal.aborted) throw err;
+                rejected = err.code;
+            }
             const { resultId, promptId, responseSha256 } = input.source;
             grades.push({ resultId, promptId, responseSha256, originalScore: input.row.quality_score,
-                originalScorer: input.row.scorer_version, score });
+                originalScorer: input.row.scorer_version, ...(rejected ? { rejected } : { score }) });
         }
         const fresh = await loadInputs(request);
         check(fresh.every(({ row }, i) => row.quality_score === grades[i].originalScore
@@ -116,7 +127,8 @@ async function execute(request) {
             errorCode: code, ...(release && { release }) });
         return;
     }
-    await finish(request, { state: 'completed', runtimeReleased: true, release, qualificationContract: contract, grades });
+    const state = grades.some(g => g.rejected) ? 'partial' : 'completed';
+    await finish(request, { state, runtimeReleased: true, release, qualificationContract: contract, grades });
 }
 
 function duplicate(doc, request) {

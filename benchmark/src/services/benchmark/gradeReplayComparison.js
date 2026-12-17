@@ -48,13 +48,13 @@ function compare({ replays, anchors, originals, batches, prompts, qualification 
         count: common.size, cohort: first.quality_cohort_fingerprint } : null;
     const groups = new Map();
     for (const replay of replays) {
-        if (replay.state !== 'completed' || replay.runtimeReleased !== true || replay.scorerVersion !== scorerVersion
+        if (!['completed', 'partial'].includes(replay.state) || replay.runtimeReleased !== true || replay.scorerVersion !== scorerVersion
             || replay.qualificationFingerprint !== contract || replay.qualificationId !== qualification.id
             || qualificationContractFingerprint(replay.qualificationContract) !== contract) continue;
         for (const grade of replay.grades) {
             const s = replay.sources.find(t => t.resultId === grade.resultId);
             const r = results.get(grade.resultId);
-            if (!s || !current(r) || s.promptId !== r.prompt_id || s.promptFingerprint !== r.prompt_fingerprint
+            if (grade.rejected || !s || !current(r) || s.promptId !== r.prompt_id || s.promptFingerprint !== r.prompt_fingerprint
                 || r.model !== s.model || r.host !== s.host || r.quality_cohort_fingerprint !== s.cohort
                 || r.execution_settings?.think !== s.think || r.quality_score !== grade.originalScore
                 || !Number.isFinite(grade.score?.quality_score)
@@ -78,8 +78,8 @@ function compare({ replays, anchors, originals, batches, prompts, qualification 
 
 async function comparison() {
     const empty = { anchor: null, scorerVersion: SCORER_VERSION, judgeModel: null, rows: [] };
-    const replays = await Replay.find({ state: 'completed', scorerVersion: SCORER_VERSION, runtimeReleased: true },
-        'sources scorerVersion state runtimeReleased qualificationId qualificationContract qualificationFingerprint grades.resultId grades.originalScore grades.score.quality_score')
+    const replays = await Replay.find({ state: { $in: ['completed', 'partial'] }, scorerVersion: SCORER_VERSION, runtimeReleased: true },
+        'sources scorerVersion state runtimeReleased qualificationId qualificationContract qualificationFingerprint grades.resultId grades.rejected grades.originalScore grades.score.quality_score')
         .sort({ finishedAt: -1 }).lean();
     if (!replays.length) return empty;
     const { records } = await listQualifications({ limit: 200 });

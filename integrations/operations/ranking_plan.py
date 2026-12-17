@@ -414,14 +414,23 @@ def replay_proposal(config, judge, catalog, history):
     approved = fingerprint(policy)
     done = [key for run in runs if not run['hold'] for key in run['sourceIds']]
     seen = set(done)
-    info = dict(id=REPLAY, total=len(sources), covered=len(seen), mode='replay')
+    rejected = {key for run in runs for key in run.get('rejectedIds', [])}
+    if not rejected.issubset(seen):
+        return dict(id=REPLAY, status='invalid replay receipt')
+    info = dict(id=REPLAY, total=len(sources), covered=len(seen - rejected), mode='replay')
+    if rejected:
+        info['rejected'] = len(rejected)
     if any(r['hold'] for r in runs):
         return dict(info, status='review replay receipt')
     if (any(run['replayFingerprint'] != approved for run in runs) or len(done) != len(seen)
             or not seen.issubset(source['resultId'] for source in sources)):
         return dict(info, status='replay plan changed')
     if len(sources) == len(seen):
-        return dict(info, status='complete')
+        return dict(info, status='review rejected grades' if rejected else 'complete')
+    # A repeated run of wholly unusable verdicts calls for checking
+    # the grading system before spending more of the shared budget.
+    if len(runs) >= 3 and all(len(r.get('rejectedIds', [])) == r['count'] for r in runs[-3:]):
+        return dict(info, status='review repeated grading failures')
     if not (judge and judge['qualified'] and judge['record'] == policy.get('qualificationId')
             and judge['key'] == config['judge'].get('qualificationContract') == policy.get('qualificationFingerprint')
             and config['scorer'] == policy.get('scorerVersion')):
