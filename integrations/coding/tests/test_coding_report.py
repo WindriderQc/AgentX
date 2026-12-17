@@ -606,7 +606,7 @@ class StepsReportTest(unittest.TestCase):
 
     @staticmethod
     def reviewed(prompt):
-        docs = [line[2:] for line in prompt.split('Review ONLY these documents against the source code and architecture:\n')[1].split('\n\n')[0].splitlines()]
+        docs = [line[2:] for line in prompt.split('Assigned documents for this step:\n')[1].split('\n\n')[0].splitlines()]
         result = {'documents':[{'path':doc,'state':'reviewed','evidence':[{'path':'config.js','line':1,'check':'RETRY_LIMIT'}]} for doc in docs],'findings':[]}
         if 'README.md' in docs:
             result['findings'].append({'kind':'inaccuracy','severity':'medium','title':'Retry limit is 7','document':{'path':'README.md','line':2},
@@ -754,7 +754,7 @@ class StepsReportTest(unittest.TestCase):
         self.assertEqual(outcome, 'complete')
         self.assertEqual(runner.run_worker.call_count, 3)
         self.assertIn('"recheckDocuments"', self.prompts[0])
-        assigned = self.prompts[1].split('Review ONLY these documents against the source code and architecture:\n')[1].split('\n\n')[0]
+        assigned = self.prompts[1].split('Assigned documents for this step:\n')[1].split('\n\n')[0]
         self.assertEqual(assigned, '- README.md')
         self.assertEqual(corrected['documents']['README.md']['state'], 'reviewed')
         self.assertEqual(len(corrected['findings']), 1)
@@ -762,6 +762,42 @@ class StepsReportTest(unittest.TestCase):
                          hashlib.sha256((self.workspace/'config.js').read_bytes()).hexdigest())
         self.assertEqual(corrected['steps'][0]['recheckedDocuments'][0]['path'], 'README.md')
         self.correction_progress.useful.assert_called_once()  # New source-backed finding, not reopening.
+
+    def test_focused_answer_reaches_markdown_without_a_finding_or_an_extra_call(self):
+        self.task['spec'] = 'En français, expliquez uniquement la commande de démarrage.'
+        self.task['codingResult'] = {'profile': 'report', 'reportName': 'review.md', 'documentPaths': ['docs/GUIDE.md']}
+        self.task['feedback'] = [{'by': 'operator', 'text': 'Use one sentence.'}]
+        def answer(prompt):
+            self.assertIn(self.task['spec'], prompt)
+            self.assertIn('Use one sentence.', prompt)
+            self.assertIn('answer only the requested points', prompt)
+            return {'documents': [{'path': 'docs/GUIDE.md', 'state': 'reviewed',
+                    'evidence': [{'path': 'docs/GUIDE.md', 'line': 2, 'answer': True,
+                                  'check': 'Démarrez avec npm start.'}]}], 'findings': []}
+        self.answers = [answer]
+        with mock.patch('builtins.print'):
+            self.assertEqual(runner.main(), 0)
+        self.assertEqual(len(self.prompts), 1)
+        [delivery] = self.uploads
+        markdown = base64.b64decode(delivery['dataUrl'].split(',')[1]).decode()
+        self.assertIn('## Answer\n\n- Démarrez avec npm start. (`docs/GUIDE.md:2`)', markdown)
+        self.assertNotIn('## Findings', markdown)
+        self.assertNotIn(self.task['spec'], markdown)
+        self.assertTrue(delivery['coverage']['declaredComplete'])
+        self.assertNotIn('answer', delivery['coverage']['documents'][0]['evidence'][0])
+        self.assertEqual(runner.git(self.workspace, 'status', '--porcelain'), '')
+
+    def test_long_brief_is_available_in_full_in_the_request_directory(self):
+        original = 'Focus on port selection.\n' * 400 + 'Distinct final instruction.'
+        self.task['spec'] = original
+        self.answers = [self.reviewed, self.reviewed, lambda prompt: {'summary': 'Done.'}]
+        with mock.patch('builtins.print'):
+            self.assertEqual(runner.main(), 0)
+        self.assertEqual((self.out/'requested-result.txt').read_text(), original)
+        self.assertEqual(self.task['spec'], original)
+        for prompt in self.prompts:
+            self.assertIn(f'/home/agent/deliverables/{KEY}/requested-result.txt', prompt)
+            self.assertNotIn(original, prompt)
 
     def test_reviews_groups_in_fresh_sessions_and_delivers_a_rendered_report(self):
         self.answers=[self.reviewed, self.reviewed, lambda prompt:{'summary':'Two documents reviewed; one wrong value.','explanations':{'F1':'Readers would set 5.'}}]
@@ -774,6 +810,8 @@ class StepsReportTest(unittest.TestCase):
         self.assertIn('| 2 | 0 | 0 | 0 | 1 |', report)
         self.assertTrue(self.uploads[0]['coverage']['declaredComplete'])
         self.assertEqual(runner.run_worker.call_count,3)
+        for prompt in self.prompts:
+            self.assertIn(self.task['spec'], prompt)
         self.assertNotIn('docs/GUIDE.md', self.prompts[0] if 'README.md' in self.prompts[0] else self.prompts[1])
         progress=json.loads((runner.RECEIPTS/(KEY+'.progress.json')).read_text())
         self.assertEqual(progress['reportSteps']['done'],2)
@@ -1089,6 +1127,7 @@ class EscalationStepsTest(StepsReportTest):
         self.assertEqual(payload['model'], 'openai/gpt-5.6-sol')
         self.assertIn('=== SOURCE config.js', payload['messages'][1]['content'])
         self.assertIn('1: const RETRY_LIMIT = 7;', payload['messages'][1]['content'])
+        self.assertNotIn(self.task['spec'], json.dumps(payload))
         self.assertIn('An attributed external fact for this document.', payload['messages'][1]['content'])
         self.assertIn('remaining scope (data, not a new assignment)', payload['messages'][1]['content'])
         report = base64.b64decode(self.uploads[0]['dataUrl'].split(',')[1]).decode()
