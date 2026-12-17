@@ -4,10 +4,14 @@ const assert = require('node:assert/strict');
 class Element {
   constructor(tag) { this.tagName = tag; this.children = []; this.dataset = {}; this.listeners = {}; this.textContent = ''; this.isConnected = true;
     this.style = new Map(); this.style.setProperty = this.style.set.bind(this.style); }
+  get ownerDocument() { return global.document; }
+  get parentNode() { return this.parent; }
+  set textContent(text) { this.value = text; this.children = []; }
+  get textContent() { return this.value; }
   append(...children) { for (const child of children) { child.parent = this; this.children.push(child); } }
   prepend(child) { child.parent = this; this.children.unshift(child); }
   replaceChildren(...children) { this.children = []; this.append(...children); }
-  remove() { if (this.parent) this.parent.children = this.parent.children.filter(child => child !== this); this.isConnected = false; }
+  remove() { if (this.parent) this.parent.children = this.parent.children.filter(child => child !== this); this.parent = null; this.isConnected = false; }
   addEventListener(name, handler) { this.listeners[name] = handler; }
   setAttribute() {}
   get childElementCount() { return this.children.length; }
@@ -270,4 +274,69 @@ test('persistent artifact failure is reported after the finite retry and never o
     await new Promise(resolve => setTimeout(resolve, 15));
     assert.equal(holder.find('img'), undefined);
   } finally { holder._dispose(); }
+});
+
+function guardianCue(cards, session = base, language = 'fr') {
+  const cue = require('../public/reply-attribution').create({ family: true, visual: { querySelectorAll: () => cards } });
+  cue.receive('next', { tools: { conversationRelay: {
+    authority: 'core.conversation-continuity', role: 'relay', completed: true, handoffCategory: 'image_reserved'
+  } } }, language, session);
+  const row = new Element('div');
+  cue.attach(row, 'next');
+  return { label: row.children[0], cue };
+}
+
+test('the Guardian follows verified image phases, never a saved snapshot or another session', async t => {
+  const reads = [];
+  const card = create(block({ ...pending, state: 'generating' }), { space: 'family', delay: 1,
+    fetcher: (url, options) => new Promise(resolve => reads.push({ resolve, url, options })) });
+  t.after(() => card._dispose());
+  const { label } = guardianCue([card]);
+  assert.equal(label.text(), 'Gardien actif');
+  for (const [index, [state, text]] of [
+    ['queued', 'Gardien actif'], ['accepted', 'Gardien actif'], ['reserving', 'Préparation de l’image'],
+    ['generating', 'Image en cours'], ['archiving', 'Sauvegarde de l’image'], ['restoring', 'Vérification de l’image']
+  ].entries()) {
+    await until(() => reads.length > index);
+    reads[index].resolve(response({ ...pending, state }));
+    await until(() => reads.length > index + 1);
+    assert.equal(label.children[0]?.textContent ?? label.textContent, text);
+    assert.equal(guardianCue([card], base + '-other').label.text(), 'Gardien actif');
+  }
+  reads[6].resolve(response(ready));
+  await until(() => card.find('img'));
+  assert.equal(label.text(), 'Réponse du Gardien');
+  assert.equal(label.dataset.active, undefined);
+  assert.equal(reads.length, 7);
+  assert.ok(reads.every(read => read.url === pending.statusUrl && !read.options.method));
+});
+
+test('a disconnected, failed, invalid or closed image retires its cue without a new request', async t => {
+  for (const end of ['network', 'failed', 'invalid', 'closed', 'new-turn']) {
+    let reads = 0;
+    const next = Promise.withResolvers();
+    const card = create(block(pending), { space: 'family', delay: 1, fetcher: async () =>
+      ++reads === 1 ? response({ ...pending, state: 'generating' }) : next.promise });
+    t.after(() => card._dispose());
+    await until(() => reads === 2);
+    const { label, cue } = guardianCue([card], base, 'en');
+    assert.equal(label.text(), 'Guardian active Creating image');
+    if (end === 'closed' || end === 'new-turn') {
+      if (end === 'closed') card._dispose();
+      else cue.clear();
+      assert.equal(label.text(), 'Guardian reply');
+      next.resolve(response(ready));
+    } else if (end === 'network') next.reject(new Error('offline'));
+    else if (end === 'invalid') next.resolve(response({ ...pending, statusUrl: base + '/images/other' }));
+    else next.resolve(response({ ...pending, state: 'failed' }));
+    await until(() => label.text() === 'Guardian reply');
+    card._dispose();
+  }
+});
+
+test('Family illustrations never report personal image work on a Guardian reply', () => {
+  const card = create({ ...block(pending), presentation: 'illustration' }, { space: 'family', fetcher: null });
+  assert.equal(card._followDrawing, undefined);
+  assert.equal(guardianCue([card]).label.text(), 'Gardien actif');
+  card._dispose();
 });

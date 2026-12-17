@@ -106,12 +106,28 @@
     holder._presentationState = () => presentationState;
     const operation = block.operation;
     let timer, displayTimer, controller, disposed = false;
-    let drawing;
-    holder._dispose = () => { disposed = true; clearTimeout(timer); clearTimeout(displayTimer); controller?.abort(); drawing?.hide(); releaseDrawing(); };
+    let drawing, phase, observer;
+    function updatePhase(next) {
+      if (phase === next) return;
+      phase = next;
+      observer?.(phase);
+    }
+    holder._dispose = () => { disposed = true; updatePhase(null); clearTimeout(timer); clearTimeout(displayTimer); controller?.abort(); drawing?.hide(); releaseDrawing(); };
     if (!valid(operation, space)) { status.textContent = block.body || labels.unavailable; return holder; }
     const statusUrl = operation.statusUrl, id = operation.id;
     // The workshop is the adult Atelier: a family drawing stays in its conversation.
     const family = space === 'family';
+    if (family && block.presentation !== 'illustration') {
+      holder._followDrawing = (base, onChange) => {
+        if (statusUrl !== base + '/images/' + id || phase === null) return;
+        // The reply can arrive before the first poll. Wait for that read
+        // instead of showing work from the initial or restored snapshot.
+        if (!phase && (!fetcher || !ACTIVE.has(operation.state))) return;
+        observer = onChange;
+        if (phase) onChange(phase);
+        return () => { if (observer === onChange) observer = null; };
+      };
+    }
     if (!family) {
       const links = node('div'); links.className = 'display-block-actions';
       const atelier = node('a', labels.workshop); atelier.href = `/images?operation=${id}`; atelier.target = '_blank'; atelier.rel = 'noopener noreferrer';
@@ -215,9 +231,13 @@
         const data = await response.json();
         if (!response.ok || !data.ok) throw Object.assign(new Error('Read unavailable'), { terminal: response.status === 404 });
         if (data.operation?.id !== id || data.operation.statusUrl !== statusUrl || !valid(data.operation, space)) throw Object.assign(new Error('Invalid receipt'), { terminal: true });
-        if (!disposed && show(data.operation)) timer = setTimeout(poll, delay);
+        if (disposed) return;
+        const active = show(data.operation);
+        updatePhase(active ? data.operation.state : null);
+        if (active) timer = setTimeout(poll, delay);
       } catch (error) {
         if (disposed) return;
+        updatePhase(null);
         if (error.terminal) {
           clearFigure(); drawing?.hide(); presentationState = 'unavailable'; status.textContent = labels.gone;
         } else {

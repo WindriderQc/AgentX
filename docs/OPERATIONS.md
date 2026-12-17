@@ -1719,7 +1719,9 @@ answer tries `secondary` next.
 - A degraded answer says so: `agentx_routing` and the `X-AgentX-Degraded*`
   headers on `/api/inference/generate`, `routing.degraded` on chat replies (the
   Playground badge shows "mode dégradé"), `routing.fallbackUsed` on household
-  turns (the Nestor conversation marks the reply "mode dégradé"). InferenceLog rows record `fallbackUsed` with a
+  turns. Personal Nestor displays "mode dégradé". Family distinguishes a
+  confirmed Guardian reply ("Gardien actif") from other model fallbacks
+  ("Modèle de repli"). InferenceLog rows record `fallbackUsed` with a
   `task_fallback_<reason>` code, and the lane observability projection
   (`taskFallbacks`) counts ladder use since the last start. Hourly counters
   that survive a restart keep the rungs served, the ladders exhausted (no
