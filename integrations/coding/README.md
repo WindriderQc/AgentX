@@ -162,8 +162,16 @@ and runs several short worker sessions in fresh context:
   run first, then started (partial) ones, then failed ones, so small
   untouched documents are not starved by a long one that keeps returning
   partial, including after a continuation resets attempts.
-- **Step.** The worker receives only its group, the claims already checked and
-  the earlier findings for those documents. It writes one JSON result
+- **Task.** Local research, retry, correction and writing sessions receive
+  the original request and latest operator note. Briefs over 6,000 characters
+  stay in full in `requested-result.txt` in the private request directory.
+  The assigned inventory, ranges and result schema still govern each step.
+  An optional cloud verification retains its existing sources and operator
+  context. The runner does not add the private brief to the cloud request.
+- **Step.** For a focused question, check only the requested points within
+  each assigned range. A documentation audit checks all in-scope claims
+  against the implementation. The worker receives the earlier checks and
+  findings for the assigned documents. It writes one JSON result
   (`step-NN.json`) in its private output directory. A step has its own call
   and time limits; reaching them ends that session only.
 - **Save pass.** If a drained step leaves no result file, the same native worker
@@ -210,8 +218,14 @@ and runs several short worker sessions in fresh context:
   Saved new source evidence, reviewed ranges or completed documents refresh
   the progress timer before the next session. Failure receipts, retry resets
   and reworded notes alone do not.
-- **Writer.** A last short session receives only the verified findings and
-  writes the summary and explanations.
+- **Answer.** An evidence entry marked `"answer": true` contributes its
+  checked text and citation directly to the report, even with zero findings.
+  A partial report labels the answer as partial. The marker stays in the
+  embedded ledger and does not count as additional source coverage. Reopening
+  a document withdraws its answer until checked again. The runner verifies
+  paths and line numbers. Independent review still checks the meaning.
+- **Writer.** With findings and enough time and calls, a last short session
+  receives the task and verified findings to write the summary and explanations.
 - **Resume.** The ledger is embedded in the report as an HTML comment. A
   continuation restored from Core's checkpoint resumes it exactly. A report
   written before steps keeps its findings verbatim in an "earlier executions"
