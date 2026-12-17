@@ -229,6 +229,8 @@
       const ctx = target.getContext('2d');
       ctx.clearRect(0, 0, base.width, base.height);
       ctx.drawImage(base, 0, 0);
+      // A sponsor mark can shrink from thousands of pixels to a narrow panel.
+      ctx.imageSmoothingQuality = 'high';
       let box;
       for (const layer of project.layers) {
         const image = images.get(layer.ref);

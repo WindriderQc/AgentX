@@ -406,8 +406,8 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     const writing = ConversationWritten.stream(), presentedPages = new Set();
     const current = () => !signal.aborted && !interruptedTurns.has(turnId)
       && activeBrowserTurn === turnId && conversation.session?.sessionId === session.sessionId;
-    const showExplicitImage = block => current() && family && !session.ephemeral
-      && ConversationImages.addExplicit(`${sessionBase}/${encodeURIComponent(session.sessionId)}`, block, board, show);
+    const showExplicitImage = (block, plan) => current() && family && !session.ephemeral
+      && ConversationImages.addExplicit(`${sessionBase}/${encodeURIComponent(session.sessionId)}`, block, board, plan ? card => show(familyVisuals?.planned(card, plan, current) || card) : show);
     const showWritten = turn => {
       if (!current()) return;
       if (!partial) { partial = document.createElement('div'); partial.className = 'conversation-message assistant'; partial.dataset.turn = turnId; transcript.append(partial); }
@@ -493,7 +493,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
         if (event.block?.presentation === 'illustration') { if (framed) window.IllustratedFrame?.show(event.block); }
         else {
           if (event.block?.kind === 'page') presentedPages.add(event.block.body);
-          if (!showExplicitImage(event.block)) show(mathCard(event.block, session, turnId));
+          if (!showExplicitImage(event.block, event.logoPlan)) show(mathCard(event.block, session, turnId));
         }
       }
       if (event.type === 'status' && event.phase === 'consulting') el('conversationStatus').textContent = turnLanguage === 'en' ? `${voiceName()} is checking. You can keep talking.` : `${voiceName()} vérifie. Vous pouvez continuer à parler.`;
@@ -524,7 +524,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       }
       // A screen block can take time to stream. Speak the preceding summary now.
       if (['say_boundary', 'say_end'].includes(event.type) && !interruptedTurns.has(turnId)) onSayEnd?.();
-      if (event.type === 'done') { result = event.data; if (inputChannel === 'voice') profileTest?.turn(space, turnId, result); showPageBlocks(result.display); if (result.familyDrawing && current()) (result.display || []).forEach(showExplicitImage); if (ConversationWritten.valid(result.written)) showWritten({ written: result.written, display: result.display }); activity('done', { sessionId: session.sessionId, traceId: event.data?.traceId }); if (!workAccepted && !session.ephemeral && !result.familyDrawing) void brain.follow(session.sessionId, event.data?.traceId).then(review => workflow?.review(turnId, review, session.sessionId)); if (!session.ephemeral) void work?.poll(); }
+      if (event.type === 'done') { result = event.data; if (inputChannel === 'voice') profileTest?.turn(space, turnId, result); showPageBlocks(result.display); if (result.familyDrawing && current()) (result.display || []).forEach(block => showExplicitImage(block)); if (ConversationWritten.valid(result.written)) showWritten({ written: result.written, display: result.display }); activity('done', { sessionId: session.sessionId, traceId: event.data?.traceId }); if (!workAccepted && !session.ephemeral && !result.familyDrawing) void brain.follow(session.sessionId, event.data?.traceId).then(review => workflow?.review(turnId, review, session.sessionId)); if (!session.ephemeral) void work?.poll(); }
     };
     try {
       while (true) {
