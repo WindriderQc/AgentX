@@ -1,12 +1,13 @@
 """Recurring native recovery capture, replication, freshness and safe status."""
 import argparse
-from datetime import datetime, timezone
+from datetime import datetime, time, timedelta, timezone
 import json
 import os
 from pathlib import Path
 import sys
 import urllib.request
 import uuid
+from zoneinfo import ZoneInfo
 
 from host_jobs.store import lock
 from .capture import capture, fingerprint_hash, shared_fingerprint
@@ -23,6 +24,37 @@ def age(value):
 
 def read(path):
     return json.loads(path.read_text()) if path.exists() else {}
+
+
+def capture_due(config, latest, at):
+    """Decide from the last published generation, never from a failed attempt."""
+    stamp = latest.get('completedAt')
+    completed = datetime.fromisoformat(stamp.replace('Z', '+00:00')) if stamp else None
+    if 'captureSchedule' not in config:
+        seconds = config.get('minimumCaptureIntervalSeconds', 86400)
+        cutoff = at - timedelta(seconds=seconds)
+        return completed is None or completed <= cutoff
+
+    plan = config['captureSchedule']
+    if not isinstance(plan, dict) or set(plan) - {'timezone', 'hours', 'acceptEarlyMinutes'}:
+        raise ValueError('Invalid capture schedule')
+    hours = plan.get('hours')
+    if (not isinstance(hours, list) or not 1 <= len(hours) <= 24
+            or any(type(hour) is not int or not 0 <= hour <= 23 for hour in hours)
+            or len(set(hours)) != len(hours)):
+        raise ValueError('Choose distinct local capture hours from 0 to 23')
+    early = plan.get('acceptEarlyMinutes', 0)
+    if type(early) is not int or not 0 <= early <= 60:
+        raise ValueError('Early capture allowance must be between 0 and 60 minutes')
+    zone = ZoneInfo(plan['timezone'])
+    today = at.astimezone(zone).date()
+    # Compare UTC instants. Use the first occurrence of a repeated hour and
+    # carry a skipped hour forward across a spring clock change.
+    slots = (datetime.combine(day, time(hour, tzinfo=zone)).astimezone(timezone.utc)
+             for day in (today - timedelta(days=1), today) for hour in hours)
+    last_slot = max(slot for slot in slots if slot <= at)
+    cutoff = last_slot - timedelta(minutes=early)
+    return completed is None or completed < cutoff
 
 
 def status(config):
@@ -90,13 +122,13 @@ def main(argv=None):
                 prior = read(root / 'active.private.json')
                 if prior and read(root / 'runs' / prior['requestId'] / 'capture.private.json').get('state') not in ('complete', 'failed'):
                     raise Uncertain('Previous capture outcome is unresolved')
-                current = status(config)
-                due = current['captureAgeSeconds'] is None or current['captureAgeSeconds'] >= config.get('minimumCaptureIntervalSeconds', 86400)
+                latest = read(root / 'latest.private.json')
+                due = capture_due(config, latest, datetime.now(timezone.utc))
                 if not due and config.get('refreshOnCriticalChange'):
                     control = root / 'source-check'
                     control.mkdir(exist_ok=True, mode=0o700)
                     observed = fingerprint_hash(shared_fingerprint(config, control, 'observed'))
-                    due = observed != read(root / 'latest.private.json').get('criticalFingerprint')
+                    due = observed != latest.get('criticalFingerprint')
                 if not due:
                     result = {'state': 'unchanged', 'verified': True}
                 else:
