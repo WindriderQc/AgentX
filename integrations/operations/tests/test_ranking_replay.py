@@ -9,6 +9,7 @@ from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_ranking_operator import CFG as BASE, GOOD as QUALIFIED, HOST, PIN, SHARED, STRICT, TARGET, op, plan
+from test_ranking_operator import record, registry
 from test_ranking_subscription import BROKER, ENTRY
 
 CFG = dict(BASE, scorer='3.0.0')
@@ -111,6 +112,91 @@ class ReplaySelection(unittest.TestCase):
             failed = dict(run, hold=True)
             rows = plan.inspect(cfg, responses.__getitem__, [failed, dict(target='earlier')])
             self.assertEqual([r['status'] for r in rows], ['review replay receipt', 'ready', 'ready'])
+
+
+class ReplayQualification(unittest.TestCase):
+    def setUp(self):
+        prefs = [dict(hostUrl=SHARED, pinnedModels=[dict(model=PIN['model'], contextSize=PIN['context'])])]
+        prompts = catalog(3)
+        self.cfg = dict(config([source(i) for i in range(3)]), targets=[ENTRY],
+                        pins={SHARED: plan.pins_of(prefs[0])}, catalog=plan.catalog_hash(prompts),
+                        scoringProfile=plan.fingerprint({}))
+        self.old = GOOD['record']
+        self.new = '2' * 24
+        self.latest = '3' * 24
+        self.base = plan.API + 'judge/qualifications'
+        self.detail = record(id=self.old, judge_host=SHARED, judge_model=PIN['model'], judge_digest=PIN['digest'],
+                             scorer_version=CFG['scorer'], qualification_contract_fingerprint=GOOD['key'],
+                             qualified=True, failed=[], cases=[dict(id=str(i), category='math',
+                             abs_diff=0.2, scoring_method='decomposed') for i in range(3)])
+        del self.detail['current']
+        self.summary = dict(self.detail, id=self.new, current=dict(status='qualified', decisive_record_id=self.new))
+        del self.summary['cases']
+        self.replies = {plan.PINS: prefs, plan.API+'prompts': prompts, plan.API+'scoring-profile': {},
+                        plan.API+'targets': BROKER, self.base+'/'+self.old: self.detail,
+                        self.base+'/'+self.new: dict(self.detail, id=self.new),
+                        plan.API+'generalist-leaderboard?axis=quality&series=all&reasoningMode=all&evidence=generations&includeCloud=true':
+                            dict(series=[])}
+        self.get = Mock(side_effect=self.replies.__getitem__)
+
+    def inspect(self, summary, history=()):
+        self.replies[self.base] = dict(registry(summary), scorer_version=CFG['scorer'])
+        with patch('ranking_plan.ready', return_value=None):
+            return {line['id']: line for line in plan.inspect(self.cfg, self.get, history)}
+
+    def incomplete(self, decisive):
+        return dict(self.summary, id=self.latest, qualified=False, failed=['incomplete'], metrics=dict(scored=2),
+                    current=dict(status='qualified', decisive_record_id=decisive))
+
+    def test_incomplete_run_uses_the_registrys_decisive_pass(self):
+        row = self.inspect(self.incomplete(self.old))[plan.REPLAY]
+        self.assertEqual(row['body']['qualificationId'], self.old)
+        self.assertEqual(row['judge']['record'], self.old)
+        self.assertEqual([c.args[0] for c in self.get.call_args_list if c.args[0].startswith(self.base+'/')],
+                         [self.base+'/'+self.old])
+        self.replies[self.base+'/'+self.old] = dict(self.detail, failed=['attention'], qualified=False)
+        self.assertNotEqual(self.inspect(self.incomplete(self.old))[plan.REPLAY]['status'], 'ready')
+
+    def test_new_pass_uses_new_dispatch_id_and_keeps_prior_approval_and_progress(self):
+        previous = released(plan.replay_proposal(self.cfg, GOOD, catalog(3), []))
+        for summary in (self.summary, self.incomplete(self.new)):
+            self.get.reset_mock()
+            row = self.inspect(summary, [previous])[plan.REPLAY]
+            self.assertEqual(row['status'], 'ready')
+            self.assertEqual(row['body']['qualificationId'], self.new)
+            self.assertEqual(row['body']['sources'], [source(1), source(2)])
+            self.assertEqual(row['replayFingerprint'], previous['replayFingerprint'])
+            self.assertEqual(self.cfg['replay']['qualificationId'], self.old)
+            self.assertEqual([c.args[0] for c in self.get.call_args_list if c.args[0].startswith(self.base+'/')],
+                             [self.base+'/'+self.new, self.base+'/'+self.old])
+
+    def test_no_fallback_from_a_failed_unknown_or_contradictory_record(self):
+        for summary in (dict(self.summary, failed=['attention'], qualified=False,
+                             current=dict(status='unqualified', decisive_record_id=self.new)),
+                        dict(self.incomplete(self.old), current=dict(status='unknown', decisive_record_id=self.old)),
+                        dict(self.incomplete(self.old), failed=['attention']),
+                        dict(self.incomplete(self.old), reference_fingerprint='changed'),
+                        dict(self.summary, judge_host=HOST),
+                        dict(self.incomplete(self.old), judge_digest='changed')):
+            self.assertNotEqual(self.inspect(summary)[plan.REPLAY]['status'], 'ready')
+
+    def test_changed_or_missing_historical_evidence_parks_only_replays(self):
+        cases = self.detail['cases']
+        for change in (dict(id=self.new), dict(scorer_version='changed'), dict(reference_fingerprint='changed'),
+                       dict(qualification_contract_fingerprint='d' * 64), dict(qualified=False),
+                       dict(failed=['incomplete']), dict(metrics=dict(scored=2)), dict(judge_host=HOST),
+                       dict(judge_config=dict(self.detail['judge_config'], timeout=111)),
+                       dict(cases=cases[:-1]), dict(cases=[dict(cases[0], attention_passed=False), *cases[1:]])):
+            self.replies[self.base+'/'+self.old] = dict(self.detail, **change)
+            rows = self.inspect(self.summary)
+            self.assertEqual(rows[plan.REPLAY]['status'], 'replay judge unqualified')
+            self.assertEqual(rows[ENTRY['id']]['status'], 'ready')
+        def missing_old(path):
+            if path == self.base+'/'+self.old:
+                raise TimeoutError()
+            return self.replies[path]
+        self.get.side_effect = missing_old
+        self.assertNotEqual(self.inspect(self.summary)[plan.REPLAY]['status'], 'ready')
 
 
 class ReplayDispatch(unittest.TestCase):

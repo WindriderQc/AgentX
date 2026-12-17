@@ -8,13 +8,13 @@ const Prompt = require('../../../models/BenchmarkPrompt');
 const { buildPromptFingerprint } = require('../../../../shared/benchmarkTargetContract');
 const { promptManifest } = require('./batchResumeEvidence');
 const { qualificationContractFingerprint } = require('./judgeQualificationContract');
-const { listQualifications } = require('./judgeQualification');
+const { qualifiedReplayJobs } = require('./currentReplays');
 const { assessJudgeModels, modelFamily } = require('./judgeIndependence');
 const { SCORER_VERSION } = require('../scoring/scorerVersion');
 
-// Keep partial regrades out of the generation counts and of the ordinary
-// ranking. Each row compares only its own intersection with one cloud series.
-function compare({ replays, anchors, originals, batches, prompts, qualification }) {
+// Each row compares only its own intersection with one cloud series.
+// The caller already checked the original and current judge records.
+function compare({ replays, anchors, originals, batches, prompts, qualification, qualifiedIds = new Set([qualification.id]) }) {
     const scorerVersion = SCORER_VERSION;
     const judgeModel = qualification.judge_model;
     const contract = qualification.qualification_contract_fingerprint;
@@ -49,7 +49,7 @@ function compare({ replays, anchors, originals, batches, prompts, qualification 
     const groups = new Map();
     for (const replay of replays) {
         if (!['completed', 'partial'].includes(replay.state) || replay.runtimeReleased !== true || replay.scorerVersion !== scorerVersion
-            || replay.qualificationFingerprint !== contract || replay.qualificationId !== qualification.id
+            || replay.qualificationFingerprint !== contract || !qualifiedIds.has(replay.qualificationId)
             || qualificationContractFingerprint(replay.qualificationContract) !== contract) continue;
         for (const grade of replay.grades) {
             const s = replay.sources.find(t => t.resultId === grade.resultId);
@@ -78,15 +78,17 @@ function compare({ replays, anchors, originals, batches, prompts, qualification 
 
 async function comparison() {
     const empty = { anchor: null, scorerVersion: SCORER_VERSION, judgeModel: null, rows: [] };
-    const replays = await Replay.find({ state: { $in: ['completed', 'partial'] }, scorerVersion: SCORER_VERSION, runtimeReleased: true },
-        'sources scorerVersion state runtimeReleased qualificationId qualificationContract qualificationFingerprint grades.resultId grades.rejected grades.originalScore grades.score.quality_score')
-        .sort({ finishedAt: -1 }).lean();
-    if (!replays.length) return empty;
-    const { records } = await listQualifications({ limit: 200 });
-    const qualified = records.filter(r => r.current.status === 'qualified' && r.current.decisive_record_id === r.id);
-    const current = replays.find(r => qualified.some(q => q.id === r.qualificationId));
-    if (!current) return empty;
-    const qualification = qualified.find(r => r.id === current.qualificationId);
+    const jobs = await Replay.find({ state: { $in: ['completed', 'partial'] }, scorerVersion: SCORER_VERSION, runtimeReleased: true },
+        'sources scorerVersion state runtimeReleased judgeHost judgeModel qualificationId qualificationContract qualificationFingerprint grades.resultId grades.rejected grades.originalScore grades.score.quality_score')
+        .sort({ finishedAt: -1, _id: -1 }).lean();
+    if (!jobs.length) return empty;
+    const qualified = await qualifiedReplayJobs(jobs);
+    if (!qualified.length) return empty;
+    const [current] = qualified;
+    const replays = qualified.filter(job => job.judgeModel === current.judgeModel && job.judgeHost === current.judgeHost
+        && job.qualificationFingerprint === current.qualificationFingerprint);
+    const qualification = { judge_model: current.judgeModel, judge_host: current.judgeHost,
+        qualification_contract_fingerprint: current.qualificationFingerprint };
     const fields = 'model host batch_id prompt_name prompt_id prompt_fingerprint quality_cohort_fingerprint execution_settings.think '
         + 'quality_score success excluded_from_leaderboard infra_error judge_error human_reviewed_at human_score';
     const [anchors, originals] = await Promise.all([
@@ -102,7 +104,7 @@ async function comparison() {
             'authority_state judge_status quality_cohort_fingerprint prompt_manifest').lean(),
         Prompt.find({ _id: { $in: [...new Set(all.map(r => r.prompt_id))] } })
     ]);
-    return compare({ replays, anchors, originals, batches,
+    return compare({ replays, anchors, originals, batches, qualifiedIds: new Set(replays.map(r => r.qualificationId)),
         prompts: prompts.map(p => p.toObject({ flattenMaps: true })), qualification });
 }
 

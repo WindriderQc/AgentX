@@ -2,7 +2,7 @@
 
 const { createHash } = require('node:crypto');
 const { getHeavyWork } = require('../../clients/coreHeavyQueue');
-const { listQualifications, assessJudgeCategories } = require('./judgeQualification');
+const { listQualifications, getQualificationRecord, assessJudgeCategories } = require('./judgeQualification');
 const { buildJudgeQualificationContract, qualificationContractFingerprint } = require('./judgeQualificationContract');
 const { assessJudgeModels, modelFamily } = require('./judgeIndependence');
 const { SCORER_VERSION } = require('../scoring/scorerVersion');
@@ -58,10 +58,21 @@ async function verifyDispatch(request, host) {
 
 async function judgeFor(request, categories = []) {
     const registry = await listQualifications({ limit: 200 });
-    const r = registry.records.find(v => v.id === request.qualificationId);
+    // The registry shows the last attempt. An interrupted calibration does
+    // not supersede the decisive record. Dispatch still requires that exact
+    // record, even when another successful calibration uses the same model.
+    const latest = registry.records.find(v => v.current?.decisive_record_id === request.qualificationId
+        && v.qualification_contract_fingerprint === request.qualificationFingerprint);
+    check(latest?.current.status === 'qualified' && latest.scorer_version === SCORER_VERSION, 'REPLAY_NOT_QUALIFIED', 409);
+    let r = latest;
+    if (latest.id !== request.qualificationId) {
+        check(latest.failed?.includes('incomplete'), 'REPLAY_NOT_QUALIFIED', 409);
+        r = await getQualificationRecord(request.qualificationId);
+        check(r && r.judge_host === latest.judge_host && r.judge_model === latest.judge_model, 'REPLAY_NOT_QUALIFIED', 409);
+    }
     check(request.scorerVersion === SCORER_VERSION && r?.scorer_version === SCORER_VERSION
         && r.reference_fingerprint === registry.reference_fingerprint && r.reference_source === 'authored_calibration_set'
-        && r.current.status === 'qualified' && r.current.decisive_record_id === r.id && r.qualified && Array.isArray(r.failed) && !r.failed.length
+        && r.id === request.qualificationId && r.qualified && Array.isArray(r.failed) && !r.failed.length
         && r.qualification_contract_fingerprint === request.qualificationFingerprint
         && !r.judge_config.multi_judge?.enabled && !r.judge_config.target?.executionKind
         && qualificationContractFingerprint(buildJudgeQualificationContract(r.judge_config)) === request.qualificationFingerprint,

@@ -17,6 +17,7 @@ const {
     currentReferenceFingerprint,
     getQualificationRecord,
     listQualifications,
+    qualifiedReplayRecords,
     recordAccuracyCalibration,
     versionsOf
 } = require('../../../src/services/benchmark/judgeQualification');
@@ -222,6 +223,44 @@ describe('judge qualification records', () => {
         });
         const full = await getQualificationRecord(first.id);
         expect(full.cases[0]).toMatchObject({ id: 'cal-good-05', attention_passed: true, identity_full_marks: true });
+    });
+});
+
+describe('historical replay qualification', () => {
+    const count = require('../../../data/judge-calibration-set.json').length;
+    const save = (fields = {}, overrides = {}) => recordAccuracyCalibration({
+        ...report({ total: count, scored: count, ...fields }), ...overrides
+    });
+    const jobs = (...records) => records.map(r => ({
+        judgeHost: JUDGE.host, judgeModel: JUDGE.model, qualificationId: r.id
+    }));
+
+    test('a renewal preserves earlier grades, an incomplete run never decides, a failure revokes both', async () => {
+        const first = await save();
+        expect((await qualifiedReplayRecords(jobs(first))).get(first.id)?.id).toBe(first.id);
+        const interrupted = await save({ scored: 3 });
+        expect((await listQualifications()).records[0]).toMatchObject({
+            id: interrupted.id, current: { decisive_record_id: first.id }
+        });
+        expect((await qualifiedReplayRecords(jobs(first))).get(first.id)?.id).toBe(first.id);
+        const second = await save();
+        const both = jobs(first, second);
+        expect(await qualifiedReplayRecords(both)).toEqual(new Map([[first.id, second], [second.id, second]]));
+        await save({ scored: 5 });
+        expect((await qualifiedReplayRecords(both)).get(first.id)?.id).toBe(second.id);
+        await save({ mae: 2.4 });
+        expect(await qualifiedReplayRecords(both)).toEqual(new Map());
+        await save({ scored: 9 });
+        expect(await qualifiedReplayRecords(both)).toEqual(new Map());
+    });
+
+    test('renewal cannot replace missing, failed, stale or incomplete original evidence', async () => {
+        const invalid = [await save({ mae: 3 }), await save({ scored: 2 }), await save({ total: 4, scored: 4 }),
+            await save({}, { scorer_version: '1.0.0' }), await save({}, { reference_fingerprint: 'a'.repeat(64) }),
+            await save({}, { reference_source: 'other' }), { id: 'c'.repeat(24) }];
+        const valid = await save();
+        await save({ mae: 3 }, { judge_config: judgeConfig(JUDGE, { seed: 42 }) });
+        expect(await qualifiedReplayRecords(jobs(...invalid, valid))).toEqual(new Map([[valid.id, valid]]));
     });
 });
 

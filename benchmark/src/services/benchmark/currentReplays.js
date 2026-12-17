@@ -7,9 +7,9 @@ const Batch = require('../../../models/BenchmarkBatch');
 const Prompt = require('../../../models/BenchmarkPrompt');
 const { SCORER_VERSION } = require('../scoring/scorerVersion');
 const { calculateCompositeScore } = require('../scoring/compositeScorer');
-const { listQualifications } = require('./judgeQualification');
+const { qualifiedReplayRecords } = require('./judgeQualification');
 const { qualificationContractFingerprint } = require('./judgeQualificationContract');
-const { assessJudgeModels } = require('./judgeIndependence');
+const { assessJudgeModels, modelFamily } = require('./judgeIndependence');
 
 // Carry the original generation boundary forward, but never claim that
 // these old batches can be resumed under the new judge and scorer.
@@ -42,8 +42,7 @@ function accepted(job, source, grade, row) {
         || grade.originalScorer !== row.scorer_version || grade.originalScore !== row.quality_score
         || grade.promptId !== source.promptId || grade.responseSha256 !== source.responseSha256
         || !Number.isFinite(score.quality_score) || score.quality_score < 0 || score.quality_score > 10
-        || score.attention_check?.passed === false || score.judge_reliable === false
-        || !assessJudgeModels([source.model], [job.judgeModel], 1).authoritative) return false;
+        || score.attention_check?.passed === false || score.judge_reliable === false) return false;
     if (['quick', 'deterministic'].includes(score.scoring_method)) return true;
     return ['decomposed', 'reference', 'llm_judge'].includes(score.scoring_method)
         && (score.scoring_method !== 'decomposed' || score.attention_check?.passed === true)
@@ -51,17 +50,28 @@ function accepted(job, source, grade, row) {
         && qualificationContractFingerprint(score.judge_qualification_contract) === job.qualificationFingerprint;
 }
 
+// Validate each job independently even if several jobs cite the same
+// original qualification. A successful renewal retains its provenance.
+async function qualifiedReplayJobs(jobs) {
+    const records = await qualifiedReplayRecords(jobs);
+    return jobs.filter(job => {
+        const record = records.get(job.qualificationId);
+        return record && job.scorerVersion === SCORER_VERSION
+            && record.judge_model === job.judgeModel && record.judge_host === job.judgeHost
+            && record.qualification_contract_fingerprint === job.qualificationFingerprint
+            && qualificationContractFingerprint(job.qualificationContract) === job.qualificationFingerprint
+            && modelFamily(job.judgeModel) && Array.isArray(job.sources) && job.sources.length
+            && job.sources.every(s => modelFamily(s?.model))
+            && assessJudgeModels(job.sources.map(s => s.model), [job.judgeModel], job.sources.length).authoritative;
+    });
+}
+
 async function currentReplays() {
     const jobs = await Replay.find({ scorerVersion: SCORER_VERSION, runtimeReleased: true,
         state: { $in: ['completed', 'partial'] } }, { 'grades.score.judge_prompt': 0, 'grades.score.judge_raw_response': 0 })
         .sort({ finishedAt: -1, _id: -1 }).lean();
     if (!jobs.length) return [];
-    const { records } = await listQualifications({ limit: 500 });
-    const eligible = jobs.filter(job => records.some(q => q.id === job.qualificationId
-        && q.current.status === 'qualified' && q.current.decisive_record_id === q.id
-        && q.judge_model === job.judgeModel && q.judge_host === job.judgeHost
-        && q.qualification_contract_fingerprint === job.qualificationFingerprint
-        && qualificationContractFingerprint(job.qualificationContract) === job.qualificationFingerprint));
+    const eligible = await qualifiedReplayJobs(jobs);
     if (!eligible.length) return [];
     const { validateSource } = require('./gradeReplay');
     const sources = eligible.flatMap(j => j.sources);
@@ -95,4 +105,4 @@ async function currentReplays() {
     return [...replacements.values()];
 }
 
-module.exports = { currentReplays };
+module.exports = { currentReplays, qualifiedReplayJobs };
