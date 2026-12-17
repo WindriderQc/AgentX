@@ -284,6 +284,58 @@ describe('optional operator readiness gate', () => {
     await new Promise(resolve => server.close(resolve));
   });
 
+  test('a dedicated NAS data port frees inference on the NAS while preserving the queue and per-image gate', async () => {
+    const { sameResources, runtimeOverlaps } = require('../../src/services/heavyWorkQueueService');
+    const legacy = await dispatch(1);
+    expect(job.hosts).toContain(fixed.nasHost);
+    fixed.mediaAnalysisReadPort = 8181;
+    const input = await dispatch(2);
+    const data = 'http://10.0.0.3:8181';
+    expect(input.plan.scope).toBe(legacy.plan.scope);
+    expect(input.plan.route).not.toBe(legacy.plan.route);
+    expect(job.hosts).toEqual([data, address.replace('127.0.0.1','localhost')].sort());
+    const claim = {...job, resourceIds:[]};
+    for (const endpoint of [fixed.nasHost, data, job.hosts.find(h => h !== data)]) {
+      const other = {hosts:[endpoint],resourceIds:[]};
+      expect(sameResources(claim, other)).toBe(endpoint !== fixed.nasHost);
+      expect(runtimeOverlaps(claim, other)).toBe(endpoint !== fixed.nasHost);
+    }
+    const original = job.hosts;
+    for (const wrong of [original.filter(h => h !== data), original.map(h => h === data ? fixed.nasHost : h)]) {
+      job.hosts = wrong;
+      await expect(execute(input)).rejects.toThrow('exact Media plan');
+    }
+    job.hosts = original;
+    expect(calls).toHaveLength(0);
+    expect((await execute(input)).completed).toBe(2);
+    expect(calls).toHaveLength(2);
+    expect(deps.inference.execute.mock.calls.map(([,opts]) => opts.hostUrl)).toEqual([address, address]);
+    delete fixed.mediaAnalysisReadPort;
+    expect((await execute({op:'status',plan:input.plan})).items.map(x => x.state)).toEqual(['completed','completed']);
+  });
+
+  test('a read port change invalidates dispatch even if the reservation has been edited to match', async () => {
+    fixed.mediaAnalysisReadPort = 8181;
+    const input = await dispatch(1);
+    fixed.mediaAnalysisReadPort = 8182;
+    job.hosts = job.hosts.map(h => h.replace(':8181',':8182'));
+    await expect(execute(input)).rejects.toThrow('exact Media plan');
+    expect(deps.inference.execute).not.toHaveBeenCalled();
+  });
+
+  test('separate reads require a valid, distinct port and a readiness gate', async () => {
+    for (const port of [null, '8181', 0, -1, 65536, 1.5]) {
+      fixed.mediaAnalysisReadPort = port;
+      await expect(execute({op:'next'})).rejects.toThrow('read port');
+    }
+    fixed.nasHost = 'http://127.0.0.1:8080';
+    fixed.mediaAnalysisReadPort = server.address().port;
+    await expect(execute({op:'plan'})).rejects.toThrow('distinct');
+    delete fixed.mediaAnalysisReadinessPath;
+    fixed.mediaAnalysisReadPort = 8181;
+    await expect(execute({op:'plan'})).rejects.toThrow('readiness gate');
+  });
+
   test('each new image needs a fresh GET after verification, and a closed second gate leaves only that image pending',async () => {
     const input = await dispatch(2);
     const verify = jest.spyOn(deps.preview,'verified');
