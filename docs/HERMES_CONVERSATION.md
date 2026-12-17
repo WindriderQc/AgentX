@@ -213,3 +213,27 @@ run by a fresh status read, without repeating the stop. If it remains uncertain,
 the original fence stays held. Content-free error codes and run identity accompany
 the error in server diagnostics, including failures after HTTP streaming began.
 These fixtures do not establish the root cause of a historical transport failure.
+
+### End a broken provider stream after delivery
+
+For a dedicated Hermes API profile, install
+[`agentx-stream-delivery`](../integrations/hermes/stream-delivery) as
+`plugins/agentx-stream-delivery` under the profile home, enable it in
+`plugins.enabled` and restart the idle gateway. The plugin targets top-level
+`api_server` requests to `agentx-primary` through the custom chat-completions
+provider. It runs inside Hermes, where a stream lost after visible output
+and a genuine output-token limit can both appear as `finish_reason=length`.
+Only Hermes' marked partial stream ends the turn as a non-retryable failure.
+The native transcript retains the fragment. Core records the failure and
+the next user message can continue in the same session. Normal length
+continuations, pre-delivery error handling and successful-turn reviews keep
+their native behavior.
+
+The Hermes request hooks lack the native response marker. This opt-in
+adapter wraps the private `agent.turn_truncation._continue_text` decision
+in the profile process. Recheck compatibility before upgrading Hermes.
+Run `python integrations/hermes/test/test_stream_delivery.py` in the Hermes
+environment against a disposable profile. Confirm the native tests ran,
+the plugin loaded and a controlled mid-stream break creates no further
+model request before the next user turn. Disable the plugin and restart
+the idle gateway to remove the wrapper.
