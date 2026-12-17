@@ -147,15 +147,14 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   const screenWords = family ? null : window.NestorScreenCommandsEditor?.mount({ host: app.querySelector('.page-presentation-actions'), api });
   let idlePhotos = null;
   const screenCommand = family ? null : window.NestorScreenCommands?.handler(board, { phrases: () => screenWords?.phrases() || [] });
-  // The avatar dock paces a math picture to Nestor's first word. The Images zone draws it.
-  const show = block => {
+  const show = (block, replyView) => {
     companion?.explicit();
     if (!board.add(block)) return;
+    replyView?.include(block);
     el('conversationVisual').closest('.conversation-stage').dataset.shown = ['page', 'image', 'video', 'scene', 'math'].includes(block.kind) ? 'visual' : 'text';
     activity('show');
   };
-  // A math card remembers which saved turn showed it, so its released sliders are kept
-  // with that turn in Core (#1270) and come back when the conversation is reopened anywhere.
+  // Bind math sliders to the saved turn so Core can restore them on any device (#1270).
   const mathCard = (block, session, turnId) => (block?.kind === 'math' && block.id && turnId && session?.sessionId && !session.ephemeral
     ? { ...block, saved: { sessionId: session.sessionId, turnId } } : block);
   const saveMathValues = async (saved, blockId, values) => {
@@ -403,7 +402,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     // The message that starts this turn was just added: its path is drawn under it.
     if (workflow) { const asked = [...transcript.querySelectorAll('.conversation-message.user:not([data-turn])')].at(-1); if (asked) asked.dataset.turn = turnId; }
     workflow?.begin(session.sessionId, turnId, inputChannel);
-    const writing = ConversationWritten.stream(), presentedPages = new Set();
+    const writing = ConversationWritten.stream(), presentedPages = new Set(), replyView = board.beginReply?.();
     const current = () => !signal.aborted && !interruptedTurns.has(turnId)
       && activeBrowserTurn === turnId && conversation.session?.sessionId === session.sessionId;
     const showExplicitImage = (block, plan) => current() && family && !session.ephemeral
@@ -419,7 +418,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       for (const block of blocks || []) {
         if (block.kind !== 'page' || presentedPages.has(block.body)) continue;
         presentedPages.add(block.body);
-        show(block);
+        show(block, replyView);
       }
     };
     const ref = returnGuide?.begin(session, turnId);
@@ -493,7 +492,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
         if (event.block?.presentation === 'illustration') { if (framed) window.IllustratedFrame?.show(event.block); }
         else {
           if (event.block?.kind === 'page') presentedPages.add(event.block.body);
-          if (!showExplicitImage(event.block, event.logoPlan)) show(mathCard(event.block, session, turnId));
+          if (!showExplicitImage(event.block, event.logoPlan)) show(mathCard(event.block, session, turnId), replyView);
         }
       }
       if (event.type === 'status' && event.phase === 'consulting') el('conversationStatus').textContent = turnLanguage === 'en' ? `${voiceName()} is checking. You can keep talking.` : `${voiceName()} vérifie. Vous pouvez continuer à parler.`;
@@ -536,6 +535,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       }
       if (!result?.reply && pending.trim()) consume(pending);
       if (!result?.reply) throw new Error('The reply was interrupted. Start again when ready.');
+      if (current()) replyView?.complete(result);
       if (!session.ephemeral) void recap?.refresh(session.sessionId);
       personalNotes.show(result.continuity?.personal); degradedReply = result.routing?.fallbackUsed === true;
       showTools(result.tools);

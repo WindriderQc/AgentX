@@ -207,6 +207,8 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
   await expectStep('typed', 'zoom out', { expanded: false, feedback: 'Taille normale.' });
   await expectStep('typed', 'premier contenu', { selected: 'Note du jour', feedback: 'Premier contenu : Note du jour' });
   await expectStep('typed', 'dernier contenu', { selected: 'Ma journée', feedback: 'Dernier contenu : Ma journée' });
+  // A fractional step at 125% used to leave the frame 0.8 px from the top.
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.frameLocator('.page-presentation iframe').getByRole('heading', { name: 'Ma journée' }).waitFor();
   await expectStep('spoken', 'agrandis le texte', { feedback: 'Texte à 125 %.' });
   await listening();
@@ -221,6 +223,7 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
   await listening();
   await page.waitForFunction(() => document.querySelector('.display-block[data-selected=true] iframe').contentDocument.scrollingElement.scrollTop === 0);
   assert.equal(await frameTop(), 0);
+  await page.setViewportSize({ width: 1280, height: 1000 });
   await expectStep('typed', 'réduis le texte', { feedback: 'Texte à 100 %.' });
   // A typed command follows a key press, so the browser lets the tab open.
   const popup = page.waitForEvent('popup');
@@ -338,6 +341,7 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
   heard = 'Hey Nestor'; await page.evaluate(() => window.say());
   await photoFrame.waitFor({ state: 'hidden' }); await listening();
   assert.equal(submissions.length, photoTurns, 'local-backend photo wake creates no model request');
+  await require('./fixtures/replyOverview.cjs')({ context, origin, output });
   assert.deepEqual(errors, []);
   fs.writeFileSync(path.join(output, 'steps.json'), JSON.stringify(steps, null, 2));
   console.log(JSON.stringify({ browser: 'Chromium', commands: steps.length, modelRequests: submissions, errors, output, liveModelCalls: 0 }));
