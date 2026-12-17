@@ -29,7 +29,8 @@ async function readFamilyWeather(ambient, options) {
   return familyWeatherReading(weather, options);
 }
 
-function familyWeatherReading(weather, { now = new Date(), timeZone, freshOnly = false, asksObservationTime = false, currentQuestion = '' } = {}) {
+function familyWeatherReading(weather, { now = new Date(), timeZone, freshOnly = false, asksObservationTime = false,
+  currentQuestion = '', includeTime = false } = {}) {
   const result = projectWeather(weather, now);
   const ageMs = now.getTime() - Date.parse(result.data?.observedAt);
   const recent = result.status === 'available' && ageMs >= 0 && ageMs <= WEATHER_STALE_MS;
@@ -44,6 +45,9 @@ function familyWeatherReading(weather, { now = new Date(), timeZone, freshOnly =
   const coveredWeather = currentQuestion && recent && Number.isFinite(data.temperatureC)
     && data.condition?.trim() && (!asksWind || Number.isFinite(data.windKmh))
     ? { temperatureC: data.temperatureC, condition: data.condition, ...(asksWind && { windKmh: data.windKmh }) } : null;
+  if (coveredWeather && includeTime) {
+    coveredWeather.observationTime = observationDetails(result, timeZone).observedAtLocal.slice(-5);
+  }
   return { text: weatherContext(result, { now, timeZone, asksObservationTime }), coveredWeather };
 }
 
