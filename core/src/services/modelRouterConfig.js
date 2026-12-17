@@ -539,17 +539,14 @@ async function buildRouterConfigPayload(options = {}) {
             resetBehavior: 'delete_app_override'
         },
         taskModels: getEffectiveTaskModels(),
+        backgroundLookupGuardVersion: require('./routing/backgroundLookupGuard').VERSION,
         hosts: { ...HOSTS },
         taskMetadata: TASK_TYPE_METADATA,
         explainerSteps: ROUTING_EXPLAINER_STEPS,
         // taskTypes: the lanes a classified turn can land on.
         classification: { ...classification, taskTypes: Object.keys(CLASSIFIABLE_TASKS) },
-        defaults: {
-            taskModels: getDefaultTaskModels()
-        },
-        overrides: {
-            taskModels: getTaskModelOverrides()
-        },
+        defaults: { taskModels: getDefaultTaskModels() },
+        overrides: { taskModels: getTaskModelOverrides() },
         taskConfigState: getTaskModelConfigState(),
         availableModels: await getAvailableRoutingModels(),
         ...await topologyPayload()

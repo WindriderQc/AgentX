@@ -6,7 +6,7 @@ const { buildRequestSummary, summarizeRecommendation, buildRoutingDifference } =
 const { ensureTaskModelOverridesLoaded, getAdvisoryModelForTask, getModelForTask } = require('./modelRouterConfig');
 const { getTargetForModel, resolveHostKey } = require('./modelRouter');
 const { emit: emitBuddyEvent } = require('./buddyEvents');
-const { getModelReadiness } = require('./modelReadinessService');
+const { qualifyRoutedArtifact } = require('./routing/qualifyRoutedArtifact');
 const { scheduleShadowEvaluation } = require('./routing/shadowEvaluation');
 const { DECISION_MODES, REJECTION_REASONS, ROUTE_OUTCOME_CODES, ROUTE_OUTCOME_STAGES, fingerprintRuntimeOptions } = require('./routing/routeDecision');
 const { tryDegradedResponse } = require('./routing/degradedRetryResponse');
@@ -24,6 +24,7 @@ const { buildClaimAdmissionRejection } = require('./routing/claimAdmissionReject
 const { resolveInferenceTimeout } = require('./routing/inferenceTimeoutPolicy');
 const { shrinkMessageImages } = require('./inferenceImageResize');
 const { checkLaneContract } = require('./routing/topologyRoleRouting');
+const backgroundLookupGuard = require('./routing/backgroundLookupGuard');
 
 const LADDER_RETRY = Symbol('taskFallbackLadderRetry');
 
@@ -39,6 +40,8 @@ function requireProfiledModels() {
  */
 async function executeInference(body = {}, options = {}) {
     const first = await executeInferenceOnce(body, options);
+    // A background lookup is never retried on another lane.
+    if (backgroundLookupGuard.isBackgroundLookup(body)) return first;
     const failed = first?.[LADDER_RETRY];
     if (!failed || options.signal?.aborted) return first;
     // #135: a light task refused before any output goes to the next rung, once.
@@ -256,6 +259,15 @@ async function executeInferenceOnce(body = {}, {
         };
     }
 
+    const lookupTargetError = backgroundLookupGuard.checkTarget(body, {
+        model, target, routedHostKey, routingSource, taskFallback, roleTarget, lane,
+    });
+    if (lookupTargetError) {
+        return rejectRoute({ status: lookupTargetError.status, outcomeStage: ROUTE_OUTCOME_STAGES.SELECTION,
+            outcomeCode: ROUTE_OUTCOME_CODES.BACKGROUND_LOOKUP_GUARD_REJECTED,
+            payload: backgroundLookupGuard.errorPayload(lookupTargetError) });
+    }
+
     if (!target) {
         const blockedByClaim = routingTrace.recommendation?.source === 'scheduler-blocked'
             || routingTrace.recommendation?.scheduler?.blockedByBenchmarkClaim === true;
@@ -299,58 +311,12 @@ async function executeInferenceOnce(body = {}, {
         })));
     }
 
-    // Exact-artifact invariant: never rewrite the caller-selected model tag.
-    if (body.useAdapted === true) {
-        return rejectRoute({
-            status: 400,
-            outcomeStage: ROUTE_OUTCOME_STAGES.POLICY,
-            outcomeCode: ROUTE_OUTCOME_CODES.ADAPTED_MODEL_RETIRED,
-            rejections: [{
-                model,
-                host: routedHostKey || resolveHostKey(target),
-                hostUrl: target,
-                reason: REJECTION_REASONS.POLICY_EXCLUDED,
-            }],
-            payload: {
-                status: 'error',
-                code: 'ADAPTED_MODEL_RESOLUTION_RETIRED',
-                message: 'useAdapted is retired; request the exact installed model tag explicitly'
-            },
-        });
-    }
-    const artifactResolution = {
-        source: 'exact_artifact',
-        requested: model,
-        resolved: model,
-        rewritten: false
-    };
-    routingTrace.artifactResolution = artifactResolution;
-
-    if (lane.route && requireProfiledModels()) {
-        const readinessState = await getModelReadiness(model, target);
-        if (readinessState.readiness?.isReady !== true) {
-            return rejectRoute({
-                status: 409,
-                outcomeStage: ROUTE_OUTCOME_STAGES.QUALIFICATION,
-                outcomeCode: ROUTE_OUTCOME_CODES.MODEL_PROFILE_REQUIRED,
-                rejections: [{
-                    model,
-                    host: routedHostKey || resolveHostKey(target),
-                    hostUrl: target,
-                    reason: REJECTION_REASONS.CAPABILITY_UNQUALIFIED,
-                }],
-                payload: {
-                    status: 'error',
-                    message: `Model "${model}" is not profiled on the selected host. Enable profiling first or disable REQUIRE_PROFILED_MODELS.`,
-                    data: {
-                        model,
-                        host: target,
-                        readiness: readinessState.readiness
-                    }
-                },
-            });
-        }
-    }
+    const refusal = await qualifyRoutedArtifact({
+        useAdapted: body.useAdapted, model, target, routedHostKey, routingTrace,
+        requireProfile: lane.route && requireProfiledModels(),
+    });
+    if (refusal) return rejectRoute(refusal);
+    const { artifactResolution } = routingTrace;
 
     const runtime = await prepareInferenceRuntime({
         model, host: target, prompt, messages, system, tools: requestedTools, options, keepAlive,
@@ -360,6 +326,15 @@ async function executeInferenceOnce(body = {}, {
     }, lane.route ? 'generate' : 'direct');
     ({ options, keepAlive, numCtxSource } = runtime);
     const { inferenceContract, thinkingPolicy } = runtime;
+    const lookupRuntimeError = backgroundLookupGuard.checkRuntime(body, { options, numCtxSource, inferenceContract });
+    if (lookupRuntimeError) {
+        return rejectRoute({ status: lookupRuntimeError.status, outcomeStage: ROUTE_OUTCOME_STAGES.QUALIFICATION,
+            outcomeCode: ROUTE_OUTCOME_CODES.BACKGROUND_LOOKUP_GUARD_REJECTED,
+            payload: backgroundLookupGuard.errorPayload(lookupRuntimeError) });
+    }
+    if (backgroundLookupGuard.isBackgroundLookup(body)) {
+        headers[backgroundLookupGuard.HEADER] = String(backgroundLookupGuard.VERSION);
+    }
     if (numCtxSource === 'host_preference_pin') routingSource += '+pin-ctx';
     if (requireProfiledModels() && inferenceContract.qualification?.qualified !== true) {
         return rejectRoute({
@@ -464,7 +439,9 @@ async function executeInferenceOnce(body = {}, {
         });
     };
 
-    const attemptDegradedResponse = (failure) => tryDegradedResponse({
+    const attemptDegradedResponse = (failure) => backgroundLookupGuard.isBackgroundLookup(body)
+        ? Promise.resolve({ outcomeCode: ROUTE_OUTCOME_CODES.FALLBACK_REFUSED, reasonCode: 'fallback_disabled' })
+        : tryDegradedResponse({
         failure,
         body,
         consumerContract,
@@ -757,4 +734,13 @@ async function executeInferenceOnce(body = {}, {
     }
 }
 
-module.exports = { executeInference: require('./execution/openclawInference').withExecutionSource(executeInference, undefined, { aggregateStreams: true }) };
+const executeWithSource = require('./execution/openclawInference').withExecutionSource(executeInference, undefined, { aggregateStreams: true });
+module.exports = {
+    executeInference(body = {}, options) {
+        // Validate before the source wrapper can dispatch a native OpenClaw turn.
+        if (backgroundLookupGuard.isBackgroundLookup(body) && options?.signal?.aborted) return Promise.resolve(undefined);
+        const error = backgroundLookupGuard.validateRequest(body);
+        if (error) return Promise.resolve({ ok: false, status: error.status, headers: {}, body: backgroundLookupGuard.errorPayload(error) });
+        return executeWithSource(body, options);
+    },
+};
