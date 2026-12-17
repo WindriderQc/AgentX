@@ -424,8 +424,8 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     };
     const ref = returnGuide?.begin(session, turnId);
     const received = reply => { if (current()) returnGuide?.received(ref, reply); return reply; };
-    const recoverReply = async reportedError => {
-      const reply = await window.NestorReplyReplay.recover({ session, turnId, family, current, signal, api, reportedError,
+    const recoverReply = async (reportedError, streamedText) => {
+      const reply = await window.NestorReplyReplay.recover({ session, turnId, family, current, signal, api, reportedError, streamedText, onDelta,
         sessionBase, status: el('conversationStatus'), turnLanguage, showPageBlocks, showWritten, showTools, showExecution, workflow, activity });
       if (reply?.awaitingOriginalReply && current()) {
         if (reply.cancelled || partial) silentTurn = turnId; // Do not flush unsaid fragments after a terminal receipt.
@@ -545,7 +545,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       return received({ ...result.reply, sound: result.sound, ...(family && current() && result.handoff === 'forge-3d' && { handoff: result.handoff }) });
     } catch (error) {
       await reader.cancel().catch(() => {});
-      const saved = await recoverReply(error.reportedError);
+      const saved = await recoverReply(error.reportedError, answer);
       if (saved) return received(saved);
       activity('execution-interrupted'); workflow?.stream(turnId, { type: signal.aborted ? 'interrupted' : 'error' }); throw error;
     }

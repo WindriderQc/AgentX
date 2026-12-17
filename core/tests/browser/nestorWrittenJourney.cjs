@@ -17,6 +17,7 @@ const pauseRequest = 'Fixture interrupted voice request';
 const pauseAnswer = 'La réponse initiale reste disponible après la pause.';
 const persona = { id: 'nestor', name: 'Nestor', version: 1, voice: { provider: 'voxcpm', source: 'instance', voices: { fr: 'gazz', en: 'gazz' } } };
 const sessions = new Map(), calls = [], speech = [], errors = [];
+let fixtureExecutions = 0;
 const mime = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.svg': 'image/svg+xml' };
 function wav(seconds = 0.25) {
   const pcm = Buffer.alloc(48000 * seconds), header = Buffer.alloc(44);
@@ -70,9 +71,11 @@ const server = http.createServer(async (req, res) => {
       if (state && match[2] === '/turns/text') {
         if (input.text === 'Fixture replay request') { const previous = state.turns.at(-1); res.statusCode = 202;
           return json({ traceId: previous.traceId, reply: { text: previous.replyText, language: 'fr' } }); }
+        fixtureExecutions++;
         res.setHeader('Content-Type', 'application/x-ndjson');
         const event = (type, value = {}) => res.write(JSON.stringify({ type, ...value }) + '\n');
         const channels = createReplyChannels({ onWritten: value => event('written', value),
+          onShowStart: () => { if (input.channel === 'voice') event('say_boundary'); },
           onSay: delta => event('delta', { delta }), onShow: block => event('show', { block }) });
         const text = input.text === pauseRequest ? pauseAnswer : source;
         for (let i = 0; i < text.length; i += 31) channels.push(text.slice(i, i + 31));
@@ -229,12 +232,49 @@ const server = http.createServer(async (req, res) => {
       assert.equal(await transcript.locator('.written-reply-body').last().innerText(), expected);
       assert.equal(await transcript.locator('.conversation-message.assistant').last().getAttribute('data-turn'), saved.clientTurnId);
     }
+    // Lose the stream after the first spoken clause and part of the next one.
+    // The exact retained result must finish the original turn without a replay.
+    const beforeVoice = { calls: calls.length, turns: turns.length, speech: speech.length, executions: fixtureExecutions };
+    await page.locator('#conversationStart').click();
+    await page.waitForFunction(() => document.getElementById('conversationPresence').dataset.state === 'listening');
+    await page.route('**/transcribe', route => route.fulfill({ json: { ok: true,
+      data: { text: 'Fixture voice recovery', language: 'fr', detectedLanguage: 'fr' } } }));
+    await page.route('**/turns/text', async route => {
+      const response = await route.fetch();
+      const events = (await response.text()).trim().split('\n').map(line => JSON.parse(line));
+      const boundary = events.findIndex(event => event.type === 'say_boundary');
+      const cut = events.findIndex((event, index) => index > boundary && event.type === 'delta');
+      assert.ok(boundary > 0 && cut > boundary);
+      await route.fulfill({ response, body: events.slice(0, cut + 1).map(event => JSON.stringify(event)).join('\n') + '\n' });
+    }, { times: 1 });
+    const finished = page.waitForResponse(response => response.url().endsWith('/voice-timings')
+      && response.request().postDataJSON().timings.playbackOutcome === 'completed');
+    await page.evaluate(() => window.fixtureSay());
+    await finished;
+    await page.unroute('**/transcribe');
+    const recovered = turns.at(-1), timings = recovered.voiceTimings, executions = fixtureExecutions - beforeVoice.executions;
+    const sent = calls.slice(beforeVoice.calls).filter(row => row.path.endsWith('/turns/text'));
+    const reads = calls.slice(beforeVoice.calls).filter(row => row.lookup);
+    assert.equal(sent.length, 1);
+    assert.equal(sent[0].method, 'POST');
+    assert.equal(sent[0].channel, 'voice');
+    assert.equal(executions, 1);
+    assert.equal(turns.length - beforeVoice.turns, 1, 'one retained turn');
+    assert.deepEqual(reads.map(row => [row.method, row.lookup]), [['GET', recovered.clientTurnId]]);
+    assert.deepEqual(speech.slice(beforeVoice.speech), ['Voici les points essentiels.', 'Dernière réserve.']);
+    assert.equal(timings.playbackCounts.repeatedReplySegments, 0);
+    assert.equal(timings.playbackCounts.replySegments, 2);
+    assert.ok(Number.isFinite(timings.silenceMs) && Number.isFinite(timings.firstSignalOutput));
+    await page.waitForFunction(() => document.getElementById('conversationPresence').dataset.state === 'listening');
+    await page.locator('#conversationStart').click();
     const sends = calls.filter(row => row.path.endsWith('/turns/text')).length;
     await page.reload();
     await page.locator('#conversationResume button').first().click();
     const restored = transcript.locator(`.conversation-message.user[data-turn="${turns.at(-1).clientTurnId}"]`);
     await restored.waitFor();
-    assert.match(await restored.innerText(), /Fixture broken receipt/);
+    assert.match(await restored.innerText(), /Fixture voice recovery/);
+    assert.match(await transcript.locator('.conversation-message.user').nth(-2).innerText(), /Fixture broken receipt/);
+    assert.equal(speech.length, beforeVoice.speech + 2, 'reopening the retained conversation is silent');
     assert.equal(await transcript.locator('.written-reply-body').last().innerText(), expected);
     assert.equal(calls.filter(row => row.path.endsWith('/turns/text')).length, sends, 'reload only reads the saved session');
 
@@ -320,6 +360,8 @@ const server = http.createServer(async (req, res) => {
       recovery: ['lost gateway response', 'truncated stream', 'empty response', 'broken 202 receipt', 'reload without another send',
         'typed message retained after audio failure', 'unconfirmed result visible', 'no stale draft after leaving during recovery',
         'confirmed cancellation', 'unsaid fragments suppressed after a failed or cancelled turn'],
+      voiceRecovery: { submissions: sent.length, executions, exactReads: reads.length, ...timings.playbackCounts,
+        firstSignalOutput: timings.firstSignalOutput, replyEstimateMs: timings.silenceMs + timings.firstSignalOutput },
       calls, speech, deviceSpeech, errors }, null, 2));
     console.log(JSON.stringify({ passed: true, report }));
   } catch (error) {

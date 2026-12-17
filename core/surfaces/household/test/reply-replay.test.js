@@ -145,6 +145,18 @@ test('any retained personal conversation can recover a lost reply with just its 
   }
 });
 
+test('recovery only continues the missing speech after an exact streamed prefix', async () => {
+  for (const [streamedText, expected] of [
+    ['Saved an', [['swer', 'en']]], ['Saved answer', []], ['Saved another', []], ['', []]
+  ]) {
+    const deltas = [];
+    const { options } = lostResponse(turn => ({ turn }));
+    const answer = await replay.recover({ ...options, streamedText, onDelta: (...args) => deltas.push(args) });
+    assert.deepEqual(deltas, expected, streamedText);
+    assert.equal(answer.text, 'Saved answer');
+  }
+});
+
 test('a mismatched or inaccessible receipt never completes the turn or invites a resend', async () => {
   for (const lookup of [
     turn => ({ turn: { ...turn, clientTurnId: 'different' } }),
@@ -154,7 +166,7 @@ test('a mismatched or inaccessible receipt never completes the turn or invites a
     () => { throw Object.assign(new Error('Unavailable'), { status: 404 }); }
   ]) {
     const { calls, events, options } = lostResponse(lookup);
-    const answer = await replay.recover(options);
+    const answer = await replay.recover({ ...options, streamedText: 'Saved', onDelta: () => assert.fail('invalid continuation') });
     assert.equal(answer.awaitingOriginalReply, true);
     assert.match(answer.text, /historique/);
     assert.equal(events.includes('done'), false);
