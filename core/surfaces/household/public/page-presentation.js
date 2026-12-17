@@ -74,7 +74,7 @@
       board.hidden = !active;
       expand.hidden = !active;
       root.dispatchEvent(new CustomEvent('nestor-page-presentation'));
-      if (!active) setExpanded(false);
+      if (!active) { selected?._video?.stop(); setExpanded(false); }
       notifyTaskFrames();
     }
     function setExpanded(expanded) {
@@ -84,6 +84,7 @@
     // Every card stays visible, as in Famille. Selecting one marks it and scrolls
     // the zone's own list to it; the page itself does not move.
     function select(card, { scroll = true } = {}) {
+      if (selected !== card) selected?._video?.stop();
       selected = card;
       cards.forEach(item => {
         item.hidden = false;
@@ -113,13 +114,16 @@
     expand.addEventListener('click', () => { manual(); setExpanded(!region.classList.contains('is-expanded')); });
     region.addEventListener('keydown', event => {
       if (event.key === 'Escape' && region.classList.contains('is-active')) {
-        event.preventDefault(); manual(); present(false); toggle.focus();
+        event.preventDefault(); manual();
+        if (selected?._video?.expanded()) selected._video.shrink();
+        else { present(false); toggle.focus(); }
       }
     });
 
     // The full-screen avatar can cover a selected task page. Navigation
     // removes the workspace and releases its listeners.
     const observer = new MutationObserver(() => {
+      if (document.body.dataset.avatarView === 'plein') selected?._video?.stop();
       if (region.isConnected) { notifyTaskFrames(); return; }
       observer.disconnect();
       root.removeEventListener('persona-presence', conversation);

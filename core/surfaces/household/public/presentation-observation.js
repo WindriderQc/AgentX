@@ -9,6 +9,7 @@
       ...(block.partial && { partial: true }) };
     if (block.kind === 'secret') return { ...base, status: 'unavailable' };
     if (block.kind !== 'page') {
+      if (block.kind === 'video') return { ...base, status: 'external', observation: 'metadata_only' };
       if (block.kind === 'image') {
         const image = card.querySelector('img');
         return { ...base, status: image?.complete && image.naturalWidth > 0 ? 'visible'

@@ -19,6 +19,7 @@
     if (block.kind === 'page') return ''; // Navigation is a command, not answer prose.
     if (block.kind === 'image') return `[Image : ${block.title || block.body || ''}]`;
     const body = String(block.body || '');
+    if (block.kind === 'video') return '\n' + (block.title || 'YouTube') + ' (' + body + ')';
     if (block.kind === 'link') return block.title ? `${block.title} (${body})` : body;
     return '\n' + [block.title, body].filter(Boolean).join('\n') + '\n';
   }

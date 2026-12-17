@@ -151,7 +151,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   const show = block => {
     companion?.explicit();
     if (!board.add(block)) return;
-    el('conversationVisual').closest('.conversation-stage').dataset.shown = ['page', 'image', 'scene', 'math'].includes(block.kind) ? 'visual' : 'text';
+    el('conversationVisual').closest('.conversation-stage').dataset.shown = ['page', 'image', 'video', 'scene', 'math'].includes(block.kind) ? 'visual' : 'text';
     activity('show');
   };
   // A math card remembers which saved turn showed it, so its released sliders are kept
@@ -1184,7 +1184,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     standby: () => !!conversation.selection?.wakeWord && !conversation.wake.active(),
     busy: ({ recognizing = false } = {}) => textBusy || !!ambient?.busy()
       || !(recognizing ? ['idle', 'paused', 'listening', 'hearing', 'transcribing'] : ['idle', 'paused', 'listening']).includes(conversation.state)
-      || !el('conversationSettings').hidden || !!document.querySelector('dialog[open]')
+      || !el('conversationSettings').hidden || !!document.querySelector('dialog[open], .youtube-frame')
       || !!el('conversationMessage').value.trim(),
     controls: {
       Settings: () => { if (el('conversationSettings').hidden) el('conversationSettingsToggle').click(); },

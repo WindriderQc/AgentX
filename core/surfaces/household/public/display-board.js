@@ -6,7 +6,7 @@
 // only available live; a restored one says it was not retained.
 (function exposeDisplayBoard(root) {
   const MAX_BLOCKS = 30;
-  const KIND_LABELS = { text: 'Note', list: 'List', table: 'Table', code: 'Code', link: 'Link', secret: 'Secret', review: 'Proposition', image: 'Image', scene: '3D', page: 'Page', math: 'Math' };
+  const KIND_LABELS = { text: 'Note', list: 'List', table: 'Table', code: 'Code', link: 'Link', secret: 'Secret', review: 'Proposition', image: 'Image', video: 'YouTube', scene: '3D', page: 'Page', math: 'Math' };
   const STAGE_WAIT_MS = 4000;
   const markdownLinks = typeof module === 'object' && module.exports
     ? require('../../../public/js/markdown-links') : root.AgentXMarkdownLinks;
@@ -302,6 +302,7 @@
 
   function render(block, { secrets, space = 'personal', language, history = null, onOpen = null, requestedAt = null }) {
     if (!block || (block.kind === 'scene' ? !block.scene : typeof block.body !== 'string') || (block.kind === 'secret' && !secrets)) return null;
+    if (block.kind === 'video' && space !== 'personal') return null;
     if (block.kind === 'review' && (space !== 'personal' || block.from !== 'companion')) return null;
     const target = block.kind === 'page' ? pageTarget(block, space) : null;
     if (block.kind === 'page' && !target) return null;
@@ -320,6 +321,11 @@
     header.append(actions);
     let content;
     if (block.kind === 'secret') content = secretBody(block, actions);
+    else if (block.kind === 'video') {
+      content = root.NestorYoutubePlayer?.create({ block, actions, node, history });
+      if (!content) return null;
+      card._video = content._video;
+    }
     else if (block.kind === 'image') content = imageBody(block, space, language);
     else if (block.kind === 'scene') content = sceneBody(block, space);
     else if (block.kind === 'page') content = history
@@ -369,7 +375,7 @@
           const existing = Array.from(list.children).find(card => card.dataset.selected === 'true' && root.AgentXScreenPageFocus?.present(card, block));
           if (existing) { update(); return true; }
         }
-        const history = restoring && space === 'personal' && block?.kind === 'page' ? turn : null;
+        const history = restoring && space === 'personal' && ['page', 'video'].includes(block?.kind) ? turn : null;
         const card = render(block, { secrets, space, language: getLanguage?.(), history, requestedAt,
           onOpen: current => board.add(current, { requestedAt: new Date().toISOString() }) });
         if (!card) return false;
@@ -436,6 +442,15 @@
       return { add(block) {
         const added = board.add(block);
         if (added && block.kind === 'image') presentation.revealImage?.();
+        if (added && block.kind === 'video') {
+          const card = presentation.selected();
+          if (block.fullscreen) card._video.enlarge();
+          else root.requestAnimationFrame(() => {
+            if (card === presentation.selected() && card.isConnected && presentation.active() && !card._video.expanded()) {
+              card.scrollIntoView({ block: 'center' });
+            }
+          });
+        }
         return added;
       }, restore: board.restore, has: board.has, canFollow: presentation.canFollow, command: presentation.command,
         addCompanion(block) {
@@ -451,7 +466,7 @@
         context: () => presentation.active() ? board.context() : [], clear: board.clear };
     }
     const boards = [create(text, { secrets, space, kinds: ['text', 'list', 'table', 'code', 'link', 'secret'] }),
-      create(visual, { secrets, space, getLanguage, kinds: ['page', 'image', 'scene', 'math'], heading: 'Pages and images' })];
+      create(visual, { secrets, space, getLanguage, kinds: ['page', 'image', 'video', 'scene', 'math'], heading: 'Pages and images' })];
     // The zone that drew last holds what is "shown" now, so Nestor reads a math card's
     // sliders even when an older note is still in the text zone.
     let latest = null;

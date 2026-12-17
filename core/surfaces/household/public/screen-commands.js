@@ -22,11 +22,13 @@
 
   const COMMANDS = {
     expand: [
+      '(?:mets?|mettre|passe)(?: (?:la video|cette video|la|ca))? (?:en )?(?:plein ecran|full ?screen)', '(?:put |make )(?:the video|it) (?:in )?full ?screen',
       `agrandi(?:r|s|t)?${FR_OBJECT}`, `(?:mets?|mettre)(?: (?:le|la|ca|l ${FR_SCREEN}|le ${FR_SCREEN}|la ${FR_SCREEN}))? en (?:grand|plein ecran)`,
       'plus grand', 'plein ecran', `zoom(?:e|er|es|ez)?(?: avant)?${FR_OBJECT}`, `expand${EN_OBJECT}`, `maximi[sz]e${EN_OBJECT}`,
       `zoom in${EN_OBJECT}`, `make (?:it|that|the ${EN_SCREEN}) bigger`, 'bigger', 'full ?screen'
     ],
     shrink: [
+      '(?:quitte|ferme|enleve|desactive) (?:le )?(?:plein ecran|full ?screen)', 'sors du plein ecran', 'reduis la video',
       `redui(?:re|s|t)?${FR_OBJECT}`, 'plus petit', '(?:en )?taille normale', `de ?zoom(?:e|er|es|ez)?${FR_OBJECT}`, 'zoom arriere',
       `shrink${EN_OBJECT}`, `zoom out${EN_OBJECT}`, `make (?:it|that|the ${EN_SCREEN}) smaller`, 'smaller', 'normal size', 'exit full ?screen'
     ],
@@ -39,6 +41,7 @@
       `make ${EN_TEXT} smaller`, `decrease ${EN_TEXT} size`
     ],
     close: [
+      '(?:ferme|arrete) la video', '(?:close|stop) the video',
       `ferme(?:r|s|z)?${FR_OBJECT}`, `(?:cache|masque)(?:r|s|z)?(?: (?:l|le|la) ${FR_SCREEN}| ca)`,
       `(?:close|hide)${EN_OBJECT}`
     ],
@@ -74,8 +77,8 @@
   };
   // What the editor shows for each action; every example is a tested command.
   const ACTIONS = Object.freeze({
-    expand: { label: 'Agrandir la zone', examples: ['agrandis', 'plus grand', 'zoom avant', 'expand', 'zoom in'] },
-    shrink: { label: 'Réduire la zone', examples: ['réduis', 'plus petit', 'dézoome', 'smaller', 'zoom out'] },
+    expand: { label: 'Agrandir la zone', examples: ['agrandis', 'plein écran', 'plus grand', 'zoom avant', 'expand', 'zoom in'] },
+    shrink: { label: 'Réduire la zone', examples: ['réduis', 'quitte le plein écran', 'plus petit', 'dézoome', 'smaller', 'zoom out'] },
     textBigger: { label: 'Texte plus grand', examples: ['agrandis le texte', 'plus gros', 'bigger text'] },
     textSmaller: { label: 'Texte plus petit', examples: ['réduis le texte', 'texte plus petit', 'smaller text'] },
     close: { label: 'Fermer le contenu', examples: ['ferme', 'cache l’écran', 'close'] },
