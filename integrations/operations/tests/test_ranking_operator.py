@@ -18,13 +18,17 @@ CONTRACT = dict(num_ctx=8192, artifact=dict(host=SHARED, hostId='primary', model
                                            runtimeFingerprint='stable', digest='exact'))
 SETTINGS = dict(host=SHARED, model='resident', num_ctx=8192, num_predict=800, timeout=60000, seed=7,
                 temperature=0.1, think=False, max_retries=2)
+QUALIFICATION = dict(artifact=CONTRACT['artifact'], escalation=None, settings=dict(
+    numCtx=8192, numPredict=800, timeoutMs=60000, temperature=0.1, seed=7,
+    maxRetries=2, votingCount=1, responseCharBudget=None, think=False))
 JUDGE = dict(qualified=False, record='failed', key='contract', settings=SETTINGS, contract=CONTRACT)
+GOOD = dict(JUDGE, qualified=True, categories=['math'], record='passed')
 CFG = dict(actor='test', ssh='local', wrapper='/bin/test', bucket='/tmp/test', key='ranking',
            origin='https://test.invalid', targets=[TARGET], judge=PIN, scorer='v1', references='ref',
            referenceCount=3, maxJudgeTokens=1024, maxJudgeTimeout=60000, strictPilotRecord='failed',
            source=dict(type='coding', ref='session'), execution={'on': dict(force_num_ctx=1024, think=True,
                                                                           repeats=1, early_stop_enabled=False)})
-STRICT = dict(_id='math', level=1, evaluation_authority='deterministic', expected_answer='1',
+STRICT = dict(_id='math', level=1, category='math', evaluation_authority='deterministic', expected_answer='1',
               deterministic_scoring=dict(type='numeric', strict=True))
 CATALOG = dict(prompts=[STRICT, dict(STRICT, _id='next', level=2),
                         dict(STRICT, _id='other', evaluation_authority='judge')],
@@ -39,12 +43,12 @@ def record(**changes):
     return dict(dict(id='failed', qualified=False, failed=['attention'], metrics=dict(scored=3),
                      current=dict(status='unqualified', decisive_record_id='failed'), scorer_version='v1',
                      reference_fingerprint='ref', reference_count=3, reference_source='authored_calibration_set',
-                     qualification_contract_fingerprint='contract', qualification_contract={'escalation': None},
+                     qualification_contract_fingerprint='contract', qualification_contract=QUALIFICATION,
                      judge_config=dict(SETTINGS, execution_contract=CONTRACT)), **changes)
 
 
 def registry(*items):
-    return dict(scorer_version='v1', reference_fingerprint='ref', records=list(items))
+    return dict(scorer_version='v1', reference_fingerprint='ref', criteria={'mae_max': 0.8}, records=list(items))
 
 
 def preview(path):
@@ -89,6 +93,80 @@ class PolicyTests(unittest.TestCase):
                       dict(type='none')):
             item = dict(STRICT, deterministic_scoring=dict(STRICT['deterministic_scoring'], **extra))
             self.assertEqual(plan.strict_questions({'prompts': [item]}), [])
+        for extra in (dict(scoring_plan='hybrid'), dict(scoring_plan='llm_judge'),
+                      dict(validator='semantic'), dict(semantic_validator='other'), dict(expected_answer=0)):
+            self.assertFalse(plan.strict_question(dict(STRICT, **extra)))
+        self.assertTrue(plan.strict_question(dict(STRICT, scoring_plan='deterministic', expected_answer='0')))
+
+    def test_exact_approved_contract_only(self):
+        cfg = dict(CFG, judge=dict(PIN, qualificationContract='contract'))
+        good = record(id='passed', qualified=True, failed=[],
+                      current=dict(status='qualified', decisive_record_id='passed'))
+        self.assertTrue(plan.choose_judge(cfg, registry(good))['qualified'])
+        for changes in (dict(qualification_contract_fingerprint='other'),
+                        dict(judge_config=dict(good['judge_config'], temperature=0)),
+                        dict(qualification_contract=dict(QUALIFICATION, artifact=dict(CONTRACT['artifact'], digest='other')))):
+            self.assertIsNone(plan.choose_judge(cfg, registry(dict(good, **changes))))
+
+    def test_category_decision_uses_selected_record_and_current_threshold(self):
+        good = record(id='passed', qualified=True, failed=[],
+                      current=dict(status='qualified', decisive_record_id='passed'))
+        listed = registry(record(), good)
+        first = dict(id='a', category='math', abs_diff=0.6, scoring_method='decomposed')
+        second = dict(first, id='b', abs_diff=1.0)
+        third = dict(first, id='c', category='coding', scoring_method='executable')
+        detail = dict(good, cases=[first, second, third])
+        del detail['current']
+        get = Mock(return_value=detail)
+        self.assertEqual(plan.validated_categories(get, listed, GOOD), ['math'])
+        get.assert_called_once_with(plan.API+'judge/qualifications/passed')
+        for diff in (dict(abs_diff=1.1), dict(abs_diff=None), dict(attention_passed=False),
+                     dict(identity_case=True, identity_full_marks=False), dict(error='interrupted')):
+            get.return_value = dict(detail, cases=[first, dict(second, **diff), third])
+            self.assertEqual(plan.validated_categories(get, listed, GOOD), [])
+        for stale in (dict(id='other'), dict(cases=[first, first, third]), dict(cases=[first]),
+                      dict(qualification_contract_fingerprint='other')):
+            get.return_value = dict(detail, **stale)
+            with self.assertRaisesRegex(ValueError, 'qualification detail'):
+                plan.validated_categories(get, listed, GOOD)
+
+    def test_only_independent_judge_for_the_entire_series(self):
+        related = dict(TARGET, model='org/Resident2:latest')
+        self.assertEqual(propose(target=related, judge=GOOD)['status'], 'same judge family')
+        self.assertEqual(propose(target=related)['body']['prompt_ids'], ['math'])
+        self.assertEqual(propose(target=dict(TARGET, model='org/3b'), judge=GOOD)['status'], 'unknown model family')
+        get = Mock(side_effect=AssertionError('do not request a token'))
+        self.assertEqual(propose(rows=dict(OLD, new=ROW), runs=[RUN], get=get,
+                                 judge=dict(GOOD, categories=['coding']))['status'], 'judge category unvalidated')
+        self.assertEqual(propose(rows=dict(OLD, new=ROW), runs=[dict(RUN, strict=False)], get=get)['status'],
+                         'judge qualification lost')
+        self.assertEqual(propose(rows=dict(OLD, new=ROW), runs=[dict(RUN, strict=False)],
+                                 judge=dict(GOOD, key='other'), get=get)['status'], 'judge changed')
+
+    @patch('ranking_plan.ready', return_value=None)
+    def test_inspection_rechecks_one_decisive_record_for_all_targets(self, _):
+        good = record(id='passed', qualified=True, failed=[],
+                      current=dict(status='qualified', decisive_record_id='passed'))
+        cases = [dict(id=str(i), category='math', abs_diff=0.2, scoring_method='decomposed') for i in range(3)]
+        prompts = dict(CATALOG, ranking_level_version=1, ranking_levels=[])
+        prefs = [dict(hostUrl=host, pinnedModels=[dict(model=model, contextSize=8192)])
+                 for host, model in [(SHARED, 'resident'), (HOST, 'candidate')]]
+        cfg = dict(CFG, catalog=plan.catalog_hash(prompts), scoringProfile=plan.fingerprint({}),
+                   pins={p['hostUrl']: plan.pins_of(p) for p in prefs},
+                   targets=[dict(TARGET, id=k, model='candidate:' + k, prior={}) for k in ('a', 'b')])
+        detail = plan.API + 'judge/qualifications/passed'
+        replies = {plan.API+'prompts': prompts, plan.API+'scoring-profile': {}, plan.PINS: prefs,
+                   plan.API+'judge/qualifications': registry(good), detail: dict(good, cases=cases),
+                   plan.API+'generalist-leaderboard?axis=quality&series=all&reasoningMode=all': dict(series=[])}
+        get = Mock(side_effect=replies.__getitem__)
+        def inspect():
+            return [row['status'] for row in plan.inspect(cfg, get, [])]
+        self.assertEqual(inspect(), ['ready', 'ready'])
+        cases[0]['abs_diff'] = 9.0
+        self.assertEqual(inspect(), ['judge category unvalidated'] * 2)
+        replies[plan.API+'judge/qualifications'] = registry(record())
+        self.assertEqual(inspect(), ['ready', 'ready'])
+        self.assertEqual([c.args[0] for c in get.call_args_list].count(detail), 2)
 
     def test_strict_next_uses_exact_ids_then_yields(self):
         row = propose(rows=dict(OLD, new=ROW), runs=[RUN])
@@ -102,7 +180,7 @@ class PolicyTests(unittest.TestCase):
         self.assertEqual(line['status'], 'awaiting qualification')
 
     def test_only_native_resume_when_qualified(self):
-        good = dict(JUDGE, qualified=True)
+        good = GOOD
         row = propose(rows=dict(OLD, new=ROW), runs=[RUN], judge=good)
         self.assertEqual(row['body'], dict(completion=dict(model='candidate', host=HOST,
                                                            limit=2, token='exact', cohort='new')))
@@ -257,8 +335,11 @@ class OperatorTests(unittest.TestCase):
         get = Mock(side_effect=AssertionError('no native preview for an ungraded series'))
         proposal = propose(rows=dict(OLD, new=row), runs=[RUN], get=get)
         self.assertEqual(proposal['body']['prompt_ids'], ['next'])
-        proposal = propose(rows=dict(OLD, new=row), runs=[RUN], get=get, judge=dict(JUDGE, qualified=True))
+        proposal = propose(rows=dict(OLD, new=row), runs=[RUN], get=get, judge=GOOD)
         self.assertEqual(proposal['status'], 'series not resumable')
+        row['catalogProgress']['canComplete'] = True
+        proposal = propose(rows=dict(OLD, new=row), runs=[RUN], judge=GOOD)
+        self.assertEqual(proposal['body']['completion']['token'], 'exact')
 
     def test_one_dispatch_and_recovery_after_lost_finish(self):
         calls = []

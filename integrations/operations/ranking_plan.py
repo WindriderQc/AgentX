@@ -1,6 +1,9 @@
 """Read-side of the small ranking batch operator. No launch or model preflight."""
 import hashlib
 import json
+import math
+import re
+from decimal import Decimal, ROUND_HALF_UP
 from urllib.error import HTTPError
 from urllib.parse import quote, urlencode
 
@@ -69,13 +72,13 @@ def choose_judge(config, registry):
     require(registry['scorer_version'] == config['scorer'] and
             registry['reference_fingerprint'] == config['references'], 'scoring protocol changed')
     allowed = []
-    pilot = next((r.get('qualification_contract_fingerprint') for r in registry['records']
-                  if r['id'] == config.get('strictPilotRecord')), None)
+    pilot = config.get('strictPilotRecord')
     for record in registry['records']:
         cfg = record.get('judge_config') or {}
         contract = cfg.get('execution_contract') or {}
         a = contract.get('artifact') or {}
         current = record.get('current') or {}
+        qualification = record.get('qualification_contract') or {}
         if not (current.get('decisive_record_id') == record['id']
                 and record['scorer_version'] == config['scorer']
                 and record['reference_fingerprint'] == config['references']
@@ -83,19 +86,25 @@ def choose_judge(config, registry):
                 and record['metrics']['scored'] == record['reference_count']
                 and record.get('reference_source') == 'authored_calibration_set'
                 and record.get('qualification_contract_fingerprint')
+                and ('qualificationContract' not in pin or
+                     record['qualification_contract_fingerprint'] == pin['qualificationContract'])
                 and cfg.get('host') == a.get('host') == pin['host']
                 and cfg.get('model') == a.get('model') == pin['model']
                 and a.get('digest') == pin['digest'] and a.get('hostId') == pin['hostId']
                 and a.get('runtimeFingerprint') == pin['runtime']
                 and cfg.get('num_ctx') == contract.get('num_ctx') == pin['context']
-                and cfg.get('voting_count', 1) == 1 and not cfg.get('response_char_budget')
-                and not record['qualification_contract'].get('escalation')
+                and cfg.get('voting_count', 1) == 1 and cfg.get('response_char_budget') is None
+                and qualification.get('escalation') is None
+                and qualification.get('artifact') == dict(a, model=pin['model'].lower().removesuffix(':latest'))
+                and qualification.get('settings') == dict(numCtx=pin['context'], numPredict=cfg.get('num_predict'),
+                    timeoutMs=cfg.get('timeout'), temperature=cfg.get('temperature'), seed=cfg.get('seed'),
+                    maxRetries=cfg.get('max_retries'), think=cfg.get('think'), votingCount=1, responseCharBudget=None)
                 and not (cfg.get('multi_judge') or {}).get('enabled')
                 and 0 < cfg['num_predict'] <= config['maxJudgeTokens']
                 and 0 < cfg['timeout'] <= config['maxJudgeTimeout']):
             continue
         passed = current['status'] == 'qualified' and record['qualified'] is True and not record['failed']
-        if not passed and record['qualification_contract_fingerprint'] != pilot:
+        if not passed and record['id'] != pilot:
             continue
         allowed.append(dict(qualified=passed, record=record['id'],
                             key=record['qualification_contract_fingerprint'],
@@ -105,6 +114,47 @@ def choose_judge(config, registry):
     return max(allowed, default=None, key=lambda j: (j['qualified'], not j['settings']['think']))
 
 
+def model_family(model):
+    """Match Benchmark's judgeIndependence.modelFamily, including namespaced tags."""
+    segment = model.strip().lower().rsplit('/', 1)[-1].split(':', 1)[0]
+    prefix = re.match('[a-z]+', segment)
+    return prefix.group() if prefix else None
+
+
+def validated_categories(get, registry, judge):
+    """Read one decisive record. No model probe or POST in the planning path."""
+    summary, = [r for r in registry['records'] if r['id'] == judge['record']]
+    record = get(API + 'judge/qualifications/' + quote(judge['record'], safe=''))
+    cases = record.get('cases')
+    require(all(record.get(k) == v for k, v in summary.items() if k != 'current')
+            and isinstance(cases, list) and len(cases) == summary['reference_count']
+            and all(c.get('id') for c in cases) and len({c['id'] for c in cases}) == len(cases),
+            'judge qualification detail changed')
+    # GET exposes the cases and current criteria. Follow judgeQualification.categoryValidation,
+    # including its two-decimal MAE and exclusion of cases settled without the judge.
+    maximum = registry['criteria']['mae_max']
+    require(type(maximum) in (int, float) and math.isfinite(maximum), 'missing judge error limit')
+    grouped = {}
+    for case in cases:
+        if case.get('scoring_method') in ('deterministic', 'quick', 'executable'):
+            continue
+        grouped.setdefault(case.get('category'), []).append(case)
+    valid = []
+    for category, rows in grouped.items():
+        if not category or any(not row.get('scoring_method') or row.get('error')
+                               or row.get('attention_passed') is False
+                               or (row.get('identity_case') and row.get('identity_full_marks') is not True)
+                               for row in rows):
+            continue
+        diffs = [row.get('abs_diff') for row in rows]
+        if not all(type(d) in (int, float) and math.isfinite(d) and 0 <= d <= 10 for d in diffs):
+            continue
+        mean = Decimal(sum(diffs) / len(diffs)).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+        if float(mean) <= maximum:
+            valid.append(category)
+    return sorted(valid)
+
+
 def rows_for(series, target):
     return {s['qualityCohortFingerprint']: g['headline']
             for s in series if s.get('qualityCohortFingerprint')
@@ -112,13 +162,16 @@ def rows_for(series, target):
             and g['headline']['reasoningMode'] == target['mode'] and g['headline'].get('catalogProgress')}
 
 
+def strict_question(prompt):
+    d = prompt.get('deterministic_scoring') or {}
+    return (prompt.get('evaluation_authority') == 'deterministic' and d.get('strict') is True
+            and prompt.get('scoring_plan') in (None, 'deterministic')
+            and d.get('type') in ('numeric', 'json') and bool(prompt.get('expected_answer'))
+            and not any(source.get(k) for source in (prompt, d) for k in ('semantic_validator', 'validator')))
+
+
 def strict_questions(catalog):
-    def strict(prompt):
-        d = prompt.get('deterministic_scoring') or {}
-        return (prompt['evaluation_authority'] == 'deterministic' and d.get('strict') is True
-                and d.get('type') in ('numeric', 'json') and prompt.get('expected_answer') not in (None, '')
-                and not (d.get('semantic_validator') or d.get('validator') or prompt.get('semantic_validator')))
-    return sorted((p for p in catalog['prompts'] if strict(p)), key=lambda p: (p['level'], p['_id']))
+    return sorted((p for p in catalog['prompts'] if strict_question(p)), key=lambda p: (p['level'], p['_id']))
 
 
 def preview(get, selection, limit, covered, total):
@@ -190,6 +243,8 @@ def propose(config, target, judge, catalog, rows, history, get):
     runs = [r for r in previous if r['judgeKey'] == judge['key']]
     if len(runs) < len(previous) and any(not r['strict'] for r in previous if r not in runs):
         return skip('judge changed')
+    if not judge['qualified'] and any(not r['strict'] for r in runs):
+        return skip('judge qualification lost')
     co = runs[-1]['cohort'] if runs else None
     if runs and (not co or any(r['cohort'] != co for r in runs) or co in target['prior']):
         return skip('series changed')
@@ -206,6 +261,19 @@ def propose(config, target, judge, catalog, rows, history, get):
     if co and (rows[co].get('promptContentStale') or
                not (rows[co]['catalogProgress']['canComplete'] or (strict and budget_only))):
         return skip('series not resumable')
+    if not strict:
+        candidate = model_family(target['model'])
+        grader = model_family(judge['settings']['model'])
+        if not candidate or not grader:
+            return skip('unknown model family')
+        if candidate == grader:
+            return skip('same judge family')
+        # A completion token can select any outstanding prompt. Check the full
+        # catalog before opening or resuming a judge-dependent series.
+        categories = {category for p in catalog['prompts'] if not strict_question(p)
+                      for category in (p.get('category'), p.get('scoring_type') or p.get('category'))}
+        if not categories.issubset(judge.get('categories', [])):
+            return skip('judge category unvalidated')
     mode = target['mode']
     execution = config['execution'][mode]
     blocked = ready(get, target, mode == 'on', execution['force_num_ctx'])
@@ -213,7 +281,7 @@ def propose(config, target, judge, catalog, rows, history, get):
         return skip(blocked)
     limit = min(total - before, 1 if judge['settings']['think'] or target.get('cpu') else batch_size(runs))
     selection = dict(host=target['host'], model=target['model'], cohort=co)
-    if co and not budget_only:
+    if co and (not strict or not budget_only):
         try:
             confirmed = preview(get, selection, limit, before, total)
         except HTTPError as e:
@@ -249,9 +317,12 @@ def inspect(config, get, history):
     catalog = get(API + 'prompts')
     require(catalog_hash(catalog) == config['catalog'] and
             fingerprint(get(API + 'scoring-profile')) == config['scoringProfile'], 'catalog or scoring drift')
-    judge = choose_judge(config, get(API + 'judge/qualifications'))
+    registry = get(API + 'judge/qualifications')
+    judge = choose_judge(config, registry)
     if judge and ready(get, config['judge'], judge['settings']['think'], config['judge']['context']):
         judge = None
+    if judge and judge['qualified']:
+        judge['categories'] = validated_categories(get, registry, judge)
     prefs = {p['hostUrl']: pins_of(p) for p in get(PINS)}
     host = config['judge']['host']
     require(prefs.get(host) == config['pins'][host] and any(
