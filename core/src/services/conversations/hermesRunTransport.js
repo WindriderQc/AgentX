@@ -249,6 +249,9 @@ function createHermesRunTransport({ config, policy, fetchImpl = globalThis.fetch
       await terminal(request, state, observed, true, { streamed, interimEnd }); settled = true;
       return result(observed, request.session.hermesRuntime, streamed, receipts);
     } catch (error) {
+      // Background consultations have a durable status reader. A transport
+      // failure alone cannot authorize a second acceptance or a stop.
+      if (!settled && policy.observeOnlyOnError) throw error;
       if (!settled) {
         let observed;
         try { observed = await stop(request, request.session.hermesRuntime || state, { streamed, interimEnd }); }

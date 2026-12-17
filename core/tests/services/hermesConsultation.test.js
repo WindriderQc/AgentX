@@ -1,0 +1,128 @@
+'use strict';
+const { randomUUID } = require('node:crypto');
+const { forSurface } = require('../../src/services/surfaceConversationService');
+const { createConsultations } = require('../../src/services/agentConsultationService');
+const { describeRoutes, selectRoute } = require('../../src/services/agentConsultationRoutes');
+const { handleOwnerMcp } = require('../../src/services/mcpOwnerTools');
+const conversations = forSurface('agent-consultations');
+const profile = { profile: 'reviewer', url: 'http://review.fixture', token: 'synthetic-private' };
+const configured = (spec = profile, member = 'reviewer') => ({ AGENTX_TEAM_HERMES_JSON: JSON.stringify({ [member]: spec }) });
+const request = () => ({ requestId: randomUUID(), action: 'request', member: 'reviewer', question: 'Check synthetic diff.' });
+const status = ({ requestId }) => ({ requestId, action: 'status' });
+const run_id = 'run_fixture';
+const receipt = { run_id, status: 'completed', output: 'Subtracts instead of adding.', completed: true,
+  runtime: { model: '', provider: '' }, usage: { input_tokens: 12, output_tokens: 6 } };
+function fixture({ accept = () => Response.json({ run_id }), observe = () => Response.json(receipt),
+  events = () => new Response('data: {"event":"run.completed"}\n\n') } = {}) {
+  const fetchImpl = jest.fn(async (url, options) => {
+    if (options.method === 'POST' && url.endsWith('/v1/runs')) return accept();
+    if (options.method === 'GET' && url.endsWith('/events')) return events();
+    if (options.method === 'GET' && url.endsWith('/' + run_id)) return observe();
+    throw new Error('unexpected native request');
+  });
+  const native = jest.fn();
+  const service = (env = configured()) => createConsultations({ conversations, env, fetchImpl, execute: native, observe: native });
+  return { service, fetchImpl, native };
+}
+
+test('one native run and canonical answer despite concurrent delivery, removal and repeated status', async () => {
+  const { service, fetchImpl, native } = fixture({ events: () => new Response(
+    'data: {"event":"tool.completed","tool":"read","output":"ignored","run_id":"run_fixture"}\n\n') });
+  const input = request(), first = service();
+  const rows = await Promise.all(Array.from({ length: 4 }, () => first.operate(input)));
+  const result = await first.operate(status(input));
+  expect(result).toMatchObject({ state: 'completed', member: 'reviewer', profile: 'reviewer', runtime: 'hermes',
+    runId: run_id, answer: receipt.output, evidence: { authority: 'hermes/reviewer', runId: run_id,
+      receipts: [{ tool: 'read', status: 'completed', authority: 'hermes', runId: run_id }] } });
+  expect(result.sessionKey).toBe('agentx:consult:reviewer:' + rows[0].sessionId);
+  expect(new Set(rows.map(row => row.sessionId)).size).toBe(1);
+  const stored = await conversations.getSession({ sessionId: result.sessionId });
+  expect(stored.turnCount).toBe(1);
+  expect(JSON.stringify([stored, result])).not.toMatch(/synthetic-private|review\.fixture|ignored/);
+  expect(await service({}).operate(input)).toEqual(result);
+  await expect(service().operate({ ...input, member: 'main' })).rejects.toMatchObject({ code: 'CONSULTATION_ID_CONFLICT' });
+  expect(fetchImpl.mock.calls.map(([url, o]) => [url, o.method])).toEqual([
+    [profile.url + '/v1/runs', 'POST'], [profile.url + '/v1/runs/' + run_id + '/events', 'GET'],
+    [profile.url + '/v1/runs/' + run_id, 'GET'] ]);
+  const options = fetchImpl.mock.calls[0][1];
+  expect(options.headers).toMatchObject({ Authorization: 'Bearer ' + profile.token, 'X-Hermes-Session-Key': result.sessionKey,
+    'Idempotency-Key': expect.stringMatching(/^[a-f0-9]{64}$/) });
+  expect(JSON.parse(options.body).input).toEqual([{ role: 'user', content: input.question }]);
+  expect(native).not.toHaveBeenCalled();
+});
+
+test('a lost acknowledgement is never resubmitted, stopped, or sent to a different collaborator', async () => {
+  const { service, fetchImpl, native } = fixture({ accept() { throw new Error('connection lost'); } });
+  const input = request(), first = service();
+  await first.operate(input);
+  expect(await first.operate(status(input))).toMatchObject({ state: 'uncertain', runId: null });
+  expect(await service({}).operate(input)).toMatchObject({ state: 'uncertain', runId: null });
+  expect(fetchImpl).toHaveBeenCalledTimes(1);
+  expect(native).not.toHaveBeenCalled();
+});
+
+test('a restart after disconnect only observes the exact run on its original route', async () => {
+  let answer = { run_id, status: 'running' };
+  const { service, fetchImpl, native } = fixture({ events() { throw new Error('disconnected'); }, observe: () => Response.json(answer) });
+  const input = { ...request(), member: 'leadx' }, original = configured(profile, 'leadx'), first = service(original);
+  await first.operate(input);
+  expect(await first.operate(status(input))).toMatchObject({ state: 'running', runId: run_id });
+  fetchImpl.mockClear();
+  for (const env of [{}, configured({ ...profile, url: 'http://changed.fixture' }, 'leadx'),
+    configured({ ...profile, profile: 'another' }, 'leadx')]) {
+    expect(await service(env).operate(input)).toMatchObject({ state: 'uncertain', runId: run_id, runtime: 'hermes' });
+  }
+  expect(fetchImpl).not.toHaveBeenCalled();
+  answer = { ...receipt, run_id: 'run_other' };
+  expect((await service(original).operate(status(input))).answer).toBeUndefined();
+  answer = receipt;
+  expect(await service(original).operate(status(input))).toMatchObject({ state: 'completed', answer: receipt.output });
+  expect(fetchImpl.mock.calls.map(([url, o]) => [url, o.method])).toEqual(Array(2).fill([profile.url + '/v1/runs/' + run_id, 'GET']));
+  expect(native).not.toHaveBeenCalled();
+});
+
+test.each([
+  [{ status: 'failed', completed: false, partial: true }, 'native_failed'],
+  [{ status: 'interrupted', partial: true }, 'native_interrupted'],
+  [{ output: 'z'.repeat(16001) }, 'native_output_too_large']
+])('a terminal non-deliverable result is final and never returned as an answer (%#)', async (patch, reason) => {
+  const { service, fetchImpl } = fixture({ observe: () => Response.json({ ...receipt, ...patch }) });
+  const input = request(), first = service();
+  await first.operate(input);
+  const result = await first.operate(status(input));
+  expect(result).toMatchObject({ runId: run_id, state: 'failed', reason });
+  expect(result.answer).toBeUndefined();
+  expect(await service({}).operate(input)).toEqual(result);
+  expect(fetchImpl).toHaveBeenCalledTimes(3);
+});
+
+test('configuration and protected-source errors prevent dispatch, even with an installed OpenClaw role', async () => {
+  const { service, native, fetchImpl } = fixture();
+  for (const env of [{}, { AGENTX_TEAM_HERMES_JSON: '{' }, configured({ ...profile, url: 'file:///private' }),
+    { ...configured(), HOUSEHOLD_HERMES_URL: profile.url + '/' }, { ...configured(), HOUSEHOLD_HERMES_TOKEN: profile.token },
+    { ...configured(), HOUSEHOLD_PROTECTED_SOURCES_LOCAL_ONLY: 'true' }, { ...configured(), HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY: 'true' }]) {
+    await expect(service(env).operate(request())).rejects.toThrow();
+  }
+  expect(() => selectRoute(configured({ ...profile, token: '' }, 'main'), 'main')).toThrow();
+  expect(native).not.toHaveBeenCalled();
+  expect(fetchImpl).not.toHaveBeenCalled();
+});
+
+test('owner discovery and team view show the optional role without leaking any connection details', async () => {
+  const saved = process.env.AGENTX_TEAM_HERMES_JSON;
+  const tool = async () => (await handleOwnerMcp({ jsonrpc: '2.0', id: 1, method: 'tools/list' }))
+    .result.tools.find(item => item.name === 'consult_team');
+  try {
+    delete process.env.AGENTX_TEAM_HERMES_JSON;
+    expect((await tool()).inputSchema.properties.member.enum).not.toContain('reviewer');
+    process.env.AGENTX_TEAM_HERMES_JSON = configured().AGENTX_TEAM_HERMES_JSON;
+    expect((await tool()).inputSchema.properties.member.enum).toContain('reviewer');
+    expect(describeRoutes()).toContainEqual({ member: 'reviewer', runtime: 'hermes', profile: 'reviewer', configured: true });
+    expect(JSON.stringify([await tool(), describeRoutes()])).not.toMatch(/synthetic-private|review\.fixture/);
+    process.env.AGENTX_TEAM_HERMES_JSON = '{';
+    expect((await tool()).description).toContain('unavailable');
+  } finally {
+    if (saved === undefined) delete process.env.AGENTX_TEAM_HERMES_JSON;
+    else process.env.AGENTX_TEAM_HERMES_JSON = saved;
+  }
+});

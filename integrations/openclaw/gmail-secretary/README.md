@@ -34,6 +34,13 @@ choose Receipts, Newsletters, FYI or Review; Urgent, Needs Reply and Waiting
 need the model and an email-action card. When Core is unreachable, every
 message goes to the model. Rules only look at the sender and subject.
 
+Oldest-first triage searches from the saved month through the end of the
+current UTC month. On an empty result it rechecks earlier mail without an
+`after:` filter. Nonpositive Unix timestamps can hide valid matches. Both
+searches retain the mailbox exclusions and upper time bound. When updating
+an existing installation, expect previously missed mail to become eligible
+for the normal classification and labelling rules.
+
 A message the model classifies must be read to its last page: `backlog_next`
 returns 20,000-character pages, and `continue {id, sourceHash, offset}` reads the
 next page. Direct `read(kind=message)` uses the same sequential reading guard.

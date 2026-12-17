@@ -1,7 +1,7 @@
 'use strict';
 
 const { generalPromptFilter } = require('../../../../shared/benchmarkQualification');
-const BenchmarkResult = require('../../../models/BenchmarkResult');
+const ranking = require('./currentGrades');
 const { GENERALIST_AGGREGATION_OPTIONS } = require('./generalistScoreConstants');
 const { qualityRankingMatch } = require('./leaderboardBudget');
 const { entryGroupId } = require('./leaderboardPerformance');
@@ -27,7 +27,7 @@ function qualityCoverageMatch(cohorts, catalog) {
 // A single snapshot for both counters. Repetitions do not grow coverage,
 // and any valid grade takes precedence over a zero from an exhausted budget.
 async function loadCoverageSets(cohorts, catalog) {
-    const rows = await BenchmarkResult.aggregate([
+    const rows = await ranking.aggregate([
         { $match: qualityCoverageMatch(cohorts, catalog) },
         { $group: {
             _id: entryGroupId(true),

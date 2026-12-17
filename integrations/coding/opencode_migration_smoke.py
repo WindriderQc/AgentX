@@ -3,6 +3,11 @@
 No live model, Core endpoint, credential or installed runtime state is used.
 The explicit binary runs in disposable directories. This does not qualify the
 Coding Team sandbox, Core receipts, the browser UI or DSH transcript conversion.
+
+requestBytes lists synthetic requests in order within each operation. wireBody
+measures the HTTP body. tools and messages measure compact UTF-8 JSON arrays,
+with zero for an absent or empty array. systemMessages is the system/developer
+subset of messages. These sizes do not measure model tokens or cache hits.
 """
 from __future__ import annotations
 
@@ -29,6 +34,16 @@ SPEC = importlib.util.spec_from_file_location('migration_harness', HERE / 'codin
 harness = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(harness)
 
+REPAIR_PROMPT = 'Repair calculator.py and run its test.'
+REPAIR_TEST = 'python3 -m unittest -v test_calculator.py'
+
+
+def prepare_repair(workspace):
+    (workspace / 'calculator.py').write_text('def add(a, b):\n    return a - b\n')
+    (workspace / 'test_calculator.py').write_text(
+        'import unittest\nfrom calculator import add\nclass Addition(unittest.TestCase):\n'
+        '    def test_add(self):\n        self.assertEqual(add(2, 3), 5)\n')
+
 
 def require(condition, message):
     if not condition:
@@ -39,12 +54,23 @@ def checkpoint(name):
     print(name, file=sys.stderr, flush=True)
 
 
+def request_bytes(body, length):
+    def size(items):
+        return len(json.dumps(items, ensure_ascii=False, separators=(',', ':')).encode('utf-8')) if items else 0
+
+    messages = body['messages']
+    system = [m for m in messages if m.get('role') in ('system', 'developer')]
+    return {'wireBody': length, 'tools': size(body.get('tools')),
+            'messages': size(messages), 'systemMessages': size(system)}
+
+
 class Provider(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self):
-        super().__init__(('127.0.0.1', 0), Handler)
+    def __init__(self, handler=None):
+        super().__init__(('127.0.0.1', 0), handler or Handler)
         self.requests = []
+        self.request_bytes = []
         self.failures = []
         self.lock = threading.Lock()
         self.tool_seen = threading.Event()
@@ -65,6 +91,7 @@ class Handler(BaseHTTPRequestHandler):
             body = json.loads(self.rfile.read(length))
             require(body['model'] == 'agentx-primary', 'Synthetic provider only accepts the routing alias')
             with self.server.lock:
+                self.server.request_bytes.append(request_bytes(body, length))
                 self.server.requests.append(body)
                 require(len(self.server.requests) <= 24, 'Synthetic call budget exhausted')
             tools = {t['function']['name'] for t in body.get('tools', [])}
@@ -79,7 +106,7 @@ class Handler(BaseHTTPRequestHandler):
                 steps = [
                     ('read', {'filePath': 'calculator.py'}),
                     ('edit', {'filePath': 'calculator.py', 'oldString': 'return a - b', 'newString': 'return a + b'}),
-                    ('bash', {'command': 'python3 -m unittest -v test_calculator.py', 'description': 'Run synthetic addition test'}),
+                    ('bash', {'command': REPAIR_TEST, 'description': 'Run synthetic addition test'}),
                 ]
                 if len(completed) == 1:
                     self.server.tool_seen.set()
@@ -204,10 +231,7 @@ def run(binary, expected_version):
             require(version == expected_version, 'The selected runtime does not match the reviewed version')
             result['version'] = version
             checkpoint('Reviewed runtime version received')
-            (native.workspace / 'calculator.py').write_text('def add(a, b):\n    return a - b\n')
-            (native.workspace / 'test_calculator.py').write_text(
-                'import unittest\nfrom calculator import add\nclass Addition(unittest.TestCase):\n'
-                '    def test_add(self):\n        self.assertEqual(add(2, 3), 5)\n')
+            prepare_repair(native.workspace)
             with native.server() as api:
                 try:
                     api('/session', authenticated=False)
@@ -221,7 +245,7 @@ def run(binary, expected_version):
                 with ThreadPoolExecutor(max_workers=1) as executor:
                     pending = executor.submit(api, f'/session/{session_id}/message', {
                         'model': {'providerID': 'agentx-core', 'modelID': 'agentx-primary'},
-                        'agent': 'build', 'parts': [{'type': 'text', 'text': 'Repair calculator.py and run its test.'}]})
+                        'agent': 'build', 'parts': [{'type': 'text', 'text': REPAIR_PROMPT}]})
                     try:
                         require(provider.tool_seen.wait(30), 'Native tool execution did not reach the observation checkpoint')
                         before = len(provider.requests)
@@ -261,10 +285,12 @@ def run(binary, expected_version):
                 # independent human handoff and cannot satisfy that migration gate.
                 result['forkSharesSourceDirectory'] = fork['directory'] == session['directory']
                 checkpoint('Restart, retained history and fork checked')
+            repair_end = len(provider.requests)
             continued = native.cli('run', 'MIGRATION_SECOND_TURN', '--session', session_id,
                 '--model', 'agentx-core/agentx-primary', '--agent', 'build', '--format', 'json', '--auto')
             require('MIGRATION_PERSISTED_OK' in continued, 'Explicit session continuation failed')
             result['checks']['explicitNativeSessionContinuation'] = True
+            continuation_end = len(provider.requests)
             attachment = root / 'task.txt'
             attachment.write_text('MIGRATION_SECOND_TURN: acknowledge this synthetic attachment.')
             attached = native.cli('run', 'Follow the attached synthetic task.',
@@ -289,6 +315,11 @@ def run(binary, expected_version):
             result['checks']['nativeExportImportWithToolHistory'] = True
             checkpoint('Explicit continuation, attached-file CLI and exact export/import passed')
             result['syntheticProviderCalls'] = len(provider.requests)
+            result['requestBytes'] = {
+                'repair': provider.request_bytes[:repair_end],
+                'continuation': provider.request_bytes[repair_end:continuation_end],
+                'attachment': provider.request_bytes[continuation_end:],
+            }
         finally:
             provider.release.set()
             provider.shutdown()

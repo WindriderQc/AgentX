@@ -1,5 +1,6 @@
 /* Regression: the real service must keep score, speed and attempts on one scope. */
 const mongoose = require('mongoose');
+const { SCORER_VERSION } = require('../../src/services/scoring/scorerVersion');
 const { MongoMemoryServer } = require('mongodb-memory-server');
 const mongoOptions = require('../../../shared/testing/mongoOptions');
 
@@ -31,7 +32,7 @@ const row = (extra = {}) => ({
   model: 'model-a', host: HOST, batch_id: new mongoose.Types.ObjectId(),
   prompt: 'What is 2 + 2?', prompt_name: 'addition', prompt_category: 'math', prompt_level: 1,
   response: '4', success: true, quality_score: 8, composite_score: 80,
-  scorer_version: '2.21.0', quality_cohort_fingerprint: 'common', prompt_fingerprint: fingerprint,
+  scorer_version: SCORER_VERSION, quality_cohort_fingerprint: 'common', prompt_fingerprint: fingerprint,
   tokens: 100, latency: 5000, tokens_per_sec: 20, judge_model: 'judge-a',
   execution_settings: { num_ctx: 32768 }, timestamp: new Date('2026-09-24T00:00:00Z'), ...extra
 });
@@ -95,7 +96,7 @@ test('numeric revisions count scored results only in their original series', asy
   const common = series.find(s => s.qualityCohortFingerprint === 'common').groups;
   const revisedGroup = common.find(g => g.model === 'model-a');
   expect(revisedGroup.headline).toMatchObject({
-    totalTests: 3, scorerVersions: { '2.21.0': 3 }, numericScoreRevisions: { '2.24.0': 2 },
+    totalTests: 3, scorerVersions: { [SCORER_VERSION]: 3 }, numericScoreRevisions: { '2.24.0': 2 },
     performance: { score: { mean: 8 } }, catalogProgress: { covered: 1 }
   });
   expect(revisedGroup.comparable).toBe(true);
@@ -369,7 +370,7 @@ test('a proven empty budget exhaustion costs zero on quality and closes the gap 
       budgetFailures: 1, totalTests: 2, weightedSum: 40, promptCoverage: { covered: 2 },
       executionBudget: { output: 2048, context: 8192 },
       catalogProgress: { covered: 2, graded: 1, budgetOnly: 1, total: 2, missing: 0, canComplete: false }, attempts: { attempts: 2, evaluated: 1 },
-      performance: { rows: 1 }, scorerVersions: { '2.21.0': 1 }
+      performance: { rows: 1 }, scorerVersions: { [SCORER_VERSION]: 1 }
     });
     expect(entry.rank).toBe(2);
     if (series) expect(groups.find(g => g.model === 'only-failures')).toMatchObject({
@@ -462,4 +463,38 @@ test('paired quality comparisons and uncertainty use the same failed attempts as
     budgetFailures: 1, totalTests: 32, weightedSum: 77.5,
     confidenceSampleSize: 32, pairedComparison: { prompts: 32, losses: 1, wins: 0, sameSeries: true }
   });
+});
+
+test('the current board replaces one old grade across every ranking query and leaves generation receipts alone', async () => {
+  const replay = require('../../src/services/benchmark/currentReplays');
+  const source = row({ _id: new mongoose.Types.ObjectId(), scorer_version: '2.23.0', quality_score: 1,
+    quality_cohort_fingerprint: 'old', execution_settings: { think_mode: 'off', think: false, num_ctx: 4096 } });
+  await BenchmarkResult.collection.insertMany([source, row({ ...source, _id: new mongoose.Types.ObjectId(), quality_score: 9 }),
+    row({ model: 'unversioned', scorer_version: null }), row({ model: 'native' })]);
+  const replacement = { quality_score: 7, scorer_version: SCORER_VERSION, quality_cohort_fingerprint: 'regraded' };
+  const spy = jest.spyOn(replay, 'currentReplays').mockResolvedValue([{ id: source._id, fields: replacement }]);
+  const options = { series: 'all', axis: 'quality', includeCloud: false };
+  const groups = board => board.series.flatMap(s => s.groups);
+  try {
+    const [current, ledger] = await Promise.all([
+      service.getGeneralistLeaderboard(options),
+      service.getGeneralistLeaderboard({ ...options, evidence: 'generations' })
+    ]);
+    expect(current.scorerVersion).toBe(SCORER_VERSION);
+    expect(groups(current).map(g => g.model).sort()).toEqual(['model-a', 'native']);
+    const entry = groups(current).find(g => g.model === source.model).headline;
+    expect(entry).toMatchObject({ totalTests: 1, qualityCohortFingerprint: 'regraded', reasoningMode: 'off',
+      catalogProgress: { graded: 1, covered: 1, canComplete: false }, attempts: { attempts: 1 },
+      scorerVersions: { [SCORER_VERSION]: 1 }, performance: { score: { mean: 7 }, rows: 1 },
+      rankingCells: [{ sum: 7, covered: 1 }] });
+    expect(groups(ledger).find(g => g.model === source.model).headline).toMatchObject({
+      qualityCohortFingerprint: 'old', totalTests: 2, performance: { score: { mean: 5 } }
+    });
+    expect(spy).toHaveBeenCalledTimes(1);
+    const selected = await service.getGeneralistLeaderboard({ axis: 'quality', reasoningMode: 'off' });
+    expect(selected.selectedQualityCohortFingerprint).not.toBe('old');
+    expect(await BenchmarkResult.findById(source._id).lean()).toMatchObject({ quality_score: 1, scorer_version: '2.23.0' });
+  } finally {
+    spy.mockRestore();
+  }
 });

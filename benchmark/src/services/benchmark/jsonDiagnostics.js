@@ -1,6 +1,6 @@
 'use strict';
 
-const BenchmarkResult = require('../../../models/BenchmarkResult');
+const ranking = require('./currentGrades');
 const { entryKey } = require('./leaderboardPerformance');
 const { diagnoseJson } = require('../scoring/jsonDiagnostics');
 
@@ -30,7 +30,8 @@ async function annotateJsonDiagnostics(rows, scope, scoreMatch) {
     // Restrict the projection to JSON prompts and stream it. Large non-JSON
     // responses, judge transcripts and hardware snapshots stay in MongoDB.
     const fields = 'model host quality_cohort_fingerprint prompt expected_answer response deterministic_scoring output_contract';
-    const cursor = BenchmarkResult.find(query).select(fields).lean().cursor();
+    const projection = Object.fromEntries(fields.split(' ').map(field => [field, 1]));
+    const cursor = ranking.aggregate([{ $match: query }, { $project: projection }]).cursor();
     for await (const result of cursor) {
         const row = entries.get(entryKey(result.model, result.host, result.quality_cohort_fingerprint));
         if (!row) continue;

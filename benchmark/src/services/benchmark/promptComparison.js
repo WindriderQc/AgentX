@@ -27,6 +27,7 @@
 const { generalPromptFilter } = require('../../../../shared/benchmarkQualification');
 const BenchmarkPrompt = require('../../../models/BenchmarkPrompt');
 const BenchmarkResult = require('../../../models/BenchmarkResult');
+const ranking = require('./currentGrades');
 const { GENERALIST_AGGREGATION_OPTIONS } = require('./generalistScoreConstants');
 const { entryGroupId } = require('./leaderboardPerformance');
 const { buildPromptFingerprint } = require('../../../../shared/benchmarkTargetContract');
@@ -67,7 +68,7 @@ async function loadCatalogPrompts() {
  */
 async function promptScopeFor(cohort) {
     if (!cohort) return { pinned: false, catalog: null, fingerprints: [] };
-    const pinned = Boolean(await BenchmarkResult.exists({
+    const pinned = ranking.replayCohorts().has(cohort) || Boolean(await BenchmarkResult.exists({
         ...generalPromptFilter('prompt_name'),
         quality_cohort_fingerprint: cohort,
         prompt_fingerprint: { $type: 'string' }
@@ -98,7 +99,7 @@ function stalePromptExpression(cohort, scope) {
 
 /** Each model/host has a set of covered prompts. Series mode partitions these maps by cohort. */
 async function promptSetsByEntry(match, { groupByCohort = false } = {}) {
-    const rows = await BenchmarkResult.aggregate([
+    const rows = await ranking.aggregate([
         { $match: match },
         { $group: { _id: entryGroupId(groupByCohort), prompts: { $addToSet: '$prompt_fingerprint' } } }
     ], GENERALIST_AGGREGATION_OPTIONS);

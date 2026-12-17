@@ -1,6 +1,6 @@
 'use strict';
 
-const BenchmarkResult = require('../../../models/BenchmarkResult');
+const ranking = require('./currentGrades');
 const { GENERALIST_AGGREGATION_OPTIONS } = require('./generalistScoreConstants');
 const { attemptScope, entryGroupId, entryKey } = require('./leaderboardPerformance');
 const { budgetFailureExpression } = require('./leaderboardBudget');
@@ -61,7 +61,7 @@ async function reasoningByEntry(base, stalePrompt) {
     // reasoning just because only its harder questions are now visible.
     const match = attemptScope(base);
     delete match.prompt_level;
-    const rows = await BenchmarkResult.aggregate([
+    const rows = await ranking.aggregate([
         { $match: match },
         { $group: {
             // Historical answers can share a cohort and host with a current

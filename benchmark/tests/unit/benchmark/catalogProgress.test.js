@@ -1,6 +1,7 @@
 'use strict';
 
 const mongoose = require('mongoose');
+const { SCORER_VERSION } = require('../../../src/services/scoring/scorerVersion');
 const { MongoMemoryServer } = require('mongodb-memory-server');
 const mongoOptions = require('../../../../shared/testing/mongoOptions');
 
@@ -41,7 +42,7 @@ function answer(i, overrides = {}) {
         model, host, timestamp: new Date(), batch_id: new mongoose.Types.ObjectId(),
         prompt: p.prompt, prompt_name: p.name, prompt_category: p.category, prompt_level: p.level,
         prompt_fingerprint: buildPromptFingerprint(p), success: true, quality_score: 8,
-        quality_cohort_fingerprint: cohort, scorer_version: '2.23.0', ...overrides
+        quality_cohort_fingerprint: cohort, scorer_version: SCORER_VERSION, ...overrides
     };
 }
 

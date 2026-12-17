@@ -588,6 +588,79 @@ class StepPlanTest(unittest.TestCase):
         self.assertNotIn(['docs/B.md'], [row['documents'] for row in planned])
         self.assertEqual(len(ledger['documents']['docs/B.md']['evidence']), 4)
 
+    def test_same_title_different_spec_changes_research_retry_correction_and_writer(self):
+        ledger = ledgers.new_ledger(snapshot())
+        ledgers.record_failure(ledger, ['docs/A.md'], 1, 'missing result')
+        def prompts(spec):
+            task = {'title': 'Inspect settings', 'spec': spec,
+                    'feedback': [{'by': 'operator', 'text': 'Keep it short.'}]}
+            return [
+                steps.group_prompt(ledger, ['docs/A.md'], '/out/step-02.json', task, 'note', (1, 2, False)),
+                steps.legacy_prompt(ledger, '/out/step-03.json', task, 'note'),
+                steps.writer_prompt(ledger, '/out/step-04.json', task)]
+        first, second = 'Explain just the retry limit.', 'Audit all documented routes.'
+        for left, right in zip(prompts(first), prompts(second)):
+            self.assertIn(first, left)
+            self.assertNotIn(second, left)
+            self.assertIn(second, right)
+            self.assertIn('Keep it short.', right)
+        retry = prompts(first)[0]
+        self.assertIn('Review ONLY lines 1-2', retry)
+        self.assertIn('missing result', retry)
+        self.assertNotIn('when every claim in lines', retry)
+
+    def test_direct_answers_survive_ranges_and_resume_and_use_validated_references(self):
+        ledger = ledgers.new_ledger(snapshot())
+        result = good_result()
+        result['findings'] = []
+        ref = result['documents'][0]['evidence'][0]
+        ref.update(answer=True, check='The retry limit is seven.')
+        for field, invalid in [('answer', 'true'), ('line', 400)]:
+            with self.assertRaises(ledgers.LedgerError):
+                ledgers.merge_step(ledger, ['docs/A.md'], {'documents': [
+                    {**result['documents'][0], 'evidence': [{**ref, field: invalid}]}]}, source, 1)
+            self.assertEqual(ledger['steps'], [])
+        ledgers.merge_step(ledger, ['docs/A.md'], result, source, 1, line_range=(1, 2, False))
+        report = ledgers.render(ledger, 'Limits')
+        self.assertIn('## Partial answer', report)
+        restored = ledgers.embedded(report)
+        ledgers.merge_step(restored, ['docs/A.md'], result, source, 2, line_range=(3, 3, True))
+        answer = ledgers.render(restored, 'Limits').split('## Summary')[0]
+        self.assertEqual(answer.count('The retry limit is seven.'), 1)
+        self.assertIn('`core/config.js:2`', answer)
+        self.assertFalse(ledgers.coverage(restored)['declaredComplete'])
+
+    def test_later_checks_cannot_silently_evict_a_cited_answer(self):
+        ledger = ledgers.new_ledger(snapshot())
+        result = good_result()
+        doc = result['documents'][0]
+        doc['evidence'][0].update(answer=True, check='The limit is seven.')
+        ledgers.merge_step(ledger, ['docs/A.md'], result, source, 1)
+        doc['evidence'] = [{'path': 'docs/A.md', 'line': 1, 'check': f'Check {n}'}
+                           for n in range(ledgers.MAX_DOC_EVIDENCE)]
+        ledgers.merge_step(ledger, ['docs/A.md'], result, source, 2)
+        self.assertEqual(len(ledger['documents']['docs/A.md']['evidence']), ledgers.MAX_DOC_EVIDENCE)
+        self.assertIn('The limit is seven.', ledgers.render(ledger, 'Limits').split('## Summary')[0])
+        before = json.dumps(ledger)
+        for ref in doc['evidence']:
+            ref['answer'] = True
+        with self.assertRaisesRegex(ledgers.LedgerError, 'evidence limit'):
+            ledgers.merge_step(ledger, ['docs/A.md'], result, source, 3)
+        self.assertEqual(json.dumps(ledger), before)
+
+    def test_reopened_document_keeps_evidence_without_advertising_the_old_answer(self):
+        ledger = ledgers.new_ledger(snapshot())
+        data = good_result()
+        data['documents'][0]['evidence'][0]['answer'] = True
+        ledgers.merge_step(ledger, ['docs/A.md'], data, source, 1)
+        self.assertIn('## Partial answer', ledgers.render(ledger, 'Limits'))
+        ledgers.merge_legacy_review(ledger, {'legacyEdits': [], 'recheckDocuments': ['docs/A.md']},
+                                    None, 'Verify the limit again.', source, 2, 'request')
+        self.assertNotIn('## Partial answer', ledgers.render(ledger, 'Limits'))
+        ledgers.merge_step(ledger, ['docs/A.md'], data, source, 3)
+        self.assertIn('## Partial answer', ledgers.render(ledger, 'Limits'))
+        self.assertEqual(len(ledger['documents']['docs/A.md']['evidence']), 1)
+
     def test_prompts_carry_only_the_group_and_the_verified_findings(self):
         ledger = ledgers.new_ledger(snapshot())
         ledgers.merge_step(ledger, ['docs/A.md'], good_result(), source, 1)

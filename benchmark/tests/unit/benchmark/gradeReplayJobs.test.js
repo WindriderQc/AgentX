@@ -1,0 +1,212 @@
+'use strict';
+
+const crypto = require('node:crypto');
+const Replay = require('../../../models/BenchmarkGradeReplay');
+const Result = require('../../../models/BenchmarkResult');
+const Prompt = require('../../../models/BenchmarkPrompt');
+const Batch = require('../../../models/BenchmarkBatch');
+const { getHeavyWork } = require('../../../src/clients/coreHeavyQueue');
+const { beginManagedWorkload } = require('../../../src/services/benchmark/workloadAdmissionLifecycle');
+const { replayGrade } = require('../../../src/services/benchmark/gradeReplay');
+const { listQualifications } = require('../../../src/services/benchmark/judgeQualification');
+const { SCORER_VERSION } = require('../../../src/services/scoring/scorerVersion');
+const { intentHash, validateRequest, judgeFor } = require('../../../src/services/benchmark/gradeReplayRequest');
+const { startReplay, execute, readReplay } = require('../../../src/services/benchmark/gradeReplayJobs');
+const { compare } = require('../../../src/services/benchmark/gradeReplayComparison');
+
+jest.mock('../../../src/clients/coreHeavyQueue', () => ({ getHeavyWork: jest.fn() }));
+jest.mock('../../../src/services/benchmark/gradeReplay', () => ({ replayGrade: jest.fn(), validateSource: jest.fn() }));
+jest.mock('../../../src/services/benchmark/workloadAdmissionLifecycle', () => ({ beginManagedWorkload: jest.fn() }));
+jest.mock('../../../src/services/benchmark/judgeQualification', () => ({
+    listQualifications: jest.fn(), getQualificationRecord: async () => ({ judge_host: 'host', judge_model: 'grader' }),
+    assessJudgeCategories: async () => ({ math: { status: 'validated', record_id: 'a'.repeat(24) } })
+}));
+jest.mock('../../../src/services/benchmark/judgeQualificationContract', () => ({
+    buildJudgeQualificationContract: c => c.contract, qualificationContractFingerprint: c => c?.key
+}));
+jest.mock('../../../src/services/benchmark/judgeReadiness', () => ({ resolveReadyJudgeTarget: async () => ({ ready: true }) }));
+jest.mock('../../../src/services/benchmark/judgeExecutionContract', () => ({ freezeJudgeConfig: async c => ({ ...c }) }));
+jest.mock('../../../src/services/benchmark/batchAdmissionScope', () => ({
+    resolveBatchAdmissionScope: async () => ({ hosts: ['host'], sharedHosts: ['host'], kind: 'benchmark' })
+}));
+
+const contract = { key: 'c'.repeat(64) };
+const item = { resultId: '1'.repeat(24), promptId: '2'.repeat(24), batchId: '3'.repeat(24),
+    promptFingerprint: 'd'.repeat(64), cohort: 'f'.repeat(64), model: 'contender', host: 'local', think: false,
+    responseSha256: crypto.createHash('sha256').update('text').digest('hex') };
+const request = { requestId: 'small-' + 'b'.repeat(32), dispatchId: crypto.randomUUID(), queueRequestId: crypto.randomUUID(),
+    qualificationId: 'a'.repeat(24), qualificationFingerprint: contract.key, scorerVersion: SCORER_VERSION, sources: [item] };
+const qual = { id: request.qualificationId, judge_model: 'grader', current: { status: 'qualified', decisive_record_id: request.qualificationId },
+    judge_config: { model: 'grader', host: 'host', contract }, reference_fingerprint: 'abc',
+    qualification_contract_fingerprint: contract.key, qualification_contract: contract, reference_source: 'authored_calibration_set',
+    qualified: true, failed: [], scorer_version: SCORER_VERSION };
+const registry = { records: [qual], reference_fingerprint: 'abc' };
+const original = { _id: item.resultId, prompt_category: 'math', scoring_type: 'math', scorer_version: 'older', quality_score: 3 };
+const queue = { id: request.queueRequestId, key: request.requestId, dispatchId: request.dispatchId,
+    state: 'dispatching', notBefore: new Date(0), startBefore: new Date(9e13), reservation: { start: new Date(0), end: new Date(9e13) },
+    hosts: ['host'], title: 'Replay ' + intentHash(request), executor: { mode: 'operator' }, kind: 'diagnostic' };
+let lifecycle, record;
+beforeEach(() => {
+    jest.clearAllMocks();
+    record = null;
+    lifecycle = { sharedHosts: ['host'], assertActive: jest.fn(), signal: new AbortController().signal,
+        complete: jest.fn(async () => ({ released: true })), retainForRecovery: jest.fn() };
+    getHeavyWork.mockResolvedValue(queue);
+    listQualifications.mockResolvedValue(registry);
+    beginManagedWorkload.mockResolvedValue(lifecycle);
+    replayGrade.mockResolvedValue({ quality_score: 9, scoring_method: 'reference', judge_prompt: 'private' });
+    for (const [model, value] of [[Result, original], [Prompt, { _id: item.promptId }], [Batch, { _id: item.batchId }]]) {
+        jest.spyOn(model, 'find').mockReturnValue({ lean: async () => [value] });
+    }
+    jest.spyOn(Result, 'updateOne').mockImplementation(() => { throw Error('source write'); });
+    jest.spyOn(Replay, 'createIndexes').mockResolvedValue([]);
+    jest.spyOn(Replay, 'findById').mockImplementation(() => ({ lean: async () => record }));
+    jest.spyOn(Replay, 'create').mockImplementation(async doc => (record = doc));
+    jest.spyOn(Replay, 'updateOne').mockImplementation(async (_, change) => {
+        record = { ...record, ...change.$set };
+        return { matchedCount: 1 };
+    });
+});
+afterEach(() => jest.restoreAllMocks());
+
+test('commits after native release, reads once by identity and keeps raw grades private', async () => {
+    expect((await startReplay(request)).state).toBe('running');
+    await new Promise(setImmediate);
+    expect(lifecycle.complete).toHaveBeenCalledTimes(1);
+    expect(lifecycle.complete.mock.invocationCallOrder[0]).toBeLessThan(Replay.updateOne.mock.invocationCallOrder[0]);
+    const result = await readReplay(request.requestId);
+    expect(result).toMatchObject({ state: 'completed', runtimeReleased: true, grades: [{ quality_score: 9 }] });
+    expect(JSON.stringify(result)).not.toContain('private');
+    expect(record.grades[0]).toMatchObject({ originalScore: 3, originalScorer: 'older' });
+    expect(await startReplay(request)).toEqual(result);
+    await expect(startReplay({ ...request, dispatchId: crypto.randomUUID() })).rejects.toMatchObject({ statusCode: 409 });
+    expect(replayGrade).toHaveBeenCalledTimes(1);
+    expect(Result.updateOne).not.toHaveBeenCalled();
+});
+
+test('mismatched selection, dispatch or closed time window cannot admit work', async () => {
+    for (const change of [{ title: 'other' }, { dispatchId: 'other' }, { hosts: ['other'] }, { startBefore: new Date(0) }]) {
+        getHeavyWork.mockResolvedValueOnce({ ...queue, ...change });
+        await expect(startReplay(request)).rejects.toMatchObject({ code: 'REPLAY_DISPATCH_MISMATCH' });
+    }
+    expect(beginManagedWorkload).not.toHaveBeenCalled();
+});
+
+test('the selection binds response, grading, mode and source, and never accepts extra input', () => {
+    expect(intentHash(request)).not.toBe(intentHash({ ...request, sources: [{ ...item, think: true }] }));
+    for (const body of [{ ...request, response: 'override' }, { ...request, sources: [item, item] },
+        { ...request, sources: [] }, { ...request, sources: [{ ...item, model: '' }] }]) {
+        expect(() => validateRequest(body)).toThrow();
+    }
+});
+
+test('only an independent, currently qualified record may grade the exact categories', async () => {
+    await expect(judgeFor({ ...request, sources: [{ ...item, model: 'grader:other' }] })).rejects.toThrow('INDEPENDENT');
+    await expect(judgeFor(request, ['absent'])).rejects.toThrow('CATEGORY');
+    listQualifications.mockResolvedValueOnce({ ...registry, records: [{ ...qual, failed: ['attention'] }] });
+    await expect(judgeFor(request)).rejects.toThrow('QUALIFIED');
+});
+
+test('a judge failure publishes no score and retains a released failure receipt', async () => {
+    replayGrade.mockRejectedValueOnce(Object.assign(new Error('failure'), { code: 'GRADE_REPLAY_SCORE' }));
+    await execute(request);
+    expect(record).toMatchObject({ state: 'failed', runtimeReleased: true });
+    expect(record.grades).toBeUndefined();
+});
+
+test('a refused non-shared grant never starts inference', async () => {
+    lifecycle.sharedHosts = [];
+    await execute(request);
+    expect(record).toMatchObject({ state: 'refused', runtimeReleased: true });
+    expect(replayGrade).not.toHaveBeenCalled();
+});
+
+test('ambiguous release hands authority back for recovery and exposes no grade', async () => {
+    lifecycle.complete.mockRejectedValueOnce(new Error('missing receipt'));
+    await execute(request);
+    expect(lifecycle.retainForRecovery).toHaveBeenCalledTimes(1);
+    expect(record).toMatchObject({ state: 'uncertain', runtimeReleased: false });
+    expect(record.grades).toBeUndefined();
+});
+
+test('no released comparison or anchor is fabricated when grades are unavailable', () => {
+    expect(compare({ replays: [{ state: 'running' }], prompts: [], originals: [], batches: [], anchors: [], qualification: qual }))
+        .toMatchObject({ anchor: null, rows: [] });
+});
+
+test('pairs only the exact current prompt and judge, once per series, without averaging generations', () => {
+    const { promptManifest } = require('../../../src/services/benchmark/batchResumeEvidence');
+    const { buildPromptFingerprint } = require('../../../../shared/benchmarkTargetContract');
+    const q = { _id: item.promptId, name: 'question', prompt: 'pick one', level: 1, category: 'math' };
+    const source = { ...item, promptFingerprint: buildPromptFingerprint(q) };
+    const origin = { ...original, host: item.host, model: item.model, prompt_id: item.promptId, batch_id: item.batchId,
+        prompt_name: q.name, success: true, response: 'text', prompt_fingerprint: source.promptFingerprint,
+        quality_cohort_fingerprint: item.cohort, execution_settings: { think: false } };
+    const anchor = { ...origin, model: 'foreign', host: 'remote', quality_score: 8, batch_id: 'remote-run',
+        quality_cohort_fingerprint: 'remote', execution_target: { mode: 'isolated_model' }, execution_receipt: { finalState: 'succeeded' },
+        judge_qualification_contract: contract, scorer_version: SCORER_VERSION, execution_settings: { think: true } };
+    const replay = { ...request, sources: [source], state: 'completed', runtimeReleased: true, qualificationContract: contract,
+        grades: [{ resultId: source.resultId, originalScore: original.quality_score, score: { quality_score: 7 } }] };
+    const batches = [origin, anchor].map(r => ({ _id: r.batch_id, quality_cohort_fingerprint: r.quality_cohort_fingerprint,
+        authority_state: 'authoritative', judge_status: 'completed', prompt_manifest: promptManifest([q]) }));
+    const input = { replays: [replay, replay], batches, originals: [origin], prompts: [q], anchors: [anchor], qualification: qual };
+    const report = compare(input);
+    expect(report.rows[0].items).toHaveLength(1);
+    expect(report.rows[0].items[0]).toMatchObject({ qualityScore: 7, anchorScore: 8, originalScore: 3 });
+    expect(compare({ ...input, originals: [{ ...origin, response: 'edited' }] }).rows).toEqual([]);
+    expect(compare({ ...input, prompts: [{ ...q, prompt: 'new' }] }).anchor).toBeNull();
+    expect(compare({ ...input, anchors: [{ ...anchor, judge_qualification_contract: null }] }).anchor).toBeNull();
+    expect(compare({ ...input, replays: [{ ...replay, runtimeReleased: false }] }).rows).toEqual([]);
+});
+
+test('an unusable verdict is isolated without dropping the other answers or inventing a zero', async () => {
+    const second = { ...item, resultId: '4'.repeat(24) };
+    const body = { ...request, sources: [item, second] };
+    getHeavyWork.mockResolvedValue({ ...queue, title: 'Replay ' + intentHash(body) });
+    Result.find.mockReturnValue({ lean: async () => [original, { ...original, _id: second.resultId }] });
+    replayGrade.mockRejectedValueOnce(Object.assign(new Error('attention'), { code: 'GRADE_REPLAY_SCORE', statusCode: 422 }));
+    await startReplay(body);
+    await new Promise(setImmediate);
+    const result = await readReplay(request.requestId);
+    expect(result.state).toBe('partial');
+    expect(result.runtimeReleased).toBe(true);
+    expect(result.grades[0]).toEqual({ resultId: item.resultId, promptId: item.promptId,
+        responseSha256: item.responseSha256, rejected: 'GRADE_REPLAY_SCORE' });
+    expect(result.grades[1].quality_score).toBe(9);
+    expect(Result.updateOne).not.toHaveBeenCalled();
+});
+
+test('only the latest usable released grade replaces each answer under an active qualification', async () => {
+    const { currentReplays } = require('../../../src/services/benchmark/currentReplays');
+    const { validateSource } = require('../../../src/services/benchmark/gradeReplay');
+    listQualifications.mockResolvedValue({ records: [{ ...qual, judge_host: 'host' }] });
+    const score = { scorer_version: SCORER_VERSION, scoring_method: 'decomposed', quality_score: 8,
+        attention_check: { passed: true }, judge_model: 'grader', judge_host: 'host', judge_qualification_contract: contract };
+    const grade = { ...item, originalScorer: original.scorer_version, originalScore: original.quality_score, score };
+    const job = { ...request, state: 'partial', runtimeReleased: true, qualificationContract: contract,
+        judgeModel: 'grader', judgeHost: 'host', grades: [grade] };
+    const jobs = [job, { ...job, grades: [{ ...grade, score: { ...score, quality_score: 4 } }] }];
+    jest.spyOn(Replay, 'find').mockImplementation(filter => {
+        expect(filter).toEqual({ state: { $in: ['completed', 'partial'] }, runtimeReleased: true, scorerVersion: SCORER_VERSION });
+        return { sort: (order) => {
+            expect(order.finishedAt).toBe(-1);
+            return { lean: async () => jobs };
+        } };
+    });
+    const current = await currentReplays();
+    expect(current).toHaveLength(1);
+    expect(current[0]).toMatchObject({ id: item.resultId, fields: { quality_score: 8,
+        scorer_version: SCORER_VERSION, judge_model: 'grader', deterministic_score: null, subjective_score: null } });
+    expect(current[0].fields.quality_cohort_fingerprint).not.toBe(item.cohort);
+    jobs.pop();
+    for (const change of [{ rejected: 'GRADE_REPLAY_SCORE' }, { originalScore: 0 },
+        { score: { ...score, attention_check: { passed: false } } }, { score: { ...score, judge_model: 'other' } }]) {
+        job.grades = [{ ...grade, ...change }];
+        expect(await currentReplays()).toEqual([]);
+    }
+    job.grades = [grade];
+    validateSource.mockImplementationOnce(() => { throw Object.assign(new Error('changed'), { code: 'GRADE_REPLAY_SOURCE' }); });
+    expect(await currentReplays()).toEqual([]);
+    listQualifications.mockResolvedValue({ records: [] });
+    expect(await currentReplays()).toEqual([]);
+});

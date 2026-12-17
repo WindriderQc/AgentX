@@ -212,3 +212,30 @@ retains the fence. No absence, timeout or process restart permits relaunch.
 This transport does not grant shell access, bypass campaign approval or turn a
 queued request into proof that work finished. Source tests validate contracts;
 installation and live runtime parity require separate acceptance receipts.
+
+### Team consultation engines
+
+The owner chooses a member through `consult_team`. Core selects the installed
+runtime for that member. A conversation style only changes presentation.
+Agent Ops → Team shows defaults for new personal and family conversations and
+the configured consultation bindings. These describe configuration. Check
+runtime health separately and verify the actual run receipt.
+
+By default the five existing roles retain OpenClaw. An operator can set
+`AGENTX_TEAM_HERMES_JSON` in the private Core environment to an object keyed
+by member. Each value has exactly three fields, `profile` (a short identifier),
+`url` (the dedicated Hermes API origin), and `token` (its private bearer).
+The profile labels a separately installed service. A request cannot select
+a URL, inject a profile, or change a running agent. Give each binding its own
+endpoint and credentials, separate from the personal conversation service.
+The optional `reviewer` role is for technical review of supplied material.
+Install it without tools or personal memory. It appears in owner discovery
+only when configured. Invalid configuration blocks new consultations.
+
+Every new request snapshots the runtime, profile and native session identity.
+Hermes gets an independent session for each UUID. Only an exact terminal
+receipt can produce an answer. After a disconnect Core observes the saved run
+without stopping or relaunching it. A lost acceptance without a saved run ID
+requires native investigation. Keep the original binding until pending runs
+settle. Removing a route leaves completed answers readable and never sends a
+pending Hermes request to OpenClaw.

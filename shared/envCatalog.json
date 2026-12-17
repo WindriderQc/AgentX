@@ -390,6 +390,16 @@
       "secret": false,
       "description": "One-line JSON ladder of {model, host} fallbacks per light task type; a daily_operator ladder serves only OpenClaw conversations on agentx-primary. Unset: no task degrades; an invalid value is rejected as a whole at startup."
     },
+    "AGENTX_TEAM_HERMES_JSON": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": null,
+      "category": "bridges",
+      "secret": true,
+      "description": "Optional private JSON object binding owner consultation roles to dedicated Hermes APIs. Each member maps to a profile, url and token. Unset keeps the existing OpenClaw roles. Invalid bindings block new consultations."
+    },
     "ALERT_RENOTIFY_MAX_MS": {
       "services": [
         "core"

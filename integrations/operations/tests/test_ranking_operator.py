@@ -64,6 +64,26 @@ def propose(_, rows=OLD, runs=(), judge=JUDGE, get=preview, target=TARGET):
 
 
 class PolicyTests(unittest.TestCase):
+    def test_regraded_answers_never_change_generation_progress(self):
+        def group(cohort, covered):
+            head = dict(reasoningMode=TARGET['mode'], catalogProgress=dict(covered=covered, canComplete=True))
+            return dict(qualityCohortFingerprint=cohort, groups=[
+                dict(model=TARGET['model'], host=TARGET['host'], headline=head)])
+
+        def get(path):
+            from urllib.parse import parse_qs, urlsplit
+            if parse_qs(urlsplit(path).query).get('evidence') == ['generations']:
+                return dict(series=[group('old', 16), group('new', 1)])
+            return dict(series=[group('regraded', 2), group('new', 1)])
+
+        for cloud in (False, True):
+            rows = plan.rows_for(plan.leaderboard(get, cloud), TARGET)
+            self.assertEqual(set(rows), {'old', 'new'})
+            line = propose(rows=rows, runs=[RUN], judge=GOOD)
+            self.assertEqual(line['status'], 'ready')
+            self.assertEqual(line['covered'], 1)
+            self.assertEqual(line['body']['completion']['cohort'], 'new')
+
     def test_attention_failure_can_only_seed_strict_checks(self):
         self.assertEqual(plan.choose_judge(CFG, registry(record())), JUDGE)
         row = propose()
@@ -157,7 +177,7 @@ class PolicyTests(unittest.TestCase):
         detail = plan.API + 'judge/qualifications/passed'
         replies = {plan.API+'prompts': prompts, plan.API+'scoring-profile': {}, plan.PINS: prefs,
                    plan.API+'judge/qualifications': registry(good), detail: dict(good, cases=cases),
-                   plan.API+'generalist-leaderboard?axis=quality&series=all&reasoningMode=all': dict(series=[])}
+                   plan.API+'generalist-leaderboard?axis=quality&series=all&reasoningMode=all&evidence=generations': dict(series=[])}
         get = Mock(side_effect=replies.__getitem__)
         def inspect():
             return [row['status'] for row in plan.inspect(cfg, get, [])]

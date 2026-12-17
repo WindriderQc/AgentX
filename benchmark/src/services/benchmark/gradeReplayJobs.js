@@ -1,0 +1,176 @@
+'use strict';
+
+const Replay = require('../../../models/BenchmarkGradeReplay');
+const Result = require('../../../models/BenchmarkResult');
+const Batch = require('../../../models/BenchmarkBatch');
+const Prompt = require('../../../models/BenchmarkPrompt');
+const logger = require('../../../config/logger');
+const { resolveBatchAdmissionScope } = require('./batchAdmissionScope');
+const { beginManagedWorkload } = require('./workloadAdmissionLifecycle');
+const { getQualificationRecord } = require('./judgeQualification');
+const { resolveReadyJudgeTarget } = require('./judgeReadiness');
+const { freezeJudgeConfig } = require('./judgeExecutionContract');
+const { buildJudgeQualificationContract, qualificationContractFingerprint } = require('./judgeQualificationContract');
+const { validateSource, replayGrade } = require('./gradeReplay');
+const { check, validateRequest, intentHash, verifyDispatch, judgeFor } = require('./gradeReplayRequest');
+
+const workload = id => 'grade-replay:' + id;
+const errorCode = err => /^[A-Z][A-Z0-9_]{1,95}$/.test(err?.code) ? err.code : 'REPLAY_FAILED';
+
+function receipt(doc) {
+    const { _id, queueRequestId, dispatchId, scorerVersion, qualificationId, qualificationFingerprint,
+        state, runtimeReleased, sources, grades, errorCode: code } = doc;
+    return {
+        requestId: _id, queueRequestId, dispatchId, scorerVersion, qualificationId, qualificationFingerprint,
+        state, runtimeReleased, workloadId: workload(_id), errorCode: code || null,
+        sourceIds: sources.map(s => s.resultId),
+        grades: ['completed', 'partial'].includes(state) ? grades.map(({ resultId, promptId, responseSha256, score, rejected }) =>
+            ({ resultId, promptId, responseSha256, ...(rejected ? { rejected } : {
+                quality_score: score.quality_score, scoring_method: score.scoring_method
+            }) })) : []
+    };
+}
+
+async function loadInputs({ sources, scorerVersion }) {
+    const read = async (model, key) => {
+        const rows = await model.find({ _id: { $in: sources.map(s => s[key]) } }).lean();
+        return new Map(rows.map(row => [String(row._id), row]));
+    };
+    const [rows, prompts, batches] = await Promise.all([
+        read(Result, 'resultId'), read(Prompt, 'promptId'), read(Batch, 'batchId')
+    ]);
+    return sources.map(source => {
+        const input = { source, scorerVersion, row: rows.get(source.resultId),
+            prompt: prompts.get(source.promptId), batch: batches.get(source.batchId) };
+        validateSource(input);
+        return input;
+    });
+}
+
+async function finish(request, fields) {
+    const update = { $set: { finishedAt: new Date(), ...fields } };
+    if (fields.state === 'refused') update.$unset = { reservations: 1 };
+    const result = await Replay.updateOne({ _id: request.requestId, state: 'running',
+        dispatchId: request.dispatchId, intentHash: intentHash(request) }, update);
+    check(result.matchedCount === 1, 'REPLAY_WRITE_UNCERTAIN', 503);
+}
+
+// Commit the grades together only after Core proves release. A crash cannot
+// turn "running" into an invitation to send the inference a second time.
+async function execute(request) {
+    const id = workload(request.requestId);
+    let lifecycle, release, failure, contract, started = false, admitting = false;
+    const grades = [];
+    try {
+        const inputs = await loadInputs(request);
+        const categories = [...new Set(inputs.flatMap(i => [i.row.prompt_category, i.row.scoring_type]).filter(Boolean))];
+        const config = await judgeFor(request, categories);
+        await verifyDispatch(request, config.host);
+        const readiness = await resolveReadyJudgeTarget({ host: config.host, model: config.model });
+        check(readiness.ready, 'REPLAY_JUDGE_UNAVAILABLE', 409);
+        const scope = await resolveBatchAdmissionScope([], config);
+        check(scope.hosts.length === 1 && scope.sharedHosts[0] === config.host, 'REPLAY_SHARED_HOST_REQUIRED', 409);
+        admitting = true;
+        lifecycle = await beginManagedWorkload(id, { ...scope, requestId: id });
+        check(lifecycle.sharedHosts.includes(config.host), 'REPLAY_SHARED_HOST_REQUIRED', 409);
+        const judgeConfig = await freezeJudgeConfig(config, { signal: lifecycle.signal });
+        contract = buildJudgeQualificationContract(judgeConfig);
+        check(qualificationContractFingerprint(contract) === request.qualificationFingerprint, 'REPLAY_CONTRACT_CHANGED', 409);
+        judgeConfig.cancelSignal = lifecycle.signal;
+        for (const input of inputs) {
+            lifecycle.assertActive();
+            started = true;
+            let score, rejected;
+            try {
+                score = await replayGrade({ ...input, judgeConfig });
+            } catch (err) {
+                // Only a settled, unusable verdict is local to one answer.
+                // Transport, source and authority failures still stop the batch.
+                if (err.code !== 'GRADE_REPLAY_SCORE' || err.statusCode !== 422
+                    || err.retainAdmission || lifecycle.signal.aborted) throw err;
+                rejected = err.code;
+            }
+            const { resultId, promptId, responseSha256 } = input.source;
+            grades.push({ resultId, promptId, responseSha256, originalScore: input.row.quality_score,
+                originalScorer: input.row.scorer_version, ...(rejected ? { rejected } : { score }) });
+        }
+        const fresh = await loadInputs(request);
+        check(fresh.every(({ row }, i) => row.quality_score === grades[i].originalScore
+            && row.scorer_version === grades[i].originalScorer), 'REPLAY_SOURCE_CHANGED', 409);
+        await judgeFor(request, categories);
+        lifecycle.assertActive();
+    } catch (err) {
+        failure = err;
+    }
+    if (admitting && !lifecycle && !failure?.admissionRefused) {
+        await finish(request, { state: 'uncertain', runtimeReleased: false, errorCode: errorCode(failure) });
+        return;
+    }
+    if (lifecycle) {
+        try {
+            if (failure?.retainAdmission || lifecycle.signal.aborted
+                || /TERMINALITY_UNKNOWN|INFERENCE_(RECOVERY_REQUIRED|ADMISSION_LOST)/.test(failure?.code || '')) {
+                throw failure || new Error('Lost authority');
+            }
+            release = await lifecycle.complete();
+            check(release?.released, 'REPLAY_RELEASE_UNCONFIRMED', 503);
+        } catch (err) {
+            await lifecycle.retainForRecovery(err);
+            await finish(request, { state: 'uncertain', runtimeReleased: false, errorCode: errorCode(err) });
+            return;
+        }
+    }
+    if (failure) {
+        const code = errorCode(failure);
+        logger.warn('Historical grade replay stopped', { requestId: request.requestId, code });
+        await finish(request, { state: started ? 'failed' : 'refused', runtimeReleased: true,
+            errorCode: code, ...(release && { release }) });
+        return;
+    }
+    const state = grades.some(g => g.rejected) ? 'partial' : 'completed';
+    await finish(request, { state, runtimeReleased: true, release, qualificationContract: contract, grades });
+}
+
+function duplicate(doc, request) {
+    check(doc.intentHash === intentHash(request) && doc.dispatchId === request.dispatchId
+        && doc.queueRequestId === request.queueRequestId, 'REPLAY_ID_CONFLICT', 409);
+    return receipt(doc);
+}
+
+async function startReplay(request) {
+    validateRequest(request);
+    const existing = await Replay.findById(request.requestId).lean();
+    if (existing) return duplicate(existing, request);
+    const record = await getQualificationRecord(request.qualificationId);
+    check(record?.judge_host && record.judge_model, 'REPLAY_UNKNOWN_JUDGE', 409);
+    await verifyDispatch(request, record.judge_host);
+
+    // Create the unique multikey reservation before any execution, even on
+    // installations where automatic index creation is disabled.
+    await Replay.createIndexes();
+    const { requestId, ...values } = request;
+    const doc = { ...values, _id: requestId, intentHash: intentHash(request),
+        judgeModel: record.judge_model, judgeHost: record.judge_host, state: 'running',
+        runtimeReleased: false, grades: [], reservations: request.sources.map(s =>
+            [s.resultId, request.scorerVersion, request.qualificationFingerprint].join('/')) };
+    try {
+        await Replay.create(doc);
+    } catch (err) {
+        if (err.code !== 11000) throw err;
+        const found = await Replay.findById(requestId).lean();
+        if (found) return duplicate(found, request);
+        const { reservations, ...refused } = doc;
+        return receipt(await Replay.create({ ...refused, state: 'refused', runtimeReleased: true,
+            errorCode: 'REPLAY_ALREADY_RESERVED', finishedAt: new Date() }));
+    }
+    execute(request).catch(err => logger.error('Grade replay requires reconciliation', { requestId, code: errorCode(err) }));
+    return receipt(doc);
+}
+
+async function readReplay(id) {
+    const doc = await Replay.findById(id).lean();
+    check(doc, 'REPLAY_NOT_FOUND', 404);
+    return receipt(doc);
+}
+
+module.exports = { startReplay, readReplay, loadInputs, execute, receipt };

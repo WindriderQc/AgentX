@@ -30,7 +30,10 @@ function nextMonth(value) {
 export function backlogQuery(start, end) {
   const after = Math.floor(start.getTime() / 1000) - 1;
   const before = Math.floor(end.getTime() / 1000);
-  return `${MAILBOX_BACKLOG_QUERY} after:${after} before:${before}`;
+  // Gmail can return an empty page for after:-1 or after:0 even with
+  // historical matches. The full-history fallback has no lower bound.
+  const lower = after > 0 ? ` after:${after}` : "";
+  return `${MAILBOX_BACKLOG_QUERY}${lower} before:${before}`;
 }
 
 async function readTriageState(config) {
@@ -92,8 +95,12 @@ async function selectBacklogMessage(config, mode, run) {
   };
   // A new mailbox scope starts before the old Inbox cursor. Recheck earlier
   // mail before reporting empty, including messages restored behind the cursor.
-  if (!(await search(start, lastMonth)).length) start = new Date(0);
-  if (!(await search(start, lastMonth)).length) {
+  let candidates = await search(start, lastMonth);
+  if (!candidates.length && start.getTime() > 0) {
+    start = new Date(0);
+    candidates = await search(start, lastMonth);
+  }
+  if (!candidates.length) {
     state.cursorMonth = monthKey(new Date());
     await writeTriageState(config, state);
     return { status: "empty", mode, cursorMonth: state.cursorMonth, message: null };

@@ -5,9 +5,36 @@
 // voice, personality). This joins the two so a member is read in one place,
 // and separates the members one can talk to from roles and tools.
 
-const GROUPS = Object.freeze(['team', 'dormant', 'tool', 'role']);
+const { conversationBackend, familyConversationBackend, configuredOpenClaw } = require('../../../surfaces/household/conversation-executor');
+const { protectedSourcesLocalOnly } = require('../../../src/services/conversations/protectedSources');
+const { modelChoices } = require('../../../src/services/conversations/opencodeModels');
+const { describeRoutes } = require('../../../src/services/agentConsultationRoutes');
 
+const GROUPS = Object.freeze(['team', 'dormant', 'tool', 'role']);
 const agentKey = (value) => String(value || '').trim().toLowerCase().replace(/[_\s]+/g, '-').replace(/[^a-z0-9-]/g, '');
+
+// Resolve a new Household session without a browser override. Never probe a
+// runtime, load a model or infer an engine from a persona or observed agent.
+function conversationDefault(env, family) {
+  const requested = protectedSourcesLocalOnly(env) ? null
+    : family ? familyConversationBackend(env) : env.HOUSEHOLD_PERSONAL_CONVERSATION_BACKEND;
+  try {
+    const runtime = conversationBackend(requested, env);
+    if (family && !['agentx', 'openclaw'].includes(runtime)) return { runtime: null, configured: false };
+    const configured = runtime === 'openclaw' ? configuredOpenClaw(env)
+      : runtime !== 'opencode' || modelChoices(env).length > 0;
+    return { runtime, configured };
+  } catch {
+    // Report a missing personal configuration without echoing invalid values.
+    const selected = requested || env.HOUSEHOLD_CONVERSATION_BACKEND;
+    return { runtime: !family && ['hermes', 'opencode'].includes(selected) ? selected : null, configured: false };
+  }
+}
+
+function teamRouting(env, conversationEnv = env) {
+  return { personal: conversationDefault(conversationEnv, false),
+    family: conversationDefault(conversationEnv, true), consultations: describeRoutes(env) };
+}
 
 // team: a runtime agent the runtime reports. dormant: declared to the runtime
 // but not reported by it. tool: a coding harness. role: a registry entry with
@@ -70,4 +97,4 @@ function teamView(projection, personas, { issue = null } = {}) {
   };
 }
 
-module.exports = { GROUPS, groupOf, presentation, teamView };
+module.exports = { GROUPS, groupOf, presentation, teamView, teamRouting };
