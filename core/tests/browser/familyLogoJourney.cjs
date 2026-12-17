@@ -22,16 +22,19 @@ const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 
 function fixture() {
   const png = new PNG({ width: 800, height: 600 });
+  const occupied = (x, y) => y >= 412 && y < 545 && (Math.abs(x - 224) < 62 || Math.abs(x - 576) < 62);
   for (let y = 0; y < png.height; y++) {
     const rgb = y < 180 ? [30,53,83] : y < 188 ? [25,78,185] : y < 270 ? [249,249,248]
       : y < 284 ? [251,191,15] : [210,230,251];
-    for (let x = 0; x < png.width; x++) png.data.set([...rgb,255], 4*(y*png.width+x));
+    for (let x = 0; x < png.width; x++) {
+      png.data.set(occupied(x, y) ? [201,38,55,255] : [...rgb,255], 4*(y*png.width+x));
+    }
   }
   return {
     sceneText: 'Dessine une patinoire', description: 'A colourful illustration of an indoor ice rink.',
     request: 'Dessine une patinoire Boréal vs Rive, avec Mont et Vague sur les bandes.',
     place: 'Ajoute les logos de Boréal et Rive sur la glace et Mont et Vague sur les bandes.',
-    scene: PNG.sync.write(png),
+    scene: PNG.sync.write(png), occupied,
     logos: ['Boréal','Rive','Mont','Vague'].map((name,i) => ({
       name, aliases: [], bytes: picture(140,140,[90+50*i,100,200-50*i],true)
     }))
@@ -141,11 +144,22 @@ async function verify(page, origin, world, input, out, label) {
   const base=PNG.sync.read(input.scene), png=PNG.sync.read(output);
   assert.equal(png.width,base.width); assert.equal(png.height,base.height);
   const zones=[0,0,0,0];
+  const spans = [new Map(), new Map()];
   for (let i=0;i<base.width*base.height;i++) {
-    if(base.data.readUInt32BE(i*4)!==png.data.readUInt32BE(i*4))
-      zones[(i%base.width>=base.width/2?1:0)+(i>=base.width*base.height/2?2:0)]++;
+    if(base.data.readUInt32BE(i*4)===png.data.readUInt32BE(i*4)) continue;
+    const x=i%base.width, y=Math.floor(i/base.width), side=x>=base.width/2?1:0;
+    zones[side+(y>=base.height/2?2:0)]++;
+    if (input.occupied && y>=base.height/2) {
+      assert(!input.occupied(x,y), 'An emblem covered a foreground object');
+      const rows=spans[side];
+      rows.set(y,(rows.get(y)||0)+1);
+    }
   }
   assert(zones.every(n=>n>50));
+  // The two round test stickers should be foreshortened in the actual PNG.
+  if (input.occupied) for (const rows of spans) {
+    assert(rows.size > 0 && rows.size < Math.max(...rows.values())*.8);
+  }
   await page.click('#fc-close');
   await page.click('.family-compose-open');
   await placed();

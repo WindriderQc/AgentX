@@ -49,9 +49,9 @@ function arena({ top = .28, bottom = .43, rail = crimson, slope = 0, obstruction
     return floor;
   } };
 }
-function rect({ x, y, size }, icon, base) {
+function rect({ x, y, size, ice }, icon, base) {
   const scale = Math.min(base.width / icon.width, base.height / icon.height) * size / 100;
-  const w = Math.round(icon.width * scale), h = Math.round(icon.height * scale);
+  const w = Math.round(icon.width * scale), h = Math.round(Math.round(icon.height * scale) * (ice?.compression ?? 1));
   const left = Math.round(x * base.width - w / 2 + 1e-8) / base.width;
   const top = Math.round(y * base.height - h / 2 + 1e-8) / base.height;
   return { left, top, right: left + w / base.width, bottom: top + h / base.height };
@@ -100,6 +100,58 @@ test('a sponsor avoids the player in front of a panel', () => {
   assert(first.left > .32 || first.right < .19);
 });
 
+function occupied(obstacle) {
+  const bg = arena();
+  return { ...bg, pixel: (x, y) => y > .45 && obstacle(x, y) ? crimson : bg.pixel(x, y) };
+}
+
+test('crests choose a common strip of clear ice above or below skaters, with sponsors still upright', () => {
+  const { arrange } = engine();
+  const icons = [wide, square, square, wide];
+  const byDepth = [];
+  for (const near of [false, true]) {
+    const occupiedRow = y => near ? y > .64 : y < .78;
+    const background = occupied((x, y) => occupiedRow(y) && (Math.abs(x - .28) < .095 || Math.abs(x - .72) < .095));
+    const result = arrange({ plan: rinkPlan, background, icons });
+    assert(result.detected && !result.checkIce);
+    const [home, first, second, away] = result.placements;
+    const bounds = check(result.placements, icons, background);
+    assert.equal(home.y, away.y);
+    for (const box of [bounds[0], bounds[3]]) {
+      assert(box.top > .45 && !occupiedRow(box.top) && !occupiedRow(box.bottom));
+    }
+    assert(!first.ice && !second.ice);
+    assert(home.ice.skew > 0 && away.ice.skew < 0);
+    assert(home.ice.taper > 0 && home.ice.taper <= .26);
+    assert(home.ice.compression < 1 && home.ice.compression === away.ice.compression);
+    byDepth.push(home.ice.compression);
+  }
+  assert(byDepth[1] < byDepth[0], 'farther marks should be more foreshortened');
+});
+
+test('staggered crests avoid skaters on opposite sides without crossing the centre line', () => {
+  const { arrange } = engine();
+  const background = occupied((x, y) => (x > .10 && x < .40 && y > .69) ||
+    (x > .60 && x < .90 && y < .76));
+  const icons = [square, square, square, square];
+  const result = arrange({ plan: rinkPlan, background, icons });
+  assert(result.detected && !result.checkIce);
+  const [home, , , away] = check(result.placements, icons, background);
+  assert(home.bottom < .69 && away.top > .76);
+  assert(home.right < .5 && away.left > .5);
+});
+
+test('a crowded half warns without losing the projection or filling the other half with a fallback', () => {
+  const { arrange } = engine();
+  const background = occupied((x, y) => x < .5 && Math.floor(y * 50) % 4 === 0);
+  const icons = [wide, square, square, wide];
+  const result = arrange({ plan: rinkPlan, background, icons });
+  assert(result.detected && result.checkIce);
+  const [home, , , away] = result.placements;
+  assert(home.ice && away.ice && home.size < away.size);
+  check(result.placements, icons, background);
+});
+
 test('a narrow grey join between white panels is outside the sponsor emblem when there is space', () => {
   const { arrange } = engine(), base = arena();
   const background = { ...base, pixel: (x, y) =>
@@ -132,6 +184,8 @@ test('a missing rail, non-ice floor or disabled canvas readback uses balanced, s
     const icons = [wide, square, square, wide];
     const result = arrange({ plan: rinkPlan, background, icons });
     assert.equal(result.detected, false);
+    assert.equal(result.checkIce, true);
+    assert(result.placements.every(slot => !slot.ice));
     assert.deepEqual(result, arrange({ plan: rinkPlan, background, icons }));
     const [home, first, second, away] = check(result.placements, icons, background);
     assert(first.bottom < home.top && second.bottom < away.top);
@@ -146,6 +200,7 @@ test('frame keeps the subject clear and the image bounded with one to eight logo
       const background = { width, height }, icons = Array.from({ length: n }, (_, i) => [square, wide, tall][i % 3]);
       const plan = { layout: 'frame', items: icons.map(() => ({ role: 'badge' })) };
       const { placements } = arrange({ plan, background, icons });
+      assert(placements.every(slot => !slot.ice));
       for (const box of check(placements, icons, background)) assert(box.bottom < .30 || box.top > .70);
     }
   }

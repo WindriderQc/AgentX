@@ -267,6 +267,93 @@ test('a drawing receives editable logos in requested order once and undo removes
   editor.close();
 });
 
+test('the PNG and preview project every team row once, leaving the sponsor flat', async () => {
+  for (const skew of [-.08, .08]) {
+    const { editor, get, state } = fixture();
+    const ice = { compression: .5, taper: .2, skew };
+    for (const entry of state.layout.placements) entry.ice = ice;
+    editor.open({ imageUrl, plan: plan() }); await tick();
+    const preview = get('canvas').paints.filter(p => p !== 'outline');
+    get('save').click(); await tick();
+    assert.deepEqual(state.export, preview);
+    assert.deepEqual(preview[0], [imageUrl, 0, 0]);
+    assert.deepEqual(preview.at(-1), [[api, sticker.id, 1, 'sticker', 'image'].join('/'), 563, 90, 75, 60]);
+    const rows = preview.slice(1, -1);
+    assert.equal(rows.length, 60);
+    let previousEnd = 0;
+    for (const [row, [url, sx, sy, sw, sh, x, y, w, h]] of rows.entries()) {
+      assert.equal(url, [api, other.id, 1, 'sticker', 'image'].join('/'));
+      assert.deepEqual([sx, sw, y, h], [0, 100, 270 + row, 1]);
+      assert(Math.abs(sy - previousEnd) < 1e-9 && sh > 0);
+      previousEnd = sy + sh;
+      const near = (row + .5) / rows.length;
+      assert(Math.abs(w - (120 + 30 * near)) < 1e-9);
+      assert(Math.abs(x + w / 2 - (200 + skew * 150 * (1 - near))) < 1e-9);
+      assert(x >= 125 && x + w <= 275);
+    }
+    assert(Math.abs(previousEnd - other.height) < 1e-9);
+    assert(rows[0][4] > rows.at(-1)[4], 'Far rows compress more of the original than near rows');
+    editor.close();
+  }
+});
+
+test('projected bounds govern hit testing, drag limits, scaling and undo', async () => {
+  const { editor, get, state } = fixture();
+  state.layout.placements[0].ice = { compression: .5, taper: .2, skew: .1 };
+  editor.open({ imageUrl, plan: plan() }); await tick();
+  const canvas = get('canvas');
+  const rows = () => canvas.paints.filter(p => p.length === 9);
+  const initial = rows();
+  const pointer = { isPrimary: true, button: 0, pointerId: 1, clientX: 100 };
+  canvas.trigger('pointerdown', { ...pointer, clientY: 128 });
+  assert.equal(get('layers').value, '1', 'Empty area above compressed logo must not select it');
+  canvas.trigger('pointercancel');
+  canvas.trigger('pointerdown', { ...pointer, clientY: 150 });
+  assert.equal(get('layers').value, '0');
+  canvas.trigger('pointerup', { ...pointer, clientX: 0, clientY: 0 });
+  const moved = rows();
+  assert.equal(moved[0][6], 0);
+  assert.equal(moved.at(-1)[6], 59);
+  assert(moved.every(p => Math.abs(p[5] + p[7] - 150) < 1e-9));
+  get('size').value = '40';
+  get('size').trigger('input'); get('size').trigger('change');
+  assert.equal(rows().length, 120);
+  get('undo').click(); await tick();
+  assert.deepEqual(rows(), moved);
+  get('undo').click(); await tick();
+  assert.deepEqual(rows(), initial);
+  editor.close();
+});
+
+test('ice warnings use the selected language and ordinary frames ignore perspective', async () => {
+  const { editor, get, state } = fixture();
+  state.layout.checkIce = true;
+  for (const language of ['fr', 'en']) {
+    editor.open({ imageUrl, language, plan: plan() }); await tick();
+    assert.equal(get('status').dataset.tone, 'warning');
+    assert.match(get('status').textContent, language === 'fr' ? /glace/ : /ice/);
+    assert.equal(get('save').disabled, false);
+    editor.close();
+  }
+  state.layout.placements[0].ice = { compression: .5, taper: .2, skew: 0 };
+  editor.open({ imageUrl, plan: plan('frame') }); await tick();
+  assert.equal(get('status').dataset.tone, 'success');
+  assert.deepEqual(get('canvas').paints[1].slice(1), [125, 240, 150, 120]);
+  editor.close();
+});
+
+test('invalid projection data cannot expand the canvas or render partial layers', async () => {
+  for (const invalid of [{ compression: Infinity }, { taper: 1 }, { skew: -.11 }, { taper: NaN }]) {
+    const { editor, get, state } = fixture();
+    state.layout.placements[0].ice = { compression: .5, taper: .2, skew: 0, ...invalid };
+    editor.open({ imageUrl, plan: plan() }); await tick();
+    assert.equal(get('save').disabled, true);
+    assert.equal(get('canvas').hidden, true);
+    assert.equal(get('layers').children.length, 0);
+    editor.close();
+  }
+});
+
 test('a fallback marks approximate board positions, not ordinary framing', async () => {
   const { editor, get, state } = fixture();
   state.layout.detected = false;

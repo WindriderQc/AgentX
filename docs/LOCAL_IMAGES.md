@@ -389,9 +389,17 @@ the admitted drawing. The plan is absent from saved drawing history.
 
 When the drawing is ready, **My collage** places up to two team logos on
 the ice and four sponsor logos on the boards. The browser looks for clear
-panels above a yellow kickplate. If these are hard to locate, the editor
-flags the approximate placement for adjustment. Other scenes support up
-to eight logos around the edges. Drag a logo to reposition it. **Undo**
+panels above a yellow kickplate. On a detected rink it checks a small
+preview of the ice for open areas on each side. Dark or colourful objects
+and strong edges block placement. The crests can shrink or sit at different
+depths to avoid skaters. Their far edges narrow towards centre ice in both
+the preview and the exported PNG. Sponsors remain upright.
+
+The check uses colours and contrast, so a pale jersey can blend into the
+ice. The editor flags uncertain positions if it cannot locate the boards
+or find enough clear ice. Check the preview before downloading. Other
+scenes support up to eight logos around the edges. Drag a logo to
+reposition it. Moving or resizing a crest keeps its original angle. **Undo**
 removes the initial group in one step. Download the PNG before closing.
 **Open with logos** on the live card reapplies the initial layout if the
 copies are still available. A new turn can prevent automatic opening.
