@@ -58,7 +58,7 @@ async function householdReply(intent, { language, signal, turnId, frameAllowed =
   signal.throwIfAborted();
   if (!selected) return { text: en ? 'I couldn’t find a matching photo in the Family library.'
     : 'Je n’ai pas trouvé de photo correspondante dans nos photos.', display: [] };
-  const src = issueFrameImage(selected.id);
+  const src = issueFrameImage(selected.id, selected.grantKey);
   if (!src) return { text: unavailable, display: [] };
   const block = { id: 'family-picture', key: 'family-picture:' + turnId, kind: 'image', source: 'photos',
     title: en ? 'Photo from the Family library' : 'Photo de notre bibliothèque', body: en ? 'Family photo' : 'Photo de famille',
@@ -166,7 +166,7 @@ async function replyForTurn(device, packId, session, request) {
   }
   if (choice?.source === 'ask') return { text: en ? 'In our photos or on the Web?' : 'Dans nos photos ou sur le Web?', display: [] };
   return reply({ ...request, choice, frameAllowed: familyFrameTurn(device, packId, session.scopeId),
-    issueFrameImage: id => familyFrameReceipts.issue(device, session.sessionId, id) });
+    issueFrameImage: (id, grantKey) => familyFrameReceipts.issue(device, session.sessionId, id, grantKey) });
 }
 
 module.exports = { genericPicture, householdPicture, requestsFamilyPhotos, reply, replyForTurn, animalSearchQuery };

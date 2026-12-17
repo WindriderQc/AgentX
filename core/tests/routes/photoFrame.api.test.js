@@ -192,7 +192,7 @@ test.each([
     return { assets: { items: [row] } };
   });
   const frame = createPhotoFrameService({ client: { settings: () => ({ enabled: true }), json }, config: () => ({ ...config, conversationLookupEnabled: true }) });
-  expect(await frame.lookup('triangle')).toEqual({ id: ID });
+  expect(await frame.lookup('triangle')).toEqual({ id: ID, grantKey: expect.stringMatching(/^[a-f0-9]{64}$/) });
   current.originalFileName = 'other.png';
   expect(await frame.lookup('triangle')).toBeNull();
 });

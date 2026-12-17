@@ -69,7 +69,7 @@ function createPhotoRoutes({ service = createPhotoService(), frame = createPhoto
         || session.packId !== 'kidx_nestor' || session.scopeId !== 'family') {
         return sendError(res, Object.assign(new Error('No such approved photo'), { status: 404, code: 'PHOTOS_NOT_FOUND' }));
       }
-      return sendPreview(res, await frame.conversationImage(receipt.assetId));
+      return sendPreview(res, await frame.conversationImage(receipt.assetId, receipt.grantKey));
     } catch (error) { return sendError(res, error); }
   });
   router.get('/frame/:id/image', async (req, res) => {

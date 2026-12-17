@@ -71,11 +71,13 @@ test('a receipt expires and cannot be claimed by an unverified or unlocked devic
   let now = 0;
   const receipts = createFamilyFrameReceipts({ now: () => now });
   const pin = { tokenHash: 'fixture-device' };
-  const receipt = receipts.issue(pin, 'session', 'asset').split('/').at(-2);
+  const grantKey = 'b'.repeat(64);
+  assert.equal(receipts.issue(pin, 'session', 'asset'), null);
+  const receipt = receipts.issue(pin, 'session', 'asset', grantKey).split('/').at(-2);
   for (const device of [null, { ...pin, unverified: true }, { ...pin, unlockedUntil: new Date() }]) {
     assert.equal(receipts.claim(device, receipt), null);
   }
-  assert.deepEqual(receipts.claim(pin, receipt), { sessionId: 'session', assetId: 'asset' });
+  assert.deepEqual(receipts.claim(pin, receipt), { sessionId: 'session', assetId: 'asset', grantKey });
   now += 120000;
   assert.equal(receipts.claim(pin, receipt), null);
 });
