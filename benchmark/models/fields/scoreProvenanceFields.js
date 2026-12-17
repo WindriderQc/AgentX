@@ -69,8 +69,10 @@ const scoreProvenanceFields = {
         default: null,
         index: true
     },
-    // What this result held under earlier scorer versions, before its grade
-    // was carried over to the current one (measurementCoverage/gradeCarryOverPass.js).
+    // An explicit numeric correction revises the grade within its original
+    // series. It cannot qualify the judge or change the generation contract.
+    numeric_scorer_version: String,
+    // Earlier grades from a version carry-over or a saved-answer correction.
     scorer_history: {
         type: [{
             _id: false,
@@ -79,7 +81,13 @@ const scoreProvenanceFields = {
             composite_score: Number,
             quality_cohort_fingerprint: String,
             rules: [String],
-            carried_at: Date
+            carried_at: Date,
+            target_scorer_version: String,
+            target_quality_score: Number,
+            target_composite_score: Number,
+            replay_digest: String,
+            // Only fields replaced by the correction. No generation text.
+            previous: { type: Object, default: undefined }
         }],
         default: undefined
     },

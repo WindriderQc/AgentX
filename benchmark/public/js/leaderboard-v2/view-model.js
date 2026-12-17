@@ -121,6 +121,7 @@ export function toGeneralistBoardEntry(entry, scoreAxis = 'composite') {
         judgeModels:     entry.judgeModels || [],
         judgeModel:      perf?.judgeModel || entry.judgeModels?.[0] || null,
         scorerVersions:  Object.keys(entry.scorerVersions || {}).length ? entry.scorerVersions : (perf?.scorerVersions || {}),
+        numericScoreRevisions: entry.numericScoreRevisions || null,
         earliestTimestamp: perf?.earliestTimestamp || entry.earliestTimestamp || null,
         latestTimestamp: entry.latestTimestamp || perf?.latestTimestamp || null,
         difficultyPenalty: entry.difficultyPenalty ?? 0,
