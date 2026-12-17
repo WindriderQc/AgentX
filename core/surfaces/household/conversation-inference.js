@@ -68,6 +68,66 @@ function relayOptions(request, env, body, taskRequiresPrimary, usePrincipal = fa
   };
 }
 
+const proseKey = text => text.trim().toLowerCase().replace(/’/g, "'").replace(/[ \t]+/g, ' ').replace(/ ([.!])$/, '$1');
+
+function repeatedToolSentence(before, after) {
+  if (before === after) return true;
+  // A refusal may move the same place from the unavailable request to
+  // the proposed alternative. Require an otherwise identical sentence,
+  // including both verbs and all qualifications. Never compare by similarity.
+  if (!before.startsWith('je ne peux pas ') || before.split(' ').length < 18) return false;
+  const clauses = text => text.replace(/ de vraies? /, ' de ').split(', mais je peux ');
+  const a = clauses(before), b = clauses(after);
+  if (a.length !== 2 || b.length !== 2) return false;
+  for (const [place, noun] of a[0].matchAll(/ (?:à la |à l'|au )([\p{L}-]+)(?= |$)/gu)) {
+    if (a[0].replace(place, '') !== b[0]) continue;
+    for (const article of [" d'une ", " d'un "]) {
+      const moved = article + noun;
+      if (b[1].includes(moved) && b[1].replace(moved, '') === a[1]) return true;
+    }
+  }
+  return false;
+}
+
+// The pre-tool pass streams normally. Only a bounded, matching first
+// sentence of the next pass can be an echo. Leave short emphasis, numbers,
+// markup, multi-sentence answers and the original tool messages untouched.
+function familyToolContinuation(first, sent, emit) {
+  if (first.length > 320 || !/^[\p{L}\p{M}, '’\-]+[.!]$/u.test(first.trim())) return null;
+  const before = proseKey(first), words = before.split(' ');
+  if (words.length < 5) return null;
+  const prefix = words.slice(0, 4).join(' ');
+  const separator = /\s$/.test(first) ? '' : ' ';
+  // The speech parser needs a delimiter to release its final token now.
+  if (sent && separator) emit(separator);
+  let held = '';
+  const publish = text => {
+    if (!sent) emit(first + separator);
+    if (text) emit(text);
+  };
+  return {
+    push(delta) {
+      if (held === null) return emit(delta);
+      held += delta;
+      const key = proseKey(held);
+      if (held.length <= 320 && /^[\p{L}\p{M}, '\-]*[.!]?$/u.test(key)
+          && (prefix.startsWith(key) || key.startsWith(prefix))) return;
+      publish(held);
+      held = null;
+    },
+    finish(text, streaming) {
+      if (held !== null) {
+        if (text.length <= 320 && repeatedToolSentence(before, proseKey(text))) {
+          if (!sent && streaming) emit(text);
+          return sent ? first : text;
+        }
+        if (sent || streaming) publish(text);
+      }
+      return text ? first + separator + text : first;
+    }
+  };
+}
+
 async function runLocalConversation({ request, prepared, inference, consumerContract, env }) {
   const { backend, session, pack, signal, onDelta, agentxInstructions } = request;
   // A spoken turn takes the instance's voice lane, in any pack. LLMx scene
@@ -125,7 +185,7 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
   const fragment = () => ({ ...relaySource, completed: false,
     fragment: { observation: 'reply_parser_input', modelChars: emittedModelChars, playback: 'unverified' } });
   let emittedText = false, continuityConsidered = false;
-  let drawingSpeech;
+  let drawingSpeech, continuation;
   const emit = delta => {
     if (delta) emittedText = true;
     onDelta?.(delta);
@@ -236,7 +296,7 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
     let frames = { text: '', toolCalls: [] };
     if (result.stream && result.conversationNotice) { streamed += result.conversationNotice + '\n\n'; onDelta?.(result.conversationNotice + '\n\n'); }
     try {
-      if (result.stream) frames = await readReplyFrames(result.stream, finishSoundAnswer ? () => {} : drawingSpeech?.push || emit, signal);
+      if (result.stream) frames = await readReplyFrames(result.stream, finishSoundAnswer ? () => {} : continuation?.push || drawingSpeech?.push || emit, signal);
     } finally {
       if (result.stream) {
         if (!result.completion?.then) throw new Error('Core does not expose verified stream completion. Update the paired Product release.');
@@ -257,10 +317,16 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
         : text.startsWith(streamed) ? text.slice(streamed.length) : '\n\n' + text;
       streamed += extra;
       if (emittedText && extra) emit(extra);
+    } else if (continuation) {
+      if (!signal?.aborted) streamed = continuation.finish(text, Boolean(result.stream));
     } else streamed += drawingSpeech && !signal?.aborted ? drawingSpeech.finish(text, offerTools ? toolCalls : []) : text;
     if (!toolsOffered || !toolset || !toolCalls.length || signal?.aborted || rounds >= toolset.maxRounds) break;
     rounds += 1;
     const calls = toolCalls.slice(0, toolset.maxCallsPerRound);
+    continuation = backend === 'agentx' && isFamily(session) && request.channel === 'voice'
+      && !relaySource && !thinker && !session.llmx && !finishSoundAnswer
+      && calls.every(call => !['get_sound', 'artx_present'].includes(call.function?.name))
+      ? familyToolContinuation(streamed, emittedText, emit) : null;
     conversation = [...conversation, { role: 'assistant', content: text, tool_calls: calls }];
     for (const call of calls) {
       try { if (relayContinuation) await relayContinuation.assertOccupied(); }
