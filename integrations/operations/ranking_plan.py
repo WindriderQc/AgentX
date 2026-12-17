@@ -10,6 +10,7 @@ from urllib.parse import quote, urlencode
 
 API = '/benchmark/api/benchmark/'
 PINS = '/api/nerve-center/host-preferences'
+REPLAY = 'grade-replay'
 SETTINGS = ('host', 'model', 'num_ctx', 'num_predict', 'timeout', 'temperature',
             'seed', 'max_retries', 'think')
 
@@ -384,9 +385,81 @@ def propose(config, target, judge, catalog, rows, history, get):
     return dict(info, status='ready', body=body, judge=judge, count=limit, strict=strict, hosts=hosts)
 
 
+def valid_replay_sources(sources, prompts):
+    # One score per source and per question within an original series. The
+    # service also checks all immutable bindings against the saved answer.
+    ids = ('resultId', 'batchId', 'promptId')
+    hashes = ('promptFingerprint', 'cohort', 'responseSha256')
+    fields = set(ids + hashes + ('model', 'host', 'think'))
+    return (isinstance(sources, list) and bool(sources)
+            and all(isinstance(s, dict) and set(s) == fields and type(s['think']) is bool
+                    and all(isinstance(s[k], str) and 0 < len(s[k]) <= 512 for k in fields - {'think'})
+                    and s['promptId'] in prompts and all(re.fullmatch('[a-f0-9]{24}', s[k]) for k in ids)
+                    and all(re.fullmatch('[a-f0-9]{64}', s[k]) for k in hashes) for s in sources)
+            and len({s['resultId'] for s in sources}) == len(sources)
+            and len({(s['cohort'], s['model'], s['host'], s['think'], s['promptId']) for s in sources}) == len(sources))
+
+
+def replay_proposal(config, judge, catalog, history):
+    """Select saved answers, independently of generation hosts or any new tests."""
+    policy = config['replay']
+    sources = policy.get('sources') if isinstance(policy, dict) else None
+    prompts = {p['_id']: p for p in catalog['prompts']}
+    if not (valid_replay_sources(sources, prompts)
+            and re.fullmatch('[a-f0-9]{24}', str(policy.get('qualificationId')))
+            and re.fullmatch('[a-f0-9]{64}', str(policy.get('qualificationFingerprint')))
+            and re.fullmatch('[0-9]+[.][0-9]+[.][0-9]+', str(policy.get('scorerVersion')))):
+        return dict(id=REPLAY, status='invalid replay sources')
+    runs = [r for r in history if r['target'] == REPLAY]
+    approved = fingerprint(policy)
+    done = [key for run in runs if not run['hold'] for key in run['sourceIds']]
+    seen = set(done)
+    rejected = {key for run in runs for key in run.get('rejectedIds', [])}
+    if not rejected.issubset(seen):
+        return dict(id=REPLAY, status='invalid replay receipt')
+    info = dict(id=REPLAY, total=len(sources), covered=len(seen - rejected), mode='replay')
+    if rejected:
+        info['rejected'] = len(rejected)
+    if any(r['hold'] for r in runs):
+        return dict(info, status='review replay receipt')
+    if (any(run['replayFingerprint'] != approved for run in runs) or len(done) != len(seen)
+            or not seen.issubset(source['resultId'] for source in sources)):
+        return dict(info, status='replay plan changed')
+    if len(sources) == len(seen):
+        return dict(info, status='review rejected grades' if rejected else 'complete')
+    # A repeated run of wholly unusable verdicts calls for checking
+    # the grading system before spending more of the shared budget.
+    if len(runs) >= 3 and all(len(r.get('rejectedIds', [])) == r['count'] for r in runs[-3:]):
+        return dict(info, status='review repeated grading failures')
+    if not (judge and judge['qualified'] and judge['record'] == policy.get('qualificationId')
+            and judge['key'] == config['judge'].get('qualificationContract') == policy.get('qualificationFingerprint')
+            and config['scorer'] == policy.get('scorerVersion')):
+        return dict(info, status='replay judge unqualified')
+    grader = model_family(judge['settings']['model'])
+    if not grader or any(model_family(s['model']) in (None, grader) for s in sources):
+        return dict(info, status='replay judge not independent')
+    selected_prompts = (prompts[pid] for pid in {s['promptId'] for s in sources})
+    categories = {cat for p in selected_prompts if not strict_question(p)
+                  for cat in (p['category'], p.get('scoring_type') or p['category'])}
+    if not categories.issubset(judge.get('categories', [])):
+        return dict(info, status='replay judge category unvalidated')
+
+    # Start with questions released by the subscription campaign in the
+    # original order. Each question spans the reviewed series in plan order.
+    common = [pid for r in history if r.get('subscriptionFingerprint') and not r['hold'] for pid in r['prompts']]
+    order = list(dict.fromkeys(common + [s['promptId'] for s in sources]))
+    rank = {pid: i for i, pid in enumerate(order)}
+    remaining = sorted((s for s in sources if s['resultId'] not in seen), key=lambda s: rank[s['promptId']])
+    selected = remaining[:1 if judge['settings']['think'] else batch_size(runs)]
+    body = dict(scorerVersion=config['scorer'], qualificationId=judge['record'],
+                qualificationFingerprint=judge['key'], sources=selected)
+    return dict(info, status='ready', replayFingerprint=approved, count=len(selected), body=body, strict=False,
+                hosts=[judge['settings']['host']], judge=judge)
+
+
 def ordered_targets(targets, history):
     """Keep pinned local priority, alternating the remaining work by lane."""
-    last = history[-1]['target'] if history else None
+    last = next((r['target'] for r in reversed(history) if r['target'] != REPLAY), None)
     after_subscription = any('subscription' in t and t['id'] == last for t in targets)
     def order(t):
         if 'subscription' in t:
@@ -425,4 +498,9 @@ def inspect(config, get, history):
             if exc.code not in (404, 409, 422):
                 raise
             lines.append(dict(id=t['id'], status='profile or ranking unavailable'))
+    if 'replay' in config:
+        # A replay consumes one turn on the same timer. If one lane is
+        # parked, use the other without losing local/subscription rotation.
+        replay = replay_proposal(config, judge, catalog, history)
+        lines.insert(len(lines) if history and history[-1]['target'] == REPLAY else 0, replay)
     return lines

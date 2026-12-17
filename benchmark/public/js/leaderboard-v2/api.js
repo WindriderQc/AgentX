@@ -29,6 +29,9 @@ export const fetchGeneralistLeaderboard = (axis = 'composite', hostScope = 'curr
     return apiFetch(`${BASE}/generalist-leaderboard${qs ? `?${qs}` : ''}`);
 };
 
+export const fetchGradeReplays = () =>
+    apiFetch(`${BASE}/grade-replays/comparison`, { cache: 'no-store' });
+
 export const fetchGroundTruthGaps = () =>
     apiFetch(`${BASE}/judge/ground-truth/gaps`);
 

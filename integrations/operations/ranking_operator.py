@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
-from ranking_plan import API, PINS, active_seconds, inspect, leaderboard, pins_of, require, rows_for
+from ranking_plan import API, PINS, REPLAY, active_seconds, inspect, leaderboard, pins_of, require, rows_for
 from ranking_queue import Queue
 
 
@@ -160,6 +160,7 @@ class Operator:
         self.minutes = 12
         require(re.fullmatch('[a-z0-9-]{1,48}', self.config['key']), 'invalid campaign key')
         require(len({t['id'] for t in self.config['targets']}) == len(self.config['targets']), 'duplicate id')
+        require(all(t['id'] != REPLAY for t in self.config['targets']), 'reserved target id')
         for mode, cfg in self.config['execution'].items():
             require(mode in ('on', 'off') and cfg['think'] is (mode == 'on')
                     and cfg['repeats'] == 1 and cfg['early_stop_enabled'] is False, 'generation contract')
@@ -305,6 +306,53 @@ class Operator:
         self.receipt(job, status, after, batch=batch_id, nativeState=batch['status'], stop=batch.get('stop_request'),
                      acquired=acquired, shared=sharing, release=releases, progress=progress, violation=violation)
 
+    def collect_replay(self, job, line, result=None):
+        # The durable sent fence precedes the sole POST. Every subsequent
+        # observation uses the original key, even after a lost response.
+        if result is None:
+            result = self.api(API + 'grade-replays/' + self.tag)
+        body = line['body']
+        sources = body['sources']
+        ids = [s['resultId'] for s in sources]
+        require(result['requestId'] == self.tag and result['queueRequestId'] == job['id']
+                and result['dispatchId'] == job['dispatchId']
+                and result['workloadId'] == 'grade-replay:' + self.tag
+                and result['sourceIds'] == ids and len(ids) == line['count']
+                and all(result[k] == body[k] for k in ('scorerVersion', 'qualificationId', 'qualificationFingerprint')),
+                'replay identity mismatch')
+        state = result['state']
+        require(state in ('running', 'completed', 'partial', 'failed', 'refused'), 'uncertain replay, reconcile ' + self.tag)
+        if state == 'running' or result.get('runtimeReleased') is not True:
+            self.report('observing', job=job['id'], replay=self.tag, target=REPLAY,
+                        before=line['covered'], count=line['count'])
+            return
+        after = snapshot(self.config, self.api, line['hosts'])
+        if not after['clear']:
+            self.report('waiting for release', job=job['id'], replay=self.tag)
+            return
+
+        grades = result.get('grades') or []
+        methods = ('deterministic', 'quick', 'reference', 'decomposed', 'llm_judge')
+        def rejected(g):
+            return (isinstance(g, dict) and g.get('rejected') == 'GRADE_REPLAY_SCORE'
+                    and 'quality_score' not in g and 'scoring_method' not in g)
+        skips = [g.get('resultId') for g in grades if rejected(g)] if isinstance(grades, list) else []
+        verified = (state == ('partial' if skips else 'completed')
+                    and not result.get('errorCode') and isinstance(grades, list)
+                    and len(grades) == len(ids) and all(
+                        isinstance(g, dict) and all(g.get(k) == s[k] for k in ('resultId', 'promptId', 'responseSha256'))
+                        and (rejected(g) or ('rejected' not in g and type(g.get('quality_score')) in (int, float)
+                                            and 0 <= g['quality_score'] <= 10 and g.get('scoring_method') in methods))
+                        for s, g in zip(sources, grades)))
+        covered = line['covered'] + (len(ids) - len(skips) if verified else 0)
+        progress = dict(target=REPLAY, count=len(ids), covered=covered, total=line['total'],
+                        judgeKey=body['qualificationFingerprint'], sourceIds=ids, hold=not verified,
+                        rejectedIds=skips if verified else [],
+                        replayFingerprint=line['replayFingerprint'], prompts=[s['promptId'] for s in sources],
+                        seconds=round((now() - datetime.fromisoformat(job['dispatchedAt'])).total_seconds()))
+        self.receipt(job, 'completed' if verified else 'failed', after, nativeState=state, replay=result,
+                     progress=progress, shared=True, violation=False)
+
     def receipt(self, job, state, after, **evidence):
         path = self.path('receipt')
         rec = dict(contract='agentx.operator-heavy-work/v1', queueRequestId=job['id'], dispatchId=job['dispatchId'],
@@ -384,6 +432,8 @@ class Operator:
                 self.receipt(job, 'cancelled', after, notSent=True)
         else:
             require(read(self.path('sent'))['dispatchId'] == job['dispatchId'], 'dispatch changed')
+            if line['id'] == REPLAY:
+                return self.collect_replay(job, line)
             if not self.path('launch').exists():
                 conflict = self.known_conflict(line)
                 if conflict:
@@ -398,8 +448,14 @@ class Operator:
         self.tag = self.config['key'] + '-' + uuid4().hex
         ref = self.queue.receipt_ref(self.path('receipt').name)
         at = now()
-        request = dict(kind='diagnostic', key=self.tag, title=(f"Ranking {line['model']} ({line['mode']})"
-                       f" · {line['covered']}/{line['total']} +{line['count']}")[:200],
+        if line['id'] == REPLAY:
+            binding = json.dumps(line['body'], sort_keys=True, ensure_ascii=False,
+                                 separators=(',', ':'), allow_nan=False).encode()
+            label = 'Replay ' + hashlib.sha256(binding).hexdigest() + ' · Ranking regrade'
+        else:
+            label = f"Ranking {line['model']} ({line['mode']})"
+        request = dict(kind='diagnostic', key=self.tag, title=(
+                       f"{label} · {line['covered']}/{line['total']} +{line['count']}")[:200],
                        hosts=line['hosts'], estimatedMinutes=self.minutes, source=self.config['source'],
                        notBefore=iso(at - timedelta(seconds=10)), startBefore=iso(at + timedelta(minutes=4)),
                        executor=dict(mode='operator', receiptRef=ref))
@@ -428,17 +484,22 @@ class Operator:
         if self.stopped() or iso() >= min(job['reservation']['end'], request['startBefore']):
             return self.reconcile()
         body = dict(line['body'])
-        if 'completion' not in body:
+        replay = line['id'] == REPLAY
+        if replay:
+            body.update(requestId=self.tag, queueRequestId=job['id'], dispatchId=job['dispatchId'])
+        elif 'completion' not in body:
             body.update(run_name='Ranking · ' + self.tag, tags=['small-batch', self.native_tag()])
         write(self.path('sent'), dict(dispatchId=job['dispatchId'], at=iso()))
         try:
-            result = self.api(API + 'batch', body)
+            result = self.api(API + ('grade-replays' if replay else 'batch'), body)
         except HTTPError as err:
             write(self.path('http'), dict(status=err.code, detail=err.read(4096).decode(errors='replace')))
-            if self.known_conflict(line):
+            if replay or self.known_conflict(line):
                 return self.reconcile()
             raise
         write(self.path('launch'), result)
+        if replay:
+            return self.collect_replay(job, line, result)
         self.collect(job, line, result['batch_id'])
 
     def recover_timing(self, item, preview):
