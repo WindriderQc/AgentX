@@ -45,6 +45,7 @@ function relayOptions(request, env, body, taskRequiresPrimary, usePrincipal = fa
     relayPresentation: [!request.pack.childSafe && require('./packs').PERSONAL_STYLE,
       require('./persona-prompt').replyLanguageDirective(request.text, request.speechLanguage, request.automaticLanguage)].filter(Boolean).join(' '),
     familyDialogue: isFamily(request.session),
+    dialogueChannel: request.channel,
     relayGreeting: env[request.speechLanguage === 'en' ? 'HOUSEHOLD_RELAY_GREETING_EN' : 'HOUSEHOLD_RELAY_GREETING_FR'],
     taskRoute: !usePrincipal && !request.relayOccupation && !request.model,
     requireOccupied: Boolean(usePrincipal || request.pack.childSafe || request.relayOccupation),

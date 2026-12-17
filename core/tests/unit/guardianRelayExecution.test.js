@@ -3,7 +3,10 @@ const { runLocalConversation } = require('../../surfaces/household/conversation-
 const { guardianReadTools } = require('../../surfaces/household/guardian-read-tools');
 const { createConversationContinuity } = require('../../src/services/routing/conversationContinuity');
 const packs = require('../../surfaces/household/packs');
-function fixture({ hermes = false, iss = false, failure = null } = {}) {
+const { withInferenceRetry } = require('../../src/services/routing/inferenceRetry');
+const { inferenceConflict } = require('../../src/services/runtimeInferenceConflict');
+const priority = require('../../src/services/interactivePriorityService');
+function fixture({ hermes = false, iss = false, failure = null, resident = true } = {}) {
   const pack = packs.packById(hermes ? 'personal_operator' : 'kidx_nestor');
   let busy = true;
   const execute = jest.fn(async (body, options) => {
@@ -16,12 +19,13 @@ function fixture({ hermes = false, iss = false, failure = null } = {}) {
   });
   const continuation = createConversationContinuity({ execute, readPolicy: () => '{"hosts":["guardian"]}',
     readSnapshot: async () => ({ hosts: { guardian: 'http://127.0.0.2:11434' }, tasks: {
+      [pack.taskType]: { model: 'synthetic-main', hostUrl: 'http://127.0.0.1:11434', pinAligned: true, contextSize: 8192 },
       daily_operator: { model: 'synthetic-main', hostUrl: 'http://127.0.0.1:11434', pinAligned: true, contextSize: 8192 },
       voice_persona_chat: { model: 'synthetic-main', hostUrl: 'http://127.0.0.1:11434', pinAligned: true, contextSize: 8192 }
     } }), observeFamilyOccupation: async () => busy,
     deps: { hostPreferenceService: { getByHost: async () => ({ pinnedModels: [{ model: 'synthetic-guardian', contextSize: 8192 }] }) },
       assertHostAvailableForConsumer: async () => {}, modelsMatch: (a, b) => a === b,
-      fetch: async () => ({ ok: true, json: async () => ({ models: [{ name: 'synthetic-guardian', context_length: 8192 }] }) }) }, log: { warn() {} } });
+      fetch: async () => ({ ok: true, json: async () => ({ models: resident ? [{ name: 'synthetic-guardian', context_length: 8192 }] : [] }) }) }, log: { warn() {} } });
   const request = { backend: hermes ? 'hermes' : 'agentx', session: { packId: pack.id, modeId: pack.defaultMode, persona: { name: 'Nestor' } },
     pack, text: 'Explique avec un calcul.', channel: 'voice', streaming: false, agentxInstructions: 'Original main instructions',
     guardianTools: guardianReadTools({ HOUSEHOLD_GUARDIAN_TOOLS: iss ? 'iss_passes,weather,math' : 'weather,math' }, {
@@ -99,4 +103,82 @@ test('a tool refusal never retries after original Hermes occupation ends', async
   });
   await expect(w.run()).rejects.toMatchObject({ code: 'RELAY_OCCUPATION_CHANGED' });
   expect(w.execute).toHaveBeenCalledTimes(1);
+});
+
+describe('Family text during a native image reservation', () => {
+  const host = 'http://127.0.0.1:11434';
+  const image = { principal: 'core-local-images', kind: 'images' };
+  let end, notify, stop, yieldRequest;
+  beforeEach(() => {
+    end = priority.beginHouseholdTurn();
+    notify = jest.fn();
+    stop = priority.onWaiting(notify);
+    yieldRequest = jest.spyOn(priority, 'requestYield').mockResolvedValue({});
+  });
+  afterEach(() => { stop(); end(); yieldRequest.mockRestore(); });
+
+  function turn(holder = image, options) {
+    const w = fixture(options);
+    w.request.channel = 'text';
+    w.request.session.scopeId = 'family';
+    w.request.history = [{ role: 'user', content: 'Dessine un voilier.' }, { role: 'assistant', content: 'Je prépare le voilier.' }];
+    const dispatched = [];
+    let reserved = true;
+    const release = () => { reserved = false; };
+    const wait = jest.fn(release);
+    w.execute.mockImplementation(async (body, options) => withInferenceRetry(async () => {
+      if (reserved && options.hostUrl === host) {
+        const now = new Date();
+        const failure = inferenceConflict({ workloads: [{ ...holder, hosts: [host], expiresAt: new Date(+now + 30000) }] },
+          { host, mode: 'exclusive' }, now);
+        throw Object.assign(Error('busy'), { code: 'RUNTIME_INFERENCE_ADMISSION_DENIED', failure });
+      }
+      dispatched.push(body);
+      return { ok: true, body: { message: { content: 'Une explication.' } },
+        metadata: { model: body.model, conversationContinuity: options.conversationContinuity } };
+    }, { ...options.retry, host: options.hostUrl, wait }));
+    return { ...w, wait, release, dispatched };
+  }
+
+  test('a real admission refusal goes to the resident guardian without yield or polling, then back to Main', async () => {
+    const w = turn();
+    const result = await w.run();
+    expect(w.wait).not.toHaveBeenCalled();
+    expect(yieldRequest).not.toHaveBeenCalled();
+    expect(notify).not.toHaveBeenCalled();
+    expect(result.tools.conversationRelay).toMatchObject({ role: 'relay', hostKey: 'guardian', completed: true,
+      handoffCategory: 'image_reserved', primaryRefusal: { code: 'RUNTIME_INFERENCE_ADMISSION_DENIED', cause: 'workload_reserved' } });
+    expect(w.dispatched.map(x => x.model)).toEqual(['synthetic-guardian']);
+    expect(w.dispatched[0].messages.slice(-3, -1)).toEqual(w.request.history);
+    expect(w.dispatched[0].messages.at(-1).content).toBe(w.request.text);
+    expect(JSON.stringify(w.dispatched[0])).not.toContain('Original main instructions');
+    w.release();
+    await w.run();
+    expect(w.dispatched.map(x => x.model)).toEqual(['synthetic-guardian', 'synthetic-main']);
+  });
+
+  test('a missing resident guardian gives an honest status without a model dispatch', async () => {
+    const w = turn(image, { resident: false });
+    const result = await w.run();
+    expect(w.wait).not.toHaveBeenCalled();
+    expect(w.dispatched).toEqual([]);
+    expect(result.metadata.conversationContinuity).toMatchObject({ state: 'status_only', handoffCategory: 'image_reserved' });
+    expect(result.tools?.conversationRelay).toBeFalsy();
+  });
+
+  test.each([
+    ['another drawing', image, { requiresFamilyPrimary: true }],
+    ['ordinary voice without a scoped guardian', image, { channel: 'voice' }],
+    ['another workload', { ...image, kind: 'other' }, {}],
+    ['an unrelated image owner', { ...image, principal: 'other' }, {}],
+    ['a benchmark', { kind: 'benchmark', principal: 'benchmark-service' }, {}]
+  ])('%s retains its interactive wait', async (_, holder, overrides) => {
+    const w = turn(holder);
+    Object.assign(w.request, overrides);
+    await w.run();
+    expect(w.wait).toHaveBeenCalledTimes(1);
+    expect(yieldRequest).toHaveBeenCalledWith(host);
+    expect(notify).toHaveBeenCalledTimes(1);
+    expect(w.dispatched.map(x => x.model)).toEqual(['synthetic-main']);
+  });
 });

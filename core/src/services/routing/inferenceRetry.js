@@ -123,6 +123,8 @@ async function interactiveWait(operation, options, priority, { host, signal, now
       const failure = error.failure || classifyFailure(error);
       if (signal?.aborted || error.isCallerCancellation || error.inferenceQuarantineError
         || !INTERACTIVE_CAUSES.has(failure.cause) || failure.safeToRetry !== true) throw error;
+      // Return this same pre-dispatch refusal to the caller's continuity policy.
+      if (!service && options.skipWorkloadWait?.(error)) throw error;
       if (service && (failure.retryable !== true || error.claimSource === 'manual'
         || !['BENCHMARK_CLAIM_ACTIVE', 'RUNTIME_INFERENCE_ADMISSION_DENIED'].includes(error.code))) throw error;
       if (now() + INTERACTIVE_POLL_MS >= deadline) {
