@@ -873,11 +873,18 @@ match playback verbatim. A correction such as “le bateau, pas le train” rema
 a user turn. Across five or more words, the comparison tolerates a hesitation
 or a plural determiner heard as “les” when the other words match in order.
 
-Surfaces offering local early recognition use whole-prefix snapshots while the
-microphone remains live: at most once every two seconds during the first fifteen
-seconds, then at a 200 ms pause. Longer utterances keep every captured sample and
-use the final pause; the snapshot limit never cuts the submitted request. The
-ordinary one-second end-of-turn silence remains unchanged.
+Local progressive recognition offers up to eight whole-prefix snapshots per
+utterance. Rolling previews occur at least two seconds apart in the first
+15 seconds. Pauses of 200 ms also spend this budget. After 15 seconds only
+one more pause may use the remaining budget, through 45 seconds. The browser
+checks the limits before copying samples, regardless of decoder speed.
+
+While waiting for a wake word, the first preview can start at two seconds
+if no pause has occurred. Only two pauses can start recognition, the first
+at 200 ms and the next at 500 ms if speech resumes. Open follow-ups use
+the ordinary budget. Every utterance retains the complete recording up to
+the upload ceiling. If no preview covers the last word, the browser sends
+the full recording at the usual end of turn (one second of silence).
 
 Only one speculative HTTP recognition runs, with the latest pending snapshot
 replacing older waiting audio. Resumed speech invalidates its coverage without

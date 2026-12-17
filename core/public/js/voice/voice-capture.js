@@ -12,6 +12,9 @@
   // Recognition starts halfway through that second, on what was said so far. If the
   // silence holds, its text is ready when the turn ends; if the person goes on, it is dropped.
   const EARLY_RECOGNITION_SILENCE_MS = 500;
+  // Seven rolling previews in 15 seconds plus a possible end pause. Pauses
+  // spend the same budget, even if the decoder immediately returns or declines.
+  const MAX_EARLY_OFFERS = 8, ROLLING_SECONDS = 15, MAX_EARLY_SECONDS = 45;
   // Recognition measured warm for about a minute after it last ran, and slower after that.
   const RECOGNITION_WARM_INTERVAL_MS = 45000;
   // Match the transcription upload ceiling (32 MiB), leaving room for WAV
@@ -83,12 +86,34 @@
       this.speaking = false;
       this.level = 0; this.backgroundLevel = null;
       this.earlyId = null; this.earlyTaken = false; this.events = [];
+      this.earlyOffers = 0; this.pauseOffers = 0;
       this.heard = 0; this.probed = false;
       this.lastSpeechSample = 0; this.offeredSpeechSample = -1; this.lastSnapshotSample = 0;
     }
     // What happened since the last call: `{ type: 'early', id, samples }` when a pause is
     // long enough to start recognition, `{ type: 'resumed', id }` when speech went on after it.
     drain() { const events = this.events; this.events = []; return events; }
+    offerEarly(voiced) {
+      // Check before joining the frames. Serial HTTP alone still allows a
+      // growing recording to be copied and uploaded at every short pause.
+      if (this.offeredSpeechSample === this.lastSpeechSample || this.earlyOffers >= MAX_EARLY_OFFERS
+        || this.lastSnapshotSample > this.rate * ROLLING_SECONDS || this.total > this.rate * MAX_EARLY_SECONDS) return false;
+      if (voiced) {
+        if (!this.progressive || this.total > this.rate * ROLLING_SECONDS
+          || this.total - this.lastSnapshotSample < this.rate * 2 || (this.standby && this.earlyOffers)) return false;
+      } else {
+        // Before wake, keep the first fast pause and allow one correction
+        // on a clearer break. Resumed audio always invalidates stale text.
+        if (!this.earlySilenceMs || (this.standby && this.pauseOffers >= 2)) return false;
+        const pauseMs = this.standby && this.pauseOffers
+          ? Math.max(this.earlySilenceMs, EARLY_RECOGNITION_SILENCE_MS) : this.earlySilenceMs;
+        if (pauseMs >= this.endSilenceMs || this.silenceSamples < this.rate * pauseMs / 1000) return false;
+        this.pauseOffers++;
+      }
+      this.earlyOffers++;
+      this.offeredSpeechSample = this.lastSpeechSample; this.lastSnapshotSample = this.total;
+      return true;
+    }
     push(samples) {
       const energy = Math.sqrt(samples.reduce((sum, n) => sum + n * n, 0) / samples.length);
       this.level = energy;
@@ -154,15 +179,8 @@
       // while a candidate is sounding or during its short consonant gaps.
       const transientLimit = this.progressive && this.sinceSustained >= silenceLimit && this.silenceSamples >= this.rate * .12;
       if (!transientLimit && this.silenceSamples < silenceLimit && this.belowOnsetSamples < 2 * silenceLimit) {
-        const pause = this.earlySilenceMs && !voiced && this.earlySilenceMs < this.endSilenceMs
-          && this.silenceSamples >= this.rate * this.earlySilenceMs / 1000;
-        // Whole-clip speculation is bounded to short turns. Long turns keep the
-        // existing final-pause recognition; no transcript or audio is truncated.
-        const rolling = this.progressive && voiced && this.total <= this.rate * 15
-          && this.total - this.lastSnapshotSample >= this.rate * 2;
-        if ((pause || rolling) && this.offeredSpeechSample !== this.lastSpeechSample) {
+        if (this.offerEarly(voiced)) {
           this.earlyId = this.earlySeq = (this.earlySeq || 0) + 1;
-          this.offeredSpeechSample = this.lastSpeechSample; this.lastSnapshotSample = this.total;
           this.events.push({ type: 'early', id: this.earlyId, samples: join(), progressive: !!this.progressive,
             speechSample: this.lastSpeechSample });
         }

@@ -107,7 +107,7 @@ test('an unrelated continuous tone is not rejected as speaker echo when the play
   for (let i = 0; i < 30; i++) assert.equal(echo.isEcho(signal, silentReference), false);
 });
 
-function syntheticBrowser() {
+function syntheticBrowser(maxSamples = 2000) {
   const tracks = [], contexts = [], nodes = [];
   const connection = () => ({ connect() {}, disconnect() {} });
   const window = {
@@ -116,7 +116,7 @@ function syntheticBrowser() {
     AgentXVoiceCapture: {
       ...capture,
       // Accelerate only the transport lifecycle test. The production limit is tested above.
-      Endpoint: class extends Endpoint { constructor(...args) { super(...args); this.maxSamples = 2000; } }
+      Endpoint: class extends Endpoint { constructor(...args) { super(...args); this.maxSamples = maxSamples; } }
     },
     navigator: { mediaDevices: { async getUserMedia() {
       const track = { enabled: true, stopped: false, stop() { this.stopped = true; }, getSettings: () => ({ echoCancellation: true }) };
@@ -144,6 +144,34 @@ function syntheticBrowser() {
     }
   };
 }
+
+test('standby bounds pause retries, hears the complete wake request and restores live follow-ups', async t => {
+  const browser = syntheticBrowser(20000), early = [], final = [], turns = [];
+  const ended = Promise.withResolvers();
+  const conversation = new Conversation({
+    openAudio: (signal, onError) => browser.api.openAudio(signal, onError),
+    createSession: async () => ({}),
+    transcribeEarly: async blob => { early.push((blob.size - 44) / 2); return { text: 'Hey Nestor, début' }; },
+    transcribe: async blob => { final.push((blob.size - 44) / 2); return { text: 'Hey Nestor, fin' }; },
+    turn: async (_session, text) => { turns.push(text); return { text: '' }; }, message() {},
+    transcriptionEnded: () => ended.resolve()
+  });
+  t.after(() => conversation.stop());
+  await conversation.start({ wakeWord: true, language: 'fr' });
+  const phrase = async () => {
+    for (const pause of [200, 200, 500, 500]) {
+      browser.send(.05, 300); browser.send(0, pause); await flush();
+    }
+  };
+  await phrase();
+  assert.deepEqual(early, [500, 1800]);
+  assert.deepEqual(turns, []);
+  browser.send(.05, 300); browser.send(0, 1000); await ended.promise;
+  assert.deepEqual(final, [3900]); assert.deepEqual(turns, ['fin']);
+  early.length = 0;
+  await phrase();
+  assert.deepEqual(early, [500, 1000, 1800, 2600]);
+});
 
 test('worklet onset and capture boundary accompany the same complete recording', async t => {
   const browser = syntheticBrowser(), controller = new AbortController();
