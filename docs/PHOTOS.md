@@ -185,17 +185,18 @@ For direct spoken photo requests on Family, an instance can also set
 `"conversationLookupMode": "frame-only"`. With the lookup flag above,
 ordinary photo requests search the frame directly. An explicit Web photo
 request receives a local scope explanation. Neither case starts a drawing
-or sends the subject to a public provider. Without this mode, an ambiguous
-photo request asks which source to use.
+or sends the subject to a public provider. If a retrieval request mentions
+a photo but its subject cannot be safely parsed, Family asks for clarification
+locally. Without this mode, an ambiguous photo request asks which source to use.
 
 In frame-only mode a clean filename miss can make one Immich similarity
 query, scoped to the same timeline images in the frame directory or album.
 Core checks the current result against frame membership before issuing a
-preview receipt and repeats the check at delivery. Similarity ranks the
-closest candidate and cannot certify what the picture depicts. The reply
-describes the result accordingly. A disabled or unavailable source never
-falls back to a wider collection. Media analysis proposals do not establish
-frame eligibility.
+preview receipt and checks again before and after preparing the preview.
+Similarity ranks the closest candidate and cannot certify what the picture
+depicts. The reply describes the result accordingly. A disabled or
+unavailable source never falls back to a wider collection. Media analysis
+proposals do not establish frame eligibility.
 
 | Route | Answer |
 |---|---|

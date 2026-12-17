@@ -66,7 +66,7 @@ async function journey() {
   assert.equal(metadata.orientation, 6);
   assert.ok(metadata.exif && metadata.xmp.includes(marker));
   assert.ok(taggedPng.includes(marker));
-  let upstreamCalls = 0, broken = false;
+  let upstreamCalls = 0, broken = false, revokeDuringPreview = false;
   const upstream = express();
   upstream.use(express.json(), (req, res, next) => {
     upstreamCalls++;
@@ -103,6 +103,7 @@ async function journey() {
   upstream.get('/api/assets/:id/thumbnail', (req, res) => {
     assert.equal(req.query.size, 'preview');
     thumbnails.push(req.params.id);
+    if (revokeDuringPreview) members.delete(req.params.id);
     if (broken) return res.type('image/png').send(taggedPng.subarray(0, 25));
     if (req.params.id === assets[1].id) return res.type('image/jpeg').send(panorama);
     res.type('image/png').send(taggedPng);
@@ -311,9 +312,26 @@ async function journey() {
     await image.waitFor({ state:'visible' });
     await image.evaluate(el => el.decode());
     assert.equal((await get(second, src)).status(), 404);
-    const restricted = await ask('Montre-moi une photo de montagne sur le Web.');
-    assert.match(restricted.reply.text, /seulement montrer les photos du Cadre/);
+    revokeDuringPreview = true;
+    assert.equal((await get(context, src)).status(), 404);
+    revokeDuringPreview = false;
+    members.add(assets[1].id);
+    const beforeRestricted = upstreamCalls;
+    for (const text of ['Montre-moi une photo de montagne sur le Web.',
+      'Montre-moi une photo de renard sur le Web, s’il te plaît.',
+      'Cherche sur le Web une photo de renard.', 'Search the web for a photo of a fox.',
+      'Nestor, trouve une photo sur Internet !']) {
+      const restricted = await ask(text);
+      assert.match(restricted.reply.text, /seulement montrer les photos du Cadre|only show photos from the photo frame/, text);
+      assert.equal(restricted.display?.length || 0, 0);
+    }
+    const unclear = await ask('Montre une photo de renard, de préférence en hiver.');
+    assert.match(unclear.reply.text, /Cadre/);
+    assert.equal(upstreamCalls, beforeRestricted);
     assert.deepEqual(ranked, ['randonnée en montagne']);
+    const polite = await ask('Est-ce que tu pourrais me montrer une photo de randonnée en montagne, s’il te plaît ?');
+    assert.match(polite.reply.text, /^Voici la photo du Cadre/);
+    assert.deepEqual(ranked, ['randonnée en montagne', 'randonnée en montagne']);
     assert.deepEqual(h.sent, []);
     assert.deepEqual(errors, []);
     console.log('PASS default off, Family voice, metadata-free PNG/JPEG previews, panorama orientation, lazy expiry, revocation and slideshow isolation');
