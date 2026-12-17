@@ -41,6 +41,9 @@ function observationSpeech(weather, language, { brief = false } = {}) {
   const sky = en ? englishConditions[weatherKind({ condition })] || (condition && 'The station reports “' + condition + '”') : condition;
   const sentences = [(en ? 'It is ' : 'Il fait ') + temperature + ' ' + degrees, sky].filter(Boolean);
   if (Number.isFinite(weather.windKmh)) sentences.push(windSpeech(weather.windKmh, language));
+  if (weather.observationTime) {
+    sentences.push(en ? 'Observed at ' + weather.observationTime : 'Le relevé date de ' + weather.observationTime.replace(':', ' h '));
+  }
   return sentences.join('. ') + '.';
 }
 
@@ -101,7 +104,13 @@ function needsPreparedRepair(text) {
 function projectionFor(weather, language) {
   if (!weather) return null;
   return text => {
-    if (speaksMeasurement(text, weather) || (weather.prepared && !needsPreparedRepair(text))) return text;
+    if (weather.observationTime) {
+      const [hour, minute] = weather.observationTime.split(':');
+      const observed = new RegExp('\\b0?' + Number(hour) + '\\s*(?::|h|heures?)\\s*' + minute + '\\b', 'i');
+      if (!observed.test(text)) return observationSpeech(weather, language);
+    }
+    if (speaksMeasurement(text, weather)) return text;
+    if (weather.prepared && !weather.requireMeasurement && !weather.observationTime && !needsPreparedRepair(text)) return text;
     return observationSpeech(weather, language);
   };
 }

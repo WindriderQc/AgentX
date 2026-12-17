@@ -180,8 +180,12 @@ current-weather question or its follow-up. Retrieval must independently
 be available. When the prepared excerpt or ambient reader supplies a dated
 temperature and condition (plus wind speed if requested), Core can speak the
 measurement without offering web search. A screen reference can clarify the
-question, but browser text never supplies the measurement. A forecast or
-an unrelated screen comment keeps the normal tool choices.
+question, but browser text never supplies the measurement. A French question
+about both current conditions and the observation time anchors an immediate
+spoken follow-up about the display. The first reply includes the local time
+of the observation. If a screen reference loses its subject, Core prompts
+the assistant to clarify before giving a reading. Forecasts and unrelated
+screen comments keep the normal tool choices.
 
 Forecasts carry `forecastIssuedAt`, the issue date in the household time zone,
 the labelled periods supplied by the producer, and individual future hourly

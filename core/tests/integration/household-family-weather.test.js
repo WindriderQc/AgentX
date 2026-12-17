@@ -241,7 +241,11 @@ test('selecting a prepared Family weather excerpt supplies facts for a paraphras
   }
 });
 
-test.each([false, true])('Family voice answers local weather and its on-screen follow-up from an hourly reading (prepared=%s)', async prepared => {
+test.each([false, true].flatMap(prepared => [
+  { prepared, compound: false, questions: ['Y fait combien dehors ?', 'Et la météo que tu vois à l’écran ?'] },
+  { prepared, compound: true, questions: ['Quel temps fait-il ici et de quelle heure date le relevé ?',
+    'Puis, lis-moi celle affichée sur l’écran.'] }
+]))('Family voice answers local weather and an on-screen follow-up (prepared=$prepared, compound=$compound)', async ({ prepared, compound, questions }) => {
   const savedTools = process.env.HOUSEHOLD_FAMILY_TOOLS;
   const savedContext = process.env.HOUSEHOLD_FAMILY_PREPARED_WEATHER_CONTEXT;
   process.env.HOUSEHOLD_FAMILY_TOOLS = 'iss_passes,web_search,network_devices' + (prepared ? ',source_read' : '');
@@ -259,9 +263,12 @@ test.each([false, true])('Family voice answers local weather and its on-screen f
       jest.spyOn(ambient, 'preparedWeather').mockClear().mockResolvedValue({ current }));
     const screen = [{ contract: 'agentx.presentation/v1', id: 'synthetic', revision: 'v1', kind: 'text', status: 'visible',
       title: 'Météo — relevé de 47 minutes', text: 'Relevé synthétique' }];
-    for (const text of ['Y fait combien dehors ?', 'Et la météo que tu vois à l’écran ?']) {
+    const clock = require('../../surfaces/household/family-clock').familyClock({ now: new Date(reading.observedAt) });
+    const observationTime = clock.localTime.slice(0, 5).replace(':', ' h ');
+    for (const [index, text] of questions.entries()) {
       const stream = (async function* () {
-        yield JSON.stringify({ message: { content: 'Je ne peux pas consulter la météo en ce moment.' }, done: false }) + '\n';
+        const content = compound && index ? 'L’écran est allumé.' : 'Je ne peux pas consulter la météo en ce moment.';
+        yield JSON.stringify({ message: { content }, done: false }) + '\n';
         yield '{"done":true}\n';
       })();
       const before = executeForTest.mock.calls.length;
@@ -273,6 +280,8 @@ test.each([false, true])('Family voice answers local weather and its on-screen f
       expect(spoken).toMatch(/14 degrés Celsius/);
       expect(spoken).toMatch(/nuageux/i);
       expect(spoken).not.toMatch(/ne peux|99/);
+      if (compound && !index) expect(spoken).toContain(observationTime);
+      else expect(spoken).not.toContain(observationTime);
       expect(spoken).toBe(events.find(row => row.type === 'done').data.reply.text);
       expect(events.filter(row => row.type === 'say_end')).toHaveLength(1);
       expect(executeForTest.mock.calls).toHaveLength(before + 1);
