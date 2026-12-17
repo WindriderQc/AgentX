@@ -325,13 +325,51 @@ def batch_size(runs):
     return max(1, min(cap, int((240 - fixed) / max(1, per_test))))
 
 
+def repair_plan(config, catalog, history):
+    """Bind a separate ledger to a closed list of one-shot local generations."""
+    if 'repair' not in config:
+        require(not any('repairFingerprint' in r for r in history), 'repair plan removed')
+        return None
+    selection, targets = config['repair'], config['targets']
+    require(isinstance(selection, dict) and selection and set(selection) == {t['id'] for t in targets}
+            and len({t['mode'] for t in targets}) == len(targets)
+            and all('subscription' not in t and t['mode'] in ('off', 'on') for t in targets),
+            'invalid repair targets')
+    known = {p['_id'] for p in catalog['prompts']}
+    for t in targets:
+        ids = selection[t['id']]
+        require(isinstance(ids, list) and ids and all(isinstance(p, str) and p in known
+                and re.fullmatch('[0-9a-f]{24}', p) for p in ids) and len(ids) == len(set(ids)),
+                'invalid repair prompts')
+        settings = config['execution'][t['mode']]
+        think = t['mode'] == 'on'
+        context, budget = settings.get('force_num_ctx'), settings.get('response_max_tokens')
+        minimum, timeout = settings.get('response_min_tokens', 100), settings.get('per_test_timeout_ms')
+        require(t.get('digest') and t.get('runtime') and t.get('hostId')
+                and settings.get('think') is think and settings.get('early_stop_enabled') is False
+                and settings.get('repeats') == 1 and type(settings['repeats']) is int
+                and settings.get('response_mode') in (None, 'explicit_thinking' if think else 'final_only')
+                and settings.get('sampling_profile', 'controlled') in ('controlled', 'production')
+                and settings.get('response_max_tokens_source', 'caller') == 'caller'
+                and all(type(n) is int for n in (context, minimum, budget, timeout))
+                and 1 <= minimum <= budget <= 50000 and context - budget >= 2048
+                and 30000 <= timeout <= 3600000, 'invalid repair contract')
+    binding = fingerprint({k: config.get(k) for k in ('repair', 'targets', 'execution', 'judge', 'scorer',
+                                                     'catalog', 'scoringProfile', 'references', 'replay')})
+    require(all(r.get('repairFingerprint') == binding for r in history), 'repair plan or ledger changed')
+    return binding
+
+
 def propose(config, target, judge, catalog, rows, history, get):
     """Park a target on failed receipts. Local series use native completion tokens."""
     key = target['id']
     subscription = target.get('subscription')
     total = len(catalog['prompts'])
+    repair = config['repair'][key] if 'repair' in config else None
     info = dict(id=key, mode=target['mode'], model=target['model'], host=target['host'],
                 priority=target['priority'], total=total, covered=0)
+    if repair is not None:
+        info.update(total=len(repair), catalogTotal=total)
     if 'subscription' in target:
         require(target == subscription_target(subscription) and [t for t in config['targets'] if 'subscription' in t] == [target]
                 and config['judge'].get('qualificationContract'), 'subscription plan drift')
@@ -341,7 +379,7 @@ def propose(config, target, judge, catalog, rows, history, get):
         return dict(info, status=reason)
 
     existing = {c: h['catalogProgress']['covered'] for c, h in rows.items()}
-    if any(v == total and not rows[k].get('promptContentStale') for k, v in existing.items()):
+    if repair is None and any(v == total and not rows[k].get('promptContentStale') for k, v in existing.items()):
         return dict(info, status='complete', covered=total)
     if target['host'] == config['judge']['host'] or target.get('protected'):
         return skip('protected')
@@ -369,6 +407,15 @@ def propose(config, target, judge, catalog, rows, history, get):
     before = existing[co] if co else 0
     info.update(covered=before, cohort=co)
     strict = not judge['qualified']
+    if repair is not None:
+        if strict or judge['key'] != config['judge'].get('qualificationContract'):
+            return skip('repair judge unqualified')
+        if (before != len(previous) or before > len(repair) or any(
+                r['strict'] or r['count'] != 1 or r['covered'] != i + 1 or r['prompts'] != [repair[i]]
+                for i, r in enumerate(previous))):
+            return skip('repair receipt changed')
+        if before == len(repair):
+            return skip('complete')
     if subscription and (strict or judge['key'] != config['judge']['qualificationContract']):
         return skip('subscription judge unqualified')
     budget_only = co and rows[co]['catalogProgress'].get('budgetOnly') == before
@@ -384,7 +431,8 @@ def propose(config, target, judge, catalog, rows, history, get):
             return skip('same judge family')
         # A completion token can select any outstanding prompt. Check the full
         # catalog before opening or resuming a judge-dependent series.
-        categories = {category for p in catalog['prompts'] if not strict_question(p)
+        categories = {category for p in catalog['prompts'] if (repair is None or p['_id'] in repair)
+                      and not strict_question(p)
                       for category in (p.get('category'), p.get('scoring_type') or p.get('category'))}
         if not categories.issubset(judge.get('categories', [])):
             return skip('judge category unvalidated')
@@ -402,20 +450,23 @@ def propose(config, target, judge, catalog, rows, history, get):
             return skip(blocked)
     limit = min(total - before, 1 if judge['settings']['think'] or target.get('cpu') else batch_size(runs))
     selection = dict(host=target['host'], model=target['model'], cohort=co)
-    if co and not subscription and (not strict or not budget_only):
+    if co and repair is None and not subscription and (not strict or not budget_only):
         try:
             confirmed = preview(get, selection, limit, before, total)
         except HTTPError as e:
             if e.code != 409:
                 raise
             return skip('pending grading or stale series')
-    if co and not strict and not subscription:
+    if co and repair is None and not strict and not subscription:
         body = dict(completion=confirmed)
     else:
         # A strict pilot never confirms an unrestricted completion: the next
         # prompt chosen by the general ranking may require a model verdict.
         done = {pid for r in runs for pid in r['prompts']}
-        if subscription:
+        if repair is not None:
+            choices = [p for p in catalog['prompts'] if p['_id'] == repair[before]]
+            require(len(choices) == 1, 'missing repair prompt')
+        elif subscription:
             choices = subscription_questions(catalog, runs, before)
         elif strict:
             choices = [p for p in strict_questions(catalog) if p['_id'] not in done]
@@ -534,6 +585,7 @@ def inspect(config, get, history):
     catalog = get(API + 'prompts')
     require(catalog_hash(catalog) == config['catalog'] and
             fingerprint(get(API + 'scoring-profile')) == config['scoringProfile'], 'catalog or scoring drift')
+    repair = repair_plan(config, catalog, history)
     # Read each detail once per inspection. The second inspection after
     # reservation always fetches fresh evidence.
     read_record = cache(get)
@@ -568,4 +620,7 @@ def inspect(config, get, history):
         # parked, use the other without losing local/subscription rotation.
         replay = replay_proposal(config, judge, catalog, history, get=read_record, registry=registry)
         lines.insert(len(lines) if history and history[-1]['target'] == REPLAY else 0, replay)
+    if repair:
+        for line in lines:
+            line['repairFingerprint'] = repair
     return lines
