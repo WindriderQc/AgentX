@@ -11,7 +11,14 @@ const { chromium } = require(process.env.AGENTX_PLAYWRIGHT_MODULE || 'playwright
 const { generatedPersonas, snapshot } = require('../../surfaces/household/persona-catalog');
 const { screenPolicy } = require('../../surfaces/household/screen-services');
 const core = path.resolve(__dirname, '../..'), assets = path.join(core, 'surfaces/household/public');
-const block = { id: 'b1', kind: 'video', title: 'Synthetic lesson', body: 'https://www.youtube.com/watch?v=abc_DEF-123' };
+const choices = [
+  { id: 'abc_DEF-123', title: 'Synthetic lesson' },
+  { id: 'xyz_ABC-456', title: 'Synthetic demonstration' },
+  { id: 'Yt_demo-789', title: 'Synthetic field trip' }
+];
+const list = { id: 'b1', kind: 'video', title: '3 vidéos', body: 'les volcans', choices };
+const watch = item => 'https://www.youtube.com/watch?v=' + item.id;
+const direct = { id: 'b1', kind: 'video', title: choices[0].title, body: watch(choices[0]) };
 const personas = generatedPersonas().map(row => snapshot({ ...row, _id: 'fixture', version: 1 }));
 const submissions = [], errors = [];
 let server, browser, heard;
@@ -23,7 +30,7 @@ function fixture() {
   app.use('/vendor/marked/:version', express.static(path.join(core, 'node_modules/marked/lib')));
   app.use('/vendor/dompurify/:version', express.static(path.join(core, 'node_modules/dompurify/dist')));
   app.get('/dad', (_req, res, next) => {
-    res.set('Content-Security-Policy', "default-src 'self'; style-src 'self' 'unsafe-inline'"); next();
+    res.set('Content-Security-Policy', "default-src 'self'; img-src 'self' data: blob: https:; style-src 'self' 'unsafe-inline'"); next();
   }, screenPolicy({ entries: [] }), (_req, res) => res.send(html));
   app.use('/assets/household', express.static(assets));
   app.use('/js', express.static(path.join(core, 'public/js')));
@@ -38,6 +45,7 @@ function fixture() {
   app.post(sessions, (req, res) => res.json({ data: { session: { ...req.body, sessionId: randomUUID(), status: 'active', turnCount: 0 } } }));
   app.post(sessions + '/:id/turns/text', (req, res) => {
     submissions.push(req.body.text);
+    const block = req.body.text.endsWith('en plein écran') ? { ...list, fullscreen: true } : list;
     res.type('application/x-ndjson').write(JSON.stringify({ type: 'show', block }) + '\n');
     res.end(JSON.stringify({ type: 'done', data: { traceId: randomUUID(), reply: { text: 'Voici.' }, display: [block] } }) + '\n');
   });
@@ -51,6 +59,14 @@ async function check(origin, viewport, scene) {
   await context.route('**/*', route => {
     const url = new URL(route.request().url());
     if (url.origin === origin) return route.continue();
+    if (url.origin === 'https://i.ytimg.com') {
+      const index = choices.findIndex(item => url.pathname === '/vi/' + item.id + '/mqdefault.jpg');
+      if (index < 0) return route.abort();
+      return route.fulfill({ contentType: 'image/svg+xml', body: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180">
+        <rect width="320" height="180" fill="${['#5894ad', '#c58161', '#584b86'][index]}"/>
+        <circle cx="${70 + 75 * index}" cy="48" r="27" fill="#ffe4ab"/><path d="M0 180L124 68H176L320 180Z" fill="#303547"/>
+        <path d="M124 68H176L199 86L160 80L133 99L137 82L102 89Z" fill="#f59048"/></svg>` });
+    }
     if (url.origin !== 'https://www.youtube-nocookie.com') return route.abort();
     embeds.push({ path: url.pathname, referer: route.request().headers().referer });
     return route.fulfill({ contentType: 'text/html', body: '<p>Player fixture</p>' });
@@ -68,24 +84,53 @@ async function check(origin, viewport, scene) {
       quiet() {}, close() {}, holdPlayback() {}, resumePlayback() {}, async play() {}, async settle() {}
     });
   }, scene);
-  assert.equal(await page.evaluate(block => {
-    const family = DisplayBoard.render(block, { space: 'family' });
-    const foreign = DisplayBoard.render({ ...block, body: 'https://example.test/watch?v=abc_DEF-123' }, { space: 'personal' });
-    const historical = DisplayBoard.render(block, { space: 'personal', history: {} });
-    return [family, foreign, historical].some(entry => entry?.querySelector('iframe'));
-  }, block), false, 'No external frame for Family, a foreign URL or a history reference');
+  const guard = await page.evaluate(({ direct, list }) => {
+    const render = (block, options = {}) => DisplayBoard.render(block, { space: 'personal', ...options });
+    const history = render(list, { history: {} });
+    for (const choices of [[], [{ id: '../redirect', title: 'Rejected' }], [null], [...list.choices, ...list.choices]]) {
+      if (render({ ...list, choices })) throw new Error('Untrusted video choices reached the display');
+    }
+    const inert = [history, render(direct, { history: {} }), render(list, { space: 'family' }),
+      render(direct, { space: 'family' }), render({ ...direct, body: 'https://example.test/watch?v=abc_DEF-123' })];
+    return { external: inert.some(card => card?.querySelector('iframe, img[src]')),
+      saved: history.querySelectorAll('.youtube-choice').length, direct: render(direct).querySelector('iframe').src };
+  }, { direct, list });
+  assert.equal(guard.external, false, 'No player or thumbnails in Family, on a foreign URL or in history');
+  assert.equal(guard.saved, choices.length);
+  assert.equal(new URL(guard.direct).pathname, '/embed/' + choices[0].id);
+
   const input = page.locator(scene ? '#avatarSceneMessage' : '#conversationMessage');
-  await input.fill('Montre-moi une vidéo sur les volcans');
-  await input.press('Enter');
+  const type = async text => { await input.fill(text); await input.press('Enter'); };
   const card = page.locator('.page-presentation article[data-kind=video]');
-  const frame = card.locator('iframe');
-  await frame.contentFrame().getByText('Player fixture').waitFor();
+  const frame = card.locator('iframe'), options = card.locator('button.youtube-choice');
+  const player = async item => {
+    await frame.contentFrame().getByText('Player fixture').waitFor();
+    assert.equal(await frame.getAttribute('title'), item.title);
+    assert.equal(await card.getByRole('link', { name: /ouvrir sur YouTube/i }).getAttribute('href'), watch(item));
+  };
+  await type('Montre-moi une vidéo sur les volcans' + (scene ? ' en plein écran' : ''));
+  await options.last().waitFor();
+  assert.equal(await options.count(), choices.length);
+  for (const [index, choice] of choices.entries()) {
+    const button = options.nth(index);
+    const label = await button.innerText();
+    assert.ok(label.includes(choice.title) && label.includes(String(index + 1)), label);
+    const src = await button.locator('img').evaluate(async image => { await image.decode(); return image.src; });
+    assert.equal(src, 'https://i.ytimg.com/vi/' + choice.id + '/mqdefault.jpg');
+  }
+  assert.equal(await frame.count(), 0);
+  assert.equal(embeds.length, 0, 'Even a fullscreen request waits for a selection');
+  await type('5');
+  await type('Plein écran');
+  assert.equal(await frame.count(), 0, 'Invalid numbers and fullscreen alone never select a video');
+  assert.equal(await page.evaluate(() => !!document.fullscreenElement || document.documentElement.scrollWidth > innerWidth), false);
+  await options.nth(2).click();
+  await player(choices[2]);
   await page.waitForFunction(() => {
     const bounds = document.querySelector('.page-presentation article[data-kind=video] iframe')?.getBoundingClientRect();
     return bounds?.top >= 0 && bounds.bottom <= innerHeight + 1;
   });
   assert.equal(await frame.evaluate(el => el.allowFullscreen), true);
-  assert.equal(await card.getByRole('link', { name: /ouvrir sur YouTube/i }).getAttribute('href'), block.body);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
   const expand = card.getByRole('button', { name: 'Plein écran', exact: true });
   const fullSize = async () => {
@@ -93,11 +138,14 @@ async function check(origin, viewport, scene) {
     assert.ok(box.width >= viewport.width * .95 && box.height >= viewport.height * .8
       && box.y >= 0 && box.y + box.height <= viewport.height + 1, JSON.stringify({ viewport, box }));
   };
-  await expand.click();
+  if (!scene) await expand.click();
   await page.waitForFunction(() => !!document.fullscreenElement);
   await fullSize();
   await page.evaluate(() => document.exitFullscreen());
   await expand.waitFor();
+  await card.getByRole('button', { name: 'Retour à la liste' }).click();
+  await options.first().waitFor();
+  assert.equal(await frame.count(), 0);
 
   // A voice command has no activation. The player must fill the window and
   // stay dismissible even when the browser rejects the native request.
@@ -110,17 +158,24 @@ async function check(origin, viewport, scene) {
     heard = text;
     await page.evaluate(() => window.say());
   };
-  await say('Nestor, mets la vidéo en plein écran');
   const exit = page.getByRole('button', { name: /quitter le plein écran/i });
+  await say('Nestor, ouvre la deuxième');
+  await player(choices[1]);
+  assert.equal(await exit.isVisible(), false, 'An initial fullscreen request applies only to the first choice');
+  await say('Retour à la liste');
+  await options.first().waitFor();
+  assert.equal(await frame.count(), 0);
+  await type('1');
+  await player(choices[0]);
+  await say('Nestor, mets la vidéo en plein écran');
   await exit.click({ trial: true });
   await fullSize();
   await say('Quitte le plein écran');
   await exit.waitFor({ state: 'hidden' });
-  await input.fill('Plein écran');
-  await input.press('Enter');
+  await type('Plein écran');
   await exit.click();
   await expand.waitFor();
-  assert.deepEqual(embeds, [{ path: '/embed/abc_DEF-123', referer: origin + '/' }],
+  assert.deepEqual(embeds, choices.slice().reverse().map(item => ({ path: '/embed/' + item.id, referer: origin + '/' })),
     'Only the origin reaches the player, and resizing preserves the loaded video');
   assert.equal(submissions.length, turns + 1, 'Screen commands stay local');
   await page.getByRole('button', { name: scene ? 'Close display' : 'Fermer le contenu', exact: true }).click();

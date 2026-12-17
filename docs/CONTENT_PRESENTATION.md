@@ -63,9 +63,17 @@ images and active links are excluded. Copy retains the source text.
 ## YouTube in personal Nestor
 
 Say or type “Montre-moi une vidéo sur comment faire un avion en papier”,
-“Play a video about volcanoes” or “Ouvre” followed by a YouTube HTTPS link.
-Add “en plein écran” to the request, or say “mets la vidéo en plein écran”
-afterwards. Use “quitte le plein écran” to return to the conversation.
+“Montre-moi une liste de vidéos sur les volcans” or “Play a video about
+volcanoes”. A topic returns up to five numbered titles and thumbnails.
+Tap a title, type its number or say “Nestor, ouvre la deuxième”. Even a
+single result waits for selection. “Retour à la liste” unloads the player
+and restores the same choices without another search. The browser handles
+these commands only on the active personal video card. A YouTube HTTPS
+link opens that specific player directly.
+
+Add “en plein écran” to the search to enlarge the first video you choose,
+or say “mets la vidéo en plein écran” afterwards. Use “quitte le plein
+écran” to return to the conversation.
 A tap on **Plein écran** requests native fullscreen. When the browser requires
 a fresh gesture, the same player fills the window with a visible exit button.
 Playback starts with the player's own play control. **Ouvrir sur YouTube**
@@ -74,15 +82,17 @@ remains available if a video cannot be embedded.
 Core handles standalone personal requests before native dispatch, after
 the normal safety check and without inference. A topic goes to the configured
 SearXNG service (`SEARXNG_URL`), first to the YouTube engine and then to a
-site-restricted web search if needed. A direct link needs no search service.
-Only the validated video ID determines the watch URL and the
+site-restricted web search if fewer than three matches are found. A direct
+link needs no search service. Only the validated video ID determines the
+watch URL, the `i.ytimg.com` preview (requested without a referrer) and the
 `www.youtube-nocookie.com` frame. The browser sends its origin to YouTube
 when it loads the player. These external services can retain requests,
 including in ephemeral conversations.
 
 A fresh card uses the existing display event. Changing the selection or
-closing the presentation unloads the player. History retains a title and a
-watch link and waits for a user action to load the frame. Only the browser
+closing the presentation unloads the player. Saved searches retain ordered
+IDs and titles. Restoring history loads neither previews nor frames.
+Opening a saved choice loads its player on demand. Only the browser
 controls playback. A model-generated show tag cannot request a video search,
 and Family has no player. The offline Chromium check is
 `node core/tests/browser/nestorVideoJourney.cjs` with Playwright installed.

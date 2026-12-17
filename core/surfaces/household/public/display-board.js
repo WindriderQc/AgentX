@@ -322,7 +322,7 @@
     let content;
     if (block.kind === 'secret') content = secretBody(block, actions);
     else if (block.kind === 'video') {
-      content = root.NestorYoutubePlayer?.create({ block, actions, node, history });
+      content = root.NestorYoutubePlayer?.create({ block, actions, node, history, heading: header.querySelector('.display-block-title') });
       if (!content) return null;
       card._video = content._video;
     }
@@ -444,7 +444,7 @@
         if (added && block.kind === 'image') presentation.revealImage?.();
         if (added && block.kind === 'video') {
           const card = presentation.selected();
-          if (block.fullscreen) card._video.enlarge();
+          if (block.fullscreen && !block.choices) card._video.enlarge();
           else root.requestAnimationFrame(() => {
             if (card === presentation.selected() && card.isConnected && presentation.active() && !card._video.expanded()) {
               card.scrollIntoView({ block: 'center' });

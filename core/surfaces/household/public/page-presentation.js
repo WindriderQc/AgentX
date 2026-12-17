@@ -138,8 +138,8 @@
     // Spoken and typed screen commands (#924) act through the same controls.
     const commands = root.NestorPresentationCommands?.create({ region, picker, feedback, cards: () => cards,
       selected: () => selected, select, present, setExpanded });
-    const command = action => {
-      const result = commands?.command(action) ?? null;
+    const command = (action, options) => {
+      const result = commands?.command(action, options) ?? null;
       if (result) manual();
       return result;
     };

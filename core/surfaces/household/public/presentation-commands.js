@@ -71,6 +71,7 @@
       expand: () => {
         if (!is('is-active')) return 'Le contenu est fermé.';
         const video = selected()?._video;
+        if (video?.picking()) return 'Choisis d’abord une vidéo.';
         if (video) return video.expanded() ? 'Déjà en plein écran.' : void video.enlarge();
         return is('is-expanded') ? 'Déjà agrandi.' : void setExpanded(true);
       },
@@ -100,8 +101,21 @@
     };
 
     // null when the workspace has nothing to act on: the phrase then goes to Nestor.
-    function command(action) {
-      if (!cards().length || region.hidden || !ACTIONS[action]) return null;
+    function command(action, options) {
+      if (!cards().length || region.hidden) return null;
+      if (action === 'videoChoice' || action === 'videoList') {
+        const video = selected()?._video;
+        if (!is('is-active') || !video?.choose) return null;
+        const pick = action === 'videoChoice';
+        if (pick && !video.picking()) return null;
+        const applied = !pick || video.choose(options.number, options.fullscreen);
+        if (!pick) video.showList();
+        const message = !applied ? 'Choisis un numéro de 1 à ' + video.count + '.'
+          : pick ? 'Vidéo ' + options.number + '. Appuie sur Lecture.' : 'Liste des vidéos.';
+        say(message);
+        return { action, applied, message };
+      }
+      if (!ACTIONS[action]) return null;
       const refusal = ACTIONS[action]() || null;
       const message = refusal || DONE[action]();
       say(message);

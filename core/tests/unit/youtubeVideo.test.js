@@ -1,6 +1,6 @@
 'use strict';
 
-const { resolveYoutubeVideo } = require('../../src/services/youtubeVideo');
+const { resolveYoutubeVideo, resolveYoutubeVideos } = require('../../src/services/youtubeVideo');
 
 const env = { SEARXNG_URL: 'http://search.example.test:8080/base/' };
 const id = 'Ab_1-cD2Ef3';
@@ -11,6 +11,7 @@ const response = results => ({ ok: true, json: async () => ({ results }) });
 describe('Core YouTube video resolution', () => {
   const fetchImpl = jest.fn();
   const resolve = (input, options) => resolveYoutubeVideo(input, { env, fetchImpl, ...options });
+  const list = (input, options) => resolveYoutubeVideos(input, { env, fetchImpl, ...options });
 
   beforeEach(() => fetchImpl.mockReset());
   afterEach(() => jest.restoreAllMocks());
@@ -25,6 +26,7 @@ describe('Core YouTube video resolution', () => {
     'https://www.youtube-nocookie.com/embed/' + id + '?autoplay=1'
   ])('keeps just a valid video ID from %s even offline', async link => {
     expect(await resolve(link, { env: {} })).toEqual({ id, title: 'YouTube' });
+    expect(await list(link, { env: {} })).toEqual([{ id, title: 'YouTube' }]);
     expect(fetchImpl).not.toHaveBeenCalled();
   });
 
@@ -42,7 +44,68 @@ describe('Core YouTube video resolution', () => {
     '!!redirect secret', 'topic https://private.test/story', 'x'.repeat(201), null, {}, ' '
   ])('does not forward a refused input (%p) to search', async input => {
     expect(await resolve(input)).toBeNull();
+    expect(await list(input)).toEqual([]);
     expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('ranks before trimming to five distinct choices, returning only IDs and plain titles', async () => {
+    const rows = Array.from({ length: 6 }, (_, i) => ({
+      url: 'https://youtu.be/Example_00' + i, title: 'Avion en papier ' + i
+    }));
+    fetchImpl.mockResolvedValueOnce(response([
+      { url: 'https://unrelated.test/watch?v=' + id, title: 'Tutoriel avion en papier' },
+      { url: watch, title: 'Des avions dans le ciel' },
+      ...rows,
+      { url: 'https://www.youtube.com/watch?v=Example_005&t=30', title: 'Avion en <b>papier</b> pas à pas', iframe_src: 'ignored' }
+    ]));
+    expect(await list('comment faire un avion en papier')).toEqual([
+      { id: 'Example_005', title: 'Avion en papier pas à pas' },
+      { id: 'Example_000', title: 'Avion en papier 0' },
+      { id: 'Example_001', title: 'Avion en papier 1' },
+      { id: 'Example_002', title: 'Avion en papier 2' },
+      { id: 'Example_003', title: 'Avion en papier 3' }
+    ]);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([1, 2])('supplements %i distinct match(es) without reordering or relabelling them', async count => {
+    const first = [{ id, title: 'Gâteau aux poires' }, { id: other, title: 'Gâteau aux pommes' }].slice(0, count);
+    fetchImpl.mockResolvedValueOnce(response([
+      ...first.map(video => ({ url: 'https://youtu.be/' + video.id, title: video.title })),
+      { url: watch, title: 'Gâteau aux poires' }, { url: watch, title: 'Gâteau aux poires' }
+    ])).mockResolvedValueOnce(response([
+      { url: watch, title: 'Recette de gâteau pommes et poires' },
+      { url: 'https://youtu.be/Example_000', title: 'Gâteau aux pommes' },
+      { url: 'https://youtu.be/Example_001', title: 'Recette de gâteau pommes et poires' },
+      { url: 'https://youtu.be/Example_002', title: 'Recette de tarte au citron' }
+    ]));
+    expect(await list('comment faire un gâteau pommes poires')).toEqual([
+      ...first, { id: 'Example_001', title: 'Recette de gâteau pommes et poires' },
+      { id: 'Example_000', title: 'Gâteau aux pommes' }
+    ]);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+    expect(new URL(fetchImpl.mock.calls[1][0]).searchParams.get('categories')).toBe('general');
+  });
+
+  it('skips a second request once three distinct videos are available', async () => {
+    const choices = [id, other, 'Example_000'].map(id => ({ id, title: 'Avion' }));
+    fetchImpl.mockResolvedValueOnce(response(choices.map(({ id, title }) => ({ url: 'https://youtu.be/' + id, title }))));
+    expect(await list('avion')).toEqual(choices);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+  });
+
+  it('retains a partial list on fallback failure but discards it when the caller cancels', async () => {
+    const first = response([{ url: watch, title: 'Avion' }]);
+    fetchImpl.mockResolvedValueOnce(first).mockRejectedValueOnce(new Error('offline'));
+    expect(await list('avion')).toEqual([{ id, title: 'Avion' }]);
+
+    const controller = new AbortController();
+    fetchImpl.mockResolvedValueOnce(first).mockImplementationOnce(async () => {
+      controller.abort();
+      return response([{ url: 'https://youtu.be/' + other, title: 'Avion' }]);
+    });
+    expect(await list('avion', { signal: controller.signal })).toEqual([]);
+    expect(fetchImpl).toHaveBeenCalledTimes(4);
   });
 
   it('uses the configured provider only and chooses the closest title in provider order', async () => {
