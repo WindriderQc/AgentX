@@ -146,13 +146,21 @@ test('pairs only the exact current prompt and judge, once per series, without av
         quality_cohort_fingerprint: 'remote', execution_target: { mode: 'isolated_model' }, execution_receipt: { finalState: 'succeeded' },
         judge_qualification_contract: contract, scorer_version: SCORER_VERSION, execution_settings: { think: true } };
     const replay = { ...request, sources: [source], state: 'completed', runtimeReleased: true, qualificationContract: contract,
-        grades: [{ resultId: source.resultId, originalScore: original.quality_score, score: { quality_score: 7 } }] };
+        judgeHost: 'host', judgeModel: 'grader', grades: [{ resultId: source.resultId, promptId: source.promptId,
+            responseSha256: source.responseSha256, originalScore: original.quality_score, originalScorer: original.scorer_version,
+            score: { quality_score: 7, scorer_version: SCORER_VERSION, scoring_method: 'decomposed', attention_check: { passed: true },
+                judge_model: 'grader', judge_host: 'host', judge_qualification_contract: contract } }] };
     const batches = [origin, anchor].map(r => ({ _id: r.batch_id, quality_cohort_fingerprint: r.quality_cohort_fingerprint,
         authority_state: 'authoritative', judge_status: 'completed', prompt_manifest: promptManifest([q]) }));
     const input = { replays: [replay, replay], batches, originals: [origin], prompts: [q], anchors: [anchor], qualification: qual };
     const report = compare(input);
     expect(report.rows[0].items).toHaveLength(1);
     expect(report.rows[0].items[0]).toMatchObject({ qualityScore: 7, anchorScore: 8, originalScore: 3 });
+    const [grade] = replay.grades;
+    for (const change of [{ attention_check: { passed: false } }, { judge_qualification_contract: null }]) {
+        const invalid = { ...replay, grades: [{ ...grade, score: { ...grade.score, ...change } }] };
+        expect(compare({ ...input, replays: [invalid] }).rows).toEqual([]);
+    }
     const renewed = { ...replay, qualificationId: 'b'.repeat(24) };
     expect(compare({ ...input, replays: [renewed] }).rows).toEqual([]);
     expect(compare({ ...input, replays: [renewed], qualifiedIds: new Set([renewed.qualificationId]) })).toEqual(report);
@@ -225,3 +233,50 @@ test('renewal cannot authorize another contract, judge, scorer, or non-independe
         { sources: [{ model: 'grader:other' }] }, { sources: [] }, { sources: [{ model: '?' }] }];
     expect(await qualifiedReplayJobs([job, ...invalid.map(change => ({ ...job, ...change }))])).toEqual([job]);
 });
+
+test('a lower passing repair stays in the native cohort exactly once and disappears on revocation', async () => {
+    const { currentReplays } = require('../../../src/services/benchmark/currentReplays');
+    const repairContract = { ...contract, artifact: { host: 'host', model: 'grader' } };
+    const row = { ...original, scorer_version: SCORER_VERSION, quality_score: 10,
+        scoring_method: 'decomposed', attention_check: { passed: false }, judge_model: 'grader',
+        judge_host: 'host', judge_qualification_contract: repairContract };
+    Result.find.mockReturnValue({ lean: async () => [row] });
+    const score = { ...row, quality_score: 2, attention_check: { passed: true } };
+    const grade = { ...item, originalScorer: row.scorer_version, originalScore: row.quality_score, score };
+    const job = { ...request, state: 'completed', runtimeReleased: true, qualificationContract: repairContract,
+        judgeModel: 'grader', judgeHost: 'host', grades: [grade] };
+    jest.spyOn(Replay, 'find').mockReturnValue({ sort: () => ({ lean: async () => [job, job] }) });
+    qualifiedReplayRecords.mockResolvedValue(new Map([[qual.id, { ...qual, judge_host: 'host' }]]));
+    expect(await currentReplays()).toMatchObject([{ id: item.resultId, fields: {
+        quality_cohort_fingerprint: item.cohort, attention_check: { passed: true }, quality_score: 2
+    } }]);
+    expect(row).toMatchObject({ quality_score: 10, attention_check: { passed: false } });
+    for (const change of [{ attention_check: { passed: false } }, { attention_check: null },
+        { scoring_method: 'quick' }, { judge_qualification_contract: { key: 'other' } }]) {
+        job.grades = [{ ...grade, score: { ...score, ...change } }];
+        expect(await currentReplays()).toEqual([]);
+    }
+    job.grades = [grade];
+    row.attention_check.passed = true;
+    expect(await currentReplays()).toEqual([]);
+    row.attention_check.passed = false;
+    qualifiedReplayRecords.mockResolvedValue(new Map());
+    expect(await currentReplays()).toEqual([]);
+});
+
+test.each(['attention_failed', 'attention_missing', 'invalid_score', 'private judge text'])(
+    'persists and returns only a bounded reason for a rejected grade (%s)', async rejectionReason => {
+        replayGrade.mockRejectedValueOnce(Object.assign(new Error('private explanation'), {
+            code: 'GRADE_REPLAY_SCORE', statusCode: 422, rejectionReason, quality_score: 9
+        }));
+        await startReplay(request);
+        await new Promise(setImmediate);
+        const expected = { resultId: item.resultId, promptId: item.promptId, responseSha256: item.responseSha256,
+            rejected: 'GRADE_REPLAY_SCORE', ...(rejectionReason.startsWith('private') ? {} : { rejectionReason }) };
+        expect(record.grades[0]).toEqual({ ...expected, originalScore: original.quality_score, originalScorer: original.scorer_version });
+        expect((await readReplay(request.requestId)).grades).toEqual([expected]);
+        record.grades[0].rejectionReason = 'private explanation';
+        record.grades[0].score = { quality_score: 10, scoring_method: 'decomposed' };
+        expect((await readReplay(request.requestId)).grades).toEqual([{ resultId: item.resultId, promptId: item.promptId,
+            responseSha256: item.responseSha256, rejected: 'GRADE_REPLAY_SCORE' }]);
+    });

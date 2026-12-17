@@ -22,11 +22,20 @@ async function readRanking(options, read) {
     // their denominators only within a current generation cohort.
     const ids = replacements.map(r => r.id);
     const filter = { $or: [
-        { scorer_version: SCORER_VERSION },
+        // A failed probe disqualifies the machine verdict even if its
+        // replacement is absent or later revoked. A recorded human score
+        // (including zero) takes precedence over the judge's evidence.
+        { scorer_version: SCORER_VERSION, $or: [
+            { 'attention_check.passed': { $ne: false } },
+            { human_score: { $type: 'number' }, human_review_status: { $ne: 'rejected' },
+                $expr: { $eq: ['$human_score', '$quality_score'] } }
+        ] },
         { scorer_version: null, quality_cohort_fingerprint: { $in: native },
             quality_score: null, composite_score: null, deterministic_score: null, subjective_score: null }
     ] };
-    if (ids.length) filter._id = { $nin: ids };
+    // Versioned historical grades are already outside the filter, and
+    // a current repair starts with a failed check. Recheck that partition
+    // on the live document so a concurrent human correction wins.
     const prefix = [{ $match: filter }];
     if (ids.length) {
         // Both branches use the very same generation document. Overlay only
@@ -34,6 +43,7 @@ async function readRanking(options, read) {
         // generation date, or feed the original score into the new cohort.
         prefix.push({ $unionWith: { coll: Result.collection.name, pipeline: [
             { $match: { _id: { $in: ids }, success: true, excluded_from_leaderboard: { $ne: true },
+                $or: [{ scorer_version: { $ne: SCORER_VERSION } }, { 'attention_check.passed': false }],
                 infra_error: { $ne: true }, human_score: null, human_reviewed_at: null,
                 human_review_status: null, judge_quality_score: null } },
             { $replaceWith: { $mergeObjects: ['$$ROOT', { $arrayElemAt: [

@@ -498,3 +498,52 @@ test('the current board replaces one old grade across every ranking query and le
     spy.mockRestore();
   }
 });
+
+test('failed attention removes machine grades only and leaves immutable generation evidence visible', async () => {
+  const failed = { attention_check: { passed: false } };
+  await BenchmarkResult.collection.insertMany([
+    row({ ...failed, model: 'bad-high', quality_score: 10 }),
+    row({ ...failed, model: 'bad-low', quality_score: 0 }),
+    row({ ...failed, model: 'approved', quality_score: 5, human_score: 5, human_review_status: 'approved' }),
+    row({ ...failed, model: 'manual-zero', quality_score: 0, human_score: 0, judge_quality_score: 10, human_review_status: 'overridden' }),
+    row({ ...failed, model: 'rejected', human_review_status: 'rejected', excluded_from_leaderboard: true }),
+    row({ model: 'review-only', needs_review: true }),
+    row({ model: 'passed', attention_check: { passed: true }, needs_review: true })
+  ]);
+  const options = { series: 'all', axis: 'quality', includeCloud: false };
+  const groups = board => board.series.flatMap(s => s.groups);
+  const [current, ledger] = await Promise.all([service.getGeneralistLeaderboard(options),
+    service.getGeneralistLeaderboard({ ...options, evidence: 'generations' })]);
+  expect(groups(current).map(g => g.model).sort()).toEqual(['approved', 'manual-zero', 'passed', 'review-only']);
+  expect(groups(current).find(g => g.model === 'manual-zero').headline.performance.score.mean).toBe(0);
+  expect(groups(ledger).map(g => g.model)).toEqual(expect.arrayContaining(['bad-low', 'bad-high']));
+});
+
+test('native attention repair replaces one verdict, leaves no fallback on revocation and yields to human correction', async () => {
+  const replay = require('../../src/services/benchmark/currentReplays');
+  const source = row({ _id: new mongoose.Types.ObjectId(), attention_check: { passed: false }, quality_score: 10 });
+  await BenchmarkResult.collection.insertMany([source, row({ quality_score: 6 })]);
+  const replacement = { id: source._id, fields: { quality_score: 2, attention_check: { passed: true },
+    scorer_version: SCORER_VERSION, quality_cohort_fingerprint: 'common' } };
+  const spy = jest.spyOn(replay, 'currentReplays').mockResolvedValue([replacement]);
+  const options = { series: 'all', axis: 'quality', includeCloud: false };
+  const read = async extra => {
+    const board = await service.getGeneralistLeaderboard({ ...options, ...extra });
+    expect(board.series).toHaveLength(1);
+    return board.series[0].groups[0].headline;
+  };
+  try {
+    expect(await read()).toMatchObject({ totalTests: 2, qualityCohortFingerprint: 'common',
+      catalogProgress: { covered: 1, graded: 1 }, attempts: { attempts: 2 }, performance: { rows: 2, score: { mean: 4 } } });
+    expect(await read({ evidence: 'generations' })).toMatchObject({ totalTests: 2, performance: { score: { mean: 8 } } });
+    spy.mockResolvedValueOnce([]);
+    expect(await read()).toMatchObject({ totalTests: 1, attempts: { attempts: 1 }, performance: { rows: 1, score: { mean: 6 } } });
+    expect(await BenchmarkResult.findById(source._id).lean()).toMatchObject({ quality_score: 10, attention_check: { passed: false } });
+    await BenchmarkResult.collection.updateOne({ _id: source._id }, { $set: {
+      human_score: 0, quality_score: 0, human_review_status: 'overridden', judge_quality_score: 10
+    } });
+    expect(await read()).toMatchObject({ totalTests: 2, performance: { score: { mean: 3 } } });
+  } finally {
+    spy.mockRestore();
+  }
+});

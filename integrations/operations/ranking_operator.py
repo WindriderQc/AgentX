@@ -149,6 +149,55 @@ def subscription_batch(batch, line, head):
                     for r in batch['results']))
 
 
+def repair_result(config, target, line, batch, result):
+    """Compare the single persisted answer with the approved and frozen budgets."""
+    goal = line['body']['execution_config']
+    actual = batch.get('execution_config') or {}
+    campaign = batch.get('inference_contract_campaign') or {}
+    candidates = campaign.get('candidates') or []
+    if len(candidates) != 1:
+        return False
+    candidate = candidates[0]
+    contract = candidate.get('contract') or {}
+    artifact = contract.get('artifact') or {}
+    context = contract.get('contextBudget') or {}
+    mode = candidate.get('mode') or {}
+    frozen = candidate.get('execution') or {}
+    settings = result.get('execution_settings') or {}
+    truncation = result.get('truncation') or {}
+    think, budget, window = goal['think'], goal['response_max_tokens'], goal['force_num_ctx']
+    profile = goal.get('sampling_profile', 'controlled')
+    score = result.get('quality_score')
+    return (batch.get('execution_mode') == 'latency' and not batch.get('catalog_completion')
+            and batch['prompt_ids'] == line['body']['prompt_ids'] == [result.get('prompt_id')]
+            and all(actual.get(k) == v for k, v in goal.items())
+            and actual.get('response_max_tokens_source') == 'caller'
+            and settings.get('sampling_profile') == (frozen.get('sampling') or {}).get('profile') == profile
+            and settings.get('think') is mode.get('think') is think and mode.get('sendThink') is True
+            and settings.get('think_mode') == mode.get('name') == ('explicit_thinking' if think else 'final_only')
+            and settings.get('rankable_mode') is mode.get('rankable') is True
+            and result.get('model') == candidate.get('model') == target['model']
+            and result.get('host') == candidate.get('host') == target['host']
+            and artifact.get('runtimeFingerprint') == target['runtime']
+            and (result.get('model_digest') == settings.get('artifact_digest') == candidate.get('artifactDigest')
+                 == artifact.get('digest') == target['digest'])
+            and candidate.get('contractFingerprint') and campaign.get('requestFingerprint')
+            and settings.get('inference_contract_fingerprint') == candidate['contractFingerprint']
+            == (contract.get('snapshot') or {}).get('fingerprint')
+            and settings.get('inference_contract_request_fingerprint') == campaign['requestFingerprint']
+            and context.get('windowTokens') == frozen.get('num_ctx') == settings.get('num_ctx') == window
+            and frozen.get('num_predict_source') == 'caller'
+            and (context.get('output') or {}).get('reservedTokens') == frozen.get('num_predict')
+            == settings.get('num_predict') == truncation.get('response_limit') == budget
+            and result.get('quality_cohort_fingerprint') == batch.get('quality_cohort_fingerprint')
+            and result.get('scorer_version') == config['scorer'] and result.get('success') is True
+            and not result.get('excluded_from_leaderboard') and not result.get('judge_error')
+            and type(score) in (int, float) and 0 <= score <= 10
+            and not result.get('response_truncated') and not any(truncation.get(k) for k in (
+                'response_truncated', 'input_truncated', 'hidden_response_cap', 'thinking_only_response'))
+            and isinstance(result.get('response'), str) and bool(result['response'].strip()))
+
+
 class Operator:
     def __init__(self, directory):
         self.root = directory
@@ -275,7 +324,8 @@ class Operator:
         status = ('cancelled' if batch['status'] == 'stopped' else 'completed' if batch['status'] == 'completed'
                   and not batch['failed'] and not batch['judge_failed'] else 'failed')
         candidates = (batch.get('inference_contract_campaign') or {}).get('candidates') or []
-        if cloud:
+        repair = 'repairFingerprint' in line
+        if cloud or repair:
             # The batch summary omits worker receipts. Read the individual
             # records without storing answer text in the operator ledger.
             details = []
@@ -285,13 +335,16 @@ class Operator:
                 require(result['_id'] == row['id'] and result['batch_id'] == batch_id, 'changed result identity')
                 details.append(result)
             batch = dict(batch, results=details)
-            correct = target.get('subscription') == intent['targets'][0] and subscription_batch(batch, line, head)
+            if repair:
+                correct = len(details) == 1 and repair_result(self.config, target, line, batch, details[0])
+            else:
+                correct = target.get('subscription') == intent['targets'][0] and subscription_batch(batch, line, head)
         else:
             correct = len(candidates) == 1 and candidates[0]['artifactDigest'] == target['digest']
         correct = correct and batch['execution_config']['think'] is (target['mode'] == 'on') and match
         hold = not (correct and not violation and status == 'completed' and batch['authority_state'] == 'authoritative'
                     and co and co not in target['prior'] and (not line['cohort'] or co == line['cohort'])
-                    and covered == line['covered'] + line['count'] and counts['total'] == line['total']
+                    and covered == line['covered'] + line['count'] and counts['total'] == line.get('catalogTotal', line['total'])
                     and len(methods) == line['count'] and not {'pending', 'exec_failed'}.intersection(methods)
                     and counts['graded'] + counts['budgetOnly'] == covered)
         progress = dict(target=line['id'], judgeKey=line['judge']['key'], cohort=co, count=line['count'],
@@ -299,6 +352,17 @@ class Operator:
                         strict=line['strict'], methods=methods, prompts=batch['prompt_ids'], hold=hold,
                         activeSeconds=active_seconds(events, batch_id, line['count']),
                         seconds=round((now() - datetime.fromisoformat(job['dispatchedAt'])).total_seconds()))
+        if repair:
+            proof = details[0] if len(details) == 1 else {}
+            settings = proof.get('execution_settings') or {}
+            answer = proof.get('response')
+            progress.update(repairFingerprint=line['repairFingerprint'], total=line['total'],
+                            resultId=proof.get('_id'), promptFingerprint=proof.get('prompt_fingerprint'),
+                            contract=settings.get('inference_contract_fingerprint'),
+                            responseSha256=hashlib.sha256(answer.encode()).hexdigest() if isinstance(answer, str) else None,
+                            visible=isinstance(answer, str) and bool(answer.strip()),
+                            budget=settings.get('num_predict'), context=settings.get('num_ctx'),
+                            timeout=batch['execution_config'].get('per_test_timeout_ms'))
         if cloud:
             progress.update(subscriptionFingerprint=intent['targets'][0]['fingerprint'],
                             workerReceipts=[(r.get('execution_receipt') or {}).get('fingerprint')
@@ -350,6 +414,8 @@ class Operator:
                         rejectedIds=skips if verified else [],
                         replayFingerprint=line['replayFingerprint'], prompts=[s['promptId'] for s in sources],
                         seconds=round((now() - datetime.fromisoformat(job['dispatchedAt'])).total_seconds()))
+        if 'repairFingerprint' in line:
+            progress['repairFingerprint'] = line['repairFingerprint']
         self.receipt(job, 'completed' if verified else 'failed', after, nativeState=state, replay=result,
                      progress=progress, shared=True, violation=False)
 
@@ -452,6 +518,8 @@ class Operator:
             binding = json.dumps(line['body'], sort_keys=True, ensure_ascii=False,
                                  separators=(',', ':'), allow_nan=False).encode()
             label = 'Replay ' + hashlib.sha256(binding).hexdigest() + ' · Ranking regrade'
+        elif 'repairFingerprint' in line:
+            label = f"Repair {line['model']} ({line['mode']}) · {line['body']['prompt_ids'][0]}"
         else:
             label = f"Ranking {line['model']} ({line['mode']})"
         request = dict(kind='diagnostic', key=self.tag, title=(

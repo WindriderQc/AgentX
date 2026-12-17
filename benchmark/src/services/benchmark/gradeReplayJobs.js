@@ -17,6 +17,13 @@ const { check, validateRequest, intentHash, verifyDispatch, judgeFor } = require
 const workload = id => 'grade-replay:' + id;
 const errorCode = err => /^[A-Z][A-Z0-9_]{1,95}$/.test(err?.code) ? err.code : 'REPLAY_FAILED';
 
+// Never persist or return free-form judge errors or a rejected score.
+// The same allowlist protects old receipts and newly recorded rejections.
+const REJECTION_REASONS = new Set(['attention_failed', 'attention_missing', 'invalid_score']);
+function rejection(rejected, rejectionReason) {
+    return REJECTION_REASONS.has(rejectionReason) ? { rejected, rejectionReason } : { rejected };
+}
+
 function receipt(doc) {
     const { _id, queueRequestId, dispatchId, scorerVersion, qualificationId, qualificationFingerprint,
         state, runtimeReleased, sources, grades, errorCode: code } = doc;
@@ -24,14 +31,14 @@ function receipt(doc) {
         requestId: _id, queueRequestId, dispatchId, scorerVersion, qualificationId, qualificationFingerprint,
         state, runtimeReleased, workloadId: workload(_id), errorCode: code || null,
         sourceIds: sources.map(s => s.resultId),
-        grades: ['completed', 'partial'].includes(state) ? grades.map(({ resultId, promptId, responseSha256, score, rejected }) =>
-            ({ resultId, promptId, responseSha256, ...(rejected ? { rejected } : {
+        grades: ['completed', 'partial'].includes(state) ? grades.map(({ resultId, promptId, responseSha256, score, rejected, rejectionReason }) =>
+            ({ resultId, promptId, responseSha256, ...(rejected ? rejection(rejected, rejectionReason) : {
                 quality_score: score.quality_score, scoring_method: score.scoring_method
             }) })) : []
     };
 }
 
-async function loadInputs({ sources, scorerVersion }) {
+async function loadInputs({ sources, scorerVersion, qualificationFingerprint }) {
     const read = async (model, key) => {
         const rows = await model.find({ _id: { $in: sources.map(s => s[key]) } }).lean();
         return new Map(rows.map(row => [String(row._id), row]));
@@ -40,7 +47,7 @@ async function loadInputs({ sources, scorerVersion }) {
         read(Result, 'resultId'), read(Prompt, 'promptId'), read(Batch, 'batchId')
     ]);
     return sources.map(source => {
-        const input = { source, scorerVersion, row: rows.get(source.resultId),
+        const input = { source, scorerVersion, qualificationFingerprint, row: rows.get(source.resultId),
             prompt: prompts.get(source.promptId), batch: batches.get(source.batchId) };
         validateSource(input);
         return input;
@@ -80,7 +87,7 @@ async function execute(request) {
         for (const input of inputs) {
             lifecycle.assertActive();
             started = true;
-            let score, rejected;
+            let score, rejectionFields;
             try {
                 score = await replayGrade({ ...input, judgeConfig });
             } catch (err) {
@@ -88,11 +95,11 @@ async function execute(request) {
                 // Transport, source and authority failures still stop the batch.
                 if (err.code !== 'GRADE_REPLAY_SCORE' || err.statusCode !== 422
                     || err.retainAdmission || lifecycle.signal.aborted) throw err;
-                rejected = err.code;
+                rejectionFields = rejection(err.code, err.rejectionReason);
             }
             const { resultId, promptId, responseSha256 } = input.source;
             grades.push({ resultId, promptId, responseSha256, originalScore: input.row.quality_score,
-                originalScorer: input.row.scorer_version, ...(rejected ? { rejected } : { score }) });
+                originalScorer: input.row.scorer_version, ...(rejectionFields || { score }) });
         }
         const fresh = await loadInputs(request);
         check(fresh.every(({ row }, i) => row.quality_score === grades[i].originalScore
