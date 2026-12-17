@@ -7,8 +7,8 @@ const { createPhotoFolderVisibility } = require('./photoFolderVisibility');
 const { createPhotoMediaPreview, validRelative, MAX_BYTES } = require('./photoMediaPreview');
 const { readMediaPage } = require('./photoMediaBrowse');
 const { resultId } = require('./photoMediaResults');
-const { validate, scope, keyFor, resolveMediaTarget, assertWindow, checkVision, checkReadiness, refuse } = require('./photoMediaAdmission');
-const { hosts, digest } = require('../heavyWorkQueueContract');
+const { validate, scope, keyFor, mediaQueueHosts, resolveMediaTarget, assertWindow, checkVision, checkReadiness, refuse } = require('./photoMediaAdmission');
+const { digest } = require('../heavyWorkQueueContract');
 const { TrustedRuntimeServiceError } = require('../routing/trustedRuntimeError');
 const engine = require('./photoAnalysis');
 const WC = { w:1, j:true };
@@ -67,7 +67,7 @@ function createMediaAnalysis(deps = {}) {
     const plan = { operationId:randomUUID(), scope:scope(fixed), route:target?.route || null,
       page:pageNumber, search, items };
     return { plan, queue:target && items.length ? { kind:'other', key:keyFor(plan),
-      hosts:hosts([fixed.nasHost,target.host]), estimatedMinutes:items.length * 5 } : null,
+      hosts:mediaQueueHosts(fixed, target), estimatedMinutes:items.length * 5 } : null,
     pageSummary:{ visiblePaths:data.rows.length, eligible:available.length,
       alreadyAnalyzed:unique(data.rows.filter(row => row.analyzed)).size,
       unidentifiedPaths:data.rows.filter(row => !row.sha).length,
