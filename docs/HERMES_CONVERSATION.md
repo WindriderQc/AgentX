@@ -213,3 +213,42 @@ run by a fresh status read, without repeating the stop. If it remains uncertain,
 the original fence stays held. Content-free error codes and run identity accompany
 the error in server diagnostics, including failures after HTTP streaming began.
 These fixtures do not establish the root cause of a historical transport failure.
+
+### End a broken provider stream after delivery
+
+For a dedicated Hermes API profile, install
+[`agentx-stream-delivery`](../integrations/hermes/stream-delivery) as
+`plugins/agentx-stream-delivery` under the profile home, enable it in
+`plugins.enabled` and restart the idle gateway. The plugin targets top-level
+`api_server` requests to `agentx-primary` through the custom chat-completions
+provider. It runs inside Hermes, where a stream lost after visible output
+and a genuine output-token limit can both appear as `finish_reason=length`.
+Only Hermes' marked partial stream ends the turn as a non-retryable failure.
+The native transcript retains the fragment. Core records the failure and
+the next user message can continue in the same session. Normal length
+continuations, pre-delivery error handling and successful-turn reviews keep
+their native behavior.
+
+The Hermes request hooks lack the native response marker. This opt-in
+adapter wraps the private `agent.turn_truncation._continue_text` decision
+in the profile process. Test every candidate runtime before starting
+the gateway. Use a fresh disposable Hermes home with the candidate's
+dependencies, only this plugin enabled and a plugin link to the exact
+release being checked. The check uses synthetic responses and no model.
+
+```sh
+export HERMES_HOME="$probe_home" AGENTX_PROBE_HOME="$probe_home"
+export HERMES_DISABLE_LAZY_INSTALLS=1
+hermes --run-module unittest discover -s "$release/stream-delivery" -p verify_runtime.py
+```
+
+Require both a zero exit code and the line `agentx.stream-delivery.v1 verified`.
+The probe requires actual plugin discovery, a failed run without continuation
+after a broken stream or a missing terminal event, and normal continuation
+at a real output limit. An empty or skipped test run cannot qualify a build.
+Keep an independently runnable, tested fallback for an incompatible update.
+Verify the enabled plugin and its target again after restoring the profile.
+The full CPU suite is `python integrations/hermes/test/test_stream_delivery.py`
+in a Hermes environment. A real mid-stream break requires separate live
+qualification. To remove this policy, retire its startup check, disable
+the plugin and restart the idle gateway.
