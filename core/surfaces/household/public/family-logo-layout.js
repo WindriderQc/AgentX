@@ -155,6 +155,112 @@
     return best;
   }
 
+  // Summed-area table over the same small sample as the board detector.
+  // Count dark, saturated or transparent objects and abrupt light/dark edges
+  // (including pale jerseys). Smooth blue shadows and skate marks are common.
+  function iceObstacles(data) {
+    const stride = W + 1;
+    const sums = new Uint32Array(stride * (H + 1));
+    for (let y = 0; y < H; y++) {
+      let total = 0;
+      for (let x = 0; x < W; x++) {
+        const k = 4 * (y * W + x), r = data[k], g = data[k + 1], b = data[k + 2];
+        if (data[k + 3] < 220 || r < 118 || g < 147 || b < 161 ||
+            r > g + 20 || g > b + 22 || b > r + 94 ||
+            (x && Math.abs(g - data[k - 3]) > 45) ||
+            (y && Math.abs(g - data[k + 1 - W * 4]) > 45)) total++;
+        const index = y * stride + x + 1;
+        sums[index + stride] = sums[index] + total;
+      }
+    }
+    return (left, top, right, bottom) => {
+      const l = Math.floor(left * W), r = Math.ceil(right * W);
+      const t = Math.floor(top * H) * stride, b = Math.ceil(bottom * H) * stride;
+      return sums[b + r] - sums[t + r] - sums[b + l] + sums[t + l];
+    };
+  }
+
+  // Estimate a level camera from the far edge of the ice. The far half
+  // is more foreshortened. The top edge of each crest draws in towards
+  // centre ice, remaining inside its original editable bounding box.
+  function projection(surface, x, y, height) {
+    const span = surface.bottom - surface.top;
+    const depth = (y - surface.top) / span;
+    const compression = clamp(.45 + .25 * depth + .20 * (span - .45), .42, .8);
+    const distance = y - surface.top + .34;
+    const taper = clamp(height * compression / (distance + height * compression / 2), .06, .26);
+    return { compression, taper, skew: (.5 - x) * taper };
+  }
+
+  function iceSlots(data, surface, boxes) {
+    const obstacles = iceObstacles(data);
+    const { top, bottom } = surface, span = bottom - top;
+    let checkIce = false;
+    const rows = boxes.map((box, index) => {
+      const target = boxes.length === 1 ? .5 : index ? .72 : .28;
+      const limit = fit(box, target, .5, .42, .52, .27, .26).size;
+      const minimum = Math.max(5, Math.ceil(limit * .45));
+      let fallback;
+      const candidates = [];
+      for (let row = Math.ceil(top * H); row < bottom * H; row += 2) {
+        const y = row / H;
+        let best;
+        for (let size = limit; size >= minimum; size--) {
+          const w = box.w * size / 100, h = box.h * size / 100;
+          const ice = projection(surface, target, y, h);
+          const half = h * ice.compression / 2;
+          if (y - half < top + .012 || y + half > bottom - .012) continue;
+          // Reject any obstacle inside a padded footprint. Using the outer
+          // rectangle also protects thin details and anti-aliased edges.
+          for (let step = 0; step <= 28; step++) {
+            const offset = (step % 2 ? -1 : 1) * Math.ceil(step / 2) * .0125;
+            const x = target + offset;
+            if (x - w / 2 < index / boxes.length + .018 ||
+                x + w / 2 > (index + 1) / boxes.length - .018) continue;
+            const hits = obstacles(x - w / 2 - .012, y - half - .012, x + w / 2 + .012, y + half + .012);
+            if (hits && size !== minimum) continue;
+            const score = size / limit - Math.abs(offset) - Math.abs((y - top) / span - .5) * .24;
+            if (hits) {
+              // An obstructed half must not displace a safe crest on the
+              // other half. Keep the smallest, least obstructed alternative.
+              const penalty = hits / ((w + .024) * (2 * half + .024) * W * H);
+              if (!fallback || score - 10 * penalty > fallback.score) {
+                fallback = { score: score - 10 * penalty, slot: { x, y, size, ice: projection(surface, x, y, h) } };
+              }
+              continue;
+            }
+            if (!best || score > best.score) {
+              best = { score, slot: { x, y, size, ice: projection(surface, x, y, h) } };
+            }
+            break; // offsets are in order of distance from the target
+          }
+          if (best && (size - 1) / limit <= best.score) break;
+        }
+        if (best) candidates.push(best);
+      }
+      if (!candidates.length && fallback) {
+        checkIce = true;
+        return [fallback];
+      }
+      return candidates;
+    });
+    // Prefer a pair at the same depth but allow staggered positions when
+    // the two halves are obstructed at different heights.
+    let score = -Infinity, result;
+    for (const left of rows[0]) {
+      if (!rows[1]) {
+        if (left.score > score) { score = left.score; result = [left.slot]; }
+        continue;
+      }
+      for (const right of rows[1]) {
+        const rank = left.score + right.score - Math.abs(left.slot.y - right.slot.y) / span
+          - .5 * Math.abs(left.slot.x + right.slot.x - 1);
+        if (rank > score) { score = rank; result = [left.slot, right.slot]; }
+      }
+    }
+    return result && { slots: result, checkIce };
+  }
+
   function arrange({ plan, background, icons }) {
     if (!Array.isArray(icons) || !icons.length || icons.length > 8 || plan?.items?.length !== icons.length ||
       !['rink', 'frame'].includes(plan.layout)) throw new TypeError('Invalid sticker layout');
@@ -162,10 +268,14 @@
     if (plan.layout === 'frame') return { placements: frame(boxes), detected: false };
     const boards = plan.items.filter(item => item.role === 'board').length;
     const teams = boxes.length - boards;
-    const surface = rink(sample(background, W, H));
+    const pixels = sample(background, W, H);
+    const surface = rink(pixels);
     const slots = surface ? boxes.filter((_, i) => plan.items[i].role === 'board')
       .map((box, i) => panelSlot(box, surface.strip, i, boards)) : [];
     const detected = !!surface && slots.every(Boolean);
+    const teamBoxes = boxes.filter((_, i) => plan.items[i].role === 'team');
+    const onIce = detected && teams > 0 && teams <= 2 && teams === teamBoxes.length
+      ? iceSlots(pixels, surface, teamBoxes) : null;
     const { top, bottom } = detected ? surface : { top: .39, bottom: .95 };
     let sponsor = 0, team = 0;
     const placements = boxes.map((box, i) => {
@@ -173,12 +283,13 @@
         if (detected) return slots[sponsor++];
         return fit(box, (sponsor++ + .5) / boards, .21, .84 / boards, .26, .72 / boards, .16);
       }
+      if (onIce) return onIce.slots[team++];
       const x = .06 + .88 * (team++ + .5) / teams;
       const span = bottom - top;
       return fit(box, x, (top + bottom) / 2, .81 / teams, Math.min(.43, span * .90),
         Math.min(.30, .63 / teams), Math.min(.26, span * .60));
     });
-    return { placements, detected };
+    return { placements, detected, checkIce: teamBoxes.length > 0 && (!onIce || onIce.checkIce) };
   }
 
   root.FamilyLogoLayout = Object.freeze({ arrange });

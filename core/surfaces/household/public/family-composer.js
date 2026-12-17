@@ -17,6 +17,7 @@
       move: 'Fais glisser l’autocollant ou utilise les flèches. Touche le dessin pour le placer.',
       placed: 'Logos placés. Tu peux les déplacer et changer leur taille.',
       checkBoards: 'Je ne repère pas les bandes. Vérifie la position des logos.',
+      checkIce: 'Je ne repère pas assez de place libre sur la glace. Vérifie la position des logos.',
       notPlaced: 'Un logo a changé ou a été retiré. Aucun logo ajouté.',
       session: 'Mon dessin', noMatch: 'Aucun résultat. Essaie un autre nom.',
       none: 'Aucune image partagée ici pour le moment.', all: 'Tout voir', pick: 'Lequel veux-tu utiliser ?',
@@ -36,6 +37,7 @@
       move: 'Drag the sticker or use the arrow keys. Tap the picture to place it.',
       placed: 'Logos placed. You can move and resize them.',
       checkBoards: 'I can’t find the boards. Check the logo positions.',
+      checkIce: 'I can’t find enough clear ice. Check the logo positions.',
       notPlaced: 'A logo changed or was removed. No logos added.',
       session: 'My drawing', noMatch: 'No matches. Try another name.',
       none: 'No pictures shared here yet.', all: 'See all', pick: 'Which one would you like to use?',
@@ -70,11 +72,29 @@
 
   function bounds(layer, background, icon) {
     const scale = Math.min(background.width / icon.width, background.height / icon.height) * layer.size / 100;
-    const w = Math.max(1, Math.round(icon.width * scale)), h = Math.max(1, Math.round(icon.height * scale));
+    const w = Math.max(1, Math.round(icon.width * scale));
+    const h = Math.max(1, Math.round(Math.round(icon.height * scale) * (layer.ice?.compression ?? 1)));
     // Avoid a one-pixel jump when converting a half-pixel centre to a ratio and back.
     const start = (position, span, size) => Math.max(0, Math.min(span - size, Math.round(position * span - size / 2 + 1e-8)));
     return { x: start(layer.x, background.width, w), y: start(layer.y, background.height, h), w, h };
   }
+
+  // Project the full, transparent image onto a trapezoid. Its width grows
+  // linearly towards the near edge. Invert that perspective for source Y
+  // so distant details are shorter, too. Integer destination rows cover
+  // every pixel exactly once, including on translucent edges.
+  function drawOnIce(ctx, image, { x, y, w, h }, { taper, skew }) {
+    const source = t => t / (1 - taper * (1 - t));
+    let start = 0;
+    for (let row = 0; row < h; row++) {
+      const end = source((row + 1) / h);
+      const far = 1 - (row + .5) / h;
+      ctx.drawImage(image, 0, start * image.height, image.width, (end - start) * image.height,
+        x + w * (taper / 2 + skew) * far, y + row, w * (1 - taper * far), 1);
+      start = end;
+    }
+  }
+
   function reconcile(project, catalog) {
     const base = project.base === drawing || catalog.background.has(project.base) ? project.base : null;
     const layers = project.layers.filter(layer => catalog.sticker.has(layer.ref));
@@ -171,7 +191,7 @@
     const feedback = text => {
       message = text;
       ui.status.textContent = text;
-      ui.status.dataset.tone = text === t.checkBoards || text === t.notPlaced ? 'warning' : text === t.placed ? 'success' : '';
+      ui.status.dataset.tone = [t.checkBoards, t.checkIce, t.notPlaced].includes(text) ? 'warning' : text === t.placed ? 'success' : '';
     };
     const discardImages = keep => {
       for (const [id, bitmap] of images) if (!keep.has(id)) {
@@ -235,7 +255,8 @@
       for (const layer of project.layers) {
         const image = images.get(layer.ref);
         const rect = bounds(layer, base, image);
-        ctx.drawImage(image, rect.x, rect.y, rect.w, rect.h);
+        if (layer.ice) drawOnIce(ctx, image, rect, layer.ice);
+        else ctx.drawImage(image, rect.x, rect.y, rect.w, rect.h);
         if (preview && selectedLayer() === layer) box = rect;
       }
       if (box) {
@@ -423,19 +444,27 @@
       // painting anything, without replacing a revoked version by a newer one.
       await refresh(signal);
       if (!allowed()) return t.notPlaced;
-      const { placements, detected } = root.FamilyLogoLayout.arrange({
+      const { placements, detected, checkIce } = root.FamilyLogoLayout.arrange({
         plan: pending, background: images.get(drawing), icons: refs.map(ref => images.get(ref))
       });
       if (!Array.isArray(placements) || placements.length !== refs.length) throw new Error();
       const layers = refs.map((ref, i) => {
-        const { x, y, size } = placements[i];
+        const { x, y, size, ice } = placements[i];
         if (![x, y].every(value => Number.isFinite(value) && value >= 0 && value <= 1) ||
             !Number.isInteger(size) || size < 5 || size > 100) throw new Error();
-        return { ref, x, y, size };
+        const layer = { ref, x, y, size };
+        if (ice && pending.layout === 'rink' && pending.items[i].role === 'team') {
+          const { compression, taper, skew } = ice;
+          if (![compression, taper, skew].every(Number.isFinite) || compression < .42 || compression > .8 ||
+              taper < .06 || taper > .26 || Math.abs(skew) > taper / 2) throw new Error();
+          layer.ice = { compression, taper, skew };
+        }
+        return layer;
       });
       change({ base: drawing, layers });
       const checkBoards = pending.layout === 'rink' && !detected && pending.items.some(item => item.role === 'board');
-      return checkBoards ? t.checkBoards : t.placed;
+      if (checkBoards) return t.checkBoards;
+      return pending.layout === 'rink' && checkIce ? t.checkIce : t.placed;
     }
     // Resolve IDs only against the latest authorized catalogue. A failed
     // connection clears every preview and cancels the current download.
