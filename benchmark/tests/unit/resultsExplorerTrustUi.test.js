@@ -72,6 +72,34 @@ describe('Results Explorer trust surface', () => {
         expect(renderTableRow({ ...result, format_score: null })).not.toContain('Recorded content');
     });
 
+    test('shows the original and replayed grade even after a later change to the current grade', () => {
+        const { renderTableRow } = loadExplorerHelpers();
+        const result = {
+            _id: 'numeric', model: 'test', scorer_version: '2.23.0', quality_score: 8,
+            scorer_history: [{
+                scorer_version: '2.23.0', quality_score: 0, target_scorer_version: '2.24.0',
+                target_quality_score: 10, rules: ['numeric_replay'], carried_at: '2026-10-08T11:24:00.000Z'
+            }]
+        };
+        const html = renderTableRow(result);
+        expect(html).toContain('Numeric rescore');
+        expect(html).toContain('0/10 (v2.23.0) → 10/10 (v2.24.0)');
+        expect(html).toContain('datetime="2026-10-08T11:24:00.000Z"');
+        expect(inspector).toContain('window.renderScoreHistory(r)');
+        expect(renderTableRow({ ...result, scorer_history: [] })).not.toContain('Score history');
+    });
+
+    test('retains earlier grades without inventing an unknown time or destination', () => {
+        const { renderTableRow } = loadExplorerHelpers();
+        const html = renderTableRow({
+            _id: 'legacy', model: 'test', quality_score: 9, scorer_version: '2.24.0',
+            scorer_history: [{ scorer_version: '2.19.0', quality_score: 4.5 }]
+        });
+        expect(html).toContain('4.5/10 (v2.19.0)');
+        expect(html).not.toContain('→ 9/10');
+        expect(html).not.toContain('Invalid Date');
+    });
+
     test('renders age and explicit legacy scoring independently', () => {
         const { renderEvidenceAge, formatRecordedAt } = loadExplorerHelpers();
         const html = renderEvidenceAge({

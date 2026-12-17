@@ -2052,6 +2052,32 @@ describe('Benchmark System - Integration Tests', () => {
         });
     });
 
+    it('projects a safe score history for both the result inspector and the explorer row', async () => {
+        const carriedAt = new Date('2026-10-08T11:24:00.000Z');
+        const history = {
+            scorer_version: '2.23.0', quality_score: 1, rules: ['numeric_replay'],
+            target_scorer_version: '2.24.0', target_quality_score: 10
+        };
+        const { insertedId } = await BenchmarkResult.collection.insertOne({
+            model: 'numeric-test', host: 'http://localhost:11434', prompt: 'Compute', response: '5',
+            prompt_category: 'math', success: true, scoring_method: 'deterministic',
+            scorer_version: '2.23.0', quality_score: 10, timestamp: new Date('2026-10-07T11:24:00.000Z'),
+            scorer_history: [{ ...history, carried_at: carriedAt, private_snapshot: { explanation: 'private' },
+                rules: ['numeric_replay', 'private'] }]
+        });
+
+        const detail = await api.get(`/api/benchmark/results/${insertedId}`);
+        const page = await api.get('/api/benchmark/results/advanced').query({ models: 'numeric-test' });
+        expect(detail.status).toBe(200);
+        expect(page.status).toBe(200);
+        for (const row of [detail.body.data, page.body.data.results[0]]) {
+            expect(row.quality_score).toBe(10);
+            expect(row.evidence_recorded_at).toBe('2026-10-07T11:24:00.000Z');
+            expect(row.scorer_history).toMatchObject([{ ...history, carried_at: carriedAt.toISOString() }]);
+            expect(JSON.stringify(row.scorer_history)).not.toContain('private');
+        }
+    });
+
     describe('GET /api/benchmark/results/advanced', () => {
         it('should support advanced filtering and pagination', async () => {
             const batchId = new mongoose.Types.ObjectId().toString();

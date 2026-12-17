@@ -168,7 +168,8 @@ function renderInspectorContent() {
 
     const qualificationCard = typeof window.renderQualificationCard === 'function' ? window.renderQualificationCard(r) : '';
     const answerChecks = typeof window.renderAnswerChecks === 'function' ? window.renderAnswerChecks(r) : '';
-    content.innerHTML = `${renderInspectorEvidenceNotice(r)}${qualificationCard}${answerChecks}${html}`;
+    const scoreHistory = typeof window.renderScoreHistory === 'function' ? window.renderScoreHistory(r) : '';
+    content.innerHTML = `${renderInspectorEvidenceNotice(r)}${qualificationCard}${answerChecks}${scoreHistory}${html}`;
 
     // Wire Raw / Curated / Judge-raw tab toggles. Each .rrp root
     // gets its own delegate; wireRawCuratedJudgePanesGlobal is idempotent via
