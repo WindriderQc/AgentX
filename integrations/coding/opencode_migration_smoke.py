@@ -34,6 +34,16 @@ SPEC = importlib.util.spec_from_file_location('migration_harness', HERE / 'codin
 harness = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(harness)
 
+REPAIR_PROMPT = 'Repair calculator.py and run its test.'
+REPAIR_TEST = 'python3 -m unittest -v test_calculator.py'
+
+
+def prepare_repair(workspace):
+    (workspace / 'calculator.py').write_text('def add(a, b):\n    return a - b\n')
+    (workspace / 'test_calculator.py').write_text(
+        'import unittest\nfrom calculator import add\nclass Addition(unittest.TestCase):\n'
+        '    def test_add(self):\n        self.assertEqual(add(2, 3), 5)\n')
+
 
 def require(condition, message):
     if not condition:
@@ -57,8 +67,8 @@ def request_bytes(body, length):
 class Provider(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self):
-        super().__init__(('127.0.0.1', 0), Handler)
+    def __init__(self, handler=None):
+        super().__init__(('127.0.0.1', 0), handler or Handler)
         self.requests = []
         self.request_bytes = []
         self.failures = []
@@ -96,7 +106,7 @@ class Handler(BaseHTTPRequestHandler):
                 steps = [
                     ('read', {'filePath': 'calculator.py'}),
                     ('edit', {'filePath': 'calculator.py', 'oldString': 'return a - b', 'newString': 'return a + b'}),
-                    ('bash', {'command': 'python3 -m unittest -v test_calculator.py', 'description': 'Run synthetic addition test'}),
+                    ('bash', {'command': REPAIR_TEST, 'description': 'Run synthetic addition test'}),
                 ]
                 if len(completed) == 1:
                     self.server.tool_seen.set()
@@ -221,10 +231,7 @@ def run(binary, expected_version):
             require(version == expected_version, 'The selected runtime does not match the reviewed version')
             result['version'] = version
             checkpoint('Reviewed runtime version received')
-            (native.workspace / 'calculator.py').write_text('def add(a, b):\n    return a - b\n')
-            (native.workspace / 'test_calculator.py').write_text(
-                'import unittest\nfrom calculator import add\nclass Addition(unittest.TestCase):\n'
-                '    def test_add(self):\n        self.assertEqual(add(2, 3), 5)\n')
+            prepare_repair(native.workspace)
             with native.server() as api:
                 try:
                     api('/session', authenticated=False)
@@ -238,7 +245,7 @@ def run(binary, expected_version):
                 with ThreadPoolExecutor(max_workers=1) as executor:
                     pending = executor.submit(api, f'/session/{session_id}/message', {
                         'model': {'providerID': 'agentx-core', 'modelID': 'agentx-primary'},
-                        'agent': 'build', 'parts': [{'type': 'text', 'text': 'Repair calculator.py and run its test.'}]})
+                        'agent': 'build', 'parts': [{'type': 'text', 'text': REPAIR_PROMPT}]})
                     try:
                         require(provider.tool_seen.wait(30), 'Native tool execution did not reach the observation checkpoint')
                         before = len(provider.requests)
