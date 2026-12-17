@@ -218,6 +218,10 @@ fallbacks by name and colour; nothing shows before a turn. A tap opens the detai
 Family answers directly during a guardian handoff. A verified activity is
 relevant when it blocks a request, or when someone asks “Que fait Big Brain ?”
 The local Family relay answers that question from Core without inference.
+When verified maintenance prevents a spoken Family reply and no relay
+can answer, Core asks the listener to try again. This automatic notice
+uses the selected language or, in bilingual mode, `HOUSEHOLD_DEFAULT_LANGUAGE`
+(French by default). A misheard turn cannot switch the notice language.
 The personal Hermes relay keeps its configurable greeting.
 Until a model receipt arrives, it says that confirmation is pending; completed
 replies are labelled as the last reply. Personal pending requests use the existing
@@ -602,11 +606,21 @@ choice does not change the installed native model or context. A locale label
 does not certify the synthesizer's accent; listening qualification is separate.
 
 Household's ladder tries the explicit browser choice, the personality's effective
-voice, its declared catalog fallback if present, then the device voice. A voice
+voice, its declared catalog fallback if present, an optional recording of the
+exact Family maintenance notice, then the device voice. A voice
 saved through Team outranks `HOUSEHOLD_PERSONA_VOICES`; that instance map otherwise
 overrides the catalog default. Duplicate choices are skipped.
 A rejected synthesis response advances to the next voice; a request exception
-can go straight to the device fallback where permitted.
+skips remaining server voices.
+
+An installation can supply one WAV per supported language in Household's
+public `sounds/` directory before Core starts. Use `noticeFile(language, text)`
+in `maintenance-speech.js` with the matching `familyHandoff.maintenanceMessages`
+entry. Only synthesize the supplied stock sentences. Never store personal audio
+there. The Family page preloads each available file (up to 512 KiB) into memory
+and uses it only for the exact text and language. Missing, stale or unavailable
+files leave the usual device fallback in place. No recording is bundled.
+
 A failure before audio is scheduled permits one clause retry, at most once per
 turn, starting below the failed voice. A partially scheduled clause is terminal;
 it is never repeated automatically. Explicit replay remains available. Invalid
@@ -1027,8 +1041,10 @@ Pocket workers declare the language of their loaded model in health. A French
 worker is not advertised or dispatched as English; missing language evidence is
 unavailable rather than guessed. Household can use an explicitly matching English
 browser voice through its existing final fallback. For either supported language,
-the picker prefers a voice marked local on the device, then the exact locale
-within that group. When no local voice matches, a matching network voice remains
+the picker prefers installed voices. It prioritizes those labelled Natural,
+Neural, Enhanced, Premium or Piper, then the exact locale within the preferred
+group. A basic installed voice remains available if it is the only local option.
+When no local voice matches, a matching network voice remains
 eligible only if the caller allows it. Voice discovery waits briefly
 for Chrome and cancellation also cancels that wait. Fluency and speaker delivery
 still require device acceptance. Deploy the speech service and worker together

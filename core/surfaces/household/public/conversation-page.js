@@ -424,8 +424,8 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     };
     const ref = returnGuide?.begin(session, turnId);
     const received = reply => { if (current()) returnGuide?.received(ref, reply); return reply; };
-    const recoverReply = async reportedError => {
-      const reply = await window.NestorReplyReplay.recover({ session, turnId, family, current, signal, api, reportedError,
+    const recoverReply = async (reportedError, streamedText) => {
+      const reply = await window.NestorReplyReplay.recover({ session, turnId, family, current, signal, api, reportedError, streamedText, onDelta,
         sessionBase, status: el('conversationStatus'), turnLanguage, showPageBlocks, showWritten, showTools, showExecution, workflow, activity });
       if (reply?.awaitingOriginalReply && current()) {
         if (reply.cancelled || partial) silentTurn = turnId; // Do not flush unsaid fragments after a terminal receipt.
@@ -545,7 +545,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       return received({ ...result.reply, sound: result.sound, ...(family && current() && result.handoff === 'forge-3d' && { handoff: result.handoff }) });
     } catch (error) {
       await reader.cancel().catch(() => {});
-      const saved = await recoverReply(error.reportedError);
+      const saved = await recoverReply(error.reportedError, answer);
       if (saved) return received(saved);
       activity('execution-interrupted'); workflow?.stream(turnId, { type: signal.aborted ? 'interrupted' : 'error' }); throw error;
     }
@@ -572,8 +572,8 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   const noteUpstream = (state, channel) => { voixUpstream = NestorVoixUpstream.observe(voixUpstream, state, channel); renderVoiceNotice(); };
   void api('/api/voix/upstream').then(noteUpstream, () => {});
   const transport = AgentXVoiceTransport.create({ onUpstream: noteUpstream });
-  // Fallback ladder: chosen voice, persona voice, catalog voice, then the browser's own voice.
   const voiceLadder = AgentXSpeechLadder.createSpeechLadder({
+    maintenance: family && runtime?.maintenanceSpeech,
     request: transport.requestSpeech, deviceVoice: () => Boolean(window.speechSynthesis),
     unavailable: 'Voice is unavailable right now. Your conversation continues in text.' });
   // `after` is speech that failed while it played: the clause restarts on the voice below it.
@@ -582,7 +582,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     const response = await voiceLadder.speak({ text, language: lang, choices, after }, signal);
     const rung = voiceLadder.rungOf(response);
     voiceNotice(response.browserSpeech ? 'Server voice unavailable: using this browser’s voice.' : rung ? 'Chosen voice unavailable: using a backup voice.' : '');
-    if (response.browserSpeech) return response;
+    if (response.browserSpeech || rung === choices.length) return response;
     // The speech receipt moved to the voice workshop; a page without it still speaks.
     const receipt = el('conversationSpeechReceipt');
     if (receipt && !signal.aborted) {

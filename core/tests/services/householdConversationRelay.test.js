@@ -18,11 +18,11 @@ const PRIMARY = 'http://127.0.0.1:11434', GUARDIAN = 'http://127.0.0.2:11434';
 const tick = () => new Promise(resolve => setTimeout(resolve, 5));
 async function until(fn) { for (let i = 0; i < 400; i++) { if (await fn()) return; await tick(); } throw Error('Fixture did not reach its expected boundary'); }
 let world, originalFetch;
-async function fixture(backend = 'hermes', enabled = true, { richFamilyPresentation = false, guardianTools = '', personal = false, kitchenTimer } = {}) {
+async function fixture(backend = 'hermes', enabled = true, { richFamilyPresentation = false, guardianTools = '', personal = false, kitchenTimer, language = 'fr' } = {}) {
   const pack = packs.packById(backend === 'hermes' || personal ? 'personal_operator' : 'kidx_nestor');
   const session = await conversations.createSession({ sessionId: randomUUID(), packId: pack.id, scopeId: pack.defaultScopeId,
     modeId: pack.defaultMode, backend, status: 'active', agentId: pack.childSafe ? 'family' : 'main', turnCount: 0,
-    persona: { id: 'nestor', version: 1, name: 'Nestor', identity: 'Synthetic personality.', voice: {} }, voice: { language: 'fr' } });
+    persona: { id: 'nestor', version: 1, name: 'Nestor', identity: 'Synthetic personality.', voice: {} }, voice: { language } });
   const env = { HOUSEHOLD_GUARDIAN_TOOLS: guardianTools, HOUSEHOLD_HERMES_URL: 'http://hermes.fixture', HOUSEHOLD_HERMES_TOKEN: 'synthetic-private-relay-token',
     ...(richFamilyPresentation && { HOUSEHOLD_FAMILY_TOOLS: 'iss_passes,web_search,network_devices' }),
     ...(enabled && { HOUSEHOLD_CONVERSATION_RELAY_ENABLED: 'true' }) };
@@ -269,6 +269,39 @@ test.each(['inference_recovery_required', 'workload_recovery_required', 'admissi
   expect(done(response).tools.conversationRelay).toMatchObject({ role: 'relay', completed: true });
   expect(done(response).reply.text).toBe('Je peux continuer la discussion.');
   expect(done(response).tools.conversationRelay).toMatchObject({ handoffCategory: 'unknown', primaryRefusal: { cause } });
+});
+
+test.each([
+  ['fr-en', 'fr', 'What is the color of the lamp?', 'fr'],
+  ['fr-en', 'en', 'De quelle couleur est la lampe ?', 'en'],
+  ['en', 'fr', 'De quelle couleur est la lampe ?', 'en'],
+  ['fr', 'en', 'What is the color of the lamp?', 'fr']
+])('spoken Family maintenance respects %s with a %s default during a language mismatch', async (language, fallback, input, expected) => {
+  const { maintenanceMessages } = require('../../src/services/conversations/familyHandoff');
+  world = await fixture('agentx', true, { language });
+  world.env.HOUSEHOLD_DEFAULT_LANGUAGE = fallback;
+  world.state.backup = false;
+  world.state.failure = { cause: 'maintenance_active', safeToRetry: true, holder: { type: 'maintenance' } };
+  const id = randomUUID(), response = await world.send(input, id).expect(200);
+  const speech = events(response).filter(frame => frame.type === 'delta');
+  expect(speech.map(frame => frame.delta).join('')).toBe(maintenanceMessages[expected]);
+  expect(speech.every(frame => frame.language === expected)).toBe(true);
+  expect(done(response).reply).toMatchObject({ language: expected, text: maintenanceMessages[expected] });
+  expect(done(response).tools.conversationContinuity).toMatchObject({
+    state: 'status_only', automatic: true, handoffCategory: 'maintenance_active', detail: maintenanceMessages[expected]
+  });
+  expect(done(response).tools.conversationRelay).toBeUndefined();
+  expect(world.state.inference).toHaveLength(1);
+  const row = await conversations.getTurn({ sessionId: world.session.sessionId, traceId: id });
+  expect(row).toMatchObject({ replyText: maintenanceMessages[expected], speechLanguage: expected });
+});
+
+test('typed maintenance keeps its normal Family explanation', async () => {
+  world = await fixture('agentx');
+  world.state.backup = false;
+  world.state.failure = { cause: 'maintenance_active', safeToRetry: true, holder: { type: 'maintenance' } };
+  const response = await world.send('Explique la couleur du ciel.', randomUUID(), 'text').expect(200);
+  expect(done(response).reply.text).toBe('Big Brain est en maintenance. Réessaie dans un instant.');
 });
 
 test('no resident guardian gives an honest status; normal primary and child deterministic safety stay independent', async () => {

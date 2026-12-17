@@ -34,6 +34,11 @@ function relayOptions(request, env, body, taskRequiresPrimary, usePrincipal = fa
   ].filter(Boolean).join('\n\n');
   return {
     speechLanguage: request.speechLanguage,
+    // A short misrecognition can switch the detected language mid-session.
+    // Only the automatic maintenance announcement uses this stable preference.
+    ...(request.channel === 'voice' && request.pack.childSafe && isFamily(request.session) && {
+      familyMaintenanceLanguage: request.automaticLanguage ? require('./conversation-language').defaultLanguage(env) : request.speechLanguage
+    }),
     ...(request.busyWeatherReply && request.channel === 'voice' && request.backend === 'agentx'
       && request.session.packId === 'kidx_nestor' && request.session.scopeId === 'family'
       && !taskRequiresPrimary && { busyWeatherReply: request.busyWeatherReply }),
