@@ -40,6 +40,12 @@ function safeRefusal(error) {
   return SAFE_REFUSALS.has(error?.code) || error?.ollamaRequestNotSent === true || error?.cause?.ollamaRequestNotSent === true;
 }
 
+function imageReservation(error) {
+  const failure = error.failure;
+  return error.code === 'RUNTIME_INFERENCE_ADMISSION_DENIED' && failure?.cause === 'workload_reserved'
+    && familyHandoff.categoryFor({ occupied: safeOccupation(failure), cause: failure.cause, holder: failure.holder }) === 'image_reserved';
+}
+
 function requireResult(result) {
   if (!result || typeof result.ok !== 'boolean') throw Object.assign(new Error('Native inference result is unverified'),
     { code: 'INFERENCE_UPSTREAM_UNAVAILABLE', statusCode: 502 });
@@ -64,6 +70,8 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
       || options.contentRetention === 'ephemeral' || request.exclusiveHost || options.exclusiveHost) return null;
     const signal = options.signal;
     const family = Boolean(options.requireOccupied && options.familyInstructions && !options.observeOccupation);
+    const textGuardian = family && options.familyDialogue && options.dialogueChannel === 'text'
+      && options.taskRoute && options.allowUnavailable && !options.requiresFamilyPrimary;
     function unavailable(detail, reason, refusal, category) {
       return statusResult(request, detail, reason, refusal,
         family ? familyHandoff.limitation(reason, category, options.speechLanguage) : null, category);
@@ -130,8 +138,10 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
           ...(options.dialogueHistory && { dialogueHistory: { ...options.dialogueHistory, laneContext: target.topology?.laneContext } }),
           requireIdleHost: Boolean(options.requireOccupied && !options.observeOccupation),
           ...(target.topology && { topology: target.topology }),
-          // A scoped voice guardian can answer a proven workload reservation immediately.
-          retry: { enabled: false, ...(options.requireOccupied && options.relayHostKey && { skipInteractiveWait: true }), ...extraRetry },
+          // Voice has a scoped guardian. Family text only skips the yield wait
+          // for a verified image reservation on this turn's principal.
+          retry: { enabled: false, ...(options.requireOccupied && options.relayHostKey && { skipInteractiveWait: true }),
+            ...(textGuardian && { skipWorkloadWait: imageReservation }), ...extraRetry },
           conversationContinuity: { state: 'primary', reason: null, limited: false, contextReduced: false }
         });
         return requireResult(await executePrimary());

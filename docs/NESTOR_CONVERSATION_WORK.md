@@ -211,6 +211,14 @@ action contracts. These extra contracts cannot consume the relay's existing
 input budget. It receives no selected private memory, action tools or owner bus. Deterministic
 child safety runs before this path. The next turn tries the unchanged main route.
 
+For a Family text question, an active local image reservation on the principal
+can trigger that same guardian immediately. Core uses the native admission
+refusal and its workload owner, never a drawing card or a queue label.
+It leaves the renderer running and skips the interactive yield wait for this
+refusal only. A new drawing still needs the principal. Other workloads retain
+their wait policy and voice keeps its scoped guardian. The existing local
+host order, resident pin, context budget and admission checks still apply.
+
 Hermes initially owns its ordinary native run and tools. Speaking again can detach
 its foreground through the existing background-member delivery, leaving that
 same transport and durable Hermes journal active. A guardian turn requires a
