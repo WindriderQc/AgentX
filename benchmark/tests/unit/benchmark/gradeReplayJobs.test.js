@@ -100,6 +100,59 @@ test('the selection binds response, grading, mode and source, and never accepts 
     }
 });
 
+test('only the named supplement changes the approved intent, with the original request format still accepted', async () => {
+    const supplement = { ...request, purpose: 'numeric-reasoning-v1' };
+    const legacy = { qualificationFingerprint: contract.key, qualificationId: request.qualificationId,
+        scorerVersion: SCORER_VERSION, sources: [Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : 1))] };
+    expect(intentHash(request)).toBe(crypto.createHash('sha256').update(JSON.stringify(legacy)).digest('hex'));
+    expect(intentHash(supplement)).not.toBe(intentHash(request));
+    for (const purpose of [null, '', 'numeric-reasoning-v2', true, [], {}]) {
+        expect(() => validateRequest({ ...request, purpose })).toThrow('REPLAY_INVALID_REQUEST');
+    }
+    await expect(startReplay(supplement)).rejects.toMatchObject({ code: 'REPLAY_DISPATCH_MISMATCH' });
+    expect(beginManagedWorkload).not.toHaveBeenCalled();
+});
+
+test('reserves reasoning once per result across qualifications, never rewriting the original', async () => {
+    const supplement = { ...request, purpose: 'numeric-reasoning-v1' };
+    const native = { ...original, scorer_version: SCORER_VERSION, execution_target: { fingerprint: 'target' } };
+    Result.find.mockReturnValue({ lean: async () => [native] });
+    getHeavyWork.mockResolvedValue({ ...queue, title: 'Replay ' + intentHash(supplement) });
+    expect(await startReplay(supplement)).toMatchObject({ state: 'running', purpose: supplement.purpose });
+    await new Promise(setImmediate);
+    const reservations = [item.resultId + '/' + supplement.purpose];
+    expect(record).toMatchObject({ reservations, purpose: supplement.purpose, state: 'completed',
+        grades: [{ sourceFingerprint: expect.stringMatching(/^[a-f0-9]{64}$/) }] });
+    expect(replayGrade).toHaveBeenCalledWith(expect.objectContaining({ base: native, purpose: supplement.purpose }));
+    expect(await startReplay(supplement)).toMatchObject({ state: 'completed', purpose: supplement.purpose });
+    await expect(startReplay(request)).rejects.toMatchObject({ code: 'REPLAY_ID_CONFLICT' });
+    const changed = { ...supplement, requestId: 'second-' + 'a'.repeat(32), qualificationFingerprint: 'b'.repeat(64) };
+    getHeavyWork.mockResolvedValue({ ...queue, key: changed.requestId, title: 'Replay ' + intentHash(changed) });
+    Replay.findById.mockImplementation(() => ({ lean: async () => null }));
+    Replay.create.mockRejectedValueOnce(Object.assign(new Error('already claimed'), { code: 11000 }));
+    expect(await startReplay(changed)).toMatchObject({ state: 'refused', errorCode: 'REPLAY_ALREADY_RESERVED' });
+    expect(Replay.create.mock.calls[1][0].reservations).toEqual(reservations);
+    expect(replayGrade).toHaveBeenCalledTimes(1);
+    expect(Result.updateOne).not.toHaveBeenCalled();
+});
+
+test('rereads the active historical overlay before publication and refuses an evidence change', async () => {
+    const current = require('../../../src/services/benchmark/currentReplays');
+    const supplement = { ...request, purpose: 'numeric-reasoning-v1' };
+    const fields = { quality_score: 10, scoring_method: 'deterministic' };
+    const old = { ...original, execution_target: { fingerprint: 'target' } };
+    Result.find.mockReturnValue({ lean: async () => [old] });
+    getHeavyWork.mockResolvedValue({ ...queue, title: 'Replay ' + intentHash(supplement) });
+    const lookup = jest.spyOn(current, 'currentReplays').mockResolvedValueOnce([{ id: old._id, fields }])
+        .mockResolvedValueOnce([{ id: old._id, fields: { ...fields, quality_score: 1 } }]);
+    await execute(supplement);
+    expect(lookup).toHaveBeenCalledWith([old._id]);
+    expect(lookup).toHaveBeenCalledTimes(2);
+    expect(replayGrade).toHaveBeenCalledWith(expect.objectContaining({ base: fields, row: old }));
+    expect(record).toMatchObject({ state: 'failed', runtimeReleased: true, errorCode: 'REPLAY_SOURCE_CHANGED' });
+    expect(record.grades).toBeUndefined();
+});
+
 test('only an independent, currently qualified record may grade the exact categories', async () => {
     await expect(judgeFor({ ...request, sources: [{ ...item, model: 'grader:other' }] })).rejects.toThrow('INDEPENDENT');
     await expect(judgeFor(request, ['absent'])).rejects.toThrow('CATEGORY');
@@ -154,6 +207,7 @@ test('pairs only the exact current prompt and judge, once per series, without av
         authority_state: 'authoritative', judge_status: 'completed', prompt_manifest: promptManifest([q]) }));
     const input = { replays: [replay, replay], batches, originals: [origin], prompts: [q], anchors: [anchor], qualification: qual };
     const report = compare(input);
+    expect(compare({ ...input, replays: [{ ...replay, purpose: 'numeric-reasoning-v1' }] }).rows).toEqual([]);
     expect(report.rows[0].items).toHaveLength(1);
     expect(report.rows[0].items[0]).toMatchObject({ qualityScore: 7, anchorScore: 8, originalScore: 3 });
     const [grade] = replay.grades;
@@ -199,7 +253,8 @@ test('only the latest usable released grade replaces each answer under an active
         judgeModel: 'grader', judgeHost: 'host', grades: [grade] };
     const jobs = [job, { ...job, grades: [{ ...grade, score: { ...score, quality_score: 4 } }] }];
     jest.spyOn(Replay, 'find').mockImplementation(filter => {
-        expect(filter).toEqual({ state: { $in: ['completed', 'partial'] }, runtimeReleased: true, scorerVersion: SCORER_VERSION });
+        expect(filter).toEqual({ purpose: { $exists: false }, state: { $in: ['completed', 'partial'] },
+            runtimeReleased: true, scorerVersion: SCORER_VERSION });
         return { sort: (order) => {
             expect(order.finishedAt).toBe(-1);
             return { lean: async () => jobs };

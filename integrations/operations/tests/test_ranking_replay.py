@@ -72,6 +72,21 @@ class ReplaySelection(unittest.TestCase):
         self.assertEqual(len(ids), 493)
         self.assertEqual(set(ids), {s['resultId'] for s in sources})
 
+    def test_reasoning_is_explicit_sealed_and_requires_judge_coverage(self):
+        cfg, prompts = config([source(0), source(1)]), catalog(2)
+        initial = plan.replay_proposal(cfg, GOOD, prompts, [])
+        cfg['replay']['purpose'] = 'numeric-reasoning-v1'
+        line = plan.replay_proposal(cfg, GOOD, prompts, [])
+        self.assertEqual(line['body']['purpose'], 'numeric-reasoning-v1')
+        self.assertNotEqual(line['replayFingerprint'], initial['replayFingerprint'])
+        self.assertEqual(plan.replay_proposal(cfg, GOOD, prompts, [released(initial)])['status'], 'replay plan changed')
+        with patch('ranking_plan.strict_question', return_value=True):
+            refused = plan.replay_proposal(cfg, dict(GOOD, categories=[]), prompts, [])
+            self.assertEqual(refused['status'], 'replay judge category unvalidated')
+        for value in ('', None, 'unknown'):
+            cfg['replay']['purpose'] = value
+            self.assertEqual(plan.replay_proposal(cfg, GOOD, prompts, [])['status'], 'invalid replay sources')
+
     def test_reject_drift_and_slow_judge(self):
         cfg, prompts = config([source(i) for i in range(4)]), catalog(4)
         line = plan.replay_proposal(cfg, GOOD, prompts, [])
@@ -292,7 +307,7 @@ class ReplayDispatch(unittest.TestCase):
         self.completed()
         expected = self.reply
         for field in ('queueRequestId', 'dispatchId', 'sourceIds', 'requestId', 'workloadId', 'scorerVersion',
-                      'qualificationFingerprint', 'qualificationId'):
+                      'qualificationFingerprint', 'qualificationId', 'purpose'):
             self.reply = dict(expected, **{field: 'changed'})
             with self.assertRaisesRegex(ValueError, 'identity'):
                 self.o.tick()

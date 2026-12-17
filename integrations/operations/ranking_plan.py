@@ -513,6 +513,7 @@ def replay_proposal(config, judge, catalog, history, *, get=None, registry=None)
     sources = policy.get('sources') if isinstance(policy, dict) else None
     prompts = {p['_id']: p for p in catalog['prompts']}
     if not (valid_replay_sources(sources, prompts)
+            and ('purpose' not in policy or policy['purpose'] == 'numeric-reasoning-v1')
             and re.fullmatch('[a-f0-9]{24}', str(policy.get('qualificationId')))
             and re.fullmatch('[a-f0-9]{64}', str(policy.get('qualificationFingerprint')))
             and re.fullmatch('[0-9]+[.][0-9]+[.][0-9]+', str(policy.get('scorerVersion')))):
@@ -546,7 +547,7 @@ def replay_proposal(config, judge, catalog, history, *, get=None, registry=None)
     if not grader or any(model_family(s['model']) in (None, grader) for s in sources):
         return dict(info, status='replay judge not independent')
     selected_prompts = (prompts[pid] for pid in {s['promptId'] for s in sources})
-    categories = {cat for p in selected_prompts if not strict_question(p)
+    categories = {cat for p in selected_prompts if policy.get('purpose') or not strict_question(p)
                   for cat in (p['category'], p.get('scoring_type') or p['category'])}
     if not categories.issubset(judge.get('categories', [])):
         return dict(info, status='replay judge category unvalidated')
@@ -571,6 +572,8 @@ def replay_proposal(config, judge, catalog, history, *, get=None, registry=None)
     selected = remaining[:1 if judge['settings']['think'] else batch_size(runs)]
     body = dict(scorerVersion=config['scorer'], qualificationId=judge['record'],
                 qualificationFingerprint=judge['key'], sources=selected)
+    if 'purpose' in policy:
+        body['purpose'] = policy['purpose']
     return dict(info, status='ready', replayFingerprint=approved, count=len(selected), body=body, strict=False,
                 hosts=[judge['settings']['host']], judge=judge)
 

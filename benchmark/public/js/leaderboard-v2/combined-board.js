@@ -1,4 +1,5 @@
 import { evidenceHtml } from './paired-evidence.js';
+import { renderNumericSummary } from '../components/numeric-assessment.js';
 // combined-board.js — Compact model index + complete model evidence sheet.
 //
 // One row per model and host: rank, score, category profile, speed and any
@@ -561,7 +562,7 @@ function renderRow(entry, index, championMap, readinessMap, { provisional = fals
       </div>
     </header>
 
-    ${progress}${evidence}
+    ${progress}${evidence}${entry.numericAssessment ? renderNumericSummary(entry.numericAssessment) : ''}
     <section class="cb-detail-provenance" aria-label="Execution provenance">
       <div><span>Host</span><strong>${esc(hostName)}</strong><small>${esc(entry.host || 'Host identity unavailable')}</small></div>
       <div><span>Source</span><strong>${esc(entry.provider || 'ollama')} · ${esc(tierLabel)}</strong><small>${esc(`${agentTarget ? `agent · ${agentConfig}` : harnessLabel ? harnessLabel.replace(/^ · /, '') : 'direct model'}${pricingLabel}`)}</small></div>

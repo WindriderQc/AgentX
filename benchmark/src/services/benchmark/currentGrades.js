@@ -51,7 +51,9 @@ async function readRanking(options, read) {
             ] }] } }
         ] } });
     }
-    return reads.run({ prefix, cohorts: new Set(replacements.map(r => r.fields.quality_cohort_fingerprint)) }, read);
+    const { stages, pending } = await require('./numericRanking').rankingAdjustments(replacements);
+    prefix.push(...stages);
+    return reads.run({ prefix, pending, cohorts: new Set(replacements.map(r => r.fields.quality_cohort_fingerprint)) }, read);
 }
 
 function aggregate(pipeline, ...args) {
@@ -63,4 +65,9 @@ function replayCohorts() {
     return reads.getStore()?.cohorts || new Set();
 }
 
-module.exports = { readRanking, aggregate, replayCohorts };
+function pendingNumeric(row) {
+    return (reads.getStore()?.pending || []).filter(p => p.model === row.model && p.host === row.host
+        && p.cohort === row.qualityCohortFingerprint).map(p => p.question);
+}
+
+module.exports = { readRanking, aggregate, replayCohorts, pendingNumeric };

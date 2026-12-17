@@ -173,6 +173,7 @@ export function toGeneralistBoardEntry(entry, scoreAxis = 'composite') {
         rankingStability: entry.rankingStability || null,
         reasoningMode: entry.reasoningMode || 'unknown',
         jsonDiagnostics: entry.jsonDiagnostics || null,
+        numericAssessment: entry.numericAssessment || null,
         pairedComparison: entry.pairedComparison || null,
         pairedScope: entry.pairedScope === true,
         unresolvedPeers: entry.unresolvedPeers || 0,

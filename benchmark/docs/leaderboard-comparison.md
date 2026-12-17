@@ -18,6 +18,36 @@ series cannot start generation batches. The batch explorer retains the
 original evidence. The scheduler requests `evidence=generations` to
 reconcile its original per-cohort execution receipts with stored batches.
 
+## Numeric answers and visible work
+
+The main ranking publishes its numeric policy separately from the version of
+the recorded rubric. Under `numeric-answer-80-20/v1` a verified scalar earns
+10 for a correct final value and 0 for an incorrect value. The reader extracts
+the visible conclusion before comparing it with the reference and tolerance.
+It never searches the steps for the expected number. Format diagnostics stay
+visible separately. Human reviews retain precedence.
+
+An explicit request for mathematical work makes the final value worth eight
+points. The other two come from the visible method, rigor and clarity. The
+math rubric weights these dimensions at 35, 25 and 15, normalized by 75.
+Compute the blend before rounding to one decimal. A request for two ways to
+write a number is a format request. Private thinking and the model's reasoning
+mode have no bearing on whether the prompt requires a demonstration.
+
+A conflicting conclusion or missing required rubric leaves the grade pending.
+The ranking drops it from the scored set while the generation ledger retains
+the attempted question. The detail view separates the recorded score, answer,
+work and ranking score. Series summaries count checked attempts, including
+repeats. Only graded questions enter the usual per-question means.
+
+A current deterministic match with missing work can receive one supplemental
+reading of the saved response. Set `replay.purpose` to `numeric-reasoning-v1`
+in the approved operator plan. The same queue, source hashes, independent
+math qualification, attention controls and release checks apply. An included
+subscription receipt must also verify the original isolated execution. Only
+the three dimensions enter the blend. A rejected reading leaves the answer
+pending and cannot be rerolled by changing the request id.
+
 ## Matched campaign
 
 1. Record the decision and primary metric before running. Fix model digests, runtime, quantization, sampling settings, seed list, judge identity and qualification, scorer version, weights, catalog revision and ordered prompt fingerprints. Keep the same output and context limits for both candidates. Record hardware and offload. Across hosts, timing measures a deployed configuration.

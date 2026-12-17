@@ -108,6 +108,9 @@ async function annotateCatalogProgress(rows, scope) {
         const co = row.qualityCohortFingerprint;
         if (!resumable.has(co)) continue;
         const generated = new Set(sets.get(co)?.get(`${row.model}@@${row.host}`)?.covered);
+        for (const key of ranking.pendingNumeric(row)) {
+            if (scope.catalog.has(key)) generated.add(key);
+        }
         for (const entry of failed) {
             if (entry.quality_cohort_fingerprint === co && entry.model === row.model && entry.host === row.host) {
                 generated.add(entry.prompt_fingerprint);

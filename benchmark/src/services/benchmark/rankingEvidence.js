@@ -23,6 +23,10 @@ async function questionEvidence(match, cohorts) {
             duration: { $sum: '$latency' },
             timed: { $sum: { $cond: [{ $and: [{ $isNumber: '$latency' }, { $gt: ['$latency', 0] }] }, 1, 0] } },
             seeds: { $addToSet: { $cond: [{ $isNumber: '$execution_settings.seed' }, '$execution_settings.seed', null] } },
+            checked: { $sum: { $cond: [{ $isNumber: '$numericAnswer' }, 1, 0] } },
+            correct: { $sum: { $cond: [{ $eq: ['$numericAnswer', 10] }, 1, 0] } },
+            reasoningCount: { $sum: { $cond: [{ $isNumber: '$numericReasoning' }, 1, 0] } },
+            reasoningSum: { $sum: '$numericReasoning' },
             sum: { $sum: '$quality_score' }, count: { $sum: 1 },
             confidence: { $sum: '$judge_confidence' }, known: { $sum: { $cond: [{ $isNumber: '$judge_confidence' }, 1, 0] } }
         } }
@@ -72,6 +76,15 @@ function attachRankingEvidence(entries, byEntry, catalog) {
         const cells = rankingBreakdown(catalog, questions);
         if (!cells) continue;
         row.rankingCells = cells;
+        const attempts = [...questions.values()];
+        const total = key => attempts.reduce((sum, q) => sum + (q[key] || 0), 0);
+        const checked = total('checked'), reasoningCount = total('reasoningCount');
+        const unresolved = ranking.pendingNumeric(row).filter(key => catalog.has(key)).length;
+        if (checked || unresolved) row.numericAssessment = {
+            checked, correct: total('correct'), unresolved, reasoningCount,
+            reasoningMean: reasoningCount ? Math.round(10 * total('reasoningSum') / reasoningCount) / 10 : null,
+            rule: 'blended'
+        };
         if (!row.catalogProgress.missing && ['off', 'on'].includes(row.reasoningMode)) {
             row.rankingStability = rankingStability(questions, catalog);
         }

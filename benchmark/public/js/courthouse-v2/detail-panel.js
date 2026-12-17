@@ -3,6 +3,7 @@
 
 import { levelBadge } from '../components/level-badge.js';
 import { scoreColor } from '../components/score-color.js';
+import { renderNumericAssessment } from '../components/numeric-assessment.js';
 import { showToast } from '../components/toast.js';
 import { renderRawCuratedJudgePanes, wireRawCuratedJudgePanes } from '../components/raw-response.js';
 import {
@@ -42,7 +43,7 @@ function shortHost(url) {
 // ── 1. Score hero ────────────────────────────────────────────────────────────
 
 function renderScoreHero(r) {
-    const score = r.quality_score ?? r.composite_score;
+    const score = r.quality_score ?? (r.numericAssessment ? null : r.composite_score);
     const cls = scoreClass(score);
     const color = score != null ? scoreColor(score) : 'var(--r-text-muted)';
     const scoreDisplay = score != null ? score.toFixed(1) : 'n/a';
@@ -107,6 +108,7 @@ function renderScoreHero(r) {
             <span class="dp-score-max">/10</span>
         </div>
         <div class="dp-score-meta">
+            ${r.numericAssessment ? '<span>Recorded quality</span>' : ''}
             ${evidenceBadge(r)}
             <span class="dp-evidence-copy">${escHtml(evidence.description)}</span>
             <span class="dp-method-badge">${escHtml(method)}</span>
@@ -187,7 +189,7 @@ function renderBreakdown(r) {
     return `<div class="dp-card">
         <div class="dp-card-head">
             <span class="dp-card-icon">📐</span>
-            <span class="dp-card-title">Scoring Dimensions</span>
+            <span class="dp-card-title">${r.numericAssessment ? 'Recorded scoring dimensions' : 'Scoring Dimensions'}</span>
             <span class="dp-card-badge">${passCount}/${dims.length}</span>
         </div>
         <div class="dp-decomp">${rows}</div>
@@ -746,6 +748,7 @@ function buildPanelHTML(r, compResults, trendData, breakdownData, hostName) {
         ${renderReviewInfo(r)}
 
         <div class="dp-body">
+            ${renderNumericAssessment(r)}
             <!-- Top strip: Score hero + performance + truncation -->
             <div class="dp-top-strip">
                 ${renderScoreHero(r)}

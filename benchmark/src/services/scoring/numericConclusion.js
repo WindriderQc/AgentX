@@ -1,0 +1,232 @@
+'use strict';
+
+// This is a read of the visible answer, independent of the persisted grade.
+// Never search a response for a reference number or use it to resolve a tie.
+const DECIMAL = /[+-]?(?:(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?/i.source;
+const LITERAL = new RegExp('^(' + DECIMAL + ')(?:[ \\t]*/[ \\t]*(' + DECIMAL + '))?([ \\t]*%)?', 'i');
+const DISPUTED = /\b(?:not|never|incorrect|wrong|false|rejected|unknown|uncertain|guess|option|maybe|perhaps|possibly|could be|might be|either|between|at (?:least|most)|(?:less|more|greater) than)\b|n['’]t\b|\b(?:isnt|wasnt|dont|cannot)\b/i;
+const NEXT_CHOICE = /^(?:or\b|and\b|to\b|through\b|instead\b|actually\b|alternatively\b|rather\b|[–—-]\s*\d)/i;
+
+function clean(raw) {
+    if (typeof raw !== 'string' || raw.length > 65536) return '';
+    return raw.replace(/\r\n?/g, '\n')
+        .replace(/−/g, '-')
+        .replace(/\\(?:left|right)\b|\\[()[\]]|\\(?=[%$])/g, '')
+        .replace(/\\(?:d|t)?frac\s*\{([+-]?[\d.]+)\}\s*\{([+-]?[\d.]+)\}/g, '$1/$2')
+        .replace(/\\boxed\s*\{([^{}]*)\}/g, ' boxed: $1 ')
+        .replace(/(?<=\d)(?:\*\*|[$€£¥\x60])(?=\d)/g, ' ')
+        .replace(/\*\*|[$€£¥\x60]/g, '')
+        .replace(/\bpercent\b/gi, '%')
+        .replace(/\b((?:answer|result|value)[ \t]*(?:is:?|:|=))[ \t]*\n\s*/gi, '$1 ')
+        .replace(/[ \t]+/g, ' ').trim();
+}
+
+function decimal(raw) {
+    const n = Number(raw.replace(/,/g, ''));
+    if (!Number.isFinite(n) || Math.abs(n) > Number.MAX_SAFE_INTEGER) return null;
+    if (n === 0 && /[1-9]/.test(raw.split(/e/i)[0])) return null;
+    return n;
+}
+
+// Read a complete small English cardinal, never a fragment of a longer
+// number ("one hundred") or an operand from the surrounding explanation.
+const SMALL = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ');
+const TENS = 'twenty thirty forty fifty sixty seventy eighty ninety'.split(' ');
+
+function cardinal(text) {
+    const words = text.toLowerCase().match(/^(?:(minus|negative) )?([a-z]+)(?:[- ]([a-z]+))?\.?$/);
+    if (!words) return null;
+    const [, minus, first, last] = words;
+    let n = SMALL.indexOf(first);
+    if (n >= 0 && last) return null;
+    if (n < 0) {
+        const tens = TENS.indexOf(first);
+        const units = last ? SMALL.indexOf(last) : 0;
+        if (tens < 0 || (last && (units < 1 || units > 9))) return null;
+        n = (tens + 2) * 10 + units;
+    }
+    return minus ? -n : n;
+}
+
+// An observation can include its timestamp. Only discard the timestamp
+// when the prompt demonstrates the same tuple schema and explicitly asks
+// for a scalar aggregate, never for a time, a duration or a pair.
+const OBSERVATION = /\((?:[01]?\d|2[0-3]):[0-5]\d *, *([+-]?\d+(?:\.\d+)?)\)/;
+function observation(text, row) {
+    const pair = text.match(OBSERVATION);
+    if (!pair || pair[0] !== text || row.output_contract?.type !== 'number_only') return null;
+    if (typeof row.prompt !== 'string') return null;
+    const question = row.prompt.split(/\n\s*Answer contract:/i, 1)[0];
+    if (!/\b(?:sum|average|mean|median|total|minimum|maximum)\b/i.test(question)
+        || /\b(?:time|when|duration|interval|pair|tuple|timestamp)\b/i.test(question)) return null;
+    const examples = question.match(new RegExp(OBSERVATION.source, 'g'));
+    return examples?.length >= 2 ? decimal(pair[1]) : null;
+}
+
+// Consume one scalar, possibly restated in equivalent representations.
+// A range, an unfinished expression, a second value or a rejection is not one.
+function scalar(text, allowUnits = false) {
+    let value = null;
+    let rest = text.trim().replace(/^(?:boxed:\s*)?(?:[a-z]\s*=\s*)?/i, '');
+    if (/^[a-z]/i.test(rest)) return cardinal(rest);
+    while (rest) {
+        const token = rest.match(LITERAL);
+        if (!token) return null;
+        const n = decimal(token[1]);
+        const d = token[2] ? decimal(token[2]) : 1;
+        if (n === null || !d) return null;
+        const next = n / d / (token[3] ? 100 : 1);
+        if (!Number.isFinite(next) || Math.abs(next) > Number.MAX_SAFE_INTEGER || (next === 0 && n !== 0)) return null;
+        if (value !== null && next !== value) return null;
+        value = next;
+        rest = rest.slice(token[0].length).trim();
+        if (!rest || rest === '.') return value;
+        const join = rest.match(/^(?:=|≈|or\b|\((?:(?:or|about|approximately)\b)?)\s*/i);
+        if (join) {
+            rest = rest.slice(join[0].length);
+            if (join[0].startsWith('(')) {
+                if (!rest.endsWith(')')) return null;
+                rest = rest.slice(0, -1).trim();
+            }
+            continue;
+        }
+        if (!allowUnits || DISPUTED.test(rest) || NEXT_CHOICE.test(rest)
+            || /^(?:e|is|was|would|could|might|should|appears|seems)\b/i.test(rest)
+            || /\b(?:plus|minus|times|divided|out of|over|or|and|thousand|million|billion|squared|cubed)\b/i.test(rest)
+            || !/^[\p{L}][\p{L} '\-]*\.?$/u.test(rest)) return null;
+        return value;
+    }
+    return null;
+}
+
+function consistent(values) {
+    return values.length && values.every(v => v === values[0]) ? values[0] : null;
+}
+
+function reference(raw) {
+    if (typeof raw === 'number') return Number.isFinite(raw) && Math.abs(raw) <= Number.MAX_SAFE_INTEGER ? raw : null;
+    const text = clean(raw);
+    // Authoring conventions include "value. derivation" and an equation
+    // whose last equality gives the result.
+    const [first, following] = text.split(/\.\s+/, 2);
+    const leading = scalar(first);
+    if (leading !== null) return following && scalar(following) !== null ? null : leading;
+    if (DISPUTED.test(text) || /\bor\b/i.test(text)) return null;
+    return conclusion(text);
+}
+
+// An explicit label outranks working. Keep conflicting labels together
+// and keep an unreadable claim from falling back to an intermediate step.
+const LABEL = /\b(?:(?:(?:final|exact)\s+(?:answer|result|value)|answer|result)\s*(?:is\b|of\b|equals\b|:|=|(?=[+-]?\.?\d))|boxed:)\s*:?\s*/i;
+const SUMMARY = /^(?:therefore|thus|consequently|so)\b|\bthere (?:are|is)\b/i;
+
+function labelled(sentence, label) {
+    if (DISPUTED.test(sentence)) return null;
+    const claim = sentence.slice(label.index + label[0].length).replace(/^(?:exactly |simply |boxed: )/i, '');
+    const value = scalar(claim, true);
+    if (value !== null) return value;
+    // A label can contain the entire calculation. Do not interpret a
+    // contradiction like "3 = 4" as a derivation.
+    const terms = claim.replace(/\\times|\\cdot\b/g, '*').replace(/\\cdots/g, '...').split('=');
+    if (terms.length !== 2 || !/^[0-9.+*/ -]+$/.test(terms[0]) || !/\d *[+*-] *\d/.test(terms[0])) return null;
+    return scalar(terms[1], true);
+}
+
+function conclusion(text) {
+    if (!text) return null;
+    const standalone = cardinal(text);
+    if (standalone !== null) return standalone;
+    const lines = text.split('\n').map(s => s.trim()).filter(Boolean);
+    const rawLines = new Set(lines);
+    const last = lines.at(-1);
+    const previous = lines.at(-2) || '';
+    const sentences = text.split(/(?<=\.)\s+|[;\n]+/).map(s => s.trim()).filter(Boolean);
+    if (!sentences.length) return null;
+    const closing = sentences.at(-1);
+    if (/\b(?:no answer|cannot determine|not sure|don't know|choose one|also possible|try \d)\b/i.test(closing)) return null;
+    if (DISPUTED.test(closing) && (/\d/.test(closing) || /\b(?:wrong|incorrect|not|unknown|uncertain)\b/i.test(closing))) return null;
+    // Preserve sentence boundaries when checking for split alternatives.
+    if (sentences.some(s => /^(?:or\b|(?:no|in fact|alternatively|actually|instead|rather|correction)\b[:, ]+(?:(?:it )?(?:is|was) )?[+\-.\d])/i.test(s))) return null;
+    if (/\b(?:or|and|to|through|not)\b[: ]*\n\s*[+\-.\d]/i.test(text)) return null;
+    const first = scalar(sentences[0]);
+    const second = scalar(sentences[1] || '');
+    if (first !== null && second !== null && first !== second) return null;
+    const explicit = [];
+    let unfinished = false;
+    const summary = [];
+    const prose = [];
+    const equations = [];
+    for (const sentence of sentences) {
+        const tail = sentence.match(/(?:^|\b(?:exactly|get|gives|yields|obtain|got) )([a-z -]{1,35}) as (?:the |my |our )?(?:final )?(?:answer|result)\.?$/i);
+        if (tail) {
+            explicit.push(DISPUTED.test(sentence) ? null : cardinal(tail[1].trim().replace(/^exactly /i, '')));
+            continue;
+        }
+        const label = sentence.match(LABEL);
+        if (label) {
+            const value = labelled(sentence, label);
+            if (value === null && /^result is\b/i.test(label[0]) && sentence.endsWith('...')) {
+                unfinished = true;
+                continue;
+            }
+            unfinished = false;
+            explicit.push(value);
+            continue;
+        }
+        if (DISPUTED.test(sentence)) continue;
+        const bare = /^[+\-.\d]/.test(sentence) ? scalar(sentence) : null;
+        if (bare !== null && (sentence === sentences.at(-1) || rawLines.has(sentence))) {
+            summary.push(bare);
+            continue;
+        }
+        // In prose consider a complete scalar following a predicate. A
+        // numeral in a date, question or incidental count is insufficient.
+        const predicates = /\b(?:is|are|equals|yields|gives|value of)\s+(?:exactly\s+)?(?:an?\s+)?(?=[+\-.\d]|[a-z]\s*=)/gi;
+        let start = -1;
+        for (const cue of sentence.matchAll(predicates)) {
+            if (start >= 0 && /\b(?:or|and)\b/i.test(sentence.slice(start, cue.index))) {
+                start = -1;
+                break;
+            }
+            start = cue.index + cue[0].length;
+        }
+        if (start >= 0) {
+            const value = scalar(sentence.slice(start), true);
+            if (value === null && sentence === closing && /\bor\b/i.test(sentence)) return null;
+            if (value !== null) (SUMMARY.test(sentence) ? summary : prose).push(value);
+        }
+        const equal = sentence.lastIndexOf('=');
+        if (equal >= 0 && !/(?:\b(?:or|and)\b|[,;])\s*(?:\w+\s*)?=/i.test(sentence)) {
+            const lhs = sentence.slice(0, equal).trim();
+            if (lhs.match(LITERAL)?.[0] === lhs) continue;
+            const arithmetic = /(?:[0-9)]\s*[-+×*÷/]\s*[(\d]|\\(?:times|cdot))/.test(lhs);
+            if (!arithmetic && lhs.includes('=')) continue;
+            const value = scalar(sentence.slice(equal + 1), true);
+            if (value !== null) (arithmetic && sentence === sentences.at(-1) ? summary : equations).push(value);
+        }
+    }
+    if (scalar(last) !== null && (DISPUTED.test(previous)
+        || /(?:\b(?:or|and|to|through)\b|[-–—])\s*:?$/i.test(previous))) return null;
+    if (unfinished) return null;
+    if (explicit.length) return consistent([...explicit, ...summary]);
+    if (summary.length) return consistent(summary);
+    return consistent(prose.length ? prose : equations);
+}
+
+function numericConclusion(row) {
+    const config = row?.deterministic_scoring;
+    if (config?.type !== 'numeric') return { correct: null, value: null, expected: null };
+    const text = clean(row.response);
+    const value = row.response_truncated || row.truncation?.response_truncated
+        ? null : observation(text, row) ?? conclusion(text);
+    const expected = reference(row.expected_answer);
+    const tolerance = config.numeric_tolerance ?? 0.001;
+    let correct = null;
+    if (value !== null && expected !== null && Number.isFinite(tolerance) && tolerance >= 0) {
+        const delta = Math.abs(value - expected);
+        correct = (config.relative_match && expected !== 0 ? delta / Math.abs(expected) : delta) <= tolerance;
+    }
+    return { correct, value, expected };
+}
+
+module.exports = { numericConclusion };

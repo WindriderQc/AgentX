@@ -12,6 +12,10 @@ const { buildPromptData } = require('./judgeExecutor');
 const { executionReviewReason } = require('./executionReview');
 const { buildJudgeQualificationContract, qualificationContractFingerprint } = require('./judgeQualificationContract');
 const { replayableGrade, validReplayCheck } = require('./gradeReplayEligibility');
+const { REASONING_PURPOSE, validateReasoningSource, validReasoningScore } = require('./numericReasoningReplay');
+const { needsProof, isNumeric } = require('./numericAssessment');
+const { getCategoryDimensionWeights } = require('../scoring/routeScoring');
+const decomposedJudge = require('../decomposedJudge');
 const { scoreResponse } = require('../qualityScorer');
 const { SCORER_VERSION } = require('../scoring/scorerVersion');
 const { normalizeScoringCategory } = require('../scoring/scoringConfigs');
@@ -32,7 +36,7 @@ function requireScore(ok, reason, rejectionReason = 'invalid_score') {
         { statusCode: 422, code: 'GRADE_REPLAY_SCORE', rejectionReason });
 }
 
-function validateExecution(row, batch, source) {
+function validateExecution(row, batch, source, allowSubscription) {
     const { resultId, batchId, cohort, model, host, think, responseSha256 } = source;
     requireSource(String(row._id) === resultId && String(row.batch_id) === batchId
         && String(batch._id) === batchId && row.quality_cohort_fingerprint === cohort
@@ -44,21 +48,23 @@ function validateExecution(row, batch, source) {
         && batch.authority_state === 'authoritative' && batch.judge_status === 'completed'
         && !batch.active_slot && batch.campaign_kind === 'model', 'batch is not settled');
     const target = row.execution_target;
-    const candidates = batch.inference_contract_campaign?.candidates || [];
-    const candidate = candidates.find(c => c.host === host && c.model === model);
     const settings = row.execution_settings;
     requireSource(row.model === model && row.host === host && batch.models?.includes(model)
-        && target?.executionKind === 'ollama' && target.model === model && target.host === host
-        && batch.targets?.some(t => isDeepStrictEqual(t, target))
-        && !!row.model_digest && candidate?.artifactDigest === row.model_digest
-        && candidate.contract?.artifact?.digest === row.model_digest, 'candidate changed');
+        && target?.model === model && batch.targets?.some(t => isDeepStrictEqual(t, target)), 'candidate changed');
     const modes = think ? ['on', 'explicit_thinking'] : ['off', 'final_only'];
     requireSource(settings?.rankable_mode === true && typeof think === 'boolean'
         && settings.think === think && modes.includes(settings.think_mode) && batch.execution_config?.think === think
-        && candidate.mode?.think === think && candidate.mode?.sendThink === true
-        && Number.isSafeInteger(settings.num_ctx) && candidate.execution?.num_ctx === settings.num_ctx
-        && Number.isSafeInteger(settings.num_predict) && candidate.execution?.num_predict === settings.num_predict,
-        'generation settings changed');
+        && Number.isSafeInteger(settings.num_ctx) && Number.isSafeInteger(settings.num_predict), 'generation settings changed');
+    if (!allowSubscription || target.executionKind !== 'harness') {
+        const candidates = batch.inference_contract_campaign?.candidates || [];
+        const candidate = candidates.find(c => c.host === host && c.model === model);
+        requireSource(target.executionKind === 'ollama' && target.host === host && !!row.model_digest
+            && candidate?.artifactDigest === row.model_digest
+            && candidate.contract?.artifact?.digest === row.model_digest, 'candidate changed');
+        requireSource(candidate.mode?.think === think && candidate.mode?.sendThink === true
+            && candidate.execution?.num_ctx === settings.num_ctx
+            && candidate.execution?.num_predict === settings.num_predict, 'generation settings changed');
+    }
     requireSource(row.success === true && hasUsableAnswer(row) && !row.response_truncated
         && !row.truncation?.hidden_response_cap && !row.excluded_from_leaderboard
         && !row.judge_error && Number.isFinite(row.quality_score)
@@ -70,13 +76,12 @@ function validateExecution(row, batch, source) {
         && row.human_reviewed_at == null && !row.human_reviewer && !row.human_notes, 'human review');
 }
 
-function validateSource({ row, prompt, batch, source, scorerVersion, qualificationFingerprint }) {
+function validateGeneration({ row, prompt, batch, source, scorerVersion }, allowSubscription = false) {
     requireSource(scorerVersion === SCORER_VERSION && row && prompt && batch && source, 'missing input or scorer drift');
     for (const key of ['resultId', 'batchId', 'promptId', 'promptFingerprint', 'cohort', 'model', 'host', 'responseSha256']) {
         requireSource(typeof source[key] === 'string' && source[key].length > 0, `missing ${key}`);
     }
-    validateExecution(row, batch, source);
-    requireSource(replayableGrade(row, qualificationFingerprint), 'current grade is not repairable by this judge');
+    validateExecution(row, batch, source, allowSubscription);
     const { promptId, promptFingerprint } = source;
     // Batch creation uses hydrated prompts. Restore the same schema defaults
     // when the caller supplied a lean catalog record.
@@ -98,6 +103,14 @@ function validateSource({ row, prompt, batch, source, scorerVersion, qualificati
     }
     const saved = buildPromptData(row, null);
     requireSource(saved.reference_tests == null || executionApplies(saved), 'invalid reference tests');
+    return saved;
+}
+
+function validateSource(input) {
+    if (input.purpose === REASONING_PURPOSE) return validateReasoningSource(input);
+    requireSource(input.purpose === undefined, 'unsupported purpose');
+    const saved = validateGeneration(input);
+    requireSource(replayableGrade(input.row, input.qualificationFingerprint), 'current grade is not repairable by this judge');
     return saved;
 }
 
@@ -149,16 +162,27 @@ async function replayGrade(input) {
     requireSource(input.qualificationFingerprint === undefined || input.qualificationFingerprint === qualificationFingerprint,
         'selected judge contract changed');
     const saved = validateSource({ ...input, qualificationFingerprint });
-    const original = await cohortFingerprintForBatch(batch, batch.judge_config, { scorerVersion: row.scorer_version });
-    requireSource(original === source.cohort, 'generation or original judge contract changed');
+    const reasoning = input.purpose === REASONING_PURPOSE;
+    if (!reasoning) {
+        const original = await cohortFingerprintForBatch(batch, batch.judge_config, { scorerVersion: row.scorer_version });
+        requireSource(original === source.cohort, 'generation or original judge contract changed');
+    }
     requireScore(contract && !judgeConfig.multi_judge?.enabled, 'frozen single judge required');
     throwIfJudgeCancelled(judgeConfig);
-    const scores = await scoreResponse({ response: row.response, prompt: saved, judgeConfig });
+    // The original number already passed. Run the same math dimensions as
+    // ordinary judging without returning early on a deterministic match.
+    const repairProof = row.scorer_version === SCORER_VERSION && row.attention_check?.passed === false
+        && row.scoring_method === 'decomposed' && row.correctness_source === 'deterministic'
+        && row.deterministic_pass === true && isNumeric(row) && needsProof(row);
+    const scores = reasoning || repairProof
+        ? await decomposedJudge.score(row.response, { ...saved, _dimensionWeights: getCategoryDimensionWeights(saved) }, judgeConfig)
+        : await scoreResponse({ response: row.response, prompt: saved, judgeConfig });
     throwIfJudgeCancelled(judgeConfig);
     const grade = checkedGrade(scores, saved, judgeConfig, contract);
-    requireScore(validReplayCheck(row, grade), 'attention repair requires a passing verdict from the original judge',
+    if (reasoning || repairProof) requireScore(validReasoningScore(grade), 'incomplete mathematical reasoning evidence');
+    if (!reasoning) requireScore(validReplayCheck(row, grade), 'attention repair requires a passing verdict from the original judge',
         grade.attention_check?.passed == null ? 'attention_missing' : 'invalid_score');
     return grade;
 }
 
-module.exports = { validateSource, replayGrade };
+module.exports = { validateSource, replayGrade, validateGeneration };

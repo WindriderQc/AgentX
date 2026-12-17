@@ -9,8 +9,7 @@ const logger = require('../../config/logger');
 const benchmarkService = require('../../src/services/benchmark');
 const { judgeResult } = require('../../src/services/benchmark/judging');
 const { validateObjectId } = require('../../src/helpers/objectIdValidator');
-const { buildResultQualificationCard, judgeUsed } = require('../../src/services/benchmark/qualificationCard');
-const { assessResult } = require('../../src/services/benchmark/judgeQualification');
+const { scoreEvidenceKind, resultDetail } = require('../../src/services/benchmark/resultDetail');
 const { freezeJudgeConfig } = require('../../src/services/benchmark/judgeExecutionContract');
 const BenchmarkResult = require('../../models/BenchmarkResult');
 const JudgeGroundTruth = require('../../models/JudgeGroundTruth');
@@ -51,29 +50,6 @@ const ADVANCED_RESULTS_SORT_FIELDS = new Set([
     'hardware_snapshot.quantization',
     'scoring_time_ms'
 ]);
-
-const JUDGE_SCORED_METHODS = new Set([
-    'llm_judge', 'decomposed', 'reference', 'reference_quick', 'reasoning', 'hybrid'
-]);
-const DETERMINISTIC_ONLY_METHODS = new Set([
-    'deterministic', 'deterministic_fallback', 'quick', 'pattern',
-    'empty_response', 'response_contract_failed'
-]);
-
-function scoreEvidenceKind(result = {}) {
-    const method = String(result.scoring_method || '').toLowerCase();
-    const hasDeterministic = result.deterministic_score !== null
-        && result.deterministic_score !== undefined;
-    const hasJudge = result.subjective_score !== null
-        && result.subjective_score !== undefined;
-    if (hasDeterministic && hasJudge) return 'hybrid';
-    if (hasDeterministic || DETERMINISTIC_ONLY_METHODS.has(method)) return 'deterministic_only';
-    if (hasJudge || JUDGE_SCORED_METHODS.has(method)
-        || (!!result.judge_model && !['pending', 'llm_failed', 'skipped', 'disabled'].includes(method))) {
-        return 'judge_scored';
-    }
-    return 'unscored';
-}
 
 /**
  * GET /api/benchmark/results
@@ -617,8 +593,7 @@ router.get('/results/:id', async (req, res) => {
             });
         }
 
-        const qualificationCard = buildResultQualificationCard(result, await assessResult(result, { judgeUsed: judgeUsed(result) }));
-        res.json({ status: 'success', data: { ...projectResultsExplorerEvidence(result), evidence_mode: scoreEvidenceKind(result), qualification_card: qualificationCard } });
+        res.json({ status: 'success', data: await resultDetail(result) });
     } catch (err) {
         logger.error('Failed to fetch result details', { error: err.message, id: req.params.id });
         res.status(500).json({ status: 'error', error: err.message });

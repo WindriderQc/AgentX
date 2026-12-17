@@ -5,6 +5,7 @@ import { formatDate, numericRevisionText } from './cohort-history.js';
 import { catalogProgressHtml } from './catalog-completion.js';
 import { rankModels, rankingDetail, wireRankingFilters } from './ranking-view.js';
 import { evidenceHtml } from './paired-evidence.js';
+import { renderNumericSummary } from '../components/numeric-assessment.js';
 import { buildCsvFromGroups, csvFilename, downloadCsv } from './leaderboard-csv.js';
 import { CATEGORY_KEYS, BENCHMARK_CATEGORY_META } from '../benchmark-categories.js';
 
@@ -207,6 +208,7 @@ function detail(row, includeCoverage) {
           <span>Speed <b>${metric(entry.tokPerSec, 'tok/s')}</b></span>
           <span>Mean latency <b>${metric(Number.isFinite(entry.avgLatency) ? entry.avgLatency / 1000 : null, 's', 2)}</b></span>
         </div>${categoryBars(entry)}` : ''}
+        ${entry.numericAssessment ? renderNumericSummary(entry.numericAssessment, row.selection?.focused) : ''}
         ${(includeCoverage || row.selection?.focused) && entry.catalogProgress ? catalogProgressHtml(entry) : ''}
         ${entry.catalogProgress?.byLevel ? rankingDetail(entry) : ''}
         ${jsonAndPair}<p class="lb-reason">${esc(status(row))}</p>${update}
