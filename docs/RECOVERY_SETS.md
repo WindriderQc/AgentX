@@ -168,9 +168,22 @@ and `stateRoot` options in the private worker configuration. `transport: "local"
 runs the named worker beside the server data; workstation jobs retain their existing
 SSH transport. The same private server recurrence appears in Automations.
 
-An hourly capture check can enforce `minimumCaptureIntervalSeconds` (for example
-six hours), with `refreshOnCriticalChange` also detecting changed instructions,
-local memories, owner notes or catalog records. Replication can retry hourly.
+By default an hourly capture check uses `minimumCaptureIntervalSeconds`
+measured from the last completed capture. To keep fixed local hours, set
+`captureSchedule` on the recovery profile. For example,
+`{"timezone":"Europe/Paris","hours":[0,6,12,18],"acceptEarlyMinutes":45}`
+replaces the interval check with four local starts. Keep the existing
+supervisor check hourly. Each check considers only the latest elapsed slot.
+A deferred attempt retries on the next check. A completed capture covers
+the slot even if another attempt was missed. A repeated hour occurs once,
+and a skipped hour becomes due after the clock moves forward.
+
+The optional `acceptEarlyMinutes` (0–60, default 0) allows a recently
+completed backup to satisfy the upcoming slot. Choose the hours and early
+allowance with enough time for off-host transfer before the freshness
+threshold, including clock changes. In both modes `refreshOnCriticalChange`
+still checks for changed instructions, local memories, owner notes or catalog
+records when a scheduled capture is unnecessary. Replication can retry hourly.
 `staleAfterSeconds` measures the age of the **captured state** on the off-host copy,
 not the date of the latest attempted transfer. Choose all times in the instance.
 
@@ -187,6 +200,7 @@ Validate with synthetic tests:
 
 ```
 python3 -m unittest discover -s integrations/operations/tests -p 'test_recovery_set.py'
+python3 -m unittest discover -s integrations/operations/tests -p 'test_recovery_schedule.py'
 python3 -m unittest discover -s integrations/operations/tests -p 'test_host_jobs.py'
 ```
 
