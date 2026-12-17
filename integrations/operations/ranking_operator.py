@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
-from ranking_plan import API, PINS, active_seconds, inspect, pins_of, require, rows_for
+from ranking_plan import API, PINS, active_seconds, inspect, leaderboard, pins_of, require, rows_for
 from ranking_queue import Queue
 
 
@@ -102,6 +102,53 @@ def check_release(job, receipt):
     return rec
 
 
+def subscription_result(result, profile, execution, cohort):
+    """A portable, isolated call must carry zero spend and no fallback."""
+    receipt = result.get('execution_receipt') or {}
+    identity = receipt.get('identity') or {}
+    usage = receipt.get('usage') or {}
+    proof = receipt.get('execution') or {}
+    settings = result.get('execution_settings') or {}
+    return (result.get('success') is True and result.get('execution_target') == profile
+            and result.get('quality_cohort_fingerprint') == cohort
+            and settings.get('think') is True and settings.get('sampling_profile') == 'production'
+            and receipt.get('schema') == 'agentx.worker-receipt/v1'
+            and receipt.get('executionProfile') == 'portable' and receipt.get('finalState') == 'succeeded'
+            and (receipt.get('result') or {}).get('contractSatisfied') is True and not receipt.get('violations')
+            and re.fullmatch('[a-f0-9]{64}', receipt.get('fingerprint') or '') is not None
+            and (identity.get('provider') or {}).get('name') == profile['provider']
+            and (identity.get('model') or {}).get('name') == profile['model']
+            and identity.get('adapter') == profile['adapter']
+            and (identity.get('environment') or {}).get('fingerprint') == profile['profile']['fingerprint']
+            and proof.get('source') == 'openclaw' and proof.get('mode') == 'model'
+            and proof.get('targetFingerprint') == profile['catalogFingerprint']
+            and proof.get('modelCalls') == 1 and proof.get('toolsExecuted') == 0
+            and all(proof.get(k) is True for k in ('noMemory', 'noAgentPrompt', 'noTools',
+                                                   'noRuntimeFallback', 'providerRoutingPinned'))
+            and proof.get('reasoningEffort') == 'low'
+            and proof.get('outputLimitMode') == 'verified-usage'
+            and type(proof.get('providerMaxOutputTokens')) is int
+            and proof['providerMaxOutputTokens'] >= execution['response_max_tokens']
+            and usage.get('costNanodollars') == 0 and usage.get('turns') == 1 and usage.get('toolCalls') == 0
+            and 0 < usage.get('outputTokens', 0) <= execution['response_max_tokens']
+            and 0 <= usage.get('durationMs', -1) <= execution['per_test_timeout_ms'])
+
+
+def subscription_batch(batch, line, head):
+    intent = line['body']
+    profile, = intent['targets']
+    execution = intent['execution_config']
+    actual = batch.get('execution_config') or {}
+    return (batch.get('targets') == [profile] and not batch.get('spend_grant')
+            and all(actual.get(k) == v for k, v in execution.items())
+            and all(actual.get(k) is None for k in ('seed', 'temperature', 'top_p'))
+            and head.get('executionTarget') == profile and head.get('rankable') is True
+            and head.get('providerCostNanodollars') == 0
+            and {result.get('prompt_id') for result in batch['results']} == set(intent['prompt_ids'])
+            and all(subscription_result(r, profile, execution, batch['quality_cohort_fingerprint'])
+                    for r in batch['results']))
+
+
 class Operator:
     def __init__(self, directory):
         self.root = directory
@@ -180,7 +227,7 @@ class Operator:
         while True:
             batch = self.api(API + 'batch/' + batch_id + '?include_all_results=true')
             require(batch['_id'] == batch_id and batch['control_caller'] == self.actor
-                    and batch['models'] == [line['model']] and batch['host'] == line['host']
+                    and batch['models'] == [line['model']] and batch['host'] == line.get('batchHost', line['host'])
                     and batch['total_tests'] == line['count'], 'native identity mismatch')
             if batch['status'] in ('completed', 'stopped', 'interrupted', 'failed') and (
                     batch['judge_status'] not in ('running', 'queued', 'pending')):
@@ -198,13 +245,17 @@ class Operator:
         acquired = [e for e in events if e['event'] == 'benchmark_claim_acquired' and e['batchId'] == batch_id]
         releases = [e for e in events if e['event'] == 'benchmark_claim_released' and e['batchId'] == batch_id]
         claimed = {h for event in releases for h in event['details']['hosts']}
-        require(line['host'] in claimed, 'missing native release')
+        # A cloud contender requests the shared judge alone. Native admission
+        # still emits acquisition and release, both without exclusive claims.
+        cloud = line.get('batchHost') == 'harness'
+        expected_claims = set() if cloud else {line['host']}
+        require(releases and expected_claims <= claimed, 'missing native release')
         sharing = (bool(acquired) and all(set(e['details']['requested']) == set(line['hosts'])
-                                         and set(e['details']['hosts']) == {line['host']} for e in acquired)
-                   and claimed == {line['host']})
+                                         and set(e['details']['hosts']) == expected_claims for e in acquired)
+                   and claimed == expected_claims)
         co = batch.get('quality_cohort_fingerprint')
-        series = self.api(API + 'generalist-leaderboard?axis=quality&series=all&reasoningMode=all')['series']
-        head = rows_for(series, line).get(co, {})
+        target, = [t for t in self.config['targets'] if t['id'] == line['id']]
+        head = rows_for(leaderboard(self.api, cloud), target).get(co, {})
         counts = head.get('catalogProgress', {})
         covered = counts.get('covered')
         methods = [r.get('scoring_method') for r in batch['results']]
@@ -222,10 +273,21 @@ class Operator:
             if 'completion' in intent else set(batch['prompt_ids']) == set(intent['prompt_ids'])
         status = ('cancelled' if batch['status'] == 'stopped' else 'completed' if batch['status'] == 'completed'
                   and not batch['failed'] and not batch['judge_failed'] else 'failed')
-        target, = [t for t in self.config['targets'] if t['id'] == line['id']]
         candidates = (batch.get('inference_contract_campaign') or {}).get('candidates') or []
-        correct = (len(candidates) == 1 and candidates[0]['artifactDigest'] == target['digest']
-                   and batch['execution_config']['think'] is (target['mode'] == 'on') and match)
+        if cloud:
+            # The batch summary omits worker receipts. Read the individual
+            # records without storing answer text in the operator ledger.
+            details = []
+            for row in batch['results']:
+                require(re.fullmatch('[0-9a-f]{24}', row['id']), 'invalid result identity')
+                result = self.api(API + 'results/' + row['id'])
+                require(result['_id'] == row['id'] and result['batch_id'] == batch_id, 'changed result identity')
+                details.append(result)
+            batch = dict(batch, results=details)
+            correct = target.get('subscription') == intent['targets'][0] and subscription_batch(batch, line, head)
+        else:
+            correct = len(candidates) == 1 and candidates[0]['artifactDigest'] == target['digest']
+        correct = correct and batch['execution_config']['think'] is (target['mode'] == 'on') and match
         hold = not (correct and not violation and status == 'completed' and batch['authority_state'] == 'authoritative'
                     and co and co not in target['prior'] and (not line['cohort'] or co == line['cohort'])
                     and covered == line['covered'] + line['count'] and counts['total'] == line['total']
@@ -236,6 +298,10 @@ class Operator:
                         strict=line['strict'], methods=methods, prompts=batch['prompt_ids'], hold=hold,
                         activeSeconds=active_seconds(events, batch_id, line['count']),
                         seconds=round((now() - datetime.fromisoformat(job['dispatchedAt'])).total_seconds()))
+        if cloud:
+            progress.update(subscriptionFingerprint=intent['targets'][0]['fingerprint'],
+                            workerReceipts=[(r.get('execution_receipt') or {}).get('fingerprint')
+                                            for r in batch['results']])
         self.receipt(job, status, after, batch=batch_id, nativeState=batch['status'], stop=batch.get('stop_request'),
                      acquired=acquired, shared=sharing, release=releases, progress=progress, violation=violation)
 
@@ -259,7 +325,8 @@ class Operator:
         query = 'limit=50' if token else 'tag=' + self.native_tag()
         result = self.api(API + 'batches?' + query)
         matches = [b for b in result['batches'] if b.get('control_caller') == self.actor
-                   and b.get('host') == line['host'] and b.get('models') == [line['model']]
+                   and b.get('host') == line.get('batchHost', line['host']) and b.get('models') == [line['model']]
+                   and ('batchHost' not in line or b.get('targets') == body['targets'])
                    and b.get('total_tests') == line['count'] and b['started_at'] >= natively_sent['at']
                    and ((token and (b.get('catalog_completion') or {}).get('token') == token)
                         or (not token and self.native_tag() in b['tags']

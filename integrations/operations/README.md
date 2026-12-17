@@ -143,7 +143,7 @@ tar links, metadata and unrequested paths are ignored. It does not require the
 
 ## Bounded ranking runs
 
-`ranking_operator.py` is a Linux operator for an already approved local
+`ranking_operator.py` is a Linux operator for an already approved
 ranking plan. It calls Benchmark's normal batch and completion APIs and
 [Core's operator protocol](../../docs/HEAVY_WORK_QUEUE.md#stopping-one-benchmark-batch).
 It never enables the general coverage job or changes the judge default.
@@ -161,8 +161,8 @@ Use a single durable directory per campaign, including across upgrades.
 |---|---|
 | `origin`, `actor`, `key`, `source` | Private gateway origin, stable caller, lowercase campaign prefix, Core coding source with session ref and task or issue |
 | `ssh`, `wrapper`, `bucket` | SSH alias, absolute queue wrapper path and remote private receipt directory |
-| `targets` | Ordered entries with unique `id`, ascending numeric `priority`, `host` URL, `hostId`, `model`, `digest`, `mode` (on/off), optional `runtime`, `cpu` and `protected`. Set `prior` to the map of cohort to covered count returned by `rows_for` and each row's catalog progress. These existing series remain separate. |
-| `execution` | Reviewed per-mode native execution settings, including `think`, one repeat, disabled early stop and verified `force_num_ctx` |
+| `targets` | For local execution, ordered entries with unique `id`, ascending numeric `priority`, `host` URL, `hostId`, `model`, `digest`, `mode` (on/off), optional `runtime`, `cpu` and `protected`. Set `prior` to the map of cohort to covered count returned by `rows_for` and each row's catalog progress. These existing series remain separate. |
+| `execution` | Reviewed per-mode local execution settings, including `think`, one repeat, disabled early stop and verified `force_num_ctx` |
 | `pins`, `judge` | Host URL to `pins_of` snapshot of host preferences. The judge uses the resident host, hostId, model, digest, runtime fingerprint in `runtime` and pin window in `context`. Protect this endpoint in both services. |
 | `judge.qualificationContract` | Optional exact `qualification_contract_fingerprint` from the reviewed judge record. A different contract cannot launch, even before the first batch. |
 | `catalog`, `scoringProfile` | `ranking_plan.catalog_hash` of the prompts response and `ranking_plan.fingerprint` of the scoring profile, both on the API data objects |
@@ -177,7 +177,7 @@ It measures the interval from first test through last grade and uses the
 slowest observed rate. The four-minute sizing target never releases a claim.
 An incomplete timeline uses the entire recorded duration. The operator waits at
 least two minutes after actual release. Without a qualifying configuration
-it only requests explicit strict items. An ordinary deterministic mismatch
+the local pilot only requests explicit strict items. An ordinary deterministic mismatch
 can fall through to a judge, so those items wait. The first passing full
 qualification can open a separate series if its settings differ from
 the strict pilot. The operator never merges these series. Once judge-based
@@ -192,6 +192,42 @@ cases in every category that can invoke it, including the scoring category
 when it differs from the catalog category. A strict pilot uses explicit
 question IDs and excludes conflicting scoring plans and semantic validators.
 The operator repeats these checks after reservation and before dispatch.
+
+### One isolated subscription model
+
+A separately approved subscription campaign uses its own private directory,
+unique `key`, `actor` and remote receipt bucket. Keep the reviewed local
+judge, its exact `qualificationContract`, host pins, prompt catalogue,
+scoring protocol and stop signal. Set `execution` to `{}` and construct
+`targets` from the exact entry approved for this run. For example, with
+the API data object from `GET /benchmark/api/benchmark/targets` and the
+reviewed target ID, use
+
+```python
+from ranking_plan import subscription_target
+
+profile, = [t for t in catalog["targets"] if t["id"] == approved_id]
+plan["targets"] = [subscription_target(profile)]
+```
+
+The operator checks that the broker still offers the same isolated model,
+with included billing, no paid grant or fallback, and server-side sampling.
+It requests reasoning, one call per prompt and a three-minute timeout.
+The provider's native output ceiling is 128,000 tokens. The operator
+accepts a result only if the worker reports at most 16,384 output tokens.
+This post-call check cannot limit actual subscription consumption.
+Only the shared judge host is scheduled in Core. Acquisition and release
+events must both confirm zero exclusive claims.
+
+Benchmark's completion endpoint serves local models. For subscriptions
+the operator requests explicit prompt IDs, starting with the same
+`ranking-v2` suite and then covering the rest of the general catalogue.
+Each release binds worker receipt fingerprints to the selected model and
+questions. Before continuing, the operator checks that the distinct IDs
+in its ledger agree with the leaderboard count for this cohort. It parks
+the series on changed identity, unqualified judge or inconsistent evidence.
+
+### Stop and reconciliation
 
 Create `STOP` in the plan directory (or the optional absolute `stopFile`)
 to prevent more launches. Leave the observer running until Core accepts the
