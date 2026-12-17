@@ -164,6 +164,7 @@ Use a single durable directory per campaign, including across upgrades.
 | `targets` | Ordered entries with unique `id`, ascending numeric `priority`, `host` URL, `hostId`, `model`, `digest`, `mode` (on/off), optional `runtime`, `cpu` and `protected`. Set `prior` to the map of cohort to covered count returned by `rows_for` and each row's catalog progress. These existing series remain separate. |
 | `execution` | Reviewed per-mode native execution settings, including `think`, one repeat, disabled early stop and verified `force_num_ctx` |
 | `pins`, `judge` | Host URL to `pins_of` snapshot of host preferences. The judge uses the resident host, hostId, model, digest, runtime fingerprint in `runtime` and pin window in `context`. Protect this endpoint in both services. |
+| `judge.qualificationContract` | Optional exact `qualification_contract_fingerprint` from the reviewed judge record. A different contract cannot launch, even before the first batch. |
 | `catalog`, `scoringProfile` | `ranking_plan.catalog_hash` of the prompts response and `ranking_plan.fingerprint` of the scoring profile, both on the API data objects |
 | `scorer`, `references`, `referenceCount` | Approved scoring version, reference fingerprint and count from the native full judge qualification |
 | `maxJudgeTokens`, `maxJudgeTimeout` | Maximum judge output tokens and timeout in milliseconds |
@@ -182,6 +183,15 @@ qualification can open a separate series if its settings differ from
 the strict pilot. The operator never merges these series. Once judge-based
 grading starts, a changed judge contract requires review. A scorer, catalog
 or protected pin change also needs review.
+
+Before a judge-dependent series starts or resumes, the operator checks
+the decisive qualification record and requires a different model family
+using Benchmark’s name-based family rule. A completion token can select
+any remaining question. The judge must therefore have passing reference
+cases in every category that can invoke it, including the scoring category
+when it differs from the catalog category. A strict pilot uses explicit
+question IDs and excludes conflicting scoring plans and semantic validators.
+The operator repeats these checks after reservation and before dispatch.
 
 Create `STOP` in the plan directory (or the optional absolute `stopFile`)
 to prevent more launches. Leave the observer running until Core accepts the

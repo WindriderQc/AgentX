@@ -240,6 +240,53 @@ requested (TTL index). New indexes on `nas_files`, `livedata_points`,
 `dedup_report_details` and `network_scan_requests` are built at the first start
 after an upgrade.
 
+### Missing image fingerprints
+
+The native collector's `candidates` mode compares sizes to find possible
+duplicates. An image with a unique size can therefore remain unidentified
+after a successful scan. The Data operator command
+[`scripts/image-fingerprints.js`](scripts/image-fingerprints.js) reads only
+indexed images missing both SHA-256 and its fingerprint. A fresh scan is
+needed for stale metadata. Existing hashes, excluded Spotify caches and
+non-image files are outside this command.
+
+Use a one-shot Data container with the same network and database as Data.
+Bind the verified image directory read-only at its exact canonical indexed
+path, below the configured collector root. The operator checks that the
+physical and indexed roots correspond. The Linux command checks the mount,
+index identity, file type, size and timestamps and refuses links. As with
+the collector, the initial index records modification time in whole seconds.
+Do not use a writable source or an alias for a different directory.
+
+```sh
+docker compose run --rm --no-deps -T --entrypoint node \
+  -v "$VERIFIED_DIRECTORY:$INDEXED_ROOT:ro" data scripts/image-fingerprints.js < request.json
+```
+
+Keep requests and results private. Each invocation reads one JSON object
+on stdin and emits one result. Follow [Core queue admission](../docs/HEAVY_WORK_QUEUE.md).
+
+1. Prepare `{"op":"plan","root":"/example/images","host":"http://nas:11434","maxFiles":64,"maxBytes":134217728}`
+   using the actual indexed root and registered NAS endpoint. This reads the
+   index only. Limits are 256 files and 512 MiB. A null plan means no eligible
+   row fit this budget. It does not prove complete coverage.
+2. Preserve `plan` unchanged. Submit the returned `queue` fields with an
+   operator executor, receipt reference, source, title and approved window.
+   Reserve and begin that same request. Use `op` equal to `run`, the saved
+   `plan`, `queueId`, `dispatchId`, `receiptRef` and `confirmation` equal to
+   `HASH_ONLY_INDEXED_IMAGES`. The command checks Core dispatch and voice
+   inactivity before each file. It takes native overlapping-root admission
+   and writes only the new hash evidence and its own scan record. It never
+   finalizes an external inventory, prunes a path or runs inference.
+3. Reconcile with `{"op":"status","plan":...}`. Verify the scan and dispatch
+   identifiers and `counts.hashed` against the plan. A completed or failed
+   operation retains its recorded result. Finish the original Core operator
+   receipt after confirming release. A failed prefix remains indexed. A new
+   plan selects the remaining files after reconciliation. For `unknown`,
+   `hashing`, an interrupted scan or a lost response, inspect the original
+   attempt and its process, scan record and index rows before any further
+   work. Never remove a coordination record to retry a write.
+
 ### Duplicate-review decisions
 
 The nightly shared-drive strategy report
