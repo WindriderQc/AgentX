@@ -371,6 +371,35 @@ Run `node core/tests/browser/familyVisualJourney.cjs` with Playwright and
 disposable MongoDB to check sharing and withdrawal between an ordinary
 Workshop browser and a pinned Family browser.
 
+### Place named logos automatically in Family
+
+Choose distinct names or nicknames for the **Sticker** copies. In the
+Family browser, type or dictate “Draw a rink with Boréal vs Rive, with
+Mont and Vague on the boards”. For other subjects try “Draw a castle
+with the logos Mont and Vague”. To use the drawing already on screen,
+try “Place the logos of Boréal and Rive on the ice and Mont and Vague
+on the boards”. This last request does not start another render.
+
+Core checks the original request against Family safety rules and matches
+the named stickers before starting a drawing. Missing or ambiguous names
+stop that request. The primary model qualifies the scene alone. The image
+worker gets a composition brief with clear space for the logos. The live
+browser receives an ordered list of share IDs, versions and roles alongside
+the admitted drawing. The plan is absent from saved drawing history.
+
+When the drawing is ready, **My collage** places up to two team logos on
+the ice and four sponsor logos on the boards. The browser looks for clear
+panels above a yellow kickplate. If these are hard to locate, the editor
+flags the approximate placement for adjustment. Other scenes support up
+to eight logos around the edges. Drag a logo to reposition it. **Undo**
+removes the initial group in one step. Download the PNG before closing.
+**Open with logos** on the live card reapplies the initial layout if the
+copies are still available. A new turn can prevent automatic opening.
+
+Run `node core/tests/browser/familyLogoJourney.cjs` with Playwright and
+disposable MongoDB to exercise typed requests, delayed receipts, editing
+and desktop and mobile exports with a synthetic picture.
+
 ### Compare and review a result
 
 **Compare with the parent original** reads and verifies both canonical archives

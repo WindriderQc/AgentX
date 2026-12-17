@@ -15,6 +15,9 @@
       wait: 'Je vérifie les images…', size: 'Taille', layers: 'Autocollant à déplacer',
       first: 'Choisis un fond pour commencer.', next: 'Choisis un autocollant à ajouter.',
       move: 'Fais glisser l’autocollant ou utilise les flèches. Touche le dessin pour le placer.',
+      placed: 'Logos placés. Tu peux les déplacer et changer leur taille.',
+      checkBoards: 'Je ne repère pas les bandes. Vérifie la position des logos.',
+      notPlaced: 'Un logo a changé ou a été retiré. Aucun logo ajouté.',
       session: 'Mon dessin', noMatch: 'Aucun résultat. Essaie un autre nom.',
       none: 'Aucune image partagée ici pour le moment.', all: 'Tout voir', pick: 'Lequel veux-tu utiliser ?',
       limit: 'Ton dessin a huit autocollants. Enlève-en un pour faire de la place.',
@@ -31,6 +34,9 @@
       wait: 'Checking pictures…', size: 'Size', layers: 'Sticker to move',
       first: 'Choose a background to start.', next: 'Pick a sticker to add.',
       move: 'Drag the sticker or use the arrow keys. Tap the picture to place it.',
+      placed: 'Logos placed. You can move and resize them.',
+      checkBoards: 'I can’t find the boards. Check the logo positions.',
+      notPlaced: 'A logo changed or was removed. No logos added.',
       session: 'My drawing', noMatch: 'No matches. Try another name.',
       none: 'No pictures shared here yet.', all: 'See all', pick: 'Which one would you like to use?',
       limit: 'Your drawing has eight stickers. Remove one to make room.',
@@ -127,9 +133,25 @@
     return { dialog, ...elements };
   }
 
+  // Only accept versioned Family identities. Coordinates come from the actual
+  // drawing in this browser, never from the request or the drawing model.
+  function copyPlan(plan) {
+    if (!['rink', 'frame'].includes(plan?.layout) || !Array.isArray(plan.items) ||
+        !plan.items.length || plan.items.length > LIMIT) return null;
+    const items = [];
+    for (const item of plan.items) {
+      if (typeof item?.id !== 'string' || !ID.test(item.id) || !Number.isSafeInteger(item.version) ||
+          item.version < 1 || !['team', 'board', 'badge'].includes(item.role)) return null;
+      items.push({ id: item.id, version: item.version, role: item.role });
+    }
+    return { layout: plan.layout, items };
+  }
+
   let active;
-  function open({ language = 'fr', imageUrl, use = 'sticker', choices } = {}) {
+  function open({ language = 'fr', imageUrl, use = 'sticker', choices, plan } = {}) {
+    let pending = copyPlan(plan);
     if ((imageUrl != null && (typeof imageUrl !== 'string' || !DRAWING.test(imageUrl))) ||
+        (plan !== undefined && (!pending || !imageUrl || use !== 'sticker' || choices !== undefined)) ||
         !['sticker', 'background'].includes(use) || (choices !== undefined && !Array.isArray(choices))) return null;
     if (active && !active.dismiss()) return null;
     const t = language === 'en' ? words.en : words.fr;
@@ -143,10 +165,14 @@
     let mode = imageUrl ? use : 'background', busy = false, disposed = false, dirty = false, current, interval;
     let project = { base: imageUrl ? drawing : null, layers: [] };
     const history = [], images = new Map();
-    let catalog, selected = -1, drag, resizing, message = '';
+    let catalog, drawingHash, selected = -1, drag, resizing, message = '';
     const interactive = () => catalog && !busy && !disposed;
     const selectedLayer = () => project.layers[selected];
-    const feedback = text => { message = text; ui.status.textContent = text; };
+    const feedback = text => {
+      message = text;
+      ui.status.textContent = text;
+      ui.status.dataset.tone = text === t.checkBoards || text === t.notPlaced ? 'warning' : text === t.placed ? 'success' : '';
+    };
     const discardImages = keep => {
       for (const [id, bitmap] of images) if (!keep.has(id)) {
         bitmap.close?.();
@@ -203,6 +229,8 @@
       const ctx = target.getContext('2d');
       ctx.clearRect(0, 0, base.width, base.height);
       ctx.drawImage(base, 0, 0);
+      // A sponsor mark can shrink from thousands of pixels to a narrow panel.
+      ctx.imageSmoothingQuality = 'high';
       let box;
       for (const layer of project.layers) {
         const image = images.get(layer.ref);
@@ -328,7 +356,10 @@
       const { ok, operation } = await (await read(statusUrl, signal)).json();
       if (!ok || operation?.state !== 'completed' || operation.runtimeRestored !== true ||
           operation.id !== statusUrl.split('/').pop() || !/^[a-f0-9]{64}$/.test(operation.artifact?.sha256 || '') ||
-          operation.statusUrl !== statusUrl || operation.artifact?.url !== imageUrl) throw new Error();
+          operation.statusUrl !== statusUrl || operation.artifact?.url !== imageUrl ||
+          (drawingHash && operation.artifact.sha256 !== drawingHash)) throw new Error();
+      signal.throwIfAborted();
+      drawingHash = operation.artifact.sha256;
     }
     async function refresh(signal) {
       const [sticker, background] = await Promise.all([list('sticker', signal), list('background', signal), checkDrawing(signal)]);
@@ -352,10 +383,11 @@
       try { image.src = objectUrl; await image.decode(); return image; }
       finally { URL.revokeObjectURL(objectUrl); }
     }
-    async function loadImages(signal) {
+    async function loadImages(signal, extraStickers = []) {
       const required = new Map();
       if (project.base) required.set(project.base, 'background');
       for (const layer of project.layers) required.set(layer.ref, 'sticker');
+      for (const ref of extraStickers) required.set(ref, 'sticker');
       discardImages(required);
       let pixels = 0;
       for (const [ref, role] of required) {
@@ -374,6 +406,37 @@
       }
       return true;
     }
+    async function arrange(signal) {
+      const refs = pending.items.map(key);
+      const allowed = () => refs.every(ref => catalog.sticker.has(ref));
+      if (!allowed()) return t.notPlaced;
+      try {
+        if (!await loadImages(signal, refs)) return t.large;
+      } catch (error) {
+        // A withdrawal can also reject the PNG request itself.
+        signal.throwIfAborted();
+        await refresh(signal);
+        if (!allowed()) return t.notPlaced;
+        throw error;
+      }
+      // Decoding several PNGs can take time. Check the whole set again before
+      // painting anything, without replacing a revoked version by a newer one.
+      await refresh(signal);
+      if (!allowed()) return t.notPlaced;
+      const { placements, detected } = root.FamilyLogoLayout.arrange({
+        plan: pending, background: images.get(drawing), icons: refs.map(ref => images.get(ref))
+      });
+      if (!Array.isArray(placements) || placements.length !== refs.length) throw new Error();
+      const layers = refs.map((ref, i) => {
+        const { x, y, size } = placements[i];
+        if (![x, y].every(value => Number.isFinite(value) && value >= 0 && value <= 1) ||
+            !Number.isInteger(size) || size < 5 || size > 100) throw new Error();
+        return { ref, x, y, size };
+      });
+      change({ base: drawing, layers });
+      const checkBoards = pending.layout === 'rink' && !detected && pending.items.some(item => item.role === 'board');
+      return checkBoards ? t.checkBoards : t.placed;
+    }
     // Resolve IDs only against the latest authorized catalogue. A failed
     // connection clears every preview and cancels the current download.
     async function run(action, { quiet = false, choose = false } = {}) {
@@ -382,7 +445,7 @@
       const timeout = setTimeout(() => request.abort(), 20000);
       busy = true;
       controls();
-      if (!quiet) ui.status.textContent = t.wait;
+      if (!quiet) feedback(t.wait);
       try {
         const prior = catalog;
         const allowed = await refresh(signal);
@@ -395,6 +458,11 @@
         let note = allowed ? '' : t.unavailable;
         if (allowed && action) note = await action(signal);
         signal.throwIfAborted();
+        if (pending) {
+          note = await arrange(signal);
+          signal.throwIfAborted();
+          pending = null;
+        }
         if (allowed && choose && filter && mode === use) {
           const refs = [...filter].filter(ref => catalog[use].has(ref));
           if (uniqueChoice && refs.length === 1) note = insert(refs[0], use);

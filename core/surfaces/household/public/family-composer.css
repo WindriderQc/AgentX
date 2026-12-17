@@ -35,6 +35,8 @@ dialog#family-composer {
 #family-composer #fc-close { padding: 0; border-radius: 50%; width: 44px; font: 26px/1 system-ui; }
 #family-composer #fc-save { background: var(--fc-accent); color: #092625; border-color: var(--fc-accent); }
 #fc-status { flex: 1 1 200px; }
+#family-composer #fc-status[data-tone="success"] { color: var(--fc-accent); }
+#family-composer #fc-status[data-tone="warning"] { color: #ffce89; }
 #fc-body {
   display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 36%);
   gap: 20px; padding: 18px 22px; overflow-y: auto; overscroll-behavior: contain;

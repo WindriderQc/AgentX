@@ -102,7 +102,7 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
   let containsTimerResult = false;
   const receipts = [];
   const taskRequiresPrimary = request.requiresFamilyPrimary === true && backend === 'agentx' && pack.childSafe
-    && session.packId === 'kidx_nestor' && session.scopeId === 'family' && request.channel === 'voice';
+    && session.packId === 'kidx_nestor' && session.scopeId === 'family' && ['voice', 'text'].includes(request.channel);
   const instructions = [agentxInstructions,
     thinker && request.spoken.personalReads && 'Only the listed Core tools are available. Base current task and calendar answers on their receipts.',
     request.navigation && !request.familyTools && toolset.instructions

@@ -18,6 +18,8 @@
     missing: 'This image is no longer available.',
     download: 'Download the image',
     decorate: 'Add a sticker',
+    collage: 'Open with logos',
+    original: 'Download original',
     gone: 'This request is no longer available in the conversation.',
     retry: 'Connection interrupted. Checking the drawing…',
   };
@@ -43,6 +45,8 @@
     missing: 'Cette image est indisponible.',
     download: 'Télécharger l’image',
     decorate: 'Ajouter un autocollant',
+    collage: 'Ouvrir avec les logos',
+    original: 'Télécharger l’original',
     gone: 'Cette demande est introuvable dans la conversation.',
     retry: 'Connexion interrompue. Vérification du dessin…',
   };
@@ -143,12 +147,17 @@
         img.hidden = false; current.hidden = false; current.append(download);
         if (family && block.presentation !== 'illustration' && root.FamilyComposer) {
           holder.dataset.familyDrawing = 'ready';
-          const decorate = node('button', labels.decorate);
+          const placement = typeof block.openLogos === 'function' ? block.openLogos : null;
+          const decorate = node('button', placement ? labels.collage : labels.decorate);
+          if (placement) download.textContent = labels.original;
           decorate.type = 'button'; decorate.className = 'family-compose-open';
           decorate.addEventListener('click', () => {
-            if (!disposed && figure === current) root.FamilyComposer.open({ language, imageUrl: url, use: 'sticker' });
+            if (disposed || figure !== current) return;
+            if (placement) placement(url, false);
+            else root.FamilyComposer.open({ language, imageUrl: url, use: 'sticker' });
           });
           current.append(decorate);
+          if (placement && holder.isConnected) placement(url, true);
         }
         presentationState = 'visible';
         status.textContent = labels.states.completed;

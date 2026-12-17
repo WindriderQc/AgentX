@@ -26,7 +26,7 @@ const paper = picture(320, 240, [245, 209, 128]);
 const red = picture(72, 72, [209, 44, 67], true);
 const blue = picture(72, 72, [27, 98, 139], true);
 
-function mount(app, family) {
+function mount(app, family, images) {
   app.use(require('cookie-parser')());
   require('../../surfaces/household/family-device').register({ app, mongoose, standardJsonParser: express.json(),
     ownerUnlock: { activeUntil: async () => null },
@@ -46,6 +46,11 @@ function mount(app, family) {
   });
   require('../../routes/local-images').mount(app);
   app.use(api, require('../../routes/family-visuals').createRouter());
+  if (images) {
+    const router = express.Router();
+    images.register(router);
+    app.use('/api/voice-personas', router);
+  }
   const personas = generatedPersonas().map(row => snapshot({ ...row, _id: 'fixture', version: 1 }));
   const html = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8')
     .replace('<!-- product-navigation -->', '<span id="runtimePill"></span>')
@@ -220,4 +225,5 @@ async function run() {
     await browser?.close(); server?.close(); await mongoose.disconnect(); await mongo.stop();
   }
 }
-run().catch(err => { console.error(err); process.exitCode = 1; });
+module.exports = { mount, picture };
+if (require.main === module) run().catch(err => { console.error(err); process.exitCode = 1; });
