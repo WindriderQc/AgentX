@@ -121,9 +121,9 @@ passes. Review the IDs, old and new grades, and skipped counts before applying
 the digest returned by the preview. Set `PREVIEW_DIGEST` to that value.
 
 ```sh
-node scripts/replay-numeric-grades.js --dry-run
-node scripts/replay-numeric-grades.js --apply "$PREVIEW_DIGEST"
-node scripts/replay-numeric-grades.js --dry-run
+node scripts/migrate-numeric-grades.js --dry-run
+node scripts/migrate-numeric-grades.js --apply "$PREVIEW_DIGEST"
+node scripts/migrate-numeric-grades.js --dry-run
 ```
 
 This replay uses the 2.24.0 scorer on embedded 2.23.0 strict numeric math
