@@ -37,6 +37,7 @@ class SyntheticProviderTest(unittest.TestCase):
             self.request({'model': 'not-the-alias', 'messages': []})
         self.assertEqual(error.exception.code, 500)
         self.assertEqual(self.provider.requests, [])
+        self.assertEqual(self.provider.request_bytes, [])
         with self.assertRaises(urllib.error.HTTPError) as error:
             self.request({}, path='/v1/other')
         self.assertEqual(error.exception.code, 404)
@@ -56,6 +57,24 @@ class SyntheticProviderTest(unittest.TestCase):
             else:
                 self.assertEqual(delta['content'], 'MIGRATION_EDIT_TEST_OK')
         self.assertFalse(self.provider.failures)
+
+    def test_byte_counts_keep_wire_encoding_separate_from_compact_utf8_and_omit_content(self):
+        body = {'model': 'agentx-primary', 'tools': [{'function': {'name': 'read'}}],
+                'messages': [{'role': 'system', 'content': 'café'}, {'role': 'developer', 'content': 'é'},
+                             {'role': 'user', 'content': 'MIGRATION_SECOND_TURN'}]}
+        with self.request(body) as response:
+            response.read()
+        with self.request({'model': 'agentx-primary', 'messages': []}) as response:
+            response.read()
+        system = '{"role":"system","content":"café"},{"role":"developer","content":"é"}'
+        first, second = self.provider.request_bytes
+        self.assertEqual(first, {
+            'wireBody': len(json.dumps(body).encode()),
+            'tools': len(b'[{"function":{"name":"read"}}]'),
+            'messages': len(('[' + system + ',{"role":"user","content":"MIGRATION_SECOND_TURN"}]').encode()),
+            'systemMessages': len(('[' + system + ']').encode()),
+        })
+        self.assertEqual((second['tools'], second['messages'], second['systemMessages']), (0, 0, 0))
 
     def test_disposable_environment_excludes_host_tokens_and_mcp(self):
         with tempfile.TemporaryDirectory() as directory, mock.patch.dict(os.environ, {
