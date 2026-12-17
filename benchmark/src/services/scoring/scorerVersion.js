@@ -38,7 +38,9 @@
 // participants. Stored scores cannot reconstruct either correction; rejudge.
 // 2.23.0: separately labeled test examples after a CommonJS module no longer
 // enter the executable fixture. Re-score saved coding answers.
-const SCORER_VERSION = '2.23.0';
+// 2.24.0: a standalone final number takes precedence over intermediate
+// calculations. Numeric checks can occur in any category. No carry-over.
+const SCORER_VERSION = '2.24.0';
 
 // What a stored grade needs to stay valid across each version step (#461).
 // A category a step does not name kept its meaning: its grades carry over
@@ -66,7 +68,7 @@ const SCORER_COMPONENTS = Object.freeze({
     judge_parsing: 10,
     confidence: 6,
     judges: 5,
-    deterministic: 8,
+    deterministic: 9,
     composite: 4
 });
 

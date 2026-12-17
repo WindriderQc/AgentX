@@ -100,6 +100,19 @@ answers by disposition fails exactly one. The outcome never changes the score;
 `judgeConfidence` marks the result for review and caps confidence at 0.3. An
 unanswerable probe leaves the check unknown.
 
+## Numeric answers
+
+Starting with scorer 2.24.0, a single number on the last nonempty line takes
+precedence over intermediate calculations such as `total = 80 - 28`. An
+explicit final answer or a boxed value still takes priority. The extractor
+rejects conflicting bare numbers on consecutive lines and checks for a choice
+or rejection split across lines. It selects the answer before comparing it
+with the reference. A correct result with working can still fail a
+`number_only` format check.
+
+The change applies to numeric checks across categories. Grades from earlier
+versions stay in their original series without automatic carry-over.
+
 ## Executable correctness
 
 A coding prompt that carries `reference_tests` is not read by the judge for
