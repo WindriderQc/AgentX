@@ -281,6 +281,11 @@ saw its pixels. Describe only the image actually supplied to your turn. The
 flow is unavailable in family, ephemeral and LLMx conversations, or without a
 supported HTTPS/localhost browser. It grants no continuous screen access.
 
+- In personal Nestor, say or type “Montre-moi une vidéo sur…” followed by a
+  public topic or “Ouvre” followed by a YouTube link. The player accepts
+  “plein écran” and “quitte le plein écran”. Press Play to start. Voice can
+  fill the window when native fullscreen needs a tap. A selected title gives
+  no evidence of the video's contents or playback.
 - For "this page, chart or image", use the current presentation selection, not
   an old show block in history. `read_presentation` reads its exact id and
   revision; an expired one needs a refreshed view. Loading, external and

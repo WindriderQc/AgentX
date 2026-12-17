@@ -20,7 +20,7 @@ missing complete answer is invented. These presentation fields change no agent
 permissions, execution roles, model routes, context limits or native budgets.
 
 Core owns the presentation/read contracts. Nestor selects one content workspace
-beside the conversation: page, note, Markdown list, table, code, image or scene.
+beside the conversation: page, note, Markdown list, table, code, image, video or scene.
 The picker returns to retained content, Expand adjusts its size and Close hides
 it without destroying the conversation or a retained frame. Escape closes from
 the toolbar/content and returns focus to the toggle. Family keeps its scoped
@@ -60,6 +60,33 @@ stored history. A proposed block does not prove browser loading or playback.
 Markdown uses Core's pinned parser and sanitizer; HTML controls, remote Markdown
 images and active links are excluded. Copy retains the source text.
 
+## YouTube in personal Nestor
+
+Say or type “Montre-moi une vidéo sur comment faire un avion en papier”,
+“Play a video about volcanoes” or “Ouvre” followed by a YouTube HTTPS link.
+Add “en plein écran” to the request, or say “mets la vidéo en plein écran”
+afterwards. Use “quitte le plein écran” to return to the conversation.
+A tap on **Plein écran** requests native fullscreen. When the browser requires
+a fresh gesture, the same player fills the window with a visible exit button.
+Playback starts with the player's own play control. **Ouvrir sur YouTube**
+remains available if a video cannot be embedded.
+
+Core handles standalone personal requests before native dispatch, after
+the normal safety check and without inference. A topic goes to the configured
+SearXNG service (`SEARXNG_URL`), first to the YouTube engine and then to a
+site-restricted web search if needed. A direct link needs no search service.
+Only the validated video ID determines the watch URL and the
+`www.youtube-nocookie.com` frame. The browser sends its origin to YouTube
+when it loads the player. These external services can retain requests,
+including in ephemeral conversations.
+
+A fresh card uses the existing display event. Changing the selection or
+closing the presentation unloads the player. History retains a title and a
+watch link and waits for a user action to load the frame. Only the browser
+controls playback. A model-generated show tag cannot request a video search,
+and Family has no player. The offline Chromium check is
+`node core/tests/browser/nestorVideoJourney.cjs` with Playwright installed.
+
 ## Reviewed ecosystem composition
 
 An owner instance may install a data-only `config/ecosystem-composition.json`
@@ -92,7 +119,8 @@ reviewed configuration, not collected health or physical-device acceptance.
 | Children's chores | `kids-tasks` opens `/kid` at the requested day | The task page reads Household GET endpoints after profile selection | Read-only, keeps the conversation available |
 | Attached documents | Existing attachment preview and conversation pipeline | Core attachment text/PDF extraction, within the existing attachment limits | This change does not add a general document/page crawler |
 | Found/generated images | Existing visual resolver/ImageOperation card | Metadata and existing image attachment/vision pipeline | Loading an image is not proof the model received its pixels; selected-screen context says `pixels_not_supplied` |
-| Math scenes and animal sounds | Existing scene renderer and sound playback | Scene caption or native scene/sound receipt | No new audio/video player, model, or orchestration role |
+| YouTube video | Personal player and external watch link | External title metadata only | No observed frames, transcript or playback receipt |
+| Math scenes and animal sounds | Existing scene renderer and sound playback | Scene caption or native scene/sound receipt | Scene and sound receipts cover only their own actions |
 
 ## Selection, display and read evidence
 

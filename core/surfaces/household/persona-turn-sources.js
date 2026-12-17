@@ -21,7 +21,11 @@ async function qualifyTurnSources(session, text, { env, inputOnly, consult, isLl
     && matchesSession(session) && requestsPipelineStatus(text);
   if (inputOnly && (consult || attachmentIds?.length || (isLlmX && !localPipeline))) throw sourceTransferError();
   if (localPipeline) return () => require('./pipeline-turn-facts').statusReply(text, spokenReplyLanguage('', text), entry.abort.signal);
-  if (ownerPages && !attachmentIds?.length) entry.familyPage = require('./family-pages').kidsTasksView(text, ownerPages);
+  if (ownerPages && !attachmentIds?.length) {
+    const video = require('./personal-video').prepareVideoReply(text, { env, signal: entry.abort.signal });
+    if (video) return video;
+    entry.familyPage = require('./family-pages').kidsTasksView(text, ownerPages);
+  }
   if (kitchenTimer && !attachmentIds?.length) return prepareTimerReply(text, session, entry, kitchenTimer);
   if (familyVisualEvent && !isLlmX && !consult && !attachmentIds?.length && !session.ephemeral
     && session.packId === 'kidx_nestor' && session.scopeId === 'family' && session.modeId === 'family') {

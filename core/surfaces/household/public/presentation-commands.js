@@ -68,8 +68,17 @@
     }
 
     const ACTIONS = {
-      expand: () => !is('is-active') ? 'Le contenu est fermé.' : is('is-expanded') ? 'Déjà agrandi.' : void setExpanded(true),
-      shrink: () => !is('is-expanded') ? 'Déjà à la taille normale.' : void setExpanded(false),
+      expand: () => {
+        if (!is('is-active')) return 'Le contenu est fermé.';
+        const video = selected()?._video;
+        if (video) return video.expanded() ? 'Déjà en plein écran.' : void video.enlarge();
+        return is('is-expanded') ? 'Déjà agrandi.' : void setExpanded(true);
+      },
+      shrink: () => {
+        const video = selected()?._video;
+        if (video?.expanded()) return void video.shrink();
+        return !is('is-expanded') ? 'Déjà à la taille normale.' : void setExpanded(false);
+      },
       close: () => !is('is-active') ? 'Le contenu est déjà fermé.' : void present(false),
       show: () => is('is-active') ? 'Le contenu est déjà affiché.' : void present(true),
       previous: () => goTo(cards().indexOf(selected()) - 1, 'Déjà au premier contenu.'),

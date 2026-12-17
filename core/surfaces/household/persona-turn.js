@@ -246,7 +246,7 @@ function createPersonaTurnHandler({
       } else if (childBoundary || mathTurn) { // #131: the picture first, then Nestor's exact answer without waiting for inference.
         replyText = childBoundary || mathTurn.reply; if (mathTurn) event('scene', { scene: mathTurn.scene });
       } else if (localReply) {
-        ({ text: replyText, metadata, continuity, tools: toolEvidence } = await localReply(preferredSpeechLanguage, timer => event('timer', { timer })));
+        ({ text: replyText, block: entry.localDisplay, metadata, continuity, tools: toolEvidence } = await localReply(preferredSpeechLanguage, timer => event('timer', { timer })));
         if (!sceneEnabled) event('delta', { delta: replyText });
         event('tools', { evidence: toolEvidence });
       } else if (entry.familyPage?.standalone) {
@@ -563,7 +563,7 @@ function createPersonaTurnHandler({
         if (streaming) event('tools', { evidence: toolEvidence });
       }
       if (abort.signal.aborted) return;
-      for (const block of [entry.tidyDisplay, entry.plantDisplay].filter(Boolean)) { display.push(block); event('show', { block }); }
+      for (const block of [entry.localDisplay, entry.tidyDisplay, entry.plantDisplay].filter(Boolean)) { display.push(block); event('show', { block }); }
       if (holdState?.active) {
         try { holdState = await openHold.touch({ warm: false }); } catch { /* keep the pre-turn status */ }
       }

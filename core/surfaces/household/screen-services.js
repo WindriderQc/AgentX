@@ -124,7 +124,7 @@ const { allowScreenFrame } = require('../../../shared/screenView');
 function screenPolicy(catalog) {
   const localPaths = new Set(catalog.entries.filter(row => row.mode === 'frame' && row.href.startsWith('/'))
     .map(row => new URL(row.href, 'https://agentx.invalid').pathname));
-  const origins = [...new Set(catalog.entries.filter(row => row.mode === 'frame' && row.href.startsWith('https://'))
+  const origins = ['https://www.youtube-nocookie.com', ...new Set(catalog.entries.filter(row => row.mode === 'frame' && row.href.startsWith('https://'))
     .map(row => new URL(row.href).origin))];
   const familyOrigins = [...new Set((catalog.family?.entries || []).filter(row => row.mode === 'frame' && row.href.startsWith('https://')).map(row => new URL(row.href).origin))];
   return (req, res, next) => {
