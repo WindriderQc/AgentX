@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { teamView, groupOf } = require('../agent-ops/team');
+const { teamView, groupOf, teamRouting } = require('../agent-ops/team');
 const { registerAgentOps } = require('../agent-ops/routes');
 
 const agents = [
@@ -59,6 +59,63 @@ test('the roster is served without identities when the persona catalog is missin
   assert.deepEqual(failed.team.personas, { status: 'unavailable', issue: 'The persona catalog could not be read.' });
   const absent = await get({});
   assert.equal(absent.team.personas.status, 'unavailable');
+});
+
+const mixed = {
+  HOUSEHOLD_PERSONAL_CONVERSATION_BACKEND: 'hermes', HOUSEHOLD_FAMILY_CONVERSATION_BACKEND: 'agentx',
+  HOUSEHOLD_HERMES_URL: 'http://personal.test', HOUSEHOLD_HERMES_TOKEN: 'personal-secret',
+  OPENCLAW_GATEWAY_URL: 'http://gateway.test', OPENCLAW_GATEWAY_TOKEN: 'gateway-secret',
+  AGENTX_TEAM_HERMES_JSON: JSON.stringify({ reviewer: { profile: 'proof', url: 'http://reviewer.test', token: 'review-secret' } })
+};
+
+test('the existing Agent Ops read separates conversation defaults and consultations from roster evidence', async () => {
+  const data = await get({ env: mixed });
+  assert.equal(data.team.personas.status, 'unavailable');
+  const { personal, family, consultations } = data.team.routing;
+  assert.deepEqual(personal, { runtime: 'hermes', configured: true });
+  assert.deepEqual(family, { runtime: 'agentx', configured: true });
+  assert.deepEqual(consultations.find(row => row.member === 'reviewer'),
+    { member: 'reviewer', profile: 'proof', runtime: 'hermes', configured: true });
+  assert.deepEqual(consultations.find(row => row.member === 'main'),
+    { member: 'main', profile: 'main', runtime: 'openclaw', configured: true });
+  assert.equal(data.agents[0].status, 'observed');
+  assert.doesNotMatch(JSON.stringify(data), /secret"|\.test|routeId|TOKEN/);
+});
+
+test('defaults follow Household auto, local-only mode, family restrictions and the OpenCode picker', () => {
+  const local = { runtime: 'agentx', configured: true };
+  const auto = teamRouting({ OPENCLAW_GATEWAY_URL: 'http://gateway.test', OPENCLAW_GATEWAY_TOKEN: 'secret' });
+  assert.deepEqual(auto.personal, { runtime: 'openclaw', configured: true });
+  assert.deepEqual(auto.family, auto.personal);
+  const restricted = teamRouting(mixed, { ...mixed, HOUSEHOLD_FAMILY_CONVERSATION_BACKEND: 'openclaw',
+    HOUSEHOLD_PROTECTED_SOURCES_LOCAL_ONLY: 'true' });
+  assert.deepEqual(restricted.personal, local);
+  assert.deepEqual(restricted.family, local);
+  const openCode = { HOUSEHOLD_CONVERSATION_BACKEND: 'opencode',
+    HOUSEHOLD_OPENCODE_URL: 'http://engine.test', HOUSEHOLD_OPENCODE_PASSWORD: 'secret' };
+  assert.deepEqual(teamRouting(openCode).personal, { runtime: 'opencode', configured: false });
+  const ready = teamRouting({ ...openCode, HOUSEHOLD_OPENCODE_MODELS: 'provider/agentx-primary' });
+  assert.deepEqual(ready.personal, { runtime: 'opencode', configured: true });
+  assert.deepEqual(ready.family, { runtime: null, configured: false });
+  assert.equal(JSON.stringify(ready).includes('agentx-primary'), false);
+});
+
+test('the Agents tab keeps routing readable with no matching cards and distinguishes incomplete configuration', () => {
+  const window = {};
+  new Function('window', 'document', require('node:fs').readFileSync(require('node:path').join(__dirname, '../../../public/js/agent-ops-team.js'), 'utf8'))(window, { addEventListener() {} });
+  const { render } = window.AgentOpsTeam.create({ esc: String, empty: text => text });
+  const html = render([], { routing: teamRouting(mixed) });
+  assert.match(html, /Personal <strong>Hermes/);
+  assert.match(html, /Family <strong>AgentX/);
+  assert.match(html, /reviewer <strong>Hermes<\/strong> · profile proof/);
+  assert.match(html, /main <strong>OpenClaw/);
+  assert.doesNotMatch(html, /<button|data-persona|observed|Setup incomplete/);
+  const invalid = teamRouting({ ...mixed, AGENTX_TEAM_HERMES_JSON: 'malformed-secret', HOUSEHOLD_HERMES_TOKEN: '' });
+  const warning = render([], { routing: invalid });
+  assert.match(warning, /Personal <strong>Hermes<\/strong>\s*<span>Setup incomplete/);
+  assert.match(warning, /Configuration unavailable/);
+  assert.doesNotMatch(warning, /secret|\.test/);
+  assert.equal(render([], {}), 'No agents match this filter.');
 });
 
 test('the identity editor sends only the fields the owner changed', () => {
