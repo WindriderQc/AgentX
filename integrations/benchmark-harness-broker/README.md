@@ -97,6 +97,55 @@ Execution still requires the Core bridge and cell budget described above.
 Subscription and paid cloud targets keep their billing metadata and remain
 unavailable for native agent benchmarks.
 
+### Refresh a disabled subscription agent
+
+After changing an existing subscription agent's primary model, run the
+following command with the broker's gateway environment and absolute paths.
+It can also run after the periodic model refresh.
+
+```sh
+node sync-openclaw-subscription.js /absolute/openclaw.mjs /private/openclaw.json /private/targets.json AGENT_ID
+```
+
+The command checks that the exact agent and the model in OpenClaw's current
+catalogue agree with the configured subscription selection. It keeps the
+broker's existing profile policy and takes no credentials, fallback routes
+or tool grants from the live agent. A change creates a private profile
+named by its digest and replaces only that disabled native target. The
+previous profile, other targets and catalogue dates remain intact. A
+repeat with the same inputs leaves the files unchanged. No provider call
+or model qualification takes place.
+
+The subscription command and in-place model refresh share a short
+`.publishing` lock. A concurrent change leaves the newer catalogue in place.
+Retry against the current files. If an interrupted publication left a lock,
+confirm both writers are idle before removing that lock.
+
+### Publish an isolated subscription candidate
+
+An operator can publish a single explicit model from a separately installed
+OpenClaw runtime. Use the runtime package directory, the private OpenClaw
+configuration, the existing broker catalogue, the account-owning agent and
+the exact provider/model reference.
+
+```sh
+node materialize-openclaw-subscription.js /absolute/node_modules/openclaw /private/openclaw.json /private/targets.json AGENT_ID PROVIDER/MODEL
+```
+
+Discovery verifies the subscription route. The broker records a candidate
+with zero marginal cost under that subscription, without judge privileges.
+The profile contains the selection and its fingerprint. Credentials remain
+in the runtime. Repeating the command with the same profile preserves the
+target identity. A competing target or a changed profile under the same ID
+blocks publication.
+
+Periodic gateway refresh checks the independent runtime files, adapter,
+profile and attestations against the published entry. A mismatch removes
+the candidate until explicit rediscovery. The private catalogue retains
+its reference in `reservedSubscriptionRefs` so future refreshes cannot
+silently select a metered gateway route. Publication sends no benchmark
+question and starts no campaign.
+
 Direct OpenRouter execution, its provider key and its model-specific materializer
 are retired. Historical results and their exact former provider/cost provenance
 remain unchanged. Native SDK receipts identify the selected route, retain cache

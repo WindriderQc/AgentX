@@ -67,6 +67,22 @@ describe('WorkerReceipt v1', () => {
     expect(receipt.fingerprint).not.toBe(legacy.fingerprint);
     expect(() => normalizeWorkerReceipt(receiptInput(envelope, { execution: { ...execution, noMemory: false } }), { envelope }))
       .toThrow(expect.objectContaining({ code: 'EXECUTION_EVIDENCE_INVALID' }));
+
+    const observed = { reasoningEffort: 'low', outputLimitMode: 'verified-usage', providerMaxOutputTokens: 128000 };
+    const withEvidence = fields => normalizeWorkerReceipt(
+      receiptInput(envelope, { execution: { ...execution, ...fields } }), { envelope });
+    const subscription = withEvidence(observed);
+    expect(projectWorkerReceiptPublic(subscription).execution).toEqual({ ...execution, ...observed });
+    expect(subscription.fingerprint).not.toBe(receipt.fingerprint);
+    for (const key of Object.keys(observed)) {
+      const missing = { ...observed };
+      delete missing[key];
+      expect(() => withEvidence(missing)).toThrow(expect.objectContaining({ code: 'EXECUTION_EVIDENCE_INVALID' }));
+    }
+    for (const bad of [{ reasoningEffort: 'off' }, { outputLimitMode: 'requested' },
+      { providerMaxOutputTokens: 0 }, { providerMaxOutputTokens: 2.5 }, { providerMaxOutputTokens: '128000' }]) {
+      expect(() => withEvidence({ ...observed, ...bad })).toThrow(expect.objectContaining({ code: 'EXECUTION_EVIDENCE_INVALID' }));
+    }
   });
 
   test('preserves provider-reported cost provenance and cache usage', () => {

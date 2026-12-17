@@ -5,12 +5,43 @@ const { GENERALIST_AGGREGATION_OPTIONS } = require('./generalistScoreConstants')
 const { attemptScope, entryGroupId, entryKey } = require('./leaderboardPerformance');
 const { budgetFailureExpression } = require('./leaderboardBudget');
 
+// The harness runner stores both the requested setting and the broker's
+// normalized, public receipt. Bind the observation to this exact catalog entry
+// before grouping so a different attempt cannot supply the missing proof.
+function verifiedSubscriptionReasoning() {
+    const proof = '$execution_receipt.execution';
+    return { $and: [
+        { $eq: ['$execution_target.mode', 'isolated_model'] },
+        { $eq: ['$execution_target.adapter.name', 'openclaw-subscription'] },
+        { $eq: ['$execution_target.api.name', 'openclaw-model-sdk'] },
+        { $eq: ['$execution_target.tier', 'free_cloud'] },
+        { $eq: ['$execution_target.billing', 'included'] },
+        { $eq: ['$execution_settings.sampling_profile', 'production'] },
+        { $eq: ['$execution_receipt.executionProfile', 'portable'] },
+        { $eq: ['$execution_receipt.finalState', 'succeeded'] },
+        { $eq: ['$execution_receipt.result.contractSatisfied', true] },
+        { $eq: ['$execution_receipt.identity.adapter.name', '$execution_target.adapter.name'] },
+        { $eq: [`${proof}.source`, 'openclaw'] },
+        { $eq: [{ $type: `${proof}.targetFingerprint` }, 'string'] },
+        { $eq: [`${proof}.targetFingerprint`, '$execution_target.catalogFingerprint'] },
+        { $eq: [`${proof}.reasoningEffort`, 'low'] },
+        { $eq: [`${proof}.outputLimitMode`, 'verified-usage'] },
+        { $isNumber: `${proof}.providerMaxOutputTokens` },
+        { $isNumber: '$execution_settings.num_predict' },
+        { $isNumber: '$execution_receipt.usage.outputTokens' },
+        { $gt: ['$execution_receipt.usage.outputTokens', 0] },
+        { $lte: ['$execution_receipt.usage.outputTokens', '$execution_settings.num_predict'] },
+        { $lte: ['$execution_settings.num_predict', `${proof}.providerMaxOutputTokens`] }
+    ] };
+}
+
 // Use the resolved request setting. The presence of a hidden trace is not
 // proof of which setting was requested. 'native' never sent a think option
 // even though its result record can carry the Boolean schema default.
 function classifyReasoning(settings) {
-    const modes = new Set(settings.map(({ mode, think, harness }) => {
-        if (harness || typeof think !== 'boolean') return 'unknown';
+    const modes = new Set(settings.map(({ mode, think, harness, subscription }) => {
+        if (harness) return subscription && think === true && ['on', 'explicit_thinking'].includes(mode) ? 'on' : 'unknown';
+        if (typeof think !== 'boolean') return 'unknown';
         // The direct executor also persists literal on/off as fallback modes.
         if (mode === 'final_only' || mode === 'off') return think ? 'unknown' : 'off';
         if (mode === 'explicit_thinking' || mode === 'on') return think ? 'on' : 'unknown';
@@ -40,6 +71,10 @@ async function reasoningByEntry(base, stalePrompt) {
                 mode: '$execution_settings.think_mode',
                 think: '$execution_settings.think',
                 harness: { $eq: ['$execution_target.executionKind', 'harness'] },
+                subscription: { $cond: [
+                    { $eq: ['$execution_target.executionKind', 'harness'] },
+                    verifiedSubscriptionReasoning(), false
+                ] },
                 // A charged failure is evidence of the mode used, including
                 // when all successful answers in an adaptive series were off.
                 measured: { $or: [budgetFailureExpression(), { $and: [

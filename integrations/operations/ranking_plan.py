@@ -3,6 +3,7 @@ import hashlib
 import json
 import math
 import re
+from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from urllib.error import HTTPError
 from urllib.parse import quote, urlencode
@@ -155,11 +156,65 @@ def validated_categories(get, registry, judge):
     return sorted(valid)
 
 
+def leaderboard(get, cloud):
+    query = 'generalist-leaderboard?axis=quality&series=all&reasoningMode=all'
+    return get(API + query + ('&includeCloud=true' if cloud else ''))['series']
+
+
 def rows_for(series, target):
+    # Benchmark conservatively labels harness reasoning as unknown. Never
+    # infer a local mode from that label. Subscription batches separately
+    # prove the reviewed execution contract and exact worker target.
+    modes = ('on', 'unknown') if 'subscription' in target else (target['mode'],)
     return {s['qualityCohortFingerprint']: g['headline']
             for s in series if s.get('qualityCohortFingerprint')
             for g in s['groups'] if g['model'] == target['model'] and g['host'] == target['host']
-            and g['headline']['reasoningMode'] == target['mode'] and g['headline'].get('catalogProgress')}
+            and g['headline']['reasoningMode'] in modes and g['headline'].get('catalogProgress')}
+
+
+def subscription_target(profile):
+    """Freeze a single, reviewed, subscription-only model from GET targets."""
+    pricing = profile.get('pricing') or {}
+    caps = profile.get('capabilities') or {}
+    require(profile.get('schema') == 'agentx.benchmark-target/v1'
+            and profile.get('executionKind') == 'harness' and profile.get('mode') == 'isolated_model'
+            and profile.get('available') is True and profile.get('tier') == 'free_cloud'
+            and profile.get('billing') == 'included' and pricing.get('kind') == 'free'
+            and all(pricing.get(k) == 0 for k in ('callNanodollars', 'inputNanodollarsPerMillion',
+                'outputNanodollarsPerMillion', 'cacheReadNanodollarsPerMillion', 'cacheWriteNanodollarsPerMillion'))
+            and caps.get('candidate') is True and caps.get('nativeAgent') is False
+            and (profile.get('harness') or {}).get('name') == 'openclaw'
+            and (profile.get('adapter') or {}).get('name') == 'openclaw-subscription'
+            and (profile.get('api') or {}).get('name') == 'openclaw-model-sdk'
+            and all(re.fullmatch('[a-f0-9]{64}', value or '') for value in
+                    (profile.get('fingerprint'), profile.get('catalogFingerprint'),
+                     (profile.get('profile') or {}).get('fingerprint'))), 'unapproved subscription target')
+    return dict(id=profile['id'], priority=0, mode='on', host='harness:openclaw', model=profile['model'],
+                prior={}, subscription=profile,
+                execution=dict(think=True, sampling_profile='production', repeats=1, early_stop_enabled=False,
+                               response_max_tokens=16384, per_test_timeout_ms=180000))
+
+
+def subscription_ready(get, profile):
+    catalog = get(API + 'targets')
+    matches = [t for t in catalog['targets'] if t['id'] == profile['id']]
+    return (catalog.get('enabled') is True and matches == [profile]
+            and datetime.fromisoformat(catalog['expiresAt']) > datetime.now(timezone.utc))
+
+
+def subscription_questions(catalog, runs, covered):
+    # Benchmark's completion token only authorizes local contenders. Freeze
+    # explicit IDs just as for the first batch, retaining every prior answer.
+    by_id = {p['_id']: p for p in catalog['prompts']}
+    suite, = [s for s in catalog['prompt_suites'] if s['id'] == 'ranking-v2' and s['available']]
+    core = suite['prompt_ids']
+    ids = [pid for run in runs for pid in run['prompts']]
+    seen = set(ids)
+    require(len(core) == len(set(core)) and set(core) <= by_id.keys()
+            and len(by_id) == len(catalog['prompts'])
+            and len(seen) == len(ids) == covered and seen <= by_id.keys(), 'subscription prompt drift')
+    order = core + sorted(by_id.keys() - set(core), key=lambda k: (by_id[k]['level'], k))
+    return [by_id[pid] for pid in order if pid not in seen]
 
 
 def strict_question(prompt):
@@ -219,11 +274,16 @@ def batch_size(runs):
 
 
 def propose(config, target, judge, catalog, rows, history, get):
-    """Each release can park its own target. A series always resumes by its native token."""
+    """Park a target on failed receipts. Local series use native completion tokens."""
     key = target['id']
+    subscription = target.get('subscription')
     total = len(catalog['prompts'])
     info = dict(id=key, mode=target['mode'], model=target['model'], host=target['host'],
                 priority=target['priority'], total=total, covered=0)
+    if 'subscription' in target:
+        require(target == subscription_target(subscription) and [t for t in config['targets'] if 'subscription' in t] == [target]
+                and config['judge'].get('qualificationContract'), 'subscription plan drift')
+        info['batchHost'] = 'harness'
 
     def skip(reason):
         return dict(info, status=reason)
@@ -257,9 +317,11 @@ def propose(config, target, judge, catalog, rows, history, get):
     before = existing[co] if co else 0
     info.update(covered=before, cohort=co)
     strict = not judge['qualified']
+    if subscription and (strict or judge['key'] != config['judge']['qualificationContract']):
+        return skip('subscription judge unqualified')
     budget_only = co and rows[co]['catalogProgress'].get('budgetOnly') == before
     if co and (rows[co].get('promptContentStale') or
-               not (rows[co]['catalogProgress']['canComplete'] or (strict and budget_only))):
+               not (subscription or rows[co]['catalogProgress']['canComplete'] or (strict and budget_only))):
         return skip('series not resumable')
     if not strict:
         candidate = model_family(target['model'])
@@ -275,26 +337,35 @@ def propose(config, target, judge, catalog, rows, history, get):
         if not categories.issubset(judge.get('categories', [])):
             return skip('judge category unvalidated')
     mode = target['mode']
-    execution = config['execution'][mode]
-    blocked = ready(get, target, mode == 'on', execution['force_num_ctx'])
-    if blocked:
-        return skip(blocked)
+    if subscription:
+        if (co and rows[co].get('executionTarget') != subscription
+                or any(r.get('subscriptionFingerprint') != subscription['fingerprint'] for r in runs)
+                or not subscription_ready(get, subscription)):
+            return skip('subscription target changed')
+        execution = target['execution']
+    else:
+        execution = config['execution'][mode]
+        blocked = ready(get, target, mode == 'on', execution['force_num_ctx'])
+        if blocked:
+            return skip(blocked)
     limit = min(total - before, 1 if judge['settings']['think'] or target.get('cpu') else batch_size(runs))
     selection = dict(host=target['host'], model=target['model'], cohort=co)
-    if co and (not strict or not budget_only):
+    if co and not subscription and (not strict or not budget_only):
         try:
             confirmed = preview(get, selection, limit, before, total)
         except HTTPError as e:
             if e.code != 409:
                 raise
             return skip('pending grading or stale series')
-    if co and not strict:
+    if co and not strict and not subscription:
         body = dict(completion=confirmed)
     else:
         # A strict pilot never confirms an unrestricted completion: the next
         # prompt chosen by the general ranking may require a model verdict.
         done = {pid for r in runs for pid in r['prompts']}
-        if strict:
+        if subscription:
+            choices = subscription_questions(catalog, runs, before)
+        elif strict:
             choices = [p for p in strict_questions(catalog) if p['_id'] not in done]
             if not choices:
                 return skip('awaiting qualification')
@@ -304,13 +375,24 @@ def propose(config, target, judge, catalog, rows, history, get):
             choices = [by_id[pid] for pid in suite['prompt_ids']]
         prompts = choices[:limit]
         limit = len(prompts)
-        body = dict(targets=[dict(host=target['host'], model=target['model'])],
+        body = dict(targets=[subscription or dict(host=target['host'], model=target['model'])],
                     levels=sorted({p['level'] for p in prompts}), prompt_ids=[p['_id'] for p in prompts],
                     judge_config=judge['settings'], execution_config=execution,
                     execution_mode='latency', multi_judge='off')
     require(1 <= limit <= 4, 'invalid size')
-    return dict(info, status='ready', body=body, judge=judge, count=limit, strict=strict,
-                hosts=sorted([target['host'], judge['settings']['host']]))
+    hosts = [judge['settings']['host']] if subscription else sorted([target['host'], judge['settings']['host']])
+    return dict(info, status='ready', body=body, judge=judge, count=limit, strict=strict, hosts=hosts)
+
+
+def ordered_targets(targets, history):
+    """Keep pinned local priority, alternating the remaining work by lane."""
+    last = history[-1]['target'] if history else None
+    after_subscription = any('subscription' in t and t['id'] == last for t in targets)
+    def order(t):
+        if 'subscription' in t:
+            return (2 if after_subscription else 0, 0)
+        return (-1 if t['priority'] == 0 else 1, t['priority'])
+    return sorted(targets, key=order)
 
 
 def inspect(config, get, history):
@@ -328,15 +410,18 @@ def inspect(config, get, history):
     require(prefs.get(host) == config['pins'][host] and any(
         p['model'] == config['judge']['model'] and p['contextSize'] == config['judge']['context']
         for p in prefs[host]), 'judge pin changed')
-    series = get(API + 'generalist-leaderboard?axis=quality&series=all&reasoningMode=all')['series']
+    series = leaderboard(get, any('subscription' in t for t in config['targets']))
     lines = []
-    for t in sorted(config['targets'], key=lambda target: target['priority']):
-        if not prefs.get(t['host']) or prefs[t['host']] != config['pins'][t['host']]:
+    for t in ordered_targets(config['targets'], history):
+        if 'subscription' not in t and (not prefs.get(t['host']) or prefs[t['host']] != config['pins'][t['host']]):
             lines.append(dict(id=t['id'], status='pin changed'))
             continue
         try:
             lines.append(propose(config, t, judge, catalog, rows_for(series, t), history, get))
         except HTTPError as exc:
+            if 'subscription' in t and exc.code in (502, 503, 504):
+                lines.append(dict(id=t['id'], status='subscription unavailable'))
+                continue
             if exc.code not in (404, 409, 422):
                 raise
             lines.append(dict(id=t['id'], status='profile or ranking unavailable'))
