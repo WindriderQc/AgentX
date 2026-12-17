@@ -25,6 +25,29 @@ Core Pipeline is the task queue. One local worker takes one task, writes the
 change and opens a draft pull request. Reviewing that pull request, with its
 normal CI, is the gate. Nothing here merges or deploys.
 
+## Compare native repair requests offline
+
+Run the [OpenCode fixture](../../docs/OPENCODE_MIGRATION.md#qualify-the-exact-opencode-runtime)
+and the following commands from the repository root in disposable Linux
+environments with only loopback networking and the reviewed binaries available.
+Hermes checks the network interfaces before launching. It uses a temporary
+home, an empty profile and a scripted local provider.
+
+```bash
+python3 -B integrations/coding/hermes_repair_smoke.py --binary /reviewed/bin/hermes
+python3 -B integrations/coding/hermes_repair_smoke.py --binary /reviewed/bin/hermes --toolsets file,terminal
+```
+
+Compare successful runs with `liveModelCalls` equal to zero. The fixtures
+share a calculator bug, a prompt, a prescribed read, edit and test sequence,
+and an independent test. Sum `wireBody` over `requestBytes.repair` for the
+HTTP request body total. Report discovery, continuation and attachment calls
+separately. The `tools` and `messages` fields count compact UTF-8 JSON bytes.
+`systemMessages` is a subset of `messages`. Component sizes can differ from
+the on-wire encoding. The fixtures measure request composition and tool
+execution. They cannot establish model quality, cache savings, production
+latency or readiness for Pipeline dispatch.
+
 ## Autonomous corrections
 
 Pipeline also provides the explicitly authorized, disabled-by-default
