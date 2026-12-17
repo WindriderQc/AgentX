@@ -18,7 +18,6 @@ import { renderScoringSystem }     from './scoring-system.js';
 import { groupsFromResponse }      from './view-model.js';
 import { comparisonSeries, REASONING_LABELS } from './comparison-series.js';
 import { wireCatalogCompletion } from './catalog-completion.js';
-import { loadGradeReplays }        from './grade-replays.js';
 import { renderTestedModels }      from './tested-models.js';
 import { esc }                     from './verdict.js';
 import { initSectionCollapse }    from '../components/section-collapse.js';
@@ -172,8 +171,7 @@ function restoreShell(main, hosts = [], { series, selectedSeries, models, select
             </div>
         </div>
         ${selectedSeries && seriesView ? '<button class="lb-button lb-all-link" type="button" data-lb-all>← All series</button>' : ''}
-        ${comparing ? `<div id="grade-replays" hidden></div>
-        <div class="lb-note">
+        ${comparing ? `<div class="lb-note">
             <span class="lb-note-text">${provisional ? '<span class="lb-provisional" title="Open a row for calibration and judge details">Provisional</span>' : ''}
             <span data-lb-explanation>Scores / 10 · Test conditions may differ</span></span>
             <div class="lb-scope" data-lb-scope hidden>
@@ -471,14 +469,6 @@ export async function renderLeaderboardPage(main, { dashboardRes, generalistRes,
     const boardGroups = visibleSeries
         ? visibleSeries.flatMap(item => item.groups)
         : groupsFromResponse(board, options);
-    // The replay endpoint compares all levels and can pair direct with reasoning answers.
-    // Give it its own mount so a late reply cannot fill a newer, differently filtered board.
-    if (!seriesView && main.dataset.leaderboardSource !== 'fixture') {
-        void loadGradeReplays(main.querySelector('#grade-replays'), {
-            ...options, includeCloud: _includeCloud && board.includeCloud !== false,
-            level: _challengeScope, mode: _reasoningMode
-        });
-    }
     // Charts compare entries only within one selected protocol.
     const showSeriesCharts = !series || visibleSeries.length === 1;
     const testedModels = main.querySelector('#tested-models');

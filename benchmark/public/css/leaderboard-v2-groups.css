@@ -336,33 +336,3 @@
 .cb-duel li div:last-child { text-align: end; color: var(--r-text); }
 .cb-duel li small { color: var(--lb-faint, var(--r-text-dim)); }
 .cb-duel-next { margin-block: .25rem; color: var(--r-text); }
-
-/* Paired quality on saved answers, with a separate disclosure per series. */
-.lb-regrades { color: var(--lb-mid); font-size: .84rem; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.lb-regrades > summary small { font-size: .78rem; color: var(--lb-mid); }
-.lb-regrades p { margin: 0 0 .65rem; }
-.lb-regrades summary::after { content: '＋'; justify-self: end; color: var(--lb-off); }
-.lb-regrades[open] > summary::after, .lb-regrade[open] > summary::after { content: '−'; }
-.lb-regrades > summary { display: grid; grid-template-columns: 1fr auto auto; }
-.lb-regrade { border-top: 1px solid var(--lb-line); }
-.lb-regrade > summary {
-  display: grid; grid-template-columns: minmax(0,1fr) 7rem 6rem 5rem 1rem; gap: .8rem;
-  align-items: center; padding: .8rem .3rem; color: var(--lb-ink); cursor: pointer; list-style: none;
-}
-.lb-regrade > summary::-webkit-details-marker { display: none; }
-.lb-regrade > summary:focus-visible { outline: 2px solid var(--lb-off); }
-.lb-regrade small { display: block; color: var(--lb-faint); font-size: .76rem; }
-.lb-regrade-questions { max-height: 22rem; overflow: auto; }
-.lb-regrade .cb-history-table { font-size: .84rem; }
-.lb-regrade .cb-history-table th { font-size: .72rem; color: var(--lb-faint); }
-.lb-regrade caption { color: var(--lb-mid); padding-bottom: .5rem; text-align: left; }
-.lb-regrade a { color: var(--lb-off); text-underline-offset: .2em; }
-@media (max-width: 660px) {
-  .lb-regrades > summary { grid-template-columns: 1fr auto; }
-  .lb-regrades > summary small { grid-column: 1; }
-  .lb-regrades > summary::after { grid-column: 2; grid-row: 1/3; }
-  .lb-regrade > summary { grid-template-columns: repeat(3,1fr); gap: .5rem; }
-  .lb-regrade > summary span:first-child { grid-column: span 2; }
-  .lb-regrade > summary::after { grid-column: 3; grid-row: 1; }
-  .lb-regrade .cb-history-table td::before { font-size: .68rem; color: var(--lb-faint); }
-}

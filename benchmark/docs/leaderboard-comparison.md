@@ -2,6 +2,22 @@
 
 The Models table selects the widest eligible series per model, host and reasoning mode, breaking coverage ties by recency. Sorting by score orders observations. Search does not redefine the comparison group. A row can therefore have a peer outside a search result. Open the series for protocol details. The series view retains its own ranking rules.
 
+## Current grades
+
+The default leaderboard uses the running scorer version. An answer from
+an earlier version contributes once it has an accepted grade under the
+current scorer. A released regrade replaces the score of that generation
+across the board, including coverage, levels, category averages, timing
+and paired evidence. Only the latest valid grade per answer is eligible.
+Rejected grades, changed sources and expired qualifications do not restore
+scores from a previous version.
+
+Regraded series preserve the original generation boundaries and identify
+the new grading contract. Their coverage grows as grades arrive. These
+series cannot start generation batches. The batch explorer retains the
+original evidence. The scheduler requests `evidence=generations` to
+reconcile its original per-cohort execution receipts with stored batches.
+
 ## Matched campaign
 
 1. Record the decision and primary metric before running. Fix model digests, runtime, quantization, sampling settings, seed list, judge identity and qualification, scorer version, weights, catalog revision and ordered prompt fingerprints. Keep the same output and context limits for both candidates. Record hardware and offload. Across hosts, timing measures a deployed configuration.
