@@ -284,6 +284,43 @@ test('literal request modes are resolved only when consistent, and schema defaul
   expect(models('unknown')).toEqual(['contradiction', 'contradiction-2', 'default', 'harness']);
 });
 
+test('an isolated subscription needs a matching observed effort on every measured answer', async () => {
+  const adapter = { name: 'openclaw-subscription', version: '1' };
+  const target = { executionKind: 'harness', mode: 'isolated_model', tier: 'free_cloud', billing: 'included',
+    adapter, api: { name: 'openclaw-model-sdk' }, available: true, catalogFingerprint: '1'.repeat(64), fingerprint: '2'.repeat(64) };
+  const execution = { source: 'openclaw', mode: 'model', modelCalls: 1, toolsExecuted: 0,
+    targetFingerprint: target.catalogFingerprint, reasoningEffort: 'low', outputLimitMode: 'verified-usage',
+    providerMaxOutputTokens: 128000 };
+  const receipt = { schema: 'agentx.worker-receipt/v1', identity: { adapter }, executionProfile: 'portable',
+    result: { contractSatisfied: true }, finalState: 'succeeded', usage: { outputTokens: 200 },
+    fingerprint: '3'.repeat(64), execution };
+  const settings = { sampling_profile: 'production', think: true, think_mode: 'on', num_predict: 16384 };
+  const make = (model, overrides = {}) => row({ model, host: 'harness:openclaw',
+    execution_settings: settings, execution_target: target, execution_receipt: receipt, ...overrides });
+  const unverified = { execution_receipt: { ...receipt, execution: { source: 'openclaw' } } };
+  await BenchmarkResult.collection.insertMany([
+    make('observed'), make('older-broker', unverified),
+    make('other-adapter', { execution_target: { ...target, adapter: { name: 'openclaw-model' } } }),
+    make('paid', { execution_target: { ...target, tier: 'paid_cloud', billing: 'paid' } }),
+    make('drift', { execution_target: { ...target, catalogFingerprint: '4'.repeat(64) } }),
+    make('conflict', { execution_settings: { ...settings, think: false, think_mode: 'off' } }),
+    make('over-budget', { execution_receipt: { ...receipt, usage: { outputTokens: 16385 } } }),
+    make('lower-cap', { execution_receipt: { ...receipt, execution: { ...execution, providerMaxOutputTokens: 4096 } } }),
+    make('mixed-evidence'), make('mixed-evidence', unverified)
+  ]);
+  const options = { series: 'all', axis: 'quality', includeCloud: true };
+  const { series } = await service.getGeneralistLeaderboard(options);
+  const models = mode => series.find(s => s.reasoningMode === mode)?.groups.map(g => g.model).sort();
+  expect(models('on')).toEqual(['observed']);
+  expect(models('unknown')).toEqual([
+    'conflict', 'drift', 'lower-cap', 'mixed-evidence', 'older-broker', 'other-adapter', 'over-budget', 'paid'
+  ]);
+  const verified = await service.getGeneralistLeaderboard({ ...options, reasoningMode: 'on' });
+  expect(verified.series[0].groups[0].headline).toMatchObject({
+    model: 'observed', reasoningMode: 'on', harnessEvidence: { rankable: true }
+  });
+});
+
 test('retired prompt answers retain their own mode without changing the current ranking', async () => {
   const settings = think => ({ think_mode: 'best_qualified', think });
   await BenchmarkResult.collection.insertMany([
