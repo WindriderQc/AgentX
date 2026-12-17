@@ -11,11 +11,12 @@ async function interceptedAnswer(interceptTranscript, req, response, buffer) {
   return interceptTranscript(req, result);
 }
 
-function registerTranscriptionProxy(router, { express, normalizeMultipart, upstream, fetchWithTimeout, timeoutMs, fail, interceptTranscript = null }) {
+function registerTranscriptionProxy(router, { express, normalizeMultipart, upstream, fetchWithTimeout, timeoutMs, fail, interceptTranscript = null, observeUpload }) {
   router.post('/transcribe', express.raw({ type: () => true, limit: '32mb' }), async (req, res) => {
     if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
       return fail(res, 400, 'audio payload is required', 'VOIX_INVALID_REQUEST');
     }
+    try { observeUpload?.(req); } catch { /* Diagnostics cannot block recognition. */ }
     const abort = new AbortController();
     const close = () => { if (!res.writableFinished) abort.abort(); };
     res.once?.('close', close);

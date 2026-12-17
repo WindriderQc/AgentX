@@ -343,7 +343,7 @@
         this.cancelWakeAck();
         this.captureFollowup = this.wake.active();
         if (this.current(epoch)) this.show('hearing');
-      }, { progressive: typeof this.io.transcribeEarly === 'function',
+      }, { progressive: typeof this.io.transcribeEarly === 'function', standby: !!this.selection?.wakeWord && !this.captureFollowup,
         onEarly: (blob, info) => this.recognizeEarly(blob, epoch, info), onEarlyCancel: id => this.dropEarly(id) });
     }
     cancelWakeAck() {
@@ -1129,14 +1129,14 @@
           try { await play(await wav(last.samples, context.sampleRate).arrayBuffer(), abort.signal, true); await settle(abort.signal); }
           finally { playSignal.removeEventListener('abort', cancel); if (replayAbort === abort) replayAbort = null; }
         },
-        listen(onUtterance, onSpeech, { interruptible = false, replyStarted = null, progressive = false, onEarly = null, onEarlyCancel = null, onProbe = null } = {}) {
+        listen(onUtterance, onSpeech, { interruptible = false, replyStarted = null, progressive = false, standby = false, onEarly = null, onEarlyCancel = null, onProbe = null } = {}) {
           if (closed) return;
           history.breakCapture();
           endpoint.reset(); echo.reset(); endpoint.minimumVoiceMs = capture.minimumVoiceMs;
           endpoint.endSilenceMs = interruptible ? capture.interruptionSilenceMs : capture.endSilenceMs;
           const earlyPauseMs = progressive ? 200 : EARLY_RECOGNITION_SILENCE_MS;
           endpoint.earlySilenceMs = !interruptible && onEarly && earlyPauseMs < capture.endSilenceMs ? earlyPauseMs : 0;
-          endpoint.progressive = !interruptible && progressive;
+          endpoint.progressive = !interruptible && progressive; endpoint.standby = standby;
           endpoint.probeMs = interruptible && onProbe ? INTERRUPTION_PROBE_MS : 0;
           const expected = ++captureEpoch;
           let speechOnsetAt;
