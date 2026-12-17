@@ -13,6 +13,7 @@ const { executionReviewReason } = require('./executionReview');
 const { buildJudgeQualificationContract, qualificationContractFingerprint } = require('./judgeQualificationContract');
 const { replayableGrade, validReplayCheck } = require('./gradeReplayEligibility');
 const { REASONING_PURPOSE, validateReasoningSource, validReasoningScore } = require('./numericReasoningReplay');
+const { needsProof, isNumeric } = require('./numericAssessment');
 const { getCategoryDimensionWeights } = require('../scoring/routeScoring');
 const decomposedJudge = require('../decomposedJudge');
 const { scoreResponse } = require('../qualityScorer');
@@ -170,13 +171,16 @@ async function replayGrade(input) {
     throwIfJudgeCancelled(judgeConfig);
     // The original number already passed. Run the same math dimensions as
     // ordinary judging without returning early on a deterministic match.
-    const scores = reasoning
+    const repairProof = row.scorer_version === SCORER_VERSION && row.attention_check?.passed === false
+        && row.scoring_method === 'decomposed' && row.correctness_source === 'deterministic'
+        && row.deterministic_pass === true && isNumeric(row) && needsProof(row);
+    const scores = reasoning || repairProof
         ? await decomposedJudge.score(row.response, { ...saved, _dimensionWeights: getCategoryDimensionWeights(saved) }, judgeConfig)
         : await scoreResponse({ response: row.response, prompt: saved, judgeConfig });
     throwIfJudgeCancelled(judgeConfig);
     const grade = checkedGrade(scores, saved, judgeConfig, contract);
-    if (reasoning) requireScore(validReasoningScore(grade), 'incomplete mathematical reasoning evidence');
-    else requireScore(validReplayCheck(row, grade), 'attention repair requires a passing verdict from the original judge',
+    if (reasoning || repairProof) requireScore(validReasoningScore(grade), 'incomplete mathematical reasoning evidence');
+    if (!reasoning) requireScore(validReplayCheck(row, grade), 'attention repair requires a passing verdict from the original judge',
         grade.attention_check?.passed == null ? 'attention_missing' : 'invalid_score');
     return grade;
 }

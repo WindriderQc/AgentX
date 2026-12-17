@@ -233,6 +233,17 @@ test('requires the requested working and a verified number, and cannot enter the
     expect(fetch).not.toHaveBeenCalled();
 });
 
+test('a failed native proof probe requires a new probe even when the numeric answer matches', async () => {
+    const input = await numericSource('local');
+    delete input.purpose;
+    Object.assign(input.row, { scoring_method: 'decomposed', correctness_source: 'deterministic',
+        attention_check: { passed: false } });
+    const before = JSON.stringify(input);
+    await expect(replayGrade(input)).resolves.toMatchObject({ scoring_method: 'decomposed', attention_check: { passed: true },
+        quality_breakdown: { method: 10, rigor: 10, clarity: 10 } });
+    expect(JSON.stringify(input)).toBe(before);
+});
+
 test('failed attention on a reasoning supplement never publishes a grade', async () => {
     fetch.mockImplementation(async () => responseData('YES'));
     await expect(replayGrade(await numericSource())).rejects.toMatchObject({
