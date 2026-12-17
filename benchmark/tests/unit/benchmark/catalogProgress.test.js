@@ -243,3 +243,14 @@ test('series show uncertainty on paired questions without mixing modes, partial 
     expect(find('shifted').pairedComparison).toBeUndefined();
     expect(series.find(s => s.reasoningMode === 'on').groups[0].headline.pairedComparison).toBeUndefined();
 });
+
+test('a failed attention check needs a regrade, not another generation', async () => {
+    const failed = answer(164, { attention_check: { passed: false } });
+    await BenchmarkResult.collection.insertMany([...Array.from({ length: 163 }, (_, i) => answer(i)), failed]);
+    const read = async options => (await service.getGeneralistLeaderboard({ series: 'all', ...options }))
+        .series[0].groups[0].headline.catalogProgress;
+    expect(await read()).toMatchObject({ graded: 163, covered: 163, canComplete: true });
+    await BenchmarkResult.collection.insertOne(answer(163));
+    expect(await read()).toMatchObject({ graded: 164, covered: 164, canComplete: false });
+    expect(await read({ evidence: 'generations' })).toMatchObject({ graded: 165, covered: 165, canComplete: false });
+});

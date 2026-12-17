@@ -8,6 +8,7 @@ const Prompt = require('../../../models/BenchmarkPrompt');
 const { buildPromptFingerprint } = require('../../../../shared/benchmarkTargetContract');
 const { promptManifest } = require('./batchResumeEvidence');
 const { qualificationContractFingerprint } = require('./judgeQualificationContract');
+const { acceptedReplayGrade } = require('./gradeReplayEligibility');
 const { qualifiedReplayJobs } = require('./currentReplays');
 const { assessJudgeModels, modelFamily } = require('./judgeIndependence');
 const { SCORER_VERSION } = require('../scoring/scorerVersion');
@@ -54,10 +55,10 @@ function compare({ replays, anchors, originals, batches, prompts, qualification,
         for (const grade of replay.grades) {
             const s = replay.sources.find(t => t.resultId === grade.resultId);
             const r = results.get(grade.resultId);
-            if (grade.rejected || !s || !current(r) || s.promptId !== r.prompt_id || s.promptFingerprint !== r.prompt_fingerprint
+            if (!acceptedReplayGrade(replay, s, grade, r) || !current(r)
+                || s.promptId !== r.prompt_id || s.promptFingerprint !== r.prompt_fingerprint
                 || r.model !== s.model || r.host !== s.host || r.quality_cohort_fingerprint !== s.cohort
-                || r.execution_settings?.think !== s.think || r.quality_score !== grade.originalScore
-                || !Number.isFinite(grade.score?.quality_score)
+                || r.execution_settings?.think !== s.think
                 || createHash('sha256').update(r.response || '').digest('hex') !== s.responseSha256) continue;
             const { model, host, cohort, think } = s;
             const key = JSON.stringify([model, host, cohort, think]);
@@ -79,7 +80,10 @@ function compare({ replays, anchors, originals, batches, prompts, qualification,
 async function comparison() {
     const empty = { anchor: null, scorerVersion: SCORER_VERSION, judgeModel: null, rows: [] };
     const jobs = await Replay.find({ state: { $in: ['completed', 'partial'] }, scorerVersion: SCORER_VERSION, runtimeReleased: true },
-        'sources scorerVersion state runtimeReleased judgeHost judgeModel qualificationId qualificationContract qualificationFingerprint grades.resultId grades.rejected grades.originalScore grades.score.quality_score')
+        'sources scorerVersion state runtimeReleased judgeHost judgeModel qualificationId qualificationContract qualificationFingerprint '
+        + 'grades.resultId grades.promptId grades.responseSha256 grades.rejected grades.originalScore grades.originalScorer '
+        + 'grades.score.quality_score grades.score.scorer_version grades.score.scoring_method grades.score.judge_model '
+        + 'grades.score.judge_host grades.score.judge_qualification_contract grades.score.judge_reliable grades.score.attention_check.passed')
         .sort({ finishedAt: -1, _id: -1 }).lean();
     if (!jobs.length) return empty;
     const qualified = await qualifiedReplayJobs(jobs);
@@ -96,7 +100,8 @@ async function comparison() {
             'execution_target.billing': 'included', scorer_version: SCORER_VERSION, judge_model: qualification.judge_model },
         fields + ' scorer_version judge_qualification_contract execution_receipt.finalState execution_receipt.violations execution_target.mode attention_check.passed')
             .sort({ timestamp: -1, _id: -1 }).lean(),
-        Result.find({ _id: { $in: replays.flatMap(r => r.sources.map(s => s.resultId)) } }, fields + ' response').lean()
+        Result.find({ _id: { $in: replays.flatMap(r => r.sources.map(s => s.resultId)) } }, fields
+            + ' response scorer_version scoring_method judge_model judge_host judge_qualification_contract attention_check.passed').lean()
     ]);
     const all = [...anchors, ...originals];
     const [batches, prompts] = await Promise.all([

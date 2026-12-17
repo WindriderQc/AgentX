@@ -204,7 +204,62 @@ test('rejects execution-only fallback when the judge fails after the code ran', 
         exit_code: 0, timed_out: false, duration_ms: 5, stdout: 'RESULT {"id":"sum","passed":true}\n', stderr: ''
     })) };
     fetch.mockImplementation(async () => responseData('undecidable'));
-    await expect(replayGrade(input)).rejects.toMatchObject({ code: 'GRADE_REPLAY_SCORE' });
+    await expect(replayGrade(input)).rejects.toMatchObject({ code: 'GRADE_REPLAY_SCORE', rejectionReason: 'invalid_score' });
     expect(input.judgeConfig.codeRunner.runJob).toHaveBeenCalledTimes(1);
     expect(fetch).toHaveBeenCalled();
 });
+
+async function failedProbe() {
+    const { buildJudgeQualificationContract, qualificationContractFingerprint } = require('../../../src/services/benchmark/judgeQualificationContract');
+    const input = await setup({ deterministic_scoring: undefined, evaluation_authority: 'judge',
+        expected_answer: 'Calculate the sum', output_contract: undefined }, 'The addition gives nineteen.');
+    const { batch, row, source, judgeConfig } = input;
+    batch.judge_config = judgeConfig;
+    const cohort = await cohortFingerprintForBatch(batch, judgeConfig);
+    source.cohort = batch.quality_cohort_fingerprint = cohort;
+    const contract = buildJudgeQualificationContract(judgeConfig);
+    input.qualificationFingerprint = qualificationContractFingerprint(contract);
+    Object.assign(row, { scorer_version: SCORER_VERSION, quality_cohort_fingerprint: cohort, scoring_method: 'decomposed',
+        judge_host: judgeConfig.host, judge_model: judgeConfig.model, judge_qualification_contract: contract,
+        attention_check: { passed: false }, quality_score: 10 });
+    return input;
+}
+
+test('only an explicit failed probe permits same-scorer repair from the original judge', async () => {
+    const input = await failedProbe();
+    const before = JSON.stringify(input);
+    expect(validateSource(input).prompt).toBe(input.row.prompt);
+    expect(() => validateSource({ ...input, qualificationFingerprint: 'a'.repeat(64) })).toThrow('not repairable');
+    const score = await replayGrade(input);
+    expect(score).toMatchObject({ scoring_method: 'decomposed', attention_check: { passed: true },
+        scorer_version: SCORER_VERSION, judge_qualification_contract: input.row.judge_qualification_contract });
+    expect(fetch).toHaveBeenCalled();
+    expect(JSON.stringify(input)).toBe(before);
+});
+
+test.each([
+    ['passing probe', i => { i.row.attention_check.passed = true; }],
+    ['needs review without probe', i => { i.row.attention_check = null; }],
+    ['unknown probe', i => { i.row.attention_check.passed = null; }],
+    ['different judge', i => { i.row.judge_model = 'different'; }],
+    ['different judge host', i => { i.row.judge_host = 'http://other'; }],
+    ['different settings', i => { i.judgeConfig.seed++; }],
+    ['missing qualification contract', i => { i.row.judge_qualification_contract = null; }],
+    ['human correction', i => { i.row.human_score = 0; }]
+])('a same-scorer retry cannot select for a better verdict (%s)', async (_reason, change) => {
+    const input = await failedProbe();
+    change(input);
+    await expect(replayGrade(input)).rejects.toMatchObject({ code: 'GRADE_REPLAY_SOURCE' });
+    expect(fetch).not.toHaveBeenCalled();
+});
+
+test.each([['YES', 'attention_failed'], ['undecidable', 'attention_missing']])(
+    'a second unusable probe (%s) has a bounded rejection reason', async (answer, rejectionReason) => {
+        const input = await failedProbe();
+        fetch.mockImplementation(async (_url, options) => {
+            const { prompt } = JSON.parse(options.body);
+            if (prompt.includes('completely empty, with no characters at all')) return responseData(answer);
+            return responseData(prompt.includes('Answer ONLY one of') ? '0' : 'YES');
+        });
+        await expect(replayGrade(input)).rejects.toMatchObject({ code: 'GRADE_REPLAY_SCORE', rejectionReason });
+    });

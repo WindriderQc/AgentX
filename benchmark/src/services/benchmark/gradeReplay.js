@@ -10,7 +10,8 @@ const { promptManifest } = require('./batchResumeEvidence');
 const { snapshotMatchesPrompt, cohortFingerprintForBatch } = require('./qualityCohort');
 const { buildPromptData } = require('./judgeExecutor');
 const { executionReviewReason } = require('./executionReview');
-const { buildJudgeQualificationContract } = require('./judgeQualificationContract');
+const { buildJudgeQualificationContract, qualificationContractFingerprint } = require('./judgeQualificationContract');
+const { replayableGrade, validReplayCheck } = require('./gradeReplayEligibility');
 const { scoreResponse } = require('../qualityScorer');
 const { SCORER_VERSION } = require('../scoring/scorerVersion');
 const { normalizeScoringCategory } = require('../scoring/scoringConfigs');
@@ -26,9 +27,9 @@ function requireSource(ok, reason) {
         { statusCode: 409, code: 'GRADE_REPLAY_SOURCE' });
 }
 
-function requireScore(ok, reason) {
+function requireScore(ok, reason, rejectionReason = 'invalid_score') {
     if (!ok) throw Object.assign(new Error(`Cannot accept replay grade: ${reason}`),
-        { statusCode: 422, code: 'GRADE_REPLAY_SCORE' });
+        { statusCode: 422, code: 'GRADE_REPLAY_SCORE', rejectionReason });
 }
 
 function validateExecution(row, batch, source) {
@@ -69,12 +70,13 @@ function validateExecution(row, batch, source) {
         && row.human_reviewed_at == null && !row.human_reviewer && !row.human_notes, 'human review');
 }
 
-function validateSource({ row, prompt, batch, source, scorerVersion }) {
+function validateSource({ row, prompt, batch, source, scorerVersion, qualificationFingerprint }) {
     requireSource(scorerVersion === SCORER_VERSION && row && prompt && batch && source, 'missing input or scorer drift');
     for (const key of ['resultId', 'batchId', 'promptId', 'promptFingerprint', 'cohort', 'model', 'host', 'responseSha256']) {
         requireSource(typeof source[key] === 'string' && source[key].length > 0, `missing ${key}`);
     }
     validateExecution(row, batch, source);
+    requireSource(replayableGrade(row, qualificationFingerprint), 'current grade is not repairable by this judge');
     const { promptId, promptFingerprint } = source;
     // Batch creation uses hydrated prompts. Restore the same schema defaults
     // when the caller supplied a lean catalog record.
@@ -102,6 +104,11 @@ function validateSource({ row, prompt, batch, source, scorerVersion }) {
 function checkedGrade(scores, saved, judgeConfig, contract) {
     const method = scores?.scoring_method;
     const judged = JUDGED.has(method);
+    if (method === 'decomposed' || scores?.attention_check != null) {
+        const passed = scores.attention_check?.passed;
+        requireScore(passed === true, 'attention check failed or missing',
+            passed === false ? 'attention_failed' : 'attention_missing');
+    }
     requireScore((judged || AUTOMATIC.has(method)) && Number.isFinite(scores.quality_score)
         && scores.quality_score >= 0 && scores.quality_score <= 10 && !scores.error
         && scores.judge_reliable !== false && !scores.judge_errors && !scores.failed_dimensions?.length
@@ -109,9 +116,6 @@ function checkedGrade(scores, saved, judgeConfig, contract) {
     if (judged) {
         requireScore(scores.judge_model === judgeConfig.model && scores.judge_host === judgeConfig.host
             && (method === 'llm_judge' || scores.judge_reliable === true), 'unverified judge');
-    }
-    if (method === 'decomposed' || scores.attention_check != null) {
-        requireScore(scores.attention_check?.passed === true, 'attention check failed or missing');
     }
     if (executionApplies(saved)) {
         requireScore(method === 'decomposed' && scores.correctness_source === 'executable'
@@ -140,15 +144,21 @@ function checkedGrade(scores, saved, judgeConfig, contract) {
 
 async function replayGrade(input) {
     const { row, batch, judgeConfig, source } = input;
-    const saved = validateSource(input);
+    const contract = buildJudgeQualificationContract(judgeConfig);
+    const qualificationFingerprint = qualificationContractFingerprint(contract);
+    requireSource(input.qualificationFingerprint === undefined || input.qualificationFingerprint === qualificationFingerprint,
+        'selected judge contract changed');
+    const saved = validateSource({ ...input, qualificationFingerprint });
     const original = await cohortFingerprintForBatch(batch, batch.judge_config, { scorerVersion: row.scorer_version });
     requireSource(original === source.cohort, 'generation or original judge contract changed');
-    const contract = buildJudgeQualificationContract(judgeConfig);
     requireScore(contract && !judgeConfig.multi_judge?.enabled, 'frozen single judge required');
     throwIfJudgeCancelled(judgeConfig);
     const scores = await scoreResponse({ response: row.response, prompt: saved, judgeConfig });
     throwIfJudgeCancelled(judgeConfig);
-    return checkedGrade(scores, saved, judgeConfig, contract);
+    const grade = checkedGrade(scores, saved, judgeConfig, contract);
+    requireScore(validReplayCheck(row, grade), 'attention repair requires a passing verdict from the original judge',
+        grade.attention_check?.passed == null ? 'attention_missing' : 'invalid_score');
+    return grade;
 }
 
 module.exports = { validateSource, replayGrade };

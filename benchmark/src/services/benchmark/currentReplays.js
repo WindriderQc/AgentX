@@ -7,6 +7,7 @@ const Batch = require('../../../models/BenchmarkBatch');
 const Prompt = require('../../../models/BenchmarkPrompt');
 const { SCORER_VERSION } = require('../scoring/scorerVersion');
 const { calculateCompositeScore } = require('../scoring/compositeScorer');
+const { acceptedReplayGrade } = require('./gradeReplayEligibility');
 const { qualifiedReplayRecords } = require('./judgeQualification');
 const { qualificationContractFingerprint } = require('./judgeQualificationContract');
 const { assessJudgeModels, modelFamily } = require('./judgeIndependence');
@@ -24,7 +25,9 @@ function gradeFields(row, source, job, score) {
         time_to_first_token_ms: row.time_to_first_token_ms, performance_baseline: row.performance_baseline,
         quality_score: score.quality_score }, row.prompt_category);
     return {
-        quality_cohort_fingerprint: regradedCohort(source, job),
+        // A repaired attention failure belongs to its native series.
+        quality_cohort_fingerprint: row.scorer_version === SCORER_VERSION ? source.cohort : regradedCohort(source, job),
+        attention_check: score.attention_check ?? null,
         scorer_version: SCORER_VERSION, numeric_scorer_version: null,
         quality_score: score.quality_score, composite_score: composite.composite_score,
         deterministic_score: score.deterministic_score ?? null, subjective_score: score.subjective_score ?? null,
@@ -34,20 +37,6 @@ function gradeFields(row, source, job, score) {
         judge_confidence: score.judge_confidence ?? null,
         judge_target: null, judge_scores: [], judge_consensus: null, judge_escalated: false, judge_tiebreaker_used: false
     };
-}
-
-function accepted(job, source, grade, row) {
-    const score = grade.score;
-    if (!source || !row || grade.rejected || score?.scorer_version !== SCORER_VERSION
-        || grade.originalScorer !== row.scorer_version || grade.originalScore !== row.quality_score
-        || grade.promptId !== source.promptId || grade.responseSha256 !== source.responseSha256
-        || !Number.isFinite(score.quality_score) || score.quality_score < 0 || score.quality_score > 10
-        || score.attention_check?.passed === false || score.judge_reliable === false) return false;
-    if (['quick', 'deterministic'].includes(score.scoring_method)) return true;
-    return ['decomposed', 'reference', 'llm_judge'].includes(score.scoring_method)
-        && (score.scoring_method !== 'decomposed' || score.attention_check?.passed === true)
-        && score.judge_model === job.judgeModel && score.judge_host === job.judgeHost
-        && qualificationContractFingerprint(score.judge_qualification_contract) === job.qualificationFingerprint;
 }
 
 // Validate each job independently even if several jobs cite the same
@@ -91,10 +80,11 @@ async function currentReplays() {
             if (replacements.has(id)) continue;
             const row = results.get(id);
             const source = job.sources.find(s => s.resultId === id);
-            if (!accepted(job, source, grade, row)) continue;
+            if (!acceptedReplayGrade(job, source, grade, row)) continue;
             try {
                 validateSource({ row, source, prompt: prompts.get(source.promptId),
-                    batch: batches.get(source.batchId), scorerVersion: SCORER_VERSION });
+                    batch: batches.get(source.batchId), scorerVersion: SCORER_VERSION,
+                    qualificationFingerprint: job.qualificationFingerprint });
             } catch (err) {
                 if (err.code === 'GRADE_REPLAY_SOURCE') continue;
                 throw err;
