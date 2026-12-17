@@ -11,9 +11,9 @@ plugin = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(plugin)
 
 
-def principal():
-    return Obj(platform="api_server", provider="custom", model="agentx-primary",
-               api_mode="chat_completions")
+probe_spec = importlib.util.spec_from_file_location("delivery_probe", Path(spec.origin).with_name("verify_runtime.py"))
+probe = importlib.util.module_from_spec(probe_spec)
+probe_spec.loader.exec_module(probe)
 
 
 class GuardTest(unittest.TestCase):
@@ -22,7 +22,7 @@ class GuardTest(unittest.TestCase):
                           _Trunc=Obj(is_stub=property(lambda self: True), end_turn=Mock()))
         self.original = self.native._continue_text
         plugin.install(self.native)
-        self.state = Obj(is_stub=True, finish_reason="length", response=Obj(_clean_eof=False), agent=principal(),
+        self.state = Obj(is_stub=True, finish_reason="length", response=Obj(_clean_eof=False), agent=probe.principal(),
                          messages=[], current_turn_user_idx=0, truncated_response_parts=[], end_turn=Mock())
         self.retry = Obj(restart_with_length_continuation=False)
         self.message = Obj(content="part")
@@ -70,35 +70,7 @@ class GuardTest(unittest.TestCase):
 
 
 @unittest.skipUnless(importlib.util.find_spec("hermes_constants"), "requires the native Hermes runtime")
-class NativeContractTest(unittest.TestCase):
-    def setUp(self):
-        from agent import turn_truncation as native
-        from agent.chat_completion_helpers import _build_partial_stream_stub
-        self.native = native
-        self.stub = _build_partial_stream_stub("assistant", "part", None, "agentx-primary", None)
-        self.addCleanup(setattr, native, "_continue_text", native._continue_text)
-
-    def decision(self, prior=None):
-        agent = principal()
-        agent._get_transport = lambda: Obj(normalize_response=lambda r: r.choices[0].message)
-        agent._build_assistant_message = lambda message, reason: dict(role="assistant", content=message.content)
-        agent._strip_think_blocks = lambda content: content
-        agent._vprint = agent._requested_output_cap_from_api_kwargs = Mock(return_value=None)
-        agent._cleanup_task_resources = Mock()
-        agent._persist_session = Mock()
-        agent.log_prefix = ""
-        self.retry = Obj(restart_with_length_continuation=False)
-        self.messages = [dict(role="user", content="test")]
-        if prior:
-            self.messages.extend([{"role": "assistant", "content": prior, "_length_continuation_fragment": True},
-                                  {"role": "user", "content": "continue", "_length_continuation_nudge": True}])
-        return self.native.recover_from_truncation(
-            agent, self.stub, "length", self.retry, messages=self.messages, conversation_history=[],
-            api_kwargs={}, api_call_count=1, effective_task_id="test", current_turn_user_idx=0,
-            length_continue_retries=int(bool(prior)), truncated_response_parts=[(prior, False)] if prior else [],
-            truncated_tool_call_retries=0,
-            retry_count=0, compression_attempts=0)
-
+class NativeContractTest(probe.NativeTurn, unittest.TestCase):
     def test_native_continues_without_guard_then_stops_on_network_failure_and_missing_terminal(self):
         self.assertEqual(self.decision().action, "break")
         self.assertTrue(self.retry.restart_with_length_continuation)

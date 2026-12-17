@@ -231,9 +231,24 @@ their native behavior.
 
 The Hermes request hooks lack the native response marker. This opt-in
 adapter wraps the private `agent.turn_truncation._continue_text` decision
-in the profile process. Recheck compatibility before upgrading Hermes.
-Run `python integrations/hermes/test/test_stream_delivery.py` in the Hermes
-environment against a disposable profile. Confirm the native tests ran,
-the plugin loaded and a controlled mid-stream break creates no further
-model request before the next user turn. Disable the plugin and restart
-the idle gateway to remove the wrapper.
+in the profile process. Test every candidate runtime before starting
+the gateway. Use a fresh disposable Hermes home with the candidate's
+dependencies, only this plugin enabled and a plugin link to the exact
+release being checked. The check uses synthetic responses and no model.
+
+```sh
+export HERMES_HOME="$probe_home" AGENTX_PROBE_HOME="$probe_home"
+export HERMES_DISABLE_LAZY_INSTALLS=1
+hermes --run-module unittest discover -s "$release/stream-delivery" -p verify_runtime.py
+```
+
+Require both a zero exit code and the line `agentx.stream-delivery.v1 verified`.
+The probe requires actual plugin discovery, a failed run without continuation
+after a broken stream or a missing terminal event, and normal continuation
+at a real output limit. An empty or skipped test run cannot qualify a build.
+Keep an independently runnable, tested fallback for an incompatible update.
+Verify the enabled plugin and its target again after restoring the profile.
+The full CPU suite is `python integrations/hermes/test/test_stream_delivery.py`
+in a Hermes environment. A real mid-stream break requires separate live
+qualification. To remove this policy, retire its startup check, disable
+the plugin and restart the idle gateway.
