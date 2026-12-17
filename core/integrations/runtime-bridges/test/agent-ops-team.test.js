@@ -100,11 +100,16 @@ test('defaults follow Household auto, local-only mode, family restrictions and t
   assert.equal(JSON.stringify(ready).includes('agentx-primary'), false);
 });
 
-test('the Agents tab keeps routing readable with no matching cards and distinguishes incomplete configuration', () => {
+function teamRenderer() {
   const window = {};
   new Function('window', 'document', require('node:fs').readFileSync(require('node:path').join(__dirname, '../../../public/js/agent-ops-team.js'), 'utf8'))(window, { addEventListener() {} });
-  const { render } = window.AgentOpsTeam.create({ esc: String, empty: text => text });
+  return window.AgentOpsTeam.create({ esc: String, empty: text => text }).render;
+}
+
+test('the Agents tab keeps routing readable with no matching cards and distinguishes incomplete configuration', () => {
+  const render = teamRenderer();
   const html = render([], { routing: teamRouting(mixed) });
+  assert.match(html, /engine manages tools and sessions\. The model and provider are chosen separately/);
   assert.match(html, /Personal <strong>Hermes/);
   assert.match(html, /Family <strong>AgentX/);
   assert.match(html, /reviewer <strong>Hermes<\/strong> · profile proof/);
@@ -116,6 +121,20 @@ test('the Agents tab keeps routing readable with no matching cards and distingui
   assert.match(warning, /Configuration unavailable/);
   assert.doesNotMatch(warning, /secret|\.test/);
   assert.equal(render([], {}), 'No agents match this filter.');
+});
+
+test('only a configured, dedicated Hermes staff profile with explicit read access is labelled read-only', () => {
+  const render = teamRenderer();
+  const consultation = (overrides = {}) => {
+    const route = { member: 'secretary', profile: 'secretary', runtime: 'hermes', configured: true, access: 'read', ...overrides };
+    return render([], { routing: { consultations: [route] } });
+  };
+  assert.match(consultation(), /secretary <strong>Hermes<\/strong>\s*<small>Read-only/);
+  assert.match(consultation({ member: 'comptable', profile: 'comptable' }), /comptable <strong>Hermes<\/strong>\s*<small>Read-only/);
+  for (const row of [{ configured: false }, { runtime: 'openclaw' }, { profile: 'other' }, { access: undefined },
+    { access: 'write' }, { member: 'main', profile: 'main' }]) {
+    assert.doesNotMatch(consultation(row), /Read-only/);
+  }
 });
 
 test('the identity editor sends only the fields the owner changed', () => {
