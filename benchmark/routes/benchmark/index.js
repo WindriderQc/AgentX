@@ -31,6 +31,7 @@ router.use('/', require('./diagnostics'));
 router.use('/', require('./efficiency'));
 router.use('/', require('./judgeDefaults'));
 router.use('/', require('./judgeQualification'));
+router.use('/', require('./gradeReplays'));
 router.use('/', require('./scoringProfile'));
 router.use('/', require('./templates'));
 router.use('/', require('./drift'));
