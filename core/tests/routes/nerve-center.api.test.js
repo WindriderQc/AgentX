@@ -1695,6 +1695,22 @@ describe('Nerve Center API Routes', () => {
       expect(res.body.data).toEqual({ service: 'benchmark', allowed: false, blockers });
     });
 
+    it('gives the deploy checks only the application voice witness', async () => {
+      const isVoiceQuiet = () => false;
+      app.locals.isVoiceQuiet = isVoiceQuiet;
+      try {
+        runtimeCoordinationService.listDeployBlockers.mockResolvedValueOnce({ allowed: false });
+        await http.request.get('/api/nerve-center/runtime-coordination/deploy-blockers?service=core&isVoiceQuiet=true').expect(200);
+        expect(runtimeCoordinationService.listDeployBlockers).toHaveBeenCalledWith({ service: 'core', isVoiceQuiet });
+        runtimeCoordinationService.acquireMaintenance.mockResolvedValueOnce({ acquired: false });
+        await http.request.post('/api/nerve-center/maintenance-leases').set('X-AgentX-Caller', 'operator')
+          .send({ requestId: 'deploy', scope: 'core-recreate', isVoiceQuiet: true }).expect(409);
+        expect(runtimeCoordinationService.acquireMaintenance).toHaveBeenCalledWith(expect.objectContaining({ isVoiceQuiet }));
+      } finally {
+        delete app.locals.isVoiceQuiet;
+      }
+    });
+
     it('returns the blockers of a refused maintenance lease', async () => {
       const blockers = [{ type: 'inference', summary: 'inference chat qwen3:8b' }];
       runtimeCoordinationService.acquireMaintenance.mockResolvedValueOnce({ acquired: false, reason: 'busy', blockers });

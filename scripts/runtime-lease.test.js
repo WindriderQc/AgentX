@@ -210,3 +210,50 @@ test('a Benchmark recreate follows the Core verdict and names what it would cut'
     } finally { core.server.close(); }
   }
 });
+
+function temporaryGuard(t, source) {
+  const fs = require('node:fs');
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'deploy guard '));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const guard = path.join(dir, 'guard');
+  fs.writeFileSync(guard, '#!/bin/sh\nset -eu\n' + source + '\n', { mode: 0o700 });
+  return guard;
+}
+
+test('a configured instance guard sees the lease scope and Core URL before the POST', async t => {
+  const core = await fakeCore(false);
+  t.after(() => core.server.close());
+  const guard = temporaryGuard(t, 'echo private >&2; echo private; test "$1" = runtime-deploy && test "$2" = "$EXPECTED"');
+  const result = await run(`runtime_lease_acquire '${core.url}' runtime-deploy; echo "rc=$?"; runtime_lease_release`,
+    { AGENTX_RUNTIME_DEPLOY_GUARD: guard, EXPECTED: core.url });
+  assert.match(result.stdout, /rc=0/);
+  assert.doesNotMatch(result.stdout + result.stderr, /private/);
+  assert.equal(core.seen[0].body.scope, 'runtime-deploy');
+});
+
+test('missing or failing configured guard refuses before maintenance without exposing its output', async t => {
+  const core = await fakeCore(false);
+  t.after(() => core.server.close());
+  const failing = temporaryGuard(t, 'echo private; echo private >&2; exit 1');
+  for (const guard of ['', './relative', failing + '.missing', failing]) {
+    const result = await run(`set -eu; rc=0; runtime_lease_acquire '${core.url}' core-recreate || rc=$?; echo "rc=$rc"`,
+      { AGENTX_RUNTIME_DEPLOY_GUARD: guard });
+    assert.match(result.stdout, /rc=10/);
+    assert.match(result.stderr, /Instance deployment guard/);
+    assert.doesNotMatch(result.stdout + result.stderr, /private/);
+  }
+  assert.deepEqual(core.seen, []);
+});
+
+test('a deployment guard is rechecked on drain retry and a new refusal releases the drain', async t => {
+  const core = await drainingCore({ type: 'inference', kind: 'watchdog-probe', summary: 'watchdog' });
+  t.after(() => core.server.close());
+  const guard = temporaryGuard(t, 'test "$1" = core-recreate; test ! -e "$0.called"; touch "$0.called"');
+  const result = await run(`set -eu; rc=0; runtime_lease_acquire '${core.url}' core-recreate || rc=$?; echo "rc=$rc"`,
+    { AGENTX_RUNTIME_DEPLOY_GUARD: guard, AGENTX_RUNTIME_LEASE_DRAIN_SECONDS: '2',
+      AGENTX_RUNTIME_LEASE_DRAIN_POLL_SECONDS: '1' });
+  assert.match(result.stdout, /rc=10/);
+  assert.match(result.stderr, /Instance deployment guard/);
+  assert.equal(core.seen.filter(x => x === 'POST /api/nerve-center/maintenance-leases').length, 1);
+  assert.equal(core.seen.at(-1), 'DELETE /api/nerve-center/runtime-coordination/drain');
+});
