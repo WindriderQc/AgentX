@@ -240,9 +240,11 @@
     if (!expected) return null;
     const matches = Array.from(voices || []).filter(voice => normalizeSpeechLanguage(voice.lang) === expected);
     // A network voice can match the region even when the service is unreachable.
-    // Prefer installed voices in the requested language, then rank by locale.
+    // Prefer a named higher-quality local voice over a basic synthesizer,
+    // even if only the latter advertises the exact regional locale.
     const local = matches.filter(voice => voice.localService === true);
-    const candidates = local.length || localOnly ? local : matches;
+    const enhanced = local.filter(voice => /\b(?:natural|neural|enhanced|premium|piper)\b/i.test(voice.name));
+    const candidates = enhanced.length ? enhanced : local.length || localOnly ? local : matches;
     const locale = String(profile.locale || '').toLowerCase().replace('_', '-');
     return candidates.find(voice => String(voice.lang || '').toLowerCase().replace('_', '-') === locale)
       || candidates[0] || null;

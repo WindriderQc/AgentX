@@ -27,6 +27,12 @@ function description(value, language = 'fr') {
   return descriptions[categoryOf(value)][language === 'en' ? 1 : 0];
 }
 
+// The optional local recordings and the spoken status share this exact text.
+const maintenanceMessages = Object.freeze({
+  fr: 'Maintenance en cours, réessaie dans un instant.',
+  en: 'Please try again shortly while maintenance is in progress.'
+});
+
 // Speak the reason only if there is a real consequence for the user.
 function limitation(reason, category, language = 'fr') {
   const en = language === 'en';
@@ -41,4 +47,4 @@ function limitation(reason, category, language = 'fr') {
   return (known ? description(category, language) : en ? 'I can’t answer right now.' : 'Je ne peux pas répondre pour le moment.') + ' ' + retry;
 }
 
-module.exports = { categoryFor, categoryOf, description, limitation };
+module.exports = { categoryFor, categoryOf, description, limitation, maintenanceMessages };

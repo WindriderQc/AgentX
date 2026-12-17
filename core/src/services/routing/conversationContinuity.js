@@ -249,6 +249,13 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
         if (signal?.aborted || (!safeRefusal(error) && !contextRefusal)) throw error;
       }
     }
+    const language = options.familyMaintenanceLanguage;
+    if (!contextUnavailable && familyCategory === 'maintenance_active' && (language === 'fr' || language === 'en')) {
+      const message = familyHandoff.maintenanceMessages[language];
+      const result = statusResult(request, message, reason, primaryRefusal, message, familyCategory);
+      result.metadata.conversationContinuity.speechLanguage = language;
+      return result;
+    }
     return unavailable(status, contextUnavailable ? 'backup_context_unavailable' : reason, primaryRefusal, familyCategory);
   };
 }
