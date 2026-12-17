@@ -1,5 +1,4 @@
-/* Personal content sits where Famille's "Pages and images" zone sits: at the
-   top of the conversation, every card stacked, the selected one outlined. */
+/* Personal content sits above the conversation. Only the selected card is outlined. */
 .page-presentation { min-width: 0; }
 .presentation-companion-controls { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
 .presentation-companion-controls[hidden] { display: none; }
@@ -48,6 +47,51 @@
 .page-presentation.is-expanded :is(.display-block-page, .display-block-text) { height: calc(88dvh / var(--presentation-text-zoom, 1)); max-height: calc(88dvh / var(--presentation-text-zoom, 1)); }
 .page-presentation select { min-width: 0; width: min(420px, 70vw); text-overflow: ellipsis; }
 .page-presentation [hidden] { display: none !important; }
+/* Keep older content below the group, reachable through the same picker. */
+.page-presentation.is-overview { scroll-margin-block-start: 96px; }
+.page-presentation [data-action=overview][aria-pressed=true],
+.page-presentation .checklist-toggle[aria-pressed=true] {
+  border-color: var(--cyan); background: #203e38; color: #adeee8;
+}
+.page-presentation.is-overview .display-board-list {
+  grid-template-columns: minmax(0, 1fr);
+  reading-flow: grid-rows;
+}
+.page-presentation.is-overview:not(.is-expanded) .reply-member[data-kind=image] img {
+  max-height: min(32dvh, 320px);
+}
+.page-presentation.is-overview:not(.is-expanded) .reply-member .display-block-figure img { cursor: zoom-in; }
+.page-presentation.is-overview.is-expanded:has(.reply-member[data-selected=true]) .display-block:not([data-selected=true]) {
+  display: none;
+}
+@container (min-width: 740px) {
+  .page-presentation.is-overview:not(.is-expanded) .display-board-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .page-presentation.is-overview:not(.is-expanded) .display-board-list > .reply-member:is([data-kind=list], [data-kind=text], [data-kind=image], [data-kind=link]) {
+    grid-column: auto;
+  }
+}
+@container (min-width: 1080px) {
+  .page-presentation.is-overview:not(.is-expanded).three-across .display-board-list {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+.page-presentation .display-block-markdown ul.is-checklist {
+  list-style: none; padding: 0; margin: 0;
+}
+.page-presentation .is-checklist li + li { border-top: 1px solid var(--line); }
+.page-presentation .is-checklist li label {
+  display: flex; gap: 12px; align-items: center; min-height: 44px;
+  cursor: pointer; font: inherit; color: inherit;
+}
+.page-presentation .is-checklist input[type=checkbox] {
+  flex: none; width: 19px; height: 19px; min-height: auto; margin: 0; accent-color: var(--cyan);
+}
+.page-presentation .display-block-markdown li label > span {
+  margin: 0; letter-spacing: normal; text-transform: none; font: inherit; color: inherit;
+}
+.page-presentation .is-checklist input:checked + span { text-decoration: line-through; color: var(--soft); }
 /* Nestor full screen shows the content alone, as in Famille; voice commands still apply. */
 body[data-avatar-view=montre] .page-presentation-toolbar > :not(.display-board-heading, .page-presentation-feedback) { display: none; }
 

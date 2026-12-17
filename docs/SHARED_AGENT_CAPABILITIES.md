@@ -223,7 +223,7 @@ runtime health separately and verify the actual run receipt.
 
 By default the five existing roles retain OpenClaw. An operator can set
 `AGENTX_TEAM_HERMES_JSON` in the private Core environment to an object keyed
-by member. Each value has exactly three fields, `profile` (a short identifier),
+by member. Each value requires three fields, `profile` (a short identifier),
 `url` (the dedicated Hermes API origin), and `token` (its private bearer).
 The profile labels a separately installed service. A request cannot select
 a URL, inject a profile, or change a running agent. Give each binding its own
@@ -231,6 +231,14 @@ endpoint and credentials, separate from the personal conversation service.
 The optional `reviewer` role is for technical review of supplied material.
 Install it without tools or personal memory. It appears in owner discovery
 only when configured. Invalid configuration blocks new consultations.
+
+An optional `access` field with value `read` declares a dedicated reader.
+Discovery, Agent Ops and consultation receipts expose this restriction.
+The [specialist MCP server](../integrations/specialist-mcp/README.md)
+and the profile's effective tools enforce it. A label alone cannot remove
+write permissions from another runtime. Configure the reader only after
+checking the tools actually exposed to the model. Existing scheduled jobs
+and native actions retain their original owner.
 
 Every new request snapshots the runtime, profile and native session identity.
 Hermes gets an independent session for each UUID. Its only input is the

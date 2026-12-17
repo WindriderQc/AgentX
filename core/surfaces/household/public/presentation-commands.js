@@ -50,7 +50,11 @@
       const view = target === root.document.scrollingElement ? root.innerHeight : target.clientHeight;
       if (direction > 0 && target.scrollTop + target.clientHeight >= target.scrollHeight - 2) return 'Déjà en bas.';
       if (direction < 0 && target.scrollTop <= 0) return 'Déjà en haut.';
-      target.scrollBy({ top: direction * Math.max(80, Math.round(view * 0.8)), behavior: 'smooth' });
+      // At fractional zoom, opposite smooth scrolls can leave a subpixel
+      // remainder. Land on the boundary when it is within one device step.
+      const step = Math.max(80, Math.round(view * 0.8));
+      const top = target.scrollTop + direction * step;
+      target.scrollTo({ top: direction < 0 && top < 1 ? 0 : top, behavior: 'smooth' });
       return null;
     }
     // Browsers open a tab only from a recent click or key press, so a spoken

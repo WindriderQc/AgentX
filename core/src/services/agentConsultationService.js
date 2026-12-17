@@ -22,6 +22,7 @@ function createConsultations({ conversations, execute, observe, fetchImpl, recor
   const query = sessionId => ({ sessionId, ...scope });
   const view = row => ({ authority: 'agentx.core', requestId: row.consultation.requestId, member: row.agentId,
     runtime: row.consultation.runtime || 'openclaw', profile: row.consultation.profile || row.agentId,
+    ...(row.consultation.access && { access: row.consultation.access }),
     state: row.consultation.state, sessionId: row.sessionId,
     sessionKey: row.consultation.sessionKey, runId: row.consultation.runId || null,
     ...(row.consultation.reason ? { reason: row.consultation.reason } : {}),
@@ -135,7 +136,7 @@ function createConsultations({ conversations, execute, observe, fetchImpl, recor
       || typeof input.question !== 'string' || !input.question.trim() || input.question.length > 8000) throw fail('Choose an installed collaborator and a complete question of at most 8000 characters.');
     const question = input.question.trim();
     if (!row) {
-      const { runtime, profile, routeId } = selectRoute(env, input.member);
+      const { runtime, profile, routeId, access } = selectRoute(env, input.member);
       requireProtectedBackend(runtime, env);
       if (runtime === 'openclaw') {
         if (nativeInputOnly(runtime, env)) throw sourceTransferError();
@@ -147,7 +148,7 @@ function createConsultations({ conversations, execute, observe, fetchImpl, recor
       row = await conversations.ensureSession({ ...query(sessionId),
         agentId: input.member, backend: runtime, modeId: 'standard', status: 'active', label: `Consultation: ${input.member}`,
         consultation: { requestId: input.requestId.toLowerCase(), question, state: 'received', sessionKey,
-          runtime, profile, ...(routeId && { routeId }) } });
+          runtime, profile, ...(access && { access }), ...(routeId && { routeId }) } });
     }
     if (row.agentId !== input.member || row.consultation.question !== question) throw fail('This requestId already belongs to another request.', 'CONSULTATION_ID_CONFLICT');
     const claimed = await conversations.updateSession({ ...query(sessionId), 'consultation.state': 'received' },

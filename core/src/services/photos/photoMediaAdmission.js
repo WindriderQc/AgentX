@@ -54,6 +54,20 @@ function readinessPath(value) {
   return value;
 }
 
+// Read-only Media may reserve the NAS data service independently of inference
+// on that machine. This only changes queue ownership, never the read location.
+function mediaQueueHosts(config, target) {
+  const port = config.mediaAnalysisReadPort;
+  if (port === undefined) return hosts([config.nasHost, target.host]);
+  if (!Number.isInteger(port) || port < 1 || port > 65535 || !readinessPath(config.mediaAnalysisReadinessPath))
+    throw refuse('A separate Media read port requires a valid port and a readiness gate');
+  const read = new URL(hosts([config.nasHost])[0]);
+  read.port = String(port);
+  const endpoints = hosts([read.origin, target.host]);
+  if (endpoints.length !== 2) throw refuse('Media read and inference endpoints must be distinct');
+  return endpoints;
+}
+
 // Dedicated, optional lane. A missing alias, unknown host or absent primary pin
 // never resolves via the shared "analysis" route or a default chat host.
 async function resolveMediaTarget(config, deps = {}) {
@@ -75,6 +89,7 @@ async function resolveMediaTarget(config, deps = {}) {
   // readiness endpoint requires a new plan but cannot hide a prior receipt.
   const identity = [alias, target.url, pin];
   if (path) identity.push(path);
+  if (config.mediaAnalysisReadPort !== undefined) identity.push({readPort:config.mediaAnalysisReadPort});
   return { host:target.url, model:pin.model, route:digest(identity), ...(path && { readinessPath:path }) };
 }
 
@@ -84,7 +99,7 @@ async function assertWindow(input, config, target, deps) {
   if (!target || input.plan.route !== target.route || scope(config) !== input.plan.scope ||
       job?.id !== input.queueId || job.state !== 'dispatching' || job.dispatchId !== input.dispatchId ||
       job.kind !== 'other' || job.key !== keyFor(input.plan) || job.executor?.mode !== 'operator' ||
-      job.executor.receiptRef !== input.receiptRef || hosts(job.hosts).join() !== hosts([config.nasHost,target.host]).join() ||
+      job.executor.receiptRef !== input.receiptRef || hosts(job.hosts).join() !== mediaQueueHosts(config, target).join() ||
       !Number.isFinite(Date.parse(job.reservation?.start)) || !Number.isFinite(Date.parse(job.reservation?.end)) ||
       now < Date.parse(job.reservation.start) || now + 240000 >= Date.parse(job.reservation.end))
     throw refuse('The exact Media plan, pinned route and active operator window are required');
@@ -117,4 +132,4 @@ async function checkReadiness(target) {
   finally { clearTimeout(timer); }
   throw refuse('Media host is not ready. No attempt opened for this image.');
 }
-module.exports = { validate, scope, keyFor, resolveMediaTarget, assertWindow, checkVision, checkReadiness, refuse };
+module.exports = { validate, scope, keyFor, mediaQueueHosts, resolveMediaTarget, assertWindow, checkVision, checkReadiness, refuse };

@@ -107,7 +107,10 @@
       const entry = (name, route) => {
         const engine = engines[route?.runtime];
         const profile = route?.profile && route.profile !== name ? ` · profile ${esc(route.profile)}` : '';
+        const readOnly = route?.runtime === 'hermes' && route.configured === true && route.access === 'read'
+          && route.profile === name && ['secretary', 'comptable'].includes(name);
         return `<li>${esc(name)} <strong>${esc(engine || 'No valid default')}</strong>${profile}
+          ${readOnly ? '<small>Read-only</small>' : ''}
           ${engine && !route.configured ? '<span>Setup incomplete</span>' : ''}</li>`;
       };
       const consultations = Array.isArray(routes.consultations) && routes.consultations.length
@@ -116,7 +119,8 @@
       return `
         <section class="agent-ops-team-group agent-ops-routing" aria-labelledby="agentOpsRoutingTitle">
           <header><h3 id="agentOpsRoutingTitle"><i class="fas fa-route" aria-hidden="true"></i>Configured engines</h3>
-            <p>Existing chats keep their engine. Styles change presentation. Overview shows runtime health.</p></header>
+            <p>The engine manages tools and sessions. The model and provider are chosen separately. Styles change presentation.
+              Existing chats keep their engine. Overview shows runtime health.</p></header>
           <dl>
             <div><dt>New conversations</dt><dd><ul>${entry('Personal', routes.personal)}${entry('Family', routes.family)}</ul></dd></div>
             <div><dt>Team consultations</dt><dd><ul>${consultations}</ul></dd></div>

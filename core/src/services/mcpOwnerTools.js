@@ -91,7 +91,7 @@ const TOOLS = [
       reference: object({ kind: { type: 'string', enum: ['github_issue', 'conversation', 'pipeline_task'] }, repository: string(201),
         number: integer(Number.MAX_SAFE_INTEGER), runtime: { type: 'string', enum: ['agentx', 'codex', 'claude', 'openclaw', 'hermes', 'chatgpt'] },
         namespace: string(80), id: string(160), pipelineId: string(4) }, ['kind']) }, ['action']),
-  tool('consult_team', 'Consult an installed native collaborator with its tools and permissions. secretary: live Gmail/actions; comptable: ledger/budgets/alerts; leadx: Pipeline; cloudx: approved heavy reasoning; main: existing SuperDad workflows including Web reading and coding delegation. Use direct Core tools when sufficient. request starts one async run; status reads its result. Generate one UUID requestId per authorized request and retain it across all retries. Poll status; dispatch/running/uncertain is NOT completion. Never replace an uncertain request. Include the full owner request and relevant context. Mail sending and destructive actions require explicit owner authorization; existing specialist approvals and heavy-work admission remain in force.',
+  tool('consult_team', 'Consult an installed native collaborator with its tools and permissions. secretary: live Gmail; comptable: ledger/budgets/alerts; leadx: Pipeline; cloudx: approved heavy reasoning; main: existing SuperDad workflows including Web reading and coding delegation. Use direct Core tools when sufficient. request starts one async run; status reads its result. Generate one UUID requestId per authorized request and retain it across all retries. Poll status; dispatch/running/uncertain is NOT completion. Never replace an uncertain request. Include the full owner request and relevant context. Mail sending and destructive actions require explicit owner authorization; existing specialist approvals and heavy-work admission remain in force.',
     { action: { type: 'string', enum: ['request', 'status'] }, requestId: { type: 'string', format: 'uuid' },
       member: { type: 'string', enum: MEMBERS }, question: string(8000) }, ['action', 'requestId'], false),
 ];
@@ -182,13 +182,17 @@ async function handleOwnerMcp(message, deps = {}) {
   const tools = personalCanReadFamily()
     ? TOOLS.map(item => item.name === 'personal_memory' ? personalMemoryTool(true) : item) : TOOLS;
   if (message.method === 'tools/list') {
-    const members = describeRoutes().map(row => row.member);
+    const routes = describeRoutes();
+    const members = routes.map(row => row.member);
+    const readers = routes.filter(row => row.access === 'read').map(row => row.member);
     const reviewer = members.includes('reviewer');
     return reply({ tools: tools.map(item => {
       if (item.name !== 'consult_team') return item;
       const schema = item.inputSchema;
+      const scope = readers.length ? ' Read-only consultations for ' + readers.join(', ')
+        + '. Use these for information only. No mail changes, sends, ledger edits or approvals.' : '';
       return { ...item,
-        description: !members.length ? 'Consultations unavailable. Only poll status of existing requests.' : item.description + (reviewer ? ' reviewer: independent technical review of the supplied text or diff.' : ''),
+        description: !members.length ? 'Consultations unavailable. Only poll status of existing requests.' : item.description + scope + (reviewer ? ' reviewer: independent technical review of the supplied text or diff.' : ''),
         inputSchema: { ...schema, properties: { ...schema.properties,
           member: members.length ? { type: 'string', enum: members } : { type: 'string', maxLength: 0 } } } };
     }) });
