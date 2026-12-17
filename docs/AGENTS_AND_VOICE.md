@@ -606,11 +606,21 @@ choice does not change the installed native model or context. A locale label
 does not certify the synthesizer's accent; listening qualification is separate.
 
 Household's ladder tries the explicit browser choice, the personality's effective
-voice, its declared catalog fallback if present, then the device voice. A voice
+voice, its declared catalog fallback if present, an optional recording of the
+exact Family maintenance notice, then the device voice. A voice
 saved through Team outranks `HOUSEHOLD_PERSONA_VOICES`; that instance map otherwise
 overrides the catalog default. Duplicate choices are skipped.
 A rejected synthesis response advances to the next voice; a request exception
-can go straight to the device fallback where permitted.
+skips remaining server voices.
+
+An installation can supply one WAV per supported language in Household's
+public `sounds/` directory before Core starts. Use `noticeFile(language, text)`
+in `maintenance-speech.js` with the matching `familyHandoff.maintenanceMessages`
+entry. Only synthesize the supplied stock sentences. Never store personal audio
+there. The Family page preloads each available file (up to 512 KiB) into memory
+and uses it only for the exact text and language. Missing, stale or unavailable
+files leave the usual device fallback in place. No recording is bundled.
+
 A failure before audio is scheduled permits one clause retry, at most once per
 turn, starting below the failed voice. A partially scheduled clause is terminal;
 it is never repeated automatically. Explicit replay remains available. Invalid

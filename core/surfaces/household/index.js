@@ -221,6 +221,7 @@ function register(api) {
     return catalogReady;
   };
   const publicRoot = path.join(extensionRoot, 'public');
+  const maintenanceSpeech = require('./maintenance-speech').maintenanceSpeech(path.join(publicRoot, 'sounds'));
   const personas = express.Router();
   const screenPages = require('./screen-services').registerScreenServices({ app, router: personas, env: conversationEnv, logger, envelope });
   const executeConversation = createConversationExecutor({ agentClient, conversations, routing: runtimeServices.routing, inference: runtimeServices.inference, consumerContract: HOUSEHOLD_CONSUMER_CONTRACT, env: conversationEnv, personalRecaps, screenPages });
@@ -296,7 +297,7 @@ function register(api) {
         inputCapabilities: inputCapabilities(conversationEnv), protectedSourcesLocalOnly: localOnly, nativeExplicitInputOnly: nativeInputOnly('hermes', conversationEnv),
         defaultBackend: conversationBackend(localOnly ? null : conversationEnv.HOUSEHOLD_PERSONAL_CONVERSATION_BACKEND, conversationEnv),
         openclawConfigured: configuredOpenClaw(conversationEnv), hermesConfigured: configuredHermes(conversationEnv), opencodeConfigured: configuredOpenCode(conversationEnv),
-        browserSpeechFallback: browserSpeechFallback(conversationEnv) } });
+        browserSpeechFallback: browserSpeechFallback(conversationEnv), maintenanceSpeech } });
     }
     catch (error) { return fail(res, error.statusCode || 503, error.message); }
   });

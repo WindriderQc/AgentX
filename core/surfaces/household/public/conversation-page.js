@@ -572,8 +572,8 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   const noteUpstream = (state, channel) => { voixUpstream = NestorVoixUpstream.observe(voixUpstream, state, channel); renderVoiceNotice(); };
   void api('/api/voix/upstream').then(noteUpstream, () => {});
   const transport = AgentXVoiceTransport.create({ onUpstream: noteUpstream });
-  // Fallback ladder: chosen voice, persona voice, catalog voice, then the browser's own voice.
   const voiceLadder = AgentXSpeechLadder.createSpeechLadder({
+    maintenance: family && runtime?.maintenanceSpeech,
     request: transport.requestSpeech, deviceVoice: () => Boolean(window.speechSynthesis),
     unavailable: 'Voice is unavailable right now. Your conversation continues in text.' });
   // `after` is speech that failed while it played: the clause restarts on the voice below it.
@@ -582,7 +582,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     const response = await voiceLadder.speak({ text, language: lang, choices, after }, signal);
     const rung = voiceLadder.rungOf(response);
     voiceNotice(response.browserSpeech ? 'Server voice unavailable: using this browser’s voice.' : rung ? 'Chosen voice unavailable: using a backup voice.' : '');
-    if (response.browserSpeech) return response;
+    if (response.browserSpeech || rung === choices.length) return response;
     // The speech receipt moved to the voice workshop; a page without it still speaks.
     const receipt = el('conversationSpeechReceipt');
     if (receipt && !signal.aborted) {
