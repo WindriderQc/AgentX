@@ -8,7 +8,7 @@ const Batch = require('../../../models/BenchmarkBatch');
 const { getHeavyWork } = require('../../../src/clients/coreHeavyQueue');
 const { beginManagedWorkload } = require('../../../src/services/benchmark/workloadAdmissionLifecycle');
 const { replayGrade } = require('../../../src/services/benchmark/gradeReplay');
-const { listQualifications } = require('../../../src/services/benchmark/judgeQualification');
+const { listQualifications, qualifiedReplayRecords } = require('../../../src/services/benchmark/judgeQualification');
 const { SCORER_VERSION } = require('../../../src/services/scoring/scorerVersion');
 const { intentHash, validateRequest, judgeFor } = require('../../../src/services/benchmark/gradeReplayRequest');
 const { startReplay, execute, readReplay } = require('../../../src/services/benchmark/gradeReplayJobs');
@@ -18,7 +18,7 @@ jest.mock('../../../src/clients/coreHeavyQueue', () => ({ getHeavyWork: jest.fn(
 jest.mock('../../../src/services/benchmark/gradeReplay', () => ({ replayGrade: jest.fn(), validateSource: jest.fn() }));
 jest.mock('../../../src/services/benchmark/workloadAdmissionLifecycle', () => ({ beginManagedWorkload: jest.fn() }));
 jest.mock('../../../src/services/benchmark/judgeQualification', () => ({
-    listQualifications: jest.fn(), getQualificationRecord: async () => ({ judge_host: 'host', judge_model: 'grader' }),
+    qualifiedReplayRecords: jest.fn(), listQualifications: jest.fn(), getQualificationRecord: async () => ({ judge_host: 'host', judge_model: 'grader' }),
     assessJudgeCategories: async () => ({ math: { status: 'validated', record_id: 'a'.repeat(24) } })
 }));
 jest.mock('../../../src/services/benchmark/judgeQualificationContract', () => ({
@@ -153,6 +153,9 @@ test('pairs only the exact current prompt and judge, once per series, without av
     const report = compare(input);
     expect(report.rows[0].items).toHaveLength(1);
     expect(report.rows[0].items[0]).toMatchObject({ qualityScore: 7, anchorScore: 8, originalScore: 3 });
+    const renewed = { ...replay, qualificationId: 'b'.repeat(24) };
+    expect(compare({ ...input, replays: [renewed] }).rows).toEqual([]);
+    expect(compare({ ...input, replays: [renewed], qualifiedIds: new Set([renewed.qualificationId]) })).toEqual(report);
     expect(compare({ ...input, originals: [{ ...origin, response: 'edited' }] }).rows).toEqual([]);
     expect(compare({ ...input, prompts: [{ ...q, prompt: 'new' }] }).anchor).toBeNull();
     expect(compare({ ...input, anchors: [{ ...anchor, judge_qualification_contract: null }] }).anchor).toBeNull();
@@ -179,7 +182,8 @@ test('an unusable verdict is isolated without dropping the other answers or inve
 test('only the latest usable released grade replaces each answer under an active qualification', async () => {
     const { currentReplays } = require('../../../src/services/benchmark/currentReplays');
     const { validateSource } = require('../../../src/services/benchmark/gradeReplay');
-    listQualifications.mockResolvedValue({ records: [{ ...qual, judge_host: 'host' }] });
+    const renewed = { ...qual, id: 'b'.repeat(24), judge_host: 'host' };
+    qualifiedReplayRecords.mockResolvedValue(new Map([[qual.id, renewed]]));
     const score = { scorer_version: SCORER_VERSION, scoring_method: 'decomposed', quality_score: 8,
         attention_check: { passed: true }, judge_model: 'grader', judge_host: 'host', judge_qualification_contract: contract };
     const grade = { ...item, originalScorer: original.scorer_version, originalScore: original.quality_score, score };
@@ -207,6 +211,17 @@ test('only the latest usable released grade replaces each answer under an active
     job.grades = [grade];
     validateSource.mockImplementationOnce(() => { throw Object.assign(new Error('changed'), { code: 'GRADE_REPLAY_SOURCE' }); });
     expect(await currentReplays()).toEqual([]);
-    listQualifications.mockResolvedValue({ records: [] });
+    qualifiedReplayRecords.mockResolvedValue(new Map());
     expect(await currentReplays()).toEqual([]);
+});
+
+test('renewal cannot authorize another contract, judge, scorer, or non-independent replay', async () => {
+    const { qualifiedReplayJobs } = require('../../../src/services/benchmark/currentReplays');
+    const renewed = { ...qual, id: 'b'.repeat(24), judge_host: 'host' };
+    qualifiedReplayRecords.mockResolvedValue(new Map([[qual.id, renewed]]));
+    const job = { ...request, qualificationContract: contract, judgeModel: 'grader', judgeHost: 'host' };
+    const invalid = [{ qualificationId: renewed.id }, { judgeModel: 'other' }, { judgeHost: 'other' },
+        { qualificationContract: { key: 'other' } }, { qualificationFingerprint: 'other' }, { scorerVersion: 'old' },
+        { sources: [{ model: 'grader:other' }] }, { sources: [] }, { sources: [{ model: '?' }] }];
+    expect(await qualifiedReplayJobs([job, ...invalid.map(change => ({ ...job, ...change }))])).toEqual([job]);
 });

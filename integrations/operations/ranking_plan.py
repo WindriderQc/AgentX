@@ -5,6 +5,7 @@ import math
 import re
 from datetime import datetime, timezone
 from decimal import Decimal, ROUND_HALF_UP
+from functools import cache
 from urllib.error import HTTPError
 from urllib.parse import quote, urlencode
 
@@ -68,6 +69,46 @@ def ready(get, entry, think, context):
     return None
 
 
+def matching_pass(get, record_id, summary):
+    """Verify an actual completed calibration against the exact listed contract."""
+    if not isinstance(record_id, str) or not re.fullmatch('[0-9a-f]{24}', record_id):
+        return None
+    try:
+        record = get(API + 'judge/qualifications/' + record_id)
+    except (OSError, ValueError):
+        return None
+    fields = ('judge_model', 'judge_host', 'judge_digest', 'judge_config', 'qualification_contract',
+              'qualification_contract_fingerprint', 'scorer_version', 'reference_source',
+              'reference_fingerprint', 'reference_count')
+    if (isinstance(record, dict) and record.get('id') == record_id
+            and record.get('qualified') is True and record.get('failed') == []
+            and (record.get('metrics') or {}).get('scored') == summary['reference_count']
+            and all(record.get(k) == summary.get(k) for k in fields)):
+        return record
+    return None
+
+
+def decisive_registry(config, registry, get):
+    """An incomplete latest run can mask the record the server still considers decisive."""
+    records = []
+    for row in registry.get('records', []):
+        current = row.get('current') or {}
+        decisive = current.get('decisive_record_id')
+        if (current.get('status') == 'qualified' and not current.get('causes') and decisive != row['id']
+                and 'incomplete' in (row.get('failed') or []) and row.get('qualified') is False
+                and row.get('scorer_version') == config['scorer']
+                and row.get('reference_fingerprint') == config['references']
+                and row.get('reference_count') == config['referenceCount']
+                and row.get('qualification_contract_fingerprint') == config['judge'].get('qualificationContract')):
+            detail = matching_pass(get, decisive, row)
+            if detail:
+                # Only the registry supplies current status. The detail endpoint
+                # supplies the original metrics, scores and frozen settings.
+                row = dict(detail, current=current)
+        records.append(row)
+    return dict(registry, records=records)
+
+
 def choose_judge(config, registry):
     """Only accept a current, complete, exact qualification on the approved resident pin."""
     pin = config['judge']
@@ -90,9 +131,10 @@ def choose_judge(config, registry):
                 and record.get('qualification_contract_fingerprint')
                 and ('qualificationContract' not in pin or
                      record['qualification_contract_fingerprint'] == pin['qualificationContract'])
-                and cfg.get('host') == a.get('host') == pin['host']
-                and cfg.get('model') == a.get('model') == pin['model']
-                and a.get('digest') == pin['digest'] and a.get('hostId') == pin['hostId']
+                and record.get('judge_host', pin['host']) == cfg.get('host') == a.get('host') == pin['host']
+                and record.get('judge_model', pin['model']) == cfg.get('model') == a.get('model') == pin['model']
+                and record.get('judge_digest', pin['digest']) == a.get('digest') == pin['digest']
+                and a.get('hostId') == pin['hostId']
                 and a.get('runtimeFingerprint') == pin['runtime']
                 and cfg.get('num_ctx') == contract.get('num_ctx') == pin['context']
                 and cfg.get('voting_count', 1) == 1 and cfg.get('response_char_budget') is None
@@ -105,7 +147,8 @@ def choose_judge(config, registry):
                 and 0 < cfg['num_predict'] <= config['maxJudgeTokens']
                 and 0 < cfg['timeout'] <= config['maxJudgeTimeout']):
             continue
-        passed = current['status'] == 'qualified' and record['qualified'] is True and not record['failed']
+        passed = (current['status'] == 'qualified' and not current.get('causes')
+                  and record['qualified'] is True and record['failed'] == [])
         if not passed and record['id'] != pilot:
             continue
         allowed.append(dict(qualified=passed, record=record['id'],
@@ -127,10 +170,16 @@ def validated_categories(get, registry, judge):
     """Read one decisive record. No model probe or POST in the planning path."""
     summary, = [r for r in registry['records'] if r['id'] == judge['record']]
     record = get(API + 'judge/qualifications/' + quote(judge['record'], safe=''))
+    require(all(record.get(k) == v for k, v in summary.items() if k != 'current'),
+            'judge qualification detail changed')
+    return record_categories(registry, record)
+
+
+def record_categories(registry, record):
     cases = record.get('cases')
-    require(all(record.get(k) == v for k, v in summary.items() if k != 'current')
-            and isinstance(cases, list) and len(cases) == summary['reference_count']
-            and all(c.get('id') for c in cases) and len({c['id'] for c in cases}) == len(cases),
+    require(isinstance(cases, list) and len(cases) == record['reference_count']
+            and all(isinstance(c, dict) and c.get('id') for c in cases)
+            and len({c['id'] for c in cases}) == len(cases),
             'judge qualification detail changed')
     # GET exposes the cases and current criteria. Follow judgeQualification.categoryValidation,
     # including its two-decimal MAE and exclusion of cases settled without the judge.
@@ -402,7 +451,7 @@ def valid_replay_sources(sources, prompts):
             and len({(s['cohort'], s['model'], s['host'], s['think'], s['promptId']) for s in sources}) == len(sources))
 
 
-def replay_proposal(config, judge, catalog, history):
+def replay_proposal(config, judge, catalog, history, *, get=None, registry=None):
     """Select saved answers, independently of generation hosts or any new tests."""
     policy = config['replay']
     sources = policy.get('sources') if isinstance(policy, dict) else None
@@ -433,7 +482,7 @@ def replay_proposal(config, judge, catalog, history):
     # the grading system before spending more of the shared budget.
     if len(runs) >= 3 and all(len(r.get('rejectedIds', [])) == r['count'] for r in runs[-3:]):
         return dict(info, status='review repeated grading failures')
-    if not (judge and judge['qualified'] and judge['record'] == policy.get('qualificationId')
+    if not (judge and judge['qualified']
             and judge['key'] == config['judge'].get('qualificationContract') == policy.get('qualificationFingerprint')
             and config['scorer'] == policy.get('scorerVersion')):
         return dict(info, status='replay judge unqualified')
@@ -445,6 +494,17 @@ def replay_proposal(config, judge, catalog, history):
                   for cat in (p['category'], p.get('scoring_type') or p['category'])}
     if not categories.issubset(judge.get('categories', [])):
         return dict(info, status='replay judge category unvalidated')
+    if judge['record'] != policy['qualificationId']:
+        # Requalification must not rewrite the approved plan or its receipt
+        # fingerprint. Prove the original approval before sending the new ID.
+        current = next((r for r in (registry or {}).get('records', []) if r['id'] == judge['record']), None)
+        old = matching_pass(get, policy['qualificationId'], current) if get and current else None
+        try:
+            valid = old and categories.issubset(record_categories(registry, old))
+        except ValueError:
+            valid = False
+        if not valid:
+            return dict(info, status='replay judge unqualified')
 
     # Start with questions released by the subscription campaign in the
     # original order. Each question spans the reviewed series in plan order.
@@ -474,12 +534,15 @@ def inspect(config, get, history):
     catalog = get(API + 'prompts')
     require(catalog_hash(catalog) == config['catalog'] and
             fingerprint(get(API + 'scoring-profile')) == config['scoringProfile'], 'catalog or scoring drift')
-    registry = get(API + 'judge/qualifications')
+    # Read each detail once per inspection. The second inspection after
+    # reservation always fetches fresh evidence.
+    read_record = cache(get)
+    registry = decisive_registry(config, get(API + 'judge/qualifications'), read_record)
     judge = choose_judge(config, registry)
     if judge and ready(get, config['judge'], judge['settings']['think'], config['judge']['context']):
         judge = None
     if judge and judge['qualified']:
-        judge['categories'] = validated_categories(get, registry, judge)
+        judge['categories'] = validated_categories(read_record, registry, judge)
     prefs = {p['hostUrl']: pins_of(p) for p in get(PINS)}
     host = config['judge']['host']
     require(prefs.get(host) == config['pins'][host] and any(
@@ -503,6 +566,6 @@ def inspect(config, get, history):
     if 'replay' in config:
         # A replay consumes one turn on the same timer. If one lane is
         # parked, use the other without losing local/subscription rotation.
-        replay = replay_proposal(config, judge, catalog, history)
+        replay = replay_proposal(config, judge, catalog, history, get=read_record, registry=registry)
         lines.insert(len(lines) if history and history[-1]['target'] == REPLAY else 0, replay)
     return lines

@@ -298,6 +298,43 @@ function recordsFor(byIdentity, host, model) {
     return byIdentity.get(`${hostKey(host)}@@${modelKey(model)}`) || [];
 }
 
+// The receipt names the calibration which originally authorized the job.
+// Resolve that record and the current decisive record from the same read.
+// A newer incomplete run is only diagnostic. This read grants no execution.
+async function qualifiedReplayRecords(jobs) {
+    const identities = jobs.map(job => ({ host: job.judgeHost, model: job.judgeModel }));
+    const byIdentity = await loadRecordsFor(identities);
+    const referenceFingerprint = currentReferenceFingerprint();
+    const count = loadReferenceSet().length;
+    const qualified = new Map();
+    const ids = new Set(jobs.map(job => job.qualificationId));
+    function complete(record) {
+        return record.qualified && !record.failed.length && record.scorer_version === SCORER_VERSION
+            && record.reference_source === 'authored_calibration_set' && record.reference_fingerprint === referenceFingerprint
+            && record.reference_count === count && record.metrics?.scored === count && record.metrics?.total === count
+            && record.qualification_contract_fingerprint
+            && qualificationContractFingerprint(buildJudgeQualificationContract(record.judge_config))
+                === record.qualification_contract_fingerprint;
+    }
+    for (const records of byIdentity.values()) {
+        for (const record of records) {
+            if (!ids.has(String(record._id))) continue;
+            const original = summarizeRecord(record);
+            if (!complete(original)) continue;
+            const decision = assessJudge({ host: original.judge_host, model: original.judge_model,
+                qualification_contract: original.qualification_contract, scorerVersion: SCORER_VERSION,
+                records, referenceFingerprint });
+            const current = decision.record;
+            if (decision.status === GRADER_STATUS.QUALIFIED && current && complete(current)
+                && current.judge_model === original.judge_model && current.judge_host === original.judge_host
+                && current.qualification_contract_fingerprint === original.qualification_contract_fingerprint) {
+                qualified.set(original.id, current);
+            }
+        }
+    }
+    return qualified;
+}
+
 function versionsOf(scorerVersions) {
     const versions = Object.keys(scorerVersions || {}).filter(version => version && version !== 'unversioned');
     const causes = [];
@@ -459,6 +496,7 @@ module.exports = {
     listQualifications,
     loadReferenceSet,
     notApplicable,
+    qualifiedReplayRecords,
     recordAccuracyCalibration,
     referenceSetFingerprint,
     summarizeRecord,
