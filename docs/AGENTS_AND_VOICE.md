@@ -215,8 +215,16 @@ transcript.
 Full-screen Nestor shows the observed reply model as a badge in the top right
 corner and distinguishes Big Brain, the limited guardian relay and other model
 fallbacks by name and colour; nothing shows before a turn. A tap opens the detail.
-Family answers directly during a guardian handoff. A verified activity is
-relevant when it blocks a request, or when someone asks “Que fait Big Brain ?”
+Family answers directly during a guardian handoff. The transcript shows
+“Gardien actif” under the latest reply when Core confirms a completed relay.
+For an image reservation, the note follows the drawing card’s verified
+preparation, generation, saving and final checks in that conversation.
+The note switches to “Réponse du Gardien” when tracking ends or a new turn
+starts. Reopened replies show only that attribution. The note stays outside
+the spoken and copied answer.
+
+A verified activity is relevant when it blocks a request, or when someone
+asks “Que fait Big Brain ?”
 The local Family relay answers that question from Core without inference.
 When verified maintenance prevents a spoken Family reply and no relay
 can answer, Core asks the listener to try again. This automatic notice

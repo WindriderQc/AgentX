@@ -180,7 +180,8 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   });
   const pagePicker = family ? null : window.NestorScreenPicker.mount({ host: app.querySelector('.conversation-toolbar'), onShow: show });
   window.addEventListener('nestor-review-destination', event => { if (!family && event.detail) show(event.detail); });
-  const clearBoard = () => { familyVisuals?.close(); companion?.reset(); board.clear(); window.IllustratedFrame?.clear(); activity('clear'); };
+  const attribution = window.ReplyAttribution.create({ family, visual: el('conversationVisual') });
+  const clearBoard = () => { attribution.clear(); familyVisuals?.close(); companion?.reset(); board.clear(); window.IllustratedFrame?.clear(); activity('clear'); };
   window.addEventListener('persona-scene', event => {
     const detail = event.detail || {};
     if (detail.space === (family ? 'family' : 'personal') && detail.scene) show({ key: 'scene', kind: 'scene', title: detail.caption || '', scene: detail.scene });
@@ -242,13 +243,12 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   });
   const stopPreview = () => { stopSound(); replyReplay?.stop(); };
   let enteringSpace = autoStart;
-  let textBusy = false, partial = null, previewAbort = null, activeBrowserTurn = null, displayedTurn = null, silentTurn = null, degradedReply = false, quickAgents, returnGuide;
+  let textBusy = false, partial = null, previewAbort = null, activeBrowserTurn = null, displayedTurn = null, silentTurn = null, quickAgents, returnGuide;
   const drafts = family ? { hasFiles: () => false, render() {}, clear() {}, upload: async () => [] }
     : window.NestorConversationAttachments.mount({ el, api, base: sessionBase,
       allowed: session => engines.attachments(runtime, session), busy: () => textBusy || el('conversationText').querySelector('button').disabled });
   const renderDraftFiles = () => { drafts.render(); drafts.refresh?.(conversation.session || { backend: backendPicker.value }); };
   const uploadDraftFiles = (session, signal) => drafts.upload(session, signal);
-  const attachmentUrl = (sessionId, id) => `${sessionBase}/${encodeURIComponent(sessionId)}/attachments/${encodeURIComponent(id)}`;
   const interruptedTurns = new Set();
   const openHold = new HouseholdOpen.OpenHold(hold => {
     el('conversationOpenStatus').hidden = backendPicker.value === 'hermes' || !openHold.active && !openHold.restoreUntil;
@@ -349,15 +349,9 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     row.textContent = role === 'assistant' && sound ? NestorSpeech.withoutMediaReferences(text) : text; partial = null;
     if (writtenTurn) WrittenReply.render(row, writtenTurn, { language: language.value });
     if (speakerName) row.dataset.speaker = speakerName; else delete row.dataset.speaker;
-    if (role === 'assistant' && degradedReply) { row.dataset.degraded = 'true'; degradedReply = false; } // #135 fallback model
-    attachments.forEach(attachment => {
-      const link = document.createElement('a'); link.href = attachmentUrl(conversation.session.sessionId, attachment.id);
-      link.target = '_blank'; link.rel = 'noopener'; link.className = 'conversation-attachment'; link.textContent = attachment.name;
-      if (attachment.kind === 'image') {
-        const preview = document.createElement('img'); preview.src = link.href; preview.alt = attachment.name; preview.loading = 'lazy'; link.prepend(preview);
-      }
-      row.append(link);
-    });
+    if (role === 'user') attribution.clear();
+    else if (role === 'assistant' && !interrupted) attribution.attach(row, row.dataset.turn);
+    if (attachments.length) window.NestorConversationAttachments.appendLinks(row, attachments, sessionBase, conversation.session.sessionId);
     if (sound) {
       const button = document.createElement('button'); button.type = 'button'; button.className = 'button'; button.textContent = 'Play sound';
       button.onclick = async () => {
@@ -537,7 +531,8 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       if (!result?.reply && pending.trim()) consume(pending);
       if (!result?.reply) throw new Error('The reply was interrupted. Start again when ready.');
       if (!session.ephemeral) void recap?.refresh(session.sessionId);
-      personalNotes.show(result.continuity?.personal); degradedReply = result.routing?.fallbackUsed === true;
+      personalNotes.show(result.continuity?.personal);
+      if (current()) attribution.receive(turnId, result, turnLanguage, sessionBase + '/' + encodeURIComponent(session.sessionId));
       showTools(result.tools);
       showExecution(result);
       // The agent consulted a team member (#41): its answer is collected and said like a member's late reply.
@@ -661,7 +656,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       return result;
     },
     interrupted() {
-      interruptedTurns.add(activeBrowserTurn);
+      interruptedTurns.add(activeBrowserTurn); attribution.clear();
       workflow?.stream(activeBrowserTurn, { type: 'interrupted' });
       const row = partial || transcript.querySelector('.conversation-message.assistant:last-of-type');
       if (row) { row.dataset.interrupted = 'true'; row.setAttribute('aria-label', 'Interrupted reply'); }
@@ -977,7 +972,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       message('user', text, false, null, attachments);
       shown = true; if (input.value.trim() === text) input.value = '';
       const reply = await streamedTurn(conversation.session, text, conversation.abort.signal, undefined, { attachmentIds: attachments.map(item => item.id), requestPolicy: submittedPrivacy });
-      if (conversation.current(epoch)) { drafts.clear(); message('assistant', reply.text, false, reply.sound); if (!openFamilyForge(reply)) conversation.show('paused'); }
+      if (conversation.current(epoch)) { drafts.clear(); message('assistant', reply.text, false, reply.sound, [], undefined, activeBrowserTurn); if (!openFamilyForge(reply)) conversation.show('paused'); }
     } catch (error) {
       if (shown && conversation.current(epoch) && !input.value.trim()) input.value = text;
       if (conversation.current(epoch)) conversation.fail(error, epoch);
@@ -1088,7 +1083,9 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
         if (turn.replyText || ConversationWritten.valid(turn.written) || turn.outcome === 'failed') {
           const name = turn.speakerAgentId ? ConversationTeam.memberName(team, agents, turn.speakerAgentId) : '';
           const row = message('assistant', turn.replyText, turn.interrupted, null, [], name, turn.clientTurnId);
-          WrittenReply.render(row, turn, { language: language.value }); if (turn.outcome !== 'failed') replyReplay?.bind(row, turn);
+          WrittenReply.render(row, turn, { language: language.value });
+          attribution.history(row, turn, language.value);
+          if (turn.outcome !== 'failed') replyReplay?.bind(row, turn);
         }
         board.restore((turn.display || []).map(block => {
           const card = mathCard(block, data.session, turn.clientTurnId);

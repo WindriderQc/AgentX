@@ -85,5 +85,15 @@
       removeCapture: requestId => { files = files.filter(file => captures.get(file)?.requestId !== requestId); render(); },
       clear: () => { generation++; files = []; render(); } };
   }
-  root.NestorConversationAttachments = { mount };
+  function appendLinks(row, attachments, base, sessionId) {
+    attachments.forEach(attachment => {
+      const link = document.createElement('a'); link.href = `${base}/${encodeURIComponent(sessionId)}/attachments/${encodeURIComponent(attachment.id)}`;
+      link.target = '_blank'; link.rel = 'noopener'; link.className = 'conversation-attachment'; link.textContent = attachment.name;
+      if (attachment.kind === 'image') {
+        const preview = document.createElement('img'); preview.src = link.href; preview.alt = attachment.name; preview.loading = 'lazy'; link.prepend(preview);
+      }
+      row.append(link);
+    });
+  }
+  root.NestorConversationAttachments = { mount, appendLinks };
 })(window);
