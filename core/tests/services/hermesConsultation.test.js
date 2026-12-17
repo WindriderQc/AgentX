@@ -51,6 +51,22 @@ test('one native run and canonical answer despite concurrent delivery, removal a
   expect(native).not.toHaveBeenCalled();
 });
 
+test('owner consultation under explicit-input mode sends only the supplied question to the independent profile', async () => {
+  const { service, fetchImpl, native } = fixture();
+  const env = { ...configured(), HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY: 'true' };
+  const input = request();
+  const client = service(env);
+  await client.operate(input);
+  expect(await client.operate(status(input))).toMatchObject({ state: 'completed', runtime: 'hermes', answer: receipt.output });
+  expect(JSON.parse(fetchImpl.mock.calls[0][1].body)).toEqual({
+    input: [{ role: 'user', content: input.question }], instructions: ''
+  });
+  expect(native).not.toHaveBeenCalled();
+  await expect(client.operate({ ...request(), member: 'main' })).rejects.toMatchObject({
+    code: 'HOUSEHOLD_NATIVE_SOURCE_TRANSFER_BLOCKED'
+  });
+});
+
 test('a lost acknowledgement is never resubmitted, stopped, or sent to a different collaborator', async () => {
   const { service, fetchImpl, native } = fixture({ accept() { throw new Error('connection lost'); } });
   const input = request(), first = service();
@@ -100,7 +116,7 @@ test('configuration and protected-source errors prevent dispatch, even with an i
   const { service, native, fetchImpl } = fixture();
   for (const env of [{}, { AGENTX_TEAM_HERMES_JSON: '{' }, configured({ ...profile, url: 'file:///private' }),
     { ...configured(), HOUSEHOLD_HERMES_URL: profile.url + '/' }, { ...configured(), HOUSEHOLD_HERMES_TOKEN: profile.token },
-    { ...configured(), HOUSEHOLD_PROTECTED_SOURCES_LOCAL_ONLY: 'true' }, { ...configured(), HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY: 'true' }]) {
+    { ...configured(), HOUSEHOLD_PROTECTED_SOURCES_LOCAL_ONLY: 'true' }]) {
     await expect(service(env).operate(request())).rejects.toThrow();
   }
   expect(() => selectRoute(configured({ ...profile, token: '' }, 'main'), 'main')).toThrow();

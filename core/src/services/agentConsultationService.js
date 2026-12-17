@@ -137,8 +137,8 @@ function createConsultations({ conversations, execute, observe, fetchImpl, recor
     if (!row) {
       const { runtime, profile, routeId } = selectRoute(env, input.member);
       requireProtectedBackend(runtime, env);
-      if (nativeInputOnly(runtime, env)) throw sourceTransferError();
       if (runtime === 'openclaw') {
+        if (nativeInputOnly(runtime, env)) throw sourceTransferError();
         const catalog = await observe({ operation: 'agents' });
         if (!catalog.agents?.some(agent => agent.id === input.member && !agent.internal)) throw fail('The requested collaborator is not installed.', 'CONSULTATION_MEMBER_UNAVAILABLE');
       }

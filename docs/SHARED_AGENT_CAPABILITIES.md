@@ -233,7 +233,11 @@ Install it without tools or personal memory. It appears in owner discovery
 only when configured. Invalid configuration blocks new consultations.
 
 Every new request snapshots the runtime, profile and native session identity.
-Hermes gets an independent session for each UUID. Only an exact terminal
+Hermes gets an independent session for each UUID. Its only input is the
+explicit owner tool question. The specialist profile supplies its own
+instructions. Core does not add a Household turn, attachments, history or
+selected sources. The browser input guard stays on the Household path and
+the local-only backend restriction still applies. Only an exact terminal
 receipt can produce an answer. After a disconnect Core observes the saved run
 without stopping or relaunching it. A lost acceptance without a saved run ID
 requires native investigation. Keep the original binding until pending runs

@@ -2,6 +2,8 @@
 
 const { createHash } = require('node:crypto');
 const { createHermesRunTransport } = require('./conversations/hermesRunTransport');
+const { isDeepStrictEqual } = require('node:util');
+const { directHermesBody } = require('./conversations/protectedSources');
 const { selectRoute } = require('./agentConsultationRoutes');
 
 const scope = { packId: 'personal_operator', scopeId: 'personal' };
@@ -28,12 +30,14 @@ function createHermesConsultations({ env, conversations, fetchImpl, recordUsage 
         routingSource: 'hermes/' + route.member, sessionKey: nativeKey, observeOnlyOnError: true,
         accepts: session => session.consultation?.routeId === route.routeId && session.agentId === route.member,
         checkReplay(request, state) {
-          if (request.session.hermesRuntime?.runId || state.key !== keyFor(request.session)) throw unavailable();
+          if (request.session.hermesRuntime?.runId || state.key !== keyFor(request.session)
+            || !isDeepStrictEqual(state.body, directHermesBody(request.session.consultation.question))) throw unavailable();
         },
         prepare({ session }) {
           if (session.hermesRuntime) throw unavailable();
-          return { body: { input: [{ role: 'user', content: session.consultation.question }],
-            instructions: 'Answer this consultation in the language of the request within your assigned role. Do not contact anyone. Report only confirmed results.' } };
+          // This owner tool supplies its own question. Never project a Household
+          // turn, its browser-only human marker, history, or extra instructions.
+          return { body: directHermesBody(session.consultation.question) };
         }
       },
       async persist(sessionId, state, expected, session) {
