@@ -14,6 +14,10 @@ const { cohortFingerprintForBatch } = require('../../../src/services/benchmark/q
 const { freezeJudgeConfig } = require('../../../src/services/benchmark/judgeExecutionContract');
 const { SCORER_VERSION } = require('../../../src/services/scoring/scorerVersion');
 const { validateSource, replayGrade } = require('../../../src/services/benchmark/gradeReplay');
+const { qualificationContractFingerprint, buildJudgeQualificationContract } = require('../../../src/services/benchmark/judgeQualificationContract');
+const { validateReasoningSource, acceptedReasoningGrade, sourceFingerprint } = require('../../../src/services/benchmark/numericReasoningReplay');
+const { regradedCohort } = require('../../../src/services/benchmark/currentReplays');
+const { intentHash } = require('../../../src/services/benchmark/gradeReplayRequest');
 
 const judge = { model: 'judge:latest', host: 'http://judge:11434', seed: 13, num_ctx: 8192 };
 const artifact = { ...judge, hostId: 'judge', digest: 'qualified', runtimeFingerprint: 'runtime',
@@ -78,6 +82,163 @@ function coding() {
             cases: [{ id: 'sum', args: [1, 3], expected: 4 }] }
     }, 'def add(x, y):\n    return x + y');
 }
+
+async function numericSource(kind = 'local', question = 'Calculate 11 + 8. Show your work.', answer = '11 + 8 = 19.\nFinal answer: 19') {
+    const input = await setup({ prompt: question, output_contract: undefined }, answer);
+    const { row, prompt, batch, judgeConfig, source } = input;
+    const { candidateKey } = require('../../../src/services/benchmark/inferenceContractSnapshot');
+    const { model, host, model_digest: digest } = row;
+    const qualification = buildJudgeQualificationContract(judgeConfig);
+    input.qualificationFingerprint = qualificationContractFingerprint(qualification);
+    input.purpose = 'numeric-reasoning-v1';
+    row.prompt = prompt.prompt;
+    row.truncation = { response_limit: row.execution_settings.num_predict };
+    row.repeat_index = 0;
+    const campaign = batch.inference_contract_campaign;
+    const candidate = campaign.candidates[0];
+    campaign.requestFingerprint = 'f'.repeat(64);
+    candidate.key = candidateKey(host, model);
+    candidate.contractFingerprint = 'b'.repeat(64);
+    candidate.execution.sampling = { profile: 'controlled', seed: null };
+    Object.assign(candidate.mode, { rankable: true, name: 'final_only' });
+    candidate.contract = { version: 'agentx.inference-contract.v1',
+        artifact: { digest, host, model, runtimeFingerprint: 'frozen', registryQualified: true, identityQualified: true },
+        qualification: { qualified: true, exactArtifact: true }, snapshot: { fingerprint: candidate.contractFingerprint },
+        contextBudget: { windowTokens: 4096, validatedWindowTokens: 4096, output: { reservedTokens: 2048 } } };
+    Object.assign(row.execution_settings, { sampling_profile: 'controlled', seed: null, artifact_digest: digest,
+        inference_contract_fingerprint: candidate.contractFingerprint, inference_contract_request_fingerprint: campaign.requestFingerprint });
+    if (kind === 'subscription') subscriptionSource(input);
+    const fields = { scorer_version: SCORER_VERSION, scoring_method: 'deterministic', deterministic_type: 'numeric', matched_expected: true,
+        quality_score: 10, deterministic_score: 10, deterministic_pass: true, quality_breakdown: { overall: 10 } };
+    if (kind !== 'historical') {
+        batch.judge_config = judgeConfig;
+        Object.assign(row, fields, { judge_qualification_contract: qualification, judge_execution_contract: judgeConfig.execution_contract,
+            judge_host: judgeConfig.host, judge_model: judgeConfig.model });
+    }
+    const cohort = await cohortFingerprintForBatch(batch, batch.judge_config, { scorerVersion: row.scorer_version });
+    row.quality_cohort_fingerprint = batch.quality_cohort_fingerprint = source.cohort = cohort;
+    input.base = kind === 'historical' ? { ...fields, quality_cohort_fingerprint: regradedCohort(source, input) } : row;
+    return input;
+}
+
+function subscriptionSource({ row, batch, source }) {
+    const { normalizeBenchmarkTarget } = require('../../../../shared/benchmarkTargetContract');
+    const { buildHarnessEnvelope } = require('../../../src/services/benchmark/harnessBrokerClient');
+    const { fingerprint, projectWorkerReceiptPublic } = require('../../../../shared/workerContract');
+    const target = normalizeBenchmarkTarget({ id: 'subscription', executionKind: 'harness', mode: 'isolated_model',
+        model: row.model, provider: 'provider', modelVersion: 'v1', harness: { name: 'openclaw', version: '1' },
+        tier: 'free_cloud', billing: 'included', adapter: { name: 'openclaw-subscription', version: '1' },
+        profile: { id: 'profile-test', version: '1', fingerprint: 'a'.repeat(64) },
+        api: { name: 'openclaw-model-sdk', version: '1' }, contextWindow: 4096, pricing: { kind: 'free' },
+        catalogFingerprint: 'b'.repeat(64) });
+    row.execution_target = target;
+    batch.targets = [target];
+    delete batch.inference_contract_campaign;
+    row.model_digest = null;
+    source.host = row.host = 'harness:openclaw';
+    source.think = true;
+    batch.execution_config = { think: true, sampling_profile: 'production', response_max_tokens: 2048, per_test_timeout_ms: 60000 };
+    Object.assign(row.execution_settings, { seed: null, temperature: null, top_p: null, think: true, think_mode: 'on',
+        sampling_profile: 'production', artifact_digest: null, inference_contract_fingerprint: target.profile.fingerprint });
+    const envelope = buildHarnessEnvelope({ target, batchId: row.batch_id, cellId: [target.id, row.prompt_id, 0].join(':'),
+        promptText: row.prompt, parameters: { thinking: true, maxTokens: 2048, timeoutMs: 60000 } });
+    row.provider_usage = { durationMs: 5000, inputTokens: 8, outputTokens: 17, totalTokens: 25,
+        costNanodollars: 0, turns: 1, toolCalls: 0 };
+    row.execution_receipt = projectWorkerReceiptPublic({
+        schema: 'agentx.worker-receipt/v1', schemaVersion: 1, executionProfile: 'portable', finalState: 'succeeded',
+        identity: { harness: target.harness, adapter: target.adapter, api: target.api, environment: target.profile,
+            provider: { name: target.provider, version: '1' }, model: { name: target.model, version: target.modelVersion } },
+        fingerprints: { prompt: envelope.prompt.fingerprint, envelope: envelope.fingerprint,
+            policies: envelope.policies.fingerprint, tools: envelope.tools.schemaFingerprint },
+        execution: { source: 'openclaw', mode: 'model', modelCalls: 1, toolsExecuted: 0,
+            modelVersionSource: 'not-observed', upstreamProvider: null, costSource: 'runtime-estimate',
+            noMemory: true, noTools: true, noAgentPrompt: true, noRuntimeFallback: true, providerRoutingPinned: true,
+            nativeReceiptFingerprint: 'b'.repeat(64), targetFingerprint: target.catalogFingerprint, contextFingerprint: 'a'.repeat(64),
+            payloadFingerprint: 'c'.repeat(64), reasoningEffort: 'low', outputLimitMode: 'verified-usage', providerMaxOutputTokens: 8192 },
+        usage: row.provider_usage, result: { contractSatisfied: true, fingerprint: fingerprint(row.response) }
+    }, { envelope });
+}
+
+test.each(['local', 'historical', 'subscription'])('supplements one %s numeric match from the frozen visible answer', async kind => {
+    const input = await numericSource(kind);
+    const { base, row, source, purpose, qualificationFingerprint, scorerVersion } = input;
+    const before = JSON.stringify(input);
+    const score = await replayGrade(input);
+    expect(score).toMatchObject({ scoring_method: 'decomposed', scoring_type: 'math', judge_reliable: true,
+        quality_breakdown: { method: 10, rigor: 10, clarity: 10 }, attention_check: { passed: true } });
+    for (const [, options] of fetch.mock.calls) {
+        const body = JSON.parse(options.body);
+        expect(body.model).toBe(judge.model);
+        expect(body.prompt).toContain(row.response);
+        expect(body.prompt).not.toContain(row.thinking);
+    }
+    expect(JSON.stringify(input)).toBe(before);
+    const grade = { resultId: source.resultId, promptId: source.promptId, responseSha256: source.responseSha256,
+        score, originalScore: row.quality_score, originalScorer: row.scorer_version, sourceFingerprint: sourceFingerprint(input) };
+    const job = { purpose, qualificationFingerprint, scorerVersion, qualificationId: 'a'.repeat(24), sources: [source],
+        state: 'completed', runtimeReleased: true, reservations: [source.resultId + '/' + purpose],
+        qualificationContract: score.judge_qualification_contract, judgeModel: judge.model, judgeHost: judge.host };
+    job.intentHash = intentHash(job);
+    const effective = { ...row, ...base };
+    expect(validateReasoningSource({ ...input, base: effective })).toMatchObject({ prompt: row.prompt });
+    expect(acceptedReasoningGrade(job, source, grade, row, effective)).toBe(true);
+    for (const patch of [{ reservations: [] }, { runtimeReleased: false }, { purpose: undefined },
+        { judgeHost: 'other' }, { intentHash: 'wrong' }, { qualificationContract: null }]) {
+        expect(acceptedReasoningGrade({ ...job, ...patch }, source, grade, row, base)).toBe(false);
+    }
+    for (const patch of [{ attention_check: { passed: true } }, { judge_reliable: false }, { judge_qualification_contract: null },
+        { judge_execution_contract: null }, { judge_window_chars: 1 },
+        { quality_breakdown: { method: 11, rigor: 8, clarity: 8 } }, { quality_breakdown: { method: 8, clarity: 8 } }]) {
+        expect(acceptedReasoningGrade(job, source, { ...grade, score: { ...score, ...patch } }, row, base)).toBe(false);
+    }
+    expect(acceptedReasoningGrade(job, source, grade, row, { ...base, deterministic_score: 0 })).toBe(false);
+});
+
+test.each([
+    ['local', 'grade by another judge', o => { o.row.judge_host = 'other'; }],
+    ['local', 'source settings', o => { o.row.execution_settings.inference_contract_fingerprint = 'different'; }],
+    ['local', 'failed numeric check', o => { o.row.deterministic_pass = false; }],
+    ['local', 'changed limit', o => { o.row.truncation.response_limit = 100; }],
+    ['local', 'cohort', o => { o.batch.execution_config.temperature = 0.77; }],
+    ['local', 'prompt suffix', o => { o.row.prompt += '\n\nExtra instructions'; }],
+    ['local', 'truncation', o => { o.row.truncation = { done_reason: 'length' }; }],
+    ['local', 'existing working', o => { o.row.quality_breakdown.rigor = 0; }],
+    ['historical', 'missing replay', o => { o.base = null; }],
+    ['historical', 'different replay judge', o => { o.qualificationFingerprint = 'e'.repeat(64); }],
+    ['historical', 'human authority', o => { o.row.human_score = 0; }],
+    ['historical', 'already judged', o => { o.base.scoring_method = 'decomposed'; }],
+    ['subscription', 'absent receipt', o => { o.row.execution_receipt = null; }],
+    ['subscription', 'target substitution', o => { o.row.execution_target.adapter.name = 'other'; }],
+    ['subscription', 'provider change', o => { o.row.execution_receipt.identity.provider.name = 'other'; }],
+    ['subscription', 'fallback', o => { o.row.execution_receipt.execution.noRuntimeFallback = false; }],
+    ['subscription', 'effort', o => { o.row.execution_receipt.execution.reasoningEffort = 'high'; }],
+    ['subscription', 'unsealed receipt', o => { delete o.row.execution_receipt.fingerprint; }],
+    ['subscription', 'different result', o => {
+        o.row.response = 'The final answer is 19';
+        o.source.responseSha256 = createHash('sha256').update(o.row.response).digest('hex');
+    }]
+])('refuses %s reasoning replay with %s', async (kind, _reason, mutate) => {
+    const input = await numericSource(kind);
+    mutate(input);
+    expect(() => validateReasoningSource(input)).toThrow(expect.objectContaining({ code: 'GRADE_REPLAY_SOURCE' }));
+    await expect(replayGrade(input)).rejects.toMatchObject({ code: 'GRADE_REPLAY_SOURCE' });
+    expect(fetch).not.toHaveBeenCalled();
+});
+
+test('requires the requested working and a verified number, and cannot enter the ordinary replay path', async () => {
+    for (const input of [await numericSource('local', 'Calculate 11 + 8.'), await numericSource('local', undefined, '21'),
+        { ...await numericSource('subscription'), purpose: undefined }]) {
+        await expect(replayGrade(input)).rejects.toMatchObject({ code: 'GRADE_REPLAY_SOURCE' });
+    }
+    expect(fetch).not.toHaveBeenCalled();
+});
+
+test('failed attention on a reasoning supplement never publishes a grade', async () => {
+    fetch.mockImplementation(async () => responseData('YES'));
+    await expect(replayGrade(await numericSource())).rejects.toMatchObject({
+        code: 'GRADE_REPLAY_SCORE', rejectionReason: 'attention_failed'
+    });
+});
 
 test('replays deterministic scoring without producing a synthetic judge call or changing the original', async () => {
     const input = await setup();

@@ -9,6 +9,7 @@ const schema = new Schema({
     _id: { type: String, required: true },
     queueRequestId: { type: String, required: true, immutable: true },
     dispatchId: { type: String, required: true, immutable: true },
+    purpose: { type: String, enum: ['numeric-reasoning-v1'], immutable: true },
     scorerVersion: { type: String, required: true, immutable: true },
     qualificationId: { type: String, required: true, immutable: true },
     qualificationFingerprint: { type: String, required: true, immutable: true },

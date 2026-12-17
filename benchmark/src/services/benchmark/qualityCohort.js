@@ -42,7 +42,11 @@ function judgeTargetFor(judgeConfig = {}) {
 /**
  * The cohort a batch's results belong to once `judgeConfig` has judged them.
  */
-async function cohortFingerprintForBatch(batch, judgeConfig, { scorerVersion = SCORER_VERSION } = {}) {
+async function cohortFingerprintForBatch(batch, judgeConfig, options) {
+    return cohortFingerprintForBatchSync(batch, judgeConfig, options);
+}
+
+function cohortFingerprintForBatchSync(batch, judgeConfig, { scorerVersion = SCORER_VERSION } = {}) {
     const resolvedJudge = resolveJudgeConfig(judgeConfig || {});
     return buildQualityCohortFingerprint({
         scorerVersion,
@@ -160,6 +164,7 @@ module.exports = {
     applyJudgeCohort,
     selectComparisonCohort,
     cohortFingerprintForBatch,
+    cohortFingerprintForBatchSync,
     judgeTargetFor,
     PROFILE_CONTRACT,
     recoverPromptFingerprints,

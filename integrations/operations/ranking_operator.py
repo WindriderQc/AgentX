@@ -336,6 +336,7 @@ class Operator:
         require(result['requestId'] == self.tag and result['queueRequestId'] == job['id']
                 and result['dispatchId'] == job['dispatchId']
                 and result['workloadId'] == 'grade-replay:' + self.tag
+                and result.get('purpose') == body.get('purpose')
                 and result['sourceIds'] == ids and len(ids) == line['count']
                 and all(result[k] == body[k] for k in ('scorerVersion', 'qualificationId', 'qualificationFingerprint')),
                 'replay identity mismatch')
@@ -351,7 +352,7 @@ class Operator:
             return
 
         grades = result.get('grades') or []
-        methods = ('deterministic', 'quick', 'reference', 'decomposed', 'llm_judge')
+        methods = ('decomposed',) if body.get('purpose') else ('deterministic', 'quick', 'reference', 'decomposed', 'llm_judge')
         def rejected(g):
             return (isinstance(g, dict) and g.get('rejected') == 'GRADE_REPLAY_SCORE'
                     and 'quality_score' not in g and 'scoring_method' not in g)

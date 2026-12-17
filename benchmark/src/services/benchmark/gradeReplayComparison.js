@@ -49,7 +49,7 @@ function compare({ replays, anchors, originals, batches, prompts, qualification,
         count: common.size, cohort: first.quality_cohort_fingerprint } : null;
     const groups = new Map();
     for (const replay of replays) {
-        if (!['completed', 'partial'].includes(replay.state) || replay.runtimeReleased !== true || replay.scorerVersion !== scorerVersion
+        if (replay.purpose || !['completed', 'partial'].includes(replay.state) || replay.runtimeReleased !== true || replay.scorerVersion !== scorerVersion
             || replay.qualificationFingerprint !== contract || !qualifiedIds.has(replay.qualificationId)
             || qualificationContractFingerprint(replay.qualificationContract) !== contract) continue;
         for (const grade of replay.grades) {
@@ -79,7 +79,8 @@ function compare({ replays, anchors, originals, batches, prompts, qualification,
 
 async function comparison() {
     const empty = { anchor: null, scorerVersion: SCORER_VERSION, judgeModel: null, rows: [] };
-    const jobs = await Replay.find({ state: { $in: ['completed', 'partial'] }, scorerVersion: SCORER_VERSION, runtimeReleased: true },
+    const jobs = await Replay.find({ purpose: { $exists: false }, state: { $in: ['completed', 'partial'] },
+        scorerVersion: SCORER_VERSION, runtimeReleased: true },
         'sources scorerVersion state runtimeReleased judgeHost judgeModel qualificationId qualificationContract qualificationFingerprint '
         + 'grades.resultId grades.promptId grades.responseSha256 grades.rejected grades.originalScore grades.originalScorer '
         + 'grades.score.quality_score grades.score.scorer_version grades.score.scoring_method grades.score.judge_model '
