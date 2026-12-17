@@ -97,7 +97,7 @@ class SubscriptionSelectionTests(unittest.TestCase):
         replies = {plan.API+'prompts': catalog, plan.API+'scoring-profile': {}, plan.PINS: prefs,
                    plan.API+'judge/qualifications': registry(good), plan.API+'targets': BROKER,
                    plan.API+'judge/qualifications/passed': dict(good, cases=cases),
-                   plan.API+'generalist-leaderboard?axis=quality&series=all&reasoningMode=all&includeCloud=true':
+                   plan.API+'generalist-leaderboard?axis=quality&series=all&reasoningMode=all&evidence=generations&includeCloud=true':
                        dict(series=[])}
         with patch('ranking_plan.ready', return_value=None) as ready:
             row, = plan.inspect(cfg, replies.__getitem__, [])
@@ -181,6 +181,7 @@ class SubscriptionEvidenceTests(unittest.TestCase):
         with patch('ranking_operator.snapshot', return_value=dict(clear=True)):
             self.o.collect(self.job, self.line, 'native')
         self.assertIn('&includeCloud=true', self.o.api.call_args_list[2].args[0])
+        self.assertIn('&evidence=generations', self.o.api.call_args_list[2].args[0])
         self.assertEqual(self.o.api.call_args.args[0], plan.API+'results/'+RESULT)
         return self.o.receipt.call_args.kwargs
 

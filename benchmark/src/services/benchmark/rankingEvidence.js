@@ -1,6 +1,6 @@
 'use strict';
 
-const BenchmarkResult = require('../../../models/BenchmarkResult');
+const ranking = require('./currentGrades');
 const { GENERALIST_AGGREGATION_OPTIONS } = require('./generalistScoreConstants');
 const { qualityRankingStages } = require('./leaderboardBudget');
 const { rankingStability } = require('./rankingStability');
@@ -10,7 +10,7 @@ const identity = row => JSON.stringify([row.model, row.host || '', row.qualityCo
 // One query for the model table and its optional paired analyses. No prompt
 // text, response, reasoning or seed list leaves the service in the projection.
 async function questionEvidence(match, cohorts) {
-    const rows = await BenchmarkResult.aggregate([
+    const rows = await ranking.aggregate([
         ...qualityRankingStages({ $and: [match, { quality_cohort_fingerprint: { $in: [...cohorts] },
             prompt_fingerprint: { $type: 'string' } }] }),
         { $match: { quality_score: { $gte: 0, $lte: 10 } } },

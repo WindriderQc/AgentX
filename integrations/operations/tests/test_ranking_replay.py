@@ -97,7 +97,7 @@ class ReplaySelection(unittest.TestCase):
             scoringProfile=plan.fingerprint({}))
         responses = {plan.PINS: prefs, plan.API+'prompts': prompts, plan.API+'scoring-profile': {},
                      plan.API+'judge/qualifications': {}, plan.API+'targets': BROKER,
-                     plan.API+'generalist-leaderboard?axis=quality&series=all&reasoningMode=all&includeCloud=true':
+                     plan.API+'generalist-leaderboard?axis=quality&series=all&reasoningMode=all&evidence=generations&includeCloud=true':
                          dict(series=[])}
         with patch('ranking_plan.ready', return_value=None), patch('ranking_plan.choose_judge', return_value=dict(GOOD)), \
                 patch('ranking_plan.validated_categories', return_value=['math']):

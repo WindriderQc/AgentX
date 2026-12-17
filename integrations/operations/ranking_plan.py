@@ -158,7 +158,9 @@ def validated_categories(get, registry, judge):
 
 
 def leaderboard(get, cloud):
-    query = 'generalist-leaderboard?axis=quality&series=all&reasoningMode=all'
+    # The plan and its receipts count original generations. Regrading a
+    # saved answer must never add or remove a test from that ledger.
+    query = 'generalist-leaderboard?axis=quality&series=all&reasoningMode=all&evidence=generations'
     return get(API + query + ('&includeCloud=true' if cloud else ''))['series']
 
 

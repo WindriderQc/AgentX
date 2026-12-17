@@ -3080,6 +3080,8 @@ describe('Benchmark System - Integration Tests', () => {
     });
 
     describe('GET /api/benchmark/generalist-leaderboard', () => {
+        const { SCORER_VERSION } = require('../../src/services/scoring/scorerVersion');
+
         it('serves one scope and ignores legacy trust parameters', async () => {
             for (const query of ['', '&trustScope=trusted', '&trust=exploratory', '&trustScope=bogus']) {
                 const response = await api.get(`/api/benchmark/generalist-leaderboard?axis=quality${query}`);
@@ -3113,6 +3115,7 @@ describe('Benchmark System - Integration Tests', () => {
                     prompt_name: 'Code task',
                     prompt_category: 'coding',
                     prompt_level: 3,
+                    scorer_version: SCORER_VERSION,
                     quality_score: 8.0,
                     success: true
                 },
@@ -3123,6 +3126,7 @@ describe('Benchmark System - Integration Tests', () => {
                     prompt_name: 'Reasoning task',
                     prompt_category: 'reasoning',
                     prompt_level: 4,
+                    scorer_version: SCORER_VERSION,
                     quality_score: 7.5,
                     success: true
                 }
@@ -3164,6 +3168,7 @@ describe('Benchmark System - Integration Tests', () => {
                 prompt_name: 'Coding evidence prompt',
                 prompt_category: 'coding',
                 prompt_level: 4,
+                scorer_version: SCORER_VERSION,
                 quality_score: 8.0,
                 success: true
             });
@@ -3198,7 +3203,7 @@ describe('Benchmark System - Integration Tests', () => {
             });
             const receipt = executionProfile => ({ schema: 'agentx.worker-receipt/v1', schemaVersion: 1, executionProfile,
                 finalState: 'succeeded', result: { contractSatisfied: true }, fingerprint: 'c'.repeat(64) });
-            const base = { model: 'shared-local-model', prompt: 'Explain the proof boundary', prompt_name: 'Agent proof prompt',
+            const base = { scorer_version: SCORER_VERSION, model: 'shared-local-model', prompt: 'Explain the proof boundary', prompt_name: 'Agent proof prompt',
                 prompt_category: 'reasoning', prompt_level: 4, quality_cohort_fingerprint: cohort, success: true };
             const first = agentTarget('agent-one', '1'.repeat(64)), second = agentTarget('agent-two', '2'.repeat(64));
             await BenchmarkResult.create([
@@ -3254,6 +3259,7 @@ describe('Benchmark System - Integration Tests', () => {
                 prompt_name: 'Cloud proof prompt',
                 prompt_category: 'reasoning',
                 prompt_level: 4,
+                scorer_version: SCORER_VERSION,
                 quality_score: 8,
                 quality_cohort_fingerprint: cohort,
                 success: true
@@ -3350,6 +3356,7 @@ describe('Benchmark System - Integration Tests', () => {
                         prompt_name: 'Reasoning task',
                         prompt_category: 'reasoning',
                         prompt_level: 3,
+                        scorer_version: SCORER_VERSION,
                         quality_score: 7.5,
                         success: true,
                         excluded_from_leaderboard: false
@@ -3361,6 +3368,7 @@ describe('Benchmark System - Integration Tests', () => {
                         prompt_name: 'Reasoning task',
                         prompt_category: 'reasoning',
                         prompt_level: 3,
+                        scorer_version: SCORER_VERSION,
                         quality_score: 9.5,
                         success: true,
                         excluded_from_leaderboard: false
@@ -3421,6 +3429,7 @@ describe('Benchmark System - Integration Tests', () => {
                     prompt_name: 'Reasoning task',
                     prompt_category: 'reasoning',
                     prompt_level: 3,
+                    scorer_version: SCORER_VERSION,
                     quality_score: 7.5,
                     success: true,
                     infra_error: false
@@ -3435,6 +3444,7 @@ describe('Benchmark System - Integration Tests', () => {
                     prompt_name: 'Reasoning task',
                     prompt_category: 'reasoning',
                     prompt_level: 3,
+                    scorer_version: SCORER_VERSION,
                     quality_score: 10,
                     success: false,
                     infra_error: true,
@@ -3473,6 +3483,7 @@ describe('Benchmark System - Integration Tests', () => {
                     prompt_name: 'Reasoning task',
                     prompt_category: 'reasoning',
                     prompt_level: 3,
+                    scorer_version: SCORER_VERSION,
                     quality_score: 7.5,
                     success: true,
                     infra_error: false
@@ -3484,6 +3495,7 @@ describe('Benchmark System - Integration Tests', () => {
                     prompt_name: 'Reasoning task',
                     prompt_category: 'reasoning',
                     prompt_level: 3,
+                    scorer_version: SCORER_VERSION,
                     quality_score: 9.5,
                     success: true,
                     infra_error: true // corrupt combination — infra exclusion must still win
@@ -3518,6 +3530,7 @@ describe('Benchmark System - Integration Tests', () => {
                     prompt_name: 'Reasoning task',
                     prompt_category: 'reasoning',
                     prompt_level: 3,
+                    scorer_version: SCORER_VERSION,
                     quality_score: 7.5,
                     success: true,
                     excluded_from_leaderboard: false
@@ -3529,6 +3542,7 @@ describe('Benchmark System - Integration Tests', () => {
                     prompt_name: 'Reasoning task',
                     prompt_category: 'reasoning',
                     prompt_level: 3,
+                    scorer_version: SCORER_VERSION,
                     quality_score: 9.5,
                     success: true,
                     human_review_status: 'rejected',

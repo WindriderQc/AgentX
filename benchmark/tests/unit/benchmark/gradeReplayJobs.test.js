@@ -175,3 +175,38 @@ test('an unusable verdict is isolated without dropping the other answers or inve
     expect(result.grades[1].quality_score).toBe(9);
     expect(Result.updateOne).not.toHaveBeenCalled();
 });
+
+test('only the latest usable released grade replaces each answer under an active qualification', async () => {
+    const { currentReplays } = require('../../../src/services/benchmark/currentReplays');
+    const { validateSource } = require('../../../src/services/benchmark/gradeReplay');
+    listQualifications.mockResolvedValue({ records: [{ ...qual, judge_host: 'host' }] });
+    const score = { scorer_version: SCORER_VERSION, scoring_method: 'decomposed', quality_score: 8,
+        attention_check: { passed: true }, judge_model: 'grader', judge_host: 'host', judge_qualification_contract: contract };
+    const grade = { ...item, originalScorer: original.scorer_version, originalScore: original.quality_score, score };
+    const job = { ...request, state: 'partial', runtimeReleased: true, qualificationContract: contract,
+        judgeModel: 'grader', judgeHost: 'host', grades: [grade] };
+    const jobs = [job, { ...job, grades: [{ ...grade, score: { ...score, quality_score: 4 } }] }];
+    jest.spyOn(Replay, 'find').mockImplementation(filter => {
+        expect(filter).toEqual({ state: { $in: ['completed', 'partial'] }, runtimeReleased: true, scorerVersion: SCORER_VERSION });
+        return { sort: (order) => {
+            expect(order.finishedAt).toBe(-1);
+            return { lean: async () => jobs };
+        } };
+    });
+    const current = await currentReplays();
+    expect(current).toHaveLength(1);
+    expect(current[0]).toMatchObject({ id: item.resultId, fields: { quality_score: 8,
+        scorer_version: SCORER_VERSION, judge_model: 'grader', deterministic_score: null, subjective_score: null } });
+    expect(current[0].fields.quality_cohort_fingerprint).not.toBe(item.cohort);
+    jobs.pop();
+    for (const change of [{ rejected: 'GRADE_REPLAY_SCORE' }, { originalScore: 0 },
+        { score: { ...score, attention_check: { passed: false } } }, { score: { ...score, judge_model: 'other' } }]) {
+        job.grades = [{ ...grade, ...change }];
+        expect(await currentReplays()).toEqual([]);
+    }
+    job.grades = [grade];
+    validateSource.mockImplementationOnce(() => { throw Object.assign(new Error('changed'), { code: 'GRADE_REPLAY_SOURCE' }); });
+    expect(await currentReplays()).toEqual([]);
+    listQualifications.mockResolvedValue({ records: [] });
+    expect(await currentReplays()).toEqual([]);
+});
