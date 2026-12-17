@@ -58,7 +58,42 @@ An explicit display request needs a short announcement; reading aloud is a
 separate request. Incomplete show blocks retain `partial: true`, including in
 stored history. A proposed block does not prove browser loading or playback.
 Markdown uses Core's pinned parser and sanitizer; HTML controls, remote Markdown
-images and active links are excluded. Copy retains the source text.
+images and active HTML are excluded. The surface controls whether ordinary
+links are clickable. Copy retains the source text.
+
+## Desktop views and reply groups
+
+In the Family desktop menu, opening visual content compacts the surrounding
+panels. Navigation, speech controls, the avatar and the composer remain
+available. The two Family boards keep their own catalogue and permissions.
+The [Family browser journey](../core/tests/browser/nestorFamilyViewsJourney.cjs)
+uses the product shell and verifies the visible frame bounds at desktop widths.
+
+In the personal workspace, **Vue d’ensemble** groups two to six cards from
+the latest complete live reply. The browser matches blocks by object identity
+within the request, checks the final turn and revision, then uses the order
+of the written references for the layout, picker and local commands. Eligible
+cards are notes, lists, tables, code, links, images and pages. Partial,
+historical or ambiguous groups and other card types keep the ordinary stack.
+The layout opens automatically in a wide, active workspace unless the view
+is pinned, expanded or the user has interacted during the reply.
+
+Select an image to enlarge it, or select a card and use **Agrandir**.
+**Réduire** and Escape return from the enlarged group to the overview.
+The browser keeps each original card and frame mounted, including the
+selected page's scroll position and form fields. Only the selected card
+supplies screen context. **Cocher ici** adds temporary check marks to simple
+unordered lists in personal replies. Marks belong to the card only. They
+do not change a task, the source text, the copied answer or the history.
+The [mixed reply journey](../core/tests/browser/fixtures/replyOverview.cjs)
+runs with the screen commands browser test.
+
+The page status line and the selected card observation check the same
+catalogue destination and readiness state. Pages that publish
+`AgentXPresentedContent` notify the parent via `agentx-screen-read` on
+state changes. The parent reads that page's current state again, ignoring
+the event payload. An external tab or frame identifies its host without
+claiming access to its contents.
 
 ## YouTube in personal Nestor
 

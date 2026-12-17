@@ -456,6 +456,7 @@
       const board = create(presentation.board, { secrets, space, getLanguage, heading: 'Contenu', onChange: presentation.update });
       return { add(block) {
         const added = board.add(block);
+        if (added && block.kind === 'list') root.NestorReplyOverview?.offerChecklist(presentation.selected());
         if (added && block.kind === 'image') presentation.revealImage?.();
         if (added && block.kind === 'video') {
           const card = presentation.selected();
@@ -467,7 +468,8 @@
           });
         }
         return added;
-      }, restore: board.restore, has: board.has, canFollow: presentation.canFollow, command: presentation.command,
+      }, restore: board.restore, has: board.has, beginReply: presentation.beginReply,
+        canFollow: presentation.canFollow, command: presentation.command,
         addCompanion(block) {
           if (!presentation.canFollow()) return false;
           const current = presentation.active() ? board.context()[0] : null;

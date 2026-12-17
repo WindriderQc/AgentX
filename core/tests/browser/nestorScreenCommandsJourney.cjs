@@ -341,6 +341,7 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
   heard = 'Hey Nestor'; await page.evaluate(() => window.say());
   await photoFrame.waitFor({ state: 'hidden' }); await listening();
   assert.equal(submissions.length, photoTurns, 'local-backend photo wake creates no model request');
+  await require('./fixtures/replyOverview.cjs')({ context, origin, output });
   assert.deepEqual(errors, []);
   fs.writeFileSync(path.join(output, 'steps.json'), JSON.stringify(steps, null, 2));
   console.log(JSON.stringify({ browser: 'Chromium', commands: steps.length, modelRequests: submissions, errors, output, liveModelCalls: 0 }));
