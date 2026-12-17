@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const { loadBrowserModule } = require('../helpers/browserModule');
 
 const escape = value => String(value).replace(/[&<>"']/g, char => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[char]));
 function load() {
@@ -147,8 +148,9 @@ test.each([0, 1, 5])('does not open an unsupported %i-record comparison', count 
 });
 
 test('reference judging displays percentages and individual verdicts without treating metadata as score bars', () => {
-    const context = vm.createContext({ window: {}, escapeHtml: escape, getScoreClass: () => '', getScoreColor: () => 'green' });
-    vm.runInContext(fs.readFileSync(path.resolve(__dirname, '../../public/js/results-explorer-inspector.js'), 'utf8'), context);
+    const context = loadBrowserModule('results-explorer-inspector.js', 'renderJudgingTab', {
+        window: {}, escapeHtml: escape, ...loadBrowserModule('components/numeric-assessment.js', 'renderNumericAssessment')
+    });
     const html = context.renderJudgingTab(response({
         scoring_method: 'reference', composite_score: null,
         quality_breakdown: {

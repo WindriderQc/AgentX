@@ -267,7 +267,7 @@ app.get('/results-explorer', (req, res) => {
       '<script src="/benchmark/js/results-explorer-charts.js"></script>',
       '<script src="/benchmark/js/results-explorer-comparison.js"></script>',
       '<script src="/benchmark/js/results-qualification-card.js"></script>',
-      '<script src="/benchmark/js/results-explorer-inspector.js"></script>'
+      '<script type="module" src="/benchmark/js/results-explorer-inspector.js"></script>'
     ].join('\n')
   });
 });
