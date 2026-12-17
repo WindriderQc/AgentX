@@ -29,12 +29,13 @@ function routes(env) {
     const spec = config[member];
     if (!spec || typeof spec.profile !== 'string' || !/^[a-z0-9][a-z0-9_-]{0,62}$/.test(spec.profile)
       || typeof spec.token !== 'string' || !/^[!-~]+$/.test(spec.token) || spec.token === env.HOUSEHOLD_HERMES_TOKEN
-      || typeof spec.url !== 'string' || Object.keys(spec).some(k => !['profile','url','token'].includes(k))) throw unavailable();
+      || spec.access !== undefined && spec.access !== 'read'
+      || typeof spec.url !== 'string' || Object.keys(spec).some(k => !['profile','url','token','access'].includes(k))) throw unavailable();
     const url = endpoint(spec.url);
     if (endpoints.has(url)) throw unavailable();
     endpoints.add(url);
-    return [{ member, runtime: 'hermes', profile: spec.profile, configured: true,
-      routeId: digest(JSON.stringify([member, spec.profile, url])), config: { url, token: spec.token } }];
+    return [{ member, runtime: 'hermes', profile: spec.profile, configured: true, ...(spec.access && { access: spec.access }),
+      routeId: digest(JSON.stringify([member, spec.profile, url, ...(spec.access ? [spec.access] : [])])), config: { url, token: spec.token } }];
   });
 }
 
@@ -48,7 +49,8 @@ function selectRoute(env, member) {
 
 function describeRoutes(env = process.env) {
   try {
-    return routes(env).map(({ member, runtime, profile, configured }) => ({ member, runtime, profile, configured }));
+    return routes(env).map(({ member, runtime, profile, configured, access }) =>
+      ({ member, runtime, profile, configured, ...(access && { access }) }));
   } catch { return []; }
 }
 

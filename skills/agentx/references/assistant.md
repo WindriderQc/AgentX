@@ -207,6 +207,10 @@ request needs the collaborator's own capability.
   seconds per pending call, so call again without adding `sleep`; honor any
   returned retry delay. Report only the returned answer and evidence. If
   uncertain, keep polling the original identity; never submit a replacement.
+- Check the current `consult_team` description before assigning work. A
+  read-only member can inspect its sources. Use the existing authorized
+  workflow for changes, delivery and approvals. A completed read never
+  verifies an edit. Quote financial coverage and mail pagination limits.
 - When owner discovery includes `reviewer`, use it for an independent technical
   review of supplied text or a small diff. Include the relevant excerpt and
   the expected behavior. The reviewer cannot inspect a repository, run tests

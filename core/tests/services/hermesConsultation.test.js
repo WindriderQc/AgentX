@@ -142,3 +142,37 @@ test('owner discovery and team view show the optional role without leaking any c
     else process.env.AGENTX_TEAM_HERMES_JSON = saved;
   }
 });
+
+test('the operator selects a read-only specialist and Core snapshots the declared access', async () => {
+  const { service, native } = fixture();
+  const spec = { ...profile, profile: 'comptable', access: 'read' };
+  const env = configured(spec, 'comptable');
+  const input = { ...request(), member: 'comptable' };
+  const dedicated = service({ ...env, HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY: 'true' });
+  const route = selectRoute(env, input.member);
+  expect(describeRoutes(env)).toContainEqual({ member: 'comptable', profile: 'comptable', configured: true, runtime: 'hermes', access: 'read' });
+  expect(route.routeId).not.toBe(selectRoute(configured({ ...spec, access: undefined }, input.member), input.member).routeId);
+  expect(() => selectRoute(configured({ ...spec, access: 'write' }, input.member), input.member)).toThrow();
+  expect(await dedicated.operate(input)).toMatchObject({ access: 'read', member: 'comptable', runtime: 'hermes' });
+  expect(await dedicated.operate(status(input))).toMatchObject({ access: 'read', state: 'completed' });
+  expect(await service({}).operate(input)).toMatchObject({ access: 'read', runtime: 'hermes', state: 'completed' });
+  expect(native).not.toHaveBeenCalled();
+});
+
+test('owner discovery lists read-only consultations explicitly and keeps their keys private', async () => {
+  const saved = process.env.AGENTX_TEAM_HERMES_JSON;
+  try {
+    process.env.AGENTX_TEAM_HERMES_JSON = JSON.stringify({
+      comptable: { ...profile, profile: 'comptable', access: 'read' },
+      secretary: { ...profile, token: 'other-private', url: 'http://other.fixture', profile: 'secretary', access: 'read' }
+    });
+    const tools = (await handleOwnerMcp({ jsonrpc: '2.0', id: 1, method: 'tools/list' })).result.tools;
+    const team = tools.find(t => t.name === 'consult_team');
+    expect(team.description).toContain('Read-only consultations for secretary, comptable');
+    expect(team.description).not.toContain('Gmail/actions');
+    expect(JSON.stringify(team)).not.toMatch(/other-private|synthetic-private|\.fixture/);
+  } finally {
+    if (saved === undefined) delete process.env.AGENTX_TEAM_HERMES_JSON;
+    else process.env.AGENTX_TEAM_HERMES_JSON = saved;
+  }
+});
