@@ -1,5 +1,11 @@
 # Failure diagnostics
 
+Lane output alerts distinguish a finished one-token Benchmark warm-up from a
+scored or interactive answer. An authenticated Benchmark warm-up ending at
+its planned one-token output limit does not raise an output-failure alert.
+Incomplete execution, real context loss, and ordinary answer limits still
+surface through the existing checks.
+
 The operator-facing interpretation is described in [operational screens](OPERATOR_UI.md).
 
 Core exposes a read-only `agentx.failure-diagnostic/v1` projection through

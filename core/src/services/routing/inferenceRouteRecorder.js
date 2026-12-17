@@ -180,6 +180,9 @@ function createAttemptRecorder({
                 outcome: attemptData && status === 'success'
                     ? summarizeOllamaOutcome(attemptData)
                     : null,
+                warmupOutputTokens: consumerContract === 'benchmark-service-v1'
+                    && body.callerDetail === 'benchmark-warmup' && body.think === false
+                    ? attemptOptions?.num_predict : undefined,
                 lane: laneName,
                 campaignId: body.campaignId || body.batchId || telemetryContext.workItemId || null,
             },
