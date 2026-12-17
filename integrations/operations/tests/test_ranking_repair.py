@@ -193,6 +193,45 @@ class Repair(unittest.TestCase):
         self.assertEqual(self.inspect()['on']['status'], 'repair receipt changed')
         self.assertEqual(self.inspect()['off']['status'], 'ready')
 
+    def test_reviewed_output_limit_closes_only_the_released_attempt(self):
+        line = self.inspect()['off']
+        batch, detail = self.prepare(line)
+        tag = self.o.tag
+        limit = detail['truncation']
+        limit.update(response_truncated=True, response_tokens=4096, done_reason='length',
+                     truncation_invalidates_score=False, input_truncated=False, hidden_response_cap=False)
+        detail.update(quality_score=0, attention_check={'passed': True}, scoring_method='decomposed')
+        item = self.collect(line, batch, detail)
+        self.assertTrue(item['hold'])
+        batch_id = '6' * 24
+        batch.update(_id=batch_id, tags=['rank-' + tag.rsplit('-', 1)[-1]])
+        detail.update(batch_id=batch_id)
+        self.responses[plan.API + 'batch/' + batch_id + '?include_all_results=true'] = batch
+        self.responses[plan.API + 'results/' + RESULT] = detail
+        item.update(batch=batch_id, tag=tag, receiptSha256='f' * 64)
+        self.previous.append(item)
+        self.assertEqual(self.inspect()['off']['status'], 'review receipt')
+        self.cfg['reviewedLimits'] = {tag: '0' * 64}
+        self.assertEqual(self.inspect()['off']['status'], 'review receipt')
+        self.cfg['reviewedLimits'][tag] = item['receiptSha256']
+        following = self.inspect()['off']
+        self.assertEqual(following['status'], 'ready')
+        self.assertEqual(following['body']['prompt_ids'], [prompt_id(43)])
+        self.assertEqual(following['repairFingerprint'], line['repairFingerprint'])
+        self.assertTrue(item['hold'])
+        for where, change in [
+            (item, dict(receiptSha256=None)), (item, dict(budgetOnly=1)), (item, dict(graded=0)),
+            (batch, dict(tags=[])), (batch, dict(status='stopped')), (batch, dict(authority_state='stale')),
+            (detail, dict(response='different')), (detail, dict(attention_check={'passed': False})),
+            (detail, dict(success=False)), (detail, dict(human_score=1)), (detail, dict(quality_score=None)),
+            (limit, dict(input_truncated=True)), (limit, dict(response_tokens=12)),
+            (limit, dict(truncation_invalidates_score=True)), (limit, dict(done_reason='stop')),
+            (limit, dict(hidden_response_cap=True)), (limit, dict(judge_truncated=True)),
+        ]:
+            with patch.dict(where, change):
+                self.assertEqual(self.inspect()['off']['status'], 'review receipt', change)
+                self.assertEqual(self.inspect()['on']['status'], 'ready')
+
 
 if __name__ == '__main__':
     unittest.main()

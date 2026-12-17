@@ -150,6 +150,9 @@ It never enables the general coverage job or changes the judge default.
 Python 3.11+, SSH with a verified host key, and a remote Linux queue wrapper
 with access to a private receipt directory are required.
 
+Install the operator with its sibling modules `ranking_plan.py`,
+`ranking_queue.py` and `ranking_repairs.py`.
+
 Create a private directory containing `plan.json` and an empty `receipts/`.
 The plan comes from a reviewed installation inventory. Keep the directory
 outside Git. Invoke the script with the directory for a read-only preview.
@@ -168,6 +171,8 @@ Use a single durable directory per campaign, including across upgrades.
 | `catalog`, `scoringProfile` | `ranking_plan.catalog_hash` of the prompts response and `ranking_plan.fingerprint` of the scoring profile, both on the API data objects |
 | `scorer`, `references`, `referenceCount` | Approved scoring version, reference fingerprint and count from the native full judge qualification |
 | `maxJudgeTokens`, `maxJudgeTimeout` | Maximum judge output tokens and timeout in milliseconds |
+| `repair` | Optional frozen map from local target IDs to ordered question IDs. An approved repair uses a fresh series and one generation per job. |
+| `reviewedLimits` | Optional map from a held repair job key to its verified Core release receipt SHA-256. After reviewing an otherwise valid, scored output that reached the requested limit, record the digest to advance to the next question. The operator rechecks the batch, response, controls and budget before reservation and again before dispatch. This leaves the hold, grade and original plan fingerprint intact. Other failures remain held. |
 | `strictPilotRecord` | Optional reviewed qualification ID for the resident pin. A failed qualification permits only strict deterministic numeric and JSON items without semantic fallback. Without this field the operator waits for a qualified judge. |
 
 A first batch uses one question. Later batches use at most four, with
