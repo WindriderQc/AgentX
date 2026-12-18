@@ -1,0 +1,174 @@
+import { apiFetch } from '../utils/api.js';
+
+const api = '/benchmark/api/benchmark/collaboration';
+const names = { solo: 'Solo', independent: 'Independent', council: 'Council', board: 'Note board' };
+const suites = { math: 'Exact arithmetic', repo: 'Repository repairs' };
+const field = id => document.getElementById('collab-' + id);
+const number = n => Number.isFinite(n) ? n.toLocaleString('en') : '—';
+const percent = n => Number.isFinite(n) ? number(Math.round(n * 1000) / 10) + '%' : '—';
+const trials = plan => `${plan.tasks.length} task${plan.tasks.length === 1 ? '' : 's'} × ${plan.repeats} repetition${plan.repeats === 1 ? '' : 's'}`;
+const signed = n => (n > 0 ? '+' : '') + number(n);
+
+function node(tag, text) {
+    const element = document.createElement(tag);
+    if (text != null) element.textContent = text;
+    return element;
+}
+
+function table(title, headings, rows) {
+    const wrap = node('div');
+    wrap.className = 'collaboration-scroll';
+    wrap.tabIndex = 0;
+    wrap.setAttribute('role', 'region');
+    wrap.setAttribute('aria-label', title);
+    const grid = node('table');
+    grid.append(node('caption', title));
+    const header = grid.createTHead().insertRow();
+    for (const name of headings) {
+        const th = node('th', name);
+        th.scope = 'col';
+        header.append(th);
+    }
+    const body = grid.createTBody();
+    for (const [label, ...cells] of rows) {
+        const tr = body.insertRow();
+        const th = node('th', label);
+        th.scope = 'row';
+        tr.append(th, ...cells.map(value => node('td', value)));
+    }
+    wrap.append(grid);
+    return wrap;
+}
+
+function renderReport(run) {
+    const { report, plan } = run;
+    const status = field('status');
+    if (run.status !== 'completed' || report?.kind !== 'measured' || report.planFingerprint !== plan.fingerprint) {
+        const advice = run.status === 'reconcile' ? ' Reconcile the original request before scheduling another run.' : '';
+        status.textContent = `${run.status} · ${run.callsStarted} of ${plan.calls} calls started. No complete comparison.${advice}`;
+        return;
+    }
+    status.textContent = `${suites[plan.suite]} · ${trials(plan)} · ${plan.seats} members · ${number(plan.armBudget)} output tokens per strategy and task · first seed ${plan.seed}`;
+    const target = field('report');
+    const entries = Object.entries(report.strategies);
+    const contrasts = report.comparisons;
+    const hint = node('p', 'Scroll tables sideways to inspect every column.');
+    hint.className = 'collaboration-scroll-hint';
+    target.append(hint,
+        table('Final answers and cost', ['Strategy', 'Passed', 'Accuracy', 'Calls', 'Input tokens', 'Output tokens', 'Mean time', 'Truncated calls'],
+            entries.map(([key, arm]) => [
+                names[key], `${arm.passed} / ${arm.trials}`, percent(arm.finalAccuracy), number(arm.calls),
+                number(arm.inputTokens), number(arm.outputTokens), number(arm.meanDurationMs) + ' ms', number(arm.truncated)
+            ])),
+        node('p', 'Tokens are totals. Mean time covers one attempt at a task, including all team calls and excluding grading. A dash indicates unavailable evidence.'),
+        table('Paired differences in accuracy', ['Comparison', 'Change (points)', '95% interval', 'Wins', 'Ties', 'Losses', 'Same drafts'],
+            contrasts.map(c => [
+                `${names[c.strategy]} vs ${names[c.baseline]}`, signed(c.deltaPoints),
+                c.interval95Points?.map(signed).join(' to ') ?? '—', c.wins, c.ties, c.losses,
+                c.matchingDrafts == null ? '—' : `${c.matchingDrafts} / ${c.wins + c.ties + c.losses}`
+            ])),
+        node('p', 'Wins and losses count paired trials. Intervals resample tasks after averaging repetitions. Same drafts counts trials with identical first answers from every member.')
+    );
+    if (contrasts.some(c => c.lowPairCount)) {
+        target.append(node('p', 'Few distinct tasks. Treat these differences as exploratory.'));
+    }
+    const teamRows = entries.filter(([, arm]) => arm.team).map(([key, { team }]) => [
+        names[key], percent(team.initialAccuracy), percent(team.revisedAccuracy), number(team.corrected),
+        number(team.regressed), `${team.sawPeer} / ${team.samples}`, percent(team.anyRevisedPassRate),
+        number(team.missedBySynthesis), number(team.solvedBySynthesis)
+    ]);
+    target.append(
+        table('Revision and synthesis', ['Strategy', 'Draft accuracy', 'Revised accuracy', 'Corrected', 'Regressed', 'Saw peer', 'Any revision correct', 'Chair missed', 'Chair solved'], teamRows),
+        node('p', 'Corrections and regressions count individual answers. The chair misses when a correct revision exists and the final answer fails. The chair solves when all revisions fail and the final answer passes.')
+    );
+    const board = report.strategies.board.team;
+    target.append(node('p', board.sawPeer
+        ? `The board received ${board.notesWritten} checks from ${board.samples} drafts. A peer check was available for ${board.sawPeer} revisions.`
+        : 'No board revision received a peer check. This run cannot show the effect of sharing notes.'));
+    const details = node('details');
+    details.append(node('summary', 'Inspect individual trials'),
+        table('Verifier outcomes', ['Task · repeat', ...Object.values(names)], report.trials.map(trial => [
+            `${trial.taskId} · ${trial.repeat}`, ...Object.keys(names).map(key => trial.outcomes[key].replaceAll('_', ' '))
+        ])),
+        node('p', `Plan ${plan.fingerprint} · Artifact ${run.contract.digest} · Context ${number(run.contract.context)} tokens`));
+    target.append(details);
+}
+
+let planVersion = 0;
+async function updatePlan() {
+    const version = ++planVersion;
+    const estimate = field('estimate');
+    const controls = field('controls');
+    field('check').hidden = true;
+    if (!controls.checkValidity()) {
+        estimate.textContent = 'Choose a whole starting seed between 1 and 2,147,000,000.';
+        return;
+    }
+    estimate.textContent = 'Calculating the comparison budget…';
+    try {
+        const params = new URLSearchParams(new FormData(controls));
+        const { data: plan } = await apiFetch(api + '/plan?' + params);
+        if (version !== planVersion) return;
+        estimate.textContent = `${trials(plan)} · ${number(plan.calls)} calls · ${number(plan.armBudget)} output tokens per strategy and task · ${number(plan.maxGeneratedTokens)} maximum output tokens overall`;
+        field('command').textContent = `npm run evaluate:collaboration --prefix benchmark -- --dry-run --suite ${plan.suite} --seats ${plan.seats} --tokens ${plan.tokens} --repeats ${plan.repeats} --seed ${plan.seed}`;
+        field('check').hidden = false;
+    } catch {
+        if (version === planVersion) estimate.textContent = 'Planning unavailable. Check the options and update the plan to try again.';
+    }
+}
+
+let historyVersion = 0;
+async function loadHistory(refresh) {
+    const version = ++historyVersion;
+    const select = field('runs');
+    const status = field('status');
+    field('report').replaceChildren();
+    status.textContent = 'Reading experiment records…';
+    try {
+        if (refresh) {
+            const current = select.value;
+            const { data: runs } = await apiFetch(api);
+            if (version !== historyVersion) return;
+            select.replaceChildren(...runs.map(run =>
+                new Option(`${run._id} · ${run.model} · ${suites[run.plan.suite]} · ${run.status}`, run._id)));
+            select.parentElement.hidden = !runs.length;
+            if (!runs.length) {
+                status.textContent = 'No collaboration runs recorded. Offline checks leave this history empty.';
+                return;
+            }
+            if (runs.some(run => run._id === current)) select.value = current;
+        }
+        const { data: run } = await apiFetch(api + '/' + encodeURIComponent(select.value));
+        if (version === historyVersion) renderReport(run);
+    } catch {
+        if (version !== historyVersion) return;
+        field('report').replaceChildren();
+        status.textContent = 'Could not read the comparison. Refresh history to try again.';
+    }
+}
+
+const panel = document.getElementById('benchmark-collaboration');
+if (panel) {
+    let loaded = false;
+    const open = () => {
+        if (!panel.open || loaded) return;
+        loaded = true;
+        updatePlan();
+        loadHistory(true);
+    };
+    field('controls').addEventListener('submit', event => {
+        event.preventDefault();
+        updatePlan();
+    });
+    field('controls').addEventListener('change', updatePlan);
+    field('controls').elements.seed.addEventListener('input', () => {
+        planVersion++;
+        field('check').hidden = true;
+        field('estimate').textContent = 'Update the plan to apply the new seed.';
+    });
+    field('refresh').addEventListener('click', () => loadHistory(true));
+    field('runs').addEventListener('change', () => loadHistory(false));
+    panel.addEventListener('toggle', open);
+    if (location.hash === '#' + panel.id) panel.open = true;
+    open();
+}
