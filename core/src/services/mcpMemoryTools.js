@@ -77,7 +77,9 @@ async function memoryRemember(args, deps = {}) {
     ...(input.id === undefined ? {} : { id: input.id }),
     ...(input.expiresAt === undefined ? {} : { expiresAt: input.expiresAt }),
   });
-  return { id: note.id, created: note.created, changed: note.changed, kind: note.kind, text: note.text };
+  // A correction of a note from another origin comes back as a new note: say which one it replaces.
+  return { id: note.id, created: note.created, changed: note.changed, kind: note.kind, text: note.text,
+    ...(note.replaces ? { replaces: note.replaces } : {}) };
 }
 
 module.exports = { MEMORY_TOOLS, MEMORY_TOOL_HANDLERS: { memory_search: memorySearch, memory_remember: memoryRemember } };

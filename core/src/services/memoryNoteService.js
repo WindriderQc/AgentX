@@ -12,6 +12,7 @@ const temporal = require('./personalHistoryTemporal');
 const historyContext = require('./personalHistorySouvenirContext');
 const souvenirProof = require('./memorySouvenirEvidence');
 const ownerMemoryTurn = require('./ownerMemoryTurn');
+const { fingerprint: noteFingerprint } = require('./memoryNoteReplacement');
 
 // A note is recalled by meaning when its similarity to the request reaches
 // this floor. Measured with qllama/bge-m3:f16 on 24 owner questions
@@ -44,6 +45,12 @@ const sourceOf = value => (typeof value === 'string' && /^[a-z0-9-]{1,40}$/.test
 // values are accepted from the Nestor consumer; anything else is not a note
 // the owner dictated, but it is never relabelled as one either.
 const AGENT_PROVENANCE = Object.freeze({ conversation: 'nestor-conversation', 'mail-review': 'nestor-mail-review', scheduled: 'nestor-scheduled' });
+// Own keys only: an inherited name such as "constructor" is not an origin, and
+// would otherwise fall back to the owner's label.
+const agentSource = provenance => (typeof provenance === 'string' && Object.hasOwn(AGENT_PROVENANCE, provenance)
+  ? AGENT_PROVENANCE[provenance] : AGENT_PROVENANCE.conversation);
+// What a request body may carry on the agent contract (Nestor consumer route).
+const AGENT_FIELDS = Object.freeze(['id', 'text', 'query', 'kind', 'expiresAt', 'limit', 'offset', 'includeHistory']);
 const SOUVENIR_REF_SYSTEMS = ['personal-history', 'gmail', 'outlook-export', 'document', 'media', 'ledger', 'testimony', 'conversation', 'calendar'];
 function souvenirRefs(value) {
   if (!Array.isArray(value) || !value.length || value.length > 125) throw error('A souvenir needs 1-125 sources');
@@ -146,8 +153,17 @@ function forSpace({ audience, scopeId, packIds, index = createIndex() } = {}) {
     const { text, sealed } = await seal(raw);
     const id = input.id === undefined ? digest([scopeId, packs[0], text].join('\n')).slice(0, 24) : noteId(input.id);
     const existing = await MemoryNote.findOne({ ...boundary, _id: id }).lean();
-    if (existing?.invalidatedAt || existing?.supersededBy) throw error('A replaced fact cannot be rewritten through the general note editor', 409);
-    if (existing?.status === 'pending' || ['preparing', 'linked', 'undoing'].includes(existing?.replacement?.phase)) throw error('This fact has an unfinished replacement', 409);
+    // A note's label says where its sentence came from. A caller that names its
+    // own origin (an agent) therefore never rewrites in place a sentence from
+    // another origin, the owner's included: the correction becomes a linked
+    // replacement and the previous note stays in the history (ADR 0003).
+    const writer = typeof input.source === 'string' && /^[a-z0-9-]{1,40}$/.test(input.source) ? input.source : null;
+    const correction = writer && input.id !== undefined && existing?.status === 'active' && existing.text !== text && existing.source !== writer
+      ? `correction:${writer}:${id}:${digest(text).slice(0, 32)}` : null;
+    // The same correction sent again resumes or replays its own replacement.
+    const resumed = Boolean(correction) && existing.replacement?.key === correction;
+    if (!resumed && (existing?.invalidatedAt || existing?.supersededBy)) throw error('A replaced fact cannot be rewritten through the general note editor', 409);
+    if (!resumed && (existing?.status === 'pending' || ['preparing', 'linked', 'undoing'].includes(existing?.replacement?.phase))) throw error('This fact has an unfinished replacement', 409);
     // A kept souvenir retains its original sources, including through the
     // general note editor. Only ordinary facts accumulate review references.
     const fact = mergeMemoryFactMetadata(existing?.kind === 'souvenir' ? { validFrom: input.validFrom } : input, existing || {});
@@ -158,6 +174,7 @@ function forSpace({ audience, scopeId, packIds, index = createIndex() } = {}) {
       : Object.hasOwn(input, 'expiresAt') ? input.expiresAt ? new Date(input.expiresAt) : null : existing?.expiresAt || null;
     if (expiresAt && (!Number.isFinite(expiresAt.getTime()) || expiresAt <= new Date())) throw error('Expiry must be a future ISO date');
     const kind = input.kind || existing?.kind || 'fact';
+    if (correction) return replaceFromOrigin(existing, { raw, sealed, writer, key: correction, kind, expiresAt });
     const changed = !existing || existing.status === 'forgotten' || existing.text !== text || existing.kind !== kind
       || String(existing.expiresAt || '') !== String(expiresAt || '')
       || String(existing.validFrom ? new Date(existing.validFrom).toISOString() : '') !== String(fact.validFrom || '')
@@ -193,6 +210,23 @@ function forSpace({ audience, scopeId, packIds, index = createIndex() } = {}) {
     if (!row) throw error('The selected note no longer exists', 404);
     indexLater(row);
     return { ok: true, authority: 'agentx.core', ...project(row), sealed, created: Boolean(result.lastErrorObject?.upserted), changed: true };
+  }
+
+  // The replacement path of the nightly review, with the caller's origin on the
+  // successor. Notes that path does not cover (a souvenir, a note outside the
+  // owner label) are refused: the owner corrects those in the note editor.
+  async function replaceFromOrigin(existing, { raw, sealed, writer, key, kind, expiresAt }) {
+    if (audience !== 'owner' || existing.scope !== 'owner' || existing.kind === 'souvenir') {
+      throw error('This note comes from another source and cannot be replaced here; the owner corrects it in the note editor', 409);
+    }
+    const replayed = existing.replacement?.key === key;
+    const receipt = await replacements.supersede({ id: String(existing._id), key, text: raw,
+      expectedFingerprint: replayed ? existing.replacement.sourceHash : noteFingerprint(existing),
+      scope: existing.scope, sensitivity: existing.sensitivity, source: writer, kind, expiresAt: expiresAt || undefined });
+    const row = await MemoryNote.findOne({ ...boundary, _id: receipt.id }).lean();
+    if (!row) throw error('The replacement is no longer available', 409);
+    return { ok: true, authority: 'agentx.core', ...project(row), sealed,
+      created: !receipt.alreadyApplied, changed: !receipt.alreadyApplied };
   }
 
   async function record(input = {}) {
@@ -440,10 +474,21 @@ async function operatePersonal(input = {}) {
   }
   // Provenance is set by trusted server callers (MCP), never by a request body.
   else if (operation === 'remember') result = await notes.remember({ ...input,
-    source: input.provenance === undefined ? undefined : AGENT_PROVENANCE[input.provenance] || 'nestor-conversation' });
+    source: input.provenance === undefined ? undefined : agentSource(input.provenance) });
   else if (operation === 'forget') result = await notes.forget(input.id);
   else throw error('Choose list, search, search_family, remember, forget, context or turn-context');
   return { ...result, operation };
 }
 
-module.exports = { forSpace, personal, operatePersonal, AGENT_PROVENANCE };
+// The agent contract: the request body supplies an operation and its documented
+// fields, nothing else. The integration's session may say which agent job wrote
+// a note (#207); no value asks for the owner's label, and none omits a label.
+function operateAsAgent(body) {
+  const request = body && typeof body === 'object' && !Array.isArray(body) ? body : {};
+  const input = { operation: request.operation || request.action };
+  for (const key of AGENT_FIELDS) if (Object.hasOwn(request, key)) input[key] = request[key];
+  const named = typeof request.provenance === 'string' && Object.hasOwn(AGENT_PROVENANCE, request.provenance);
+  return operatePersonal({ ...input, provenance: named ? request.provenance : 'conversation' });
+}
+
+module.exports = { forSpace, personal, operatePersonal, operateAsAgent, AGENT_PROVENANCE };
