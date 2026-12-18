@@ -27,7 +27,7 @@ const QUESTIONS = {
 // conclusions, commentary or alternative answers. Never select numbers to
 // mask from that suffix: a changed final line must not change the excerpt.
 const FINAL = /\\(?:boxed|fbox)\s*\{|\b(?:final\s+(?:answer|result|value)|(?:answer|result)\s+is\b|r[ée]ponse\s+finale|r[ée]sultat\s+final|conclusion\b)|(?:^|\n)[ \t>#*_~\x60-]*(?:the\s+)?(?:answer|result|final|r[ée]ponse|r[ée]sultat)\b(?=[\s:*_\x60=]|$)|\b(?:answer|result|r[ée]ponse|r[ée]sultat)\s*[:=]/i;
-const PRIVATE = /\b(?:answer contract|expected(?: answer| value)?|reference(?: answer| solution)?|correct answer|rubric|(?:judge|specific) criteria|(?:prior|previous|quality) score)\s*[:=]/i;
+const PRIVATE = /\b(?:answer contract|expected(?:[ _](?:answer|value))?|reference(?:[ _](?:answer|solution))?|correct answer|rubric|(?:judge|specific)[ _]criteria|(?:prior|previous|quality)[ _]score)\s*[:=]/i;
 
 function visible(raw) {
     if (typeof raw !== 'string') return '';
@@ -42,7 +42,7 @@ function visible(raw) {
 // Include localized grouping, decimal commas, TeX thin spaces and
 // scientific notation. A single comma/dot before three digits can be
 // either a grouping separator or a decimal point. Hide both readings.
-const NUMBER = /(?:\d{1,3}(?:(?:[.,\u00a0\u202f\u2009'’ _]|\\[,; ])\d{3})+|\d+)(?:[.,]\d+)?(?:e[+-]?\d+)?(?:[ \t]*\\?%)?|[.,]\d+/gi;
+const NUMBER = /(?:\d{1,3}(?:(?:[.,\u00a0\u202f\u2009'’ _]|\\[,; ])\d{3}(?!\d))+|\d+)(?:[.,]\d+)?(?:e[+-]?\d+)?(?:[ \t]*\\?%)?|[.,]\d+/gi;
 function readings(token) {
     const digits = token.replace(/[^\d.,e+-]/gi, '');
     const scale = token.includes('%') ? 100 : 1;
@@ -55,7 +55,7 @@ function readings(token) {
     return values.filter(Number.isFinite);
 }
 
-const ASSIGNMENT = /(?:[=≈≡⇒→]|\\(?:equiv|approx|simeq|to|implies)|\b(?:is|are|equals?|yields?|gives?|gets?|obtain(?:ed)?|est|vaut))[\s$*_:\x60€£¥{(\\+\-−]*$/i;
+const ASSIGNMENT = /(?:[=≈≡⇒→]|\\(?:equiv|approx|simeq|to|implies)|\b(?:is|are|equals?|yields?|gives?|giving|gets?|got|obtain(?:ed)?|est|vaut))[\s$*_:\x60€£¥{(\\+\-−]*$/i;
 const OPERATOR = /^(?:[+−×÷*/^\-]|\\(?:times|cdot|div|pm)|\d)/i;
 const SUMMARY = /\b(?:total|sum|product|remainder|digits?|solution|somme|reste|chiffres?)\b[^\n=]{0,40}\b(?:is|are|equals?|est|vaut)[\s$*_:\x60€£¥{(\\+\-−]*$/i;
 
@@ -69,8 +69,11 @@ function maskOutputs(work, prompt) {
         deterministic_scoring: { type: 'numeric' }
     });
     if (expected !== null) hidden.add(Math.abs(expected));
+    // The last line may be a reverse calculation checking the output
+    // against a given operand. Keep that line, masking the output in it too.
+    const derivation = work.replace(/\b(?:check(?:ing)?|verification|verify)\b[^\n]*$/i, '');
     let last;
-    for (const match of work.matchAll(NUMBER)) {
+    for (const match of derivation.matchAll(NUMBER)) {
         const before = work.slice(Math.max(0, match.index - 100), match.index);
         const after = work.slice(match.index + match[0].length, match.index + match[0].length + 48)
             .replace(/^(?:\*\*|[ \t$]|\\[)\]])+/, '');
@@ -82,7 +85,13 @@ function maskOutputs(work, prompt) {
         }
     }
     if (last) last.forEach(value => hidden.add(value));
-    return work.replace(NUMBER, token => readings(token).some(value => hidden.has(value)) ? MASK : token);
+    // Suppress equivalent fraction spellings. Keep division as a step
+    // where the response goes on to evaluate it, e.g. "18 / 3 = ...".
+    const fractions = /\\(?:[dt]?frac)\s*\{(\d+)\}\s*\{(\d+)\}|(\d+)\s*\/\s*(\d+)/gi;
+    return work.replace(fractions, (token, n, d, top, bottom, at) => {
+        if (/^[ \t]*[=≈]/.test(work.slice(at + token.length))) return token;
+        return hidden.has(Number(n || top) / Number(d || bottom)) ? MASK : token;
+    }).replace(NUMBER, token => readings(token).some(value => hidden.has(value)) ? MASK : token);
 }
 
 function working(raw) {
@@ -90,15 +99,20 @@ function working(raw) {
         .replace(/(?:^|\n)(?:[ \t#>_*~$\x60]|\\\[|\\\()+$/, '').trimEnd();
     // Bare answers (including alternatives and units) need no label. Keep
     // an actual operation, even a one-line derivation ending in an equality.
-    const line = prefix.slice(prefix.lastIndexOf('\n') + 1)
-        .replace(/\\[()[\]]|[$£€¥*_\x60]/g, '').trim();
+    const end = prefix.replace(/(?:\n\s*(?:\\\]|\$\$))$/, '').trimEnd();
+    const start = Math.max(end.lastIndexOf('\n') + 1, end.lastIndexOf('. ') + 1);
+    const line = end.slice(start).replace(/\\[()[\]]|[$£€¥_\x60]|\*\*/g, '').trim();
     const claim = line.replace(/^(?:(?:maybe|perhaps|possibly|probably|therefore|thus|so|it is|i think|donc)[,:]?\s+)?(?:[a-z]\s*=\s*)?[+\-−]?/i, '');
-    const operation = /[+=×÷^≡≈−]|(?:\d\s*-)|\\(?:times|cdot|div|equiv|approx)/.test(claim);
+    const operation = /[+=×*÷^≡≈−]|(?:\d\s*-)|\\(?:times|cdot|div|equiv|approx)/.test(claim);
     const scalar = numericConclusion({ response: claim, deterministic_scoring: { type: 'numeric' } }).value;
-    if (!operation && (scalar !== null || /^[.,\d]/.test(claim) || /\d\s+(?:or|ou)\s+\d/i.test(claim))) {
-        return prefix.slice(0, prefix.lastIndexOf('\n') + 1).trim();
-    }
-    return prefix.trim();
+    const unclear = /\d\s+(?:or|ou)\s+\d|\b(?:must|could|might|should) be\b|not sure/i.test(claim);
+    const bare = claim.replace(/^(?:the )?(?:total|sum|result|remainder) is /i, '');
+    const words = /^[a-z -]+\.?$/i.test(bare)
+        && numericConclusion({ response: bare, deterministic_scoring: { type: 'numeric' } }).value !== null;
+    const text = !operation && (scalar !== null || words || /^[.,\d]/.test(claim) || unclear)
+        ? end.slice(0, start).replace(/(?:^|\n)\s*\\\[\s*$/, '').trim() : prefix;
+    if (/^(?:(?:i think|so|thus|therefore|the|my|our|proof|working|solution|steps?|reasoning|answer|is)[,:\s*_#]*)+$/i.test(text)) return '';
+    return text;
 }
 
 function blindInput(response, prompt) {

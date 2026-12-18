@@ -55,3 +55,16 @@ test.each([
     change();
     expect(await currentBlindQualification(id, fp)).toBeNull();
 });
+
+test('reading a historical proof checks both the original and the renewed decision', async () => {
+    const renewed = { ...job, _id: 'renewed', qualificationId: 'c'.repeat(24) };
+    renewed.intentHash = intentHash(renewed);
+    assessJudgeCategories.mockResolvedValue({ math: { record_id: renewed.qualificationId, status: 'validated' } });
+    Replay.findOne.mockImplementation(filter => ({ sort: () => ({ lean: async () => filter._id ? job : renewed }) }));
+    expect(await currentBlindQualification(id, fp, job._id)).toBe(job._id);
+    renewed.controls = { ...renewed.controls, passed: false };
+    expect(await currentBlindQualification(id, fp, job._id)).toBeNull();
+    renewed.controls.passed = true;
+    job.controls.passed = false;
+    expect(await currentBlindQualification(id, fp, job._id)).toBeNull();
+});

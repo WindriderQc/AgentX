@@ -29,20 +29,18 @@ async function proofReadings(candidates, qualified) {
     }
     const [batches, prompts] = await Promise.all([index(Batch, 'batchId'), index(Prompt, 'promptId')]);
     for (const job of eligible) {
-        const proofId = await qualified(job.qualificationId, job.qualificationFingerprint);
-        if (!proofId) continue;
         for (const grade of job.grades) {
             const id = grade.resultId;
             if (readings.has(id) || !candidates.has(id) || grade.rejected) continue;
             const source = job.sources.find(s => s.resultId === id);
-            if (!source) continue;
+            const proofId = grade.score?.decomposed_breakdown?.blind_qualification;
+            if (!source || !proofId || proofId !== await qualified(job.qualificationId, job.qualificationFingerprint, proofId)) continue;
             const { row, base } = candidates.get(id);
             try {
                 validateReasoningSource({ row, source, base, batch: batches.get(source.batchId),
                     prompt: prompts.get(source.promptId), scorerVersion: SCORER_VERSION,
                     qualificationFingerprint: job.qualificationFingerprint });
-                if (grade.score?.decomposed_breakdown?.blind_qualification === proofId
-                    && acceptedReasoningGrade(job, source, grade, row, base)) readings.set(id, grade.score);
+                if (acceptedReasoningGrade(job, source, grade, row, base)) readings.set(id, grade.score);
             } catch (err) {
                 if (err.code !== 'GRADE_REPLAY_SOURCE') throw err;
             }
@@ -54,9 +52,9 @@ async function proofReadings(candidates, qualified) {
 async function assessments(rows, replacements, evidence = new Map()) {
     const replay = new Map(replacements.map(r => [String(r.id), r.fields]));
     const assessed = new Map(), missing = new Map(), qualifications = new Map();
-    const qualified = (id, fp) => {
-        const key = id + '/' + fp;
-        if (!qualifications.has(key)) qualifications.set(key, currentBlindQualification(id, fp));
+    const qualified = (id, fp, recordedId) => {
+        const key = JSON.stringify([id, fp, recordedId]);
+        if (!qualifications.has(key)) qualifications.set(key, currentBlindQualification(id, fp, recordedId));
         return qualifications.get(key);
     };
     for (const row of rows) {
@@ -65,7 +63,7 @@ async function assessments(rows, replacements, evidence = new Map()) {
         let base = overlay ? { ...row, ...overlay } : row;
         const proof = base.decomposed_breakdown;
         if (proof?.blind_protocol && (!proof.blind_qualification || proof.blind_qualification !== await qualified(
-            proof.blind_math_record, qualificationContractFingerprint(base.judge_qualification_contract)))) {
+            proof.blind_math_record, qualificationContractFingerprint(base.judge_qualification_contract), proof.blind_qualification))) {
             base = { ...base, decomposed_breakdown: null };
         }
         if (base.scorer_version !== SCORER_VERSION) continue;
