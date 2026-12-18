@@ -10,6 +10,7 @@ const NetworkDeviceWatchSchema = new mongoose.Schema({
   firstObservedAt: { type: Date, required: true },
   baseline: { type: Boolean, default: false },
   settledAt: { type: Date, default: null },
+  claimedUntil: { type: Date, default: null },
   alerted: { type: Boolean, default: false },
 }, { collection: 'network_device_watch', versionKey: false });
 

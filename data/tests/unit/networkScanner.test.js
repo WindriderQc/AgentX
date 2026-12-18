@@ -24,6 +24,7 @@ describe('parseNmapOutput', () => {
   });
 
   test.each([
+    ['failed sweep', '<nmaprun><runstats><finished exit="error"/></runstats></nmaprun>'],
     ['empty text', ''],
     ['text that is not XML', 'Starting Nmap 7.94'],
     ['truncated XML', '<nmaprun><host><status state="up"/>'],
