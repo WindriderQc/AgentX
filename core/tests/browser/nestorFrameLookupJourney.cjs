@@ -396,6 +396,9 @@ async function journey() {
     const frame = page.locator('.nestor-idle-photos');
     await frame.waitFor({ state: 'visible' });
     await frame.locator('img').evaluate(el => el.decode());
+    heard = 'Et Nestor est parti.';
+    await page.evaluate(() => window.say());
+    assert.ok(await frame.isVisible());
     heard = 'Elle a dit Hey Nestor.';
     await page.evaluate(() => window.say());
     assert.ok(await frame.isVisible());

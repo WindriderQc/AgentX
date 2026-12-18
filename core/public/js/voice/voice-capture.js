@@ -57,10 +57,13 @@
   const wakePrefix = new RegExp(`^(?:${hesitation}${pause}){0,2}(?:`
     + `${WAKE_CALL}${pause}(?:(?:${WAKE_CALL}|${hesitation})${pause})?${HEARD_NAME}`
     + `|einestor|heynestor)(?:${pause}|$)`);
+  // French recognition can write « Et » for « Hé ». A conjunction on its
+  // own must never wake the mic. Require an explicit second-person request.
+  const frenchRequest = /^et,?\s+nestor,?\s+(?=(?:(?:est[- ]ce que )?tu (?:peux|pourrais)|(?:peux|pourrais)[- ]tu) \p{L})/u;
   function addressedText(text) {
     const source = text.trim().normalize('NFC');
     const value = source.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
-    const first = wakePrefix.exec(value);
+    const first = wakePrefix.exec(value) || frenchRequest.exec(value);
     if (!first) return null;
     // A repeated call in the same capture is one wake. Keep the original
     // request, including its accents, case and punctuation.
