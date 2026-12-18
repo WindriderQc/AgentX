@@ -189,7 +189,17 @@ or sends the subject to a public provider. If a retrieval request mentions
 a photo but its subject cannot be safely parsed, Family asks for clarification
 locally. Without this mode, an ambiguous photo request asks which source to use.
 
-With both settings above, `"conversationLookupScreens": true` also enables
+With conversation history enabled, a recent frame result also supports
+short follow-ups on the same Family device or browser. Core can explain
+how it selected the photo. It cannot see the pixels or confirm the scene
+or location. These replies make no model, Web or photo request. An explicit
+request for another photo repeats the original frame search and excludes
+the immediately preceding image. The search words and selection method
+stay with the short-lived preview receipt. Core checks the binding, active
+session and frame settings again. The reference lasts at most two minutes
+and spans up to six adjacent photo turns. An unrelated turn ends it.
+
+With lookup enabled in frame-only mode, `"conversationLookupScreens": true` also enables
 Family photo search in ordinary browsers that can already open the frame.
 This option defaults to off. An enabled frame status or a successful next
 request establishes a signed, HttpOnly session cookie scoped to the API.

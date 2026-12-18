@@ -185,9 +185,9 @@ async function journey() {
     await page.waitForFunction(() => window.fixtureReady || window.fixtureError);
     assert.equal(await page.evaluate(() => window.fixtureError), undefined);
     await page.locator('.avatar-dock-stage').click();
-    const ask = async text => {
+    const ask = async (text, prefix = 'Hey Nestor, ') => {
       await page.waitForFunction(() => window.speechReady);
-      heard = 'Hey Nestor, ' + text;
+      heard = prefix + text;
       const finished = page.waitForResponse(r => r.request().method() === 'POST' && r.url().endsWith('/turns/text'));
       await page.evaluate(() => window.say());
       const response = await finished;
@@ -380,9 +380,45 @@ async function journey() {
     setConfig(screenConfig);
     receiptTime += 120001;
     assert.equal((await get(context, bound)).status(), 404);
+    // Automatic language with French as the household default. Advance the slideshow
+    // clock without changing the microphone or the server receipt clock.
+    h.session.defaultLanguage = 'fr';
+    await page.evaluate(() => localStorage.setItem('household.space.family.listening', 'wake'));
+    await page.reload();
+    await page.waitForFunction(() => window.fixtureReady);
+    assert.ok(await page.locator('#conversationWake').isChecked());
+    await page.locator('.avatar-dock-stage').click();
+    await page.waitForFunction(() => window.speechReady);
+    await page.evaluate(() => {
+      const now = Date.now.bind(Date);
+      Date.now = () => now() + 3600000;
+    });
+    const frame = page.locator('.nestor-idle-photos');
+    await frame.waitFor({ state: 'visible' });
+    await frame.locator('img').evaluate(el => el.decode());
+    heard = 'Elle a dit Hey Nestor.';
+    await page.evaluate(() => window.say());
+    assert.ok(await frame.isVisible());
+    const requests = ranked.length;
+    const beach = await ask('Montre-moi une photo de vacances à la plage.', 'Euh, Hey Nestor, Hey Nestor, ');
+    assert.equal(await frame.isVisible(), false);
+    assert.match(beach.reply.text, /^Voici la photo du Cadre/);
+    const preview = beach.display[0].image.url;
+    await page.locator('img[src="' + preview + '"]').evaluate(el => el.decode());
+    assert.equal(beach.display.length, 1);
+    const comment = await ask("C'était à la plage, ça.", '');
+    assert.match(comment.reply.text, /ne peux pas confirmer le lieu/);
+    assert.equal(comment.display?.length || 0, 0);
+    assert.equal(ranked.length, requests + 1);
+    await page.waitForFunction(() => window.speechReady);
+    heard = 'Dao, Nestor.';
+    await page.evaluate(() => window.say());
+    await page.waitForFunction(() => document.querySelector('[data-local-control="standby"]'));
+    assert.equal(await page.evaluate(() => window.turnStreams.length), 0);
+    assert.equal((await get(context, '/dad')).status(), 200);
     assert.deepEqual(h.sent, []);
     assert.deepEqual(errors, []);
-    console.log('PASS unpinned Family voice, personal access, frame cookie isolation, default off, metadata-free PNG/JPEG previews, panorama orientation, lazy expiry, revocation and slideshow isolation');
+    console.log('PASS unpinned Family voice, personal access, frame cookie isolation, default off, metadata-free PNG/JPEG previews, panorama orientation, lazy expiry, revocation, slideshow wake, photo follow-up and French standby');
   } finally {
     await browser?.close();
     await site?.close();

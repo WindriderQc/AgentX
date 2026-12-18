@@ -251,3 +251,27 @@ test('only a clean filename miss with explicit frame-only mode can start a ranke
   await expect(frame.lookup('lake')).rejects.toHaveProperty('code','PHOTO_FRAME_NOT_CONFIGURED');
   expect(json.mock.calls.map(([path]) => path)).toEqual(Array(4).fill('/search/metadata'));
 });
+
+test('another frame result excludes the prior image in both searches and rejects a repeated upstream ID', async () => {
+  const previous = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const value = { prefix:source, conversationLookupEnabled:true, conversationLookupMode:'frame-only' };
+  let result = asset();
+  const json = jest.fn(async (path, options) => {
+    if (path === '/assets/' + ID) return asset();
+    expect(options.body.filter).toMatchObject({ originalPath:{ startsWith:source+'/' }, id:{ ne:previous },
+      type:{ eq:'IMAGE' }, visibility:{ eq:'timeline' }, isOffline:{ eq:false }, trashedAt:{ eq:null } });
+    return { assets:{ items:path === '/search/smart' ? [result] : [] } };
+  });
+  const frame = createPhotoFrameService({client:{settings:()=>({enabled:true}),json},config:()=>value});
+  expect(await frame.lookup('lake', undefined, 'en', previous)).toEqual({ id:ID, ranked:true });
+  expect(json.mock.calls.map(([path]) => path)).toEqual(['/search/metadata','/search/smart','/assets/'+ID]);
+  result = { ...asset(), id:previous.toUpperCase() };
+  expect(await frame.lookup('lake', undefined, 'en', previous)).toBeNull();
+  json.mockResolvedValueOnce({assets:{items:[result]}});
+  expect(await frame.lookup('lake', undefined, 'en', previous)).toBeNull();
+  json.mockClear();
+  await expect(frame.lookup('lake', undefined, 'en', [previous])).rejects.toHaveProperty('code','PHOTO_FRAME_NOT_CONFIGURED');
+  delete value.conversationLookupMode;
+  await expect(frame.lookup('lake', undefined, 'en', previous)).rejects.toHaveProperty('code','PHOTO_FRAME_NOT_CONFIGURED');
+  expect(json).not.toHaveBeenCalled();
+});

@@ -3,6 +3,7 @@
 const { familyFrameTurn, framePrincipal, screenLookupEnabled } = require('./family-frame-access');
 const { loadFrameConfig } = require('../../src/services/photos/photoFrameService');
 const { familyFrameReceipts } = require('./family-frame-receipts');
+const { followup, recentPhotoTurns } = require('./family-picture-followup');
 
 const { CATALOG, normalize } = require('./sound-library');
 const fr = /^(?:(?:est-ce que tu peux|peux-tu|pourrais-tu) me montrer|montre-moi|(?:peux-tu|pourrais-tu) afficher|affiche-moi) (?:une image|une illustration) (?:de |du |d')([\p{L}][\p{L} '-]*)[ ?!.]*$/u;
@@ -62,7 +63,7 @@ async function householdReply(intent, { language, signal, turnId, frameAllowed =
   if (!frameAllowed || typeof issueFrameImage !== 'function' || intent.source !== 'photos') return { text: unavailable, display: [] };
   signal.throwIfAborted();
   let selected;
-  try { selected = await frame().lookup(intent.query, signal, language); }
+  try { selected = await frame().lookup(intent.query, signal, language, intent.exclude); }
   catch {
     signal.throwIfAborted();
     return { text: unavailable, display: [] };
@@ -70,7 +71,7 @@ async function householdReply(intent, { language, signal, turnId, frameAllowed =
   signal.throwIfAborted();
   if (!selected) return { text: en ? 'I couldn’t find a matching photo in the Family library.'
     : 'Je n’ai pas trouvé de photo correspondante dans nos photos.', display: [] };
-  const src = issueFrameImage(selected.id);
+  const src = issueFrameImage(selected.id, { query: intent.query, ranked: selected.ranked === true });
   if (!src) return { text: unavailable, display: [] };
   const block = { id: 'family-picture', key: 'family-picture:' + turnId, kind: 'image', source: 'photos',
     title: en ? 'Photo from the Family library' : 'Photo de notre bibliothèque', body: en ? 'Family photo' : 'Photo de famille',
@@ -141,15 +142,8 @@ function photoChoice(text) {
   return { source: suffix[1].endsWith('immich') ? 'photos' : 'web', query: subject };
 }
 
-async function previousPhoto(conversations, session) {
-  if (!conversations) return null;
-  const rows = await conversations.listTurns({ sessionId: session.sessionId, packId: session.packId, scopeId: session.scopeId },
-    { sort: { createdAt: -1 }, limit: 6 });
-  for (const row of rows) {
-    const age = Date.now() - Date.parse(row.createdAt);
-    if (row.sessionId !== session.sessionId || row.scopeId !== session.scopeId || row.packId !== session.packId
-        || row.knowledgeStatus !== 'not-required-picture-lookup' || row.safetyFlags?.length || row.interrupted
-        || !Number.isFinite(age) || age < 0 || age > 120000) return null;
+async function previousPhoto(request, session) {
+  for (const row of await recentPhotoTurns(request, session)) {
     const initial = photoChoice(row.inputText);
     if (initial) return initial.query;
     const generic = genericPicture(row.inputText);
@@ -192,6 +186,11 @@ async function replyForTurn(req, browser, packId, session, request) {
   if (session.ephemeral && (source === 'photos' || requestsFamilyPhotos(request.text))) {
     return householdReply({ source: 'photos' }, request);
   }
+  if (!source && !session.ephemeral && request.followupAllowed !== false) {
+    const next = await followup(device, session, request);
+    if (next?.text) return next;
+    if (next) choice = next;
+  }
   if (!source && !choice && requestsFamilyPhotos(request.text)) {
     const value = fold(request.text);
     if (unclearFrameRequest(value)) {
@@ -201,13 +200,13 @@ async function replyForTurn(req, browser, packId, session, request) {
     return { text: en ? 'What should I look for in our photos?' : 'Que veux-tu que je cherche dans nos photos?', display: [] };
   }
   if (source) {
-    const query = await previousPhoto(request.conversations, session);
+    const query = await previousPhoto(request, session);
     if (!query) return { text: en ? 'What would you like a photo of?' : 'Tu veux une photo de quoi?', display: [] };
     choice = { source, query };
   }
   // A frame-only installation resolves spoken photo requests directly.
   // Explicit public illustrations and drawing requests keep their own routes.
-  if (choice && (source || /\bphotos?\b/.test(fold(request.text)))) {
+  if (choice && !choice.exclude && (source || /\bphotos?\b/.test(fold(request.text)))) {
     let config;
     try { config = loadFrameConfig(); }
     catch { return householdReply({ source: 'photos' }, request); }
@@ -229,7 +228,7 @@ async function replyForTurn(req, browser, packId, session, request) {
   }
   if (choice?.source === 'ask') return { text: en ? 'In our photos or on the Web?' : 'Dans nos photos ou sur le Web?', display: [] };
   return reply({ ...request, choice, frameAllowed: familyFrameTurn(device, packId, session.scopeId),
-    issueFrameImage: id => familyFrameReceipts.issue(device, session.sessionId, id) });
+    issueFrameImage: (id, lookup) => familyFrameReceipts.issue(device, session.sessionId, id, lookup) });
 }
 
 module.exports = { genericPicture, householdPicture, requestsFamilyPhotos, reply, replyForTurn, animalSearchQuery };
