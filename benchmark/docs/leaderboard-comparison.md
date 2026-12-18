@@ -6,6 +6,8 @@ The Models table selects the widest eligible series per model, host and reasonin
 
 The podium above the Models table places one run per model and host, its better reasoning mode by default, by displayed score. A run takes a place once 90% of the selected questions have a grade. Equal displayed scores share a place. An open place names the fullest unfinished run. The podium, category map and performance charts follow the level and domain filters and ignore the search box. A place orders scores from runs whose settings can differ. It never stands for the paired lead described below.
 
+The table opens in the podium's order. Runs that can take a place come first, by displayed score. Runs under 90% follow, also by score. Rows without a score are last. The default order reads the better mode of each row. A score column orders one mode. Choosing a podium mode puts the table in the same order. Reversing a score column reverses the scores inside each group.
+
 Without a filter, category values follow the scoring profile, including its correction per category. A level or domain filter uses plain means per question, so the same category can show two values.
 
 ## Current grades

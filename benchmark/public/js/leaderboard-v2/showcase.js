@@ -61,26 +61,49 @@ export function categoryStrip(entry, scope) {
     }</span>`;
 }
 
+/**
+ * Where one mode of a table row stands: its displayed score, its share of the
+ * questions and whether that share is enough to take a place.
+ */
+export function runStanding(item) {
+    const entry = item?.scored?.entry;
+    if (!entry) return null;
+    const view = item.selection?.focused ? item.selection : null;
+    const score = finite(view ? view.score : entry.score);
+    if (score === null) return null;
+    const counts = view || entry.catalogProgress;
+    const share = counts?.total ? counts.covered / counts.total : (entry.fullScopeEligible ? 1 : 0);
+    return {
+        entry, view, score, share, covered: counts?.covered, total: counts?.total,
+        eligible: share >= PLACE_COVERAGE && !view?.missingDomains?.length
+    };
+}
+
+/**
+ * The one order the podium and the table share. Runs that can take a place
+ * come first, then the higher displayed score, then the fuller run. Only the
+ * score follows the sort direction. A missing score is always last.
+ */
+export function compareStandings(a, b, ascending = false) {
+    if (!a || !b) return a ? -1 : b ? 1 : 0;
+    const byScore = shown(a.score) - shown(b.score);
+    return b.eligible - a.eligible || (ascending ? byScore : -byScore) || b.share - a.share;
+}
+
 /** Every scored run behind the table, best first, with its share of the questions. */
 export function scoredRuns(rows, modes, scope = {}) {
     const runs = [];
     for (const row of rows) {
         for (const mode of modes) {
-            const item = row.modes[mode];
-            const entry = item?.scored?.entry;
-            if (!entry) continue;
-            const view = item.selection?.focused ? item.selection : null;
-            const score = finite(view ? view.score : entry.score);
-            const counts = view || entry.catalogProgress;
-            if (score === null) continue;
-            const share = counts?.total ? counts.covered / counts.total : (entry.fullScopeEligible ? 1 : 0);
+            const standing = runStanding(row.modes[mode]);
+            if (!standing) continue;
+            const { entry, view, score, share, covered, total, eligible } = standing;
             runs.push({
-                identity: row.identity, model: row.model, host: row.host, mode, entry, score, share,
-                covered: counts?.covered, total: counts?.total,
+                identity: row.identity, model: row.model, host: row.host, mode, entry, score, share, covered, total,
                 // The overall interval says nothing about a subset of questions.
                 margin: view ? null : finite(entry.confidence),
                 profile: categoryProfile(entry, scope),
-                eligible: share >= PLACE_COVERAGE && !view?.missingDomains?.length
+                eligible
             });
         }
     }
@@ -239,7 +262,7 @@ function speedHtml(runs) {
  * Draw the podium above the table and the charts below it. The table redraws
  * on every search keystroke, so nothing happens here unless the scope changed.
  */
-export function renderShowcase(main, rows, state, modes, scopeLabel = '') {
+export function renderShowcase(main, rows, state, modes, scopeLabel = '', onMode = null) {
     const tops = main.querySelector('#lb-tops');
     const charts = main.querySelector('#lb-charts');
     if (!tops || !charts) return;
@@ -257,7 +280,9 @@ export function renderShowcase(main, rows, state, modes, scopeLabel = '') {
     charts.innerHTML = charted.length ? mapHtml(charted, Boolean(state.level || state.domain)) + speedHtml(charted) : '';
     tops.querySelectorAll('[data-top-mode]').forEach(button => button.addEventListener('click', () => {
         state.topMode = button.dataset.topMode;
-        renderShowcase(main, rows, state, modes, scopeLabel);
+        // The table reorders with the podium. Its redraw comes back through here.
+        if (onMode) onMode(state.topMode);
+        else renderShowcase(main, rows, state, modes, scopeLabel);
         tops.querySelector(`[data-top-mode="${state.topMode}"]`)?.focus({ preventScroll: true });
     }));
 }

@@ -100,6 +100,22 @@ test('redraws only when the scope changes and stays hidden without a score', () 
     expect(empty.parts['#lb-charts'].hidden).toBe(true);
 });
 
+test('choosing a podium mode tells the table, even when that mode is already shown', () => {
+    const main = page();
+    const clicks = {};
+    main.parts['#lb-tops'].querySelectorAll = () => ['best', 'off', 'on'].map(mode => ({
+        dataset: { topMode: mode }, addEventListener: (type, run) => { clicks[mode] = run; }
+    }));
+    const state = {};
+    const asked = [];
+    renderShowcase(main, [row('a', { off: entry(8, 95), on: entry(9, 95) })], state, ['off', 'on'], '', mode => asked.push(mode));
+    clicks.on();
+    clicks.best();
+    clicks.best();
+    expect(asked).toEqual(['on', 'best', 'best']);
+    expect(state.topMode).toBe('best');
+});
+
 test('names every category in the row profile, including the untested ones', () => {
     const html = categoryStrip(entry(8, 95));
     expect(html).toContain('Coding 8.0');
@@ -112,4 +128,6 @@ test('the Models view puts the podium above the table and the charts below it', 
     const order = ['id="lb-tops"', 'id="tested-models"', 'id="lb-charts"', 'id="leaderboard-cohort-overview"'].map(id => source.indexOf(id));
     expect(order.every(position => position > 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
+    // The table opens in the podium's order.
+    expect(source).toMatch(/const tableState = \{ sort: 'best',[^}]*topMode: 'best' \}/);
 });

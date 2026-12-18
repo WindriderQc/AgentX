@@ -211,7 +211,7 @@ function restoreShell(main, hosts = [], { series, selectedSeries, models, select
 
 let _filtersOpen = false;
 let _seriesView = false;
-const tableState = { sort: 'off', ascending: false, query: '', both: false, topMode: 'best' };
+const tableState = { sort: 'best', ascending: false, query: '', both: false, topMode: 'best' };
 
 // Module-level state — survives re-init() calls so chip clicks pick the right axis
 let _currentAxis = 'quality';
@@ -311,7 +311,8 @@ function wireAxisChip(main, leaderboardMeta = {}, coverageRes = null) {
     reasoning?.addEventListener('change', () => {
         _reasoningMode = reasoning.value;
         tableState.both = false;
-        if (!['time', 'model'].includes(tableState.sort)) Object.assign(tableState, { sort: _reasoningMode === 'all' ? 'off' : _reasoningMode, ascending: false });
+        tableState.topMode = 'best';
+        if (!['time', 'model'].includes(tableState.sort)) Object.assign(tableState, { sort: _reasoningMode === 'all' ? 'best' : _reasoningMode, ascending: false });
         init();
     });
 
