@@ -70,7 +70,9 @@ and `docs/HOUSEHOLD_DOCUMENT_REVIEW.md`.
   decisions. Save one (`memory_remember`) only when the owner asks or the
   active memory policy allows it, then confirm the result. The owner bus's
   `personal_memory` reads current and replaced notes with their provenance
-  and edits the same store under its existing policy. Keep infrastructure
+  and edits the same store under its existing policy. Correcting a note that
+  came from another origin, such as one the owner dictated, returns a new note
+  linked to the one it replaces: keep the returned id. Keep infrastructure
   notes and development decisions in project docs.
   On an authorized personal model route, an instance may grant
   `personal_memory` with `action: "search_family"` and a query. This reads
