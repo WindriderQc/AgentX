@@ -86,7 +86,13 @@ supplies screen context. **Cocher ici** adds temporary check marks to simple
 unordered lists in personal replies. Marks belong to the card only. They
 do not change a task, the source text, the copied answer or the history.
 The [mixed reply journey](../core/tests/browser/fixtures/replyOverview.cjs)
-runs with the screen commands browser test.
+runs with the screen commands browser test. On wide displays the overview
+can use the extra width while the transcript and composer keep their reading
+width. Docked avatars keep a separate column.
+
+The [AutoResearch pilot](AUTORESEARCH.md) compares kiosk frame heights in
+an isolated browser. Its optional personal page uses a separate catalog
+entry and offers two local OpenUI arrangements of a verified control.
 
 The page status line and the selected card observation check the same
 catalogue destination and readiness state. Pages that publish

@@ -1,0 +1,6 @@
+[
+  {"id":"A","semantic":"a b c d e f x y g z","lexical":"h i j k l m n x y z","expected":"a","critical":false},
+  {"id":"B","semantic":"a b c d e f x y g z","lexical":"h i j k l m n x y z","expected":"z","critical":true},
+  {"id":"C","semantic":"a b c","lexical":"","expected":"a","critical":false},
+  {"id":"D","semantic":"a","lexical":"b","expected":"p","critical":false}
+]

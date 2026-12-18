@@ -4,13 +4,15 @@ const { buildProductNavigation } = require('./productNavigation');
 // Menu pages and contextual destinations retain their existing native owner.
 function screenDestinations(options = {}) {
   const { navItems } = buildProductNavigation(options);
-  const pages = navItems.flatMap(group => group.children).filter(item => item.href && !item.action);
+  const pages = navItems.flatMap(group => group.children).filter(item => item.href && !item.action && item.id !== 'experiment-review');
   if (options.publicUrls?.benchmark) pages.push({ id: 'benchmark-setup', label: 'Benchmark setup', href: options.publicUrls.benchmark.replace(/\/+$/, '') + '/setup' });
   const core = String(options.publicUrls?.core || '').replace(/\/+$/, '');
   const contextual = options.agentxProfile === 'demo' ? [] : [
     { id: 'diskx', label: 'DiskX', href: '/diskx?janitor=latest' },
     { id: 'ecosystem', label: 'Écosystème · visite accompagnée', href: '/diskx?app=ecosystem' },
     { id: 'cluster-schedule', label: 'Cluster Schedule · calendrier', href: '/cluster-schedule' },
+    ...(options.agentxProfile === 'full' && options.experimentReview === true
+      ? [{ id: 'experiment-review', label: 'AutoResearch · Comparer les résultats', href: '/dad/experiments' }] : []),
     { id: 'dad-people', label: 'Personnes', href: '/dad/people' },
     { id: 'images-guide', label: 'Image guide', href: '/images/guide' },
     { id: 'voice-devices', label: 'Voice devices', href: '/voice-lab/devices' },
