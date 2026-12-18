@@ -101,3 +101,22 @@ test('unverified data, arbitrary selectors and publication requests cannot rende
   const res = await http.get(route).expect(503);
   assert.doesNotMatch(res.text, /accept|<table|0,500/);
 });
+
+test('the direct personal command speaks the verified limitation without inference or a browser receipt', async () => {
+  const { harness } = require('./fixtures/persona-journey.cjs');
+  for (const backend of ['hermes', 'agentx', 'openclaw']) {
+    const { catalog } = fixture();
+    const run = harness({ packId: 'personal_operator', backend, screenPages: catalog,
+      conversationEnv: { HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY: 'true' },
+      hermesClient: () => assert.fail('Unexpected dispatch') });
+    const reply = await run.turn('Ouvre AutoResearch', 'voice', { language: 'fr' });
+    assert.match(reply.reply.text, /synthétique rejette.*critique du cas B/);
+    assert.equal(reply.display.length, 1);
+    assert.equal(reply.display[0].body, id);
+    assert.equal(reply.display[0].kind, 'page');
+    assert.equal(reply.routing.tier, 'deterministic');
+    const english = await run.turn('Open AutoResearch', 'text', { language: 'en' });
+    assert.match(english.reply.text, /synthetic test rejects.*case B/);
+    assert.deepEqual(run.sent, []);
+  }
+});

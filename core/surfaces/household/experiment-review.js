@@ -56,4 +56,20 @@ function registerExperimentReview({ app, screenPages, read = controlResult, comp
   });
 }
 
-module.exports = { registerExperimentReview };
+// This command reads a sealed example. It cannot start a search, assert
+// browser delivery or wait for OpenUI to parse the optional visual layout.
+function controlReply(language) {
+  const { criticalLosses } = validateResult(controlResult());
+  const id = criticalLosses.join(', ');
+  const source = 'core/experiment-review';
+  return {
+    text: language === 'en'
+      ? 'This synthetic test rejects the variant. The critical evidence for case ' + id + ' drops out of the top five.'
+      : 'Le contrôle synthétique rejette la variante. La preuve critique du cas ' + id + ' sort des cinq premiers résultats.',
+    block: { id: 'b1', kind: 'page', title: 'AutoResearch', body: 'experiment-review' },
+    metadata: { routingSource: source }, continuity: { status: 'not-required', source },
+    tools: { authority: 'agentx/core', status: 'observed', receipts: [] }
+  };
+}
+
+module.exports = { registerExperimentReview, controlReply };

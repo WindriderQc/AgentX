@@ -6,7 +6,7 @@ const { requestsPipelineStatus } = require('./native-pipeline-policy');
 const { prepareTimerReply } = require('./personal-kitchen-timer');
 const { spokenReplyLanguage } = require('./persona-prompt');
 
-async function qualifyTurnSources(session, text, { env, inputOnly, consult, isLlmX, attachmentIds, entry, kitchenTimer, ownerPages, choreCheckIn, familyWeather, familyVisualEvent }) {
+async function qualifyTurnSources(session, text, { env, inputOnly, consult, isLlmX, attachmentIds, entry, kitchenTimer, ownerPages, ownerTarget, choreCheckIn, familyWeather, familyVisualEvent }) {
   if (protectedSourcesLocalOnly(env)) {
     // A missing or rewritten selector cannot detach a native journal. Preserve
     // the original identity for reconciliation instead of replaying it locally.
@@ -22,6 +22,9 @@ async function qualifyTurnSources(session, text, { env, inputOnly, consult, isLl
   if (inputOnly && (consult || attachmentIds?.length || (isLlmX && !localPipeline))) throw sourceTransferError();
   if (localPipeline) return () => require('./pipeline-turn-facts').statusReply(text, spokenReplyLanguage('', text), entry.abort.signal);
   if (ownerPages && !attachmentIds?.length) {
+    if (ownerTarget?.page === 'experiment-review' && ownerPages.PAGES?.['experiment-review']?.href === '/dad/experiments') {
+      return require('./experiment-review').controlReply;
+    }
     const video = require('./personal-video').prepareVideoReply(text, { env, signal: entry.abort.signal });
     if (video) return video;
     entry.familyPage = require('./family-pages').kidsTasksView(text, ownerPages);

@@ -153,7 +153,7 @@ function createPersonaTurnHandler({
       }
       let localReply = await require('./persona-turn-sources').qualifyTurnSources(session, userText, { env: conversationEnv, inputOnly, consult, isLlmX, attachmentIds: req.body?.attachmentIds, entry, familyWeather: pack.id === VOIX_FAMILY_PACK_ID && req.body?.channel === 'voice' && selectedBackend === 'agentx' && toolEnabled(features, 'source_read') ? ambient : null,
         familyVisualEvent: streaming && requiredSession?.browser && access === 'child' ? data => event('family-visuals', data) : null,
-        kitchenTimer: ownerScreen ? kitchenTimer : null, ownerPages: ownerScreen ? screenPages : null, choreCheckIn: { said: require('./chore-check-in').wordsFor({ access, requiredSession, pack, familyPackId: VOIX_FAMILY_PACK_ID, body: req.body, text: userText, preferences: preferences?.values }), familyTasks, conversations, logger } });
+        kitchenTimer: ownerScreen ? kitchenTimer : null, ownerPages: ownerScreen ? screenPages : null, ownerTarget: req.familyDevice ? null : target, choreCheckIn: { said: require('./chore-check-in').wordsFor({ access, requiredSession, pack, familyPackId: VOIX_FAMILY_PACK_ID, body: req.body, text: userText, preferences: preferences?.values }), familyTasks, conversations, logger } });
       if (clientTurnId) entry.snapshot = { sessionId: session.sessionId, packId: pack.id, modeId: session.modeId, scopeId: session.scopeId };
       const preference = req.body?.language ?? session.voice?.language;
       const preferredSpeechLanguage = isLlmX ? null : await conversationLanguage({ text: userText, preference, session, conversations, env: conversationEnv });
