@@ -236,3 +236,37 @@ test('a simultaneous identity collision is recorded once and neither claimant ca
   expect(classifyDevice(await get(b)).confirmed).toBe(false);
   expect(await history.countDocuments({ type: 'network.device_identity_conflict' })).toBe(2);
 });
+
+test('retirement preserves history and identity, refuses replays and removes the scanner from coverage', async () => {
+  const { registerScanner, retireScanner, hasActiveScanner } = require('../../services/networkAgentService');
+  const registry = db.collection('network_scanners');
+  await registerScanner(db, { scannerId: 'old', lastScanAt: new Date() });
+  await expect(retireScanner(db, 'old')).rejects.toThrow(/heartbeat/);
+  await expect(retireScanner(db, 'missing')).rejects.toThrow(/Unknown/);
+  await scan([a], 'old');
+  await scan([{ ...a, ip: b.ip }], 'old');
+  const row = await get(a);
+  const transitions = await history.find().toArray();
+  expect(transitions.length).toBeGreaterThan(0);
+  await registry.updateOne({ scannerId: 'old' }, { $set: { lastSeen: new Date(Date.now() - 360000) } });
+  const prior = await registry.findOne({ scannerId: 'old' });
+  expect(await retireScanner(db, 'old')).toBe('retired');
+  const archived = await registry.findOne({ scannerId: 'old' });
+  expect(archived).toEqual({ ...prior, retiredAt: expect.any(Date) });
+  expect(await retireScanner(db, 'old')).toBe('already retired');
+  await request(app).get('/network/scan-requests?scannerId=old').expect(410);
+  for (const [scannerId, scanSource] of [['old', 'other'], ['other', 'old']]) {
+    await request(app).post('/network/scan-results').send({ scannerId, scanSource, devices: [b] }).expect(410);
+  }
+  expect(await registry.find().toArray()).toEqual([archived]);
+  expect(await devices.find().toArray()).toEqual([row]);
+  expect(await history.find().toArray()).toEqual(transitions);
+  expect(await hasActiveScanner(db)).toBe(false);
+  const read = async () => (await request(app).get('/network/agents').expect(200)).body.data;
+  expect((await read()).coverage).toEqual({ expected: 0, retired: 1, covered: 0, active: 0, fresh: 0, status: 'unconfigured' });
+  await registerScanner(db, { scannerId: 'current', lastScanAt: new Date() });
+  expect((await read()).coverage).toEqual({ expected: 1, retired: 1, covered: 1, active: 1, fresh: 1, status: 'complete' });
+  expect((await read()).scanners.find(s => s.scannerId === 'old')).toMatchObject({ state: 'retired', active: false, alertReason: null });
+  const sweep = require('../../services/activityWatch').sweep;
+  expect((await sweep(db, new Date(), new Date(0))).collectorsSilent).toBe(0);
+});

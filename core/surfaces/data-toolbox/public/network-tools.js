@@ -133,9 +133,10 @@ function netVisible() {
   return { matching, rows: netSorted(matching.filter((device) => netPasses(device, filter))) };
 }
 
-const netActiveAgents = () => netState.agents.filter((agent) => agent.active === true);
+const netRetired = agent => Boolean(agent.retiredAt || agent.state === 'retired');
+const netActiveAgents = () => netState.agents.filter(agent => !netRetired(agent) && agent.active === true);
 const netAgentId = (agent) => String(agent.scannerId || agent.id || '').trim() || 'unknown';
-const netIsSilent = (source) => netState.agents.some((agent) => netAgentId(agent) === source && agent.active !== true);
+const netSourceAgent = source => netState.agents.find(agent => netAgentId(agent) === source);
 
 // ── Sections ────────────────────────────────────────────────────────────────
 
@@ -159,29 +160,33 @@ function netPaintList(focusKey) {
   if (typeof caret === 'number' && typeof next.setSelectionRange === 'function') next.setSelectionRange(caret, caret);
 }
 
-function netSilentCard(agent) {
+function netInactiveCard(agent) {
+  const retired = netRetired(agent);
   const id = netAgentId(agent);
   const placement = state.status?.collectorPlacement?.network?.[id];
   const kept = netState.devices.filter((device) => netSource(device) === id).length;
   return `<article class="card collector-card net-silent">
-    <div class="card-title"><h3>${e(id)}</h3><span class="pill warn">silent since ${date(agent.lastSeen)}</span></div>
+    <div class="card-title"><h3>${e(id)}</h3>${retired ? `<span class="pill">archived ${date(agent.retiredAt)}</span>` : `<span class="pill warn">silent since ${date(agent.lastSeen)}</span>`}</div>
     <div class="metric-row"><span>Ran on</span><strong>${e(agent.hostname || 'unknown host')} · ${e(agent.platform || 'unknown platform')}</strong></div>
     <div class="metric-row"><span>Last scan</span><strong>${date(agent.lastScanAt)}</strong></div>
     <div class="metric-row"><span>CIDR</span><strong class="mono">${e(agent.cidr || 'CIDR unavailable')}</strong></div>
     <div class="metric-row"><span>Collector version</span><strong class="mono">${e(agent.agentVersion || 'unknown')}</strong></div>
     <div class="metric-row"><span>Devices it reported last</span><strong>${number(kept)} kept in the list</strong></div>
-    ${placement ? `<p class="net-help warn">Still declared in the placement configuration (${e(placement.host || placement.supervisor || 'no host given')}): it is expected to run.</p>` : ''}
+    ${!retired && placement ? `<p class="net-help warn">Still declared in the placement configuration (${e(placement.host || placement.supervisor || 'no host given')}): it is expected to run.</p>` : ''}
   </article>`;
 }
 
 function netCollectorsSection() {
   const active = netActiveAgents();
-  const silent = netState.agents.filter((agent) => agent.active !== true);
+  const silent = netState.agents.filter(agent => !netRetired(agent) && agent.active !== true);
+  const retired = netState.agents.filter(netRetired);
   if (!netState.agents.length) return `${heading('Collectors', 'The host-native programs that scan the real LAN and report to Data.')}<div class="empty">No network collector has ever registered with Data. Nothing scans the LAN until one runs.</div>`;
   return `${heading('Active collectors', 'A collector is active while Data has heard from it in the last 90 seconds. Only an active collector runs a scan.')}
     ${active.length ? `<div class="grid two">${active.map((agent) => collectorCard(agent, 'network')).join('')}</div>` : '<div class="notice warning"><strong>No active collector.</strong> Nothing is scanning the LAN right now: the list below only ages.</div>'}
     ${silent.length ? `${heading('Silent collectors', 'They no longer report. Their record and the devices they reported are kept: nothing is deleted from this page, and each of their devices stays in the list with its last sighting.')}
-    <div class="grid two">${silent.map(netSilentCard).join('')}</div>` : ''}`;
+    <div class="grid two">${silent.map(netInactiveCard).join('')}</div>` : ''}
+    ${retired.length ? `${heading('Archived collectors', 'History is preserved. These collectors are excluded from coverage and alerts.')}
+    <div class="grid two">${retired.map(netInactiveCard).join('')}</div>` : ''}`;
 }
 
 function netOutcomeSection() {
@@ -193,7 +198,8 @@ function netOutcomeSection() {
 
 function netScanDisabledReason() {
   if (netActiveAgents().length) return '';
-  const latest = netState.agents[0];
+  const latest = netState.agents.find(agent => !netRetired(agent));
+  if (!latest && netState.agents.length) return 'All collectors are archived. No collector can run a scan.';
   return latest
     ? `No collector is active, so nobody would run the scan. The last one heard was ${netAgentId(latest)}, on ${new Date(latest.lastSeen).toLocaleString()}.`
     : 'No collector has registered with Data, so nobody would run the scan.';
@@ -241,7 +247,9 @@ function netKnownButton(device) {
 
 function netSourceCell(device) {
   const source = netSource(device);
-  return `${e(source)}${netIsSilent(source) ? ' <span class="muted">(silent)</span>' : ''}`;
+  const agent = netSourceAgent(source);
+  const label = agent && (netRetired(agent) ? 'archived' : !agent.active ? 'silent' : '');
+  return `${e(source)}${label ? ` <span class="muted">(${label})</span>` : ''}`;
 }
 
 function netEditor(device, columns) {

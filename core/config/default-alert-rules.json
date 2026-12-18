@@ -187,6 +187,19 @@
         "description": "Recent one-hour median versus the preceding 24-hour baseline, sample-gated and observe-only."
     },
     {
+        "id": "network-collector-unavailable",
+        "name": "Expected network collector unavailable",
+        "enabled": true,
+        "severity": "warning",
+        "title": "Network coverage degraded — {{scannerId}}",
+        "message": "{{reason}}. Last report {{lastReport}}. Check the collector and its connection to Data.",
+        "conditions": { "all": [
+            { "fact": "metric", "operator": "equal", "value": "network_collector_unavailable" }
+        ]},
+        "channels": ["local_log"],
+        "description": "One incident per expected collector after the heartbeat or scan grace period. Requires NETWORK_DEVICE_WATCH_MS."
+    },
+    {
         "id": "network-new-device",
         "name": "New unknown device on the network",
         "enabled": true,

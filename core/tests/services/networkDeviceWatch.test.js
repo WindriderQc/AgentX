@@ -162,13 +162,15 @@ describe('network device watch', () => {
     jest.useFakeTimers();
     try {
       let calls = 0;
-      const timed = createNetworkDeviceWatch({ loadDevices: async () => { calls += 1; return []; } });
+      const collectorCheck = jest.fn().mockResolvedValue(undefined);
+      const timed = createNetworkDeviceWatch({ checkCollectors: collectorCheck, loadDevices: async () => { calls += 1; return []; } });
       expect(timed.start(300000)).toBe(true);
       expect(timed.start(300000)).toBe(false);
       jest.advanceTimersByTime(59999);
       expect(calls).toBe(0);
       jest.advanceTimersByTime(1);
       expect(calls).toBe(1);
+      expect(collectorCheck).toHaveBeenCalledTimes(1);
       timed.stop();
       jest.advanceTimersByTime(600000);
       expect(calls).toBe(1);
@@ -183,5 +185,47 @@ describe('network device watch', () => {
     expect(watchIntervalMs({ NETWORK_DEVICE_WATCH_MS: '300000' })).toBe(300000);
     expect(normalizeMac('aa-bb-cc-dd-ee-ff')).toBe('AA:BB:CC:DD:EE:FF');
     expect(normalizeMac('not-a-mac')).toBe('');
+  });
+});
+
+describe('expected network collector incidents', () => {
+  const { checkCollectors, RULE } = require('../../src/services/networkCollectorWatch');
+  const rule = require('../../config/default-alert-rules.json').find(item => item.id === RULE);
+  const run = (...scanners) => checkCollectors({
+    fetchData: async () => ({ response: { ok: true }, body: { data: { scanners } } })
+  });
+  beforeAll(async () => {
+    if (!mongoose.connection.readyState) await mongoose.connect(process.env.MONGODB_TEST_URI);
+    process.env.ALERT_TEST_MODE = 'true';
+    alertService.loadRules([rule]);
+    await Alert.syncIndexes();
+  });
+  afterAll(async () => {
+    await Alert.deleteMany({ ruleId: RULE });
+    await mongoose.connection.close();
+  });
+
+  test('one incident per scanner, no false recovery on an outage or reboot, close on recovery or retirement', async () => {
+    expect(rule.channels).toEqual(['local_log']);
+    const first = { scannerId: 'first', state: 'silent', alertReason: 'silent' };
+    const second = { scannerId: 'second', state: 'stale', alertReason: 'stale' };
+    const archived = { scannerId: 'archive', state: 'retired', alertReason: null };
+    const open = () => Alert.find({ ruleId: RULE, status: 'active' }).lean();
+    await run(first, second, archived);
+    await run(first, second, archived);
+    const rows = await open();
+    expect(rows).toHaveLength(2);
+    expect(rows.map(r => r.context.additionalData.scannerId).sort()).toEqual(['first', 'second']);
+    expect(rows.every(r => r.occurrenceCount === 2 && r.notificationCount === 1)).toBe(true);
+    await expect(checkCollectors({ fetchData: async () => ({ response: { ok: false } }) })).rejects.toThrow();
+    await Alert.updateMany({ ruleId: RULE }, { $set: { lastOccurrence: new Date(0) } });
+    await alertService.resolveStaleAlerts(60000);
+    await run({ ...first, alertReason: null });
+    expect(await open()).toHaveLength(2);
+    await run({ ...first, state: 'covered', alertReason: null });
+    expect((await open()).map(r => r.context.additionalData.scannerId)).toEqual(['second']);
+    await run({ ...second, state: 'retired', alertReason: null });
+    expect(await open()).toHaveLength(0);
+    expect(await Alert.countDocuments({ ruleId: RULE, status: 'resolved' })).toBe(2);
   });
 });

@@ -692,3 +692,15 @@ test('a device whose MAC Data stored in another spelling is edited through its r
   await browser.netToggleKnown('005500000000000000000000', true);
   assert.equal(writes(browser).at(-1).path, '/network/devices/005500000000000000000000');
 });
+
+test('archived collectors retain attribution outside the silent list and the coverage denominator', async () => {
+  const agents = agentsBody();
+  Object.assign(agents.scanners[1], { state: 'retired', retiredAt: ago(HOUR) });
+  agents.coverage = { covered: 1, expected: 1, retired: 1 };
+  const browser = await openNetwork({ agents });
+  assert.match(browser.content.innerHTML, /Archived collectors/);
+  assert.doesNotMatch(browser.content.innerHTML, /Silent collectors/);
+  assert.match(browser.content.innerHTML, /covered \/ expected collectors/);
+  assert.match(list(browser), /collector-b <span class="muted">\(archived\)/);
+  assert.equal(writes(browser).length, 0);
+});

@@ -22,7 +22,7 @@ const storageAgentService = require('./storageAgentService');
 const SWEEP_INTERVAL_MS = 60_000;
 // Longer than the 90 s "active" window of the registries: a host that reboots
 // is not an event, one that stays away is.
-const SILENT_AFTER_MS = 5 * 60 * 1000;
+const { SILENT_AFTER_MS } = require('./networkCoverage');
 const COLLECTOR_REGISTRIES = Object.freeze([
   { kind: 'storage', collection: 'storage_scanners', idField: 'scannerId' },
   { kind: 'network', collection: 'network_scanners', idField: 'scannerId' },
@@ -45,7 +45,8 @@ function quietSince(lastReport, bootAt) {
 async function sweepCollectors(db, now, bootAt) {
   let silent = 0;
   for (const { kind, collection, idField } of COLLECTOR_REGISTRIES) {
-    const rows = await db.collection(collection).find({}).sort({ lastSeen: -1 }).limit(MAX_ROWS).toArray();
+    const filter = kind === 'network' ? { retiredAt: null } : {};
+    const rows = await db.collection(collection).find(filter).sort({ lastSeen: -1 }).limit(MAX_ROWS).toArray();
     for (const row of rows) {
       if (!row[idField]) continue;
       if (now.getTime() - quietSince(row.lastSeen, bootAt) <= silentAfterMs(row.intervalMs)) continue;

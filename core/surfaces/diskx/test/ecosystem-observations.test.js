@@ -73,5 +73,12 @@ test('Data presence binds stable device identity and retains last seen instead o
   assert.equal(projected.nodes[0].freshness,'current');
   state='never_confirmed'; assert.equal((await networkRows(c,fetchData,at))[0].state,'unknown');
   state='historical'; assert.equal((await networkRows(c,fetchData,at))[0].state,'offline');
+  for (const agents of [
+    {scanners:[{lastScanAt:iso(at-1000), retiredAt:iso(at)}]},
+    {scanners:[{lastScanAt:iso(at-1000)}], coverage:{status:'partial'}}
+  ]) {
+    const partial = route => route.endsWith('agents') ? {response:{ok:true},body:{data:agents}} : fetchData(route);
+    assert.equal((await networkRows(c,partial,at))[0].state,'unknown');
+  }
   const old = await networkRows(c,fetchData,at+1900000); assert.equal(old[0].state,'unknown');
 });
