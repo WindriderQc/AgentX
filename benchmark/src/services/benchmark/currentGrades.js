@@ -2,7 +2,7 @@
 
 const { AsyncLocalStorage } = require('node:async_hooks');
 const Result = require('../../../models/BenchmarkResult');
-const replays = require('./currentReplays');
+const { rankingReplays } = require('./numericAnswerReplay');
 const { SCORER_VERSION } = require('../scoring/scorerVersion');
 
 // One snapshot of accepted replacements per board read. Every calculation,
@@ -14,7 +14,7 @@ const reads = new AsyncLocalStorage();
 async function readRanking(options, read) {
     if (options.evidence === 'generations') return reads.run(null, read);
     const [replacements, native] = await Promise.all([
-        replays.currentReplays(),
+        rankingReplays(),
         Result.distinct('quality_cohort_fingerprint', { scorer_version: SCORER_VERSION,
             quality_cohort_fingerprint: { $type: 'string', $ne: '' } })
     ]);

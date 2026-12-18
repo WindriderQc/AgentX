@@ -83,7 +83,7 @@ function attachRankingEvidence(entries, byEntry, catalog) {
         if (checked || unresolved) row.numericAssessment = {
             checked, correct: total('correct'), unresolved, reasoningCount,
             reasoningMean: reasoningCount ? Math.round(10 * total('reasoningSum') / reasoningCount) / 10 : null,
-            rule: 'blended'
+            rule: reasoningCount || unresolved ? 'blended' : 'answer-only'
         };
         if (!row.catalogProgress.missing && ['off', 'on'].includes(row.reasoningMode)) {
             row.rankingStability = rankingStability(questions, catalog);

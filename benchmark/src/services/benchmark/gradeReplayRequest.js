@@ -28,15 +28,19 @@ function validateRequest(body) {
     check(matches(requestIdPattern, body.requestId) && matches(uuid, body.queueRequestId) && matches(uuid, body.dispatchId));
     check(matches(objectId, body.qualificationId) && matches(hash, body.qualificationFingerprint)
         && typeof body.scorerVersion === 'string' && /^\d+\.\d+\.\d+$/.test(body.scorerVersion));
-    check(Array.isArray(body.sources) && (controls ? body.sources.length === 0 : body.sources.length >= 1 && body.sources.length <= 4));
-    for (const row of body.sources) {
+    validateSources(body.sources, controls);
+}
+
+function validateSources(sources, controls = false) {
+    check(Array.isArray(sources) && (controls ? sources.length === 0 : sources.length >= 1 && sources.length <= 4));
+    for (const row of sources) {
         check(exact(row, 'resultId batchId promptId promptFingerprint cohort model host think responseSha256'));
         check([row.resultId, row.batchId, row.promptId].every(v => matches(objectId, v))
             && [row.promptFingerprint, row.cohort, row.responseSha256].every(v => matches(hash, v))
             && [row.model, row.host].every(v => typeof v === 'string' && v.length > 0 && v.length <= 512)
             && typeof row.think === 'boolean');
     }
-    check(new Set(body.sources.map(r => r.resultId)).size === body.sources.length);
+    check(new Set(sources.map(r => r.resultId)).size === sources.length);
 }
 
 // The queue title binds the owner-approved selection even before the native
@@ -94,4 +98,4 @@ async function judgeFor(request, categories = []) {
     return r.judge_config;
 }
 
-module.exports = { check, validateRequest, requestIdPattern, intentHash, verifyDispatch, judgeFor };
+module.exports = { validateSources, check, validateRequest, requestIdPattern, intentHash, verifyDispatch, judgeFor };

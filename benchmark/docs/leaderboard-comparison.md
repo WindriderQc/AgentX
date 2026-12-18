@@ -39,6 +39,25 @@ probability equation followed by labelled decimal and percentage lines, each
 fraction and both conversions must match exactly. The reference tolerance
 applies only after resolving a single value. Conflicting forms stay pending.
 
+An operator can rescore complete local answers from scorer 2.23.0 without
+running a model. From the Benchmark service, pass one to four original
+source identities as a JSON array on standard input to
+`node scripts/replay-numeric-answers.js --dry-run`. Each object contains
+`resultId`, `batchId`, `promptId`, `promptFingerprint`, `responseSha256`,
+`model`, `host`, `cohort` and a boolean `think`. Review the computed entries
+and run the same command with `--apply <digest>` and the same input.
+Only an unambiguous numeric conclusion without a proof requirement qualifies.
+Each write adds an immutable receipt keyed by source, scorer and policy.
+Repeating the operation after interruption keeps the same receipts. The
+original responses, grades and generation counts remain intact.
+
+The main ranking and detail view revalidate those receipts on read. A
+qualified replacement for the same result takes precedence. Answer-only
+grades join a single matching regraded series for the same source cohort,
+model, host and reasoning mode. If there is no unique match they form a
+separate series in the main ranking, with no judge attribution or permission
+to resume the old batch. Deployment alone activates no historical grades.
+
 An explicit request for mathematical work makes the final value worth eight
 points. The other two come from the visible method, rigor and clarity. The
 math rubric weights these dimensions at 35, 25 and 15, normalized by 75.
