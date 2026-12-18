@@ -143,6 +143,35 @@ test('owner discovery and team view show the optional role without leaking any c
   }
 });
 
+test('owner discovery advertises native Main workflows only on its configured OpenClaw route', async () => {
+  const env = jest.replaceProperty(process, 'env', { ...process.env });
+  const discover = async () => (await handleOwnerMcp({ jsonrpc: '2.0', id: 1, method: 'tools/list' }))
+    .result.tools.find(item => item.name === 'consult_team');
+  try {
+    delete process.env.AGENTX_TEAM_HERMES_JSON;
+    delete process.env.OPENCLAW_GATEWAY_TOKEN;
+    expect((await discover()).description).not.toMatch(/Web reading|coding delegation/);
+    process.env.OPENCLAW_GATEWAY_URL = 'http://native.fixture';
+    process.env.OPENCLAW_GATEWAY_TOKEN = 'native-private';
+    const native = await discover();
+    expect(native.description).toContain('Web reading and coding delegation');
+
+    for (const access of ['read', undefined]) {
+      process.env.AGENTX_TEAM_HERMES_JSON = configured({ ...profile, profile: 'main', access }, 'main').AGENTX_TEAM_HERMES_JSON;
+      const hermes = await discover();
+      expect(hermes.inputSchema).toEqual(native.inputSchema);
+      expect(hermes.description).toContain('Ask main to assess the supplied context');
+      expect(hermes.description).not.toMatch(/SuperDad|Web reading|coding delegation/);
+      expect(hermes.description.includes('Read-only consultations for main')).toBe(access === 'read');
+      expect(JSON.stringify(hermes)).not.toMatch(/native-private|synthetic-private|\.fixture/);
+    }
+    delete process.env.AGENTX_TEAM_HERMES_JSON;
+    expect(await discover()).toEqual(native);
+  } finally {
+    env.restore();
+  }
+});
+
 test('the operator selects a read-only specialist and Core snapshots the declared access', async () => {
   const { service, native } = fixture();
   const spec = { ...profile, profile: 'comptable', access: 'read' };
