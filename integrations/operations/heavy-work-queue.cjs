@@ -170,6 +170,31 @@ async function runJob(job, client, { actor, benchmark, benchmarkExecutor = bench
     throw Object.assign(new Error(`Queue ${job.id} requires reconciliation: ${error.message}`), { queueId: job.id, outcome: 'uncertain' });
   }
 }
+// A fresh native claim can arrive between release observation and the terminal
+// CAS. Retry only that explicit refusal with the same dispatch and receipt.
+async function finishOperator(client, id, body, sleep) {
+  const endpoint = `/${id}/operator-finish`;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await client(endpoint, body);
+    } catch (error) {
+      if (error.status !== 409
+        || error.message !== 'Native runtime authority remains held; reconcile it through its owner first') throw error;
+      // Bounded waiting is observation only. Do not reacquire, cancel or clear
+      // a native claim. The terminal API remains the final authority.
+      let released = false;
+      for (let probe = 0; probe < 3 - attempt; probe++) {
+        await sleep(2000);
+        const r = await client(`/${id}/operator-release?dispatchId=${encodeURIComponent(body.dispatchId)}`);
+        if (r.contract !== 'agentx.operator-release/v1' || r.authority !== 'core.runtime-coordination'
+          || r.queueRequestId !== id || r.dispatchId !== body.dispatchId || typeof r.runtimeReleased !== 'boolean') throw error;
+        if (r.runtimeReleased) { released = true; break; }
+      }
+      if (!released) throw error;
+    }
+  }
+}
+
 async function main(argv = process.argv.slice(2), deps = {}) {
   const { action, options, core } = parse(argv);
   const base = `${core}/api/cluster/schedule/work-queue`;
@@ -237,11 +262,11 @@ async function main(argv = process.argv.slice(2), deps = {}) {
       || receipt.actor !== options.actor || receipt.runtimeReleased !== true
       || !['completed', 'failed', 'cancelled'].includes(receipt.state)) throw new Error('Receipt differs from this operator dispatch or lacks terminal/release evidence');
     if (job.revision !== expectedRevision && receipt.loadTest === undefined) throw new Error('Request changed; read its current revision');
-    return client(`/${job.id}/operator-finish`, { expectedRevision, dispatchId: job.dispatchId,
+    return finishOperator(client, job.id, { expectedRevision, dispatchId: job.dispatchId,
       state: receipt.state, receiptRef: receipt.receiptRef,
       ...(receipt.loadTest !== undefined && { loadTest: receipt.loadTest }),
       receiptSha256: require('node:crypto').createHash('sha256').update(bytes).digest('hex'),
-      confirmation: 'EXECUTOR_TERMINATED_AND_RUNTIME_RELEASED' });
+      confirmation: 'EXECUTOR_TERMINATED_AND_RUNTIME_RELEASED' }, deps.sleep || (ms => new Promise(resolve => setTimeout(resolve, ms))));
   }
   return runJob(job, client, { actor: options.actor, benchmark, core, ...deps });
 }
@@ -252,4 +277,4 @@ if (require.main === module) main().then(data => {
   process.exitCode = error.outcome === 'uncertain' ? 3 : error.outcome === 'refused' ? 4 : 1;
 });
 
-module.exports = { main, parse, json, runJob, checkPlan };
+module.exports = { main, parse, json, runJob, checkPlan, finishOperator };
