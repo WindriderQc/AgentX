@@ -503,3 +503,37 @@ test('restored IDs are normalized and deduplicated in recency order', async () =
   const h = harness({ storage }); await flush(); await h.enter();
   assert.deepEqual(recentRequest(h), [photo(3).id, photo(2).id]); h.frame.dispose();
 });
+
+test('frame hints describe the local capture without surfacing ambient words or stale decisions', async t => {
+  const h = harness({ space: 'family' });
+  t.after(() => h.frame.dispose());
+  const hint = () => h.nav.querySelector('p').textContent;
+  const state = value => h.presence(value, 'family');
+  await flush();
+  state('paused'); await h.enter();
+  assert.match(hint(), /Micro en pause/);
+  assert.doesNotMatch(hint(), /recule/);
+  state('listening'); assert.match(hint(), /Micro en écoute/);
+  for (const [id, outcome, expected] of [
+    [1, 'not_addressed', /sans appel reconnu/], [2, 'empty', /Aucune parole/],
+    [3, 'failed', /Transcription échouée/], [4, 'not an allowed outcome', /Micro en écoute · Dites/]
+  ]) {
+    state('hearing'); assert.match(hint(), /Prise de parole/);
+    state('transcribing'); h.frame.captureStart(id);
+    assert.match(hint(), /Transcription en cours/);
+    state('listening'); h.frame.captureEnd(id - 1, 'failed');
+    assert.doesNotMatch(hint(), /échouée/);
+    h.frame.captureEnd(id, outcome);
+    assert.match(hint(), expected);
+    assert.doesNotMatch(hint(), /not an allowed outcome/);
+    assert.equal(h.controls(), false);
+  }
+  state('transcribing'); h.frame.captureStart(5);
+  state('paused'); state('listening'); h.frame.captureEnd(5, 'empty');
+  assert.doesNotMatch(hint(), /Aucune parole/);
+  state('transcribing'); h.frame.captureStart(6); h.frame.activity();
+  state('listening'); await h.enter(); h.frame.captureEnd(6, 'failed');
+  assert.doesNotMatch(hint(), /échouée/);
+  h.key('Tab'); assert.equal(h.controls(), true);
+  assert.match(hint(), /Micro en écoute/);
+});

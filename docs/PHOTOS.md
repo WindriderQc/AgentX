@@ -165,6 +165,14 @@ is limited to 4 KiB; inactivity is 30–3600 seconds and rotation 5–3600 secon
 The defaults are two minutes and thirty seconds, with no transition effect.
 
 An optional `albumId` extends the source with explicitly selected album images.
+Moving the pointer or pressing Tab reveals the frame controls. The microphone
+hint distinguishes paused, listening, hearing and transcribing. It can also
+show that the last capture had no detected wake, no recognized words or a
+transcription error. This is a local decision, not a count of missed calls.
+The hint retains no audio or transcript. A new capture, a pause or leaving
+the slideshow clears the previous decision. Ambient speech alone keeps the
+controls hidden.
+
 For a curated album to be the complete slideshow, set `source: "album"` with
 that album ID. The configured directory then grants no selection or image access;
 every image delivery rechecks current album membership. Missing album identity
