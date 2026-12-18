@@ -267,7 +267,7 @@ function createPersonaTurnHandler({
           ? waitingReactions.classify({ text: userText, language: preferredSpeechLanguage, sessionId: session.sessionId }).catch(() => null) : null;
         if (!replyText && familyImageTurn && backend === 'agentx' && (!entry.ephemeral || familyPictureLookup.requestsFamilyPhotos(userText))) {
           picture = pictureRequest && entry.relayIntake === true;
-          const lookup = picture ? null : await familyPictureLookup.replyForTurn(req.familyDevice, pack.id, session, { conversations, text: userText, language: preferredSpeechLanguage, visuals, signal: abort.signal, turnId: clientTurnId || entry.imageTurnId });
+          const lookup = picture ? null : await familyPictureLookup.replyForTurn(req, requiredSession?.browser === true, pack.id, session, { conversations, text: userText, language: preferredSpeechLanguage, visuals, signal: abort.signal, turnId: clientTurnId || entry.imageTurnId });
           if (lookup) { replyText = lookup.text; display = lookup.display; knowledge.status = 'not-required-picture-lookup'; display.forEach(block => event('show', { block })); }
         }
       }
@@ -583,7 +583,7 @@ function createPersonaTurnHandler({
         if (routeTier === 'deterministic') await conversationWorks.handled(entry.workId);
         await conversationWorks.guardianSettled(entry.workId, 'completed', metadata.guardianDisposition);
       }
-      if (!picture && !relayStopped && !entry.ephemeral && !entry.workId && !isLlmX && !localReply && !entry.openCode && session.backend !== 'hermes' && (!preferencesFor || (await preferencesFor(pack.childSafe).read()).values.backgroundReview)) brain.schedule({ session, pack, traceId });
+      if (!picture && knowledge.status !== 'not-required-picture-lookup' && !relayStopped && !entry.ephemeral && !entry.workId && !isLlmX && !localReply && !entry.openCode && session.backend !== 'hermes' && (!preferencesFor || (await preferencesFor(pack.childSafe).read()).values.backgroundReview)) brain.schedule({ session, pack, traceId });
       entry.replyText = replyText;
       // The conversation's agent hears about a member's answer once, on its next turn.
       if (member) await conversations.updateSession({ sessionId: session.sessionId },

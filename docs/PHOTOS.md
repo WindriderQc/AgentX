@@ -189,6 +189,21 @@ or sends the subject to a public provider. If a retrieval request mentions
 a photo but its subject cannot be safely parsed, Family asks for clarification
 locally. Without this mode, an ambiguous photo request asks which source to use.
 
+With both settings above, `"conversationLookupScreens": true` also enables
+Family photo search in ordinary browsers that can already open the frame.
+This option defaults to off. An enabled frame status or a successful next
+request establishes a signed, HttpOnly session cookie scoped to the API.
+The Family page requests status as it loads. A running slideshow renews
+the binding on its next request after a Core restart. Reopen Family if the
+browser has not contacted the frame since the restart.
+
+The cookie binds previews to that browser without changing its Family pin or
+personal page access. It is accepted only on the Family browser conversation
+route and for the corresponding preview. An unverified or temporarily
+unlocked pin cannot fall back to the cookie. Turning off the screen option
+also blocks pending previews for those browsers. Pinned devices retain their
+existing rules.
+
 In frame-only mode a clean filename miss can make one Immich similarity
 query, scoped to the same timeline images in the frame directory or album.
 Core checks the current result against frame membership before issuing a
@@ -200,9 +215,10 @@ proposals do not establish frame eligibility.
 
 | Route | Answer |
 |---|---|
-| `GET /api/photos/frame/status` | Enabled state and intervals; no directory or credential. |
+| `GET /api/photos/frame/status` | Enabled state and intervals. No directory or Immich credentials. |
 | `GET /api/photos/frame/next?exclude=<previous-id>` | One random `{id, src}`, or `null` when none matches. |
 | `GET /api/photos/frame/:id/image` | Preview image after checking current membership again. |
+| `GET /api/photos/frame/lookup/:receipt/image` | Short-lived conversation preview bound to browser and session. |
 
 Selection sends one bounded `POST /search/random` to Immich, constrained to
 the configured directory and its descendants, timeline images, available
@@ -271,7 +287,7 @@ This feature changes no listening preference and enables no
 new wake word or permanent capture. Family mounts the same component; its Flow
 button opens the existing family voice workshop, without owner workflow data.
 Pinned family devices can GET only frame status, next image and the configured
-image proxy. Library search, metadata and other photo routes remain blocked.
+image and conversation preview routes. Library search, metadata and other photo routes remain blocked.
 Browser/OS kiosk startup, screen power, audio permission and real-device voice
 acceptance are separate instance steps.
 
