@@ -262,13 +262,42 @@ before planning the next slice at the returned offset.
 A retry with the same identities reads the existing operation. A confirmed
 refusal before scoring allows a new dispatch at the same offset. Changed
 settings, judge artifacts, runtimes, reference sets or scorers cannot enter
-a running series. A failed slice or uncertain release stops advancement.
+a running series. Failed slices stop advancement. A judge execution
+contract mismatch discards the entire slice. Once the running series
+already has a frozen contract, a new dispatch may resume at that same
+offset after both native release and the original Core queue termination
+receipt are verified. The failed attempt stays in the series. Existing
+case scores, including failed attention controls, are immutable.
 Reconcile a lost reply by series and request ID. Never replace a running
 or uncertain request. If publication was interrupted after the final
 release, repeating the identical final POST recovers the preallocated
 record ID. Only a completed series produces a qualification record, which
 can report either success or failure. The ordinary category, independence
 and blind reasoning requirements still apply.
+
+### Temporary CPU judge for stored answers
+
+Read `GET /api/benchmark/grade-replays/judge-profile/:seriesId` after the
+first released slice. This operation checks the frozen judge execution
+profile and the permanent pin on a two-slot CPU host. It performs no
+generation or reservation. Its fingerprint covers the series, judge
+contract, context, host and original pin including its digest. The slot
+may still be occupied by calibration. The fingerprint remains stable as
+the series advances. A ready profile grants no grading authority.
+
+For an eligible replay add `temporaryJudge` containing only `seriesId`
+and `profileFingerprint` to the usual grade replay body and its queue
+intent hash. The worker requires the completed series, its current
+successful qualification, applicable categories, an independent judge
+and a free second slot. Blind controls use the same admission protocol.
+The ordinary shared path stays unchanged when this field is absent.
+
+The worker takes exclusive workload admission and a native Benchmark
+host claim for one small batch. It checks the exact pre-claim resident,
+renews the claim during scoring and requires Core to restore that
+snapshot before releasing admission. Only jobs with both receipts can
+contribute grades or authorize blind reasoning. An uncertain outcome
+requires reconciliation by the original request ID.
 
 ### Native inference interruption
 

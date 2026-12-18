@@ -16,6 +16,9 @@ const { REASONING_PURPOSE, sourceFingerprint } = require('./numericReasoningRepl
 const { CONTROL_PURPOSE, currentBlindQualification } = require('./blindQualification');
 const { check, validateRequest, intentHash, verifyDispatch, judgeFor } = require('./gradeReplayRequest');
 
+const { replayJudgeProfile } = require('./replayJudgeProfile');
+const { claimReplayJudge } = require('./replayJudgeClaim');
+
 const workload = id => 'grade-replay:' + id;
 const errorCode = err => /^[A-Z][A-Z0-9_]{1,95}$/.test(err?.code) ? err.code : 'REPLAY_FAILED';
 
@@ -31,6 +34,8 @@ function receipt(doc) {
         state, runtimeReleased, sources, grades, errorCode: code } = doc;
     return {
         requestId: _id, queueRequestId, dispatchId, scorerVersion, qualificationId, qualificationFingerprint,
+        ...(doc.temporaryJudge && { temporaryJudge: doc.temporaryJudge }),
+        ...(doc.restoration && { restoration: doc.restoration }),
         ...(doc.purpose && { purpose: doc.purpose }),
         state, runtimeReleased, workloadId: workload(_id), errorCode: code || null,
         ...(doc.controls && { blindQualification: {
@@ -85,6 +90,7 @@ async function finish(request, fields) {
 // turn "running" into an invitation to send the inference a second time.
 async function execute(request) {
     const id = workload(request.requestId);
+    let claim, restoration;
     let lifecycle, release, failure, contract, controls, started = false, admitting = false;
     const grades = [];
     try {
@@ -104,21 +110,42 @@ async function execute(request) {
         const readiness = await resolveReadyJudgeTarget({ host: config.host, model: config.model });
         check(readiness.ready, 'REPLAY_JUDGE_UNAVAILABLE', 409);
         const scope = await resolveBatchAdmissionScope([], config);
-        check(scope.hosts.length === 1 && scope.sharedHosts[0] === config.host, 'REPLAY_SHARED_HOST_REQUIRED', 409);
+        let profile;
+        if (request.temporaryJudge) {
+            check(scope.kind === 'benchmark' && scope.hosts.length === 1 && scope.hosts[0] === config.host
+                && scope.sharedHosts.length === 0, 'REPLAY_EXCLUSIVE_HOST_REQUIRED', 409);
+            const { seriesId, profileFingerprint } = request.temporaryJudge;
+            profile = await replayJudgeProfile(seriesId);
+            check(profile.seriesId === seriesId && profile.profileFingerprint === profileFingerprint
+                && profile.slotFree === true && profile.state === 'completed'
+                && profile.qualificationId === request.qualificationId
+                && profile.contractFingerprint === request.qualificationFingerprint
+                && profile.host === config.host && profile.model === config.model && profile.contextSize === config.num_ctx,
+            'REPLAY_JUDGE_PROFILE_CHANGED', 409);
+        } else {
+            check(scope.hosts.length === 1 && scope.sharedHosts[0] === config.host, 'REPLAY_SHARED_HOST_REQUIRED', 409);
+        }
         admitting = true;
         lifecycle = await beginManagedWorkload(id, { ...scope, requestId: id });
-        check(lifecycle.sharedHosts.includes(config.host), 'REPLAY_SHARED_HOST_REQUIRED', 409);
+        if (profile) {
+            check(lifecycle.sharedHosts.length === 0, 'REPLAY_EXCLUSIVE_HOST_REQUIRED', 409);
+            claim = await claimReplayJudge(lifecycle, profile);
+        } else {
+            check(lifecycle.sharedHosts.includes(config.host), 'REPLAY_SHARED_HOST_REQUIRED', 409);
+        }
         const judgeConfig = await freezeJudgeConfig(config, { signal: lifecycle.signal });
         contract = buildJudgeQualificationContract(judgeConfig);
         check(qualificationContractFingerprint(contract) === request.qualificationFingerprint, 'REPLAY_CONTRACT_CHANGED', 409);
         judgeConfig.cancelSignal = lifecycle.signal;
         if (calibrating) {
             lifecycle.assertActive();
+            claim?.assertActive();
             started = true;
             controls = await require('./blindQualificationControls').runBlindControls(judgeConfig);
         }
         for (const input of inputs) {
             lifecycle.assertActive();
+            claim?.assertActive();
             started = true;
             let score, rejectionFields;
             try {
@@ -142,6 +169,7 @@ async function execute(request) {
         await judgeFor(request, categories);
         if (needsBlind) check(await proofId() === blindQualification, 'REPLAY_BLIND_QUALIFICATION_CHANGED', 409);
         lifecycle.assertActive();
+        claim?.assertActive();
     } catch (err) {
         failure = err;
     }
@@ -155,9 +183,14 @@ async function execute(request) {
                 || /TERMINALITY_UNKNOWN|INFERENCE_(RECOVERY_REQUIRED|ADMISSION_LOST)/.test(failure?.code || '')) {
                 throw failure || new Error('Lost authority');
             }
+            if (claim) {
+                restoration = await claim.release();
+                check(restoration?.restored === true, 'REPLAY_JUDGE_RELEASE_UNCONFIRMED', 503);
+            }
             release = await lifecycle.complete();
             check(release?.released, 'REPLAY_RELEASE_UNCONFIRMED', 503);
         } catch (err) {
+            await claim?.drain();
             await lifecycle.retainForRecovery(err);
             await finish(request, { state: 'uncertain', runtimeReleased: false, errorCode: errorCode(err) });
             return;
@@ -167,11 +200,12 @@ async function execute(request) {
         const code = errorCode(failure);
         logger.warn('Historical grade replay stopped', { requestId: request.requestId, code });
         await finish(request, { state: started ? 'failed' : 'refused', runtimeReleased: true,
-            errorCode: code, ...(release && { release }) });
+            errorCode: code, ...(release && { release }), ...(restoration && { restoration }) });
         return;
     }
     const state = grades.some(g => g.rejected) ? 'partial' : 'completed';
-    await finish(request, { state, runtimeReleased: true, release, qualificationContract: contract, grades, ...(controls && { controls }) });
+    await finish(request, { state, runtimeReleased: true, release, qualificationContract: contract, grades,
+        ...(restoration && { restoration }), ...(controls && { controls }) });
 }
 
 function duplicate(doc, request) {

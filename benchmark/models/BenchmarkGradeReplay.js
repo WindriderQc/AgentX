@@ -24,6 +24,8 @@ const schema = new Schema({
     qualificationContract: Schema.Types.Mixed,
     controls: Schema.Types.Mixed,
     grades: { type: [Schema.Types.Mixed], default: [] },
+    temporaryJudge: { type: Schema.Types.Mixed, immutable: true },
+    restoration: Schema.Types.Mixed,
     release: Schema.Types.Mixed,
     finishedAt: Date
 }, { timestamps: true, minimize: false, strict: 'throw' });

@@ -3,6 +3,7 @@
 const { Types } = require('mongoose');
 const { fingerprint } = require('../../../../shared/workerContract');
 const { isDeepStrictEqual } = require('node:util');
+const { getHeavyWork } = require('../../clients/coreHeavyQueue');
 const Series = require('../../../models/JudgeCalibrationSeries');
 const logger = require('../../../config/logger');
 const { SCORER_VERSION } = require('../scoring/scorerVersion');
@@ -42,6 +43,24 @@ async function readSeries(id) {
     return receipt(doc);
 }
 
+// No verdict from a contract failure is usable. Only a released, empty
+// attempt after a frozen prefix may be repeated, on a fresh dispatch.
+function discardedAttempt(step) {
+    return step?.state === 'failed' && step.errorCode === 'JUDGE_EXECUTION_CONTRACT_MISMATCH'
+        && step.runtimeReleased === true && step.release?.released === true && !step.resultsFingerprint;
+}
+
+async function verifyFailedDispatch(doc) {
+    const step = doc.steps.at(-1);
+    check(doc.offset > 0 && step?.offset === doc.offset && discardedAttempt(step));
+    const job = await getHeavyWork(step.queueRequestId);
+    const proof = job?.releaseReceipt;
+    check(job?.state === 'failed' && job.id === step.queueRequestId && job.key === step.requestId
+        && job.dispatchId === step.dispatchId && proof?.operationId === step.dispatchId && proof.state === 'failed'
+        && proof.authority === 'operator-attestation' && proof.confirmation === 'EXECUTOR_TERMINATED_AND_RUNTIME_RELEASED'
+        && /^[0-9a-f]{64}$/.test(proof.receiptSha256), 'CALIBRATION_RELEASE_UNKNOWN');
+}
+
 function validateProgress(doc, cases) {
     check(doc.protocol === PROTOCOL && doc.scorerVersion === SCORER_VERSION && doc.total === cases.length
         && doc.referenceFingerprint === currentReferenceFingerprint(), 'CALIBRATION_SUITE_CHANGED');
@@ -52,7 +71,7 @@ function validateProgress(doc, cases) {
         check(step.runtimeReleased === true && step.offset === n && Number.isSafeInteger(step.count) && step.count >= 1 && step.count <= 4
             && step.intentHash === intentHash({ ...step, seriesId: doc._id, judge: doc.judge }));
         // A known refusal before the first call consumed no references.
-        if (step.state === 'refused') continue;
+        if (step.state === 'refused' || (n > 0 && discardedAttempt(step))) continue;
         check(step.state === 'completed' && step.release?.released === true
             && step.contractFingerprint === doc.contractFingerprint
             && step.resultsFingerprint === fingerprint(doc.results.slice(n, n + step.count)));
@@ -169,10 +188,11 @@ async function startSeries(request) {
     const old = await Series.findById(seriesId).lean();
     if (old?.steps.some(s => s.requestId === requestId)) return duplicate(old, request);
     if (old) {
-        check(['ready', 'refused'].includes(old.state) && old.offset === offset && old.steps.length < old.total + 16
+        check(['ready', 'refused', 'failed'].includes(old.state) && old.offset === offset && old.steps.length < old.total + 16
             && isDeepStrictEqual(old.judge, judge));
         check(!old.steps.some(s => s.queueRequestId === queueRequestId || s.dispatchId === dispatchId));
         validateProgress(old, cases);
+        if (old.state === 'failed') await verifyFailedDispatch(old);
     } else check(offset === 0);
     await verifyDispatch(request);
     await Series.createIndexes();
@@ -198,4 +218,4 @@ async function startSeries(request) {
     return receipt(doc);
 }
 
-module.exports = { startSeries, readSeries };
+module.exports = { startSeries, readSeries, validateProgress };
