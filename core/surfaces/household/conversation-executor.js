@@ -75,7 +75,7 @@ function createConversationExecutor({ agentClient, inference, routing, consumerC
     const updated = await conversations.updateSession({ sessionId, status: 'active', ...basis }, { $set: { hermesRuntime: state } });
     if (!updated) throw new Error('The Hermes conversation journal is unavailable.');
   } : undefined;
-  const familyHermes = createFamilyHermes({ env, persist, conversations });
+  const familyHermes = createFamilyHermes({ env, persist, conversations, routing });
   const hermes = hermesClient || createHermesTransport({ env,
     recordUsage: recordRuntimeUsage || (receipt => require('../../src/services/runtimeUsageService').ingestRuntimeUsage(receipt)),
     archive: conversations ? async (session, state) => {

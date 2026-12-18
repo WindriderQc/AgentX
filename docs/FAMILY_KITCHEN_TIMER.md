@@ -7,6 +7,12 @@ scoped Core tool, rather than matching a list of commands. A question like
 not have timer write access. Nestor reports only what Core confirms. Eligible
 Famille turns use the existing tool-capable conversation lane.
 
+On the dedicated Hermes profile, an explicit standalone question about time
+remaining on the kitchen timer requires a fresh Core reading. When the local
+primary grants that tool, Core returns its status once and suppresses any
+unverified model guess before speech. This check cannot change the timer.
+Ambiguous follow-ups keep the contextual path.
+
 The same timer is visible in Super Dad. Say or type a standalone command that
 names the timer, such as “Pars une minuterie de cinq minutes”, “Combien il
 reste sur la minuterie?”, “Ajoute trente secondes à la minuterie” or “Annule
