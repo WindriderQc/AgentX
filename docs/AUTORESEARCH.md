@@ -112,3 +112,30 @@ The [personal browser journey](../core/tests/browser/fixtures/replyOverview.cjs)
 exercises the responsive overview independently. The native browser owns
 layout, list state, pinned selection and embedded pages. ArtX and the
 Family screen permissions retain their existing owners.
+
+## Measure Nestor content layouts
+
+Run the [content journey](../core/tests/browser/nestorContentJourney.cjs)
+with the same dependencies. Both surfaces use simulated sessions, voice,
+visuals and pages. Without the flag the journey exercises the installed
+defaults without trying other layouts.
+
+```sh
+CONTENT_LAYOUT_STUDY=1 node core/tests/browser/nestorContentJourney.cjs
+```
+
+The [evaluator](../core/tests/browser/fixtures/contentStudy.cjs) compares
+OpenUI caps of two, three and four columns against a single column for the
+same 18-item checklist. At 1920×1080, 3840×1600 and 3840×2160 it maximizes
+the smallest reduction in list height, then total reduction, then prefers
+the lower cap. Clipping, a column narrower than 310 px, a row shorter than
+44 px, overflow, reordered items or lost state veto a proposal. Only the
+winner runs at 1200×1080. Every trial restores the original styles.
+
+A separate paired comparison measures total height for a list, image,
+table and page in one reply, with and without the shared table and page
+row. Both wide formats must improve before a check at 2560×1080. It checks
+the reader height, overflow, checkbox, highlight and form state. The report
+includes measurements and a review decision. No trial edits a production
+layout, changes a model or publishes a winner. Keep new validation examples
+separate from cases used to design the next change.

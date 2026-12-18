@@ -112,7 +112,7 @@
     board.addEventListener('pointerdown', targetCard);
     board.addEventListener('focusin', targetCard);
     board.addEventListener('click', event => {
-      if (region.classList.contains('is-expanded') || !event.target.matches('.reply-member .display-block-figure img')) return;
+      if (region.classList.contains('is-expanded') || event.target.closest('.image-viewport.is-zoomed') || !event.target.matches('.reply-member .display-block-figure img')) return;
       targetCard(event);
       manual(); setExpanded(true); expand.focus();
     });
@@ -188,6 +188,7 @@
         card.classList.toggle('reply-member', enabled);
         card.style.order = enabled ? String(index - group.length) : '';
       });
+      root.NestorContentLayouts?.arrange(region, enabled ? group : []);
       picker.replaceChildren(...cards.map((card, index) => {
         const option = document.createElement('option');
         option.value = String(index);

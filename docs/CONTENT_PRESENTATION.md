@@ -90,9 +90,33 @@ runs with the screen commands browser test. On wide displays the overview
 can use the extra width while the transcript and composer keep their reading
 width. Docked avatars keep a separate column.
 
-The [AutoResearch pilot](AUTORESEARCH.md) compares kiosk frame heights in
-an isolated browser. Its optional personal page uses a separate catalog
-entry and offers two local OpenUI arrangements of a verified control.
+### OpenUI on live cards
+
+The Household shell projects a [reviewed program](../core/openui/layouts.js)
+to five layout names. A missing or invalid plan leaves the native board in place.
+Hermes and other producers keep using the existing typed display blocks.
+They cannot supply a layout, scripts, markup or new page destinations through
+this plan. Replayed history, partial blocks and companion cards stay native.
+
+* Flat lists show a count. From nine items, the browser can use up to three
+  columns, read down each column. **Une colonne** returns to a single column.
+  A wide Family menu can show the current list or comparison beside the
+  transcript when the visual board is closed. The avatar keeps a separate column.
+* **Zoom ×2** opens a scrollable detail inside the original loaded image.
+  Escape with focus inside the detail returns focus to the zoom button.
+* A rectangular table with distinct column labels supports highlighting one
+  column locally. Select its heading again to clear the highlight. With three
+  or more columns the first stays visible while scrolling horizontally.
+* The page keeps its native frame, status and tab action. In the Family menu
+  a wrapped external domain uses space from the frame to keep its notice visible.
+* In personal **Vue d’ensemble**, a final table and page can share a row in
+  either order if the workspace is at least 1500 CSS pixels wide. The first
+  row, if present, contains two lists or images in any combination. Narrow
+  screens keep the ordinary stack. Separate replies never become a gallery.
+
+[AutoResearch](AUTORESEARCH.md) compares list, overview and kiosk frame
+geometry in isolated browsers. Its personal review page uses its own entry
+in the page catalog. Family gains no access to that entry.
 
 The page status line and the selected card observation check the same
 catalogue destination and readiness state. Pages that publish

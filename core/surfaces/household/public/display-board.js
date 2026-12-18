@@ -259,7 +259,7 @@
       loading: 'Chargement de la page…',
       visible: 'Page affichée.',
       unavailable: 'Vue indisponible. Essayez « Ouvrir dans un onglet ».',
-      external: 'Nestor ne peut pas vérifier le contenu de ce cadre externe. Si la page reste vide, ouvrez-la dans un onglet.'
+      external: 'Nestor ne peut pas vérifier ce cadre externe. S’il reste vide, ouvrez l’onglet.'
     };
     function showState(state) {
       if (holder.dataset.state === state) return;
@@ -394,6 +394,7 @@
         const card = render(block, { secrets, space, language: getLanguage?.(), history, requestedAt,
           onOpen: current => board.add(current, { requestedAt: new Date().toISOString() }) });
         if (!card) return false;
+        if (!restoring && !recovered && !requestedAt) root.NestorContentLayouts?.enhance(card);
         if (space === 'family' && block.kind === 'page') {
           // One guided view at a time: hidden 3D frames must not keep animating.
           Array.from(list.children).filter(child => child.dataset.kind === 'page')

@@ -32,3 +32,29 @@
     min-height: 0;
   }
 }
+
+/* Share the menu between the transcript and the current written card.
+   Keep the avatar in a separate column and leave active visuals alone. */
+@media (min-width: 1800px) {
+  body[data-avatar-view=menu]:has([data-family-conversation] #conversationVisual[hidden]):has(#conversationBoard:not([hidden]) .display-block:first-child[data-openui]) {
+    --written-dock: clamp(300px, 20vw, 600px);
+    & .avatar-dock[data-view=menu] {
+      width: var(--written-dock);
+      height: min(460px, var(--written-dock));
+    }
+    & #app {
+      width: calc(100% - var(--written-dock) - 32px);
+      max-width: 3280px;
+    }
+    & :is([data-family-conversation], .conversation-layout) { max-width: none; }
+    & .conversation-dialogue {
+      display: grid;
+      grid-template-columns: minmax(340px, 1fr) minmax(0, 2fr);
+      column-gap: 20px;
+      align-items: start;
+      > :not(#conversationTranscript, #conversationBoard) { grid-column: 1 / -1; }
+      > #conversationTranscript, > #conversationBoard { min-width: 0; }
+      > #conversationBoard .display-board-list { max-height: 56dvh; }
+    }
+  }
+}
