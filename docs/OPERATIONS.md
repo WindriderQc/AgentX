@@ -1498,9 +1498,11 @@ adult profile separately from `/app/surfaces/household/personal-style.txt`.
 An explicit French or English selection applies to the current turn. Auto
 follows a clear request, then the last reply in the same conversation. For a
 first ambiguous turn, set `HOUSEHOLD_DEFAULT_LANGUAGE` to `fr` or `en` on
-Core (default `en`). Speech uses the language of the answer. The optional
-`HOUSEHOLD_RELAY_GREETING_FR` and `HOUSEHOLD_RELAY_GREETING_EN` introduce
-the relay before its factual status.
+Core (default `en`). Speech uses the language of the answer. Super Dad and
+Family show the guardian in the execution badge and omit the handoff from
+speech, written replies and saved dialogue. Remove any obsolete
+`HOUSEHOLD_RELAY_GREETING_FR` or `HOUSEHOLD_RELAY_GREETING_EN` overrides.
+Core ignores both settings.
 Every Super Dad turn also receives the active child profiles of the Family page
 (`/dad/family`) as approved knowledge, so the children's names and age bands
 do not depend on which notes a search selects. Famille turns do not.

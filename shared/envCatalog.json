@@ -2153,26 +2153,6 @@
       "description": "Optional JSON mapping a Household persona id, or \"*\", to an instance voice \"provider|voice\" (kokoro, windows_sapi or voxcpm). A browser voice selection still wins. Unset: catalog voices.",
       "fallback": "catalog persona voices"
     },
-    "HOUSEHOLD_RELAY_GREETING_EN": {
-      "services": [
-        "core"
-      ],
-      "forwarded": true,
-      "default": null,
-      "category": "household",
-      "secret": false,
-      "description": "Optional English greeting before the Household guardian relay status."
-    },
-    "HOUSEHOLD_RELAY_GREETING_FR": {
-      "services": [
-        "core"
-      ],
-      "forwarded": true,
-      "default": null,
-      "category": "household",
-      "secret": false,
-      "description": "Optional French greeting before the Household guardian relay status."
-    },
     "HOUSEHOLD_TEAM_MEMBERS": {
       "services": [
         "core"

@@ -117,6 +117,7 @@ test('Family voice through Hermes preserves the timer across a guardian handoff 
   expect(status.reply.text).not.toContain('Incorrect guess');
   expect(await readTimer()).toMatchObject({ id: running.id, endsAt: running.endsAt });
   const guardian = await turn('Propose une devinette.');
+  expect(guardian.reply.text).toBe('Qui a des aiguilles et ne pique pas ?');
   expect(guardian.model.hostKey).toBe('guardian');
   expect(guardian.tools).toMatchObject({ runtime: 'hermes', profile: 'family', runId: [...runs.keys()].at(-1),
     conversationRelay: { authority: 'core.conversation-continuity', role: 'relay', hostKey: 'guardian', completed: true,
