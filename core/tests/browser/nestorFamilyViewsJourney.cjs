@@ -332,6 +332,7 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
   await returnFull.click();
   await wide.waitForFunction(() => document.body.dataset.avatarView === 'plein');
   assert.equal(await wide.locator('#avatarSceneMessage').isVisible(),true);
+  await require('./fixtures/kioskReader.cjs')({ context, origin, output, errors });
   assert.deepEqual(errors,[]);
   if (study) {
     const file = path.join(output, 'kiosk-layout-study.json');
