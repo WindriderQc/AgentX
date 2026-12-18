@@ -57,7 +57,7 @@
     function parse(body) {
       const words = String(body || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
       const page = Object.hasOwn(PAGES, words[0]) ? words[0] : '';
-      if (!page) return null;
+      if (!page || (page === 'experiment-review' && words.length !== 1)) return null;
       const focus = {};
       for (const word of words.slice(1)) {
         if (!word.startsWith('section=')) continue;

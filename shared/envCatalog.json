@@ -96,6 +96,16 @@
       "secret": false,
       "description": "Exhaustive ordered JSON array of registered host IDs or allowlisted URLs for implicit embedding requests; unset preserves fleet fallback."
     },
+    "AGENTX_EXPERIMENT_REVIEW": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": "false",
+      "category": "other",
+      "secret": false,
+      "description": "Set to true to offer the read-only synthetic search comparison in the personal Nestor screen catalog on the full profile."
+    },
     "AGENTX_HOST_HOME_LABEL": {
       "services": [
         "core"

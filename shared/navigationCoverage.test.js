@@ -42,6 +42,7 @@ const CONTEXTUAL = {
     '/voice-lab/devices': ['core/public/js/voice/voice-workshop-view.js', 'href="/voice-lab/devices"'],
     '/diskx': ['core/surfaces/data-toolbox/public/app.js', 'href="/diskx?janitor=latest"'],
     '/diskx/phone': ['core/surfaces/diskx/index.js', 'href="/diskx/phone"'],
+    '/dad/experiments': ['shared/screenDestinations.js', "href: '/dad/experiments'"],
     '/dad/home-assistant': ['core/surfaces/household/screen-services.js', "href: '/dad/home-assistant'"]
   },
   benchmark: {

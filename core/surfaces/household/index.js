@@ -225,6 +225,7 @@ function register(api) {
   const personas = express.Router();
   const screenPages = require('./screen-services').registerScreenServices({ app, router: personas, env: conversationEnv, logger, envelope });
   const executeConversation = createConversationExecutor({ agentClient, conversations, routing: runtimeServices.routing, inference: runtimeServices.inference, consumerContract: HOUSEHOLD_CONSUMER_CONTRACT, env: conversationEnv, personalRecaps, screenPages });
+  require('./experiment-review').registerExperimentReview({ app, screenPages });
   require('./calendar-routes').registerCalendarRoutes({ app, env: conversationEnv });
   require('./home-assistant-routes').registerHomeAssistantRoutes({ app, screenPages, env: conversationEnv });
   require('./document-candidate-routes').registerDocumentCandidateRoutes({ app, jsonParser: standardJsonParser, knowledgeState });
