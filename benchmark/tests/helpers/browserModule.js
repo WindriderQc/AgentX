@@ -62,7 +62,7 @@ function loadLeaderboardTextModules() {
     const podium = loadBrowserModule('leaderboard-v2/podium.js', 'fieldStats, laneChips, laneStrip, scoreGauge',
         { ...verdict, ...voice, scoreColor });
     const showcase = loadBrowserModule('leaderboard-v2/showcase.js',
-        'PLACE_COVERAGE, categoryProfile, categoryStrip, scoredRuns, topRuns, renderShowcase',
+        'PLACE_COVERAGE, categoryProfile, categoryStrip, runStanding, compareStandings, scoredRuns, topRuns, renderShowcase',
         { ...verdict, ...podium, scoreColor, heatCell, speedometer });
     return { ...verdict, ...history, ...csv, ...voice, ...showcase };
 }
