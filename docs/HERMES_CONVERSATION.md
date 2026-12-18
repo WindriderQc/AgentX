@@ -178,6 +178,18 @@ Qualify discovery and real tool execution separately. Core's catalogue is not
 evidence that the current Hermes turn can call it, and a configured MCP URL is
 not a completed capability check.
 
+### Specialist consultations
+
+For a completed Hermes `consult_team` request, read `evidence.runtime.provider`
+and `evidence.runtime.model` on the result for the same `requestId`. Each
+identifier comes from the matching native receipt. Missing fields are unknown.
+The top-level `runtime` names the engine. A reported alias identifies only
+what Hermes observed. For CloudX, the owner MCP tool checks Core’s current
+cloud budget before a new request. A closed or unavailable budget blocks a
+new request and leaves `status` available for earlier requests.
+See the optional [subscription transport](../integrations/hermes/cloud-transport/README.md)
+for SDK credential reuse and the additional budget check at each model call.
+
 ## Turns and interruption
 
 Core records a dispatch fence in the canonical conversation before admission.
@@ -190,8 +202,8 @@ Public text deltas and content-free tool activity are translated into the
 existing conversation stream. Internal reasoning and raw tool arguments/results
 are excluded. Core separates confirmed commentary from the next phase in the
 text and speech stream, including answers supplied by the terminal receipt.
-The terminal native receipt supplies the actual model/provider
-and usage, including fallback; a configured model label alone is insufficient.
+The terminal native receipt supplies reported model, provider and usage.
+The served model and provider alone cannot establish that a fallback occurred.
 Content-free tool-completion receipts are journaled before consuming the next
 event. Duplicate turns and archived recovered replies retain those receipts,
 native tokens and provider, including when the reply text was already saved.
