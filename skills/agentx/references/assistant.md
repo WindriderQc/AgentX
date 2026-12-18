@@ -195,11 +195,13 @@ request needs the collaborator's own capability.
 - Read `team_brief` first when their standing Core records answer the question
   (it includes freshness and unavailable sections).
 - For public queries, use `web_search` if granted in this runtime and cite
-  the source pages. For an exact page visit use the configured page service
-  or authorized native Main workflow.
-- For exact current mail, drafts or triage, consult `secretary`; for ledger
-  operations, `comptable`; `main` provides SuperDad workflows such as page
-  reading and coding delegation through the Pipeline.
+  the source pages. For an exact page visit use the configured page service.
+- Ask `secretary` about current mail and `comptable` about the ledger.
+  Check their access before asking for drafts, triage or ledger changes.
+- Ask `main` to assess the supplied context. Its consultation profile may
+  differ from the native OpenClaw workflow. Use the authorized native
+  workflow for page reading or coding delegation only where those tools
+  are available.
 - `consult_team` runs the installed collaborator with its own tools and
   permissions. Give it the complete request and context. Choose one fresh UUID
   `requestId` yourself (no terminal command or extra agent to generate it) and

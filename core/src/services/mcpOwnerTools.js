@@ -91,7 +91,7 @@ const TOOLS = [
       reference: object({ kind: { type: 'string', enum: ['github_issue', 'conversation', 'pipeline_task'] }, repository: string(201),
         number: integer(Number.MAX_SAFE_INTEGER), runtime: { type: 'string', enum: ['agentx', 'codex', 'claude', 'openclaw', 'hermes', 'chatgpt'] },
         namespace: string(80), id: string(160), pipelineId: string(4) }, ['kind']) }, ['action']),
-  tool('consult_team', 'Consult an installed native collaborator with its tools and permissions. secretary: live Gmail; comptable: ledger/budgets/alerts; leadx: Pipeline; cloudx: approved heavy reasoning; main: existing SuperDad workflows including Web reading and coding delegation. Use direct Core tools when sufficient. request starts one async run; status reads its result. Generate one UUID requestId per authorized request and retain it across all retries. Poll status; dispatch/running/uncertain is NOT completion. Never replace an uncertain request. Include the full owner request and relevant context. Mail sending and destructive actions require explicit owner authorization; existing specialist approvals and heavy-work admission remain in force.',
+  tool('consult_team', 'Consult an installed collaborator with its own tools and permissions. Ask secretary about current mail, comptable about the ledger, budgets and alerts, leadx about Pipeline, and cloudx for approved heavy reasoning. Use direct Core tools when sufficient. Generate one UUID requestId per authorized request and retain it across all retries. request starts one async run. Poll status with the same requestId. Only completed confirms a result. Never replace an uncertain request. Include the full owner request and relevant context. Mail sending and destructive actions require explicit owner authorization. Existing specialist approvals and heavy-work admission remain in force.',
     { action: { type: 'string', enum: ['request', 'status'] }, requestId: { type: 'string', format: 'uuid' },
       member: { type: 'string', enum: MEMBERS }, question: string(8000) }, ['action', 'requestId'], false),
 ];
@@ -171,6 +171,25 @@ const HANDLERS = {
   },
 };
 
+function consultationDescription(description, routes) {
+  if (!routes.length) return 'Consultations unavailable. Only poll status of existing requests.';
+  const main = routes.find(row => row.member === 'main');
+  const readers = routes.filter(row => row.access === 'read').map(row => row.member);
+  if (main?.runtime === 'openclaw' && main.configured) {
+    description += ' When available, main supports SuperDad workflows including Web reading and coding delegation.';
+  } else if (main?.configured) {
+    description += ' Ask main to assess the supplied context using its available tools.';
+  }
+  if (routes.some(row => row.member === 'reviewer')) {
+    description += ' Ask reviewer for an independent technical review of the supplied text or diff.';
+  }
+  if (readers.length) {
+    description += ' Read-only consultations for ' + readers.join(', ')
+      + '. Use these for information only. Keep edits, sends, approvals and task assignments in their authorized workflows.';
+  }
+  return description;
+}
+
 async function handleOwnerMcp(message, deps = {}) {
   const id = message?.id ?? null;
   const reply = result => ({ jsonrpc: '2.0', id, result });
@@ -184,15 +203,11 @@ async function handleOwnerMcp(message, deps = {}) {
   if (message.method === 'tools/list') {
     const routes = describeRoutes();
     const members = routes.map(row => row.member);
-    const readers = routes.filter(row => row.access === 'read').map(row => row.member);
-    const reviewer = members.includes('reviewer');
     return reply({ tools: tools.map(item => {
       if (item.name !== 'consult_team') return item;
       const schema = item.inputSchema;
-      const scope = readers.length ? ' Read-only consultations for ' + readers.join(', ')
-        + '. Use these for information only. No mail changes, sends, ledger edits or approvals.' : '';
       return { ...item,
-        description: !members.length ? 'Consultations unavailable. Only poll status of existing requests.' : item.description + scope + (reviewer ? ' reviewer: independent technical review of the supplied text or diff.' : ''),
+        description: consultationDescription(item.description, routes),
         inputSchema: { ...schema, properties: { ...schema.properties,
           member: members.length ? { type: 'string', enum: members } : { type: 'string', maxLength: 0 } } } };
     }) });
