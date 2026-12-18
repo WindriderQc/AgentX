@@ -88,7 +88,9 @@ agentx skill and qualification of existing API/MCP connections.
 Personal Nestor can also select the optional Hermes native runtime while keeping
 the same local voice and avatar surface. Core retains its session dispatch fence,
 visible transcript and terminal receipts; Hermes retains its native execution
-session. Family does not select this backend. See [Hermes conversation](HERMES_CONVERSATION.md).
+session. Family can select its own Hermes API and turn-bound local provider.
+Core keeps the family context, grants, guardian and tool execution. See
+[Hermes conversation](HERMES_CONVERSATION.md#dedicated-local-family-profile).
 
 A capability (ledger, mail triage rules, tasks) lives in Core. An agent is an
 isolation boundary in the harness: its own tools and permissions, memory,
