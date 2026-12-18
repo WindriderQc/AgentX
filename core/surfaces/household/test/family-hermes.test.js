@@ -76,3 +76,8 @@ test('a live provider grant accepts only the original text and one local stream'
   slot.close();
 });
 
+test('unconfigured child scope cannot inherit a personal Hermes default', () => {
+  const global = { ...env, HOUSEHOLD_CONVERSATION_BACKEND: 'hermes' };
+  assert.throws(() => choose({ env: global, lane: null }), { code: 'HERMES_SCOPE' });
+  assert.equal(choose({ lane: 'agentx', env: global }), 'agentx');
+});
