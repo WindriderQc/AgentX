@@ -180,13 +180,17 @@ class Supervisor:
             return public_run(record)
 
     def patch(self, identifier, revision, changes):
-        if not isinstance(changes, dict) or not changes or set(changes) - {"enabled", "schedule"}:
-            raise JobError("INVALID_CHANGE", "Only enabled state and cadence can be edited.", 400)
+        if not isinstance(changes, dict) or not changes or set(changes) - {"enabled", "schedule", "deliveryMuted"}:
+            raise JobError("INVALID_CHANGE", "Unsupported job setting.", 400)
         with self.store.locked():
             config = self.store.config()
             if revision != config.get("revision", 1):
                 raise JobError("REVISION_CONFLICT", "The configuration changed. Refresh before editing.")
             job = self.store.job(config, identifier)
+            if "deliveryMuted" in changes:
+                if job["kind"] != "scheduled-report" or len(changes) != 1 or type(changes["deliveryMuted"]) is not bool:
+                    raise JobError("INVALID_CHANGE", "Change report delivery separately using a boolean.", 400)
+                job["deliveryMuted"] = changes["deliveryMuted"]
             if job["kind"] == "scheduled-report" and "schedule" in changes:
                 raise JobError("INVALID_SCHEDULE", "Report delivery follows its installed schedule.", 400)
             resume_report = job["kind"] == "scheduled-report" and not job.get("enabled") and changes.get("enabled") is True
@@ -308,6 +312,7 @@ class Supervisor:
             if record and status in TERMINAL and health.held(job, own):
                 status = "attention"
             jobs.append({"id": job["id"], "name": job["name"], "description": job.get("description", ""), "kind": job["kind"],
+                         **({"deliveryMuted": job.get("deliveryMuted", False) is not False} if job["kind"] == "scheduled-report" else {}),
                          "enabled": job.get("enabled", False), "schedule": job["schedule"], "state": status,
                          "hostLabel": config["hosts"][job["hostId"]]["label"], "supervisorLabel": config.get("label", "Operations server"),
                          "nextRunAt": record.get("nextAttemptAt") if record and status == "waiting-host" else (following.isoformat() if job.get("enabled") and status not in {"unknown", "attention"} else None),

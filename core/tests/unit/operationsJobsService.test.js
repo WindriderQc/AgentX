@@ -83,15 +83,16 @@ test('a run retains its exact identity and revision through the named native ent
 });
 test('weekday reports keep the scheduled receipt separate from manual previews in Core and Cluster Schedule', async () => {
   const body = snapshot(), job = body.jobs[0];
-  Object.assign(job, {kind: 'scheduled-report', state: 'completed',
+  Object.assign(job, {kind: 'scheduled-report', state: 'completed', deliveryMuted: true,
     schedule: {type: 'weekdays', at: '08:15', timezone: 'America/Toronto'},
     lastRun: {requestId: id, jobId: job.id, trigger: 'manual', state: 'completed',
-      startedAt: '2026-01-01T15:00:00Z', metrics: {verified: true, manualPreview: true, delivered: 1}},
+      startedAt: '2026-01-01T15:00:00Z', metrics: {verified: true, manualPreview: true, delivered: 1, deliveryMuted: 'yes'}},
     lastScheduledRun: {requestId: '72345678-1234-4234-8234-123456789012', jobId: job.id, trigger: 'scheduled',
       state: 'completed', startedAt: '2026-01-01T13:15:00Z', finishedAt: '2026-01-01T13:15:05Z',
       metrics: {verified: true, delivered: false, suppressed: true, privateMessage: 'secret', chatId: 123}}});
   const result = await createOperationsService({env, runner: runnerFor(body)}).status();
   expect(result.jobs[0].schedule.type).toBe('weekdays');
+  expect(result.jobs[0].deliveryMuted).toBe(true);
   expect(result.jobs[0].lastRun.metrics).toEqual({verified: true, manualPreview: true});
   expect(result.jobs[0].lastScheduledRun.metrics).toEqual({verified: true, delivered: false, suppressed: true});
   expect(JSON.stringify(result)).not.toMatch(/secret|chatId/);

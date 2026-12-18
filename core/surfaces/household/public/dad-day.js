@@ -156,6 +156,7 @@ It excludes live tasks, schedules, secrets, exact locations, medical information
       if (job.lastStatus === 'duplicate') return 'deux planificateurs';
       if (job.lastStatus === 'unavailable') return 'indisponible';
       if (job.lastStatus === 'running') return 'en cours';
+      if (job.lastStatus === 'muted') return 'produit sans envoi';
       if (job.lastStatus === 'suppressed') return 'aucune alerte à envoyer';
       return job.late ? 'en retard' : ({ ok: 'à jour', success: 'à jour', error: 'erreur', unknown: 'inconnu' }[job.lastStatus] || job.lastStatus);
     };
@@ -227,8 +228,9 @@ It excludes live tasks, schedules, secrets, exact locations, medical information
         byId('dadMailSummary').classList.toggle('dad-alert', data.mail.status === 'stopped');
         const watchdogLabel = data.mail.watchdog?.scheduler === 'agentx-operations' ? 'Surveillance du tri Gmail · AgentX' : 'Surveillance du tri Gmail';
         const morningLabel = data.mail.morning?.scheduler === 'agentx-operations' ? 'Bilan du matin · AgentX' : 'Morning briefing';
-        byId('dadMailJobs').innerHTML = jobRow(data.mail.triage, 'Gmail triage (new email)') + backlogRow(data.mail) + catchupRow(data.mail) + jobRow(data.mail.watchdog, watchdogLabel) + jobRow(data.mail.morning, morningLabel);
-        setPill('dadReminderState', data.reminder.status, ['active', 'pending'].includes(data.reminder.status) ? 'ok' : data.reminder.status === 'off' ? '' : 'down');
+        const morningTitle = data.mail.morning?.deliveryMuted ? morningLabel + ' · Telegram en sourdine' : morningLabel;
+        byId('dadMailJobs').innerHTML = jobRow(data.mail.triage, 'Gmail triage (new email)') + backlogRow(data.mail) + catchupRow(data.mail) + jobRow(data.mail.watchdog, watchdogLabel) + jobRow(data.mail.morning, morningTitle);
+        setPill('dadReminderState', data.reminder.status, ['active', 'pending'].includes(data.reminder.status) ? 'ok' : ['off', 'muted'].includes(data.reminder.status) ? '' : 'down');
         byId('dadReminderSummary').textContent = `${data.reminder.summary} · ${data.reminder.schedule}`;
         byId('dadReminderConsent').textContent = data.reminder.consent;
         byId('dadReminderLink').href = data.reminder.href === '/api/openclaw/control-launch/cron' ? data.reminder.href : '/automations';

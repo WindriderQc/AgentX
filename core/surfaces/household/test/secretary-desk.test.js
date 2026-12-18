@@ -26,12 +26,12 @@ function watchdogDesk(snapshot, legacyEnabled = false, cron = {}) {
   return household.dadDesk({}, [], { data, ...cron }, now, {}, {}, {}, {}, null, snapshot);
 }
 
-function reportDesk({ legacy = false, enabled = true, lastScheduledRun = null, heartbeat, unavailable = false } = {}) {
+function reportDesk({ legacy = false, enabled = true, deliveryMuted = false, lastScheduledRun = null, heartbeat, unavailable = false } = {}) {
   const ids = ['nestor-personal-morning', 'morning-briefing'];
   const cron = { unavailable, data: ids.map(name => ({ name: 'Display title', nativeName: name, enabled: legacy,
     lastRunAtMs: now.getTime(), lastRunStatus: 'ok' })) };
   const jobs = ids.map((jobId, index) => ({
-    id: jobId, kind: 'scheduled-report', enabled, state: 'completed',
+    id: jobId, kind: 'scheduled-report', enabled, deliveryMuted, state: 'completed',
     schedule: {type: index ? 'weekdays' : 'daily', at: '07:45', timezone: 'UTC'},
     nextRunAt: '2030-01-02T07:45:00Z',
     lastRun: { ...receipt, jobId, trigger: 'manual', metrics: { verified: true, manualPreview: true } },
@@ -61,6 +61,24 @@ test('report handover shows the real owner and never treats a manual preview as 
   assert.equal(rollback.reminder.status, 'active');
   assert.equal(rollback.reminder.href, '/api/openclaw/control-launch/cron');
   assert.equal(reportDesk({ enabled: false }).reminder.status, 'off');
+});
+
+test('muted schedules keep historical delivery evidence separate from current reminder consent', () => {
+  const muted = { metrics: { verified: true, deliveryMuted: true, delivered: false } };
+  const sent = { metrics: { verified: true, delivered: true } };
+  for (const lastScheduledRun of [null, muted, sent]) {
+    const desk = reportDesk({ deliveryMuted: true, lastScheduledRun });
+    assert.equal(desk.reminder.status, 'muted');
+    assert.match(desk.reminder.consent, /requires explicit approval/);
+    assert.equal(desk.gate.status, 'waiting');
+    assert.equal(desk.mail.morning.deliveryMuted, true);
+    assert.equal(desk.mail.morning.lastStatus, !lastScheduledRun ? 'unknown' : lastScheduledRun === muted ? 'muted' : 'success');
+  }
+  assert.equal(reportDesk({ lastScheduledRun: muted }).reminder.status, 'pending');
+  assert.equal(reportDesk({ legacy: true, deliveryMuted: true }).reminder.status, 'attention');
+  for (const lastScheduledRun of [{ state: 'failed' }, { metrics: { ...muted.metrics, delivered: true } }]) {
+    assert.equal(reportDesk({ deliveryMuted: true, lastScheduledRun }).reminder.status, 'attention');
+  }
 });
 
 test('only the technical briefing accepts an intentionally empty report and conflicting owners are visible', () => {
