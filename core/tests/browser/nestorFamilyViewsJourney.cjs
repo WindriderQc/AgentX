@@ -207,7 +207,29 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
     await page.getByRole('button',{name:'Fermer la page',exact:true}).click();
     assert.equal(await frame.count(),0);
   }
-  await page.locator('#conversationStart').click();
+  // Reading a typed reply above the expanded receipt must not put it behind the microphone.
+  await page.locator('#conversationMessage').click();
+  await ask('Je veux voir la Terre en 3D.');
+  await frame.waitFor();
+  await page.getByRole('button',{name:'Fermer la page',exact:true}).click();
+  const receipt = page.locator('#conversationTools summary');
+  await receipt.click();
+  const reply = page.locator('.conversation-message.assistant').last().locator('.written-reply-body');
+  assert.equal(await reply.evaluate(text => {
+    text.closest('.conversation-message').scrollIntoView({ block: 'start', behavior: 'instant' });
+    const line = text.getBoundingClientRect();
+    const bar = document.querySelector('.conversation-live').getBoundingClientRect();
+    return scrollY > 0 && bar.bottom <= line.top && line.top >= 0 && line.bottom <= innerHeight
+      && text.contains(document.elementFromPoint(line.left + line.width / 2, line.top + line.height / 2));
+  }), true, 'the Family microphone must scroll away without masking the mobile reply');
+  await receipt.click();
+  await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
+  const microphone = page.locator('#conversationStart');
+  assert.equal(await microphone.evaluate(button => {
+    const rect = button.getBoundingClientRect(), bar = button.closest('.conversation-live').getBoundingClientRect();
+    return rect.left >= bar.left && rect.right <= bar.right && rect.top >= 0 && rect.bottom <= innerHeight;
+  }), true, 'the entire microphone button is visible at the top of the mobile page');
+  await microphone.click();
   await page.waitForFunction(() => typeof window.say === 'function');
   const listening=()=>page.waitForFunction(()=>document.getElementById('conversationPresence').dataset.state==='listening');
   await listening();
@@ -300,7 +322,14 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
   assert.ok((await wideFrame.boundingBox()).width <= 390, 'narrow ISS fits the viewport');
   await wide.getByRole('button',{name:'Fermer la page',exact:true}).click();
   assert.equal(await wideFrame.count(),0);
-  await wide.locator('.avatar-return-full').click();
+  const returnFull = wide.locator('.conversation-actions .avatar-return-full');
+  assert.ok(await returnFull.evaluate(button => {
+    const mic = document.getElementById('conversationStart').getBoundingClientRect();
+    const avatar = button.getBoundingClientRect();
+    return mic.width > 0 && mic.right <= avatar.left && avatar.right <= innerWidth
+      && mic.top < avatar.bottom && avatar.top < mic.bottom;
+  }), 'the mobile avatar button fits beside the microphone without covering it');
+  await returnFull.click();
   await wide.waitForFunction(() => document.body.dataset.avatarView === 'plein');
   assert.equal(await wide.locator('#avatarSceneMessage').isVisible(),true);
   await require('./fixtures/kioskReader.cjs')({ context, origin, output, errors });

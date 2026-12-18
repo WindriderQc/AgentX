@@ -30,7 +30,7 @@
 
   // The transcript follows the new message, but the drawing above it can
   // put the transcript itself below the fold. Check once after layout.
-  function reveal(label) {
+  function reveal(row, label) {
     const win = label.ownerDocument.defaultView;
     win?.requestAnimationFrame(() => {
       if (!label.isConnected || !label.dataset.active) return;
@@ -39,8 +39,14 @@
       const viewport = win.visualViewport;
       const start = viewport?.offsetTop ?? 0;
       const end = start + (viewport?.height ?? win.innerHeight);
-      if (top < Math.max(start, frame?.top ?? start) || bottom > Math.min(end, frame?.bottom ?? end)) {
-        label.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+      // Focusing the composer can leave only the status in view on a short screen.
+      // Reveal the whole reply when it fits. Keep the cue reachable for long replies.
+      const reply = row.getBoundingClientRect();
+      const options = { block: 'nearest', inline: 'nearest', behavior: 'instant' };
+      if (reply.top < start && reply.height <= Math.min(end - start, frame?.height ?? Infinity)) {
+        row.scrollIntoView(options);
+      } else if (top < Math.max(start, frame?.top ?? start) || bottom > Math.min(end, frame?.bottom ?? end)) {
+        label.scrollIntoView(options);
       }
     });
   }
@@ -70,7 +76,7 @@
       }
       const label = note(row, 'guardian', english ? 'Guardian active' : 'Gardien actif');
       label.dataset.active = 'true';
-      reveal(label);
+      reveal(row, label);
       let stop;
       retire = () => {
         stop?.();
