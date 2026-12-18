@@ -907,7 +907,24 @@ if no pause has occurred. Only two pauses can start recognition, the first
 at 200 ms and the next at 500 ms if speech resumes. Open follow-ups use
 the ordinary budget. Every utterance retains the complete recording up to
 the upload ceiling. If no preview covers the last word, the browser sends
-the full recording at the usual end of turn (one second of silence).
+the full recording at the configured end of turn (one second by default).
+
+For normal French Family listening with the default 1,000 ms pause, an
+existing local preview of the **current silent pause** can adjust the end
+of speech. Certain short information questions can end after 650 ms of
+continuous silence once recognition has returned. An unfinished phrase or
+trailing hesitation such as “euh…” can wait up to 1,400 ms. This can add
+400 ms to the soft tail allowance. Resumed speech invalidates the hint and
+the transcript together. After a pause of at least 400 ms followed by more
+speech, the same utterance keeps at least the normal silence target.
+
+The decision uses no additional recognition request. It never runs an
+action from a draft. An unaddressed voice in standby, a wake alone,
+a pending correction, interruption during playback, Personal listening
+and non-default end-silence settings keep their existing behavior. A speaker
+can still continue after a seemingly complete question. Set a longer fixed
+pause in the voice settings if that happens often. The timings show the
+actual silence measured in audio frames, including rounding.
 
 Only one speculative HTTP recognition runs, with the latest pending snapshot
 replacing older waiting audio. Resumed speech invalidates its coverage without

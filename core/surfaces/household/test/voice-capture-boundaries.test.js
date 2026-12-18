@@ -272,3 +272,103 @@ test('a softly withdrawn reminder reaches Family once without saving the specula
   assert.match(family.sent[0].request, /saved in the parent review inbox/);
   assert.doesNotMatch(family.sent[1].request, /saved in the parent review inbox/);
 });
+
+async function familyCapture(t, recognize, { family = true, wakeWord = true, language = 'fr' } = {}) {
+  const browser = syntheticBrowser(10000), turns = [], clips = [], metrics = [], final = [];
+  const conversation = new Conversation({
+    naturalFamilySpeech: family,
+    openAudio: (signal, failed) => browser.api.openAudio(signal, failed),
+    createSession: async () => ({ defaultLanguage: 'fr' }),
+    transcribeEarly: blob => { clips.push((blob.size - 44) / 2); return recognize(clips.length); },
+    transcribe: async blob => { final.push((blob.size - 44) / 2); return { text: 'Hey Nestor, texte final.' }; },
+    turn: async (_session, text) => { turns.push(text); return { text: '' }; },
+    message() {}, timings() {}, transcriptionDone: (_, values) => metrics.push(values)
+  });
+  t.after(() => conversation.stop());
+  await conversation.start({ wakeWord, language });
+  browser.send(.05, 420);
+  browser.send(0, 200);
+  await flush();
+  return { ...browser, conversation, clips, turns, metrics, final };
+}
+
+test('Family ends a clear question on its covered pause with one recognition and one turn', async t => {
+  const text = 'Est-ce que tu peux me montrer une photo de vacances à la plage ?';
+  const h = await familyCapture(t, () => ({ text: 'Et Nestor, ' + text }));
+  h.send(0, 449); await flush();
+  assert.deepEqual(h.turns, []);
+  h.send(0, 1); await flush();
+  assert.deepEqual(h.turns, [text]);
+  assert.deepEqual(h.clips, [620]);
+  assert.deepEqual(h.final, []);
+  assert.equal(h.metrics[0].silenceMs, 650);
+});
+
+test('an unfinished phrase survives a long hesitation, and quiet speech invalidates the first words', async t => {
+  const text = 'Hey Nestor, est-ce que tu peux me montrer une';
+  const h = await familyCapture(t, n => ({ text: n === 1 ? text + ' euh…' : text + ' photo de vacances à la plage ?' }));
+  h.send(0, 1000); await flush();
+  assert.deepEqual(h.turns, []);
+  h.send(.012, 120); h.send(0, 500); await flush();
+  h.send(0, 499); await flush();
+  assert.deepEqual(h.turns, []);
+  h.send(0, 1); await flush();
+  assert.deepEqual(h.turns, ['est-ce que tu peux me montrer une photo de vacances à la plage ?']);
+  assert.deepEqual(h.clips, [620, 2240]); assert.deepEqual(h.final, []);
+});
+
+test('French pause hints require a complete, unambiguous question or a clear hesitation', () => {
+  const question = 'Quelle est la météo pour demain ?';
+  const hint = (text, armed = false) => capture.familyPauseMs({ text }, 'fr', armed);
+  assert.equal(hint(question), 650);
+  assert.equal(hint('Hey Nestor, ' + question, true), 650);
+  assert.equal(hint('C’était à la plage, ça ?'), 650);
+  assert.equal(hint('Et Nestor, est-ce que tu peux me montrer une photo de vacances à la plage ?', true), 650);
+  for (const fragment of ['Peux-tu me montrer une', 'Quel temps fera-t-il à…', 'La météo pour euh…', 'Je voulais dire heu.']) {
+    assert.equal(hint(fragment), 1400, fragment);
+  }
+  assert.equal(hint(question, true), undefined);
+  assert.equal(capture.familyPauseMs(question, 'en', false), undefined);
+  assert.equal(capture.familyPauseMs({ text: question, detectedLanguage: 'en' }, 'fr', false), undefined);
+  for (const other of ['Hey Nestor', 'Bye-bye Nestor', 'Stop', 'Non non, ' + question, 'Euh quelle heure est-il ?',
+    'Rappelle-moi de faire mes devoirs.', 'Comment supprimer un fichier… plutôt un dossier ?',
+    'Est-ce que tu peux me montrer une photo ?', 'Quelle heure est-il et quel jour ?', 'Il fait beau.', '']) {
+    assert.equal(hint(other), undefined, other);
+  }
+});
+
+test('a late preview cannot shorten a later capture, and no surface changes without Family opt-in', async t => {
+  const text = 'Hey Nestor, quelle est la météo pour demain ?';
+  for (const options of [{ family: false }, { language: 'en' }, { language: 'fr', unaddressed: true }]) {
+    const h = await familyCapture(t, () => ({ text: options.unaddressed ? 'Quelle est la météo pour demain ?' : text }), options);
+    h.send(0, 799); await flush();
+    assert.deepEqual(h.metrics, []);
+    h.send(0, 1); await flush();
+    assert.equal(h.metrics[0].silenceMs, 1000);
+    assert.equal(h.turns.length, options.unaddressed ? 0 : 1);
+  }
+  const delayed = Promise.withResolvers();
+  const h = await familyCapture(t, () => delayed.promise);
+  h.send(0, 440); h.send(.012, 100); h.send(0, 500);
+  delayed.resolve({ text }); await flush();
+  h.send(0, 480); await flush();
+  assert.deepEqual(h.turns, []);
+  h.send(0, 20); await flush();
+  assert.equal(h.metrics[0].silenceMs, 1000);
+});
+
+test('the audio clock applies a covered pause at every capture rate and respects custom pauses and interruptions', () => {
+  for (const rate of [16000, 44100, 48000]) {
+    for (const [configured, interruptible, hint, expected] of [[1000, false, 650, 650], [1000, false, 1400, 1400],
+      [1000, false, undefined, 1000], [1500, false, 650, 1500], [400, false, 1400, 400], [1000, true, 650, 250]]) {
+      const endpoint = new Endpoint(rate);
+      endpoint.listen({ minimumVoiceMs: 100, endSilenceMs: configured, interruptionSilenceMs: 250 },
+        { interruptible, progressive: true, onEarly() {}, pauseFor: () => hint });
+      endpoint.push(new Float32Array(rate / 5).fill(.04));
+      let clip; const silence = new Float32Array(128);
+      for (let i = 0; i < rate * 2 && !clip; i += silence.length) clip = endpoint.push(silence);
+      assert.ok(clip);
+      assert.ok(endpoint.completedSilenceMs >= expected && endpoint.completedSilenceMs < expected + 128000 / rate);
+    }
+  }
+});
