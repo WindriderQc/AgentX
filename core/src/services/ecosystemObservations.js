@@ -7,7 +7,7 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
-const { buildSshArgs } = require('../../integrations/runtime-bridges/openclaw/agentInventory');
+const { operationsSshCommand } = require('../../integrations/runtime-bridges/host-ssh');
 const exec = promisify(execFile);
 const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const STATES = new Set(['online', 'offline', 'degraded', 'unknown']);
@@ -30,7 +30,8 @@ function definitions(env) {
   return { revision: createHash('sha256').update(raw).digest('hex'), checks: data.checks };
 }
 async function defaultRunner(target, command) {
-  return exec('ssh', buildSshArgs(target, command, { sshStrictHostKeyChecking: 'yes' }),
+  const { bin, args } = operationsSshCommand(target, command, { sshStrictHostKeyChecking: 'yes' });
+  return exec(bin, args,
     { timeout: 6500, killSignal: 'SIGKILL', maxBuffer: 32768, windowsHide: true });
 }
 function nativeRows(body, config) {

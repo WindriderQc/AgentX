@@ -3,7 +3,7 @@
 const {projectPatchHosts} = require('./operationsPatchCoverage');
 const { execFile } = require('child_process');
 const { promisify } = require('util');
-const { buildSshArgs } = require('../../integrations/runtime-bridges/openclaw/agentInventory');
+const { operationsSshCommand } = require('../../integrations/runtime-bridges/host-ssh');
 const execFileAsync = promisify(execFile);
 const JOB_ID = /^[a-z][a-z0-9-]{0,63}$/;
 const REQUEST_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -77,7 +77,8 @@ function projectSnapshot(body) {
 }
 async function defaultRunner(target, command) {
   try {
-    return await execFileAsync('ssh', buildSshArgs(target, command, {sshStrictHostKeyChecking: 'yes'}), {
+    const { bin, args } = operationsSshCommand(target, command, { sshStrictHostKeyChecking: 'yes' });
+    return await execFileAsync(bin, args, {
       timeout: 25_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true
     });
   } catch (error) {
