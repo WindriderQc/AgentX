@@ -429,6 +429,29 @@ test('wake requires an interjection and stays active until explicitly paused or 
   assert.equal(wake.active(), false);
 });
 
+test('short hesitations and repeated calls keep only the addressed request', () => {
+  const wake = new WakeWindow();
+  const request = 'Où est l’école de Zoé ?';
+  for (const prefix of ['Euh… Hey, Nestor !', 'Heu, hum, Hé Nestor.', 'Hey, hey, Nestor', 'Hey… euh… Nestor',
+    'Hmmm. Eille Nestor ? Hé, Nester !', 'HeyNestor… Hey Nestor.', 'He\u0301 Nestor, oh Nesta']) {
+    wake.arm();
+    assert.ok(WakeWindow.standalone(prefix), prefix);
+    assert.deepEqual(wake.accept(prefix + ' ' + request), { activated: true, text: request }, prefix);
+  }
+  assert.equal(wake.accept('Hey Nestor, euh… Répète « Hey Nestor ».').text, 'euh… Répète « Hey Nestor ».');
+});
+
+test('a hesitant mention, quoted call or ambient question cannot start a conversation', () => {
+  const wake = new WakeWindow();
+  for (const words of ['Euh Nestor', 'Hum, on dit Hey Nestor.', 'Pourquoi il dit Hey Nestor ?',
+    'Tu peux dire « Hey Nestor » ?', 'Euh… « Hey Nestor »', 'La radio. Hey Nestor, hey Nestor.',
+    'Euh, hey le voisin, Nestor.', 'Hey Nestorville', 'Hé Nestorial', 'Hey, euh, mon ami Nestor',
+    'Quelle heure est-il ? Hey Nestor', 'Euh, euh, euh, Hey Nestor']) {
+    assert.deepEqual(wake.accept(words), { activated: false, text: '' }, words);
+    assert.equal(wake.active(), false);
+  }
+});
+
 const sleepPhrases = ['Dors Nestor', 'Bonne nuit Nestor', 'Bye-bye Nestor', 'Ciao Nestor', 'Au revoir Nestor'];
 
 test('the voice help lists the canonical standby controls', () => {
@@ -438,7 +461,7 @@ test('the voice help lists the canonical standby controls', () => {
 });
 
 for (const sleep of [...sleepPhrases, 'Dors, Nestor !', '« Bonne nuit, Nestor. »', 'Dornestor', 'DorsNestor.', 'Dor-Nestor !',
-  'BonneNuitNestor.', 'BYE  BYE, Nestor !', 'Bye‑bye Nestor', 'ByebyeNestor', 'Ciao, Nestor.', 'Tchao Nestor !', 'CiaoNestor',
+  'BonneNuitNestor.', 'BYE  BYE, Nestor !', 'Bye‑bye Nestor', 'ByebyeNestor', 'Ciao, Nestor.', 'Tchao Nestor !', 'Chao Nestor.', 'CiaoNestor',
   // The name as recognition writes it after « Hey », the farewell after the name, and a short word around.
   'Bonne nuit, Nesta.', 'Bonne nuit Nester', 'Dornesto', 'Ciao Nesta', 'Bye bye Nestar.', 'Nestor, bonne nuit.',
   'Hey Nestor, bonne nuit.', 'Oh Nesta, dors.', 'OK, bonne nuit Nestor.', 'Bon, bye-bye Nestor.', 'Bonne nuit Nestor, merci.',
@@ -468,7 +491,8 @@ for (const sleep of [...sleepPhrases, 'Dors, Nestor !', '« Bonne nuit, Nestor. 
 test('French sleep homophones stay local even when the decoder guesses English', async () => {
   for (const [language, defaultLanguage, wakeWord, phrase] of [
     ['fr', 'en', false, 'DAW-Nestor !'], ['auto', 'fr', true, 'DOG NESTOR.'],
-    ['fr-en', 'fr', false, 'DawNestor!'], ['fr', 'fr', true, 'Dog… Nestor']
+    ['fr-en', 'fr', false, 'DawNestor!'], ['fr', 'fr', true, 'Dog… Nestor'],
+    ['fr', 'en', false, 'Dao Nestor !'], ['auto', 'fr', true, 'DAO, NESTOR.']
   ]) {
     const events = [];
     const h = harness({
@@ -493,6 +517,8 @@ test('English content and longer speech with a French sleep homophone remain req
   for (const [language, defaultLanguage, phrase] of [
     ['en', 'fr', 'Dog Nestor'], ['auto', 'en', 'Daw Nestor'], ['auto', undefined, 'Dog Nestor'],
     ['fr', 'fr', 'Mon dog, Nestor.'], ['fr', 'fr', 'Dog Nestor, merci.'], ['fr', 'fr', 'Nestor, dog !'],
+    ['en', 'fr', 'Dao Nestor'], ['auto', 'en', 'Dao Nestor'], ['fr', 'fr', 'Dao Nester'],
+    ['fr', 'fr', 'Dao Nestor, une question.'], ['fr', 'fr', 'Qui est Dao Nestor ?'],
     ['fr', 'fr', 'Daw Nester'], ['fr', 'fr', 'DawNestor demain'], ['fr', 'fr', 'Dog'], ['fr', 'fr', 'Do it all.']
   ]) {
     const h = harness({ createSession: async () => ({ sessionId: 'voice', defaultLanguage }), transcribe: async () => phrase });

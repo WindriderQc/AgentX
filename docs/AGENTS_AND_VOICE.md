@@ -584,13 +584,16 @@ detectors are checked against
 sharing these examples does not make acoustic confidence and text matching the
 same measurement.
 
-Wake mode requires an interjection before Nestor (Hey/Eille/Heille/Hé/Eh/Oh/Ah,
-including known name transcriptions). A name alone or an ordinary reference such
-as “et Nestor” does not activate it. Once activated, the conversation stays open
-until Pause or an explicit sleep request; there is no inactivity expiry. Family
-defaults to wake mode, Personal to open listening. Nonempty recognized responses,
-including single digits, thanks and goodbye, are not discarded by a lexical noise
-blacklist. Acoustic noise/echo handling and recognition quality remain distinct.
+Wake mode requires an interjection before Nestor (Hey/Eille/Heille/Hé/Eh/Oh/Ah/Yo,
+including known name transcriptions). The call starts the utterance. Up to two
+short hesitations can precede it, as in “Euh… Hey Nestor”. A repeated interjection
+or hesitation can interrupt the call, as in “Hey, hey, Nestor”. Repeated calls
+at the start count as one wake. A name alone, a quoted call or an ordinary
+sentence that mentions the call leaves standby active. Once activated, the
+conversation stays open until Pause or an explicit sleep request. There is
+no inactivity expiry. Family defaults to wake mode, Personal to open listening.
+The browser preserves nonempty replies, including single digits, thanks and
+goodbye. Acoustic noise and echo handling are separate from recognition quality.
 
 Tool-discovery activity (`tool_search`, `tool_describe`, `agents_list`) stays
 silent for 15 seconds. If discovery is still the current activity, its notice
@@ -807,6 +810,11 @@ spoken acknowledgement in open listening mode. The next question continues in
 the same session. Both listening modes handle local controls before sending
 an ordinary utterance to the selected agent.
 
+A final wake by itself closes the idle photo frame. A wake followed by a
+question in the same recording also closes the frame immediately, even when the
+voice loop waits for a correction. “Hey Nestor, recule” and “Hey Nestor, avance”
+still navigate the photos locally. Recognition previews cannot close the frame.
+
 **Voice help / Aide vocale** in the conversation toolbar, the full-screen
 question mark and “Hey Nestor, aide vocale” open the command list. Say
 “Hey Nestor, ferme l’aide” or press Escape to close it. The list distinguishes
@@ -819,12 +827,13 @@ Say “Dors Nestor”, “Bonne nuit Nestor”, “Bye-bye Nestor”, “Ciao Ne
 “Au revoir Nestor” as a complete utterance to return to standby. The name may
 come first (“Nestor, bonne nuit”), a short opener or a closing “merci” may
 surround the farewell, and the name is accepted in the spellings recognition
-writes after “Hey”. French listening also recognizes phonetic spellings of
-“Dors Nestor” when the exact name follows the verb and no other words are
-present. Automatic listening uses the session’s default language for this
-rule. The name stays required. The microphone stays on and
-“Hey Nestor” resumes the conversation. This also works from open listening
-without changing the saved preference. Use Pause to turn the microphone off.
+writes after “Hey”. Both “Chao” and “Tchao” count as “Ciao”. French listening
+also accepts the complete transcription “Dao Nestor” and phonetic spellings
+of “Dors Nestor” with the exact name and no extra words. Automatic listening
+uses the session’s default language for this rule. The name stays required.
+The microphone stays on and “Hey Nestor” resumes the conversation. This also
+works from open listening without changing the saved preference.
+Use Pause to turn the microphone off.
 A longer question containing a farewell remains a normal request.
 
 The origin is the browser's detection of sustained speech in the utterance

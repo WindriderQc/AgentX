@@ -30,13 +30,13 @@
   // name as it does after « Hey » (see addressedText). The farewell may follow the
   // name, and a short opener or a closing « merci » may surround it. Match the whole
   // utterance: a longer sentence that only contains a farewell stays a request.
-  const STANDBY_NAME = 'nest(?:or|er|ore|a|o|ar)s?';
-  const STANDBY_FAREWELL = '(?:dors?|bonne ?nuit|bye(?: ?bye)?|ciao|tchao|au ?revoir)';
+  const HEARD_NAME = 'nest(?:or|er|ore|a|o|ar)s?';
+  const STANDBY_FAREWELL = '(?:dors?|bonne ?nuit|bye(?: ?bye)?|ciao|t?chao|au ?revoir)';
   const STANDBY_OPENER = '(?:ok|okay|bon|allez|merci)';
-  const STANDBY_CALL = '(?:eille|heille|hey|hei|he|eh|ey|oh|ah|yo)';
+  const WAKE_CALL = '(?:eille|heille|hey|hei|he|eh|ey|oh|ah|yo)';
   const standbyControl = new RegExp('^(?:'
-    + `(?:${STANDBY_OPENER} )?${STANDBY_FAREWELL} ?${STANDBY_NAME}`
-    + `|(?:(?:${STANDBY_OPENER}|${STANDBY_CALL}) )?${STANDBY_NAME} ${STANDBY_FAREWELL}`
+    + `(?:${STANDBY_OPENER} )?${STANDBY_FAREWELL} ?${HEARD_NAME}`
+    + `|(?:(?:${STANDBY_OPENER}|${WAKE_CALL}) )?${HEARD_NAME} ${STANDBY_FAREWELL}`
     + ')(?: merci)?$');
   const speechLanguage = typeof module !== 'undefined' && module.exports ? require('./speech-language') : root.NestorSpeech;
   function standbyLanguage(preference, session) {
@@ -44,16 +44,29 @@
   }
   function isStandbyControl(text, language) {
     const words = controlWords(text);
-    // A bilingual decoder can render French « dors » as an English word.
-    // Require the exact name and no extra words for these ambiguous sounds.
-    return standbyControl.test(words) || (language === 'fr' && /^(?:daw|dog) ?nestor$/.test(words));
+    // Ambiguous renderings of « dors » or « ciao » only count in French,
+    // with the exact name and no extra words.
+    return standbyControl.test(words)
+      || (language === 'fr' && (words === 'dao nestor' || /^(?:daw|dog) ?nestor$/.test(words)));
   }
 
+  // Keep the address at the front. Only short hesitations and a restarted
+  // interjection may precede the name, never a preceding sentence or quote.
+  const pause = String.raw`[\s,!?.:;…–—-]+`;
+  const hesitation = '(?:euh|heu|hum|hm{1,3}|uh|um)';
+  const wakePrefix = new RegExp(`^(?:${hesitation}${pause}){0,2}(?:`
+    + `${WAKE_CALL}${pause}(?:(?:${WAKE_CALL}|${hesitation})${pause})?${HEARD_NAME}`
+    + `|einestor|heynestor)(?:${pause}|$)`);
   function addressedText(text) {
-    const value = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
-    // Local STT can hear « Eille Nestor » as « Hey, Nesta » or similar variants.
-    const prefix = /^(?:(?:eille|heille|hey|hei|he|eh|ey|oh|ah|yo)(?:\s+|\s*[,!:.–—-]+\s*)nest(?:or|er|ore|a|o|ar)s?|einestor|heynestor)\b[\s,!?.:–—-]*/i.exec(value);
-    return prefix ? text.trim().slice(prefix[0].length).trim() : null;
+    const source = text.trim().normalize('NFC');
+    const value = source.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const first = wakePrefix.exec(value);
+    if (!first) return null;
+    // A repeated call in the same capture is one wake. Keep the original
+    // request, including its accents, case and punctuation.
+    let offset = first[0].length, next;
+    while ((next = wakePrefix.exec(value.slice(offset)))) offset += next[0].length;
+    return source.slice(offset).trim();
   }
 
   // Same transcript-prefix approach as native VoiX and the KidX voice prototype.

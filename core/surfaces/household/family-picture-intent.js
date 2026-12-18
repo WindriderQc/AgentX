@@ -164,12 +164,18 @@ function artxSpeech(emit) {
 
 function afterArtx(preamble, text) {
   // ArtX selects a scene. Only a separate draw block can produce an image
-  // admission receipt. Leave non-drawing responses and their wording alone.
+  // admission receipt. Without one, keep the announcement once and preserve
+  // any distinct follow-up, including an explanation of a failed selection.
   const projection = require('./reply-channels').createReplyChannels();
   projection.push(text);
   const { display } = projection.end();
-  if (!display.some(block => block.kind === 'image' && block.source === 'draw')) return preamble + text;
   let remaining = text.trimStart();
+  if (!display.some(block => block.kind === 'image' && block.source === 'draw')) {
+    const opening = preamble.trim();
+    if (remaining.trimEnd() === opening || !remaining) return preamble;
+    if (/[.!]$/.test(opening) && remaining.startsWith(opening) && /^\s/.test(remaining.slice(opening.length))) return text;
+    return preamble + (/\s$/.test(preamble) || /^\s/.test(text) ? '' : ' ') + text;
+  }
   if (remaining.startsWith(preamble.trim())) remaining = remaining.slice(preamble.trim().length).trimStart();
   const block = remaining.search(/<show\b/i);
   const intro = wordsOf(remaining.slice(0, block));

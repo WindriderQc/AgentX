@@ -261,16 +261,18 @@ function createPersonaTurnHandler({
           && !entry.workId && !safety.flagIds?.length && !entry.attachments.length;
         if (familyImageTurn && !entry.ephemeral && !pictureRequest && !inputOnly) replyText = await conversationImages?.statusReply?.(session, userText, preferredSpeechLanguage);
         if (replyText) knowledge.status = 'not-required-drawing-status';
+        if (!replyText && familyImageTurn && backend === 'agentx' && (!entry.ephemeral || familyPictureLookup.requestsFamilyPhotos(userText))) {
+          picture = pictureRequest && entry.relayIntake === true;
+          const lookup = picture ? null : await familyPictureLookup.replyForTurn(req, requiredSession?.browser === true, pack.id, session, {
+            conversations, text: userText, language: preferredSpeechLanguage, visuals, signal: abort.signal, turnId: clientTurnId || entry.imageTurnId,
+            excludeTraceId: entry.relayIntake ? clientTurnId : '', followupAllowed: features.historyContext !== false && !entry.familyPage && !mathPicture });
+          if (lookup) { replyText = lookup.text; display = lookup.display; knowledge.status = 'not-required-picture-lookup'; display.forEach(block => event('show', { block })); }
+        }
         reactionMode = waitingReaction.mode(conversationEnv);
         reactionJob = !replyText && reactionMode !== 'off' && streaming && req.body?.channel === 'voice' && familyImageTurn
           && backend === 'agentx' && !inputOnly && !entry.ephemeral && !entry.relayIntake
           && !mathPicture && !pictureRequest && !familyPictureLookup.requestsFamilyPhotos(userText) && !entry.familyPage && !readingRequested(userText)
           ? waitingReactions.classify({ text: userText, language: preferredSpeechLanguage, sessionId: session.sessionId }).catch(() => null) : null;
-        if (!replyText && familyImageTurn && backend === 'agentx' && (!entry.ephemeral || familyPictureLookup.requestsFamilyPhotos(userText))) {
-          picture = pictureRequest && entry.relayIntake === true;
-          const lookup = picture ? null : await familyPictureLookup.replyForTurn(req, requiredSession?.browser === true, pack.id, session, { conversations, text: userText, language: preferredSpeechLanguage, visuals, signal: abort.signal, turnId: clientTurnId || entry.imageTurnId });
-          if (lookup) { replyText = lookup.text; display = lookup.display; knowledge.status = 'not-required-picture-lookup'; display.forEach(block => event('show', { block })); }
-        }
       }
       if (backend && !replyText) {
         const team = !inputOnly && backend === 'openclaw' && !pack.childSafe && !isLlmX ? teamAddress.teamMembers(conversationEnv) : [];

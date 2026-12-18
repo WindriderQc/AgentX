@@ -9,7 +9,7 @@ const opening = 'Je ne peux pas trouver de cartes de voyage à la montagne dans 
 const restated = 'Je ne peux pas trouver de vraies cartes de voyage dans le coffre, mais je peux proposer une illustration d’une montagne si tu veux !';
 
 async function exchange(first, second, { name = 'artx_read', streaming = [true, true], channel = 'voice',
-  packId = 'kidx_nestor', beforeTool, firstDelta, onSecondDelta } = {}) {
+  packId = 'kidx_nestor', beforeTool, firstDelta, onSecondDelta, status = 'completed' } = {}) {
   const deltas = [], spoken = [], written = [], submitted = [];
   const channels = createReplyChannels({ onSay: s => spoken.push(s), onWritten: row => written.push(row.segment.text || '') });
   const tool = { function: { name, arguments: {} } };
@@ -18,7 +18,7 @@ async function exchange(first, second, { name = 'artx_read', streaming = [true, 
     execute: async call => {
       assert.deepEqual(call, tool);
       beforeTool?.({ spoken, deltas });
-      return { receipt: { tool: name, status: 'completed' }, message: { role: 'tool', content: 'Test result' } };
+      return { receipt: { tool: name, status }, message: { role: 'tool', content: 'Test result' } };
     }
   };
   const inference = { execute: async body => {
@@ -46,12 +46,55 @@ async function exchange(first, second, { name = 'artx_read', streaming = [true, 
 
 function oneAnswer(turn, expected) {
   assert.equal(turn.result.text.trim(), expected);
+  assert.ok(turn.result.text.startsWith(turn.deltas.join('')), 'Hermes requires the exact streamed prefix, including whitespace');
   assert.equal(turn.spoken.join('').trim(), expected);
   assert.equal(turn.written.join('').trim(), expected);
   assert.equal(turn.projected.say, expected);
   assert.equal(turn.projected.written.segments.map(row => row.text).join('').trim(), expected);
   if (turn.deltas.length) assert.equal(turn.deltas.join('').trim(), expected);
 }
+
+test('a Family scene selection projects the same announcement once with or without a held drawing preamble', async () => {
+  const name = 'artx_present';
+  for (const streaming of [[true, true], [false, false], [false, true], [true, false]]) {
+    for (const announcement of ['Je prépare une illustration de deux ballons dans le ciel.',
+      'Je vais afficher le ciel de ce soir.']) {
+      const turn = await exchange(announcement, announcement, { name, streaming });
+      oneAnswer(turn, announcement);
+      assert.equal(turn.submitted[1].at(-2).content, announcement);
+      assert.deepEqual(turn.result.tools.receipts, [{ tool: name, status: 'completed' }]);
+    }
+  }
+});
+
+test('a failed scene retains its explanation and a streaming failure still rejects the turn', async () => {
+  const name = 'artx_present', status = 'failed';
+  const intro = 'Je prépare une illustration du ciel.';
+  const failure = 'Le tableau est indisponible.';
+  for (const answer of [failure, intro + ' ' + failure]) {
+    const turn = await exchange(intro, answer, { name, status });
+    oneAnswer(turn, intro + ' ' + failure);
+    assert.deepEqual(turn.result.tools.receipts, [{ tool: name, status }]);
+  }
+  await assert.rejects(exchange(intro, intro, { name, onSecondDelta() { throw new Error('stream failed'); } }), /stream failed/);
+});
+
+test('scene selection leaves early speech intact and streams a correction as soon as it differs', async () => {
+  const first = 'Je vais afficher le ciel de ce soir.';
+  const answer = 'Je vais afficher la météo de demain matin.';
+  let early = false;
+  const turn = await exchange(first, answer, {
+    name: 'artx_present',
+    firstDelta: deltas => assert.ok(deltas.length),
+    beforeTool: ({ spoken }) => assert.equal(spoken.join('').trim(), first),
+    onSecondDelta(deltas) {
+      const stream = deltas.join('');
+      if (stream.includes('météo') && !stream.includes('matin')) early = true;
+    }
+  });
+  oneAnswer(turn, first + ' ' + answer);
+  assert.ok(early);
+});
 
 test('Family voice publishes the opening before a read and omits a restated refusal from every projection', async () => {
   let started = false;

@@ -92,7 +92,7 @@ function repeatedToolSentence(before, after) {
 // The pre-tool pass streams normally. Only a bounded, matching first
 // sentence of the next pass can be an echo. Leave short emphasis, numbers,
 // markup, multi-sentence answers and the original tool messages untouched.
-function familyToolContinuation(first, sent, emit) {
+function familyToolContinuation(first, sent, emit, exactOnly) {
   if (first.length > 320 || !/^[\p{L}\p{M}, '’\-]+[.!]$/u.test(first.trim())) return null;
   const before = proseKey(first), words = before.split(' ');
   if (words.length < 5) return null;
@@ -100,9 +100,11 @@ function familyToolContinuation(first, sent, emit) {
   const separator = /\s$/.test(first) ? '' : ' ';
   // The speech parser needs a delimiter to release its final token now.
   if (sent && separator) emit(separator);
+  // Hermes verifies that every emitted character is a prefix of the result.
+  const delivered = sent ? first + separator : first;
   let held = '';
   const publish = text => {
-    if (!sent) emit(first + separator);
+    if (!sent) emit(text ? first + separator : first);
     if (text) emit(text);
   };
   return {
@@ -110,20 +112,20 @@ function familyToolContinuation(first, sent, emit) {
       if (held === null) return emit(delta);
       held += delta;
       const key = proseKey(held);
-      if (held.length <= 320 && /^[\p{L}\p{M}, '\-]*[.!]?$/u.test(key)
-          && (prefix.startsWith(key) || key.startsWith(prefix))) return;
+      if (held.length <= 320 && (exactOnly ? first.trim().startsWith(held.trim())
+        : /^[\p{L}\p{M}, '\-]*[.!]?$/u.test(key) && (prefix.startsWith(key) || key.startsWith(prefix)))) return;
       publish(held);
       held = null;
     },
     finish(text, streaming) {
       if (held !== null) {
-        if (text.length <= 320 && repeatedToolSentence(before, proseKey(text))) {
+        if (text.length <= 320 && (exactOnly ? first.trim() === text.trim() : repeatedToolSentence(before, proseKey(text)))) {
           if (!sent && streaming) emit(text);
-          return sent ? first : text;
+          return sent ? delivered : text;
         }
         if (sent || streaming) publish(text);
       }
-      return text ? first + separator + text : first;
+      return text ? first + separator + text : delivered;
     }
   };
 }
@@ -337,10 +339,12 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
     if (!toolsOffered || !toolset || !toolCalls.length || signal?.aborted || rounds >= toolset.maxRounds) break;
     rounds += 1;
     const calls = toolCalls.slice(0, toolset.maxCallsPerRound);
+    // A held drawing announcement is projected by artxSpeech. For prose
+    // already released before scene selection, suppress only an exact echo.
     continuation = backend === 'agentx' && isFamily(session) && request.channel === 'voice'
       && !relaySource && !thinker && !session.llmx && !finishSoundAnswer
-      && calls.every(call => !['get_sound', 'artx_present'].includes(call.function?.name))
-      ? familyToolContinuation(streamed, emittedText, emit) : null;
+      && calls.every(call => call.function?.name !== 'get_sound')
+      ? familyToolContinuation(streamed, emittedText, emit, calls.some(call => call.function?.name === 'artx_present')) : null;
     conversation = [...conversation, { role: 'assistant', content: text, tool_calls: calls }];
     for (const call of calls) {
       try { if (relayContinuation) await relayContinuation.assertOccupied(); }

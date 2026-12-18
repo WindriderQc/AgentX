@@ -116,13 +116,16 @@ function createPhotoFrameService({ client = createImmichClient(), config = () =>
       }
       return asset ? { id: asset.id, src: '/api/photos/frame/' + asset.id + '/image' } : null;
     },
-    async lookup(query, signal, language = 'fr') {
+    async lookup(query, signal, language = 'fr', exclude) {
       const value = conversationSettings();
+      if (exclude !== undefined && (value.conversationLookupMode !== 'frame-only'
+        || typeof exclude !== 'string' || !UUID.test(exclude))) throw fail();
+      const scope = settings => ({ ...frameFilter(settings), ...(exclude && { id: { ne: exclude } }) });
       if (typeof query !== 'string' || !/^[\p{L}\p{N}][\p{L}\p{N} '\-]{0,79}$/u.test(query)) {
         throw photoError(400, 'PHOTOS_BAD_REQUEST', 'Invalid photo search');
       }
       signal?.throwIfAborted();
-      const filter = { ...frameFilter(value), originalFileName: { like: query } };
+      const filter = { ...scope(value), originalFileName: { like: query } };
       const result = await client.json('/search/metadata', { method: 'POST', body: { size: 1, filter } });
       let rows = result?.assets?.items;
       // Only a clean filename miss can start a similarity search. Never
@@ -133,19 +136,19 @@ function createPhotoFrameService({ client = createImmichClient(), config = () =>
         const active = conversationSettings();
         if (active.conversationLookupMode !== 'frame-only') throw fail();
         const answer = await client.json('/search/smart', { method: 'POST', body: {
-          size: 1, filter: frameFilter(active), query, language: language === 'en' ? 'en' : 'fr'
+          size: 1, filter: scope(active), query, language: language === 'en' ? 'en' : 'fr'
         } });
         rows = answer?.assets?.items;
       }
       if (!Array.isArray(rows) || rows.length > 1) {
         throw photoError(502, 'PHOTO_FRAME_INVALID_RESULT', 'Photo frame received an invalid result');
       }
-      if (!rows.length || !eligible(rows[0])) return null;
+      if (!rows.length || !eligible(rows[0]) || rows[0].id.toLowerCase() === exclude?.toLowerCase()) return null;
       signal?.throwIfAborted();
       const current = await client.json('/assets/' + rows[0].id);
       signal?.throwIfAborted();
       const active = conversationSettings();
-      if (current?.id !== rows[0].id || (ranked && active.conversationLookupMode !== 'frame-only')
+      if (current?.id !== rows[0].id || ((ranked || exclude) && active.conversationLookupMode !== 'frame-only')
         || (!ranked && (typeof current.originalFileName !== 'string'
           || !current.originalFileName.toLowerCase().includes(query.toLowerCase())))
         || !await allowed(current, active)) return null;

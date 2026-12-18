@@ -559,6 +559,14 @@ enforces it after computing the effective sharing set. Existing admissions
 remain recoverable and release through their original owners. This setting
 does not stop a running batch or change a pin.
 
+The default `AGENTX_BENCHMARK_PROTECTED_MODE=pinned-judge` allows this
+sharing. For devices that also run real-time services such as speech,
+set `AGENTX_BENCHMARK_PROTECTED_MODE=reserved` in both services. New
+batches and grading replays must select other endpoints even when the
+judge matches the pin. Core includes shared endpoints in the physical
+resource check and applies this policy to separate judge workloads too.
+This keeps a gap between spoken questions from admitting a long generation.
+
 Content writes and erasure share a durable Mongo owner fence, including across
 Core workers. Erasure closes admission before waiting for an existing writer,
 then deletes the owner's pages, payload chunks and exchange packets. It leaves
