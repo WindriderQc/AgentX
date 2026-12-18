@@ -3,9 +3,10 @@
 const { createHash } = require('node:crypto');
 const hash = text => createHash('sha256').update(text).digest('hex');
 const fail = (message, code = 'CONSULTATION_INVALID') => Object.assign(new Error(message), { code });
-const { MEMBERS, selectRoute } = require('./agentConsultationRoutes');
+const { selectRoute } = require('./agentConsultationRoutes');
 const { createHermesConsultations, nativeKey } = require('./hermesConsultation');
 const { requireProtectedBackend, nativeInputOnly, sourceTransferError } = require('./conversations/protectedSources');
+const directKey = (direct, member) => direct ? hash(JSON.stringify([direct.sessionId, direct.routeId, member])) : undefined;
 const scope = { packId: 'personal_operator', scopeId: 'personal' };
 
 // A replaceable harness asks Core to consult an installed native collaborator.
@@ -124,33 +125,37 @@ function createConsultations({ conversations, execute, observe, fetchImpl, recor
     } catch { /* Keep the original fence when native evidence is unavailable. */ }
     return view(row);
   }
-  async function operate(input = {}) {
+  async function operate(input = {}, direct = null) {
     if (!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(input.requestId || '') || !['request', 'status'].includes(input.action)) throw fail('Use request/status with a stable UUID requestId.');
     const sessionId = hash(input.requestId.toLowerCase()).slice(0, 32).replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
     let row = await conversations.getSession(query(sessionId));
     if (input.action === 'status') {
-      if (!row) throw fail('No such consultation.', 'CONSULTATION_NOT_FOUND');
+      if (!row || row.consultation.directId !== directKey(direct, row.agentId)) throw fail('No such consultation.', 'CONSULTATION_NOT_FOUND');
       return status(row);
     }
-    if (!MEMBERS.includes(input.member)
+    if (typeof input.member !== 'string' || !/^[a-z][a-z0-9_-]{2,39}$/.test(input.member)
       || typeof input.question !== 'string' || !input.question.trim() || input.question.length > 8000) throw fail('Choose an installed collaborator and a complete question of at most 8000 characters.');
     const question = input.question.trim();
+    // Only the private Household adapter supplies this second argument.
+    // Native direct memory is scoped to one member, binding and owner chat.
+    const directId = directKey(direct, input.member);
     if (!row) {
       const { runtime, profile, routeId, access } = selectRoute(env, input.member);
+      if (direct && (!direct.sessionId || runtime !== 'hermes' || access !== 'read' || direct.routeId !== routeId)) throw fail('Unavailable private reader.');
       requireProtectedBackend(runtime, env);
       if (runtime === 'openclaw') {
         if (nativeInputOnly(runtime, env)) throw sourceTransferError();
         const catalog = await observe({ operation: 'agents' });
         if (!catalog.agents?.some(agent => agent.id === input.member && !agent.internal)) throw fail('The requested collaborator is not installed.', 'CONSULTATION_MEMBER_UNAVAILABLE');
       }
-      const sessionKey = runtime === 'hermes' ? nativeKey({ agentId: input.member, sessionId })
+      const sessionKey = runtime === 'hermes' ? nativeKey({ agentId: input.member, sessionId, consultation: { directId } })
         : `agent:${input.member}:household:direct:${sessionId}`;
       row = await conversations.ensureSession({ ...query(sessionId),
         agentId: input.member, backend: runtime, modeId: 'standard', status: 'active', label: `Consultation: ${input.member}`,
         consultation: { requestId: input.requestId.toLowerCase(), question, state: 'received', sessionKey,
-          runtime, profile, ...(access && { access }), ...(routeId && { routeId }) } });
+          runtime, profile, ...(directId && { directId }), ...(access && { access }), ...(routeId && { routeId }) } });
     }
-    if (row.agentId !== input.member || row.consultation.question !== question) throw fail('This requestId already belongs to another request.', 'CONSULTATION_ID_CONFLICT');
+    if (row.consultation.directId !== directId || row.agentId !== input.member || row.consultation.question !== question) throw fail('This requestId already belongs to another request.', 'CONSULTATION_ID_CONFLICT');
     const claimed = await conversations.updateSession({ ...query(sessionId), 'consultation.state': 'received' },
       { $set: { 'consultation.state': 'dispatching' } });
     if (!claimed) return status(await conversations.getSession(query(sessionId)));
@@ -164,4 +169,4 @@ function createConsultations({ conversations, execute, observe, fetchImpl, recor
   return { operate };
 }
 let installed;
-module.exports = { createConsultations, operate: input => (installed ||= createConsultations()).operate(input) };
+module.exports = { createConsultations, operate: (input, direct) => (installed ||= createConsultations()).operate(input, direct) };

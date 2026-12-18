@@ -144,6 +144,9 @@ function createPersonaTurnHandler({
       if (entry.ephemeral && clientTurnId && await conversations.getTurn({ sessionId: session.sessionId, packId: session.packId, scopeId: session.scopeId, clientTurnId })) {
         return fail(res, 409, 'This ephemeral turn was already submitted.', 'CONVERSATION_TURN_REPLAY');
       }
+      const reader = require('./private-reader').privateReader({ env: conversationEnv, session, text: userText,
+        ownerScreen, childSafe: pack.childSafe, backend: selectedBackend, attachmentIds: req.body?.attachmentIds,
+        turnId: validClientTurnId(req.body?.turnId) ? req.body.turnId : entry.imageTurnId, signal: abort.signal });
       if (entry.openCode) {
         conversationBackend(selectedBackend, conversationEnv);
         clientTurnId = entry.clientTurnId = validClientTurnId(req.body?.turnId) ? req.body.turnId : crypto.randomUUID();
@@ -152,7 +155,7 @@ function createPersonaTurnHandler({
           turnId: clientTurnId, text: userText, attachmentIds: req.body?.attachmentIds, signal: abort.signal });
         if (saved) return envelope(res, saved, 202);
       }
-      let localReply = await require('./persona-turn-sources').qualifyTurnSources(session, userText, { env: conversationEnv, inputOnly, consult, isLlmX, attachmentIds: req.body?.attachmentIds, entry, familyWeather: pack.id === VOIX_FAMILY_PACK_ID && req.body?.channel === 'voice' && selectedBackend === 'agentx' && toolEnabled(features, 'source_read') ? ambient : null,
+      let localReply = reader?.answer || await require('./persona-turn-sources').qualifyTurnSources(session, userText, { env: conversationEnv, inputOnly, consult, isLlmX, attachmentIds: req.body?.attachmentIds, entry, familyWeather: pack.id === VOIX_FAMILY_PACK_ID && req.body?.channel === 'voice' && selectedBackend === 'agentx' && toolEnabled(features, 'source_read') ? ambient : null,
         familyVisualEvent: streaming && requiredSession?.browser && access === 'child' ? data => event('family-visuals', data) : null,
         kitchenTimer: ownerScreen ? kitchenTimer : null, ownerPages: ownerScreen ? screenPages : null, ownerTarget: req.familyDevice ? null : target, choreCheckIn: { said: require('./chore-check-in').wordsFor({ access, requiredSession, pack, familyPackId: VOIX_FAMILY_PACK_ID, body: req.body, text: userText, preferences: preferences?.values }), familyTasks, conversations, logger } });
       if (clientTurnId) entry.snapshot = { sessionId: session.sessionId, packId: pack.id, modeId: session.modeId, scopeId: session.scopeId };
@@ -247,6 +250,7 @@ function createPersonaTurnHandler({
       } else if (childBoundary || mathTurn) { // #131: the picture first, then Nestor's exact answer without waiting for inference.
         replyText = childBoundary || mathTurn.reply; if (mathTurn) event('scene', { scene: mathTurn.scene });
       } else if (localReply) {
+        if (reader) { speaker = reader.speaker; event('speaker', { speaker }); }
         ({ text: replyText, block: entry.localDisplay, metadata, continuity, tools: toolEvidence } = await localReply(preferredSpeechLanguage, timer => event('timer', { timer })));
         if (!sceneEnabled) event('delta', { delta: replyText });
         event('tools', { evidence: toolEvidence });

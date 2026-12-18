@@ -260,3 +260,62 @@ test('CloudX dispatch requires a live budget grant while the original result rem
     operate.mockRestore();
   }
 });
+
+const reader = { ...profile, profile: 'observer', names: ['Observer', 'Test Reader'], access: 'read', expertise: 'test observations' };
+test('an installed reader is discoverable and callable only on the owner bus, with an isolated run per delegation', async () => {
+  const config = configured(reader, 'observer');
+  const env = jest.replaceProperty(process, 'env', { ...process.env, ...config });
+  const { service, fetchImpl } = fixture();
+  const client = service(config);
+  const call = async args => (await handleOwnerMcp({ jsonrpc: '2.0', id: 1, method: 'tools/call',
+    params: { name: 'consult_team', arguments: args } }, { consult_team: client.operate })).result;
+  try {
+    const list = await handleOwnerMcp({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
+    const tool = list.result.tools.find(item => item.name === 'consult_team');
+    expect(tool.inputSchema.properties.member.enum).toContain('observer');
+    expect(tool.description).toContain('test observations');
+    const input = { ...request(), member: 'observer', question: 'What changed since yesterday?' };
+    expect((await call(input)).structuredContent.state).toBe('dispatching');
+    const done = (await call(status(input))).structuredContent;
+    expect(done).toMatchObject({ state: 'completed', access: 'read', member: 'observer', answer: receipt.output });
+    expect(await service(config).operate(input)).toEqual(done);
+    expect(JSON.parse(fetchImpl.mock.calls[0][1].body).input).toEqual([{ role: 'user', content: input.question }]);
+    expect((await call({ ...input, requestId: randomUUID(), sessionId: 'personal' })).isError).toBe(true);
+    const second = { ...input, requestId: randomUUID() };
+    expect((await call(second)).structuredContent.sessionKey).not.toBe(done.sessionKey);
+    await call(status(second));
+  } finally { env.restore(); }
+});
+
+test('untrusted aliases and shared reader bindings fail closed', () => {
+  for (const patch of [{ profile: 'family' }, { names: ['Observer', 'main'] }, { names: ['Observer', 'Nestor'] }, { access: 'write' }, { names: [] },
+    { names: ['Observer', 'use <command>'] }, { expertise: 'bad\ntext' }]) {
+    expect(describeRoutes(configured({ ...reader, ...patch }, 'observer'))).toEqual([]);
+  }
+  expect(describeRoutes({ ...configured(reader, 'observer'), HOUSEHOLD_FAMILY_HERMES_URL: reader.url })).toEqual([]);
+  expect(describeRoutes({ ...configured(reader, 'observer'), HOUSEHOLD_FAMILY_HERMES_TOKEN: reader.token })).toEqual([]);
+});
+
+test('direct addressing keeps memory private to the chat, resumes after restart and never captures a delegation', async () => {
+  const { privateReader } = require('../../surfaces/household/private-reader');
+  const env = { ...configured(reader, 'observer'), HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY: 'true' };
+  const { service, fetchImpl } = fixture();
+  const spy = jest.spyOn(require('../../src/services/agentConsultationService'), 'operate').mockImplementation(service(env).operate);
+  const input = { env, ownerScreen: true, childSafe: false, backend: 'hermes', turnId: 'first',
+    session: { sessionId: 'chat', packId: 'personal_operator', scopeId: 'personal' }, text: 'Observer, my printer disappeared?' };
+  try {
+    expect(privateReader({ ...input, text: 'Nestor, ask Observer what changed.' })).toBeNull();
+    expect(() => privateReader({ ...input, childSafe: true })).toThrow();
+    expect(() => privateReader({ ...input, attachmentIds: ['private'] })).toThrow();
+    const answer = await privateReader(input).answer();
+    expect(answer.continuity.sessionKey).toMatch(/^agentx:direct:observer:/);
+    await expect(service(env).operate(status(answer.tools))).rejects.toMatchObject({ code: 'CONSULTATION_NOT_FOUND' });
+    spy.mockImplementation(service(env).operate);
+    expect(await privateReader(input).answer()).toEqual(answer);
+    expect(fetchImpl.mock.calls.filter(([, o]) => o.method === 'POST')).toHaveLength(1);
+    const next = await privateReader({ ...input, turnId: 'second', text: 'Test Reader, which collector?' }).answer();
+    expect(next.continuity.sessionKey).toBe(answer.continuity.sessionKey);
+    const other = await privateReader({ ...input, session: { ...input.session, sessionId: 'another' } }).answer();
+    expect(other.continuity.sessionKey).not.toBe(answer.continuity.sessionKey);
+  } finally { spy.mockRestore(); }
+});

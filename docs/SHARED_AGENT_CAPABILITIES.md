@@ -260,7 +260,21 @@ write permissions from another runtime. Configure the reader only after
 checking the tools actually exposed to the model. Existing scheduled jobs
 and native actions retain their original owner.
 
-Every new request snapshots the runtime, profile and native session identity.
+Additional private Hermes readers use the same table with `access: read`,
+a profile identical to the new member ID, a dedicated origin and token,
+`names` (one to five distinct direct addresses, member ID first, ignoring
+case) and a short `expertise` string. Core advertises them through the
+owner tool and Agent Ops. They have no default route. A direct address
+followed by punctuation in a personal Hermes conversation sends only the
+submitted text to that profile. The native session key is scoped to member,
+binding and chat. Each turn has a separate durable consultation receipt.
+Only the private adapter can reconcile these requests. A mention addressed
+to the principal stays with the principal. There is no Family, child,
+ephemeral, attachment or other backend fallback. Owner scope follows the
+[existing LAN and device model](PARENTAL_ACCESS.md), which does not identify
+the person at an unpinned browser.
+
+Every new delegated request snapshots the runtime, profile and native session identity.
 Hermes gets an independent session for each UUID. Its only input is the
 explicit owner tool question. The specialist profile supplies its own
 instructions. Core does not add a Household turn, attachments, history or
