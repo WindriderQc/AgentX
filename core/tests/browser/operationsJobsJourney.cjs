@@ -176,6 +176,36 @@ let server, browser;
   cronOffline = false; await page.locator('#operationsRefresh').click();
   await page.waitForFunction(() => !document.querySelector('#automationSources').textContent.includes('Ancien relevé'));
   await page.locator('#jobsFilter').selectOption('active');
+  const reportJob = jobs[4];
+  Object.assign(reportJob, {kind: 'scheduled-report', gateType: null, legacyTask: 'native-31', schedule: {type: 'weekdays', at: '08:00', timezone: 'UTC'},
+    lastScheduledRun: {...reportJob.lastRun, metrics: {verified: true, delivered: true}},
+    lastRun: {...reportJob.lastRun, requestId: '72345678-1234-4234-8234-123456789012', trigger: 'manual',
+      metrics: {verified: true, manualPreview: true}}});
+  await page.locator('#operationsRefresh').click();
+  const delivery = page.locator('[data-job-id=delivery]');
+  await delivery.getByText('Aperçu', {exact: true}).waitFor();
+  assert.equal(await delivery.locator('[data-action=settings]').count(), 0);
+  assert.match(await delivery.textContent(), /Du lundi au vendredi à 08:00/);
+  assert.match(await delivery.textContent(), /Envoi Telegram confirmé/);
+  assert.match(await delivery.textContent(), /sans envoi Telegram/);
+  reportJob.lastScheduledRun = null;
+  await page.locator('#operationsRefresh').click();
+  await delivery.getByText('À valider', {exact: true}).waitFor();
+  assert.doesNotMatch(await delivery.textContent(), /Envoi Telegram confirmé/);
+  cronJobs[31].enabled = true;
+  await page.locator('#operationsRefresh').click();
+  await page.waitForFunction(() => document.querySelector('[data-job-id=delivery]').textContent.includes('encore actif'));
+  assert.equal(await delivery.locator('[data-action=toggle]').isEnabled(), true);
+  await delivery.locator('[data-action=toggle]').click();
+  await page.locator('#jobsFilter').selectOption('all');
+  await page.waitForFunction(() => document.querySelector('[data-action=toggle][data-job=delivery]').textContent.includes('Reprendre'));
+  assert.equal(await delivery.locator('[data-action=toggle]').isDisabled(), true);
+  cronJobs[31].enabled = false;
+  await page.locator('#operationsRefresh').click();
+  await page.waitForFunction(() => !document.querySelector('[data-action=toggle][data-job=delivery]').disabled);
+  await delivery.locator('[data-action=toggle]').click();
+  await page.waitForFunction(() => document.querySelector('[data-action=toggle][data-job=delivery]').textContent.includes('Pause'));
+  await page.locator('#jobsFilter').selectOption('active');
   await page.setViewportSize({width: 390, height: 844});
   await page.evaluate(() => scrollTo(0, 0)); await page.screenshot({path: report + '/mobile.png', fullPage: true});
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
