@@ -249,7 +249,10 @@ async function telegramCall(fetchImpl, token, method, params) {
     payload = await requestJson(fetchImpl, 'POST', `${TELEGRAM_API}/bot${token}/${method}`, params);
   } catch (err) {
     const description = err.payload?.description ? `: ${err.payload.description}` : '';
-    throw new Error(redact(`Telegram ${method} failed${description || ` (${err.message})`}`, token));
+    const failure = new Error(redact(`Telegram ${method} failed${description || ` (${err.message})`}`, token));
+    if (err.payload?.ok === false && Number.isInteger(err.payload.error_code)
+        && err.payload.error_code >= 400 && err.payload.error_code < 500) failure.telegramRejected = true;
+    throw failure;
   }
   if (!payload || payload.ok !== true) {
     throw new Error(redact(`Telegram ${method} rejected: ${payload?.description || 'no ok flag'}`, token));

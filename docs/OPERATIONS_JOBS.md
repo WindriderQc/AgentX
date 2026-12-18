@@ -53,6 +53,45 @@ memory. Existing synthesis remains under its native owner. These handlers do not
 invoke inference or change model pins. Heavy coding/qualification work still uses
 [the heavy-work queue](HEAVY_WORK_QUEUE.md) and existing native ownership.
 
+### Scheduled reports
+
+The local `scheduled-report` worker runs the existing named report producers.
+The job ID must match a name in `host_jobs/report_commands.py`. The supervisor
+owns the installed daily, weekdays or weekly schedule, including its time zone.
+The supervisor's `legacyTask` and worker's `legacyJobId` identify the same
+paused OpenClaw command. The worker checks the previous owner, account, chat
+and optional topic before starting work and before sending. Keep the paused
+record until the handover check is retired.
+
+Use a private worker root and separate private Telegram settings for each
+destination. Settings reference the bot token file and pointer and contain
+`accountId`, `chatId` and, for a forum, `topicId`. Worker options include
+`supervisorRoot`, `deliveryConfig`, `productRoot`, `python`, `openclaw`,
+`node` and `report`. Install the Operations package and the matching report
+producers together. The worker timeout covers generation. Allow additional
+supervisor time for two CLI checks, credential validation and all message parts.
+
+1. Stage disabled. Run a manual preview with a UUID. It creates no Telegram
+   messages, updates no personal reminder receipt and uses a temporary
+   subscription workspace. The storage preview renders the saved assessment
+   without requesting a new scan or publishing a strategy. Only scheduled
+   runs request the normal inventory refresh.
+2. Compare the preview, the legacy receipt, the registered destination and
+   next occurrence. Prove the previous job idle, pause it and verify its
+   state before enabling Operations. Resuming skips paused occurrences.
+   Replaying the same UUID returns the existing receipt.
+3. Inspect `lastScheduledRun` independently of manual previews. Delivery
+   requires positive acknowledgements for every plain-text part. An empty
+   exception-only briefing records `suppressed`. Only these two outcomes
+   confirm a successful scheduled report. Optional repeated failure notices
+   use the configured topic after two failures with a six-hour cooldown.
+4. On ambiguous delivery, the worker retains the occurrence, private digest
+   and acknowledged message IDs. The request stays fenced. Inspect those
+   records and the target conversation before any recovery. Never replay
+   the report because a reply is missing. For rollback pause Operations,
+   resolve every accepted request, then resume the native job only for a
+   future occurrence that has no previous delivery.
+
 ### Secretary health
 
 The optional `secretary-health` job runs a read-only Gmail check, verifies
@@ -195,7 +234,7 @@ an unresolved manual request across refresh and reports unknown outcomes explici
 
 Installation establishes the next occurrence rather than replaying all past jobs.
 Missed occurrences coalesce into one current execution. Except for the
-[Secretary health check](#secretary-health), three proven handler
+[Secretary health check](#secretary-health) and [scheduled reports](#scheduled-reports), three proven handler
 failures stop automatic starts until an operator resumes or successfully runs the
 job. A worker deadline preserves uncertainty rather than claiming termination.
 Private stdout, stderr, configurations and immutable run receipts remain native.
