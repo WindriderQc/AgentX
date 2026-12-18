@@ -97,6 +97,51 @@ module.exports = async function replyOverview({ context, origin, output }) {
   const live = await page.locator('.conversation-live').boundingBox();
   assert.ok(live.y + live.height <= (await picker.boundingBox()).y, 'the voice bar leaves the picker visible');
   await page.screenshot({ path: path.join(output, 'reply-overview.png') });
+
+  // The same reply must survive viewport, dock and presentation changes.
+  const text = page.locator('#conversationTranscript'), composer = page.locator('#conversationText');
+  const readingWidth = (await text.boundingBox()).width;
+  await page.setViewportSize({ width: 3840, height: 1600 });
+  await zone.evaluate(el => el.scrollIntoView({ block: 'start' }));
+  await page.screenshot({ path: path.join(output, 'reply-overview-wide.png') });
+  const wide = await zone.boundingBox(), image = await photo.locator('img').boundingBox();
+  assert.ok(wide.width > 0.75 * 3840, 'the overview uses most of the wide display');
+  const viewport = await page.evaluate(() => document.documentElement.clientWidth);
+  assert.ok(Math.abs(wide.x * 2 + wide.width - viewport) < 2, 'the overview is centred');
+  assert.ok(image.width > b.width * 2 && image.height > b.height, 'the image grows with its card');
+  assert.equal((await text.boundingBox()).width, readingWidth);
+  assert.equal((await composer.boundingBox()).width, readingWidth);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  // Use the dock layout alone. The fixture has no camera or face renderer.
+  for (const mode of ['moitie', 'scene']) {
+    await page.evaluate(mode => {
+      const dock = document.createElement('div');
+      dock.className = 'avatar-dock';
+      document.body.classList.add('avatar-docked');
+      dock.dataset.mode = document.body.dataset.avatarMode = mode;
+      if (mode === 'scene') dock.dataset.view = document.body.dataset.avatarView = 'menu';
+      document.body.append(dock);
+    }, mode);
+    const avatar = await page.locator('.avatar-dock').boundingBox(), panel = await zone.boundingBox();
+    assert.ok(panel.x >= 0 && panel.x + panel.width < avatar.x, 'the dock retains its own space');
+    await page.evaluate(() => {
+      document.querySelector('.avatar-dock').remove();
+      document.body.classList.remove('avatar-docked');
+      delete document.body.dataset.avatarMode;
+      delete document.body.dataset.avatarView;
+    });
+  }
+  assert.equal((await zone.boundingBox()).width, wide.width);
+  await button('overview').click();
+  assert.equal((await zone.boundingBox()).width, readingWidth);
+  await button('overview').click();
+  assert.equal((await zone.boundingBox()).width, wide.width);
+  await button('toggle').click();
+  assert.equal((await zone.boundingBox()).width, readingWidth);
+  await button('toggle').click();
+  assert.equal((await zone.boundingBox()).width, wide.width);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  assert.equal((await list.boundingBox()).width, a.width);
   await photo.locator('img').click();
   assert.equal(await zone.locator('.display-block:visible').count(), 1);
   await button('expand').click();

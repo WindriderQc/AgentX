@@ -77,6 +77,28 @@
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
+/* Give a grouped personal reply room for full-size media without stretching
+   the transcript or the editor. Retain the dock's width when it is open. */
+@media (min-width: 1680px) {
+  /* Keep this at #app specificity so the avatar can reserve its column. */
+  #app:where(:has(.page-presentation.is-active.is-overview)) { width: 100%; }
+  .household-product #app:has(#conversationWorkflow):has(.page-presentation.is-active.is-overview) {
+    max-width: min(88vw, 3280px);
+  }
+  .household-product #app:has(.page-presentation.is-active.is-overview) :is(.conversation-shell, .conversation-layout) {
+    max-width: none;
+  }
+}
+@container (min-width: 1360px) {
+  .conversation-dialogue:has(> .page-presentation.is-active.is-overview) > :not(.page-presentation) {
+    max-width: 1292px; /* The 1360px cockpit minus stage and dialogue insets. */
+    margin-inline: auto;
+  }
+  .page-presentation.is-overview .display-block-markdown { max-width: 78ch; }
+  .page-presentation.is-overview:not(.is-expanded) .reply-member[data-kind=image] img {
+    max-height: min(32dvh, 480px);
+  }
+}
 .page-presentation .display-block-markdown ul.is-checklist {
   list-style: none; padding: 0; margin: 0;
 }
