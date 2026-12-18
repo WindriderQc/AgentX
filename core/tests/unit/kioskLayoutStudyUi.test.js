@@ -5,7 +5,7 @@ const { compare } = require('../browser/fixtures/kioskLayoutStudy.cjs');
 const sample = (width, vh = 60, y = 375) => ({
   x: 58, y, width: width - 400, height: 10.8 * vh, avatarLeft: width - 300,
   listTop: 240, listBottom: 1080, horizontalOverflow: 0, headingFits: true,
-  toolbarFits: true, closeVisible: true, inputEditable: true
+  readingFits: true, listRetained: true, toolbarFits: true, closeVisible: true, inputEditable: true
 });
 
 function measure(change = () => ({})) {
@@ -35,6 +35,7 @@ test('a holdout regression keeps the incumbent without trying a second candidate
 });
 
 test.each([
+  ['reading', { readingFits: false }], ['reading', { listRetained: false }],
   ['avatar', { avatarLeft: 1578 }], ['board', { listBottom: 1020 }],
   ['viewport', { horizontalOverflow: 1 }], ['controls', { inputEditable: false }],
   ['controls', { closeVisible: false }], ['controls', { toolbarFits: false }],

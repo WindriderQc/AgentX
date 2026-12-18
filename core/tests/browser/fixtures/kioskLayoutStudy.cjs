@@ -12,7 +12,7 @@ const protocol = {
   variable: 'iframe-height-vh', candidates: [62, 64, 66], viewportHeight: 1080,
   explorationWidths: [1920, 2560], validationWidth: 1280,
   objective: 'Maximize the minimum height gain in CSS pixels over the native scene. Keep the first tie.',
-  guards: ['viewport', 'avatar', 'board', 'width', 'controls', 'positive-height-gain', 'restored']
+  guards: ['viewport', 'avatar', 'board', 'width', 'controls', 'reading', 'positive-height-gain', 'restored']
 };
 
 function violations(sample, width) {
@@ -24,6 +24,7 @@ function violations(sample, width) {
   if (x + size >= avatarLeft) errors.push('avatar');
   if (y < listTop || y + height > listBottom) errors.push('board');
   if (!sample.headingFits || !sample.toolbarFits || !sample.closeVisible || !sample.inputEditable) errors.push('controls');
+  if (!sample.readingFits || !sample.listRetained) errors.push('reading');
   return errors;
 }
 
@@ -89,7 +90,15 @@ async function study(page, frame) {
       function snapshot() {
         const { x, y, width, height } = el.getBoundingClientRect();
         const board = parent.getBoundingClientRect();
-        return { x, y, width, height, avatarLeft: dock.getBoundingClientRect().left,
+        const root = scene.documentElement;
+        const image = scene.querySelector('[role=img]').getBoundingClientRect();
+        const list = scene.querySelector('aside').getBoundingClientRect();
+        const boxes = [...scene.querySelectorAll('input[type=checkbox]')];
+        const readingFits = root.scrollHeight <= root.clientHeight && root.scrollWidth <= root.clientWidth
+          && image.width >= 400 && image.height >= 240 && image.right <= list.left
+          && boxes.every(box => box.closest('label').getBoundingClientRect().height >= 44);
+        return { x, y, width, height, readingFits, listRetained: boxes.map(box => +box.checked).join('') === '100',
+          avatarLeft: dock.getBoundingClientRect().left,
           listTop: board.top, listBottom: board.top + parent.clientHeight,
           horizontalOverflow: document.documentElement.scrollWidth - innerWidth,
           headingFits: heading.scrollWidth <= heading.clientWidth,
@@ -120,6 +129,7 @@ async function study(page, frame) {
     layouts, layoutsSha256: sha256(require.resolve('../../../openui/layouts')),
     parserLockSha256: sha256(require.resolve('../../../openui/package-lock.json')),
     chromium: page.context().browser().version(), evaluatorSha256: sha256(__filename),
+    readingSha256: sha256(path.join(__dirname, 'kioskReading.html')),
     fixtureSha256: sha256(path.join(__dirname, '../nestorFamilyViewsJourney.cjs')), ...report };
 }
 

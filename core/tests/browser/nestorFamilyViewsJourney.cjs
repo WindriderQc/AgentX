@@ -78,6 +78,8 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
     return new Response('document.querySelector("[data-llmx-root]").textContent="Forge audio was not started";',
       { headers: { 'content-type': 'text/javascript' } });
   } });
+  const issHeading = pilot ? 'Observer la station spatiale' : 'Fixture scene';
+  if (pilot) app.get('/scene/iss', (_req, res) => res.sendFile(path.join(__dirname, 'fixtures/kioskReading.html')));
   app.get(['/diskx','/scene/earth','/scene/iss','/scene/workshop'],(req,res)=>res.type('html').send('<!doctype html><title>Synthetic source fixture</title><h1>Fixture scene</h1><p>Render fixture only; no live telemetry.</p>'));
   app.get('/api/voice-personas/catalog', (_req, res) => res.json({ data: { personas, runtime: { defaultBackend: 'agentx', hermesConfigured: true } } }));
   app.use('/api/voice-personas/private', (_req, res) => { errors.push('Private API requested by family'); res.sendStatus(403); });
@@ -198,7 +200,7 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
   await page.getByRole('button',{name:'Fermer la page',exact:true}).click();
   for(const id of ['earth','iss']) {
     await ask(id); await frame.waitFor();
-    await frame.contentFrame().getByRole('heading',{name:'Fixture scene'}).waitFor();
+    await frame.contentFrame().getByRole('heading',{name:id === 'iss' ? issHeading : 'Fixture scene'}).waitFor();
     assert.equal(await frame.getAttribute('src'),'/scene/'+id+'?view=screen&from=nestor');
     await page.locator('#conversationVisual').getByRole('button',{name:'Agrandir',exact:true}).click();
     assert.equal(await frame.evaluate(el=>el.classList.contains('is-expanded')),true);
@@ -211,7 +213,7 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
   await listening();
   heard='Hey Nestor, montre-moi où passe la Station spatiale';
   await page.evaluate(() => { void window.say(); });
-  await frame.contentFrame().getByRole('heading',{name:'Fixture scene'}).waitFor();
+  await frame.contentFrame().getByRole('heading',{name:issHeading}).waitFor();
   assert.equal(await frame.getAttribute('src'),'/scene/iss?view=screen&from=nestor');
   await listening();
   heard='À quelle heure on peut la voir?';
@@ -264,7 +266,8 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
   await wideInput.fill('iss');
   await wide.locator('#conversationText').getByRole('button',{name:'Send',exact:true}).click();
   const wideFrame = wide.locator('#conversationVisual iframe');
-  await wideFrame.contentFrame().getByRole('heading',{name:'Fixture scene'}).waitFor();
+  await wideFrame.contentFrame().getByRole('heading', { name: issHeading }).waitFor();
+  if (pilot) await wideFrame.contentFrame().getByLabel('Prendre une veste').check();
   const avatar = wide.locator('.avatar-dock');
   for (const width of [1920, 2560, 1280, 1200]) {
     await wide.setViewportSize({ width, height: 1080 });
@@ -291,6 +294,7 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
     console.log(JSON.stringify({ familyWideIssWidth: scene.width, viewport: width, dockLeft: dock.x, scene }));
   }
   const study = pilot && await require('./fixtures/kioskLayoutStudy.cjs').study(wide, wideFrame);
+  if (pilot) assert.ok(await wideFrame.contentFrame().getByLabel('Prendre une veste').isChecked());
   await wide.setViewportSize({width:390,height:844});
   assert.ok(await wide.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'narrow menu does not overflow');
   assert.ok((await wideFrame.boundingBox()).width <= 390, 'narrow ISS fits the viewport');
