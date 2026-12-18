@@ -139,7 +139,7 @@
       this.heard = 0; this.probed = false;
       this.lastSpeechSample = 0; this.offeredSpeechSample = -1; this.lastSnapshotSample = 0;
     }
-    listen(capture, { interruptible, progressive, standby, onEarly, pauseFor, probeMs }) {
+    listen(capture, { interruptible, progressive, standby, pauseOnlyInStandby, onEarly, pauseFor, probeMs }) {
       this.reset();
       this.minimumVoiceMs = capture.minimumVoiceMs;
       this.endSilenceMs = interruptible ? capture.interruptionSilenceMs : capture.endSilenceMs;
@@ -147,6 +147,7 @@
       this.earlySilenceMs = !interruptible && onEarly && earlyPauseMs < capture.endSilenceMs ? earlyPauseMs : 0;
       this.progressive = !interruptible && progressive;
       this.standby = standby; this.probeMs = probeMs;
+      this.pauseOnly = standby && pauseOnlyInStandby && this.earlySilenceMs > 0;
       this.pauseFor = this.progressive && this.endSilenceMs === TURN_END_SILENCE_MS ? pauseFor : null;
     }
     pauseMs() {
@@ -167,7 +168,9 @@
       if (this.offeredSpeechSample === this.lastSpeechSample || this.earlyOffers >= MAX_EARLY_OFFERS
         || this.lastSnapshotSample > this.rate * ROLLING_SECONDS || this.total > this.rate * MAX_EARLY_SECONDS) return false;
       if (voiced) {
-        if (!this.progressive || this.total > this.rate * ROLLING_SECONDS
+        // A rolling prefix is invalidated by the very next voiced frame.
+        // Family standby can wait for the first pause without losing samples.
+        if (!this.progressive || this.pauseOnly || this.total > this.rate * ROLLING_SECONDS
           || this.total - this.lastSnapshotSample < this.rate * 2 || (this.standby && this.earlyOffers)) return false;
       } else {
         // Before wake, keep the first fast pause and allow one correction

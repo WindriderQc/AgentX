@@ -87,6 +87,15 @@ handles complete commands locally, using the names in the Agent menu.
 Agent Ops offers a **Cloud** avatar style whose light responds to playback.
 It takes its tint from the selected personality.
 
+Family keeps the 3D face and camera controls on software WebGL, using
+the mobile detail level and drawing the full portrait at one third of
+each dimension before scaling it to fit. The browser checks the renderer
+locally and does not save or send its name. Other Family displays can
+switch to the same setting for the rest of the visit if six of the last
+eight 50 ms updates take at least 150 ms during voice use. The counter
+resets when the portrait is hidden, the slideshow covers it, camera
+tracking is active, voice is idle or the clock skips five seconds.
+
 Each Household turn distinguishes:
 
 - `speaker {agentId, personaId, personaVersion, name}`: who presents the reply;
@@ -902,10 +911,12 @@ utterance. Rolling previews occur at least two seconds apart in the first
 one more pause may use the remaining budget, through 45 seconds. The browser
 checks the limits before copying samples, regardless of decoder speed.
 
-While waiting for a wake word, the first preview can start at two seconds
-if no pause has occurred. Only two pauses can start recognition, the first
-at 200 ms and the next at 500 ms if speech resumes. Open follow-ups use
-the ordinary budget. Every utterance retains the complete recording up to
+While waiting for a wake word, Family skips rolling previews when pause
+previews are available. It waits for 200 ms of silence before requesting
+the first preview. If speech resumes, one more preview may start after
+500 ms of silence. This can delay the first provisional caption during
+uninterrupted speech. Other surfaces can still preview at two seconds
+before the first pause. Open follow-ups use the ordinary budget. Every utterance retains the complete recording up to
 the upload ceiling. If no preview covers the last word, the browser sends
 the full recording at the configured end of turn (one second by default).
 
