@@ -429,6 +429,22 @@ test('wake requires an interjection and stays active until explicitly paused or 
   assert.equal(wake.active(), false);
 });
 
+test('French Et for Hé requires the exact name and a direct request in the same sentence', () => {
+  const wake = new WakeWindow();
+  for (const text of ['est-ce que tu peux me montrer une photo de vacances à la plage ?',
+    'Est ce que tu pourrais ouvrir le Cadre ?', 'Peux-tu me dire la météo ?', 'Tu peux avancer ?']) {
+    wake.arm();
+    assert.deepEqual(wake.accept('Et Nestor, ' + text), { activated: true, text });
+  }
+  for (const mention of ['Et Nestor', 'Et, Nestor !', 'Et Nestor est parti.', 'Et Nestor. Tu peux y aller ?',
+    'Et Nestor, est-ce que tu peux ?', 'Elle a dit Et Nestor, tu peux le faire ?', 'Et Nesta, tu peux venir ?',
+    'Et Nestor, tu peux-être là ?', 'Et Nestor, il pourrait nous aider.', 'Et Nestor, est-ce que tu veux du café ?']) {
+    wake.arm();
+    assert.equal(WakeWindow.standalone(mention), false);
+    assert.deepEqual(wake.accept(mention), { activated: false, text: '' }, mention);
+  }
+});
+
 test('short hesitations and repeated calls keep only the addressed request', () => {
   const wake = new WakeWindow();
   const request = 'Où est l’école de Zoé ?';

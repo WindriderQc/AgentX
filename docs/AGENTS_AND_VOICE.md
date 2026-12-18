@@ -588,7 +588,10 @@ Wake mode requires an interjection before Nestor (Hey/Eille/Heille/Hé/Eh/Oh/Ah/
 including known name transcriptions). The call starts the utterance. Up to two
 short hesitations can precede it, as in “Euh… Hey Nestor”. A repeated interjection
 or hesitation can interrupt the call, as in “Hey, hey, Nestor”. Repeated calls
-at the start count as one wake. A name alone, a quoted call or an ordinary
+at the start count as one wake. If French recognition writes “Et Nestor” for
+“Hé Nestor”, the exact name must lead straight into a request such as
+“est-ce que tu peux me montrer une photo ?” or “pourrais-tu avancer ?”.
+“Et Nestor” alone stays in standby. A name alone, a quoted call or an ordinary
 sentence that mentions the call leaves standby active. Once activated, the
 conversation stays open until Pause or an explicit sleep request. There is
 no inactivity expiry. Family defaults to wake mode, Personal to open listening.
