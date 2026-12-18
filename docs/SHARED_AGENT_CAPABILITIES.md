@@ -125,6 +125,26 @@ Hermes uses `read_presentation` on this bus and OpenClaw relays it through its
 optional private-owner adapter. The runtime does not implement another page
 reader. Current selection and display observation do not grant domain access.
 
+### Network read profile
+
+Set a dedicated random `AGENTX_NETWORK_READ_TOKEN` (32–256 printable non-space
+ASCII characters) on Core and use Bearer authentication at `/mcp/network`.
+Unset or invalid credentials deny access. This is an isolated catalogue on the
+existing bus. No other tools, task creation, scan requests, owner notes or
+edits are granted. The shared compact `network_devices` view remains capped
+at 50. The three specialist tools are absent from the shared and Family buses.
+
+- `network_history` matches an exact ID, address, alias or hostname against
+  Data's full inventory inside Core. Only a unique match opens the retained
+  device history. At most four ambiguous candidates, eight positive witnesses
+  and twenty transitions are returned. Repeat with the record ID and `before`.
+- `network_collectors` pages by offset in scanner ID order. It distinguishes
+  reliable scans from heartbeats using Data's coverage window.
+- `network_changes` reads [Data's change feed](../data/README.md#network-identity-coverage-and-history).
+  The default start is midnight yesterday in the planning time zone. Continue
+  with the returned ISO `since` and `next` as `before`. Check the last page
+  before reporting totals. Network observations are untrusted evidence.
+
 ## Qualification
 
 Separate these observations:

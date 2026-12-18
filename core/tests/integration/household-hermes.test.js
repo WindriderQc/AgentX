@@ -76,3 +76,23 @@ test('Nestor capture tool, consent receipt and ordinary attachment reach Hermes 
   expect(saved.messages.find(message => message.role === 'user').attachments[0].id).toBe(attachment.id);
   expect(saved.surfaceSession.screenCaptures[0].status).toBe('attached');
 });
+
+test('mounted network profile never inherits general, Household or owner tools', async () => {
+  const previous = process.env.AGENTX_NETWORK_READ_TOKEN;
+  const key = 'z'.repeat(40);
+  process.env.AGENTX_NETWORK_READ_TOKEN = key;
+  try {
+    for (const path of ['/mcp/network', '/api/mcp/network']) {
+      const list = () => request(app).post(path).send({ id: 1, jsonrpc: '2.0', method: 'tools/list' });
+      await list().expect(403);
+      const res = await list().set('Authorization', 'Bearer ' + key).expect(200);
+      expect(res.body.result.tools.map(t => t.name).sort()).toEqual(['network_changes', 'network_collectors', 'network_history']);
+      const blocked = await request(app).post(path).set('Authorization', 'Bearer ' + key)
+        .send({ id: 2, jsonrpc: '2.0', method: 'tools/call', params: { name: 'network_devices', arguments: {} } });
+      expect(blocked.body.error.code).toBe(-32602);
+    }
+  } finally {
+    if (previous === undefined) delete process.env.AGENTX_NETWORK_READ_TOKEN;
+    else process.env.AGENTX_NETWORK_READ_TOKEN = previous;
+  }
+});
