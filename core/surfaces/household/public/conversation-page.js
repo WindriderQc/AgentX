@@ -3,12 +3,14 @@ window.ConversationEngines = {
   available(runtime, family) {
     if (runtime?.protectedSourcesLocalOnly) return ['agentx'];
     const allowed = runtime?.inputCapabilities?.[family ? 'family' : 'personal'];
-    if (allowed) return Object.keys(allowed);
+    if (allowed) return Object.keys(allowed).filter(engine => !family || ['agentx', 'openclaw'].includes(engine)
+      || engine === 'hermes' && runtime.familyDefaultBackend === 'hermes');
     return [runtime?.openclawConfigured !== false && 'openclaw', 'agentx', !family && runtime?.hermesConfigured === true && 'hermes', !family && runtime?.opencodeConfigured === true && 'opencode'].filter(Boolean);
   },
   choose(runtime, family, preferred) {
     const available = this.available(runtime, family);
-    return [preferred, runtime?.defaultBackend, 'openclaw', 'agentx', 'opencode'].find(value => available.includes(value));
+    const target = family ? runtime?.familyDefaultBackend ?? runtime?.defaultBackend : runtime?.defaultBackend;
+    return [preferred, target, 'openclaw', 'agentx', 'opencode'].find(value => available.includes(value));
   },
   attachments(runtime, session) {
     const policy = runtime?.inputCapabilities?.personal?.[session.backend];
@@ -845,7 +847,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     followDesktop?.(conversation.session);
     if (ocPicker) ocPicker.render(backend, conversation.session, backendPicker.disabled, summarize);
     el('conversationModelRow').hidden = family || backend === 'opencode';
-    if (backend === 'hermes') { open.disabled = true; hint.textContent = 'Hermes uses its own model; Abliterated does not apply.'; }
+    if (!family && backend === 'hermes') { open.disabled = true; hint.textContent = 'Hermes uses its own model; Abliterated does not apply.'; }
     else if (conversation.session) hint.textContent = (open.checked ? 'Abliterated' : 'Standard') + ' for this conversation. Start a new one to switch.';
     else if (textBusy) hint.textContent = 'Locked while Nestor is working.';
     else hint.textContent = open.checked ? 'Local uncensored model, loaded on demand.' : 'Everyday model.';
@@ -862,7 +864,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     agentPicker.disabled = family || !native || !agentCatalog || !!conversation.session;
     // With two or more members, the "Talk with" bar is the member picker.
     el('conversationNativeAgent').hidden = !native || !el('conversationTeam')?.hidden;
-    el('conversationAgentDescription').textContent = backend === 'opencode' ? 'Retrouvez ce fil dans OpenCode Desktop en vous connectant au même serveur.' : hermes ? 'Hermes uses its own account and model; voice and history stay in AgentX.'
+    el('conversationAgentDescription').textContent = family ? '' : backend === 'opencode' ? 'Retrouvez ce fil dans OpenCode Desktop en vous connectant au même serveur.' : hermes ? 'Hermes uses its own account and model; voice and history stay in AgentX.'
       : !native ? 'AgentX routing picks the model.' : agentCatalog ? `${agent.name} · OpenClaw model ${agent.model || 'native default'}.`
       : 'Member list unavailable; Main still answers.';
     renderModel();
@@ -885,7 +887,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     privacyBackend = null;
     if (!engines.available(runtime, family).includes(backendPicker.value)) backendPicker.value = engines.choose(runtime, family);
     if (!family) { try { storage?.setItem(backendKey, backendPicker.value); } catch {} }
-    if (backendPicker.value === 'hermes') { open.checked = false; if (personas.some(p => p.id === 'nestor')) picker.value = 'nestor'; void releaseOpen(); }
+    if (!family && backendPicker.value === 'hermes') { open.checked = false; if (personas.some(p => p.id === 'nestor')) picker.value = 'nestor'; void releaseOpen(); }
     restoreProfile(); describe();
   };
   agentPicker.onchange = () => { savePreferences(); describe(); };
@@ -933,7 +935,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     transcript.innerHTML = '<p class="empty">Our conversation will appear here.</p>'; clearBoard(); brain.reset(); showExecution(null);
     personalNotes.show(null);
     if (ocPicker) ocPicker.reset();
-    if (!family) backendPicker.value = engines.choose(runtime, false, preferredEngine);
+    backendPicker.value = engines.choose(runtime, family, family ? null : preferredEngine);
     showTools(null); if (!privacyChoice.snapshot().ephemeral) void recap?.refresh();
     if (keepDraft) backendPicker.value = 'agentx';
     else { el('conversationMessage').value = ''; drafts.clear(); }
