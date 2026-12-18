@@ -43,7 +43,7 @@ function publicCron(job, now = new Date()) {
 
 function mailWatchdog(jobs, operations, now) {
   const id = 'gmail-secretary-health-watchdog';
-  const legacy = jobs.filter(job => job?.name === id);
+  const legacy = jobs.filter(job => (job?.nativeName || job?.name) === id);
   const active = legacy.find(job => job.enabled !== false);
   const fallback = () => publicCron(active || legacy[0], now);
   if (operations === undefined || operations?.code === 'NOT_CONFIGURED') return fallback();
@@ -139,7 +139,7 @@ function dadDesk(reportBody = {}, taskItems = [], cronBody = {}, now = new Date(
       : `${briefing.memoryReview.summary} ${provenanceDetail}`,
     provenance: memoryProvenance
   };
-  const findJob = (name) => publicCron(jobs.find((job) => job?.name === name), now);
+  const findJob = (name) => publicCron(jobs.find((job) => (job?.nativeName || job?.name) === name), now);
   const triage = findJob('gmail-oldest-backlog-triage');
   const watchdog = cronUnavailable ? null : mailWatchdog(jobs, operations, now);
   const morning = findJob('morning-briefing');

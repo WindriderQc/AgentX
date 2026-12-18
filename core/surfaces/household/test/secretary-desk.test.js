@@ -49,6 +49,18 @@ test('the desk follows the enabled Gmail watchdog through adoption and rollback'
   assert.match(duplicate.mail.summary, /AgentX et OpenClaw/);
 });
 
+test('friendly cron titles do not hide an active legacy watchdog, including during rollback', () => {
+  const { buildOpenClawCronEvidence } = require('../../../integrations/runtime-bridges/openclaw/runtimeEvidence');
+  const rows = ['gmail-oldest-backlog-triage', id].map((name, i) => ({
+    id: String(i), displayName: 'Friendly title ' + i, name, enabled: true,
+    state: { lastRunStatus: 'ok', lastRunAtMs: now.getTime() }, schedule: { everyMs: 900000 }
+  }));
+  const { jobs: data } = buildOpenClawCronEvidence({ jobs: rows }).cron;
+  assert.equal(data[1].name, 'Friendly title 1');
+  assert.equal(watchdogDesk(operations(), true, { data }).mail.watchdog.lastStatus, 'duplicate');
+  assert.equal(watchdogDesk(operations({ enabled: false }), true, { data }).mail.status, 'ready');
+});
+
 test('a past success never masks a disabled or unhealthy supervisor, failed or unverified receipt', () => {
   for (const job of [{ enabled: false }, { state: 'attention' }, { lastRun: null }, { schedule: {} },
     ...[{ state: 'failed' }, { state: 'running' }, { requestId: 'invalid' }, { jobId: 'other' },
