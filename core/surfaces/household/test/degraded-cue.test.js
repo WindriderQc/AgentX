@@ -90,13 +90,14 @@ test('other model fallbacks stay distinct and the personal conversation keeps it
   assert.match(css, /\.conversation-message\[data-degraded=true\]::after \{ content: 'mode dégradé';/);
 });
 
-test('only a clipped, still active cue is brought into view after layout', () => {
+test('a clipped active cue is brought into view after layout', () => {
   for (const [top, frameBottom, retired, expected] of [
     [90, 150, false, 1], [60, 70, false, 1], [0, 150, false, 1],
     [40, 90, false, 0], [90, 150, true, 0]
   ]) {
     let render;
     const row = element(), cue = create({ family: true }), moves = [];
+    row.getBoundingClientRect = () => ({ top: 10, height: 110 });
     const win = { requestAnimationFrame(fn) { render = fn; }, visualViewport: { offsetTop: 5, height: 95 } };
     row.ownerDocument.createElement = () => ({
       ...element(), ownerDocument: { defaultView: win }, isConnected: true,
@@ -108,6 +109,27 @@ test('only a clipped, still active cue is brought into view after layout', () =>
     cue.attach(row, 'turn');
     if (retired) cue.clear();
     assert.deepEqual(moves, []);
+    render();
+    assert.deepEqual(moves, expected ? ['nearest'] : []);
+  }
+});
+
+test('a visible Guardian cue also reveals a clipped short reply without moving a long or visible reply', () => {
+  for (const [top, height, frameHeight, expected] of [
+    [-60, 115, 130, true], [20, 35, 130, false], [-130, 185, 200, false], [-60, 115, 90, false]
+  ]) {
+    let render;
+    const row = element(), cue = create({ family: true }), moves = [];
+    const win = { requestAnimationFrame(fn) { render = fn; }, visualViewport: { offsetTop: 10, height: 160 } };
+    row.getBoundingClientRect = () => ({ top, height });
+    row.scrollIntoView = options => moves.push(options.block);
+    row.ownerDocument.createElement = () => ({
+      ...element(), ownerDocument: { defaultView: win }, isConnected: true,
+      getBoundingClientRect: () => ({ top: 30, bottom: 50 }),
+      closest: () => ({ getBoundingClientRect: () => ({ top: 60 - frameHeight, bottom: 60, height: frameHeight }) })
+    });
+    cue.receive('turn', result, 'fr');
+    cue.attach(row, 'turn');
     render();
     assert.deepEqual(moves, expected ? ['nearest'] : []);
   }

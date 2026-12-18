@@ -140,6 +140,10 @@
 @media (max-width: 760px), (orientation: landscape) and (max-height: 500px) and (max-width: 860px) {
   .conversation-cockpit-family .conversation-live { position: static; z-index: auto; max-height: none; overflow: visible; }
   .conversation-cockpit-family .conversation-actions { grid-column: 1 / -1; justify-content: flex-end; }
+  /* Leave enough room for a short answer, its copy button and a two-line status. */
+  .conversation-cockpit-family .conversation-transcript:has(.reply-attribution[data-role=guardian]) {
+    max-height: max(28vh, min(19rem, 80dvh));
+  }
   .conversation-cockpit-family .avatar-return-full { position: static; z-index: auto; font-size: 12px; }
 }
 @media (max-width: 760px) {
