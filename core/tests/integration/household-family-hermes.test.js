@@ -1,0 +1,133 @@
+'use strict';
+
+const { randomUUID } = require('node:crypto');
+const request = require('supertest');
+
+const origin = 'http://127.0.0.1:8648';
+const base = '/api/voice-personas/family';
+const providerKey = 'synthetic-family-provider-token-32-bytes';
+const nativeKey = 'synthetic-family-hermes-token-32-bytes';
+Object.assign(process.env, {
+  HOUSEHOLD_FAMILY_HERMES_URL: origin, HOUSEHOLD_FAMILY_HERMES_TOKEN: nativeKey,
+  HOUSEHOLD_FAMILY_HERMES_PROVIDER_TOKEN: providerKey,
+  HOUSEHOLD_CONVERSATION_RELAY_ENABLED: 'true', HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY: 'true',
+  HOUSEHOLD_FAMILY_CONVERSATION_BACKEND: 'hermes', HOUSEHOLD_VOICE_TASK: 'voice_persona_chat',
+  HOUSEHOLD_SPOKEN_HOST: 'agentx-primary', HOUSEHOLD_THINKER_HOST: 'primary', HOUSEHOLD_SPOKEN_RELAY_HOST: 'guardian'
+});
+
+jest.mock('../../src/extensions/trustedRuntimeServices', () => {
+  const actual = jest.requireActual('../../src/extensions/trustedRuntimeServices');
+  const { localInference } = require('../fixtures/local-model-offer.cjs');
+  const { call } = require('../../surfaces/household/test/fixtures/kitchen-timer-model.cjs');
+  const { createConversationContinuity } = require('../../src/services/routing/conversationContinuity');
+  const hosts = { primary: 'http://127.0.0.1:11434', guardian: 'http://127.0.0.2:11434' };
+  const primary = { model: 'synthetic-primary', hostUrl: hosts.primary, hostKey: 'primary', pinAligned: true, contextSize: 32768 };
+  const executeForTest = jest.fn(async (body, options) => {
+    const last = body.messages.at(-1);
+    let result;
+    if (body.model === 'synthetic-guardian') result = { response: 'Qui a des aiguilles et ne pique pas ?' };
+    else if (last.role === 'tool') result = { response: JSON.parse(last.content).text || 'Voici la vue demandée.' };
+    else if (last.content.endsWith('Propose une devinette.')) throw Object.assign(new Error('busy'), {
+      code: 'RUNTIME_INFERENCE_ADMISSION_DENIED',
+      failure: { safeToRetry: true, cause: 'workload_reserved', holder: { type: 'workload', kind: 'benchmark' } }
+    });
+    else if (last.content.endsWith('Mets deux minutes sur la minuterie.')) result = call('start', 120);
+    else result = { message: { tool_calls: [{ function: { name: 'family_open_view', arguments: { view: 'ecosystem' } } }] } };
+    // The tool continuation goes through the task route directly.
+    return { ok: true, body: result, metadata: { model: body.model || primary.model, conversationContinuity: options.conversationContinuity,
+      hostKey: body.model === 'synthetic-guardian' ? 'guardian' : primary.hostKey } };
+  });
+  const { execute } = localInference(executeForTest);
+  const conversation = createConversationContinuity({
+    execute, readSnapshot: async () => ({ hosts, tasks: { voice_persona_chat: primary } }),
+    readPolicy: () => JSON.stringify({ hosts: ['guardian'] }), readWork: async () => null, readActivity: async () => null,
+    deps: {
+      hostPreferenceService: { getByHost: async () => ({ pinnedModels: [{ model: 'synthetic-guardian', contextSize: 32768 }] }) },
+      modelsMatch: (a, b) => a === b, assertHostAvailableForConsumer: async () => null,
+      fetch: async () => Response.json({ models: [{ name: 'synthetic-guardian', context_length: 32768 }] })
+    }
+  });
+  return { ...actual, executeForTest, createTrustedRuntimeServices: (...args) =>
+    ({ ...actual.createTrustedRuntimeServices(...args), inference: { execute, conversation } }) };
+});
+
+// The fake native runtime must obtain its answer through the real Family provider.
+const originalFetch = global.fetch;
+const runs = new Map();
+const complete = payload => request(app).post(base + '/inference/v1/chat/completions')
+  .set('Authorization', 'Bearer ' + providerKey).send(payload);
+global.fetch = async (url, options = {}) => {
+  const { origin: target, pathname } = new URL(url);
+  if (target !== origin || options.headers?.Authorization !== 'Bearer ' + nativeKey) throw new Error('Unexpected native request');
+  if (pathname === '/v1/runs' && options.method === 'POST') {
+    const body = JSON.parse(options.body);
+    const payload = { model: 'agentx-primary', stream: false, messages: [
+      { role: 'system', content: '<family-persona>Famille locale</family-persona>\n' + body.instructions },
+      { role: 'user', content: body.input[0].content }
+    ] };
+    const response = await complete(payload);
+    const runId = 'run_' + randomUUID();
+    runs.set(runId, { payload, status: response.status, output: response.body.choices?.[0]?.message?.content });
+    return Response.json({ run_id: runId });
+  }
+  const [, runId, events] = /^\/v1\/runs\/(run_[\w-]+)(\/events)?$/.exec(pathname) || [];
+  if (options.method !== 'GET' || !runs.has(runId)) throw new Error('Unknown native request');
+  const { output } = runs.get(runId);
+  if (events) return new Response(['message.delta', 'run.completed'].map(event =>
+    'data: ' + JSON.stringify({ event, run_id: runId, ...(event === 'message.delta' && { delta: output }) }) + '\n\n').join(''));
+  return Response.json({ run_id: runId, status: 'completed', completed: true, partial: false,
+    output, runtime: { provider: 'custom', model: 'agentx-primary' } });
+};
+afterAll(() => { global.fetch = originalFetch; });
+
+const { app } = require('../../src/app');
+const { executeForTest } = require('../../src/extensions/trustedRuntimeServices');
+
+test('Family voice through Hermes preserves the timer across a guardian handoff and returns to primary for a view', async () => {
+  const { session } = (await request(app).post(base + '/sessions')
+    .send({ packId: 'kidx_nestor', modeId: 'family', scopeId: 'family' }).expect(201)).body.data;
+  expect(session).toMatchObject({ backend: 'hermes', agentId: 'family' });
+  const path = base + '/sessions/' + session.sessionId;
+  const turn = async text => {
+    const response = await request(app).post(path + '/turns/text')
+      .send({ text, turnId: randomUUID(), channel: 'voice', language: 'fr', stream: false });
+    expect([...runs.values()].at(-1)).toMatchObject({ status: 200, output: expect.any(String) });
+    expect(response.status).toBe(200);
+    expect(response.body.data.routing.backend).toBe('hermes');
+    return response.body.data;
+  };
+  const timer = await turn('Mets deux minutes sur la minuterie.');
+  expect(timer.tools.receipts).toMatchObject([{ tool: 'family_kitchen_timer', status: 'completed', outcome: 'started' }]);
+  await complete([...runs.values()][0].payload).expect(409);
+  const readTimer = async () => (await request(app).get('/api/family/kitchen-timer').expect(200)).body.data;
+  const running = await readTimer();
+  expect(running).toMatchObject({ state: 'running', durationSeconds: 120, alertPriority: { surface: 'family' } });
+
+  const guardian = await turn('Propose une devinette.');
+  expect(guardian.model.hostKey).toBe('guardian');
+  expect(guardian.tools).toMatchObject({ runtime: 'hermes', profile: 'family', runId: [...runs.keys()].at(-1),
+    conversationRelay: { authority: 'core.conversation-continuity', role: 'relay', hostKey: 'guardian', completed: true,
+      primaryRefusal: { code: 'RUNTIME_INFERENCE_ADMISSION_DENIED', cause: 'workload_reserved' } } });
+  const [backup] = executeForTest.mock.calls.at(-1);
+  expect(backup.model).toBe('synthetic-guardian');
+  expect((backup.tools || []).map(tool => tool.function.name)).not.toContain('family_kitchen_timer');
+
+  const view = await turn('Je veux voir l’écosystème.');
+  expect(view.model.hostKey).toBe('primary');
+  expect(executeForTest.mock.calls.at(-2)).toMatchObject([{ model: 'synthetic-primary' },
+    { requireIdleHost: true, conversationContinuity: { state: 'primary' } }]);
+  expect(view.tools).not.toHaveProperty('conversationRelay');
+  expect(view.tools.receipts).toMatchObject([{ tool: 'family_open_view', view: 'ecosystem', status: 'completed', browserApplied: false }]);
+  expect(view.display).toMatchObject([{ kind: 'page', body: 'ecosystem' }]);
+  expect(await readTimer()).toMatchObject({ id: running.id, endsAt: running.endsAt });
+  expect(runs.size).toBe(3);
+  expect(executeForTest).toHaveBeenCalledTimes(6);
+  const history = (await request(app).get(path + '/history').expect(200)).body.data;
+  expect(history.turns).toHaveLength(3);
+  expect(history.turns.flatMap(turn => turn.toolEvidence.receipts).map(row => row.tool).sort())
+    .toEqual(['family_kitchen_timer', 'family_open_view']);
+  expect(history.turns.find(turn => turn.traceId === guardian.traceId).toolEvidence.conversationRelay)
+    .toEqual(guardian.tools.conversationRelay);
+  const exposed = JSON.stringify([timer, guardian, view, history]);
+  for (const key of [providerKey, nativeKey, 'AgentX-Turn ']) expect(exposed).not.toContain(key);
+});
