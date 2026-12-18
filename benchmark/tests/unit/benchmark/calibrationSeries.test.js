@@ -15,6 +15,8 @@ jest.mock('../../../src/services/benchmark/judgeExecutionContract', () => ({ fre
 jest.mock('../../../src/services/benchmark/judgeReadiness', () => ({ resolveReadyJudgeTarget: jest.fn() }));
 jest.mock('../../../src/services/benchmark/scoreCalibrationCases', () => ({ scoreCalibrationCases: jest.fn() }));
 
+jest.mock('../../../src/clients/coreHeavyQueue', () => ({ getHeavyWork: jest.fn() }));
+const { getHeavyWork } = require('../../../src/clients/coreHeavyQueue');
 const { beginManagedWorkload } = require('../../../src/services/benchmark/workloadAdmissionLifecycle');
 const { freezeJudgeConfig } = require('../../../src/services/benchmark/judgeExecutionContract');
 const { resolveReadyJudgeTarget } = require('../../../src/services/benchmark/judgeReadiness');
@@ -218,3 +220,44 @@ test('a lost final acknowledgement recovers the same record without a second run
     expect(await JudgeQualification.countDocuments()).toBe(1);
     expect(scoreCalibrationCases).toHaveBeenCalledTimes(Math.ceil(refs.length / 4));
 }, 15000);
+
+
+test('only a new dispatch after both termination proofs can repeat an unscored identity failure', async () => {
+    const id = key();
+    await startSeries(request(id, 0, 1));
+    await settle(id);
+    scoreCalibrationCases.mockRejectedValueOnce(Object.assign(new Error('no identity'), {
+        code: 'JUDGE_EXECUTION_CONTRACT_MISMATCH'
+    }));
+    const failed = request(id, 1, 2);
+    await startSeries(failed);
+    expect(await settle(id)).toMatchObject({ state: 'failed', offset: 1 });
+    expect(await startSeries(failed)).toMatchObject({ state: 'failed', offset: 1 });
+    const retry = request(id, 1, 2);
+    const closed = { id: failed.queueRequestId, key: failed.requestId, dispatchId: failed.dispatchId, state: 'failed',
+        releaseReceipt: { state: 'failed', operationId: failed.dispatchId, authority: 'operator-attestation',
+            confirmation: 'EXECUTOR_TERMINATED_AND_RUNTIME_RELEASED', receiptSha256: '2'.repeat(64) } };
+    for (const change of [{ releaseReceipt: null }, { state: 'uncertain' }, { dispatchId: randomUUID() }]) {
+        getHeavyWork.mockResolvedValueOnce({ ...closed, ...change });
+        await expect(startSeries(retry)).rejects.toMatchObject({ code: 'CALIBRATION_RELEASE_UNKNOWN' });
+    }
+    expect(scoreCalibrationCases).toHaveBeenCalledTimes(2);
+    getHeavyWork.mockResolvedValueOnce(closed);
+    await startSeries(retry);
+    const done = await settle(id);
+    expect(done).toMatchObject({ state: 'ready', offset: 3 });
+    expect(done.steps.map(s => s.state)).toEqual(['completed', 'failed', 'completed']);
+    expect(scoreCalibrationCases.mock.calls[2][0]).toEqual(refs.slice(1, 3));
+    expect(await JudgeQualification.countDocuments()).toBe(0);
+});
+
+test('a failed slice for any other cause stays closed', async () => {
+    const id = key();
+    await startSeries(request(id, 0, 1));
+    await settle(id);
+    scoreCalibrationCases.mockRejectedValueOnce(new Error('other'));
+    await startSeries(request(id, 1, 1));
+    await settle(id);
+    await expect(startSeries(request(id, 1, 1))).rejects.toMatchObject({ code: 'CALIBRATION_SERIES_CONFLICT' });
+    expect(getHeavyWork).not.toHaveBeenCalled();
+});

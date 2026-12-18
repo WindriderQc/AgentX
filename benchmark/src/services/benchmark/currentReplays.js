@@ -50,10 +50,11 @@ function gradeFields(row, cohort, score) {
 // Validate each job independently even if several jobs cite the same
 // original qualification. A successful renewal retains its provenance.
 async function qualifiedReplayJobs(jobs) {
+    const { verifiedRestoration } = require('./gradeReplayRequest');
     const records = await qualifiedReplayRecords(jobs);
     return jobs.filter(job => {
         const record = records.get(job.qualificationId);
-        return record && job.scorerVersion === SCORER_VERSION
+        return record && verifiedRestoration(job) && job.scorerVersion === SCORER_VERSION
             && record.judge_model === job.judgeModel && record.judge_host === job.judgeHost
             && record.qualification_contract_fingerprint === job.qualificationFingerprint
             && qualificationContractFingerprint(job.qualificationContract) === job.qualificationFingerprint

@@ -18,10 +18,10 @@ async function blindStatus(qualificationId, qualificationFingerprint, recordedId
         state: 'completed', runtimeReleased: true, ...(recordedId ? { _id: recordedId } : {})
     }).sort({ finishedAt: -1, _id: -1 }).lean();
     if (!job) return unknown;
-    const { intentHash } = require('./gradeReplayRequest');
+    const { intentHash, verifiedRestoration } = require('./gradeReplayRequest');
     const evidence = { ...unknown, requestId: job._id, finishedAt: job.finishedAt };
     const contract = job.qualificationContract;
-    if (job.sources?.length !== 0 || job.intentHash !== intentHash(job) || !job.release?.released
+    if (!verifiedRestoration(job) || job.sources?.length !== 0 || job.intentHash !== intentHash(job) || !job.release?.released
         || qualificationContractFingerprint(contract) !== qualificationFingerprint
         || job.controls?.suiteFingerprint !== suiteFingerprint) return { ...evidence, status: 'stale' };
     const { math } = await assessJudgeCategories({

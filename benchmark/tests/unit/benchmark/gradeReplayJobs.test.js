@@ -17,6 +17,9 @@ const Prompt = require('../../../models/BenchmarkPrompt');
 const Batch = require('../../../models/BenchmarkBatch');
 const { getHeavyWork } = require('../../../src/clients/coreHeavyQueue');
 const { beginManagedWorkload } = require('../../../src/services/benchmark/workloadAdmissionLifecycle');
+const { resolveBatchAdmissionScope } = require('../../../src/services/benchmark/batchAdmissionScope');
+const { replayJudgeProfile } = require('../../../src/services/benchmark/replayJudgeProfile');
+const { claimReplayJudge } = require('../../../src/services/benchmark/replayJudgeClaim');
 const { replayGrade } = require('../../../src/services/benchmark/gradeReplay');
 const { listQualifications, qualifiedReplayRecords } = require('../../../src/services/benchmark/judgeQualification');
 const { SCORER_VERSION } = require('../../../src/services/scoring/scorerVersion');
@@ -36,9 +39,9 @@ jest.mock('../../../src/services/benchmark/judgeQualificationContract', () => ({
 }));
 jest.mock('../../../src/services/benchmark/judgeReadiness', () => ({ resolveReadyJudgeTarget: async () => ({ ready: true }) }));
 jest.mock('../../../src/services/benchmark/judgeExecutionContract', () => ({ freezeJudgeConfig: async c => ({ ...c }) }));
-jest.mock('../../../src/services/benchmark/batchAdmissionScope', () => ({
-    resolveBatchAdmissionScope: async () => ({ hosts: ['host'], sharedHosts: ['host'], kind: 'benchmark' })
-}));
+jest.mock('../../../src/services/benchmark/batchAdmissionScope', () => ({ resolveBatchAdmissionScope: jest.fn() }));
+jest.mock('../../../src/services/benchmark/replayJudgeProfile', () => ({ replayJudgeProfile: jest.fn() }));
+jest.mock('../../../src/services/benchmark/replayJudgeClaim', () => ({ claimReplayJudge: jest.fn() }));
 
 const contract = { key: 'c'.repeat(64) };
 const item = { resultId: '1'.repeat(24), promptId: '2'.repeat(24), batchId: '3'.repeat(24),
@@ -63,6 +66,7 @@ beforeEach(() => {
         complete: jest.fn(async () => ({ released: true })), retainForRecovery: jest.fn() };
     getHeavyWork.mockResolvedValue(queue);
     listQualifications.mockResolvedValue(registry);
+    resolveBatchAdmissionScope.mockResolvedValue({ hosts: ['host'], sharedHosts: ['host'], kind: 'benchmark' });
     beginManagedWorkload.mockResolvedValue(lifecycle);
     replayGrade.mockResolvedValue({ quality_score: 9, scoring_method: 'reference', judge_prompt: 'private' });
     for (const [model, value] of [[Result, original], [Prompt, { _id: item.promptId }], [Batch, { _id: item.batchId }]]) {
@@ -181,7 +185,162 @@ test('a refused non-shared grant never starts inference', async () => {
     lifecycle.sharedHosts = [];
     await execute(request);
     expect(record).toMatchObject({ state: 'refused', runtimeReleased: true });
+    expect(claimReplayJudge).not.toHaveBeenCalled();
     expect(replayGrade).not.toHaveBeenCalled();
+});
+
+describe('temporary replay judge', () => {
+    const temporaryJudge = { seriesId: 'calibration-' + 'e'.repeat(32), profileFingerprint: '7'.repeat(64) };
+    const job = { ...request, temporaryJudge };
+    const profile = { ...temporaryJudge, state: 'completed', qualificationId: request.qualificationId,
+        contractFingerprint: contract.key, host: 'host', model: 'grader', contextSize: 4096, slotFree: true };
+    const scope = { kind: 'benchmark', hosts: ['host'], sharedHosts: [] };
+    const restoration = { restored: true, snapshotIdentity: '8'.repeat(64) };
+    const qualified = { ...qual, judge_config: { ...qual.judge_config, num_ctx: profile.contextSize } };
+    let claim;
+
+    beforeEach(() => {
+        lifecycle.sharedHosts = [];
+        claim = { assertActive: jest.fn(), release: jest.fn(async () => restoration), drain: jest.fn() };
+        getHeavyWork.mockResolvedValue({ ...queue, title: 'Replay ' + intentHash(job) });
+        listQualifications.mockResolvedValue({ ...registry, records: [qualified] });
+        resolveBatchAdmissionScope.mockResolvedValue(scope);
+        replayJudgeProfile.mockResolvedValue(profile);
+        claimReplayJudge.mockResolvedValue(claim);
+    });
+
+    test('only a closed series and profile selection can authorize this distinct queue intent', async () => {
+        expect(() => validateRequest(job)).not.toThrow();
+        expect(intentHash(job)).not.toBe(intentHash(request));
+        for (const change of [{ seriesId: 'other-' + 'e'.repeat(32) }, { profileFingerprint: '9'.repeat(64) }]) {
+            const changed = { ...job, temporaryJudge: { ...temporaryJudge, ...change } };
+            expect(intentHash(changed)).not.toBe(intentHash(job));
+            await expect(startReplay(changed)).rejects.toMatchObject({ code: 'REPLAY_DISPATCH_MISMATCH' });
+        }
+        for (const selection of [null, true, [], {}, { seriesId: temporaryJudge.seriesId },
+            { ...temporaryJudge, seriesId: 'invalid' }, { ...temporaryJudge, profileFingerprint: '123' },
+            { ...temporaryJudge, host: 'override' }, { ...temporaryJudge, slotFree: true }]) {
+            expect(() => validateRequest({ ...request, temporaryJudge: selection })).toThrow('REPLAY_INVALID_REQUEST');
+        }
+        expect(beginManagedWorkload).not.toHaveBeenCalled();
+    });
+
+    test('a default request cannot use an exclusive scope even when a profile exists', async () => {
+        getHeavyWork.mockResolvedValue(queue);
+        await execute(request);
+        expect(record).toMatchObject({ state: 'refused', errorCode: 'REPLAY_SHARED_HOST_REQUIRED' });
+        expect(replayJudgeProfile).not.toHaveBeenCalled();
+        expect(beginManagedWorkload).not.toHaveBeenCalled();
+        expect(claimReplayJudge).not.toHaveBeenCalled();
+    });
+
+    test('a completed series cannot substitute for a qualified verdict', async () => {
+        listQualifications.mockResolvedValue({ ...registry, records: [{ ...qualified, qualified: false }] });
+        await execute(job);
+        expect(record).toMatchObject({ state: 'refused', runtimeReleased: true, errorCode: 'REPLAY_NOT_QUALIFIED' });
+        expect(beginManagedWorkload).not.toHaveBeenCalled();
+        expect(claimReplayJudge).not.toHaveBeenCalled();
+        expect(replayGrade).not.toHaveBeenCalled();
+    });
+
+    test.each([
+        { state: 'running' }, { slotFree: false }, { qualificationId: '2'.repeat(24) },
+        { seriesId: 'other-' + 'e'.repeat(32) }, { profileFingerprint: '0'.repeat(64) },
+        { contractFingerprint: '1'.repeat(64) }, { host: 'another' }, { model: 'other' }, { contextSize: 8192 }
+    ])('rejects stale profile evidence before admission (%j)', async change => {
+        replayJudgeProfile.mockResolvedValue({ ...profile, ...change });
+        await execute(job);
+        expect(record).toMatchObject({ state: 'refused', runtimeReleased: true, errorCode: 'REPLAY_JUDGE_PROFILE_CHANGED' });
+        expect(beginManagedWorkload).not.toHaveBeenCalled();
+        expect(claimReplayJudge).not.toHaveBeenCalled();
+    });
+
+    test.each([{ hosts: ['other'] }, { hosts: ['host', 'extra'] }, { sharedHosts: ['host'] }, { kind: 'judge' }])(
+        'requires an exclusive single-host Benchmark scope (%j)', async change => {
+            resolveBatchAdmissionScope.mockResolvedValue({ ...scope, ...change });
+            await execute(job);
+            expect(record).toMatchObject({ state: 'refused', errorCode: 'REPLAY_EXCLUSIVE_HOST_REQUIRED' });
+            expect(beginManagedWorkload).not.toHaveBeenCalled();
+            expect(claimReplayJudge).not.toHaveBeenCalled();
+        });
+
+    test('a shared Core grant after an exclusive request is returned without taking a claim', async () => {
+        lifecycle.sharedHosts = ['host'];
+        await execute(job);
+        expect(record).toMatchObject({ state: 'refused', runtimeReleased: true, errorCode: 'REPLAY_EXCLUSIVE_HOST_REQUIRED' });
+        expect(lifecycle.complete).toHaveBeenCalledTimes(1);
+        expect(claimReplayJudge).not.toHaveBeenCalled();
+        expect(replayGrade).not.toHaveBeenCalled();
+    });
+
+    test('holds the parent admission through restoration and publishes just once after both receipts', async () => {
+        expect(await startReplay(job)).toMatchObject({ state: 'running' });
+        await new Promise(setImmediate);
+        expect(replayJudgeProfile).toHaveBeenCalledWith(temporaryJudge.seriesId);
+        expect(beginManagedWorkload).toHaveBeenCalledWith('grade-replay:' + job.requestId, expect.objectContaining(scope));
+        expect(claimReplayJudge).toHaveBeenCalledWith(lifecycle, profile);
+        const steps = [replayJudgeProfile, beginManagedWorkload, claimReplayJudge, replayGrade,
+            claim.release, lifecycle.complete, Replay.updateOne].map(fn => fn.mock.invocationCallOrder[0]);
+        expect(steps).toEqual([...steps].sort((a, b) => a - b));
+        const result = await readReplay(job.requestId);
+        expect(result).toMatchObject({ state: 'completed', runtimeReleased: true, restoration, grades: [{ quality_score: 9 }] });
+        expect(record.temporaryJudge).toEqual(temporaryJudge);
+        await new Replay(record).validate();
+        expect(await startReplay(job)).toEqual(result);
+        await expect(startReplay(request)).rejects.toMatchObject({ code: 'REPLAY_ID_CONFLICT' });
+        expect(claimReplayJudge).toHaveBeenCalledTimes(1);
+        expect(claim.release).toHaveBeenCalledTimes(1);
+        expect(Result.updateOne).not.toHaveBeenCalled();
+    });
+
+    test('a clean claim refusal returns the admission without starting inference', async () => {
+        claimReplayJudge.mockRejectedValueOnce(Object.assign(new Error('busy'), { code: 'REPLAY_JUDGE_CLAIM_REFUSED' }));
+        await execute(job);
+        expect(record).toMatchObject({ state: 'refused', runtimeReleased: true, errorCode: 'REPLAY_JUDGE_CLAIM_REFUSED' });
+        expect(lifecycle.complete).toHaveBeenCalledTimes(1);
+        expect(replayGrade).not.toHaveBeenCalled();
+        expect(claim.release).not.toHaveBeenCalled();
+    });
+
+    test('requires both receipts and the original profile binding on subsequent leaderboard reads', async () => {
+        const { qualifiedReplayJobs } = require('../../../src/services/benchmark/currentReplays');
+        qualifiedReplayRecords.mockResolvedValue(new Map([[qual.id, { ...qualified, judge_host: 'host' }]]));
+        const valid = { ...job, intentHash: intentHash(job), state: 'completed', runtimeReleased: true,
+            judgeHost: 'host', judgeModel: 'grader', qualificationContract: contract, release: { released: true }, restoration };
+        const invalid = [{ runtimeReleased: false }, { release: { released: false } }, { restoration: null },
+            { restoration: { ...restoration, restored: false } }, { restoration: { restored: true, snapshotIdentity: 'short' } },
+            { temporaryJudge: { ...temporaryJudge, profileFingerprint: '9'.repeat(64) } }];
+        expect(await qualifiedReplayJobs([valid, ...invalid.map(change => ({ ...valid, ...change }))])).toEqual([valid]);
+    });
+
+    test('runs blind controls through the same claim and restoration path, without grading sources', async () => {
+        const controls = { ...job, purpose: CONTROL_PURPOSE, sources: [] };
+        getHeavyWork.mockResolvedValue({ ...queue, title: 'Replay ' + intentHash(controls) });
+        await startReplay(controls);
+        await new Promise(setImmediate);
+        expect(await readReplay(job.requestId)).toMatchObject({ state: 'completed', runtimeReleased: true, restoration,
+            grades: [], blindQualification: { passed: true } });
+        expect(claimReplayJudge.mock.invocationCallOrder[0]).toBeLessThan(runBlindControls.mock.invocationCallOrder[0]);
+        expect(runBlindControls.mock.invocationCallOrder[0]).toBeLessThan(claim.release.mock.invocationCallOrder[0]);
+        expect(replayGrade).not.toHaveBeenCalled();
+    });
+
+    test.each(['claim', 'inference', 'restoration', 'admission'])('publishes nothing after uncertain %s', async stage => {
+        const error = Object.assign(new Error('lost'), { retainAdmission: true });
+        if (stage === 'claim') claimReplayJudge.mockRejectedValueOnce(error);
+        if (stage === 'inference') replayGrade.mockRejectedValueOnce(error);
+        if (stage === 'restoration') claim.release.mockRejectedValueOnce(error);
+        if (stage === 'admission') lifecycle.complete.mockRejectedValueOnce(error);
+        await startReplay(job);
+        await new Promise(setImmediate);
+        expect(await readReplay(job.requestId)).toMatchObject({ state: 'uncertain', runtimeReleased: false, grades: [] });
+        expect(record.grades).toEqual([]);
+        expect(lifecycle.retainForRecovery).toHaveBeenCalledTimes(1);
+        expect(lifecycle.complete).toHaveBeenCalledTimes(stage === 'admission' ? 1 : 0);
+        expect(claim.release).toHaveBeenCalledTimes(['restoration', 'admission'].includes(stage) ? 1 : 0);
+        if (stage === 'inference') expect(claim.drain).toHaveBeenCalledTimes(1);
+        if (stage === 'claim') expect(replayGrade).not.toHaveBeenCalled();
+    });
 });
 
 test('ambiguous release hands authority back for recovery and exposes no grade', async () => {

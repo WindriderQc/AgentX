@@ -158,10 +158,10 @@ function sourceFingerprint({ source, row, base }) {
 }
 
 function acceptedReasoningGrade(job, source, grade, row, base) {
-    const { intentHash } = require('./gradeReplayRequest');
+    const { intentHash, verifiedRestoration } = require('./gradeReplayRequest');
     const score = grade?.score;
     const length = row && require('./blindReasoning').blindInput(row.response, row).text.length;
-    return !!(job?.purpose === REASONING_PURPOSE && job.runtimeReleased === true
+    return !!(job?.purpose === REASONING_PURPOSE && job.runtimeReleased === true && verifiedRestoration(job)
         && ['completed', 'partial'].includes(job.state) && job.scorerVersion === SCORER_VERSION
         && source && row && base && grade && !grade.rejected && job.intentHash === intentHash(job)
         && job.sources?.some(item => isDeepStrictEqual(source, item))
