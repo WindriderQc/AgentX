@@ -181,3 +181,40 @@ test('a subscription pin removes the free route and only accepts Responses for b
   assert.deepEqual(calls.map(c => c.body.model), ['example', 'second']);
   assert.ok(calls.every(c => c.url === 'https://chatgpt.com/backend-api/codex/responses'));
 });
+
+const primary = { ...subscription, model: 'first', contextWindow: 16384 };
+
+test('a subscription pair validates each role and keeps the native profile intact', () => {
+  const config = fixture();
+  const pair = { ...subscription, primary };
+  const routes = pin => select(config, 'specialist', undefined, pin);
+  const native = routes().main;
+  assert.deepEqual(routes(pair), {
+    main: { ...native, id: 'first', context: 16384 },
+    backup: { ...native, id: 'second', context: 8192 }
+  });
+  assert.deepEqual(routes({ ...pair, model: native.id }).backup, native);
+  assert.deepEqual(routes(subscription).main, native);
+  assert.deepEqual(config, fixture());
+  for (const invalid of [null, {}, subscription, { ...primary, model: 'org/third' },
+    { ...primary, billing: 'metered' }, { ...primary, contextWindow: 1.5 }, { ...primary, provider: 'openrouter' },
+    { ...primary, api: 'completions' }, { ...primary, agentId: 'other' }]) {
+    assert.throws(() => routes({ ...pair, primary: invalid }), /Unverified/);
+  }
+  assert.throws(() => routes({ ...pair, billing: 'metered' }), /Unverified/);
+  assert.throws(() => select(config, 'specialist', 'org/test:free', pair), /Unverified/);
+  config.models.providers.openai.models[0].baseUrl = 'https://other.invalid';
+  assert.throws(() => routes(pair), /Unverified/);
+});
+
+test('the relay admits only the selected pair and rechecks the budget on fallback', async t => {
+  const { post, calls } = await harness(t, [admitted, admitted, admitted, {}, admitted, admitted],
+    { ...subscription, primary });
+  assert.equal((await post({ model: 'example' })).status, 403);
+  assert.equal((await post({ model: 'org/test:free' }, '/chat/completions')).status, 403);
+  assert.equal((await post({ model: 'first' })).status, 200);
+  assert.equal((await post({ model: 'second' })).status, 403);
+  assert.equal((await post({ model: 'second' })).status, 200);
+  assert.deepEqual(calls.map(c => c.body.model), ['first', 'second']);
+  assert.ok(calls.every(c => c.url === 'https://chatgpt.com/backend-api/codex/responses'));
+});

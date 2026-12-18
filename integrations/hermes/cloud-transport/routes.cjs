@@ -22,6 +22,16 @@ function pickFree(config, available) {
   return chosen.id;
 }
 
+// The catalogue snapshot supplies only the model and its context. The SDK
+// profile still owns the identity, provider and endpoint for both routes.
+function includedRoute(pin, agentId, native) {
+  requireValue(pin?.agentId === agentId && pin.provider === native.provider
+    && pin.billing === 'included' && pin.api === 'openai-chatgpt-responses'
+    && typeof pin.model === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,149}$/.test(pin.model)
+    && Number.isSafeInteger(pin.contextWindow) && pin.contextWindow > 0);
+  return { ...native, id: pin.model, context: pin.contextWindow };
+}
+
 function select(config, agentId, freePin, subscription) {
   requireValue(/^[a-zA-Z0-9_-]+$/.test(agentId) && Object.hasOwn(config.agents.entries, agentId));
   const { primary, fallbacks = [] } = config.agents.entries[agentId].model;
@@ -36,17 +46,14 @@ function select(config, agentId, freePin, subscription) {
       && Number.isSafeInteger(model.contextWindow) && model.contextWindow > 0);
     return { provider, id, context: model.contextWindow, endpoint };
   }
-  const main = resolve(primary, 'openai', 'openai-chatgpt-responses', CODEX);
+  const native = resolve(primary, 'openai', 'openai-chatgpt-responses', CODEX);
   if (subscription !== undefined) {
-    // A separate operator-approved snapshot of an included model. Keep
-    // credentials, account, provider and endpoint identical to the primary.
-    requireValue(freePin === undefined && subscription?.agentId === agentId
-      && subscription.provider === main.provider && subscription.billing === 'included'
-      && subscription.api === 'openai-chatgpt-responses'
-      && typeof subscription.model === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,149}$/.test(subscription.model)
-      && subscription.model !== main.id && Number.isSafeInteger(subscription.contextWindow)
-      && subscription.contextWindow > 0);
-    return { main, backup: { ...main, id: subscription.model, context: subscription.contextWindow } };
+    requireValue(freePin === undefined);
+    const backup = includedRoute(subscription, agentId, native);
+    const main = Object.hasOwn(subscription, 'primary')
+      ? includedRoute(subscription.primary, agentId, native) : native;
+    requireValue(backup.id !== main.id);
+    return { main, backup };
   }
   const backups = fallbacks.filter(ref => ref.startsWith('openrouter/') && ref.endsWith(':free'));
   requireValue(backups.length <= 1);
@@ -55,7 +62,7 @@ function select(config, agentId, freePin, subscription) {
     backups[0] = 'openrouter/' + freePin;
   }
   const backup = backups.length ? resolve(backups[0], 'openrouter', 'openai-completions', ROUTER) : null;
-  return { main, backup };
+  return { main: native, backup };
 }
 
 async function nativeHeaders(config, agentId, route, load) {

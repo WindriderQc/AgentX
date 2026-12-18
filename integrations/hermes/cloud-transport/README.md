@@ -25,9 +25,11 @@ against the installed Hermes version before upgrading.
 2. Set a separate random local `RELAY_KEY` of at least 32 URL-safe characters
    in both services. Only the profile needs its `API_SERVER_KEY`. Keep them
    in private files. Use `node server.cjs SDK_ROOT CONFIG AGENT --describe`
-   to verify the effective model IDs. The renderer takes the native subscription
-   selection and context from that profile, independently of local model pins.
-3. Only a configured OpenRouter fallback ending in `:free` is eligible.
+   to verify the effective model IDs. By default the renderer takes the native
+   subscription selection and context from that profile, independently of local
+   model pins.
+3. Choose a [subscription fallback](#a-second-model-on-the-same-subscription)
+   or a configured OpenRouter fallback ending in `:free`.
    A retired route can be replaced explicitly. Run the same command with
    `--pick-free` to intersect the configured provider inventory with the live
    catalogue of tool-capable models with zero input and output prices. Review
@@ -66,3 +68,14 @@ agent, requires `openai-chatgpt-responses` and `included`, and uses the same
 locked OAuth profile and endpoint for both models. No secondary credential
 or OpenRouter route is enabled in this mode. The two models share account
 limits. An account outage can make both unavailable.
+
+The top-level fields select the fallback. To choose a different primary for
+Hermes alone, add an optional `primary` object with all six fields from a
+second verified catalogue entry. Both entries must have distinct model IDs,
+the same agent and provider, and positive integer context windows. Omitting
+`primary` keeps the native selection. An invalid entry blocks both routes.
+With a pair configured, the relay accepts only those two models and still
+uses the native profile for OAuth. No change to the SDK configuration is
+needed. Check `--describe` with the same pin as both services and verify
+the primary and fallback separately. Included usage can count against a
+shared quota.
