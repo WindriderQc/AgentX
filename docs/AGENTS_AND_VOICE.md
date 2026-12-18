@@ -14,7 +14,11 @@ Recent reopens the same native thread. Desktop clients connected to the same
 OpenCode server can identify it by its Nestor title and short conversation suffix.
 A Desktop model change must be reconciled before sending another Nestor turn.
 
-OpenCode accepts text turns. Strict local mode excludes this transport.
+OpenCode receives typed text or a voice transcript. After the answer arrives,
+Core speaks the prose and ordinary list items in order, including on recovery
+after a lost response. Code blocks, commands, patches and explicit screen
+blocks stay on screen. If no prose remains, Core gives a short screen cue.
+Strict local mode excludes this transport.
 Select a compatible engine for attachments. Check the saved conversation
 after a lost reply. Core reserves the browser turn with the native journal.
 Repeating its identity reads the original outcome. Changed input conflicts.
