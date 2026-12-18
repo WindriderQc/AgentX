@@ -248,6 +248,9 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
         .statusResult(body, 'La voie principale Famille ne peut pas être vérifiée.', 'family_primary_required');
       if (request.relayOccupation) return require('../../src/services/routing/conversationContinuityContext')
         .statusResult(body, 'Le relais local n’est pas disponible; la demande native d’origine est conservée.', 'relay_unavailable');
+      // Tool continuations and a provider without an eligible task route
+      // still use the local principal. Never allow a general cloud fallback.
+      if (request.familyProvider) body.model = PRINCIPAL_MODEL_ALIAS;
       const result = await inference.execute(body, options);
       if (localToolOffer) toolset = localToolOffer.granted ? combined : baseTools;
       return result;
