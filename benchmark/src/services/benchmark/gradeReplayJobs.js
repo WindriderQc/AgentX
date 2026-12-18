@@ -13,6 +13,7 @@ const { freezeJudgeConfig } = require('./judgeExecutionContract');
 const { buildJudgeQualificationContract, qualificationContractFingerprint } = require('./judgeQualificationContract');
 const { validateSource, replayGrade } = require('./gradeReplay');
 const { REASONING_PURPOSE, sourceFingerprint } = require('./numericReasoningReplay');
+const { CONTROL_PURPOSE, currentBlindQualification } = require('./blindQualification');
 const { check, validateRequest, intentHash, verifyDispatch, judgeFor } = require('./gradeReplayRequest');
 
 const workload = id => 'grade-replay:' + id;
@@ -32,6 +33,10 @@ function receipt(doc) {
         requestId: _id, queueRequestId, dispatchId, scorerVersion, qualificationId, qualificationFingerprint,
         ...(doc.purpose && { purpose: doc.purpose }),
         state, runtimeReleased, workloadId: workload(_id), errorCode: code || null,
+        ...(doc.controls && { blindQualification: {
+            passed: require('./blindQualificationControls').passesBlindControls(doc.controls, doc.qualificationFingerprint),
+            suiteFingerprint: doc.controls.suiteFingerprint, readings: doc.controls.readings
+        } }),
         sourceIds: sources.map(s => s.resultId),
         grades: ['completed', 'partial'].includes(state) ? grades.map(({ resultId, promptId, responseSha256, score, rejected, rejectionReason }) =>
             ({ resultId, promptId, responseSha256, ...(rejected ? rejection(rejected, rejectionReason) : {
@@ -41,6 +46,7 @@ function receipt(doc) {
 }
 
 async function loadInputs({ sources, scorerVersion, qualificationFingerprint, purpose }) {
+    if (purpose === CONTROL_PURPOSE) return [];
     const read = async (model, key) => {
         const rows = await model.find({ _id: { $in: sources.map(s => s[key]) } }).lean();
         return new Map(rows.map(row => [String(row._id), row]));
@@ -79,12 +85,21 @@ async function finish(request, fields) {
 // turn "running" into an invitation to send the inference a second time.
 async function execute(request) {
     const id = workload(request.requestId);
-    let lifecycle, release, failure, contract, started = false, admitting = false;
+    let lifecycle, release, failure, contract, controls, started = false, admitting = false;
     const grades = [];
     try {
         const inputs = await loadInputs(request);
         const categories = [...new Set(inputs.flatMap(i => [i.row.prompt_category, i.row.scoring_type]).filter(Boolean))];
+        const calibrating = request.purpose === CONTROL_PURPOSE;
+        const needsBlind = request.purpose === REASONING_PURPOSE || inputs.some(i => {
+            const { needsProof, isNumeric } = require('./numericAssessment');
+            return isNumeric(i.row) && needsProof(i.row);
+        });
+        if (calibrating) categories.push('math');
         const config = await judgeFor(request, categories);
+        const proofId = () => currentBlindQualification(request.qualificationId, request.qualificationFingerprint);
+        const blindQualification = needsBlind && await proofId();
+        check(!needsBlind || blindQualification, 'REPLAY_BLIND_QUALIFICATION_REQUIRED', 409);
         await verifyDispatch(request, config.host);
         const readiness = await resolveReadyJudgeTarget({ host: config.host, model: config.model });
         check(readiness.ready, 'REPLAY_JUDGE_UNAVAILABLE', 409);
@@ -97,12 +112,17 @@ async function execute(request) {
         contract = buildJudgeQualificationContract(judgeConfig);
         check(qualificationContractFingerprint(contract) === request.qualificationFingerprint, 'REPLAY_CONTRACT_CHANGED', 409);
         judgeConfig.cancelSignal = lifecycle.signal;
+        if (calibrating) {
+            lifecycle.assertActive();
+            started = true;
+            controls = await require('./blindQualificationControls').runBlindControls(judgeConfig);
+        }
         for (const input of inputs) {
             lifecycle.assertActive();
             started = true;
             let score, rejectionFields;
             try {
-                score = await replayGrade({ ...input, judgeConfig });
+                score = await replayGrade({ ...input, judgeConfig, blindQualification, qualificationId: request.qualificationId });
             } catch (err) {
                 // Only a settled, unusable verdict is local to one answer.
                 // Transport, source and authority failures still stop the batch.
@@ -120,6 +140,7 @@ async function execute(request) {
             && input.row.scorer_version === grades[i].originalScorer
             && (!input.purpose || sourceFingerprint(input) === grades[i].sourceFingerprint)), 'REPLAY_SOURCE_CHANGED', 409);
         await judgeFor(request, categories);
+        if (needsBlind) check(await proofId() === blindQualification, 'REPLAY_BLIND_QUALIFICATION_CHANGED', 409);
         lifecycle.assertActive();
     } catch (err) {
         failure = err;
@@ -150,7 +171,7 @@ async function execute(request) {
         return;
     }
     const state = grades.some(g => g.rejected) ? 'partial' : 'completed';
-    await finish(request, { state, runtimeReleased: true, release, qualificationContract: contract, grades });
+    await finish(request, { state, runtimeReleased: true, release, qualificationContract: contract, grades, ...(controls && { controls }) });
 }
 
 function duplicate(doc, request) {
@@ -176,6 +197,7 @@ async function startReplay(request) {
         runtimeReleased: false, grades: [], reservations: request.sources.map(s => request.purpose === REASONING_PURPOSE
             ? [s.resultId, request.purpose].join('/')
             : [s.resultId, request.scorerVersion, request.qualificationFingerprint].join('/')) };
+    if (request.purpose === CONTROL_PURPOSE) delete doc.reservations;
     try {
         await Replay.create(doc);
     } catch (err) {

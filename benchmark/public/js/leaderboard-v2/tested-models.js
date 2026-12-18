@@ -5,6 +5,7 @@ import { formatDate, numericRevisionText } from './cohort-history.js';
 import { catalogProgressHtml } from './catalog-completion.js';
 import { rankModels, rankingDetail, wireRankingFilters } from './ranking-view.js';
 import { evidenceHtml } from './paired-evidence.js';
+import { categoryStrip, renderShowcase } from './showcase.js';
 import { renderNumericSummary } from '../components/numeric-assessment.js';
 import { buildCsvFromGroups, csvFilename, downloadCsv } from './leaderboard-csv.js';
 import { CATEGORY_KEYS, BENCHMARK_CATEGORY_META } from '../benchmark-categories.js';
@@ -125,7 +126,7 @@ function observation(entry) {
     };
 }
 
-function score(row, mode) {
+function score(row, mode, scope) {
     const measurement = row && (row.scored || row.observed);
     const entry = measurement?.entry;
     const label = `<span class="lb-mode-label">${modeNames[mode]}</span>`;
@@ -143,7 +144,7 @@ function score(row, mode) {
         const labelText = view.covered ? 'Mean grade per question in this selection' : 'No scored questions in this selection';
         return `${label}<div class="lb-measure" title="${labelText}">
             <div class="lb-grade"><strong>${Number.isFinite(view.score) ? view.score.toFixed(2) : '—'}</strong></div>
-            ${evidence}${caution}${view.total ? catalogProgressHtml({ catalogProgress: { ...view, missing: view.total - view.covered } },
+            ${evidence}${caution}${categoryStrip(entry, scope)}${view.total ? catalogProgressHtml({ catalogProgress: { ...view, missing: view.total - view.covered } },
                 { compact: true, focused: true }) : '<small class="lb-count">No questions</small>'}
         </div>`;
     }
@@ -155,7 +156,7 @@ function score(row, mode) {
     return `${label}<div class="lb-measure" title="${esc(dateLabel(entry.latestTimestamp) + ' · ' + status(row))}">
         <div class="lb-grade"><strong>${entry.score.toFixed(2)}</strong>${margin ? `<span>±${margin}</span>` : ''}</div>
         <span class="lb-speed" title="Mean latency and total output tokens per second on scored answers">${time}${speed}</span>
-        ${evidence}${caution}${progress || `<small class="lb-count">${esc(entry.testCount)} results</small>`}
+        ${evidence}${caution}${categoryStrip(entry, scope)}${progress || `<small class="lb-count">${esc(entry.testCount)} results</small>`}
         ${entry.budgetFailures ? `<small class="lb-count lb-budget">${esc(entry.budgetFailures)} × 0 · Output limit</small>` : ''}
     </div>`;
 }
@@ -227,13 +228,13 @@ function modelCell(row, id, open, latest, showAdditional) {
       <span class="lb-mobile-date">${esc(latest)}<small>${row.count} series</small></span></button>`;
 }
 
-function tableRow(row, index, modes, open) {
+function tableRow(row, index, modes, open, scope) {
     const id = 'lb-info-' + index;
     const details = ['off', 'on', 'mixed', 'unknown'].map(k => row.modes[k]).filter(Boolean);
     const otherOnly = modes.length === 2 && !row.modes.off && !row.modes.on;
     const cells = otherOnly
-        ? `<td colspan="2" class="lb-alternate">${details.map(m => `<div class="lb-${m.mode}">${score(m, m.mode)}</div>`).join('')}</td>`
-        : modes.map(mode => `<td class="lb-${mode}">${score(row.modes[mode], mode)}</td>`).join('');
+        ? `<td colspan="2" class="lb-alternate">${details.map(m => `<div class="lb-${m.mode}">${score(m, m.mode, scope)}</div>`).join('')}</td>`
+        : modes.map(mode => `<td class="lb-${mode}">${score(row.modes[mode], mode, scope)}</td>`).join('');
     const latest = row.time ? dateLabel(new Date(row.time)) : 'No date';
     return `<tbody data-model-index="${index}">
         <tr class="lb-row"><th scope="row">${modelCell(row, id, open, latest, !otherOnly && modes.length > 1)}</th>${cells}
@@ -281,13 +282,15 @@ export function renderTestedModels(container, series, options = {}) {
     const draw = () => {
         const focused = scope && (state.level || state.domain);
         if (scope) rankModels(allRows, state);
+        let label = '';
         if (compact) {
             const subset = [state.level === 'core' ? 'Quick sample' : state.level === 'null' ? 'Unclassified'
                 : state.level ? 'Level ' + state.level : '', state.domain && options.controls.querySelector('[data-lb-domain]')?.selectedOptions?.[0]?.textContent];
-            const label = subset.filter(Boolean).join(' · ');
+            label = subset.filter(Boolean).join(' · ');
             compact.textContent = focused ? baseSummary.replace('All levels', label) : baseSummary;
             if (expanded) expanded.textContent = focused ? label : baseScope;
         }
+        if (options.controls) renderShowcase(options.controls, allRows, state, modes, focused ? label : '');
         rows = focused ? allRows.filter(row => row.modes.on?.selection?.total || row.modes.off?.selection?.total) : allRows;
         const description = options.controls?.querySelector('[data-lb-explanation]');
         if (description && scope) description.textContent = (focused ? 'Mean per question' : 'Quality / 10')
@@ -311,7 +314,7 @@ export function renderTestedModels(container, series, options = {}) {
         container.innerHTML = selected.length ? `<table>
             <caption class="lb-sr">Scores out of ten for each model, host and reasoning setting. Each mode uses the widest eligible series, newest on a tie.</caption>
             <thead><tr>${column('model', 'Model &amp; host', null, state)}${headers}${column('time', 'Last tested', null, state)}</tr></thead>
-            ${selected.map((r, i) => tableRow(r, i, modes, open.has(r.identity))).join('')}
+            ${selected.map((r, i) => tableRow(r, i, modes, open.has(r.identity), scope ? state : {})).join('')}
           </table>` : `<div class="lb-empty">No matching results. ${empty}</div>`;
     };
     draw();

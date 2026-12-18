@@ -513,7 +513,7 @@ def replay_proposal(config, judge, catalog, history, *, get=None, registry=None)
     sources = policy.get('sources') if isinstance(policy, dict) else None
     prompts = {p['_id']: p for p in catalog['prompts']}
     if not (valid_replay_sources(sources, prompts)
-            and ('purpose' not in policy or policy['purpose'] == 'numeric-reasoning-v1')
+            and ('purpose' not in policy or policy['purpose'] == 'numeric-reasoning-v2')
             and re.fullmatch('[a-f0-9]{24}', str(policy.get('qualificationId')))
             and re.fullmatch('[a-f0-9]{64}', str(policy.get('qualificationFingerprint')))
             and re.fullmatch('[0-9]+[.][0-9]+[.][0-9]+', str(policy.get('scorerVersion')))):
@@ -562,6 +562,11 @@ def replay_proposal(config, judge, catalog, history, *, get=None, registry=None)
             valid = False
         if not valid:
             return dict(info, status='replay judge unqualified')
+
+    if policy.get('purpose') == 'numeric-reasoning-v2':
+        blind = get(API + 'judge/qualifications/' + judge['record'] + '/blind-reasoning') if get else None
+        if not blind or blind.get('status') != 'qualified' or not blind.get('requestId'):
+            return dict(info, status='blind reasoning judge unqualified')
 
     # Start with questions released by the subscription campaign in the
     # original order. Each question spans the reviewed series in plan order.

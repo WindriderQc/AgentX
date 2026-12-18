@@ -75,9 +75,12 @@ class ReplaySelection(unittest.TestCase):
     def test_reasoning_is_explicit_sealed_and_requires_judge_coverage(self):
         cfg, prompts = config([source(0), source(1)]), catalog(2)
         initial = plan.replay_proposal(cfg, GOOD, prompts, [])
-        cfg['replay']['purpose'] = 'numeric-reasoning-v1'
-        line = plan.replay_proposal(cfg, GOOD, prompts, [])
-        self.assertEqual(line['body']['purpose'], 'numeric-reasoning-v1')
+        cfg['replay']['purpose'] = 'numeric-reasoning-v2'
+        self.assertEqual(plan.replay_proposal(cfg, GOOD, prompts, [])['status'], 'blind reasoning judge unqualified')
+        probe = Mock(return_value={'status': 'qualified', 'requestId': 'qualified'})
+        line = plan.replay_proposal(cfg, GOOD, prompts, [], get=probe)
+        probe.assert_called_once_with(plan.API + 'judge/qualifications/' + GOOD['record'] + '/blind-reasoning')
+        self.assertEqual(line['body']['purpose'], 'numeric-reasoning-v2')
         self.assertNotEqual(line['replayFingerprint'], initial['replayFingerprint'])
         self.assertEqual(plan.replay_proposal(cfg, GOOD, prompts, [released(initial)])['status'], 'replay plan changed')
         with patch('ranking_plan.strict_question', return_value=True):

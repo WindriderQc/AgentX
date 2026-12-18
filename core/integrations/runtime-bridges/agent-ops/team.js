@@ -5,7 +5,7 @@
 // voice, personality). This joins the two so a member is read in one place,
 // and separates the members one can talk to from roles and tools.
 
-const { conversationBackend, familyConversationBackend, configuredOpenClaw } = require('../../../surfaces/household/conversation-executor');
+const { conversationBackend, familyConversationBackend, configuredFamilyHermes, configuredOpenClaw } = require('../../../surfaces/household/conversation-executor');
 const { protectedSourcesLocalOnly } = require('../../../src/services/conversations/protectedSources');
 const { modelChoices } = require('../../../src/services/conversations/opencodeModels');
 const { describeRoutes } = require('../../../src/services/agentConsultationRoutes');
@@ -18,6 +18,7 @@ const agentKey = (value) => String(value || '').trim().toLowerCase().replace(/[_
 function conversationDefault(env, family) {
   const requested = protectedSourcesLocalOnly(env) ? null
     : family ? familyConversationBackend(env) : env.HOUSEHOLD_PERSONAL_CONVERSATION_BACKEND;
+  if (family && requested === 'hermes') return { runtime: 'hermes', configured: configuredFamilyHermes(env) };
   try {
     const runtime = conversationBackend(requested, env);
     if (family && !['agentx', 'openclaw'].includes(runtime)) return { runtime: null, configured: false };

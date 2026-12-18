@@ -1,8 +1,7 @@
 'use strict';
 
-// One supplemental measurement for an answer whose current deterministic
-// grade has no assessment of the requested working. The saved generation,
-// its numeric grade and its cohort remain the only source of those facts.
+// One blind proof assessment per saved generation, including incorrect
+// conclusions. The original score, execution evidence and cohort stay intact.
 const { isDeepStrictEqual } = require('node:util');
 const { fingerprint, normalizeWorkerReceipt } = require('../../../../shared/workerContract');
 const { normalizeBenchmarkTarget, executionHost } = require('../../../../shared/benchmarkTargetContract');
@@ -82,15 +81,23 @@ function validateReasoningSource(input) {
         const { row, prompt, batch, source, scorerVersion, qualificationFingerprint, base } = input;
         const saved = require('./gradeReplay').validateGeneration(input, true);
         const { cohortFingerprintForBatchSync } = require('./qualityCohort');
-        requireSource(base && base.scorer_version === SCORER_VERSION && base.scoring_method === 'deterministic'
-            && base.deterministic_type === 'numeric' && base.deterministic_pass === true && base.matched_expected === true
+        const deterministic = base?.scoring_method === 'deterministic'
+            && base.deterministic_type === 'numeric' && typeof base.matched_expected === 'boolean'
+            && base.deterministic_pass === base.matched_expected
             && Number.isFinite(base.deterministic_score) && base.deterministic_score === base.quality_score
             && !base.judge_error && !base.attention_check && base.subjective_score == null
-            && !['method', 'rigor', 'clarity'].some(key => base.quality_breakdown?.[key] != null)
+            && !['method', 'rigor', 'clarity'].some(key => base.quality_breakdown?.[key] != null);
+        const legacy = base?.scoring_method === 'decomposed' && base.attention_check?.passed === true
+            && base.judge_reliable !== false && !base.judge_error && !base.judge_errors
+            && !base.failed_dimensions?.length && !base.response_truncated_for_judge
+            && qualificationContractFingerprint(base.judge_qualification_contract) === qualificationFingerprint
+            && Number.isFinite(base.quality_score) && base.quality_score >= 0 && base.quality_score <= 10;
+        requireSource(base?.scorer_version === SCORER_VERSION && (deterministic || legacy)
             && saved.scoring_type === 'math' && saved.category === 'math' && saved.reference_tests == null
-            && !!qualificationFingerprint, 'missing current deterministic math grade');
+            && !!qualificationFingerprint, 'missing current verified math grade');
         const assessment = numericAssessment({ ...row, ...base, response: row.response, prompt: row.prompt });
-        requireSource(assessment?.correct === true && assessment.requiresReasoning && assessment.reasoningScore === null,
+        requireSource(typeof assessment?.correct === 'boolean' && (!deterministic || assessment.correct === base.matched_expected)
+            && assessment.requiresReasoning && assessment.rule !== 'human' && assessment.reasoningScore === null,
             'no missing reasoning assessment');
         requireSource(cohortFingerprintForBatchSync(batch, batch.judge_config, { scorerVersion: row.scorer_version }) === source.cohort,
             'generation or original judge contract changed');
@@ -101,7 +108,7 @@ function validateReasoningSource(input) {
             && row.prompt === (settings.hint_applied ? prompt.prompt + '\n\n' + settings.hint_text : prompt.prompt),
         'execution target or issued question changed');
         if (row.scorer_version === SCORER_VERSION) {
-            requireSource(row.scoring_method === 'deterministic' && base.quality_cohort_fingerprint === source.cohort
+            requireSource(row.scoring_method === base.scoring_method && base.quality_cohort_fingerprint === source.cohort
                 && row.quality_score === base.quality_score && row.deterministic_score === base.deterministic_score
                 && row.judge_model === batch.judge_config.model && row.judge_host === batch.judge_config.host
                 && isDeepStrictEqual(row.judge_execution_contract, batch.judge_config.execution_contract)
@@ -148,6 +155,7 @@ function sourceFingerprint({ source, row, base }) {
 function acceptedReasoningGrade(job, source, grade, row, base) {
     const { intentHash } = require('./gradeReplayRequest');
     const score = grade?.score;
+    const length = row && require('./blindReasoning').blindInput(row.response, row).text.length;
     return !!(job?.purpose === REASONING_PURPOSE && job.runtimeReleased === true
         && ['completed', 'partial'].includes(job.state) && job.scorerVersion === SCORER_VERSION
         && source && row && base && grade && !grade.rejected && job.intentHash === intentHash(job)
@@ -157,7 +165,9 @@ function acceptedReasoningGrade(job, source, grade, row, base) {
         && grade.originalScore === row.quality_score && grade.originalScorer === row.scorer_version
         && grade.responseSha256 === source.responseSha256 && grade.sourceFingerprint === sourceFingerprint({ row, source, base })
         && validReasoningScore(score) && score.judge_model === job.judgeModel && score.judge_host === job.judgeHost
-        && score.response_chars === row.response.length && score.judge_window_chars === row.response.length
+        && score.decomposed_breakdown?.blind_protocol === 'blind-math/v2'
+        && score.decomposed_breakdown.blind_math_record === job.qualificationId && !!score.decomposed_breakdown.blind_qualification
+        && score.response_chars === length && score.judge_window_chars === length
         && score.judge_execution_contract?.num_ctx === job.qualificationContract?.settings?.numCtx
         && score.judge_execution_contract?.artifact?.digest === job.qualificationContract?.artifact?.digest
         && score.judge_execution_contract?.artifact?.runtimeFingerprint === job.qualificationContract?.artifact?.runtimeFingerprint

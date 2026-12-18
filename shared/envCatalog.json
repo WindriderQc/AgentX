@@ -1968,8 +1968,38 @@
       "default": null,
       "category": "household",
       "secret": false,
-      "description": "Conversation engine of new Family conversations (Famille, Kids Room, Lecture, native Family voice): agentx or openclaw. It wins over the page's request. Family Forge also uses the agentx choice for a new session with no requested engine when the general engine is auto and native engines accept explicit human input only. Existing sessions keep their engine. Unset or any other value: HOUSEHOLD_CONVERSATION_BACKEND applies.",
+      "description": "Conversation engine of new Family conversations (Famille, Kids Room, Lecture, native Family voice): agentx or openclaw. The hermes choice uses a dedicated local profile for the Family scope of kidx_nestor and keeps other child scopes on agentx. It wins over the page's request. Family Forge also uses the agentx choice for a new session with no requested engine when the general engine is auto and native engines accept explicit human input only. Existing sessions keep their engine. Unset or any other value: HOUSEHOLD_CONVERSATION_BACKEND applies.",
       "fallback": "HOUSEHOLD_CONVERSATION_BACKEND"
+    },
+    "HOUSEHOLD_FAMILY_HERMES_PROVIDER_TOKEN": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": null,
+      "category": "household",
+      "secret": true,
+      "description": "Independent bearer key used by Family Hermes to call Core once for a bound local turn. Must differ from both API keys and contain at least 16 characters. Unset disables the Family profile."
+    },
+    "HOUSEHOLD_FAMILY_HERMES_TOKEN": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": null,
+      "category": "household",
+      "secret": true,
+      "description": "Bearer key for Core to call the dedicated Family Hermes API. Use at least 16 characters and keep it separate from the personal and provider keys. Unset disables the Family profile."
+    },
+    "HOUSEHOLD_FAMILY_HERMES_URL": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": null,
+      "category": "household",
+      "secret": false,
+      "description": "Private LAN or loopback origin of the dedicated Family Hermes API. Requires the conversation relay and a separate origin from personal Hermes. Unset disables the Family profile."
     },
     "HOUSEHOLD_IMAGE_FAMILY_SOURCES": {
       "services": [

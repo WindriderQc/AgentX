@@ -8,7 +8,9 @@ const plain = Object.freeze({
     scoring_type: 'math', scoring_method: 'decomposed', attention_check: { passed: true },
     quality_breakdown: Object.freeze({ correctness: 9, method: 7.5, rigor: 3.8, clarity: 6 })
 });
-const proof = { ...plain, prompt: 'How many? Show the full derivation step by step.' };
+const proof = { ...plain,
+    decomposed_breakdown: { blind_protocol: 'blind-math/v2', blind_qualification: 'verified', blind_math_record: 'math' },
+    prompt: 'How many? Show the full derivation step by step.' };
 
 describe('numeric ranking policy', () => {
     test.each([
@@ -86,4 +88,13 @@ describe('numeric ranking policy', () => {
     ])('does not reclassify unrelated or unusable results %j', override => {
         expect(numericAssessment({ ...proof, ...override })).toBeNull();
     });
+});
+
+test('legacy reasoning and unqualified markers no longer authorize a grade, even on wrong answers', () => {
+    for (const decomposed_breakdown of [null, { blind_protocol: 'blind-math/v2' },
+        { blind_qualification: 'verified', blind_math_record: 'math' }]) {
+        expect(numericAssessment({ ...proof, decomposed_breakdown })).toMatchObject({
+            answerScore: 0, reasoningScore: null, rankingScore: null
+        });
+    }
 });

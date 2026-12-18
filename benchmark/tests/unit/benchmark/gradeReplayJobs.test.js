@@ -1,6 +1,16 @@
 'use strict';
 
 const crypto = require('node:crypto');
+jest.mock('../../../src/services/benchmark/blindQualification', () => ({
+    CONTROL_PURPOSE: 'numeric-blind-qualification-v2',
+    currentBlindQualification: jest.fn(async () => 'verified')
+}));
+jest.mock('../../../src/services/benchmark/blindQualificationControls', () => ({
+    runBlindControls: jest.fn(async () => ({ readings: [], suiteFingerprint: 'active' })),
+    passesBlindControls: jest.fn(() => true)
+}));
+const { currentBlindQualification, CONTROL_PURPOSE } = require('../../../src/services/benchmark/blindQualification');
+const { runBlindControls } = require('../../../src/services/benchmark/blindQualificationControls');
 const Replay = require('../../../models/BenchmarkGradeReplay');
 const Result = require('../../../models/BenchmarkResult');
 const Prompt = require('../../../models/BenchmarkPrompt');
@@ -101,12 +111,12 @@ test('the selection binds response, grading, mode and source, and never accepts 
 });
 
 test('only the named supplement changes the approved intent, with the original request format still accepted', async () => {
-    const supplement = { ...request, purpose: 'numeric-reasoning-v1' };
+    const supplement = { ...request, purpose: 'numeric-reasoning-v2' };
     const legacy = { qualificationFingerprint: contract.key, qualificationId: request.qualificationId,
         scorerVersion: SCORER_VERSION, sources: [Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : 1))] };
     expect(intentHash(request)).toBe(crypto.createHash('sha256').update(JSON.stringify(legacy)).digest('hex'));
     expect(intentHash(supplement)).not.toBe(intentHash(request));
-    for (const purpose of [null, '', 'numeric-reasoning-v2', true, [], {}]) {
+    for (const purpose of [null, '', 'numeric-reasoning-v1', true, [], {}]) {
         expect(() => validateRequest({ ...request, purpose })).toThrow('REPLAY_INVALID_REQUEST');
     }
     await expect(startReplay(supplement)).rejects.toMatchObject({ code: 'REPLAY_DISPATCH_MISMATCH' });
@@ -114,7 +124,7 @@ test('only the named supplement changes the approved intent, with the original r
 });
 
 test('reserves reasoning once per result across qualifications, never rewriting the original', async () => {
-    const supplement = { ...request, purpose: 'numeric-reasoning-v1' };
+    const supplement = { ...request, purpose: 'numeric-reasoning-v2' };
     const native = { ...original, scorer_version: SCORER_VERSION, execution_target: { fingerprint: 'target' } };
     Result.find.mockReturnValue({ lean: async () => [native] });
     getHeavyWork.mockResolvedValue({ ...queue, title: 'Replay ' + intentHash(supplement) });
@@ -138,7 +148,7 @@ test('reserves reasoning once per result across qualifications, never rewriting 
 
 test('rereads the active historical overlay before publication and refuses an evidence change', async () => {
     const current = require('../../../src/services/benchmark/currentReplays');
-    const supplement = { ...request, purpose: 'numeric-reasoning-v1' };
+    const supplement = { ...request, purpose: 'numeric-reasoning-v2' };
     const fields = { quality_score: 10, scoring_method: 'deterministic' };
     const old = { ...original, execution_target: { fingerprint: 'target' } };
     Result.find.mockReturnValue({ lean: async () => [old] });
@@ -207,7 +217,7 @@ test('pairs only the exact current prompt and judge, once per series, without av
         authority_state: 'authoritative', judge_status: 'completed', prompt_manifest: promptManifest([q]) }));
     const input = { replays: [replay, replay], batches, originals: [origin], prompts: [q], anchors: [anchor], qualification: qual };
     const report = compare(input);
-    expect(compare({ ...input, replays: [{ ...replay, purpose: 'numeric-reasoning-v1' }] }).rows).toEqual([]);
+    expect(compare({ ...input, replays: [{ ...replay, purpose: 'numeric-reasoning-v2' }] }).rows).toEqual([]);
     expect(report.rows[0].items).toHaveLength(1);
     expect(report.rows[0].items[0]).toMatchObject({ qualityScore: 7, anchorScore: 8, originalScore: 3 });
     const [grade] = replay.grades;
@@ -335,3 +345,31 @@ test.each(['attention_failed', 'attention_missing', 'invalid_score', 'private ju
         expect((await readReplay(request.requestId)).grades).toEqual([{ resultId: item.resultId, promptId: item.promptId,
             responseSha256: item.responseSha256, rejected: 'GRADE_REPLAY_SCORE' }]);
     });
+
+test('only a dedicated empty-source qualification intent runs fixed controls and publishes after release', async () => {
+    const job = { ...request, purpose: CONTROL_PURPOSE, sources: [] };
+    expect(() => validateRequest({ ...job, sources: [item] })).toThrow();
+    getHeavyWork.mockResolvedValue({ ...queue, title: 'Replay ' + intentHash(job) });
+    await startReplay(job);
+    await new Promise(setImmediate);
+    expect(await readReplay(job.requestId)).toMatchObject({ state: 'completed', grades: [], runtimeReleased: true,
+        blindQualification: { passed: true } });
+    expect(record.reservations).toBeUndefined();
+    expect(replayGrade).not.toHaveBeenCalled();
+    expect(runBlindControls).toHaveBeenCalledTimes(1);
+    expect(lifecycle.complete.mock.invocationCallOrder[0]).toBeLessThan(Replay.updateOne.mock.invocationCallOrder[0]);
+    await startReplay(job);
+    expect(runBlindControls).toHaveBeenCalledTimes(1);
+});
+
+test.each([false, true])('missing or revoked blind qualification cannot publish a proof, mid-run %s', async midRun => {
+    const job = { ...request, purpose: 'numeric-reasoning-v2' };
+    getHeavyWork.mockResolvedValue({ ...queue, title: 'Replay ' + intentHash(job) });
+    Result.find.mockReturnValue({ lean: async () => [{ ...original, scorer_version: SCORER_VERSION, execution_target: { fingerprint: 'a' } }] });
+    if (midRun) currentBlindQualification.mockResolvedValueOnce('verified');
+    currentBlindQualification.mockResolvedValueOnce(null);
+    await startReplay(job);
+    await new Promise(setImmediate);
+    expect(record).toMatchObject({ state: midRun ? 'failed' : 'refused', runtimeReleased: true, grades: [] });
+    expect(beginManagedWorkload).toHaveBeenCalledTimes(midRun ? 1 : 0);
+});

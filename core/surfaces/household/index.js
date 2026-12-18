@@ -226,6 +226,7 @@ function register(api) {
   const screenPages = require('./screen-services').registerScreenServices({ app, router: personas, env: conversationEnv, logger, envelope });
   const executeConversation = createConversationExecutor({ agentClient, conversations, routing: runtimeServices.routing, inference: runtimeServices.inference, consumerContract: HOUSEHOLD_CONSUMER_CONTRACT, env: conversationEnv, personalRecaps, screenPages });
   require('./experiment-review').registerExperimentReview({ app, screenPages });
+  personas.post('/family/inference/v1/chat/completions', executeConversation.familyInference);
   require('./calendar-routes').registerCalendarRoutes({ app, env: conversationEnv });
   require('./home-assistant-routes').registerHomeAssistantRoutes({ app, screenPages, env: conversationEnv });
   require('./document-candidate-routes').registerDocumentCandidateRoutes({ app, jsonParser: standardJsonParser, knowledgeState });
@@ -296,6 +297,7 @@ function register(api) {
       return envelope(res, { personas: (await runtimeServices.personas.list()).map(personaCatalog.snapshot), runtime: {
         localSpokenDialogue: Boolean(conversationEnv.HOUSEHOLD_SPOKEN_HOST && conversationEnv.HOUSEHOLD_THINKER_HOST),
         inputCapabilities: inputCapabilities(conversationEnv), protectedSourcesLocalOnly: localOnly, nativeExplicitInputOnly: nativeInputOnly('hermes', conversationEnv),
+        familyDefaultBackend: localOnly ? 'agentx' : familyConversationBackend(conversationEnv),
         defaultBackend: conversationBackend(localOnly ? null : conversationEnv.HOUSEHOLD_PERSONAL_CONVERSATION_BACKEND, conversationEnv),
         openclawConfigured: configuredOpenClaw(conversationEnv), hermesConfigured: configuredHermes(conversationEnv), opencodeConfigured: configuredOpenCode(conversationEnv),
         browserSpeechFallback: browserSpeechFallback(conversationEnv), maintenanceSpeech } });
@@ -353,14 +355,9 @@ function register(api) {
         return fail(res, 400, 'Child-safe persona sessions use the public child route', 'VOICE_PERSONA_CHILD_ROUTE_REQUIRED');
       }
       const requestedMode = pack.modes.find((entry) => entry.id === req.body?.modeId) || pack.modes[0];
-      // The instance's family lane, when set, decides every new child-safe conversation; LLMx scenes keep the general choice.
-      const requestedBackend = protectedSourcesLocalOnly(conversationEnv) ? req.body?.backend
-        : (pack.childSafe && consumer !== 'llmx' && familyConversationBackend(conversationEnv)) || req.body?.backend
-          || (!pack.childSafe && !consumer ? conversationEnv.HOUSEHOLD_PERSONAL_CONVERSATION_BACKEND : null);
-      const backend = conversationBackend(requestedBackend, conversationEnv);
-      if (backend === 'hermes' && (pack.childSafe || consumer || pack.id !== 'personal_operator')) {
-        throw Object.assign(new Error('Hermes is available only in personal conversations.'), { statusCode: 403 });
-      }
+      const scopeId = access === 'private' ? 'personal' : cleanScope(req.body?.scopeId, pack.defaultScopeId);
+      const backend = require('./family-hermes').selectBackend({ req, env: conversationEnv, pack, scopeId, consumer,
+        access, lane: familyConversationBackend(conversationEnv), choose: conversationBackend });
       if (backend === 'opencode' && (pack.childSafe || consumer || pack.id !== 'personal_operator')) {
         throw Object.assign(new Error('OpenCode is available only in personal conversations.'), { statusCode: 403 });
       }
@@ -387,7 +384,7 @@ function register(api) {
         packId: pack.id,
         modeId: mode.id,
         ...(persona ? { persona, inference: { open }, voice: { language, ...(Object.keys(voiceSelections(req.body?.voice?.selections)).length ? { selections: voiceSelections(req.body.voice.selections) } : {}), ...(presentation ? { presentation } : {}) }, visual: normalizeVisual(req.body?.visual) } : {}),
-        scopeId: access === 'private' ? 'personal' : cleanScope(req.body?.scopeId, pack.defaultScopeId),
+        scopeId,
         agentId, backend, ...(openCodeModel && { openCodeModel }),
         ...privacy,
         ...(consumer === 'llmx' ? { llmx: { schemaVersion: 1, humanStarted: false, opening: null } } : {}),

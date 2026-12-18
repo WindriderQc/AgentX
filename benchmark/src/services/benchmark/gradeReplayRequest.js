@@ -6,6 +6,7 @@ const { listQualifications, getQualificationRecord, assessJudgeCategories } = re
 const { buildJudgeQualificationContract, qualificationContractFingerprint } = require('./judgeQualificationContract');
 const { assessJudgeModels, modelFamily } = require('./judgeIndependence');
 const { SCORER_VERSION } = require('../scoring/scorerVersion');
+const { CONTROL_PURPOSE } = require('./blindQualification');
 const { REASONING_PURPOSE } = require('./numericReasoningReplay');
 
 function check(value, code = 'REPLAY_INVALID_REQUEST', statusCode = 400) {
@@ -22,11 +23,12 @@ const exact = (obj, names) => obj && typeof obj === 'object' && !Array.isArray(o
 
 function validateRequest(body) {
     const keys = 'requestId queueRequestId dispatchId scorerVersion qualificationId qualificationFingerprint sources';
-    check(body?.purpose === REASONING_PURPOSE ? exact(body, keys + ' purpose') : exact(body, keys));
+    const controls = body?.purpose === CONTROL_PURPOSE;
+    check(controls || body?.purpose === REASONING_PURPOSE ? exact(body, keys + ' purpose') : exact(body, keys));
     check(matches(requestIdPattern, body.requestId) && matches(uuid, body.queueRequestId) && matches(uuid, body.dispatchId));
     check(matches(objectId, body.qualificationId) && matches(hash, body.qualificationFingerprint)
         && typeof body.scorerVersion === 'string' && /^\d+\.\d+\.\d+$/.test(body.scorerVersion));
-    check(Array.isArray(body.sources) && body.sources.length >= 1 && body.sources.length <= 4);
+    check(Array.isArray(body.sources) && (controls ? body.sources.length === 0 : body.sources.length >= 1 && body.sources.length <= 4));
     for (const row of body.sources) {
         check(exact(row, 'resultId batchId promptId promptFingerprint cohort model host think responseSha256'));
         check([row.resultId, row.batchId, row.promptId].every(v => matches(objectId, v))
@@ -80,8 +82,9 @@ async function judgeFor(request, categories = []) {
         && qualificationContractFingerprint(buildJudgeQualificationContract(r.judge_config)) === request.qualificationFingerprint,
     'REPLAY_NOT_QUALIFIED', 409);
     const { model, host } = r.judge_config;
-    check(modelFamily(model) && request.sources.every(s => modelFamily(s.model))
-        && assessJudgeModels(request.sources.map(s => s.model), [model], request.sources.length).authoritative,
+    check(modelFamily(model) && (request.purpose === CONTROL_PURPOSE && request.sources.length === 0
+        || request.sources.length > 0 && request.sources.every(s => modelFamily(s.model))
+        && assessJudgeModels(request.sources.map(s => s.model), [model], request.sources.length).authoritative),
     'REPLAY_NOT_INDEPENDENT', 409);
     if (categories.length) {
         const result = await assessJudgeCategories({ host, model, qualification_contract: r.qualification_contract }, categories);
