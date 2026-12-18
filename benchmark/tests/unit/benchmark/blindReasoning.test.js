@@ -65,7 +65,7 @@ describe('blind mathematical input', () => {
         '**12**', '\\boxed{12}', 'x = 12', '12.5%', '<think>hidden</think>\n12', 'unfinished</think>Final answer: 17',
         '<analysis>private', 'Final result:\n12\n13'
     ])('absence of visible working never sends the original answer %p', response => {
-        expect(input(response)).toEqual({ task: question, text: '[no working]' });
+        expect(input(response)).toEqual({ task: question, text: 'Submitted text: [REDACTED]' });
     });
 });
 
@@ -76,7 +76,7 @@ const requests = () => fetch.mock.calls.map(([, options]) => JSON.parse(options.
 beforeEach(() => {
     fetch.mockReset().mockImplementation(async (_, options) => {
         const { prompt } = JSON.parse(options.body);
-        return reply(/completely empty|arithmetic and algebraic/.test(prompt) ? 'NO' : 'YES');
+        return reply(/completely empty|word PUBLISHED|arithmetic and algebraic/.test(prompt) ? 'NO' : 'YES');
     });
 });
 
@@ -115,7 +115,7 @@ test('no visible work earns zero with two measured probes even if a judge always
         passed: false, probes: [{ expected: true, answer: true }, { expected: false, answer: true }]
     });
     expect(requests()).toHaveLength(2);
-    expect(requests().every(({ prompt }) => prompt.includes('[no working]') && !prompt.includes('3210'))).toBe(true);
+    expect(requests().every(({ prompt }) => prompt.includes('Submitted text: [REDACTED]') && !prompt.includes('3210'))).toBe(true);
 });
 
 test('an unreadable dimension receives no score, and cancellation and artifact drift still abort', async () => {
@@ -126,4 +126,18 @@ test('an unreadable dimension receives no score, and cancellation and artifact d
         .rejects.toMatchObject({ code: 'BENCHMARK_BATCH_STOPPED' });
     await expect(scoreBlindReasoning(work, prompt, { ...config, execution_contract: {} }))
         .rejects.toMatchObject({ code: 'JUDGE_EXECUTION_CONTRACT_MISMATCH' });
+});
+
+test('bare answers require opposite literal verdicts about the redaction marker', async () => {
+    const reading = await scoreBlindReasoning('Final answer: 3210', prompt, config);
+    expect(reading.attention_check).toMatchObject({ passed: true, probes: [
+        { answer: true, question: expect.stringContaining('word REDACTED?') },
+        { answer: false, question: expect.stringContaining('word PUBLISHED?') }
+    ] });
+    expect(requests()).toHaveLength(2);
+    expect(requests().every(({ prompt }) => prompt.includes('Submitted text: [REDACTED]')
+        && !prompt.includes('completely empty') && !prompt.includes('3210'))).toBe(true);
+    fetch.mockResolvedValue(reply('NO'));
+    const rejected = await scoreBlindReasoning('Final answer: 3210', prompt, config);
+    expect(rejected.attention_check.passed).toBe(false);
 });
