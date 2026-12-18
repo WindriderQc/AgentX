@@ -1,9 +1,8 @@
 # AutoResearch and OpenUI in AgentX
 
-Two bounded, offline experiments use fixed inputs, an incumbent, a measurable
+The offline experiments use fixed inputs, an incumbent, a measurable
 objective and a single held-out check. AgentX owns the evaluator and the decision.
-A candidate can earn review. No command in either experiment can change a live
-setting. Both experiments run on CPU with synthetic examples.
+A candidate can earn review. The evaluators leave live settings unchanged.
 
 ## Personal review
 
@@ -171,3 +170,51 @@ Check the actual voice turn, successful recognition, native engine receipt,
 visible cards, audio signal and return to listening. A session preference
 alone cannot distinguish a native response from a local command. Keep
 utterances, machine details and private receipts outside the repository.
+
+## Compare paired French transcriptions
+
+Run the [recognition evaluator](../core/scripts/evaluate-voice-recognition.js)
+from the repository root with Node. It reads one UTF-8 JSON document from
+standard input. It never opens a microphone, calls a model or changes a kiosk.
+
+```sh
+node core/scripts/evaluate-voice-recognition.js < "$PRIVATE_STUDY"
+node --test core/surfaces/household/test/voice-recognition-study.test.js
+```
+
+Choose distinct search and holdout prompts before collecting any results.
+Use the same audio for every hypothesis in a case. Include ordinary speech
+that must leave the kiosk asleep, commands and short answers. Mark critical
+phrases such as negations and quantities in `required`. Keep inputs outside
+Git and use the [work queue](HEAVY_WORK_QUEUE.md) for live recognition.
+
+```json
+{
+  "incumbent": "fr",
+  "cases": [
+    {"id":"a","split":"search","reference":"Lis douze titres","required":["douze"],"hypotheses":{"fr":"Lis deux titres","mixed":"Lis 12 titres"}},
+    {"id":"b","split":"holdout","reference":"Dors Nestor","required":[],"hypotheses":{"fr":"Or Nestor","mixed":"Dors Nestor"}}
+  ]
+}
+```
+
+Provide 2–256 uniquely identified cases within 2 MiB, both splits and the
+same two or more profiles throughout. A normalized reference cannot occur
+in both splits. Allowed profiles in tie-breaking order
+are `fr`, `mixed`, `fr-en`, `auto`, `gain`, `trimmed`, `normalized`, `filtered`
+and `clean`. Each text allows 1,024 characters and 128 tokens. References
+must contain words. Empty hypotheses count as deletions. Each of up to 16
+distinct required phrases must occur in the normalized reference.
+
+The report contains aggregate counts only. Word error rate (`wer`) divides
+total word edits by total reference words after folding case, accents,
+punctuation and simple French numbers from 0 through 100. The production
+wake and control rules compare the original text in French standby mode.
+A case regresses if word errors increase, a previously matched phrase is
+lost or an address, stop or standby decision changes incorrectly.
+
+The lowest search WER with a strict gain and zero regressions wins. Only
+that finalist faces the incumbent on the holdout. The same criteria must
+pass again for `review`. A tie with the incumbent yields `keep`. Without
+a finalist, `holdout` stays null. Use fresh held-out material for another
+study. A recognition gain still requires separate live acceptance.
