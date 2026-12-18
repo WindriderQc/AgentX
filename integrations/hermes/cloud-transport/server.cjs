@@ -30,8 +30,8 @@ async function forward(req, res, { token, core, routes, send = fetch, report = (
   const auth = Buffer.from(req.headers.authorization || '');
   const expected = Buffer.from('Bearer ' + token);
   if (auth.length !== expected.length || !timingSafeEqual(auth, expected)) return refuse(res, 401);
-  const primary = req.url === '/responses';
-  if (req.method !== 'POST' || (!primary && req.url !== '/chat/completions')) return refuse(res, 404);
+  const responses = req.url === '/responses';
+  if (req.method !== 'POST' || (!responses && req.url !== '/chat/completions')) return refuse(res, 404);
   const abort = new AbortController();
   const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(165000)]);
   res.once('close', () => abort.abort());
@@ -46,8 +46,9 @@ async function forward(req, res, { token, core, routes, send = fetch, report = (
   try { body = JSON.parse(Buffer.concat(chunks)); } catch { return refuse(res, 400); }
   const policy = await routes();
   signal.throwIfAborted();
-  const route = primary ? policy.main : policy.backup;
-  if (!route || body?.model !== route.id || body.store === true || body.background === true
+  const route = [policy.main, policy.backup].find(item => item && item.id === body?.model
+    && item.provider === (responses ? 'openai' : 'openrouter'));
+  if (!route || body.store === true || body.background === true
     || (body.tools && (!Array.isArray(body.tools) || body.tools.some(tool => tool?.type !== 'function')))) {
     return refuse(res, 403);
   }
@@ -57,7 +58,7 @@ async function forward(req, res, { token, core, routes, send = fetch, report = (
   signal.throwIfAborted();
   // Recheck after an SDK refresh. A denied tool continuation must not leave the host.
   if (!await gate(core, send, signal)) return refuse(res, 403);
-  if (primary) {
+  if (responses) {
     // Hermes may carry its entire prompt in a developer message.
     body.instructions ??= '';
     delete body.service_tier;
@@ -90,7 +91,8 @@ function server(options) {
 
 if (require.main === module) {
   const [runtimeRoot, configPath, agentId, core, port] = process.argv.slice(2);
-  const routes = nativeRoutes({ runtimeRoot, configPath, agentId, pinFile: process.env.RELAY_FREE_PIN });
+  const routes = nativeRoutes({ runtimeRoot, configPath, agentId, pinFile: process.env.RELAY_FREE_PIN,
+    subscriptionFile: process.env.RELAY_SUBSCRIPTION_PIN });
   if (core === '--pick-free') {
     discoverFree(configPath).then(id => console.log(JSON.stringify(id)));
   } else if (core === '--describe') {

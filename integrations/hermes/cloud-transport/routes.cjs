@@ -22,7 +22,7 @@ function pickFree(config, available) {
   return chosen.id;
 }
 
-function select(config, agentId, freePin) {
+function select(config, agentId, freePin, subscription) {
   requireValue(/^[a-zA-Z0-9_-]+$/.test(agentId) && Object.hasOwn(config.agents.entries, agentId));
   const { primary, fallbacks = [] } = config.agents.entries[agentId].model;
   function resolve(ref, provider, api, endpoint) {
@@ -37,6 +37,17 @@ function select(config, agentId, freePin) {
     return { provider, id, context: model.contextWindow, endpoint };
   }
   const main = resolve(primary, 'openai', 'openai-chatgpt-responses', CODEX);
+  if (subscription !== undefined) {
+    // A separate operator-approved snapshot of an included model. Keep
+    // credentials, account, provider and endpoint identical to the primary.
+    requireValue(freePin === undefined && subscription?.agentId === agentId
+      && subscription.provider === main.provider && subscription.billing === 'included'
+      && subscription.api === 'openai-chatgpt-responses'
+      && typeof subscription.model === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,149}$/.test(subscription.model)
+      && subscription.model !== main.id && Number.isSafeInteger(subscription.contextWindow)
+      && subscription.contextWindow > 0);
+    return { main, backup: { ...main, id: subscription.model, context: subscription.contextWindow } };
+  }
   const backups = fallbacks.filter(ref => ref.startsWith('openrouter/') && ref.endsWith(':free'));
   requireValue(backups.length <= 1);
   if (freePin !== undefined) {
@@ -75,7 +86,7 @@ async function nativeHeaders(config, agentId, route, load) {
   return { authorization: 'Bearer ' + auth.apiKey, 'chatgpt-account-id': owner.accountId };
 }
 
-function nativeRoutes({ runtimeRoot, configPath, agentId, pinFile }) {
+function nativeRoutes({ runtimeRoot, configPath, agentId, pinFile, subscriptionFile }) {
   requireValue(isAbsolute(runtimeRoot) && isAbsolute(configPath));
   process.env.OPENCLAW_STATE_DIR = dirname(configPath);
   process.env.OPENCLAW_CONFIG_PATH = configPath;
@@ -83,7 +94,8 @@ function nativeRoutes({ runtimeRoot, configPath, agentId, pinFile }) {
   return async () => {
     const config = JSON.parse(await readFile(configPath, 'utf8'));
     const pin = pinFile ? JSON.parse(await readFile(pinFile, 'utf8')) : undefined;
-    const routes = select(config, agentId, pin);
+    const subscription = subscriptionFile ? JSON.parse(await readFile(subscriptionFile, 'utf8')) : undefined;
+    const routes = select(config, agentId, pin, subscription);
     return { ...routes, headers: route => nativeHeaders(config, agentId, route, load) };
   };
 }

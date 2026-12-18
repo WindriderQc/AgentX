@@ -22,6 +22,15 @@ class Render(unittest.TestCase):
         self.assertEqual(row["access_token"], self.key)
         self.assertNotIn("refresh_token", row)
 
+    def test_same_subscription_backup(self):
+        self.routes["backup"] = {"provider": "openai", "id": "second", "endpoint": "https://chatgpt.com/backend-api/codex"}
+        config, _ = render(self.template, self.routes, self.key)
+        entry, = config["fallback_providers"]
+        self.assertEqual(entry["provider"], "openai-codex")
+        self.assertEqual(entry["model"], "second")
+        self.assertEqual(entry["base_url"], config["model"]["base_url"])
+        self.assertEqual(entry["key_env"], "RELAY_KEY")
+
     def test_no_foreign_origin(self):
         self.template["model"]["base_url"] = "https://example.invalid"
         with self.assertRaises(ValueError):

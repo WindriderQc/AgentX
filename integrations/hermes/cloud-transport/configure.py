@@ -24,10 +24,15 @@ def render(template, routes, key):
         raise ValueError("Missing subscription route")
     model.update(default=main["id"], context_length=main["context"])
     if backup := routes.get("backup"):
-        if backup["provider"] != "openrouter" or not backup["id"].endswith(":free"):
+        if (backup["provider"] == "openai" and backup.get("endpoint") == "https://chatgpt.com/backend-api/codex"
+                and backup["id"] != main["id"]):
+            provider = "openai-codex"
+        elif backup["provider"] == "openrouter" and backup["id"].endswith(":free"):
+            provider = "openrouter"
+        else:
             raise ValueError("Metered fallback is not admitted")
         template["fallback_providers"].append({
-            "provider": "openrouter", "model": backup["id"], "base_url": endpoint, "key_env": "RELAY_KEY"
+            "provider": provider, "model": backup["id"], "base_url": endpoint, "key_env": "RELAY_KEY"
         })
     # One local API key. The SDK owns OAuth and rotates its tokens outside this profile.
     pool = {"id": "relay", "label": "relay", "auth_type": "api_key", "priority": 0, "source": "manual",

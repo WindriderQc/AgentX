@@ -53,3 +53,16 @@ does not prove a completed consultation. Core keeps the terminal receipt.
 A provider rate limit, account access and availability still require separate
 verification. Test with `node --test server.test.cjs` and
 `python3 -B -m unittest test_configure` in this directory.
+
+## A second model on the same subscription
+
+An operator can replace the free fallback with another model verified on the
+same subscription. Set `RELAY_SUBSCRIPTION_PIN` for the renderer and relay
+instead of `RELAY_FREE_PIN`. Use a protected JSON snapshot from a verified
+catalogue with `agentId`, `provider`, `model`, `contextWindow`, `billing`
+and `api`. Confirm included billing, the exact agent and effective tool
+support before enabling. The relay checks the snapshot against the selected
+agent, requires `openai-chatgpt-responses` and `included`, and uses the same
+locked OAuth profile and endpoint for both models. No secondary credential
+or OpenRouter route is enabled in this mode. The two models share account
+limits. An account outage can make both unavailable.
