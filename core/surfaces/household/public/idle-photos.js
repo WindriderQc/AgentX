@@ -1,9 +1,9 @@
 /* An inert photo surface on the existing page; never starts or changes the mic. */
 (function (root) {
   'use strict';
-  function mount({ host, api, frameStatus, space = 'personal', busy = () => false, standby = () => false, controls = {}, now = () => Date.now() }) {
+  function mount({ host, api, frameStatus, space = 'personal', busy = () => false, standby = () => false, controls = {}, initialVoiceState = 'idle', now = () => Date.now() }) {
     let enabled = false, active = false, disposed = false, pending = null, epoch = 0;
-    let voiceState = 'idle', history = [], position = -1;
+    let voiceState = initialVoiceState, history = [], position = -1;
     // Per-browser, per-space recency is independent of navigation history. Only
     // successfully decoded, still-current selections reach show(). Never store
     // captions, paths or photo data, and never reserve photos across frames.
@@ -34,7 +34,19 @@
     region.setAttribute('aria-label', 'Cadre photo');
     const image = document.createElement('img'); image.alt = ''; image.draggable = false;
     const actions = document.createElement('nav'); actions.setAttribute('aria-label', 'Commandes du cadre photo');
-    const hint = document.createElement('p'); hint.textContent = '← / → : photos. Micro actif : « recule » / « avance » ; en veille, dites « Hey Nestor » avant la commande.';
+    const hint = document.createElement('p');
+    // Only surface the current microphone state and last decision in the
+    // existing controls. Nothing is persisted or announced over the slide.
+    let captureId = null, lastDecision = '';
+    function describeMic() {
+      const state = voiceState === 'hearing' ? 'Prise de parole en cours'
+        : voiceState === 'transcribing' ? 'Transcription en cours'
+          : voiceState === 'listening' ? 'Micro en écoute' + lastDecision
+            : voiceState === 'paused' ? 'Micro en pause' : 'Micro inactif';
+      const commands = voiceState === 'listening'
+        ? (standby() ? ' · Dites « Hey Nestor » puis « recule » ou « avance »' : ' · Dites « recule » ou « avance »') : '';
+      hint.textContent = '← / → · Photos · ' + state + commands;
+    }
     actions.append(hint);
     const status = document.createElement('p'); status.setAttribute('role', 'status');
     const button = (label, run) => {
@@ -70,6 +82,7 @@
     }
     function leave({ focus = false } = {}) {
       const wasActive = active;
+      captureId = null; lastDecision = ''; hint.textContent = '';
       active = false; cancelPending(); region.hidden = true; image.removeAttribute('src'); hideControls();
       if (wasActive) root.dispatchEvent(new CustomEvent('nestor-idle-photos-visibility'));
       lastActivity = now(); nextImage = 0; history = []; position = -1; status.textContent = '';
@@ -120,6 +133,9 @@
     function presence(event) {
       if (event.detail?.space && event.detail.space !== space) return;
       voiceState = event.detail?.state;
+      if (voiceState !== 'listening') lastDecision = '';
+      if (voiceState === 'paused' || voiceState === 'idle') captureId = null;
+      if (active) describeMic();
       // Wait for the existing recognizer's local-control/wake decision before dismissing photos.
       if (active && recognizing()) return;
       if (!['idle', 'paused', 'listening'].includes(voiceState)) leave();
@@ -128,7 +144,10 @@
       const wasActive = active;
       if (!active) focused = document.activeElement;
       image.src = value.src; active = true; region.hidden = false; rememberShown(value.id);
-      if (!wasActive) root.dispatchEvent(new CustomEvent('nestor-idle-photos-visibility'));
+      if (!wasActive) {
+        describeMic();
+        root.dispatchEvent(new CustomEvent('nestor-idle-photos-visibility'));
+      }
       back.disabled = position <= 0; status.textContent = 'Photo ' + (position + 1);
       nextImage = now() + intervalMs;
     }
@@ -206,6 +225,17 @@
     }
     return {
       active: () => active, activity, tick,
+      captureStart(id) {
+        if (active && voiceState === 'transcribing') captureId = id;
+      },
+      captureEnd(id, outcome) {
+        if (!active || captureId == null || id !== captureId) return;
+        captureId = null;
+        lastDecision = outcome === 'not_addressed' ? ' · Dernière prise sans appel reconnu'
+          : outcome === 'empty' ? ' · Aucune parole reconnue'
+            : outcome === 'failed' ? ' · Transcription échouée' : '';
+        describeMic();
+      },
       // Existing voice recognition calls this hook with its own wake/address decision.
       localControl(text, options = {}) {
         if (!active) return null;

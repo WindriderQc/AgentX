@@ -683,9 +683,9 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     afterReply: openFamilyForge,
     localControl: (text, options) => quickAgents?.localControl(text) || (framed && window.IllustratedFrame?.localControl(text, options))
       || idlePhotos?.localControl(text, options) || screenCommand?.(text, options) || voiceHelp?.localControl(text, options) || null,
-    transcriptionStarted: turnId => workflow?.capture(conversation.session?.sessionId, turnId),
+    transcriptionStarted: turnId => { idlePhotos?.captureStart?.(turnId); workflow?.capture(conversation.session?.sessionId, turnId); },
     transcriptionDone: (turnId, values) => { latestVoiceTimings = values || {}; workflow?.timings(turnId, values); },
-    transcriptionEnded: (turnId, receipt) => workflow?.captureEnd(turnId, receipt),
+    transcriptionEnded: (turnId, receipt) => { idlePhotos?.captureEnd?.(turnId, receipt.outcome); workflow?.captureEnd(turnId, receipt); },
     transcribeEarly: (blob, lang, signal) => {
       const request = speechFallback.state().active ? null : transport.transcribe(blob, lang, signal,
         !family ? 'personal-preview' : conversation.selection?.wakeWord && !conversation.captureFollowup ? 'family-standby-preview' : 'family-preview');
@@ -1181,7 +1181,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       start: () => startVoice({ automatic: true }), status: el('conversationStatus'), french: () => language.value === 'fr',
       microphoneLabel: () => el('conversationStart').textContent });
   } else if (autoStart && !microphoneWanted) conversation.show('paused');
-  idlePhotos = window.NestorIdlePhotos?.mount({ host: app.querySelector('.conversation-toolbar'), api, space, frameStatus,
+  idlePhotos = window.NestorIdlePhotos?.mount({ host: app.querySelector('.conversation-toolbar'), api, space, frameStatus, initialVoiceState: conversation.state,
     standby: () => !!conversation.selection?.wakeWord && !conversation.wake.active(),
     busy: ({ recognizing = false } = {}) => textBusy || !!ambient?.busy()
       || !(recognizing ? ['idle', 'paused', 'listening', 'hearing', 'transcribing'] : ['idle', 'paused', 'listening']).includes(conversation.state)

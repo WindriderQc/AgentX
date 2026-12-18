@@ -399,6 +399,10 @@ async function journey() {
     heard = 'Elle a dit Hey Nestor.';
     await page.evaluate(() => window.say());
     assert.ok(await frame.isVisible());
+    const frameHint = frame.locator('nav p').first();
+    assert.match(await frameHint.textContent(), /Micro en écoute · Dernière prise sans appel reconnu/);
+    assert.doesNotMatch(await frameHint.textContent(), /Elle a dit/);
+    assert.equal(await frameHint.isVisible(), false);
     const requests = ranked.length;
     const beach = await ask('Montre-moi une photo de vacances à la plage.', 'Euh, Hey Nestor, Hey Nestor, ');
     assert.equal(await frame.isVisible(), false);
