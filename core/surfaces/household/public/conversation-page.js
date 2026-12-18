@@ -48,6 +48,8 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   const defaultListening = family ? 'wake' : 'open';
   const listeningKey = 'household.space.' + space + '.listening';
   const sessionBase = '/api/voice-personas/' + (family ? 'family' : 'private') + '/sessions';
+  // Let the frame establish browser access while Family loads, without delaying voice.
+  const frameStatus = family && window.NestorIdlePhotos ? api('/api/photos/frame/status').catch(() => null) : null;
   const [{ personas: catalog, runtime }, agentCatalog, screenCatalog] = await Promise.all([api('/api/voice-personas/catalog'),
     family ? Promise.resolve({ agents: [{ id: 'family', name: 'Nestor Family' }] }) : api('/api/voice-personas/private/agents').catch(() => null),
     api('/api/voice-personas/' + (family ? 'family' : 'private') + '/screen-pages').catch(() => null)]);
@@ -1177,7 +1179,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       start: () => startVoice({ automatic: true }), status: el('conversationStatus'), french: () => language.value === 'fr',
       microphoneLabel: () => el('conversationStart').textContent });
   } else if (autoStart && !microphoneWanted) conversation.show('paused');
-  idlePhotos = window.NestorIdlePhotos?.mount({ host: app.querySelector('.conversation-toolbar'), api, space,
+  idlePhotos = window.NestorIdlePhotos?.mount({ host: app.querySelector('.conversation-toolbar'), api, space, frameStatus,
     standby: () => !!conversation.selection?.wakeWord && !conversation.wake.active(),
     busy: ({ recognizing = false } = {}) => textBusy || !!ambient?.busy()
       || !(recognizing ? ['idle', 'paused', 'listening', 'hearing', 'transcribing'] : ['idle', 'paused', 'listening']).includes(conversation.state)
