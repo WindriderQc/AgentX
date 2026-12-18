@@ -28,7 +28,7 @@ const responseData = response => ({ ok: true, status: 200, json: async () => ({ 
 beforeEach(() => {
     fetch.mockReset().mockImplementation(async (_url, options) => {
         const { prompt } = JSON.parse(options.body);
-        if (prompt.includes('completely empty, with no characters at all')) return responseData('NO');
+        if (prompt.includes('completely empty, with no characters at all') || prompt.includes('word PUBLISHED?')) return responseData('NO');
         if (prompt.includes('CONTRADICT the REFERENCE ANSWER')) return responseData('NO');
         if (prompt.includes('RATING: EXCELLENT')) return responseData('EXCELLENT');
         return responseData(prompt.includes('Answer ONLY one of') ? '0' : 'YES');

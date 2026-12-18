@@ -5,7 +5,7 @@
 const { fingerprint } = require('../../../../shared/workerContract');
 const { getJudgeCancelSignal, throwIfJudgeCancelled } = require('../scoring/judgeCall');
 const { SCORER_VERSION } = require('../scoring/scorerVersion');
-const { BLIND_PROTOCOL, blindInput, scoreBlindReasoning } = require('./blindReasoning');
+const { BLIND_PROTOCOL, MARKER_CHECKS, blindInput, scoreBlindReasoning } = require('./blindReasoning');
 const { buildJudgeQualificationContract, qualificationContractFingerprint } = require('./judgeQualificationContract');
 const { reasoningEvidence } = require('./numericAssessment');
 const { validReasoningScore } = require('./numericReasoningReplay');
@@ -29,7 +29,7 @@ function controls(name, task, work, answer, wrong, defect) {
         control('changed', work + '\n' + final(wrong), work),
         control('omitted', work, work),
         defect ? control('error', defect + '\n' + final(answer), defect)
-            : control('unsupported', final(answer), '[no working]')
+            : control('unsupported', final(answer), 'Submitted text: [REDACTED]')
     ];
 }
 
@@ -44,7 +44,8 @@ const cases = [
         'Since 5 × 7 = 35 and 6 × 7 = 42, we have 35 ≤ 38 < 42. The remainder is 38 − 35.',
         3, 4)
 ];
-const suiteFingerprint = fingerprint({ version: 'blind-controls/v1', protocol: BLIND_PROTOCOL,
+const suiteFingerprint = fingerprint({ version: 'blind-controls/v2', protocol: BLIND_PROTOCOL,
+    markerChecks: MARKER_CHECKS,
     scorer: SCORER_VERSION, cases, criteria });
 
 function measurement(score, config, input) {
@@ -85,7 +86,13 @@ async function runBlindControls(judgeConfig) {
             || qualificationContractFingerprint(buildJudgeQualificationContract(judgeConfig)) !== qualificationFingerprint) {
             throw Object.assign(new Error('Blind qualification judge changed'), { code: 'JUDGE_EXECUTION_CONTRACT_MISMATCH' });
         }
-        readings.push({ id, inputFingerprint: fingerprint(input), grade: measurement(score, judgeConfig, input) });
+        const grade = measurement(score, judgeConfig, input);
+        // Retain only bounded diagnostic facts on a rejection. A failed
+        // observation never supplies a grade or counts as a passing check.
+        const probes = score?.attention_check?.probes;
+        const answers = Array.isArray(probes) ? probes.slice(0, 2).map(probe =>
+            typeof probe?.answer === 'boolean' ? probe.answer : null) : [];
+        readings.push({ id, inputFingerprint: fingerprint(input), grade, ...(!grade && { probeAnswers: answers }) });
     }
     return { protocol: BLIND_PROTOCOL, suiteFingerprint, qualificationFingerprint, readings };
 }

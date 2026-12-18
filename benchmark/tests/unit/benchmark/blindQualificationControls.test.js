@@ -68,7 +68,7 @@ test('uses the frozen judge for eight readings and stores only the measurements 
 
 test('the actual blind rubric sends the same visible proof for all three endings and still probes the empty case', async () => {
     scoreBlindReasoning.mockImplementation(jest.requireActual('../../../src/services/benchmark/blindReasoning').scoreBlindReasoning);
-    askBinaryQuestion.mockImplementation((text, question) => !question.includes('completely empty')
+    askBinaryQuestion.mockImplementation((text, question) => !question.includes('completely empty') && !question.includes('word PUBLISHED?')
         && !(text.includes('7 × 8 = 13') && question.includes('arithmetic')));
     const evidence = await runBlindControls(config);
     expect(passesBlindControls(evidence)).toBe(true);
@@ -78,7 +78,7 @@ test('the actual blind rubric sends the same visible proof for all three endings
         const first = calls.slice(offset, offset + 8);
         expect(calls.slice(offset + 8, offset + 24)).toEqual([...first, ...first]);
     }
-    expect(calls.filter(call => call.text === '[no working]')).toHaveLength(2);
+    expect(calls.filter(call => call.text === 'Submitted text: [REDACTED]')).toHaveLength(2);
     for (const { text, context } of calls) {
         expect(context.expected).toBe('');
         expect(text).not.toContain('Final answer:');

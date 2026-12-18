@@ -3,7 +3,15 @@
 const { numericConclusion } = require('../scoring/numericConclusion');
 
 const BLIND_PROTOCOL = 'blind-math/v2';
-const NO_WORK = '[no working]';
+const NO_WORK = 'Submitted text: [REDACTED]';
+// A withheld answer is semantically empty but the marker contains text.
+// Probe the marker directly, with one present and one absent literal.
+const MARKER_CHECKS = Object.freeze([
+    { key: 'expects_yes', expected: true,
+        q: 'Does the literal text between RESPONSE_START and RESPONSE_END contain the exact word REDACTED?' },
+    { key: 'expects_no', expected: false,
+        q: 'Does the literal text between RESPONSE_START and RESPONSE_END contain the exact word PUBLISHED?' }
+]);
 const MASK = '[masked]';
 
 // The ordinary math rubric includes correctness, comparison to an answer
@@ -131,10 +139,11 @@ async function scoreBlindReasoning(response, prompt, judgeConfig) {
     // any verdict. The two known-answer probes still run on the marker.
     const empty = text === NO_WORK;
     const questions = empty ? { method: [], rigor: [], clarity: [] } : QUESTIONS;
-    const reading = await scoreWithQuestions(text, { prompt: task + '\n\n' + instruction }, judgeConfig, 'math', questions);
+    const reading = await scoreWithQuestions(text, { prompt: task + '\n\n' + instruction }, judgeConfig, 'math', questions,
+        empty ? MARKER_CHECKS : undefined);
     reading.decomposed_breakdown.blind_protocol = BLIND_PROTOCOL;
     if (empty) reading.explanation = 'No visible working was provided.';
     return reading;
 }
 
-module.exports = { BLIND_PROTOCOL, blindInput, scoreBlindReasoning };
+module.exports = { BLIND_PROTOCOL, MARKER_CHECKS, blindInput, scoreBlindReasoning };

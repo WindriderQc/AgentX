@@ -45,7 +45,9 @@ The input builder removes explicit conclusions and masks numeric answers
 in the remaining steps. It omits the reference, original rubric, correctness
 verdict, prior scores and hidden thinking. Arithmetic may still allow a judge
 to infer the answer. A response without working receives zero for proof.
-The two attention probes remain mandatory.
+Two opposite attention probes remain mandatory. For an answer without
+working they check for a present and an absent literal on the redaction
+marker, avoiding ambiguity about whether withheld content counts as empty.
 
 Blind proof requires both an active math qualification and a matching blind
 qualification for that same frozen judge. Run the authored controls as a

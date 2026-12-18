@@ -55,7 +55,7 @@ beforeEach(async () => {
     currentBlindQualification.mockReset().mockResolvedValue('blind-qualification');
     fetch.mockReset().mockImplementation(async (_url, options) => {
         const { prompt } = JSON.parse(options.body);
-        if (prompt.includes('completely empty, with no characters at all')) return responseData('NO');
+        if (prompt.includes('completely empty, with no characters at all') || prompt.includes('word PUBLISHED?')) return responseData('NO');
         return responseData(prompt.includes('Answer ONLY one of') ? '0' : 'YES');
     });
 });
