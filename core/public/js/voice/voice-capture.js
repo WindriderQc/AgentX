@@ -3,8 +3,8 @@
   'use strict';
   // Bounded energy endpointing: retain a short lead-in, ignore brief clicks,
   // and finish after silence. This is not a wake-word or speaker recognizer.
-  // A turn ends after one second of silence, so a spoken hesitation ("euh…")
-  // does not cut the sentence; a barge-in over Nestor still ends quickly.
+  // Most turns end after one second. Family can adapt this pause to a
+  // covered French preview. A barge-in keeps its own shorter threshold.
   const TURN_END_SILENCE_MS = 1000, INTERRUPTION_END_SILENCE_MS = 250;
   // A short reply must reach the same local speech decoder as an interruption.
   // Keep isolated clicks below 100 ms out; the server VAD still judges speech.
@@ -92,6 +92,35 @@
     }
   }
 
+  const CLEAR_PAUSE_MS = 650, HESITATION_MS = 1400;
+
+  // A recognition preview can suggest a pause, never request an action or
+  // change wake state. No preview text needs to be stored on the detector.
+  function familyPauseMs(result, language, standby) {
+    const raw = typeof result === 'string' ? result : result?.text;
+    if (language !== 'fr' || typeof raw !== 'string' || !raw.trim() || raw.length > 180
+        || result?.control || (result?.detectedLanguage && !/^fr(?:-|$)/i.test(result.detectedLanguage))) return;
+    const body = addressedText(raw) ?? (standby ? '' : raw.trim());
+    if (!body || isStandbyControl(body, 'fr') || isStopControl(body) || isSubtitleArtifact(body)) return;
+    const words = controlWords(body);
+    if (!words) return;
+    const tokens = words.split(' ');
+    const filler = token => /^(?:eu+h+|heu+|hu+m+|hmm+|uh+|um+)$/.test(token);
+    const unfinished = /(?:^| )(?:un|une|le|la|les|l|de|d|du|des|a|au|aux|avec|dans|sur|pour|avant|apres|et|ou|mais|donc|puis|que|qu|en|si|tu|me|nous|je|peux|pourrais|est ce)$/;
+    if (/(?:…|\.{2,}|[,–—-])\s*$/.test(body) || filler(tokens.at(-1))
+        || (tokens.length >= 3 && unfinished.test(words))) return HESITATION_MS;
+    if (tokens.some(filler) || /[.…!;:?,–—].*\p{L}/u.test(body.replace(/,\s*ça\s*[?.]?$/i, ' ça'))
+        || /\b(?:non|attends|plutot|pardon|enfin|ben|bref|mais|et|puis|ou bien|je veux dire)\b/.test(words)) return;
+    // Punctuation alone is not a turn boundary. Restrict the shorter window
+    // to simple questions. In particular, leave requests to act at one second.
+    if (/^c (?:est|etait) (?:a |au |aux |dans |en |sur |chez ).+ ca$/.test(words)) return CLEAR_PAUSE_MS;
+    if (!/\?\s*$/.test(body) || tokens.length < 4
+        || /\b(?:rappelle|ajoute|envoie|supprime|annule|programme|demarre|efface|appelle|achete)\b/.test(words)) return;
+    if (/^(?:quel(?:le)?s? |combien |pourquoi |comment |quand |ou (?:est|sont|se) |c est quoi |qu est ce qu)/.test(words)
+        || /^(?:est ce que )?(?:tu (?:peux|pourrais)|(?:peux|pourrais) tu) (?:me |nous )?montrer (?:une |la |des |les )?photos? (?:d |de |des |du |a |en |avec )\S/.test(words)
+        || /^(?:est ce qu il |il )(?:fait|pleut|neige|va faire|va pleuvoir|va neiger) /.test(words)) return CLEAR_PAUSE_MS;
+  }
+
   class Endpoint {
     constructor(rate, minimumVoiceMs = MINIMUM_VOICE_MS, endSilenceMs = TURN_END_SILENCE_MS, threshold = .015) { this.threshold = threshold; this.rate = rate; this.minimumVoiceMs = minimumVoiceMs; this.endSilenceMs = endSilenceMs; this.maxSamples = MAX_CAPTURE_BYTES / 2; this.reset(); }
     reset() {
@@ -102,9 +131,28 @@
       this.speaking = false;
       this.level = 0; this.backgroundLevel = null;
       this.earlyId = null; this.earlyTaken = false; this.events = [];
-      this.earlyOffers = 0; this.pauseOffers = 0;
+      this.earlyOffers = 0; this.pauseOffers = 0; this.hesitated = false; this.extraTailMs = 0;
       this.heard = 0; this.probed = false;
       this.lastSpeechSample = 0; this.offeredSpeechSample = -1; this.lastSnapshotSample = 0;
+    }
+    listen(capture, { interruptible, progressive, standby, onEarly, pauseFor, probeMs }) {
+      this.reset();
+      this.minimumVoiceMs = capture.minimumVoiceMs;
+      this.endSilenceMs = interruptible ? capture.interruptionSilenceMs : capture.endSilenceMs;
+      const earlyPauseMs = progressive ? 200 : EARLY_RECOGNITION_SILENCE_MS;
+      this.earlySilenceMs = !interruptible && onEarly && earlyPauseMs < capture.endSilenceMs ? earlyPauseMs : 0;
+      this.progressive = !interruptible && progressive;
+      this.standby = standby; this.probeMs = probeMs;
+      this.pauseFor = this.progressive && this.endSilenceMs === TURN_END_SILENCE_MS ? pauseFor : null;
+    }
+    pauseMs() {
+      if (!this.pauseFor || this.earlyId === null || this.offeredSpeechSample !== this.lastSpeechSample
+          || this.lastSnapshotSample <= this.lastSpeechSample || this.silenceSamples < this.rate * CLEAR_PAUSE_MS / 1000) return this.endSilenceMs;
+      const hint = this.pauseFor(this.earlyId);
+      // Don't shorten a subsequent pause if the speaker has already stopped
+      // and resumed, or if the last syllables were well below onset level.
+      if (hint === CLEAR_PAUSE_MS && !this.hesitated && this.belowOnsetSamples - this.silenceSamples < this.rate * .16) return hint;
+      return hint === HESITATION_MS ? hint : this.endSilenceMs;
     }
     // What happened since the last call: `{ type: 'early', id, samples }` when a pause is
     // long enough to start recognition, `{ type: 'resumed', id }` when speech went on after it.
@@ -174,6 +222,7 @@
         this.sinceSustained = voiced && (this.sinceSustained < this.rate * .16 || resumed)
           ? 0 : this.sinceSustained + samples.length;
       }
+      if (voiced && this.silenceSamples >= this.rate * .4) this.hesitated = true;
       this.silenceSamples = voiced ? 0 : this.silenceSamples + samples.length;
       this.belowOnsetSamples = energy >= this.threshold ? 0 : this.belowOnsetSamples + samples.length;
       if (voiced) this.lastSpeechSample = this.total;
@@ -190,11 +239,17 @@
       }
       // Pulsing room noise can look like soft syllables indefinitely. Allow
       // one extra silence window after the last full-level speech.
-      const silenceLimit = this.rate * this.endSilenceMs / 1000;
+      const pauseMs = this.pauseMs();
+      const silenceLimit = this.rate * pauseMs / 1000;
+      // If soft speech resumes inside the extra hesitation window, give
+      // it the same tail allowance it would have had at the normal limit.
+      if (energy >= this.threshold) this.extraTailMs = 0;
+      if (pauseMs > this.endSilenceMs) this.extraTailMs = pauseMs - this.endSilenceMs;
+      const softLimit = this.rate * (2 * this.endSilenceMs + this.extraTailMs) / 1000;
       // A word starting just before the deadline can still qualify. Never cut
       // while a candidate is sounding or during its short consonant gaps.
       const transientLimit = this.progressive && this.sinceSustained >= silenceLimit && this.silenceSamples >= this.rate * .12;
-      if (!transientLimit && this.silenceSamples < silenceLimit && this.belowOnsetSamples < 2 * silenceLimit) {
+      if (!transientLimit && this.silenceSamples < silenceLimit && this.belowOnsetSamples < softLimit) {
         if (this.offerEarly(voiced)) {
           this.earlyId = this.earlySeq = (this.earlySeq || 0) + 1;
           this.events.push({ type: 'early', id: this.earlyId, samples: join(), progressive: !!this.progressive,
@@ -253,7 +308,12 @@
       let request;
       try { request = this.transcribe(item.blob, item.language, item.abort.signal); } catch { request = null; }
       item.blob = null;
-      Promise.resolve(request).then(value => item.resolve(value ? { value } : null), () => item.resolve(null))
+      Promise.resolve(request).then(value => {
+        if (value && this.current === item && item.familyLanguage) {
+          item.pauseMs = familyPauseMs(value, item.familyLanguage, item.standby);
+        }
+        item.resolve(value ? { value } : null);
+      }, () => item.resolve(null))
         .finally(() => { item.signal.removeEventListener('abort', item.cancel); this.active = null; this.pump(); });
     }
     reset() {
@@ -275,7 +335,7 @@
     return /^(?:sous(?:titrage|titres?)(?:st501|(?:societe)?radiocanada))+$/.test(value);
   }
 
-  const api = { STANDBY_PHRASES, WakeWindow, addressedText, controlWords, isStopControl, standbyLanguage, isStandbyControl, isSubtitleArtifact, Endpoint, SilenceGate, SpeculativeRecognition, TURN_END_SILENCE_MS, INTERRUPTION_END_SILENCE_MS,
+  const api = { familyPauseMs, STANDBY_PHRASES, WakeWindow, addressedText, controlWords, isStopControl, standbyLanguage, isStandbyControl, isSubtitleArtifact, Endpoint, SilenceGate, SpeculativeRecognition, TURN_END_SILENCE_MS, INTERRUPTION_END_SILENCE_MS,
     MINIMUM_VOICE_MS, EARLY_RECOGNITION_SILENCE_MS, RECOGNITION_WARM_INTERVAL_MS, MAX_CAPTURE_BYTES };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.AgentXVoiceCapture = api;
