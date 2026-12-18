@@ -1,0 +1,34 @@
+/* External Family pages share a fixed amount of space with the source notice.
+   A wrapped domain takes space from the frame, never from the notice or controls. */
+@media (min-width: 1200px) {
+  /* Leave the lower corner of the frame available for its own controls. */
+  body[data-avatar-view="menu"]:has([data-family-conversation] #conversationVisual:not([hidden]) [data-openui="reader"]) .superdad-badge[data-family-scene-badge] {
+    left: auto;
+    right: max(12px, env(safe-area-inset-right));
+  }
+  body[data-avatar-view="menu"] [data-family-conversation] [data-openui="reader"] {
+    padding-block: 8px 4px;
+  }
+  body[data-avatar-view="menu"] [data-family-conversation] [data-openui="reader"] .display-block-header {
+    margin-bottom: 4px;
+  }
+  body[data-avatar-view="menu"] [data-family-conversation] [data-openui="reader"] .display-block-action {
+    min-height: 44px;
+    display: inline-flex;
+    align-items: center;
+  }
+  body[data-avatar-view="menu"] [data-family-conversation] [data-openui="reader"] .display-page-holder[data-state="external"]:not(:has(.is-expanded)) {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: calc(60vh + 1.4em + 4px);
+  }
+  body[data-avatar-view="menu"] [data-family-conversation] [data-openui="reader"] .display-page-holder[data-state="external"] .display-block-note {
+    flex: none;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+  body[data-avatar-view="menu"] [data-family-conversation] [data-openui="reader"] .display-page-holder[data-state="external"] iframe {
+    min-height: 0;
+  }
+}
