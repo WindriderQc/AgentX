@@ -208,7 +208,7 @@ function createPersonaTurnHandler({
       const workshop = workshopContext(req.body?.workshop, session);
       const assessedSafety = assessSafety(userText, { adult: !pack.childSafe });
       const navigation = !localReply && toolEnabled(features, displayTool.NAME) && !isLlmX && !consult && !entry.workId && !entry.attachments.length && !inputOnly && !target && !entry.familyPage && conversationBackend(session.backend, conversationEnv) === 'agentx'
-        ? displayTool.forSession({ access, session, declinedView: familyPages.declinedView(userText), catalog: pagesFor(pack), browser: requiredSession?.browser === true && streaming && Boolean(clientTurnId) && !entry.ephemeral, signal: abort.signal }) : null;
+        ? displayTool.forSession({ access, session, requestsForge: familyPages.requestsForge(userText), declinedView: familyPages.declinedView(userText), catalog: pagesFor(pack), browser: requiredSession?.browser === true && streaming && Boolean(clientTurnId) && !entry.ephemeral, signal: abort.signal }) : null;
       const safety = pack.id === VOIX_FAMILY_PACK_ID && !isLlmX ? familyPages.navigationSafety(userText, assessedSafety, assessSafety, { modelNavigation: !!navigation }) : assessedSafety;
       const childBoundary = childBoundaryReply(pack, safety, userText);
       const mathPicture = !localReply && !isLlmX && !childBoundary && !safety.deterministicEscalation ? await mathPictureForConversation(userText, { pack, session, language: preferredSpeechLanguage, conversations }) : null;
@@ -567,7 +567,6 @@ function createPersonaTurnHandler({
       if (holdState?.active) {
         try { holdState = await openHold.touch({ warm: false }); } catch { /* keep the pre-turn status */ }
       }
-      const selectedView = toolEvidence?.status === 'observed' ? navigation?.selected : null;
       if (!picture && !childBoundary && !safety.deterministicEscalation) {
         const policy = entry.familyPage || (pack.id === VOIX_FAMILY_PACK_ID && !isLlmX ? familyPages.issToolDisplay(userText, pagesFor(pack), toolEvidence) : null);
         ({ display, evidence: toolEvidence } = await displayTool.present({ navigation, policy, evidence: toolEvidence, display, visuals, event, family: pack.childSafe, language: preferredSpeechLanguage }));
@@ -612,6 +611,7 @@ function createPersonaTurnHandler({
       }
       if (entry.streamClosed) return;
       const updated = await conversations.getSession({ sessionId: session.sessionId });
+      const handoff = displayTool.handoff(navigation, toolEvidence, display, picture);
       const resultPayload = {
         traceId, speaker: audit.speaker, written: audit.written, speechProjection: audit.speechProjection, ...(consulted ? { consult: consulted } : {}),
         ...(adviceRefs.length ? { adviceRefs } : {}),
@@ -647,7 +647,7 @@ function createPersonaTurnHandler({
           sourceCount: knowledge.sourceCount,
           corpusFingerprint: knowledge.corpusFingerprint
         },
-        continuity, tools: toolEvidence, ...(selectedView?.id === displayTool.HANDOFF && !abort.signal.aborted && { handoff: displayTool.HANDOFF }),
+        continuity, tools: toolEvidence, ...(handoff && { handoff }),
         ...observedTurnPhases(serverPhases, { metadata, toolEvidence, session, channel: req.body?.channel }),
         timings: { totalMs: Date.now() - startedAt },
         audit: { id: String(audit._id), traceId, createdAt: audit.createdAt }
