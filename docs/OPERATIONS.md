@@ -635,6 +635,24 @@ targets/roots. Background jobs are disabled unless
 an external `OBSIDIAN_VAULT_POLICY_PATH` and read-only mount. The historical
 instance policy is intentionally not shipped. See [Data](../data/README.md).
 
+Data treats each registered network collector as expected until explicitly
+archived. Stop and disable its native service first. After five minutes
+without a heartbeat, run `node scripts/retire-network-scanner.js <id>`
+inside Data with its configured, named database. The command is idempotent.
+It only sets `network_scanners.retiredAt`. It never deletes devices, earlier
+reports, history or watch records. Keep a backup and verify the registry
+before and after. To undo, unset only that field for the exact id and
+retirement timestamp in the private database before restarting the agent.
+Archived ids cannot poll for work or submit results (HTTP 410).
+
+`GET /api/v1/network/agents` returns the registry and coverage. Covered
+means a heartbeat within 90 seconds and a successful observation within
+Data's online window. Zero expected collectors means unconfigured. The
+same Core watch raises a local `network-collector-unavailable` incident
+per expected id after five minutes without a heartbeat or one online
+window without a successful scan. The next verified healthy reading or
+explicit retirement resolves it. Registry errors do not imply recovery.
+
 Set `NETWORK_DEVICE_WATCH_MS` (for example `300000`) to let Core check the
 network inventory and raise the `network-new-device` alert once per unknown
 device. With current Data, the watch waits for two consistent observations

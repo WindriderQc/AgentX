@@ -290,6 +290,7 @@ function collectorCard(agent, kind) {
     <div class="metric-row"><span>Runs on</span><strong>${e(host)}</strong></div>
     ${placementRows}
     <div class="metric-row"><span>Last heartbeat</span><strong>${date(agent.lastSeen)}</strong></div>
+    ${kind === 'network' && agent.state === 'stale' ? '<div class="notice warning">Heartbeat received without a recent successful scan.</div>' : ''}
     ${kind === 'network' ? `<div class="metric-row"><span>Last scan</span><strong>${date(agent.lastScanAt)}</strong></div>` : ''}
     <div class="metric-row"><span>${kind === 'network' ? 'CIDR' : 'Sources'}</span><strong class="mono">${e(scope)}</strong></div>
     <div class="metric-row"><span>Collector version</span><strong class="mono">${e(agent.agentVersion || 'unknown')}</strong></div>
@@ -501,7 +502,8 @@ function networkOverview(devicesBody, agentsBody, capability) {
       ${metric(onlineNow, 'online now')}
       ${metric(summary ? number(summary.recent) : '—', 'recently seen')}
       ${metric(summary ? number(summary.historical + summary.never_confirmed) : '—', 'historical / never confirmed')}
-      ${metric(`${agents.filter((agent) => agent.active === true).length}/${agents.length}`, 'active / registered collectors')}
+      ${agentsBody.coverage ? metric(`${number(agentsBody.coverage.covered)}/${number(agentsBody.coverage.expected)}`, 'covered / expected collectors')
+        : metric(`${agents.filter((agent) => agent.active === true).length}/${agents.length}`, 'active / registered collectors')}
       ${metric(capability.nmap === true || capability.nmap?.available || capability.nmapAvailable || agents.some((agent) => agent.active === true && agent.capabilities?.nmap) ? 'ready' : 'bounded', 'native scan capability')}
     </div>
     <p class="muted" id="networkObservationRules">${e(referenceLine)}</p>`;
