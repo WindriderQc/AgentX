@@ -1,0 +1,114 @@
+# AutoResearch and OpenUI in AgentX
+
+Two bounded, offline experiments use fixed inputs, an incumbent, a measurable
+objective and a single held-out check. AgentX owns the evaluator and the decision.
+A candidate can earn review. No command in either experiment can change a live
+setting. Both experiments run on CPU with synthetic examples.
+
+## Personal review
+
+Set `AGENTX_EXPERIMENT_REVIEW=true` in a full-profile Core environment to
+enable **AutoResearch · Comparer les résultats**. The default is off. In a
+personal Nestor session, say **Ouvre AutoResearch** or select the page.
+Core answers an explicit, attachment-free command locally, including in a
+Hermes session. It speaks the decision and the lost evidence without waiting
+for a model or the browser. The reply requests a page by its catalog ID
+`experiment-review`. The browser supplies its own display receipt.
+
+The [screen catalog](../shared/screenDestinations.js) and
+[read-only route](../core/surfaces/household/experiment-review.js) share
+the same grant. The route is unavailable to Family-pinned devices. Family
+and demo catalogs omit the ID. The only report available at
+`/dad/experiments` is the four-case synthetic control. The page cannot
+read files, resolve arbitrary URLs or select the latest job. Use the CLI to
+inspect the separate exploration and validation series.
+
+| Presentation | What changes |
+| --- | --- |
+| Tableau | Native HTML tables, the default |
+| Vue d’ensemble | Scores first, with comparison bars |
+| Cas en premier | Case table and decision first, followed by scores |
+| Texte | The full French summary in a selectable text block |
+
+All views show the same decision and the loss of critical evidence above
+the content. The [result contract](../shared/experimentResult.js) checks
+the complete record against a reviewed control, including three digests.
+A malformed result blocks the report. These hashes support reproducibility
+and do not authenticate third-party reports.
+
+Core parses two reviewed OpenUI programs on the server. Only the order of
+the three typed panels can change. EJS renders escaped values from the
+verified result. The page uses local CSS and no client script. If the parser
+is unavailable, an unexpected node appears or runtime telemetry is enabled,
+Core shows the complete native table with a notice. The parser receives no
+content, actions, HTML, links or instructions from a model. Its separate
+lockfile pins Lang Core and Zod. The installation disables lifecycle scripts
+and normal Core startup loads no parser.
+
+## Replay search ranking
+
+Run these commands from the repository root with Node.
+
+```sh
+node rag/scripts/evaluate-fusion.js --text
+node rag/scripts/evaluate-fusion.js --json
+node rag/scripts/evaluate-fusion.js --search
+```
+
+The [replay](../rag/src/evaluation/fusionReplay.js) uses the production
+reciprocal rank fusion function on two ordered lists of up to ten chunks.
+The only variable is the fusion constant `k`. Top 5 counts questions where
+the expected chunk appears in the first five results. MRR@5 averages the
+reciprocal rank, assigning zero when the expected chunk is absent from the
+first five. Case D demonstrates a retrieval gap that ranking cannot repair.
+
+The control compares 60 and 5. Case A improves from fourth to first but
+case B drops out of the top five. MRR@5 rises from 0.396 to 0.500 while
+coverage falls from three to two of four. The correct verdict is rejection.
+A changed input, evaluator or result breaks the control. Review those
+changes together before revising the pinned record.
+
+The [bounded search](../rag/src/evaluation/fusionSearch.js) evaluates
+1, 2, 4, 5, 6 and 12 on four different cases. A candidate must improve MRR@5
+by at least 0.03 over the incumbent and the better single channel, keep
+top-five coverage and preserve every previously found critical result.
+The highest eligible score wins, with larger k breaking ties. Only that
+candidate sees the two validation cases. The protocol ends there. The data
+are too small and artificial to infer production quality. The runner holds
+no durable campaign state and performs no model, index or service calls.
+
+## Measure kiosk layouts
+
+Install Core dependencies and the isolated parser. The root setup and Core
+image also install the parser. Browser journeys require Playwright with
+Chromium available through Node module resolution.
+
+```sh
+npm ci --prefix core
+npm ci --prefix core/openui --ignore-scripts
+npm test --prefix core/openui
+node --test core/surfaces/household/test/experiment-review.test.js
+node core/tests/browser/experimentReviewJourney.cjs
+KIOSK_LAYOUT_STUDY=1 node core/tests/browser/nestorFamilyViewsJourney.cjs
+```
+
+The [study](../core/tests/browser/fixtures/kioskLayoutStudy.cjs) uses the
+actual Family shell and a synthetic observation page containing a diagram
+and checklist. A separate OpenUI vocabulary limits proposals to 62, 64
+or 66 vh. The ordinary journey and installed kiosk keep their native styles.
+Every trial restores the inline style and checks the same document and geometry.
+The objective is the largest minimum height gain at 1920 and 2560 pixels
+wide, with the first candidate winning a tie. One finalist faces 1280 pixels
+wide. All three viewports are 1080 pixels tall.
+
+A clipped frame, hidden controls, avatar overlap, lost selection, clipped
+reading content or a narrower frame vetoes the gain. Failure to restore,
+an invalid incumbent or an unavailable parser aborts the study. The journey
+prints the location of its JSON report outside the checkout. Keep evidence
+and screenshots outside public Git. Use new cases for a new experiment.
+Neither a rendering test nor a higher score measures human preference.
+
+The [personal browser journey](../core/tests/browser/fixtures/replyOverview.cjs)
+exercises the responsive overview independently. The native browser owns
+layout, list state, pinned selection and embedded pages. ArtX and the
+Family screen permissions retain their existing owners.

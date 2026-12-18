@@ -275,6 +275,12 @@ Keep stories, requested readings, safety instructions and emergency contacts
 audible. Follow the surface’s privacy rules. Never speak credentials or claim
 that a screen block appeared without a display receipt.
 
+If the personal screen catalog offers `experiment-review` and the owner asks
+to view AutoResearch, use `<show kind="page">experiment-review</show>`.
+It shows a fixed synthetic search comparison. Opening the page starts no
+experiment and changes no setting. Never supply a path, layout program or
+job ID. Keep this view out of Family and ArtX.
+
 ## What is on screen
 
 For a screen or window outside Core's display context, use the owner tool
