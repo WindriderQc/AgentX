@@ -13,7 +13,7 @@ models: { providers: {
     baseUrl: 'https://openrouter.ai/api/v1', contextWindow: 8192 }] }
 } } });
 const token = 'local'.repeat(10);
-const admitted = { escalation: { cloud_allowed: true, recommendation: 'allow' } };
+const admitted = { escalation: { cloud_allowed: true, gate_basis: 'cloud_spend', recommendation: 'allow' } };
 
 async function harness(t, gates = [admitted, admitted]) {
   const calls = [], receipts = [];
@@ -122,4 +122,39 @@ test('a replacement must be both configured locally and available with free I/O 
   for (const unsafe of ['other:free', 'org/current', null]) {
     assert.throws(() => select(config, 'specialist', unsafe));
   }
+});
+
+test('only a valid Core cloud verdict is accepted at both checks', async t => {
+  const bad = [{ ...admitted, success: 'false' }, { ...admitted, ok: 0 }, { data: admitted },
+    { escalation: { ...admitted.escalation, gate_basis: 'total_tokens' } }];
+  for (const rule of bad) {
+    for (const gates of [[rule, admitted], [admitted, rule]]) {
+      const { post, calls } = await harness(t, gates);
+      assert.equal((await post()).status, 403);
+      assert.deepEqual(calls, []);
+    }
+  }
+});
+
+test('disconnect during native route discovery prevents any further work', async t => {
+  const waiting = Promise.withResolvers(), unblock = Promise.withResolvers(), closed = Promise.withResolvers();
+  let called = false;
+  const service = server({ token, routes: async () => {
+    waiting.resolve();
+    await unblock.promise;
+    return select(fixture(), 'specialist');
+  }, core: 'http://localhost', send: async () => { called = true; return Response.json(admitted); } });
+  service.on('request', (_, res) => res.once('close', () => closed.resolve()));
+  await new Promise(resolve => service.listen(0, '127.0.0.1', resolve));
+  t.after(() => service.close());
+  const abort = new AbortController();
+  const request = fetch('http://127.0.0.1:' + service.address().port + '/responses', { method: 'POST',
+    headers: { authorization: 'Bearer ' + token }, body: JSON.stringify({ model: 'example' }), signal: abort.signal });
+  await waiting.promise;
+  abort.abort();
+  await assert.rejects(request);
+  await closed.promise;
+  unblock.resolve();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(called, false);
 });

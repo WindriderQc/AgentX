@@ -17,8 +17,12 @@ async function gate(core, send, signal) {
   });
   if (!result.ok) return false;
   const body = await result.json();
-  const rule = (body.data || body).escalation;
-  return body.success !== false && rule?.cloud_allowed === true
+  // Core returns its recommendation directly. Do not infer a grant from
+  // a wrapper, malformed success flag or another budget's health.
+  if (!body || typeof body !== 'object' || Array.isArray(body) || 'data' in body
+    || ['success', 'ok'].some(key => key in body && body[key] !== true)) return false;
+  const rule = body.escalation;
+  return rule?.gate_basis === 'cloud_spend' && rule.cloud_allowed === true
     && (rule.recommendation === 'allow' || rule.recommendation === 'limited');
 }
 
@@ -28,6 +32,10 @@ async function forward(req, res, { token, core, routes, send = fetch, report = (
   if (auth.length !== expected.length || !timingSafeEqual(auth, expected)) return refuse(res, 401);
   const primary = req.url === '/responses';
   if (req.method !== 'POST' || (!primary && req.url !== '/chat/completions')) return refuse(res, 404);
+  const abort = new AbortController();
+  const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(165000)]);
+  res.once('close', () => abort.abort());
+  if (res.destroyed) return;
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
@@ -37,16 +45,16 @@ async function forward(req, res, { token, core, routes, send = fetch, report = (
   let body;
   try { body = JSON.parse(Buffer.concat(chunks)); } catch { return refuse(res, 400); }
   const policy = await routes();
+  signal.throwIfAborted();
   const route = primary ? policy.main : policy.backup;
   if (!route || body?.model !== route.id || body.store === true || body.background === true
     || (body.tools && (!Array.isArray(body.tools) || body.tools.some(tool => tool?.type !== 'function')))) {
     return refuse(res, 403);
   }
-  const abort = new AbortController();
-  const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(165000)]);
-  res.once('close', () => abort.abort());
   if (!await gate(core, send, signal)) return refuse(res, 403);
+  signal.throwIfAborted();
   const headers = await policy.headers(route);
+  signal.throwIfAborted();
   // Recheck after an SDK refresh. A denied tool continuation must not leave the host.
   if (!await gate(core, send, signal)) return refuse(res, 403);
   if (primary) {
@@ -62,6 +70,7 @@ async function forward(req, res, { token, core, routes, send = fetch, report = (
     delete body.session_id;
     body.provider = { allow_fallbacks: false };
   }
+  signal.throwIfAborted();
   const response = await send(route.endpoint + req.url, { method: 'POST', signal, redirect: 'error',
     headers: { ...headers, 'content-type': 'application/json', accept: body.stream ? 'text/event-stream' : 'application/json' },
     body: JSON.stringify(body) });
