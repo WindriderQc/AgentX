@@ -21,6 +21,9 @@ async function journey({ context, origin, family, sample, capture, measure, comp
   });`;
   await page.route('**/*', async route => {
     const req = route.request(), url = new URL(req.url()), p = url.pathname;
+    if (voice && family && url.origin === 'https://example.invalid' && p === '/iss')
+      return route.fulfill({ contentType: 'text/html', body: `<!doctype html>
+        <div style="height:150vh"></div><h1 id="passages">Passages de la station</h1><div style="height:150vh"></div>` });
     if (url.origin !== origin) return route.abort();
     const data = value => route.fulfill({ json: { data: value } });
     if (p === '/assets/household/app.js' || p === '/api/voix/player.js')
@@ -96,7 +99,32 @@ async function journey({ context, origin, family, sample, capture, measure, comp
       report[kind] = await voice(page, card);
       await capture((family ? 'family' : 'personal') + '-voice-' + kind, page);
     }
-    assert.equal(calls.length, 2);
+    if (family) {
+      utterances.push('passages');
+      await page.evaluate(async () => { await window.fixtureAudio.hear(new Blob(['fixture']), {}); });
+      await picture.locator('img').evaluate(img => img.decode());
+      const anchor = reader.frameLocator('iframe').locator('#passages:target');
+      await anchor.waitFor();
+      assert.ok(await anchor.evaluate(el => scrollY > 0 && Math.abs(el.getBoundingClientRect().top) < 1));
+      report.reader = await reader.evaluate(el => {
+        const stage = el.closest('.conversation-stage');
+        const frame = el.querySelector('iframe');
+        const initial = stage.scrollTop;
+        // Some browsers propagate fragment alignment to the parent. Exercise
+        // that alignment explicitly even when the frame scrolls independently.
+        frame.scrollIntoView({ block: 'start' });
+        return {
+          initial, aligned: stage.scrollTop, top: el.getBoundingClientRect().top,
+          frame: frame.getBoundingClientRect().top,
+          image: stage.querySelector('[data-openui=gallery]').getBoundingClientRect().top
+        };
+      });
+      assert.ok(report.reader.initial === 0 && report.reader.aligned === 0 && report.reader.top >= 0
+        && report.reader.image > report.reader.frame, JSON.stringify(report.reader));
+      await picture.scrollIntoViewIfNeeded();
+      assert.ok(await picture.evaluate(el => el.closest('.conversation-stage').scrollTop > 0));
+    }
+    assert.equal(calls.length, family ? 3 : 2);
     assert.equal(utterances.length, 0);
     assert.deepEqual(errors, []);
     await page.close();

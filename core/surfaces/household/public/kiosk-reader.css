@@ -1,6 +1,12 @@
 /* External Family pages share a fixed amount of space with the source notice.
    A wrapped domain takes space from the frame, never from the notice or controls. */
 @media (min-width: 1200px) {
+  /* When a frame navigates to a fragment, keep the title and actions
+     above it in view without restricting manual scrolling. */
+  body[data-avatar-view=montre] [data-family-conversation] .conversation-stage:has([data-openui=reader] .display-page-holder[data-state=external] iframe) {
+    scroll-padding-block-start: 12rem;
+  }
+
   /* Keep the title, image and source in the 72dvh visual board together.
      The zoomed viewport owns any panning, independently of the board. */
   body[data-avatar-view="menu"] [data-family-conversation] #conversationVisual [data-openui="gallery"] .image-viewport img {
