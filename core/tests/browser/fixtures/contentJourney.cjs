@@ -107,6 +107,23 @@ async function journey({ context, origin, family, sample, capture, measure, comp
     await capture('family-table', page);
     await table.locator('.comparison-toggle').first().click();
     await send('image');
+    await picture.locator('img').evaluate(img => img.decode());
+    report.image = [];
+    for (const [width, height] of [[1920, 1080], [3840, 2160]]) {
+      await page.setViewportSize({ width, height });
+      await page.locator('.avatar-dock').evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+      await picture.scrollIntoViewIfNeeded();
+      const card = await picture.boundingBox();
+      const dock = await page.locator('.avatar-dock').boundingBox();
+      const overflow = await picture.evaluate(el => {
+        const holder = el.closest('.display-board-list');
+        return holder.scrollHeight - holder.clientHeight;
+      });
+      report.image.push({ width, card, overflow });
+      assert.ok(overflow <= 1 && card.y >= 0 && card.y + card.height <= height && card.x + card.width < dock.x,
+        JSON.stringify(report.image));
+    }
+    await capture('family-image', page);
     await send('page');
   } else {
     await send('ensemble');
@@ -120,7 +137,9 @@ async function journey({ context, origin, family, sample, capture, measure, comp
   const zoom = picture.locator('.layout-toggle');
   await zoom.click();
   assert.ok(await picture.locator('.image-viewport').evaluate(el => el.scrollWidth > el.clientWidth * 1.9));
-  await zoom.click();
+  await picture.locator('.image-viewport').press('Escape');
+  assert.equal(await zoom.getAttribute('aria-pressed'), 'false');
+  assert.ok(await zoom.evaluate(el => document.activeElement === el));
   const field = reader.frameLocator('iframe').getByRole('textbox');
   await field.fill('Conserver');
   if (!family) {

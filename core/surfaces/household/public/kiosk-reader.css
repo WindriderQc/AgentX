@@ -1,6 +1,11 @@
 /* External Family pages share a fixed amount of space with the source notice.
    A wrapped domain takes space from the frame, never from the notice or controls. */
 @media (min-width: 1200px) {
+  /* Keep the title, image and source in the 72dvh visual board together.
+     The zoomed viewport owns any panning, independently of the board. */
+  body[data-avatar-view="menu"] [data-family-conversation] #conversationVisual [data-openui="gallery"] .image-viewport img {
+    max-height: max(160px, min(60dvh, 72dvh - 128px, 100dvh - 448px));
+  }
   /* Leave the lower corner of the frame available for its own controls. */
   body[data-avatar-view="menu"]:has([data-family-conversation] #conversationVisual:not([hidden]) [data-openui="reader"]) .superdad-badge[data-family-scene-badge] {
     left: auto;
