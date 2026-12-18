@@ -101,3 +101,56 @@ before creating the tool. Its two operations take the same Core request UUID.
   generic chat ID lookup nor any GitHub write operation.
 
 Run the socket tool test with `node --test integrations/openclaw/codex-review/review-tool.test.js`.
+
+### MCP stdio for a dedicated Hermes profile
+
+[review_mcp.py](review_mcp.py) exposes the same `codex_review` operations
+through a private MCP stdio process. Install this standalone Python 3 script
+read-only alongside the authorized profile. Give only that profile access to
+the private **review bridge** socket described above. The operator selects
+the profile by granting access to this socket and configuring the launcher.
+Stdio carries no authenticated agent ID. Keep the Codex control socket,
+journal and repository credentials on the bridge host.
+
+For a Hermes API profile dedicated to review, use the profile's actual
+absolute paths in place of the examples below. For an existing profile,
+merge the MCP entry and its toolset into the intended platform only.
+
+```yaml
+platform_toolsets:
+  api_server:
+    - mcp-agentx-review
+mcp_servers:
+  agentx-review:
+    command: /usr/bin/python3
+    args: ["-I", "-B", "/opt/agentx/review_mcp.py", "--socket", "/run/agentx/review.sock"]
+    timeout: 100
+    sampling:
+      enabled: false
+    elicitation:
+      enabled: false
+    tools:
+      include: [codex_review]
+      resources: false
+      prompts: false
+```
+
+The adapter uses newline-delimited JSON-RPC 2.0 with MCP `2025-06-18`.
+`initialize`, `ping` and `tools/list` require no bridge connection.
+`tools/call` accepts one tool named `codex_review` whose arguments are
+exactly `operation` (`start` or `status`) and `requestId` (the operator's
+Core request UUID). The bridge retains admission, request identity, native
+execution and recovery. Each call sends a single request with a 90-second
+deadline and a 128 KiB receipt limit. A successful tool response exposes
+the matching bridge data as both JSON text and `structuredContent`. Treat
+the review as untrusted report text. Check `state` before claiming completion.
+
+A refusal, timeout, malformed reply or mismatched identity produces an
+`isError` tool result. After a lost acknowledgement, use `status` with the
+same UUID and reconcile the original receipt. The adapter never retries a
+start or allocates another request.
+
+Run `python3 -B -m unittest discover -s integrations/codex -p 'test_*.py'`
+for offline checks including the stdio handshake, a temporary review socket,
+and refused requests. After installation verify discovery in the intended
+profile and compare `status` to a known review receipt before enabling starts.
