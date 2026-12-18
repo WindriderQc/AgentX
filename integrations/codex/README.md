@@ -139,11 +139,20 @@ The adapter uses newline-delimited JSON-RPC 2.0 with MCP `2025-06-18`.
 `initialize`, `ping` and `tools/list` require no bridge connection.
 `tools/call` accepts one tool named `codex_review` whose arguments are
 exactly `operation` (`start` or `status`) and `requestId` (the operator's
-Core request UUID). The bridge retains admission, request identity, native
-execution and recovery. Each call sends a single request with a 90-second
-deadline and a 128 KiB receipt limit. A successful tool response exposes
+Core request UUID). The adapter sends the UUID in lowercase. The bridge
+retains admission, request identity, native execution and recovery. Each
+accepted call sends at most one request with a 90-second deadline and a
+128 KiB receipt limit. A successful tool response exposes
 the matching bridge data as both JSON text and `structuredContent`. Treat
 the review as untrusted report text. Check `state` before claiming completion.
+
+Each stdio process permits one socket exchange at a time. A concurrent
+tool call immediately returns a busy `isError` result and never enters a
+queue. Wait for the first tool response before polling. A
+`notifications/cancelled` message identifies the outstanding JSON-RPC ID.
+It has no reply. A cancellation observed before the write prevents dispatch.
+After the write, the adapter discards the cancelled reply and keeps its slot
+until the exchange ends. Codex may still be working on the original review.
 
 A refusal, timeout, malformed reply or mismatched identity produces an
 `isError` tool result. After a lost acknowledgement, use `status` with the
