@@ -220,7 +220,9 @@
         const command = parser?.parse(wake?.activated ? 'Nestor ' + wake.text : text, [
           { phrase: 'recule', action: 'previous' }, { phrase: 'avance', action: 'next' }
         ]);
-        if (options.followup === false && !command?.addressed) return null;
+        // A joined wake leaves the frame now, even if the voice loop still
+        // needs to collect a correction before submitting the question.
+        if (options.followup === false && !wake?.activated && !command?.addressed) return null;
         if (command?.custom && ['previous', 'next'].includes(command.action)) {
           return { action: command.action, applied: navigate(command.action === 'previous' ? -1 : 1),
             addressed: command.addressed, message: command.action === 'previous' ? 'Photo précédente.' : 'Photo suivante.' };
