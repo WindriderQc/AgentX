@@ -1,0 +1,116 @@
+'use strict';
+
+jest.mock('../../../src/clients/coreHeavyQueue', () => ({ getHeavyWork: jest.fn() }));
+
+const { getHeavyWork } = require('../../../src/clients/coreHeavyQueue');
+const { validateRequest, verifyDispatch, intentHash, seriesPattern } =
+    require('../../../src/services/benchmark/calibrationSeriesRequest');
+
+const judge = {
+    host: 'http://judge.test:11000', model: 'example:tag', num_ctx: 2048, num_predict: 400,
+    timeout: 10000, temperature: 0.1, seed: 2, max_retries: 0, think: false, voting_count: 1
+};
+const request = {
+    seriesId: 'series-' + 'a'.repeat(32), requestId: 'slice-' + 'b'.repeat(32),
+    queueRequestId: 'bfcc6aba-4841-4c6e-8e33-e4eae633bced', dispatchId: 'c84b2a2a-533e-4077-85d7-fb502798eb8a',
+    offset: 0, count: 4, judge
+};
+const invalid = expect.objectContaining({ statusCode: 400, code: 'CALIBRATION_INVALID_REQUEST' });
+
+test('accepts explicit settings at the slice boundaries', () => {
+    expect(request.seriesId).toMatch(seriesPattern);
+    expect(validateRequest(request)).toBeUndefined();
+    expect(validateRequest({ ...request, offset: 999, count: 1,
+        judge: { ...judge, host: 'https://judge.test', think: true, num_ctx: 512, temperature: 0 } })).toBeUndefined();
+});
+
+test('requires every field, including zero and false settings', () => {
+    for (const key of Object.keys(request)) {
+        const incomplete = { ...request };
+        delete incomplete[key];
+        expect(() => validateRequest(incomplete)).toThrow(invalid);
+    }
+    for (const key of Object.keys(judge)) {
+        const incomplete = { ...judge };
+        delete incomplete[key];
+        expect(() => validateRequest({ ...request, judge: incomplete })).toThrow(invalid);
+        expect(() => validateRequest({ ...request, judge: { ...judge, [key]: undefined } })).toThrow(invalid);
+    }
+});
+
+test.each([
+    { seriesId: 'unbound' }, { requestId: [request.requestId] }, { dispatchId: 'x' }, { queueRequestId: null },
+    { offset: -1 }, { offset: 1000 }, { offset: 1.5 }, { count: 0 }, { count: 5 }, { count: '1' },
+    { case_ids: [] }, { results: [] }, { judge: null }, { judge: [judge] }
+])('rejects an invalid slice %j', changes => {
+    expect(() => validateRequest({ ...request, ...changes })).toThrow(invalid);
+});
+
+test.each([
+    { host: 'malformed' }, { host: 'ftp://judge.test' }, { host: 'http://user@judge.test' },
+    { host: 'http://judge.test/path' }, { host: 'http://judge.test?x' }, { host: 'http://judge.test#x' },
+    { host: 'http://0.0.0.0' }, { host: ' http://judge.test' },
+    { model: '' }, { model: ' alias' }, { model: 'tag\n' }, { model: ['tag'] },
+    { num_ctx: 511 }, { num_ctx: '512' }, { num_predict: 99 }, { timeout: 4999 }, { timeout: 2147483648 },
+    { temperature: Infinity }, { temperature: -1 }, { temperature: '0' }, { seed: null }, { seed: 1.5 },
+    { max_retries: -1 }, { max_retries: true }, { think: null }, { think: 'false' }, { voting_count: 2 },
+    { multi_judge: {} }, { case_ids: [] }, { execution_contract: {} }
+])('rejects implicit, invalid or extra judge settings %j', changes => {
+    expect(() => validateRequest({ ...request, judge: { ...judge, ...changes } })).toThrow(invalid);
+});
+
+test('matches a sorted compact JSON digest computed outside Node before dispatch', () => {
+    const hash = '8f85b88efc940ec1857221c2853f2edf91389f5a5c7d1e596bdaff91ae2280ca';
+    expect(intentHash(request)).toBe(hash);
+    const reordered = Object.fromEntries(Object.entries(judge).reverse());
+    expect(intentHash({ ...request, judge: reordered, queueRequestId: null, dispatchId: null })).toBe(hash);
+    for (const change of [{ offset: 1 }, { count: 2 }, { seriesId: request.requestId },
+        { requestId: request.seriesId }, { judge: { ...judge, seed: 3 } }]) {
+        expect(intentHash({ ...request, ...change })).not.toBe(hash);
+    }
+});
+
+describe('Core dispatch', () => {
+    const at = '2030-01-01T00:00:00.000Z';
+    const after = '2030-01-01T00:05:00.000Z';
+    const job = {
+        id: request.queueRequestId, key: request.requestId, dispatchId: request.dispatchId,
+        hosts: [judge.host], kind: 'diagnostic', executor: { mode: 'operator' }, state: 'dispatching',
+        notBefore: at, startBefore: after, reservation: { start: at, end: after },
+        title: 'Calibration ' + intentHash(request) + ' first slice'
+    };
+
+    beforeEach(() => {
+        jest.spyOn(Date, 'now').mockReturnValue(Date.parse(at));
+        getHeavyWork.mockReset();
+    });
+    afterEach(() => jest.restoreAllMocks());
+
+    test.each(['dispatching', 'running'])('accepts the exact %s reservation at its start', async state => {
+        getHeavyWork.mockResolvedValue({ ...job, state });
+        await expect(verifyDispatch(request)).resolves.toBeUndefined();
+        expect(getHeavyWork).toHaveBeenCalledWith(request.queueRequestId);
+    });
+
+    test.each([
+        { id: request.dispatchId }, { key: request.seriesId }, { dispatchId: request.queueRequestId },
+        { state: 'reserved' }, { state: 'uncertain' }, { state: 'completed' },
+        { kind: 'benchmark' }, { executor: { mode: 'automatic' } },
+        { hosts: ['http://other.test'] }, { hosts: [judge.host, judge.host] }, { hosts: [] },
+        { notBefore: after }, { startBefore: at }, { reservation: null },
+        { reservation: { start: after, end: after } }, { reservation: { start: at, end: at } },
+        { title: 'Replay ' + intentHash(request) }, { title: 'Calibration ' + intentHash({ ...request, offset: 4 }) }
+    ])('rejects a mismatched reservation %j', async change => {
+        getHeavyWork.mockResolvedValue({ ...job, ...change });
+        await expect(verifyDispatch(request)).rejects.toMatchObject({
+            statusCode: 409, code: 'CALIBRATION_DISPATCH_MISMATCH'
+        });
+    });
+
+    test('refuses malformed input before reading Core and refuses a missing dispatch', async () => {
+        await expect(verifyDispatch({ ...request, count: 5 })).rejects.toThrow(invalid);
+        expect(getHeavyWork).not.toHaveBeenCalled();
+        getHeavyWork.mockResolvedValue(null);
+        await expect(verifyDispatch(request)).rejects.toMatchObject({ statusCode: 409 });
+    });
+});

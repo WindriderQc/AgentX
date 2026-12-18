@@ -118,13 +118,15 @@ function summarizeRecord(record) {
  * Persist a calibration for its exact frozen contract. Partial diagnostics
  * cannot publish; incomplete runs remain inspectable but never decide quality.
  */
-async function recordAccuracyCalibration(report, { digest = null } = {}) {
+async function recordAccuracyCalibration(report, { digest = null, recordId = null } = {}) {
     if (report.diagnostic === true) throw new Error('Diagnostic calibration cannot publish qualification');
     const contract = buildJudgeQualificationContract(report.judge_config);
     const contractFingerprint = qualificationContractFingerprint(contract);
     // Fail fast instead of buffering the write until the driver times out.
     if (mongoose.connection.readyState !== 1) throw new Error('database unavailable; qualification not recorded');
     const record = await JudgeQualification.create({
+        // A completed multi-step calibration reserves this ID before publishing.
+        ...(recordId && { _id: recordId }),
         judge_model: report.model,
         judge_host: report.host,
         judge_model_key: modelKey(report.model),
