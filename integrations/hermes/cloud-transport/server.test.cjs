@@ -15,10 +15,10 @@ models: { providers: {
 const token = 'local'.repeat(10);
 const admitted = { escalation: { cloud_allowed: true, gate_basis: 'cloud_spend', recommendation: 'allow' } };
 
-async function harness(t, gates = [admitted, admitted]) {
+async function harness(t, gates = [admitted, admitted], subscription) {
   const calls = [], receipts = [];
   const service = server({ token, core: 'http://localhost', routes: async () => ({
-    ...select(fixture(), 'specialist'), headers: async () => ({ authorization: 'Bearer upstream' }) }),
+    ...select(fixture(), 'specialist', undefined, subscription), headers: async () => ({ authorization: 'Bearer upstream' }) }),
   async send(url, options) {
     assert.equal(options.redirect, 'error');
     if (url instanceof URL) {
@@ -157,4 +157,27 @@ test('disconnect during native route discovery prevents any further work', async
   unblock.resolve();
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(called, false);
+});
+
+const subscription = { agentId: 'specialist', provider: 'openai', model: 'second',
+  contextWindow: 8192, api: 'openai-chatgpt-responses', billing: 'included' };
+
+test('subscription backup is a distinct included model tied to this account scope', () => {
+  const selectPin = pin => select(fixture(), 'specialist', undefined, pin);
+  const { main, backup } = selectPin(subscription);
+  assert.equal(backup.endpoint, main.endpoint);
+  for (const change of [{ model: main.id }, { provider: 'other' }, { model: '../outside' },
+    { billing: 'paid' }, { contextWindow: 0 }, { api: 'completions' }, { agentId: 'other' }]) {
+    assert.throws(() => selectPin({ ...subscription, ...change }));
+  }
+  assert.throws(() => select(fixture(), 'specialist', 'org/test:free', subscription));
+});
+
+test('a subscription pin removes the free route and only accepts Responses for both models', async t => {
+  const { post, calls } = await harness(t, Array(4).fill(admitted), subscription);
+  assert.equal((await post({ model: 'org/test:free' }, '/chat/completions')).status, 403);
+  assert.equal((await post({ model: 'second' }, '/chat/completions')).status, 403);
+  for (const model of ['example', 'second']) assert.equal((await post({ model })).status, 200);
+  assert.deepEqual(calls.map(c => c.body.model), ['example', 'second']);
+  assert.ok(calls.every(c => c.url === 'https://chatgpt.com/backend-api/codex/responses'));
 });
