@@ -138,6 +138,10 @@ const SUMMARY = /^(?:therefore|thus|consequently|so)\b|\bthere (?:are|is)\b/i;
 function labelled(sentence, label) {
     if (DISPUTED.test(sentence)) return null;
     const claim = sentence.slice(label.index + label[0].length).replace(/^(?:exactly |simply |boxed: )/i, '');
+    // A labelled final block can restate the quantity before the scalar.
+    // Keep the whole claim so alternatives and corrections still abstain.
+    const restatement = claim.match(/^the (?:sum|total|product|difference|quotient|remainder) (?:is|equals) (.+)$/i);
+    if (restatement) return scalar(restatement[1], true);
     const value = scalar(claim, true);
     if (value !== null) return value;
     // A label can contain the entire calculation. Do not interpret a

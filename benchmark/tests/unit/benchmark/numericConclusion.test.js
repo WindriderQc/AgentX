@@ -13,6 +13,8 @@ describe('numericConclusion', () => {
         ['The final result is minus thirty-five.', -35],
         ['Using the earlier count, we get exactly sixty-four as our final answer.', 64],
         ['Answer: nineteen.', 19],
+        ['**Final Answer:**\nThe sum is **1,432**.', 1432],
+        ['Final answer: The product equals 56.', 56],
         ['zero', 0],
         ['x=6. Final answer 13', 13],
         ['**-11**', -11],
@@ -49,6 +51,8 @@ describe('numericConclusion', () => {
 
     test.each([
         null, {}, '', '  ', 'I measured 17 samples.', 'Cannot answer.',
+        'Final answer: The sum is 17 or 18.', 'Final answer:\nThe sum is not 17.',
+        'Final answer: The sum is 17.\nFinal answer: 18.',
         'The answer is not 17.', '17 is wrong.', 'The answer is 17. This is incorrect.',
         'The answer is 17 or 16.', '17 or\n16', 'The answer is 17.\nOr maybe 19.',
         'The final answer is 17.\nActually, 18.', 'Answer: 17. It could be 18.',
