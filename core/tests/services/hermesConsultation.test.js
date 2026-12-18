@@ -184,7 +184,10 @@ test.each([
     { provider: 'custom', model: 'agentx-primary' }],
   [{ model: 'vendor/fixture:local', provider: { name: 'private' } }, { model: 'vendor/fixture:local' }],
   [{ provider: 'custom', model: 'https://private.fixture' }, { provider: 'custom' }],
-  [{ provider: profile.token, model: 'sk-private-credential' }, undefined]
+  [{ provider: profile.token, model: 'sk-private-credential' }, undefined],
+  [{ provider: 'github_pat_private', model: 'vendor/github_pat_private' }, undefined],
+  [{ provider: 'private', credentials: { apiKey: 'private' }, model: 'known' }, { model: 'known' }],
+  [{ provider: 'valid', model: 'vendor/private', access_token: 'private' }, { provider: 'valid' }]
 ])('Hermes evidence projects only observed identifiers from a completed receipt (%#)', async (runtime, expected) => {
   const { service } = fixture({ observe: () => Response.json({ ...receipt, usage: undefined, runtime }) });
   const input = request(), client = service();

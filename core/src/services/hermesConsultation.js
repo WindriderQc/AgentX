@@ -14,7 +14,16 @@ const unavailable = () => new Error('The original Hermes consultation cannot be 
 
 // Project identifiers from the verified terminal receipt only. Neither the
 // configured route nor a particular provider proves a fallback occurred.
-function observedRuntime(runtime, token) {
+function observedRuntime(receipt, token) {
+  const { runtime } = receipt;
+  const secrets = [token];
+  for (const source of [receipt, runtime, runtime?.credentials, receipt.credentials]) {
+    for (const [name, item] of Object.entries(source || {})) {
+      if (/(?:token|api[_-]?key|secret|authorization|password)$/i.test(name) && typeof item === 'string' && item) {
+        secrets.push(item.replace(/^Bearer +/i, ''));
+      }
+    }
+  }
   const fields = {};
   for (const [field, pattern] of [
     ['provider', /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,39}$/],
@@ -22,7 +31,8 @@ function observedRuntime(runtime, token) {
   ]) {
     const value = runtime?.[field];
     if (typeof value === 'string' && pattern.test(value) && !value.includes('//')
-      && !value.includes(token) && !/(?:^|[/:])(?:sk-|gh[pousr]_|hf_)/i.test(value)) fields[field] = value;
+      && !secrets.some(secret => value.includes(secret))
+      && !/(?:^|[/:])(?:sk-|gh[pousr]_|github_pat_|hf_|AKIA|eyJ[^.]+[.])/i.test(value)) fields[field] = value;
   }
   return Object.keys(fields).length ? fields : null;
 }
@@ -90,7 +100,7 @@ function createHermesConsultations({ env, conversations, fetchImpl, recordUsage 
       return;
     }
     if (state.state !== 'completed' || typeof receipt.output !== 'string' || !receipt.output.trim()) throw unavailable();
-    const runtime = observedRuntime(receipt.runtime, token);
+    const runtime = observedRuntime(receipt, token);
     await conversations.recordTurn({ sessionId: row.sessionId, ...scope, traceId: row.consultation.requestId,
       inputText: row.consultation.question, replyText: receipt.output, outcome: 'answered',
       model: runtime?.model, modelProvider: runtime?.provider, usage: receipt.usage,
