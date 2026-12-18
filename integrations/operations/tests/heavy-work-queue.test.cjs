@@ -1,7 +1,7 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { parse, runJob, main } = require('../heavy-work-queue.cjs');
+const { parse, runJob, main, finishOperator } = require('../heavy-work-queue.cjs');
 const job = { id: '00000000-0000-4000-8000-000000000001', revision: 2, kind: 'benchmark', executor: { plan: 'synthetic' } };
 
 test('photo controls use the owner API and the current revision without reserving or starting a job', async () => {
@@ -279,4 +279,43 @@ test('a retained preparation plan does not report success while native release r
     error => error.outcome === 'uncertain' && /release still needs reconciliation/.test(error.message));
   assert.equal(launches, 1);
   assert.equal(events.filter(([endpoint]) => endpoint.endsWith('/prepared')).length, 1);
+});
+
+test('operator finish retries the same receipt only after the matching native authority releases', async () => {
+  const calls = [];
+  const b = { dispatchId: 'same-dispatch', expectedRevision: 3, receiptSha256: 'f'.repeat(64) };
+  const error = Object.assign(new Error('Native runtime authority remains held; reconcile it through its owner first'), { status: 409 });
+  let writes = 0, reads = 0;
+  const client = async (route, body) => {
+    calls.push({ route, body });
+    if (body) {
+      if (!writes++) throw error;
+      return { state: 'completed' };
+    }
+    return { contract: 'agentx.operator-release/v1', authority: 'core.runtime-coordination',
+      queueRequestId: job.id, dispatchId: b.dispatchId, runtimeReleased: ++reads === 2 };
+  };
+  assert.deepEqual(await finishOperator(client, job.id, b, async () => {}), { state: 'completed' });
+  assert.deepEqual(calls.map(x => x.body), [b, undefined, undefined, b]);
+});
+
+test('operator finish never resends on a different conflict or missing matching release', async () => {
+  const b = { dispatchId: 'same-dispatch' };
+  const held = 'Native runtime authority remains held; reconcile it through its owner first';
+  for (const [message, probe, expectedReads] of [
+    ['Request changed', null, 0],
+    [held, { contract: 'agentx.operator-release/v1', authority: 'core.runtime-coordination',
+      queueRequestId: job.id, dispatchId: 'different', runtimeReleased: true }, 1],
+    [held, { contract: 'agentx.operator-release/v1', authority: 'core.runtime-coordination',
+      queueRequestId: job.id, dispatchId: b.dispatchId, runtimeReleased: false }, 3],
+  ]) {
+    const original = Object.assign(new Error(message), { status: 409 });
+    let writes = 0, reads = 0;
+    await assert.rejects(finishOperator(async (_route, body) => {
+      if (body) { writes++; throw original; }
+      reads++; return probe;
+    }, job.id, b, async () => {}), err => err === original);
+    assert.equal(writes, 1);
+    assert.equal(reads, expectedReads);
+  }
 });
