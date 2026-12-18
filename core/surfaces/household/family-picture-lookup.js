@@ -1,6 +1,6 @@
 'use strict';
 
-const { familyFrameTurn } = require('./family-frame-access');
+const { familyFrameTurn, framePrincipal, screenLookupEnabled } = require('./family-frame-access');
 const { loadFrameConfig } = require('../../src/services/photos/photoFrameService');
 const { familyFrameReceipts } = require('./family-frame-receipts');
 
@@ -184,7 +184,8 @@ function frameScope(en) {
   return { text: en ? 'I can only show photos from the photo frame here.' : 'Ici, je peux seulement montrer les photos du Cadre.', display: [] };
 }
 
-async function replyForTurn(device, packId, session, request) {
+async function replyForTurn(req, browser, packId, session, request) {
+  const device = framePrincipal(req, browser);
   let choice = photoChoice(request.text);
   const source = sourceOnly(request.text);
   const en = request.language === 'en';
@@ -212,7 +213,13 @@ async function replyForTurn(device, packId, session, request) {
     catch { return householdReply({ source: 'photos' }, request); }
     if (config?.conversationLookupMode === 'frame-only') {
       if (choice.source === 'web' || choice.source === 'media') return frameScope(en);
-      if (!familyFrameTurn(device, packId, session.scopeId)) return {
+      const allowed = familyFrameTurn(device, packId, session.scopeId);
+      if (!allowed && screenLookupEnabled(config)) return {
+        text: en ? 'Photo frame search is unavailable in this browser. Reopen Family to reconnect.'
+          : 'La recherche du Cadre est indisponible ici. Rouvre Famille pour te reconnecter.',
+        display: []
+      };
+      if (!allowed) return {
         text: en ? 'Photo frame search requires a pinned Family device.'
           : 'La recherche dans le Cadre nécessite un appareil épinglé à Famille.',
         display: []

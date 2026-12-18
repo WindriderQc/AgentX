@@ -25,6 +25,7 @@
 const express = require('express');
 const { createPhotoService } = require('../src/services/photos/photoService');
 const { createPhotoFrameService } = require('../src/services/photos/photoFrameService');
+const { rememberFrameScreen, framePrincipal } = require('../surfaces/household/family-frame-access');
 const { familyFrameReceipts } = require('../surfaces/household/family-frame-receipts');
 const { requestPrincipal } = require('../src/helpers/requestCaller');
 
@@ -50,26 +51,40 @@ function createPhotoRoutes({ service = createPhotoService(), frame = createPhoto
   const router = express.Router();
   router.use((_req, res, next) => { res.set('Cache-Control', 'private, no-store'); next(); });
   const handle = (fn) => async (req, res) => {
-    try { return res.json({ ok: true, data: await fn(req) }); } catch (error) { return sendError(res, error); }
+    try { return res.json({ ok: true, data: await fn(req, res) }); } catch (error) { return sendError(res, error); }
   };
 
   router.get('/status', handle(() => service.status()));
-  router.get('/frame/status', handle(() => frame.status()));
-  router.get('/frame/next', handle((req) => frame.next(req.query.exclude, req.query.recent)));
+  router.get('/frame/status', handle((req, res) => {
+    const status = frame.status();
+    if (status.enabled) rememberFrameScreen(req, res);
+    return status;
+  }));
+  router.get('/frame/next', handle(async (req, res) => {
+    const next = await frame.next(req.query.exclude, req.query.recent);
+    rememberFrameScreen(req, res);
+    return next;
+  }));
   const sendPreview = (res, image) => {
     res.set({ 'Content-Type': image.contentType, 'Content-Length': String(image.bytes.length),
       'X-Content-Type-Options': 'nosniff', 'Content-Disposition': 'inline' });
     return res.end(image.bytes);
   };
   router.get('/frame/lookup/:receipt/image', async (req, res) => {
-    const receipt = familyFrameReceipts.claim(req.familyDevice, req.params.receipt);
+    const noPhoto = () => sendError(res, Object.assign(new Error('No such approved photo'), { status: 404, code: 'PHOTOS_NOT_FOUND' }));
+    const principal = framePrincipal(req, true);
+    const receipt = familyFrameReceipts.claim(principal, req.params.receipt);
     try {
       const session = receipt && await readFrameSession(receipt.sessionId);
       if (!session || session.sessionId !== receipt.sessionId || session.ephemeral || session.status !== 'active'
         || session.packId !== 'kidx_nestor' || session.scopeId !== 'family') {
-        return sendError(res, Object.assign(new Error('No such approved photo'), { status: 404, code: 'PHOTOS_NOT_FOUND' }));
+        return noPhoto();
       }
-      return sendPreview(res, await frame.conversationImage(receipt.assetId));
+      const preview = await frame.conversationImage(receipt.assetId);
+      if (!familyFrameReceipts.claim(principal, req.params.receipt)) {
+        return noPhoto();
+      }
+      return sendPreview(res, preview);
     } catch (error) { return sendError(res, error); }
   });
   router.get('/frame/:id/image', async (req, res) => {

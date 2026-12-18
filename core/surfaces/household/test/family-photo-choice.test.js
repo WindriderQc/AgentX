@@ -107,3 +107,12 @@ test('a spoken photo source is preserved without inferring a drawing, a name or 
   await h.turn('Explique pourquoi une photo de montagne est floue.', 'voice');
   assert.equal(h.sent.length, 1);
 });
+
+test('a local picture lookup never schedules a second model but ordinary turns still can', async () => {
+  let reviews = 0;
+  const h = harness({ packId:'kidx_nestor', backend:'agentx', onReview: () => reviews++ });
+  await h.turn('Montre-moi une photo de montagne.', 'voice');
+  assert.equal(reviews, 0);
+  await h.turn('Pourquoi le ciel est bleu?', 'voice');
+  assert.equal(reviews, 1);
+});
