@@ -5,7 +5,7 @@ import numpy as np
 import pytest
 
 from app.tts import voxcpm
-from app.tts.pocket_server import make_language_router, stream_voice
+from app.tts.pocket_server import make_language_router, prepare_states, stream_voice, voice_presets
 from app.tts.cloned_voice_worker import LEAD_SILENCE, TAIL_SILENCE, Worker, at_rate, soften_ending
 
 
@@ -160,3 +160,26 @@ def test_a_bilingual_worker_passes_the_job_language_to_its_generator():
     consume("en")
     consume("")       # omitted language falls back to the first declared one
     assert seen == ["fr", "en", "fr"]
+
+
+def test_presets_are_scoped_to_one_voice_and_language_and_keep_the_public_voice_ids():
+    class Echo:
+        def get_state_for_audio_prompt(self, source):
+            return source
+
+    refs = {key: {"options": {"reference_wav_path": key + ".wav"}} for key in ("first", "second")}
+    presets = voice_presets(["en:first=alba", "en:second=anna"], ("english", "french"), refs, {"alba", "anna"})
+    assert prepare_states(Echo(), "english", refs, presets) == {"first": "alba", "second": "anna"}
+    assert prepare_states(Echo(), "french", refs, presets) == {"first": "first.wav", "second": "second.wav"}
+    del presets["english", "first"]
+    assert prepare_states(Echo(), "english", refs, presets) == {"first": "first.wav", "second": "anna"}
+
+
+@pytest.mark.parametrize("entries", [
+    ["fr:first=alba"], ["en:unknown=alba"], ["english:first=alba"],
+    ["en:first=./file.wav"], ["en:first=https://example.org/audio"], ["en:first=unknown"],
+    ["en:first=alba", "en:first=anna"], [""], ["en:first"], ["en:first=alba=anna"],
+])
+def test_preset_rejects_disabled_languages_unknown_ids_ambiguous_and_external_sources(entries):
+    with pytest.raises(ValueError):
+        voice_presets(entries, ("english",), {"first"}, {"alba", "anna"})
