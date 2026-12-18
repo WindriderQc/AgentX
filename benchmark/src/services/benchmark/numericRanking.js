@@ -92,8 +92,8 @@ async function assessments(rows, replacements, evidence = new Map()) {
 async function detailAssessments(results) {
     const ids = results.filter(row => isNumeric(row) && row.success && row._id).map(row => row._id);
     if (!ids.length) return new Map();
-    const { currentReplays } = require('./currentReplays');
-    return assessments(results, await currentReplays(ids.map(String)));
+    const { rankingReplays } = require('./numericAnswerReplay');
+    return assessments(results, await rankingReplays(ids.map(String)));
 }
 
 function scoreFields(row, assessment, supplement) {

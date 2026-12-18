@@ -76,11 +76,25 @@ function validateLocal(row, batch) {
             (frozen[key] ?? null) === (settings[key] ?? null)), 'local generation contract changed');
 }
 
+function validateOriginalExecution({ row, batch, prompt, source }) {
+    const { cohortFingerprintForBatchSync } = require('./qualityCohort');
+    requireSource(cohortFingerprintForBatchSync(batch, batch.judge_config, { scorerVersion: row.scorer_version }) === source.cohort,
+        'generation or original judge contract changed');
+    const target = normalizeBenchmarkTarget(row.execution_target);
+    const settings = row.execution_settings;
+    requireSource(target.fingerprint === row.execution_target.fingerprint && executionHost(target) === row.host
+        && settings.num_predict > 0 && settings.num_predict === row.truncation?.response_limit
+        && row.prompt === (settings.hint_applied ? prompt.prompt + '\n\n' + settings.hint_text : prompt.prompt),
+    'execution target or issued question changed');
+    if (target.executionKind === 'harness') validateSubscription(row, batch, target);
+    else validateLocal(row, batch);
+    return target;
+}
+
 function validateReasoningSource(input) {
     try {
         const { row, prompt, batch, source, scorerVersion, qualificationFingerprint, base } = input;
         const saved = require('./gradeReplay').validateGeneration(input, true);
-        const { cohortFingerprintForBatchSync } = require('./qualityCohort');
         const deterministic = base?.scoring_method === 'deterministic'
             && base.deterministic_type === 'numeric' && typeof base.matched_expected === 'boolean'
             && base.deterministic_pass === base.matched_expected
@@ -99,14 +113,7 @@ function validateReasoningSource(input) {
         requireSource(typeof assessment?.correct === 'boolean' && (!deterministic || assessment.correct === base.matched_expected)
             && assessment.requiresReasoning && assessment.rule !== 'human' && assessment.reasoningScore === null,
             'no missing reasoning assessment');
-        requireSource(cohortFingerprintForBatchSync(batch, batch.judge_config, { scorerVersion: row.scorer_version }) === source.cohort,
-            'generation or original judge contract changed');
-        const target = normalizeBenchmarkTarget(row.execution_target);
-        const settings = row.execution_settings;
-        requireSource(target.fingerprint === row.execution_target.fingerprint && executionHost(target) === row.host
-            && settings.num_predict > 0 && settings.num_predict === row.truncation?.response_limit
-            && row.prompt === (settings.hint_applied ? prompt.prompt + '\n\n' + settings.hint_text : prompt.prompt),
-        'execution target or issued question changed');
+        const target = validateOriginalExecution(input);
         if (row.scorer_version === SCORER_VERSION) {
             requireSource(row.scoring_method === base.scoring_method && base.quality_cohort_fingerprint === source.cohort
                 && row.quality_score === base.quality_score && row.deterministic_score === base.deterministic_score
@@ -121,8 +128,6 @@ function validateReasoningSource(input) {
                 && base.quality_cohort_fingerprint === regradedCohort(source, { scorerVersion, qualificationFingerprint }),
             'missing current local replay by this judge');
         }
-        if (target.executionKind === 'harness') validateSubscription(row, batch, target);
-        else validateLocal(row, batch);
         return saved;
     } catch (error) {
         if (error.code === 'GRADE_REPLAY_SOURCE') throw error;
@@ -175,4 +180,4 @@ function acceptedReasoningGrade(job, source, grade, row, base) {
         && qualificationContractFingerprint(score.judge_qualification_contract) === job.qualificationFingerprint);
 }
 
-module.exports = { REASONING_PURPOSE, validateReasoningSource, validReasoningScore, sourceFingerprint, acceptedReasoningGrade };
+module.exports = { validateOriginalExecution, REASONING_PURPOSE, validateReasoningSource, validReasoningScore, sourceFingerprint, acceptedReasoningGrade };

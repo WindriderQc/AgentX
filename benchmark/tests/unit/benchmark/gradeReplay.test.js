@@ -16,6 +16,8 @@ const { SCORER_VERSION } = require('../../../src/services/scoring/scorerVersion'
 const { validateSource, replayGrade } = require('../../../src/services/benchmark/gradeReplay');
 const { qualificationContractFingerprint, buildJudgeQualificationContract } = require('../../../src/services/benchmark/judgeQualificationContract');
 const { validateReasoningSource, acceptedReasoningGrade, sourceFingerprint } = require('../../../src/services/benchmark/numericReasoningReplay');
+const { buildEntry, replayAnswers, rankingReplays } = require('../../../src/services/benchmark/numericAnswerReplay');
+const { NUMERIC_POLICY } = require('../../../src/services/benchmark/numericAssessment');
 const { regradedCohort } = require('../../../src/services/benchmark/currentReplays');
 const { intentHash } = require('../../../src/services/benchmark/gradeReplayRequest');
 
@@ -83,8 +85,8 @@ function coding() {
     }, 'def add(x, y):\n    return x + y');
 }
 
-async function numericSource(kind = 'local', question = 'Calculate 11 + 8. Show your work.', answer = '11 + 8 = 19.\nFinal answer: 19') {
-    const input = await setup({ prompt: question, output_contract: undefined }, answer);
+async function numericSource(kind = 'local', question = 'Calculate 11 + 8. Show your work.', answer = '11 + 8 = 19.\nFinal answer: 19', changes = {}) {
+    const input = await setup({ prompt: question, output_contract: undefined, ...changes }, answer);
     const { row, prompt, batch, judgeConfig, source } = input;
     const { candidateKey } = require('../../../src/services/benchmark/inferenceContractSnapshot');
     const { model, host, model_digest: digest } = row;
@@ -160,6 +162,159 @@ function subscriptionSource({ row, batch, source }) {
         usage: row.provider_usage, result: { contractSatisfied: true, fingerprint: fingerprint(row.response) }
     }, { envelope });
 }
+
+describe('judge-free historical numeric entries', () => {
+    async function example(answer = '19', changes = {}, kind = 'historical') {
+        const { row, source, batch, prompt } = await numericSource(kind, 'Calculate 11 + 8.', answer, changes);
+        return { row, source, batch, prompt };
+    }
+
+    afterEach(() => expect(fetch).not.toHaveBeenCalled());
+
+    test.each([
+        ['19', 0, 10],
+        ['11 + 8 = 19. Final answer: 21', 10, 0]
+    ])('uses the visible conclusion of %s independently of the old grade', async (answer, originalScore, answerScore) => {
+        const input = await example(answer);
+        Object.assign(input.row, { quality_score: originalScore, thinking: 'Final answer: 19', matched_expected: !!originalScore });
+        const before = JSON.stringify(input);
+        const entry = buildEntry(input);
+        expect(entry).toMatchObject({ source: input.source, originalScore, originalScorer: '2.23.0',
+            answerScore, scorerVersion: SCORER_VERSION, policy: NUMERIC_POLICY });
+        expect(buildEntry(input)).toEqual(entry);
+        expect(JSON.stringify(entry)).not.toContain(input.row.thinking);
+        expect(JSON.stringify(input)).toBe(before);
+    });
+
+    test('accepts a scalar outside the strict format lane without using the old judge', async () => {
+        const input = await example('The final answer is 19.', {
+            deterministic_scoring: { type: 'numeric', strict: false }, evaluation_authority: 'judge'
+        });
+        Object.assign(input.row, { scoring_method: 'decomposed', attention_check: { passed: true }, subjective_score: 3 });
+        expect(buildEntry(input).answerScore).toBe(10);
+    });
+
+    test('previews, applies and revalidates each immutable receipt without duplicating a later grade', async () => {
+        const input = await example('18');
+        const { source, row, batch, prompt } = input;
+        const Result = require('../../../models/BenchmarkResult');
+        const Batch = require('../../../models/BenchmarkBatch');
+        const Receipt = require('../../../models/BenchmarkNumericReplay');
+        const replays = require('../../../src/services/benchmark/currentReplays');
+        const receipts = [];
+        try {
+            for (const [model, list] of [[Result, [row]], [Batch, [batch]], [Prompt, [prompt]], [Receipt, receipts]]) {
+                jest.spyOn(model, 'find').mockImplementation(() => ({ lean: async () => list }));
+            }
+            const insert = jest.spyOn(Receipt, 'updateOne').mockImplementation(async (filter, update, options) => {
+                expect(update.$setOnInsert._id).toBe(filter._id);
+                expect(Object.keys(update)).toEqual(['$setOnInsert']);
+                expect(options).toEqual({ upsert: true });
+                receipts.push(update.$setOnInsert);
+                return { upsertedCount: 1 };
+            });
+            const history = jest.spyOn(replays, 'currentReplays').mockResolvedValue([]);
+            const { digest } = await replayAnswers([source]);
+            await expect(replayAnswers([source], '0'.repeat(64))).rejects.toThrow('preview');
+            await expect(replayAnswers([source, source])).rejects.toThrow('INVALID_REQUEST');
+            await expect(replayAnswers(Array(5).fill(source))).rejects.toThrow('INVALID_REQUEST');
+            await expect(replayAnswers([{ ...source, answerScore: 10 }])).rejects.toThrow('INVALID_REQUEST');
+            expect(insert).not.toHaveBeenCalled();
+            await expect(replayAnswers([source], digest)).resolves.toMatchObject({ inserted: [source.resultId] });
+            await expect(replayAnswers([source], digest)).resolves.toMatchObject({ inserted: [], existing: 1 });
+            expect(insert).toHaveBeenCalledTimes(1);
+            const [only] = await rankingReplays([source.resultId]);
+            expect(only.fields).toMatchObject({ quality_score: 0, judge_model: null, judge_host: null,
+                scoring_method: 'deterministic', subjective_score: null, attention_check: null });
+            expect(only.fields.quality_cohort_fingerprint).not.toBe(source.cohort);
+            const sibling = { id: 'another', source: { ...source, resultId: 'another' },
+                fields: { quality_cohort_fingerprint: 'new' } };
+            history.mockResolvedValueOnce([sibling]);
+            expect((await rankingReplays())[1].fields.quality_cohort_fingerprint).toBe('new');
+            history.mockResolvedValueOnce([{ ...sibling, source: { ...sibling.source, think: !source.think } }]);
+            expect((await rankingReplays())[1]).toEqual(only);
+            history.mockResolvedValueOnce([sibling, { ...sibling, id: 'second', fields: { quality_cohort_fingerprint: 'other' } }]);
+            expect((await rankingReplays())[2]).toEqual(only);
+            const judged = { id: source.resultId, source, fields: { quality_cohort_fingerprint: 'new' } };
+            history.mockResolvedValueOnce([judged]);
+            expect(await rankingReplays()).toEqual([judged]);
+            row.human_score = 0;
+            expect(await rankingReplays()).toEqual([]);
+            delete row.human_score;
+            receipts[0].answerScore = 10;
+            expect(await rankingReplays()).toEqual([]);
+            await expect(replayAnswers([source], digest)).rejects.toThrow('Conflicting');
+        } finally {
+            jest.restoreAllMocks();
+        }
+    });
+
+    test('accepts a number-only reasoning prompt with a numeric contract', async () => {
+        const input = await example('35', {
+            category: 'reasoning', prompt: 'The window contains 30 and 40. Output only the average.',
+            expected_answer: '35', deterministic_scoring: { type: 'numeric', numeric_tolerance: 0.01 },
+            output_contract: { type: 'number_only' }
+        });
+        expect(buildEntry(input).answerScore).toBe(10);
+    });
+
+    test.each([
+        ['current scorer', {}, 'local'],
+        ['proof outside math', { category: 'reasoning', prompt: 'Find the average. Show your steps.', output_contract: { type: 'number_only' } }],
+        ['proof requested', { prompt: 'Calculate 11 + 8. Show your work.' }],
+        ['multi-value contract', { deterministic_scoring: { type: 'numeric', answer_numbers: [19, 20] } }],
+        ['semantic validator', { deterministic_scoring: { type: 'numeric', semantic_validator: 'numeric_tuple' } }],
+        ['non-numeric contract', { deterministic_scoring: { type: 'exact' } }],
+        ['non-math question without a number-only contract', { category: 'reasoning' }],
+        ['ambiguous reference', { expected_answer: '19 or 20' }]
+    ])('rejects an ineligible source with %s', async (_reason, changes, kind = 'historical') => {
+        const input = await example('19', changes, kind);
+        expect(() => buildEntry(input)).toThrow();
+    });
+
+    test.each(['19 or 20', 'Final answer: 19. Final answer: 21.', 'I cannot tell.', ' '])(
+        'leaves an unresolved response pending (%s)', async answer => {
+            const input = await example(answer);
+            expect(() => buildEntry(input)).toThrow();
+        });
+
+    test('rejects another historical scorer even when its cohort is consistent', async () => {
+        const input = await example();
+        const { row, batch, source } = input;
+        row.scorer_version = '2.22.0';
+        const cohort = await cohortFingerprintForBatch(batch, batch.judge_config, { scorerVersion: row.scorer_version });
+        row.quality_cohort_fingerprint = batch.quality_cohort_fingerprint = source.cohort = cohort;
+        expect(() => buildEntry(input)).toThrow();
+    });
+
+    test.each([
+        ['human zero', o => { o.row.human_score = 0; }],
+        ['human review', o => { o.row.human_review_status = 'approved'; }],
+        ['out-of-range grade', o => { o.row.quality_score = 11; }],
+        ['excluded result', o => { o.row.excluded_from_leaderboard = true; }],
+        ['failed result', o => { o.row.success = false; }],
+        ['infra error', o => { o.row.infra_error = true; }],
+        ['truncated input', o => { o.row.truncation.input_truncated = true; }],
+        ['truncated answer', o => { o.row.truncation.response_truncated = true; }],
+        ['exhausted budget', o => { o.row.truncation.done_reason = 'length'; }],
+        ['hidden cap', o => { o.row.truncation.hidden_response_cap = true; }],
+        ['missing batch authority', o => { o.batch.authority_state = 'pending_reconciliation'; }],
+        ['active batch', o => { o.batch.status = 'running'; }],
+        ['changed manifest', o => { o.batch.prompt_manifest = []; }],
+        ['changed prompt suffix', o => { o.row.prompt += '\n\nExtra instructions'; }],
+        ['changed answer', o => { o.row.response = '20'; }],
+        ['changed response limit', o => { o.row.truncation.response_limit = 1024; }],
+        ['changed generation contract', o => { o.row.execution_settings.inference_contract_fingerprint = 'altered'; }],
+        ['changed sampling', o => { o.row.execution_settings.temperature = 0.88; }],
+        ['changed cohort', o => { o.batch.execution_config.temperature = 0.88; }],
+        ['changed mode', o => { o.source.think = true; }],
+        ['subscription target', subscriptionSource]
+    ])('refuses %s even when a number can be read', async (_reason, mutate) => {
+        const input = await example();
+        mutate(input);
+        expect(() => buildEntry(input)).toThrow();
+    });
+});
 
 test.each(['local', 'historical', 'subscription'])('supplements one %s numeric match from the frozen visible answer', async kind => {
     const input = await numericSource(kind);
