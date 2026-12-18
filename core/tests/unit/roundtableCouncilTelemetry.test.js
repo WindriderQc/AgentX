@@ -103,6 +103,20 @@ describe('Council inference telemetry', () => {
     }));
   });
 
+  test('a completed request cut short at the token limit cannot supply a final position', async () => {
+    executeAdmittedOllamaAttempt.mockResolvedValueOnce({
+      response: { ok: true }, data: {
+        done: true, done_reason: 'length', message: { content: 'Incomplete' }, eval_count: 25
+      }
+    });
+    const result = await orchestrator.callAgent(
+      { agentId: 'critic', role: 'Critic', model: 'fixture' }, [{ role: 'user', content: 'Question?' }],
+      1000, { roundtableId: 'rt-1', round: 1 }
+    );
+    expect(result).toMatchObject({ response: '', error: expect.stringMatching(/truncated/), stats: { completionTokens: 25 } });
+    expect(recordInference).toHaveBeenCalledWith(expect.objectContaining({ status: 'error' }));
+  });
+
   test('a failed or timed-out participant call is still recorded, with its status', async () => {
     const timeout = new Error('aborted');
     timeout.name = 'AbortError';

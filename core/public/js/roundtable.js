@@ -592,10 +592,30 @@
     if (!q) return;
     $('liveQuality').classList.remove('rt-hidden');
 
-    if (typeof q.agreementIndex === 'number') {
-      $('liveAgreement').innerHTML = `Agreement index: <strong>${(q.agreementIndex * 100).toFixed(0)}%</strong>`;
+    const agreement = q.agreement;
+    const host = $('liveAgreement');
+    const notes = {
+      single_participant: 'A single participant has no peer comparison.',
+      missing_answer: 'A final answer is missing. Panel agreement is unknown.',
+      panel_too_large: 'Pair comparisons are available for up to 12 participants.',
+      unavailable: 'The judge did not return a complete position comparison.'
+    };
+    if (q.version !== 2) {
+      host.textContent = 'Legacy scores. The judge did not compare positions or see the panel when scoring the synthesis.';
+    } else if (agreement?.pairs?.length) {
+      host.textContent = `Final position pairs (judge estimate) · Agree ${agreement.agree} · Disagree ${agreement.disagree} · Unclear ${agreement.unclear}`;
+      const details = document.createElement('details');
+      const summary = document.createElement('summary');
+      summary.textContent = 'Compare participants';
+      details.append(summary);
+      for (const { left, right, relation } of agreement.pairs) {
+        const row = document.createElement('div');
+        row.textContent = `${left} / ${right} — ${relation}`;
+        details.append(row);
+      }
+      host.append(details);
     } else {
-      $('liveAgreement').textContent = '';
+      host.textContent = notes[agreement?.status] || notes.unavailable;
     }
 
     const cards = [];
@@ -606,10 +626,11 @@
     ];
     Object.entries(q.agents || {}).forEach(([agentId, scores]) => {
       const role = scores.role || agentId;
-      const rows = dims.map((d) => scoreRow(d.label, scores[d.key])).join('');
+      const rows = scores.error ? '<span>Final answer or rating unavailable</span>'
+        : dims.map((d) => scoreRow(d.label, scores[d.key])).join('');
       cards.push(`
         <div class="rt-quality-card">
-          <div class="rt-quality-card-head"><strong>${escape(role)}</strong><span class="rt-quality-overall">${fmtNum(scores.overall, 1)}/10</span></div>
+          <div class="rt-quality-card-head"><strong>${escape(role)}</strong><span class="rt-quality-overall">${scores.error ? '—' : fmtNum(scores.overall, 1) + '/10'}</span></div>
           ${rows}
         </div>
       `);
@@ -620,10 +641,11 @@
         { key: 'fairness', label: 'Fairness' },
         { key: 'actionability', label: 'Actionable' }
       ];
-      const rows = sdims.map((d) => scoreRow(d.label, q.synthesis[d.key])).join('');
+      const rows = q.synthesis.error ? '<span>Synthesis rating unavailable</span>'
+        : sdims.map((d) => scoreRow(d.label, q.synthesis[d.key])).join('');
       cards.push(`
         <div class="rt-quality-card" style="border-color:rgba(124,240,255,0.3);">
-          <div class="rt-quality-card-head"><strong>Synthesizer</strong><span class="rt-quality-overall">${fmtNum(q.synthesis.overall, 1)}/10</span></div>
+          <div class="rt-quality-card-head"><strong>Synthesizer</strong><span class="rt-quality-overall">${q.synthesis.error ? '—' : fmtNum(q.synthesis.overall, 1) + '/10'}</span></div>
           ${rows}
         </div>
       `);
@@ -631,8 +653,8 @@
     $('liveQualityGrid').innerHTML = cards.join('');
   }
 
-  function scoreRow(label, value) {
-    const v = typeof value === 'number' ? value : 0;
+  function scoreRow(label, v) {
+    if (!Number.isFinite(v)) return `<div class="rt-dim-row"><span>${escape(label)}</span><span></span><span>—</span></div>`;
     const pct = Math.max(0, Math.min(100, v * 10));
     const color = pct >= 70 ? '#4db33d' : pct >= 40 ? '#f59e0b' : '#dc3545';
     return `
@@ -786,7 +808,7 @@
       host.innerHTML = data.map((d) => {
         const short = (d.question || '').substring(0, 120);
         const turns = (d.turns || []).length;
-        const quality = d.qualityScores?.synthesis?.overall;
+        const quality = d.qualityScores?.synthesis?.error ? null : d.qualityScores?.synthesis?.overall;
         const qualityStr = typeof quality === 'number' ? ` · 🏅 ${quality.toFixed(1)}/10` : '';
         return `
           <div class="rt-history-item" data-id="${escape(String(d._id))}" role="button" tabindex="0" aria-label="Open council: ${escape(short)}">

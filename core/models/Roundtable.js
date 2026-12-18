@@ -4,7 +4,7 @@
  * Multi-agent roundtable discussion: blind round → rebuttal rounds → synthesis.
  * Turns are appended as agents speak (crash-recovery by persistence).
  * Quality scoring (optional) runs after completion and stores per-agent and
- * synthesis scores plus an agreement index.
+ * synthesis scores plus an optional pairwise comparison of final positions.
  */
 
 const mongoose = require('mongoose');
@@ -138,6 +138,11 @@ RoundtableSchema.virtual('turnsCount').get(function () {
 function stripPrivateReasoning(_doc, ret) {
   for (const turn of ret.turns || []) delete turn.thinking;
   if (ret.synthesis) delete ret.synthesis.thinking;
+  // Historical agreementIndex measured similarity of grades. It is not
+  // evidence about positions. Keep the original record untouched in storage.
+  if (ret.qualityScores && ret.qualityScores.version !== 2) {
+    ret.qualityScores = { ...ret.qualityScores, agreementIndex: null };
+  }
   return ret;
 }
 

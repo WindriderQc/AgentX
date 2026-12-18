@@ -350,6 +350,43 @@ host: when that host is busy the task waits. Every task routed to a CPU host
 stays there. The light tasks of the fallback ladder may still step down when
 their host is unavailable.
 
+## Council deliberation
+
+On `/council`, **Blind** keeps the first answers independent. **Conversation**
+includes earlier speakers in that round. Both modes call participants in order.
+Later rounds replay the participant’s own answers and completed peer responses
+in chronological order. Failed turns and answers cut short by a token limit
+contribute no position. The chair’s synthesis is advisory.
+
+The optional judge rates each final answer. Its synthesis assessment uses the
+question, applied chair comments, panel transcript and synthesis. **Compare
+participants** shows the judge’s estimate for each pair of final conclusions.
+Two strong answers can disagree. Agreement alone says nothing about correctness.
+
+In version 2 of `qualityScores`, `agreementIndex` is the fraction of all pairs
+that agree. It stays null if a final answer is missing, a relation is unclear,
+the judge returns incomplete comparisons, or the panel falls outside 2–12
+participants. `agreement.status` explains the result. A missing rating appears
+as a dash. Older records used grade dispersion and a synthesis-only prompt.
+The interface labels these records and the API withholds their old index.
+Opening history performs no new inference.
+
+## Benchmark collaboration
+
+Open **Measure collaboration** at `/benchmark/#benchmark-collaboration`.
+Choose the task set, team size, per-call token cap, repetition count and first
+seed. The planner shows the maximum generated tokens, number of calls and a
+command to check the reference answers offline. It does not start inference.
+
+**Recent comparisons** shows one recorded experiment at a time. Read the
+paired differences against **Independent** to estimate what sharing changed.
+Check the number of matching drafts, revisions that lost a correct answer,
+and correct revisions dropped by the chair. Expand individual trials to see
+which problems changed. An incomplete experiment has no accuracy report.
+These results stay separate from model ranks and qualifications. See the
+[collaboration protocol](../benchmark/docs/collaboration.md) for budgets,
+scoring and operator steps.
+
 ## Benchmark leaderboard
 
 Open `/benchmark/leaderboard`. **All tested models** lists every model and

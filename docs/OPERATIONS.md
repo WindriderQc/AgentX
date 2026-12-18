@@ -2073,6 +2073,16 @@ campaigns persist each repetition and finalize supported, qualified or failed
 states; missing, stale or interrupted evidence cannot qualify an artifact. A
 single repository fixture attempt does not publish a tool qualification.
 
+### Collaboration evaluation
+
+`npm run evaluate:collaboration --prefix benchmark -- --plan` sizes a paired
+comparison of solo, independent, Council and note-board strategies.
+`--dry-run` verifies the references without model calls or database writes.
+The [collaboration protocol](../benchmark/docs/collaboration.md) describes
+the suites, isolated verifier, interpretation, queue dispatch and recovery
+under the original request ID. Only a separately approved live run writes to
+the experiment journal. Read it from **Measure collaboration** in Benchmark.
+
 ### Paired artifact comparison
 
 `POST /api/benchmark/comparison/paired` compares two artifacts prompt by
