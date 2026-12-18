@@ -27,6 +27,7 @@ router.use('/', require('./results'));
 router.use('/', require('./batches'));
 router.use('/', require('./analytics'));
 router.use('/', require('./artifactComparison'));
+router.use('/', require('./collaboration'));
 router.use('/', require('./diagnostics'));
 router.use('/', require('./efficiency'));
 router.use('/', require('./judgeDefaults'));

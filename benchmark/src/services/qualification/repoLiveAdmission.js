@@ -27,6 +27,26 @@ async function withRepoAdmission(args, operation, overrides = {}) {
   const workloadId = args.claimId || `repo-coding:${crypto.randomUUID()}`;
   const ttlMs = Math.max(60_000, args.modelTimeoutMs + args.gradeTimeoutMs + 60_000);
   let workload, claim, heartbeat, connected = false;
+  // A failed experiment still needs its native restoration receipts. Never
+  // enter cleanup twice if a release has an ambiguous outcome.
+  async function restore() {
+    let released, completed;
+    try {
+      if (claim) {
+        released = await deps.releaseBenchmarkClaim(args.host, workloadId);
+        if (released?.released !== true) throw new Error('Claim restoration not confirmed');
+        claim = null;
+      }
+      completed = await workload.complete();
+      if (completed?.released !== true) throw new Error('Workload release not confirmed');
+      workload = null;
+    } catch (error) {
+      if (released?.released === true) error.releaseReceipts = { claim: released };
+      error.retainAdmission = true;
+      throw error;
+    }
+    await deps.onReleased?.({ claim: released, workload: completed });
+  }
   try {
     await deps.connectDB();
     connected = true;
@@ -34,7 +54,7 @@ async function withRepoAdmission(args, operation, overrides = {}) {
       requestId: workloadId, kind: 'benchmark', hosts: [args.host], ttlMs
     });
     const receipt = await deps.claimHostForBenchmark(args.host, workloadId, ttlMs,
-      { source: 'repo-coding-qualification', owner: 'agentx-benchmark' });
+      { source: args.source || 'repo-coding-qualification', owner: 'agentx-benchmark' });
     if (receipt?.claimed !== true) throw new Error(receipt?.reason || 'Host claim refused');
     claim = { hostUrl: args.host, batchId: workloadId,
       claimGeneration: receipt.claimGeneration || receipt.pref?.benchmarkClaim?.claimGeneration };
@@ -58,25 +78,15 @@ async function withRepoAdmission(args, operation, overrides = {}) {
     await session.assertActive();
     const result = await operation(session);
     await session.assertActive();
-    const released = await deps.releaseBenchmarkClaim(args.host, workloadId);
-    if (released?.released !== true) throw Object.assign(new Error('Claim restoration not confirmed'), { retainAdmission: true });
-    claim = null;
-    await workload.complete();
-    workload = null;
+    await restore();
     return result;
   } catch (error) {
     if (workload && error.retainAdmission !== true) {
       try {
-        if (claim) {
-          const released = await deps.releaseBenchmarkClaim(args.host, workloadId);
-          if (released?.released !== true) throw new Error('Claim restoration not confirmed');
-          claim = null;
-        }
-        await workload.complete();
-        workload = null;
+        await restore();
       } catch (releaseError) {
         error.releaseError = releaseError;
-        error.retainAdmission = true;
+        if (releaseError.retainAdmission) error.retainAdmission = true;
       }
     }
     if (workload) await workload.retainForRecovery(error);
@@ -92,7 +102,7 @@ function buildAdmittedCallModel({ host, modelConfigs, timeoutMs, session, genera
     throw new Error('An owned workload admission is required for repository inference');
   }
   const generate = generateImpl || require('../../clients/coreApiClient').generateWithWorkloadAdmission;
-  return async ({ model, prompt, seed }) => {
+  return async ({ model, prompt, messages, seed }) => {
     try {
       await session.assertActive();
       if (assertArtifact) await assertArtifact(model);
@@ -106,7 +116,7 @@ function buildAdmittedCallModel({ host, modelConfigs, timeoutMs, session, genera
       if (Number.isFinite(seed)) options.seed = seed;
       const raw = await generate(session.workloadId, { model, host, stream: false, rawResponse: true,
         callerDetail: `benchmark-batch-${session.workloadId}`,
-        messages: [{ role: 'user', content: prompt }], options,
+        messages: messages || [{ role: 'user', content: prompt }], options,
         ...(config.send_think !== false ? { think: config.think === true } : {}) }, { signal });
       if (raw?.done !== true || raw.error || !exactModelNamesMatch(model, raw.model)) {
         throw new Error('Repository response lacks a terminal result from the frozen model');
