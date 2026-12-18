@@ -139,3 +139,30 @@ the reader height, overflow, checkbox, highlight and form state. The report
 includes measurements and a review decision. No trial edits a production
 layout, changes a model or publishes a winner. Keep new validation examples
 separate from cases used to design the next change.
+
+## Reading from the full-screen voice scene
+
+```sh
+VOICE_LAYOUT_STUDY=1 node core/tests/browser/nestorContentJourney.cjs
+```
+
+This opt-in [voice study](../core/tests/browser/fixtures/voiceStudy.cjs)
+uses the ordinary browser conversation loop with simulated audio, recognition
+and replies. It opens the scene on both surfaces, delivers a list followed
+by a comparison and measures the current card in place. It does not contact
+Hermes or measure microphone and speech quality. The earlier content study
+runs separately.
+
+For each card, try 1.5, 1.75 and 2 rem against the unmodified size at
+1920×1080 and 3840×2160. Maximize the smallest font gain in CSS pixels.
+Reject clipping, overlap with the avatar, loss of focus or changes to the
+highlight and controls. Only the winner runs at 2560×1080. The report
+keeps geometry and a review decision without conversation text.
+The installed style targets short cards at least 80 rem wide on large
+screens. Long lists and dense tables keep the usual scale.
+
+For live acceptance, use an admitted [operator diagnostic](HEAVY_WORK_QUEUE.md).
+Check the actual voice turn, successful recognition, native engine receipt,
+visible cards, audio signal and return to listening. A session preference
+alone cannot distinguish a native response from a local command. Keep
+utterances, machine details and private receipts outside the repository.

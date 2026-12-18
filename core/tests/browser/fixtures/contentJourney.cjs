@@ -5,15 +5,16 @@ const { randomUUID } = require('node:crypto');
 
 // Serve a controlled conversation to the two shipped shells. No real session,
 // microphone, credentials, or model. The host supplies only the shell and assets.
-async function journey({ context, origin, family, sample, capture, measure, compare }) {
+async function journey({ context, origin, family, sample, capture, measure, compare, voice }) {
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
   const errors = [], calls = [];
   let frames = 0, pictures = 0;
+  const utterances = ['liste', 'comparaison'];
   page.on('pageerror', error => errors.push(error.message));
   const app = `document.addEventListener('DOMContentLoaded', async () => {
-    if (!${family}) window.AvatarDock=undefined;
-    window.NestorConversation.openAudio = async () => (window.fixtureAudio = {canInterrupt:false,listen(){},quiet(){},close(){},holdPlayback(){},resumePlayback(){},async play(){},async settle(){}});
+    if (!${family || !!voice}) window.AvatarDock=undefined;
+    window.NestorConversation.openAudio = async () => (window.fixtureAudio = {canInterrupt:false,listen(cb){this.hear=cb;},quiet(){},close(){},holdPlayback(){},resumePlayback(){},async play(){},async settle(){}});
     const api=async(url,options={})=>{const r=await fetch(url,{...options,headers:{'Content-Type':'application/json'}});return (await r.json()).data};
     try { await mountConversation({app:document.getElementById('app'),api,esc:s=>String(s??''),space:${family ? "'family'" : "'personal'"},autoStart:false});window.fixtureReady=true; }
     catch(e){ window.fixtureError=e.message; }
@@ -45,8 +46,11 @@ async function journey({ context, origin, family, sample, capture, measure, comp
         <path d="M93 160a227 43 0 0 0 454 0" fill="none" stroke="#e2ccb1" stroke-width="22"/>
         <path d="M84 160a236 47 0 0 0 472 0" fill="none" stroke="#54404d" stroke-width="3"/></g></svg>` });
     }
+    if (voice && p === '/api/voix/transcribe') return data({ text: utterances.shift() });
+    if (voice && p.startsWith('/api/voix/synthesize')) return route.fulfill({ contentType: 'audio/wav', body: 'fixture' });
     if (p.endsWith('/turns/text')) {
-      const { text, screen } = req.postDataJSON();
+      const { text, screen, channel } = req.postDataJSON();
+      if (voice) assert.equal(channel, 'voice');
       calls.push({ text, screen });
       const answer = sample.replies[text];
       if (!answer) return route.abort();
@@ -77,6 +81,27 @@ async function journey({ context, origin, family, sample, capture, measure, comp
   const table = board.locator('[data-openui=comparison]').first();
   const reader = visual.locator('[data-openui=reader]').first();
   const report = { family, viewport: page.viewportSize() };
+  if (voice) {
+    await page.evaluate(() => {
+      const wake = document.getElementById('conversationWake');
+      if (wake.checked) wake.click();
+    });
+    await page.locator('.avatar-dock-stage').click();
+    await page.waitForFunction(() => !!window.fixtureAudio?.hear);
+    for (const [kind, card] of [['list', list], ['table', table]]) {
+      await page.evaluate(async () => { await window.fixtureAudio.hear(new Blob(['fixture']), {}); });
+      await card.waitFor();
+      await page.waitForFunction(() => document.body.dataset.avatarView === 'montre');
+      if (kind === 'table') await card.locator('.comparison-toggle').first().click();
+      report[kind] = await voice(page, card);
+      await capture((family ? 'family' : 'personal') + '-voice-' + kind, page);
+    }
+    assert.equal(calls.length, 2);
+    assert.equal(utterances.length, 0);
+    assert.deepEqual(errors, []);
+    await page.close();
+    return report;
+  }
   if (family) {
     await page.waitForFunction(() => window.AvatarDock.current?.mode === 'scene');
     const avatar = page.locator('.avatar-dock-stage');
