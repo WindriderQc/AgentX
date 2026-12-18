@@ -49,6 +49,11 @@ async function proofReadings(candidates, qualified) {
     return readings;
 }
 
+// Bound the exact proof checks per event-loop turn, including saved
+// readings. Publish one consistent ranking projection after the last group.
+const PROOFS_PER_TURN = 4;
+const nextTurn = () => new Promise(resolve => setImmediate(resolve));
+
 async function assessments(rows, replacements, evidence = new Map()) {
     const replay = new Map(replacements.map(r => [String(r.id), r.fields]));
     const assessed = new Map(), missing = new Map(), qualifications = new Map();
@@ -57,6 +62,7 @@ async function assessments(rows, replacements, evidence = new Map()) {
         if (!qualifications.has(key)) qualifications.set(key, currentBlindQualification(id, fp, recordedId));
         return qualifications.get(key);
     };
+    let checked = 0;
     for (const row of rows) {
         const id = String(row._id);
         const overlay = replay.get(id);
@@ -70,6 +76,7 @@ async function assessments(rows, replacements, evidence = new Map()) {
         const assessment = numericAssessment(base, { replayed: !!overlay });
         if (!assessment) continue;
         assessed.set(id, assessment);
+        if (assessment.calculationChecks && ++checked % PROOFS_PER_TURN === 0) await nextTurn();
         if (assessment.requiresReasoning && assessment.correct !== null && assessment.reasoningScore === null
             && assessment.rule !== 'human') missing.set(id, { row, base });
     }
@@ -77,6 +84,7 @@ async function assessments(rows, replacements, evidence = new Map()) {
     for (const [id, supplement] of readings) {
         assessed.set(id, numericAssessment(missing.get(id).base, { supplement }));
         evidence.set(id, supplement);
+        if (++checked % PROOFS_PER_TURN === 0) await nextTurn();
     }
     return assessed;
 }

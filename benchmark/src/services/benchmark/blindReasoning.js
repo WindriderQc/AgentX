@@ -123,9 +123,15 @@ function working(raw) {
     return text;
 }
 
+// The exact checker needs the operands before numeric redaction. Both
+// readers exclude private thoughts, answer keys and the final answer block.
+function visibleWorking(response) {
+    return working(visible(response));
+}
+
 function blindInput(response, prompt) {
     const task = visible(prompt?.prompt);
-    const work = working(visible(response));
+    const work = visibleWorking(response);
     const text = maskOutputs(work, prompt);
     return { text: text || NO_WORK, task };
 }
@@ -146,4 +152,4 @@ async function scoreBlindReasoning(response, prompt, judgeConfig) {
     return reading;
 }
 
-module.exports = { BLIND_PROTOCOL, MARKER_CHECKS, blindInput, scoreBlindReasoning };
+module.exports = { BLIND_PROTOCOL, MARKER_CHECKS, blindInput, visibleWorking, scoreBlindReasoning };

@@ -12,6 +12,16 @@ function rankingRule(rule) {
     }
 }
 
+function calculationNote(checks) {
+    const example = checks?.examples?.[0];
+    if (checks?.status !== 'contradiction' || !example) return '';
+    const escape = value => String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    const values = example.kind === 'congruence' ? 'Residues' : 'Values';
+    return `<div>Intermediate calculation failed · <code>${escape(example.expression)}</code>.
+        ${values} ${escape(example.left)} ≠ ${escape(example.right)}.
+        Rigor is zero. The blind judge gave ${grade(checks.judgeRigor)} for rigor.</div>`;
+}
+
 export function renderNumericAssessment(result) {
     const assessment = result.numericAssessment;
     if (!assessment) return '';
@@ -40,6 +50,7 @@ export function renderNumericAssessment(result) {
             ${result.answer_diagnostics ? `<div><dt>Output format</dt><dd>${format === true ? 'Pass' : format === false ? 'Fail' : 'Unknown'}</dd></div>` : ''}
         </dl>
         ${dimensions ? `<div>Weighted reasoning criteria · ${dimensions}</div>` : ''}
+        ${calculationNote(assessment.calculationChecks)}
         <div>${ranking}${recorded}${replay}</div>
     </section>`;
 }

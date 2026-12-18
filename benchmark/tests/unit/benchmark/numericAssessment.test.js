@@ -98,3 +98,42 @@ test('legacy reasoning and unqualified markers no longer authorize a grade, even
         });
     }
 });
+
+describe('exact proof checks for the ranking', () => {
+    const reading = Object.freeze({ ...proof,
+        quality_breakdown: Object.freeze({ method: 10, rigor: 10, clarity: 10 }),
+        response: 'T = 1 + 2 + ... + 30\n2T = 31 × 15\nFinal answer: 16' });
+
+    test('a contradictory setup overrides only rigor in direct and replayed assessments', () => {
+        for (const grade of [numericAssessment(reading),
+            numericAssessment({ ...reading, scoring_method: 'deterministic' }, { supplement: reading })]) {
+            expect(grade).toMatchObject({ policy: 'numeric-answer-80-20/v3', method: 10,
+                rigor: 0, clarity: 10, reasoningScore: 6.7, answerScore: 0, rankingScore: 1.3,
+                calculationChecks: { status: 'contradiction', judgeRigor: 10, judgeReasoningScore: 10,
+                    examples: [{ kind: 'finite-sum', left: '930', right: '465' }] } });
+        }
+        expect(reading.quality_breakdown.rigor).toBe(10);
+    });
+
+    test('a correct conclusion cannot erase a visible error', () => {
+        const grade = numericAssessment({ ...reading, response: '4 × 3 = 14\nFinal answer: 17' });
+        expect(grade).toMatchObject({ answerScore: 10, reasoningScore: 6.7, rankingScore: 9.3 });
+    });
+
+    test('no double charge for a final typo or a hidden draft', () => {
+        const response = '<think>5 + 8 = 14</think>\nT = 1 + 2 + ... + 30\n2T = 31 × 30\nFinal answer: 16';
+        expect(numericAssessment({ ...reading, response, thinking: '3 + 9 = 14' })).toMatchObject({
+            answerScore: 0, reasoningScore: 10, rankingScore: 2, calculationChecks: { failed: 0 }
+        });
+    });
+
+    test('a checker never promotes partial or unauthorized readings', () => {
+        expect(numericAssessment({ ...reading, response: '3 × 4 = 12\nFinal answer: 17',
+            quality_breakdown: { method: 10, rigor: 5, clarity: 10 } }).rigor).toBe(5);
+        expect(numericAssessment({ ...reading, scoring_method: 'deterministic' }).rankingScore).toBeNull();
+        expect(numericAssessment({ ...reading, prompt: 'Return the number.' })).not.toHaveProperty('calculationChecks');
+        const reviewed = numericAssessment({ ...reading, human_score: 3, quality_score: 3 });
+        expect(reviewed).not.toHaveProperty('calculationChecks');
+        expect(reviewed.rankingScore).toBe(3);
+    });
+});

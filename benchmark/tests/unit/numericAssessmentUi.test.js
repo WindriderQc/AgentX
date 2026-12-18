@@ -122,3 +122,15 @@ test('the main leaderboard keeps series counts out of the row and independent of
     expect(numeric.renderNumericSummary({ ...summary, checked: 0, reasoningCount: 0 })).not.toMatch(/0\/0|0\.0\/10/);
     expect(numeric.renderNumericSummary(null)).toBe('');
 });
+
+test('shows the arithmetic contradiction alongside the original blind rigor as safe text', () => {
+    const calculationChecks = { status: 'contradiction', judgeRigor: 10,
+        examples: [{ kind: 'finite-sum', expression: '2T = 15 × 31<img>', left: '930', right: '465' }] };
+    const html = numeric.renderNumericAssessment({ numericAssessment: { ...assessment, rigor: 0, calculationChecks } });
+    expect(html).toContain('2T = 15 × 31&lt;img&gt;');
+    expect(html).not.toContain('<img>');
+    expect(html).toContain('930 ≠ 465');
+    expect(html).toContain('blind judge gave 10.0/10');
+    expect(html).toContain('Rigor 0.0/10');
+    expect(numeric.renderNumericAssessment(result)).not.toContain('Intermediate calculation');
+});

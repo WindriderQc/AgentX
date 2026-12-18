@@ -27,7 +27,7 @@ reconcile its original per-cohort execution receipts with stored batches.
 ## Numeric answers and visible work
 
 The main ranking publishes its numeric policy separately from the version of
-the recorded rubric. Under `numeric-answer-80-20/v2` a verified scalar earns
+the recorded rubric. Under `numeric-answer-80-20/v3` a verified scalar earns
 10 for a correct final value and 0 for an incorrect value. The reader extracts
 the visible conclusion before comparing it with the reference and tolerance.
 It never searches the steps for the expected number. Format diagnostics stay
@@ -39,6 +39,21 @@ math rubric weights these dimensions at 35, 25 and 15, normalized by 75.
 Compute the blend before rounding to one decimal. A request for two ways to
 write a number is a format request. Private thinking and the model's reasoning
 mode have no bearing on whether the prompt requires a demonstration.
+
+A deterministic pass checks the visible working before masking the operands.
+It excludes hidden thinking and explicit final answer blocks. A demonstrably
+false equality, modular residue or product for a defined consecutive sum
+sets rigor to zero. The judge retains responsibility for method and clarity.
+The checker gives no additional credit when comparisons agree or it cannot
+parse the steps. Its bounded integer grammar does not prove arbitrary algebra.
+The detail view reports the conflicting values and original blind rigor.
+Both saved readings and new results use this rule, in groups of four per
+event-loop turn. The main ranking reads the resulting projection without
+rewriting responses or replay receipts. This requires no new inference.
+
+An integer fraction and decimal separated by a comma and space can form one
+answer when they are exactly equal. Reference tolerance never resolves a
+disagreement between these two representations.
 
 A conflicting conclusion or missing required rubric leaves the grade pending.
 The ranking drops it from the scored set while the generation ledger retains

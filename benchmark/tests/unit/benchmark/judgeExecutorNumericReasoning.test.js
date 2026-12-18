@@ -71,8 +71,12 @@ async function score() {
     return Result.updateOne.mock.calls[0][1].$set;
 }
 
-test.each([['19', 10], ['21', 0]])('one native write keeps answer %s independent of the blind reading', async (answer, scoreValue) => {
-    row.response = `11 + 8 = ${answer}.\nFinal answer: ${answer}`;
+test.each([
+    ['19', 10, '19', 10],
+    ['21', 0, '19', 2], // A transcription error only affects the answer.
+    ['21', 0, '21', 1.3] // A false equality in the working also refutes rigor.
+])('one native write for answer %s (score %i) and calculation %s', async (answer, scoreValue, sum, rankingScore) => {
+    row.response = `11 + 8 = ${sum}.\nFinal answer: ${answer}`;
     row.reference_answer = 'Private reference solution';
     row.output_contract = { type: 'number_only' };
     const { text } = blindInput(row.response, row);
@@ -110,7 +114,7 @@ test.each([['19', 10], ['21', 0]])('one native write keeps answer %s independent
     row.set(saved);
     expect(numericAssessment(row.toObject())).toMatchObject({
         answerScore: scoreValue, recordedScore: scoreValue, reasoningScore: expect.any(Number),
-        rankingScore: Math.round((0.8 * scoreValue + 0.2 * saved.subjective_score) * 10) / 10
+        rankingScore, calculationChecks: { judgeReasoningScore: saved.subjective_score, failed: sum === '21' ? 1 : 0 }
     });
     const calls = fetch.mock.calls.length;
     await judgeResult(row.id, config);
