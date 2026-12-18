@@ -39,8 +39,10 @@ def validate_owner(options, settings, due):
                               check=True, capture_output=True)
     job = json.loads(response.stdout)
     target = job["delivery"]
+    prior_mode = options.get("legacyDeliveryMode", "announce")
     if (job.get("id") != job_id or job.get("name") != options["report"]
-            or target.get("channel") != "telegram" or target.get("mode") != "announce"
+            or prior_mode not in ("announce", "none") or target.get("mode") != prior_mode
+            or target.get("channel") != "telegram"
             or str(target.get("to")) != str(settings["chatId"])
             or str(target.get("threadId")) != str(settings.get("topicId"))
             or (target.get("accountId") or "default") != settings["accountId"]):
@@ -65,14 +67,26 @@ def dispatch(store, job, record):
             or accepted["host"].get("transport") != "local"
             or Path(accepted["host"]["stateRoot"]).resolve() != store.root):
         raise JobError("REPORT_DISPATCH_INVALID", "Report dispatch was not confirmed by the local supervisor.")
+    # A previously silenced owner requires an explicit delivery decision.
+    muted = accepted["job"].get("deliveryMuted", None if options.get("legacyDeliveryMode") == "none" else False)
+    if type(muted) is not bool:
+        raise JobError("REPORT_POLICY_INVALID", "Missing or invalid report delivery policy.")
     if accepted["trigger"] == "manual" and not accepted.get("dueAt"):
-        return None
+        return None, muted
     if accepted["trigger"] != "scheduled" or not accepted["job"].get("enabled") or not accepted.get("dueAt"):
         raise JobError("REPORT_WINDOW_INVALID", "A scheduled report needs an accepted occurrence.")
     due = schedule.instant(accepted["dueAt"])
     if schedule.window(accepted["job"]["schedule"], schedule.instant(accepted["createdAt"]))[0] != due:
         raise JobError("REPORT_WINDOW_INVALID", "Unexpected report occurrence.")
-    return due
+    return due, muted
+
+
+def muted_now(options):
+    """A later mute or pause must also stop a slow scan before its first send."""
+    config = load(Path(options["supervisorRoot"]) / "config.json")
+    job = next(j for j in config["jobs"] if j["id"] == options["report"])
+    default = options.get("legacyDeliveryMode") == "none"
+    return job.get("enabled") is not True or job.get("deliveryMuted", default) is not False
 
 
 def render(store, job, record, preview):
@@ -103,13 +117,13 @@ def run_report(store, job, request_id, active_path):
     store.write_record(record)
     save(active_path, {"requestId": request_id})
     try:
-        due = dispatch(store, job, record)
+        due, muted = dispatch(store, job, record)
         preview = due is None
         record["metrics"]["manualPreview"] = preview
         options = job["options"]
         settings = load(Path(options["deliveryConfig"]))
         validate_owner(options, settings, due)
-        if telegram(options, settings, "check", True) != {"checked": True}:
+        if not muted and telegram(options, settings, "check", True) != {"checked": True}:
             raise JobError("REPORT_CHANNEL_INVALID", "Missing Telegram settings.")
         if not preview:
             # One generation per job/window even if a different UUID arrives.
@@ -127,10 +141,18 @@ def run_report(store, job, request_id, active_path):
         record["phase"] = "rendered"
         record["acks"] = []
         store.write_record(record)
-        if body and not preview:
+        if not preview:
+            muted = muted or muted_now(options)
+            record["metrics"]["deliveryMuted"] = muted
+        if body and not preview and not muted:
             # A scan can run for hours. Check for rollback before delivery.
             validate_owner(options, settings, due)
             for index, part in enumerate(parts(body)):
+                if muted_now(options):
+                    if record["acks"]:
+                        raise JobError("REPORT_INTERRUPTED", "Partial report delivery.")
+                    record["metrics"]["deliveryMuted"] = True
+                    break
                 record.update(phase="sending", part=index)
                 store.write_record(record)
                 confirmation = telegram(options, settings, part, False)

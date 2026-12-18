@@ -17,6 +17,8 @@ def notify_if_due(store, job, at):
         current = store.job(store.config(), job["id"])
         alert = current.get("failureAlert")
         report = current["kind"] == "scheduled-report"
+        if report and current.get("deliveryMuted", False) is not False:
+            return
         if not (report or current["kind"] == "secretary-health") or not current.get("enabled") or not alert:
             return
         state = store.state()
@@ -24,6 +26,8 @@ def notify_if_due(store, job, at):
         if own.get("consecutiveFailures", 0) < 2:
             return
         last = store.record(own["lastScheduledRequest" if report else "lastRequest"])
+        if report and last["job"].get("deliveryMuted"):
+            return
         if last["trigger"] != "scheduled" or last["state"] != "failed":
             return
         previous = own.get("failureNotice")

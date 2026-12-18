@@ -47,6 +47,15 @@
     if (job.gateType === 'file') return 'Après une nouvelle publication';
     return cadence(job);
   }
+  function reportOutcome(run) {
+    const metrics = run?.metrics;
+    if (run?.trigger !== 'scheduled' || run.state !== 'completed' || metrics?.verified !== true || metrics.manualPreview) return '';
+    if (metrics.deliveryMuted === true && metrics.delivered === false) return 'Rapport produit sans envoi Telegram.';
+    if (metrics.deliveryMuted) return '';
+    if (metrics.delivered === true && !metrics.suppressed) return 'Envoi Telegram confirmé.';
+    if (metrics.suppressed === true && !metrics.delivered) return 'Aucun message à envoyer.';
+    return '';
+  }
   function resultText(run) {
     if (!run) return 'La première exécution reste à valider.';
     if (run.state === 'unknown') return 'Résultat non confirmé. La demande reste protégée contre un second départ.';
@@ -55,10 +64,8 @@
     if (['running', 'accepted'].includes(run.state)) return 'La demande est reçue. Le résultat sera ajouté à l’historique.';
     const metrics = run.metrics || {};
     if (run.trigger === 'manual' && metrics.manualPreview === true) return 'Aperçu sans envoi Telegram.';
-    if (run.trigger === 'scheduled' && metrics.verified === true && !metrics.manualPreview) {
-      if (metrics.delivered === true && !metrics.suppressed) return 'Envoi Telegram confirmé.';
-      if (metrics.suppressed === true && !metrics.delivered) return 'Aucun message à envoyer.';
-    }
+    const outcome = reportOutcome(run);
+    if (outcome) return outcome;
     if (metrics.simulationOnly === true) return `Simulation · ${count(metrics.selectedPackages)} paquet(s) proposé(s) sur ${count(metrics.pendingPackages)} en attente · ${count(metrics.excludedPackages)} hors périmètre · aucun paquet installé${metrics.indexesFresh ? '' : ' · fraîcheur des index à confirmer'}`;
     const parts = [];
     if ('sessions' in metrics) parts.push(`${count(metrics.sessions)} session${metrics.sessions === 1 ? '' : 's'}`);
@@ -136,8 +143,7 @@
     const scheduled = job.lastScheduledRun;
     if (!scheduled) return 'never';
     if (scheduled.state !== 'completed') return scheduled.state;
-    const metrics = scheduled.metrics || {};
-    return metrics.verified === true && (metrics.delivered === true) !== (metrics.suppressed === true) ? 'completed' : 'attention';
+    return reportOutcome(scheduled) ? 'completed' : 'attention';
   }
   function isAttention(job) {return ['failed', 'unknown', 'attention', 'waiting-host'].includes(displayState(job)) || (job.enabled && job.source.code === 'SOURCE_UNAVAILABLE');}
   function renderPatches() {
@@ -220,6 +226,7 @@
       const warning = reportWarning(job);
       return `<article class="oj-job" data-job-id="${esc(job.id)}" style="--job-color:${colors[job.kind] || '#83b3ff'}">
         <div class="oj-job-top"><div class="oj-job-identity"><div class="oj-job-icon"><i class="fas ${icons[job.kind] || 'fa-gears'}" aria-hidden="true"></i></div><div><h3>${esc(job.name)}</h3><span class="oj-kind">AgentX · ${esc(report ? 'Rapport Telegram' : categories[job.kind] || 'Traitement')}</span></div></div>${badge(!job.enabled && !activeStates.has(job.state) ? 'paused' : displayState(job))}</div>
+        ${report && job.deliveryMuted ? badge('Telegram en sourdine') : ''}
         <p class="oj-job-description">${esc(job.description)}</p>
         <div class="oj-route"><span class="oj-route-node"><i class="fas fa-server" aria-hidden="true"></i>${esc(job.supervisorLabel)}</span><i class="fas fa-arrow-right oj-route-arrow" aria-label="déclenche sur"></i><span class="oj-route-node"><i class="fas fa-desktop" aria-hidden="true"></i>${esc(job.hostLabel)}</span></div>
         <div class="oj-job-details"><div><span class="oj-detail-label">DÉCLENCHEMENT</span><strong class="oj-detail-value">${esc(dependency(job))}</strong><span class="oj-detail-caption">${esc(job.gateType ? `Vérification : ${cadence(job).toLocaleLowerCase()}` : job.schedule.timezone)}</span></div><div><span class="oj-detail-label">${nextLabel}</span><strong class="oj-detail-value">${esc(next)}</strong><span class="oj-detail-caption">${esc(run ? `Dernier départ : ${when(run.startedAt || run.createdAt)}` : 'Première exécution à valider')}</span></div></div>

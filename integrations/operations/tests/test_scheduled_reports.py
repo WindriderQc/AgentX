@@ -77,6 +77,74 @@ class ReportTests(unittest.TestCase):
         self.assertNotIn("private", json.dumps(snapshot))
         self.assertEqual(self.calls, ["private output"])
 
+    def set_muted(self, value):
+        cfg = self.supervisor.store.config()
+        cfg["jobs"][0]["deliveryMuted"] = value
+        save(self.supervisor.store.config_path, cfg)
+
+    def test_muted_run_generates_once_and_unmuting_never_replays_it(self):
+        self.set_muted(True)
+        self.assertTrue(self.supervisor.status()["jobs"][0]["deliveryMuted"])
+        result = self.due()
+        self.assertEqual(result["state"], "completed")
+        self.assertTrue(result["metrics"]["deliveryMuted"])
+        for key in ("delivered", "manualPreview", "suppressed"):
+            self.assertFalse(result["metrics"][key])
+        self.assertFalse(self.render.call_args.args[-1])
+        for invalid in [{"deliveryMuted": "false"}, {"deliveryMuted": False, "enabled": True}]:
+            with self.assertRaises(JobError):
+                self.supervisor.patch(self.name, 2, invalid)
+        self.supervisor.patch(self.name, 2, {"deliveryMuted": False})
+        self.supervisor.tick()
+        self.assertEqual(self.worker.run(self.name, result["requestId"])["state"], "completed")
+        self.assertEqual(self.worker.store.record(result["requestId"])["acks"], [])
+        self.render.assert_called_once()
+        self.telegram.assert_not_called()
+        self.assertFalse(self.supervisor.status()["jobs"][0]["deliveryMuted"])
+
+    def test_mute_during_generation_stops_the_pending_delivery(self):
+        def generating(*args):
+            self.set_muted(True)
+            return "report"
+        self.render.side_effect = generating
+        self.assertTrue(self.due()["metrics"]["deliveryMuted"])
+        self.assertFalse(self.calls)
+
+    def test_mute_after_first_part_preserves_its_ack_without_replaying(self):
+        self.render.return_value = "x" * 5000
+        def interrupt(*args):
+            if not args[-1]:
+                self.set_muted(True)
+            return self.send(*args)
+        self.telegram.side_effect = interrupt
+        result = self.due()
+        self.assertEqual(result["state"], "unknown")
+        self.supervisor.tick()
+        self.assertEqual(self.worker.store.record(result["requestId"])["acks"], [1])
+        self.assertEqual(len(self.calls), 1)
+
+    def test_muted_failures_do_not_emit_alerts_even_when_unmuted_later(self):
+        self.cfg["jobs"][0].update(deliveryMuted=True, failureAlert={"node": "node", "config": "private"})
+        save(self.supervisor.store.config_path, self.cfg)
+        self.render.side_effect = JobError("FAILED", "error")
+        self.due()
+        state = self.supervisor.store.state()
+        state["jobs"][self.name]["consecutiveFailures"] = 2
+        save(self.supervisor.store.state_path, state)
+        with patch("host_jobs.health.subprocess.run") as send:
+            self.supervisor.tick()
+            self.set_muted(False)
+            self.supervisor.tick()
+            send.assert_not_called()
+
+    def test_legacy_silence_requires_an_explicit_policy(self):
+        cfg = self.worker.store.config()
+        cfg["jobs"][0]["options"]["legacyDeliveryMode"] = "none"
+        save(self.worker.store.config_path, cfg)
+        self.assertEqual(self.due()["code"], "REPORT_POLICY_INVALID")
+        self.render.assert_not_called()
+        self.telegram.assert_not_called()
+
     def test_replay_and_racing_tick_with_new_uuid_cannot_repeat_the_scan(self):
         result = self.due()
         rid = result["requestId"]
@@ -186,6 +254,11 @@ class LegacyGuardTests(unittest.TestCase):
                    "delivery": dict(mode="announce", channel="telegram", to="-1", threadId=3)}
         run.return_value = Mock(stdout=json.dumps(current))
         reports.validate_owner(options, settings, due)
+        silent = dict(current, delivery=dict(current["delivery"], mode="none"))
+        run.return_value = Mock(stdout=json.dumps(silent))
+        with self.assertRaises(JobError):
+            reports.validate_owner(options, settings, due)
+        reports.validate_owner(dict(options, legacyDeliveryMode="none"), settings, due)
         for change in [dict(enabled=True), dict(state={"runningAtMs": 1}),
                        dict(state={"lastRunAtMs": due.timestamp()*1000}),
                        dict(delivery=dict(current["delivery"], threadId=1))]:

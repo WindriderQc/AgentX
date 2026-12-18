@@ -33,7 +33,7 @@ function projectRun(row) {
   if (!row || !REQUEST_ID.test(row.requestId || '') || !JOB_ID.test(row.jobId || '')) return null;
   const metrics = {};
   for (const key of METRICS) if (typeof row.metrics?.[key] === 'boolean' || (Number.isFinite(row.metrics?.[key]) && row.metrics[key] >= 0)) metrics[key] = row.metrics[key];
-  for (const key of ['manualPreview', 'delivered', 'suppressed']) {
+  for (const key of ['manualPreview', 'delivered', 'suppressed', 'deliveryMuted']) {
     if (typeof row.metrics?.[key] === 'boolean') metrics[key] = row.metrics[key];
   }
   const startedAt = date(row.startedAt);
@@ -60,7 +60,7 @@ function projectJob(row) {
       weekday: Number.isInteger(cadence.weekday) && cadence.weekday >= 0 && cadence.weekday <= 6 ? cadence.weekday : null,
       at: /^\d{2}:\d{2}$/.test(cadence.at || '') ? cadence.at : null, timezone: text(cadence.timezone, 80) || 'UTC' },
     nextRunAt: date(row.nextRunAt), lastSuccessAt: date(row.lastSuccessAt), lastRun,
-    ...(report ? {lastScheduledRun} : {}),
+    ...(report ? {lastScheduledRun, deliveryMuted: row.deliveryMuted === true} : {}),
     failureCount: Number(row.failureCount) || 0, gateType: ['core-backup', 'file', 'snapshot'].includes(row.gateType) ? row.gateType : null,
     source: { ready: source.ready === true, label: text(source.label, 120), code: text(source.code, 80), sourceAt: date(source.sourceAt), cached: source.cached === true },
     legacyTask: text(row.legacyTask, 180) };

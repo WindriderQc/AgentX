@@ -96,6 +96,7 @@ function morningReport(id, jobs, operations, now) {
   const run = native.lastScheduledRun;
   const finished = Date.parse(run?.finishedAt);
   const sent = run?.metrics?.delivered === true;
+  const muted = run?.metrics?.deliveryMuted === true;
   const suppressed = run?.metrics?.suppressed === true;
   const verified = run?.jobId === id && run.trigger === 'scheduled' && run.state === 'completed'
     && run.metrics?.manualPreview !== true && run.metrics?.verified === true && finished <= now.getTime();
@@ -104,14 +105,27 @@ function morningReport(id, jobs, operations, now) {
   else if (owner.unavailable) status = 'unavailable';
   else if (['unknown', 'attention', 'waiting-host'].includes(native.state)) status = 'error';
   else if (['accepted', 'running'].includes(run?.state)) status = 'running';
-  else if (verified && sent && !suppressed) status = 'success';
-  else if (verified && !sent && suppressed && id === 'morning-briefing') status = 'suppressed';
+  else if (verified && muted && run.metrics.delivered === false) status = 'muted';
+  else if (verified && !muted && sent && !suppressed) status = 'success';
+  else if (verified && !muted && !sent && suppressed && id === 'morning-briefing') status = 'suppressed';
   else if (run) status = 'error';
   const job = publicCron({ id, name: id, enabled: native.enabled, lastRunStatus: status,
     lastRunAtMs: finished, nextRunAtMs: Date.parse(native.nextRunAt) }, now);
   job.scheduler = 'agentx-operations';
-  job.healthy = job.healthy || (job.enabled && status === 'suppressed');
+  job.deliveryMuted = native.deliveryMuted === true;
+  job.healthy = job.healthy || (job.enabled && ['suppressed', 'muted'].includes(status));
   return { job, unavailable: status === 'unavailable', schedule: native.schedule };
+}
+
+function reminderState({ unavailable, job }) {
+  if (unavailable) return 'unavailable';
+  if (!job) return 'missing';
+  if (!job.enabled) return 'off';
+  if (['duplicate', 'error'].includes(job.lastStatus)) return 'attention';
+  if (job.deliveryMuted) return 'muted';
+  if (['ok', 'success'].includes(job.lastStatus)) return 'active';
+  if (['running', 'muted'].includes(job.lastStatus) || (job.lastStatus === 'unknown' && !job.lastRunAt)) return 'pending';
+  return 'attention';
 }
 
 function familyDesk(familyBody = {}) {
@@ -181,28 +195,16 @@ function dadDesk(reportBody = {}, taskItems = [], cronBody = {}, now = new Date(
   const morning = cronUnavailable ? null : morningReport('morning-briefing', jobs, operations, now).job;
   const reminder = cronUnavailable ? { unavailable: true } : morningReport('nestor-personal-morning', jobs, operations, now);
   const reminderJob = reminder.job || null;
-  const reminderStatus = reminder.unavailable
-    ? 'unavailable'
-    : !reminderJob
-      ? 'missing'
-      : !reminderJob.enabled
-        ? 'off'
-        : ['ok', 'success'].includes(reminderJob.lastStatus)
-          ? 'active'
-          : reminderJob.lastStatus === 'running' || (reminderJob.lastStatus === 'unknown' && !reminderJob.lastRunAt)
-            ? 'pending'
-            : 'attention';
-  const reminderSummary = reminderStatus === 'off'
-    ? 'Installed and off by choice. Review delivery before enabling it.'
-    : reminderStatus === 'active'
-      ? 'The read-only morning reminder is active.'
-      : reminderStatus === 'pending'
-        ? 'Enabled. Waiting for the scheduled delivery receipt.'
-        : reminderStatus === 'attention'
-          ? reminderJob.lastStatus === 'duplicate' ? 'AgentX and OpenClaw are both active for this reminder.' : 'Check the scheduled reminder delivery.'
-          : reminderStatus === 'missing'
-            ? 'The consent-gated reminder declaration is not installed.'
-            : 'Personal reminder evidence is unavailable.';
+  const reminderStatus = reminderState(reminder);
+  const reminderSummary = {
+    off: 'Installed and off by choice. Review delivery before enabling it.',
+    muted: 'The reminder is scheduled. Telegram delivery is muted.',
+    active: 'The read-only morning reminder is active.',
+    pending: 'Enabled. Waiting for the scheduled delivery receipt.',
+    attention: reminderJob?.lastStatus === 'duplicate' ? 'AgentX and OpenClaw are both active for this reminder.' : 'Check the scheduled reminder delivery.',
+    missing: 'The consent-gated reminder declaration is not installed.',
+    unavailable: 'Personal reminder evidence is unavailable.'
+  }[reminderStatus];
   const family = familyDesk(familyBody);
   const activationItems = Array.isArray(activationBody.items) ? activationBody.items : [];
   const activationOpen = activationItems.filter((item) => ['waiting', 'attention'].includes(item?.status));
@@ -313,7 +315,7 @@ function dadDesk(reportBody = {}, taskItems = [], cronBody = {}, now = new Date(
       summary: reminderSummary,
       job: reminderJob,
       schedule: reminder.schedule?.at ? `${reminder.schedule.at} ${reminder.schedule.timezone}` : '07:30 America/Toronto',
-      consent: reminderJob?.enabled
+      consent: reminderJob?.enabled && !reminderJob.deliveryMuted
         ? 'Enabled by Dad for the approved private destination.'
         : 'Delivery requires explicit approval from Dad.',
       href: reminderJob?.scheduler === 'agentx-operations' || reminder.unavailable ? '/automations' : '/api/openclaw/control-launch/cron',
