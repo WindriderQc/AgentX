@@ -57,12 +57,16 @@ async function acquireWorkload({ principal, requestId, workloadId, kind, batchId
     }
     return { acquired: true, ...existing, idempotent: true };
   }
-  if (kind === 'benchmark' || kind === 'benchmark-cloud') {
+  if (kind === 'benchmark' || kind === 'benchmark-cloud'
+    || (['judge', 'judge-recovery', 'tool-capability-qualification'].includes(kind)
+      && process.env.AGENTX_BENCHMARK_PROTECTED_MODE?.trim() === 'reserved')) {
     try {
       await assertBenchmarkHosts({
         hosts, sharedHosts, judges,
-        conflictsWithReserved: protectedHosts => resourcesFor(topology, protectedHosts)
-          .some(id => unsharedResourceIds.includes(id)),
+        conflictsWithReserved: (protectedHosts, reserved) => {
+          const requested = resourcesFor(topology, reserved);
+          return resourcesFor(topology, protectedHosts).some(id => requested.includes(id));
+        },
         loadPins: async () => {
           const preferences = require('./hostPreferenceService');
           return (await preferences.getAll()).map(pref => ({

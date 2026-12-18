@@ -36,6 +36,19 @@ describe('batch admission scope', () => {
             }
             expect(getDedicationStatuses).not.toHaveBeenCalled();
         });
+        test('reserved mode refuses even a pinned shared judge and a judge-only replay', async () => {
+            process.env.AGENTX_BENCHMARK_PROTECTED_MODE = 'reserved';
+            for (const candidates of [targets, []]) {
+                await expect(resolveBatchAdmissionScope(candidates, judge, deps)).rejects.toMatchObject(refusal);
+            }
+            await expect(resolveBatchAdmissionScope(targets, { host: 'http://elsewhere:11434' }, deps))
+                .resolves.toMatchObject({ hosts: [targets[0].host, 'http://elsewhere:11434'] });
+        });
+        test('an unknown protection mode cannot silently permit a shared judge', async () => {
+            process.env.AGENTX_BENCHMARK_PROTECTED_MODE = 'typo';
+            await expect(resolveBatchAdmissionScope(targets, judge, deps))
+                .rejects.toMatchObject({ code: 'BENCHMARK_PROTECTED_HOSTS_INVALID', admissionRefused: true });
+        });
         test('invalid configuration fails closed before admission', async () => {
             process.env.AGENTX_BENCHMARK_PROTECTED_HOSTS = 'missing-scheme';
             await expect(resolveBatchAdmissionScope(targets, judge, deps))

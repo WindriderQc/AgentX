@@ -24,7 +24,15 @@ function protectedBenchmarkHosts(raw = process.env.AGENTX_BENCHMARK_PROTECTED_HO
   }
 }
 
-// The only exception is a judge that will use an existing pin without a
+function allowProtectedJudge() {
+  const mode = process.env.AGENTX_BENCHMARK_PROTECTED_MODE?.trim() || 'pinned-judge';
+  if (mode === 'pinned-judge') return true;
+  if (mode === 'reserved') return false;
+  throw refusal('Invalid AGENTX_BENCHMARK_PROTECTED_MODE. Use pinned-judge or reserved.',
+    'BENCHMARK_PROTECTED_HOSTS_INVALID');
+}
+
+// The default exception is a judge that will use an existing pin without a
 // claim. An omitted window inherits the pin. Recheck at native admission
 // using the effective sharing set and Core's own pins, never client pins.
 async function assertBenchmarkHosts({ hosts, sharedHosts = [], judges, loadPins, conflictsWithReserved = () => false }) {
@@ -33,9 +41,15 @@ async function assertBenchmarkHosts({ hosts, sharedHosts = [], judges, loadPins,
   const shared = new Set(sharedHosts.map(hostUrlKey));
   const held = new Set(hosts.map(hostUrlKey));
   const intents = Array.isArray(judges) ? judges : [];
-  const reserved = [...held].filter(host => !shared.has(host));
-  if (reserved.some(host => protectedHosts.has(host)) || conflictsWithReserved([...protectedHosts])) {
-    throw refusal('Benchmark requires exclusive use of a protected host. Choose another execution or judge host.');
+  const allowJudge = allowProtectedJudge();
+  if (!allowJudge) {
+    for (const judge of intents) if (judge?.host) held.add(hostUrlKey(judge.host));
+  }
+  const reserved = [...held].filter(host => !allowJudge || !shared.has(host));
+  if (reserved.some(host => protectedHosts.has(host)) || conflictsWithReserved([...protectedHosts], reserved)) {
+    throw refusal(allowJudge
+      ? 'Benchmark requires exclusive use of a protected host. Choose another execution or judge host.'
+      : 'Benchmark target or judge uses a host reserved for daily use. Choose another host.');
   }
   let pins;
   for (const host of protectedHosts) {

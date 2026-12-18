@@ -30,7 +30,18 @@
       "default": null,
       "category": "inference",
       "secret": false,
-      "description": "Comma-separated HTTP(S) host origins reserved for daily use. Benchmark may only share an existing pin as a compatible judge. Empty disables this protection."
+      "description": "Comma-separated HTTP(S) host origins protected from Benchmark. Empty disables this protection."
+    },
+    "AGENTX_BENCHMARK_PROTECTED_MODE": {
+      "services": [
+        "benchmark",
+        "core"
+      ],
+      "forwarded": true,
+      "default": "pinned-judge",
+      "category": "inference",
+      "secret": false,
+      "description": "Controls access to AGENTX_BENCHMARK_PROTECTED_HOSTS. pinned-judge permits an exact shared judge pin. reserved also excludes shared judges."
     },
     "AGENTX_BROWSER_ORIGINS": {
       "services": [
