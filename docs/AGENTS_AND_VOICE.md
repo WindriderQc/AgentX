@@ -913,8 +913,11 @@ For normal French Family listening with the default 1,000 ms pause, an
 existing local preview of the **current silent pause** can adjust the end
 of speech. Certain short information questions can end after 650 ms of
 continuous silence once recognition has returned. An unfinished phrase or
-trailing hesitation such as “euh…” can wait up to 1,400 ms. This can add
-400 ms to the soft tail allowance. Resumed speech invalidates the hint and
+trailing hesitation such as “euh…” can wait up to 1,400 ms. A short
+location fragment like “C’était au parc.” gets the same margin because
+recognition may finish a partial word and insert a period. This may also
+delay a genuinely complete short statement by 400 ms. The soft tail
+allowance grows by at most 400 ms. Resumed speech invalidates the hint and
 the transcript together. After a pause of at least 400 ms followed by more
 speech, the same utterance keeps at least the normal silence target.
 
