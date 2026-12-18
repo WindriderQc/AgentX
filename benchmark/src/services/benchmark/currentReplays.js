@@ -30,6 +30,7 @@ function gradeFields(row, source, job, score) {
         attention_check: score.attention_check ?? null,
         ...(row.deterministic_scoring?.type === 'numeric' && {
             quality_breakdown: score.quality_breakdown ?? null,
+            ...(score.decomposed_breakdown?.blind_protocol && { decomposed_breakdown: score.decomposed_breakdown }),
             deterministic_type: score.deterministic_type ?? null,
             deterministic_details: score.deterministic_details ?? null,
             deterministic_mismatch: score.deterministic_mismatch ?? null,

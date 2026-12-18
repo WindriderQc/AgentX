@@ -9,7 +9,7 @@ const schema = new Schema({
     _id: { type: String, required: true },
     queueRequestId: { type: String, required: true, immutable: true },
     dispatchId: { type: String, required: true, immutable: true },
-    purpose: { type: String, enum: ['numeric-reasoning-v1'], immutable: true },
+    purpose: { type: String, enum: ['numeric-reasoning-v1', 'numeric-reasoning-v2', 'numeric-blind-qualification-v2'], immutable: true },
     scorerVersion: { type: String, required: true, immutable: true },
     qualificationId: { type: String, required: true, immutable: true },
     qualificationFingerprint: { type: String, required: true, immutable: true },
@@ -22,6 +22,7 @@ const schema = new Schema({
     runtimeReleased: { type: Boolean, required: true },
     errorCode: String,
     qualificationContract: Schema.Types.Mixed,
+    controls: Schema.Types.Mixed,
     grades: { type: [Schema.Types.Mixed], default: [] },
     release: Schema.Types.Mixed,
     finishedAt: Date

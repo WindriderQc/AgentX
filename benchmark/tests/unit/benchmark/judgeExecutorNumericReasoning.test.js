@@ -6,6 +6,11 @@ jest.mock('../../../src/services/benchmark/workloadYield', () => ({
     enterInference: async () => ({ release() {} })
 }));
 jest.mock('../../../src/services/benchmark/judgeQualification', () => ({ assessJudgeCategories: jest.fn() }));
+jest.mock('../../../src/services/benchmark/blindQualification', () => ({ currentBlindQualification: jest.fn() }));
+jest.mock('../../../src/services/benchmark/blindReasoning', () => {
+    const actual = jest.requireActual('../../../src/services/benchmark/blindReasoning');
+    return { ...actual, scoreBlindReasoning: jest.fn(actual.scoreBlindReasoning) };
+});
 
 const fetch = require('node-fetch');
 const Result = require('../../../models/BenchmarkResult');
@@ -13,7 +18,9 @@ const { workloadAdmissionById } = require('../../../src/clients/coreProofState')
 const { judgeResult } = require('../../../src/services/benchmark/judgeExecutor');
 const { freezeJudgeConfig } = require('../../../src/services/benchmark/judgeExecutionContract');
 const { assessJudgeCategories } = require('../../../src/services/benchmark/judgeQualification');
-const { buildJudgeQualificationContract } = require('../../../src/services/benchmark/judgeQualificationContract');
+const { buildJudgeQualificationContract, qualificationContractFingerprint } = require('../../../src/services/benchmark/judgeQualificationContract');
+const { currentBlindQualification } = require('../../../src/services/benchmark/blindQualification');
+const { blindInput, scoreBlindReasoning } = require('../../../src/services/benchmark/blindReasoning');
 const { numericAssessment } = require('../../../src/services/benchmark/numericAssessment');
 const decomposedJudge = require('../../../src/services/decomposedJudge');
 
@@ -43,7 +50,9 @@ beforeEach(async () => {
     jest.spyOn(Result, 'findById').mockResolvedValue(row);
     jest.spyOn(Result, 'updateOne').mockResolvedValue({ matchedCount: 1 });
     jest.spyOn(decomposedJudge, 'score');
+    scoreBlindReasoning.mockClear();
     assessJudgeCategories.mockReset().mockResolvedValue(validated);
+    currentBlindQualification.mockReset().mockResolvedValue('blind-qualification');
     fetch.mockReset().mockImplementation(async (_url, options) => {
         const { prompt } = JSON.parse(options.body);
         if (prompt.includes('completely empty, with no characters at all')) return responseData('NO');
@@ -62,30 +71,51 @@ async function score() {
     return Result.updateOne.mock.calls[0][1].$set;
 }
 
-test('one native write preserves the numeric result and measures the visible working with the admitted judge', async () => {
+test.each([['19', 10], ['21', 0]])('one native write keeps answer %s independent of the blind reading', async (answer, scoreValue) => {
+    row.response = `11 + 8 = ${answer}.\nFinal answer: ${answer}`;
+    row.reference_answer = 'Private reference solution';
+    row.output_contract = { type: 'number_only' };
+    const { text } = blindInput(row.response, row);
     const saved = await score();
-    expect(decomposedJudge.score).toHaveBeenCalledTimes(1);
+    expect(decomposedJudge.score).not.toHaveBeenCalled();
+    expect(scoreBlindReasoning).toHaveBeenCalledTimes(1);
+    expect(assessJudgeCategories).toHaveBeenCalledTimes(2);
     expect(assessJudgeCategories).toHaveBeenCalledWith({
         host: judge.host, model: judge.model, qualification_contract: buildJudgeQualificationContract(config)
     }, ['math']);
+    expect(currentBlindQualification).toHaveBeenCalledTimes(2);
+    expect(currentBlindQualification).toHaveBeenCalledWith('qualification',
+        qualificationContractFingerprint(buildJudgeQualificationContract(config)));
     expect(fetch).toHaveBeenCalled();
     for (const [, options] of fetch.mock.calls) {
         expect(JSON.parse(options.body)).toMatchObject({
             host: judge.host, model: judge.model, workloadAdmissionId: 'admission', workloadGeneration: 4,
-            prompt: expect.stringContaining(row.response), callerDetail: 'benchmark-decomposed-judge'
+            prompt: expect.stringContaining(text), callerDetail: 'benchmark-decomposed-judge'
         });
         expect(options.body).not.toContain(row.thinking);
+        expect(options.body).not.toContain(row.reference_answer);
+        expect(JSON.parse(options.body).prompt).not.toMatch(/\b(?:19|21)\b/);
     }
     expect(saved).toMatchObject({
-        quality_score: 10, deterministic_score: 10, deterministic_pass: true, matched_expected: true,
+        quality_score: scoreValue, deterministic_score: scoreValue, deterministic_pass: scoreValue === 10,
+        matched_expected: scoreValue === 10, semantic_score: scoreValue, format_compliant: false,
         scoring_method: 'decomposed', correctness_source: 'deterministic', composite_formula: 'deterministic_only',
-        quality_breakdown: { method: expect.any(Number), rigor: expect.any(Number), clarity: expect.any(Number) },
+        quality_breakdown: { method: expect.any(Number), rigor: expect.any(Number), clarity: expect.any(Number),
+            answer_correctness: scoreValue },
+        decomposed_breakdown: { blind_protocol: 'blind-math/v2', blind_math_record: 'qualification',
+            blind_qualification: 'blind-qualification' },
         attention_check: { passed: true }, judge_confidence: expect.any(Number), judge_error: null,
         judge_qualification_contract: buildJudgeQualificationContract(config)
     });
-    expect(numericAssessment({ ...row.toObject(), ...saved })).toMatchObject({
-        answerScore: 10, recordedScore: 10, reasoningScore: expect.any(Number), rankingScore: expect.any(Number)
+    row.set(saved);
+    expect(numericAssessment(row.toObject())).toMatchObject({
+        answerScore: scoreValue, recordedScore: scoreValue, reasoningScore: expect.any(Number),
+        rankingScore: Math.round((0.8 * scoreValue + 0.2 * saved.subjective_score) * 10) / 10
     });
+    const calls = fetch.mock.calls.length;
+    await judgeResult(row.id, config);
+    expect(fetch).toHaveBeenCalledTimes(calls);
+    expect(Result.updateOne).toHaveBeenCalledTimes(1);
 });
 
 test.each([
@@ -111,7 +141,9 @@ test.each([
         });
     }],
     ['math not validated', () => { assessJudgeCategories.mockResolvedValue({ math: { status: 'failed' } }); }],
-    ['qualification unavailable', () => { assessJudgeCategories.mockRejectedValue(new Error('unavailable')); }]
+    ['qualification unavailable', () => { assessJudgeCategories.mockRejectedValue(new Error('unavailable')); }],
+    ['blind qualification missing', () => { currentBlindQualification.mockResolvedValue(null); }],
+    ['blind qualification unavailable', () => { currentBlindQualification.mockRejectedValue(new Error('unavailable')); }]
 ])('no supplementary calls for %s', async (_, change) => {
     change();
     const saved = await score();
@@ -120,7 +152,46 @@ test.each([
     expect(decomposedJudge.score).not.toHaveBeenCalled();
 });
 
-test('an ordinary decomposed grade never triggers another reading', async () => {
+test('a wrong numeric conclusion with no blind qualification stays pending without any judge', async () => {
+    currentBlindQualification.mockResolvedValue(null);
+    row.response = 'I considered 19.\nFinal answer: 21';
+    const saved = await score();
+    expect(saved).toMatchObject({
+        scoring_method: 'deterministic', quality_score: 0, matched_expected: false, subjective_score: null
+    });
+    expect(numericAssessment({ ...row.toObject(), ...saved })).toMatchObject({
+        answerScore: 0, reasoningScore: null, rankingScore: null
+    });
+    expect(fetch).not.toHaveBeenCalled();
+    expect(decomposedJudge.score).not.toHaveBeenCalled();
+});
+
+test('a visible final answer without working receives only the probe calls', async () => {
+    row.response = 'Final answer: 21';
+    const saved = await score();
+    expect(saved).toMatchObject({ scoring_method: 'decomposed', subjective_score: 0, quality_score: 0 });
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(decomposedJudge.score).not.toHaveBeenCalled();
+});
+
+test.each([
+    ['unknown protocol', reading => { reading.decomposed_breakdown.blind_protocol = 'legacy'; }],
+    ['wrong input length', reading => { reading.response_chars = row.response.length; }],
+    ['partial reading', reading => { reading.judge_window_chars--; }]
+])('rejects incomplete evidence of the blind reading (%s)', async (_, mutate) => {
+    scoreBlindReasoning.mockImplementationOnce(async (...args) => {
+        const reading = await jest.requireActual('../../../src/services/benchmark/blindReasoning').scoreBlindReasoning(...args);
+        mutate(reading);
+        return reading;
+    });
+    const saved = await score();
+    expect(saved).toMatchObject({ quality_score: 10, subjective_score: null, needs_review: true });
+    expect(saved.decomposed_breakdown.blind_qualification).toBeUndefined();
+    expect(numericAssessment({ ...row.toObject(), ...saved }).rankingScore).toBeNull();
+});
+
+test('an ordinary non-proof decomposed grade never triggers another reading', async () => {
+    row.prompt = 'Add 11 and 8.';
     row.response = 'Final answer: 21';
     expect((await score()).scoring_method).toBe('decomposed');
     expect(decomposedJudge.score).toHaveBeenCalledTimes(1);
@@ -147,10 +218,21 @@ test('a failed probe retains the attempted judge, probe answers and raw evidence
     expect(Result.updateOne).toHaveBeenCalledTimes(1);
 });
 
-test('a qualification withdrawn during the reading leaves the numeric score with the working pending', async () => {
-    assessJudgeCategories.mockResolvedValueOnce(validated).mockResolvedValue({ math: { status: 'failed' } });
+test.each([
+    ['math revoked', () => assessJudgeCategories.mockResolvedValueOnce(validated).mockResolvedValue({ math: { status: 'failed' } })],
+    ['math replaced', () => assessJudgeCategories.mockResolvedValueOnce(validated)
+        .mockResolvedValue({ math: { status: 'validated', record_id: 'replacement' } })],
+    ['blind revoked', () => currentBlindQualification.mockResolvedValueOnce('blind-qualification').mockResolvedValue(null)],
+    ['blind replaced', () => currentBlindQualification.mockResolvedValueOnce('blind-qualification').mockResolvedValue('replacement')],
+    ['admission changed', () => currentBlindQualification.mockResolvedValueOnce('blind-qualification').mockImplementation(() => {
+        workloadAdmissionById.set('native-batch', { admissionId: 'admission', generation: 5 });
+        return 'blind-qualification';
+    })]
+])('losing authority during the reading leaves working pending (%s)', async (_, change) => {
+    change();
     const saved = await score();
     expect(saved).toMatchObject({ quality_score: 10, subjective_score: null, needs_review: true, attention_check: { passed: true } });
+    expect(saved.decomposed_breakdown.blind_qualification).toBeUndefined();
     expect(numericAssessment({ ...row.toObject(), ...saved })).toMatchObject({ rankingScore: null, reasoningScore: null });
 });
 

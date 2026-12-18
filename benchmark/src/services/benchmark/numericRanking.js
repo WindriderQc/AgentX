@@ -6,11 +6,13 @@ const Prompt = require('../../../models/BenchmarkPrompt');
 const Batch = require('../../../models/BenchmarkBatch');
 const { SCORER_VERSION } = require('../scoring/scorerVersion');
 const { calculateCompositeScore } = require('../scoring/compositeScorer');
+const { currentBlindQualification } = require('./blindQualification');
+const { qualificationContractFingerprint } = require('./judgeQualificationContract');
 const { numericAssessment, isNumeric, PURPOSE } = require('./numericAssessment');
 
 // Score the visible answer of an already admitted generation. The base grade
 // must still be current independently of the optional proof reading.
-async function proofReadings(candidates) {
+async function proofReadings(candidates, qualified) {
     const readings = new Map();
     if (!candidates.size) return readings;
     const jobs = await Replay.find({ scorerVersion: SCORER_VERSION, purpose: PURPOSE, runtimeReleased: true,
@@ -27,6 +29,8 @@ async function proofReadings(candidates) {
     }
     const [batches, prompts] = await Promise.all([index(Batch, 'batchId'), index(Prompt, 'promptId')]);
     for (const job of eligible) {
+        const proofId = await qualified(job.qualificationId, job.qualificationFingerprint);
+        if (!proofId) continue;
         for (const grade of job.grades) {
             const id = grade.resultId;
             if (readings.has(id) || !candidates.has(id) || grade.rejected) continue;
@@ -37,7 +41,8 @@ async function proofReadings(candidates) {
                 validateReasoningSource({ row, source, base, batch: batches.get(source.batchId),
                     prompt: prompts.get(source.promptId), scorerVersion: SCORER_VERSION,
                     qualificationFingerprint: job.qualificationFingerprint });
-                if (acceptedReasoningGrade(job, source, grade, row, base)) readings.set(id, grade.score);
+                if (grade.score?.decomposed_breakdown?.blind_qualification === proofId
+                    && acceptedReasoningGrade(job, source, grade, row, base)) readings.set(id, grade.score);
             } catch (err) {
                 if (err.code !== 'GRADE_REPLAY_SOURCE') throw err;
             }
@@ -48,19 +53,29 @@ async function proofReadings(candidates) {
 
 async function assessments(rows, replacements, evidence = new Map()) {
     const replay = new Map(replacements.map(r => [String(r.id), r.fields]));
-    const assessed = new Map(), missing = new Map();
+    const assessed = new Map(), missing = new Map(), qualifications = new Map();
+    const qualified = (id, fp) => {
+        const key = id + '/' + fp;
+        if (!qualifications.has(key)) qualifications.set(key, currentBlindQualification(id, fp));
+        return qualifications.get(key);
+    };
     for (const row of rows) {
         const id = String(row._id);
         const overlay = replay.get(id);
-        const base = overlay ? { ...row, ...overlay } : row;
+        let base = overlay ? { ...row, ...overlay } : row;
+        const proof = base.decomposed_breakdown;
+        if (proof?.blind_protocol && (!proof.blind_qualification || proof.blind_qualification !== await qualified(
+            proof.blind_math_record, qualificationContractFingerprint(base.judge_qualification_contract)))) {
+            base = { ...base, decomposed_breakdown: null };
+        }
         if (base.scorer_version !== SCORER_VERSION) continue;
         const assessment = numericAssessment(base, { replayed: !!overlay });
         if (!assessment) continue;
         assessed.set(id, assessment);
-        if (assessment.requiresReasoning && assessment.correct && assessment.reasoningScore === null
+        if (assessment.requiresReasoning && assessment.correct !== null && assessment.reasoningScore === null
             && assessment.rule !== 'human') missing.set(id, { row, base });
     }
-    const readings = await proofReadings(missing);
+    const readings = await proofReadings(missing, qualified);
     for (const [id, supplement] of readings) {
         assessed.set(id, numericAssessment(missing.get(id).base, { supplement }));
         evidence.set(id, supplement);

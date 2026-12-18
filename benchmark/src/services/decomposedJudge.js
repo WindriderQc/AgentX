@@ -205,6 +205,12 @@ async function score(response, prompt, judgeConfig) {
         return score(response, { ...prompt, scoring_type: DEFAULT_DECOMPOSED_CATEGORY }, judgeConfig);
     }
 
+    return scoreWithQuestions(response, prompt, judgeConfig, category, questions);
+}
+
+// A specialized reading can restrict its question bank and task context
+// while retaining the same calls, weights, probes and evidence as score().
+async function scoreWithQuestions(response, prompt, judgeConfig, category, questions) {
     logger.info('Starting decomposed judging', {
         prompt: prompt.name || 'unknown',
         category,
@@ -427,6 +433,7 @@ async function score(response, prompt, judgeConfig) {
 
 module.exports = {
     score,
+    scoreWithQuestions,
     askBinaryQuestion,
     scoreDimension,
     attentionCheck,

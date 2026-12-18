@@ -21,7 +21,7 @@ reconcile its original per-cohort execution receipts with stored batches.
 ## Numeric answers and visible work
 
 The main ranking publishes its numeric policy separately from the version of
-the recorded rubric. Under `numeric-answer-80-20/v1` a verified scalar earns
+the recorded rubric. Under `numeric-answer-80-20/v2` a verified scalar earns
 10 for a correct final value and 0 for an incorrect value. The reader extracts
 the visible conclusion before comparing it with the reference and tolerance.
 It never searches the steps for the expected number. Format diagnostics stay
@@ -40,13 +40,33 @@ the attempted question. The detail view separates the recorded score, answer,
 work and ranking score. Series summaries count checked attempts, including
 repeats. Only graded questions enter the usual per-question means.
 
-A current deterministic match with missing work can receive one supplemental
-reading of the saved response. Set `replay.purpose` to `numeric-reasoning-v1`
-in the approved operator plan. The same queue, source hashes, independent
+The proof judge sees the task and a redacted excerpt of the visible working.
+The input builder removes explicit conclusions and masks numeric answers
+in the remaining steps. It omits the reference, original rubric, correctness
+verdict, prior scores and hidden thinking. Arithmetic may still allow a judge
+to infer the answer. A response without working receives zero for proof.
+The two attention probes remain mandatory.
+
+Blind proof requires both an active math qualification and a matching blind
+qualification for that same frozen judge. Run the authored controls as a
+dedicated queued grading request. Use the normal grade-replay envelope and
+dispatch binding with `purpose: "numeric-blind-qualification-v2"` and
+`sources: []`. The service alone supplies the eight cases. The judge must
+preserve method and score across correct, changed and omitted conclusions
+on two problems, reject unsupported working and penalize a false intermediate
+step. The minimum method and weighted mark are 8, the maximum variation
+per dimension is 1, and the arithmetic error must cost at least 2 in rigor
+and 1 overall. Check the released receipt and
+`GET /api/benchmark/judge/qualifications/:id/blind-reasoning`.
+A completed test can have a failed verdict. Only `qualified` permits scoring.
+
+A current saved response with an unambiguous correct or incorrect number
+can receive one blind reading. Set `replay.purpose` to `numeric-reasoning-v2`
+in the approved operator plan. The queue, source hashes, independent
 math qualification, attention controls and release checks apply. An included
-subscription receipt must also verify the original isolated execution. Only
-the three dimensions enter the blend. A rejected reading leaves the answer
-pending and cannot be rerolled by changing the request id.
+subscription receipt must verify the original isolated execution. Only
+the three proof dimensions enter the blend. Prior nonblind grades remain in
+history. Missing, rejected or unqualified proof leaves the ranking pending.
 
 ## Matched campaign
 

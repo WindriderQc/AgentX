@@ -1,5 +1,9 @@
 'use strict';
 
+jest.mock('../../../src/services/benchmark/blindQualification', () => ({
+    currentBlindQualification: jest.fn(async () => 'verified')
+}));
+const { currentBlindQualification } = require('../../../src/services/benchmark/blindQualification');
 const mongoose = require('mongoose');
 const { MongoMemoryServer } = require('mongodb-memory-server');
 const mongoOptions = require('../../../../shared/testing/mongoOptions');
@@ -28,7 +32,8 @@ const sample = {
 
 test('the same recorded generation is read consistently by the ranking and inspector', async () => {
     const rows = [
-        { prompt_fingerprint: 'a' }, { prompt_fingerprint: 'b', prompt: 'Show your work.' },
+        { prompt_fingerprint: 'a' }, { prompt_fingerprint: 'b', prompt: 'Show your work.',
+            decomposed_breakdown: { blind_protocol: 'blind-math/v2', blind_qualification: 'verified', blind_math_record: 'math' } },
         { prompt_fingerprint: 'c', human_score: 4, attention_check: { passed: false } },
         { prompt_fingerprint: 'd', prompt: 'Show all steps.', response: '9', scoring_method: 'deterministic',
             quality_score: 10, quality_breakdown: null, attention_check: null },
@@ -57,6 +62,9 @@ test('the same recorded generation is read consistently by the ranking and inspe
     const [batch] = await formatBatchResults([raw[1]], { includeTextPayload: true });
     expect(batch.numericAssessment.rankingScore).toBe(1);
     expect(batch.execution_settings).toBeUndefined();
+    currentBlindQualification.mockResolvedValueOnce(null);
+    const suspended = await detailAssessments(raw);
+    expect(suspended.get(String(raw[1]._id)).rankingScore).toBeNull();
     expect((await Result.findById(raw[1]._id).lean()).quality_score).toBe(4);
 });
 

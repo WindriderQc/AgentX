@@ -9,6 +9,8 @@ const { normalizeScoringCategory, DEFAULT_SCORING_CATEGORY } = require('../scori
 const { throwIfJudgeCancelled } = require('../scoring/judgeCall');
 const { executionReviewReason } = require('./executionReview');
 const { buildJudgeQualificationContract, qualificationContractFingerprint } = require('./judgeQualificationContract');
+const { isNumeric, needsProof } = require('./numericAssessment');
+const { numericConclusion } = require('../scoring/numericConclusion');
 
 function cancellationSignal(config = {}) {
     return config.cancelSignal || config.signal || null;
@@ -282,14 +284,24 @@ async function judgeResult(resultId, judgeConfig = {}, batchHardwareSnapshot = n
         }
     }
 
+    // An incorrect final answer must not dispatch a general judge that sees
+    // the key. Only the subsequent blind reading may grade requested working.
+    const proof = isNumeric(result) && promptData.category === 'math' && promptData.scoring_type === 'math'
+        && !promptData.reference_tests && needsProof(result) ? numericConclusion(result) : null;
     const baseScores = await scoreResponse({
         response: result.response,
         prompt: promptData,
-        ...(mergedConfig.skipLLM && { skipLLM: true }),
+        ...(proof && { numericProof: proof }),
+        ...((proof || mergedConfig.skipLLM) && { skipLLM: true }),
         judgeConfig: mergedConfig,
         _batchHardwareSnapshot: batchHardwareSnapshot
     });
     throwIfJudgeCancelled(mergedConfig);
+    if (proof) {
+        const scores = proof.correct === null ? baseScores
+            : await require('./numericReasoningJudge').withNumericReasoning(result, promptData, baseScores, mergedConfig);
+        return applyScoresToResult(resultId, scores, resultData, mergedConfig);
+    }
 
     const useMultiJudge = shouldEscalateToMultiJudge({
         category: result.prompt_category,
@@ -303,10 +315,7 @@ async function judgeResult(resultId, judgeConfig = {}, batchHardwareSnapshot = n
     });
 
     if (!useMultiJudge) {
-        const scores = baseScores.scoring_method === 'deterministic' && baseScores.deterministic_type === 'numeric'
-            ? await require('./numericReasoningJudge').withNumericReasoning(result, promptData, baseScores, mergedConfig)
-            : baseScores;
-        return applyScoresToResult(resultId, scores, resultData, mergedConfig);
+        return applyScoresToResult(resultId, baseScores, resultData, mergedConfig);
     }
 
     if (multiJudgeConfig?._escalation) {

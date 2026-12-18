@@ -90,7 +90,9 @@ async function numericSource(kind = 'local', question = 'Calculate 11 + 8. Show 
     const { model, host, model_digest: digest } = row;
     const qualification = buildJudgeQualificationContract(judgeConfig);
     input.qualificationFingerprint = qualificationContractFingerprint(qualification);
-    input.purpose = 'numeric-reasoning-v1';
+    input.purpose = 'numeric-reasoning-v2';
+    input.blindQualification = 'blind-test';
+    input.qualificationId = 'a'.repeat(24);
     row.prompt = prompt.prompt;
     row.truncation = { response_limit: row.execution_settings.num_predict };
     row.repeat_index = 0;
@@ -169,7 +171,9 @@ test.each(['local', 'historical', 'subscription'])('supplements one %s numeric m
     for (const [, options] of fetch.mock.calls) {
         const body = JSON.parse(options.body);
         expect(body.model).toBe(judge.model);
-        expect(body.prompt).toContain(row.response);
+        expect(body.prompt).not.toContain(row.response);
+        expect(body.prompt).not.toContain('EXPECTED ANSWER:');
+        expect(body.prompt).not.toContain('Final answer: 19');
         expect(body.prompt).not.toContain(row.thinking);
     }
     expect(JSON.stringify(input)).toBe(before);
@@ -435,3 +439,23 @@ test.each([['YES', 'attention_failed'], ['undecidable', 'attention_missing']])(
         });
         await expect(replayGrade(input)).rejects.toMatchObject({ code: 'GRADE_REPLAY_SCORE', rejectionReason });
     });
+
+test('blind replay also accepts an incorrect, previously judged number with trusted generation evidence', async () => {
+    const input = await numericSource('local', undefined, '11 + 8 = 19.\nFinal answer: 21');
+    Object.assign(input.row, { scoring_method: 'decomposed', attention_check: { passed: true },
+        quality_score: 3.5, deterministic_score: 1, matched_expected: false, deterministic_pass: false });
+    const score = await replayGrade(input);
+    expect(score.decomposed_breakdown).toMatchObject({ blind_protocol: 'blind-math/v2',
+        blind_qualification: 'blind-test', blind_math_record: input.qualificationId });
+    expect(input.row.quality_score).toBe(3.5);
+    await expect(replayGrade({ ...input, blindQualification: null })).rejects.toMatchObject({ code: 'GRADE_REPLAY_SOURCE' });
+});
+
+test('wrong deterministic answers waiting for qualification can receive a blind reading later', async () => {
+    const input = await numericSource('local', undefined, '11 + 8 = 19.\nFinal answer: 21');
+    Object.assign(input.row, { quality_score: 0, deterministic_score: 0, matched_expected: false, deterministic_pass: false });
+    expect(validateReasoningSource(input).scoring_type).toBe('math');
+    const score = await replayGrade(input);
+    expect(score.decomposed_breakdown.blind_qualification).toBe('blind-test');
+    expect(input.row.quality_score).toBe(0);
+});

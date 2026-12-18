@@ -3,10 +3,17 @@
 const { ENHANCED_SCORING_CONFIGS } = require('../scoring/scoringConfigs');
 const { numericConclusion } = require('../scoring/numericConclusion');
 
-// An interpretation of recorded evidence for the ranking, not a change to
-// the persisted judge rubric, calibration, generation or its execution contract.
-const NUMERIC_POLICY = 'numeric-answer-80-20/v1';
-const PURPOSE = 'numeric-reasoning-v1';
+// Version only the numeric proof overlay. Existing generations, numeric
+// conclusions and unrelated grader qualifications remain comparable.
+const NUMERIC_POLICY = 'numeric-answer-80-20/v2';
+const PURPOSE = 'numeric-reasoning-v2';
+
+function blindEvidence(grade) {
+    const detail = grade?.decomposed_breakdown;
+    return detail?.blind_protocol === 'blind-math/v2' && detail.blind_math_record && detail.blind_qualification
+        ? reasoningEvidence(grade) : null;
+}
+
 const measured = value => Number.isFinite(value) && value >= 0 && value <= 10;
 const tenth = n => Math.round((n + Number.EPSILON) * 10) / 10;
 const dimensions = ENHANCED_SCORING_CONFIGS.math.core_dimensions
@@ -49,7 +56,7 @@ function numericAssessment(row, { supplement, replayed = false } = {}) {
     const result = numericConclusion(row);
     const correct = typeof result?.correct === 'boolean' ? result.correct : null;
     const answerScore = correct === null ? null : (correct ? 10 : 0);
-    const proof = requiresReasoning ? reasoningEvidence(row) || reasoningEvidence(supplement) : null;
+    const proof = requiresReasoning ? blindEvidence(row) || blindEvidence(supplement) : null;
     const rule = human ? 'human' : requiresReasoning ? 'blended' : 'answer-only';
     let rankingScore = answerScore;
     if (requiresReasoning) {
@@ -64,4 +71,4 @@ function numericAssessment(row, { supplement, replayed = false } = {}) {
     };
 }
 
-module.exports = { numericAssessment, reasoningEvidence, isNumeric, needsProof, PURPOSE, NUMERIC_POLICY };
+module.exports = { numericAssessment, blindEvidence, reasoningEvidence, isNumeric, needsProof, PURPOSE, NUMERIC_POLICY };
