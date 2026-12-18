@@ -795,6 +795,15 @@ quick conversation preset is still required. It handles changes to a picture
 and remains the default when this setting is absent. Private conversations
 and illustrated mode keep their own presets.
 
+With Family continuity enabled, a standalone text request such as “Dessine
+une patinoire sur un lac gelé. Style affiche de voyage.” goes to the local
+principal for a drawing description, including through the Family Hermes
+provider. This path accepts a single description and an optional style
+sentence up to 600 characters in total. Core offers no view selector for
+this turn. Only a validated drawing block can request an image, and only
+the image receipt confirms admission. Edits, references and mixed requests
+keep the normal conversation context.
+
 ### Immediate admission
 
 Server-side consumers can call `imageService.acceptOpportunistic(body,

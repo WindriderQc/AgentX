@@ -389,7 +389,7 @@ function createPersonaTurnHandler({
           pipeline: !pack.childSafe && !member, companion: presentationCompanion, member, turnId: clientTurnId || entry.imageTurnId });
         if (!inputOnly && !picture && !isLlmX && !member && !consult && artx && req.body?.artx)
           entry.artxEvidence = artxContext.observe(artx, req.body.artx);
-        const offeredView = !entry.familyPage && !member && (!pack.childSafe || !safety.flagIds?.length) ? navigation : null;
+        const offeredView = !picture && !entry.familyPage && !member && (!pack.childSafe || !safety.flagIds?.length) ? navigation : null;
         const readerSound = !picture && backend === 'agentx' && pack.id === 'kidx_reader' && !isLlmX;
         const { familyTools, localTimer } = require('./turn-tools').bind({ session, ownerScreen, entry, event, kitchenTimer, tidySession, familyCards, language: preferredSpeechLanguage,
           features, inputOnly, consult, guardianSession, safety, backend, picture, isOpening, member, target, timerContext, familyToolTurn, readerSound,
