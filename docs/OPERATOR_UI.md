@@ -350,6 +350,27 @@ host: when that host is busy the task waits. Every task routed to a CPU host
 stays there. The light tasks of the fallback ladder may still step down when
 their host is unavailable.
 
+## Council deliberation
+
+On `/council`, **Blind** keeps the first answers independent. **Conversation**
+includes earlier speakers in that round. Both modes call participants in order.
+Later rounds replay the participant’s own answers and completed peer responses
+in chronological order. A failed turn contributes no answer. The chair’s
+synthesis is advisory.
+
+The optional judge rates each final answer. Its synthesis assessment uses the
+question, applied chair comments, panel transcript and synthesis. **Compare
+participants** shows the judge’s estimate for each pair of final conclusions.
+Two strong answers can disagree. Agreement alone says nothing about correctness.
+
+In version 2 of `qualityScores`, `agreementIndex` is the fraction of all pairs
+that agree. It stays null if a final answer is missing, a relation is unclear,
+the judge returns incomplete comparisons, or the panel falls outside 2–12
+participants. `agreement.status` explains the result. A missing rating appears
+as a dash. Older records used grade dispersion and a synthesis-only prompt.
+The interface labels these records and the API withholds their old index.
+Opening history performs no new inference.
+
 ## Benchmark leaderboard
 
 Open `/benchmark/leaderboard`. **All tested models** lists every model and

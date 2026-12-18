@@ -70,3 +70,12 @@ describe('Roundtable v2 model', () => {
     expect(doc.validateSync()?.errors['panelConfig.0.runtime']).toBeDefined();
   });
 });
+
+test('legacy score similarity is never serialized as an assessment of agreement', () => {
+  const doc = baseDocument({ qualityScores: { agreementIndex: 1, synthesis: { overall: 9 } } });
+  expect(doc.toJSON().qualityScores).toEqual({ agreementIndex: null, synthesis: { overall: 9 } });
+  expect(doc.toObject().qualityScores.agreementIndex).toBeNull();
+  expect(doc.qualityScores.agreementIndex).toBe(1);
+  doc.qualityScores = { version: 2, agreementIndex: 0 };
+  expect(doc.toJSON().qualityScores.agreementIndex).toBe(0);
+});

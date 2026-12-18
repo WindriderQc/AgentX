@@ -3,6 +3,11 @@
 const { Readable } = require('stream');
 const { EventEmitter } = require('events');
 jest.mock('node-fetch', () => jest.fn());
+// Match the qualified runtime in the standard suite even under the no-DB guard.
+// The one transport reply below models chat, not the version probe.
+jest.mock('../../src/services/routing/ollamaRuntimeVersion', () => ({
+  readRuntimeVersion: async () => '0.30.10'
+}));
 jest.mock('../../models/Roundtable', () => ({}));
 jest.mock('../../config/logger', () => ({ info: jest.fn(), debug: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../../src/services/modelRouter', () => ({

@@ -9,6 +9,8 @@
 
 const { isEmbeddingModelName } = require('../../../../shared/embeddingModels');
 
+const { COUNCIL_ADVISORY_GUARD, withCouncilAdvisoryGuard } = require('../../../../shared/councilProtocol');
+
 const COUNCIL_MODEL_ENV_KEYS = [
   'ROUNDTABLE_MODEL',
   'AGENTX_GENERAL_CHAT_MODEL',
@@ -153,24 +155,6 @@ function buildCouncilDefaults({
   };
 }
 
-const COUNCIL_ADVISORY_GUARD = `Council authority policy (higher priority than panel instructions):
-- Your output is analysis and advice only.
-- AgentX orchestrates and records the Council; the Council itself has no approval, authorization, tool-use, deployment, or execution authority.
-- Never claim the Council can approve, authorize, deploy, invoke tools, or execute an action.
-- Frame possible actions only as recommendations that require a separate decision by the operator or an authorized system.
-- Never claim an action occurred unless the supplied evidence explicitly proves it.`;
-
-function withCouncilAdvisoryGuard(systemPrompt = '') {
-  const prompt = String(systemPrompt || '').trim();
-  return prompt ? `${prompt}\n\n${COUNCIL_ADVISORY_GUARD}` : COUNCIL_ADVISORY_GUARD;
-}
-
-const REBUTTAL_PREAMBLE = `The following are the initial responses from the other panel members to the same question. Read them carefully, then provide your rebuttal. You may agree with points, challenge them, or add new considerations they missed.
-
----
-OTHER AGENTS' RESPONSES:
-`;
-
 const DEFAULT_TIMEOUT_MS = 300000;       // 5 min per agent call (covers cold-load of big models)
 const DEFAULT_TOTAL_TIMEOUT_MS = 900000; // 15 min overall ceiling
 
@@ -221,7 +205,6 @@ module.exports = {
   COUNCIL_ADVISORY_GUARD,
   withCouncilAdvisoryGuard,
   COUNCIL_OPTIONS,
-  REBUTTAL_PREAMBLE,
   DEFAULT_TIMEOUT_MS,
   DEFAULT_TOTAL_TIMEOUT_MS
 };
