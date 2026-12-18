@@ -62,6 +62,13 @@ async function compare(measure) {
 }
 
 async function study(page, frame) {
+  const { kiosk, kioskLayout } = require('../../../openui/layouts');
+  const layouts = protocol.candidates.map(height => {
+    const program = kiosk[height];
+    const parsed = kioskLayout(program);
+    assert.equal(parsed?.heightVh, height, 'Need the approved kiosk layout and local OpenUI parser');
+    return { program, heightVh: parsed.heightVh };
+  });
   const report = await compare(async (width, heightVh) => {
     await page.setViewportSize({ width, height: protocol.viewportHeight });
     return frame.evaluate(async (el, vh) => {
@@ -106,10 +113,12 @@ async function study(page, frame) {
       }
       if (!scene || !el.isConnected || scene !== el.contentDocument) throw Error('Frame changed during trial');
       return { baseline, candidate, restored: snapshot() };
-    }, heightVh);
+    }, layouts.find(layout => layout.heightVh === heightVh).heightVh);
   });
   const sha256 = file => createHash('sha256').update(fs.readFileSync(file)).digest('hex');
   return { contract: 'agentx.kiosk-layout-study/v1', fixture: 'family-iss-menu', synthetic: true,
+    layouts, layoutsSha256: sha256(require.resolve('../../../openui/layouts')),
+    parserLockSha256: sha256(require.resolve('../../../openui/package-lock.json')),
     chromium: page.context().browser().version(), evaluatorSha256: sha256(__filename),
     fixtureSha256: sha256(path.join(__dirname, '../nestorFamilyViewsJourney.cjs')), ...report };
 }

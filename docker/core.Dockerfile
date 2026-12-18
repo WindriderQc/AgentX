@@ -17,6 +17,9 @@ COPY --from=mongo-tools /usr/bin/mongorestore /usr/local/bin/mongorestore
 COPY core/package*.json ./
 RUN npm ci --omit=dev
 
+COPY core/openui/package*.json ./openui/
+RUN npm ci --prefix openui --omit=dev --ignore-scripts --no-audit --no-fund
+
 COPY core/ ./
 COPY shared/ /shared/
 COPY integrations/coding/schedule_ui_profile.json /integrations/coding/schedule_ui_profile.json
