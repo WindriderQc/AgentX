@@ -28,6 +28,20 @@ function decimal(raw) {
     return n;
 }
 
+// A space distinguishes the separator from a decimal or grouping comma.
+// Require exactly one fraction and one equal decimal, in either order.
+// Compare the digits before rounding or applying the reference tolerance.
+function fractionAndDecimal(text) {
+    const forms = text.replace(/\.$/, '').split(', ');
+    if (forms.length !== 2) return null;
+    if (!forms[0].includes('/')) forms.reverse();
+    const fraction = forms[0].trim().match(/^([+-]?\d{1,16}) ?\/ ?([+-]?\d{1,16})$/);
+    const point = forms[1].match(/^[+-]?\d{0,16}\.(\d{1,32})$/);
+    if (!fraction || !point || decimal(fraction[1]) === null || !decimal(fraction[2])) return null;
+    const scaled = BigInt(fraction[1]) * 10n ** BigInt(point[1].length);
+    return scaled === BigInt(forms[1].replace('.', '')) * BigInt(fraction[2]) ? decimal(forms[1]) : null;
+}
+
 // Read a complete small English cardinal, never a fragment of a longer
 // number ("one hundred") or an operand from the surrounding explanation.
 const SMALL = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ');
@@ -69,6 +83,7 @@ function scalar(text, allowUnits = false) {
     let value = null;
     let rest = text.trim().replace(/^(?:boxed:\s*)?(?:[a-z]\s*=\s*)?/i, '');
     if (/^[a-z]/i.test(rest)) return cardinal(rest);
+    if (rest.includes(', ')) return fractionAndDecimal(rest);
     while (rest) {
         const token = rest.match(LITERAL);
         if (!token) return null;
