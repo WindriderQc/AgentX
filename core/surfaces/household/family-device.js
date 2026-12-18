@@ -55,6 +55,15 @@ function allowedForFamilyDevice(req) {
   return path === '/voice-lab' && req.query?.scope === 'family';
 }
 
+// For owner data mounted under a prefix the gate opens. Refused at the route
+// itself, so no spelling of the path that Express still routes gets around it.
+// The owner's spoken unlock passes, like everywhere else on a pinned device.
+function ownerOnly(req, res, next) {
+  if (!req.familyDevice || req.familyDevice.unlockedUntil) return next();
+  return res.status(403).json({ ok: false, status: 'error', code: 'FAMILY_DEVICE_PINNED',
+    message: 'This device is pinned to the family profile.' });
+}
+
 function createModel(mongoose) {
   const name = 'AgentXHouseholdFamilyDevice';
   if (mongoose.models[name]) return mongoose.models[name];
@@ -175,4 +184,4 @@ function register({ app, mongoose, standardJsonParser, envelope, fail, logger, o
   return { ownerUnlock: unlock };
 }
 
-module.exports = { COOKIE, allowedForFamilyDevice, hashToken, register };
+module.exports = { COOKIE, allowedForFamilyDevice, hashToken, ownerOnly, register };
