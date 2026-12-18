@@ -159,14 +159,18 @@ test('only a configured, dedicated Hermes staff profile with explicit read acces
     const route = { member: 'secretary', profile: 'secretary', runtime: 'hermes', configured: true, access: 'read', ...overrides };
     return render([], { routing: { consultations: [route] } });
   };
-  assert.match(consultation(), /secretary <strong>Hermes<\/strong>\s*<small>Read-only/);
-  assert.match(consultation({ member: 'comptable', profile: 'comptable' }), /comptable <strong>Hermes<\/strong>\s*<small>Read-only/);
-  assert.match(consultation({ member: 'leadx', profile: 'leadx' }), /leadx <strong>Hermes<\/strong>\s*<small>Read-only/);
-  for (const row of [{ member: 'leadx', profile: 'leadx', access: undefined },
-    { member: 'leadx', profile: 'leadx', runtime: 'openclaw' }, { configured: false }, { runtime: 'openclaw' }, { profile: 'other' }, { access: undefined },
-    { access: 'write' }, { member: 'main', profile: 'main' }]) {
-    assert.doesNotMatch(consultation(row), /Read-only/);
+  for (const member of ['secretary', 'comptable', 'leadx', 'main']) {
+    const html = consultation({ member, profile: member });
+    assert.ok(html.includes(member + ' <strong>Hermes</strong>'));
+    assert.match(html, /<small>Read-only<\/small>/);
+    for (const override of [{ configured: false }, { runtime: 'openclaw' }, { profile: 'other' },
+      { access: undefined }, { access: 'write' }]) {
+      assert.doesNotMatch(consultation({ member, profile: member, ...override }), /Read-only/);
+    }
   }
+  assert.doesNotMatch(consultation({ member: undefined, profile: undefined }), /Read-only/);
+  const personal = { profile: 'Personal', access: 'read', configured: true, runtime: 'hermes' };
+  assert.doesNotMatch(render([], { routing: { personal } }), /Read-only/);
 });
 
 test('the identity editor sends only the fields the owner changed', () => {

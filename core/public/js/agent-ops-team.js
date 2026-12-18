@@ -108,7 +108,7 @@
         const engine = engines[route?.runtime];
         const profile = route?.profile && route.profile !== name ? ` · profile ${esc(route.profile)}` : '';
         const readOnly = route?.runtime === 'hermes' && route.configured === true && route.access === 'read'
-          && route.profile === name && ['secretary', 'comptable', 'leadx'].includes(name);
+          && typeof name === 'string' && name.length > 0 && route.member === name && route.profile === name;
         const familyProfile = name === 'Family' && route?.runtime === 'hermes' && route.configured === true;
         return `<li>${esc(name)} <strong>${esc(engine || 'No valid default')}</strong>${profile}
           ${familyProfile ? '<small>Dedicated family profile</small>' : ''}
