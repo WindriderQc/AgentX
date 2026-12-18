@@ -637,7 +637,13 @@ instance policy is intentionally not shipped. See [Data](../data/README.md).
 
 Set `NETWORK_DEVICE_WATCH_MS` (for example `300000`) to let Core check the
 network inventory and raise the `network-new-device` alert once per unknown
-device. The first check accepts the current inventory as the baseline; name a
+device. With current Data, the watch waits for two consistent observations
+from one collector or fresh corroboration from two collectors. Unconfirmed,
+conflicting and stale observations stay pending. A failed evaluation releases
+its claim. An interrupted worker's claim expires after five minutes. IP
+moves, reassignments, departures, returns and identity conflicts are activity
+events, with no new notification channel. See [network history and rollout](../data/README.md#network-identity-coverage-and-history).
+The first check accepts the current inventory as the baseline. Name a
 device or mark it known in the Data Toolbox to acknowledge it. The rule
 targets `telegram`, so the operations relay delivers it when configured. The
 alert carries a guess of what the device is and a suggested name, asked from

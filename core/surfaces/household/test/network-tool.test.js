@@ -66,3 +66,11 @@ test('an unavailable Data service is an explicit tool error', async () => {
   assert.equal(result.isError, true);
   assert.equal(result.structuredContent.error, 'DATA_UNAVAILABLE');
 });
+
+test('a fresh scanner cannot silently hide a stale or missing vantage', () => {
+  const agentsBody = { scanners: [{ lastScanAt: now }, {}, { lastScanAt: '2026-01-10T01:00:00Z' }] };
+  const projection = projectInventory({ devicesBody, agentsBody, now });
+  assert.equal(projection.staleCollectors, 2);
+  assert.equal(projection.stale, false);
+  assert.match(projection.freshness, /Couverture partielle .*2\/3/);
+});

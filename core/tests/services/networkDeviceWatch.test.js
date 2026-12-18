@@ -100,6 +100,46 @@ describe('network device watch', () => {
     await expect(Alert.countDocuments({})).resolves.toBe(0);
   });
 
+  test('waits for independent confirmation and does not alert on a collision or stale sighting', async () => {
+    await watch.check();
+    const candidate = device('AA:AA:AA:00:00:09', { observation: { state: 'online', confirmed: false } });
+    inventory.push(candidate);
+    await expect(watch.check()).resolves.toMatchObject({ recorded: 1, alerted: 0 });
+    await expect(watch.check()).resolves.toMatchObject({ alerted: 0 });
+    candidate.observation = { state: 'recent', confirmed: true };
+    await expect(watch.check()).resolves.toMatchObject({ alerted: 0 });
+    candidate.observation.state = 'online';
+    candidate.identityConflict = true;
+    await expect(watch.check()).resolves.toMatchObject({ alerted: 0 });
+    candidate.identityConflict = false;
+    const restarted = createNetworkDeviceWatch({ loadDevices: async () => inventory, guessFor: async () => '' });
+    await expect(restarted.check()).resolves.toMatchObject({ alerted: 1 });
+    await expect(watch.check()).resolves.toMatchObject({ alerted: 0 });
+    expect(await Alert.countDocuments({ ruleId: 'network-new-device' })).toBe(1);
+  });
+
+  test('a known legacy duplicate takes precedence regardless of MAC spelling or input order', async () => {
+    await watch.check();
+    inventory.push(device('AA:AA:AA:00:00:09'), device('aa-aa-aa-00-00-09', { alias: 'Known' }));
+    await expect(watch.check()).resolves.toMatchObject({ recorded: 1, alerted: 0 });
+    inventory.reverse();
+    await expect(watch.check()).resolves.toMatchObject({ alerted: 0 });
+    expect(await Alert.countDocuments({})).toBe(0);
+  });
+
+  test('a live claim prevents a duplicate and an interrupted claim can be retried', async () => {
+    await watch.check();
+    const mac = 'AA:AA:AA:00:00:10';
+    inventory.push(device(mac));
+    await NetworkDeviceWatch.create({ mac, firstObservedAt: new Date(), claimedUntil: new Date(Date.now() + 60000) });
+    await expect(watch.check()).resolves.toMatchObject({ alerted: 0 });
+    await NetworkDeviceWatch.updateOne({ mac }, { claimedUntil: new Date(0) });
+    const attempts = await Promise.all([watch.check(), watch.check()]);
+    expect(attempts.reduce((n, x) => n + x.alerted, 0)).toBe(1);
+    expect(await Alert.countDocuments({ ruleId: 'network-new-device' })).toBe(1);
+    expect(await NetworkDeviceWatch.findOne({ mac }).lean()).toMatchObject({ alerted: true, claimedUntil: null });
+  });
+
   test('a failed alert is retried on the next run', async () => {
     await watch.check();
     inventory.push(device('AA:AA:AA:00:00:06'));

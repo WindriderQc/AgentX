@@ -41,6 +41,15 @@ function projectInventory({ devicesBody, agentsBody, scope = 'online', now = new
   const lastScanMs = scanners.map((agent) => time(agent.lastScanAt)).filter(Boolean).sort((a, b) => b - a)[0] || null;
   const fresh = freshness(lastScanMs, onlineTtlMs, nowMs);
 
+  const staleCollectors = scanners.filter(agent => {
+    const last = time(agent.lastScanAt);
+    return !last || nowMs - last > onlineTtlMs;
+  }).length;
+  if (!fresh.stale && staleCollectors) {
+    fresh.text += ' Couverture partielle (' + staleCollectors + '/' + scanners.length +
+      ' collecteurs sans relevé récent).';
+  }
+
   const rows = devices.map((device) => {
     const known = Boolean(String(device.alias || '').trim() || device.knownAt);
     return {
@@ -49,6 +58,7 @@ function projectInventory({ devicesBody, agentsBody, scope = 'online', now = new
       ip: device.ip || null,
       mac: device.mac || null,
       vendor: device.vendor || null,
+      identityConflict: Boolean(device.identityConflict),
       state: device.observation?.state || 'never_confirmed',
       known,
       firstSeen: device.firstSeen || null,
@@ -61,6 +71,7 @@ function projectInventory({ devicesBody, agentsBody, scope = 'online', now = new
   return {
     freshness: fresh.text,
     stale: fresh.stale,
+    staleCollectors,
     lastScanAt: lastScanMs ? new Date(lastScanMs).toISOString() : null,
     counts: {
       total: rows.length,
