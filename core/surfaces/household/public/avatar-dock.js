@@ -227,6 +227,12 @@
       sceneClose.hidden = view !== 'montre';
       sceneBar.querySelector('.avatar-scene-actions').hidden = !onSend && sceneClose.hidden;
       clock.hidden = !scene || view !== 'plein';
+      // In the phone conversation, keep the return button beside the mic.
+      // The full-screen presentation hides those controls, so keep its own exit reachable.
+      const compact = family && (!scene || view === 'menu')
+        && root.matchMedia?.('(max-width: 760px), (orientation: landscape) and (max-height: 500px) and (max-width: 860px)').matches;
+      const controlsHost = compact && doc.querySelector?.('[data-family-conversation] .conversation-actions') || doc.body;
+      if (returnFull.parentElement !== controlsHost) controlsHost.append(returnFull);
       // On a phone, the face sits beside the heading. A fixed bottom corner
       // would cover the composer and its Send button.
       const heading = scene && view === 'menu' && root.matchMedia?.('(max-width: 700px)').matches
