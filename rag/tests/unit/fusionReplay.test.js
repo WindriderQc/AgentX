@@ -112,3 +112,25 @@ test('CLI replay is byte-identical and has a complete independent text view', ()
   expect(cli('--text')).toMatch(/B.*critique/i);
   expect(spawnSync(process.execPath, [command, '--apply']).status).toBe(2);
 });
+
+test('the grid uses distinct synthetic splits and cannot retune on a failed holdout', () => {
+  const search = () => execFileSync(process.execPath, [command, '--search'], { encoding: 'utf8' });
+  const raw = search();
+  expect(search()).toBe(raw);
+  const run = JSON.parse(raw);
+  expect(run.budget).toEqual({ explorationLimit: 6, explored: 6, validationLimit: 1, validated: 1 });
+  expect(run.exploration.trials.map(t => t.candidate.k)).toEqual([1, 2, 4, 5, 6, 12]);
+  expect(run.exploration.trials[0].criticalLosses).toEqual(['E4']);
+  expect(run.exploration.trials[4].verdict).toBe('review');
+  expect(run.exploration.trials[4].candidate.mrr5).toBeCloseTo(0.8125);
+  expect(run.validation.trials).toHaveLength(1);
+  expect(run.validation.trials[0].candidate.k).toBe(6);
+  expect(run.validation.trials[0].criticalLosses).toEqual(['V1']);
+  expect(run.validation.trials[0].verdict).toBe('reject');
+  expect(run.decision).toEqual({ action: 'retain', reason: 'validation', k: 60 });
+  expect(run.exploration.inputSha256).not.toEqual(run.validation.inputSha256);
+  expect(() => validateResult(run)).toThrow();
+  expect(new Set([...controlResult().cases, ...run.exploration.trials[0].cases,
+    ...run.validation.trials[0].cases].map(row => row.id)).size).toBe(10);
+  expect(spawnSync(process.execPath, [command, '--search', '--apply']).status).toBe(2);
+});
