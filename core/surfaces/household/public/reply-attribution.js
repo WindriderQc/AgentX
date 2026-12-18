@@ -28,6 +28,23 @@
     return label;
   }
 
+  // The transcript follows the new message, but the drawing above it can
+  // put the transcript itself below the fold. Check once after layout.
+  function reveal(label) {
+    const win = label.ownerDocument.defaultView;
+    win?.requestAnimationFrame(() => {
+      if (!label.isConnected || !label.dataset.active) return;
+      const { top, bottom } = label.getBoundingClientRect();
+      const frame = label.closest('.conversation-transcript')?.getBoundingClientRect();
+      const viewport = win.visualViewport;
+      const start = viewport?.offsetTop ?? 0;
+      const end = start + (viewport?.height ?? win.innerHeight);
+      if (top < Math.max(start, frame?.top ?? start) || bottom > Math.min(end, frame?.bottom ?? end)) {
+        label.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+      }
+    });
+  }
+
   function create({ family, visual }) {
     let pending, retire;
     function clear() {
@@ -53,6 +70,7 @@
       }
       const label = note(row, 'guardian', english ? 'Guardian active' : 'Gardien actif');
       label.dataset.active = 'true';
+      reveal(label);
       let stop;
       retire = () => {
         stop?.();

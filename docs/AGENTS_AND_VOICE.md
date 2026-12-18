@@ -217,7 +217,8 @@ corner and distinguishes Big Brain, the limited guardian relay and other model
 fallbacks by name and colour; nothing shows before a turn. A tap opens the detail.
 Family answers directly during a guardian handoff. The transcript shows
 “Gardien actif” under the latest reply when Core confirms a completed relay.
-For an image reservation, the note follows the drawing card’s verified
+When a new note falls outside the visible part of the conversation, the browser
+brings it into view once without changing focus. For an image reservation, the note follows the drawing card’s verified
 preparation, generation, saving and final checks in that conversation.
 The note switches to “Réponse du Gardien” when tracking ends or a new turn
 starts. Reopened replies show only that attribution. The note stays outside
