@@ -70,6 +70,8 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
       || options.contentRetention === 'ephemeral' || request.exclusiveHost || options.exclusiveHost) return null;
     const signal = options.signal;
     const family = Boolean(options.requireOccupied && options.familyInstructions && !options.observeOccupation);
+    // Household shows attribution separately. External gateways still need the fallback notice.
+    const directReply = family || options.directRelay === true;
     const textGuardian = family && options.familyDialogue && options.dialogueChannel === 'text'
       && options.taskRoute && options.allowUnavailable && !options.requiresFamilyPrimary;
     function unavailable(detail, reason, refusal, category) {
@@ -223,12 +225,9 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
         if (!resident || resident.remote_model || resident.remote_host || remoteModel(resident.name || resident.model)
             || Number(resident.context_length) !== Number(pin.contextSize)) continue;
       } catch { if (signal?.aborted) signal.throwIfAborted(); continue; }
-      const notice = family ? '' : options.requireOccupied
-        ? [options.relayGreeting, options.speechLanguage === 'en'
-          ? `The guardian is answering while Nestor is ${occupied ? 'busy' : 'unavailable'}.`
-          : `Le gardien prend le relais. Nestor est ${occupied ? 'occupé' : 'indisponible'}.`].filter(Boolean).join(' ')
+      const notice = directReply ? ''
         : `Message automatique d’AgentX — Petit contretemps : Nestor passe en mode de secours local avec son gardien, avec un contexte récent réduit et sans outils d’action. ${status}`;
-      const reduced = reducedRequest(dialogue, { ...policy, model: pin.model,
+      const reduced = reducedRequest(dialogue, { ...policy, model: pin.model, directReply,
         contextSize: Number(pin.contextSize), status: familyCategory === 'unknown' ? '' : status, presentation: options.relayPresentation, familyInstructions: options.familyInstructions,
         familyDialogue: options.familyDialogue, relayTools: options.relayTools });
       // A later resident pin can have a larger window. No call has been sent.
@@ -251,7 +250,7 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
           retry: { enabled: false } });
         const received = decorate(requireResult(result), { notice, continuity });
         if (options.relayTools && reduced.messages && options.requireOccupied) received.relayContinuation = require('./conversationRelayContinuation').createRelayContinuation({
-          reduced, target, execute, options, hostUrl, routing, continuity, maxInputChars: policy.maxInputChars, observeFamilyOccupation, occupation, signal, notice,
+          reduced, target, execute, options, hostUrl, routing, continuity, maxInputChars: policy.maxInputChars, observeFamilyOccupation, occupation, signal,
           requireOccupation: occupied });
         return received;
       } catch (error) {

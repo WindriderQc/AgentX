@@ -165,6 +165,7 @@ test('the principal handles scoped speech and the admitted guardian reply keeps 
         calls.push(body);
         assert.equal(body.model, 'agentx-primary'); assert.equal(body.think, false);
         assert.equal(options.requireOccupied, true); assert.equal(options.relayHostKey, 'guardian');
+        assert.equal(options.directRelay, true);
         assert.equal(Boolean(options.familyInstructions), session === family);
         assert.deepEqual(body.format.properties.mode.enum, ['parler', 'consulter']);
         assert.equal(options.relayRequest.format, undefined);
@@ -172,13 +173,17 @@ test('the principal handles scoped speech and the admitted guardian reply keeps 
         if (!relay) return result('principal', '{"mode":"parler","texte":"Bonjour !"}');
         const reply = result('backup', 'À toi de deviner !');
         reply.metadata.conversationContinuity = { state: 'backup', hostKey: 'guardian', model: 'backup' };
+        // Even a stale adapter's notice must stay out of the Household speech stream.
         reply.conversationNotice = 'Voici le gardien.';
         return reply;
       } };
+      const deltas = [];
+      req.onDelta = text => deltas.push(text);
       const reply = await runLocalConversation({ request: req, prepared: [], inference, consumerContract: 'test',
         env: { ...env, HOUSEHOLD_SPOKEN_HOST: 'agentx-primary', HOUSEHOLD_CONVERSATION_RELAY_ENABLED: 'true', HOUSEHOLD_SPOKEN_RELAY_HOST: 'guardian' } });
       assert.equal(calls.length, 1);
-      assert.equal(reply.text, relay ? 'Voici le gardien.\n\nÀ toi de deviner !' : 'Bonjour !');
+      assert.equal(reply.text, relay ? 'À toi de deviner !' : 'Bonjour !');
+      assert.equal(deltas.join(''), reply.text);
       if (relay) assert.equal(reply.tools.conversationRelay.completed, true);
       else assert.equal(reply.tools.spokenDialogue, 'direct');
     }

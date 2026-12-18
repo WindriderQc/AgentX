@@ -46,7 +46,7 @@ function relayOptions(request, env, body, taskRequiresPrimary, usePrincipal = fa
       require('./persona-prompt').replyLanguageDirective(request.text, request.speechLanguage, request.automaticLanguage)].filter(Boolean).join(' '),
     familyDialogue: isFamily(request.session),
     dialogueChannel: request.channel,
-    relayGreeting: env[request.speechLanguage === 'en' ? 'HOUSEHOLD_RELAY_GREETING_EN' : 'HOUSEHOLD_RELAY_GREETING_FR'],
+    directRelay: true,
     taskRoute: !usePrincipal && !request.relayOccupation && !request.model,
     requireOccupied: Boolean(usePrincipal || request.pack.childSafe || request.relayOccupation),
     relayTools: request.pack.childSafe || request.relayOccupation ? request.guardianTools : null,
@@ -210,7 +210,7 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
   for (;;) {
     const offerTools = toolsOffered && rounds < (toolset || localTimer).maxRounds;
     const execute = async (withTools) => {
-      if (relayContinuation) return relayContinuation.execute(conversation, withTools ? toolset.definitions : undefined, { announce: rounds === 0 });
+      if (relayContinuation) return relayContinuation.execute(conversation, withTools ? toolset.definitions : undefined, { toolRefused: rounds === 0 });
       const ordinaryTools = localTimer ? baseTools : toolset;
       const body = {
         mode: 'chat', taskType: thinker ? 'deep_reasoning' : taskType,
@@ -301,7 +301,6 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
     const readTimer = request.bindFamilyTask && !rounds && !relaySource && toolsOffered && localTimer && toolset === combined
       && result.metadata?.conversationContinuity?.state === 'primary' && require('./personal-kitchen-timer').asksStatus(request.text);
     let frames = { text: '', toolCalls: [] };
-    if (result.stream && result.conversationNotice) { streamed += result.conversationNotice + '\n\n'; onDelta?.(result.conversationNotice + '\n\n'); }
     try {
       if (result.stream) frames = await readReplyFrames(result.stream, readTimer || finishSoundAnswer ? () => {} : continuation?.push || drawingSpeech?.push || emit, signal);
     } finally {

@@ -40,7 +40,11 @@ function fixture({ hermes = false, iss = false, failure = null, resident = true 
 }
 test.each([false, true])('actual relay dispatch executes bounded tools on the same host, no primary replay (Hermes=%s)', async hermes => {
   const w = fixture({ hermes }); const result = await w.run();
-  expect(result.text).toContain('Le résultat est 13.');
+  expect(result.text).toBe('Le résultat est 13.');
+  const prompt = w.execute.mock.calls.at(-1)[0].messages[0].content;
+  expect(prompt).toContain('sans annoncer de relais');
+  expect(prompt).toContain('Si une limite');
+  expect(prompt.includes('adaptée aux enfants')).toBe(!hermes);
   expect(result.tools).toMatchObject({ status: 'observed', authority: 'agentx/core', receipts: [expect.objectContaining({ tool: 'math', status: 'completed' })],
     conversationRelay: { role: 'relay', completed: true } });
   expect(w.execute.mock.calls.map(([body]) => body.model)).toEqual(hermes
@@ -84,9 +88,7 @@ test('Hermes with no principal toolset can recover a native tool refusal only on
     : { ok: true, body: { message: { content: 'Réponse du même gardien sans outils.' } }, metadata: { model: body.model, conversationContinuity: options.conversationContinuity } });
   const read = w.request.guardianTools.execute = jest.fn();
   const result = await w.run();
-  expect(result.text).toContain('Réponse du même gardien sans outils.');
-  expect(result.text).toContain('Le gardien prend le relais. Nestor est occupé.');
-  expect(result.text).toContain('sans outils');
+  expect(result.text).toBe('Réponse du même gardien sans outils.');
   expect(w.execute.mock.calls.map(([body]) => body.model)).toEqual(['synthetic-guardian', 'synthetic-guardian']);
   expect(w.execute.mock.calls.map(([, options]) => options.hostUrl)).toEqual(['http://127.0.0.2:11434', 'http://127.0.0.2:11434']);
   expect(w.execute.mock.calls[1][0].tools).toBeUndefined();
@@ -94,6 +96,15 @@ test('Hermes with no principal toolset can recover a native tool refusal only on
   expect(w.execute.mock.calls[1][0].options.num_ctx).toBe(8192);
   expect(result.tools).toMatchObject({ status: 'not_supported', receipts: [], conversationRelay: { role: 'relay', completed: true } });
   expect(read).not.toHaveBeenCalled();
+});
+
+test('the personal guardian explains when an attachment prevents it from answering', async () => {
+  const w = fixture({ hermes: true });
+  w.request.attachments = [{ id: 'synthetic-attachment' }];
+  const result = await w.run();
+  expect(result.text).toContain('Le gardien ne peut pas lire ces pièces jointes.');
+  expect(result.tools.conversationContinuity).toMatchObject({ state: 'status_only', reason: 'relay_attachments_unavailable' });
+  expect(w.execute).not.toHaveBeenCalled();
 });
 
 test('a tool refusal never retries after original Hermes occupation ends', async () => {
