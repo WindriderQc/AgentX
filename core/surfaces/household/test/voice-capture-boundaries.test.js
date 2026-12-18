@@ -317,12 +317,32 @@ test('an unfinished phrase survives a long hesitation, and quiet speech invalida
   assert.deepEqual(h.clips, [620, 2240]); assert.deepEqual(h.final, []);
 });
 
+test('a short French location fragment can have a false full stop before the next syllable', async t => {
+  const full = 'C’était à la montagne, ça ?';
+  const h = await familyCapture(t, n => ({ text: n === 1 ? 'C’était à la mer.' : full }), { wakeWord: false });
+  h.send(0, 1000); await flush();
+  assert.deepEqual(h.turns, []);
+  h.send(.04, 250); h.send(0, 200); await flush();
+  assert.deepEqual(h.turns, []);
+  h.send(0, 800); await flush();
+  assert.deepEqual(h.turns, [full]);
+  assert.deepEqual(h.clips, [620, 2070]);
+  assert.deepEqual(h.final, []);
+  assert.equal(h.metrics[0].silenceMs, 1000);
+});
+
 test('French pause hints require a complete, unambiguous question or a clear hesitation', () => {
   const question = 'Quelle est la météo pour demain ?';
   const hint = (text, armed = false) => capture.familyPauseMs({ text }, 'fr', armed);
   assert.equal(hint(question), 650);
   assert.equal(hint('Hey Nestor, ' + question, true), 650);
   assert.equal(hint('C’était à la plage, ça ?'), 650);
+  assert.equal(hint('C’était'), 1400);
+  assert.equal(hint('C’est à la gare.'), 1400);
+  assert.equal(hint('C’était au parc.'), 1400);
+  assert.equal(hint('C’était à la gare ?'), undefined);
+  assert.equal(hint('C’était à la gare centrale.'), undefined);
+  assert.equal(hint('C’était au parc.', true), undefined);
   assert.equal(hint('Et Nestor, est-ce que tu peux me montrer une photo de vacances à la plage ?', true), 650);
   for (const fragment of ['Peux-tu me montrer une', 'Quel temps fera-t-il à…', 'La météo pour euh…', 'Je voulais dire heu.']) {
     assert.equal(hint(fragment), 1400, fragment);

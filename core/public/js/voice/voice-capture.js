@@ -109,6 +109,10 @@
     const unfinished = /(?:^| )(?:un|une|le|la|les|l|de|d|du|des|a|au|aux|avec|dans|sur|pour|avant|apres|et|ou|mais|donc|puis|que|qu|en|si|tu|me|nous|je|peux|pourrais|est ce)$/;
     if (/(?:…|\.{2,}|[,–—-])\s*$/.test(body) || filler(tokens.at(-1))
         || (tokens.length >= 3 && unfinished.test(words))) return HESITATION_MS;
+    // Recognition can complete a partial place name with a plausible word
+    // and a full stop. Leave room for the rest of a short location fragment.
+    if (!/\?\s*$/.test(body)
+        && /^c (?:est|etait)(?: (?:a|au|aux|dans|en|sur|chez)(?: (?:la|l|le|les|un|une))? \S+)?$/.test(words)) return HESITATION_MS;
     if (tokens.some(filler) || /[.…!;:?,–—].*\p{L}/u.test(body.replace(/,\s*ça\s*[?.]?$/i, ' ça'))
         || /\b(?:non|attends|plutot|pardon|enfin|ben|bref|mais|et|puis|ou bien|je veux dire)\b/.test(words)) return;
     // Punctuation alone is not a turn boundary. Restrict the shorter window
