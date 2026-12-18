@@ -217,7 +217,8 @@ corner and distinguishes Big Brain, the limited guardian relay and other model
 fallbacks by name and colour; nothing shows before a turn. A tap opens the detail.
 Family answers directly during a guardian handoff. The transcript shows
 “Gardien actif” under the latest reply when Core confirms a completed relay.
-For an image reservation, the note follows the drawing card’s verified
+When a new note falls outside the visible part of the conversation, the browser
+brings it into view once without changing focus. For an image reservation, the note follows the drawing card’s verified
 preparation, generation, saving and final checks in that conversation.
 The note switches to “Réponse du Gardien” when tracking ends or a new turn
 starts. Reopened replies show only that attribution. The note stays outside
@@ -272,10 +273,12 @@ ecosystem tour, the read-only `kids-tasks` view and instance-selected `earth`,
 HTTPS frame ending in `/math-lab.html` with `"level": "numbers"`. Core adds the
 fixed level query; configured URLs still may not include queries. On local
 Family turns, the model receives the scoped `family_open_view` tool with the
-registered Math Lab, Earth and ecosystem view IDs. Browser turns can also
-choose Forge. There is no URL argument. Core records the selection, not a
-claim that it loaded. A Forge handoff comes from the current completed turn
-only; the browser stops its capture after the spoken reply and switches to
+registered Math Lab, Earth and ecosystem view IDs. Core offers Forge only when the
+current speaker explicitly asks the browser to open that editor. A drawing
+keeps its conversation open even if the model also selects Forge. The tool
+accepts no URL. Core records the selection separately from the browser
+confirmation. On a completed Forge handoff, the browser stops its capture
+after the spoken reply and switches to
 the existing Family editor. Forge opens the editor without moving a project
 or creating one. A simple calculation can still use the inline math scene.
 HTTPS frames retain Nestor, Settings and the mic, with an explicit return

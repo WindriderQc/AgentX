@@ -36,6 +36,16 @@ function requestTail(text){
  if(segment.slice(0,command.index).trim().split(' ').filter(Boolean).some(word=>!POLITE.has(word)))return null;
  return segments.slice(index).join(' ');
 }
+// Forge replaces the conversation. Only offer it when the speaker asks
+// to open the editor itself, never on the strength of a model selection.
+function requestsForge(text) {
+  if (/[«»"“”\x60]/.test(text)) return false;
+  const tail = requestTail(text);
+  if (!tail) return false;
+  const command = tail.match(NAV);
+  const target = tail.slice(command.index + command[0].length).trim();
+  return /^(?:(?:moi|nous|me|us) )?(?:(?:la|the) )?forge(?: 3 ?d)?(?:$| (?:et|and|pour|to|svp|stp|s il te plait|please|merci|now|maintenant)\b)/.test(target);
+}
 function direct(text){
  const value=fold(text).replace(/^(?:(?:non|stop)\s+)+/,'');
  if(String(text).trim()==='/kid'||KIDS_SCHEDULE.test(value.replace(KIDS_TOPIC,'kids-tasks')))return {id:'kids-tasks',day:choreDay(value),standalone:true,ambiguous:false};
@@ -138,4 +148,4 @@ function navigationSafety(text,safety,assess,{modelNavigation=false}={}){
  if(checked===fold(text)||assess(checked).flagIds.includes('home_action_requested'))return safety;
  return {...safety,flags:safety.flags.filter(flag=>flag.id!=='home_action_requested'),flagIds:safety.flagIds.filter(flag=>flag!=='home_action_requested')};
 }
-module.exports={declinedView,resolve,forTurn,kidsTasksView,directive,openingText,safetyText,hasScreenOpening,navigationSafety,issToolDisplay};
+module.exports={requestsForge,declinedView,resolve,forTurn,kidsTasksView,directive,openingText,safetyText,hasScreenOpening,navigationSafety,issToolDisplay};

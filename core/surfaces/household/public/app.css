@@ -702,7 +702,7 @@ a.service { text-decoration: none; }
 .conversation-message[data-interrupted=true]::after { content: 'Reply interrupted'; display: block; margin-top: 8px; font-size: .78rem; opacity: .7; }
 .conversation-message[data-degraded=true]::after { content: 'mode dégradé'; display: block; margin-top: 8px; font-size: .78rem; opacity: .7; }
 .reply-attribution { display: flex; align-items: center; flex-wrap: wrap; gap: .25rem .55rem; margin-top: .5rem; color: #bdc4b2; font-size: .8rem; line-height: 1.45; }
-.reply-attribution[data-active] { color: #98e6cd; font-weight: 600; }
+.reply-attribution[data-active] { scroll-margin-block: 1rem; color: #98e6cd; font-weight: 600; }
 .reply-attribution[data-active]::before { content: ''; width: .42rem; height: .42rem; border-radius: 50%; background: currentColor; }
 .reply-work { display: inline-flex; align-items: center; gap: .4rem; color: #d0d7c6; font-weight: 400; }
 .reply-work::before { content: ''; width: .68rem; height: .68rem; border: 2px solid #98e6cd55; border-top-color: #98e6cd; border-radius: 50%; }
