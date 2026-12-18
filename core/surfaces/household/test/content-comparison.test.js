@@ -102,3 +102,68 @@ test('ambiguous tables and incomplete cards are left entirely native', () => {
     assert.equal(sample.rows[0].cells[0].scope, undefined);
   }
 });
+
+function plain(body, changes = {}) {
+  const { card, wrapper, table } = fixture();
+  card._displayBlock = Object.freeze({ kind: 'table', body, ...changes });
+  const element = card.ownerDocument.createElement;
+  card.ownerDocument.createElement = tag => {
+    const node = element(tag.toUpperCase());
+    if (tag === 'div') {
+      node.classList = wrapper.classList;
+      node.querySelector = key => key === 'table' ? node.childNodes[0] : null;
+    }
+    if (tag === 'table') Object.assign(node, { rows: node.childNodes, style: table.style });
+    if (tag === 'tr') node.cells = node.childNodes;
+    return node;
+  };
+  const pre = { textContent: body, replaceWith(value) { card.content = value; } };
+  card.content = pre;
+  card.querySelector = key => key === 'pre.display-block-text' && card.content === pre ? pre
+    : key === '.display-block-table' && card.content !== pre ? card.content : null;
+  return { card, pre };
+}
+
+test('borderless rows in an explicit table keep source, order and column controls', () => {
+  const body = 'Objet | Quantité | Poids\nPoire | 2 | 400 g\nOrange | 3 | 750 g';
+  const { card } = plain(body);
+  assert.equal(enhance(card), true);
+  const wrapper = card.content;
+  assert.equal(wrapper.className, 'display-block-table');
+  assert.equal(wrapper.attrs.role, 'region');
+  assert.equal(wrapper.tabIndex, 0);
+  const rows = wrapper.childNodes[0].rows;
+  assert.deepEqual(rows.map(row => row.cells.map(cell => cell.textContent)), [
+    ['Objet', 'Quantité', 'Poids'], ['Poire', '2', '400 g'], ['Orange', '3', '750 g']
+  ]);
+  const control = rows[0].cells[2].childNodes.at(-1);
+  control.listeners.click();
+  assert.ok(rows.every(row => row.cells[2].dataset.highlighted === 'true'));
+  assert.equal(enhance(card), true);
+  assert.equal(card.content, wrapper);
+  assert.equal(card._displayBlock.body, body);
+});
+
+test('an optional alignment line and trailing borders do not turn plain cells into HTML or links', () => {
+  const { card } = plain('Nom|Lien|\r\n:---|---:|\r\n<img src=x>|[ici](https://example.org)|');
+  assert.equal(enhance(card), true);
+  const rows = card.content.childNodes[0].rows;
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows[1].cells.map(cell => cell.textContent), ['<img src=x>', '[ici](https://example.org)']);
+});
+
+test('ambiguous pipe rows, non-table and incomplete cards retain their entire pre', () => {
+  for (const [body, changes] of [
+    ['A | B'], ['A | B\n--- | ---'], ['A | B\n1'], ['A | B\n1 | 2 | 3'],
+    ['A | B\n\n1 | 2'], ['A | B\n1 | 2\nNote'], ['A | B\n1 | 2 |'],
+    ['A | a\n1 | 2'], ['A || B\n1 | 2 | 3'], ['A | B\nfoo\\|bar'],
+    ['A | B\n1 | 2\n--- | ---'], ['A | B\n1 | 2', { partial: true }],
+    ['A | B\n1 | 2', { kind: 'text' }], ['A | B\n1 | 2', { from: 'companion' }],
+    ['A | B' + '\n1 | 2'.repeat(51)], ['A|B|C|D|E|F|G|H|I\n1|2|3|4|5|6|7|8|9']
+  ]) {
+    const { card, pre } = plain(body, changes);
+    assert.equal(enhance(card), false, body);
+    assert.equal(card.content, pre);
+    assert.equal(pre.textContent, body);
+  }
+});

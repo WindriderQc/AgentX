@@ -149,7 +149,10 @@ VOICE_LAYOUT_STUDY=1 node core/tests/browser/nestorContentJourney.cjs
 This opt-in [voice study](../core/tests/browser/fixtures/voiceStudy.cjs)
 uses the ordinary browser conversation loop with simulated audio, recognition
 and replies. It opens the scene on both surfaces, delivers a list followed
-by a comparison and measures the current card in place. It does not contact
+by a comparison and measures the current card in place. The Family fixture
+uses Markdown. The personal fixture sends explicit content blocks with
+one entry per line and plain pipe-separated rows without a separator.
+Both must expose the same controls and layouts. The study does not contact
 Hermes or measure microphone and speech quality. The earlier content study
 runs separately.
 

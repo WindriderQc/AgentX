@@ -35,7 +35,7 @@ let server, browser;
     const capture = (label, page) => page.screenshot({ path: path.join(out, label + '.png') });
     const voice = process.env.VOICE_LAYOUT_STUDY === '1' ? require('./fixtures/voiceStudy.cjs').studyVoice : null;
     const measure = process.env.CONTENT_LAYOUT_STUDY === '1' ? study : null;
-    report.cases.push(await journey({ context, origin, family, sample: example(family), capture, voice, measure, compare: measure && compareOverview }));
+    report.cases.push(await journey({ context, origin, family, sample: example(family, { plain: !!voice && !family }), capture, voice, measure, compare: measure && compareOverview }));
     await context.close();
   }
   const file = path.join(out, 'report.json');

@@ -3,15 +3,51 @@
 // A local reading aid over DisplayBoard's existing table. Keep its cells, copy
 // source and observation intact. A highlight expresses no score or preference.
 (function expose(root) {
+  // DisplayBoard leaves pipe rows without a leading border as plain text.
+  // Keep the original pre until all checks have passed. Allow an extra line
+  // for Markdown alignment, and read one past each limit to detect overflow.
+  function plainTable(doc, body) {
+    const lines = body.trim().split(/\r?\n/, 53).map(line => line.trim());
+    if (lines.length < 2 || lines.length > 52 || body.includes('\\|') || body.includes('`')) return null;
+    const trailing = lines[0].endsWith('|');
+    if (lines.some(line => line.startsWith('|') || line.endsWith('|') !== trailing)) return null;
+    const matrix = lines.map(line => line.replace(/\|$/, '').split('|', 9).map(value => value.trim()));
+    const width = matrix[0].length;
+    if (width < 2 || width > 8 || matrix.some(row => row.length !== width || row.includes(''))) return null;
+    if (matrix[1].every(value => /^:?-{3,}:?$/.test(value))) matrix.splice(1, 1);
+    if (matrix.some(row => row.every(value => /^[:-]+$/.test(value)))) return null;
+
+    const wrapper = doc.createElement('div');
+    wrapper.className = 'display-block-table';
+    wrapper.tabIndex = 0;
+    wrapper.setAttribute('role', 'region');
+    wrapper.setAttribute('aria-label', 'Tableau');
+    const table = doc.createElement('table');
+    matrix.forEach((values, index) => {
+      const row = doc.createElement('tr');
+      for (const value of values) {
+        const cell = doc.createElement(index ? 'td' : 'th');
+        cell.textContent = value;
+        row.append(cell);
+      }
+      table.append(row);
+    });
+    wrapper.append(table);
+    return wrapper;
+  }
+
   function enhance(card) {
     const block = card?._displayBlock;
     if (block?.kind !== 'table' || block.partial || block.from === 'companion') return false;
-    const wrapper = card.querySelector('.display-block-table');
+    const native = card.querySelector('.display-block-table');
+    const pre = !native && card.querySelector('pre.display-block-text');
+    const wrapper = native || (pre && typeof block.body === 'string' && pre.textContent === block.body
+      ? plainTable(card.ownerDocument, block.body) : null);
     const table = wrapper?.querySelector('table');
     if (!table) return false;
     if (wrapper.classList.contains('nestor-comparison')) return true;
 
-    // Only the plain rectangular tables produced by tableBody are eligible.
+    // Both paths must yield the same plain rectangular structure.
     if (table.rows.length < 2 || table.rows.length > 51) return false;
     const rows = Array.from(table.rows);
     const headers = Array.from(rows[0].cells);
@@ -72,6 +108,7 @@
     if (names.every(name => name.length <= 28)) wrapper.classList.add('compact-headings');
     table.style.setProperty('--comparison-columns', String(headers.length));
     wrapper.classList.add('nestor-comparison');
+    if (pre) pre.replaceWith(wrapper);
     return true;
   }
 

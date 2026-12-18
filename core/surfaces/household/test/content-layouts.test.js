@@ -7,9 +7,10 @@ const { readPlan } = require('../public/content-layouts');
 const { rank } = require('../../../tests/browser/fixtures/contentStudy.cjs');
 
 const plan = { version: 1, list: 'columns', image: 'gallery', table: 'comparison', page: 'reader', mixed: 'overview' };
-const load = content => {
-  const window = { document: { querySelector: () => ({ content }) } };
-  vm.runInNewContext(fs.readFileSync(require.resolve('../public/content-layouts'), 'utf8'), { window });
+const load = (content, createElement) => {
+  const document = { querySelector: () => ({ content }), createElement };
+  const window = { document };
+  vm.runInNewContext(fs.readFileSync(require.resolve('../public/content-layouts'), 'utf8'), { window, document });
   return window.NestorContentLayouts;
 };
 test('only the complete local layout contract enables enhancements', () => {
@@ -59,4 +60,56 @@ test('study rejects regressions and vetoes before ranking, breaking ties with fe
   const rejected = [{ ...safe, minSaved: 0 }, { ...safe, minSaved: 8, vetoes: ['touch'] }];
   assert.equal(rank(rejected), undefined);
   assert.equal(rank([...rejected, { ...safe, columns: 4 }, { ...safe, minSaved: 1, totalSaved: 50 }, safe]), safe);
+});
+
+function paragraphCard(body, { text = body, children = 0, block = {} } = {}) {
+  const ui = load(JSON.stringify(plan), tag => ({
+    tag, children: [], classList: new Set(), append(child) { this.children.push(child); },
+    querySelector: () => null, setAttribute() {}, addEventListener() {}
+  }));
+  const actions = [], header = [];
+  const paragraph = { textContent: text, childElementCount: children, replaceWith(list) { this.replacement = list; } };
+  const card = {
+    dataset: {}, _displayBlock: Object.freeze({ kind: 'list', body, ...block }),
+    querySelector: selector => ({
+      '.display-block-markdown > p:only-child': paragraph,
+      '.display-block-header .display-block-kind': { replaceChildren: (...args) => header.push(...args) },
+      '.display-block-actions': { append: button => actions.push(button) }
+    })[selector]
+  };
+  ui.enhance(card);
+  return { card, items: paragraph.replacement, actions, header };
+}
+
+test('an explicit plain list preserves entries, duplicates and copy source while gaining columns', () => {
+  const lines = ['Café', 'Thé & miel', 'Pain', 'Jus', 'Poires', 'Noix', 'Poires', 'Lait', 'Œufs'];
+  const body = lines.join('\r\n') + '\r\n';
+  const { card, items, actions, header } = paragraphCard(body, { text: lines.join('\n') });
+  assert.equal(card.dataset.openui, 'columns');
+  assert.equal(card._displayBlock.body, body);
+  assert.equal(items.tag, 'ul');
+  assert.deepEqual(items.children.map(li => li.textContent), lines);
+  assert.ok(items.children.every(li => li.tag === 'li'));
+  assert.ok(items.classList.has('flow-list'));
+  assert.equal(header[1].textContent, '9 éléments');
+  assert.equal(actions[0].textContent, 'Une colonne');
+  const short = paragraphCard('Thé\nCafé');
+  assert.equal(short.items.children.length, 2);
+  assert.equal(short.actions.length, 0);
+});
+
+test('ordinary prose, markup, mixed structures and incomplete replies retain their paragraph', () => {
+  const body = 'Thé\nCafé';
+  for (const args of [
+    [body, { block: { kind: 'text' } }], [body, { block: { partial: true } }],
+    [body, { block: { from: 'companion' } }], ['Une ligne'], ['Thé\n\nCafé'], ['Thé\n  \nCafé'],
+    ['Thé\n- Café'], ['Thé\n2. Café'], ['Thé\n<img src=x>'], ['Thé\n**Café**', { children: 1 }],
+    ['Thé\n[Café](https://example.org)', { text: body }], [body, { children: 1 }]
+  ]) {
+    const { items, card, actions, header } = paragraphCard(...args);
+    assert.equal(items, undefined);
+    assert.equal(card.dataset.openui, undefined);
+    assert.deepEqual(actions, []);
+    assert.deepEqual(header, []);
+  }
 });
