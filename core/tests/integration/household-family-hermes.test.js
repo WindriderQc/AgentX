@@ -19,6 +19,7 @@ jest.mock('../../src/extensions/trustedRuntimeServices', () => {
   const actual = jest.requireActual('../../src/extensions/trustedRuntimeServices');
   const { localInference } = require('../fixtures/local-model-offer.cjs');
   const { call } = require('../../surfaces/household/test/fixtures/kitchen-timer-model.cjs');
+  const { qualifierInstruction } = require('../../surfaces/household/family-picture-intent');
   const { createConversationContinuity } = require('../../src/services/routing/conversationContinuity');
   const hosts = { primary: 'http://127.0.0.1:11434', guardian: 'http://127.0.0.2:11434' };
   const primary = { model: 'synthetic-primary', hostUrl: hosts.primary, hostKey: 'primary', pinAligned: true, contextSize: 32768 };
@@ -33,11 +34,13 @@ jest.mock('../../src/extensions/trustedRuntimeServices', () => {
       failure: { safeToRetry: true, cause: 'workload_reserved', holder: { type: 'workload', kind: 'benchmark' } }
     });
     else if (last.content.endsWith('Mets deux minutes sur la minuterie.')) result = call('start', 120);
-    else result = { message: { tool_calls: [{ function: { name: 'family_open_view', arguments: { view: 'ecosystem' } } }] } };
+    else if (body.messages[0].content.includes(qualifierInstruction)) {
+      result = { response: '<show kind="image" source="draw" title="Patinoire">Une patinoire sur un lac gelé avec des sapins et un chalet.</show>' };
+    } else result = { message: { tool_calls: [{ function: { name: 'family_open_view', arguments: { view: 'ecosystem' } } }] } };
     if (body.model === 'agentx-primary') throw new Error('Gateway alias reached the raw executor');
     const wrong = result.response?.startsWith('Incorrect guess');
     return { ok: true, body: result,
-      ...(wrong && { stream: [Buffer.from(JSON.stringify({ ...result, done: true }))], completion: Promise.resolve({}) }),
+      ...((wrong || body.stream) && { stream: [Buffer.from(JSON.stringify({ ...result, done: true }))], completion: Promise.resolve({}) }),
       metadata: { model: body.model || primary.model, conversationContinuity: options.conversationContinuity,
       hostKey: body.model === 'synthetic-guardian' ? 'guardian' : primary.hostKey } };
   });
@@ -87,6 +90,7 @@ afterAll(() => { global.fetch = originalFetch; });
 
 const { app } = require('../../src/app');
 const { executeForTest } = require('../../src/extensions/trustedRuntimeServices');
+beforeEach(() => { runs.clear(); executeForTest.mockClear(); });
 
 test('Family voice through Hermes preserves the timer across a guardian handoff and returns to primary for a view', async () => {
   const { session } = (await request(app).post(base + '/sessions')
@@ -142,4 +146,43 @@ test('Family voice through Hermes preserves the timer across a guardian handoff 
     .toEqual(guardian.tools.conversationRelay);
   const exposed = JSON.stringify([timer, guardian, view, history]);
   for (const key of [providerKey, nativeKey, 'AgentX-Turn ']) expect(exposed).not.toContain(key);
+});
+
+test('an explicit Family text drawing through Hermes queues one image without offering navigation', async () => {
+  const images = require('../../src/services/images/imageService');
+  const operation = { id: randomUUID(), state: 'queued', runtimeRestored: false };
+  const status = jest.spyOn(images, 'status').mockReturnValue({
+    configured: true, conversationProfile: { id: 'fixture', width: 1024, height: 1024 }
+  });
+  const accept = jest.spyOn(images, 'accept').mockResolvedValue(operation);
+  try {
+    const { session } = (await request(app).post(base + '/sessions')
+      .send({ packId: 'kidx_nestor', modeId: 'family', scopeId: 'family' }).expect(201)).body.data;
+    const text = 'Dessine une patinoire de hockey sur un lac gelé, avec des sapins enneigés et un petit chalet. Style affiche de voyage vintage, sans texte.';
+    const response = await request(app).post(base + '/sessions/' + session.sessionId + '/turns/text')
+      .send({ text, turnId: randomUUID(), channel: 'text', language: 'fr', stream: true }).expect(200);
+    const frames = response.text.trim().split('\n').map(JSON.parse);
+    const done = frames.find(frame => frame.type === 'done').data;
+    expect(runs.size).toBe(1);
+    const [runId, run] = [...runs][0];
+    expect(run.status).toBe(200);
+    expect(run.payload.messages.at(-1).content).toBe(text);
+    expect(executeForTest).toHaveBeenCalledTimes(1);
+    const [body] = executeForTest.mock.calls[0];
+    expect(body.messages.at(-1).content).toContain(text);
+    expect((body.tools || []).map(tool => tool.function.name)).not.toContain('family_open_view');
+    expect(done).toMatchObject({ familyDrawing: true, routing: { backend: 'hermes' }, model: { hostKey: 'primary' },
+      tools: { runtime: 'hermes', profile: 'family', runId } });
+    expect(done.handoff).toBeUndefined();
+    const card = { kind: 'image', source: 'local', operation };
+    expect(frames.filter(frame => frame.type === 'show')).toMatchObject([{ block: card }]);
+    expect(done.display).toMatchObject([card]);
+    await complete(run.payload).expect(409);
+    expect(accept).toHaveBeenCalledTimes(1);
+    expect(accept.mock.calls[0]).toMatchObject([{ prompt: expect.stringContaining('Une patinoire sur un lac gelé') },
+      { conversation: { surface: 'household', sessionId: session.sessionId, packId: 'kidx_nestor', scopeId: 'family' } }]);
+  } finally {
+    status.mockRestore();
+    accept.mockRestore();
+  }
 });
