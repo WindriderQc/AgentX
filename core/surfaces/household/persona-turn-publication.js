@@ -56,4 +56,31 @@ async function publishTurn({ conversations, entry, backend, traceId, speechLangu
   } : {} });
 }
 
-module.exports = { publishTurn };
+function routingDetails({ session, metadata, routeTier, fallbackUsed, fallbackReason, holdState, knowledge }) {
+  return {
+    routing: {
+      backend: session.backend || '', provider: metadata.provider || '',
+      source: metadata.routingSource || '',
+      tier: routeTier,
+      fallbackUsed,
+      fallbackReason,
+      hold: holdState
+        ? {
+            supported: holdState.supported,
+            active: holdState.active,
+            phase: holdState.phase,
+            expiresAt: holdState.hold?.expiresAt || null
+          }
+        : null
+    },
+    knowledge: {
+      status: knowledge.status,
+      enabled: knowledge.enabled,
+      used: knowledge.used,
+      sourceCount: knowledge.sourceCount,
+      corpusFingerprint: knowledge.corpusFingerprint
+    }
+  };
+}
+
+module.exports = { publishTurn, routingDetails };

@@ -106,6 +106,36 @@ function teamRenderer() {
   return window.AgentOpsTeam.create({ esc: String, empty: text => text }).render;
 }
 
+test('Family Hermes readiness uses its own credentials and provider relay, independent of Personal', async () => {
+  const familyEnv = { ...mixed, HOUSEHOLD_FAMILY_CONVERSATION_BACKEND: 'hermes',
+    HOUSEHOLD_FAMILY_HERMES_URL: 'http://127.0.0.1:8648', HOUSEHOLD_FAMILY_HERMES_TOKEN: 'fixture-family-'.repeat(3),
+    HOUSEHOLD_FAMILY_HERMES_PROVIDER_TOKEN: 'fixture-provider-'.repeat(3), HOUSEHOLD_CONVERSATION_RELAY_ENABLED: 'true' };
+  const { team } = await get({ env: familyEnv });
+  const hermes = { runtime: 'hermes', configured: true };
+  assert.deepEqual(team.routing.family, hermes);
+  assert.deepEqual(team.routing.personal, hermes);
+  assert.doesNotMatch(JSON.stringify(team), /127\.0\.0\.1|fixture-|secret"/);
+  const render = teamRenderer(), card = render([], team);
+  assert.match(card, /Family <strong>Hermes<\/strong>\s*<small>Dedicated family profile/);
+  assert.equal(card.match(/Dedicated family profile/g).length, 1);
+  const familyOnly = teamRouting({ ...familyEnv, HOUSEHOLD_HERMES_TOKEN: '' });
+  assert.deepEqual(familyOnly.family, hermes);
+  assert.equal(familyOnly.personal.configured, false);
+  for (const overrides of [{ HOUSEHOLD_FAMILY_HERMES_URL: '' }, { HOUSEHOLD_FAMILY_HERMES_TOKEN: '' },
+    { HOUSEHOLD_FAMILY_HERMES_PROVIDER_TOKEN: '' }, { HOUSEHOLD_CONVERSATION_RELAY_ENABLED: '' },
+    { HOUSEHOLD_HERMES_URL: familyEnv.HOUSEHOLD_FAMILY_HERMES_URL },
+    { HOUSEHOLD_HERMES_TOKEN: familyEnv.HOUSEHOLD_FAMILY_HERMES_TOKEN }]) {
+    const routing = teamRouting({ ...familyEnv, ...overrides });
+    assert.deepEqual(routing.personal, hermes);
+    assert.deepEqual(routing.family, { runtime: 'hermes', configured: false });
+    const warning = render([], { routing });
+    assert.match(warning, /Family <strong>Hermes<\/strong>\s*<span>Setup incomplete/);
+    assert.doesNotMatch(warning, /Dedicated family profile/);
+  }
+  assert.deepEqual(teamRouting({ ...familyEnv, HOUSEHOLD_PROTECTED_SOURCES_LOCAL_ONLY: 'true' }).family,
+    { runtime: 'agentx', configured: true });
+});
+
 test('the Agents tab keeps routing readable with no matching cards and distinguishes incomplete configuration', () => {
   const render = teamRenderer();
   const html = render([], { routing: teamRouting(mixed) });

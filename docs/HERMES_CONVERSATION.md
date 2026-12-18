@@ -1,4 +1,51 @@
-# Hermes in the personal conversation
+# Hermes in personal and family conversations
+
+## Dedicated local Family profile
+
+Personal and Family use separate APIs, profiles and credentials. Configure
+`HOUSEHOLD_FAMILY_HERMES_URL` as an explicit loopback or private LAN origin.
+Use separate random bearer keys of at least 16 characters for
+`HOUSEHOLD_FAMILY_HERMES_TOKEN` (Core to Hermes) and
+`HOUSEHOLD_FAMILY_HERMES_PROVIDER_TOKEN` (Hermes to Core). Keep both on the
+server. Enable `HOUSEHOLD_CONVERSATION_RELAY_ENABLED=true` and the existing
+[Family voice and guardian routing](AGENTS_AND_VOICE.md). Protected local-only
+policy still excludes native engines.
+
+Use the native runs API on a separate profile. Configure its only provider
+for Chat Completions at Core's private
+`/api/voice-personas/family/inference/v1` with the provider key and
+`agentx-primary`. Disable fallback providers, native tools, attachments,
+memory, scheduled work, auxiliary calls and automatic recovery. Begin
+the profile's SOUL.md with a `<family-persona>` section, close it with
+`</family-persona>` and keep it within 8192 characters. This is the
+profile's contribution to the family prompt. The generated environment
+preamble stays out of the local family system message.
+
+Core sends the submitted text or voice transcript and an opaque turn
+reference. A new native session key per turn prevents replaying history
+outside the parent's selected window. A single authenticated callback on
+the same Core process binds the exact text and profile to that turn. The
+callback reuses the local conversation service, including its admission,
+history, parental grants, tool loop, kitchen timer, screens, spoken response
+projection and read-only guardian. Only the final assistant stream goes
+back through Hermes. Core checks it against the native receipt, retains the
+run ID and records the actual serving host, including a relay. No second
+model pass is required. An expired callback after a restart cannot perform
+new actions. Inspect the saved turn and native receipt before retrying.
+
+For an operator check, leave `HOUSEHOLD_FAMILY_CONVERSATION_BACKEND=agentx`.
+Create a single Family session with the ordinary family pack, mode and
+scope and explicit `backend=hermes`, supplying the provider bearer on the
+private connection at session creation. Ordinary clients retain the
+configured default. Qualify audio, tools, views, interruption and guardian
+handoff before changing the default to `hermes`. Only the family scope
+of `kidx_nestor` uses this profile. Reader and the local LLMx scene
+path stay separate. Set the default back to `agentx` to roll back new
+sessions. Retain the Family API and provider for existing Hermes sessions.
+The personal API is never a fallback.
+
+Check the isolated paths with `node --test core/surfaces/household/test/family-hermes.test.js`
+and `npm test --prefix core -- --runInBand --runTestsByPath tests/integration/household-family-hermes.test.js`.
 
 ### Send only the current household input to native engines
 
@@ -12,7 +59,7 @@ conversation offered for that task. The same policy covers retries and worker
 callbacks. A lost admission with an older enriched payload needs native
 reconciliation. Stored user preferences are preserved.
 
-The browser still submits its screen fields. In this mode the turn skips
+On the personal surface the browser still submits its screen fields. In this mode the turn skips
 intake of the selected card and the ArtX observation, and also skips starting
 the local contextual collaborator and contextual illustration sampler. The
 browser can still display material that Core opens directly. The opt-in
@@ -84,7 +131,7 @@ Nestor's personal surface can use Hermes for its native agent loop while Core
 keeps the visible conversation, selected context and receipts. The browser's
 existing microphone, local transcription, segmented speech, interruption and
 reactive avatar remain in use. Family and LLMx scene sessions cannot select
-Hermes. Existing conversations keep their selected engine.
+the personal Hermes profile. Existing conversations keep their selected engine.
 
 ## Configuration
 
