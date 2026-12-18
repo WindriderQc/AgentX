@@ -2,7 +2,7 @@
 
 const { execFile } = require('child_process');
 const { promisify } = require('util');
-const { buildSshArgs } = require('./openclaw/agentInventory');
+const { credentialHostTarget, operationsSshCommand } = require('./host-ssh');
 
 const execFileAsync = promisify(execFile);
 const DEFAULT_TIMEOUT_MS = 45000;
@@ -45,18 +45,19 @@ function exactThreadId(value) {
 }
 
 async function defaultSshRunner(target, command, options = {}) {
-  return execFileAsync(options.sshBin || process.env.OPENCLAW_INVENTORY_SSH_BIN || 'ssh', buildSshArgs(target, command, options), {
+  const { bin, args } = operationsSshCommand(target, command, options);
+  return execFileAsync(bin, args, {
     timeout: Number(options.timeoutMs) || DEFAULT_TIMEOUT_MS, maxBuffer: 1024 * 1024, windowsHide: true
   });
 }
 
-// The Secretary's Gmail authorization lives in the OpenClaw host keyring, never
+// The Secretary's Gmail authorization lives in the credential host keyring, never
 // in the Core container. Every argument reaching the remote shell is validated
 // against a closed vocabulary first.
 class SecretaryMailControl {
   constructor(options = {}) {
     this.contractVersion = 1;
-    this.target = String(options.sshTarget || process.env.OPENCLAW_INVENTORY_SSH_TARGET || '').trim();
+    this.target = credentialHostTarget(process.env.SECRETARY_MAIL_SSH_TARGET, options.sshTarget);
     // Same deployed checkout as the coding dispatcher host scripts.
     this.root = options.remoteRoot || process.env.SECRETARY_MAIL_REMOTE_ROOT || process.env.CODING_DISPATCHER_REMOTE_ROOT || '';
     if (this.root) this.root = remoteRoot(this.root);
@@ -73,20 +74,20 @@ class SecretaryMailControl {
 
   async call(args) {
     if (!this.available) {
-      throw new SecretaryMailError('The OpenClaw host is not configured for Secretary mail.', { code: 'SECRETARY_MAIL_UNAVAILABLE' });
+      throw new SecretaryMailError('The Secretary mail host is not configured.', { code: 'SECRETARY_MAIL_UNAVAILABLE' });
     }
     let payload;
     try {
       const result = await this.runner(this.target, `/usr/bin/python3 ${this.root}/integrations/secretary/secretary_mail_desk.py ${args}`, this.sshOptions);
       payload = JSON.parse(typeof result === 'string' ? result : result.stdout);
     } catch {
-      throw new SecretaryMailError('The OpenClaw host did not answer the Secretary mail request.', { code: 'SECRETARY_MAIL_HOST_UNAVAILABLE' });
+      throw new SecretaryMailError('The Secretary mail host did not answer.', { code: 'SECRETARY_MAIL_HOST_UNAVAILABLE' });
     }
     if (payload?.status === 'error') {
       throw new SecretaryMailError(String(payload.message || 'Secretary mail failed'), { code: payload.code, statusCode: Number(payload.statusCode) || 503 });
     }
     if (payload?.status !== 'success' || !payload.data) {
-      throw new SecretaryMailError('The OpenClaw host answer was incomplete.', { code: 'SECRETARY_MAIL_HOST_UNAVAILABLE' });
+      throw new SecretaryMailError('The Secretary mail host answer was incomplete.', { code: 'SECRETARY_MAIL_HOST_UNAVAILABLE' });
     }
     return payload.data;
   }

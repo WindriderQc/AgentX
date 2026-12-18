@@ -16,6 +16,7 @@ function createRouter(service) {
 }
 function mount(app, options = {}) {
   const service = options.service || createOperationsService();
+  app.locals.operationsSnapshot = () => service.peek();
   app.use('/api/operations/jobs', createRouter(service));
   require('./automations').mount(app, service, options.automations);
   app.get('/operations-jobs', (req, res) => res.redirect(302, '/automations'));

@@ -71,10 +71,13 @@ Unavailable means the provider could not return the source; it does not certify
 preservation, analysis or eligibility for mailbox cleanup.
 
 `openclaw_gmail_secretary_watchdog.py` retains the stale-review, resumable
-mailbox and auto-disabled-job handling. It requires explicit `--account`,
-`--triage-job-id` and `--watchdog-job-id`; executable, audit/keyring paths and
-cadences are configurable. It can edit those selected native schedules, so it is
-not launched automatically by AgentX. Preserve deliberate owner pauses.
+mailbox and auto-disabled-job handling. It requires explicit `--account` and
+`--triage-job-id`. Choose one owner. The native OpenClaw cron command uses
+`--watchdog-job-id`. The [Operations worker](../../docs/OPERATIONS_JOBS.md#secretary-health)
+uses `--operations-legacy-id` to verify that the former watchdog is paused
+and idle before probing Gmail or adjusting triage. Operations records each
+failure and does not need OpenClaw's periodic non-error exit. Preserve
+deliberate owner pauses.
 
 No old installer containing private job IDs, contact prompts, or account paths is
 shipped. Configure the existing native job after reviewing its current state,

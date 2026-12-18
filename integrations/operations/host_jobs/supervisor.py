@@ -8,7 +8,7 @@ import subprocess
 import sys
 import uuid
 
-from . import patch_hosts, schedule, transport
+from . import health, patch_hosts, schedule, transport
 from .store import JobError, Store, TERMINAL, exact_id, exact_request, now, save
 
 PUBLIC_RUN_KEYS = ("requestId", "jobId", "state", "trigger", "createdAt", "startedAt", "finishedAt", "dueAt", "nextAttemptAt", "code", "exitCode", "metrics", "sourceAt")
@@ -50,6 +50,11 @@ class Supervisor:
                     current.update(state="unknown" if error.code == "SUPERVISOR_OUTCOME_UNKNOWN" else "failed", code=error.code)
                     if current["state"] == "failed":
                         current["finishedAt"] = now()
+                        if current["job"]["kind"] == "secretary-health":
+                            state = self.store.state()
+                            own = state["jobs"][current["jobId"]]
+                            own["consecutiveFailures"] = own.get("consecutiveFailures", 0) + 1
+                            save(self.store.state_path, state)
                     self.store.write_record(current)
             raise
 
@@ -206,8 +211,10 @@ class Supervisor:
                 else:
                     self.reconcile(active["requestId"])
                 continue
-            if not job.get("enabled") or own.get("consecutiveFailures", 0) >= 3:
+            if not job.get("enabled") or health.held(job, own):
                 continue
+            if job["kind"] == "secretary-health" and own.get("consecutiveFailures", 0) >= 2:
+                health.notify_if_due(self.store, job, at)
             due, following = schedule.window(job["schedule"], at)
             if not own.get("lastDueAt"):
                 # Installation anchors the next occurrence; it never immediately
@@ -277,7 +284,7 @@ class Supervisor:
             _, following = schedule.window(job["schedule"])
             source = own.get("source", {})
             status = record.get("state") if record else "never"
-            if record and status in TERMINAL and own.get("consecutiveFailures", 0) >= 3:
+            if record and status in TERMINAL and health.held(job, own):
                 status = "attention"
             jobs.append({"id": job["id"], "name": job["name"], "description": job.get("description", ""), "kind": job["kind"],
                          "enabled": job.get("enabled", False), "schedule": job["schedule"], "state": status,

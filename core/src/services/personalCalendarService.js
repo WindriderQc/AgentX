@@ -3,6 +3,7 @@
 const { createHash } = require('crypto');
 const { execFile } = require('child_process');
 const { promisify } = require('util');
+const { credentialHostTarget, operationsSshCommand } = require('../../integrations/runtime-bridges/host-ssh');
 const { MUTATIONS, mutationRequest, mutate } = require('./personalCalendarMutation');
 const { CALENDAR_TOOL } = require('./personalCalendarTool');
 const { normalizeRepeat, repeatRule } = require('./personalRepeat');
@@ -66,16 +67,15 @@ function request(input) {
 }
 
 async function hostRequest(payload) {
-  const target = process.env.GOOGLE_CALENDAR_SSH_TARGET || process.env.OPENCLAW_INVENTORY_SSH_TARGET;
+  const target = credentialHostTarget(process.env.GOOGLE_CALENDAR_SSH_TARGET);
   const root = process.env.GOOGLE_CALENDAR_REMOTE_ROOT || process.env.SECRETARY_MAIL_REMOTE_ROOT || process.env.CODING_DISPATCHER_REMOTE_ROOT;
   if (!target || !/^\/[a-zA-Z0-9._/-]+$/.test(root || '') || /(?:^|\/)\.\.(?:\/|$)/.test(root)) throw bad('Google Calendar host integration is not configured.', 'PERSONAL_CALENDAR_UNAVAILABLE');
   const encoded = Buffer.from(JSON.stringify(payload)).toString('base64');
-  const { buildSshArgs } = require('../../integrations/runtime-bridges/openclaw/agentInventory');
+  const { bin, args } = operationsSshCommand(target,
+    `/usr/bin/python3 ${root.replace(/\/$/, '')}/integrations/google/calendar_provider.py ${encoded}`);
   let result;
   try {
-    const { stdout } = await exec(process.env.OPENCLAW_INVENTORY_SSH_BIN || 'ssh', buildSshArgs(target,
-      `/usr/bin/python3 ${root.replace(/\/$/, '')}/integrations/google/calendar_provider.py ${encoded}`),
-    { timeout: 65000, maxBuffer: 512 * 1024, windowsHide: true });
+    const { stdout } = await exec(bin, args, { timeout: 65000, maxBuffer: 512 * 1024, windowsHide: true });
     result = JSON.parse(stdout);
   } catch { throw bad('Calendar transport outcome is uncertain. Retry only the same requestId to reconcile.', 'PERSONAL_CALENDAR_TRANSPORT_UNCERTAIN'); }
   if (!result.ok) throw bad(result.message || 'Calendar is unavailable.', result.code || 'PERSONAL_CALENDAR_FAILED');

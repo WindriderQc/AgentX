@@ -1,11 +1,28 @@
 'use strict';
 const express = require('express');
 const request = require('supertest');
-const {createRouter} = require('../../routes/operations-jobs');
+const {createRouter, mount} = require('../../routes/operations-jobs');
 const {createOperationsService} = require('../../src/services/operationsJobsService');
 const env = {AGENTX_OPERATIONS_SSH_TARGET: 'operator@server'};
 const requestId = '12345678-1234-4234-8234-123456789012';
 function setup(runner) {const app = express(); app.use('/api/operations/jobs', createRouter(createOperationsService({env, runner, mirror: async () => {}}))); return app;}
+test('the mounted local snapshot exposes the observed receipt without an additional supervisor call', async () => {
+  const jobId = 'gmail-secretary-health-watchdog';
+  const lastRun = {requestId, jobId, state: 'completed', metrics: {verified: true, noModelCall: true, private: 'secret'}};
+  const runner = jest.fn(async () => JSON.stringify({status: 'success', data: {
+    contract: 'agentx.operations/v1', revision: 1, observedAt: new Date().toISOString(),
+    jobs: [{id: jobId, kind: 'secretary-health', enabled: true, lastRun}]
+  }}));
+  const app = express();
+  const service = createOperationsService({env, runner, mirror: jest.fn()});
+  mount(app, {service, automations: {}});
+  try {
+    await new Promise(setImmediate);
+    expect(app.locals.operationsSnapshot().jobs[0].lastRun.metrics).toEqual({verified: true, noModelCall: true});
+    expect(app.locals.operationsSnapshot().jobs[0].id).toBe(jobId);
+    expect(runner).toHaveBeenCalledTimes(1);
+  } finally { service.stopObserver(); }
+});
 test('read-only status is safely available before an instance has an executor', async () => {
   const app = express(); app.use('/api/operations/jobs', createRouter(createOperationsService({env: {}})));
   const response = await request(app).get('/api/operations/jobs');

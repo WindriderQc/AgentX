@@ -53,6 +53,31 @@ memory. Existing synthesis remains under its native owner. These handlers do not
 invoke inference or change model pins. Heavy coding/qualification work still uses
 [the heavy-work queue](HEAVY_WORK_QUEUE.md) and existing native ownership.
 
+### Secretary health
+
+The optional `secretary-health` job runs a read-only Gmail check, verifies
+triage evidence and maintains the existing native triage cadence and recovery
+policy. Triage remains a separate OpenClaw job. The worker's private options
+are `python`, `productRoot`, `account`, `gog`, `openclaw`, `triageJobId` and
+`legacyWatchdogId`. Keep the worker deadline above the combined bounded
+subprocess deadlines. Use the ID `gmail-secretary-health-watchdog` for the
+Secretary desk. The desk checks recent verified Operations receipts and
+reports conflicting active schedules or a stale observer.
+
+Stage the job paused, retaining the interval and anchor. Pause the original
+watchdog and confirm it is idle. Check one manual run by request ID, enable
+recurrence, then verify a scheduled receipt. To roll back, pause Operations
+and prove the last execution terminal before resuming the original watchdog.
+Keep its native record for the handover check.
+
+This health check continues through acknowledged failures. The supervisor's
+optional private `failureAlert` contains `node` and `config`, an absolute path
+to a dedicated Telegram relay settings file with a required topic. After two
+consecutive failures, a failed scheduled run can trigger a fixed notice.
+The supervisor reserves delivery before sending, limits reminders to one
+per six hours and records `sent` or `unknown` in private state. An uncertain
+execution still fences further starts.
+
 ### Mint/APT qualification
 
 The `apt-maintenance-plan` handler runs as an **unprivileged** Linux user and
@@ -169,7 +194,8 @@ never replace it because a response, process or file is missing. The UI preserve
 an unresolved manual request across refresh and reports unknown outcomes explicitly.
 
 Installation establishes the next occurrence rather than replaying all past jobs.
-Missed occurrences coalesce into one current execution. Three proven handler
+Missed occurrences coalesce into one current execution. Except for the
+[Secretary health check](#secretary-health), three proven handler
 failures stop automatic starts until an operator resumes or successfully runs the
 job. A worker deadline preserves uncertainty rather than claiming termination.
 Private stdout, stderr, configurations and immutable run receipts remain native.

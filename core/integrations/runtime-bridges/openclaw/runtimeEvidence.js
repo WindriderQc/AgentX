@@ -38,6 +38,7 @@ function summarizeCron(raw) {
   const jobs = asArray(raw?.jobs || raw?.data || raw).map((job) => ({
     id: job.id || null,
     name: job.displayName || job.name || job.id || 'Unnamed automation',
+    ...(job.name && job.displayName && job.name !== job.displayName ? { nativeName: job.name } : {}),
     payloadKind: job.payload?.kind || null,
     coreJob: /^__openclaw_[a-z0-9_]+__$/.test(job.payload?.message || ''),
     description: job.description || '',
