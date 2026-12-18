@@ -1,0 +1,105 @@
+/* Podium, category map and speed charts of the Models view. The podium cards
+   reuse the .r-pod and .pod-* rules; this file holds what those lack. */
+.lb-page #lb-tops { margin-top: 1.5rem; }
+.lbv-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem 1rem; }
+.lbv-head h2, .lbv-panel h2 { margin: 0; color: var(--lb-ink); font-size: 1.08rem; font-weight: 650; letter-spacing: -.015em; }
+.lbv-head h2 i { color: #ffd54f; margin-right: .3rem; }
+.lbv-head h2 span { color: var(--lb-mid); font-weight: 500; }
+.lbv-head .lb-views { order: 0; margin-right: 0; }
+.lbv-head .lb-views button { min-height: 1.85rem; padding-inline: .75rem; font-size: .8rem; }
+.lb-page .r-podium { margin: 1.5rem 0 .75rem; }
+.lb-page .r-pod-name { margin: 0; }
+.lb-page .r-pod-host i { font-size: .65rem; }
+.lbv-mode { display: inline-flex; align-items: center; gap: .3rem; color: var(--lb-mid); font-size: .72rem; font-weight: 500; white-space: nowrap; }
+.lbv-mode i { color: var(--mode-color); font-size: .68rem; }
+.pod-header .lbv-mode { margin-left: auto; }
+.lbv-perf { position: relative; z-index: 1; display: flex; align-items: center; justify-content: space-between; gap: .9rem; }
+.lbv-dial { flex: none; line-height: 0; padding-bottom: 1rem; }
+/* The figure sits under the hub, clear of the needle. */
+.lbv-dial svg { overflow: visible; }
+.lbv-dial text { transform: translateY(24px); }
+.lbv-dial text:last-of-type { fill: var(--lb-faint); font-size: 10px; transform: translateY(19px); }
+.lbv-perf dl { flex: 1; max-width: 13rem; margin: 0; display: grid; gap: .28rem; font-size: .78rem; }
+.lbv-perf dl div { display: flex; justify-content: space-between; gap: .8rem; }
+.lbv-perf dt { color: var(--lb-faint); }
+.lbv-perf dd { margin: 0; color: var(--lb-ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.lbv-none { color: var(--lb-faint); font-size: .78rem; }
+.lb-page .pod-stage { display: grid; place-items: center; }
+.lb-page .pod-stage b { color: color-mix(in srgb, var(--pod-accent) 72%, transparent); font-size: 1.35rem; font-weight: 750; line-height: 1; }
+.lb-page .r-pod.gold .pod-stage { height: 3.5rem; }
+.lb-page .r-pod.gold .pod-stage b { font-size: 1.75rem; }
+.lb-page .r-pod.silver .pod-stage { height: 2.7rem; }
+.lb-page .r-pod.bronze .pod-stage { height: 2.1rem; }
+.lb-page .r-pod.lbv-open { align-self: end; align-items: center; text-align: center; background: #ffffff04; border-style: dashed; box-shadow: none; }
+.lbv-open p { margin: 0; color: var(--lb-faint); font-size: .8rem; }
+.lbv-open p b { display: block; margin: .25rem 0; color: var(--lb-ink); font-size: .95rem; overflow-wrap: anywhere; }
+.lbv-open progress { width: min(12rem, 80%); height: 4px; border: 0; border-radius: 4px; overflow: hidden; background: #ffffff15; appearance: none; }
+.lbv-open progress::-webkit-progress-bar { background: transparent; }
+.lbv-open progress::-webkit-progress-value { background: var(--pod-accent); }
+.lbv-open progress::-moz-progress-bar { background: var(--pod-accent); }
+.lbv-open small { color: var(--lb-mid); font-size: .76rem; }
+.lb-page .r-pod.lbv-open .pod-stage { align-self: stretch; }
+.lbv-note { margin: .6rem 0 0; color: var(--lb-faint); font-size: .78rem; line-height: 1.5; }
+
+/* Category profile inside a table cell */
+.lb-strip { grid-column: 2; justify-self: end; display: flex; align-items: end; gap: 2px; height: 1.6rem; }
+.lb-strip > span { display: flex; align-items: end; width: .56rem; height: 100%; border-radius: 2px; background: #ffffff0b; }
+.lb-strip i { display: block; width: 100%; border-radius: 2px 2px 0 0; }
+.lb-tie:has(+ .lb-strip) { grid-column: 1; }
+
+/* Charts under the table */
+.lb-page #lb-charts { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr); gap: 1rem; margin-bottom: 1.3rem; }
+.lbv-panel { min-width: 0; padding: 1.1rem 1.15rem; border: 1px solid var(--lb-line); border-radius: 13px; background: var(--lb-base); color: var(--lb-ink); }
+.lbv-panel h2 i { margin-right: .35rem; color: var(--lb-mid); font-size: .95rem; }
+.lbv-scroll { overflow-x: auto; margin-top: .8rem; }
+.lbv-panel th { font-weight: inherit; text-align: left; }
+.lbv-panel tbody th b { display: block; color: var(--lb-ink); font-size: .85rem; font-weight: 620; overflow-wrap: anywhere; }
+.lbv-panel tbody th small { display: flex; flex-wrap: wrap; gap: .1rem .55rem; margin-top: .18rem; color: var(--lb-faint); font-size: .74rem; }
+.lb-page .lbv-map thead th { color: var(--lb-mid); font-size: .7rem; font-weight: 550; letter-spacing: 0; text-transform: none; vertical-align: bottom; }
+.lb-page .lbv-map thead th:not(:first-child) { text-align: center; }
+.lbv-map thead th i { display: block; margin-bottom: .3rem; font-size: .85rem; }
+.lb-page .lbv-map tbody th { min-width: 9.5rem; padding: .25rem .5rem .25rem 0; letter-spacing: 0; text-transform: none; }
+.lbv-map td { min-width: 2.9rem; }
+.lbv-map .hm { height: 2.2rem; font-size: .82rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.lbv-map .hm.best { box-shadow: inset 0 0 0 1px #ffd54f80; }
+.lbv-map .lbv-empty { color: var(--lb-faint); background: #ffffff08; }
+.lbv-map .lbv-total { padding-left: .35rem; text-align: center; font-size: .95rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.lbv-dot { display: inline-block; width: .42rem; height: .42rem; margin-right: .2rem; border-radius: 50%; background: #ffd700; }
+.lbv-speed { width: 100%; margin-top: .8rem; border-spacing: 0; table-layout: fixed; }
+.lbv-speed thead th:first-child { width: 42%; }
+.lbv-speed thead th { padding: 0 .9rem .5rem 0; color: var(--lb-mid); font-size: .76rem; font-weight: 550; vertical-align: bottom; }
+.lbv-speed thead small { display: block; color: var(--lb-faint); font-size: .7rem; font-weight: 400; }
+.lbv-speed tbody :is(th, td) { padding: .52rem .9rem .52rem 0; border-top: 1px solid var(--lb-line); vertical-align: middle; }
+.lbv-speed :is(th, td):last-child { padding-right: 0; }
+.lbv-bar { display: flex; flex-wrap: wrap; align-items: baseline; gap: .25rem .45rem; font-size: .8rem; font-variant-numeric: tabular-nums; }
+.lbv-track { flex: 1 0 100%; height: .42rem; border-radius: 3px; background: #ffffff0d; }
+.lbv-track i { display: block; height: 100%; border-radius: 0 3px 3px 0; background: var(--mode-color); }
+.lbv-bar b { color: var(--lb-ink); font-weight: 620; }
+.lbv-bar em { color: #ffd54f; font-size: .7rem; font-style: normal; }
+
+@media (max-width: 1250px) {
+  .lb-page #lb-charts { grid-template-columns: minmax(0, 1fr); }
+}
+/* Three steps side by side as long as they fit, then one column. */
+@media (min-width: 901px) and (max-width: 1250px) {
+  .lb-page .r-podium { grid-template-columns: minmax(0, .94fr) minmax(0, 1.1fr) minmax(0, .94fr); }
+  .lb-page .r-pod { order: 0; grid-column: auto; }
+}
+@media (max-width: 900px) {
+  .lb-page .r-pod .pod-stage { display: none; }
+}
+@media (max-width: 800px) {
+  .lb-strip { width: 100%; justify-self: stretch; height: 1.4rem; order: 3; }
+  .lb-strip > span { flex: 1; width: auto; }
+  .lbv-head .lb-views { width: 100%; box-sizing: border-box; }
+  .lbv-head .lb-views button { flex: 1; min-height: 2.3rem; padding-inline: .4rem; }
+  .lb-page .r-podium { margin-top: .9rem; }
+  .lbv-panel { padding: .95rem .85rem; }
+}
+@media (max-width: 520px) {
+  .lbv-speed thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .lbv-speed :is(tbody, tr, th, td) { display: block; }
+  .lbv-speed tbody tr { padding: .6rem 0; border-top: 1px solid var(--lb-line); }
+  .lbv-speed tbody :is(th, td) { padding: .2rem 0; border: 0; }
+  .lbv-speed td::before { content: attr(data-label); color: var(--lb-faint); font-size: .72rem; }
+}

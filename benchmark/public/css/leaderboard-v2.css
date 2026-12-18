@@ -1,6 +1,7 @@
-/* leaderboard-v2.css: its rules live in 4 parts, imported here in their original
+/* leaderboard-v2.css: its rules live in 5 parts, imported here in their original
    order so the cascade is unchanged; pages link only this file. */
 @import url("leaderboard-v2/1-leaderboard-page-specific.css");
 @import url("leaderboard-v2/2-header-model-name.css");
 @import url("leaderboard-v2/3-leaderboard-v1-scan.css");
 @import url("leaderboard-v2/comparison.css");
+@import url("leaderboard-v2/showcase.css");
