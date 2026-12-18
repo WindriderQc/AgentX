@@ -355,8 +355,8 @@ their host is unavailable.
 On `/council`, **Blind** keeps the first answers independent. **Conversation**
 includes earlier speakers in that round. Both modes call participants in order.
 Later rounds replay the participant’s own answers and completed peer responses
-in chronological order. A failed turn contributes no answer. The chair’s
-synthesis is advisory.
+in chronological order. Failed turns and answers cut short by a token limit
+contribute no position. The chair’s synthesis is advisory.
 
 The optional judge rates each final answer. Its synthesis assessment uses the
 question, applied chair comments, panel transcript and synthesis. **Compare

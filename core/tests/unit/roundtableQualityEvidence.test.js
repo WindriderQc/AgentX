@@ -95,3 +95,11 @@ test('invalid or lost ratings remain unknown and private text cannot become a sc
   }, synthesis: { overall: null } });
   expect(scores.errors).toHaveLength(3);
 });
+
+test('a token limit invalidates even well-formed judge JSON', async () => {
+  const { data } = terminal({ ...synthesis, relations: { '1-2': 'agree' } });
+  executeAdmittedOllamaAttempt.mockResolvedValueOnce(terminal(individual)).mockResolvedValueOnce(terminal(individual))
+    .mockResolvedValueOnce({ ok: true, data: { ...data, done_reason: 'length' } });
+  const result = await analyzeQuality('rt');
+  expect(result).toMatchObject({ agreementIndex: null, synthesis: { overall: null, error: 'Judge output incomplete' } });
+});

@@ -57,6 +57,9 @@ async function callJudge(prompt) {
       return { success: false, error: `Judge ${attempt.status}` };
     }
     const data = attempt.data;
+    if (data?.done !== true || data.done_reason === 'length') {
+      return { success: false, error: 'Judge output incomplete' };
+    }
     let scores;
     try { scores = JSON.parse(data.response); } catch { /* Reject partial judge output. */ }
     if (!scores || typeof scores !== 'object' || Array.isArray(scores)) return { success: false, error: 'Failed to parse judge JSON' };
