@@ -13,7 +13,49 @@ test('an unconfigured instance exposes an explicit empty state without SSH or Mo
   const runner = jest.fn();
   const service = createOperationsService({env: {}, runner});
   expect(await service.status()).toMatchObject({available: false, code: 'NOT_CONFIGURED'});
+  expect(service.peek()).toEqual({available: false, code: 'NOT_CONFIGURED'});
   expect(runner).not.toHaveBeenCalled();
+});
+test('the observer refreshes without a page visit and local readers never retry a failed poll', async () => {
+  jest.useFakeTimers();
+  const runner = runnerFor(snapshot());
+  const service = createOperationsService({env, runner, mirror: jest.fn()});
+  try {
+    expect(service.peek()).toEqual({available: false});
+    service.startObserver();
+    service.startObserver();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(service.peek().available).toBe(true);
+    expect(runner).toHaveBeenCalledTimes(1);
+    runner.mockRejectedValueOnce(Error('unreachable'));
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(service.peek()).toEqual({available: false});
+    expect(runner).toHaveBeenCalledTimes(2);
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(service.peek().available).toBe(true);
+    service.stopObserver();
+    await jest.advanceTimersByTimeAsync(180_000);
+    expect(service.peek()).toEqual({available: false});
+    expect(runner).toHaveBeenCalledTimes(3);
+  } finally { service.stopObserver(); jest.useRealTimers(); }
+});
+test('a late observation cannot overwrite a newer failed read or a lost schedule update', async () => {
+  const runner = runnerFor(snapshot());
+  const service = createOperationsService({env, runner, mirror: jest.fn()});
+  await service.status();
+  let release;
+  runner.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+  const pending = service.status({refresh: true});
+  runner.mockRejectedValueOnce(Error('unreachable'));
+  await expect(service.status({refresh: true})).rejects.toMatchObject({code: 'NATIVE_OUTCOME_UNKNOWN'});
+  release(JSON.stringify({status: 'success', data: snapshot()}));
+  await pending;
+  expect(service.peek().available).toBe(false);
+  await service.status();
+  expect(service.peek().available).toBe(true);
+  runner.mockRejectedValueOnce(Error('unreachable'));
+  await expect(service.patch('usage', {revision: 1, enabled: false})).rejects.toMatchObject({code: 'NATIVE_OUTCOME_UNKNOWN'});
+  expect(service.peek().available).toBe(false);
 });
 test('status strips private paths/options and mirrors only the projected snapshot', async () => {
   const runner = runnerFor(snapshot()), mirror = jest.fn();

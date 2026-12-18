@@ -41,6 +41,43 @@ function publicCron(job, now = new Date()) {
   };
 }
 
+function mailWatchdog(jobs, operations, now) {
+  const id = 'gmail-secretary-health-watchdog';
+  const legacy = jobs.filter(job => job?.name === id);
+  const active = legacy.find(job => job.enabled !== false);
+  const fallback = () => publicCron(active || legacy[0], now);
+  if (operations === undefined || operations?.code === 'NOT_CONFIGURED') return fallback();
+
+  // The observer and supervisor run every minute. A stale snapshot cannot
+  // establish that only one scheduler is enabled, even during a rollback.
+  const recent = stamp => {
+    const age = now.getTime() - Date.parse(stamp);
+    return age >= 0 && age < 180000;
+  };
+  if (operations?.available !== true || !Array.isArray(operations.jobs) || !recent(operations.observedAt)) return null;
+  const native = operations.jobs.find(job => job?.id === id && job.kind === 'secretary-health');
+  if (!native || (native.enabled === false && active)) return fallback();
+
+  const run = native.lastRun;
+  const cadence = native.schedule?.type === 'interval' ? native.schedule.minutes : null;
+  const finished = run?.jobId === id ? Date.parse(run.finishedAt) : NaN;
+  const verified = native.state === 'completed' && run?.state === 'completed' && run.metrics?.verified === true
+    && finished <= now.getTime() && Number.isInteger(cadence) && cadence > 0;
+  let status = verified ? 'success' : 'unknown';
+  if (native.enabled === true && active) status = 'duplicate';
+  else if (!recent(operations.supervisor?.lastTickAt)) status = 'unavailable';
+  else if (['accepted', 'running'].includes(run?.state)) status = 'running';
+  else if (run && !verified) status = 'error';
+  const job = publicCron({
+    id, name: id, enabled: native.enabled === true,
+    lastRunStatus: status,
+    lastRunAtMs: finished,
+    nextRunAtMs: Date.parse(native.nextRunAt),
+    schedule: { everyMs: cadence * 60000 }
+  }, now);
+  return { ...job, scheduler: 'agentx-operations', healthy: job.healthy && !job.late };
+}
+
 function familyDesk(familyBody = {}) {
   const profiles = Array.isArray(familyBody.profiles) ? familyBody.profiles : [];
   const chores = Array.isArray(familyBody.chores) ? familyBody.chores : [];
@@ -70,7 +107,7 @@ function familyDesk(familyBody = {}) {
   };
 }
 
-function dadDesk(reportBody = {}, taskItems = [], cronBody = {}, now = new Date(), familyBody = {}, activationBody = {}, budgetBody = {}, mailBacklogBody = {}, mailCatchupBody = null) {
+function dadDesk(reportBody = {}, taskItems = [], cronBody = {}, now = new Date(), familyBody = {}, activationBody = {}, budgetBody = {}, mailBacklogBody = {}, mailCatchupBody = null, operations) {
   const briefing = dadBriefing(reportBody, taskItems, now);
   const open = sortedPersonalTasks(taskItems, now).filter((task) => !['done', 'cancelled'].includes(task.status) && task.lane !== 'dismissed');
   const review = open.filter(task => task.needsReview);
@@ -104,7 +141,7 @@ function dadDesk(reportBody = {}, taskItems = [], cronBody = {}, now = new Date(
   };
   const findJob = (name) => publicCron(jobs.find((job) => job?.name === name), now);
   const triage = findJob('gmail-oldest-backlog-triage');
-  const watchdog = findJob('gmail-secretary-health-watchdog');
+  const watchdog = cronUnavailable ? null : mailWatchdog(jobs, operations, now);
   const morning = findJob('morning-briefing');
   const reminderJob = findJob('nestor-personal-morning');
   const reminderStatus = cronUnavailable
@@ -178,7 +215,9 @@ function dadDesk(reportBody = {}, taskItems = [], cronBody = {}, now = new Date(
       ? triageAge
       : mailReady
         ? `Le tri Gmail et sa surveillance sont actifs${triage.cadenceMinutes ? ` · rattrapage toutes les ${triage.cadenceMinutes} min` : ''}.`
-        : 'Le tri Gmail ou sa surveillance doit être vérifié.';
+        : watchdog?.lastStatus === 'duplicate'
+          ? 'AgentX et OpenClaw surveillent tous deux le tri Gmail. Désactivez un des deux planificateurs.'
+          : 'Le tri Gmail ou sa surveillance doit être vérifié.';
   const mailReading = catchupProjection(mailCatchupBody);
   const historyReview = (mailReading?.objectiveReviews || []).filter(review => review.objectiveId === 'life-timeline'
     && !['superseded', 'cancelled'].includes(review.phase)).sort((a, b) => String(b.version).localeCompare(String(a.version), 'en', { numeric: true }))[0];
@@ -203,7 +242,7 @@ function dadDesk(reportBody = {}, taskItems = [], cronBody = {}, now = new Date(
 
   return {
     generatedAt: new Date(now).toISOString(),
-    status: decisions.length ? 'attention' : 'clear',
+    status: decisions.length || mailStatus !== 'ready' ? 'attention' : 'clear',
     headline: focus.length
       ? `${focus.length} in focus · ${inbox.length} undated.`
       : inbox.length
@@ -230,7 +269,7 @@ function dadDesk(reportBody = {}, taskItems = [], cronBody = {}, now = new Date(
       morning,
       backlog,
       catchup: mailReading,
-      authority: 'The OpenClaw secretary agent owns Gmail; every send and destructive mutation remains approval-gated.'
+      authority: 'The secretary agent owns Gmail; every send and destructive mutation remains approval-gated.'
     },
     reminder: {
       status: reminderStatus,

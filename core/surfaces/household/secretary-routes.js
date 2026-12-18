@@ -87,7 +87,7 @@ function registerSecretaryRoutes(app, {
         device: deviceAcceptance.contract(latestDevice)
       });
       return envelope(res, {
-        ...dadDesk(report, tasks, cron, new Date(), family, activation, budget, mailBacklog, mailCatchup),
+        ...dadDesk(report, tasks, cron, new Date(), family, activation, budget, mailBacklog, mailCatchup, app.locals.operationsSnapshot?.()),
         activation,
         lifeAtlas: await lifeAtlasPending()
       });

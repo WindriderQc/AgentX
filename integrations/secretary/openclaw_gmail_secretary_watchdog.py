@@ -42,9 +42,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--triage-job-id", required=True
     )
-    parser.add_argument(
-        "--watchdog-job-id", required=True
-    )
+    owner = parser.add_mutually_exclusive_group(required=True)
+    owner.add_argument("--watchdog-job-id", help="This watchdog runs under OpenClaw")
+    owner.add_argument("--operations-legacy-id", help="AgentX runs this watchdog only while this OpenClaw job is paused")
     parser.add_argument("--revive-retry-seconds", type=int, default=3600)
     parser.add_argument("--catchup-every", default="5m")
     parser.add_argument("--steady-every", default="1h")
@@ -368,7 +368,17 @@ def reconcile_cadence(
 def main() -> int:
     args = parse_args()
     revived = None
+    legacy_id = getattr(args, "operations_legacy_id", None)
     try:
+        if legacy_id is not None:
+            request_id = os.environ.get("AGENTX_OPERATION_REQUEST_ID")
+            if not request_id or not legacy_id or legacy_id == args.triage_job_id:
+                raise GmailSecretaryProbeError("invalid watchdog handover")
+            old = cron_job(args.openclaw, legacy_id, args.timeout_seconds)
+            state = old.get("state")
+            if (old.get("id") != legacy_id or old.get("enabled") is not False
+                    or not isinstance(state, dict) or state.get("runningAtMs")):
+                raise GmailSecretaryProbeError("previous watchdog is not confirmed paused and idle")
         revived = revive_auto_disabled(
             openclaw=args.openclaw,
             job_id=args.triage_job_id,
@@ -400,6 +410,8 @@ def main() -> int:
     except GmailSecretaryProbeError as exc:
         detail = f"{exc}; {revived}" if revived else str(exc)
         print(f"GMAIL_SECRETARY_HEALTH_FAILED: {detail}", file=sys.stderr)
+        if legacy_id is not None:
+            return 1  # Operations keeps health checks scheduled even during an outage.
         code = failure_exit_code(
             openclaw=args.openclaw,
             job_id=args.watchdog_job_id,
@@ -408,6 +420,9 @@ def main() -> int:
         if code == 0:
             print("GMAIL_SECRETARY_HEALTH_STILL_FAILING yielded one non-error exit to stay scheduled")
         return code
+    if legacy_id is not None:
+        print(f"GMAIL_SECRETARY_HEALTH_OK {request_id}")
+        return 0
     print(
         f"GMAIL_SECRETARY_HEALTH_OK pending_mail_sampled={count} "
         f"audit={audit} deep_review_pending={int(evidence_pending)} journal_pending={int(journal_pending)} cadence={cadence}"

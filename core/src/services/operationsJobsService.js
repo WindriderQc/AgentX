@@ -109,6 +109,7 @@ function createOperationsService(options = {}) {
   const mirror = options.mirror || mirrorSnapshot;
   let cached = null;
   let cacheAt = 0;
+  let generation = 0;
   let timer = null;
   if (target && (!/^[A-Za-z0-9_.@:-]+$/.test(target) || target.startsWith('-'))) throw new OperationsError('INVALID_CONFIGURATION', 'Invalid operations host.');
   for (const path of [root, control]) if (!/^\/[A-Za-z0-9._/-]+$/.test(path) || path.includes('/../')) throw new OperationsError('INVALID_CONFIGURATION', 'Invalid operations entrance.');
@@ -125,21 +126,43 @@ function createOperationsService(options = {}) {
     if (body.status !== 'success' || !body.data) throw new OperationsError('NATIVE_OUTCOME_UNKNOWN', 'The native response is incomplete.');
     return body.data;
   }
+  function invalidate() {
+    generation++;
+    cached = null;
+  }
+  async function change(action, args) {
+    // Even a lost reply can mean that the native schedule was changed.
+    invalidate();
+    try { return await call(action, args); }
+    finally { invalidate(); }
+  }
   const service = {
+    // A local read for other surfaces. Only the existing observer and explicit
+    // operations reads contact the supervisor.
+    peek() {
+      if (!target) return {available: false, code: 'NOT_CONFIGURED'};
+      if (!cached || Date.now() - cacheAt >= 180_000) return {available: false};
+      return cached;
+    },
     async status({offset = 0, refresh = false} = {}) {
       if (!target) return {available: false, code: 'NOT_CONFIGURED', jobs: [], history: [], historyTotal: 0, inventory: {rows: []}};
       if (!Number.isSafeInteger(offset) || offset < 0 || offset > 100000) throw new OperationsError('INVALID_OFFSET', 'Invalid history page.', 400);
       if (!offset && !refresh && cached && Date.now() - cacheAt < 4000) return cached;
-      const snapshot = projectSnapshot(await call('status', ['--offset', String(offset)]));
+      const read = offset ? null : ++generation;
+      let snapshot;
+      try { snapshot = projectSnapshot(await call('status', ['--offset', String(offset)])); }
+      catch (error) {
+        if (read === generation) invalidate();
+        throw error;
+      }
       try { await mirror(snapshot); } catch { snapshot.timelineProjectionUnavailable = true; }
-      if (!offset) { cached = snapshot; cacheAt = Date.now(); }
+      if (read === generation) { cached = snapshot; cacheAt = Date.now(); }
       return snapshot;
     },
     async run(id, body) {
       if (!body || typeof body !== 'object' || Array.isArray(body)) throw new OperationsError('INVALID_CHANGE', 'Execution fields are required.', 400);
       if (Object.keys(body || {}).some(key => !['requestId', 'revision'].includes(key))) throw new OperationsError('INVALID_CHANGE', 'Unexpected execution fields.', 400);
-      const result = projectRun(await call('run', ['--job', identifier(id), '--request', requestIdentity(body.requestId), '--revision', String(revision(body.revision))]));
-      cached = null;
+      const result = projectRun(await change('run', ['--job', identifier(id), '--request', requestIdentity(body.requestId), '--revision', String(revision(body.revision))]));
       if (!result) throw new OperationsError('NATIVE_OUTCOME_UNKNOWN', 'The execution receipt is incomplete.');
       return result;
     },
@@ -156,18 +179,17 @@ function createOperationsService(options = {}) {
       }
       if (!Object.keys(changes).length) throw new OperationsError('INVALID_CHANGE', 'Choose a setting to change.', 400);
       const encoded = Buffer.from(JSON.stringify(changes)).toString('base64');
-      const result = await call('patch', ['--job', identifier(id), '--revision', String(revision(body.revision)), '--changes', encoded]);
-      cached = null;
+      const result = await change('patch', ['--job', identifier(id), '--revision', String(revision(body.revision)), '--changes', encoded]);
       return {jobId: identifier(result.jobId), revision: revision(result.revision)};
     },
     async reconcile(requestId) {
-      const result = projectRun(await call('reconcile', ['--request', requestIdentity(requestId)]));
-      cached = null;
-      return result;
+      return projectRun(await change('reconcile', ['--request', requestIdentity(requestId)]));
     },
     startObserver() {
       if (!target || timer) return;
-      timer = setInterval(() => service.status({refresh: true}).catch(() => {}), 60_000);
+      const observe = () => service.status({refresh: true}).catch(() => {});
+      observe();
+      timer = setInterval(observe, 60_000);
       timer.unref();
     },
     stopObserver() {if (timer) clearInterval(timer); timer = null;}

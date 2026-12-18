@@ -2,6 +2,74 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const household = require('../briefing');
+const { projectSnapshot } = require('../../../src/services/operationsJobsService');
+
+const now = new Date('2030-01-01T12:00:00Z');
+const id = 'gmail-secretary-health-watchdog';
+const receipt = {
+  requestId: '00000000-0000-4000-8000-000000000001', jobId: id, state: 'completed',
+  finishedAt: '2030-01-01T11:55:00Z', metrics: { verified: true }
+};
+function operations(job = {}, snapshot = {}) {
+  return projectSnapshot({
+    contract: 'agentx.operations/v1', revision: 1, observedAt: now.toISOString(),
+    supervisor: { lastTickAt: now.toISOString() },
+    jobs: [{ id, kind: 'secretary-health', enabled: true, schedule: { type: 'interval', minutes: 15 },
+      state: 'completed', lastRun: receipt, lastSuccessAt: receipt.finishedAt, ...job }],
+    ...snapshot
+  });
+}
+function watchdogDesk(snapshot, legacyEnabled = false, cron = {}) {
+  const ok = { lastRunStatus: 'ok', lastRunAtMs: now.getTime(), schedule: { everyMs: 900000 } };
+  const data = [{ ...ok, id: 'triage', name: 'gmail-oldest-backlog-triage', enabled: true }];
+  if (legacyEnabled !== null) data.push({ ...ok, id: 'old', name: id, enabled: legacyEnabled });
+  return household.dadDesk({}, [], { data, ...cron }, now, {}, {}, {}, {}, null, snapshot);
+}
+
+test('the desk follows the enabled Gmail watchdog through adoption and rollback', () => {
+  const legacy = watchdogDesk(undefined, true).mail;
+  assert.equal(legacy.status, 'ready');
+  for (const snapshot of [{ available: false, code: 'NOT_CONFIGURED' }, operations({}, { jobs: [] }),
+    operations({ kind: 'other' }), operations({ id: 'other' }), operations({ enabled: false })]) {
+    assert.deepEqual(watchdogDesk(snapshot, true).mail.watchdog, legacy.watchdog);
+  }
+  for (const old of [false, null]) {
+    const desk = watchdogDesk(operations(), old);
+    assert.equal(desk.mail.status, 'ready');
+    assert.equal(desk.mail.watchdog.scheduler, 'agentx-operations');
+    assert.equal(desk.mail.watchdog.lastRunAt, new Date(receipt.finishedAt).toISOString());
+    assert.equal(desk.mail.watchdog.cadenceMinutes, 15);
+    assert.equal(desk.mail.watchdog.healthy, true);
+  }
+  const duplicate = watchdogDesk(operations(), true);
+  assert.equal(duplicate.status, 'attention');
+  assert.equal(duplicate.mail.status, 'attention');
+  assert.equal(duplicate.mail.watchdog.lastStatus, 'duplicate');
+  assert.equal(duplicate.mail.watchdog.healthy, false);
+  assert.match(duplicate.mail.summary, /AgentX et OpenClaw/);
+});
+
+test('a past success never masks a disabled or unhealthy supervisor, failed or unverified receipt', () => {
+  for (const job of [{ enabled: false }, { state: 'attention' }, { lastRun: null }, { schedule: {} },
+    ...[{ state: 'failed' }, { state: 'running' }, { requestId: 'invalid' }, { jobId: 'other' },
+      { metrics: {} }, { metrics: { verified: false } }, { metrics: { verified: 1 } },
+      { finishedAt: null }, { finishedAt: '2030-01-01T12:05:00Z' }, { finishedAt: '2030-01-01T11:29:00Z' }]
+      .map(fields => ({ lastRun: { ...receipt, ...fields } }))]) {
+    const desk = watchdogDesk(operations(job));
+    assert.equal(desk.mail.status, 'attention', JSON.stringify(job));
+    assert.equal(desk.mail.watchdog.healthy, false);
+  }
+  const stale = '2030-01-01T11:56:00Z';
+  for (const snapshot of [operations({}, { supervisor: { lastTickAt: stale } }),
+    operations({}, { observedAt: stale }), { available: false }]) {
+    const desk = watchdogDesk(snapshot);
+    assert.equal(desk.mail.status, 'attention');
+    assert.notEqual(desk.mail.watchdog?.healthy, true);
+  }
+  assert.equal(watchdogDesk({ available: false }, true).mail.status, 'attention');
+  assert.equal(watchdogDesk(operations(), false, { unavailable: true }).mail.status, 'unavailable');
+});
+
 test("Dad's Desk calls a stopped Gmail triage by its name and counts the mail it left unlabelled", () => {
   const now = new Date('2026-09-19T20:00:00Z');
   const lastRun = Date.parse('2026-09-16T17:07:00Z');
