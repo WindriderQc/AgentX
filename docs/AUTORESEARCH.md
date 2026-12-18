@@ -162,7 +162,9 @@ Reject clipping, overlap with the avatar, loss of focus or changes to the
 highlight and controls. Only the winner runs at 2560×1080. The report
 keeps geometry and a review decision without conversation text.
 The installed style targets short cards at least 80 rem wide on large
-screens. Long lists and dense tables keep the usual scale.
+screens. Shorter screens use less vertical cell padding to keep wrapped
+comparisons in view. The baseline restores both the original padding and
+the original font size. Long lists and dense tables keep the usual scale.
 
 For live acceptance, use an admitted [operator diagnostic](HEAVY_WORK_QUEUE.md).
 Check the actual voice turn, successful recognition, native engine receipt,

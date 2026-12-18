@@ -19,8 +19,9 @@ function example(family, { plain = false } = {}) {
   if (plain) {
     prompts.liste = '<show kind="list" title="À emporter">' + names.join('\n') + '</show>';
     prompts.comparaison = '<show kind="table" title="Choisir un site">' + [
-      'Critère | Belvédère | Clairière', 'Marche | 10 min | 25 min', 'Horizon | Ouest | Sud',
-      'Pollution lumineuse | Faible | Très faible', 'Accès | Sentier | Piste'
+      'Critère | Belvédère | Clairière', 'Marche | 10 min depuis le stationnement | 25 min au bord de la rivière',
+      'Horizon | Dégagé vers les collines à l’ouest | Vue au sud entre les sapins',
+      'Pollution lumineuse | Faible sauf en début de soirée | Très faible', 'Accès | Sentier | Piste balisée en forêt'
     ].join('\n') + '</show>';
   }
   const replies = {};

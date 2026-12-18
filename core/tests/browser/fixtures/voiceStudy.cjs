@@ -72,7 +72,11 @@ async function measure(cards, { baseline, sizes }) {
   }
 
   const before = sample();
-  const set = size => cards.forEach(card => card.style.setProperty('--voice-reading-size', size));
+  const set = size => cards.forEach(card => {
+    card.style.setProperty('--voice-reading-size', size);
+    if (size === baseline) card.style.setProperty('--voice-cell-gap', 'initial');
+    else card.style.removeProperty('--voice-cell-gap');
+  });
   try {
     set(baseline);
     const reference = sample();

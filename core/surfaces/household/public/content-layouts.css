@@ -118,5 +118,13 @@
     body[data-avatar-view=montre] .display-block[data-openui=comparison] .nestor-comparison table:not(:has(th:nth-child(5), tr:nth-child(7))) {
       font-size: var(--voice-reading-size, clamp(1rem, 1.1cqw, 1.35rem));
     }
+    body[data-avatar-view=montre] .display-block[data-openui=comparison] .nestor-comparison table:not(:has(th:nth-child(5), tr:nth-child(7))) :is(td, th) {
+      padding-block: var(--voice-cell-gap, 1.1em);
+    }
+  }
+}
+@media (min-width: 1800px) and (min-height: 1000px) and (max-height: 1199px) {
+  body[data-avatar-view=montre] .display-block[data-openui=comparison] {
+    --voice-cell-gap: .5em;
   }
 }
