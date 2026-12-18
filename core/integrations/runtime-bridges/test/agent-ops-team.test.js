@@ -161,7 +161,9 @@ test('only a configured, dedicated Hermes staff profile with explicit read acces
   };
   assert.match(consultation(), /secretary <strong>Hermes<\/strong>\s*<small>Read-only/);
   assert.match(consultation({ member: 'comptable', profile: 'comptable' }), /comptable <strong>Hermes<\/strong>\s*<small>Read-only/);
-  for (const row of [{ configured: false }, { runtime: 'openclaw' }, { profile: 'other' }, { access: undefined },
+  assert.match(consultation({ member: 'leadx', profile: 'leadx' }), /leadx <strong>Hermes<\/strong>\s*<small>Read-only/);
+  for (const row of [{ member: 'leadx', profile: 'leadx', access: undefined },
+    { member: 'leadx', profile: 'leadx', runtime: 'openclaw' }, { configured: false }, { runtime: 'openclaw' }, { profile: 'other' }, { access: undefined },
     { access: 'write' }, { member: 'main', profile: 'main' }]) {
     assert.doesNotMatch(consultation(row), /Read-only/);
   }
