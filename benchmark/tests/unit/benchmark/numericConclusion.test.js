@@ -7,6 +7,47 @@ function read(response, expected = '17', config = {}) {
 }
 
 describe('numericConclusion', () => {
+    test('matches a selection count to its restated sample and population', () => {
+        const answer = 'C(7, 2) = 21\nThere are **21** ways to choose a team of 2 students from a class of 7.';
+        expect(read(answer, 21).correct).toBe(true);
+        expect(read(answer, 7)).toEqual({ correct: false, value: 21, expected: 7 });
+        expect(read('C(7,2) = 21\nThere are 21 different ways to choose the team.', 21).correct).toBe(true);
+    });
+
+    test.each([
+        'There are 20 ways to choose 2 from 7.',
+        'There are 21 different ways to choose 3 from 7.',
+        'There are 21 ways to choose 2 from 8.',
+        'There are 21 ways to choose a minimum of 2 students from a class of 7.',
+        'There are 21 ways to choose 2 from 7 or 8.',
+        'There are 21 ways to choose 2 from 7, maybe 22.',
+        'There are 21 ways to choose 2 from 7. Actually, 19.'
+    ])('abstains on an inconsistent selection summary %s', summary => {
+        expect(read('C(7, 2) = 21\n' + summary, 21).value).toBeNull();
+    });
+
+    const probability = '### 2. Final result:\n$$P(Y = 4) = \\frac{6}{16} = \\frac{3}{8}$$\n'
+        + '**Decimal form:** $0.375$\n**Percentage:** $37.50\\%$';
+    test('requires exact agreement between every form in a final probability block', () => {
+        expect(read(probability, 0.375).correct).toBe(true);
+        expect(read(probability, 4)).toEqual({ value: 0.375, expected: 4, correct: false });
+        expect(read('Answer: P(Z=0) = 0/2\nDecimal: 0.0\nPercentage: 0%', 0).correct).toBe(true);
+    });
+
+    test.each([
+        ...['Ignore this ', 'No ', 'An alternative ', 'Ignore. '].map(prefix => prefix + probability.slice(7)),
+        probability.replace('6}', '5}'), probability.replace('8}', '0}'),
+        probability.replace('0.375', '0.37500000000000001'),
+        probability.replace('37.50', '37.49999999999999999'),
+        probability.replace('37.50\\%', '37.50'),
+        probability.replace('3}{8}', '3}{8} = P(Y=5) = 3/8'),
+        probability.replace('0.375', '0.375 or 0.37'),
+        'Answer: 0.2.\n' + probability, probability + '\nAnother result: 0.2.',
+        'Answer: P(X=1) = 5/2\nDecimal: 2.5\nPercentage: 250%'
+    ])('rejects ambiguous, impossible or conflicting probability forms %s', answer => {
+        expect(read(answer, 0.375, { numeric_tolerance: 1 }).value).toBeNull();
+    });
+
     test.each([
         ['17', 17],
         ['seventeen', 17],
