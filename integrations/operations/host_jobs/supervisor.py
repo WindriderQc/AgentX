@@ -50,7 +50,8 @@ class Supervisor:
                     current.update(state="unknown" if error.code == "SUPERVISOR_OUTCOME_UNKNOWN" else "failed", code=error.code)
                     if current["state"] == "failed":
                         current["finishedAt"] = now()
-                        if current["job"]["kind"] == "secretary-health":
+                        if current["job"]["kind"] == "secretary-health" or (
+                                current["job"]["kind"] == "scheduled-report" and current["trigger"] == "scheduled"):
                             state = self.store.state()
                             own = state["jobs"][current["jobId"]]
                             own["consecutiveFailures"] = own.get("consecutiveFailures", 0) + 1
@@ -78,6 +79,14 @@ class Supervisor:
             active = self.store.record(own["activeRequest"]) if own.get("activeRequest") else None
             if active and active["state"] not in TERMINAL:
                 raise JobError("JOB_ACTIVE", "This job already has an accepted or unresolved execution.")
+            # Two overlapping ticks can both read an old window, even if the
+            # first process finishes before the second one calls start().
+            if job["kind"] == "scheduled-report" and trigger == "scheduled":
+                due, _ = schedule.window(job["schedule"])
+                if (not due_at or schedule.instant(due_at) != due or not own.get("lastDueAt")
+                        or schedule.instant(own["lastDueAt"]) >= due):
+                    raise JobError("OCCURRENCE_NOT_DUE", "No new report occurrence is due.")
+                own["lastScheduledRequest"] = request_id
             resolved_gate = gate or schedule.source_marker(job, own.get("source"))
             if not resolved_gate.get("ready"):
                 raise JobError(resolved_gate.get("code", "SOURCE_UNAVAILABLE"), resolved_gate.get("label", "The source is unavailable."))
@@ -145,9 +154,10 @@ class Supervisor:
                 state = self.store.state()
                 own = state["jobs"].setdefault(record["jobId"], {})
                 own["lastRequest"] = record["requestId"]
-                if native_state == "completed":
+                preview = current["job"]["kind"] == "scheduled-report" and current["trigger"] == "manual"
+                if native_state == "completed" and not preview:
                     own.update(lastSuccessAt=native["finishedAt"], lastMarker=record["source"].get("marker"), consecutiveFailures=0)
-                elif native_state == "failed":
+                elif native_state == "failed" and not preview:
                     own["consecutiveFailures"] = own.get("consecutiveFailures", 0) + 1
                 save(self.store.state_path, state)
             self.store.write_record(current)
@@ -177,6 +187,9 @@ class Supervisor:
             if revision != config.get("revision", 1):
                 raise JobError("REVISION_CONFLICT", "The configuration changed. Refresh before editing.")
             job = self.store.job(config, identifier)
+            if job["kind"] == "scheduled-report" and "schedule" in changes:
+                raise JobError("INVALID_SCHEDULE", "Report delivery follows its installed schedule.", 400)
+            resume_report = job["kind"] == "scheduled-report" and not job.get("enabled") and changes.get("enabled") is True
             if "enabled" in changes:
                 if not isinstance(changes["enabled"], bool):
                     raise JobError("INVALID_CHANGE", "Enabled must be a boolean.", 400)
@@ -190,8 +203,15 @@ class Supervisor:
                     raise JobError("INVALID_SCHEDULE", "The cadence contains unsupported fields.", 400)
                 job["schedule"] = schedule.validate(incoming)
             config["revision"] = config.get("revision", 1) + 1
+            if resume_report:
+                # Advance before enabling. Never send an occurrence missed
+                # while paused or a delivery already owned by the old cron.
+                state = self.store.state()
+                due, _ = schedule.window(job["schedule"])
+                state["jobs"].setdefault(identifier, {})["lastDueAt"] = due.isoformat()
+                save(self.store.state_path, state)
             save(self.store.config_path, config)
-            if changes.get("enabled") is True:
+            if changes.get("enabled") is True and job["kind"] != "scheduled-report":
                 state = self.store.state()
                 state["jobs"].setdefault(identifier, {})["consecutiveFailures"] = 0
                 save(self.store.state_path, state)
@@ -213,7 +233,7 @@ class Supervisor:
                 continue
             if not job.get("enabled") or health.held(job, own):
                 continue
-            if job["kind"] == "secretary-health" and own.get("consecutiveFailures", 0) >= 2:
+            if job.get("failureAlert") and own.get("consecutiveFailures", 0) >= 2:
                 health.notify_if_due(self.store, job, at)
             due, following = schedule.window(job["schedule"], at)
             if not own.get("lastDueAt"):
@@ -280,6 +300,7 @@ class Supervisor:
         for job in config["jobs"]:
             own = state["jobs"].get(job["id"], {})
             record = self.store.record(own["lastRequest"]) if own.get("lastRequest") else None
+            scheduled = self.store.record(own["lastScheduledRequest"]) if own.get("lastScheduledRequest") else None
             patch_hosts.add_receipt(patches, config["hosts"][job["hostId"]], job, record)
             _, following = schedule.window(job["schedule"])
             source = own.get("source", {})
@@ -292,6 +313,7 @@ class Supervisor:
                          "nextRunAt": record.get("nextAttemptAt") if record and status == "waiting-host" else (following.isoformat() if job.get("enabled") and status not in {"unknown", "attention"} else None),
                          "source": {key: source.get(key) for key in ("ready", "label", "code", "sourceAt", "cached") if key in source},
                          "gateType": (job.get("gate") or {}).get("type"), "lastRun": public_run(record) if record else None,
+                         "lastScheduledRun": public_run(scheduled) if scheduled else None,
                          "lastSuccessAt": own.get("lastSuccessAt"), "failureCount": own.get("consecutiveFailures", 0), "legacyTask": job.get("legacyTask")})
         history, total = self.store.history(limit, offset)
         inventory = state.get("inventory") or {}

@@ -8,7 +8,7 @@ from .store import save
 
 
 def held(job, own):
-    return job["kind"] != "secretary-health" and own.get("consecutiveFailures", 0) >= 3
+    return job["kind"] not in {"secretary-health", "scheduled-report"} and own.get("consecutiveFailures", 0) >= 3
 
 
 def notify_if_due(store, job, at):
@@ -16,13 +16,14 @@ def notify_if_due(store, job, at):
     with store.locked():
         current = store.job(store.config(), job["id"])
         alert = current.get("failureAlert")
-        if current["kind"] != "secretary-health" or not current.get("enabled") or not alert:
+        report = current["kind"] == "scheduled-report"
+        if not (report or current["kind"] == "secretary-health") or not current.get("enabled") or not alert:
             return
         state = store.state()
         own = state["jobs"].get(job["id"], {})
         if own.get("consecutiveFailures", 0) < 2:
             return
-        last = store.record(own["lastRequest"])
+        last = store.record(own["lastScheduledRequest" if report else "lastRequest"])
         if last["trigger"] != "scheduled" or last["state"] != "failed":
             return
         previous = own.get("failureNotice")
@@ -34,7 +35,10 @@ def notify_if_due(store, job, at):
         save(store.state_path, state)
     try:
         script = Path(__file__).with_name("secretary-alert.js")
-        result = subprocess.run([alert["node"], str(script), alert["config"]], stdin=subprocess.DEVNULL,
+        args = [alert["node"], str(script), alert["config"]]
+        if report:
+            args.append(current["id"])
+        result = subprocess.run(args, stdin=subprocess.DEVNULL,
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
     except (KeyError, OSError, subprocess.TimeoutExpired):
         return

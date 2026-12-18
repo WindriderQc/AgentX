@@ -44,6 +44,9 @@ class Worker:
                 prior = self.store.record(active["requestId"])
                 if not prior or prior["state"] not in TERMINAL:
                     raise JobError("NATIVE_OUTCOME_UNKNOWN", "A prior native execution is unresolved.")
+            if job["kind"] == "scheduled-report":
+                from .reports import run_report
+                return public_record(run_report(self.store, job, request_id, active_path))
             command, cwd, environment, receipt = handlers.prepare(job, request_id, source_at)
             # No action has started before configuration is validated.
             record = {"requestId": request_id, "jobId": identifier, "state": "running", "phase": "dispatching",

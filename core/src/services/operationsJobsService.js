@@ -33,6 +33,9 @@ function projectRun(row) {
   if (!row || !REQUEST_ID.test(row.requestId || '') || !JOB_ID.test(row.jobId || '')) return null;
   const metrics = {};
   for (const key of METRICS) if (typeof row.metrics?.[key] === 'boolean' || (Number.isFinite(row.metrics?.[key]) && row.metrics[key] >= 0)) metrics[key] = row.metrics[key];
+  for (const key of ['manualPreview', 'delivered', 'suppressed']) {
+    if (typeof row.metrics?.[key] === 'boolean') metrics[key] = row.metrics[key];
+  }
   const startedAt = date(row.startedAt);
   const finishedAt = date(row.finishedAt);
   return { requestId: row.requestId, jobId: row.jobId, state: RUN_STATES.has(row.state) ? row.state : 'unknown',
@@ -46,12 +49,18 @@ function projectJob(row) {
   if (!JOB_ID.test(row.id || '')) throw new OperationsError('INVALID_NATIVE_SNAPSHOT', 'The job inventory is incomplete.');
   const cadence = row.schedule || {};
   const source = row.source || {};
+  const lastRun = projectRun(row.lastRun);
+  const scheduled = lastRun?.trigger === 'scheduled' ? lastRun : projectRun(row.lastScheduledRun);
+  const report = row.kind === 'scheduled-report';
+  const lastScheduledRun = scheduled?.jobId === row.id && scheduled.trigger === 'scheduled'
+    && !scheduled.metrics.manualPreview ? scheduled : null;
   return { id: row.id, name: text(row.name, 120), description: text(row.description, 500), kind: text(row.kind, 40),
     enabled: row.enabled === true, state: text(row.state, 40), hostLabel: text(row.hostLabel, 100), supervisorLabel: text(row.supervisorLabel, 100),
-    schedule: { type: ['daily', 'weekly'].includes(cadence.type) ? cadence.type : 'interval', minutes: Number(cadence.minutes) || null,
+    schedule: { type: ['daily', 'weekly', 'weekdays'].includes(cadence.type) ? cadence.type : 'interval', minutes: Number(cadence.minutes) || null,
       weekday: Number.isInteger(cadence.weekday) && cadence.weekday >= 0 && cadence.weekday <= 6 ? cadence.weekday : null,
       at: /^\d{2}:\d{2}$/.test(cadence.at || '') ? cadence.at : null, timezone: text(cadence.timezone, 80) || 'UTC' },
-    nextRunAt: date(row.nextRunAt), lastSuccessAt: date(row.lastSuccessAt), lastRun: projectRun(row.lastRun),
+    nextRunAt: date(row.nextRunAt), lastSuccessAt: date(row.lastSuccessAt), lastRun,
+    ...(report ? {lastScheduledRun} : {}),
     failureCount: Number(row.failureCount) || 0, gateType: ['core-backup', 'file', 'snapshot'].includes(row.gateType) ? row.gateType : null,
     source: { ready: source.ready === true, label: text(source.label, 120), code: text(source.code, 80), sourceAt: date(source.sourceAt), cached: source.cached === true },
     legacyTask: text(row.legacyTask, 180) };
@@ -88,16 +97,20 @@ async function defaultRunner(target, command) {
 }
 async function mirrorSnapshot(snapshot) {
   const cluster = require('./clusterScheduleService');
-  const entries = snapshot.jobs.map(job => ({ source: 'agentx-system', sourceId: `operations-${job.id}`, name: job.name,
+  const entries = snapshot.jobs.map(job => {
+    const run = job.kind === 'scheduled-report' ? job.lastScheduledRun : job.lastRun;
+    const days = job.schedule.type === 'weekdays' ? '1-5' : job.schedule.type === 'weekly' ? (job.schedule.weekday + 1) % 7 : '*';
+    return { source: 'agentx-system', sourceId: `operations-${job.id}`, name: job.name,
     taskType: ['offhost-backup', 'archive-mirror', 'session-archive'].includes(job.kind) ? 'backup' : 'sync', host: null, model: null, agent: null,
-    schedule: ['daily', 'weekly'].includes(job.schedule.type)
-      ? {type: 'cron', cron: `${Number(job.schedule.at.slice(3))} ${Number(job.schedule.at.slice(0, 2))} * * ${job.schedule.type === 'weekly' ? (job.schedule.weekday + 1) % 7 : '*'}`, timezone: job.schedule.timezone}
+    schedule: ['daily', 'weekly', 'weekdays'].includes(job.schedule.type)
+      ? {type: 'cron', cron: `${Number(job.schedule.at.slice(3))} ${Number(job.schedule.at.slice(0, 2))} * * ${days}`, timezone: job.schedule.timezone}
       : {type: 'interval', intervalMs: job.schedule.minutes * 60_000, timezone: job.schedule.timezone},
-    enabled: job.enabled, lastRun: job.lastRun?.startedAt || null,
-    estimatedDurationMs: job.lastRun?.durationMs || null, vramMb: 0,
+    enabled: job.enabled, lastRun: run?.startedAt || null,
+    estimatedDurationMs: run?.durationMs || null, vramMb: 0,
     metadata: {scheduler: 'agentx-operations', sourceAuthority: 'native-operations-supervisor', controlUrl: '/operations-jobs',
-      executionHost: job.hostLabel, state: job.state, gateType: job.gateType, requiresGpu: false,
-      nextRunAtMs: job.nextRunAt ? Date.parse(job.nextRunAt) : null} }));
+      executionHost: job.hostLabel, state: job.kind === 'scheduled-report' ? run?.state || 'never' : job.state, gateType: job.gateType, requiresGpu: false,
+      nextRunAtMs: job.nextRunAt ? Date.parse(job.nextRunAt) : null} };
+  });
   await cluster.syncEntries(entries);
 }
 function createOperationsService(options = {}) {

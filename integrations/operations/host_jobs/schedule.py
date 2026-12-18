@@ -16,8 +16,8 @@ def instant(value):
 
 
 def validate(schedule):
-    if not isinstance(schedule, dict) or schedule.get("type") not in {"interval", "daily", "weekly"}:
-        raise JobError("INVALID_SCHEDULE", "Choose an interval, daily or weekly schedule.", 400)
+    if not isinstance(schedule, dict) or schedule.get("type") not in {"interval", "daily", "weekdays", "weekly"}:
+        raise JobError("INVALID_SCHEDULE", "Choose an interval, daily, weekdays or weekly schedule.", 400)
     try:
         ZoneInfo(schedule.get("timezone", "UTC"))
     except (KeyError, ValueError):
@@ -68,6 +68,11 @@ def window(schedule, at=None):
         previous, following = due - timedelta(days=1), due
     else:
         previous, following = due, due + timedelta(days=1)
+    if schedule["type"] == "weekdays":
+        while previous.weekday() > 4:
+            previous -= timedelta(days=1)
+        while following.weekday() > 4:
+            following += timedelta(days=1)
     return previous.astimezone(timezone.utc), following.astimezone(timezone.utc)
 
 
