@@ -344,7 +344,7 @@
         this.captureFollowup = this.wake.active();
         if (this.current(epoch)) this.show('hearing');
       }, { progressive: typeof this.io.transcribeEarly === 'function', standby: !!this.selection?.wakeWord && !this.captureFollowup,
-        pauseFor: id => this.early?.id === id ? this.early.pauseMs : undefined,
+        pauseOnlyInStandby: !!this.io.naturalFamilySpeech, pauseFor: id => this.early?.id === id ? this.early.pauseMs : undefined,
         onEarly: (blob, info) => this.recognizeEarly(blob, epoch, info), onEarlyCancel: id => this.dropEarly(id) });
     }
     cancelWakeAck() {
@@ -1132,12 +1132,12 @@
           try { await play(await wav(last.samples, context.sampleRate).arrayBuffer(), abort.signal, true); await settle(abort.signal); }
           finally { playSignal.removeEventListener('abort', cancel); if (replayAbort === abort) replayAbort = null; }
         },
-        listen(onUtterance, onSpeech, { interruptible = false, replyStarted = null, progressive = false, standby = false, pauseFor, onEarly = null, onEarlyCancel = null, onProbe = null } = {}) {
+        listen(onUtterance, onSpeech, mode = {}) {
+          const { interruptible, replyStarted, onEarly, onEarlyCancel, onProbe } = mode;
           if (closed) return;
           history.breakCapture();
           echo.reset();
-          endpoint.listen(capture, { interruptible, progressive, standby, onEarly, pauseFor,
-            probeMs: interruptible && onProbe ? INTERRUPTION_PROBE_MS : 0 });
+          endpoint.listen(capture, { ...mode, probeMs: interruptible && onProbe ? INTERRUPTION_PROBE_MS : 0 });
           const expected = ++captureEpoch;
           let speechOnsetAt;
           node.port.onmessage = ({ data }) => {
