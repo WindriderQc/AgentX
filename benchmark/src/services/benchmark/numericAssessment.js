@@ -2,10 +2,12 @@
 
 const { ENHANCED_SCORING_CONFIGS } = require('../scoring/scoringConfigs');
 const { numericConclusion } = require('../scoring/numericConclusion');
+const { visibleWorking } = require('./blindReasoning');
+const { intermediateChecks } = require('../scoring/intermediateChecks');
 
 // Version only the numeric proof overlay. Existing generations, numeric
 // conclusions and unrelated grader qualifications remain comparable.
-const NUMERIC_POLICY = 'numeric-answer-80-20/v2';
+const NUMERIC_POLICY = 'numeric-answer-80-20/v3';
 const PURPOSE = 'numeric-reasoning-v2';
 
 function blindEvidence(grade) {
@@ -35,6 +37,10 @@ function reasoningEvidence(grade) {
         || grade.judge_error || grade.judge_reliable === false || grade.truncation?.judge_truncated
         || grade.truncation?.input_to_judge_truncated || grade.response_truncated_for_judge
         || grade.failed_dimensions?.length || !dimensions.every(d => measured(detail?.[d.name]))) return null;
+    return measuredProof(detail);
+}
+
+function measuredProof(detail) {
     const sum = dimensions.reduce((n, d) => n + detail[d.name] * d.weight, 0);
     const weight = dimensions.reduce((n, d) => n + d.weight, 0);
     return { method: detail.method, rigor: detail.rigor, clarity: detail.clarity, mean: sum / weight };
@@ -56,7 +62,11 @@ function numericAssessment(row, { supplement, replayed = false } = {}) {
     const result = numericConclusion(row);
     const correct = typeof result?.correct === 'boolean' ? result.correct : null;
     const answerScore = correct === null ? null : (correct ? 10 : 0);
-    const proof = requiresReasoning ? blindEvidence(row) || blindEvidence(supplement) : null;
+    const reading = requiresReasoning ? blindEvidence(row) || blindEvidence(supplement) : null;
+    // Keep the independent judge receipt immutable. A single demonstrably
+    // false equation refutes rigor. Passing a partial check earns no credit.
+    const checks = reading && !human ? intermediateChecks(visibleWorking(row.response)) : null;
+    const proof = checks?.failed ? measuredProof({ ...reading, rigor: 0 }) : reading;
     const rule = human ? 'human' : requiresReasoning ? 'blended' : 'answer-only';
     let rankingScore = answerScore;
     if (requiresReasoning) {
@@ -67,6 +77,8 @@ function numericAssessment(row, { supplement, replayed = false } = {}) {
         policy: NUMERIC_POLICY, rule, requiresReasoning, correct, answerScore,
         reasoningScore: proof ? tenth(proof.mean) : null, method: proof?.method ?? null,
         rigor: proof?.rigor ?? null, clarity: proof?.clarity ?? null,
+        ...(checks && { calculationChecks: { ...checks, judgeRigor: reading.rigor,
+            judgeReasoningScore: tenth(reading.mean) } }),
         recordedScore: row.quality_score, rankingScore, replayed: replayed || !!supplement
     };
 }
