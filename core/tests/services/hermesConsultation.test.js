@@ -176,3 +176,55 @@ test('owner discovery lists read-only consultations explicitly and keeps their k
     else process.env.AGENTX_TEAM_HERMES_JSON = saved;
   }
 });
+
+test.each([
+  [undefined, undefined],
+  [{ provider: '', model: null }, undefined],
+  [{ provider: 'custom', model: 'agentx-primary', token: profile.token, baseUrl: profile.url, fallback: true },
+    { provider: 'custom', model: 'agentx-primary' }],
+  [{ model: 'vendor/fixture:local', provider: { name: 'private' } }, { model: 'vendor/fixture:local' }],
+  [{ provider: 'custom', model: 'https://private.fixture' }, { provider: 'custom' }],
+  [{ provider: profile.token, model: 'sk-private-credential' }, undefined]
+])('Hermes evidence projects only observed identifiers from a completed receipt (%#)', async (runtime, expected) => {
+  const { service } = fixture({ observe: () => Response.json({ ...receipt, usage: undefined, runtime }) });
+  const input = request(), client = service();
+  await client.operate(input);
+  const result = await client.operate(status(input));
+  expect(result.state).toBe('completed');
+  expect(result.evidence.runtime).toEqual(expected);
+  expect(JSON.stringify(result)).not.toMatch(/private|review\.fixture|baseUrl|fallback/);
+  expect(await service({}).operate(status(input))).toEqual(result);
+});
+
+test('CloudX dispatch requires a live budget grant while the original result remains readable', async () => {
+  const runtime = { provider: 'fixture-cloud', model: 'vendor/reasoning' };
+  const { service, fetchImpl } = fixture({ observe: () => Response.json({ ...receipt, runtime, usage: undefined }) });
+  const client = service(configured({ ...profile, profile: 'cloudx' }, 'cloudx'));
+  const operate = jest.spyOn(require('../../src/services/agentConsultationService'), 'operate').mockImplementation(client.operate);
+  const budget = jest.spyOn(require('../../src/services/mcpSkillBus'), 'callTool');
+  const call = async args => (await handleOwnerMcp({ jsonrpc: '2.0', id: 1, method: 'tools/call',
+    params: { name: 'consult_team', arguments: args } })).result;
+  const input = { ...request(), member: 'cloudx' };
+  try {
+    for (const gate of [{ isError: true }, {}, { structuredContent: { escalation: { cloud_allowed: false } } }]) {
+      budget.mockResolvedValueOnce(gate);
+      expect(await call(input)).toMatchObject({ isError: true, structuredContent: { error: 'CLOUD_DELEGATION_NOT_ADMITTED' } });
+    }
+    budget.mockRejectedValueOnce(new Error('budget unreachable'));
+    expect(await call(input)).toMatchObject({ isError: true, structuredContent: { error: 'OWNER_TOOL_UNAVAILABLE' } });
+    expect(operate).not.toHaveBeenCalled();
+    expect(fetchImpl).not.toHaveBeenCalled();
+    budget.mockResolvedValueOnce({ structuredContent: { escalation: { cloud_allowed: true } } });
+    expect(await call(input)).toMatchObject({ isError: false, structuredContent: { state: 'dispatching', runtime: 'hermes' } });
+    expect(budget).toHaveBeenCalledWith({ name: 'get_escalation_recommendation', arguments: {} });
+    budget.mockClear().mockResolvedValue({ structuredContent: { escalation: { cloud_allowed: false } } });
+    const reply = await call(status(input));
+    expect(reply).toMatchObject({ isError: false, structuredContent: { state: 'completed', member: 'cloudx',
+      requestId: input.requestId, runId: run_id, runtime: 'hermes', evidence: { runtime } } });
+    expect(budget).not.toHaveBeenCalled();
+    expect(fetchImpl.mock.calls.filter(([, options]) => options.method === 'POST')).toHaveLength(1);
+  } finally {
+    budget.mockRestore();
+    operate.mockRestore();
+  }
+});

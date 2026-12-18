@@ -12,14 +12,28 @@ const nativeKey = row => 'agentx:consult:' + row.agentId + ':' + row.sessionId;
 const keyFor = row => createHash('sha256').update(row.sessionId + ':' + row.consultation.requestId).digest('hex');
 const unavailable = () => new Error('The original Hermes consultation cannot be verified.');
 
+// Project identifiers from the verified terminal receipt only. Neither the
+// configured route nor a particular provider proves a fallback occurred.
+function observedRuntime(runtime, token) {
+  const fields = {};
+  for (const [field, pattern] of [
+    ['provider', /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,39}$/],
+    ['model', /^[a-zA-Z0-9][a-zA-Z0-9._:/+-]{0,149}$/]
+  ]) {
+    const value = runtime?.[field];
+    if (typeof value === 'string' && pattern.test(value) && !value.includes('//')
+      && !value.includes(token) && !/(?:^|[/:])(?:sk-|gh[pousr]_|hf_)/i.test(value)) fields[field] = value;
+  }
+  return Object.keys(fields).length ? fields : null;
+}
+
 // One isolated native run per canonical consultation. Status can read the
 // original receipt after a restart, but cannot accept, stop or replace a run.
 function createHermesConsultations({ env, conversations, fetchImpl, recordUsage }) {
   const clients = new Map();
   const query = row => ({ ...scope, sessionId: row.sessionId, agentId: row.agentId,
     'consultation.routeId': row.consultation.routeId, 'consultation.requestId': row.consultation.requestId });
-  function client(row) {
-    const route = selectRoute(env, row.agentId);
+  function client(row, route = selectRoute(env, row.agentId)) {
     if (route.runtime !== 'hermes' || route.routeId !== row.consultation.routeId
       || row.consultation.profile !== route.profile || row.consultation.sessionKey !== nativeKey(row)) throw unavailable();
     if (clients.has(route.routeId)) return clients.get(route.routeId);
@@ -59,7 +73,7 @@ function createHermesConsultations({ env, conversations, fetchImpl, recordUsage 
     return transport;
   }
 
-  async function settle(row) {
+  async function settle(row, token) {
     const state = row.hermesRuntime, receipt = state?.receipt;
     if (!state?.runId || state.runId !== row.consultation.runId || !/^run_[a-zA-Z0-9_-]+$/.test(state.runId)
       || state.sessionKey !== nativeKey(row) || state.sessionKey !== row.consultation.sessionKey
@@ -76,11 +90,12 @@ function createHermesConsultations({ env, conversations, fetchImpl, recordUsage 
       return;
     }
     if (state.state !== 'completed' || typeof receipt.output !== 'string' || !receipt.output.trim()) throw unavailable();
+    const runtime = observedRuntime(receipt.runtime, token);
     await conversations.recordTurn({ sessionId: row.sessionId, ...scope, traceId: row.consultation.requestId,
       inputText: row.consultation.question, replyText: receipt.output, outcome: 'answered',
-      model: receipt.runtime?.model, modelProvider: receipt.runtime?.provider, usage: receipt.usage,
+      model: runtime?.model, modelProvider: runtime?.provider, usage: receipt.usage,
       toolEvidence: { authority: 'hermes/' + row.agentId, profile: row.consultation.profile,
-        sessionKey: state.sessionKey, runId: state.runId, receipts: state.toolReceipts || [] } },
+        sessionKey: state.sessionKey, runId: state.runId, ...(runtime && { runtime }), receipts: state.toolReceipts || [] } },
     { sessionConditions: conditions, sessionPatch: { 'consultation.state': 'completed', 'consultation.reason': null } });
   }
 
@@ -88,9 +103,10 @@ function createHermesConsultations({ env, conversations, fetchImpl, recordUsage 
     try {
       if (!row.hermesRuntime?.runId || row.hermesRuntime.runId !== row.consultation.runId
         || row.hermesRuntime.key !== keyFor(row) || row.hermesRuntime.turnId !== row.consultation.requestId) throw unavailable();
-      const observed = await client(row).reconcile(row);
+      const route = selectRoute(env, row.agentId);
+      const observed = await client(row, route).reconcile(row);
       if (['in_flight', 'unconfirmed'].includes(observed?.state)) return;
-      await settle(row);
+      await settle(row, route.config.token);
     } catch {
       await conversations.updateSession({ ...query(row), 'consultation.state': open },
         { $set: { 'consultation.state': 'uncertain', 'consultation.reason': 'native_result_not_proven' } });
