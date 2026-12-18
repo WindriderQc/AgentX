@@ -42,7 +42,7 @@ applies only after resolving a single value. Conflicting forms stay pending.
 An operator can rescore complete local answers from scorer 2.23.0 without
 running a model. From the Benchmark service, pass one to four original
 source identities as a JSON array on standard input to
-`node scripts/replay-numeric-answers.js --dry-run`. Each object contains
+`node scripts/migrate-numeric-answers.js --dry-run`. Each object contains
 `resultId`, `batchId`, `promptId`, `promptFingerprint`, `responseSha256`,
 `model`, `host`, `cohort` and a boolean `think`. Review the computed entries
 and run the same command with `--apply <digest>` and the same input.
