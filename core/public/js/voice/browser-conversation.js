@@ -8,7 +8,7 @@
   const PlaybackHold = (typeof module !== 'undefined' && module.exports ? require('./playback-hold') : root.NestorPlaybackHold)?.PlaybackHold;
   const VoiceTimeline = (typeof module !== 'undefined' && module.exports ? require('./voice-timeline') : root.AgentXVoiceTimeline)?.VoiceTimeline;
   const { WakeWindow, controlWords, isStopControl, standbyLanguage, isStandbyControl, isSubtitleArtifact, Endpoint, SilenceGate, SpeculativeRecognition, TURN_END_SILENCE_MS, INTERRUPTION_END_SILENCE_MS, MINIMUM_VOICE_MS,
-    EARLY_RECOGNITION_SILENCE_MS, RECOGNITION_WARM_INTERVAL_MS, MAX_CAPTURE_BYTES } =
+    RECOGNITION_WARM_INTERVAL_MS, MAX_CAPTURE_BYTES } =
     typeof module !== 'undefined' && module.exports ? require('./voice-capture') : root.AgentXVoiceCapture;
   // Capture while this script is evaluating; currentScript is null once the user opens the microphone.
   const scriptUrl = root.document?.currentScript?.src;
@@ -344,6 +344,7 @@
         this.captureFollowup = this.wake.active();
         if (this.current(epoch)) this.show('hearing');
       }, { progressive: typeof this.io.transcribeEarly === 'function', standby: !!this.selection?.wakeWord && !this.captureFollowup,
+        pauseFor: id => this.early?.id === id ? this.early.pauseMs : undefined,
         onEarly: (blob, info) => this.recognizeEarly(blob, epoch, info), onEarlyCancel: id => this.dropEarly(id) });
     }
     cancelWakeAck() {
@@ -525,13 +526,15 @@
         .catch(error => { this.fail(error, turn.epoch); throw error; });
       turn.interruption.catch(() => {}); // handled when the captured utterance arrives
     }
-    // Recognition of a pause that may be the end of the turn (see EARLY_RECOGNITION_SILENCE_MS).
     // Only a surface that offers `transcribeEarly` takes part; its failure is never the turn's.
     recognizeEarly(blob, epoch, { id, progressive = false } = {}) {
       this.dropEarly();
       if (typeof this.io.transcribeEarly !== 'function' || !this.current(epoch) || !['listening', 'hearing'].includes(this.state)) return;
       if (progressive) {
-        this.early = this.speculative.offer(blob, this.selection.language, this.abort.signal, { id, progressive });
+        const family = this.io.naturalFamilySpeech && !this.repairs?.pending && !this.repairs?.carry;
+        this.early = this.speculative.offer(blob, this.selection.language, this.abort.signal, { id, progressive,
+          familyLanguage: family && standbyLanguage(this.selection.language, this.session),
+          standby: this.selection.wakeWord && !this.captureFollowup });
         return;
       }
       const abort = new AbortController(), cancel = () => abort.abort();
@@ -1129,15 +1132,12 @@
           try { await play(await wav(last.samples, context.sampleRate).arrayBuffer(), abort.signal, true); await settle(abort.signal); }
           finally { playSignal.removeEventListener('abort', cancel); if (replayAbort === abort) replayAbort = null; }
         },
-        listen(onUtterance, onSpeech, { interruptible = false, replyStarted = null, progressive = false, standby = false, onEarly = null, onEarlyCancel = null, onProbe = null } = {}) {
+        listen(onUtterance, onSpeech, { interruptible = false, replyStarted = null, progressive = false, standby = false, pauseFor, onEarly = null, onEarlyCancel = null, onProbe = null } = {}) {
           if (closed) return;
           history.breakCapture();
-          endpoint.reset(); echo.reset(); endpoint.minimumVoiceMs = capture.minimumVoiceMs;
-          endpoint.endSilenceMs = interruptible ? capture.interruptionSilenceMs : capture.endSilenceMs;
-          const earlyPauseMs = progressive ? 200 : EARLY_RECOGNITION_SILENCE_MS;
-          endpoint.earlySilenceMs = !interruptible && onEarly && earlyPauseMs < capture.endSilenceMs ? earlyPauseMs : 0;
-          endpoint.progressive = !interruptible && progressive; endpoint.standby = standby;
-          endpoint.probeMs = interruptible && onProbe ? INTERRUPTION_PROBE_MS : 0;
+          echo.reset();
+          endpoint.listen(capture, { interruptible, progressive, standby, onEarly, pauseFor,
+            probeMs: interruptible && onProbe ? INTERRUPTION_PROBE_MS : 0 });
           const expected = ++captureEpoch;
           let speechOnsetAt;
           node.port.onmessage = ({ data }) => {
