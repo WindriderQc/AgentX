@@ -231,6 +231,45 @@ thresholds are to be confirmed on human-graded references. A calibration item wi
 `reference_tests` is executed like any coding prompt; without a runner it is
 reported as incomplete, never silently judged.
 
+### Resumable accuracy calibration
+
+For a shared host, an operator can run the complete accuracy calibration
+in slices of one to four references. The server scores the next contiguous
+range of the authored suite. Earlier diagnostics cannot enter the series.
+A missing grade or a failed attention check stays in the final report.
+The ordinary calibration and the series share the same case scorer,
+ordering calculation, thresholds and qualification registry.
+
+Use a separate Core operator dispatch for each slice, with a stable series
+ID and a fresh request ID. Both identifiers use a lowercase alphanumeric
+or hyphen prefix of up to 48 characters, a hyphen and 32 lowercase hex
+digits. The diagnostic queue request uses the request ID as its key,
+the exact judge endpoint as its only host and a title starting with
+`Calibration ` followed by the SHA-256 digest of the compact, recursively
+key-sorted JSON object containing `seriesId`, `requestId`, `offset`, `count`
+and `judge`. The judge requires explicit `host`, `model`, `num_ctx`,
+`num_predict`, `timeout`, `temperature`, `seed`, `think`, `max_retries`
+and a single vote with `voting_count` set to 1.
+
+After Core dispatch, add `queueRequestId` and `dispatchId` to that object
+and POST it to `/api/benchmark/judge/calibration-series`. The first offset
+is zero. Poll `GET /api/benchmark/judge/calibration-series/:seriesId`.
+An accepted worker continues after the HTTP response. Only the cursor
+and receipts are public to the operator during the series. Wait for the
+native release, restore the original host state and finish the Core job
+before planning the next slice at the returned offset.
+
+A retry with the same identities reads the existing operation. A confirmed
+refusal before scoring allows a new dispatch at the same offset. Changed
+settings, judge artifacts, runtimes, reference sets or scorers cannot enter
+a running series. A failed slice or uncertain release stops advancement.
+Reconcile a lost reply by series and request ID. Never replace a running
+or uncertain request. If publication was interrupted after the final
+release, repeating the identical final POST recovers the preallocated
+record ID. Only a completed series produces a qualification record, which
+can report either success or failure. The ordinary category, independence
+and blind reasoning requirements still apply.
+
 ### Native inference interruption
 
 A managed standalone calibration stops when its inference times out without a
@@ -240,7 +279,7 @@ inference admission. These failures propagate through binary votes, reference
 scoring, and calibration cases; they are not unreadable answers or host-busy
 retries. No partial calibration is published as a qualification.
 
-Disconnecting the calibration caller aborts its shared judge signal. The owner
+Disconnecting a synchronous calibration caller aborts its shared judge signal. The owner
 hands uncertain admission to durable recovery and drains its heartbeat rather
 than releasing the admission without proof. This handoff is not evidence that
 the native generation has stopped or that recovery has completed.
