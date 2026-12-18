@@ -33,6 +33,12 @@ the visible conclusion before comparing it with the reference and tolerance.
 It never searches the steps for the expected number. Format diagnostics stay
 visible separately. Human reviews retain precedence.
 
+A selection count followed by a sentence that repeats the group and sample
+sizes requires agreement with the preceding combination formula. For a final
+probability equation followed by labelled decimal and percentage lines, each
+fraction and both conversions must match exactly. The reference tolerance
+applies only after resolving a single value. Conflicting forms stay pending.
+
 An explicit request for mathematical work makes the final value worth eight
 points. The other two come from the visible method, rigor and clarity. The
 math rubric weights these dimensions at 35, 25 and 15, normalized by 75.

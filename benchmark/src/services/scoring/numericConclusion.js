@@ -130,14 +130,44 @@ function reference(raw) {
     return conclusion(text);
 }
 
+// A terminal probability block can give the same value as fractions,
+// decimal and percentage. Check the written digits, independently of the
+// answer key and its tolerance. Never use the event's argument as a value.
+function probabilityBlock(claim, sentence, lines) {
+    const line = lines.at(-3);
+    if (!line?.endsWith(sentence) || !/^(?:#{1,6} )?(?:\d+\. )?$/.test(line.slice(0, -sentence.length))) return null;
+    const equation = claim.match(/^P\( *[a-z] *= *\d+ *\) *= *(\d+ *\/ *\d+(?: *= *\d+ *\/ *\d+)*)$/i);
+    const point = lines.at(-2).match(/^decimal(?: form)?: *(\d{1,2}\.\d{1,32})$/i);
+    const percent = lines.at(-1).match(/^percentage: *(\d{1,3})(?:\.(\d{1,32}))? *%\.?$/i);
+    if (!equation || !point || !percent) return null;
+    const [whole, digits] = point[1].split('.');
+    const numerator = BigInt(whole + digits);
+    const scale = 10n ** BigInt(digits.length);
+    const tail = percent[2] || '';
+    if (numerator > scale || numerator * 100n * 10n ** BigInt(tail.length) !== BigInt(percent[1] + tail) * scale) return null;
+    const value = decimal(point[1]);
+    return equation[1].split(/ *= */).every(f => fractionAndDecimal(f + ', ' + point[1]) === value) ? value : null;
+}
+
+// A count followed by a restatement of the sampling problem is one
+// conclusion only if the group size, selection size and count all agree.
+function selectionCount(equation, sentence) {
+    const count = equation.match(/^C\( *(\d+) *, *(\d+) *\) *= *(\d+)\.?$/i);
+    const words = sentence.match(/^there are (\d+) (?:different )?ways to choose (?:a [a-z]+ of )?(\d+)(?: [a-z]+)? from (?:a [a-z]+ of )?(\d+)\.?$/i);
+    if (!count || !words || DISPUTED.test(sentence) || /\b(?:minimum|maximum|multiple|pair|factor|half|quarter|dozen)\b/i.test(sentence)
+        || count[1] !== words[3] || count[2] !== words[2] || count[3] !== words[1]) return null;
+    return decimal(count[3]);
+}
+
 // An explicit label outranks working. Keep conflicting labels together
 // and keep an unreadable claim from falling back to an intermediate step.
 const LABEL = /\b(?:(?:(?:final|exact)\s+(?:answer|result|value)|answer|result)\s*(?:is\b|of\b|equals\b|:|=|(?=[+-]?\.?\d))|boxed:)\s*:?\s*/i;
 const SUMMARY = /^(?:therefore|thus|consequently|so)\b|\bthere (?:are|is)\b/i;
 
-function labelled(sentence, label) {
+function labelled(sentence, label, lines) {
     if (DISPUTED.test(sentence)) return null;
     const claim = sentence.slice(label.index + label[0].length).replace(/^(?:exactly |simply |boxed: )/i, '');
+    if (/^P\(/i.test(claim)) return label.index === 0 ? probabilityBlock(claim, sentence, lines) : null;
     // A labelled final block can restate the quantity before the scalar.
     // Keep the whole claim so alternatives and corrections still abstain.
     const restatement = claim.match(/^the (?:sum|total|product|difference|quotient|remainder) (?:is|equals) (.+)$/i);
@@ -175,6 +205,9 @@ function conclusion(text) {
     const summary = [];
     const prose = [];
     const equations = [];
+    if (/^C\(/i.test(previous) && /^there are \d+\D+\d/i.test(last)) {
+        summary.push(selectionCount(previous, last));
+    }
     for (const sentence of sentences) {
         const tail = sentence.match(/(?:^|\b(?:exactly|get|gives|yields|obtain|got) )([a-z -]{1,35}) as (?:the |my |our )?(?:final )?(?:answer|result)\.?$/i);
         if (tail) {
@@ -183,7 +216,7 @@ function conclusion(text) {
         }
         const label = sentence.match(LABEL);
         if (label) {
-            const value = labelled(sentence, label);
+            const value = labelled(sentence, label, lines);
             if (value === null && /^result is\b/i.test(label[0]) && sentence.endsWith('...')) {
                 unfinished = true;
                 continue;
