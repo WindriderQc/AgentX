@@ -80,9 +80,12 @@ test('periodic noise below onset cannot keep an active microphone turn open', ()
 
 test('a continuous non-speech tone reaches the exact production byte ceiling without needing a wake word', () => {
   const endpoint = new Endpoint(48000), signal = tone(1024);
+  endpoint.listen({ minimumVoiceMs: 100, endSilenceMs: 1000 },
+    { progressive: true, standby: true, pauseOnlyInStandby: true, onEarly() {} });
   assert.equal(MAX_CAPTURE_BYTES, 33488896); assert.equal(endpoint.maxSamples, 16744448);
   for (let i = 0; i < endpoint.maxSamples / signal.length; i++) assert.equal(endpoint.push(signal), null);
   assert.equal(endpoint.speaking, true); assert.equal(endpoint.total, endpoint.maxSamples);
+  assert.deepEqual(endpoint.drain(), [], 'continuous sound in Family standby generated no previews');
   assert.throws(() => endpoint.push(new Float32Array([.03])), overflow, 'one sample over the actual limit fails');
   assert.equal(endpoint.total, endpoint.maxSamples, 'the failing sample is not appended');
   endpoint.reset(); assert.equal(endpoint.total, 0); assert.equal(endpoint.speaking, false);
@@ -171,6 +174,77 @@ test('standby bounds pause retries, hears the complete wake request and restores
   early.length = 0;
   await phrase();
   assert.deepEqual(early, [500, 1000, 1800, 2600]);
+});
+
+test('Family standby waits for a pause through repeated ambient speech and hears the next long wake', async t => {
+  const browser = syntheticBrowser(10000), previews = [], turns = [], final = [], timings = [];
+  const ended = Promise.withResolvers();
+  let words = 'On parle ensemble.';
+  const conversation = new Conversation({
+    naturalFamilySpeech: true,
+    openAudio: (signal, failed) => browser.api.openAudio(signal, failed),
+    createSession: async () => ({ defaultLanguage: 'fr' }),
+    transcribeEarly: async blob => { previews.push((blob.size - 44) / 2); return { text: words }; },
+    transcribe: async blob => { final.push(blob.size); return { text: words }; },
+    transcriptionDone: (_, values) => timings.push(values),
+    transcriptionEnded: () => { if (turns.length) ended.resolve(); },
+    turn: async (_session, text) => { turns.push(text); return { text: '' }; },
+    timings() {}, message() {}
+  });
+  t.after(() => conversation.stop());
+  await conversation.start({ wakeWord: true, language: 'fr' });
+  const say = async () => {
+    for (let i = 0; i < 150; i++) browser.send(.05, 20);
+    browser.send(0, 200); await flush();
+  };
+  for (let i = 0; i < 12; i++) {
+    if (i === 11) words = 'On a dit « Hey Nestor » pour rire.';
+    await say();
+    browser.send(0, 800); await flush();
+    assert.equal(conversation.wake.active(), false);
+    assert.equal(conversation.state, 'listening');
+  }
+  assert.deepEqual(turns, []);
+  assert.deepEqual(previews, Array(12).fill(3200));
+  const question = 'Est-ce que tu peux me montrer une photo de vacances à la plage ?';
+  words = 'Hey Nestor, ' + question;
+  browser.send(.04, 60); browser.send(0, 120); // brief clatter before the wake word
+  await say();
+  assert.equal(previews.at(-1), 3380, 'the whole address including its lead-in is preserved');
+  browser.send(0, 450); await flush();
+  assert.deepEqual(turns, [question]);
+  await ended.promise;
+  assert.equal(timings.at(-1).silenceMs, 650);
+  assert.deepEqual(final, []);
+  previews.length = 0;
+  await say();
+  assert.deepEqual(previews, [2000, 3200], 'open follow-ups still get rolling recognition');
+});
+
+test('Family standby keeps the initial call and a quiet ending across two pauses at 48 kHz', () => {
+  const endpoint = new Endpoint(48000), full = tone(1024, .05), soft = tone(1024, .015), silence = new Float32Array(1024);
+  endpoint.listen({ minimumVoiceMs: 100, endSilenceMs: 1000 },
+    { progressive: true, standby: true, pauseOnlyInStandby: true, onEarly() {} });
+  const feed = (frame, count) => { for (let i = 0; i < count; i++) assert.equal(endpoint.push(frame), null); };
+  feed(full, 141); // 3,008 ms, including the original address
+  feed(silence, 9);
+  assert.deepEqual(endpoint.drain(), []);
+  feed(silence, 1);
+  const [first] = endpoint.drain();
+  assert.equal(first.samples.length, 151 * 1024);
+  feed(soft, 5); feed(silence, 23);
+  assert.deepEqual(endpoint.drain(), [{ type: 'resumed', id: first.id }]);
+  feed(silence, 1);
+  const [next] = endpoint.drain();
+  assert.equal(next.samples.length, 180 * 1024);
+  feed(full, 6); feed(silence, 46);
+  assert.deepEqual(endpoint.drain(), [{ type: 'resumed', id: next.id }]);
+  const complete = endpoint.push(silence);
+  assert.equal(complete.length, 233 * 1024);
+  assert.deepEqual(complete.subarray(0, 1024), full);
+  assert.deepEqual(complete.subarray(151 * 1024, 152 * 1024), soft);
+  assert.deepEqual(complete.subarray(185 * 1024, 186 * 1024), full);
+  assert.equal(endpoint.completedEarlyId, null, 'speech after both previews needs the complete recording');
 });
 
 test('worklet onset and capture boundary accompany the same complete recording', async t => {
