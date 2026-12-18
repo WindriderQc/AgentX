@@ -5,7 +5,7 @@ const {createPersonaTurnHandler}=require('../../persona-turn');
 const {createConversationExecutor}=require('../../conversation-executor');
 const packs=require('../../packs'),prompt=require('../../persona-prompt'),records=require('../../persona-records');
 const RUN_ID='resp_33333333-3333-4333-8333-333333333333';
-function harness({ packId, backend, response = 'Réponse synthétique.', conversationImages, presentationCompanion, settle, sounds, screenPages, validClientTurnId = () => false, conversationEnv = {}, artx = null, ambient = null, hermesClient, routing, continuityExecute, failContext, visuals = null, familyTasks, plants, preferencesFor, kitchenTimer, tidySession, conversationStore, inferenceTarget, waitingReactions }) {
+function harness({ packId, backend, response = 'Réponse synthétique.', conversationImages, presentationCompanion, settle, sounds, screenPages, validClientTurnId = () => false, conversationEnv = {}, artx = null, ambient = null, hermesClient, routing, continuityExecute, failContext, visuals = null, familyTasks, plants, preferencesFor, kitchenTimer, tidySession, conversationStore, inferenceTarget, waitingReactions, onReview }) {
   const pack = packs.packById(packId);
   const session = { sessionId: 'synthetic-session', status: 'active', packId, modeId: pack.defaultMode, scopeId: pack.defaultScopeId,
     backend, agentId: pack.childSafe ? 'family' : 'main', turnCount: 0,
@@ -55,7 +55,7 @@ function harness({ packId, backend, response = 'Réponse synthétique.', convers
     knowledgeState: { config: null, status: { status: 'disabled', corpusFingerprint: null } },
     openHold: {}, openingPayload: () => ({}),
     sounds: sounds || { select: () => state.sound, get: () => null }, visuals: visuals || { sources: () => ['web'], present: async block => block },
-    brain: { cancel() {}, schedule() {}, contextFor: () => { failContext?.('review'); return state.advice; } },
+    brain: { cancel() {}, schedule() { onReview?.(); }, contextFor: () => { failContext?.('review'); return state.advice; } },
     activePersonaTurns: new Map(), validClientTurnId,
     envelope: (res, data) => { res.payload = data; }, fail: (res, status, message, code) => { res.failure = { status, message, code }; },
     cleanText: (value, max = 4000) => String(value || '').trim().slice(0, max),

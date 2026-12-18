@@ -1,7 +1,7 @@
 /* An inert photo surface on the existing page; never starts or changes the mic. */
 (function (root) {
   'use strict';
-  function mount({ host, api, space = 'personal', busy = () => false, standby = () => false, controls = {}, now = () => Date.now() }) {
+  function mount({ host, api, frameStatus, space = 'personal', busy = () => false, standby = () => false, controls = {}, now = () => Date.now() }) {
     let enabled = false, active = false, disposed = false, pending = null, epoch = 0;
     let voiceState = 'idle', history = [], position = -1;
     // Per-browser, per-space recency is independent of navigation history. Only
@@ -190,7 +190,7 @@
     const timer = root.setInterval(tick, 1000);
     const observer = new MutationObserver(() => { if (!host.isConnected) dispose(); });
     observer.observe(document.body, { childList: true, subtree: true });
-    void api('/api/photos/frame/status').then(value => {
+    void (frameStatus || api('/api/photos/frame/status')).then(value => {
       if (disposed || !value?.enabled) return;
       idleMs = Math.max(30000, Number(value.idleSeconds) * 1000 || 120000);
       intervalMs = Math.max(5000, Number(value.intervalSeconds) * 1000 || 30000);

@@ -31,6 +31,7 @@ function loadFrameConfig(env = process.env) {
   if (raw.source !== undefined && !['directory-and-album', 'album'].includes(raw.source)) throw fail();
   if (raw.source === 'album' && !raw.albumId) throw fail();
   return { prefix, ...(raw.conversationLookupEnabled === true && { conversationLookupEnabled: true }),
+    ...(raw.conversationLookupScreens === true && { conversationLookupScreens: true }),
     ...(raw.conversationLookupMode === 'frame-only' && { conversationLookupMode: 'frame-only' }),
     ...(raw.albumId ? { albumId: raw.albumId } : {}),
     ...(raw.source ? { source: raw.source } : {}),

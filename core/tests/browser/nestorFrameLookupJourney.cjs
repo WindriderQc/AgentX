@@ -92,6 +92,7 @@ async function journey() {
     res.json({ assets: { items: rows } });
   });
   const ranked = [];
+  upstream.post('/api/search/random', (_req, res) => res.json([assets[1]]));
   upstream.post('/api/search/smart', (req, res) => {
     const { query, size, filter } = req.body;
     assert.equal(size, 1);
@@ -122,7 +123,7 @@ async function journey() {
     const key = path.join(root, 'fixture-key');
     fs.writeFileSync(key, 'synthetic-key');
     Object.assign(process.env, { AGENTX_INSTANCE_ROOT: root, IMMICH_URL: provider.url, IMMICH_API_KEY_FILE: key });
-    const h = harness({ packId: 'kidx_nestor', backend: 'agentx', visuals: { sources() { throw Error('Unexpected public search'); } } });
+    const h = harness({ packId: 'kidx_nestor', backend: 'agentx', onReview: () => errors.push('unexpected review'), visuals: { sources() { throw Error('Unexpected public search'); } } });
     const app = express();
     const tokens = ['fixture-first-browser', 'fixture-second-browser'];
     const hashes = new Set(tokens.map(familyDevice.hashToken));
@@ -139,6 +140,7 @@ async function journey() {
     app.use('/css',express.static(path.join(core,'public/css')));
     app.get('/api/voix/player.js',(_req,res)=>res.type('js').send(''));
     app.get('/api/household/avatar/llmx-face.js',(_req,res)=>res.type('js').send(face));
+    app.get('/dad', (_req, res) => res.sendStatus(200));
     app.get('/panel',(req,res)=>{
       const space = 'family';
       let html=fs.readFileSync(path.join(publicDir,'index.html'),'utf8')
@@ -333,8 +335,54 @@ async function journey() {
     assert.match(polite.reply.text, /^Voici la photo du Cadre/);
     assert.deepEqual(ranked, ['randonnée en montagne', 'randonnée en montagne']);
     assert.deepEqual(h.sent, []);
+    // An ordinary browser stays free to visit personal pages. It must have
+    // reached the configured frame and cannot borrow a pinned receipt.
+    const screenConfig = { conversationLookupEnabled:true, conversationLookupMode:'frame-only', conversationLookupScreens:true };
+    const statusURL = '/api/photos/frame/status';
+    const screenCookie = async ctx => (await ctx.cookies()).find(c => c.name === 'agentx_frame_screen');
+    await context.clearCookies();
+    assert.equal((await get(context, '/dad')).status(), 200);
+    assert.equal((await get(context, statusURL)).status(), 200);
+    assert.equal(await screenCookie(context), undefined);
+    setConfig({ ...screenConfig, conversationLookupScreens:'true' });
+    await get(context, statusURL);
+    assert.equal(await screenCookie(context), undefined);
+    setConfig(screenConfig);
+    const firstCount = ranked.length;
+    const missing = await ask('Montre-moi une photo de montagne.');
+    assert.equal(missing.display?.length || 0, 0);
+    assert.equal(ranked.length, firstCount);
+    await page.reload();
+    await page.waitForFunction(() => window.fixtureReady);
+    await page.locator('.avatar-dock-stage').click();
+    const fresh = await ask('Est-ce que tu peux me montrer une photo de randonnée en montagne ?');
+    assert.match(fresh.reply.text, /^Voici la photo du Cadre/);
+    const bound = fresh.display[0].image.url;
+    await page.locator('img[src="' + bound + '"]').evaluate(el => el.decode());
+    const cookie = await screenCookie(context);
+    assert.ok(cookie.httpOnly && cookie.sameSite === 'Strict' && cookie.path === '/api' && cookie.expires === -1);
+    assert.ok(!(await context.cookies()).some(c => c.name === familyDevice.COOKIE));
+    assert.equal((await get(context, '/dad')).status(), 200);
+    assert.equal((await get(context, src)).status(), 404);
+    assert.equal((await get(second, bound)).status(), 404);
+    await second.clearCookies();
+    // An already open slideshow can renew after deployment without a reload.
+    assert.equal((await get(second, '/api/photos/frame/next')).status(), 200);
+    assert.notEqual((await screenCookie(second)).value, cookie.value);
+    assert.equal((await get(second, bound)).status(), 404);
+    assert.equal((await get(context, bound)).status(), 200);
+    const activeCookie = (await screenCookie(context)).value;
+    await get(context, statusURL);
+    assert.equal((await screenCookie(context)).value, activeCookie);
+    setConfig({ ...screenConfig, conversationLookupScreens:false });
+    assert.equal((await get(context, bound)).status(), 404);
+    assert.equal((await ask('Montre-moi une photo de montagne.')).display?.length || 0, 0);
+    setConfig(screenConfig);
+    receiptTime += 120001;
+    assert.equal((await get(context, bound)).status(), 404);
+    assert.deepEqual(h.sent, []);
     assert.deepEqual(errors, []);
-    console.log('PASS default off, Family voice, metadata-free PNG/JPEG previews, panorama orientation, lazy expiry, revocation and slideshow isolation');
+    console.log('PASS unpinned Family voice, personal access, frame cookie isolation, default off, metadata-free PNG/JPEG previews, panorama orientation, lazy expiry, revocation and slideshow isolation');
   } finally {
     await browser?.close();
     await site?.close();
