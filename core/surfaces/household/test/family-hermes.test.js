@@ -6,7 +6,7 @@ const express = require('express');
 const request = require('supertest');
 const { createHermesTurnProvider } = require('../../../src/services/conversations/hermesTurnProvider');
 const { configuredFamilyHermes, conversationBackend, inputCapabilities } = require('../conversation-executor');
-const { selectBackend, usesFamilyProvider } = require('../family-hermes');
+const { selectBackend, usesFamilyProvider, pinTask } = require('../family-hermes');
 
 const env = { HOUSEHOLD_HERMES_URL: 'http://localhost:8001', HOUSEHOLD_HERMES_TOKEN: 'personal-synthetic-token',
   HOUSEHOLD_FAMILY_HERMES_URL: 'http://localhost:8002', HOUSEHOLD_FAMILY_HERMES_TOKEN: 'family-synthetic-token',
@@ -80,4 +80,17 @@ test('unconfigured child scope cannot inherit a personal Hermes default', () => 
   const global = { ...env, HOUSEHOLD_CONVERSATION_BACKEND: 'hermes' };
   assert.throws(() => choose({ env: global, lane: null }), { code: 'HERMES_SCOPE' });
   assert.equal(choose({ lane: 'agentx', env: global }), 'agentx');
+});
+
+test('raw continuations resolve the Family task and reject unresolved or remote pins', async () => {
+  const task = { model: 'fixture', hostUrl: 'http://127.0.0.1', contextSize: 32000, pinAligned: true, topology: { role: 'conversation' } };
+  const routing = change => ({ getEffectiveSnapshot: async () => ({ tasks: { family: { ...task, ...change } } }) });
+  const body = { taskType: 'family' }, options = {};
+  await pinTask(routing({}), body, options);
+  assert.deepEqual(body, { taskType: 'family', model: 'fixture', options: { num_ctx: 32000 } });
+  assert.deepEqual(options, { hostUrl: task.hostUrl, topology: task.topology });
+  for (const change of [{ pinAligned: false }, { contextSize: null }, { model: 'agentx-primary' },
+    { model: 'fixture:cloud' }, { hostUrl: 'https://example.com' }]) {
+    await assert.rejects(pinTask(routing(change), { taskType: 'family' }, {}));
+  }
 });

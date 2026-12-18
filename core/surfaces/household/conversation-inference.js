@@ -226,7 +226,7 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
         previousExchange: localTimer.previousExchange, containsResult: containsTimerResult, granted: false
       };
       if (localToolOffer) options.localToolOffer = localToolOffer;
-      if (containsTimerResult || request.familyProvider) options.sourcePolicy = 'local-only';
+      if (containsTimerResult || request.bindFamilyTask) options.sourcePolicy = 'local-only';
       if (primed && !rounds && !thinker) primeBase ??= { body, localToolOffer };
       const eligible = !continuityConsidered && !thinker && !rounds && !receipts.length
         && (backend === 'agentx' || request.relayOccupation) && surfaceDialogue(request, env);
@@ -248,9 +248,7 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
         .statusResult(body, 'La voie principale Famille ne peut pas être vérifiée.', 'family_primary_required');
       if (request.relayOccupation) return require('../../src/services/routing/conversationContinuityContext')
         .statusResult(body, 'Le relais local n’est pas disponible; la demande native d’origine est conservée.', 'relay_unavailable');
-      // Tool continuations and a provider without an eligible task route
-      // still use the local principal. Never allow a general cloud fallback.
-      if (request.familyProvider) body.model = PRINCIPAL_MODEL_ALIAS;
+      await request.bindFamilyTask?.(body, options);
       const result = await inference.execute(body, options);
       if (localToolOffer) toolset = localToolOffer.granted ? combined : baseTools;
       return result;
@@ -296,10 +294,14 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
         && backend === 'agentx' && session.packId === 'kidx_nestor' && session.scopeId === 'family' && request.channel === 'voice') {
       drawingSpeech = require('./family-picture-intent').artxSpeech(emit);
     }
+    // For a standalone status question, keep even a plausible model guess
+    // out of speech. Only an admitted principal with a granted timer can read it.
+    const readTimer = request.bindFamilyTask && !rounds && !relaySource && toolsOffered && localTimer && toolset === combined
+      && result.metadata?.conversationContinuity?.state === 'primary' && require('./personal-kitchen-timer').asksStatus(request.text);
     let frames = { text: '', toolCalls: [] };
     if (result.stream && result.conversationNotice) { streamed += result.conversationNotice + '\n\n'; onDelta?.(result.conversationNotice + '\n\n'); }
     try {
-      if (result.stream) frames = await readReplyFrames(result.stream, finishSoundAnswer ? () => {} : continuation?.push || drawingSpeech?.push || emit, signal);
+      if (result.stream) frames = await readReplyFrames(result.stream, readTimer || finishSoundAnswer ? () => {} : continuation?.push || drawingSpeech?.push || emit, signal);
     } finally {
       if (result.stream) {
         if (!result.completion?.then) throw new Error('Core does not expose verified stream completion. Update the paired Product release.');
@@ -309,6 +311,15 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
     if (!result.stream) {
       if (result.body?.done_reason === 'length') throw replyLimitError();
       callUsage.push(result.body);
+    }
+    if (readTimer) {
+      signal?.throwIfAborted();
+      const answer = await localTimer.execute({ function: { name: 'family_kitchen_timer', arguments: { action: 'status' } } }, { signal });
+      receipts.push(answer.receipt);
+      streamed = JSON.parse(answer.message.content).text;
+      emit(streamed);
+      rounds++;
+      break;
     }
     const message = result.body?.message;
     const text = frames.text || message?.content || result.body?.response || result.body?.choices?.[0]?.message?.content || '';

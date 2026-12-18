@@ -1,6 +1,8 @@
 'use strict';
 
 const { createHash } = require('node:crypto');
+const { PRINCIPAL_MODEL_ALIAS } = require('../../src/services/routing/principalAlias');
+const { remoteModel } = require('../../src/services/routing/localToolOffer');
 const { localUrl } = require('../../src/services/images/config');
 const { createHermesTurnProvider, authenticated } = require('../../src/services/conversations/hermesTurnProvider');
 const { createHermesRunTransport, fault } = require('../../src/services/conversations/hermesRunTransport');
@@ -54,7 +56,23 @@ function usesFamilyProvider(session, pack, env) {
 const sessionKey = (session, turnId) => 'agentx:family:' + session.sessionId + ':'
   + createHash('sha256').update(turnId).digest('hex').slice(0, 32);
 
-function createFamilyHermes({ env, persist, conversations, fetchImpl }) {
+// The raw executor accepts concrete targets. Resolve the same local Family task
+// as the first round, including topology and context, before any continuation.
+// Never send the gateway alias to model lookup or replay an occupied turn.
+async function pinTask(routing, body, options) {
+  const snapshot = await routing.getEffectiveSnapshot({ includeCatalog: false, signal: options.signal });
+  const target = snapshot.tasks?.[body.taskType];
+  if (!target?.model || target.model === PRINCIPAL_MODEL_ALIAS
+      || target.pinAligned !== true || !target.hostUrl || !(target.contextSize > 0)
+      || remoteModel(target.model)) throw unavailable();
+  localUrl(target.hostUrl);
+  body.model = target.model;
+  body.options = { ...body.options, num_ctx: target.contextSize };
+  options.hostUrl = target.hostUrl;
+  if (target.topology) options.topology = target.topology;
+}
+
+function createFamilyHermes({ env, persist, conversations, fetchImpl, routing }) {
   const config = configuration(env);
   const provider = createHermesTurnProvider({ token: config?.provider,
     // Exclude the generic runtime preamble, environment and session metadata.
@@ -90,7 +108,7 @@ function createFamilyHermes({ env, persist, conversations, fetchImpl }) {
     if (!config || !accepts(request.session, request.pack) || !request.turnId || request.openTarget || request.attachments?.length) throw unavailable();
     const text = request[householdUserText];
     const slot = provider.bind(text, (role, onDelta, stop) => local({
-      ...request, backend: 'agentx', familyProvider: true, spoken: null,
+      ...request, backend: 'agentx', bindFamilyTask: (body, options) => pinTask(routing, body, options), spoken: null,
       signal: request.signal ? AbortSignal.any([request.signal, stop]) : stop,
       agentxInstructions: [request.agentxInstructions, role].filter(Boolean).join('\n\n'),
       onDelta, onExecution: info => request.onExecution?.({ ...info, backend: 'hermes' })
@@ -112,4 +130,4 @@ function createFamilyHermes({ env, persist, conversations, fetchImpl }) {
   return { execute, handle: provider.handle, reconcile: session => config ? transport.reconcile(session) : null };
 }
 
-module.exports = { configuredFamilyHermes, createFamilyHermes, usesFamilyProvider, selectBackend, accepts };
+module.exports = { configuredFamilyHermes, createFamilyHermes, usesFamilyProvider, selectBackend, accepts, pinTask };
