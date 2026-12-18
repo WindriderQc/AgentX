@@ -14,8 +14,7 @@ const { buildJudgeQualificationContract, qualificationContractFingerprint } = re
 const { replayableGrade, validReplayCheck } = require('./gradeReplayEligibility');
 const { REASONING_PURPOSE, validateReasoningSource, validReasoningScore } = require('./numericReasoningReplay');
 const { needsProof, isNumeric } = require('./numericAssessment');
-const { getCategoryDimensionWeights } = require('../scoring/routeScoring');
-const decomposedJudge = require('../decomposedJudge');
+const { numericConclusion } = require('../scoring/numericConclusion');
 const { scoreResponse } = require('../qualityScorer');
 const { SCORER_VERSION } = require('../scoring/scorerVersion');
 const { normalizeScoringCategory } = require('../scoring/scoringConfigs');
@@ -169,17 +168,24 @@ async function replayGrade(input) {
     }
     requireScore(contract && !judgeConfig.multi_judge?.enabled, 'frozen single judge required');
     throwIfJudgeCancelled(judgeConfig);
-    // The original number already passed. Run the same math dimensions as
-    // ordinary judging without returning early on a deterministic match.
-    const repairProof = row.scorer_version === SCORER_VERSION && row.attention_check?.passed === false
-        && row.scoring_method === 'decomposed' && row.correctness_source === 'deterministic'
-        && row.deterministic_pass === true && isNumeric(row) && needsProof(row);
-    const scores = reasoning || repairProof
-        ? await decomposedJudge.score(row.response, { ...saved, _dimensionWeights: getCategoryDimensionWeights(saved) }, judgeConfig)
-        : await scoreResponse({ response: row.response, prompt: saved, judgeConfig });
+    const proof = reasoning || (isNumeric(row) && needsProof(row));
+    let scores;
+    if (proof) {
+        requireSource(typeof numericConclusion(row).correct === 'boolean' && input.blindQualification
+            && input.qualificationId, 'missing verified conclusion or blind qualification');
+        const { scoreBlindReasoning, blindInput } = require('./blindReasoning');
+        scores = await scoreBlindReasoning(row.response, saved, judgeConfig);
+        const length = blindInput(row.response, saved).text.length;
+        requireScore(scores.decomposed_breakdown?.blind_protocol === 'blind-math/v2'
+            && scores.response_chars === length && scores.judge_window_chars === length, 'invalid blind evidence');
+        scores.decomposed_breakdown.blind_math_record = input.qualificationId;
+        scores.decomposed_breakdown.blind_qualification = input.blindQualification;
+    } else {
+        scores = await scoreResponse({ response: row.response, prompt: saved, judgeConfig });
+    }
     throwIfJudgeCancelled(judgeConfig);
     const grade = checkedGrade(scores, saved, judgeConfig, contract);
-    if (reasoning || repairProof) requireScore(validReasoningScore(grade), 'incomplete mathematical reasoning evidence');
+    if (proof) requireScore(validReasoningScore(grade), 'incomplete mathematical reasoning evidence');
     if (!reasoning) requireScore(validReplayCheck(row, grade), 'attention repair requires a passing verdict from the original judge',
         grade.attention_check?.passed == null ? 'attention_missing' : 'invalid_score');
     return grade;
