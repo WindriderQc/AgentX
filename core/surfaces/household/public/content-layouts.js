@@ -30,10 +30,28 @@
     return button;
   }
 
+  // Hermes can send an explicit list as one plain entry per line. Only
+  // promote the single paragraph if Markdown left the source text intact.
+  function plainList(card) {
+    const { kind, body } = card._displayBlock;
+    if (kind !== 'list' || typeof body !== 'string') return null;
+    const paragraph = card.querySelector('.display-block-markdown > p:only-child');
+    if (!paragraph || paragraph.childElementCount || paragraph.textContent !== body.replace(/\r\n?/g, '\n').replace(/\n$/, '')) return null;
+    const lines = paragraph.textContent.split('\n');
+    if (lines.length < 2 || lines.some(line => !line.trim() || /[<>\t]|^\s*(?:[-+*•]|\d+[.)])\s/.test(line))) return null;
+    const list = document.createElement('ul');
+    for (const line of lines) {
+      const item = document.createElement('li');
+      item.textContent = line;
+      list.append(item);
+    }
+    paragraph.replaceWith(list);
+    return list;
+  }
+
   function columns(card) {
-    // Only flat, complete Markdown lists. No synthetic task controls or new
-    // links, and the DOM order stays the same when the frame is resized.
-    const items = card.querySelector('.display-block-markdown > :is(ul,ol):only-child');
+    // Preserve the native order when columns reflow.
+    const items = card.querySelector('.display-block-markdown > :is(ul,ol):only-child') || plainList(card);
     if (!items || items.children.length < 2 || items.querySelector('ul, ol, pre, table, blockquote, p')) return false;
     const count = items.children.length;
     const total = document.createElement('span');
