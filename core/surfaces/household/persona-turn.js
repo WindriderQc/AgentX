@@ -270,7 +270,7 @@ function createPersonaTurnHandler({
         }
         reactionMode = waitingReaction.mode(conversationEnv);
         reactionJob = !replyText && reactionMode !== 'off' && streaming && req.body?.channel === 'voice' && familyImageTurn
-          && backend === 'agentx' && !inputOnly && !entry.ephemeral && !entry.relayIntake
+          && backend === 'agentx' && !inputOnly && !entry.ephemeral
           && !mathPicture && !pictureRequest && !familyPictureLookup.requestsFamilyPhotos(userText) && !entry.familyPage && !readingRequested(userText)
           ? waitingReactions.classify({ text: userText, language: preferredSpeechLanguage, sessionId: session.sessionId }).catch(() => null) : null;
       }
