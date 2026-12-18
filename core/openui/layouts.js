@@ -1,7 +1,7 @@
 'use strict';
 
 // OpenUI is a layout language here. Values, actions, URLs and markup never
-// cross the parser boundary. The two audiences have disjoint vocabularies.
+// cross the parser boundary. Each use has a separate vocabulary.
 const review = Object.freeze({
   overview: 'root = Vue([Mesure("scores"),Cas("cas"),Decision("verdict")])',
   evidence: 'root = Vue([Cas("cas"),Decision("verdict"),Mesure("scores")])'
@@ -10,6 +10,18 @@ const kiosk = Object.freeze({
   62: 'root = Kiosque([Commandes("fixes"),Cadre("page","62vh")])',
   64: 'root = Kiosque([Commandes("fixes"),Cadre("page","64vh")])',
   66: 'root = Kiosque([Commandes("fixes"),Cadre("page","66vh")])'
+});
+
+// These names describe existing browser renderers. They never grant a page,
+// enable an action, or change which cards the current session can see.
+const nestor = Object.freeze({
+  default: 'root = Nestor([Liste("columns"),Image("gallery"),Tableau("comparison"),Page("reader"),Groupe("overview")])'
+});
+const nestorParts = { Liste: 'list', Image: 'image', Tableau: 'table', Page: 'page', Groupe: 'mixed' };
+const nestorTrials = Object.freeze({
+  2: 'root = EssaiListe([Colonnes("2")])',
+  3: 'root = EssaiListe([Colonnes("3")])',
+  4: 'root = EssaiListe([Colonnes("4")])'
 });
 
 const object = properties => ({ type: 'object', properties, required: Object.keys(properties), additionalProperties: false });
@@ -24,7 +36,9 @@ const schema = (root, components) => ({
 });
 const libraries = {
   Vue: schema('Vue', { Mesure: object({ source: field }), Cas: object({ source: field }), Decision: object({ source: field }) }),
-  Kiosque: schema('Kiosque', { Commandes: object({ source: field }), Cadre: object({ source: field, size: field }) })
+  Kiosque: schema('Kiosque', { Commandes: object({ source: field }), Cadre: object({ source: field, size: field }) }),
+  Nestor: schema('Nestor', Object.fromEntries(Object.keys(nestorParts).map(name => [name, object({ layout: field })]))),
+  EssaiListe: schema('EssaiListe', { Colonnes: object({ count: field }) })
 };
 
 function parse(program, root, approved, createParser) {
@@ -71,4 +85,32 @@ function kioskLayout(program, createParser) {
   } catch { return null; }
 }
 
-module.exports = { review, kiosk, reviewLayout, kioskLayout };
+function nestorLayout(program, createParser) {
+  try {
+    const nodes = parse(program, 'Nestor', nestor, createParser);
+    if (nodes?.length !== Object.keys(nestorParts).length) return null;
+    const layout = { version: 1 };
+    const canonical = [];
+    for (const { typeName, props } of nodes) {
+      if (typeof typeName !== 'string' || !Object.hasOwn(nestorParts, typeName)
+        || Object.keys(props).length !== 1 || !Object.hasOwn(props, 'layout') || typeof props.layout !== 'string') return null;
+      layout[nestorParts[typeName]] = props.layout;
+      canonical.push(typeName + '(' + JSON.stringify(props.layout) + ')');
+    }
+    return 'root = Nestor([' + canonical.join(',') + '])' === program ? Object.freeze(layout) : null;
+  } catch { return null; }
+}
+
+// This projection is for offline list measurements only. It cannot substitute
+// for a Nestor program, and its parameters never appear in the page metadata.
+function nestorTrialLayout(program, createParser) {
+  try {
+    const nodes = parse(program, 'EssaiListe', nestorTrials, createParser);
+    if (nodes?.length !== 1 || nodes[0].typeName !== 'Colonnes' || Object.keys(nodes[0].props).length !== 1) return null;
+    const count = nodes[0].props.count;
+    if (typeof count !== 'string' || !Object.hasOwn(nestorTrials, count) || nestorTrials[count] !== program) return null;
+    return Object.freeze({ columns: Number(count) });
+  } catch { return null; }
+}
+
+module.exports = { review, kiosk, reviewLayout, kioskLayout, nestor, nestorTrials, nestorLayout, nestorTrialLayout };
