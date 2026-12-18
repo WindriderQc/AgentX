@@ -11,7 +11,7 @@ const css = fs.readFileSync(path.join(base,'avatar-dock.css'),'utf8');
 class FixtureEvent extends Event {
   constructor(type, options) {super(type,{cancelable:true});this.detail=options?.detail;}
 }
-function rig(width, space='family') {
+function rig(width, space='family', graphics) {
   const intervals = new Map();
   const now = { time: 0 }, root = new EventTarget(), doc = new EventTarget();
   let handle = 0, transparent = false;
@@ -46,7 +46,11 @@ function rig(width, space='family') {
   }
   doc.body=new El('body'); doc.activeElement=doc.body;
   doc.hasFocus=()=>!transparent;
-  doc.createElement=tag=>new El(tag);
+  doc.createElement=tag=>{
+    const element=new El(tag);
+    if (tag==='canvas' && graphics) element.getContext=graphics;
+    return element;
+  };
   const composer=new El('textarea'), frame=new El('iframe'), heading=new El('header');
   doc.body.append(composer,heading,frame);
   doc.getElementById=k=>k==='conversationMessage' ? composer : null;
@@ -156,4 +160,95 @@ for (const width of [390,1280]) test('late wake sleep retains content, preserves
   assert.equal(r.app.view,'plein');
   assert.equal(r.key(r.doc.body),false,'repeating after return cannot toggle the app back out of fullscreen');
   r.app.dispose();
+});
+
+function graphicsProbe(renderer) {
+  const log = { opened: 0, released: 0 };
+  log.open = kind => {
+    assert.equal(kind, 'webgl2');
+    log.opened++;
+    return {
+      getExtension(name) {
+        if (name === 'WEBGL_lose_context') return { loseContext() { log.released++; } };
+        if (name === 'WEBGL_debug_renderer_info' && renderer) return { UNMASKED_RENDERER_WEBGL: 42 };
+      },
+      getParameter() {
+        if (renderer instanceof Error) throw renderer;
+        return renderer;
+      }
+    };
+  };
+  return log;
+}
+
+const mountedFace = r => r.stage.children.find(node => node.tagName === 'LLMX-FACE');
+
+test('Family keeps the low-density face on software WebGL without changing interaction or controls', async t => {
+  for (const renderer of ['ANGLE (SwiftShader Device)', 'llvmpipe (LLVM)', 'Microsoft Basic Render Driver']) {
+    const probe = graphicsProbe(renderer);
+    const r = rig(1280, 'family', probe.open);
+    t.after(() => r.app.dispose());
+    await new Promise(resolve => setImmediate(resolve));
+    const face = mountedFace(r);
+    assert.equal(face.getAttribute('level'), 'mobile');
+    face.dispatchEvent(new Event('llmx-face-ready'));
+    assert.equal(r.dock.dataset.renderer, 'face');
+    assert.equal(probe.released, 1);
+    assert.equal(await r.app.ready, 'face');
+    r.presence('speaking', { speech: () => ({ amplitude: .25 }) });
+    r.motionTick();
+    assert.equal(face.presence.phase, 'speaking');
+    r.stage.click();
+    assert.equal(r.app.view, 'menu');
+    r.app.setVisual({ color: '#abcdef' });
+    assert.equal(probe.opened, 1);
+  }
+});
+
+test('Family leaves hardware and unknown graphics alone and Personal never probes the renderer', async t => {
+  for (const renderer of ['ANGLE (Hardware Graphics)', null, Error('blocked')]) {
+    const probe = graphicsProbe(renderer);
+    const r = rig(1280, 'family', probe.open);
+    t.after(() => r.app.dispose());
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(probe.released, 1);
+    const face = mountedFace(r);
+    face.dispatchEvent(new Event('llmx-face-ready'));
+    assert.equal(await r.app.ready, 'face');
+    assert.equal(face.getAttribute('level'), null);
+  }
+  const probe = graphicsProbe('SwiftShader');
+  const r = rig(1280, 'personal', probe.open);
+  t.after(() => r.app.dispose());
+  await new Promise(resolve => setImmediate(resolve));
+  assert.ok(mountedFace(r));
+  assert.equal(probe.opened, 0);
+});
+
+test('only sustained visible voice delays reduce face density and the slideshow resets the count', async t => {
+  const r = rig(1280);
+  t.after(() => r.app.dispose());
+  await new Promise(resolve => setImmediate(resolve));
+  const face = mountedFace(r);
+  face.dispatchEvent(new Event('llmx-face-ready'));
+  const tick = ms => { r.tick(ms); r.motionTick(); };
+  for (let i = 0; i < 10; i++) tick(200);
+  r.presence('listening');
+  tick(50);
+  for (let i = 0; i < 5; i++) tick(200);
+  for (let i = 0; i < 8; i++) tick(50);
+  for (let i = 0; i < 5; i++) tick(200);
+  tick(5000);
+  for (let i = 0; i < 5; i++) tick(200);
+  r.flags.photos = true;
+  for (let i = 0; i < 8; i++) tick(200);
+  r.flags.photos = false;
+  tick(200);
+  for (let i = 0; i < 5; i++) tick(1100);
+  tick(50);
+  assert.equal(face.getAttribute('level'), null);
+  tick(1100);
+  assert.equal(face.getAttribute('level'), 'mobile');
+  assert.equal(r.dock.dataset.renderer, 'face');
+  assert.equal(mountedFace(r), face);
 });
