@@ -9,15 +9,25 @@ const wordsOf = text => text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').re
 // This classifies intent, never the safety of the supplied subject. Only the
 // already authorized local Family principal can propose a drawing description.
 function explicitCreation({ session, text, backend, available, turnId, safety, channel, logoRequest = false }) {
-  const supported = channel === 'voice' || (logoRequest && channel === 'text');
+  const typed = channel === 'text' && !logoRequest;
+  const supported = channel === 'voice' || channel === 'text';
   if (!family(session) || backend !== 'agentx' || !supported || available !== true || session.ephemeral || !turnId
-      || safety?.flagIds?.length || typeof text !== 'string' || text.length > 220) return false;
+      || safety?.flagIds?.length || typeof text !== 'string' || text.length > (typed ? 600 : 220)) return false;
   const request = logoRequest ? text.replace(/^(?:(?:hey|ok)\s+)?nestor[, ]+\s*/i, '').replace(/\bvs\.(?=\s)/gi, 'vs') : text;
-  const words = wordsOf(request).replace(/^est[- ]ce que tu (peux|pourrais) /, '$1-tu ').replace(/\b(peux|pourrais)-? tu\b/g, '$1-tu');
+  let words = wordsOf(request).replace(/^est[- ]ce que tu (peux|pourrais) /, '$1-tu ').replace(/\b(peux|pourrais)-? tu\b/g, '$1-tu');
   if (/[\n\r:;<>]/.test(words) || /\b(?:et|puis|and|then|ensuite)\s+(?:(?:donne|montre|dessine|cree|genere|trouve|cherche|explique)r?|ouvre|ouvrir|give|open|draw|create|show|search|explain)\b/.test(words)) return false;
-  return /^(?:dessine(?:(?:-| )moi)?|(?:peux-tu|pourrais-tu) (?:me )?dessiner) (?:un |une |le |la |des |l')[\p{L}][\p{L} '\-,]*[ ?!.]*$/u.test(words)
-    || /^(?:(?:cree|genere|fais)(?:(?:-| )moi)?|(?:peux-tu|pourrais-tu) (?:me )?(?:creer|generer|faire)) (?:une (?:belle |jolie )?(?:image|illustration)|un (?:beau |joli )?dessin) (?:de |d')[\p{L}][\p{L} '\-,]*[ ?!.]*$/u.test(words)
-    || /^(?:(?:can|could) you (?:please )?|please )?(?:draw|(?:create|generate) (?:an image|a drawing|a picture) of) (?:an? |the )?[a-z][a-z '\-,]*[ ?!.]*$/.test(words);
+  if (typed) {
+    // Only standalone creations can skip history. Edits and references need
+    // the original conversation and its verified pictures.
+    if (/\b(?:meme|precedente?s?|derniere?s?|ci dessus|encore|modifie|remplace|photos?|references?|previous|same|again|above|edit|replace)\b/.test(words)
+        || /\b(?:comme (?:sur |dans )?(?:l'|la |le |cette |ce )|from (?:this|the) |(?:image|picture|dessin|drawing) \d)/.test(words)) return false;
+    // Match the intent against one description with an optional style
+    // sentence. The principal receives the complete, unmodified text.
+    words = words.replace(/\.\s+style +(?=[a-z])/, ' style ');
+  } else if (/\d/.test(words)) return false;
+  return /^(?:dessine(?:(?:-| )moi)?|(?:peux-tu|pourrais-tu) (?:me )?dessiner) (?:un |une |le |la |des |l')[\p{L}][\p{L}0-9 '\-,]*[ ?!.]*$/u.test(words)
+    || /^(?:(?:cree|genere|fais)(?:(?:-| )moi)?|(?:peux-tu|pourrais-tu) (?:me )?(?:creer|generer|faire)) (?:une (?:belle |jolie )?(?:image|illustration)|un (?:beau |joli )?dessin) (?:de |d')[\p{L}][\p{L}0-9 '\-,]*[ ?!.]*$/u.test(words)
+    || /^(?:(?:can|could) you (?:please )?|please )?(?:draw|(?:create|generate) (?:an image|a drawing|a picture) of) (?:an? |the )?[a-z][a-z0-9 '\-,]*[ ?!.]*$/.test(words);
 }
 
 const qualifierInstruction = 'Handle only this explicit Family drawing request from the current message. Apply the Family safety rules. '
