@@ -26,7 +26,7 @@ function registerNativeConsumers(app, {
       if (req.body.backend === undefined
           && (conversationEnv.HOUSEHOLD_CONVERSATION_BACKEND || 'auto') === 'auto'
           && nativeInputOnly('openclaw', conversationEnv)
-          && (profile === 'personal' || familyConversationBackend(conversationEnv) === 'agentx')) {
+          && (profile === 'personal' || ['agentx', 'hermes'].includes(familyConversationBackend(conversationEnv)))) {
         req.body.backend = 'agentx';
       }
       return createPersonaSession(access, 'llmx')(req, res);

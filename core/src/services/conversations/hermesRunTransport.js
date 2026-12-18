@@ -150,7 +150,7 @@ function createHermesRunTransport({ config, policy, fetchImpl = globalThis.fetch
       if (TERMINAL.has(observed.status) && observed.run_id !== known.runId) throw fault('Hermes did not confirm the original run identity.');
       await terminal(request, known, observed, false);
     }
-    const sessionKey = policy.sessionKey(request.session);
+    const sessionKey = policy.sessionKey(request.session, request.turnId);
     let interimEnd = 0;
     function publishDelta(delta, streamed) {
       // Keep a confirmed commentary phase separate in the transcript and speech.
@@ -297,7 +297,7 @@ function createHermesRunTransport({ config, policy, fetchImpl = globalThis.fetch
     try { observed = await status(state, AbortSignal.timeout(3000)); } catch { return unknown; }
     if (TERMINAL.has(observed.status)) return current ? unknown : null;
     if (!current || state.state !== 'running' || observed.status !== 'running' || observed.run_id !== state.runId
-        || state.sessionKey !== policy.sessionKey(request.session)
+        || state.sessionKey !== policy.sessionKey(request.session, state.turnId)
         || saved?.runId !== state.runId || saved.key !== state.key) return unknown;
     return { state: 'running', authority: 'hermes', runId: state.runId, sessionKey: state.sessionKey, turnId: state.turnId };
   };
@@ -309,7 +309,7 @@ function createHermesRunTransport({ config, policy, fetchImpl = globalThis.fetch
     try {
       const state = session.hermesRuntime;
       if (!state) return null;
-      if (!state.runId || state.sessionKey !== policy.sessionKey(session)) return { state: 'unknown' };
+      if (!state.runId || state.sessionKey !== policy.sessionKey(session, state.turnId)) return { state: 'unknown' };
       const request = { session };
       // Failures need no answer text. A provisional success still needs an
       // authoritative read, even when its first fragment was non-empty.

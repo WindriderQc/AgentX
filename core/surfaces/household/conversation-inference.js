@@ -226,7 +226,7 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
         previousExchange: localTimer.previousExchange, containsResult: containsTimerResult, granted: false
       };
       if (localToolOffer) options.localToolOffer = localToolOffer;
-      if (containsTimerResult) options.sourcePolicy = 'local-only';
+      if (containsTimerResult || request.familyProvider) options.sourcePolicy = 'local-only';
       if (primed && !rounds && !thinker) primeBase ??= { body, localToolOffer };
       const eligible = !continuityConsidered && !thinker && !rounds && !receipts.length
         && (backend === 'agentx' || request.relayOccupation) && surfaceDialogue(request, env);
