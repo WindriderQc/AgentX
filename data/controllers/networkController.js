@@ -2,7 +2,7 @@ const { spawn } = require('child_process');
 const { ObjectId } = require('mongodb');
 const networkScanner = require('../services/networkScanner');
 const networkAgentService = require('../services/networkAgentService');
-const { classifyDevices } = require('../services/networkObservation');
+const { classifyDevices, observationRules } = require('../services/networkObservation');
 const { isScanTarget, MIN_SCAN_PREFIX } = require('../utils/networkInput');
 
 // Default scan target — local subnet
@@ -191,7 +191,7 @@ exports.getScanAgents = async (req, res, next) => {
     const db = req.app.locals.db;
     const scanners = await networkAgentService.listScanners(db);
     const active = scanners.filter(s => s.active).length;
-    res.json({ status: 'success', results: scanners.length, data: { scanners, active } });
+    res.json({ status: 'success', results: scanners.length, data: { scanners, active, onlineTtlMs: observationRules().onlineTtlMs } });
   } catch (error) { next(error); }
 };
 

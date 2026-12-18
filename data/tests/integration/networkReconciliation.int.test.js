@@ -236,3 +236,32 @@ test('a simultaneous identity collision is recorded once and neither claimant ca
   expect(classifyDevice(await get(b)).confirmed).toBe(false);
   expect(await history.countDocuments({ type: 'network.device_identity_conflict' })).toBe(2);
 });
+
+test('bounded changes distinguish first records, returns and reassigned addresses across page boundaries', async () => {
+  await scan([a, b]);
+  await scan([b]);
+  await scan([b]);
+  await scan([a, b]);
+  await scan([{ ...b, ip: a.ip }]);
+  const rows = [];
+  let before;
+  do {
+    const page = await request(app).get('/network/changes').query({ since: '0', limit: 1, before }).expect(200);
+    expect(page.body.data.events).toHaveLength(1);
+    rows.push(...page.body.data.events);
+    before = page.body.data.next;
+    expect(rows.length).toBeLessThan(12);
+  } while (before);
+  expect(rows.filter(e => e.type === 'network.first_record')).toHaveLength(2);
+  expect(rows).toEqual(expect.arrayContaining([
+    expect.objectContaining({ type: 'network.first_record', ip: b.ip, scanSource: 'one' }),
+    expect.objectContaining({ type: 'network.device_returned', ip: a.ip }),
+    expect.objectContaining({ type: 'network.ip_reassigned', previousMac: a.mac }),
+    expect.objectContaining({ type: 'network.device_offline', reason: 'address_reassigned' })
+  ]));
+  expect(new Set(rows.map(r => r._id)).size).toBe(rows.length);
+  expect(rows.map(r => r.at)).toEqual(rows.map(r => r.at).sort().reverse());
+  for (const query of [{}, { since: 0, before: 'wrong' }, { since: 1, limit: 21 }]) {
+    await request(app).get('/network/changes').query(query).expect(400);
+  }
+});
