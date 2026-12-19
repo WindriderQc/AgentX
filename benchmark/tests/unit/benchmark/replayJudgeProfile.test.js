@@ -85,6 +85,21 @@ const reject = () => expect(replayJudgeProfile(seriesId)).rejects.toMatchObject(
     statusCode: 409, code: expect.stringMatching(/^REPLAY_JUDGE_PROFILE_/)
 });
 
+test('a settled interruption can attest the unchanged profile but cannot publish a qualification', async () => {
+    doc = series('failed');
+    const step = { offset: doc.offset, count: 1, requestId: 'slice-' + '2'.repeat(32) };
+    doc.steps.push({ ...step, state: 'failed', runtimeReleased: true, errorCode: 'JUDGE_INFERENCE_TERMINALITY_UNKNOWN',
+        intentHash: intentHash({ ...step, seriesId, judge }),
+        release: { released: true, workloadId: 'judge-accuracy-calibration:' + step.requestId,
+            admissionId: 'admission', generation: 'generation', recoveryId: 'recovery' },
+        settlement: { admissionId: 'admission', receiptSha256: 'a'.repeat(64) } });
+    await expect(replayJudgeProfile(seriesId)).resolves.toMatchObject({
+        state: 'failed', slotFree: true, offset: doc.offset, qualificationId: null
+    });
+    doc.steps.at(-1).settlement.admissionId = 'another';
+    await reject();
+});
+
 test('a loaded judge keeps the same identity through publication but never reports its slot free', async () => {
     const identity = { seriesId, host, model, contextSize: judge.num_ctx, contractFingerprint: doc.contractFingerprint, pin };
     const profileFingerprint = fingerprint(identity);

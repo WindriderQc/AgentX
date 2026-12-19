@@ -7,6 +7,7 @@ const { isOllamaPermanentExpiry } = require('../../../../shared/ollamaResidency'
 const { getHostResidency } = require('../../helpers/ollamaHostConfig');
 const { getDedicationStatuses } = require('../../clients/coreApiClient');
 const { listRunning } = require('../../clients/ollamaClient');
+const { discardedAttempt } = require('./calibrationSettlement');
 const { validateProgress } = require('./calibrationSeries');
 const { seriesPattern, intentHash } = require('./calibrationSeriesRequest');
 const { loadReferenceSet } = require('./judgeQualification');
@@ -25,9 +26,11 @@ function validateSeries(doc, seriesId) {
     if (doc?._id !== seriesId || !Number.isSafeInteger(doc.offset) || doc.offset < 1
         || !Array.isArray(doc.steps) || !doc.steps.length) throw conflict('SERIES');
     const { state, offset, total, steps, judge } = doc;
+    const last = steps.at(-1);
+    const settled = state === 'failed' && last?.settlement && discardedAttempt(last);
     if (['completed', 'publishing'].includes(state)) {
         if (offset !== total || !/^[a-f0-9]{24}$/.test(String(doc.publicationId))) throw conflict('PUBLICATION');
-    } else if (!['ready', 'refused', 'running'].includes(state) || offset >= total || doc.publicationId != null) {
+    } else if ((!settled && !['ready', 'refused', 'running'].includes(state)) || offset >= total || doc.publicationId != null) {
         throw conflict('SERIES');
     }
     if (state === 'running') {

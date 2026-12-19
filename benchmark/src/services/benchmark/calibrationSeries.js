@@ -3,7 +3,7 @@
 const { Types } = require('mongoose');
 const { fingerprint } = require('../../../../shared/workerContract');
 const { isDeepStrictEqual } = require('node:util');
-const { getHeavyWork } = require('../../clients/coreHeavyQueue');
+const { UNKNOWN, workload, closedDispatch, lateRelease, discardedAttempt } = require('./calibrationSettlement');
 const Series = require('../../../models/JudgeCalibrationSeries');
 const logger = require('../../../config/logger');
 const { SCORER_VERSION } = require('../scoring/scorerVersion');
@@ -15,11 +15,12 @@ const { buildJudgeQualificationContract, qualificationContractFingerprint } = re
 const { summarizeAccuracyCalibration } = require('./judgeCalibration');
 const { buildAccuracyCalibrationReport, recordAccuracyCalibration, getQualificationRecord,
     loadReferenceSet, currentReferenceFingerprint } = require('./judgeQualification');
+const { warmupModel } = require('./modelWarmup');
+const { enterJudgeInference, judgeRequestIdentity } = require('../scoring/judgeRequestIdentity');
 const { scoreCalibrationCases } = require('./scoreCalibrationCases');
 const { validateRequest, verifyDispatch, intentHash, seriesPattern } = require('./calibrationSeriesRequest');
 
 const PROTOCOL = 'agentx.judge-calibration-series/v1';
-const workload = id => 'judge-accuracy-calibration:' + id;
 const contractOf = config => qualificationContractFingerprint(buildJudgeQualificationContract(config));
 const errorCode = err => /^[A-Z][A-Z0-9_]{1,95}$/.test(err?.code) ? err.code : 'CALIBRATION_FAILED';
 
@@ -30,9 +31,9 @@ function check(ok, code = 'CALIBRATION_SERIES_CONFLICT', statusCode = 409) {
 function receipt(doc) {
     const { _id, protocol, scorerVersion, referenceFingerprint, contractFingerprint, offset, total, state, steps } = doc;
     return { seriesId: _id, protocol, scorerVersion, referenceFingerprint, contractFingerprint, offset, total, state,
-        steps: steps.map(({ requestId, queueRequestId, dispatchId, offset, count, state, runtimeReleased, errorCode }) =>
+        steps: steps.map(({ requestId, queueRequestId, dispatchId, offset, count, state, runtimeReleased, errorCode, settlement }) =>
             ({ requestId, queueRequestId, dispatchId, offset, count, state, runtimeReleased, errorCode,
-                workloadId: workload(requestId) })),
+                workloadId: workload(requestId), ...(settlement && { settlement }) })),
         qualificationId: state === 'completed' ? String(doc.publicationId) : null };
 }
 
@@ -43,22 +44,45 @@ async function readSeries(id) {
     return receipt(doc);
 }
 
-// No verdict from a contract failure is usable. Only a released, empty
-// attempt after a frozen prefix may be repeated, on a fresh dispatch.
-function discardedAttempt(step) {
-    return step?.state === 'failed' && step.errorCode === 'JUDGE_EXECUTION_CONTRACT_MISMATCH'
-        && step.runtimeReleased === true && step.release?.released === true && !step.resultsFingerprint;
+// Reconciliation is an explicit, inference-free operation on the exact
+// interrupted request. A duplicate launch continues to be observation only.
+async function reconcileSeries(request) {
+    validateRequest(request);
+    const { seriesId, requestId, queueRequestId, dispatchId, offset, judge } = request;
+    const doc = await Series.findById(seriesId).lean();
+    check(doc, 'CALIBRATION_NOT_FOUND', 404);
+    const index = doc.steps.findIndex(s => s.requestId === requestId);
+    const step = doc.steps[index];
+    check(step && step.intentHash === intentHash(request) && step.dispatchId === dispatchId
+        && step.queueRequestId === queueRequestId && step.errorCode === UNKNOWN
+        && isDeepStrictEqual(doc.judge, judge));
+    if (discardedAttempt(step)) return receipt(doc);
+    check(doc.state === 'uncertain' && index === doc.steps.length - 1 && offset > 0
+        && doc.offset === offset && step.offset === offset && step.count === request.count
+        && offset + step.count <= doc.total && !doc.publicationId && step.state === 'uncertain'
+        && step.runtimeReleased === false && !step.release && !step.settlement && step.resultsFingerprint == null);
+    validateProgress({ ...doc, steps: doc.steps.slice(0, index) }, loadReferenceSet());
+    const receiptSha256 = await closedDispatch(step, judge.host);
+    const release = await lateRelease(step, judge.host);
+    const settlement = { admissionId: release.admissionId, receiptSha256 };
+    // Only replace the still-empty tail. No offset, result or contract writes.
+    const settled = { ...step, state: 'failed', runtimeReleased: true, release, settlement };
+    const path = 'steps.' + index;
+    const updated = await Series.findOneAndUpdate({
+        _id: seriesId, state: 'uncertain', offset, contractFingerprint: doc.contractFingerprint,
+        updatedAt: doc.updatedAt, results: { $size: offset }, [path]: step,
+        ['steps.' + (index + 1)]: { $exists: false }, publicationId: null
+    }, { $set: { state: 'failed', [path]: settled } }, { returnDocument: 'after' }).lean();
+    if (updated) return receipt(updated);
+    const raced = await Series.findById(seriesId, { results: 0 }).lean();
+    check(isDeepStrictEqual(raced?.steps[index], settled));
+    return receipt(raced);
 }
 
 async function verifyFailedDispatch(doc) {
     const step = doc.steps.at(-1);
     check(doc.offset > 0 && step?.offset === doc.offset && discardedAttempt(step));
-    const job = await getHeavyWork(step.queueRequestId);
-    const proof = job?.releaseReceipt;
-    check(job?.state === 'failed' && job.id === step.queueRequestId && job.key === step.requestId
-        && job.dispatchId === step.dispatchId && proof?.operationId === step.dispatchId && proof.state === 'failed'
-        && proof.authority === 'operator-attestation' && proof.confirmation === 'EXECUTOR_TERMINATED_AND_RUNTIME_RELEASED'
-        && /^[0-9a-f]{64}$/.test(proof.receiptSha256), 'CALIBRATION_RELEASE_UNKNOWN');
+    await closedDispatch(step, doc.judge.host);
 }
 
 function validateProgress(doc, cases) {
@@ -124,7 +148,26 @@ async function finish(request, status, results, judgeConfig) {
     if (doc.state === 'publishing') await publish(doc);
 }
 
-async function execute(request, previousContract, cases) {
+// Only the first dispatch after a settled interruption separates cold
+// loading from the verdict deadline. The warmup never enters the results.
+async function warmResumedJudge(judge, lifecycle) {
+    const config = { host: judge.host, cancelSignal: lifecycle.signal };
+    const turn = await enterJudgeInference(config);
+    try {
+        lifecycle.assertActive();
+        const claimIdentity = judgeRequestIdentity(config);
+        check(claimIdentity.workloadAdmissionId && claimIdentity.workloadGeneration, 'CALIBRATION_ADMISSION_LOST');
+        await warmupModel(judge.host, judge.model, {
+            strict: true, preUnloadOthers: false, coldOnly: true, num_ctx: judge.num_ctx,
+            claimIdentity, signal: lifecycle.signal, assertClaimActive: () => lifecycle.assertActive()
+        });
+        lifecycle.assertActive();
+    } finally {
+        turn.release();
+    }
+}
+
+async function execute(request, previousContract, cases, resumed) {
     const { judge, requestId } = request;
     let lifecycle, admitting, started, failure, release, config, results, contractFingerprint;
     try {
@@ -142,6 +185,7 @@ async function execute(request, previousContract, cases) {
             && (!previousContract || previousContract === contractFingerprint)
             && Object.entries(judge).every(([key, value]) => config[key] === value), 'CALIBRATION_CONTRACT_CHANGED');
         lifecycle.assertActive();
+        if (resumed) await warmResumedJudge(frozen, lifecycle);
         started = true;
         const scored = await scoreCalibrationCases(cases, { ...frozen, cancelSignal: lifecycle.signal });
         // Persist the JSON representation used by the ordinary HTTP report.
@@ -213,9 +257,10 @@ async function startSeries(request) {
         if (err.code !== 11000) throw err;
     }
     if (!doc) return duplicate(await Series.findById(seriesId).lean(), request);
-    execute(request, doc.contractFingerprint, cases.slice(offset, offset + count))
+    const resumed = old?.state === 'failed' && Boolean(old.steps.at(-1).settlement);
+    execute(request, doc.contractFingerprint, cases.slice(offset, offset + count), resumed)
         .catch(err => logger.error('Judge calibration needs reconciliation', { requestId, code: errorCode(err) }));
     return receipt(doc);
 }
 
-module.exports = { startSeries, readSeries, validateProgress };
+module.exports = { startSeries, readSeries, reconcileSeries, validateProgress };

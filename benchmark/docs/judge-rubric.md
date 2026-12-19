@@ -269,7 +269,25 @@ offset after both native release and the original Core queue termination
 receipt are verified. The failed attempt stays in the series. Existing
 case scores, including failed attention controls, are immutable.
 Reconcile a lost reply by series and request ID. Never replace a running
-or uncertain request. If publication was interrupted after the final
+or uncertain request.
+
+If a judge connection closed with `JUDGE_INFERENCE_TERMINALITY_UNKNOWN`,
+finish native recovery and close the original failed queue dispatch first.
+Send the original slice body to
+`POST /api/benchmark/judge/calibration-series/reconcile`. This operation
+requires a matching resolved workload journal, restored Core admission
+and terminal queue receipt for the exact dispatch. It only settles an empty
+last slice after a verified prefix. It preserves the error and records
+the admission ID and receipt digest. It cannot generate a verdict, change
+the cursor or start inference. Read the series after a lost reply. A repeated
+reconciliation returns the settled series. Resume with a new queue dispatch
+at the unchanged offset once the step is failed with a verified settlement.
+Use the same judge settings and reference set. The first dispatch after
+settlement warms a cold judge under its own admission before the verdict
+timer starts. It keeps existing residents, uses the frozen context and
+does not add a score. Include this warmup in the reserved window.
+
+If publication was interrupted after the final
 release, repeating the identical final POST recovers the preallocated
 record ID. Only a completed series produces a qualification record, which
 can report either success or failure. The ordinary category, independence

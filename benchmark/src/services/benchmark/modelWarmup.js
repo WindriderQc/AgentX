@@ -390,6 +390,9 @@ async function warmupModel(hostUrl, model, options = {}) {
         // Defaults to on; flip false for the judge's own warmup (it IS the thing
         // that should coexist with test models on the same host).
         preUnloadOthers = true,
+        // A standalone calibration may warm a cold judge but owns no
+        // permission to evict a peer or reload an existing runner.
+        coldOnly = false,
         // Extra models to keep loaded when pre-unloading (e.g., the judge model
         // when the test is running on the same host). Embedding models are
         // always kept (shared isEmbeddingModelName predicate).
@@ -431,6 +434,7 @@ async function warmupModel(hostUrl, model, options = {}) {
         let modelAlreadyLoaded = false;
         let loadedModels = [];
         let loadedTarget = null;
+        let inventoryKnown = false;
         try {
             const psDeadline = createLocalDeadline(
                 5_000,
@@ -450,6 +454,7 @@ async function warmupModel(hostUrl, model, options = {}) {
 
                 if (psResponse.ok) {
                     const psData = await readBoundedJson(psResponse);
+                    inventoryKnown = Array.isArray(psData.models);
                     const loadedInfos = psData.models || [];
                     loadedModels = loadedInfos.map(m => m.name || m.model).filter(Boolean);
                     loadedTarget = loadedInfos.find((loaded) => isSameOllamaModel(loaded.name || loaded.model, model)) || null;
@@ -477,6 +482,12 @@ async function warmupModel(hostUrl, model, options = {}) {
             : null;
         const loadedNumCtx = readLoadedContextLength(loadedTarget);
         const contextMismatch = !!(modelAlreadyLoaded && requestedNumCtx && loadedNumCtx && loadedNumCtx !== requestedNumCtx);
+        if (coldOnly) {
+            if (!inventoryKnown || preUnloadOthers || (modelAlreadyLoaded && loadedNumCtx !== requestedNumCtx)) {
+                throw new Error('Cold judge warmup requires verified residency without reload');
+            }
+            if (modelAlreadyLoaded) return { ...warmupData, success: true, skipped: true };
+        }
         if (contextMismatch) {
             checkpoint();
             const loadedName = loadedTarget.name || loadedTarget.model || model;
