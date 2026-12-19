@@ -349,6 +349,7 @@ test('a softly withdrawn reminder reaches Family once without saving the specula
 
 async function familyCapture(t, recognize, { family = true, wakeWord = true, language = 'fr' } = {}) {
   const browser = syntheticBrowser(10000), turns = [], clips = [], metrics = [], final = [];
+  const answered = Promise.withResolvers();
   const conversation = new Conversation({
     naturalFamilySpeech: family,
     openAudio: (signal, failed) => browser.api.openAudio(signal, failed),
@@ -356,6 +357,7 @@ async function familyCapture(t, recognize, { family = true, wakeWord = true, lan
     transcribeEarly: blob => { clips.push((blob.size - 44) / 2); return recognize(clips.length); },
     transcribe: async blob => { final.push((blob.size - 44) / 2); return { text: 'Hey Nestor, texte final.' }; },
     turn: async (_session, text) => { turns.push(text); return { text: '' }; },
+    transcriptionEnded: () => { if (turns.length) answered.resolve(); },
     message() {}, timings() {}, transcriptionDone: (_, values) => metrics.push(values)
   });
   t.after(() => conversation.stop());
@@ -363,7 +365,7 @@ async function familyCapture(t, recognize, { family = true, wakeWord = true, lan
   browser.send(.05, 420);
   browser.send(0, 200);
   await flush();
-  return { ...browser, conversation, clips, turns, metrics, final };
+  return { ...browser, conversation, clips, turns, metrics, final, answered: answered.promise };
 }
 
 test('Family ends a clear question on its covered pause with one recognition and one turn', async t => {
@@ -429,6 +431,68 @@ test('French pause hints require a complete, unambiguous question or a clear hes
     'Est-ce que tu peux me montrer une photo ?', 'Quelle heure est-il et quel jour ?', 'Il fait beau.', '']) {
     assert.equal(hint(other), undefined, other);
   }
+});
+
+function shortPreview(text, evidence = {}) {
+  return { text, detectedLanguage: 'fr', recognition: {
+    requestedLanguage: 'fr-en', segments: 1, audioSeconds: 1.1, avgLogProbability: -.4, ...evidence
+  } };
+}
+
+test('a shorter French follow-up pause needs an unambiguous question and a reliable preview', () => {
+  const text = 'Et le lendemain ?', preview = shortPreview(text);
+  const hint = value => capture.familyPauseMs(value, 'fr', false, true);
+  assert.equal(hint(preview), 650);
+  assert.equal(hint(shortPreview('Et après ?', { requestedLanguage: 'fr', audioSeconds: 2, avgLogProbability: -.7 })), 650);
+  assert.equal(capture.familyPauseMs(preview, 'fr', false), undefined);
+  assert.equal(capture.familyPauseMs(preview, 'fr', true, true), undefined);
+  assert.equal(capture.familyPauseMs(preview, 'en', false, true), undefined);
+  for (const value of [text, { text }, { ...preview, detectedLanguage: 'en' }, { ...preview, control: 'stop' }]) {
+    assert.notEqual(hint(value), 650);
+  }
+  for (const evidence of [{ requestedLanguage: 'en' }, { segments: 2 }, { audioSeconds: 0 }, { audioSeconds: 2.1 },
+    { avgLogProbability: -.71 }, { avgLogProbability: NaN }, { avgLogProbability: undefined }]) {
+    assert.notEqual(hint(shortPreview(text, evidence)), 650);
+  }
+  for (const other of ['Et demain', 'Et demain.', 'Et demain…', 'Et, demain ?', 'Et... après ?', 'Hey Nestor, et demain ?',
+    'Et demain ou samedi ?', 'Non, et demain ?', 'Et demain, ajoute un rappel ?', 'Bye bye Nestor ?']) {
+    assert.notEqual(hint(shortPreview(other)), 650, other);
+  }
+});
+
+test('only an active Family follow-up takes the shorter pause in wake and open listening', async t => {
+  for (const wakeWord of [false, true]) {
+    const first = 'Et le lendemain ?', next = 'Et après ?';
+    const h = await familyCapture(t, n => shortPreview(n === 1 ? (wakeWord ? 'Hey Nestor, ' : '') + first : next),
+      { wakeWord, language: 'auto' });
+    h.send(0, 799); await flush();
+    assert.deepEqual(h.turns, []);
+    h.send(0, 1); await flush();
+    assert.deepEqual(h.turns, [first]);
+    await h.answered;
+    h.send(.05, 420); h.send(0, 200); await flush();
+    h.send(0, 449); await flush();
+    assert.deepEqual(h.turns, [first]);
+    h.send(0, 1); await flush();
+    assert.deepEqual(h.turns, [first, next]);
+    assert.deepEqual(h.metrics.map(m => m.silenceMs), [1000, 650]);
+    assert.deepEqual(h.clips, [620, 620]);
+    assert.deepEqual(h.final, []);
+  }
+});
+
+test('a soft continuation just before the shorter pause replaces the question and restores the full wait', async t => {
+  const h = await familyCapture(t, n => shortPreview(['Bonjour.', 'Et demain ?', 'Et demain matin ?'][n - 1]), { wakeWord: false });
+  h.send(0, 800); await h.answered;
+  h.send(.05, 420); h.send(0, 200); await flush();
+  h.send(0, 440); h.send(.012, 120); h.send(0, 200); await flush();
+  h.send(0, 799); await flush();
+  assert.deepEqual(h.turns, ['Bonjour.']);
+  h.send(0, 1); await flush();
+  assert.deepEqual(h.turns, ['Bonjour.', 'Et demain matin ?']);
+  assert.equal(h.metrics.at(-1).silenceMs, 1000);
+  assert.deepEqual(h.clips, [620, 620, 1380]);
+  assert.deepEqual(h.final, []);
 });
 
 test('a late preview cannot shorten a later capture, and no surface changes without Family opt-in', async t => {
