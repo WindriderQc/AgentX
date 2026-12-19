@@ -5,12 +5,16 @@
 const RuntimeCoordination = require('../../models/RuntimeCoordination');
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 const CALIBRATION = /^judge-(?:accuracy-|matrix-)?calibration:([a-f0-9-]+)$/i;
+// Calibration series use the queue-bound request ID from calibrationSeriesRequest.
+// Only accuracy slices have this form. Admission and cancellation IDs stay UUIDs.
+const ACCURACY_SLICE = /^judge-accuracy-calibration:[a-z0-9-]{1,48}-[a-f0-9]{32}$/;
 const fail = (statusCode, code, message) => { throw Object.assign(new Error(message), { statusCode, code }); };
 
 function isJudgeCalibration(item) {
-  const match = CALIBRATION.exec(item?.workloadId || '');
+  if (typeof item?.workloadId !== 'string') return false;
+  const match = CALIBRATION.exec(item.workloadId);
   return item?.principal === 'benchmark-service' && item.kind === 'judge'
-    && !item.batchId && Boolean(match && UUID.test(match[1]));
+    && !item.batchId && (ACCURACY_SLICE.test(item.workloadId) || Boolean(match && UUID.test(match[1])));
 }
 
 function project(item) {

@@ -278,7 +278,14 @@ The manifest uses `agentx.prepared-judge-cancellation/v1`, with the exact admiss
 workload, stable request UUID and reason in `scope` and `http.body`, and
 `execution.noRestart: true`. Keep this instance manifest and receipts outside Git.
 
-Use `cancel` when the installed Core predates the cancellation API. After recording
+The operator recognizes both legacy UUID calibrations and the queue-bound
+request IDs of accuracy series slices. Use the exact slice workload from
+its native receipt, never the series ID. The admission ID and the stable
+cancellation request ID must both be UUIDs. Cancellation does not advance
+the series cursor, publish a qualification or schedule a replacement.
+
+Use `cancel` when the installed Core predates the cancellation API or
+cannot recognize an accuracy series slice. After recording
 the stop, Core's existing `MUTATING → UNKNOWN` transition fences the original
 heartbeat and hands authority to native recovery. A cancellation acknowledgement
 is not completion. Repeating the same request observes that original handoff.
