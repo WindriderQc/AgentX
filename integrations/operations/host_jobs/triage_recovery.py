@@ -1,4 +1,4 @@
-"""Operator-only proof of a stopped, partially applied Secretary pass.
+"""Operator-only proof of a stopped Secretary pass.
 
 Never run the handler, mark it successful, acknowledge a delivery or move a
 cursor. Only the worker receipt changes. The supervisor observes it through
@@ -18,7 +18,7 @@ from .store import JobError, Store, exact_id, exact_request, load, lock, now
 
 def require(ok):
     if not ok:
-        raise JobError("TRIAGE_UNPROVEN", "Cannot verify a stopped partial triage pass.")
+        raise JobError("TRIAGE_UNPROVEN", "Cannot verify a stopped triage pass.")
 
 
 def timestamp(value):
@@ -69,6 +69,26 @@ def audit_window(path, start, end):
             if start <= timestamp(row["at"]) <= end:
                 events.append(row)
                 require(len(events) <= 5)
+    require(events)
+    return events
+
+
+def rules_refusal(event, started, turns, outbox, begin):
+    # loadRules fails before selection or rule application. The tool first
+    # calls flushJournal, which writes cursor.json before any retry. Require
+    # the empty directory to predate this run, even after possible removals.
+    require(event == {"at": event["at"], "tool": "gmail_secretary_backlog_next",
+                      "action": "oldest_unprocessed", "status": "error",
+                      "error": "Scheduled Gmail triage requires a verified set of Core rules"})
+    require(set(started) == {"kind", "requestId", "verified", "startedAt"}
+            and turns.name not in os.listdir(turns.parent))
+    stat = outbox.lstat()
+    require(not outbox.is_symlink() and max(stat.st_mtime, stat.st_ctime) < begin.timestamp())
+    identity = [stat.st_dev, stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns]
+    return "TRIAGE_PREFLIGHT_FAILURE", "UNVERIFIED_CORE_RULES", [event, started, identity]
+
+
+def validate_partial(events):
     require(len(events) == 5 and all(row["status"] == "ok" for row in events))
     first, applied, page, saved, pending = events
     require(first["tool"] == "gmail_secretary_backlog_next" and first["action"] == "oldest_unprocessed"
@@ -86,7 +106,6 @@ def audit_window(path, start, end):
             and all(p["action"] == "next" and p["outcome"] == "ready"
                     and re.fullmatch("[a-f0-9]{64}", p["pageId"]) for p in (page, pending))
             and page["pageId"] != pending["pageId"])
-    return events
 
 
 def evidence(config, local):
@@ -106,6 +125,10 @@ def evidence(config, local):
     events = audit_window(audit, begin, end)
     times = [timestamp(e["at"]) for e in events] + [end]
     require(timestamp(started["startedAt"]) <= times[0] and all(a < b for a, b in zip(times, times[1:])))
+    turns = folder / request_id
+    if len(events) == 1:
+        return rules_refusal(events[0], started, turns, outbox, begin)
+    validate_partial(events)
     issued = load(root / "native-worker.json")["issued"]
     reviews = root / "page-reviews"
     first = load(reviews / (events[2]["pageId"] + ".json"))
@@ -114,7 +137,6 @@ def evidence(config, local):
     require(first["pageId"] == events[2]["pageId"] and first["actions"] == []
             and issued["pageId"] == events[4]["pageId"] and issued["kind"] == "attachment"
             and not (reviews / (issued["pageId"] + ".json")).exists())
-    turns = folder / request_id
     require(sorted(p.name for p in turns.iterdir()) == ["1.json", "2.json", "3.json"])
     rows = [load(turns / f"{i}.json") for i in range(1, 4)]
     for i, turn in enumerate(rows):
@@ -124,7 +146,7 @@ def evidence(config, local):
     require(len({exact_request(turn["turnId"]) for turn in rows}) == 3)
     # The evidence writer stores UTC to whole seconds.
     require(timestamp(rows[1]["finishedAt"]).replace(microsecond=0) <= timestamp(first["at"]) <= times[3])
-    return [events, started, rows, first, issued]
+    return "TRIAGE_PARTIAL_FAILURE", "UNFINISHED_ATTACHMENT_REVIEW", [events, started, rows, first, issued]
 
 
 def recover(root, config, request_id, actor, confirmation=None):
@@ -139,16 +161,16 @@ def recover(root, config, request_id, actor, confirmation=None):
         require(supervisor.root != worker.root)
         with lock(worker.root / (identifier + ".worker.lock"), blocking=False), supervisor.locked():
             local, central = ownership(worker, supervisor, identifier, request_id)
-            proof = evidence(load(Path(config)), local)
+            code, reason, proof = evidence(load(Path(config)), local)
             encoded = json.dumps([local, central, proof, actor], sort_keys=True, separators=(",", ":")).encode()
             digest = hashlib.sha256(encoded).hexdigest()
             receipt = {"requestId": request_id, "sha256": digest, "applied": False}
             if confirmation is None:
                 return receipt
             require(confirmation == digest)
-            updated = {**local, "state": "failed", "phase": "terminal", "code": "TRIAGE_PARTIAL_FAILURE",
+            updated = {**local, "state": "failed", "phase": "terminal", "code": code,
                        "reconciliation": {"at": now(), "actor": actor, "sha256": digest,
-                                          "original": local, "reason": "UNFINISHED_ATTACHMENT_REVIEW"}}
+                                          "original": local, "reason": reason}}
             worker.write_record(updated)
             require(worker.record(request_id) == updated)
             return {**receipt, "applied": True}

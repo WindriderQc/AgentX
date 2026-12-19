@@ -25,12 +25,12 @@ It installs no jobs until an operator configures its native runtime.
 | `session_archive.py` | `--host-label`, one `--source label=path` per directory or file, `--destination-host`, existing `--destination-root`, private `--state-dir`; optional `--dry-run` | Append-only push of local Claude Code / Codex session transcripts from the host that holds them (`collect` starts it from the archive host); verifies each file by SHA-256 on arrival, replaces a session that only grew, keeps any other replaced version, never deletes, never reads credential files |
 | `archive_mirror.py` | Required `--source-host`, `--source-root`, private `--destination`; optional `--latest-zfs-snapshot`, `--remote-receipt` | Append-only pull of a private archive directory (for example the Secretary evidence archive); copies new and changed files, verifies each by SHA-256, keeps replaced versions, never deletes |
 
-## Reconciling an interrupted Secretary attachment review
+## Reconciling a stopped Secretary triage pass
 
-The local operator can close one specific partial failure. First check the
+The local operator can close two specific failures. First check the
 scheduled request in both Operations and the retained worker. Inspect the
 private Gmail audit, outstanding journal, page reviews and inference receipts.
-Confirm that the worker exited, the label and journal write are accounted
+Confirm that the worker exited, all label and journal writes are accounted
 for, and no card, proposal or other action needs reconciliation. Keep the
 original receipts. Run the following from this directory on the worker host
 with the installed triage configuration.
@@ -39,10 +39,20 @@ with the installed triage configuration.
 python3 -B -m host_jobs.triage_recovery --root "$WORKER_ROOT" --config "$TRIAGE_CONFIG" --request "$REQUEST_ID" --actor "$OPERATOR"
 ```
 
-The preview requires three finished Hermes turns, one journaled non-action
-classification, one recorded page without actions, and one outstanding
-attachment. The Secretary refuses task proposals from attachments. Other
-patterns stay unresolved. Confirm the reviewed preview by adding
+The preview accepts only the following cases.
+
+- An interrupted attachment review requires three finished Hermes turns, one
+  journaled non-action classification, one recorded page without actions, and
+  one outstanding attachment. The Secretary refuses task proposals from attachments.
+- A scheduled rules refusal requires exactly one audited backlog error for
+  unverified Core rules, the initial transport receipt, and no turn directory.
+  The rules check precedes Gmail selection but follows the journal retry.
+  Any retry writes a cursor first, so the outbox must exist, be empty and
+  have both modification and change times predating the pass. If investigating
+  a Core restart, independently compare the run window with the container
+  creation and start times. The refusal alone cannot identify the outage cause.
+
+Other patterns stay unresolved. Confirm the reviewed preview by adding
 `--confirm "$SHA256"` to the same command. This records a failure under the
 original worker identity. The supervisor reads that result on its next
 tick or through `host_jobs_control.py --root "$OPERATIONS_ROOT" reconcile --request "$REQUEST_ID"`.
