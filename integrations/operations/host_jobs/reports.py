@@ -121,8 +121,16 @@ def run_report(store, job, request_id, active_path):
         preview = due is None
         record["metrics"]["manualPreview"] = preview
         options = job["options"]
-        settings = load(Path(options["deliveryConfig"]))
-        validate_owner(options, settings, due)
+        if options.get("ownership") == "operations":
+            # Installed only after retiring the old schedule. The supervisor
+            # receipt and occurrence fence still govern every real refresh.
+            if (job["id"] != "shared-drive-janitor-assessment" or not muted
+                    or any(k in options for k in ("legacyJobId", "openclaw", "deliveryConfig"))):
+                raise JobError("REPORT_POLICY_INVALID", "Standalone Janitor must be local and silent.")
+            settings = None
+        else:
+            settings = load(Path(options["deliveryConfig"]))
+            validate_owner(options, settings, due)
         if not muted and telegram(options, settings, "check", True) != {"checked": True}:
             raise JobError("REPORT_CHANNEL_INVALID", "Missing Telegram settings.")
         if not preview:
