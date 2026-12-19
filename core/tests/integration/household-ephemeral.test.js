@@ -110,13 +110,21 @@ test('both real Open selectors default to ephemeral; explicit OFF works and nati
     expect(retained).toMatchObject({ ephemeral: false, ephemeralExplicit: true });
   }
   const before = executeForTest.mock.calls.length;
-  const refused = await request(app).post(base).send({ backend: 'openclaw', ephemeral: true }).expect(409);
-  expect(refused.body.code).toBe('CONVERSATION_EPHEMERAL_UNSUPPORTED');
-  const native = await create({ backend: 'openclaw' });
-  const transient = await change(native, true, { backend: 'agentx' });
-  expect(transient.backend).toBe('agentx');
-  expect(executeForTest.mock.calls.length).toBe(before);
-  await request(app).post(`${base}/${transient.sessionId}/privacy`).send({ ephemeral: false, ephemeralExplicit: false }).expect(400);
+  const { OPENCLAW_GATEWAY_URL, OPENCLAW_GATEWAY_TOKEN } = process.env;
+  Object.assign(process.env, { OPENCLAW_GATEWAY_URL: 'http://127.0.0.1:1', OPENCLAW_GATEWAY_TOKEN: 'fixture' });
+  try {
+    const refused = await request(app).post(base).send({ backend: 'openclaw', ephemeral: true }).expect(409);
+    expect(refused.body.code).toBe('CONVERSATION_EPHEMERAL_UNSUPPORTED');
+    const native = await create({ backend: 'openclaw' });
+    const transient = await change(native, true, { backend: 'agentx' });
+    expect(transient.backend).toBe('agentx');
+    expect(executeForTest.mock.calls.length).toBe(before);
+    await request(app).post(`${base}/${transient.sessionId}/privacy`).send({ ephemeral: false, ephemeralExplicit: false }).expect(400);
+  } finally {
+    for (const [key, value] of Object.entries({ OPENCLAW_GATEWAY_URL, OPENCLAW_GATEWAY_TOKEN })) {
+      if (value == null) delete process.env[key]; else process.env[key] = value;
+    }
+  }
 });
 
 test('a streaming submission freezes its policy and blocks a concurrent transition; errors and retries stay transient', async () => {

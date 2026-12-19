@@ -32,7 +32,7 @@ const waitingReaction = require('./waiting-reaction');
 const { profileUnavailable } = require('../../src/services/conversationWorks/performance');
 const { turnUsage } = require('../../src/services/conversations/turnAccounting');
 function createPersonaTurnHandler({
-  logger, runtimeServices, conversations, conversationEnv, executeConversation, requireNativeAgent, preferencesFor = null, conversationWorks = null, artx = null, ambient = null,
+  logger, runtimeServices, conversations, conversationEnv, executeConversation, requireNativeAgent, retired = () => false, preferencesFor = null, conversationWorks = null, artx = null, ambient = null,
   familyTasks, ownerMemory, familyMemory, notesFor, personalAttachments, knowledgeState, openHold, openingPayload, kitchenTimer, tidySession,
   sounds, visuals, brain, memberWork, conversationImages, screenPages = require('../../public/js/screen-pages'), warmup = null, presentationCompanion = null, activePersonaTurns, validClientTurnId,
   envelope, fail, cleanText, assessSafety, childBoundaryReply, escalationReply, detectMemoryRequest,
@@ -137,6 +137,7 @@ function createPersonaTurnHandler({
       )) {
         return fail(res, 403, 'Native Family voice can use only its exact child-safe session contract', 'VOIX_FAMILY_SESSION_REQUIRED');
       }
+      if (selectedBackend === 'openclaw' && retired()) return fail(res, 409, 'This conversation is read-only. Start a new conversation.', 'HOUSEHOLD_ENGINE_UNAVAILABLE');
       if (req.body?.ephemeral !== undefined && req.body.ephemeral !== entry.ephemeral) {
         return fail(res, 409, 'The submitted privacy policy does not match this context.', 'CONVERSATION_PRIVACY_MISMATCH');
       }
