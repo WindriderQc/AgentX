@@ -17,13 +17,14 @@ const DISPLAYED_TURNS = 500;
 
 function createBrowserSessionControls({
   personas, conversations, envelope, cleanText, fail, activePersonaTurns,
-  validClientTurnId, nestorClient, memberWork = null, desktopHistory, reconcileConversation = null
+  validClientTurnId, nestorClient, retired = () => false, archiveWorks, memberWork = null, desktopHistory, reconcileConversation = null
 }) {
   // modeId narrows a space to the one mode its turn route accepts, so nothing it
   // lists or resumes is refused on the first turn.
   function registerBrowserSessionControls(prefix, packId, scopeId, router = personas, consumer = null, modeId = null) {
     const sessionScope = consumer === 'llmx' ? llmx.sessionScope(scopeId === 'family' ? 'family' : 'personal')
       : { packId, ...(scopeId ? { scopeId } : {}), ...(modeId ? { modeId } : {}) };
+    if (!consumer) require('./retired-history').registerRetiredHistory(router, prefix, { conversations, fail, envelope, retired, archiveWorks });
     router.get(`${prefix}/sessions/recent`, async (req, res) => {
       try {
         const limit = Math.max(1, Math.min(Number(req.query.limit) || 3, 5));
@@ -31,7 +32,7 @@ function createBrowserSessionControls({
         const personaOnly = req.query.personaOnly === 'true';
         const sessions = await conversations.listSessions({
           ...sessionScope,
-          status: 'active',
+          status: 'active', ...(retired() && { backend: { $ne: 'openclaw' } }),
           turnCount: { $gt: 0 }, ...(Date.parse(req.query.before) ? { lastTurnAt: { $lt: new Date(req.query.before) } } : {}), // older page
           ...(personaOnly ? { 'persona.id': { $exists: true, $ne: '' } } : {})
         }, { sort: { lastTurnAt: -1, createdAt: -1 }, limit: limit * 3 });
@@ -67,6 +68,9 @@ function createBrowserSessionControls({
           status: 'active'
         });
         if (!session) return fail(res, 404, 'Conversation not found in this space', 'VOICE_PERSONA_SESSION_NOT_FOUND');
+        if (session.backend === 'openclaw' && retired() && req.query?.turnId === undefined) {
+          return fail(res, 409, 'This conversation is read-only. Open it in the archive.', 'HOUSEHOLD_ENGINE_UNAVAILABLE');
+        }
         if (session.ephemeral) return fail(res, 404, 'Ephemeral context is not retained history.', 'VOICE_PERSONA_SESSION_NOT_FOUND');
         const pack = packById(packId);
         if (!pack.modes.some((mode) => mode.id === session.modeId)) {

@@ -182,7 +182,10 @@ function register(api) {
     decide: require('../../src/services/artxDecision').createArtxDecision({ inference: runtimeServices.inference, consumerContract: HOUSEHOLD_CONSUMER_CONTRACT,
       taskType: require('./conversation-executor').voiceTask(conversationEnv) }),
     householdActive: () => require('../../src/services/interactivePriorityService').householdTurnActive() }));
+  const retired = () => !configuredOpenClaw(conversationEnv);
   const requireNativeAgent = async id => {
+    if (retired()) throw Object.assign(new Error('OpenClaw is unavailable. Start a new conversation with a configured engine.'),
+      { statusCode: 409, code: 'HOUSEHOLD_ENGINE_UNAVAILABLE' });
     if (id === 'main') return;
     const { agents } = await nestorClient({ operation: 'agents' });
     if (!agents?.some(agent => agent.id === id)) throw Object.assign(new Error('Choose an existing OpenClaw agent.'), { statusCode: 400 });
@@ -454,7 +457,7 @@ function register(api) {
   };
   const validClientTurnId = value => typeof value === 'string' && /^[a-zA-Z0-9-]{16,80}$/.test(value);
   const registerBrowserSessionControls = createBrowserSessionControls({
-    personas, conversations, envelope, cleanText, fail, activePersonaTurns,
+    personas, conversations, envelope, cleanText, fail, activePersonaTurns, retired, archiveWorks: () => conversationWorks?.repo,
     validClientTurnId, nestorClient, memberWork, desktopHistory: executeConversation.desktopHistory, reconcileConversation: session => executeConversation.reconcile?.(session)
   });
   registerBrowserSessionControls('/private', 'personal_operator'); visuals.register(personas); brain.register(personas); memberWork.register(personas);
@@ -499,7 +502,7 @@ function register(api) {
   const tidySession = require('../../src/services/familyTidySession').createFamilyTidySession({ conversations, familyTasks,
     frame: require('../../src/services/photos/photoFrameService').createPhotoFrameService() });
   const handlePersonaTurn = createPersonaTurnHandler({
-    logger, runtimeServices, conversations, conversationEnv, executeConversation, requireNativeAgent, preferencesFor, conversationWorks, artx, ambient,
+    logger, runtimeServices, conversations, conversationEnv, executeConversation, requireNativeAgent, retired, preferencesFor, conversationWorks, artx, ambient,
     familyTasks, ownerMemory, familyMemory, notesFor, personalAttachments, knowledgeState, openHold, openingPayload, kitchenTimer, tidySession,
     sounds, visuals, brain, memberWork, conversationImages, screenPages, warmup, presentationCompanion, activePersonaTurns, validClientTurnId,
     envelope, fail, cleanText, assessSafety, childBoundaryReply, escalationReply, detectMemoryRequest,

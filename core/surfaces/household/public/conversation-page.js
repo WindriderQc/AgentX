@@ -372,7 +372,6 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   };
   async function createSession(prefs, signal) {
     recap?.clear();
-    // A new session has no history: never leave an older transcript on screen beside it.
     if (transcript.querySelector('.conversation-message')) {
       transcript.innerHTML = '<p class="empty">Our conversation will appear here.</p>'; partial = null; clearBoard(); brain.reset();
     }
@@ -1043,6 +1042,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     onResume: async id => { const data = await api(`${sessionBase}/${encodeURIComponent(id)}/history`); return resumeSession(data.session, el('conversationHistoryToggle')); }
   });
   if (!privacyChoice.snapshot().ephemeral) void recap?.refresh();
+  window.HouseholdArchive.mount(el('conversationRecent'), { sessionBase, api, family });
   let historyRequest = 0;
   function setHistoryOpen(visible, restoreFocus = false) {
     el('conversationHistory').hidden = !visible;
