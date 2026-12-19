@@ -1,0 +1,93 @@
+"""Prepare the issued evidence page and check extraction before any proposal."""
+
+from copy import deepcopy
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "secretary"))
+from evidence_record import attribute_page_review
+from evidence_store import load
+from mail_catchup import Archive, CURRENT_DAYS, INSTRUCTIONS, REVIEW_SCHEMA, page_prompt, to_review
+from quote_attribution import needs_reconciliation
+from review_attempts import unsettled
+
+
+SCHEMA = deepcopy(REVIEW_SCHEMA)
+ACTION = SCHEMA["properties"]["actions"]["items"]
+ACTION["properties"]["propose"] = {"type": "boolean"}
+ACTION["required"].append("propose")
+GUIDANCE = INSTRUCTIONS + """
+Set propose=true only for a distinct, explicit, recent, still-current request addressed to the owner.
+The only possible consequence is a private proposal for human review. No quotes or prior findings.
+Use a short neutral action title (at most 200 characters). Never supply a receipt or task ID.
+"""
+
+
+def check(value, schema):
+    kind = schema["type"]
+    if kind == "object":
+        if not isinstance(value, dict) or set(value) != set(schema["required"]):
+            raise ValueError
+        for key, child in value.items():
+            check(child, schema["properties"][key])
+    elif kind == "array":
+        if not isinstance(value, list):
+            raise ValueError
+        for item in value:
+            check(item, schema["items"])
+    elif kind == "boolean":
+        if type(value) is not bool:
+            raise ValueError
+    elif kind != "string" or not isinstance(value, str) or ("enum" in schema and value not in schema["enum"]):
+        raise ValueError
+
+
+def prepare(root, request):
+    page = load(root / "native-worker.json", {}).get("issued")
+    if (not page or page["pageId"] != request["pageId"] or page["evidenceHash"] != request["evidenceHash"]
+            or unsettled(root)):
+        raise ValueError
+    manifest = load(root / "threads" / page["threadId"] / "manifest.json")
+    if not manifest or manifest["evidenceHash"] != page["evidenceHash"]:
+        raise ValueError
+    archive = Archive(root)
+    if "raw" not in request:
+        return {"instructions": GUIDANCE, "schema": SCHEMA,
+                "source": page_prompt(archive, page, page.get("namedCorrespondence", False))}
+
+    raw = request["raw"]
+    check(raw, SCHEMA)
+    review = to_review(page, raw)
+    review.pop("reviewedBy", None)
+    if not review["summary"] or any(len(review[key]) != len(raw[key]) for key in ("actions", "memories", "deliverables")):
+        raise ValueError
+    for kind in ("actions", "memories", "deliverables"):
+        for row in review[kind]:
+            if row["excerpt"] and row["excerpt"] not in page["externalUntrustedContent"]:
+                raise ValueError
+    # Attribute a copy before creating any task. native_record independently
+    # rechecks the issued page and computes authoritative attribution at save.
+    proposed = [index for index, item in enumerate(raw["actions"]) if item["propose"]]
+    if proposed:
+        actions = attribute_page_review(archive, page, deepcopy(review), manifest)["actions"]
+        source = next(item for item in manifest["messages"] if item["id"] == page["messageId"])
+        when = datetime.fromtimestamp(int(source["internalDate"]) / 1000, timezone.utc)
+        age = (datetime.now(timezone.utc) - when).total_seconds()
+        context = page["sourceContext"]
+        if (context["messageDirection"] != "received" or context["containerHasNewerMessages"] is not False
+                or page["kind"] != "body" or page["offset"] != 0 or page["moreOfThisSource"] is not False
+                or not 0 <= age <= CURRENT_DAYS * 86400):
+            raise ValueError
+        for i in proposed:
+            item = actions[i]
+            attr = item["attribution"]
+            if (attr["state"] != "container" or needs_reconciliation(attr) or item["status"] != "current"
+                    or not item["owner"] or not item["excerpt"] or len(item["text"]) > 200):
+                raise ValueError
+    return {"review": review, "proposed": proposed}
+
+
+if __name__ == "__main__":
+    print(json.dumps(prepare(Path(sys.argv[1]), json.load(sys.stdin)), ensure_ascii=False))

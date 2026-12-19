@@ -61,6 +61,7 @@ function projectJob(row) {
       at: /^\d{2}:\d{2}$/.test(cadence.at || '') ? cadence.at : null, timezone: text(cadence.timezone, 80) || 'UTC' },
     nextRunAt: date(row.nextRunAt), lastSuccessAt: date(row.lastSuccessAt), lastRun,
     ...(report ? {lastScheduledRun, deliveryMuted: row.deliveryMuted === true} : {}),
+    ...(['gmail-triage', 'memory-review-synthesis', 'finance-alert-refresh'].includes(row.kind) ? {lastScheduledRun} : {}),
     failureCount: Number(row.failureCount) || 0, gateType: ['core-backup', 'file', 'snapshot'].includes(row.gateType) ? row.gateType : null,
     source: { ready: source.ready === true, label: text(source.label, 120), code: text(source.code, 80), sourceAt: date(source.sourceAt), cached: source.cached === true },
     legacyTask: text(row.legacyTask, 180) };
@@ -98,7 +99,8 @@ async function defaultRunner(target, command) {
 async function mirrorSnapshot(snapshot) {
   const cluster = require('./clusterScheduleService');
   const entries = snapshot.jobs.map(job => {
-    const run = job.kind === 'scheduled-report' ? job.lastScheduledRun : job.lastRun;
+    const run = Object.hasOwn(job, 'lastScheduledRun') ? job.lastScheduledRun : job.lastRun;
+    const requiresGpu = ['gmail-triage', 'memory-review-synthesis'].includes(job.kind);
     const days = job.schedule.type === 'weekdays' ? '1-5' : job.schedule.type === 'weekly' ? (job.schedule.weekday + 1) % 7 : '*';
     return { source: 'agentx-system', sourceId: `operations-${job.id}`, name: job.name,
     taskType: ['offhost-backup', 'archive-mirror', 'session-archive'].includes(job.kind) ? 'backup' : 'sync', host: null, model: null, agent: null,
@@ -106,9 +108,9 @@ async function mirrorSnapshot(snapshot) {
       ? {type: 'cron', cron: `${Number(job.schedule.at.slice(3))} ${Number(job.schedule.at.slice(0, 2))} * * ${days}`, timezone: job.schedule.timezone}
       : {type: 'interval', intervalMs: job.schedule.minutes * 60_000, timezone: job.schedule.timezone},
     enabled: job.enabled, lastRun: run?.startedAt || null,
-    estimatedDurationMs: run?.durationMs || null, vramMb: 0,
+    estimatedDurationMs: run?.durationMs || null, vramMb: requiresGpu ? null : 0,
     metadata: {scheduler: 'agentx-operations', sourceAuthority: 'native-operations-supervisor', controlUrl: '/operations-jobs',
-      executionHost: job.hostLabel, state: job.kind === 'scheduled-report' ? run?.state || 'never' : job.state, gateType: job.gateType, requiresGpu: false,
+      executionHost: job.hostLabel, state: job.kind === 'scheduled-report' ? run?.state || 'never' : job.state, gateType: job.gateType, requiresGpu,
       nextRunAtMs: job.nextRunAt ? Date.parse(job.nextRunAt) : null} };
   });
   await cluster.syncEntries(entries);

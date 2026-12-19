@@ -77,7 +77,7 @@ async function selectBacklogMessage(config, mode, run) {
   };
   if (mode === "recent") {
     const response = await run(buildSearchCommand({
-      scope: "messages", query: 'in:inbox -in:spam -in:trash -label:"Secretary/Processed"', max: 1,
+      scope: "messages", query: 'in:inbox -in:spam -in:trash -in:drafts -in:sent -label:"Secretary/Processed"', max: 1,
     }, config), config);
     const matches = messageRows(response);
     if (!Array.isArray(matches)) throw new Error("Gmail recent search returned an invalid response");
@@ -125,6 +125,13 @@ async function selectBacklogMessage(config, mode, run) {
 
 async function inspectBacklogMessage(selected, config, context, run) {
     const inspected = await run(buildBacklogReadCommand(selected, config), config);
+    if ((inspected?.id && inspected.id !== selected.id)
+        || (selected.threadId && inspected?.threadId && inspected.threadId !== selected.threadId)) {
+      throw new Error("The backlog read did not match the selected Gmail source");
+    }
+    // The evidence reader computes offsets in Unicode code points. Slicing by
+    // UTF-16 units would lose text across pages containing supplementary characters.
+    const chars = typeof inspected?.body === "string" ? Array.from(inspected.body) : [];
     return {
       status: "ready",
       ...context,
@@ -135,8 +142,8 @@ async function inspectBacklogMessage(selected, config, context, run) {
         date: inspected?.date || selected.date,
         from: inspected?.from || selected.from,
         subject: unwrapExternalText(inspected?.subject || selected.subject),
-        body: typeof inspected?.body === "string" ? inspected.body.slice(0, 20000) : "",
-        bodyTruncated: inspected?.bodyTruncated === true || (typeof inspected?.body === "string" && inspected.body.length > 20000),
+        body: chars.slice(0, BACKLOG_PAGE_CHARS).join(""),
+        bodyTruncated: inspected?.bodyTruncated === true || chars.length > BACKLOG_PAGE_CHARS,
         sourceHash: inspected?.sourceHash,
         nextOffset: inspected?.nextOffset,
         totalChars: inspected?.totalChars,

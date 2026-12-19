@@ -9,9 +9,10 @@ import sys
 import uuid
 
 from . import health, patch_hosts, schedule, transport
-from .store import JobError, Store, TERMINAL, exact_id, exact_request, now, save
+from .store import JobError, LOCAL_JOBS, LOCAL_WRAPPERS, Store, TERMINAL, exact_id, exact_request, now, save
 
 PUBLIC_RUN_KEYS = ("requestId", "jobId", "state", "trigger", "createdAt", "startedAt", "finishedAt", "dueAt", "nextAttemptAt", "code", "exitCode", "metrics", "sourceAt")
+FENCED_SCHEDULES = LOCAL_JOBS | {"scheduled-report"}
 
 
 def public_run(record):
@@ -72,6 +73,12 @@ class Supervisor:
             if revision is not None and revision != config.get("revision", 1):
                 raise JobError("REVISION_CONFLICT", "The configuration changed. Refresh before editing.")
             job = self.store.job(config, identifier)
+            if job["kind"] in LOCAL_JOBS:
+                host = config["hosts"][job["hostId"]]
+                if host.get("transport") != "local" or not host.get("stateRoot"):
+                    raise JobError("LOCAL_WORKER_REQUIRED", "This job requires its installed local worker.")
+                if trigger != "scheduled" and (job["kind"] in LOCAL_WRAPPERS or trigger != "manual" or due_at):
+                    raise JobError("SCHEDULED_ONLY", "This job only accepts an installed scheduled occurrence.")
             if trigger == "scheduled" and not job.get("enabled"):
                 raise JobError("JOB_PAUSED", "Automatic starts are paused for this job.")
             state = self.store.state()
@@ -81,11 +88,11 @@ class Supervisor:
                 raise JobError("JOB_ACTIVE", "This job already has an accepted or unresolved execution.")
             # Two overlapping ticks can both read an old window, even if the
             # first process finishes before the second one calls start().
-            if job["kind"] == "scheduled-report" and trigger == "scheduled":
+            if job["kind"] in FENCED_SCHEDULES and trigger == "scheduled":
                 due, _ = schedule.window(job["schedule"])
                 if (not due_at or schedule.instant(due_at) != due or not own.get("lastDueAt")
                         or schedule.instant(own["lastDueAt"]) >= due):
-                    raise JobError("OCCURRENCE_NOT_DUE", "No new report occurrence is due.")
+                    raise JobError("OCCURRENCE_NOT_DUE", "No new report or operation occurrence is due.")
                 own["lastScheduledRequest"] = request_id
             resolved_gate = gate or schedule.source_marker(job, own.get("source"))
             if not resolved_gate.get("ready"):
@@ -193,7 +200,9 @@ class Supervisor:
                 job["deliveryMuted"] = changes["deliveryMuted"]
             if job["kind"] == "scheduled-report" and "schedule" in changes:
                 raise JobError("INVALID_SCHEDULE", "Report delivery follows its installed schedule.", 400)
-            resume_report = job["kind"] == "scheduled-report" and not job.get("enabled") and changes.get("enabled") is True
+            if job["kind"] in LOCAL_WRAPPERS and "schedule" in changes:
+                raise JobError("INVALID_SCHEDULE", "This job follows its installed schedule.", 400)
+            resume = job["kind"] in FENCED_SCHEDULES and not job.get("enabled") and changes.get("enabled") is True
             if "enabled" in changes:
                 if not isinstance(changes["enabled"], bool):
                     raise JobError("INVALID_CHANGE", "Enabled must be a boolean.", 400)
@@ -207,9 +216,9 @@ class Supervisor:
                     raise JobError("INVALID_SCHEDULE", "The cadence contains unsupported fields.", 400)
                 job["schedule"] = schedule.validate(incoming)
             config["revision"] = config.get("revision", 1) + 1
-            if resume_report:
-                # Advance before enabling. Never send an occurrence missed
-                # while paused or a delivery already owned by the old cron.
+            if resume:
+                # Advance before enabling. Never replay an occurrence missed
+                # while paused or one already owned by the previous scheduler.
                 state = self.store.state()
                 due, _ = schedule.window(job["schedule"])
                 state["jobs"].setdefault(identifier, {})["lastDueAt"] = due.isoformat()
