@@ -848,7 +848,9 @@ Private native Household creates use the same binding. ComfyUI only executes
 bounded server-owned graphs; callers cannot submit arbitrary workflows.
 
 The Atelier's optional imageX surface delegates bounded text advice and planning
-to Hermes through a gateway-authenticated OpenClaw plugin route. Core stores
+to Hermes through the private studio socket or a configured legacy relay.
+Core inspects explicitly selected references locally through the same pinned
+vision capability that supplies descriptions for text-only gateway models. Core stores
 sessions, transcript and operational evidence in its canonical Conversation
 capability under `image-workshop`; the harness is an execution adapter. The UI
 applies a validated proposal explicitly before normal image creation. Core

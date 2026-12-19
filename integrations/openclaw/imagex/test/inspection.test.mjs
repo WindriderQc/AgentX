@@ -12,6 +12,36 @@ const fixture = () => {
       nativeReceipt: { source: 'openclaw', mode: 'agent', requestId: '11111111-1111-4111-8111-111111111111',
         runId: 'native-fixture', completion: 'completed', requested: { agentId: 'main' } } } };
 };
+const vision = () => {
+  const input = fixture();
+  Object.assign(input.referenceInspection, { version: 2, source: 'agentx-vision',
+    nativeReceipt: { source: 'agentx', mode: 'vision', requestId: '11111111-1111-4111-8111-111111111111',
+      runId: '22222222-2222-4222-8222-222222222222', completion: 'completed', requested: { model: 'agentx-primary' } } });
+  return input;
+};
+test('relay accepts verified AgentX Vision for consultations and plans and rejects mixed or incomplete receipts', () => {
+  const input = vision();
+  validateInspection(input);
+  validateInspection({ action: 'consult', prompt: 'Describe', context: input.request, referenceInspection: input.referenceInspection });
+  const legacy = fixture().referenceInspection;
+  for (const patch of [
+    { version: 1 }, { source: legacy.source }, { version: 1, source: legacy.source },
+    { nativeReceipt: legacy.nativeReceipt }, { referenceSha256: 'b'.repeat(64) }, { analysis: '💡'.repeat(8001) }, { pixels: 'raw' }
+  ]) {
+    const changed = vision();
+    Object.assign(changed.referenceInspection, patch);
+    assert.throws(() => validateInspection(changed), /Invalid verified/);
+  }
+  for (const patch of [
+    { completion: 'unknown' }, { source: 'openclaw' }, { mode: 'agent' }, { requestId: '1'.repeat(36) }, { runId: null },
+    { runId: 'unverified' }, { requested: { model: 'other' } }, { requested: { model: 'agentx-primary', agentId: 'main' } },
+    { token: 'untrusted' }
+  ]) {
+    const changed = vision();
+    Object.assign(changed.referenceInspection.nativeReceipt, patch);
+    assert.throws(() => validateInspection(changed), /Invalid verified/);
+  }
+});
 test('gateway accepts only bounded completed Main evidence bound to the exact ordered set', () => {
   validateInspection(fixture()); validateInspection({ action: 'consult', context: {}, prompt: 'Text only' });
   for (const mutate of [

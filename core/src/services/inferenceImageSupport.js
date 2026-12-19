@@ -3,6 +3,10 @@
 // Check the exact routed model/host. Never drop images or silently reroute them.
 async function requireImageSupport({ messages, model, hostUrl, signal, fetch }) {
   if (!messages?.some(message => message.images?.length)) return;
+  return checkVisionCapability({ model, hostUrl, signal, fetch });
+}
+
+async function checkVisionCapability({ model, hostUrl, signal, fetch }) {
   const abort = new AbortController();
   const cancel = () => abort.abort(signal.reason);
   const timer = setTimeout(() => abort.abort(), 10000);
@@ -20,4 +24,4 @@ async function requireImageSupport({ messages, model, hostUrl, signal, fetch }) 
       { statusCode: 400, code: 'INFERENCE_VISION_REQUIRED' });
   } finally { clearTimeout(timer); signal?.removeEventListener('abort', cancel); }
 }
-module.exports = { requireImageSupport };
+module.exports = { requireImageSupport, checkVisionCapability };

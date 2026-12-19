@@ -3,9 +3,7 @@
 const fetch = require('node-fetch');
 const { TrustedRuntimeServiceError, topologyRefusal } = require('../services/routing/trustedRuntimeError');
 const { prepareInferenceRuntime } = require('../services/inferenceRuntimePolicy');
-const {
-  executeAdmittedOllamaAttempt,
-} = require('../services/routing/inferenceAttemptExecutor');
+const { executeAdmittedOllamaAttempt } = require('../services/routing/inferenceAttemptExecutor');
 const { executeAdmittedOllamaStream } = require('../services/routing/inferenceStreamExecutor');
 const { withInferenceRetry } = require('../services/routing/inferenceRetry');
 const { telemetryEntry } = require('../services/routing/trustedRuntimeTelemetry');
@@ -395,6 +393,7 @@ async function executeRoutedInference(deps, request, options = {}) {
         { model, hostUrl, inferenceContract, numCtx: runtimeOptions.num_ctx });
       return execute({
       hostUrl, model, payload, mode: request.mode,
+      ...(options.localReceipt && attribution?.correlationId && attribution.workItemId && { requestId: attribution.correlationId, receiptRunId: attribution.workItemId }),
       useChat: request.mode === 'chat', stream: request.stream === true,
       signal: abortBridge.signal, timeoutMs: null,
       // After dispatch, keep the existing bounded drain alive even before
@@ -472,6 +471,7 @@ async function executeRoutedInference(deps, request, options = {}) {
       attempt.ok ? 'success' : 'error', attempt.data,
       attempt.ok ? null : `upstream_http_${attempt.status}`, attribution));
     return Object.freeze({ ok: attempt.ok, status: attempt.status, headers: attempt.response.headers,
+      ...(attempt.localReceipt && { localReceipt: frozenCopy(attempt.localReceipt) }),
       body: frozenCopy(attempt.data), raw: attempt.raw, metadata, retry: attempt.retry });
   } catch (error) {
     abortBridge.cleanup();

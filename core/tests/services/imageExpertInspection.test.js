@@ -19,17 +19,20 @@ const imageService = { status: () => ({ configured: true, profiles: [{ id: 'quic
 const workshop = { overview: async () => ({ profiles: [{ id: 'quick', maxPixels: 1048576 }] }) };
 const png = value => PNG.sync.write({ width: 2, height: 2, data: Buffer.alloc(16, value) });
 const completed = (requestId, text = 'A blue lake. Text could be uncertain.') => ({ text,
-  nativeReceipt: { source: 'openclaw', mode: 'agent', requestId, runId: 'synthetic-native-run', requested: { agentId: 'main' }, completion: 'completed' } });
+  nativeReceipt: { source: 'agentx', mode: 'vision', requestId, runId: randomUUID(),
+    requested: { model: 'agentx-primary' }, completion: 'completed' } });
 const settle = async (service, id) => {
-  for (let i = 0; i < 100; i++) {
+  const deadline = Date.now() + 10000;
+  while (Date.now() < deadline) {
     const rows = await service.turns(id);
     if (!rows.some(row => ['accepted', 'running'].includes(row.state))) return rows;
-    await new Promise(resolve => setTimeout(resolve, 10));
+    await new Promise(resolve => setTimeout(resolve, 50));
   }
   throw new Error('Fixture did not settle');
 };
 async function fixture(overrides = {}) {
-  const bridge = { configured: () => true, invoke: jest.fn(async () => ({ proposal, text: proposal.reason, model: 'configured-fixture' })) };
+  const bridge = { configured: () => true, supportsReferenceInspection: jest.fn(async () => true),
+    invoke: jest.fn(async () => ({ proposal, text: proposal.reason, model: 'configured-fixture' })) };
   const resolver = createResolver();
   const references = Object.fromEntries(Object.entries(resolver).map(([key, value]) => [key, jest.fn(value)]));
   const analyze = jest.fn(async input => completed(input.requestId));
@@ -43,7 +46,7 @@ async function fixture(overrides = {}) {
 }
 beforeEach(async () => { await Conversation.deleteMany({}); await Attachment.deleteMany({}); await ImageOperation.createCollection(); await ImageOperation.deleteMany({}); });
 
-test('exact selected pixels reach only native Main after a durable fence, while Hermes receives bounded verified evidence', async () => {
+test('AgentX inspects the selected pixels after a durable fence and Hermes receives only bounded v2 evidence', async () => {
   let captured;
   const analyze = jest.fn(async input => {
     const conversations = forSurface('image-workshop');
@@ -51,29 +54,41 @@ test('exact selected pixels reach only native Main after a durable fence, while 
     const turn = await conversations.getTurn({ sessionId: input.sessionId, traceId: session.imageInspection.turnId, packId: 'atelier', scopeId: 'workspace' });
     expect(session.imageInspection).toMatchObject({ requestId: input.requestId, state: 'unknown' });
     expect(turn.toolEvidence.imagex.inspection.state).toBe('running');
-    return analyzeImages({ ...input, runtimeServices: { inference: { execute: async (request, options) => {
-      captured = { request, options };
-      const result = completed(request.requestId);
-      return { ok: true, body: { message: { content: result.text }, executionReceipt: result.nativeReceipt } };
-    } } } });
+    return analyzeImages({ ...input, runtimeServices: {
+      routing: { getEffectiveSnapshot: async () => ({ tasks: { daily_operator: {
+        model: 'test-v', hostUrl: 'http://local.test:11434', pinAligned: true, contextSize: 8192
+      } } }) },
+      inference: { execute: async (request, options) => {
+        captured = { request, options };
+        return { ok: true, status: 200, metadata: { consumerContract: options.consumerContract, model: request.model,
+          hostUrl: options.hostUrl, upstreamProtocol: 'ollama' },
+          localReceipt: { requestId: options.attribution.correlationId, runId: options.attribution.workItemId, released: true },
+          body: { model: request.model, done: true, done_reason: 'stop', message: { role: 'assistant', content: 'A blue lake.' } } };
+      } }
+    } });
   });
   const f = await fixture({ analyze });
   const longBrief = 'Complete original brief. '.repeat(420) + 'BRIEF_TERMINAL_SENTINEL';
   f.input.context.prompt = longBrief;
   await f.service.accept(f.session.sessionId, f.input);
   const [turn] = await settle(f.service, f.session.sessionId);
-  expect(turn).toMatchObject({ state: 'completed', inspection: { state: 'completed', references: [f.reference], nativeReceipt: { runId: 'synthetic-native-run' } } });
+  expect(turn).toMatchObject({ state: 'completed', inspection: { state: 'completed', source: 'agentx-vision', references: [f.reference] } });
+  expect(turn.inspection.nativeReceipt).toEqual({ source: 'agentx', mode: 'vision', requestId: turn.inspection.requestId,
+    runId: captured.options.attribution.workItemId, completion: 'completed', requested: { model: 'agentx-primary' } });
   expect(turn.context.prompt).toBe(longBrief);
-  expect(captured.request.execution).toEqual({ source: 'openclaw', mode: 'agent', agentId: 'main' });
-  expect(captured.request.messages[1].content[1].source.data).toBe(f.bytes.toString('base64'));
-  expect(captured.request.messages[1].content[0].text).toContain(longBrief);
-  expect(captured.request.tools).toBeUndefined(); expect(captured.request.options).toBeUndefined();
-  expect(captured.options.consumerContract).toBe('atelier-reference-inspection-v1');
+  expect(captured.request.model).toBe('test-v');
+  expect(captured.request.messages[1].images).toEqual([f.bytes.toString('base64')]);
+  expect(captured.request.messages[1].content).toContain(longBrief);
+  expect(captured.request.tools).toBeUndefined();
+  expect(captured.options.consumerContract).toBe('atelier-reference-inspection-v2');
   const envelope = f.bridge.invoke.mock.calls[0][0];
   expect(envelope.request.prompt).toBe(longBrief); expect(envelope.referenceInspection.analysis).toContain('blue lake');
+  expect(envelope.referenceInspection).toMatchObject({ version: 2, source: 'agentx-vision', nativeReceipt: turn.inspection.nativeReceipt });
+  expect(JSON.stringify(envelope)).not.toMatch(/local\.test|test-v|openclaw/i);
   expect(JSON.stringify(envelope)).not.toContain(f.bytes.toString('base64'));
   expect(JSON.stringify(envelope)).not.toContain('data:image');
   const row = await Conversation.findOne({ 'surfaceSession.sessionId': f.session.sessionId }).lean();
+  expect(row.surfaceSession.backend).toBe('hermes');
   expect(row.messages[0].attachments[0].id.toString()).toBe(f.reference.attachmentId);
   expect(row.surfaceSession.imageInspection).toBeUndefined();
   const calls = f.references.resolve.mock.calls.length;
@@ -204,11 +219,44 @@ test('equal-count replacement and reordering refuse applying persisted inspected
   await expect(provenance.resolve(expert, context, 'quick', { selection: selected, originals: [secondBytes, f.bytes] })).rejects.toMatchObject({ statusCode: 409 });
 });
 
-test('native evidence compatibility refuses before Main dispatch when the installed worker is older', async () => {
-  const f = await fixture(); f.bridge.supportsReferenceInspection = jest.fn(async () => false);
+test('an incompatible worker blocks inspection before dispatch and does not probe the model', async () => {
+  const checkVision = jest.fn(async () => true);
+  const f = await fixture({ checkVision });
+  f.bridge.supportsReferenceInspection.mockResolvedValue(false);
+  f.bridge.invoke.mockResolvedValue({ capabilities: { referenceInspectionEvidence: 1 } });
   await expect(f.service.accept(f.session.sessionId, f.input)).rejects.toMatchObject({ statusCode: 503 });
   expect(await f.service.turns(f.session.sessionId)).toEqual([]); expect(f.analyze).not.toHaveBeenCalled();
   const status = await f.service.status(); expect(status.referenceInspection).toMatchObject({ supported: true, available: false });
+  expect(checkVision).not.toHaveBeenCalled();
+});
+
+test('reference status checks AgentX vision independently of the healthy Hermes relay', async () => {
+  const checkVision = jest.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false).mockRejectedValueOnce(new Error('model unavailable'));
+  const f = await fixture({ checkVision });
+  f.bridge.invoke.mockResolvedValue({ capabilities: { referenceInspectionEvidence: 2 } });
+  for (const available of [true, false, false]) {
+    expect(await f.service.status()).toMatchObject({ available: true,
+      referenceInspection: { supported: true, available, source: 'agentx-vision', maxReferences: 2, maxImageBytes: 3 * 1024 * 1024 } });
+  }
+  expect(checkVision).toHaveBeenCalledTimes(3);
+  expect(f.analyze).not.toHaveBeenCalled();
+});
+
+test.each(['other-request', 'legacy'])('a %s receipt cannot release a new inspection or reach Hermes', async kind => {
+  const analyze = jest.fn(async ({ requestId }) => {
+    const result = completed(randomUUID());
+    if (kind === 'legacy') result.nativeReceipt = { source: 'openclaw', mode: 'agent', requestId,
+      runId: 'historical-run', completion: 'completed', requested: { agentId: 'main' } };
+    return result;
+  });
+  const f = await fixture({ analyze });
+  await f.service.accept(f.session.sessionId, f.input);
+  const [turn] = await settle(f.service, f.session.sessionId);
+  expect(turn.state).toBe('unknown');
+  expect(await f.service.inspectionFence(f.session.sessionId)).toMatchObject({ state: 'unknown', requestId: turn.inspection.requestId });
+  expect(f.bridge.invoke).not.toHaveBeenCalled();
+  await expect(f.service.accept(f.session.sessionId, { ...f.input, clientTurnId: randomUUID() })).rejects.toMatchObject({ statusCode: 409 });
+  expect(analyze).toHaveBeenCalledTimes(1);
 });
 
 test('production parser ordering accepts bounded reference uploads and raw originals without widening text consultation bodies', async () => {

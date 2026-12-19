@@ -1679,11 +1679,13 @@ a description written by OpenClaw Main instead.
 The gateway (`/api/llm/v1`) sends inline PNG,
 JPEG, WebP or GIF data URLs to the model as image bytes. Core's inference path
 checks the routed model on its host (`/api/show` reports `vision`) before
-admission. When it does not read images, the gateway asks OpenClaw Main to
-describe each message's images, four at a time, replaces them with that text
-and runs the request once more; the answer carries
+admission. When the target lacks vision, the gateway calls the same
+local [AgentX analysis](LOCAL_IMAGES.md) used by the Atelier. It sends up to
+four images per batch, substitutes the verified descriptions in order and
+calls the selected text model. The answer carries
 `X-AgentX-Images-Described: true`. Remote image URLs are refused, never
-fetched. It accepts request bodies up to 32 MB because clients resend
+fetched. If the principal pin cannot read images, the fallback stops without
+recursing or dropping the images. The gateway accepts request bodies up to 32 MB because clients resend
 a conversation's images with each turn.
 
 ## Light-task fallback ladder

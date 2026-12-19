@@ -102,17 +102,18 @@ Set `model_context_window` to the principal route's context. Codex warns that
 it has no metadata for `agentx-primary`; the warning is harmless.
 
 Every door sends inline images to a model that reads them. When the routed
-model does not, Core refuses before admission and the gateway asks OpenClaw
-Main (below) to describe the images, then runs the request with that text in
+model does not, Core refuses before admission and the gateway asks AgentX
+to describe the images, then runs the request with that text in
 their place (`X-AgentX-Images-Described: true`). Remote image URLs are refused.
 
 Hermes therefore sends images natively: in its profile, `model.base_url` is
 `/api/llm/v1`, `model.default` is `agentx-primary`, `model.supports_vision` is
 `true`, `agent.image_input_mode` is `native`, and `auxiliary.vision` uses the
 same base URL and model for its vision tool. The description fallback sends
-inline image bytes to OpenClaw Main through Core's existing agent execution
-source and uses only a verified completed answer; Main's local model requests
-retain the OpenClaw-to-Core admission and telemetry path.
+inline bytes to Core's local principal pin through trusted inference.
+Each batch requires terminal output and a matching admission release.
+Unknown outcomes stop the request. Waiting for a later admission never
+replays a previous batch.
 
 Hermes's provider fallback list is owned by Hermes. The runtime export
 (`/api/nerve-center/agent-runtime-config/export`) gives Hermes `agentx-primary`

@@ -55,8 +55,9 @@ async function invoke(input, { onEvent = () => {}, signal, timeoutMs = 180000, e
     return result;
   } finally { controller.abort(); clearTimeout(timer); signal?.removeEventListener('abort', abort); }
 }
+const REFERENCE_INSPECTION_VERSION = 2;
 async function supportsReferenceInspection() {
   const result = await invoke({ action: 'describe' }, { timeoutMs: 12000 });
-  return result.capabilities?.referenceInspectionEvidence === 1;
+  return result.capabilities?.referenceInspectionEvidence === REFERENCE_INSPECTION_VERSION;
 }
-module.exports = { configured, invoke, supportsReferenceInspection };
+module.exports = { configured, invoke, supportsReferenceInspection, REFERENCE_INSPECTION_VERSION };

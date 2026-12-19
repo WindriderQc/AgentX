@@ -8,10 +8,11 @@ const proposal = { prompt: 'A lake at dawn', profile: 'quick', width: 1024, heig
 const imageService = { status: () => ({ configured: true, profiles: [{ id: 'quick', maxPixels: 1048576 }] }), accept: jest.fn() };
 const workshop = { overview: async () => ({ worker: { address: 'private-host' }, profiles: [{ id: 'quick', maxPixels: 1048576 }] }) };
 const wait = async (service, sessionId) => {
-  for (let i = 0; i < 100; i++) {
+  const deadline = Date.now() + 10000;
+  while (Date.now() < deadline) {
     const turns = await service.turns(sessionId);
     if (!turns.some(turn => ['accepted', 'running'].includes(turn.state))) return turns;
-    await new Promise(resolve => setTimeout(resolve, 10));
+    await new Promise(resolve => setTimeout(resolve, 50));
   }
   throw new Error('Consultation did not settle');
 };
