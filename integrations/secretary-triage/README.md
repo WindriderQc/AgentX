@@ -4,6 +4,25 @@ AgentX Operations invokes one pass with a fresh operation UUID. Disable the prio
 scheduler first. Operations owns exclusion, timing and reconciliation. There is
 no OpenClaw process, gateway, new service or Telegram delivery in this path.
 
+### Hermes Secretary
+
+Set both `AGENTX_TRIAGE_HERMES_PYTHON` (the pinned Hermes environment's
+Python) and `AGENTX_TRIAGE_HERMES_PROFILE` (the Secretary profile directory).
+The runner checks the profile identity, Core URL, key source and model alias.
+Each classification or archive review runs one Hermes agent turn with the
+profile's SOUL in a disposable home. Interactive tools, memory, session history
+and fallback providers stay out of this turn. Only AgentX handles Gmail,
+sender rules, approvals and action receipts. Missing or incomplete rules
+halt scheduled classification. A processed message returned by a stale
+search is checked against the native Gmail label ID before writing.
+
+Each Hermes turn has a private intent and completion under the operation
+UUID directory alongside its final receipt. These files contain no message
+text. Neither a failed turn nor an incomplete profile selects direct model
+inference. Installations without either Hermes setting use Core directly as
+before. Test an installed Hermes revision with a synthetic model before
+changing the scheduled worker.
+
 Use Node.js 24.2 or newer, Python 3, gog and the existing AgentX checkout. Install
 the locked TypeBox dependency with `npm ci --ignore-scripts --omit=dev` under
 `integrations/openclaw/gmail-secretary`. The runner imports only the shared
