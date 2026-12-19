@@ -95,7 +95,7 @@
 
   // A short bilingual preview can sound English to the recognizer even in
   // a French conversation. Only reconsider the last, fully covered pause.
-  // Never turn a second guess into a command, an address or arbitrary prose.
+  // Permit a small set of questions, never arbitrary replacement text.
   const weekday = '(?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)';
   const relativeDay = '(?:hier|aujourd hui|demain|apres demain|le lendemain|la veille|le jour (?:suivant|precedent))';
   const timeOfDay = '(?:(?:ce|demain|hier) (?:matin|midi|soir)|cet apres midi|a (?:midi|minuit))';
@@ -103,21 +103,28 @@
   const shortQuestion = new RegExp('^(?:et (?:' + [weekday, relativeDay, timeOfDay, continuation].join('|')
     + ')|(?:ou|quand|comment) ca|(?:avec|pour|chez) qui|a quelle heure)$');
 
+  function uncertainQuestion(text, evidence) {
+    if (evidence.avgLogProbability > -.6 || !/^[\p{L} ,!?’'.…-]+$/u.test(text.trim())
+        || /\p{L}\.\p{L}/u.test(text) || isSubtitleArtifact(text) || isStopControl(text)
+        || isStandbyControl(text, 'fr') || addressedText(text) !== null) return false;
+    const words = controlWords(text), score = speechLanguage.scoreSpeechLanguage(text);
+    return !!words && words.split(' ').length <= 4 && !score.english && !score.french && !shortQuestion.test(words)
+      && !/nestor|\b(?:oui|non|yes|no|ok|help|voice|tomorrow|please|next|when|where|which|who)\b/.test(words)
+      && !/\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b/.test(words);
+  }
+
   async function confirmFollowup(early, preview, blob, signal, transcribe) {
-    const evidence = preview?.recognition;
+    const evidence = preview?.recognition, text = preview?.text;
     if (!transcribe || signal.aborted || !early?.progressive || early.standby || early.familyLanguage !== 'fr'
         || speechLanguage.explicitSpeechLanguage(early.language) || blob.size <= early.bytes
-        || preview?.control || preview?.detectedLanguage !== 'en' || evidence?.requestedLanguage !== 'fr-en'
-        || evidence.segments !== 1 || !(evidence.audioSeconds > 0 && evidence.audioSeconds <= 2)
-        || !Number.isFinite(evidence.avgLogProbability) || evidence.avgLogProbability > -.6) return;
-    const text = preview.text;
-    if (typeof text !== 'string' || text.length > 64 || !/^[\p{L} ,!?’'.…-]+$/u.test(text.trim())
-        || /\p{L}\.\p{L}/u.test(text) || isSubtitleArtifact(text) || isStopControl(text)
-        || isStandbyControl(text, 'fr') || addressedText(text) !== null) return;
-    const words = controlWords(text), score = speechLanguage.scoreSpeechLanguage(text);
-    if (!words || words.split(' ').length > 4 || score.english || score.french || shortQuestion.test(words)
-        || /nestor|\b(?:oui|non|yes|no|ok|help|voice|tomorrow|please|next|when|where|which|who)\b/.test(words)
-        || /\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b/.test(words)) return;
+        || preview?.control || evidence?.requestedLanguage !== 'fr-en' || evidence.segments !== 1
+        || !Number.isFinite(evidence.audioSeconds) || evidence.audioSeconds <= 0 || evidence.audioSeconds > 2
+        || !Number.isFinite(evidence.avgLogProbability) || typeof text !== 'string' || text.length > 64) return;
+
+    // A name alone is never a command. The final French recording must
+    // independently contain the verb and the exact name, in that order.
+    const name = preview.detectedLanguage === 'fr' && controlWords(text) === 'nestor';
+    if (!name && !(preview.detectedLanguage === 'en' && uncertainQuestion(text, evidence))) return;
 
     // An optional check uses local STT only. Its failure cannot start browser
     // dictation, put a capture into review or discard the standing preview.
@@ -129,11 +136,14 @@
       const cancelled = new Promise(resolve => request.signal.addEventListener('abort', () => resolve(null), { once: true }));
       const result = await Promise.race([cancelled, transcribe(blob, 'fr', request.signal)]);
       const second = result?.recognition;
-      if (!request.signal.aborted && !result?.control && result?.detectedLanguage === 'fr'
-          && second?.requestedLanguage === 'fr' && second.segments === 1
-          && Number.isFinite(second.avgLogProbability) && second.avgLogProbability >= -.95
-          && second.avgLogProbability >= evidence.avgLogProbability - .1
-          && typeof result.text === 'string' && shortQuestion.test(controlWords(result.text))) return result;
+      if (request.signal.aborted || result?.control || result?.detectedLanguage !== 'fr'
+          || second?.requestedLanguage !== 'fr' || second.segments !== 1 || typeof result.text !== 'string'
+          || !Number.isFinite(second.avgLogProbability)) return;
+      const words = controlWords(result.text);
+      if (name) {
+        if (second.avgLogProbability >= -.7 && /^dors? ?nestor$/.test(words)) return result;
+      } else if (second.avgLogProbability >= -.95 && second.avgLogProbability >= evidence.avgLogProbability - .1
+          && shortQuestion.test(words)) return result;
     } catch { /* Keep the preview. */ }
     finally { clearTimeout(deadline); signal.removeEventListener('abort', cancel); }
   }

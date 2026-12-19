@@ -102,3 +102,46 @@ test('a confirmation uses the final clip once and reports the result that actual
     } finally { c.stop(); }
   }
 });
+
+test('a name preview cannot be exchanged for a question or a different control', async () => {
+  const name = { ...preview, detectedLanguage: 'fr', text: 'Nestor !' };
+  const confirm = async result => confirmFollowup(offer, name, clip, new AbortController().signal, async () => result);
+  for (const text of ['Nestor', 'Nestor, Nestor', 'Donnestor', 'Dors Nestor demain', 'Bye Nestor', 'Stop', 'Et jeudi ?']) {
+    assert.equal(await confirm({ ...complete, text }), undefined, text);
+  }
+  const sleep = { ...complete, text: 'Dornestor.' };
+  assert.equal(await confirm({ ...sleep, recognition: { ...complete.recognition, avgLogProbability: -.9 } }), undefined);
+  assert.equal(await confirm(sleep), sleep);
+});
+
+test('a failed or late check releases the optional request and keeps the preview', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const gate = Promise.withResolvers();
+  let signal;
+  const pending = confirmFollowup(offer, preview, clip, new AbortController().signal, (_blob, _lang, s) => {
+    signal = s;
+    return gate.promise;
+  });
+  t.mock.timers.tick(1200);
+  assert.ok(signal.aborted);
+  gate.resolve(complete);
+  assert.equal(await pending, undefined);
+});
+
+test('the first open-mic utterance and standby never solicit an extra transcription', async () => {
+  for (const wakeWord of [false, true]) {
+    let calls = 0;
+    const audio = { listen() {}, quiet() {}, close() {}, async play() {} };
+    const c = new Conversation({ openAudio: async () => audio, createSession: async () => ({ defaultLanguage: 'fr' }),
+      naturalFamilySpeech: true, transcribeEarly: async () => preview, confirmFollowup: () => { calls++; return complete; },
+      turn: async () => ({ text: 'Reçu.' }), synthesize: async () => new ArrayBuffer(1), message() {} });
+    try {
+      await c.start({ language: 'auto', wakeWord });
+      for (const id of [1, 2]) {
+        c.recognizeEarly(clip.slice(0, offer.bytes), c.epoch, { id, progressive: true });
+        await c.exchange(clip, c.epoch, { earlyId: id });
+        assert.equal(calls, !wakeWord && id === 2 ? 1 : 0);
+      }
+    } finally { c.stop(); }
+  }
+});
