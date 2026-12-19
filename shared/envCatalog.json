@@ -250,6 +250,56 @@
       "secret": false,
       "description": "Maximum age of the OpenClaw manifest in the agent-ops projection before it counts as stale. Unset: a built-in default."
     },
+    "AGENTX_OPERATIONS_SSH_BIN": {
+      "services": [
+        "core"
+      ],
+      "forwarded": false,
+      "default": null,
+      "category": "bridges",
+      "secret": false,
+      "description": "SSH executable for native host services. Falls back to OPENCLAW_INVENTORY_SSH_BIN and then ssh."
+    },
+    "AGENTX_OPERATIONS_SSH_KEY_PATH": {
+      "services": [
+        "core"
+      ],
+      "forwarded": false,
+      "default": null,
+      "category": "bridges",
+      "secret": false,
+      "description": "Private key file for native host services. Falls back to OPENCLAW_INVENTORY_SSH_KEY_PATH, then OLLAMA_SSH_KEY_PATH and the default SSH identity."
+    },
+    "AGENTX_OPERATIONS_SSH_KNOWN_HOSTS_PATH": {
+      "services": [
+        "core"
+      ],
+      "forwarded": false,
+      "default": null,
+      "category": "bridges",
+      "secret": false,
+      "description": "Trusted host keys for native host services with host key checking enabled. Falls back to OPENCLAW_INVENTORY_SSH_KNOWN_HOSTS_PATH and then known_hosts beside the SSH key."
+    },
+    "AGENTX_OPERATIONS_SSH_PORT": {
+      "services": [
+        "core"
+      ],
+      "forwarded": false,
+      "default": null,
+      "category": "bridges",
+      "secret": false,
+      "description": "SSH port for native host services. Falls back to OPENCLAW_INVENTORY_SSH_PORT and then the SSH default port."
+    },
+    "AGENTX_OPERATIONS_SSH_STRICT_HOST_KEY_CHECKING": {
+      "services": [
+        "core"
+      ],
+      "forwarded": false,
+      "default": null,
+      "category": "bridges",
+      "secret": false,
+      "description": "SSH host key policy for mail and Calendar. Falls back to OPENCLAW_INVENTORY_SSH_STRICT_HOST_KEY_CHECKING, then OLLAMA_SSH_STRICT_HOST_KEY_CHECKING and finally no. Services requiring strict verification always enforce it."
+    },
     "AGENTX_PLATFORM_MAP_PATH": {
       "services": [
         "core"
@@ -1584,7 +1634,7 @@
       "default": null,
       "category": "integration",
       "secret": false,
-      "description": "Optional SSH target hosting native gog Google authorization. Falls back to OPENCLAW_INVENTORY_SSH_TARGET; no Google credential is copied into Core."
+      "description": "SSH destination hosting native Google Calendar authorization. Falls back to OPENCLAW_INVENTORY_SSH_TARGET independently of Secretary mail."
     },
     "HEALTH_CHECK_INTERVAL_MS": {
       "services": [
@@ -2102,26 +2152,6 @@
       "secret": false,
       "description": "Optional JSON mapping a Household persona id, or \"*\", to an instance voice \"provider|voice\" (kokoro, windows_sapi or voxcpm). A browser voice selection still wins. Unset: catalog voices.",
       "fallback": "catalog persona voices"
-    },
-    "HOUSEHOLD_RELAY_GREETING_EN": {
-      "services": [
-        "core"
-      ],
-      "forwarded": true,
-      "default": null,
-      "category": "household",
-      "secret": false,
-      "description": "Optional English greeting before the Household guardian relay status."
-    },
-    "HOUSEHOLD_RELAY_GREETING_FR": {
-      "services": [
-        "core"
-      ],
-      "forwarded": true,
-      "default": null,
-      "category": "household",
-      "secret": false,
-      "description": "Optional French greeting before the Household guardian relay status."
     },
     "HOUSEHOLD_TEAM_MEMBERS": {
       "services": [
@@ -3106,7 +3136,7 @@
       "default": null,
       "category": "bridges",
       "secret": false,
-      "description": "user@host where Core reads OpenClaw inventory and runtime evidence and runs Secretary mail actions over SSH. Unset: inventory is read locally and mail actions are unavailable."
+      "description": "SSH destination for OpenClaw inventory and runtime evidence. Also the legacy fallback for SECRETARY_MAIL_SSH_TARGET and GOOGLE_CALENDAR_SSH_TARGET. Unset inventory runs locally."
     },
     "OPENCLAW_INVENTORY_TIMEOUT_MS": {
       "services": [
@@ -3677,6 +3707,16 @@
       "category": "bridges",
       "secret": false,
       "description": "Checkout path of Secretary mail scripts on the SSH host. Unset: CODING_DISPATCHER_REMOTE_ROOT."
+    },
+    "SECRETARY_MAIL_SSH_TARGET": {
+      "services": [
+        "core"
+      ],
+      "forwarded": false,
+      "default": null,
+      "category": "bridges",
+      "secret": true,
+      "description": "SSH destination hosting native Gmail authorization and the Secretary mail scripts. Falls back to OPENCLAW_INVENTORY_SSH_TARGET. The archive mirror has a separate explicit destination."
     },
     "SENSORS_MAX_AGE_MS": {
       "services": [

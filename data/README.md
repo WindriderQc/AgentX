@@ -544,8 +544,8 @@ limit (1–20, default 10) and the returned next token as before, keeping since
 fixed. Two bounded indexed reads use time, ID and record kind to break ties.
 A first record can coincide with an IP reassignment or identity conflict.
 For legacy records the original source and address can be unknown. Do not use
-the latest sighting to fill them in. GET /api/v1/network/agents includes
-onlineTtlMs for comparing each lastScanAt independently of the heartbeat.
+the latest sighting to fill them in. GET /api/v1/network/agents supplies
+collector states and coverage independently of the device list.
 
 Before rollout, take and verify a private database backup. Deploy Data first,
 then the native collectors and Core. Existing rows are adapted on observation.

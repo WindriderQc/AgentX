@@ -47,7 +47,11 @@ function forNotes({ audience, boundary, seal, indexLater, forget }) {
     if (typeof input.text !== 'string' || !input.text.trim() || input.text.length > 4000 || input.text.includes('\0')) throw fail('A replacement needs bounded text');
     const fact = memoryFactInput(input);
     const { text } = await seal(input.text.trim());
-    const inputHash = hash({ id, expectedFingerprint, text, scope, sensitivity, ...fact });
+    // A trusted server caller may give the successor its own origin, kind and
+    // expiry. The nightly review names none: its successors and its operation
+    // hashes are unchanged (an absent value is not part of the hash).
+    const named = { source: input.source, kind: input.kind, expiresAt: input.expiresAt || undefined };
+    const inputHash = hash({ id, expectedFingerprint, text, scope, sensitivity, ...fact, ...named });
     let old = await get(id);
     if (!old) throw fail('The source no longer exists in this space');
     let op = old.replacement;
@@ -78,8 +82,9 @@ function forNotes({ audience, boundary, seal, indexLater, forget }) {
       throw fail('The source is no longer current; the replacement cannot activate');
     }
     const values = { _id: op.successorId, packId: old.packId, scopeId: old.scopeId, scope, sensitivity,
-      text, kind: old.kind || 'fact', type: old.type || 'fact', topic: old.topic || 'general',
-      source: 'memory-review', sourceTraceId: `replacement:${key}`, sourceRefs: fact.sourceRefs || [],
+      text, kind: named.kind || old.kind || 'fact', type: old.type || 'fact', topic: old.topic || 'general',
+      ...(named.expiresAt ? { expiresAt: named.expiresAt } : {}),
+      source: named.source || 'memory-review', sourceTraceId: `replacement:${key}`, sourceRefs: fact.sourceRefs || [],
       validFrom: fact.validFrom ? op.effectiveAt : null, contentHash: createHash('sha256').update(text.toLowerCase()).digest('hex'),
       status: 'pending', replacementKey: key, replaces: id, createdAt: new Date(), updatedAt: new Date() };
     let next = await MemoryNote.findOne({ _id: op.successorId }).lean();

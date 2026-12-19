@@ -13,7 +13,49 @@ test('an unconfigured instance exposes an explicit empty state without SSH or Mo
   const runner = jest.fn();
   const service = createOperationsService({env: {}, runner});
   expect(await service.status()).toMatchObject({available: false, code: 'NOT_CONFIGURED'});
+  expect(service.peek()).toEqual({available: false, code: 'NOT_CONFIGURED'});
   expect(runner).not.toHaveBeenCalled();
+});
+test('the observer refreshes without a page visit and local readers never retry a failed poll', async () => {
+  jest.useFakeTimers();
+  const runner = runnerFor(snapshot());
+  const service = createOperationsService({env, runner, mirror: jest.fn()});
+  try {
+    expect(service.peek()).toEqual({available: false});
+    service.startObserver();
+    service.startObserver();
+    await jest.advanceTimersByTimeAsync(0);
+    expect(service.peek().available).toBe(true);
+    expect(runner).toHaveBeenCalledTimes(1);
+    runner.mockRejectedValueOnce(Error('unreachable'));
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(service.peek()).toEqual({available: false});
+    expect(runner).toHaveBeenCalledTimes(2);
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(service.peek().available).toBe(true);
+    service.stopObserver();
+    await jest.advanceTimersByTimeAsync(180_000);
+    expect(service.peek()).toEqual({available: false});
+    expect(runner).toHaveBeenCalledTimes(3);
+  } finally { service.stopObserver(); jest.useRealTimers(); }
+});
+test('a late observation cannot overwrite a newer failed read or a lost schedule update', async () => {
+  const runner = runnerFor(snapshot());
+  const service = createOperationsService({env, runner, mirror: jest.fn()});
+  await service.status();
+  let release;
+  runner.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+  const pending = service.status({refresh: true});
+  runner.mockRejectedValueOnce(Error('unreachable'));
+  await expect(service.status({refresh: true})).rejects.toMatchObject({code: 'NATIVE_OUTCOME_UNKNOWN'});
+  release(JSON.stringify({status: 'success', data: snapshot()}));
+  await pending;
+  expect(service.peek().available).toBe(false);
+  await service.status();
+  expect(service.peek().available).toBe(true);
+  runner.mockRejectedValueOnce(Error('unreachable'));
+  await expect(service.patch('usage', {revision: 1, enabled: false})).rejects.toMatchObject({code: 'NATIVE_OUTCOME_UNKNOWN'});
+  expect(service.peek().available).toBe(false);
 });
 test('status strips private paths/options and mirrors only the projected snapshot', async () => {
   const runner = runnerFor(snapshot()), mirror = jest.fn();
@@ -38,6 +80,29 @@ test('a run retains its exact identity and revision through the named native ent
   const service = createOperationsService({env, runner, mirror: jest.fn()});
   expect(await service.run('usage', {requestId: id, revision: 3})).toMatchObject({requestId: id, state: 'accepted'});
   expect(runner.mock.calls[0][1]).toContain(`'--request' '${id}' '--revision' '3'`);
+});
+test('weekday reports keep the scheduled receipt separate from manual previews in Core and Cluster Schedule', async () => {
+  const body = snapshot(), job = body.jobs[0];
+  Object.assign(job, {kind: 'scheduled-report', state: 'completed', deliveryMuted: true,
+    schedule: {type: 'weekdays', at: '08:15', timezone: 'America/Toronto'},
+    lastRun: {requestId: id, jobId: job.id, trigger: 'manual', state: 'completed',
+      startedAt: '2026-01-01T15:00:00Z', metrics: {verified: true, manualPreview: true, delivered: 1, deliveryMuted: 'yes'}},
+    lastScheduledRun: {requestId: '72345678-1234-4234-8234-123456789012', jobId: job.id, trigger: 'scheduled',
+      state: 'completed', startedAt: '2026-01-01T13:15:00Z', finishedAt: '2026-01-01T13:15:05Z',
+      metrics: {verified: true, delivered: false, suppressed: true, privateMessage: 'secret', chatId: 123}}});
+  const result = await createOperationsService({env, runner: runnerFor(body)}).status();
+  expect(result.jobs[0].schedule.type).toBe('weekdays');
+  expect(result.jobs[0].deliveryMuted).toBe(true);
+  expect(result.jobs[0].lastRun.metrics).toEqual({verified: true, manualPreview: true});
+  expect(result.jobs[0].lastScheduledRun.metrics).toEqual({verified: true, delivered: false, suppressed: true});
+  expect(JSON.stringify(result)).not.toMatch(/secret|chatId/);
+  const rows = require('../../src/services/clusterScheduleService').syncEntries.mock.calls.at(-1)[0];
+  expect(rows[0]).toMatchObject({schedule: {type: 'cron', cron: '15 8 * * 1-5', timezone: 'America/Toronto'},
+    lastRun: job.lastScheduledRun.startedAt, estimatedDurationMs: 5000});
+  for (const extra of [{trigger: 'manual'}, {jobId: 'other'}, {metrics: {manualPreview: true}}, {requestId: 'invalid'}]) {
+    const row = {...job, lastScheduledRun: {...job.lastScheduledRun, ...extra}};
+    expect(projectSnapshot({...body, jobs: [row]}).jobs[0].lastScheduledRun).toBeNull();
+  }
 });
 test('arbitrary commands, traversal, invalid identities and extra fields refuse before SSH', async () => {
   const runner = jest.fn(), service = createOperationsService({env, runner});

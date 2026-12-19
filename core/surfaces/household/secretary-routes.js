@@ -80,14 +80,17 @@ function registerSecretaryRoutes(app, {
         core.budget(),
         hostRead(async () => progress.reconcile(await secretaryMail().catchup()), 'The archive catch-up status is still being read.')
       ]);
+      const operations = app.locals.operationsSnapshot?.();
+      const now = new Date();
       const activation = householdActivation({
         family,
         cron,
+        operations,
         knowledge: knowledgeState.status,
         device: deviceAcceptance.contract(latestDevice)
-      });
+      }, now);
       return envelope(res, {
-        ...dadDesk(report, tasks, cron, new Date(), family, activation, budget, mailBacklog, mailCatchup),
+        ...dadDesk(report, tasks, cron, now, family, activation, budget, mailBacklog, mailCatchup, operations),
         activation,
         lifeAtlas: await lifeAtlasPending()
       });

@@ -24,6 +24,8 @@ function json(handler) {
 
 router.post('/grade-replays', json(req => startReplay(req.body)));
 router.get('/grade-replays/comparison', json(() => comparison()));
+router.get('/grade-replays/judge-profile/:seriesId', json(req =>
+    require('../../src/services/benchmark/replayJudgeProfile').replayJudgeProfile(req.params.seriesId)));
 router.get('/grade-replays/:requestId', json(req => {
     check(requestIdPattern.test(req.params.requestId));
     return readReplay(req.params.requestId);

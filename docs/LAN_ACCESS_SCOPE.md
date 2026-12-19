@@ -36,6 +36,11 @@ at `/diskx?app=ecosystem`, `/llmx?profile=family`, the family scope at
 do not open general inventory, personal conversations or photo library search.
 Each domain still verifies its own audience and allowed actions.
 
+The allowlist opens the `/api/family/` prefix. Owner data mounted under it is
+refused on the route itself (`ownerOnly`): the parent desk's idea inbox, which
+also holds what Nestor and the mail catch-up noted for the owner, answers
+`FAMILY_DEVICE_PINNED` to a locked pin.
+
 ## Independent permissions and data
 
 Native tool grants, integration credentials, signed Studio launches, vault

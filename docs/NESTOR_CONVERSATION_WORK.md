@@ -237,8 +237,10 @@ its previous key, run and state, so a stale read cannot replace a newer run.
 Finalization retains Household's existing 50,000-character reply bound; the
 separate native conversation-work result contract keeps its 16,000-character bound.
 
-The personal Hermes relay introduces itself in text and voice. Family keeps
-the handoff in the execution badge and turn evidence. When no guardian can
+Super Dad and Family keep the handoff in the execution badge and turn evidence.
+The guardian answers directly in text and voice, including during detached
+Hermes work and after a tool refusal. It explains a limitation only when it
+affects the current request. When no guardian can
 accept the turn, Core returns a deterministic service message. Its evidence
 records tools as `not_run` and retains the technical explanation.
 Scripted greetings are marked as automatic in the visible conversation.
@@ -273,10 +275,8 @@ comma-separated; any unknown name disables the offered relay toolset. This
 setting changes neither native agent grants nor the owner bus. The dedicated
 OpenClaw guardian retains its existing tool-deny fences.
 
-Family starts with the answer, including on the first guardian turn and after
-a return to Main. The legacy greeting and route diagnostics stay out of speech,
-written answers and dialogue. A concrete limitation, such as an unavailable
-drawing capability, can include the verified reason. A direct question such as
+In Family, a concrete limitation such as an unavailable drawing capability
+can include the verified reason. A direct question such as
 “Que fait Big Brain ?” uses a bounded read of native ownership for the selected
 primary. The public answer can identify model tests, image reservations,
 maintenance or another request. A reservation does not prove execution.

@@ -635,6 +635,24 @@ targets/roots. Background jobs are disabled unless
 an external `OBSIDIAN_VAULT_POLICY_PATH` and read-only mount. The historical
 instance policy is intentionally not shipped. See [Data](../data/README.md).
 
+Data treats each registered network collector as expected until explicitly
+archived. Stop and disable its native service first. After five minutes
+without a heartbeat, run `node scripts/retire-network-scanner.js <id>`
+inside Data with its configured, named database. The command is idempotent.
+It only sets `network_scanners.retiredAt`. It never deletes devices, earlier
+reports, history or watch records. Keep a backup and verify the registry
+before and after. To undo, unset only that field for the exact id and
+retirement timestamp in the private database before restarting the agent.
+Archived ids cannot poll for work or submit results (HTTP 410).
+
+`GET /api/v1/network/agents` returns the registry and coverage. Covered
+means a heartbeat within 90 seconds and a successful observation within
+Data's online window. Zero expected collectors means unconfigured. The
+same Core watch raises a local `network-collector-unavailable` incident
+per expected id after five minutes without a heartbeat or one online
+window without a successful scan. The next verified healthy reading or
+explicit retirement resolves it. Registry errors do not imply recovery.
+
 Set `NETWORK_DEVICE_WATCH_MS` (for example `300000`) to let Core check the
 network inventory and raise the `network-new-device` alert once per unknown
 device. With current Data, the watch waits for two consistent observations
@@ -1480,9 +1498,11 @@ adult profile separately from `/app/surfaces/household/personal-style.txt`.
 An explicit French or English selection applies to the current turn. Auto
 follows a clear request, then the last reply in the same conversation. For a
 first ambiguous turn, set `HOUSEHOLD_DEFAULT_LANGUAGE` to `fr` or `en` on
-Core (default `en`). Speech uses the language of the answer. The optional
-`HOUSEHOLD_RELAY_GREETING_FR` and `HOUSEHOLD_RELAY_GREETING_EN` introduce
-the relay before its factual status.
+Core (default `en`). Speech uses the language of the answer. Super Dad and
+Family show the guardian in the execution badge and omit the handoff from
+speech, written replies and saved dialogue. Remove any obsolete
+`HOUSEHOLD_RELAY_GREETING_FR` or `HOUSEHOLD_RELAY_GREETING_EN` overrides.
+Core ignores both settings.
 Every Super Dad turn also receives the active child profiles of the Family page
 (`/dad/family`) as approved knowledge, so the children's names and age bands
 do not depend on which notes a search selects. Famille turns do not.
@@ -2072,6 +2092,16 @@ matches exact model/host/digest/runtime and the canonical tool fixture. Repeated
 campaigns persist each repetition and finalize supported, qualified or failed
 states; missing, stale or interrupted evidence cannot qualify an artifact. A
 single repository fixture attempt does not publish a tool qualification.
+
+### Collaboration evaluation
+
+`npm run evaluate:collaboration --prefix benchmark -- --plan` sizes a paired
+comparison of solo, independent, Council and note-board strategies.
+`--dry-run` verifies the references without model calls or database writes.
+The [collaboration protocol](../benchmark/docs/collaboration.md) describes
+the suites, isolated verifier, interpretation, queue dispatch and recovery
+under the original request ID. Only a separately approved live run writes to
+the experiment journal. Read it from **Measure collaboration** in Benchmark.
 
 ### Paired artifact comparison
 

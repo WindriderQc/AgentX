@@ -7,7 +7,7 @@ const path = require('node:path');
 const { createHash } = require('node:crypto');
 const { execFile } = require('node:child_process');
 const { promisify } = require('node:util');
-const { buildSshArgs } = require('../../integrations/runtime-bridges/openclaw/agentInventory');
+const { operationsSshCommand } = require('../../integrations/runtime-bridges/host-ssh');
 const exec = promisify(execFile);
 const ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const STATES = new Set(['online', 'offline', 'degraded', 'unknown']);
@@ -30,7 +30,8 @@ function definitions(env) {
   return { revision: createHash('sha256').update(raw).digest('hex'), checks: data.checks };
 }
 async function defaultRunner(target, command) {
-  return exec('ssh', buildSshArgs(target, command, { sshStrictHostKeyChecking: 'yes' }),
+  const { bin, args } = operationsSshCommand(target, command, { sshStrictHostKeyChecking: 'yes' });
+  return exec(bin, args,
     { timeout: 6500, killSignal: 'SIGKILL', maxBuffer: 32768, windowsHide: true });
 }
 function nativeRows(body, config) {
@@ -56,13 +57,13 @@ async function networkRows(config, fetchData, now) {
   };
   const [devices, agents] = await Promise.all([get('/api/v1/network/devices'), get('/api/v1/network/agents')]);
   const ttl = Math.min(1800000, Math.max(1, Number(devices?.summary?.onlineTtlMs) || 1800000));
-  const scan = Math.max(0, ...(agents?.scanners || []).map(c => Date.parse(c.lastScanAt)).filter(Number.isFinite));
+  const scan = Math.max(0, ...(agents?.scanners || []).filter(c => !c.retiredAt && c.state !== 'retired').map(c => Date.parse(c.lastScanAt)).filter(Number.isFinite));
   return checks.map(check => {
     const device = devices?.devices?.find(row => row._id === check.deviceId);
     const seen = Date.parse(device?.observation?.lastSeenAt);
     const online = device?.observation?.state === 'online' && seen <= now && now - seen < ttl;
     // Absence is a network observation, never proof of machine shutdown.
-    const absent = device && !online && Number.isFinite(seen) && seen <= now
+    const absent = (!agents?.coverage || agents.coverage.status === 'complete') && device && !online && Number.isFinite(seen) && seen <= now
       && ['recent', 'historical', 'offline'].includes(device.observation?.state) && scan <= now && now - scan < ttl;
     return { id: check.id, source: 'network_presence', state: online ? 'online' : absent ? 'offline' : 'unknown',
       observedAt: online ? new Date(seen).toISOString() : absent ? new Date(scan).toISOString() : null, ttlMs: ttl };

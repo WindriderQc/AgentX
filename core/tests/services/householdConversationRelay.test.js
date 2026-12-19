@@ -165,7 +165,7 @@ test.each(['voice', 'text'])('direct personal %s returns to its original task wi
   world.state.unreachable = true;
   const id = randomUUID(), question = 'Explique les nuages.';
   const first = await world.send(question, id, channel).expect(200);
-  expect(done(first).reply.text).toContain('Je peux continuer la discussion.');
+  expect(done(first).reply.text).toBe('Je peux continuer la discussion.');
   expect(world.state.inference.map(call => call.model)).toEqual(['synthetic-main', 'synthetic-guardian']);
   expect(world.state.inference[1].tools).toBeUndefined();
   await world.send(question, id, channel).expect(202);
@@ -318,16 +318,25 @@ test('no resident guardian gives an honest status; normal primary and child dete
   expect(world.state.inference.at(-1).model).toBe('synthetic-main');
 });
 
-test('Hermes detaches its actual running native work, relays tool-free, preserves the original result and catches up on return/reconnect', async () => {
-  world = await fixture(); const firstId = randomUUID();
+test.each([['text', 'en', false], ['voice', 'fr', false], ['voice', 'fr', true]])(
+  'Hermes %s (%s, explicit input only=%s) answers directly during detached work and resumes the original run', async (channel, language, explicit) => {
+  world = await fixture('hermes', true, { language }); const firstId = randomUUID();
+  if (explicit) world.env.HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY = 'true';
+  world.env.HOUSEHOLD_RELAY_GREETING_FR = 'Ancienne salutation.';
+  world.env.HOUSEHOLD_RELAY_GREETING_EN = 'Old greeting.';
+  world.state.backupStream = channel === 'voice';
   const first = world.send('Compare les deux options.', firstId).then(value => value);
   await until(() => world.state.releases.length > 0);
   const running = (await conversations.getSession({ sessionId: world.session.sessionId })).hermesRuntime;
   const interrupted = await request(world.app).post(`/sessions/${world.session.sessionId}/interrupt`).send({ turnId: firstId }).expect(200);
   expect(interrupted.body.data.detached).toBe(true); await first;
   expect(world.state.runs[0].cancelled).toBeUndefined();
-  const relayId = randomUUID(), relay = await world.send('Peux-tu expliquer simplement les nuages ?', relayId).expect(200);
-  expect(done(relay).reply.text).toBe('Le gardien prend le relais. Nestor est occupé.\n\nJe peux continuer la discussion.');
+  const question = language === 'en' ? 'Can you explain clouds?' : 'Peux-tu expliquer simplement les nuages ?';
+  const relayId = randomUUID(), relay = await world.send(question, relayId, channel).expect(200);
+  const answer = 'Je peux continuer la discussion.';
+  expect(done(relay).reply.text).toBe(answer);
+  expect(events(relay).filter(event => event.type === 'delta').map(event => event.delta).join('')).toBe(answer);
+  expect((await conversations.getTurn({ sessionId: world.session.sessionId, traceId: relayId })).replyText).toBe(answer);
   expect(world.state.runs).toHaveLength(1);
   expect(world.state.inference.every(input => input.model === 'synthetic-guardian')).toBe(true);
   expect(done(relay).tools.conversationRelay.relayFor).toMatchObject({ authority: 'hermes', runId: running.runId, turnId: firstId });
@@ -344,12 +353,17 @@ test('Hermes detaches its actual running native work, relays tool-free, preserve
   const returned = await world.send('Continue avec ces précisions.').expect(200);
   expect(done(returned).reply.text).toBe('Résultat natif original vérifié.');
   const posted = world.state.runs[1].body;
-  expect(posted.instructions).toContain('Use only tools actually installed in this Hermes profile');
-  expect(posted.instructions).not.toContain('aucun outil');
-  expect(JSON.stringify(posted.input)).toContain('Core temporary relay dialogue');
-  expect(JSON.stringify(posted.input)).toContain('Peux-tu expliquer simplement les nuages');
-  expect(posted.instructions).toContain('explicitly identify any necessary correction');
+  if (explicit) {
+    expect(posted.input).toEqual([{ role: 'user', content: 'Continue avec ces précisions.' }]);
+  } else {
+    expect(posted.instructions).toContain('Use only tools actually installed in this Hermes profile');
+    expect(posted.instructions).not.toContain('aucun outil');
+    expect(JSON.stringify(posted.input)).toContain('Core temporary relay dialogue');
+    expect(JSON.stringify(posted.input)).toContain(question);
+    expect(posted.instructions).toContain('explicitly identify any necessary correction');
+  }
   const history = await request(world.app).get(`/sessions/${world.session.sessionId}/history`).expect(200);
+  expect(history.body.data.turns.find(turn => turn.clientTurnId === relayId).replyText).toBe(answer);
   expect(history.body.data.turns.filter(turn => turn.clientTurnId === firstId)).toHaveLength(1);
   expect(history.body.data.turns.find(turn => turn.clientTurnId === firstId).replyText).toBe(original.replyText);
   const count = world.state.runs.length;
@@ -986,8 +1000,9 @@ test('Family voice with a local timer uses only its configured guardian and retu
   ]);
 });
 
-test('Family voice stays seamless across relay, return and a new relay', async () => {
-  world = await fixture('agentx');
+test.each([false, true])('voice goes straight to the answer across relay, return and a new relay (personal=%s)', async personal => {
+  world = await fixture('agentx', true, { personal });
+  world.state.unreachable = personal;
   world.env.HOUSEHOLD_RELAY_GREETING_FR = 'Old greeting must not be spoken.';
   world.state.backupStream = true;
   const text = response => events(response).filter(event => event.type === 'delta').map(event => event.delta).join('');

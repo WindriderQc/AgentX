@@ -2,6 +2,162 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const household = require('../briefing');
+const { projectSnapshot } = require('../../../src/services/operationsJobsService');
+
+const now = new Date('2030-01-01T12:00:00Z');
+const id = 'gmail-secretary-health-watchdog';
+const receipt = {
+  requestId: '00000000-0000-4000-8000-000000000001', jobId: id, state: 'completed',
+  finishedAt: '2030-01-01T11:55:00Z', metrics: { verified: true }
+};
+function operations(job = {}, snapshot = {}) {
+  return projectSnapshot({
+    contract: 'agentx.operations/v1', revision: 1, observedAt: now.toISOString(),
+    supervisor: { lastTickAt: now.toISOString() },
+    jobs: [{ id, kind: 'secretary-health', enabled: true, schedule: { type: 'interval', minutes: 15 },
+      state: 'completed', lastRun: receipt, lastSuccessAt: receipt.finishedAt, ...job }],
+    ...snapshot
+  });
+}
+function watchdogDesk(snapshot, legacyEnabled = false, cron = {}) {
+  const ok = { lastRunStatus: 'ok', lastRunAtMs: now.getTime(), schedule: { everyMs: 900000 } };
+  const data = [{ ...ok, id: 'triage', name: 'gmail-oldest-backlog-triage', enabled: true }];
+  if (legacyEnabled !== null) data.push({ ...ok, id: 'old', name: id, enabled: legacyEnabled });
+  return household.dadDesk({}, [], { data, ...cron }, now, {}, {}, {}, {}, null, snapshot);
+}
+
+function reportDesk({ legacy = false, enabled = true, deliveryMuted = false, lastScheduledRun = null, heartbeat, unavailable = false } = {}) {
+  const ids = ['nestor-personal-morning', 'morning-briefing'];
+  const cron = { unavailable, data: ids.map(name => ({ name: 'Display title', nativeName: name, enabled: legacy,
+    lastRunAtMs: now.getTime(), lastRunStatus: 'ok' })) };
+  const jobs = ids.map((jobId, index) => ({
+    id: jobId, kind: 'scheduled-report', enabled, deliveryMuted, state: 'completed',
+    schedule: {type: index ? 'weekdays' : 'daily', at: '07:45', timezone: 'UTC'},
+    nextRunAt: '2030-01-02T07:45:00Z',
+    lastRun: { ...receipt, jobId, trigger: 'manual', metrics: { verified: true, manualPreview: true } },
+    lastScheduledRun: lastScheduledRun && { ...receipt, jobId, trigger: 'scheduled', ...lastScheduledRun }
+  }));
+  const snapshot = operations({}, {jobs, supervisor: {lastTickAt: heartbeat || now.toISOString()}});
+  const activation = require('../readiness').householdActivation({cron, operations: snapshot}, now);
+  return { ...household.dadDesk({}, [], cron, now, {}, activation, {}, {}, null, snapshot),
+    gate: activation.items.find(row => row.id === 'reminder') };
+}
+
+test('report handover shows the real owner and never treats a manual preview as an automatic delivery', () => {
+  const pending = reportDesk();
+  assert.equal(pending.reminder.status, 'pending');
+  assert.equal(pending.gate.status, 'waiting');
+  assert.equal(pending.reminder.schedule, '07:45 UTC');
+  assert.equal(pending.reminder.job.nextRunAt, '2030-01-02T07:45:00.000Z');
+  assert.equal(pending.reminder.href, '/automations');
+  assert.equal(pending.reminder.job.lastRunAt, null);
+  assert.equal(pending.mail.morning.healthy, false);
+  const sent = reportDesk({ lastScheduledRun: { metrics: { verified: true, delivered: true } } });
+  assert.equal(sent.reminder.status, 'active');
+  assert.equal(sent.gate.status, 'ready');
+  assert.equal(sent.gate.href, '/automations');
+  assert.equal(sent.mail.morning.healthy, true);
+  const rollback = reportDesk({ enabled: false, legacy: true });
+  assert.equal(rollback.reminder.status, 'active');
+  assert.equal(rollback.reminder.href, '/api/openclaw/control-launch/cron');
+  assert.equal(reportDesk({ enabled: false }).reminder.status, 'off');
+});
+
+test('muted schedules keep historical delivery evidence separate from current reminder consent', () => {
+  const muted = { metrics: { verified: true, deliveryMuted: true, delivered: false } };
+  const sent = { metrics: { verified: true, delivered: true } };
+  for (const lastScheduledRun of [null, muted, sent]) {
+    const desk = reportDesk({ deliveryMuted: true, lastScheduledRun });
+    assert.equal(desk.reminder.status, 'muted');
+    assert.match(desk.reminder.consent, /requires explicit approval/);
+    assert.equal(desk.gate.status, 'waiting');
+    assert.equal(desk.mail.morning.deliveryMuted, true);
+    assert.equal(desk.mail.morning.lastStatus, !lastScheduledRun ? 'unknown' : lastScheduledRun === muted ? 'muted' : 'success');
+  }
+  assert.equal(reportDesk({ lastScheduledRun: muted }).reminder.status, 'pending');
+  assert.equal(reportDesk({ legacy: true, deliveryMuted: true }).reminder.status, 'attention');
+  for (const lastScheduledRun of [{ state: 'failed' }, { metrics: { ...muted.metrics, delivered: true } }]) {
+    assert.equal(reportDesk({ deliveryMuted: true, lastScheduledRun }).reminder.status, 'attention');
+  }
+});
+
+test('only the technical briefing accepts an intentionally empty report and conflicting owners are visible', () => {
+  const quiet = reportDesk({ lastScheduledRun: { metrics: { verified: true, suppressed: true, delivered: false } } });
+  assert.equal(quiet.mail.morning.lastStatus, 'suppressed');
+  assert.equal(quiet.mail.morning.healthy, true);
+  assert.equal(quiet.reminder.status, 'attention');
+  const sent = { metrics: { verified: true, delivered: true } };
+  for (const lastScheduledRun of [{ state: 'failed' }, { state: 'unknown' }, { metrics: { delivered: true } },
+    { metrics: { verified: true, delivered: true, suppressed: true } }, { ...sent, finishedAt: '2030-01-01T12:40:00Z' }]) {
+    const failed = reportDesk({ lastScheduledRun });
+    assert.equal(failed.reminder.status, 'attention');
+    assert.equal(failed.mail.morning.healthy, false);
+  }
+  const duplicate = reportDesk({ legacy: true, lastScheduledRun: sent });
+  assert.equal(duplicate.gate.status, 'attention');
+  assert.equal(duplicate.reminder.job.lastStatus, 'duplicate');
+  assert.equal(duplicate.mail.morning.lastStatus, 'duplicate');
+  for (const options of [{heartbeat: '2030-01-01T11:55:00Z'}, {unavailable: true}]) {
+    assert.equal(reportDesk({ ...options, lastScheduledRun: sent }).reminder.status, 'unavailable');
+  }
+});
+
+test('the desk follows the enabled Gmail watchdog through adoption and rollback', () => {
+  const legacy = watchdogDesk(undefined, true).mail;
+  assert.equal(legacy.status, 'ready');
+  for (const snapshot of [{ available: false, code: 'NOT_CONFIGURED' }, operations({}, { jobs: [] }),
+    operations({ kind: 'other' }), operations({ id: 'other' }), operations({ enabled: false })]) {
+    assert.deepEqual(watchdogDesk(snapshot, true).mail.watchdog, legacy.watchdog);
+  }
+  for (const old of [false, null]) {
+    const desk = watchdogDesk(operations(), old);
+    assert.equal(desk.mail.status, 'ready');
+    assert.equal(desk.mail.watchdog.scheduler, 'agentx-operations');
+    assert.equal(desk.mail.watchdog.lastRunAt, new Date(receipt.finishedAt).toISOString());
+    assert.equal(desk.mail.watchdog.cadenceMinutes, 15);
+    assert.equal(desk.mail.watchdog.healthy, true);
+  }
+  const duplicate = watchdogDesk(operations(), true);
+  assert.equal(duplicate.status, 'attention');
+  assert.equal(duplicate.mail.status, 'attention');
+  assert.equal(duplicate.mail.watchdog.lastStatus, 'duplicate');
+  assert.equal(duplicate.mail.watchdog.healthy, false);
+  assert.match(duplicate.mail.summary, /AgentX et OpenClaw/);
+});
+
+test('friendly cron titles do not hide an active legacy watchdog, including during rollback', () => {
+  const { buildOpenClawCronEvidence } = require('../../../integrations/runtime-bridges/openclaw/runtimeEvidence');
+  const rows = ['gmail-oldest-backlog-triage', id].map((name, i) => ({
+    id: String(i), displayName: 'Friendly title ' + i, name, enabled: true,
+    state: { lastRunStatus: 'ok', lastRunAtMs: now.getTime() }, schedule: { everyMs: 900000 }
+  }));
+  const { jobs: data } = buildOpenClawCronEvidence({ jobs: rows }).cron;
+  assert.equal(data[1].name, 'Friendly title 1');
+  assert.equal(watchdogDesk(operations(), true, { data }).mail.watchdog.lastStatus, 'duplicate');
+  assert.equal(watchdogDesk(operations({ enabled: false }), true, { data }).mail.status, 'ready');
+});
+
+test('a past success never masks a disabled or unhealthy supervisor, failed or unverified receipt', () => {
+  for (const job of [{ enabled: false }, { state: 'attention' }, { lastRun: null }, { schedule: {} },
+    ...[{ state: 'failed' }, { state: 'running' }, { requestId: 'invalid' }, { jobId: 'other' },
+      { metrics: {} }, { metrics: { verified: false } }, { metrics: { verified: 1 } },
+      { finishedAt: null }, { finishedAt: '2030-01-01T12:05:00Z' }, { finishedAt: '2030-01-01T11:29:00Z' }]
+      .map(fields => ({ lastRun: { ...receipt, ...fields } }))]) {
+    const desk = watchdogDesk(operations(job));
+    assert.equal(desk.mail.status, 'attention', JSON.stringify(job));
+    assert.equal(desk.mail.watchdog.healthy, false);
+  }
+  const stale = '2030-01-01T11:56:00Z';
+  for (const snapshot of [operations({}, { supervisor: { lastTickAt: stale } }),
+    operations({}, { observedAt: stale }), { available: false }]) {
+    const desk = watchdogDesk(snapshot);
+    assert.equal(desk.mail.status, 'attention');
+    assert.notEqual(desk.mail.watchdog?.healthy, true);
+  }
+  assert.equal(watchdogDesk({ available: false }, true).mail.status, 'attention');
+  assert.equal(watchdogDesk(operations(), false, { unavailable: true }).mail.status, 'unavailable');
+});
+
 test("Dad's Desk calls a stopped Gmail triage by its name and counts the mail it left unlabelled", () => {
   const now = new Date('2026-09-19T20:00:00Z');
   const lastRun = Date.parse('2026-09-16T17:07:00Z');

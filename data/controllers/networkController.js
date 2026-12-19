@@ -2,7 +2,8 @@ const { spawn } = require('child_process');
 const { ObjectId } = require('mongodb');
 const networkScanner = require('../services/networkScanner');
 const networkAgentService = require('../services/networkAgentService');
-const { classifyDevices, observationRules } = require('../services/networkObservation');
+const { summarizeCoverage } = require('../services/networkCoverage');
+const { classifyDevices } = require('../services/networkObservation');
 const { isScanTarget, MIN_SCAN_PREFIX } = require('../utils/networkInput');
 
 // Default scan target — local subnet
@@ -117,7 +118,10 @@ exports.ingestScanResults = async (req, res, next) => {
       hostname, ip, platform, agentVersion, cidr, capabilities
     } = req.body || {};
 
-    const source = String(scanSource || scannerId || 'agent');
+    const source = String(scanSource || scannerId || 'agent').trim();
+    if (await networkAgentService.isRetired(db, source, scannerId)) {
+      return res.status(410).json({ status: 'error', message: 'Scanner retired' });
+    }
 
     let deviceList;
     const report = {};
@@ -174,12 +178,13 @@ exports.getScanRequests = async (req, res, next) => {
   try {
     const db = req.app.locals.db;
     const { scannerId, hostname, ip, platform, agentVersion, cidr, capabilities } = req.query;
-    if (!scannerId) {
+    if (typeof scannerId !== 'string' || !scannerId.trim()) {
       return res.status(400).json({ status: 'error', message: 'scannerId query param required' });
     }
 
-    await networkAgentService.registerScanner(db, { scannerId, hostname, ip, platform, agentVersion, cidr, capabilities });
-    const requests = await networkAgentService.getPendingRequestsForScanner(db, scannerId);
+    const registered = await networkAgentService.registerScanner(db, { scannerId, hostname, ip, platform, agentVersion, cidr, capabilities });
+    if (!registered) return res.status(410).json({ status: 'error', message: 'Scanner retired' });
+    const requests = await networkAgentService.getPendingRequestsForScanner(db, registered);
 
     res.json({ status: 'success', results: requests.length, data: { requests } });
   } catch (error) { next(error); }
@@ -190,8 +195,8 @@ exports.getScanAgents = async (req, res, next) => {
   try {
     const db = req.app.locals.db;
     const scanners = await networkAgentService.listScanners(db);
-    const active = scanners.filter(s => s.active).length;
-    res.json({ status: 'success', results: scanners.length, data: { scanners, active, onlineTtlMs: observationRules().onlineTtlMs } });
+    const coverage = summarizeCoverage(scanners);
+    res.json({ status: 'success', results: scanners.length, data: { scanners, active: coverage.active, coverage } });
   } catch (error) { next(error); }
 };
 

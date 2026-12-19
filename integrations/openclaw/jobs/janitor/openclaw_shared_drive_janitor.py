@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 import time
@@ -21,6 +22,19 @@ DEFAULT_REPORT_DIR = Path.home() / ".local" / "state" / "agentx" / "shared-drive
 
 
 def run(args: argparse.Namespace) -> str:
+    # Even an ordinary run without --refresh publishes a strategy in Data.
+    # Rehearse the notification from a completed report without contacting Data.
+    if getattr(args, "preview_latest", False):
+        try:
+            with (args.report_dir / "latest.json").open(encoding="utf-8") as stream:
+                report = json.load(stream)
+        except (OSError, ValueError) as error:
+            raise JanitorError("Cannot read the saved assessment") from error
+        if (not isinstance(report, dict) or report.get("mode") != "read-only-assessment"
+                or not isinstance(report.get("strategy"), dict) or not report["strategy"].get("status")):
+            raise JanitorError("Incomplete saved assessment")
+        return notification_summary(report, args.dashboard_url)
+
     scans: dict[str, Any] = {}
     if args.refresh:
         hash_mode = "none" if args.metadata_only else "candidates"
@@ -63,7 +77,10 @@ def parser() -> argparse.ArgumentParser:
         help="Data API base URL ending in /api/v1 (env AGENTX_JANITOR_BASE_URL)",
     )
     result.add_argument("--sources", nargs="+", choices=sorted(ROOTS), default=["media", "datalake"])
-    result.add_argument("--refresh", action="store_true")
+    mode = result.add_mutually_exclusive_group()
+    mode.add_argument("--refresh", action="store_true")
+    mode.add_argument("--preview-latest", action="store_true",
+                      help="Render the last saved notification offline without scanning or publishing")
     result.add_argument(
         "--metadata-only",
         action="store_true",

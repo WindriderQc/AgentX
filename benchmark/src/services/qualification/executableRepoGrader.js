@@ -23,6 +23,7 @@
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const { sandboxVerify } = require('../../../../shared/sandboxVerify');
 
 const {
   makeScratchRoot,
@@ -111,6 +112,18 @@ function runCommand(root, command, timeoutMs) {
   };
 }
 
+// Collaboration campaigns run even the public test behind the same
+// read-only, network-isolated boundary as a completed coding task replay.
+function runSandboxed(root, command, timeoutMs) {
+  const program = command.cmd === 'node' ? '/node/node' : command.cmd;
+  const result = sandboxVerify(root, { argv: [program, ...(command.args || [])], timeoutMs });
+  if (!['PASSED', 'VERIFICATION_FAILED', 'ETIMEDOUT', 'ENOBUFS'].includes(result.code)
+      || (!result.pass && /^bwrap:/m.test(result.output))) {
+    throw new Error('Isolated verifier unavailable. Run the repo suite in a Linux checkout with working Bubblewrap namespaces.');
+  }
+  return result;
+}
+
 /**
  * Files touched by the patch, relative + sorted, excluding git metadata.
  * `allowedPaths` (relative, exact file paths or `dir/` prefixes) declares the
@@ -142,10 +155,11 @@ function computeScope(root, before, after, allowedPaths) {
  * Returns a run record whose `grade.pass` is a pure conjunction of executable
  * outcomes. `model`/`attempt`/`task` are passed through for pass@k grouping.
  */
-function gradeRun({ fixture, diff, model = 'unknown', attempt = 1, task = 'repo-repair', timeoutMs = DEFAULT_TIMEOUT_MS, keepScratch = false } = {}) {
+function gradeRun({ fixture, diff, model = 'unknown', attempt = 1, task = 'repo-repair', timeoutMs = DEFAULT_TIMEOUT_MS, keepScratch = false, sandbox = false } = {}) {
   if (!fixture || !fixture.publicTest || !fixture.publicTest.cmd) {
     throw new Error('gradeRun: fixture.publicTest.cmd is required');
   }
+  const verify = sandbox ? runSandboxed : runCommand;
   const startedAt = Date.now();
   const root = assertScratchRoot(makeScratchRoot('repo-grade-'));
   try {
@@ -154,7 +168,7 @@ function gradeRun({ fixture, diff, model = 'unknown', attempt = 1, task = 'repo-
     // Regression baseline: whatever must stay green has to be green pre-patch,
     // otherwise the fixture itself is broken and the run is inconclusive.
     const regressionBefore = fixture.regressionTest
-      ? runCommand(root, fixture.regressionTest, timeoutMs)
+      ? verify(root, fixture.regressionTest, timeoutMs)
       : null;
 
     const before = snapshotTree(root);
@@ -174,9 +188,18 @@ function gradeRun({ fixture, diff, model = 'unknown', attempt = 1, task = 'repo-
     const after = snapshotTree(root);
     const { touched, outOfScope } = computeScope(root, before, after, fixture.allowedPaths);
 
-    const publicRes = runCommand(root, fixture.publicTest, timeoutMs);
-    const hiddenRes = fixture.hiddenTest ? runCommand(root, fixture.hiddenTest, timeoutMs) : null;
-    const regressionAfter = fixture.regressionTest ? runCommand(root, fixture.regressionTest, timeoutMs) : null;
+    if (sandbox && (outOfScope.length || fs.readdirSync(root, { recursive: true, withFileTypes: true })
+      .some(entry => entry.isSymbolicLink()))) {
+      return finalize({
+        task, model, attempt, root, keepScratch, startedAt,
+        grade: { pass: false, applied: true, publicPass: false, hiddenPass: null,
+          regressionPass: null, scopeViolation: true, reason: 'out_of_scope_edits' },
+        touchedFiles: touched, outOfScope
+      });
+    }
+    const publicRes = verify(root, fixture.publicTest, timeoutMs);
+    const hiddenRes = fixture.hiddenTest ? verify(root, fixture.hiddenTest, timeoutMs) : null;
+    const regressionAfter = fixture.regressionTest ? verify(root, fixture.regressionTest, timeoutMs) : null;
 
     const scopeViolation = outOfScope.length > 0;
     const publicPass = publicRes.pass;

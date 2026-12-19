@@ -14,7 +14,11 @@ Recent reopens the same native thread. Desktop clients connected to the same
 OpenCode server can identify it by its Nestor title and short conversation suffix.
 A Desktop model change must be reconciled before sending another Nestor turn.
 
-OpenCode accepts text turns. Strict local mode excludes this transport.
+OpenCode receives typed text or a voice transcript. After the answer arrives,
+Core speaks the prose and ordinary list items in order, including on recovery
+after a lost response. Code blocks, commands, patches and explicit screen
+blocks stay on screen. If no prose remains, Core gives a short screen cue.
+Strict local mode excludes this transport.
 Select a compatible engine for attachments. Check the saved conversation
 after a lost reply. Core reserves the browser turn with the native journal.
 Repeating its identity reads the original outcome. Changed input conflicts.
@@ -224,7 +228,9 @@ transcript.
 Full-screen Nestor shows the observed reply model as a badge in the top right
 corner and distinguishes Big Brain, the limited guardian relay and other model
 fallbacks by name and colour; nothing shows before a turn. A tap opens the detail.
-Family answers directly during a guardian handoff. The transcript shows
+Super Dad and Family go straight to the answer during a guardian handoff.
+The guardian mentions its limitations only when they affect the request.
+The Family transcript shows
 “Gardien actif” under the latest reply when Core confirms a completed relay.
 When a new note falls outside the visible part of the conversation, the browser
 brings it into view once without changing focus. For an image reservation, the note follows the drawing card’s verified
@@ -240,8 +246,7 @@ When verified maintenance prevents a spoken Family reply and no relay
 can answer, Core asks the listener to try again. This automatic notice
 uses the selected language or, in bilingual mode, `HOUSEHOLD_DEFAULT_LANGUAGE`
 (French by default). A misheard turn cannot switch the notice language.
-The personal Hermes relay keeps its configurable greeting.
-Until a model receipt arrives, it says that confirmation is pending; completed
+Until a model receipt arrives, the badge shows that confirmation is pending. Completed
 replies are labelled as the last reply. Personal pending requests use the existing
 work projection, with stale and uncertain states retained, and their count shows on
 the badge; Famille has no such projection and never lists an empty one. Camera consent stays in Settings; neither

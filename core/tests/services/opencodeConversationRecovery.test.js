@@ -68,20 +68,21 @@ describe('retained personal OpenCode turns', () => {
   });
 
   test('spoken answers and lost-reply recovery keep implementation details on screen', async () => {
-    runtime(() => 'Le correctif est prêt.\n```js\nconst screenOnly = true;\n```\nLes tests passent.');
+    const prose = 'Le correctif est prêt. Les tests passent. Les données sont intactes. On continue ?';
+    runtime(() => 'Le correctif est prêt.\n```js\nconst screenOnly = true;\n```\nLes tests passent. Les données sont intactes. On continue ?');
     const { session, submit } = browser(store);
     session.sessionId = 'voice-code-session';
     await store.createSession(session);
     const options = { channel: 'voice' };
     const first = await submit('Lis tout le code à haute voix.', randomUUID(), options);
-    expect(first.reply.text).toContain('correctif');
+    expect(first.reply.text).toBe(prose);
     expect(first.reply.text).not.toContain('screenOnly');
     expect(JSON.stringify(first.display)).toContain('screenOnly');
     const lost = randomUUID();
     expect(await submit('lost', lost, options)).toHaveProperty('status', 502);
     const replay = await submit('lost', lost, options);
     expect(replay.replayed).toBe(true);
-    expect(replay.reply.text).toContain('correctif');
+    expect(replay.reply.text).toBe(prose);
     expect(replay.reply.text).not.toContain('screenOnly');
     expect(JSON.stringify(replay.display)).toContain('screenOnly');
   });

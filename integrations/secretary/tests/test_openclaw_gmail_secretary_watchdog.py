@@ -34,6 +34,44 @@ class GmailSecretaryWatchdogTest(unittest.TestCase):
             evidence_status="unused-native-status.json",
         )
 
+    @mock.patch.dict(MODULE.os.environ, AGENTX_OPERATION_REQUEST_ID="request")
+    def test_handover_requires_an_idle_paused_watchdog_before_any_triage_or_mail_access(self):
+        args = self.args(Path("unused"))
+        args.operations_legacy_id = "old"
+        for job in [{}, {"id": "old", "enabled": True, "state": {}},
+                    {"id": "other", "enabled": False, "state": {}},
+                    {"id": "old", "enabled": False, "state": {"runningAtMs": 1}}]:
+            with mock.patch.object(MODULE, "parse_args", return_value=args), \
+                 mock.patch.object(MODULE, "cron_job", return_value=job), \
+                 mock.patch.object(MODULE, "revive_auto_disabled") as revive, \
+                 mock.patch.object(MODULE, "run_probe") as probe, \
+                 mock.patch.object(MODULE, "failure_exit_code", return_value=0) as mask:
+                self.assertEqual(MODULE.main(), 1)
+                revive.assert_not_called()
+                probe.assert_not_called()
+                mask.assert_not_called()
+
+    @mock.patch.dict(MODULE.os.environ, AGENTX_OPERATION_REQUEST_ID="request")
+    def test_operations_reports_only_the_request_and_never_masks_probe_failure(self):
+        args = self.args(Path("unused"))
+        args.operations_legacy_id = "old"
+        with mock.patch.object(MODULE, "parse_args", return_value=args), \
+             mock.patch.object(MODULE, "cron_job", return_value={"id": "old", "enabled": False, "state": {}}), \
+             mock.patch.object(MODULE, "revive_auto_disabled", return_value=None), \
+             mock.patch.object(MODULE, "run_probe", side_effect=[1, MODULE.GmailSecretaryProbeError("outage")]), \
+             mock.patch.object(MODULE, "read_audit_records", return_value=[]), \
+             mock.patch.object(MODULE, "check_audit_records_health", return_value="complete"), \
+             mock.patch.object(MODULE, "check_evidence_health", return_value=False), \
+             mock.patch.object(MODULE, "reconcile_cadence") as cadence, \
+             mock.patch.object(MODULE, "failure_exit_code", return_value=0) as mask, \
+             mock.patch("builtins.print") as output:
+            self.assertEqual(MODULE.main(), 0)
+            output.assert_called_once_with("GMAIL_SECRETARY_HEALTH_OK request")
+            self.assertEqual(cadence.call_args.kwargs["desired"], "5m")
+            self.assertEqual(MODULE.main(), 1)
+            cadence.assert_called_once()
+            mask.assert_not_called()
+
     def test_probe_is_read_only_and_returns_a_bounded_count(self):
         with tempfile.TemporaryDirectory() as directory:
             password_file = Path(directory) / "keyring-password"

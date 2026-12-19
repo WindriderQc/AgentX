@@ -35,6 +35,7 @@
     return `<span class="oj-badge oj-badge-${tone}">${esc(labels[status] || status || '—')}</span>`;
   }
   function cadence(job) {
+    if (job.schedule.type === 'weekdays') return `Du lundi au vendredi à ${job.schedule.at}`;
     if (job.schedule.type === 'weekly') return `Chaque ${['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'][job.schedule.weekday]} à ${job.schedule.at}`;
     if (job.schedule.type === 'daily') return `Chaque jour à ${job.schedule.at}`;
     const minutes = job.schedule.minutes;
@@ -46,6 +47,15 @@
     if (job.gateType === 'file') return 'Après une nouvelle publication';
     return cadence(job);
   }
+  function reportOutcome(run) {
+    const metrics = run?.metrics;
+    if (run?.trigger !== 'scheduled' || run.state !== 'completed' || metrics?.verified !== true || metrics.manualPreview) return '';
+    if (metrics.deliveryMuted === true && metrics.delivered === false) return 'Rapport produit sans envoi Telegram.';
+    if (metrics.deliveryMuted) return '';
+    if (metrics.delivered === true && !metrics.suppressed) return 'Envoi Telegram confirmé.';
+    if (metrics.suppressed === true && !metrics.delivered) return 'Aucun message à envoyer.';
+    return '';
+  }
   function resultText(run) {
     if (!run) return 'La première exécution reste à valider.';
     if (run.state === 'unknown') return 'Résultat non confirmé. La demande reste protégée contre un second départ.';
@@ -53,6 +63,9 @@
     if (run.state === 'failed') return `Dernière exécution en erreur${run.exitCode != null ? ` · code ${run.exitCode}` : ''}.`;
     if (['running', 'accepted'].includes(run.state)) return 'La demande est reçue. Le résultat sera ajouté à l’historique.';
     const metrics = run.metrics || {};
+    if (run.trigger === 'manual' && metrics.manualPreview === true) return 'Aperçu sans envoi Telegram.';
+    const outcome = reportOutcome(run);
+    if (outcome) return outcome;
     if (metrics.simulationOnly === true) return `Simulation · ${count(metrics.selectedPackages)} paquet(s) proposé(s) sur ${count(metrics.pendingPackages)} en attente · ${count(metrics.excludedPackages)} hors périmètre · aucun paquet installé${metrics.indexesFresh ? '' : ' · fraîcheur des index à confirmer'}`;
     const parts = [];
     if ('sessions' in metrics) parts.push(`${count(metrics.sessions)} session${metrics.sessions === 1 ? '' : 's'}`);
@@ -116,7 +129,23 @@
     }
   }
   function empty(title, message, icon = 'fa-inbox') {return `<div class="oj-empty"><i class="fas ${esc(icon)}" aria-hidden="true"></i><h3>${esc(title)}</h3><p>${esc(message)}</p></div>`;}
-  function isAttention(job) {return ['failed', 'unknown', 'attention', 'waiting-host'].includes(job.state) || (job.enabled && job.source.code === 'SOURCE_UNAVAILABLE');}
+  function reportWarning(job) {
+    if (job.kind !== 'scheduled-report' || !job.legacyTask) return '';
+    const source = state.snapshot.sources?.find(row => row.id === 'openclaw');
+    const legacy = state.snapshot.jobs.find(row => row.owner === 'openclaw' && row.nativeId === job.legacyTask && !row.archived);
+    if (!source?.available || source.stale || !legacy) return 'Impossible de vérifier la pause de l’ancien rapport OpenClaw.';
+    if (legacy.enabled || legacy.state === 'running') return 'Le rapport OpenClaw est encore actif. Attendez sa mise en pause avant la reprise.';
+    return '';
+  }
+  function displayState(job) {
+    if (job.enabled && reportWarning(job) && !activeStates.has(job.state)) return 'attention';
+    if (job.kind !== 'scheduled-report' || job.state !== 'completed') return job.state;
+    const scheduled = job.lastScheduledRun;
+    if (!scheduled) return 'never';
+    if (scheduled.state !== 'completed') return scheduled.state;
+    return reportOutcome(scheduled) ? 'completed' : 'attention';
+  }
+  function isAttention(job) {return ['failed', 'unknown', 'attention', 'waiting-host'].includes(displayState(job)) || (job.enabled && job.source.code === 'SOURCE_UNAVAILABLE');}
   function renderPatches() {
     const panel = $('patchCoveragePanel');
     const data = state.snapshot?.patchCoverage;
@@ -192,17 +221,22 @@
       const disabled = !state.connected || !state.snapshot.operationsAvailable || state.busy.has(job.id);
       const nextLabel = job.gateType ? 'PROCHAINE VÉRIFICATION' : 'PROCHAIN DÉPART';
       const next = job.enabled ? when(job.nextRunAt) : 'Départs automatiques en pause';
-      const run = job.lastRun;
+      const report = job.kind === 'scheduled-report';
+      const run = report ? job.lastScheduledRun : job.lastRun;
+      const warning = reportWarning(job);
       return `<article class="oj-job" data-job-id="${esc(job.id)}" style="--job-color:${colors[job.kind] || '#83b3ff'}">
-        <div class="oj-job-top"><div class="oj-job-identity"><div class="oj-job-icon"><i class="fas ${icons[job.kind] || 'fa-gears'}" aria-hidden="true"></i></div><div><h3>${esc(job.name)}</h3><span class="oj-kind">AgentX · ${esc(categories[job.kind] || 'Traitement')}</span></div></div>${badge(!job.enabled && !activeStates.has(job.state) ? 'paused' : job.state)}</div>
+        <div class="oj-job-top"><div class="oj-job-identity"><div class="oj-job-icon"><i class="fas ${icons[job.kind] || 'fa-gears'}" aria-hidden="true"></i></div><div><h3>${esc(job.name)}</h3><span class="oj-kind">AgentX · ${esc(report ? 'Rapport Telegram' : categories[job.kind] || 'Traitement')}</span></div></div>${badge(!job.enabled && !activeStates.has(job.state) ? 'paused' : displayState(job))}</div>
+        ${report && job.deliveryMuted ? badge('Telegram en sourdine') : ''}
         <p class="oj-job-description">${esc(job.description)}</p>
         <div class="oj-route"><span class="oj-route-node"><i class="fas fa-server" aria-hidden="true"></i>${esc(job.supervisorLabel)}</span><i class="fas fa-arrow-right oj-route-arrow" aria-label="déclenche sur"></i><span class="oj-route-node"><i class="fas fa-desktop" aria-hidden="true"></i>${esc(job.hostLabel)}</span></div>
         <div class="oj-job-details"><div><span class="oj-detail-label">DÉCLENCHEMENT</span><strong class="oj-detail-value">${esc(dependency(job))}</strong><span class="oj-detail-caption">${esc(job.gateType ? `Vérification : ${cadence(job).toLocaleLowerCase()}` : job.schedule.timezone)}</span></div><div><span class="oj-detail-label">${nextLabel}</span><strong class="oj-detail-value">${esc(next)}</strong><span class="oj-detail-caption">${esc(run ? `Dernier départ : ${when(run.startedAt || run.createdAt)}` : 'Première exécution à valider')}</span></div></div>
         <p class="oj-result${run?.state === 'failed' ? ' oj-result-error' : ''}"><i class="fas ${run?.state === 'failed' ? 'fa-circle-exclamation' : 'fa-check-circle'}" aria-hidden="true"></i><span>${esc(resultText(run))}</span></p>
-        <div class="oj-job-actions"><button class="oj-button oj-button-primary" data-action="run" data-job="${job.id}" ${disabled || busy ? 'disabled' : ''}><i class="fas fa-play" aria-hidden="true"></i>${state.pending[job.id] ? 'Vérifier ma demande' : 'Exécuter'}</button>
-        <button class="oj-button oj-button-quiet" data-action="toggle" data-job="${job.id}" ${disabled ? 'disabled' : ''}><i class="fas ${job.enabled ? 'fa-pause' : 'fa-play'}" aria-hidden="true"></i>${job.enabled ? 'Pause' : 'Reprendre'}</button>
-        ${job.state === 'unknown' && run ? `<button class="oj-button oj-button-quiet" data-action="reconcile" data-job="${job.id}" ${disabled ? 'disabled' : ''}>Vérifier</button>` : ''}
-        <button class="oj-button oj-button-quiet oj-settings-button" data-action="settings" data-job="${job.id}" aria-label="Régler la fréquence de ${esc(job.name)}" ${disabled ? 'disabled' : ''}><i class="fas fa-sliders" aria-hidden="true"></i></button></div></article>`;
+        ${report && job.lastRun?.trigger === 'manual' ? `<p class="oj-result"><span>${esc(resultText(job.lastRun))}</span></p>` : ''}
+        ${warning ? `<p class="oj-result oj-result-error"><span>${esc(warning)}</span></p>` : ''}
+        <div class="oj-job-actions"><button class="oj-button oj-button-primary" data-action="run" data-job="${job.id}" ${disabled || busy ? 'disabled' : ''}><i class="fas fa-play" aria-hidden="true"></i>${state.pending[job.id] ? 'Vérifier ma demande' : report ? 'Aperçu' : 'Exécuter'}</button>
+        <button class="oj-button oj-button-quiet" data-action="toggle" data-job="${job.id}" ${disabled || (!job.enabled && warning) ? 'disabled' : ''}><i class="fas ${job.enabled ? 'fa-pause' : 'fa-play'}" aria-hidden="true"></i>${job.enabled ? 'Pause' : 'Reprendre'}</button>
+        ${job.state === 'unknown' && job.lastRun ? `<button class="oj-button oj-button-quiet" data-action="reconcile" data-job="${job.id}" ${disabled ? 'disabled' : ''}>Vérifier</button>` : ''}
+        ${report ? '' : `<button class="oj-button oj-button-quiet oj-settings-button" data-action="settings" data-job="${job.id}" aria-label="Régler la fréquence de ${esc(job.name)}" ${disabled ? 'disabled' : ''}><i class="fas fa-sliders" aria-hidden="true"></i></button>`}</div></article>`;
     }).join('') : empty('Aucun traitement dans cette vue', 'Essayez un autre filtre ou une autre recherche.');
     $('operationsJobs').setAttribute('aria-busy', 'false');
     window.AutomationsHub.decorate();
@@ -274,7 +308,8 @@
   async function act(action, identifier) {
     const job = state.snapshot.jobs.find(item => item.id === identifier);
     if (!job || job.owner !== 'operations' || !state.connected || !state.snapshot.operationsAvailable) return;
-    if (action === 'settings') {openSettings(job); return;}
+    if (action === 'toggle' && !job.enabled && reportWarning(job)) return;
+    if (action === 'settings') {if (job.kind !== 'scheduled-report') openSettings(job); return;}
     if (action === 'run') {
       if (state.lastLaunch[identifier] && Date.now() - state.lastLaunch[identifier] < 1500) return;
       state.lastLaunch[identifier] = Date.now();

@@ -171,7 +171,14 @@ function createNetworkDeviceWatch(deps = {}) {
     if (running) return null;
     running = true;
     try {
-      const result = await check();
+      // A collector failure must not block device detection or vice versa.
+      const checkCollectors = deps.checkCollectors || require('./networkCollectorWatch').checkCollectors;
+      const [devices, collectors] = await Promise.allSettled([check(), checkCollectors()]);
+      if (collectors.status === 'rejected') {
+        logger.warn('[NetworkDeviceWatch] collector check failed', { error: collectors.reason?.message });
+      }
+      if (devices.status === 'rejected') throw devices.reason;
+      const result = devices.value;
       if (result.recorded) logger.info('[NetworkDeviceWatch] inventory checked', result);
       return result;
     } catch (err) {

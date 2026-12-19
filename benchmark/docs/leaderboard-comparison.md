@@ -6,6 +6,8 @@ The Models table selects the widest eligible series per model, host and reasonin
 
 The podium above the Models table places one run per model and host, its better reasoning mode by default, by displayed score. A run takes a place once 90% of the selected questions have a grade. Equal displayed scores share a place. An open place names the fullest unfinished run. The podium, category map and performance charts follow the level and domain filters and ignore the search box. A place orders scores from runs whose settings can differ. It never stands for the paired lead described below.
 
+The table opens in the podium's order. Runs that can take a place come first, by displayed score. Runs under 90% follow, also by score. Rows without a score are last. The default order reads the better mode of each row. A score column orders one mode. Choosing a podium mode puts the table in the same order. Reversing a score column reverses the scores inside each group.
+
 Without a filter, category values follow the scoring profile, including its correction per category. A level or domain filter uses plain means per question, so the same category can show two values.
 
 ## Current grades
@@ -38,6 +40,25 @@ sizes requires agreement with the preceding combination formula. For a final
 probability equation followed by labelled decimal and percentage lines, each
 fraction and both conversions must match exactly. The reference tolerance
 applies only after resolving a single value. Conflicting forms stay pending.
+
+An operator can rescore complete local answers from scorer 2.23.0 without
+running a model. From the Benchmark service, pass one to four original
+source identities as a JSON array on standard input to
+`node scripts/migrate-numeric-answers.js --dry-run`. Each object contains
+`resultId`, `batchId`, `promptId`, `promptFingerprint`, `responseSha256`,
+`model`, `host`, `cohort` and a boolean `think`. Review the computed entries
+and run the same command with `--apply <digest>` and the same input.
+Only an unambiguous numeric conclusion without a proof requirement qualifies.
+Each write adds an immutable receipt keyed by source, scorer and policy.
+Repeating the operation after interruption keeps the same receipts. The
+original responses, grades and generation counts remain intact.
+
+The main ranking and detail view revalidate those receipts on read. A
+qualified replacement for the same result takes precedence. Answer-only
+grades join a single matching regraded series for the same source cohort,
+model, host and reasoning mode. If there is no unique match they form a
+separate series in the main ranking, with no judge attribution or permission
+to resume the old batch. Deployment alone activates no historical grades.
 
 An explicit request for mathematical work makes the final value worth eight
 points. The other two come from the visible method, rigor and clarity. The

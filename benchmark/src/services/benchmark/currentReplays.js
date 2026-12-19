@@ -20,13 +20,12 @@ function regradedCohort(source, job) {
     ])).digest('hex');
 }
 
-function gradeFields(row, source, job, score) {
+function gradeFields(row, cohort, score) {
     const composite = calculateCompositeScore({ latency: row.latency, tokens_per_sec: row.tokens_per_sec,
         time_to_first_token_ms: row.time_to_first_token_ms, performance_baseline: row.performance_baseline,
         quality_score: score.quality_score }, row.prompt_category);
     return {
-        // A repaired attention failure belongs to its native series.
-        quality_cohort_fingerprint: row.scorer_version === SCORER_VERSION ? source.cohort : regradedCohort(source, job),
+        quality_cohort_fingerprint: cohort,
         attention_check: score.attention_check ?? null,
         ...(row.deterministic_scoring?.type === 'numeric' && {
             quality_breakdown: score.quality_breakdown ?? null,
@@ -51,10 +50,11 @@ function gradeFields(row, source, job, score) {
 // Validate each job independently even if several jobs cite the same
 // original qualification. A successful renewal retains its provenance.
 async function qualifiedReplayJobs(jobs) {
+    const { verifiedRestoration } = require('./gradeReplayRequest');
     const records = await qualifiedReplayRecords(jobs);
     return jobs.filter(job => {
         const record = records.get(job.qualificationId);
-        return record && job.scorerVersion === SCORER_VERSION
+        return record && verifiedRestoration(job) && job.scorerVersion === SCORER_VERSION
             && record.judge_model === job.judgeModel && record.judge_host === job.judgeHost
             && record.qualification_contract_fingerprint === job.qualificationFingerprint
             && qualificationContractFingerprint(job.qualificationContract) === job.qualificationFingerprint
@@ -99,10 +99,12 @@ async function currentReplays(resultIds) {
                 if (err.code === 'GRADE_REPLAY_SOURCE') continue;
                 throw err;
             }
-            replacements.set(id, { id: row._id, fields: gradeFields(row, source, job, grade.score) });
+            // A repaired attention failure belongs to its native series.
+            const cohort = row.scorer_version === SCORER_VERSION ? source.cohort : regradedCohort(source, job);
+            replacements.set(id, { id: row._id, source, fields: gradeFields(row, cohort, grade.score) });
         }
     }
     return [...replacements.values()];
 }
 
-module.exports = { currentReplays, qualifiedReplayJobs, regradedCohort };
+module.exports = { gradeFields, currentReplays, qualifiedReplayJobs, regradedCohort };

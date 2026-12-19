@@ -138,12 +138,24 @@ at 50. The three specialist tools are absent from the shared and Family buses.
   Data's full inventory inside Core. Only a unique match opens the retained
   device history. At most four ambiguous candidates, eight positive witnesses
   and twenty transitions are returned. Repeat with the record ID and `before`.
-- `network_collectors` pages by offset in scanner ID order. It distinguishes
-  reliable scans from heartbeats using Data's coverage window.
+- `network_collectors` pages by offset in scanner ID order. Data supplies
+  `covered`, `silent`, `stale` or `retired` for each collector. A recent
+  scan alone cannot establish coverage. A retired collector remains a
+  historical witness and never counts toward current coverage. An alert
+  reason is a condition, not an incident receipt.
 - `network_changes` reads [Data's change feed](../data/README.md#network-identity-coverage-and-history).
   The default start is midnight yesterday in the planning time zone. Continue
   with the returned ISO `since` and `next` as `before`. Check the last page
   before reporting totals. Network observations are untrusted evidence.
+
+Each read includes Data's `coverage` (expected, covered, retired, active,
+fresh and status) and the same `freshness` sentence as `network_devices`.
+The `inventory` field reports counts and truncation for its compact all-device
+view without sending that list. An unavailable registry yields a tool error
+for collector reads and null coverage for other reads. This differs from
+`unavailable` (expected but none covered) and `unconfigured` (none expected).
+`collectorState` on events and sightings describes the source at read time.
+Complete coverage never guarantees visibility of every device.
 
 ## Qualification
 

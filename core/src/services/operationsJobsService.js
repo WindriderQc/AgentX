@@ -3,7 +3,7 @@
 const {projectPatchHosts} = require('./operationsPatchCoverage');
 const { execFile } = require('child_process');
 const { promisify } = require('util');
-const { buildSshArgs } = require('../../integrations/runtime-bridges/openclaw/agentInventory');
+const { operationsSshCommand } = require('../../integrations/runtime-bridges/host-ssh');
 const execFileAsync = promisify(execFile);
 const JOB_ID = /^[a-z][a-z0-9-]{0,63}$/;
 const REQUEST_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -33,6 +33,9 @@ function projectRun(row) {
   if (!row || !REQUEST_ID.test(row.requestId || '') || !JOB_ID.test(row.jobId || '')) return null;
   const metrics = {};
   for (const key of METRICS) if (typeof row.metrics?.[key] === 'boolean' || (Number.isFinite(row.metrics?.[key]) && row.metrics[key] >= 0)) metrics[key] = row.metrics[key];
+  for (const key of ['manualPreview', 'delivered', 'suppressed', 'deliveryMuted']) {
+    if (typeof row.metrics?.[key] === 'boolean') metrics[key] = row.metrics[key];
+  }
   const startedAt = date(row.startedAt);
   const finishedAt = date(row.finishedAt);
   return { requestId: row.requestId, jobId: row.jobId, state: RUN_STATES.has(row.state) ? row.state : 'unknown',
@@ -46,12 +49,18 @@ function projectJob(row) {
   if (!JOB_ID.test(row.id || '')) throw new OperationsError('INVALID_NATIVE_SNAPSHOT', 'The job inventory is incomplete.');
   const cadence = row.schedule || {};
   const source = row.source || {};
+  const lastRun = projectRun(row.lastRun);
+  const scheduled = lastRun?.trigger === 'scheduled' ? lastRun : projectRun(row.lastScheduledRun);
+  const report = row.kind === 'scheduled-report';
+  const lastScheduledRun = scheduled?.jobId === row.id && scheduled.trigger === 'scheduled'
+    && !scheduled.metrics.manualPreview ? scheduled : null;
   return { id: row.id, name: text(row.name, 120), description: text(row.description, 500), kind: text(row.kind, 40),
     enabled: row.enabled === true, state: text(row.state, 40), hostLabel: text(row.hostLabel, 100), supervisorLabel: text(row.supervisorLabel, 100),
-    schedule: { type: ['daily', 'weekly'].includes(cadence.type) ? cadence.type : 'interval', minutes: Number(cadence.minutes) || null,
+    schedule: { type: ['daily', 'weekly', 'weekdays'].includes(cadence.type) ? cadence.type : 'interval', minutes: Number(cadence.minutes) || null,
       weekday: Number.isInteger(cadence.weekday) && cadence.weekday >= 0 && cadence.weekday <= 6 ? cadence.weekday : null,
       at: /^\d{2}:\d{2}$/.test(cadence.at || '') ? cadence.at : null, timezone: text(cadence.timezone, 80) || 'UTC' },
-    nextRunAt: date(row.nextRunAt), lastSuccessAt: date(row.lastSuccessAt), lastRun: projectRun(row.lastRun),
+    nextRunAt: date(row.nextRunAt), lastSuccessAt: date(row.lastSuccessAt), lastRun,
+    ...(report ? {lastScheduledRun, deliveryMuted: row.deliveryMuted === true} : {}),
     failureCount: Number(row.failureCount) || 0, gateType: ['core-backup', 'file', 'snapshot'].includes(row.gateType) ? row.gateType : null,
     source: { ready: source.ready === true, label: text(source.label, 120), code: text(source.code, 80), sourceAt: date(source.sourceAt), cached: source.cached === true },
     legacyTask: text(row.legacyTask, 180) };
@@ -77,7 +86,8 @@ function projectSnapshot(body) {
 }
 async function defaultRunner(target, command) {
   try {
-    return await execFileAsync('ssh', buildSshArgs(target, command, {sshStrictHostKeyChecking: 'yes'}), {
+    const { bin, args } = operationsSshCommand(target, command, { sshStrictHostKeyChecking: 'yes' });
+    return await execFileAsync(bin, args, {
       timeout: 25_000, maxBuffer: 4 * 1024 * 1024, windowsHide: true
     });
   } catch (error) {
@@ -87,16 +97,20 @@ async function defaultRunner(target, command) {
 }
 async function mirrorSnapshot(snapshot) {
   const cluster = require('./clusterScheduleService');
-  const entries = snapshot.jobs.map(job => ({ source: 'agentx-system', sourceId: `operations-${job.id}`, name: job.name,
+  const entries = snapshot.jobs.map(job => {
+    const run = job.kind === 'scheduled-report' ? job.lastScheduledRun : job.lastRun;
+    const days = job.schedule.type === 'weekdays' ? '1-5' : job.schedule.type === 'weekly' ? (job.schedule.weekday + 1) % 7 : '*';
+    return { source: 'agentx-system', sourceId: `operations-${job.id}`, name: job.name,
     taskType: ['offhost-backup', 'archive-mirror', 'session-archive'].includes(job.kind) ? 'backup' : 'sync', host: null, model: null, agent: null,
-    schedule: ['daily', 'weekly'].includes(job.schedule.type)
-      ? {type: 'cron', cron: `${Number(job.schedule.at.slice(3))} ${Number(job.schedule.at.slice(0, 2))} * * ${job.schedule.type === 'weekly' ? (job.schedule.weekday + 1) % 7 : '*'}`, timezone: job.schedule.timezone}
+    schedule: ['daily', 'weekly', 'weekdays'].includes(job.schedule.type)
+      ? {type: 'cron', cron: `${Number(job.schedule.at.slice(3))} ${Number(job.schedule.at.slice(0, 2))} * * ${days}`, timezone: job.schedule.timezone}
       : {type: 'interval', intervalMs: job.schedule.minutes * 60_000, timezone: job.schedule.timezone},
-    enabled: job.enabled, lastRun: job.lastRun?.startedAt || null,
-    estimatedDurationMs: job.lastRun?.durationMs || null, vramMb: 0,
+    enabled: job.enabled, lastRun: run?.startedAt || null,
+    estimatedDurationMs: run?.durationMs || null, vramMb: 0,
     metadata: {scheduler: 'agentx-operations', sourceAuthority: 'native-operations-supervisor', controlUrl: '/operations-jobs',
-      executionHost: job.hostLabel, state: job.state, gateType: job.gateType, requiresGpu: false,
-      nextRunAtMs: job.nextRunAt ? Date.parse(job.nextRunAt) : null} }));
+      executionHost: job.hostLabel, state: job.kind === 'scheduled-report' ? run?.state || 'never' : job.state, gateType: job.gateType, requiresGpu: false,
+      nextRunAtMs: job.nextRunAt ? Date.parse(job.nextRunAt) : null} };
+  });
   await cluster.syncEntries(entries);
 }
 function createOperationsService(options = {}) {
@@ -108,6 +122,7 @@ function createOperationsService(options = {}) {
   const mirror = options.mirror || mirrorSnapshot;
   let cached = null;
   let cacheAt = 0;
+  let generation = 0;
   let timer = null;
   if (target && (!/^[A-Za-z0-9_.@:-]+$/.test(target) || target.startsWith('-'))) throw new OperationsError('INVALID_CONFIGURATION', 'Invalid operations host.');
   for (const path of [root, control]) if (!/^\/[A-Za-z0-9._/-]+$/.test(path) || path.includes('/../')) throw new OperationsError('INVALID_CONFIGURATION', 'Invalid operations entrance.');
@@ -124,21 +139,43 @@ function createOperationsService(options = {}) {
     if (body.status !== 'success' || !body.data) throw new OperationsError('NATIVE_OUTCOME_UNKNOWN', 'The native response is incomplete.');
     return body.data;
   }
+  function invalidate() {
+    generation++;
+    cached = null;
+  }
+  async function change(action, args) {
+    // Even a lost reply can mean that the native schedule was changed.
+    invalidate();
+    try { return await call(action, args); }
+    finally { invalidate(); }
+  }
   const service = {
+    // A local read for other surfaces. Only the existing observer and explicit
+    // operations reads contact the supervisor.
+    peek() {
+      if (!target) return {available: false, code: 'NOT_CONFIGURED'};
+      if (!cached || Date.now() - cacheAt >= 180_000) return {available: false};
+      return cached;
+    },
     async status({offset = 0, refresh = false} = {}) {
       if (!target) return {available: false, code: 'NOT_CONFIGURED', jobs: [], history: [], historyTotal: 0, inventory: {rows: []}};
       if (!Number.isSafeInteger(offset) || offset < 0 || offset > 100000) throw new OperationsError('INVALID_OFFSET', 'Invalid history page.', 400);
       if (!offset && !refresh && cached && Date.now() - cacheAt < 4000) return cached;
-      const snapshot = projectSnapshot(await call('status', ['--offset', String(offset)]));
+      const read = offset ? null : ++generation;
+      let snapshot;
+      try { snapshot = projectSnapshot(await call('status', ['--offset', String(offset)])); }
+      catch (error) {
+        if (read === generation) invalidate();
+        throw error;
+      }
       try { await mirror(snapshot); } catch { snapshot.timelineProjectionUnavailable = true; }
-      if (!offset) { cached = snapshot; cacheAt = Date.now(); }
+      if (read === generation) { cached = snapshot; cacheAt = Date.now(); }
       return snapshot;
     },
     async run(id, body) {
       if (!body || typeof body !== 'object' || Array.isArray(body)) throw new OperationsError('INVALID_CHANGE', 'Execution fields are required.', 400);
       if (Object.keys(body || {}).some(key => !['requestId', 'revision'].includes(key))) throw new OperationsError('INVALID_CHANGE', 'Unexpected execution fields.', 400);
-      const result = projectRun(await call('run', ['--job', identifier(id), '--request', requestIdentity(body.requestId), '--revision', String(revision(body.revision))]));
-      cached = null;
+      const result = projectRun(await change('run', ['--job', identifier(id), '--request', requestIdentity(body.requestId), '--revision', String(revision(body.revision))]));
       if (!result) throw new OperationsError('NATIVE_OUTCOME_UNKNOWN', 'The execution receipt is incomplete.');
       return result;
     },
@@ -155,18 +192,17 @@ function createOperationsService(options = {}) {
       }
       if (!Object.keys(changes).length) throw new OperationsError('INVALID_CHANGE', 'Choose a setting to change.', 400);
       const encoded = Buffer.from(JSON.stringify(changes)).toString('base64');
-      const result = await call('patch', ['--job', identifier(id), '--revision', String(revision(body.revision)), '--changes', encoded]);
-      cached = null;
+      const result = await change('patch', ['--job', identifier(id), '--revision', String(revision(body.revision)), '--changes', encoded]);
       return {jobId: identifier(result.jobId), revision: revision(result.revision)};
     },
     async reconcile(requestId) {
-      const result = projectRun(await call('reconcile', ['--request', requestIdentity(requestId)]));
-      cached = null;
-      return result;
+      return projectRun(await change('reconcile', ['--request', requestIdentity(requestId)]));
     },
     startObserver() {
       if (!target || timer) return;
-      timer = setInterval(() => service.status({refresh: true}).catch(() => {}), 60_000);
+      const observe = () => service.status({refresh: true}).catch(() => {});
+      observe();
+      timer = setInterval(observe, 60_000);
       timer.unref();
     },
     stopObserver() {if (timer) clearInterval(timer); timer = null;}

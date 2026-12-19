@@ -44,6 +44,9 @@ class Worker:
                 prior = self.store.record(active["requestId"])
                 if not prior or prior["state"] not in TERMINAL:
                     raise JobError("NATIVE_OUTCOME_UNKNOWN", "A prior native execution is unresolved.")
+            if job["kind"] == "scheduled-report":
+                from .reports import run_report
+                return public_record(run_report(self.store, job, request_id, active_path))
             command, cwd, environment, receipt = handlers.prepare(job, request_id, source_at)
             # No action has started before configuration is validated.
             record = {"requestId": request_id, "jobId": identifier, "state": "running", "phase": "dispatching",
@@ -72,7 +75,7 @@ class Worker:
                 record.update(state="completed" if exit_code == 0 else "failed", exitCode=exit_code, finishedAt=now(), phase="terminal")
                 if exit_code == 3 and job["kind"] in {"recovery-capture", "recovery-replica"}:
                     record.update(state="unknown", code="NATIVE_OUTCOME_UNKNOWN", phase="executing")
-                record["metrics"] = handlers.metrics(job, receipt, output.read_text(encoding="utf-8-sig", errors="replace")) if exit_code == 0 else {}
+                record["metrics"] = handlers.metrics(job, receipt, output.read_text(encoding="utf-8-sig", errors="replace"), request_id) if exit_code == 0 else {}
                 if exit_code and record["state"] != "unknown":
                     record["code"] = "HANDLER_FAILED"
             except OSError:

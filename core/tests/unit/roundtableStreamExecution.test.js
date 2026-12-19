@@ -3,6 +3,11 @@
 const { Readable } = require('stream');
 const { EventEmitter } = require('events');
 jest.mock('node-fetch', () => jest.fn());
+// Match the qualified runtime in the standard suite even under the no-DB guard.
+// The one transport reply below models chat, not the version probe.
+jest.mock('../../src/services/routing/ollamaRuntimeVersion', () => ({
+  readRuntimeVersion: async () => '0.30.10'
+}));
 jest.mock('../../models/Roundtable', () => ({}));
 jest.mock('../../config/logger', () => ({ info: jest.fn(), debug: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../../src/services/modelRouter', () => ({
@@ -18,11 +23,13 @@ const { beginInferenceAdmission } = require('../../src/services/inferenceAdmissi
 const { recordInference } = require('../../src/services/modelRouter');
 const { callAgentStreaming } = require('../../src/services/roundtable/orchestrator');
 
-test.each([false, true])('Council preserves streaming bytes, exact model, admission and one telemetry row (invalid: %s)', async invalid => {
+test.each(['complete', 'invalid', 'truncated'])('Council preserves streaming bytes, exact model, admission and one telemetry row (%s)', async state => {
   jest.clearAllMocks();
   const admission = { markDispatched: jest.fn(), assertActive: jest.fn(), complete: jest.fn(async () => {}), abandon: jest.fn(async () => {}) };
   beginInferenceAdmission.mockImplementation(async ({ signal }) => ({ ...admission, signal }));
-  const bytes = Buffer.from('{"message":{"content":"été"},"done":false}\n{"done":true,"eval_count":2}\n' + (invalid ? 'garbage\n' : ''));
+  const invalid = state === 'invalid';
+  const terminal = JSON.stringify({ done: true, done_reason: state === 'truncated' ? 'length' : 'stop', eval_count: 2 });
+  const bytes = Buffer.from('{"message":{"content":"été"},"done":false}\n' + terminal + '\n' + (invalid ? 'garbage\n' : ''));
   const split = bytes.indexOf(Buffer.from('é')) + 1;
   fetch.mockResolvedValue({ ok: true, status: 200, body: Readable.from([bytes.subarray(0, split), bytes.subarray(split)]) });
   const emitter = new EventEmitter();
@@ -37,6 +44,11 @@ test.each([false, true])('Council preserves streaming bytes, exact model, admiss
     expect(result.error).toMatch(/terminal/);
     expect(admission.complete).not.toHaveBeenCalled();
     expect(admission.abandon).toHaveBeenCalledTimes(1);
+    expect(recordInference).toHaveBeenCalledWith(expect.objectContaining({ status: 'error' }));
+  } else if (state === 'truncated') {
+    expect(result).toMatchObject({ response: '', error: expect.stringMatching(/truncated/), stats: { completionTokens: 2 } });
+    expect(admission.complete).toHaveBeenCalledTimes(1);
+    expect(admission.abandon).not.toHaveBeenCalled();
     expect(recordInference).toHaveBeenCalledWith(expect.objectContaining({ status: 'error' }));
   } else {
     expect(result).toMatchObject({ response: 'été', error: null });

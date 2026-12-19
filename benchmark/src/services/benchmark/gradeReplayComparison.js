@@ -81,7 +81,7 @@ async function comparison() {
     const empty = { anchor: null, scorerVersion: SCORER_VERSION, judgeModel: null, rows: [] };
     const jobs = await Replay.find({ purpose: { $exists: false }, state: { $in: ['completed', 'partial'] },
         scorerVersion: SCORER_VERSION, runtimeReleased: true },
-        'sources scorerVersion state runtimeReleased judgeHost judgeModel qualificationId qualificationContract qualificationFingerprint '
+        'temporaryJudge intentHash restoration release sources scorerVersion state runtimeReleased judgeHost judgeModel qualificationId qualificationContract qualificationFingerprint '
         + 'grades.resultId grades.promptId grades.responseSha256 grades.rejected grades.originalScore grades.originalScorer '
         + 'grades.score.quality_score grades.score.scorer_version grades.score.scoring_method grades.score.judge_model '
         + 'grades.score.judge_host grades.score.judge_qualification_contract grades.score.judge_reliable grades.score.attention_check.passed')

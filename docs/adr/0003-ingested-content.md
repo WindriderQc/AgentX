@@ -50,7 +50,10 @@ deletion and bulk changes (`integrations/openclaw/gmail-secretary`), and any
 native `message` tool action toward a destination outside the owner's own
 conversations (`integrations/openclaw/outbound-guard`).
 
-Agent-written notes retain their configured session origin. Native tool calls
+Agent-written notes retain their configured session origin. An agent's
+correction of a note from another origin, the owner's included, is stored as a
+linked replacement under the agent's origin; the previous note keeps its text
+and label in the history. Native tool calls
 and observed results carry `agentx.action-provenance/v1`, derived from trusted
 session context rather than model parameters. Background message calls only
 send reports to configured owner destinations; other messaging effects, Gmail

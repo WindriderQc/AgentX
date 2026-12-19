@@ -254,3 +254,21 @@ Never remove a sent marker or create a replacement request to bypass it.
 
 Run the isolated Python tests with
 `python3 -B -m unittest discover -s integrations/operations/tests -p 'test_ranking_*.py'`.
+
+## Scheduled reports
+
+The supervisor owns each calendar and dispatches a named local producer.
+Keep the former cron installed and disabled. The worker verifies its identity,
+idle state and destination before starting a scheduled run. Set the worker's
+`legacyDeliveryMode` to match the preserved Telegram setting (`announce` or
+`none`). Import a silenced cron with explicit `deliveryMuted: true` in the
+supervisor job. This preserves normal generation without sending reports or
+failure notices. Manual runs are previews and never send.
+
+The operator can patch `deliveryMuted` alone with the native supervisor
+and current revision. Turning delivery back on leaves completed occurrences
+alone. A mute during a long scan prevents sending. If a part was already
+confirmed, reconcile the private acknowledgements before any intervention.
+Use `lastScheduledRun` for the scheduled result. Only a verified
+`metrics.delivered` proves a send. A muted run and an empty exception-only
+briefing have separate `deliveryMuted` and `suppressed` flags.

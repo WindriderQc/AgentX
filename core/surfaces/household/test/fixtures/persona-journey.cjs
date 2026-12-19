@@ -25,7 +25,10 @@ function harness({ packId, backend, response = 'Réponse synthétique.', convers
       const row = { ...turn, _id: `turn-${turns.length}`, createdAt: new Date() };
       turns.unshift(row); session.turnCount += 1;
       return row;
-    }
+    },
+    // A browser turn carries its own id: Core accepts it first, then settles the same row.
+    acceptTurn: async () => ({ duplicate: false }),
+    settleTurn: async turn => conversations.recordTurn(turn)
   };
   const executeConversation = createConversationExecutor({
     hermesClient, routing, env: conversationEnv, conversations: conversationStore,
