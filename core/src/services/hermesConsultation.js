@@ -8,7 +8,8 @@ const { selectRoute } = require('./agentConsultationRoutes');
 
 const scope = { packId: 'personal_operator', scopeId: 'personal' };
 const open = { $in: ['dispatching', 'running', 'uncertain'] };
-const nativeKey = row => 'agentx:consult:' + row.agentId + ':' + row.sessionId;
+const nativeKey = row => row.consultation?.directId ? 'agentx:direct:' + row.agentId + ':' + row.consultation.directId
+  : 'agentx:consult:' + row.agentId + ':' + row.sessionId;
 const keyFor = row => createHash('sha256').update(row.sessionId + ':' + row.consultation.requestId).digest('hex');
 const unavailable = () => new Error('The original Hermes consultation cannot be verified.');
 

@@ -17,7 +17,7 @@ function personalMemoryTool(familyRead) {
   { action: { type: 'string', enum: actions }, id: string(24), text: string(4000), query: string(4000),
     kind: { type: 'string', enum: ['fact', 'preference', 'decision'] }, expiresAt: string(40), limit: integer(50), offset: integer(10000, 0), includeHistory: { type: 'boolean' } }, ['action'], false);
 }
-const { MEMBERS, describeRoutes } = require('./agentConsultationRoutes');
+const { describeRoutes } = require('./agentConsultationRoutes');
 const TOOLS = [
   tool('pipeline_executors', 'Read the current Pipeline dispatch registry and its configured admission flags. Filter by work profile (code, report or autonomous). An enabled executor with acceptNewWork accepts that profile by configuration. This read does not probe capacity or start work.',
     { profile: { type: 'string', enum: ['code', 'report', 'autonomous'] } }),
@@ -93,7 +93,7 @@ const TOOLS = [
         namespace: string(80), id: string(160), pipelineId: string(4) }, ['kind']) }, ['action']),
   tool('consult_team', 'Consult an installed collaborator with its own tools and permissions. Ask secretary about current mail, comptable about the ledger, budgets and alerts, leadx about Pipeline, and cloudx for approved heavy reasoning. Use direct Core tools when sufficient. Generate one UUID requestId per authorized request and retain it across all retries. request starts one async run. Poll status with the same requestId. Only completed confirms a result. Never replace an uncertain request. Include the full owner request and relevant context. Mail sending and destructive actions require explicit owner authorization. Existing specialist approvals and heavy-work admission remain in force.',
     { action: { type: 'string', enum: ['request', 'status'] }, requestId: { type: 'string', format: 'uuid' },
-      member: { type: 'string', enum: MEMBERS }, question: string(8000) }, ['action', 'requestId'], false),
+      member: { type: 'string', pattern: '^[a-z][a-z0-9_-]{2,39}$' }, question: string(8000) }, ['action', 'requestId'], false),
 ];
 const bad = message => Object.assign(new Error(message), { code: 'INVALID_ARGUMENTS' });
 const bounded = (value, max, fallback) => value === undefined ? fallback : Number.isInteger(value) && value >= 1 && value <= max ? value : (() => { throw bad('Invalid limit'); })();
@@ -182,6 +182,9 @@ function consultationDescription(description, routes) {
   }
   if (routes.some(row => row.member === 'reviewer')) {
     description += ' Ask reviewer for an independent technical review of the supplied text or diff.';
+  }
+  for (const route of routes.filter(row => row.names)) {
+    description += ' Ask ' + route.member + ' (' + route.names.join(', ') + ') about ' + route.expertise + '.';
   }
   if (readers.length) {
     description += ' Read-only consultations for ' + readers.join(', ')

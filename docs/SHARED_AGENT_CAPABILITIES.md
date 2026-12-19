@@ -125,6 +125,38 @@ Hermes uses `read_presentation` on this bus and OpenClaw relays it through its
 optional private-owner adapter. The runtime does not implement another page
 reader. Current selection and display observation do not grant domain access.
 
+### Network read profile
+
+Set a dedicated random `AGENTX_NETWORK_READ_TOKEN` (32–256 printable non-space
+ASCII characters) on Core and use Bearer authentication at `/mcp/network`.
+Unset or invalid credentials deny access. This is an isolated catalogue on the
+existing bus. No other tools, task creation, scan requests, owner notes or
+edits are granted. The shared compact `network_devices` view remains capped
+at 50. The three specialist tools are absent from the shared and Family buses.
+
+- `network_history` matches an exact ID, address, alias or hostname against
+  Data's full inventory inside Core. Only a unique match opens the retained
+  device history. At most four ambiguous candidates, eight positive witnesses
+  and twenty transitions are returned. Repeat with the record ID and `before`.
+- `network_collectors` pages by offset in scanner ID order. Data supplies
+  `covered`, `silent`, `stale` or `retired` for each collector. A recent
+  scan alone cannot establish coverage. A retired collector remains a
+  historical witness and never counts toward current coverage. An alert
+  reason is a condition, not an incident receipt.
+- `network_changes` reads [Data's change feed](../data/README.md#network-identity-coverage-and-history).
+  The default start is midnight yesterday in the planning time zone. Continue
+  with the returned ISO `since` and `next` as `before`. Check the last page
+  before reporting totals. Network observations are untrusted evidence.
+
+Each read includes Data's `coverage` (expected, covered, retired, active,
+fresh and status) and the same `freshness` sentence as `network_devices`.
+The `inventory` field reports counts and truncation for its compact all-device
+view without sending that list. An unavailable registry yields a tool error
+for collector reads and null coverage for other reads. This differs from
+`unavailable` (expected but none covered) and `unconfigured` (none expected).
+`collectorState` on events and sightings describes the source at read time.
+Complete coverage never guarantees visibility of every device.
+
 ## Qualification
 
 Separate these observations:
@@ -240,7 +272,21 @@ write permissions from another runtime. Configure the reader only after
 checking the tools actually exposed to the model. Existing scheduled jobs
 and native actions retain their original owner.
 
-Every new request snapshots the runtime, profile and native session identity.
+Additional private Hermes readers use the same table with `access: read`,
+a profile identical to the new member ID, a dedicated origin and token,
+`names` (one to five distinct direct addresses, member ID first, ignoring
+case) and a short `expertise` string. Core advertises them through the
+owner tool and Agent Ops. They have no default route. A direct address
+followed by punctuation in a personal Hermes conversation sends only the
+submitted text to that profile. The native session key is scoped to member,
+binding and chat. Each turn has a separate durable consultation receipt.
+Only the private adapter can reconcile these requests. A mention addressed
+to the principal stays with the principal. There is no Family, child,
+ephemeral, attachment or other backend fallback. Owner scope follows the
+[existing LAN and device model](PARENTAL_ACCESS.md), which does not identify
+the person at an unpinned browser.
+
+Every new delegated request snapshots the runtime, profile and native session identity.
 Hermes gets an independent session for each UUID. Its only input is the
 explicit owner tool question. The specialist profile supplies its own
 instructions. Core does not add a Household turn, attachments, history or

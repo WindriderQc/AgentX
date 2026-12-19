@@ -523,6 +523,9 @@ function register(api) {
     req => '/api/v1/network/devices/' + recordId(req.params.id) + '/history',
     { before: { maxLength: 25 }, limit: { type: 'int', fallback: 50, min: 1, max: 200 } }
   ));
+  router.get('/network/changes', relay(() => '/api/v1/network/changes', {
+    since: { maxLength: 14 }, before: { maxLength: 48 }, limit: { type: 'int', fallback: 10, min: 1, max: 20 }
+  }));
   router.get('/network/agents', relay(() => '/api/v1/network/agents'));
   router.get('/network/capability', relay(() => '/api/v1/network/capability'));
   router.get('/network/scan-requests/:id', relay((req) => `/api/v1/network/scan-requests/${recordId(req.params.id)}`));

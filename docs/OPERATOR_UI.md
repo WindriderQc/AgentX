@@ -688,6 +688,31 @@ index totals: files, size, extensions (Data lists the 25 largest, shown as
 
 Duplicates and Cleanup take an optional folder to limit them.
 
+## Network Genius
+
+Open **System → Network Genius** (`/network-genius`) on a full-profile
+owner device. This page reuses Data Toolbox's network inventory, coverage,
+per-device history and dated change feed. Refresh only reads Data. Click a
+point to inspect the last source for a device or choose another collector in
+the coverage section. A line represents observation, not physical wiring.
+The map shows up to 96 records from that source. Search and state filters
+cover the inventory across all sources. Archived sources keep their evidence.
+
+The activity tab pages records and transitions independently of alert
+retention. A first record can be a reassignment. The alerts tab lists up to
+50 open or acknowledged network incidents plus identity conflicts.
+
+Configure `AGENTX_NETWORK_READER` with the member id of an installed
+read-only Hermes reader in `AGENTX_TEAM_HERMES_JSON`, and configure the
+dedicated `AGENTX_NETWORK_READ_TOKEN`. Keep both credentials outside Git.
+No fallback agent receives questions. Selecting a device starts a fresh
+conversation with the record id and the owner's explicit question. No
+device labels or notes are automatically copied into the question. Each
+follow-up retains the thread and device until the user starts a new chat
+or reloads. An uncertain response can be checked by its original request
+id without requesting a second run. Family-pinned clients cannot open
+the page or its APIs while locked.
+
 ## Data Toolbox: Network
 
 Open `/data-toolbox#network` (full profile, with the optional Data service).

@@ -5,6 +5,7 @@ const networkController = require('../controllers/networkController');
 router.get('/capability', networkController.getCapability);
 router.get('/devices', networkController.getAllDevices);
 router.get('/devices/:id/history', networkController.getDeviceHistory);
+router.get('/changes', require('../controllers/networkChanges'));
 router.get('/agents', networkController.getScanAgents);
 router.post('/scan', networkController.scanNetwork);           // enqueue (agent) or in-container fallback
 router.get('/scan-requests/:id', networkController.getScanRequestStatus);  // UI job-status polling

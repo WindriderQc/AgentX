@@ -117,7 +117,7 @@ function planChanges(rows, scan) {
     const filter = row ? { _id: row._id, networkRevision: row.networkRevision ?? null }
       : set.mac ? { mac: set.mac } : { ip: set.ip, mac: { $in: [null, ''] } };
     const update = { $set: set, $inc: { networkRevision: 1 } };
-    if (!row) update.$setOnInsert = { _id: deviceId, firstSeen: now, alias: '', notes: '' };
+    if (!row) update.$setOnInsert = { _id: deviceId, firstSeen: now, firstScanSource: source, firstIp: set.ip, alias: '', notes: '' };
     changes.push({ updateOne: { filter, update, upsert: !row } });
     seen.push(row ? null : set);
   }
