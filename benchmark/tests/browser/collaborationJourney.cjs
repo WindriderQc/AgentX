@@ -21,6 +21,17 @@ async function exercise() {
     const run = { _id: 'example-complete', status: 'completed', plan: prepared.plan, report,
         contract: { digest: 'a'.repeat(64), context: 8192 }, model: '<b>example</b>' };
     const pending = { ...run, _id: 'example-pending', status: 'reconcile', callsStarted: 3 };
+    const repo = prepareEvaluation({ suite: 'repo', tasks: ['sum-sign'], repeats: 2 });
+    const repairs = { ...run, _id: 'example-repairs', plan: repo.plan, report: (await runEvaluation({
+        ...repo, callModel: async () => ({ content: 'no diff', metrics: { evalCount: 2 } })
+    })).report };
+    const legacy = JSON.parse(JSON.stringify(run));
+    legacy._id = 'example-legacy';
+    legacy.plan.protocol = 'agentx.collaboration/v1';
+    for (const key of ['seeds', 'caps', 'sharedDrafts', 'patchValidation']) delete legacy.plan[key];
+    delete legacy.report.execution;
+    delete legacy.report.bySeed;
+    for (const trial of legacy.report.trials) delete trial.seed;
     const pageContent = fs.readFileSync(path.join(root, 'views/pages/benchmark.ejs'), 'utf8');
     const styles = ['redesign-tokens', 'redesign-components', 'benchmark-v2-layout',
         'benchmark-v2-config', 'benchmark-v2-live', 'model-evidence-experience'];
@@ -34,8 +45,9 @@ async function exercise() {
         </body></html>`));
     app.use(api, (req, _res, next) => { calls.push(req.method); next(); });
     app.get(api, (_req, res) => history ? res.json({ data: history }) : res.sendStatus(503));
-    app.get(api + '/' + run._id, (_req, res) => res.json({ data: run }));
-    app.get(api + '/' + pending._id, (_req, res) => res.json({ data: pending }));
+    for (const record of [run, pending, repairs, legacy]) {
+        app.get(api + '/' + record._id, (_req, res) => res.json({ data: record }));
+    }
     app.use('/benchmark/api/benchmark', require('../../routes/benchmark/collaboration'));
     app.use('/benchmark', express.static(path.join(root, 'public')));
     const server = app.listen(0, '127.0.0.1');
@@ -53,10 +65,12 @@ async function exercise() {
             assert.equal(calls.length, count);
             await page.locator('#benchmark-collaboration > summary').press('Enter');
             await page.getByText(/No collaboration runs recorded/).waitFor();
-            await page.getByText(/96 calls · 5,120/).waitFor();
+            await page.getByText(/72 calls · 5,120/).waitFor();
+            await page.getByText(/Shared drafts · 256 tokens per draft · 1,792 per revision/).waitFor();
             await page.locator('select[name="suite"]').selectOption('repo');
             await page.locator('select[name="seats"]').selectOption('3');
-            await page.getByText(/286 calls · 7,168/).waitFor();
+            await page.getByText(/208 calls · 7,168/).waitFor();
+            await page.getByText(/1,088 tokens per draft · 960 per revision/).waitFor();
             await page.locator('#collab-check > summary').click();
             assert.match(await page.locator('#collab-command').textContent(), /--dry-run --suite repo --seats 3/);
             const seed = page.locator('input[name="seed"]');
@@ -64,19 +78,37 @@ async function exercise() {
             assert.equal(await page.locator('#collab-check').isVisible(), false);
             await seed.press('Enter');
             await page.getByText(/--repeats 1 --seed 77/).waitFor();
-            history = [run, pending];
+            await page.locator('select[name="repeats"]').selectOption('5');
+            await page.getByText(/Starting seeds 77, 1077, 2077, 3077, 4077/).waitFor();
+            history = [run, pending, repairs, legacy];
             await page.locator('#collab-refresh').click();
             await page.getByText('Final answers and cost').waitFor();
-            assert.equal(await page.locator('#collab-report table').count(), 4);
+            await page.getByText(/72 actual calls · 24 draft calls saved/).waitFor();
+            assert.equal(await page.locator('#collab-report table').count(), 5);
             assert.equal(await page.locator('#collab-runs b').count(), 0);
             await page.getByText(/No board revision received/).waitFor();
             assert.equal(await page.locator('#collab-report tbody th').filter({ hasText: /^Independent$/ })
                 .first().evaluate(cell => cell.clientHeight < 2 * parseFloat(getComputedStyle(cell).lineHeight) + 15), true);
             await page.getByText('Inspect individual trials').click();
-            assert.equal(await page.locator('#collab-report details tbody tr').count(), 6);
+            await page.getByText('Synthesis with identical inputs').waitFor();
+            const verdicts = page.getByRole('table', { name: 'Verifier outcomes' });
+            assert.equal(await verdicts.locator('tbody tr').count(), 6);
             assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
             assert.equal(await page.locator('.collaboration-scroll').evaluateAll(grids =>
                 grids.every(grid => grid.clientWidth && grid.getBoundingClientRect().right <= innerWidth)), true);
+            await page.locator('#collab-runs').selectOption(repairs._id);
+            await page.getByText('Patch checks before tests').waitFor();
+            const bySeed = page.getByRole('table', { name: 'Tasks passed by starting seed' });
+            assert.equal(await bySeed.locator('tbody tr').count(), 2);
+            await page.getByText('Inspect individual trials').click();
+            await verdicts.getByText('sum-sign · 1101').waitFor();
+            assert.equal(await verdicts.locator('td').filter({ hasText: '(missing)' }).count(), 8);
+            assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+            await page.locator('#collab-runs').selectOption(legacy._id);
+            await page.getByText(/Separate drafts for each team/).waitFor();
+            assert.equal(await page.locator('#collab-report table').count(), 4);
+            await page.getByText('Inspect individual trials').click();
+            await verdicts.getByText('Task · repeat').waitFor();
             await page.locator('#collab-runs').selectOption(pending._id);
             await page.getByText(/Reconcile the original request/).waitFor();
             assert.equal(await page.locator('#collab-report table').count(), 0);
