@@ -848,9 +848,10 @@ Say “Dors Nestor”, “Bonne nuit Nestor”, “Bye-bye Nestor”, “Ciao Ne
 come first (“Nestor, bonne nuit”), a short opener or a closing “merci” may
 surround the farewell, and the name is accepted in the spellings recognition
 writes after “Hey”. Both “Chao” and “Tchao” count as “Ciao”. French listening
-also accepts the complete transcription “Dao Nestor” and phonetic spellings
-of “Dors Nestor” with the exact name and no extra words. Automatic listening
-uses the session’s default language for this rule. The name stays required.
+also accepts the complete transcription “Dao Nestor” and the joined forms
+“Dornistor” and “Dormistor” with no extra words. Automatic listening uses
+the session’s default language for this rule. “Don Nestor” and “Donnestor”
+can represent a person's name and leave the current listening state intact.
 The microphone stays on and “Hey Nestor” resumes the conversation. This also
 works from open listening without changing the saved preference.
 Use Pause to turn the microphone off.
@@ -927,6 +928,29 @@ uninterrupted speech. Other surfaces can still preview at two seconds
 before the first pause. Open follow-ups use the ordinary budget. Every utterance retains the complete recording up to
 the upload ceiling. If no preview covers the last word, the browser sends
 the full recording at the configured end of turn (one second by default).
+
+During an active French Family exchange in bilingual mode, the browser
+can check a short preview against the full recording once. This applies
+after activation or after an answer in open listening. It skips standby,
+interruptions, pending repairs, explicit language choices and Personal
+listening. The preview must cover the final speech and last at most two
+seconds. The second request uses local French transcription with a
+1.2-second deadline. It cannot start browser dictation.
+
+* A weak English detection can yield to a short French follow-up such as
+  “Et après ?” or “Et le lendemain ?”. Recognizable questions, numbers,
+  controls and clear English cues keep their first transcription. A
+  follow-up check cannot introduce a command.
+* If a French preview contains only the name, standby requires a separate
+  full transcription of the verb followed by the name. A bare or repeated
+  name never counts as the command.
+
+The result used by the conversation supplies the recognition identifier,
+mode and byte counts. On a timeout, failure or inconclusive result, the
+preview stands. Pausing cancels the check. The
+[paired evaluation](AUTORESEARCH.md#compare-paired-french-transcriptions)
+measures changes in word errors. Check standby decisions separately on
+the same recordings with both versions of the control parser.
 
 For normal French Family listening with the default 1,000 ms pause, an
 existing local preview of the **current silent pause** can adjust the end

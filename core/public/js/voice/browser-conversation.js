@@ -7,7 +7,7 @@
   const spokenPresentation = typeof module !== 'undefined' && module.exports ? require('./spoken-presentation') : root.AgentXSpokenPresentation;
   const PlaybackHold = (typeof module !== 'undefined' && module.exports ? require('./playback-hold') : root.NestorPlaybackHold)?.PlaybackHold;
   const VoiceTimeline = (typeof module !== 'undefined' && module.exports ? require('./voice-timeline') : root.AgentXVoiceTimeline)?.VoiceTimeline;
-  const { WakeWindow, controlWords, isStopControl, standbyLanguage, isStandbyControl, isSubtitleArtifact, Endpoint, SilenceGate, SpeculativeRecognition, TURN_END_SILENCE_MS, INTERRUPTION_END_SILENCE_MS, MINIMUM_VOICE_MS,
+  const { WakeWindow, confirmFollowup, controlWords, isStopControl, standbyLanguage, isStandbyControl, isSubtitleArtifact, Endpoint, SilenceGate, SpeculativeRecognition, TURN_END_SILENCE_MS, INTERRUPTION_END_SILENCE_MS, MINIMUM_VOICE_MS,
     RECOGNITION_WARM_INTERVAL_MS, MAX_CAPTURE_BYTES } =
     typeof module !== 'undefined' && module.exports ? require('./voice-capture') : root.AgentXVoiceCapture;
   // Capture while this script is evaluating; currentScript is null once the user opens the microphone.
@@ -577,17 +577,16 @@
       const cancel = () => { turn.request.abort(); turn.speech.abort(); this.releaseCandidate(turn); };
       lifetimeSignal.addEventListener('abort', cancel, { once: true });
       try {
-        // Transcription may run while the explicit interruption settles, but
-        // another model turn must wait for the acknowledgement.
-        // The pause that ended the turn already had its recognition started: use it.
+        const followup = this.selection.wakeWord ? wakeFollowup : this.answeredEpoch === epoch;
         const early = this.early && capture.earlyId != null && this.early.id === capture.earlyId ? this.early : null;
         if (!early) this.dropEarly();
         this.early = null;
-        const offered = early && (await early.result)?.value;
-        // An early decode can settle after Pause and a new listening epoch.
-        // Do not send the old capture to recognition using the new signal.
+        const preview = early && (await early.result)?.value;
         if (!this.current(epoch)) return;
-        const result = offered || await this.io.transcribe(blob, recognitionLanguage, lifetimeSignal);
+        const confirmed = preview && followup && !previous && await confirmFollowup(early, preview, blob, lifetimeSignal, this.io.confirmFollowup);
+        if (!this.current(epoch)) return;
+        const offered = !confirmed && preview;
+        const result = confirmed || offered || await this.io.transcribe(blob, recognitionLanguage, lifetimeSignal);
         let text = typeof result === 'string' ? result : String(result?.text || '');
         const stopControl = result?.control === 'stop' || isStopControl(text);
         if (!this.current(epoch)) return;
@@ -856,6 +855,7 @@
       if (!this.owns(turn)) return;
       if (turn.timeline?.marks.firstAudio !== undefined) turn.timeline.finish('completed');
       if (this.selection.wakeWord) this.wake.extend();
+      this.answeredEpoch = epoch;
       this.activeTurn = null;
       if (!this.io.afterReply?.(reply)) this.listen(epoch);
     }
