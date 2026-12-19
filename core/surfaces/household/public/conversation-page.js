@@ -365,7 +365,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
         finally { if (previewAbort === abort) previewAbort = null; button.textContent = 'Play sound'; }
       }; row.append(document.createElement('br'), button);
     }
-    if (interrupted) { row.dataset.interrupted = 'true'; row.setAttribute('aria-label', 'Interrupted reply'); }
+    if (interrupted) WrittenReply.interrupt(row, language.value);
     if (role === 'assistant') window.AvatarDock?.current?.reply?.(String(text || ''));
     transcript.scrollTop = transcript.scrollHeight;
     return row;
@@ -663,7 +663,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       interruptedTurns.add(activeBrowserTurn); attribution.clear();
       workflow?.stream(activeBrowserTurn, { type: 'interrupted' });
       const row = partial || transcript.querySelector('.conversation-message.assistant:last-of-type');
-      if (row) { row.dataset.interrupted = 'true'; row.setAttribute('aria-label', 'Interrupted reply'); }
+      if (row && row.dataset.turn === activeBrowserTurn) WrittenReply.interrupt(row, language.value);
       partial = null;
     },
     transcribe: (blob, lang, signal) => speechFallback.transcribe(blob, lang, signal),

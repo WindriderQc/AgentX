@@ -11,7 +11,7 @@ const familyActivity = require('./familyActivity');
 const familyPreference = require('./familyPrimaryPreference');
 const familyHandoff = require('../conversations/familyHandoff');
 const { remoteModel } = require('./localToolOffer');
-const { activeRun, sameActiveRun, interactiveRequest } = require('./conversationIntent');
+const { activeRun, sameActiveRun, interactiveRequest, nativeRelayLimit } = require('./conversationIntent');
 
 const ENV = 'AGENTX_CONVERSATION_CONTINUITY_JSON';
 const SAFE_REFUSALS = new Set(['PRINCIPAL_MODEL_UNAVAILABLE', 'BENCHMARK_CLAIM_ACTIVE',
@@ -178,6 +178,10 @@ function createConversationContinuity({ execute, readSnapshot, deps, validate, r
         && options.familyInstructions && options.busyWeatherReply) {
       signal?.throwIfAborted();
       return statusResult(request, '', 'family_weather', primaryRefusal, options.busyWeatherReply);
+    }
+    if (occupation && options.directRelay === true) {
+      const limit = nativeRelayLimit(dialogue.messages);
+      if (limit) return statusResult(request, limit.text, limit.reason, null, limit.text);
     }
     const reason = occupation ? (occupation.authority === 'hermes' ? 'hermes_active' : 'native_active') : reasonOf(failure);
     let familyCategory = family

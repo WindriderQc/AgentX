@@ -417,3 +417,118 @@ test('the personal voice conversation separates visible interim progress from a 
   }
   assert.equal(f.saved().receipt.output, 'The answer is 42.');
 });
+
+function voiceToolTurns(change = () => {}) {
+  const run_id = 'run_synthetic', session_id = 'private_voice_1', output = 'Le dernier train part à seize heures.';
+  const rows = [{ role: 'user', content: 'Salut', timestamp: 101 }];
+  const events = [];
+  for (const [i, content] of ['Je regarde les départs.', 'Je vérifie le quai.', 'Je regarde les départs.'].entries()) {
+    const id = 'read_' + i;
+    rows.push({ role: 'assistant', content, tool_calls: [{ id, function: { name: 'lookup' } }] },
+      { role: 'tool', content: 'PRIVATE_RESULTS', tool_call_id: id });
+    events.push({ event: 'message.delta', delta: content });
+    // A repeated update can have no second interim marker.
+    if (i < 2) events.push({ event: 'message.interim', already_streamed: true, text: content });
+    events.push({ event: 'tool.started', tool: 'lookup' }, { event: 'tool.completed', tool: 'lookup' });
+  }
+  events.push({ event: 'message.delta', delta: '\n\n' + output }, { event: 'run.completed' });
+  rows.push({ role: 'assistant', content: output });
+  const page = { session_id, data: rows.map(row => ({ ...row, session_id })) };
+  const receipt = completed({ output, session_id, created_at: 100 });
+  change({ page, events, receipt });
+  const f = fixture({ fetch: async path => {
+    if (path === '/v1/runs') return reply({ run_id });
+    if (path.endsWith('/events')) return stream(events.map(e => ({ run_id, ...e })));
+    if (path.endsWith('/messages')) return reply(page);
+    return reply(receipt);
+  } });
+  f.request.channel = 'voice';
+  f.request.turnContext = '';
+  return { f, output };
+}
+
+test('complete tool commentary and final speech can be confirmed by the same native turn without resubmission', async () => {
+  for (const missingMarkers of [false, true]) {
+    const { f, output } = voiceToolTurns(({ events }) => {
+      if (missingMarkers) for (const event of events) if (event.event === 'message.interim') event.event = 'ignored';
+    });
+    const result = await f.run(f.request);
+    assert.equal(result.text, output);
+    assert.equal(result.tools.receipts.length, 3);
+    assert.equal(f.deltas.join('').split(output).length, 2);
+    assert.equal(f.saved().deliveryError, undefined);
+    assert.equal(f.calls.filter(c => c.method === 'POST').length, 1);
+    assert.equal(f.calls.filter(c => c.path.endsWith('/messages')).length, 1);
+    assert.doesNotMatch(JSON.stringify([f.deltas, f.saved(), result]), /PRIVATE_RESULTS/);
+    const count = f.calls.length;
+    assert.equal((await f.run(f.request)).text, output);
+    assert.equal(f.calls.length, count);
+  }
+});
+
+test('a different native turn, unverified commentary or changed final answer still fails permanently', async () => {
+  for (const change of [
+    ({ page }) => { page.session_id = 'another'; },
+    ({ page }) => { page.data[1].session_id = 'another'; },
+    ({ page }) => { page.data[0].content = 'Another request'; },
+    ({ page }) => { page.data[0].timestamp = 99; },
+    ({ page }) => { page.run_id = 'run_another'; },
+    ({ page }) => { page.data[1].run_id = 'run_another'; },
+    ({ page, receipt }) => { page.data[0].timestamp = 200; receipt.completed_at = 102; },
+    ({ page }) => { page.data[1].content += ' Unseen words.'; },
+    ({ page, events, receipt }) => {
+      page.data.at(-3).content = events.at(-5).delta = 'Im';
+      page.data.at(-1).content = receipt.output = events.at(-2).delta = 'possible.';
+    },
+    ({ page, events }) => {
+      page.data[1].tool_calls[0].function.name = 'second';
+      events.filter(e => e.event === 'tool.completed')[1].tool = 'second';
+    },
+    ({ page }) => { page.data[2].tool_call_id = 'unrelated'; },
+    ({ page }) => { page.data[1].tool_calls[0].function.name = 'another'; },
+    ({ page }) => { page.data.at(-1).content += ' More.'; },
+    ({ events }) => { events.at(-2).delta = 'Different speech.'; },
+    ({ events }) => { events.at(-2).delta = ''; },
+    ({ receipt }) => { delete receipt.run_id; }
+  ]) {
+    const { f } = voiceToolTurns(change);
+    await assert.rejects(f.run(f.request), { code: 'HERMES_OUTPUT_MISMATCH' });
+    assert.equal(f.saved().deliveryError, 'HERMES_OUTPUT_MISMATCH');
+    const count = f.calls.length;
+    await assert.rejects(f.run(f.request), { code: 'HERMES_OUTPUT_MISMATCH' });
+    assert.equal(f.calls.length, count);
+  }
+});
+
+test('native paragraph spacing is harmless only for plain speech with every line intact', async () => {
+  for (const [before, after, accepted] of [
+    ['Un quai.\nDeux trains.', 'Un quai.\n\nDeux trains.', true],
+    ['- Un quai.\n- Deux trains.', '- Un quai.\n\n- Deux trains.', true],
+    ['Un quai. Deux trains.', 'Un quai.\n\nDeux trains.', false],
+    ['<show>one\ntwo</show>', '<show>one\n\ntwo</show>', false]
+  ]) {
+    const { f } = voiceToolTurns(({ page, events, receipt }) => {
+      page.data.at(-1).content = receipt.output = after;
+      events.at(-2).delta = before;
+    });
+    if (accepted) {
+      assert.equal((await f.run(f.request)).text, after);
+      assert.equal(f.deltas.at(-1), before);
+    } else await assert.rejects(f.run(f.request), { code: 'HERMES_OUTPUT_MISMATCH' });
+  }
+});
+
+test('native voice checks are bounded, optional and never run for a typed mismatch', async () => {
+  for (const scenario of ['text', 'oversize', 'noSession', 'unexpectedRole', 'augmented']) {
+    const { f } = voiceToolTurns(({ page, receipt }) => {
+      if (scenario === 'oversize') page.data[2].content = 'x'.repeat(2 * 1024 * 1024);
+      if (scenario === 'noSession') delete receipt.session_id;
+      if (scenario === 'unexpectedRole') page.data[1].role = 'system';
+    });
+    if (scenario === 'text') f.request.channel = 'text';
+    if (scenario === 'augmented') f.request.turnContext = 'synthetic additional context';
+    await assert.rejects(f.run(f.request), { code: 'HERMES_OUTPUT_MISMATCH' });
+    assert.equal(f.calls.filter(c => c.path.endsWith('/messages')).length, ['text', 'noSession', 'augmented'].includes(scenario) ? 0 : 1);
+    assert.equal(f.calls.filter(c => c.method === 'POST').length, 1);
+  }
+});

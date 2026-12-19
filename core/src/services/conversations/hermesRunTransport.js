@@ -97,7 +97,9 @@ function createHermesRunTransport({ config, policy, fetchImpl = globalThis.fetch
     // request or a restart can mistake a divergent result for a clean reply.
     if (delivery && observed.status === 'completed' && typeof observed.output === 'string'
         && matchingPrefix(observed.output, delivery.streamed, delivery.interimEnd) === null) {
-      completed.deliveryError = MISMATCH;
+      if (await policy.confirmVoiceDelivery?.(http, state, observed, delivery.streamed)) {
+        completed.deliveryProof = 'native_voice_turn';
+      } else completed.deliveryError = MISMATCH;
     }
     const usage = recordUsage && hermesUsageReceipt(completed, config.url);
     if (usage) completed.pendingUsage = [...(completed.pendingUsage || []), usage];
@@ -168,7 +170,7 @@ function createHermesRunTransport({ config, policy, fetchImpl = globalThis.fetch
       // stream. Feed the missing suffix through the same show/speech parser;
       // returning text alone leaves its already-open display block incomplete.
       const canonical = text.trimStart();
-      const prefix = matchingPrefix(text, streamed, interimEnd);
+      const prefix = streamed && state.deliveryProof === 'native_voice_turn' ? canonical : matchingPrefix(text, streamed, interimEnd);
       if (state.deliveryError === MISMATCH || prefix === null) {
         throw fault('Hermes returned a final answer inconsistent with its stream. Its receipt was retained.', MISMATCH);
       }

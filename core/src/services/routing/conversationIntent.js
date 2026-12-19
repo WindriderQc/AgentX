@@ -47,4 +47,29 @@ function sameActiveRun(current, initial) {
     && current.turnId === initial.turnId);
 }
 
-module.exports = { interactiveRequest, surfaceDialogue, activeRun, sameActiveRun };
+// A relay can discuss the work, but has no write grant. Only handle direct
+// requests here. Advice, drafts, past actions and named topics stay in dialogue.
+function nativeRelayLimit(messages) {
+  const text = messages?.at(-1)?.content;
+  if (typeof text !== 'string') return null;
+  const input = text.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    .replace(/-/g, ' ').replace(/\s+/g, ' ').trim().replace(/[?.! ]+$/, '');
+  const action = input.replace(/^.*?, (?=(?:tu peux|peux tu|pourrais tu|est ce que tu peux) )/, '');
+  const fr = action.replace(/^(?:tu peux|peux tu|pourrais tu|est ce que tu peux) (?:me |tout simplement |juste )?/, '');
+  const en = input.replace(/^(?:(?:can|could|would) you )?(?:please )?/, '');
+  const french = /^(?:ouvre|cree|ajoute|ouvrir|creer|ajouter) (?:une?|des|quelques) (?:nouveaux? |nouvelles? )?(?:cartes?|billets?|tickets?|issues?|taches?) (?:dans|sur|au) (?:la |le )?(?:pipeline|github)\b/.test(fr);
+  const english = /^(?:open|create|file|add) (?:an? |some )?(?:new )?(?:(?:github|pipeline) (?:issues?|cards?|tickets?|tasks?)|(?:issues?|cards?|tickets?|tasks?) (?:in|on|to) (?:the )?(?:github|pipeline))\b/.test(en);
+  if (french || english) return { reason: 'relay_write_unavailable', text: french
+    ? 'Je ne peux pas ouvrir de billet pendant la relève. Je n’ai créé aucun billet. Je peux t’aider à le rédiger.'
+    : 'I can’t file tickets during this handoff. I created no tickets. I can help draft one.' };
+  if (messages.slice(0, -1).some(m => ['user', 'assistant'].includes(m.role) && m.content)) return null;
+  if (/^(?:continue|continuer|poursuis|poursuivre|reprends|reprendre|relis|relire|regarde|regarder) (?:notre |la |l[’'])(?:discussion|conversation|echange)(?: precedente?| qu[’']on avait(?: precedemment)?)?$/.test(fr)) {
+    return { reason: 'relay_history_unavailable', text: 'Je n’ai pas le début de notre échange ici. Quel sujet veux-tu reprendre ?' };
+  }
+  if (/^(?:continue|resume|review|read) (?:our|the) (?:previous )?(?:discussion|conversation|chat)$/.test(en)) {
+    return { reason: 'relay_history_unavailable', text: 'I don’t have our earlier messages here. Which topic would you like to pick up?' };
+  }
+  return null;
+}
+
+module.exports = { nativeRelayLimit, interactiveRequest, surfaceDialogue, activeRun, sameActiveRun };
