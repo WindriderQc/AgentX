@@ -107,6 +107,17 @@
     // null when the workspace has nothing to act on: the phrase then goes to Nestor.
     function command(action, options) {
       if (!cards().length || region.hidden) return null;
+      if (action === 'videoControl') {
+        if (!is('is-active')) return null;
+        const applied = selected()?._video?.control?.(options.control, options.seconds);
+        if (applied == null) return null;
+        const message = !applied ? 'Commande indisponible. Utilise les boutons du lecteur.'
+          : options.control === 'pause' ? 'Pause demandée.'
+          : options.control === 'resume' ? 'Reprise demandée.'
+          : (options.seconds < 0 ? 'Recul' : 'Avance') + ' de ' + Math.abs(options.seconds) + ' s.';
+        say(message);
+        return { action, applied, message };
+      }
       if (action === 'videoChoice' || action === 'videoList') {
         const video = selected()?._video;
         if (!is('is-active') || !video?.choose) return null;

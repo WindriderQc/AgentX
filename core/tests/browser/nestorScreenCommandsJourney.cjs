@@ -186,6 +186,7 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
   await localPhrase('Conversation ambiante');
   await localPhrase('Hey Nestor, aide vocale');
   assert.equal(await help.isVisible(), true);
+  assert.equal(await help.getByText('Recule de 30 secondes', { exact: true }).count(), 1);
   await localPhrase('Ferme l’aide');
   assert.equal(await help.isVisible(), false);
   await page.locator('#conversationWake').evaluate(input => input.click());
