@@ -45,9 +45,10 @@
   function isStandbyControl(text, language) {
     const words = controlWords(text);
     // Ambiguous renderings of « dors » or « ciao » only count in French,
-    // with the exact name and no extra words.
+    // as the whole utterance. “Donnestor” is also heard for the name “Don Nestor”.
     return standbyControl.test(words)
-      || (language === 'fr' && (words === 'dao nestor' || /^(?:daw|dog) ?nestor$/.test(words)));
+      || (language === 'fr' && (words === 'dao nestor' || /^(?:daw|dog) ?nestor$/.test(words)
+        || /^dor[mn]istor$/.test(words)));
   }
 
   // Keep the address at the front. Only short hesitations and a restarted
@@ -90,6 +91,51 @@
       if (remainder !== null) { this.extend(); return { text: remainder, activated: true }; }
       return { text: followup ? text.trim() : '', activated: false };
     }
+  }
+
+  // A short bilingual preview can sound English to the recognizer even in
+  // a French conversation. Only reconsider the last, fully covered pause.
+  // Never turn a second guess into a command, an address or arbitrary prose.
+  const weekday = '(?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)';
+  const relativeDay = '(?:hier|aujourd hui|demain|apres demain|le lendemain|la veille|le jour (?:suivant|precedent))';
+  const timeOfDay = '(?:(?:ce|demain|hier) (?:matin|midi|soir)|cet apres midi|a (?:midi|minuit))';
+  const continuation = '(?:maintenant|avant|apres|ensuite|puis|encore|la|moi|toi|lui|elle|nous|vous|eux|elles)';
+  const shortQuestion = new RegExp('^(?:et (?:' + [weekday, relativeDay, timeOfDay, continuation].join('|')
+    + ')|(?:ou|quand|comment) ca|(?:avec|pour|chez) qui|a quelle heure)$');
+
+  async function confirmFollowup(early, preview, blob, signal, transcribe) {
+    const evidence = preview?.recognition;
+    if (!transcribe || signal.aborted || !early?.progressive || early.standby || early.familyLanguage !== 'fr'
+        || speechLanguage.explicitSpeechLanguage(early.language) || blob.size <= early.bytes
+        || preview?.control || preview?.detectedLanguage !== 'en' || evidence?.requestedLanguage !== 'fr-en'
+        || evidence.segments !== 1 || !(evidence.audioSeconds > 0 && evidence.audioSeconds <= 2)
+        || !Number.isFinite(evidence.avgLogProbability) || evidence.avgLogProbability > -.6) return;
+    const text = preview.text;
+    if (typeof text !== 'string' || text.length > 64 || !/^[\p{L} ,!?’'.…-]+$/u.test(text.trim())
+        || /\p{L}\.\p{L}/u.test(text) || isSubtitleArtifact(text) || isStopControl(text)
+        || isStandbyControl(text, 'fr') || addressedText(text) !== null) return;
+    const words = controlWords(text), score = speechLanguage.scoreSpeechLanguage(text);
+    if (!words || words.split(' ').length > 4 || score.english || score.french || shortQuestion.test(words)
+        || /nestor|\b(?:oui|non|yes|no|ok|help|voice|tomorrow|please|next|when|where|which|who)\b/.test(words)
+        || /\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b/.test(words)) return;
+
+    // An optional check uses local STT only. Its failure cannot start browser
+    // dictation, put a capture into review or discard the standing preview.
+    const request = new AbortController();
+    const cancel = () => request.abort();
+    signal.addEventListener('abort', cancel, { once: true });
+    const deadline = setTimeout(cancel, 1200);
+    try {
+      const cancelled = new Promise(resolve => request.signal.addEventListener('abort', () => resolve(null), { once: true }));
+      const result = await Promise.race([cancelled, transcribe(blob, 'fr', request.signal)]);
+      const second = result?.recognition;
+      if (!request.signal.aborted && !result?.control && result?.detectedLanguage === 'fr'
+          && second?.requestedLanguage === 'fr' && second.segments === 1
+          && Number.isFinite(second.avgLogProbability) && second.avgLogProbability >= -.95
+          && second.avgLogProbability >= evidence.avgLogProbability - .1
+          && typeof result.text === 'string' && shortQuestion.test(controlWords(result.text))) return result;
+    } catch { /* Keep the preview. */ }
+    finally { clearTimeout(deadline); signal.removeEventListener('abort', cancel); }
   }
 
   const CLEAR_PAUSE_MS = 650, HESITATION_MS = 1400;
@@ -342,7 +388,7 @@
     return /^(?:sous(?:titrage|titres?)(?:st501|(?:societe)?radiocanada))+$/.test(value);
   }
 
-  const api = { familyPauseMs, STANDBY_PHRASES, WakeWindow, addressedText, controlWords, isStopControl, standbyLanguage, isStandbyControl, isSubtitleArtifact, Endpoint, SilenceGate, SpeculativeRecognition, TURN_END_SILENCE_MS, INTERRUPTION_END_SILENCE_MS,
+  const api = { confirmFollowup, familyPauseMs, STANDBY_PHRASES, WakeWindow, addressedText, controlWords, isStopControl, standbyLanguage, isStandbyControl, isSubtitleArtifact, Endpoint, SilenceGate, SpeculativeRecognition, TURN_END_SILENCE_MS, INTERRUPTION_END_SILENCE_MS,
     MINIMUM_VOICE_MS, EARLY_RECOGNITION_SILENCE_MS, RECOGNITION_WARM_INTERVAL_MS, MAX_CAPTURE_BYTES };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.AgentXVoiceCapture = api;

@@ -666,7 +666,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       if (row) { row.dataset.interrupted = 'true'; row.setAttribute('aria-label', 'Interrupted reply'); }
       partial = null;
     },
-    transcribe: (blob, lang, signal) => speechFallback.transcribe(blob, lang, signal),
+    transcribe: speechFallback.transcribe, confirmFollowup: family ? transport.transcribe : undefined,
     enteredStandby() {
       wake.checked = true; describeListening(); voiceHelp?.close(); idlePhotos?.activity();
       transcript.querySelector('.empty')?.remove();
