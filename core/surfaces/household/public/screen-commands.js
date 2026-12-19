@@ -94,8 +94,9 @@
   const wrap = body => new RegExp(`^(?:(${ADDRESS}) )?(?:${body})${POLITE}(?: (${NAME}))?${POLITE}$`);
   const PATTERNS = Object.entries(COMMANDS).map(([action, forms]) => [action, wrap(forms.join('|'))]);
   const VIDEO_LIST = wrap('(?:retour|reviens|retourne) (?:a la liste(?: des videos)?|aux videos|aux resultats)|(?:back to|show) (?:the )?(?:list|results)');
-  const VIDEO_NUMBER = wrap('(?:(?:ouvre|mets?|joue|lance|choisis|prends?|montre moi|je veux|play|open|select|show me) )?'
-    + '(?:(?:la|le|the) )?(?:video )?(?:(?:numero|number) )?([1-9]|[a-z]+)(?: video| one)?( (?:en |in )?(?:plein ecran|full ?screen))?');
+  const VIDEO_NUMBER = wrap('(?:(?:(joue(?: moi)?|fais jouer|lance|demarre|play)|ouvre|mets?|choisis|prends?|montre moi|je veux|open|select|show me) )?'
+    + '(?:(?:la|le|the) )?(?:video )?(?:(?:numero|number) )?([1-9](?:e|eme|ieme|ere|re|st|nd|rd|th)?|[a-z]+)'
+    + '(?: video| one)?( (?:en |in )?(?:plein ecran|full ?screen))?');
   const NUMBERS = ['un une premier premiere one first', 'deux deuxieme seconde two second', 'trois troisieme three third',
     'quatre quatrieme four fourth', 'cinq cinquieme five fifth'];
 
@@ -108,8 +109,10 @@
     if (list) return { action: 'videoList', addressed: Boolean(list[1] || list[2]) };
     const match = VIDEO_NUMBER.exec(input);
     if (!match) return null;
-    const number = Number(match[2]) || NUMBERS.findIndex(group => group.split(' ').includes(match[2])) + 1;
-    return number ? { action: 'videoChoice', number, fullscreen: Boolean(match[3]), addressed: Boolean(match[1] || match[4]) } : null;
+    const [, before, play, choice, fullscreen, after] = match;
+    const number = Number.parseInt(choice, 10) || NUMBERS.findIndex(group => group.split(' ').includes(choice)) + 1;
+    return number ? { action: 'videoChoice', number, autoplay: Boolean(play),
+      fullscreen: Boolean(fullscreen), addressed: Boolean(before || after) } : null;
   }
   const MAX_CUSTOM = 40, MAX_PHRASE = 40, MAX_WORDS = 5;
 

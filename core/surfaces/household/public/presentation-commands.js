@@ -112,10 +112,12 @@
         if (!is('is-active') || !video?.choose) return null;
         const pick = action === 'videoChoice';
         if (pick && !video.picking()) return null;
-        const applied = !pick || video.choose(options.number, options.fullscreen);
+        const applied = !pick || video.choose(options.number, options);
         if (!pick) video.showList();
         const message = !applied ? 'Choisis un numéro de 1 à ' + video.count + '.'
-          : pick ? 'Vidéo ' + options.number + '. Appuie sur Lecture.' : 'Liste des vidéos.';
+          : !pick ? 'Liste des vidéos.'
+          : options.autoplay ? 'Lecture demandée pour la vidéo ' + options.number + '.'
+          : 'Vidéo ' + options.number + '. Appuie sur Lecture.';
         say(message);
         return { action, applied, message };
       }
