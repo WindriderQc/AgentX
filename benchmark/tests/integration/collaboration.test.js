@@ -62,7 +62,7 @@ function setup() {
 test('read-only planning validates options and lists no invented measurements', async () => {
   const result = await request(app).get(base + '/plan?suite=repo&tasks=sum-sign&seats=3&tokens=512').expect(200);
   expect(result.headers['cache-control']).toBe('no-store');
-  expect(result.body.data).toMatchObject({ calls: 22, armBudget: 3584, maxGeneratedTokens: 14336 });
+  expect(result.body.data).toMatchObject({ calls: 16, armBudget: 3584, maxGeneratedTokens: 11072 });
   expect(JSON.stringify(result.body)).not.toMatch(/solutionDiff|hiddenTest|unified diff/);
   for (const q of ['seats=1', 'tokens=-1', 'tasks=bad', 'host=example', 'tasks=a&tasks=b']) {
     await request(app).get(base + '/plan?' + q).expect(400);
@@ -72,22 +72,24 @@ test('read-only planning validates options and lists no invented measurements', 
   expect(await Run.countDocuments()).toBe(0);
 });
 
-test('a completed comparison requires two frozen caps on one artifact and both native release receipts', async () => {
+test('a completed comparison requires all frozen phase caps on one artifact and both native release receipts', async () => {
   const deps = setup();
   const result = await runCampaign(input, deps);
   expect(result).toMatchObject({ status: 'completed', report: { kind: 'measured', strategies: {
     solo: { passed: 1, outputTokens: 4 }, council: { passed: 1, outputTokens: 20 }
   } } });
-  expect(deps.events).toEqual(['admit', ...Array(16).fill('infer'), 'restore', 'complete']);
-  expect(deps.checkDigest).toHaveBeenCalledTimes(16);
+  expect(deps.events).toEqual(['admit', ...Array(12).fill('infer'), 'restore', 'complete']);
+  expect(deps.checkDigest).toHaveBeenCalledTimes(12);
   expect(deps.generate.mock.calls[0][0]).toBe('collaboration-trial-0001');
   expect(deps.generate.mock.calls[0][1]).toMatchObject({ model: 'fixture', think: false, stream: false,
     options: { num_predict: 1280, num_ctx: 8192, seed: 101 } });
-  expect(deps.generate.mock.calls[8][1]).toMatchObject({ options: { num_predict: 256, num_ctx: 8192, seed: 103 } });
-  expect(deps.generate.mock.calls[8][1].messages.map(m => m.role)).toEqual(['system', 'user', 'assistant', 'user']);
+  expect(deps.generate.mock.calls[6][1]).toMatchObject({ options: { num_predict: 448, num_ctx: 8192, seed: 103 } });
+  expect(deps.generate.mock.calls[6][1].messages.map(m => m.role)).toEqual(['system', 'user', 'assistant', 'user']);
   const doc = await Run.findById(input.requestId).select('+rows +release +pendingCall').lean();
   expect(doc.rows).toHaveLength(4);
-  expect(doc.callsStarted).toBe(16);
+  expect(doc.callsStarted).toBe(12);
+  expect(doc.report.execution).toMatchObject({ calls: 12, reusedDrafts: 4, outputTokens: 48 });
+  expect(doc.report.bySeed).toEqual([{ seed: 101, repeat: 1, passed: { solo: 1, independent: 1, council: 1, board: 1 } }]);
   expect(doc.pendingCall).toBeUndefined();
   expect(doc.release).toEqual({ claim: { released: true, proof: 'private' }, workload: { released: true, proof: 'private' } });
   expect(JSON.stringify(doc)).not.toMatch(/never-persist|What is the remainder/);
@@ -101,7 +103,7 @@ test('a completed comparison requires two frozen caps on one artifact and both n
   expect(await runCampaign(input, deps)).toMatchObject({ status: 'completed', replayed: true });
   await expect(runCampaign({ ...input, seed: 404 }, deps)).rejects.toThrow(/different plan/);
   expect(deps.admission.beginManagedWorkload).toHaveBeenCalledTimes(1);
-  expect(deps.generate).toHaveBeenCalledTimes(16);
+  expect(deps.generate).toHaveBeenCalledTimes(12);
 });
 
 test('competing starts claim and generate at most once', async () => {
@@ -111,7 +113,7 @@ test('competing starts claim and generate at most once', async () => {
   expect(states.some(r => r.value?.status === 'completed')).toBe(true);
   expect(states.filter(r => r.value?.replayed === true)).toHaveLength(1);
   expect(deps.admission.beginManagedWorkload).toHaveBeenCalledTimes(1);
-  expect(deps.generate).toHaveBeenCalledTimes(16);
+  expect(deps.generate).toHaveBeenCalledTimes(12);
 });
 
 test.each(['runtime', 'digest', 'cap', 'context'])('rejects a mismatched %s before inference', async drift => {
@@ -145,7 +147,7 @@ test.each(['reply', 'host', 'workload'])('uncertain %s stops the matrix without 
   expect(await runCampaign(input, deps)).toMatchObject({ status: 'reconcile', replayed: true });
   const response = await request(app).get(base + '/' + input.requestId).expect(200);
   expect(response.body.data).not.toHaveProperty('report');
-  expect(deps.generate).toHaveBeenCalledTimes(lost === 'reply' ? 1 : 16);
+  expect(deps.generate).toHaveBeenCalledTimes(lost === 'reply' ? 1 : 12);
   if (lost === 'workload') {
     const record = await Run.findById(input.requestId).select('+release').lean();
     expect(record.release).toEqual({ claim: { released: true, proof: 'private' } });
@@ -187,7 +189,7 @@ test('a context that did not leave the planned budget cannot publish a measureme
   expect(deps.generate).toHaveBeenCalledTimes(1);
 });
 
-test('the native standalone resolver accepts both caps and the real draft protocol on one qualified artifact', async () => {
+test('the native standalone resolver accepts each cap and the real draft protocol on one qualified artifact', async () => {
   const deps = setup();
   const fetchImpl = jest.fn(async (url, options) => {
     expect(url).toBe(input.core + '/api/inference/contract/resolve');
@@ -207,12 +209,33 @@ test('the native standalone resolver accepts both caps and the real draft protoc
   deps.resolve = request => resolveStandaloneCampaignInferenceContracts(request, { fetchImpl, coreUrl: input.core });
   const result = await runCampaign(input, deps);
   expect(result.status).toBe('completed');
-  expect(fetchImpl).toHaveBeenCalledTimes(2);
+  expect(fetchImpl).toHaveBeenCalledTimes(4);
   const record = await Run.findById(input.requestId).lean();
-  expect(record.contract.limits.map(entry => entry.cap)).toEqual([256, 1280]);
+  expect(record.contract.limits.map(entry => entry.cap)).toEqual([64, 448, 256, 1280]);
   expect(record.contract.limits[0].requestFingerprint).not.toEqual(record.contract.limits[1].requestFingerprint);
   expect(record.contract).toMatchObject({ digest: 'test-digest', runtime: 'test-runtime', context: 8192 });
   expect(deps.generate.mock.calls[1][1]).toMatchObject({
     think: false, options: { seed: 101, top_p: 0.95, temperature: 0.2, repeat_penalty: 1.1, top_k: 40 }
   });
+});
+
+test('retrying the same v1 request reads the original result without admitting a v2 campaign', async () => {
+  const deps = setup();
+  const { fingerprint } = require('../../../shared/workerContract');
+  const { plan } = require('../../src/services/collaboration/plan').prepareEvaluation(input);
+  for (const field of ['seeds', 'caps', 'patchValidation', 'sharedDrafts', 'fingerprint']) delete plan[field];
+  plan.protocol = 'agentx.collaboration/v1';
+  plan.calls = 16;
+  plan.maxGeneratedTokens = plan.armBudget * 4;
+  plan.fingerprint = fingerprint(plan);
+  const { requestId, model, host, core } = input;
+  const requestFingerprint = fingerprint({ plan, model, host, core });
+  await Run.create({ _id: requestId, model, host, plan, requestFingerprint, status: 'completed',
+    report: { kind: 'measured', planFingerprint: plan.fingerprint } });
+  const existing = await runCampaign(input, deps);
+  expect(existing).toMatchObject({ replayed: true, protocol: plan.protocol, report: { planFingerprint: plan.fingerprint } });
+  await expect(runCampaign({ ...input, seed: 507 }, deps)).rejects.toThrow(/different plan/);
+  await expect(runCampaign({ ...input, host: 'http://another.test' }, deps)).rejects.toThrow(/different plan/);
+  expect(deps.events).toEqual([]);
+  expect(deps.generate).not.toHaveBeenCalled();
 });

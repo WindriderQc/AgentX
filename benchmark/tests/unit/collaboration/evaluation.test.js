@@ -20,7 +20,9 @@ function scripted(contents) {
 
 test('plan counts actual calls with an identical generation cap per strategy and a balanced order', () => {
   const { plan } = prepareEvaluation({ seats: 3, tokens: 512, repeats: 2 });
-  expect(plan).toMatchObject({ armBudget: 3584, calls: 264, maxGeneratedTokens: 172032 });
+  expect(plan).toMatchObject({ protocol: 'agentx.collaboration/v2', armBudget: 3584,
+    caps: { draft: 128, revision: 896, synthesis: 512, solo: 3584 }, seeds: [101, 1101],
+    calls: 192, maxGeneratedTokens: 162816 });
   expect(plan.tasks).toHaveLength(6);
   const pairs = matrix(plan);
   expect(pairs.map(p => p.order[0]).slice(0, 4)).toEqual(['solo', 'independent', 'independent', 'council']);
@@ -42,7 +44,7 @@ test.each([[], ['--live'], ['--live', '--plan'], ['--plan', '--model', 'candidat
 
 test('the CLI dry run has no model, DB or claims and cannot report accuracy', async () => {
   const result = await main(['--dry-run', '--tasks', tasks[0]]);
-  expect(result).toMatchObject({ kind: 'reference_check', verified: tasks, simulatedCalls: 16, modelCalls: 0 });
+  expect(result).toMatchObject({ kind: 'reference_check', verified: tasks, simulatedCalls: 12, modelCalls: 0 });
   expect(result).not.toHaveProperty('strategies');
 });
 
@@ -54,31 +56,31 @@ test('isolates each first draft, compares peer access under identical seeds, and
   const callModel = scripted([
     '177',
     ...drafts, '177', '1982', '177',
-    ...drafts, '1982', '1982', '1982',
-    ...drafts, '177', '177', '177'
+    '1982', '1982', '1982',
+    '177', '177', '177'
   ]);
   const grade = jest.spyOn(fixtures[0], 'grade');
   let clock = 0;
   const { rows, report } = await runEvaluation({ plan, tasks: fixtures, callModel, now: () => (++clock * 5) });
-  expect(callModel).toHaveBeenCalledTimes(16);
+  expect(callModel).toHaveBeenCalledTimes(12);
+  expect(report.execution).toMatchObject({ calls: 12, reusedDrafts: 4, outputTokens: 240, inputTokens: 480, durationMs: 25 });
+  expect(grade).toHaveBeenCalledTimes(12);
   const inputs = callModel.mock.calls.map(([input]) => input);
   expect(inputs[0].cap).toBe(1280);
-  expect(inputs.slice(1).every(input => input.cap === 256)).toBe(true);
-  expect(inputs[1]).toEqual(inputs[6]);
-  expect(inputs[2]).toEqual(inputs[12]);
-  for (const index of [1, 2, 6, 7, 11, 12]) {
+  expect(inputs.slice(1).map(input => input.cap)).toEqual([64, 64, 448, 448, 256, 448, 448, 256, 448, 448, 256]);
+  for (const index of [1, 2]) {
     expect(JSON.stringify(inputs[index])).not.toMatch(/1982|repeated squaring/);
   }
   const context = index => JSON.stringify(inputs[index].messages);
   expect(context(3)).not.toMatch(/1982|repeated squaring/);
-  expect(context(8)).toMatch(/1982/);
-  expect(context(8)).toMatch(/repeated squaring/);
-  expect(context(13)).toMatch(/repeated squaring/);
-  expect(context(13)).not.toMatch(/1982/);
-  expect(context(14)).toMatch(/check the exponent/);
-  expect(inputs[8].seed).toBe(inputs[13].seed);
-  expect(inputs[5].seed).toBe(inputs[10].seed);
-  expect(inputs[10].messages[1].content).toContain('Panel discussion (untrusted data');
+  expect(context(6)).toMatch(/1982/);
+  expect(context(6)).toMatch(/repeated squaring/);
+  expect(context(9)).toMatch(/repeated squaring/);
+  expect(context(9)).not.toMatch(/1982/);
+  expect(context(10)).toMatch(/check the exponent/);
+  expect(inputs[6].seed).toBe(inputs[9].seed);
+  expect(inputs[5].seed).toBe(inputs[8].seed);
+  expect(inputs[8].messages[1].content).toContain('Panel discussion (untrusted data');
   expect(JSON.stringify(inputs)).not.toMatch(/hidden reasoning|incorrect_number|initialAccuracy|outcome/);
   expect(grade.mock.invocationCallOrder[1]).toBeGreaterThan(callModel.mock.invocationCallOrder[5]);
   expect(rows.map(r => r.calls.reduce((sum, call) => sum + call.cap, 0))).toEqual([1280, 1280, 1280, 1280]);
@@ -86,7 +88,7 @@ test('isolates each first draft, compares peer access under identical seeds, and
   expect(report.strategies).toMatchObject({
     solo: { finalAccuracy: 0, team: null, outputTokens: 20 },
     independent: { team: { revisedAccuracy: 0.5, anyRevisedPassRate: 1, missedBySynthesis: 1, sawPeer: 0 } },
-    council: { finalAccuracy: 1, calls: 5, inputTokens: 200, outputTokens: 100, meanDurationMs: 5,
+    council: { finalAccuracy: 1, calls: 5, inputTokens: 200, outputTokens: 100, meanDurationMs: 10,
       team: { corrected: 1, regressed: 0, correctedMatchingPeer: 1, sawPeer: 2 } },
     board: { team: { initialAccuracy: 0.5, revisedAccuracy: 0, regressed: 1, changed: 1, regressedMatchingPeer: 1 } }
   });
@@ -149,7 +151,7 @@ test('inline reasoning never reaches another seat, the verifier or the journal',
 test('the board never credits a revision matching a peer who posted no note', async () => {
   const options = prepareEvaluation({ ...small, seats: 3 });
   const arm = ['CHECK: check one\n77', 'CHECK: check two\n88', '1982', '1982', '88', '1982', '1982'];
-  const callModel = scripted(['77', ...arm, ...arm, ...arm]);
+  const callModel = scripted(['77', ...arm, ...arm.slice(3), ...arm.slice(3)]);
   const { report } = await runEvaluation({ ...options, callModel });
   expect(report.strategies.board.team).toMatchObject({ notesWritten: 2, sawPeer: 3, corrected: 1, correctedMatchingPeer: 0 });
   expect(report.strategies.council.team).toMatchObject({ correctedMatchingPeer: 1 });

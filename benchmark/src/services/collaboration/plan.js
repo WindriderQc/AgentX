@@ -3,7 +3,8 @@
 const { fingerprint } = require('../../../../shared/workerContract');
 const { loadTasks, InvalidPlan } = require('./tasks');
 
-const PROTOCOL = 'agentx.collaboration/v1';
+const PROTOCOL = 'agentx.collaboration/v2';
+const SEED_STRIDE = 1000;
 const STRATEGIES = ['solo', 'independent', 'council', 'board'];
 const SETTINGS = { response_mode: 'final_only', sampling_profile: 'controlled',
   temperature: 0.2, top_p: 0.95, top_k: 40, repeat_penalty: 1.1, seed_policy: 'paired_seats' };
@@ -24,12 +25,20 @@ function prepareEvaluation(input = {}) {
   const tasks = loadTasks(suite, input.tasks);
   const teamCalls = 2 * seats + 1;
   const armBudget = teamCalls * tokens;
+  // Short numerical proposals leave room for review. Code proposals need
+  // both the diff and the note. Each standalone strategy keeps its allowance.
+  const draft = suite === 'math' ? Math.ceil(tokens / 4) : tokens + Math.floor(tokens / 16);
+  const caps = { draft, revision: 2 * tokens - draft, synthesis: tokens, solo: armBudget };
+  if (tasks.length * teamCalls > SEED_STRIDE) throw new InvalidPlan('Too many tasks for disjoint seeds');
+  const seeds = Array.from({ length: repeats }, (_, i) => seed + i * SEED_STRIDE);
+  const reused = (STRATEGIES.length - 2) * seats;
+  const trials = tasks.length * repeats;
   const spec = {
-    protocol: PROTOCOL, suite, seats, tokens, repeats, seed, strategies: [...STRATEGIES],
-    sampling: { ...SETTINGS }, armBudget,
+    protocol: PROTOCOL, suite, seats, tokens, repeats, seed, seeds, strategies: [...STRATEGIES],
+    sampling: { ...SETTINGS }, armBudget, caps, sharedDrafts: true, patchValidation: suite === 'repo',
     tasks: tasks.map(task => ({ id: task.id, fingerprint: task.fingerprint })),
-    maxGeneratedTokens: STRATEGIES.length * armBudget * tasks.length * repeats,
-    calls: (1 + (STRATEGIES.length - 1) * teamCalls) * tasks.length * repeats
+    maxGeneratedTokens: (STRATEGIES.length * armBudget - reused * draft) * trials,
+    calls: (1 + (STRATEGIES.length - 1) * teamCalls - reused) * trials
   };
   return { plan: { ...spec, fingerprint: fingerprint(spec) }, tasks };
 }
@@ -41,7 +50,10 @@ function matrix(plan) {
     const offset = (taskIndex + i) % STRATEGIES.length;
     return {
       taskId: id, repeat: i + 1,
-      seed: plan.seed + (taskIndex * plan.repeats + i) * (2 * plan.seats + 1),
+      // Repetition one preserves the original single-run seeds for every task.
+      seed: plan.protocol === 'agentx.collaboration/v1'
+        ? plan.seed + (taskIndex * plan.repeats + i) * (2 * plan.seats + 1)
+        : plan.seeds[i] + taskIndex * (2 * plan.seats + 1),
       order: STRATEGIES.slice(offset).concat(STRATEGIES.slice(0, offset))
     };
   }));

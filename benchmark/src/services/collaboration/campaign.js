@@ -19,12 +19,11 @@ function targetOrigin(value) {
   return url.origin;
 }
 
-// Solo has one larger generation. Both caps must be attested by Core on the
-// same qualified artifact, runtime and context. Never change the pin to fit.
+// Freeze all phase caps on the same qualified artifact, runtime and context.
 async function freezeCalls(plan, { host, model }, session, deps) {
   const calls = new Map();
   const contracts = [];
-  for (const cap of [plan.tokens, plan.armBudget]) {
+  for (const cap of new Set(Object.values(plan.caps))) {
     await session.assertActive();
     const campaign = await (deps.resolve || snapshots.resolveStandaloneCampaignInferenceContracts)({
       hostGroups: new Map([[host, [model]]]),
@@ -78,8 +77,15 @@ async function runCampaign(input, deps = {}) {
   const requestFingerprint = fingerprint({ plan, model, host, core });
   const runs = deps.runs || Run;
   function replay(existing) {
-    if (existing.requestFingerprint !== requestFingerprint) throw new Error('Request ID belongs to a different plan');
-    return { id: requestId, status: existing.status, replayed: true,
+    // A retry of an old command must still read its original receipt. Never
+    // interpret it as permission to run a new protocol under an existing ID.
+    const old = existing.plan;
+    const legacyMatch = old?.protocol === 'agentx.collaboration/v1'
+      && ['suite', 'tokens', 'seats', 'repeats', 'seed'].every(key => old[key] === plan[key])
+      && fingerprint(old.tasks) === fingerprint(plan.tasks)
+      && existing.requestFingerprint === fingerprint({ plan: old, model, host, core });
+    if (!legacyMatch && existing.requestFingerprint !== requestFingerprint) throw new Error('Request ID belongs to a different plan');
+    return { id: requestId, status: existing.status, replayed: true, protocol: old.protocol,
       ...(existing.status === 'completed' ? { report: existing.report } : {}) };
   }
   const existing = await runs.findById(requestId).lean();
@@ -95,8 +101,8 @@ async function runCampaign(input, deps = {}) {
     return replay(winner);
   }
   const filter = { _id: requestId, requestFingerprint, status: { $in: ['preparing', 'running'] } };
-  const save = async update => {
-    const result = await runs.updateOne(filter, update);
+  const save = async (update, expected = {}) => {
+    const result = await runs.updateOne({ ...filter, ...expected }, update);
     if (result.matchedCount !== 1) throw new Error('Collaboration journal is no longer active');
   };
   try {
@@ -117,8 +123,9 @@ async function runCampaign(input, deps = {}) {
         await save({ $set: { release } });
       }
     });
-    await save({ $set: { report: result.report, status: 'completed', completedAt: new Date() } });
-    return { id: requestId, status: 'completed', report: result.report };
+    await save({ $set: { report: result.report, status: 'completed', completedAt: new Date() } },
+      { callsStarted: result.report.execution.calls, pendingCall: { $exists: false } });
+    return { id: requestId, status: 'completed', protocol: plan.protocol, report: result.report };
   } catch (error) {
     const release = error.releaseReceipts || error.releaseError?.releaseReceipts;
     await runs.updateOne(filter, { $set: {

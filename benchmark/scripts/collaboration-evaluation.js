@@ -10,8 +10,8 @@ const usage = `Compare one solver, independent attempts, Council and a shared no
   --suite math|repo          Fixed integer problems or isolated repository repairs.
   --tasks id,id              Subset from the plan, in the supplied order.
   --seats 2..4               Members per team (default 2).
-  --tokens 256..4096         Output cap per team call (default 1024).
-  --seed n --repeats 1..5    Paired seeds (default 101), repetitions (default 1).
+  --tokens 256..4096         Base allowance per team call (default 1024). Plan shows phase caps.
+  --seed n --repeats 1..5    First seed (default 101), spaced by 1000 per repetition.
 
 Plan and dry-run are offline. Dry-run checks the reference answers only.
 Live requires --request-id, --core, --host and --model from an approved plan.
