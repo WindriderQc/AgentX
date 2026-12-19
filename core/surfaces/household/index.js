@@ -299,6 +299,7 @@ function register(api) {
       const localOnly = protectedSourcesLocalOnly(conversationEnv);
       return envelope(res, { personas: (await runtimeServices.personas.list()).map(personaCatalog.snapshot), runtime: {
         localSpokenDialogue: Boolean(conversationEnv.HOUSEHOLD_SPOKEN_HOST && conversationEnv.HOUSEHOLD_THINKER_HOST),
+        defaultLanguage: require('./conversation-language').defaultLanguage(), openClawVoiceWarmup: warmup.enabled() && !nativeInputOnly('openclaw', conversationEnv),
         inputCapabilities: inputCapabilities(conversationEnv), protectedSourcesLocalOnly: localOnly, nativeExplicitInputOnly: nativeInputOnly('hermes', conversationEnv),
         familyDefaultBackend: localOnly ? 'agentx' : familyConversationBackend(conversationEnv),
         defaultBackend: conversationBackend(localOnly ? null : conversationEnv.HOUSEHOLD_PERSONAL_CONVERSATION_BACKEND, conversationEnv),

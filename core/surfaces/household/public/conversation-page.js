@@ -324,21 +324,6 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       + (choice.ephemeral && backend !== 'agentx' ? ' Ce moteur conserve ses sessions natives. Choisis Ollama direct pour continuer en éphémère. Ollama direct utilise le routage AgentX et n’exécute pas les outils natifs Hermes/OpenClaw.' : '');
     summarize();
   }
-  async function preparePrivacy(session, choice, signal) {
-    if (family) return session;
-    const target = choice.ephemeral ? choice.backend || session.backend : session.backend;
-    if (Boolean(session.ephemeral) === choice.ephemeral && session.ephemeralExplicit === choice.ephemeralExplicit && target === session.backend) return session;
-    const { backend: _backend, ...policy } = choice;
-    const data = await api(`${sessionBase}/${encodeURIComponent(session.sessionId)}/privacy`, {
-      method: 'POST', signal, body: JSON.stringify({ ...policy, ...(target !== session.backend ? { backend: target } : {}) }) });
-    signal.throwIfAborted(); backendPicker.value = data.session.backend;
-    if (data.session.ephemeral) recap?.clear();
-    if (data.contextReset) {
-      clearBoard(); brain.reset(); work?.reset(); workflow?.reset(); recap?.clear(); personalNotes.show(null);
-      const row = document.createElement('p'); row.className = 'muted'; row.textContent = window.ConversationPrivacy.boundary; transcript.append(row);
-    }
-    return data.session;
-  }
   const requestPrivacy = () => { const choice = privacyChoice.snapshot(); return Object.freeze({ ...choice, ...(choice.ephemeral && privacyBackend ? { backend: privacyBackend } : {}) }); };
   // The team member answering this turn when it addressed one directly (#41); null for the conversation's agent.
   let turnSpeaker = null;
@@ -370,25 +355,33 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     transcript.scrollTop = transcript.scrollHeight;
     return row;
   };
-  async function createSession(prefs, signal) {
-    recap?.clear();
-    if (transcript.querySelector('.conversation-message')) {
-      transcript.innerHTML = '<p class="empty">Our conversation will appear here.</p>'; partial = null; clearBoard(); brain.reset();
+  const sessions = window.HouseholdSessions.create({ family, runtime, api, sessionBase, selected,
+    reset() {
+      recap?.clear();
+      if (transcript.querySelector('.conversation-message')) {
+        transcript.innerHTML = '<p class="empty">Our conversation will appear here.</p>'; partial = null; clearBoard(); brain.reset();
+      }
+    },
+    onPrivacyChange({ session, contextReset }) {
+      backendPicker.value = session.backend;
+      if (session.ephemeral) recap?.clear();
+      if (!contextReset) return;
+      clearBoard(); brain.reset(); work?.reset(); workflow?.reset(); recap?.clear(); personalNotes.show(null);
+      const row = document.createElement('p'); row.className = 'muted'; row.textContent = window.ConversationPrivacy.boundary; transcript.append(row);
+    },
+    async onReady(session, prefs, signal) {
+      if (!family) backendPicker.value = session.backend;
+      preferences.lastVoice = prefs.voice.presentation; savePreferences();
+      if (prefs.inference.open) {
+        await openHold.start();
+        if (signal.aborted) { await releaseOpen(); return; }
+      }
+      if (!session.ephemeral) { workflow?.follow(session.sessionId); work?.follow(session.sessionId); }
     }
-    const data = await api(sessionBase, { method: 'POST', signal,
-      body: JSON.stringify({ ...prefs, packId: family ? 'kidx_nestor' : 'personal_operator', scopeId: family ? 'family' : 'personal', ...(family ? { modeId: 'family' } : {}), label: prefs.label || selected().name }) });
-    preferences.lastVoice = prefs.voice.presentation; savePreferences();
-    if (prefs.inference.open) {
-      if (signal.aborted) return data.session;
-      await openHold.start();
-      if (signal.aborted) await releaseOpen();
-    }
-    if (!data.session.ephemeral) { workflow?.follow(data.session.sessionId); work?.follow(data.session.sessionId); }
-    return data.session;
-  }
+  });
   const activityAnnouncements = AgentActivity.createAnnouncements();
   async function streamedTurn(session, text, signal, onDelta = () => {}, { turnId, inputChannel = 'text', attachmentIds, onNotice, onReaction, onSayEnd, requestPolicy = requestPrivacy() } = {}) {
-    session = await preparePrivacy(session, requestPolicy, signal);
+    session = await sessions.prepare(session, requestPolicy, signal);
     signal.throwIfAborted(); conversation.session = session; describe();
     const preference = language.value;
     const turnLanguage = NestorSpeech.turnSpeechLanguage(text, '', preference, session.defaultLanguage);
@@ -643,12 +636,13 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     recoverCapture: true, repairConversation: family, naturalFamilySpeech: family, microphoneIntent: rememberVoiceIntent,
     canReopenDevice: family && ConversationSettings.canReopenFamilyDevice, selectedInputDevice: () => window.AgentXVoiceSettings?.inputDevice('family'),
     canResumeRecognition: () => !voiceHost.isConnected || !microphoneWanted ? null : !document.hidden && navigator.onLine !== false,
-    requestPolicy: requestPrivacy, prepareTurnSession: preparePrivacy,
+    requestPolicy: requestPrivacy, prepareTurnSession: sessions.prepare,
     readyToSpeak: () => avatar?.ready,
     openAudio: (signal, onError, options) => NestorConversation.openAudio(signal, onError, { ...options, captureScope: family ? 'family' : 'personal', observeSpeech: true,
-      onPlaybackMetrics: metrics => { lastPlaybackMetrics = metrics; voiceHealth.segment(metrics); renderVoiceNotice(); } }).then(audio => speechFallback.wrapAudio(audio)), createSession, message, turn: streamedTurn,
+      onPlaybackMetrics: metrics => { lastPlaybackMetrics = metrics; voiceHealth.segment(metrics); renderVoiceNotice(); } }).then(audio => speechFallback.wrapAudio(audio)), createSession: sessions.start, message, turn: streamedTurn,
     speechText: (...args) => silentTurn === conversation.activeTurn?.id ? '' : NestorSpeech.speechText(...args),
     async interrupt(session, turnId, signal, { stop = false } = {}) {
+      if (!session?.sessionId) return;
       let result;
       do {
         result = await api(sessionBase + '/' + encodeURIComponent(session.sessionId) + '/interrupt',
@@ -845,7 +839,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   // Why the model switch is fixed, or what it will do.
   function renderModel() {
     const backend = conversation.session?.backend || backendPicker.value, hint = el('conversationModelHint');
-    followDesktop?.(conversation.session);
+    followDesktop?.(conversation.session?.sessionId ? conversation.session : null);
     if (ocPicker) ocPicker.render(backend, conversation.session, backendPicker.disabled, summarize);
     el('conversationModelRow').hidden = family || backend === 'opencode';
     if (!family && backend === 'hermes') { open.disabled = true; hint.textContent = 'Hermes uses its own model; Abliterated does not apply.'; }
@@ -966,8 +960,8 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     try {
       if (open.checked) await openHold.start();
       if (!conversation.current(epoch)) return;
-      let session = conversation.session || await createSession({ ...selection(), ...submittedPrivacy }, conversation.abort.signal);
-      session = await preparePrivacy(session, submittedPrivacy, conversation.abort.signal);
+      let session = conversation.session || await sessions.start({ ...selection(), ...submittedPrivacy }, conversation.abort.signal);
+      session = await sessions.prepare(session, submittedPrivacy, conversation.abort.signal);
       if (!conversation.current(epoch)) return;
       conversation.session = session;
       const attachments = await uploadDraftFiles(session, conversation.abort.signal);
@@ -990,7 +984,10 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     textBusy = true; conversation.show(conversation.state);
     const submittedPrivacy = requestPrivacy(), epoch = conversation.epoch;
     let attachments = null, failure = '';
-    try { conversation.session = await preparePrivacy(conversation.session, submittedPrivacy, conversation.abort.signal); attachments = await uploadDraftFiles(conversation.session, conversation.abort.signal); }
+    try {
+      const prepared = await sessions.prepare(conversation.session, submittedPrivacy, conversation.abort.signal);
+      if (conversation.current(epoch)) { conversation.session = prepared; attachments = await uploadDraftFiles(prepared, conversation.abort.signal); }
+    }
     catch (error) { failure = error.message; }
     textBusy = false;
     if (!conversation.current(epoch)) { conversation.show(conversation.state, el('conversationStatus').textContent); return; }
@@ -1165,7 +1162,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     current: currentMember, maySwitch,
     async openMember(member, { nestor, microphoneOn, button, spoken }) {
       const main = member.agentId === 'main';
-      if (main && nestor?.session) return resumeSession(nestor.session, button, { resumeVoice: microphoneOn, wakeOnStart: spoken });
+      if (main && nestor?.session?.sessionId) return resumeSession(nestor.session, button, { resumeVoice: microphoneOn, wakeOnStart: spoken });
       el('conversationNew').click();
       open.checked = false;
       const backend = main ? engines.choose(runtime, false, nestor?.backend || runtime.defaultBackend) : 'openclaw';
