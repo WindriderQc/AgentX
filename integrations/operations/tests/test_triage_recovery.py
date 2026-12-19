@@ -1,4 +1,4 @@
-"""Reconcile only a proven partial Gmail failure without starting the worker."""
+"""Reconcile only proven Gmail failures without starting the worker."""
 from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import json
@@ -113,6 +113,81 @@ class TriageRecoveryTests(unittest.TestCase):
         with self.assertRaises(JobError):
             self.recover(confirmation)
         self.assertEqual(before, (self.worker_run.read_bytes(), self.supervisor_run.read_bytes()))
+
+    def rules_refusal(self, *, historical=False):
+        for path in self.turns.iterdir():
+            path.unlink()
+        self.turns.rmdir()
+        if not historical:
+            # Put the synthetic run after the real directory's creation.
+            self.start = datetime.now(timezone.utc)
+            clock = patch("host_jobs.triage_recovery.datetime", wraps=datetime)
+            clock.start().now.return_value = self.start + timedelta(minutes=3)
+            self.addCleanup(clock.stop)
+            self.install_receipts()
+            write(self.receipt, dict(kind="gmail-triage", requestId=self.request, verified=False, startedAt=self.at(4)))
+        self.failure = dict(at=self.at(5), tool="gmail_secretary_backlog_next", action="oldest_unprocessed",
+                            status="error", error="Scheduled Gmail triage requires a verified set of Core rules")
+        self.write_audit([self.failure])
+
+    def test_scheduled_rules_refusal_closes_as_preflight_failure_only_once(self):
+        self.rules_refusal()
+        original = load(self.worker_run)
+        proof = {path: path.read_bytes() for path in (self.audit, self.receipt, self.supervisor_run)}
+        preview = self.recover()
+        self.assertFalse(preview["applied"])
+        self.assertEqual(load(self.worker_run), original)
+        self.assert_refused("0" * 64)
+        self.assertTrue(self.recover(preview["sha256"])["applied"])
+        terminal = load(self.worker_run)
+        self.assertEqual((terminal["state"], terminal["code"], terminal["exitCode"]),
+                         ("failed", "TRIAGE_PREFLIGHT_FAILURE", 1))
+        self.assertEqual(terminal["reconciliation"]["reason"], "UNVERIFIED_CORE_RULES")
+        self.assertEqual(terminal["reconciliation"]["original"], original)
+        self.assert_refused(preview["sha256"])
+        self.assertEqual(proof, {path: path.read_bytes() for path in proof})
+        self.assertFalse(self.turns.exists())
+        self.assertEqual(list(self.outbox.iterdir()), [])
+
+    def test_only_one_exact_rules_refusal_can_close_preflight(self):
+        self.rules_refusal()
+        for change in (dict(tool="gmail_secretary_apply_triage"), dict(action="continue_reading"),
+                       dict(error="Core unavailable"), dict(status="ok"), dict(ruleTriaged=1),
+                       dict(at=self.at(3)), dict(at=self.at(120))):
+            with self.subTest(change=change):
+                self.write_audit([dict(self.failure, **change)])
+                self.assert_refused()
+        for rows in ([], [self.failure, dict(self.failure, at=self.at(6))],
+                     [self.failure, dict(self.rows[1], at=self.at(7))]):
+            self.write_audit(rows)
+            self.assert_refused()
+
+    def test_any_turn_or_additional_transport_state_blocks_preflight(self):
+        self.rules_refusal()
+        self.turns.mkdir()
+        self.assert_refused()
+        self.turns.rmdir()
+        self.turns.symlink_to("missing")
+        self.assert_refused()
+        self.turns.unlink()
+        write(self.receipt, dict(load(self.receipt), extra=True))
+        self.assert_refused()
+
+    def test_outbox_must_remain_empty_and_unchanged_since_before_preflight(self):
+        self.rules_refusal()
+        digest = self.recover()["sha256"]
+        write(self.outbox / "cursor.json", {"after": "queued"})
+        self.assert_refused(digest)
+        (self.outbox / "cursor.json").unlink()
+        later = self.start.timestamp() + 8
+        os.utime(self.outbox, (later, later))
+        self.assert_refused()
+
+    def test_backdating_an_empty_outbox_does_not_prove_no_journal_retry(self):
+        self.rules_refusal(historical=True)
+        earlier = self.start.timestamp() - 30
+        os.utime(self.outbox, (earlier, earlier))
+        self.assert_refused()
 
     def test_approval_closes_as_failure_once_without_replaying_any_effect(self):
         def status(host, verb, request_id):
