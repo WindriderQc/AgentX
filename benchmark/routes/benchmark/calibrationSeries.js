@@ -1,7 +1,7 @@
 'use strict';
 
 const router = require('express').Router();
-const { startSeries, readSeries } = require('../../src/services/benchmark/calibrationSeries');
+const { startSeries, readSeries, reconcileSeries } = require('../../src/services/benchmark/calibrationSeries');
 const logger = require('../../config/logger');
 
 function json(handler) {
@@ -21,5 +21,6 @@ function json(handler) {
 }
 
 router.post('/judge/calibration-series', json(req => startSeries(req.body)));
+router.post('/judge/calibration-series/reconcile', json(req => reconcileSeries(req.body)));
 router.get('/judge/calibration-series/:seriesId', json(req => readSeries(req.params.seriesId)));
 module.exports = router;

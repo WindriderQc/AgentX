@@ -13,6 +13,12 @@ jest.mock('../../../src/services/benchmark/calibrationSeriesRequest', () => ({
 jest.mock('../../../src/services/benchmark/workloadAdmissionLifecycle', () => ({ beginManagedWorkload: jest.fn() }));
 jest.mock('../../../src/services/benchmark/judgeExecutionContract', () => ({ freezeJudgeConfig: jest.fn() }));
 jest.mock('../../../src/services/benchmark/judgeReadiness', () => ({ resolveReadyJudgeTarget: jest.fn() }));
+jest.mock('../../../src/services/benchmark/modelWarmup', () => ({ warmupModel: jest.fn() }));
+jest.mock('../../../src/services/scoring/judgeRequestIdentity', () => ({
+    enterJudgeInference: jest.fn(), judgeRequestIdentity: jest.fn()
+}));
+const { warmupModel } = require('../../../src/services/benchmark/modelWarmup');
+const { enterJudgeInference, judgeRequestIdentity } = require('../../../src/services/scoring/judgeRequestIdentity');
 jest.mock('../../../src/services/benchmark/scoreCalibrationCases', () => ({ scoreCalibrationCases: jest.fn() }));
 
 jest.mock('../../../src/clients/coreHeavyQueue', () => ({ getHeavyWork: jest.fn() }));
@@ -21,7 +27,10 @@ const { beginManagedWorkload } = require('../../../src/services/benchmark/worklo
 const { freezeJudgeConfig } = require('../../../src/services/benchmark/judgeExecutionContract');
 const { resolveReadyJudgeTarget } = require('../../../src/services/benchmark/judgeReadiness');
 const { scoreCalibrationCases } = require('../../../src/services/benchmark/scoreCalibrationCases');
-const { startSeries, readSeries } = require('../../../src/services/benchmark/calibrationSeries');
+const { startSeries, readSeries, reconcileSeries } = require('../../../src/services/benchmark/calibrationSeries');
+const { intentHash } = require('../../../src/services/benchmark/calibrationSeriesRequest');
+const Authority = require('../../../models/BenchmarkAuthorityReconciliation');
+const Series = require('../../../models/JudgeCalibrationSeries');
 const { isIdentityCase, summarizeAccuracyCalibration } = require('../../../src/services/benchmark/judgeCalibration');
 const { buildAccuracyCalibrationReport, loadReferenceSet } = require('../../../src/services/benchmark/judgeQualification');
 const {
@@ -65,6 +74,10 @@ beforeAll(async () => {
 
 beforeEach(() => {
     jest.clearAllMocks();
+    enterJudgeInference.mockResolvedValue({ release: jest.fn() });
+    judgeRequestIdentity.mockReturnValue({ workloadAdmissionId: 'live-id', workloadGeneration: 'live-generation' });
+    warmupModel.mockResolvedValue({ success: true });
+    getHeavyWork.mockReset();
     resolveReadyJudgeTarget.mockResolvedValue({ ready: true, target: { host: judge.host, model: judge.model } });
     freezeJudgeConfig.mockImplementation(async () => frozen());
     scoreCalibrationCases.mockImplementation(async cases => perfect(cases));
@@ -203,7 +216,6 @@ test('changed settings, runtime or prior evidence cannot silently enter a series
     freezeJudgeConfig.mockResolvedValueOnce(different);
     await startSeries(next);
     expect(await settle(id)).toMatchObject({ state: 'refused', offset: 4 });
-    const Series = require('../../../models/JudgeCalibrationSeries');
     await Series.updateOne({ _id: id }, { $set: { 'results.0.judge_score': 6 } });
     await expect(startSeries(request(id, 4))).rejects.toThrow();
     expect(scoreCalibrationCases).toHaveBeenCalledTimes(1);
@@ -212,7 +224,6 @@ test('changed settings, runtime or prior evidence cannot silently enter a series
 
 test('a lost final acknowledgement recovers the same record without a second run', async () => {
     const record = await completeSeries();
-    const Series = require('../../../models/JudgeCalibrationSeries');
     const doc = await Series.findOneAndUpdate({ publicationId: record._id }, { $set: { state: 'publishing' } }).lean();
     const { requestId, queueRequestId, dispatchId, offset, count } = doc.steps.at(-1);
     const receipt = await startSeries({ seriesId: doc._id, requestId, queueRequestId, dispatchId, offset, count, judge });
@@ -260,4 +271,164 @@ test('a failed slice for any other cause stays closed', async () => {
     await settle(id);
     await expect(startSeries(request(id, 1, 1))).rejects.toMatchObject({ code: 'CALIBRATION_SERIES_CONFLICT' });
     expect(getHeavyWork).not.toHaveBeenCalled();
+});
+
+const unknown = 'JUDGE_INFERENCE_TERMINALITY_UNKNOWN';
+async function interrupted(offset = 1, code = unknown) {
+    const step = request(key(), offset, 2);
+    if (offset) {
+        await startSeries(request(step.seriesId, 0, offset));
+        await settle(step.seriesId);
+    }
+    scoreCalibrationCases.mockRejectedValueOnce(Object.assign(new Error('connection closed'), { code }));
+    await startSeries(step);
+    const pending = await settle(step.seriesId);
+    expect(pending).toMatchObject({ state: 'uncertain', offset });
+    expect(pending.steps.at(-1)).toMatchObject({ runtimeReleased: false, errorCode: code });
+    const workloadId = 'judge-accuracy-calibration:' + step.requestId;
+    const job = {
+        id: step.queueRequestId, key: step.requestId, dispatchId: step.dispatchId, state: 'failed',
+        title: 'Calibration ' + intentHash(step) + ' · Test', kind: 'diagnostic',
+        executor: { mode: 'operator', receiptRef: 'operator/synthetic.json' },
+        hosts: [judge.host], releaseReceipt: { state: 'failed', operationId: step.dispatchId,
+            receiptRef: 'operator/synthetic.json',
+            authority: 'operator-attestation', confirmation: 'EXECUTOR_TERMINATED_AND_RUNTIME_RELEASED',
+            receiptSha256: '3'.repeat(64) }
+    };
+    const receipt = {
+        coordinationKind: 'workload', released: true, releasedAt: new Date().toISOString(),
+        admissionId: randomUUID(), generation: randomUUID(), principal: 'benchmark-service',
+        workloadId, requestId: workloadId, kind: 'judge', batchId: null, hosts: [judge.host],
+        recoveryId: randomUUID(), recoveryGeneration: randomUUID(), recoveryOwnerId: randomUUID(),
+        recoveryRequired: true, recoveryState: 'RESTORED', recoveryVersion: 4,
+        recoveryReceipt: { contract: 'agentx.workload-recovery/v1', event: 'authority-restored' }
+    };
+    const journal = {
+        resultId: 'workload:' + workloadId, workloadId, resourceType: 'BenchmarkWorkload',
+        kind: 'workload_invalidation', phase: 'judge', admissionId: receipt.admissionId,
+        admissionGeneration: receipt.generation, admissionPrincipal: receipt.principal,
+        recoveryId: receipt.recoveryId, recoveryRequestId: 'recovery:' + workloadId,
+        state: 'resolved', resolvedAt: new Date(), releaseReceipt: receipt
+    };
+    getHeavyWork.mockResolvedValue(job);
+    return { step, pending, job, journal };
+}
+
+test('concurrent settlements preserve the prefix, execute nothing and permit exactly one full publication', async () => {
+    const { step, pending, job, journal } = await interrupted();
+    await Authority.create(journal);
+    const { seriesId, offset } = step;
+    const before = await Series.findById(seriesId).lean();
+    const [a, b] = await Promise.all([reconcileSeries(step), reconcileSeries(step)]);
+    expect(a).toEqual(b);
+    expect(a).toMatchObject({ state: 'failed', offset, contractFingerprint: pending.contractFingerprint });
+    expect(a.steps).toHaveLength(2);
+    expect(a.steps[0]).toEqual(pending.steps[0]);
+    expect(a.steps[1]).toMatchObject({ requestId: step.requestId, state: 'failed', runtimeReleased: true,
+        errorCode: unknown, settlement: { admissionId: journal.admissionId, receiptSha256: job.releaseReceipt.receiptSha256 } });
+    expect(JSON.stringify(a)).not.toMatch(/private calibration evidence|recoveryGeneration|judge_score/);
+    expect(await reconcileSeries(step)).toEqual(a);
+    expect(await readSeries(seriesId)).toEqual(a);
+    expect((await Series.findById(seriesId).lean()).results).toEqual(before.results);
+    expect(scoreCalibrationCases).toHaveBeenCalledTimes(2);
+    expect(beginManagedWorkload).toHaveBeenCalledTimes(2);
+    expect(await JudgeQualification.countDocuments()).toBe(0);
+    expect(warmupModel).not.toHaveBeenCalled();
+    getHeavyWork.mockResolvedValueOnce({ ...job, releaseReceipt: { ...job.releaseReceipt, receiptSha256: '1'.repeat(64) } });
+    await expect(startSeries(request(seriesId, offset))).rejects.toThrow('CALIBRATION_RELEASE_UNKNOWN');
+    for (let cursor = offset; cursor < refs.length; cursor += 4) {
+        await startSeries(request(seriesId, cursor, Math.min(4, refs.length - cursor)));
+        await settle(seriesId);
+    }
+    const final = await readSeries(seriesId);
+    expect(final).toMatchObject({ state: 'completed', offset: refs.length });
+    expect(final.steps[1]).toEqual(a.steps[1]);
+    expect(warmupModel).toHaveBeenCalledTimes(1);
+    expect(warmupModel).toHaveBeenCalledWith(judge.host, judge.model, expect.objectContaining({
+        num_ctx: judge.num_ctx, coldOnly: true, preUnloadOthers: false, strict: true,
+        claimIdentity: { workloadAdmissionId: 'live-id', workloadGeneration: 'live-generation' }
+    }));
+    expect(await reconcileSeries(step)).toEqual(final);
+    expect(await JudgeQualification.countDocuments()).toBe(1);
+    const record = await JudgeQualification.findById(final.qualificationId).lean();
+    expect(record.qualified).toBe(true);
+    expect(record.cases.map(row => row.id)).toEqual(refs.map(row => row.id));
+    expect(scoreCalibrationCases.mock.calls.slice(2).flatMap(([cases]) => cases)).toEqual(refs.slice(offset));
+}, 15000);
+
+test('an ambiguous warmup keeps the new dispatch fenced without attempting a verdict', async () => {
+    const { step, journal } = await interrupted();
+    await Authority.create(journal);
+    await reconcileSeries(step);
+    const releaseTurn = jest.fn();
+    enterJudgeInference.mockResolvedValueOnce({ release: releaseTurn });
+    warmupModel.mockRejectedValueOnce(Object.assign(new Error('lost warmup'), {
+        retainAdmission: true, code: 'OLLAMA_WARMUP_TERMINALITY_UNKNOWN'
+    }));
+    await startSeries(request(step.seriesId, step.offset, 1));
+    expect(await settle(step.seriesId)).toMatchObject({ state: 'uncertain', offset: step.offset });
+    expect(releaseTurn).toHaveBeenCalledTimes(1);
+    expect(scoreCalibrationCases).toHaveBeenCalledTimes(2);
+    expect(retain).toHaveBeenCalledTimes(2);
+});
+
+test('settlement requires the original request and a matching closed operator dispatch', async () => {
+    const { step, pending, job, journal } = await interrupted();
+    await Authority.create(journal);
+    for (const change of [{ requestId: key() }, { queueRequestId: randomUUID() }, { dispatchId: randomUUID() },
+        { count: 1 }, { offset: 0 }, { judge: { ...judge, seed: 8 } }]) {
+        await expect(reconcileSeries({ ...step, ...change })).rejects.toThrow();
+    }
+    for (const change of [{ state: 'uncertain' }, { key: key() }, { dispatchId: randomUUID() },
+        { title: 'Calibration ' + '0'.repeat(64) }, { hosts: [judge.host, 'http://other.test'] },
+        { kind: 'inference' }, { executor: { mode: 'automated' } }, { releaseReceipt: null },
+        { releaseReceipt: { ...job.releaseReceipt, operationId: randomUUID() } },
+        { releaseReceipt: { ...job.releaseReceipt, receiptRef: 'operator/unrelated.json' } },
+        { releaseReceipt: { ...job.releaseReceipt, confirmation: 'PENDING' } },
+        { releaseReceipt: { ...job.releaseReceipt, receiptSha256: 'invalid' } }]) {
+        getHeavyWork.mockResolvedValue({ ...job, ...change });
+        await expect(reconcileSeries(step)).rejects.toThrow();
+    }
+    expect(await readSeries(step.seriesId)).toEqual(pending);
+    expect(scoreCalibrationCases).toHaveBeenCalledTimes(2);
+});
+
+test('queue closure alone or a mismatched native recovery journal never releases the slice', async () => {
+    const { step, pending, journal } = await interrupted();
+    await expect(reconcileSeries(step)).rejects.toThrow();
+    const record = await Authority.create(journal);
+    const receipt = journal.releaseReceipt;
+    for (const change of [{ state: 'releasing' }, { resolvedAt: null }, { admissionId: randomUUID() }, { admissionGeneration: randomUUID() },
+        { admissionPrincipal: 'different-owner' }, { recoveryId: randomUUID() }, { releaseReceipt: null },
+        ...[{ released: false }, { releasedAt: null }, { coordinationKind: 'inference' }, { requestId: randomUUID() },
+            { kind: 'benchmark' }, { principal: 'different-owner' }, { workloadId: 'other' },
+            { hosts: ['http://other.test'] }, { recoveryState: 'VERIFIED' },
+            { recoveryReceipt: { ...receipt.recoveryReceipt, event: 'workload-terminal' } }]
+            .map(fields => ({ releaseReceipt: { ...receipt, ...fields } }))]) {
+        await Authority.updateOne({ _id: record._id }, { $set: { ...journal, ...change } });
+        await expect(reconcileSeries(step)).rejects.toThrow();
+    }
+    expect(await readSeries(step.seriesId)).toEqual(pending);
+    await expect(startSeries(request(step.seriesId, step.offset))).rejects.toThrow();
+    expect(scoreCalibrationCases).toHaveBeenCalledTimes(2);
+});
+
+test.each([[0, unknown], [1, 'RUNTIME_INFERENCE_ADMISSION_LOST']])(
+    'settlement refuses offset %i and error %s even with both proofs', async (offset, code) => {
+        const { step, pending, journal } = await interrupted(offset, code);
+        await Authority.create(journal);
+        await expect(reconcileSeries(step)).rejects.toThrow();
+        expect(await readSeries(step.seriesId)).toEqual(pending);
+    });
+
+test('settlement cannot discard evidence from a scored attempt or approve a changed prefix', async () => {
+    const { step, journal } = await interrupted();
+    await Authority.create(journal);
+    const filter = { _id: step.seriesId };
+    await Series.updateOne(filter, { $set: { 'steps.1.resultsFingerprint': '4'.repeat(64) } });
+    await expect(reconcileSeries(step)).rejects.toThrow();
+    await Series.updateOne(filter, { $unset: { 'steps.1.resultsFingerprint': 1 }, $set: { 'results.0.judge_score': 6 } });
+    await expect(reconcileSeries(step)).rejects.toThrow();
+    expect(await readSeries(step.seriesId)).toMatchObject({ state: 'uncertain', offset: 1 });
+    expect(scoreCalibrationCases).toHaveBeenCalledTimes(2);
 });
