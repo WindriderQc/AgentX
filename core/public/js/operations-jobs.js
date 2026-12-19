@@ -9,6 +9,7 @@
   const colors = {'codex-usage': '#83b3ff', 'memory-review-submit': '#baa3ff', 'offhost-backup': '#ffd180', 'archive-mirror': '#66e0c0', 'bundle-delivery': '#ffb3d3', 'session-archive': '#9fd8ff'};
   const categories = {'codex-usage': 'Activité', 'memory-review-submit': 'Mémoire', 'offhost-backup': 'Sauvegarde', 'archive-mirror': 'Archives', 'bundle-delivery': 'Livraison', 'session-archive': 'Sessions'};
   const labels = {accepted: 'Acceptée', running: 'En cours', completed: 'Réussie', failed: 'En erreur', cancelled: 'Annulée', unknown: 'À vérifier', 'waiting-host': 'Poste indisponible', never: 'À valider', attention: 'Intervention requise', paused: 'En pause', enabled: 'Activée', disabled: 'Désactivée'};
+  const scheduledOnly = new Set(['gmail-triage', 'memory-review-synthesis']);
   const activeStates = new Set(['accepted', 'running', 'unknown', 'waiting-host']);
   const errors = {REVISION_CONFLICT: 'Les réglages ont changé. Actualisez puis recommencez.', JOB_ACTIVE: 'Une demande est déjà en cours pour ce traitement.',
     HOST_UNAVAILABLE: 'Le poste est indisponible. La demande est conservée pour son retour.', NATIVE_OUTCOME_UNKNOWN: 'La réponse du serveur est indisponible. La même demande reste enregistrée : actualisez pour vérifier son résultat.',
@@ -56,12 +57,19 @@
     if (metrics.suppressed === true && !metrics.delivered) return 'Aucun message à envoyer.';
     return '';
   }
-  function resultText(run) {
+  function scheduledReceipt(job, run) {
+    return run?.jobId === job.id && run.trigger === 'scheduled' && run.state === 'completed'
+      && run.metrics?.verified === true && !run.metrics.manualPreview && run.exitCode === 0 && !!run.finishedAt;
+  }
+  function resultText(run, job) {
     if (!run) return 'La première exécution reste à valider.';
     if (run.state === 'unknown') return 'Résultat non confirmé. La demande reste protégée contre un second départ.';
     if (run.state === 'waiting-host') return 'Le poste est indisponible. Reprise de la même demande à son retour.';
     if (run.state === 'failed') return `Dernière exécution en erreur${run.exitCode != null ? ` · code ${run.exitCode}` : ''}.`;
     if (['running', 'accepted'].includes(run.state)) return 'La demande est reçue. Le résultat sera ajouté à l’historique.';
+    if (scheduledOnly.has(job?.kind) && run.state === 'completed') {
+      return scheduledReceipt(job, run) ? 'Exécution planifiée confirmée.' : 'Reçu de l’exécution planifiée à vérifier.';
+    }
     const metrics = run.metrics || {};
     if (run.trigger === 'manual' && metrics.manualPreview === true) return 'Aperçu sans envoi Telegram.';
     const outcome = reportOutcome(run);
@@ -139,6 +147,7 @@
   }
   function displayState(job) {
     if (job.enabled && reportWarning(job) && !activeStates.has(job.state)) return 'attention';
+    if (scheduledOnly.has(job.kind) && job.state === 'completed' && !scheduledReceipt(job, job.lastRun)) return 'attention';
     if (job.kind !== 'scheduled-report' || job.state !== 'completed') return job.state;
     const scheduled = job.lastScheduledRun;
     if (!scheduled) return 'never';
@@ -221,6 +230,7 @@
       const disabled = !state.connected || !state.snapshot.operationsAvailable || state.busy.has(job.id);
       const nextLabel = job.gateType ? 'PROCHAINE VÉRIFICATION' : 'PROCHAIN DÉPART';
       const next = job.enabled ? when(job.nextRunAt) : 'Départs automatiques en pause';
+      const automatic = scheduledOnly.has(job.kind);
       const report = job.kind === 'scheduled-report';
       const run = report ? job.lastScheduledRun : job.lastRun;
       const warning = reportWarning(job);
@@ -230,13 +240,13 @@
         <p class="oj-job-description">${esc(job.description)}</p>
         <div class="oj-route"><span class="oj-route-node"><i class="fas fa-server" aria-hidden="true"></i>${esc(job.supervisorLabel)}</span><i class="fas fa-arrow-right oj-route-arrow" aria-label="déclenche sur"></i><span class="oj-route-node"><i class="fas fa-desktop" aria-hidden="true"></i>${esc(job.hostLabel)}</span></div>
         <div class="oj-job-details"><div><span class="oj-detail-label">DÉCLENCHEMENT</span><strong class="oj-detail-value">${esc(dependency(job))}</strong><span class="oj-detail-caption">${esc(job.gateType ? `Vérification : ${cadence(job).toLocaleLowerCase()}` : job.schedule.timezone)}</span></div><div><span class="oj-detail-label">${nextLabel}</span><strong class="oj-detail-value">${esc(next)}</strong><span class="oj-detail-caption">${esc(run ? `Dernier départ : ${when(run.startedAt || run.createdAt)}` : 'Première exécution à valider')}</span></div></div>
-        <p class="oj-result${run?.state === 'failed' ? ' oj-result-error' : ''}"><i class="fas ${run?.state === 'failed' ? 'fa-circle-exclamation' : 'fa-check-circle'}" aria-hidden="true"></i><span>${esc(resultText(run))}</span></p>
+        <p class="oj-result${run?.state === 'failed' ? ' oj-result-error' : ''}"><i class="fas ${run?.state === 'failed' ? 'fa-circle-exclamation' : 'fa-check-circle'}" aria-hidden="true"></i><span>${esc(resultText(run, job))}</span></p>
         ${report && job.lastRun?.trigger === 'manual' ? `<p class="oj-result"><span>${esc(resultText(job.lastRun))}</span></p>` : ''}
         ${warning ? `<p class="oj-result oj-result-error"><span>${esc(warning)}</span></p>` : ''}
-        <div class="oj-job-actions"><button class="oj-button oj-button-primary" data-action="run" data-job="${job.id}" ${disabled || busy ? 'disabled' : ''}><i class="fas fa-play" aria-hidden="true"></i>${state.pending[job.id] ? 'Vérifier ma demande' : report ? 'Aperçu' : 'Exécuter'}</button>
+        <div class="oj-job-actions">${automatic ? '' : `<button class="oj-button oj-button-primary" data-action="run" data-job="${job.id}" ${disabled || busy ? 'disabled' : ''}><i class="fas fa-play" aria-hidden="true"></i>${state.pending[job.id] ? 'Vérifier ma demande' : report ? 'Aperçu' : 'Exécuter'}</button>`}
         <button class="oj-button oj-button-quiet" data-action="toggle" data-job="${job.id}" ${disabled || (!job.enabled && warning) ? 'disabled' : ''}><i class="fas ${job.enabled ? 'fa-pause' : 'fa-play'}" aria-hidden="true"></i>${job.enabled ? 'Pause' : 'Reprendre'}</button>
         ${job.state === 'unknown' && job.lastRun ? `<button class="oj-button oj-button-quiet" data-action="reconcile" data-job="${job.id}" ${disabled ? 'disabled' : ''}>Vérifier</button>` : ''}
-        ${report ? '' : `<button class="oj-button oj-button-quiet oj-settings-button" data-action="settings" data-job="${job.id}" aria-label="Régler la fréquence de ${esc(job.name)}" ${disabled ? 'disabled' : ''}><i class="fas fa-sliders" aria-hidden="true"></i></button>`}</div></article>`;
+        ${report || automatic ? '' : `<button class="oj-button oj-button-quiet oj-settings-button" data-action="settings" data-job="${job.id}" aria-label="Régler la fréquence de ${esc(job.name)}" ${disabled ? 'disabled' : ''}><i class="fas fa-sliders" aria-hidden="true"></i></button>`}</div></article>`;
     }).join('') : empty('Aucun traitement dans cette vue', 'Essayez un autre filtre ou une autre recherche.');
     $('operationsJobs').setAttribute('aria-busy', 'false');
     window.AutomationsHub.decorate();
@@ -246,10 +256,14 @@
   function renderHistory() {
     const snapshot = state.snapshot;
     if (!snapshot?.available) return;
-    const names = Object.fromEntries(snapshot.jobs.map(job => [job.id, job.name]));
+    const jobsById = Object.fromEntries(snapshot.jobs.map(job => [job.id, job]));
     const query = state.search.toLocaleLowerCase();
-    const history = snapshot.history.filter(run => !query || (names[run.jobId] || run.jobId).toLocaleLowerCase().includes(query));
-    $('operationsHistory').innerHTML = history.length ? history.map(run => `<tr><td><span class="oj-table-name">${esc(names[run.jobId] || run.jobId)}</span></td><td>${badge(run.state)}</td><td>${run.trigger === 'scheduled' ? 'Automatique' : 'Manuel'}</td><td>${esc(when(run.startedAt || run.createdAt, true))}</td><td>${esc(duration(run.durationMs))}</td><td>${esc(resultText(run))}</td></tr>`).join('') : '<tr><td colspan="6" class="oj-table-empty">Aucune exécution reçue dans cette vue.</td></tr>';
+    const history = snapshot.history.filter(run => !query || (jobsById[run.jobId]?.name || run.jobId).toLocaleLowerCase().includes(query));
+    $('operationsHistory').innerHTML = history.length ? history.map(run => {
+      const job = jobsById[run.jobId];
+      const status = scheduledOnly.has(job?.kind) && run.state === 'completed' && !scheduledReceipt(job, run) ? 'attention' : run.state;
+      return `<tr><td><span class="oj-table-name">${esc(job?.name || run.jobId)}</span></td><td>${badge(status)}</td><td>${run.trigger === 'scheduled' ? 'Automatique' : 'Manuel'}</td><td>${esc(when(run.startedAt || run.createdAt, true))}</td><td>${esc(duration(run.durationMs))}</td><td>${esc(resultText(run, job))}</td></tr>`;
+    }).join('') : '<tr><td colspan="6" class="oj-table-empty">Aucune exécution reçue dans cette vue.</td></tr>';
     $('historyPageLabel').textContent = snapshot.historyTotal ? `${count(state.historyOffset + 1)}–${count(Math.min(state.historyOffset + 50, snapshot.historyTotal))} sur ${count(snapshot.historyTotal)}` : 'Aucune exécution';
     $('historyPrevious').disabled = state.historyOffset === 0 || !state.connected;
     $('historyNext').disabled = state.historyOffset + 50 >= snapshot.historyTotal || !state.connected;
@@ -308,6 +322,7 @@
   async function act(action, identifier) {
     const job = state.snapshot.jobs.find(item => item.id === identifier);
     if (!job || job.owner !== 'operations' || !state.connected || !state.snapshot.operationsAvailable) return;
+    if (scheduledOnly.has(job.kind) && ['run', 'settings'].includes(action)) return;
     if (action === 'toggle' && !job.enabled && reportWarning(job)) return;
     if (action === 'settings') {if (job.kind !== 'scheduled-report') openSettings(job); return;}
     if (action === 'run') {

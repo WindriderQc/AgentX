@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { buildTriageCommands, nextBacklogMessage, continueBacklogMessage } from "../lib/tools.js";
+import { applyTriage, buildTriageCommands, nextBacklogMessage, continueBacklogMessage, scheduledTriageTools } from "../lib/tools.js";
 import { matchRule, senderAddress, loadRules, resetRulesCache } from "../lib/triage-rules.js";
 import { assertFullyRead, readReading } from "../lib/backlog-reading.js";
 
@@ -66,6 +66,57 @@ test("re-triage replaces the previous Secretary category that exists in the mail
   const review = buildTriageCommands({ threadId: "t1", messageId: "m1", category: "Review" }, {}, ["Secretary/FYI"]);
   assert.deepEqual(review.removeLabels, ["Secretary/FYI"]);
 });
+
+test("scheduled triage refuses missing or malformed rules even when the interactive cache is warm", async () => {
+  const config = { coreUrl: "http://scheduled.test" };
+  const rule = { ...rules[0], id: "a".repeat(24), enabled: true, subjectContains: "invoice" };
+  const fetchRules = rows => async () => Response.json({ ok: true, data: { rules: rows } });
+  const requireRules = fetch => loadRules(config, fetch, { scheduled: true });
+  await loadRules(config, fetchRules([rule]));
+  await assert.rejects(requireRules(async () => { throw new Error("offline"); }), /verified set/);
+  for (const entries of [undefined, {}, [null], [rule, rule], [{ ...rule, subjectContains: undefined }],
+    [{ ...rule, from: "@" }], [{ ...rule, category: "Urgent" }], [{ ...rule, enabled: false }]]) {
+    await assert.rejects(requireRules(fetchRules(entries)), /verified set/);
+  }
+  assert.deepEqual(await requireRules(fetchRules([])), []);
+  assert.deepEqual(await requireRules(fetchRules([rule])), [rule]);
+  resetRulesCache();
+});
+
+test("the scheduled tool stops before reading Gmail when Core cannot supply rules", () => withState(async config => {
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => Response.json({}, { status: 503 });
+  try {
+    const tools = scheduledTriageTools({ ...config, gogPath: "/never/run", coreUrl: "http://scheduled.test",
+      auditLog: path.join(path.dirname(config.triageStateFile), "audit.jsonl"), evidenceRoot: path.dirname(config.triageStateFile) });
+    const next = tools.find(tool => tool.name === "gmail_secretary_backlog_next");
+    await assert.rejects(next.execute("id", { mode: "recent" }), /verified set/);
+  } finally { globalThis.fetch = original; }
+}));
+
+test("delayed search cannot reclassify a processed Gmail ID via a rule or the model", () => withState(async config => {
+  const selected = { id: "m1", threadId: "t1", from: "bot@example-ci.test", subject: "test" };
+  const labels = ["UNREAD", "Label_425"];
+  const run = async ({args}) => {
+    if (args.includes("search")) return [selected];
+    if (args.includes("labels")) return [{ name: "Secretary/Processed", id: "Label_425" }];
+    if (args.includes("thread_state")) return { thread: { messages: [{ id: "m1", labelIds: labels }] } };
+    if (args.includes("read_source")) return { ...selected, labels, body: "body" };
+    assert.fail("No mutation allowed");
+  };
+  for (const set of [[], rules]) {
+    const result = await nextBacklogMessage(config, "recent", run, {
+      scheduled: true, rules: async () => set, hit: () => assert.fail("No new rule hit")
+    });
+    assert.equal(result.skipped, "already-processed");
+    assert.equal(result.message, null);
+    assert.deepEqual(result.autoTriaged, []);
+  }
+  const result = await applyTriage({threadId: "t1", messageId: "m1", category: "Review"}, config, run, {
+    scheduled: true, beforeWrite: () => assert.fail("No second journal intent")
+  });
+  assert.equal(result.skipped, true);
+}));
 
 async function withState(run) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "secretary-rules-"));

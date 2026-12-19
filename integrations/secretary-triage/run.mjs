@@ -2,6 +2,7 @@
 import { constants as fs } from 'node:fs';
 import { access, open, readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { hermesSettings } from './hermes.mjs';
 import { privateDirectory, privateJson } from '../openclaw/gmail-secretary/lib/private-state.js';
 
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[1-8][a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
@@ -37,7 +38,8 @@ export async function configure(argv, env) {
   await access(config.keyringPasswordFile, fs.R_OK);
   await access(config.evidenceHelperPath, fs.R_OK);
   await access(config.evidenceRoot, fs.R_OK | fs.W_OK | fs.X_OK);
-  return { config, token, requestId, prompt };
+  const hermes = await hermesSettings(config, env);
+  return { config, token, requestId, prompt, hermes };
 }
 
 // Keep the in-flight receipt even when killed. Only an exact verified receipt
@@ -65,7 +67,7 @@ if (import.meta.main) {
   process.exitCode = 2;
   try {
     const settings = await configure(process.argv.slice(2), process.env);
-    // The bearer belongs exclusively to Core inference, never to gog or Python.
+    // Only the selected inference adapter receives this bearer, never Gmail or evidence helpers.
     delete process.env.AGENTX_LLM_SECRETARY_TOKEN;
     const { driver } = await import('./driver.mjs');
     const { runTriage } = await import('./triage.mjs');
