@@ -202,6 +202,13 @@ Public text deltas and content-free tool activity are translated into the
 existing conversation stream. Internal reasoning and raw tool arguments/results
 are excluded. Core separates confirmed commentary from the next phase in the
 text and speech stream, including answers supplied by the terminal receipt.
+Hermes can omit an interim marker for repeated tool commentary. When the
+personal voice stream ends with the entire native answer but the preceding
+text is unconfirmed, Core checks a bounded page of that native session once.
+The current request, time, tool names and paired call IDs, every commentary
+and the complete answer must agree. Plain speech allows different blank-line
+spacing between the same lines. No history is forwarded to a model or
+added to the turn by this check. Failed verification keeps the mismatch.
 The terminal native receipt supplies reported model, provider and usage.
 The served model and provider alone cannot establish that a fallback occurred.
 Content-free tool-completion receipts are journaled before consuming the next
@@ -240,7 +247,10 @@ lets a new spoken turn use the existing local guardian while an exact
 detached Hermes run is still transported and freshly observed running. The
 original action, native session and result stay with Hermes. Missing native
 proof gives a status, never a guessed busy state or another dispatch. This is
-separate from a background reviewer. Return context identifies the relay turns
+separate from a background reviewer. For direct requests to file Pipeline
+tickets or GitHub issues, the relay explains that it cannot submit them.
+When asked to resume a conversation without prior messages, it asks which
+topic to resume. Return context identifies the relay turns
 as historical reference data and asks for visible corrections when necessary.
 
 Hermes retains its own native execution history on the operator's host. Core's

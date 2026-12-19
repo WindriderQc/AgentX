@@ -381,8 +381,12 @@
 
   // Only complete subtitle credits known to be invented from noise. Do not
   // reject short replies, digits, thanks, or requests mentioning these credits.
-  // Fold accents, punctuation and spacing, including ST-501 and S.T. 501.
   function isSubtitleArtifact(text) {
+    // Preserve case and question marks for named credits. A discussion of
+    // subtitles or a correction about the transcription is still speech.
+    const credit = /^sous[-‐‑\s]titres?\s+par\s+(\S+)\s+(\S+?)\.?$/iu.exec(String(text || '').normalize('NFC').trim());
+    if (credit && credit.slice(1).every(name => /^\p{Lu}(?:\p{Ll}+|\p{Ll}*[-’']\p{Lu}\p{Ll}+)$/u.test(name))) return true;
+    // Fold accents, punctuation and spacing, including ST-501 and S.T. 501.
     const value = String(text || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
       .toLowerCase().replace(/[\p{P}\p{S}\s]/gu, '');
     return /^(?:sous(?:titrage|titres?)(?:st501|(?:societe)?radiocanada))+$/.test(value);
