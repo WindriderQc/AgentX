@@ -15,3 +15,12 @@ for execution status. See [architecture](docs/ARCHITECTURE.md) for ownership.
 Use [the heavy-work queue](docs/HEAVY_WORK_QUEUE.md) for live shared compute.
 Update the permanent guides when the implementation changes. Earlier candidate
 lists and closed defect notes remain available in Git history.
+
+## ImageX service proposal
+
+The [ImageX service design](docs/IMAGEX_SERVICE_PROPOSAL.md) proposes
+independent Workshop releases while Core retains shared GPU admission,
+recovery and conversation scope. The first experiment isolates worker
+execution behind the existing API. The proposal includes a reproducible
+baseline, compatibility tests and rollback criteria. No service is enabled
+by this document. Track implementation in [AgentX issues](https://github.com/WindriderQc/AgentX/issues).
