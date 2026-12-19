@@ -614,4 +614,7 @@ test('network history is a bounded read by device id and does not forward arbitr
   assert.equal(calls[0].searchParams.get('limit'), '200');
   assert.equal(calls[0].searchParams.get('before'), id);
   assert.equal(calls[0].searchParams.has('extra'), false);
+  await request(app).get('/api/data-toolbox/network/changes?since=0&before=cursor&limit=50&secret=ignored').expect(200);
+  assert.equal(calls.at(-1).pathname, '/api/v1/network/changes');
+  assert.deepEqual(Object.fromEntries(calls.at(-1).searchParams), { since:'0', before:'cursor', limit:'20' });
 });

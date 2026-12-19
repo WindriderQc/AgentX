@@ -136,7 +136,7 @@ function createConsultations({ conversations, execute, observe, fetchImpl, recor
     if (typeof input.member !== 'string' || !/^[a-z][a-z0-9_-]{2,39}$/.test(input.member)
       || typeof input.question !== 'string' || !input.question.trim() || input.question.length > 8000) throw fail('Choose an installed collaborator and a complete question of at most 8000 characters.');
     const question = input.question.trim();
-    // Only the private Household adapter supplies this second argument.
+    // Only server-side owner surfaces supply this second argument.
     // Native direct memory is scoped to one member, binding and owner chat.
     const directId = directKey(direct, input.member);
     if (!row) {

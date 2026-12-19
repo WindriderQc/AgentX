@@ -126,3 +126,34 @@ test('mounted network profile never inherits general, Household or owner tools',
     else process.env.AGENTX_NETWORK_READ_TOKEN = previous;
   }
 });
+
+test('Network Genius reads only the verified Hermes answer for its own device thread', async () => {
+  const env = { HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY: 'true',
+    AGENTX_NETWORK_READER: 'observer', AGENTX_NETWORK_READ_TOKEN: 'separate-fixture',
+    AGENTX_TEAM_HERMES_JSON: JSON.stringify({ observer: { names: ['Observer'], expertise: 'inventory',
+      profile: 'observer', access: 'read', token: 'reader-only', url: 'http://reader.fixture' } }) };
+  const saved = Object.fromEntries(Object.keys(env).map(k => [k, process.env[k]]));
+  Object.assign(process.env, env);
+  try {
+    const { randomUUID } = require('node:crypto');
+    const id = { threadId: randomUUID(), requestId: randomUUID(), deviceId: 'a'.repeat(24) };
+    const call = body => request(app).post('/api/network-genius/chat').send({ ...id, ...body });
+    const start = nativeCalls.length;
+    await call({ action: 'request', text: 'Dernier relevé ?' }).expect(202);
+    let reply;
+    for (let i = 0; i < 30; i++) {
+      reply = await call({ action: 'status' });
+      if (reply.status !== 202) break;
+      await new Promise(resolve => setTimeout(resolve, 30));
+    }
+    expect(reply.body).toEqual({ state: 'completed', answer: 'Bonjour, réponse synthétique.' });
+    await call({ action: 'status', deviceId: 'b'.repeat(24) }).expect(404);
+    await call({ action: 'request', text: 'Dernier relevé ?' }).expect(200);
+    const runs = nativeCalls.slice(start).filter(c => c.path === '/v1/runs');
+    expect(runs).toHaveLength(1);
+    expect(runs[0].host).toBe('reader.fixture');
+    expect(runs[0].body).toContain(id.deviceId);
+  } finally {
+    for (const [k,v] of Object.entries(saved)) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+  }
+});

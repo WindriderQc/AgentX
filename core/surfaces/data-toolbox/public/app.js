@@ -513,7 +513,7 @@ function networkOverview(devicesBody, agentsBody, capability) {
 // network-tools.js, which the page loads before this file.
 async function network() {
   const [devicesBody, agentsBody, capability] = await Promise.all([api('/network/devices'), api('/network/agents'), api('/network/capability')]);
-  content.innerHTML = `${heading('Network inventory', 'Observed devices and the host-native Data collectors that can see the real LAN. From here you can ask the active collector for a scan and edit what Data records about a device: its name, known flag, type, location and notes.', '<button class="button" data-action="refresh">Refresh</button>')}
+  content.innerHTML = `${heading('Network inventory', 'Observed devices and the host-native Data collectors that can see the real LAN. From here you can ask the active collector for a scan and edit what Data records about a device: its name, known flag, type, location and notes.', '<a class="button" href="/network-genius">Network Genius</a> <button class="button" data-action="refresh">Refresh</button>')}
     ${typeof netRefresher === 'object' && netRefresher ? netRefresher.stampHtml() : ''}
     <div id="netOverview">${networkOverview(devicesBody, agentsBody, capability)}</div>
     ${typeof netMount === 'function' ? netMount(devicesBody, agentsBody, capability) : '<div class="notice warning">The network tools script did not load. Reload the page.</div>'}`;

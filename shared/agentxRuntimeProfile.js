@@ -58,6 +58,8 @@ const DEMO_DISABLED_PREFIXES = Object.freeze([
   '/automations',
   '/dad',
   '/data-toolbox',
+  '/network-genius',
+  '/api/network-genius',
   '/device-check',
   '/diskx',
   '/graphysx',

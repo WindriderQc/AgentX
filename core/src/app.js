@@ -257,9 +257,9 @@ if (!isDemoProfile(agentxProfile)) {
     extensionRoot: path.join(__dirname, '../surfaces/household')
   });
   require('../surfaces/data-toolbox').register({ contractVersion: 2, app, express });
+  require('../surfaces/data-toolbox/network-genius').register({ app, express });
   require('../surfaces/diskx').register({ app, express });
-  // GraphysX proposals: a sentence from the AgentX Center becomes validated world commands,
-  // composed through the admitted router from GraphysX's published vocabulary. Nothing applies.
+  // GraphysX proposals use the admitted router and published vocabulary. Nothing applies.
   require('../surfaces/graphysx').register({ app, express });
   // Optional host integrations use the same admitted Core runtime and models.
   // Instance configuration and native harness processes remain external.
