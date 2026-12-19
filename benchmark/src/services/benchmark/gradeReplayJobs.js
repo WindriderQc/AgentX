@@ -19,7 +19,7 @@ const { check, validateRequest, intentHash, verifyDispatch, judgeFor } = require
 const { replayJudgeProfile } = require('./replayJudgeProfile');
 const { claimReplayJudge } = require('./replayJudgeClaim');
 
-const workload = id => 'grade-replay:' + id;
+const { workload, settleReplay } = require('./gradeReplaySettlement');
 const errorCode = err => /^[A-Z][A-Z0-9_]{1,95}$/.test(err?.code) ? err.code : 'REPLAY_FAILED';
 
 // Never persist or return free-form judge errors or a rejected score.
@@ -35,6 +35,9 @@ function receipt(doc) {
     return {
         requestId: _id, queueRequestId, dispatchId, scorerVersion, qualificationId, qualificationFingerprint,
         ...(doc.temporaryJudge && { temporaryJudge: doc.temporaryJudge }),
+        ...(state === 'failed' && doc.settlement && { settlement: {
+            admissionId: doc.settlement.admissionId, receiptSha256: doc.settlement.receiptSha256
+        } }),
         ...(doc.restoration && { restoration: doc.restoration }),
         ...(doc.purpose && { purpose: doc.purpose }),
         state, runtimeReleased, workloadId: workload(_id), errorCode: code || null,
@@ -252,4 +255,8 @@ async function readReplay(id) {
     return receipt(doc);
 }
 
-module.exports = { startReplay, readReplay, loadInputs, execute, receipt };
+async function reconcileReplay(request) {
+    return receipt(await settleReplay(request));
+}
+
+module.exports = { startReplay, readReplay, reconcileReplay, loadInputs, execute, receipt };
