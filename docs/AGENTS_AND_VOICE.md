@@ -609,8 +609,11 @@ at the start count as one wake. If French recognition writes “Et Nestor” for
 sentence that mentions the call leaves standby active. Once activated, the
 conversation stays open until Pause or an explicit sleep request. There is
 no inactivity expiry. Family defaults to wake mode, Personal to open listening.
-The browser preserves nonempty replies, including single digits, thanks and
-goodbye. Acoustic noise and echo handling are separate from recognition quality.
+The browser preserves single digits, thanks and goodbye. It ignores isolated
+subtitle credits (ST-501, Radio-Canada or a French “Sous-titres par” credit
+with two capitalized names) before holding audio or interrupting a turn.
+The raw recognition remains available for microphone review. Questions and
+corrections about a named credit remain ordinary speech.
 
 Tool-discovery activity (`tool_search`, `tool_describe`, `agents_list`) stays
 silent for 15 seconds. If discovery is still the current activity, its notice

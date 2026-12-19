@@ -339,6 +339,11 @@ test.each([['text', 'en', false], ['voice', 'fr', false], ['voice', 'fr', true]]
   expect((await conversations.getTurn({ sessionId: world.session.sessionId, traceId: relayId })).replyText).toBe(answer);
   expect(world.state.runs).toHaveLength(1);
   expect(world.state.inference.every(input => input.model === 'synthetic-guardian')).toBe(true);
+  if (explicit) {
+    const messages = world.state.inference.at(-1).messages;
+    expect(messages[0].content).toContain('demande quel sujet reprendre');
+    expect(messages.filter(m => m.role !== 'system')).toEqual([{ role: 'user', content: question }]);
+  }
   expect(done(relay).tools.conversationRelay.relayFor).toMatchObject({ authority: 'hermes', runId: running.runId, turnId: firstId });
   expect(done(relay).continuity).toMatchObject({ status: 'limited', source: 'core.conversation-continuity' });
   expect(done(relay).knowledge).toMatchObject({ enabled: false, used: false });
@@ -1045,4 +1050,31 @@ test('a verified reservation explains a limitation without introducing an ordina
   world.state.backup = false;
   const blocked = await world.send('Et la Lune ?').expect(200);
   expect(done(blocked).reply.text).toBe('Big Brain est réservé pour la création d’une image. Réessaie dans un instant.');
+});
+
+test('a busy native relay cannot promise engineering writes or access to absent dialogue', async () => {
+  world = await fixture('hermes', true);
+  world.env.HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY = 'true';
+  const id = randomUUID();
+  const active = world.send('Vérifie les départs.', id, 'voice').then(value => value);
+  await until(() => world.state.releases.length > 0);
+  try {
+    const detached = await request(world.app).post(`/sessions/${world.session.sessionId}/interrupt`).send({ turnId: id }).expect(200);
+    expect(detached.body.data.detached).toBe(true);
+    await active;
+    for (const [input, reason, expected] of [
+      ['D’accord, tu peux ouvrir des cartes dans le Pipeline pour les tests.', 'relay_write_unavailable', /aucun billet/i],
+      ['Relis notre échange.', 'relay_history_unavailable', /quel sujet/i]
+    ]) {
+      const turn = await world.send(input, randomUUID(), 'voice').expect(200);
+      expect(done(turn).reply.text).toMatch(expected);
+      expect(done(turn).tools).toMatchObject({ status: 'not_run', receipts: [], conversationContinuity: { reason } });
+      expect(events(turn).filter(e => e.type === 'delta').map(e => e.delta).join('')).toBe(done(turn).reply.text);
+    }
+    expect(world.state.inference).toHaveLength(0);
+    expect(world.state.runs).toHaveLength(1);
+  } finally {
+    world.release();
+    await until(async () => (await conversations.getTurn({ sessionId: world.session.sessionId, traceId: id }))?.outcome === 'completed');
+  }
 });

@@ -2586,13 +2586,16 @@ test('subtitle artifacts match only complete normalized credits, including repea
   for (const text of ['Sous-titrage ST-501', 'SOUS TITRAGE S.T. 501 !',
     'Sous-titres ST501', 'Sous titre Radio-Canada...', 'Sous-titrage Société Radio-Canada.',
     'Sous-titrage Société Radio—Canada', 'Sous-titrage ST 501. Sous-titrage ST 501.',
-    'Sous-titrage ST 501 / Sous-titres Radio Canada']) {
+    'Sous-titrage ST 501 / Sous-titres Radio Canada', 'Sous-titres par Élise Martin',
+    ' SOUS TITRES PAR Élise-Marie O’Neil. ', 'Sous‑titres par Léon Dumas.']) {
     assert.equal(isSubtitleArtifact(text), true, text);
   }
   for (const text of ['', 'oui', 'non', 'stop', '7', '501', 'ST-501', 'Radio-Canada',
     'merci', 'Thank you.', 'Bye', 'Mets Radio-Canada', 'Explique le sous-titrage ST-501',
     'Pourquoi il dit sous-titrage Société Radio-Canada ?', 'Sous-titrage ST-501 puis bonjour',
-    'Hey Nestor, sous-titrage ST-501', 'Sous-titrage ST-502']) {
+    'Hey Nestor, sous-titrage ST-501', 'Sous-titrage ST-502', 'Sous-titres par défaut activés',
+    'Sous-titres par Élise Martin ?', 'Sous-titres par Élise Martin puis le générique',
+    'Stop, pourquoi ces sous-titres par Élise Martin ?', 'Élise Martin']) {
     assert.equal(isSubtitleArtifact(text), false, text);
   }
 });
@@ -2624,6 +2627,32 @@ for (const early of [false, true]) for (const wakeWord of [false, true]) {
     h.conversation.stop();
   });
 }
+
+test('a named credit cannot detach a working turn, but a correction about the credit is submitted', async () => {
+  const answer = deferred(), submitted = [], recorded = [];
+  const credit = 'Sous-titres par Élise Martin';
+  const correction = 'Stop, pourquoi ces sous-titres par Élise Martin ?';
+  const heard = ['Explique les saisons.', credit, credit, correction];
+  const h = harness({
+    transcribe: async () => heard.shift(),
+    turn: async (_session, input) => { submitted.push(input); return answer.promise; },
+    interrupt: () => assert.fail('a credit must not detach the original request')
+  });
+  h.audio.canInterrupt = true;
+  h.audio.recordTranscription = (...args) => recorded.push(args);
+  try {
+    await h.conversation.start({ language: 'fr' });
+    const first = h.say(); await tick();
+    h.beginSpeech(); await h.probe(); await h.say();
+    assert.equal(h.conversation.state, 'thinking');
+    assert.ok(!h.calls.includes('holdPlayback'));
+    assert.ok(recorded.some(row => row[1] === 'transcribed' && row[2] === credit));
+    answer.resolve({ text: 'La Terre est inclinée.' }); await first;
+    assert.equal(h.messages.at(-1).text, 'La Terre est inclinée.');
+    h.beginSpeech(); await h.say();
+    assert.deepEqual(submitted, ['Explique les saisons.', correction]);
+  } finally { h.conversation.stop(); }
+});
 
 test('subtitle noise during playback neither holds nor cancels the current reply', async () => {
   const playing = deferred(); let transcriptions = 0;
