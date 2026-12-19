@@ -15,6 +15,10 @@ from review_attempts import unsettled
 
 
 SCHEMA = deepcopy(REVIEW_SCHEMA)
+SCHEMA["additionalProperties"] = False
+for section in SCHEMA["properties"].values():
+    if section.get("items", {}).get("type") == "object":
+        section["items"]["additionalProperties"] = False
 ACTION = SCHEMA["properties"]["actions"]["items"]
 ACTION["properties"]["propose"] = {"type": "boolean"}
 ACTION["required"].append("propose")

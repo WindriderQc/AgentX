@@ -64,12 +64,14 @@ def main(request):
     with (home / "config.yaml").open("x") as f:
         json.dump(config, f)
     from run_agent import AIAgent
+    response_format = {"type": "json_schema", "json_schema": {
+        "name": "secretary_extraction", "strict": True, "schema": request["schema"]}}
     agent = AIAgent(
         provider="custom", model="agentx-primary", base_url=base, api_mode="chat_completions",
         api_key=request["token"], session_id=identity, enabled_toolsets=[], max_iterations=1,
         quiet_mode=True, skip_memory=True, skip_context_files=True, skip_background_review=True,
         reasoning_config={"enabled": False},
-        request_overrides={"extra_body": {"temperature": 0, "response_format": {"type": "json_object"},
+        request_overrides={"extra_body": {"temperature": 0, "response_format": response_format,
                                           "reasoning_effort": "none"}})
     try:
         require(not agent.tools and agent.session_id == identity)

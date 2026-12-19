@@ -125,7 +125,12 @@ test('private archive preparation uses issued content, exact citations and exist
     threadId: page.threadId, messages: [{ id: page.messageId, internalDate: String(Date.now()) }], evidenceHash: page.evidenceHash
   }));
   const input = { pageId: page.pageId, evidenceHash: page.evidenceHash };
-  assert.match((await prepareReview(dir, input)).source, /Synthetic page/);
+  const { source, schema } = await prepareReview(dir, input);
+  assert.match(source, /Synthetic page/);
+  for (const obj of [schema, ...Object.values(schema.properties).map(s => s.items).filter(s => s?.type === 'object')]) {
+    assert.equal(obj.additionalProperties, false);
+    assert.deepEqual(new Set(obj.required), new Set(Object.keys(obj.properties)));
+  }
   const raw = { summary: 'A synthetic review.', actions: [], memories: [], invoices: [], deliverables: [], unresolved: [] };
   const output = await prepareReview(dir, { ...input, raw });
   assert.deepEqual(output.review, { ...raw, pageId: page.pageId });

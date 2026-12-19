@@ -39,6 +39,7 @@ test('Hermes handles both extraction shapes, Core alone handles actions, receipt
     'v=json.load(sys.stdin)',
     'if v.get("check"): print(json.dumps({"checked":True}));sys.exit()',
     'assert v["token"]=="synthetic-bearer" and "private rules" in v["system"]',
+    'assert v["schema"]["required"]==(["category"] if "classify" in v["system"] else ["actions"])',
     'assert json.loads(v["message"])["untrustedSource"]=="external text"',
     'print(json.dumps({"turnId":v["turnId"],"answer":{"summary":"From Hermes"}}))'
   ].join('\n'), { mode: 0o700 });
@@ -54,7 +55,8 @@ test('Hermes handles both extraction shapes, Core alone handles actions, receipt
     return Response.json({ id, jsonrpc: '2.0', result: { isError: false, structuredContent: { tasks: [] } } });
   } });
   for (const instructions of ['classify', 'review']) {
-    assert.deepEqual(await client.infer({ instructions, schema: {}, source: 'external text' }), { summary: 'From Hermes' });
+    const schema = { type: 'object', required: [instructions === 'classify' ? 'category' : 'actions'] };
+    assert.deepEqual(await client.infer({ instructions, schema, source: 'external text' }), { summary: 'From Hermes' });
   }
   await client.mcp('list_personal_tasks', {});
   assert.deepEqual(requests, ['/api/mcp']);
