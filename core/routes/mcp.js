@@ -27,8 +27,10 @@ router.post(['/', '/memory', '/network'], async (req, res) => {
 
   try {
     const memory = req.path.replace(/\/$/, '').toLowerCase() === '/memory';
-    const profile = res.locals.networkReader ? 'network' : memory ? 'memory' : 'default';
-    const response = await handleMcpMessage(req.body || {}, {}, { profile });
+    const profile = res.locals.networkReader ? 'network' : memory ? 'memory' : null;
+    const response = profile
+      ? await handleMcpMessage(req.body || {}, {}, { profile })
+      : await handleMcpMessage(req.body || {});
     if (!response) return res.status(202).end();
     return res.type('application/json').json(response);
   } catch (err) {
