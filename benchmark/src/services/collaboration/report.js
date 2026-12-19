@@ -1,13 +1,40 @@
 'use strict';
 
 const { mean, summarizePairedDeltas } = require('../benchmark/pairedStatistics');
-const { matrix, STRATEGIES } = require('./plan');
+const { isDeepStrictEqual } = require('node:util');
+const { matrix, STRATEGIES, PROTOCOL } = require('./plan');
+const { isPatchStatus } = require('./patchValidation');
 
 const count = (values, matches) => values.filter(matches).length;
 const sum = (rows, field) => rows.every(row => Number.isSafeInteger(row[field]))
   ? rows.reduce((n, row) => n + row[field], 0) : null;
 const rate = (values, matches) => values.length ? count(values, matches) / values.length : null;
 const fixed = value => Math.round(value * 10) / 10;
+
+function patchSummary(calls) {
+  const counts = {};
+  for (const call of calls) {
+    const phase = ['solo', 'synthesis'].includes(call.phase) ? 'final' : call.phase;
+    const totals = counts[phase] ??= {};
+    totals[call.patch] = (totals[call.patch] || 0) + 1;
+  }
+  return counts;
+}
+
+function executionSummary(plan, rows) {
+  const all = rows.flatMap(row => row.calls);
+  const actual = all.filter(call => !call.reused);
+  if (actual.length !== plan.calls || sum(actual, 'cap') !== plan.maxGeneratedTokens) {
+    throw new Error('Dispatch totals differ from the plan');
+  }
+  return {
+    calls: actual.length, reusedDrafts: all.length - actual.length,
+    inputTokens: sum(actual, 'tokensIn'), outputTokens: sum(actual, 'tokensOut'),
+    truncated: count(actual, call => call.truncated),
+    durationMs: rows.reduce((ms, row) => ms + row.durationMs - (row.calls[0].reused ? row.draftMs : 0), 0),
+    verificationMs: sum(rows, 'verificationMs')
+  };
+}
 
 function armSummary(rows) {
   const calls = rows.flatMap(row => row.calls);
@@ -23,6 +50,7 @@ function armSummary(rows) {
     inputTokens: sum(calls, 'tokensIn'), outputTokens: sum(calls, 'tokensOut'),
     meanDurationMs: fixed(mean(rows.map(row => row.durationMs))),
     verificationMs: sum(rows, 'verificationMs'),
+    ...(calls[0].patch && { patches: patchSummary(calls) }),
     team: seats.length ? {
       samples: seats.length,
       initialAccuracy: rate(seats, before), revisedAccuracy: rate(seats, after),
@@ -44,10 +72,16 @@ function contrast(plan, groups, strategy, baseline) {
   const deltas = groups.map(group => Number(group[strategy].verdict.pass) - Number(group[baseline].verdict.pass));
   const byTask = plan.tasks.map(({ id }) => mean(deltas.filter((_, i) => groups[i][strategy].taskId === id)) * 100);
   const stats = summarizePairedDeltas(byTask, { seed: plan.seed });
+  const sameChair = groups.filter(group =>
+    group[strategy].calls.at(-1).promptHash === group[baseline].calls.at(-1).promptHash);
   return {
     strategy, baseline, wins: count(deltas, d => d > 0), losses: count(deltas, d => d < 0),
     ties: count(deltas, d => d === 0), taskCount: stats.n, deltaPoints: stats.meanDelta,
     interval95Points: stats.bootstrapInterval, lowPairCount: stats.lowPairCount,
+    ...(plan.sharedDrafts && baseline !== 'solo' && {
+      matchingChairInputs: sameChair.length,
+      discordantChairVerdicts: count(sameChair, group => group[strategy].verdict.pass !== group[baseline].verdict.pass)
+    }),
     matchingDrafts: baseline === 'solo' ? null : count(groups, group =>
       group[strategy].calls.slice(0, plan.seats).every((call, i) =>
         call.answerHash === group[baseline].calls[i].answerHash))
@@ -63,12 +97,21 @@ function validateArm(plan, row, pair) {
   row.calls.forEach((call, i) => {
     const phase = !k ? 'solo' : i < k ? 'draft' : i < 2 * k ? 'revision' : 'synthesis';
     const seat = i < 2 * k ? i % k + 1 : null;
+    const expectedReuse = plan.sharedDrafts && phase === 'draft' && row.strategy !== pair.order.find(s => s !== 'solo');
     if (call.phase !== phase || call.seat !== seat || call.seed !== pair.seed + i
-      || call.cap !== (k ? plan.tokens : plan.armBudget)) throw new Error('Mismatched collaboration protocol');
+      || Boolean(call.reused) !== Boolean(expectedReuse)
+      || (plan.patchValidation ? !isPatchStatus(call.patch) : call.patch !== undefined)
+      || call.cap !== (plan.caps?.[phase] ?? (k ? plan.tokens : plan.armBudget))
+      || (call.tokensOut !== null && (!Number.isSafeInteger(call.tokensOut) || call.tokensOut < 0 || call.tokensOut > call.cap))) {
+      throw new Error('Mismatched collaboration protocol');
+    }
   });
 }
 
 function summarize(plan, rows, dryRun) {
+  if (plan.protocol !== 'agentx.collaboration/v1' && (plan.protocol !== PROTOCOL || !plan.sharedDrafts || !plan.caps)) {
+    throw new Error('Unknown collaboration protocol');
+  }
   const pairs = matrix(plan);
   const groups = pairs.map(pair => {
     const group = {};
@@ -82,6 +125,16 @@ function summarize(plan, rows, dryRun) {
       if (!draft.promptHash || [group.council, group.board].some(arm => arm.calls[index].promptHash !== draft.promptHash)) {
         throw new Error('Draft prompts differ between matched arms');
       }
+      if (plan.sharedDrafts) {
+        for (const arm of [group.council, group.board]) {
+          const original = group.independent;
+          if (!draft.answerHash || !isDeepStrictEqual({ ...draft, reused: false }, { ...arm.calls[index], reused: false })
+            || !isDeepStrictEqual(original.members[index].initial, arm.members[index].initial)
+            || original.members[index].posted !== arm.members[index].posted || original.draftMs !== arm.draftMs) {
+            throw new Error('Shared draft receipts differ between matched arms');
+          }
+        }
+      }
     }
     return group;
   });
@@ -90,13 +143,22 @@ function summarize(plan, rows, dryRun) {
   return {
     kind: dryRun ? 'reference_check' : 'measured',
     planFingerprint: plan.fingerprint, strategies,
+    ...(plan.sharedDrafts && {
+      execution: executionSummary(plan, rows),
+      bySeed: plan.seeds.map((seed, index) => ({
+        seed, repeat: index + 1, passed: Object.fromEntries(STRATEGIES.map(strategy =>
+          [strategy, count(groups, group => group[strategy].repeat === index + 1 && group[strategy].verdict.pass)]))
+      }))
+    }),
     comparisons: dryRun ? [] : [
       ...['council', 'board'].map(strategy => contrast(plan, groups, strategy, 'independent')),
       contrast(plan, groups, 'board', 'council'),
       ...['independent', 'council', 'board'].map(strategy => contrast(plan, groups, strategy, 'solo'))
     ],
-    trials: groups.map(group => ({
+    trials: groups.map((group, index) => ({
       taskId: group.solo.taskId, repeat: group.solo.repeat,
+      ...(plan.sharedDrafts && { seed: pairs[index].seed }),
+      ...(plan.patchValidation && { patches: Object.fromEntries(STRATEGIES.map(s => [s, group[s].calls.at(-1).patch])) }),
       outcomes: Object.fromEntries(STRATEGIES.map(strategy => [strategy, group[strategy].verdict.outcome]))
     }))
   };

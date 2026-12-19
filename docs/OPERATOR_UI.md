@@ -374,15 +374,18 @@ Opening history performs no new inference.
 ## Benchmark collaboration
 
 Open **Measure collaboration** at `/benchmark/#benchmark-collaboration`.
-Choose the task set, team size, per-call token cap, repetition count and first
-seed. The planner shows the maximum generated tokens, number of calls and a
-command to check the reference answers offline. It does not start inference.
+Choose the task set, team size, base token budget, repetitions and first
+seed. The planner shows the split across drafts, revisions and synthesis,
+starting seeds, distinct calls, maximum output and an offline reference
+check. Planning never starts inference.
 
 **Recent comparisons** shows one recorded experiment at a time. Read the
 paired differences against **Independent** to estimate what sharing changed.
-Check the number of matching drafts, revisions that lost a correct answer,
-and correct revisions dropped by the chair. Expand individual trials to see
-which problems changed. An incomplete experiment has no accuracy report.
+The three teams share blind drafts in v2. The campaign total counts those
+calls once. Each strategy shows its full cost if run alone. Compare scores
+by seed and check how many patches applied before tests. Expand individual
+trials to inspect verifier outcomes and differing verdicts on identical
+chair inputs. An incomplete experiment has no accuracy report.
 These results stay separate from model ranks and qualifications. See the
 [collaboration protocol](../benchmark/docs/collaboration.md) for budgets,
 scoring and operator steps.

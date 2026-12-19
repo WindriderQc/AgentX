@@ -15,6 +15,29 @@ function node(tag, text) {
     return element;
 }
 
+function phaseBudget(plan) {
+    if (!plan.caps) return 'Separate drafts for each team · ' + number(plan.tokens) + ' tokens per team call';
+    const { draft, revision, synthesis } = plan.caps;
+    return 'Shared drafts · ' + number(draft) + ' tokens per draft · ' + number(revision)
+        + ' per revision · ' + number(synthesis) + ' for synthesis';
+}
+
+function patchTable(entries) {
+    function applies(totals) {
+        if (!totals) return '—';
+        const n = Object.values(totals).reduce((a, b) => a + b, 0);
+        return number(totals.applies || 0) + ' / ' + number(n);
+    }
+    return table('Patch checks before tests', ['Strategy', 'Drafts apply', 'Revisions apply', 'Finals apply',
+        'Wrong counts', 'Context mismatch', 'Malformed', 'Scope', 'Missing or cut'],
+    entries.map(([key, { patches }]) => {
+        const final = patches.final;
+        return [names[key], applies(patches.draft), applies(patches.revision), applies(final),
+            final.hunk_counts || 0, final.context || 0, final.malformed || 0, final.scope || 0,
+            (final.missing || 0) + (final.truncated || 0)];
+    }));
+}
+
 function table(title, headings, rows) {
     const wrap = node('div');
     wrap.className = 'collaboration-scroll';
@@ -52,6 +75,11 @@ function renderReport(run) {
     const target = field('report');
     const entries = Object.entries(report.strategies);
     const contrasts = report.comparisons;
+    target.append(node('p', phaseBudget(plan)));
+    if (report.execution) {
+        const { calls, reusedDrafts, inputTokens, outputTokens } = report.execution;
+        target.append(node('p', `${number(calls)} actual calls · ${number(reusedDrafts)} draft calls saved · ${number(inputTokens)} input tokens · ${number(outputTokens)} output tokens. Each strategy below includes its full standalone draft cost.`));
+    }
     const hint = node('p', 'Scroll tables sideways to inspect every column.');
     hint.className = 'collaboration-scroll-hint';
     target.append(hint,
@@ -69,6 +97,14 @@ function renderReport(run) {
             ])),
         node('p', 'Wins and losses count paired trials. Intervals resample tasks after averaging repetitions. Same drafts counts trials with identical first answers from every member.')
     );
+    if (report.bySeed?.length > 1) {
+        target.append(table('Tasks passed by starting seed', ['Seed', ...Object.values(names)],
+            report.bySeed.map(row => [String(row.seed), ...Object.keys(names).map(s =>
+                number(row.passed[s]) + ' / ' + number(plan.tasks.length))])));
+    }
+    if (plan.patchValidation) {
+        target.append(patchTable(entries), node('p', 'The last five columns explain final patch problems. Only editable files are checked before review and synthesis. Final success also requires the isolated tests.'));
+    }
     if (contrasts.some(c => c.lowPairCount)) {
         target.append(node('p', 'Few distinct tasks. Treat these differences as exploratory.'));
     }
@@ -86,9 +122,19 @@ function renderReport(run) {
         ? `The board received ${board.notesWritten} checks from ${board.samples} drafts. A peer check was available for ${board.sawPeer} revisions.`
         : 'No board revision received a peer check. This run cannot show the effect of sharing notes.'));
     const details = node('details');
-    details.append(node('summary', 'Inspect individual trials'),
-        table('Verifier outcomes', ['Task · repeat', ...Object.values(names)], report.trials.map(trial => [
-            `${trial.taskId} · ${trial.repeat}`, ...Object.keys(names).map(key => trial.outcomes[key].replaceAll('_', ' '))
+    details.append(node('summary', 'Inspect individual trials'));
+    if (report.execution) {
+        details.append(table('Synthesis with identical inputs', ['Comparison', 'Same inputs', 'Different verdicts'],
+            contrasts.filter(c => c.baseline !== 'solo').map(c => [`${names[c.strategy]} vs ${names[c.baseline]}`,
+                number(c.matchingChairInputs), number(c.discordantChairVerdicts)])));
+    }
+    details.append(
+        table('Verifier outcomes', [plan.seeds ? 'Task · trial seed' : 'Task · repeat', ...Object.values(names)], report.trials.map(trial => [
+            `${trial.taskId} · ${trial.seed ?? trial.repeat}`, ...Object.keys(names).map(key => {
+                const outcome = trial.outcomes[key].replaceAll('_', ' ');
+                return trial.patches && trial.patches[key] !== 'applies'
+                    ? outcome + ' (' + trial.patches[key].replaceAll('_', ' ') + ')' : outcome;
+            })
         ])),
         node('p', `Plan ${plan.fingerprint} · Artifact ${run.contract.digest} · Context ${number(run.contract.context)} tokens`));
     target.append(details);
@@ -109,7 +155,9 @@ async function updatePlan() {
         const params = new URLSearchParams(new FormData(controls));
         const { data: plan } = await apiFetch(api + '/plan?' + params);
         if (version !== planVersion) return;
-        estimate.textContent = `${trials(plan)} · ${number(plan.calls)} calls · ${number(plan.armBudget)} output tokens per strategy and task · ${number(plan.maxGeneratedTokens)} maximum output tokens overall`;
+        estimate.textContent = `${trials(plan)} · ${number(plan.calls)} calls · ${number(plan.armBudget)} output tokens per strategy and task · ${number(plan.maxGeneratedTokens)} maximum output tokens overall. ${phaseBudget(plan)}.`
+            + (plan.seeds ? ' Starting seeds ' + plan.seeds.join(', ') + '.' : '')
+            + (plan.patchValidation ? ' Git checks patch applicability before revision and synthesis. Test results stay private.' : '');
         field('command').textContent = `npm run evaluate:collaboration --prefix benchmark -- --dry-run --suite ${plan.suite} --seats ${plan.seats} --tokens ${plan.tokens} --repeats ${plan.repeats} --seed ${plan.seed}`;
         field('check').hidden = false;
     } catch {

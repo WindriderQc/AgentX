@@ -7,6 +7,7 @@ const {
 } = require('../../../../shared/councilProtocol');
 const { visibleContent } = require('../../helpers/ollamaResponseHandler');
 const { matrix } = require('./plan');
+const { patchFeedback } = require('./patchValidation');
 const { summarize } = require('./report');
 
 const MAX_NOTE = 360;
@@ -32,7 +33,11 @@ function reviewMessages(question, drafts, id, strategy) {
     if (strategy === 'board' && draft.note) return [{ ...draft, response: draft.note }];
     return [];
   });
-  return [participant, ...buildRebuttalMessages(question, visible, id, 2)];
+  const messages = [participant, ...buildRebuttalMessages(question, visible, id, 2)];
+  // Each seat gets the same diagnostic on its own proposal. A peer's
+  // applicability signal must never leak through a note or a blind review.
+  messages.at(-1).content += patchFeedback(drafts.filter(draft => draft.agentId === id));
+  return messages;
 }
 
 function checkedTokens(value, limit, label) {
@@ -48,14 +53,15 @@ function answerGrade(task, reply) {
   return task.grade(reply.answer);
 }
 
-async function runArm({ plan, task, pair, strategy, callModel, dryRun, onDispatch, now }) {
+async function runArm({ plan, task, pair, strategy, shared, callModel, dryRun, onDispatch, now }) {
   const start = now();
   const calls = [];
   const drafts = [];
   const revisions = [];
+  const reuse = strategy !== 'solo' && Boolean(shared.drafts);
   const key = { taskId: task.id, repeat: pair.repeat, strategy };
   async function ask(phase, seat, messages) {
-    const cap = phase === 'solo' ? plan.armBudget : plan.tokens;
+    const cap = plan.caps[phase];
     const seed = pair.seed + calls.length;
     const call = { ...key, phase, seat, cap, seed, promptHash: fingerprint(messages) };
     await onDispatch(call, [...calls]);
@@ -70,12 +76,13 @@ async function runArm({ plan, task, pair, strategy, callModel, dryRun, onDispatc
     const tokensOut = dryRun ? null : checkedTokens(reply.metrics?.evalCount, cap, 'output');
     const tokensIn = dryRun || reply.metrics?.promptEvalCount == null ? null
       : checkedTokens(reply.metrics.promptEvalCount, Number.MAX_SAFE_INTEGER, 'input');
-    calls.push({ phase, seat, seed, cap, promptHash: call.promptHash, answerHash: fingerprint(text),
-      tokensIn, tokensOut, truncated });
     const visible = truncated ? '' : text;
     const parsed = phase === 'draft' ? parseDraft(visible) : { answer: visible, note: '' };
+    const patch = task.validatePatch?.({ answer: parsed.answer, truncated });
+    calls.push({ phase, seat, seed, cap, promptHash: call.promptHash, answerHash: fingerprint(text),
+      tokensIn, tokensOut, truncated, ...(patch && { patch: patch.status }) });
     return { agentId: `seat-${seat}`, role: `Participant ${seat}`, round: phase === 'draft' ? 1 : 2,
-      response: visible, answer: parsed.answer, note: parsed.note, truncated };
+      response: visible, answer: parsed.answer, note: parsed.note, truncated, patch };
   }
 
   const question = task.question;
@@ -83,15 +90,25 @@ async function runArm({ plan, task, pair, strategy, callModel, dryRun, onDispatc
   if (strategy === 'solo') {
     final = await ask('solo', null, [participant, { role: 'user', content: question }]);
   } else {
-    for (let seat = 1; seat <= plan.seats; seat++) {
-      drafts.push(await ask('draft', seat, [participant, { role: 'user', content: question + '\n\n' + draftInstruction }]));
+    if (reuse) {
+      drafts.push(...shared.drafts);
+      calls.push(...shared.receipts.map(call => ({ ...call, reused: true })));
+    } else {
+      for (let seat = 1; seat <= plan.seats; seat++) {
+        drafts.push(await ask('draft', seat, [participant, { role: 'user', content: question + '\n\n' + draftInstruction }]));
+      }
+      shared.drafts = drafts.slice();
+      shared.receipts = calls.map(call => ({ ...call }));
+      shared.durationMs = Math.round(now() - start);
+      shared.grades = [];
     }
     for (const [i, draft] of drafts.entries()) {
       revisions.push(await ask('revision', i + 1, reviewMessages(question, drafts, draft.agentId, strategy)));
     }
-    const evidence = panelEvidence([...drafts, ...revisions]);
+    const turns = [...drafts, ...revisions];
+    const evidence = panelEvidence(turns);
     final = await ask('synthesis', null, [chair, {
-      role: 'user', content: buildSynthesisRequest(question, JSON.stringify(evidence))
+      role: 'user', content: buildSynthesisRequest(question + patchFeedback(turns), JSON.stringify(evidence))
     }]);
   }
   const end = now();
@@ -101,7 +118,8 @@ async function runArm({ plan, task, pair, strategy, callModel, dryRun, onDispatc
   const members = [];
   for (const [i, draft] of drafts.entries()) {
     await yieldToHeartbeat();
-    const initial = answerGrade(task, draft);
+    shared.grades[i] ??= answerGrade(task, draft);
+    const initial = { ...shared.grades[i] };
     const revised = answerGrade(task, revisions[i]);
     const peers = drafts.filter(peer => peer !== draft && (strategy === 'board'
       ? peer.note : strategy === 'council' && peer.response.trim()));
@@ -113,7 +131,11 @@ async function runArm({ plan, task, pair, strategy, callModel, dryRun, onDispatc
     });
   }
   const verdict = answerGrade(task, final);
-  return { ...key, calls, members, verdict, durationMs: Math.round(end - start), verificationMs: Math.round(now() - end) };
+  // Standalone costs include the same draft work in every team. Campaign
+  // totals count the actual time and calls only once.
+  const draftMs = drafts.length ? shared.durationMs : 0;
+  return { ...key, calls, members, verdict, draftMs, durationMs: Math.round(end - start) + (reuse ? draftMs : 0),
+    verificationMs: Math.round(now() - end) };
 }
 
 async function runEvaluation({ plan, tasks, callModel, dryRun = false, onDispatch = async () => {},
@@ -125,9 +147,11 @@ async function runEvaluation({ plan, tasks, callModel, dryRun = false, onDispatc
     if (!task || task.fingerprint !== plan.tasks.find(t => t.id === pair.taskId).fingerprint) {
       throw new Error('Collaboration fixture changed');
     }
+    const shared = {};
     for (const strategy of pair.order) {
-      const row = await runArm({ plan, task, pair, strategy, callModel, dryRun, onDispatch, now });
-      if (dryRun && (!row.verdict.pass || row.members.some(m => !m.initial.pass || !m.revised.pass))) {
+      const row = await runArm({ plan, task, pair, strategy, shared, callModel, dryRun, onDispatch, now });
+      if (dryRun && (!row.verdict.pass || row.members.some(m => !m.initial.pass || !m.revised.pass)
+          || row.calls.some(c => c.patch && c.patch !== 'applies'))) {
         throw new Error(`Reference failed in ${strategy} for ${task.id}`);
       }
       await onArm(row);

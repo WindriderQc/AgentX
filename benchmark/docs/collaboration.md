@@ -27,23 +27,34 @@ needs a database, an inference host or an admission. Neither creates results.
 | --- | --- | --- |
 | `--suite` | `math`, `repo` | `math` |
 | `--seats` | 2–4 | 2 |
-| `--tokens` | 256–4096 per team call | 1024 |
+| `--tokens` | 256–4096 base tokens | 1024 |
 | `--repeats` | 1–5 per task | 1 |
 | `--seed` | 1–2147000000 | 101 |
 
 ## What changes between strategies
 
-For `k` seats and `t` tokens per team call, every strategy can generate at
-most `(2k + 1) × t` tokens per trial. The default gives 5,120 output tokens
-to each strategy. One paired trial uses 16 calls, up to 20,480 output
-tokens. Input length, actual generation and elapsed time can differ.
+For `k` seats and a base of `t` tokens, every strategy can generate at most
+`(2k + 1) × t` tokens per trial. Each member splits `2t` between a draft
+and a revision. The chair gets `t`. Solo gets the entire allowance in one
+call. No phase borrows unspent tokens from a previous call.
+
+| Suite | Draft per member | Revision per member | Default draft / revision / chair | Default solo |
+| --- | --- | --- | --- | --- |
+| Math | `ceil(t / 4)` | `2t − draft` | 256 / 1,792 / 1,024 | 5,120 |
+| Repository repairs | `t + floor(t / 16)` | `2t − draft` | 1,088 / 960 / 1,024 | 5,120 |
+
+Math gives more room to review a short answer. Repair drafts need space
+for both a check and a complete diff. At the default two seats the four
+strategies together use 12 distinct calls per trial. The maximum actual
+output is 19,456 tokens for math and 16,128 for repairs if the base is 1,024.
+Input length, actual generation and elapsed time can differ.
 
 | Strategy | Draft | Information during revision | Final selection |
 | --- | --- | --- | --- |
 | Solo | One call at the entire allowance | None | Its answer |
-| Independent | k blind drafts | Own draft | Common chair |
-| Council | k blind drafts | Own draft and all complete peer drafts | Common chair |
-| Note board | k blind drafts | Own draft and the checks peers posted | Common chair |
+| Independent | Same k blind drafts | Own draft | Common chair |
+| Council | Same k blind drafts | Own draft and all complete peer drafts | Common chair |
+| Note board | Same k blind drafts | Own draft and the checks peers posted | Common chair |
 
 Every team member has the same neutral role. Each draft requests a
 single-line `CHECK:` with a verifiable claim or test, then the proposed answer.
@@ -61,11 +72,35 @@ and synthesis. Compare Council and the board against that team to estimate
 the effect of showing peers' work at revision. Compare them against solo to
 assess the whole strategy within a fixed output allowance.
 
-Order rotates across tasks and repetitions. A team seat at a given stage
-uses the same seed across strategies. The draft prompts also match. Actual
-draft text may still differ. The report counts trials with identical sets of
-ordered draft hashes. Calls are sequential, so timings include orchestration,
-receipt writes before dispatch and inference. Verification time is separate.
+In protocol v2 the first team to run generates the blind drafts once.
+All teams receive exactly the same ordered answers, notes and truncations.
+Their hashes, receipts and private draft grades must match. Reuse ends
+at the task and repetition boundary. Reviews and chairs still run separately.
+Even identical synthesis inputs and seeds may yield different verdicts.
+The report counts those disagreements. Historical v1 reports retain their
+original budgets and independently generated drafts.
+
+Order rotates across tasks and repetitions. Each repetition adds 1,000
+to the starting seed. Each task adds its zero-based index times `2k + 1`.
+The solo call and first seat use that trial seed. Subsequent drafts,
+revisions and synthesis increment it by one in order, identically for all
+teams. With the same task order the first repetition matches the v1 seeds
+for a single run. For five repetitions starting at 101, the starting seeds
+are 101, 1101, 2101, 3101 and 4101. The full two-seat plan requires 360
+math calls and 780 repair calls.
+
+## Patch feedback before selection
+
+The repair runner checks the extracted diff with `git apply --check` on
+fresh copies of only the editable prompt files. Each member receives a
+diagnostic on its own draft. The board carries only the peer's posted note.
+The chair sees diagnostics for all submitted proposals. Feedback is limited
+to applicability, missing or truncated patches, invalid scope, malformed
+diffs, context mismatches and incorrect hunk counts. A second check with
+`--recount` can identify a count error and provide the old and new line
+counts. It never rewrites or accepts a candidate for grading. Git error text,
+private files and test outcomes stay out of the prompts. Checks on solo and
+final answers are recorded for analysis only.
 
 ## Scoring and interpretation
 
@@ -99,8 +134,11 @@ receipt writes before dispatch and inference. Verification time is separate.
   each task before resampling tasks. With fewer than three tasks there is no
   interval. Fewer than ten tasks triggers a small-sample warning. Treat these
   sets as diagnostics. Neither one establishes a general advantage.
-- The report shows actual input and output tokens, truncations, mean elapsed
-  time and individual trial outcomes. Missing input counts stay unknown.
+- Per-strategy totals include the full standalone cost of the shared drafts.
+  Campaign totals count each dispatch once and show draft calls saved.
+  Elapsed time covers sequential orchestration, dispatch receipts, inference
+  and patch checks. Grading time is separate. The report includes results
+  by starting seed and individual trial outcomes. Missing input counts stay unknown.
   An invalid output count or a known context overrun invalidates the run.
 
 ## Approved live run
@@ -124,8 +162,8 @@ npm run --silent evaluate:collaboration --prefix benchmark -- \
 ```
 
 The runner verifies the references before taking a managed workload and an
-exact host claim under `collaboration-<request-id>`. Core must attest both
-output caps on the same qualified artifact, runtime and verified context.
+exact host claim under `collaboration-<request-id>`. Core must attest every
+distinct output cap on the same qualified artifact, runtime and verified context.
 The runner uses final-only mode, checks the artifact before each call and
 keeps native heartbeats active. It never edits the host pin. The report
 becomes available only after all trials and both native releases succeed.

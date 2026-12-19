@@ -3,7 +3,8 @@
 const { fingerprint } = require('../../../../shared/workerContract');
 const { numericEval } = require('../deterministicScorer');
 const { loadRepoTasks } = require('../qualification/repoTaskFixtures');
-const { buildRepairPrompt, evaluateResponseContract } = require('../qualification/repoQualificationRunner');
+const { buildRepairPrompt, evaluateResponseContract, readTaskContext } = require('../qualification/repoQualificationRunner');
+const { makePatchValidator } = require('./patchValidation');
 const { gradeRun } = require('../qualification/executableRepoGrader');
 const hardPrompts = require('../../../data/benchmark-prompts-hard.json');
 
@@ -30,9 +31,11 @@ function mathTasks() {
 function repairTasks() {
   return loadRepoTasks().map(task => {
     if (!task.fixture.hiddenTest) throw new Error(`Missing hidden test for ${task.id}`);
-    const question = buildRepairPrompt(task);
+    const context = readTaskContext(task);
+    const question = buildRepairPrompt(task, { context });
     return {
       id: task.id, question, reference: task.solutionDiff,
+      validatePatch: makePatchValidator(context.editable, task.fixture.strip),
       fingerprint: fingerprint([task.fixtureFingerprint, question]),
       grade(answer) {
         const contract = evaluateResponseContract({ content: answer });
@@ -66,6 +69,9 @@ function loadTasks(suite, ids) {
 
 function verifyReferences(tasks) {
   for (const task of tasks) {
+    if (task.validatePatch && task.validatePatch({ answer: task.reference }).status !== 'applies') {
+      throw new Error('Reference failed patch validation for ' + task.id);
+    }
     const reference = task.grade(task.reference);
     if (!reference.pass) throw new Error(`Reference failed for ${task.id}: ${reference.outcome}`);
   }
