@@ -279,7 +279,7 @@ describe('POST /api/v1/network/scan-results (agent ingest)', () => {
         .toEqual(['hostname', 'identityConflict', 'ip', 'lastScanAt', 'lastSeen', 'mac', 'scanSource', 'sightings', 'status', 'vendor']);
       for (const field of ownerFields) expect(updateOne.update.$set).not.toHaveProperty([field]);
       // Only a device seen for the first time gets empty defaults.
-      expect(updateOne.update.$setOnInsert).toEqual({ _id: expect.any(ObjectId), firstSeen: expect.any(Date), alias: '', notes: '' });
+      expect(updateOne.update.$setOnInsert).toEqual({ _id: expect.any(ObjectId), firstSeen: expect.any(Date), firstScanSource: 'x', firstIp: updateOne.update.$set.ip, alias: '', notes: '' });
     }
   });
 

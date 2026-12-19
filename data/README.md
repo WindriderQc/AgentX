@@ -538,6 +538,15 @@ Data commits pending transitions on the device before writing history. A
 later nonempty ingest retries interrupted history writes by immutable ID.
 History starts when observations arrive. No earlier events are invented.
 
+GET /api/v1/network/changes merges first inventory records and retained
+transitions in descending time order. Supply since (inclusive Unix milliseconds),
+limit (1–20, default 10) and the returned next token as before, keeping since
+fixed. Two bounded indexed reads use time, ID and record kind to break ties.
+A first record can coincide with an IP reassignment or identity conflict.
+For legacy records the original source and address can be unknown. Do not use
+the latest sighting to fill them in. GET /api/v1/network/agents supplies
+collector states and coverage independently of the device list.
+
 Before rollout, take and verify a private database backup. Deploy Data first,
 then the native collectors and Core. Existing rows are adapted on observation.
 No rewrite, deletion or index replacement is needed for this change. Keep

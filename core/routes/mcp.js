@@ -2,7 +2,21 @@ const express = require('express');
 const router = express.Router();
 const { handleMcpMessage } = require('../src/services/mcpSkillBus');
 
-router.post(['/', '/memory'], async (req, res) => {
+// A separate service credential is mandatory even on the trusted LAN.
+// Never select the catalogue from caller metadata or request arguments.
+router.all('/network', (req, res, next) => {
+  const key = process.env.AGENTX_NETWORK_READ_TOKEN;
+  const received = Buffer.from(req.get('authorization') || '');
+  res.set('Cache-Control', 'private, no-store');
+  if (!key || !/^[!-~]{32,256}$/.test(key) || received.length !== key.length + 7 ||
+      !require('node:crypto').timingSafeEqual(received, Buffer.from('Bearer ' + key))) {
+    return res.sendStatus(403);
+  }
+  res.locals.networkReader = true;
+  next();
+});
+
+router.post(['/', '/memory', '/network'], async (req, res) => {
   if (Array.isArray(req.body)) {
     return res.status(400).json({
       jsonrpc: '2.0',
@@ -12,9 +26,9 @@ router.post(['/', '/memory'], async (req, res) => {
   }
 
   try {
-    const response = req.path.replace(/\/$/, '').toLowerCase() === '/memory'
-      ? await handleMcpMessage(req.body || {}, {}, { profile: 'memory' })
-      : await handleMcpMessage(req.body || {});
+    const memory = req.path.replace(/\/$/, '').toLowerCase() === '/memory';
+    const profile = res.locals.networkReader ? 'network' : memory ? 'memory' : 'default';
+    const response = await handleMcpMessage(req.body || {}, {}, { profile });
     if (!response) return res.status(202).end();
     return res.type('application/json').json(response);
   } catch (err) {
@@ -29,7 +43,7 @@ router.post(['/', '/memory'], async (req, res) => {
   }
 });
 
-router.get(['/', '/memory'], (_req, res) => {
+router.get(['/', '/memory', '/network'], (_req, res) => {
   res.status(405).set('Allow', 'POST').json({
     jsonrpc: '2.0',
     id: null,
