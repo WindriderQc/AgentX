@@ -4,6 +4,10 @@ const { requireProtectedBackend, nativeInputOnly, nativeUserText, directHermesBo
 const { VOICE_PLAN_INSTRUCTION } = require('../voice/presentation');
 const { createHermesRunTransport, readEvents, fault } = require('./hermesRunTransport');
 const { isDeepStrictEqual } = require('node:util');
+const { createHash } = require('node:crypto');
+
+// Frozen direct voice instruction from fdb4a7342, for pending admissions only.
+const PREVIOUS_VOICE_STYLE_SHA256 = '5525a2164f9579ed62adc81e74709c7a45c66615bd7f42cab97a22a866cde954';
 
 function configuration(env) {
   if (!env.HOUSEHOLD_HERMES_URL || !env.HOUSEHOLD_HERMES_TOKEN) return null;
@@ -27,11 +31,15 @@ function createHermesTransport({ env = process.env, ...dependencies } = {}) {
     checkReplay(_request, state) {
       requireProtectedBackend('hermes', env);
       if (nativeInputOnly('hermes', env)) {
-        // Pre-upgrade voice admissions carried empty instructions. Retry their
-        // original bytes under the original key, never an upgraded payload.
-        const channel = state.body?.instructions === '' ? 'text' : state.channel;
-        if (state.inputPolicy !== 'explicit-user-text' || typeof state.requestText !== 'string'
-            || !isDeepStrictEqual(state.body, directHermesBody(state.requestText, channel))) throw sourceTransferError();
+        if (state.inputPolicy !== 'explicit-user-text' || typeof state.requestText !== 'string') throw sourceTransferError();
+        const expected = directHermesBody(state.requestText, state.channel);
+        const instructions = state.body?.instructions;
+        // Match older voice admissions without rewriting the body under its original key.
+        if (state.channel === 'voice' && typeof instructions === 'string' && instructions !== expected.instructions
+            && (instructions === '' || createHash('sha256').update(instructions).digest('hex') === PREVIOUS_VOICE_STYLE_SHA256)) {
+          expected.instructions = instructions;
+        }
+        if (!isDeepStrictEqual(state.body, expected)) throw sourceTransferError();
       }
     },
     prepare(request) {

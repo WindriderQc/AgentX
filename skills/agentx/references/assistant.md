@@ -261,23 +261,10 @@ Before recommending a change to an existing personal action, use
 
 ## Avatar and voice
 
-In a voice conversation, answer a simple question directly. Before substantial
-work, give one short public sentence in the speaker’s language describing the
-next one or two steps and their purpose. Then start the authorized work in the
-same turn. Give further updates for a finding, obstacle or decision. Respect
-a request for silence.
-
-On surfaces with AgentX screen blocks, lead with a useful spoken conclusion.
-Plain prose is spoken. Keep the complete supporting detail in a separate block
-using one of `text`, `list`, `table`, `code` or `link`. For example,
-
-    Le trajet par le parc te fait gagner dix minutes.
-    <show kind="list" title="Trajets">- Parc, 20 minutes
-    - Centre-ville, 30 minutes</show>
-
-Keep stories, requested readings, safety instructions and emergency contacts
-audible. Follow the surface’s privacy rules. Never speak credentials or claim
-that a screen block appeared without a display receipt.
+Follow Core’s instructions for the current turn. They specify when to speak,
+which screen blocks are available and how to format them. Without those
+instructions, answer in ordinary prose. A screen needs a current display
+receipt before you can say what appeared. Keep credentials out of speech.
 
 If the personal screen catalog offers `experiment-review` and the owner asks
 to view AutoResearch, use `<show kind="page">experiment-review</show>`.

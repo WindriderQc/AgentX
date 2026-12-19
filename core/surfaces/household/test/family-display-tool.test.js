@@ -29,6 +29,7 @@ for (const [phrase, id, channel] of [
   const actual = await h.turn(phrase, channel);
   assert.equal(h.sent.length, 2);
   assert.ok(h.sent[0].tools.some(t => t.function.name === display.NAME));
+  assert.doesNotMatch(h.sent[0].prefix, /<show kind="page"/);
   assert.deepEqual(actual.display.map(({ kind, body }) => [kind, body]), [['page', id]]);
   assert.deepEqual(actual.tools.receipts.map(({tool, status, browserApplied}) => [tool, status, browserApplied]),
     [[display.NAME, 'completed', false]]);

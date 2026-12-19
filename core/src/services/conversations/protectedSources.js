@@ -1,6 +1,6 @@
 'use strict';
 
-const { VOICE_PLAN_INSTRUCTION, VOICE_PRESENTATION_INSTRUCTION } = require('../voice/presentation');
+const { VOICE_PLAN_INSTRUCTION, FIXED_VOICE_PRESENTATION } = require('../voice/presentation');
 
 // A configured native agent may choose a cloud provider after accepting the
 // request. Protect the whole household turn, including its unclassified text,
@@ -39,7 +39,7 @@ function nativeUserText(request) {
 }
 
 // Fixed style only. Never interpolate a persona, request field or private source.
-const HERMES_VOICE_STYLE = VOICE_PLAN_INSTRUCTION + ' ' + VOICE_PRESENTATION_INSTRUCTION;
+const HERMES_VOICE_STYLE = VOICE_PLAN_INSTRUCTION + ' ' + FIXED_VOICE_PRESENTATION;
 
 function directHermesBody(text, channel) {
   return { input: [{ role: 'user', content: text }], instructions: channel === 'voice' ? HERMES_VOICE_STYLE : '' };

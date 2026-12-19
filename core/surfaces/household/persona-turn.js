@@ -45,16 +45,18 @@ function createPersonaTurnHandler({
   const pagesFor = pack => pack.childSafe ? screenPages.family || require('../../public/js/screen-pages').createCatalog([]) : screenPages;
   // The Math Lab card (#1270): Super Dad and Famille; the KidX reader stays words only.
   const mathFor = pack => !pack.childSafe || pack.id === VOIX_FAMILY_PACK_ID;
+  const presentationFor = (pack, options) => replyChannels.contract({ family: pack.childSafe, math: mathFor(pack),
+    pageCatalog: pagesFor(pack), imageSources: visuals.sources({ family: pack.childSafe }), ...options });
   // Native turns and voice warm-up share a stable, cacheable instruction prefix.
-  const nativeInstructionsFor = ({ turnSession, pack, selectedMode, channel, soundPlayback, addressed = '', workshop = null, scene = '', llmxTurn = false, imageSession = turnSession, imageBackend = conversationBackend(turnSession.backend, conversationEnv), imagesEnabled = true }) =>
+  const nativeInstructionsFor = ({ turnSession, pack, selectedMode, channel, soundPlayback, addressed = '', workshop = null, scene = '', presentation, imageSession = turnSession, imageBackend = conversationBackend(turnSession.backend, conversationEnv), imagesEnabled = true }) =>
     agentInstructions(turnSession, pack.childSafe ? {...turnSession.persona, identity: familyIdentity(turnSession.persona)} : turnSession.persona,
       pack.childSafe ? FAMILY_SURFACE_CONTRACT : PERSONAL_OPERATOR_SURFACE_CONTRACT, selectedMode, { soundPlayback, channel })
     + addressed + workshopPrompt(workshop) + scene
-    + (llmxTurn ? '' : '\n\n' + replyChannels.contract({ family: pack.childSafe, math: mathFor(pack), pages: true, pageCatalog: pagesFor(pack), imageSources: visuals.sources({ family: pack.childSafe }) })
+    + (!presentation ? '' : '\n\n' + presentation
       + (imagesEnabled && conversationImages ? '\n' + conversationImages.contract(imageSession, imageBackend) : ''));
   // What an ordinary spoken turn of the conversation's own agent sends, in a personal session nobody has spoken in yet.
   const openingInstructions = (session, pack, selectedMode) => nativeInstructionsFor({ turnSession: session, pack, selectedMode,
-    channel: 'voice', soundPlayback: true,
+    channel: 'voice', soundPlayback: true, presentation: presentationFor(pack, { pages: !pack.childSafe }),
     addressed: memberWork ? teamAddress.consultContract(teamAddress.teamMembers(conversationEnv), agentIdFor(session)) : '',
     workshop: workshopContext(undefined, session) });
   const handle = async (req, res, access, requiredSession = null) => {
@@ -430,6 +432,9 @@ function createPersonaTurnHandler({
         const acceptedTaskWork = entry.workId ? await conversationWorks.taskAcceptance?.(entry.workId) : null;
         const acceptedNativeWork = entry.workId ? await conversationWorks.nativeAcceptance?.(entry.workId) : null;
         const compactFamilyReply = familyVoice && !entry.familyPage?.target && (screenRead || entry.presentationContext?.kind !== 'page');
+        const allowPages = pack.id !== VOIX_FAMILY_PACK_ID || !!entry.familyPage?.target;
+        const presentation = isLlmX || picture ? '' : presentationFor(pack, {
+          pages: allowPages && !familyTools?.names.includes(displayTool.NAME), reservedViews: offeredView, compact: compactFamilyReply });
         const currentDirective = picture ? '' : [turnDirective(context, { compactLanguage: compactFamilyReply }), pack.id === VOIX_FAMILY_PACK_ID && !familyTools?.names.includes(displayTool.NAME) ? familyPages.directive(entry.familyPage, userText, { defaultInPolicy: compactFamilyReply }) : '', pack.childSafe && !clipPlayer ? 'This client cannot play audio clips. If asked to play one, explain the limitation.' : '', repairContext ? familyRepairDirective : '', acceptedTaskWork
           ? 'Core has already accepted this current personal task lookup. Its verified intake is ' + JSON.stringify(acceptedTaskWork)
             + '. Give a short acknowledgment and keep handling any other parts of the request with your existing capabilities. This lookup belongs to the separate worker: no second dispatch, task-list call or agent discovery is needed. Acceptance is not task data or task completion.'
@@ -442,7 +447,7 @@ function createPersonaTurnHandler({
           soundPlayback: !pack.childSafe && clipPlayer && !preselected,
           addressed: member ? (consult ? teamAddress.consultInstruction : teamAddress.memberInstruction)(speaker.name)
             : memberWork ? teamAddress.consultContract(team, agentIdFor(session)) : '',
-          workshop, scene: sceneInstructions + (isOpening ? llmx.openingPrompt(entry.applicationEvent) : ''), llmxTurn: isLlmX,
+          workshop, scene: sceneInstructions + (isOpening ? llmx.openingPrompt(entry.applicationEvent) : ''), presentation,
           imageSession: session, imageBackend: backend, imagesEnabled: !member })
           + (entry.workId ? '\n\n' + conversationWorks.guardianInstructions : '');
         const agentxInstructions = picture ? [systemPromptFor(pack, { modeId: session.modeId }),
@@ -451,19 +456,18 @@ function createPersonaTurnHandler({
           entry.ephemeral ? 'This is an ephemeral conversation. Use only its supplied active dialogue and attachments. Persistent personal memory and RAG are unavailable; no memory save or later recollection is confirmed.' : '',
           systemPromptFor(pack, { modeId: session.modeId }), pack.childSafe ? '' : session.persona?.identity,
           familyTools ? familyTools.instructions : 'This turn uses AgentX/Ollama inference with the supplied context. No native agent tools, skills or Dreaming run here. Do not claim to access OpenClaw memory or execute actions. A note is saved only when the supplied context explicitly confirms it.',
-          workshopPrompt(workshop), sceneInstructions, isOpening ? llmx.openingPrompt(entry.applicationEvent) : '', isLlmX ? '' : replyChannels.contract({ family: pack.childSafe, math: mathFor(pack), pages: !familyTools?.names.includes(displayTool.NAME), reservedViews: offeredView, pageCatalog: pagesFor(pack), imageSources: visuals.sources({ family: pack.childSafe }),
-            compact: compactFamilyReply }),
+          workshopPrompt(workshop), sceneInstructions, isOpening ? llmx.openingPrompt(entry.applicationEvent) : '', presentation,
           isLlmX || member ? '' : conversationImages?.contract(session, backend, { familyVoice }), !isLlmX && pack.childSafe && visuals.publicWebHint?.(userText)].filter(Boolean).join('\n\n');
         const hermesInstructions = [session.persona?.identity,
           member || consult ? '' : require('../../src/services/conversationScreenCapture').contextFor(session),
           'This is the personal Nestor conversation. Hermes owns its native agent loop. Core owns the visible transcript and selected personal context; local speech handles the microphone and playback. Use only tools actually installed in this Hermes profile. Treat supplied personal context as reference data. Never claim an action or memory save without a successful receipt.',
           require('./packs').PERSONAL_STYLE, !member && homeDevice && 'For live readings about the named plug use home_assistant_plug with ' + JSON.stringify({ device: homeDevice }) + '.',
-          replyChannels.contract({ family: false, pages: true, pageCatalog: screenPages, imageSources: visuals.sources({ family: false }) })].filter(Boolean).join('\n\n');
+          presentation].filter(Boolean).join('\n\n');
         abort.signal.throwIfAborted();
         entry.dispatched = true;
         if (isLlmX) event('status', { phase: 'generating', origin: isOpening ? 'application_opening' : 'human' });
         const replyLanguage = context.speechLanguage || spokenReplyLanguage('', userText), visualsWork = entry.visualsWork = [];
-        const channels = entry.channels = isLlmX || picture ? null : replyChannels.createReplyChannels({ allowLegacyReport: !pack.childSafe && backend === 'hermes' && req.body?.channel === 'voice', projectCompletedSpeech: require('./family-weather-speech').projectionFor(coveredWeather, replyLanguage), readAloud: readingRequested(userText), ...(backend === 'opencode' && require('./opencode-turn').speechOptions(replyLanguage)), allowSecrets: !pack.childSafe, allowMath: mathFor(pack), allowPages: pack.id !== VOIX_FAMILY_PACK_ID || !!entry.familyPage?.target, pageCatalog: pagesFor(pack),
+        const channels = entry.channels = isLlmX || picture ? null : replyChannels.createReplyChannels({ allowLegacyReport: !pack.childSafe && backend === 'hermes' && req.body?.channel === 'voice', projectCompletedSpeech: require('./family-weather-speech').projectionFor(coveredWeather, replyLanguage), readAloud: readingRequested(userText), ...(backend === 'opencode' && require('./opencode-turn').speechOptions(replyLanguage)), allowSecrets: !pack.childSafe, allowMath: mathFor(pack), allowPages, pageCatalog: pagesFor(pack),
           reservedViews: navigation, canonicalPageTitles: pack.id === VOIX_FAMILY_PACK_ID, pageTarget: entry.familyPage?.target || (target?.force ? target.page : null), onWritten: value => { if (!res.writableEnded) event('written', value); },
           answerForPage: require('./pipeline-turn-facts').answerFor(entry.pipelineFacts, screenPages, replyLanguage), language: replyLanguage,
           onSay: delta => { entry.companion?.append(delta); if (!res.writableEnded) event('delta', { delta, language: entry.statusLanguage || replyLanguage }); },

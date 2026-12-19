@@ -1,6 +1,7 @@
 'use strict';
 const test=require('node:test'),assert=require('node:assert/strict');
 const {harness}=require('./fixtures/persona-journey.cjs');
+const { VOICE_PRESENTATION_INSTRUCTION } = require('../../../src/services/voice/presentation');
 const pages=require('../../../public/js/screen-pages');
 const requests=require('../family-pages');const prompt=require('../persona-prompt');
 const {createSoundLibrary}=require('../sound-library');
@@ -45,7 +46,28 @@ for(const request of ['Montre-moi où passe la Station spatiale et dis-moi quand
 });
 test('compound page request preserves explanation and replaces a wrong model destination/title',async()=>{
  const h=family({response:'Son altitude varie. <show kind="page" title="Taches">ecosystem play=garage</show>'});
- const result=await h.turn('Ouvre la page ISS et explique son altitude.','voice');assert.equal(h.sent.length,1);assert.match(result.reply.text,/altitude/);assert.deepEqual(result.display.map(b=>[b.body,b.title]),[['iss','ISS canonique']]);
+ const result=await h.turn('Ouvre la page ISS et explique son altitude.','voice');
+ assert.equal(h.sent.length,1);
+ assert.match(h.sent[0].prefix, /<show kind="page"/);
+ assert.equal(result.reply.text, 'Son altitude varie.');
+ assert.deepEqual(result.display.map(b=>[b.body,b.title]),[['iss','ISS canonique']]);
+});
+for (const channel of ['text', 'voice']) test('Family without a destination keeps the summary and list but offers no page or secret in ' + channel, async () => {
+  const summary = 'On peut dessiner ou jouer dehors.';
+  const list = '- Dessiner un avion\n- Jouer au ballon';
+  const h = family({
+    preferencesFor: () => ({ read: async () => ({ values: { tool_family_open_view: false } }) }),
+    response: summary + ' <show kind="list">' + list + '</show><show kind="page">ecosystem</show><show kind="secret">private-fixture</show>'
+  });
+  const result = await h.turn('Donne-moi deux activités à faire.', channel);
+  const { prefix, tools = [] } = h.sent[0];
+  assert.ok(!tools.some(tool => tool.function.name === 'family_open_view'));
+  assert.ok(prefix.includes(VOICE_PRESENTATION_INSTRUCTION));
+  assert.doesNotMatch(prefix, /<show kind="page"|kind="secret"/);
+  assert.match(prefix, /private information/);
+  assert.equal(result.reply.text, summary);
+  assert.deepEqual(result.display.map(({ kind, body }) => [kind, body]), [['list', list]]);
+  assert.doesNotMatch(JSON.stringify([result, h.turns]), /private-fixture/);
 });
 test('compound pages still open when the model omitted a show block',async()=>{
  const h=family({response:'Son altitude varie.'});const result=await h.turn('Montre ISS puis explique son altitude.','voice');assert.equal(h.sent.length,1);assert.equal(result.display[0].body,'iss');

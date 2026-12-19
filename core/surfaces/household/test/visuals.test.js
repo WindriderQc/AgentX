@@ -300,7 +300,10 @@ test('an image block carries its source through the reply and into history', () 
 
 test('the contract offers pictures only when a source is available', () => {
   assert.doesNotMatch(contract(), /kind="image"/);
-  assert.match(contract({ family: true, imageSources: ['web', 'photos'] }), /kind="image" source="web\|photos"/);
+  const choices = contract({ family: true, imageSources: ['web', 'photos'] });
+  assert.match(choices, /kind="image" source="web"/);
+  assert.match(choices, /Choose one source from web, photos/);
+  assert.doesNotMatch(choices, /source="web\|photos"|\bmedia\b/);
   assert.match(contract({ imageSources: ['web'] }), /Never write a URL or a path/);
   assert.doesNotMatch(contract({ imageSources: ['web'] }), /by file or folder|for a file or folder/);
   assert.doesNotMatch(contract({ family: true, imageSources: ['photos'] }), /public web picture/);
