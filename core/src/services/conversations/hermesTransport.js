@@ -21,6 +21,7 @@ function createHermesTransport({ env = process.env, ...dependencies } = {}) {
     && session.scopeId === 'personal' && !session.llmx;
   const policy = {
     routingSource: 'hermes/nestor',
+    confirmVoiceDelivery: require('./hermesVoiceDelivery').confirmVoiceDelivery,
     accepts,
     sessionKey: session => 'agentx:personal:' + session.sessionId,
     checkReplay(_request, state) {

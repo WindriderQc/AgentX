@@ -202,6 +202,13 @@ Public text deltas and content-free tool activity are translated into the
 existing conversation stream. Internal reasoning and raw tool arguments/results
 are excluded. Core separates confirmed commentary from the next phase in the
 text and speech stream, including answers supplied by the terminal receipt.
+Hermes can omit an interim marker for repeated tool commentary. When the
+personal voice stream ends with the entire native answer but the preceding
+text is unconfirmed, Core checks a bounded page of that native session once.
+The current request, time, tool names and paired call IDs, every commentary
+and the complete answer must agree. Plain speech allows different blank-line
+spacing between the same lines. No history is forwarded to a model or
+added to the turn by this check. Failed verification keeps the mismatch.
 The terminal native receipt supplies reported model, provider and usage.
 The served model and provider alone cannot establish that a fallback occurred.
 Content-free tool-completion receipts are journaled before consuming the next
