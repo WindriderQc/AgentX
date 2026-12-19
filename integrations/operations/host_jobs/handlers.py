@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import sys
 
-from .store import JobError, load
+from .store import JobError, LOCAL_JOBS, load
 
 
 def prepare(job, request_id, source_at=None):
@@ -17,10 +17,17 @@ def prepare(job, request_id, source_at=None):
     kind = job["kind"]
     cwd, receipt = None, None
     if kind == "secretary-health":
-        script = Path(options["productRoot"]) / "integrations/secretary/openclaw_gmail_secretary_watchdog.py"
-        command = [options["python"], str(script), "--account", options["account"],
-                   "--gog", options["gog"], "--openclaw", options["openclaw"],
-                   "--triage-job-id", options["triageJobId"], "--operations-legacy-id", options["legacyWatchdogId"]]
+        if options.get("operationsRoot"):
+            from . import triage_health
+            command = triage_health.command(options)
+        else:
+            script = Path(options["productRoot"]) / "integrations/secretary/openclaw_gmail_secretary_watchdog.py"
+            command = [options["python"], str(script), "--account", options["account"],
+                       "--gog", options["gog"], "--openclaw", options["openclaw"],
+                       "--triage-job-id", options["triageJobId"], "--operations-legacy-id", options["legacyWatchdogId"]]
+    elif kind in LOCAL_JOBS:
+        from . import local_jobs
+        command = local_jobs.command(job)
     elif kind == "apt-maintenance-plan":
         receipt = Path(options["stateRoot"]) / "plans" / (request_id + ".json")
         command = [options["python"], str(Path(__file__).resolve().parents[1] / "apt-maintenance-plan.py"),
@@ -81,6 +88,9 @@ def prepare(job, request_id, source_at=None):
 def metrics(job, receipt, stdout, request_id=None):
     value = load(receipt, {}) if receipt else {}
     result = {}
+    if job["kind"] in LOCAL_JOBS:
+        from . import local_jobs
+        return local_jobs.metrics(job, stdout, request_id)
     if job["kind"] == "secretary-health":
         if not request_id or stdout.strip() != "GMAIL_SECRETARY_HEALTH_OK " + request_id:
             raise JobError("INVALID_HEALTH_RESULT", "The health probe did not confirm this request.")

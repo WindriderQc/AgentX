@@ -54,6 +54,26 @@ class ReportTests(unittest.TestCase):
         self.calls.append(text)
         return {"messageId": len(self.calls)}
 
+    def test_standalone_janitor_still_requires_supervision_and_silence(self):
+        job = self.worker.store.config()
+        job["jobs"][0]["options"] = dict(ownership="operations", supervisorRoot=str(self.root), report=self.name)
+        save(self.worker.store.config_path, job)
+        self.cfg["jobs"][0]["deliveryMuted"] = True
+        save(self.root / "config.json", self.cfg)
+        receipt = self.due()
+        self.assertEqual(receipt["state"], "completed")
+        self.render.assert_called_once()
+        self.owner.assert_not_called()
+        self.telegram.assert_not_called()
+
+    def test_standalone_janitor_rejects_unmuted_dispatch(self):
+        job = self.worker.store.config()
+        job["jobs"][0]["options"] = dict(ownership="operations", supervisorRoot=str(self.root), report=self.name)
+        save(self.worker.store.config_path, job)
+        self.assertEqual(self.due()["state"], "failed")
+        self.render.assert_not_called()
+        self.telegram.assert_not_called()
+
     def due(self):
         self.supervisor.patch(self.name, 1, {"enabled": True})
         state = self.supervisor.store.state()

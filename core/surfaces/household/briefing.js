@@ -1,6 +1,6 @@
 'use strict';
 
-const { memoryReviewCollectorPosture } = require('./memory-coverage');
+const { MEMORY_REVIEW_JOB_NAME, memoryReviewCollectorPosture } = require('./memory-coverage');
 const { TASK_ORIGINS, taskOrigin, publicTask, sortedPersonalTasks } = require('../../src/services/personalTaskView');
 const { composePersonalBriefing } = require('../../src/services/personalBriefing');
 const { catchupProjection } = require('./secretary-catchup');
@@ -46,10 +46,10 @@ function recent(stamp, now) {
   return age >= 0 && age < 180000;
 }
 
-function jobOwner(id, kind, jobs, operations, now) {
-  const legacy = jobs.filter(job => (job?.nativeName || job?.name) === id);
+function jobOwner(id, kind, inventory, operations, now) {
+  const legacy = inventory.rows.filter(job => (job?.nativeName || job?.name) === id);
   const active = legacy.find(job => job.enabled !== false);
-  const fallback = { job: publicCron(active || legacy[0], now) };
+  const fallback = inventory.unavailable ? { job: null, unavailable: true } : { job: publicCron(active || legacy[0], now) };
   if (operations === undefined || operations?.code === 'NOT_CONFIGURED') return fallback;
 
   // The observer and supervisor run every minute. A stale snapshot cannot
@@ -57,28 +57,39 @@ function jobOwner(id, kind, jobs, operations, now) {
   if (operations?.available !== true || !Array.isArray(operations.jobs) || !recent(operations.observedAt, now)) {
     return { job: null, unavailable: true };
   }
-  const native = operations.jobs.find(job => job?.id === id && job.kind === kind);
-  if (!native || (native.enabled === false && active)) return fallback;
-  return { native, duplicate: native.enabled && (active || legacy.some(job => job.runningAtMs)),
+  const installed = operations.jobs.filter(job => job?.id === id && job.kind === kind);
+  const [native] = installed;
+  if (installed.length > 1) return { native, duplicate: true };
+  if (!native) return fallback;
+  const ownsRun = ['accepted', 'running', 'waiting-host', 'unknown'].includes(native.state);
+  if (!native.enabled && !ownsRun && active && !inventory.unavailable) return fallback;
+  return { native, duplicate: (native.enabled || ownsRun) && (active || legacy.some(job => job.runningAtMs)),
     unavailable: !recent(operations.supervisor?.lastTickAt, now) };
 }
 
-function mailWatchdog(jobs, operations, now) {
-  const id = 'gmail-secretary-health-watchdog';
-  const owner = jobOwner(id, 'secretary-health', jobs, operations, now);
+function activity(id, kind, jobs, operations, now) {
+  const owner = jobOwner(id, kind, jobs, operations, now);
   const { native } = owner;
-  if (!native) return owner.job;
+  if (!native) return owner;
 
-  const run = native.lastRun;
-  const cadence = native.schedule?.type === 'interval' ? native.schedule.minutes : null;
+  // The watchdog is a read probe. Manual checks cannot establish a scheduled
+  // Gmail, synthesis or alert refresh occurrence.
+  const probe = kind === 'secretary-health';
+  const run = probe || native.lastRun?.trigger === 'scheduled' ? native.lastRun
+    : kind === 'finance-alert-refresh' && native.lastRun?.trigger === 'manual' ? native.lastScheduledRun : null;
+  const cadence = native.schedule?.type === 'interval' ? native.schedule.minutes
+    : native.schedule?.type === 'daily' && native.schedule.at ? 1440 : null;
   const finished = run?.jobId === id ? Date.parse(run.finishedAt) : NaN;
-  const verified = native.state === 'completed' && run?.state === 'completed' && run.metrics?.verified === true
-    && finished <= now.getTime() && Number.isInteger(cadence) && cadence > 0;
+  const verified = native.state === 'completed' && run?.state === 'completed' && run.requestId && run.metrics?.verified === true
+    && (probe || run.trigger === 'scheduled') && run.metrics.manualPreview !== true
+    && (run.exitCode == null || run.exitCode === 0) && (kind !== 'finance-alert-refresh' || run.metrics.noModelCall === true)
+    && finished > 0 && finished <= now.getTime() && (!run.startedAt || Date.parse(run.startedAt) <= finished)
+    && Number.isInteger(cadence) && cadence > 0 && cadence <= 1440;
   let status = verified ? 'success' : 'unknown';
   if (owner.duplicate) status = 'duplicate';
   else if (owner.unavailable) status = 'unavailable';
-  else if (['accepted', 'running'].includes(run?.state)) status = 'running';
-  else if (run && !verified) status = 'error';
+  else if (['accepted', 'running'].includes(native.state) || ['accepted', 'running'].includes(run?.state)) status = 'running';
+  else if ((run && !verified) || ['unknown', 'failed', 'attention', 'waiting-host'].includes(native.state)) status = 'error';
   const job = publicCron({
     id, name: id, enabled: native.enabled === true,
     lastRunStatus: status,
@@ -86,7 +97,8 @@ function mailWatchdog(jobs, operations, now) {
     nextRunAtMs: Date.parse(native.nextRunAt),
     schedule: { everyMs: cadence * 60000 }
   }, now);
-  return { ...job, scheduler: 'agentx-operations', healthy: job.healthy && !job.late };
+  return { job: { ...job, scheduler: 'agentx-operations', healthy: job.healthy && !job.late },
+    unavailable: status === 'unavailable' };
 }
 
 function morningReport(id, jobs, operations, now) {
@@ -120,8 +132,9 @@ function morningReport(id, jobs, operations, now) {
 function reminderState({ unavailable, job }) {
   if (unavailable) return 'unavailable';
   if (!job) return 'missing';
+  if (job.lastStatus === 'duplicate') return 'attention';
   if (!job.enabled) return 'off';
-  if (['duplicate', 'error'].includes(job.lastStatus)) return 'attention';
+  if (job.lastStatus === 'error') return 'attention';
   if (job.deliveryMuted) return 'muted';
   if (['ok', 'success'].includes(job.lastStatus)) return 'active';
   if (['running', 'muted'].includes(job.lastStatus) || (job.lastStatus === 'unknown' && !job.lastRunAt)) return 'pending';
@@ -171,9 +184,11 @@ function dadDesk(reportBody = {}, taskItems = [], cronBody = {}, now = new Date(
     .filter((task, index, values) => values.findIndex((candidate) => candidate.id === task.id) === index)
     .slice(0, 30);
 
-  const cronUnavailable = cronBody.unavailable === true || Boolean(cronBody.error);
-  const jobs = cronItems(cronBody);
-  const memoryProvenance = memoryReviewCollectorPosture(cronUnavailable ? [] : jobs);
+  // A missing legacy inventory cannot prove legacy health. Keep any active
+  // legacy rows for conflict detection while checking Operations independently.
+  const jobs = { rows: cronItems(cronBody || {}), unavailable: !cronBody || cronBody.unavailable === true || !!cronBody.error };
+  const memory = activity(MEMORY_REVIEW_JOB_NAME, 'memory-review-synthesis', jobs, operations, now);
+  const memoryProvenance = memoryReviewCollectorPosture(jobs.unavailable ? [] : jobs.rows, memory);
   const provenanceNeedsAttention = ['attention', 'unavailable'].includes(memoryProvenance.status);
   const provenanceDetail = memoryProvenance.issues[0]?.detail || 'Memory collector provenance is unavailable.';
   const memoryReview = {
@@ -189,11 +204,12 @@ function dadDesk(reportBody = {}, taskItems = [], cronBody = {}, now = new Date(
       : `${briefing.memoryReview.summary} ${provenanceDetail}`,
     provenance: memoryProvenance
   };
-  const findJob = (name) => publicCron(jobs.find((job) => (job?.nativeName || job?.name) === name), now);
-  const triage = findJob('gmail-oldest-backlog-triage');
-  const watchdog = cronUnavailable ? null : mailWatchdog(jobs, operations, now);
-  const morning = cronUnavailable ? null : morningReport('morning-briefing', jobs, operations, now).job;
-  const reminder = cronUnavailable ? { unavailable: true } : morningReport('nestor-personal-morning', jobs, operations, now);
+  const triageOwner = activity('gmail-oldest-backlog-triage', 'gmail-triage', jobs, operations, now);
+  const triage = triageOwner.job;
+  const watchdog = activity('gmail-secretary-health-watchdog', 'secretary-health', jobs, operations, now).job;
+  const alertRefresh = activity('comptable-daily-alerts', 'finance-alert-refresh', jobs, operations, now).job;
+  const morning = morningReport('morning-briefing', jobs, operations, now).job;
+  const reminder = morningReport('nestor-personal-morning', jobs, operations, now);
   const reminderJob = reminder.job || null;
   const reminderStatus = reminderState(reminder);
   const reminderSummary = {
@@ -229,11 +245,13 @@ function dadDesk(reportBody = {}, taskItems = [], cronBody = {}, now = new Date(
     attributionMissing: cloudRequests > 0 && ['none-recorded', 'unknown'].includes(cloudObservability),
     href: '/analytics'
   };
-  const mailReady = !cronUnavailable && triage?.healthy === true && watchdog?.healthy === true;
+  const mailUnavailable = jobs.unavailable && (!triage || !watchdog);
+  const mailReady = triage?.healthy === true && watchdog?.healthy === true;
   // A stopped triage is not a nuance: it left three days of mail unlabelled in
   // September 2026 while this block only said "check".
-  const triageStopped = !cronUnavailable && (!triage || !triage.enabled || triage.late);
-  const mailStatus = cronUnavailable ? 'unavailable' : triageStopped ? 'stopped' : mailReady ? 'ready' : 'attention';
+  const triageStopped = !mailUnavailable && !triageOwner.unavailable
+    && (!triage || !triage.enabled || (triage.late && (!!triage.lastRunAt || !triage.scheduler)));
+  const mailStatus = mailUnavailable ? 'unavailable' : triageStopped ? 'stopped' : mailReady ? 'ready' : 'attention';
   const backlogKnown = Number.isInteger(mailBacklogBody.unlabelled) && !mailBacklogBody.error;
   const backlog = backlogKnown
     ? {
@@ -248,15 +266,17 @@ function dadDesk(reportBody = {}, taskItems = [], cronBody = {}, now = new Date(
     : !triage.enabled
       ? `Le tri Gmail est désactivé${triage.ageHours === null ? '' : ` · dernière exécution il y a ${triage.ageHours} h`}.`
       : `Dernier tri Gmail : ${triage.ageHours === null ? 'aucune exécution' : `il y a ${triage.ageHours} h`}${triage.cadenceMinutes ? ` · attendu toutes les ${triage.cadenceMinutes} min` : ''}.`;
-  const mailSummary = cronUnavailable
+  const mailSummary = mailUnavailable
     ? 'L’état du tri Gmail est indisponible.'
     : triageStopped
       ? triageAge
       : mailReady
         ? `Le tri Gmail et sa surveillance sont actifs${triage.cadenceMinutes ? ` · rattrapage toutes les ${triage.cadenceMinutes} min` : ''}.`
-        : watchdog?.lastStatus === 'duplicate'
-          ? 'AgentX et OpenClaw surveillent tous deux le tri Gmail. Désactivez un des deux planificateurs.'
-          : 'Le tri Gmail ou sa surveillance doit être vérifié.';
+        : triage?.lastStatus === 'duplicate'
+          ? 'AgentX et OpenClaw lancent tous deux le tri Gmail. Vérifie les deux planificateurs.'
+          : watchdog?.lastStatus === 'duplicate'
+            ? 'AgentX et OpenClaw surveillent tous deux le tri Gmail. Désactivez un des deux planificateurs.'
+            : 'Le tri Gmail ou sa surveillance doit être vérifié.';
   const mailReading = catchupProjection(mailCatchupBody);
   const historyReview = (mailReading?.objectiveReviews || []).filter(review => review.objectiveId === 'life-timeline'
     && !['superseded', 'cancelled'].includes(review.phase)).sort((a, b) => String(b.version).localeCompare(String(a.version), 'en', { numeric: true }))[0];
@@ -323,6 +343,7 @@ function dadDesk(reportBody = {}, taskItems = [], cronBody = {}, now = new Date(
     },
     family,
     utilization,
+    finance: { alertRefresh },
     operations: briefing.operations,
     memoryReview,
     decisions,

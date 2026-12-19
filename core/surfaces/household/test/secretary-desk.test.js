@@ -97,9 +97,93 @@ test('only the technical briefing accepts an intentionally empty report and conf
   assert.equal(duplicate.gate.status, 'attention');
   assert.equal(duplicate.reminder.job.lastStatus, 'duplicate');
   assert.equal(duplicate.mail.morning.lastStatus, 'duplicate');
-  for (const options of [{heartbeat: '2030-01-01T11:55:00Z'}, {unavailable: true}]) {
-    assert.equal(reportDesk({ ...options, lastScheduledRun: sent }).reminder.status, 'unavailable');
+  assert.equal(reportDesk({ heartbeat: '2030-01-01T11:55:00Z', lastScheduledRun: sent }).reminder.status, 'unavailable');
+  assert.equal(reportDesk({ unavailable: true, lastScheduledRun: sent }).reminder.status, 'active');
+  assert.equal(reportDesk({ unavailable: true, legacy: true, lastScheduledRun: sent }).reminder.status, 'attention');
+});
+
+const triageId = 'gmail-oldest-backlog-triage';
+const memoryId = 'memory-review-shadow';
+const financeId = 'comptable-daily-alerts';
+function localDesk({ cron = { unavailable: true }, mutate = () => {}, snapshot = {} } = {}) {
+  const jobs = [[id, 'secretary-health'], [triageId, 'gmail-triage'], [memoryId, 'memory-review-synthesis'],
+    [financeId, 'finance-alert-refresh']].map(([jobId, kind], index) => {
+    const job = {
+      id: jobId, kind, state: 'completed', enabled: true,
+      schedule: index < 2 ? { type: 'interval', minutes: 15 } : { type: 'daily', at: '08:00' },
+      lastRun: { ...receipt, jobId, trigger: 'scheduled', metrics: { verified: true, noModelCall: true }, private: 'secret' }
+    };
+    mutate(job);
+    return job;
+  });
+  return household.dadDesk({}, [], cron, now, {}, {}, {}, {}, null, operations({}, { jobs, ...snapshot }));
+}
+
+test('the desk follows scheduled Operations evidence without an OpenClaw inventory', () => {
+  for (const cron of [null, {}, { unavailable: true }, { error: 'retired' }]) {
+    const desk = localDesk({ cron });
+    assert.equal(desk.mail.status, 'ready');
+    assert.equal(desk.mail.triage.scheduler, 'agentx-operations');
+    assert.equal(desk.mail.watchdog.scheduler, 'agentx-operations');
+    assert.equal(desk.finance.alertRefresh.healthy, true);
+    assert.equal(desk.memoryReview.provenance.authority, 'agentx-operations');
+    assert.equal(desk.memoryReview.provenance.status, 'ready');
+    assert.equal(desk.memoryReview.provenance.scope, 'memory-review-synthesis');
+    assert.equal(desk.memoryReview.provenance.receiptAvailable, true);
+    assert.doesNotMatch(JSON.stringify(desk), /secret"|private"/);
   }
+});
+
+test('native jobs cannot claim a scheduled success from stale, absent, manual or conflicting evidence', () => {
+  for (const mutate of [
+    job => { job.lastRun = null; }, job => { job.lastRun.trigger = 'manual'; }, job => { job.enabled = false; },
+    job => { job.lastRun.metrics.verified = false; }, job => { job.lastRun.state = 'unknown'; },
+    job => { job.lastRun.requestId = 'invalid'; }, job => { job.lastRun.jobId = 'other'; },
+    job => { job.state = 'attention'; }, job => { job.lastRun.exitCode = 1; },
+    job => { job.lastRun.finishedAt = '2030-01-01T12:01:00Z'; }, job => { job.lastRun.finishedAt = '2029-12-25T12:01:00Z'; }
+  ]) {
+    const desk = localDesk({ mutate });
+    assert.notEqual(desk.mail.status, 'ready');
+    assert.notEqual(desk.memoryReview.provenance.status, 'ready');
+    assert.notEqual(desk.finance.alertRefresh.healthy, true);
+  }
+  const stale = '2030-01-01T11:56:00Z';
+  for (const snapshot of [{ observedAt: stale }, { supervisor: { lastTickAt: stale } }]) {
+    const desk = localDesk({ snapshot });
+    assert.notEqual(desk.mail.status, 'ready');
+    assert.notEqual(desk.memoryReview.provenance.status, 'ready');
+    assert.notEqual(desk.finance.alertRefresh?.healthy, true);
+  }
+  const manual = localDesk({ mutate(job) {
+    if (job.id === financeId) {
+      job.lastScheduledRun = { ...job.lastRun, state: 'failed' };
+      job.lastRun.trigger = 'manual';
+    }
+  } });
+  assert.equal(manual.finance.alertRefresh.lastStatus, 'error');
+});
+
+test('overlapping owners are visible and absent Operations jobs fall back to the original receipt', () => {
+  const cron = { data: [triageId, id, memoryId, financeId].map(nativeName => ({
+    id: nativeName === memoryId ? process.env.MEMORY_REVIEW_JOB_ID?.trim() || 'legacy' : 'legacy',
+    name: 'Display title', nativeName, enabled: true, lastRunStatus: 'ok',
+    lastRunAtMs: now.getTime(), schedule: { everyMs: 900000 }
+  })) };
+  const duplicate = localDesk({ cron });
+  assert.equal(duplicate.mail.triage.lastStatus, 'duplicate');
+  assert.equal(duplicate.mail.status, 'attention');
+  assert.equal(duplicate.finance.alertRefresh.lastStatus, 'duplicate');
+  assert.equal(duplicate.memoryReview.provenance.issues[0].id, 'collector-duplicate');
+  const fallback = localDesk({ cron, snapshot: { jobs: [] } });
+  assert.equal(fallback.mail.status, 'ready');
+  assert.equal(fallback.memoryReview.provenance.authority, 'official-openclaw-cli');
+  assert.equal(fallback.memoryReview.provenance.status, 'ready');
+  assert.equal(fallback.finance.alertRefresh.id, 'legacy');
+  const draining = localDesk({ cron, mutate: job => Object.assign(job, { enabled: false, state: 'running' }) });
+  assert.equal(draining.mail.triage.lastStatus, 'duplicate');
+  assert.equal(draining.memoryReview.provenance.issues[0].id, 'collector-duplicate');
+  for (const job of cron.data) Object.assign(job, { enabled: false, runningAtMs: now.getTime() });
+  assert.equal(localDesk({ cron }).mail.triage.lastStatus, 'duplicate');
 });
 
 test('the desk follows the enabled Gmail watchdog through adoption and rollback', () => {
