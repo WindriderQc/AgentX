@@ -247,7 +247,10 @@ lets a new spoken turn use the existing local guardian while an exact
 detached Hermes run is still transported and freshly observed running. The
 original action, native session and result stay with Hermes. Missing native
 proof gives a status, never a guessed busy state or another dispatch. This is
-separate from a background reviewer. Return context identifies the relay turns
+separate from a background reviewer. For direct requests to file Pipeline
+tickets or GitHub issues, the relay explains that it cannot submit them.
+When asked to resume a conversation without prior messages, it asks which
+topic to resume. Return context identifies the relay turns
 as historical reference data and asks for visible corrections when necessary.
 
 Hermes retains its own native execution history on the operator's host. Core's

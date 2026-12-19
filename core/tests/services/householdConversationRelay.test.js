@@ -1051,3 +1051,30 @@ test('a verified reservation explains a limitation without introducing an ordina
   const blocked = await world.send('Et la Lune ?').expect(200);
   expect(done(blocked).reply.text).toBe('Big Brain est réservé pour la création d’une image. Réessaie dans un instant.');
 });
+
+test('a busy native relay cannot promise engineering writes or access to absent dialogue', async () => {
+  world = await fixture('hermes', true);
+  world.env.HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY = 'true';
+  const id = randomUUID();
+  const active = world.send('Vérifie les départs.', id, 'voice').then(value => value);
+  await until(() => world.state.releases.length > 0);
+  try {
+    const detached = await request(world.app).post(`/sessions/${world.session.sessionId}/interrupt`).send({ turnId: id }).expect(200);
+    expect(detached.body.data.detached).toBe(true);
+    await active;
+    for (const [input, reason, expected] of [
+      ['D’accord, tu peux ouvrir des cartes dans le Pipeline pour les tests.', 'relay_write_unavailable', /aucun billet/i],
+      ['Relis notre échange.', 'relay_history_unavailable', /quel sujet/i]
+    ]) {
+      const turn = await world.send(input, randomUUID(), 'voice').expect(200);
+      expect(done(turn).reply.text).toMatch(expected);
+      expect(done(turn).tools).toMatchObject({ status: 'not_run', receipts: [], conversationContinuity: { reason } });
+      expect(events(turn).filter(e => e.type === 'delta').map(e => e.delta).join('')).toBe(done(turn).reply.text);
+    }
+    expect(world.state.inference).toHaveLength(0);
+    expect(world.state.runs).toHaveLength(1);
+  } finally {
+    world.release();
+    await until(async () => (await conversations.getTurn({ sessionId: world.session.sessionId, traceId: id }))?.outcome === 'completed');
+  }
+});

@@ -168,3 +168,17 @@ test('reserved work, explicit selections and native OpenCode journals retain the
   }
   expect(conversations.acceptTurn).not.toHaveBeenCalled();
 });
+
+it('uses precise limitations only for ticket writes and missing dialogue', () => {
+  const { nativeRelayLimit } = require('../../src/services/routing/conversationIntent');
+  const limit = (content, prior = []) => nativeRelayLimit([...prior, { role: 'user', content }]);
+  expect(limit('Crée une issue sur GitHub.').text).toMatch(/aucun billet/i);
+  expect(limit('Please file a GitHub issue for the tests.').text).toMatch(/no ticket/i);
+  expect(limit('Can you resume our discussion?').text).toMatch(/which topic/i);
+  expect(limit('Peux-tu poursuivre notre discussion ?').text).toMatch(/quel sujet/i);
+  expect(limit('Relis notre échange.', [{ role: 'user', content: 'Les trains.' }])).toBeNull();
+  for (const input of ['Comment créer une issue sur GitHub ?', 'Je parlais des billets du Pipeline.',
+    'Reprenons la discussion sur les trains.', 'Don’t open a GitHub issue.', 'Can you draft a GitHub issue?']) {
+    expect(limit(input)).toBeNull();
+  }
+});
