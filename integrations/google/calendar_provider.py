@@ -13,15 +13,15 @@ import re
 import subprocess
 import sys
 
+from agentx_google import InvalidGoogleConnection, connection_settings
 from calendar_errors import CalendarError
 
 
 def native_settings():
-    path = Path(os.environ.get("OPENCLAW_CONFIG_PATH") or Path.home() / ".openclaw/openclaw.json")
     try:
-        return json.loads(path.read_text()).get("plugins", {}).get("entries", {}).get("gmail-secretary", {}).get("config", {})
-    except (OSError, ValueError):
-        return {}
+        return connection_settings()
+    except InvalidGoogleConnection as exc:
+        raise CalendarError("PERSONAL_CALENDAR_CONFIGURATION_INVALID", str(exc)) from None
 
 
 def gog_call(method, params, body=None, headers=None):

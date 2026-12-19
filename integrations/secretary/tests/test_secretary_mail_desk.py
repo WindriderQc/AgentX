@@ -42,15 +42,36 @@ class SecretaryMailDeskTest(unittest.TestCase):
         config.write_text(json.dumps({"plugins": {"entries": {"gmail-secretary": {"config": {
             "account": "native@example.com", "gogPath": "/opt/gog", "keyringPasswordFile": "/private/keyring", "timezone": "UTC"
         }}}}}), encoding="utf-8")
-        with mock.patch.dict(MODULE.os.environ, {"OPENCLAW_CONFIG_PATH": str(config)}, clear=True):
+        env = {"HOME": self.directory.name, "OPENCLAW_CONFIG_PATH": str(config)}
+        with mock.patch.dict(MODULE.os.environ, env, clear=True):
             args = MODULE.parse_args(["backlog"])
             self.assertEqual((args.account, args.gog, args.keyring_password_file), ("native@example.com", "/opt/gog", "/private/keyring"))
             self.assertEqual(MODULE.parse_args(["--account", "explicit@example.com", "backlog"]).account, "explicit@example.com")
             with mock.patch.dict(MODULE.os.environ, {"GMAIL_SECRETARY_ACCOUNT": "env@example.com"}):
                 self.assertEqual(MODULE.parse_args(["backlog"]).account, "env@example.com")
         config.write_text("invalid", encoding="utf-8")
-        with mock.patch.dict(MODULE.os.environ, {"OPENCLAW_CONFIG_PATH": str(config)}, clear=True):
+        with mock.patch.dict(MODULE.os.environ, env, clear=True):
             self.assertIsNone(MODULE.parse_args(["backlog"]).account)
+
+    def test_agentx_mail_selection_and_cli_overrides_fail_closed_on_bad_file(self):
+        path = Path(self.directory.name) / ".config/agentx/google.json"
+        path.parent.mkdir(parents=True)
+        path.write_text(json.dumps(dict(account="auto", gogPath="/fixture/gog", timezone="UTC",
+                                        keyringPasswordFile=str(self.password_file), evidenceRoot="/fixture/evidence")))
+        path.chmod(0o600)
+        with mock.patch.dict(MODULE.os.environ, {"HOME": self.directory.name}, clear=True):
+            args = MODULE.parse_args(["backlog"])
+            self.assertEqual((args.account, args.gog, args.keyring_password_file, args.evidence_root),
+                             ("auto", "/fixture/gog", str(self.password_file), Path("/fixture/evidence")))
+            with mock.patch.dict(MODULE.os.environ, GMAIL_SECRETARY_ACCOUNT="env@example.com"):
+                self.assertEqual(MODULE.parse_args(["backlog"]).account, "env@example.com")
+                args = MODULE.parse_args(["--account", "cli@example.com", "backlog"])
+                self.assertEqual(args.account, "cli@example.com")
+                path.write_text("sensitive malformed input")
+                code, result, calls = self.run_main("backlog", responses=[])
+                self.assertEqual((code, result["code"], result["statusCode"], calls),
+                                 (0, "SECRETARY_MAIL_CONFIGURATION_INVALID", 503, []))
+                self.assertNotIn("sensitive", result["message"])
 
     def run_main(self, *argv, responses):
         calls = []
