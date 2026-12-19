@@ -80,7 +80,7 @@ for (const [language, complete, partial, failure, interruption] of [
     const session = { sessionId: 'test', persona: { name: 'Alex' } };
     const follow = window.followConversationMember({
       transcript, status, sessionBase: '/sessions', language: { value: language }, getConversation: () => ({ session }),
-      api: async () => ({ work: { status: 'failed', error: 'internal detail' } })
+      api: async url => ({ work: { turnId: url.split('turn=')[1], status: 'failed', error: 'internal detail' } })
     });
     const fragment = new Element('div');
     fragment.className = 'conversation-message assistant';
@@ -115,12 +115,34 @@ test('a background answer completes its original fragment once and preserves new
     transcript, status, sessionBase: '/sessions', language: { value: 'fr' }, getConversation: () => conversation,
     api: async () => {
       status.textContent = 'Écoute ouverte';
-      return { work: { status: 'answered', reply: { text: 'Sample.', ...answer() } } };
+      return { work: { turnId: 'original', status: 'answered', reply: { text: 'Sample.', ...answer() } } };
     }
   });
+  await follow(session, 'original');
   await follow(session, 'original');
   assert.equal(transcript.children.length, 1);
   assert.equal(fragment.querySelector('.written-reply').querySelector('summary').textContent, 'Réponse complète');
   assert.equal(status.textContent, 'Écoute ouverte');
   assert.deepEqual(spoken, ['Sample.']);
+});
+
+test('a foreign or stale background reply never reaches display or playback', async () => {
+  const transcript = new Element('div'), status = new Element('span'), session = { sessionId: 'test' };
+  const fragment = new Element('div');
+  fragment.className = 'conversation-message assistant';
+  fragment.dataset.turn = 'expected';
+  WrittenReply.render(fragment, { written: { ...answer().written, revision: 2 } });
+  transcript.append(fragment);
+  for (const turnId of ['other', 'expected']) {
+    const follow = window.followConversationMember({
+      transcript, status, sessionBase: '/sessions', language: { value: 'fr' }, show: () => assert.fail('display'),
+      getConversation: () => ({ session, interject: () => assert.fail('playback') }),
+      api: async () => ({ work: { turnId, status: 'answered', reply: { text: 'Stale.', display: [{}],
+        written: { ...answer().written, revision: turnId === 'other' ? 3 : 1 } } } })
+    });
+    await follow(session, 'expected');
+    assert.equal(fragment.dataset.spoken, undefined);
+    assert.equal(fragment._writtenTurn.written.revision, 2);
+    assert.equal(status.textContent, '');
+  }
 });

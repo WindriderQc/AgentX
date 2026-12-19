@@ -12,10 +12,11 @@ window.followConversationMember = function ({ api, sessionBase, transcript, stat
     status.textContent = waiting;
     for (let round = 0; round < 20 && here(); round += 1) {
       let work;
-      try { work = (await api(url))?.work; } catch { return; }
-      if (!work || !here()) return;
-      if (work.pending) continue;
+      try { work = (await api(url))?.work; } catch { work = null; }
+      if (!here()) return;
+      if (work?.turnId === turnId && work.pending && round < 19) continue;
       if (status.textContent === waiting) status.textContent = '';
+      if (work?.turnId !== turnId || work.pending) return;
       transcript.querySelector('.empty')?.remove();
       const previous = [...transcript.querySelectorAll('.conversation-message.assistant[data-turn]')]
         .find(item => item.dataset.turn === turnId);
@@ -32,8 +33,12 @@ window.followConversationMember = function ({ api, sessionBase, transcript, stat
         transcript.append(row); transcript.scrollTop = transcript.scrollHeight;
         return;
       }
+      if (row.dataset.spoken === 'true') return;
+      if (!WrittenReply.render(row, work.reply, { language: language.value })) {
+        if (row._writtenTurn) return;
+        row.textContent = work.reply.text;
+      }
       row.className = 'conversation-message assistant'; row.dataset.speaker = name; row.dataset.spoken = 'false';
-      if (!WrittenReply.render(row, work.reply, { language: language.value }) && !row._writtenTurn) row.textContent = work.reply.text;
       if (!previous) transcript.append(row);
       transcript.scrollTop = transcript.scrollHeight;
       for (const block of work.reply.display || []) show(block);
