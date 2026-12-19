@@ -1180,15 +1180,19 @@ without a message selection is refused and must refresh. The native `gog`
 installation must support `gmail messages search` with `nextPageToken` and
 `gmail batch modify`; there is no whole-thread mutation fallback.
 
-Use the same external `GMAIL_SECRETARY_ACCOUNT`, `GMAIL_SECRETARY_GOG` and
-`GMAIL_SECRETARY_KEYRING_FILE` settings as the evidence collector, or explicit
-CLI options. `GMAIL_SECRETARY_TIMEZONE` defaults to UTC. When no CLI or environment override is supplied, the helper reads the existing
-`gmail-secretary` plugin settings from `~/.openclaw/openclaw.json` (or
-`OPENCLAW_CONFIG_PATH`) on its native host. The OpenClaw profile remains the
-account/keyring authority; Core does not copy credentials into SSH commands.
+Install the sibling `integrations/google/agentx_google.py` with the desk
+helper. The [shared Google connection](../../docs/PERSONAL_CALENDAR.md#shared-google-connection)
+in `~/.config/agentx/google.json` supplies the credential host's settings.
+Explicit CLI options take precedence over `GMAIL_SECRETARY_ACCOUNT`,
+`GMAIL_SECRETARY_GOG`, `GMAIL_SECRETARY_KEYRING_FILE`, `GMAIL_SECRETARY_TIMEZONE`
+and `GMAIL_SECRETARY_ROOT`, which override the file. An invalid file
+refuses the request. Only when it is absent does the desk consult the
+`gmail-secretary` plugin settings in `~/.openclaw/openclaw.json` or
+`OPENCLAW_CONFIG_PATH`. Core keeps credentials out of SSH commands.
 
-Core uses `OPENCLAW_INVENTORY_SSH_TARGET` and an explicit
-`SECRETARY_MAIL_REMOTE_ROOT` (falling back to `CODING_DISPATCHER_REMOTE_ROOT`).
+Core uses `SECRETARY_MAIL_SSH_TARGET` and `SECRETARY_MAIL_REMOTE_ROOT`.
+The respective legacy defaults are `OPENCLAW_INVENTORY_SSH_TARGET` and
+`CODING_DISPATCHER_REMOTE_ROOT`.
 The root must be the canonical checkout on that host. With no native settings,
 mail actions report unavailable while the rest of the desk remains usable.
 Personal Secretary routes are accessible through the private LAN without a
