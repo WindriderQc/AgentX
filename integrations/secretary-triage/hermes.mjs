@@ -46,14 +46,14 @@ export async function hermesSettings(config, env) {
 export function hermesExtractor({ hermes, evidenceRoot, requestId, token }, run = invoke) {
   const dir = path.join(evidenceRoot, 'transport-state', 'gmail-triage', requestId);
   let sequence = 0;
-  return async (system, message) => {
+  return async (system, message, schema) => {
     const turnId = randomUUID();
     const file = path.join(dir, String(++sequence) + '.json');
     const intent = { engine: 'hermes', profile: 'secretary', requestId, turnId, startedAt: new Date().toISOString() };
     await privateDirectory(dir);
     await privateJson(file, intent, { exclusive: true });
     // No fallback on timeout or lost replies. The parent operation remains fenced.
-    const reply = await run(hermes, { turnId, system, message, token });
+    const reply = await run(hermes, { turnId, system, message, schema, token });
     if (reply?.turnId !== turnId || !reply.answer || typeof reply.answer !== 'object' || Array.isArray(reply.answer)) {
       throw new Error('Invalid Hermes answer');
     }

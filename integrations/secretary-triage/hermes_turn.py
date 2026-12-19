@@ -63,19 +63,25 @@ def main(request):
     home = Path(os.environ["HERMES_HOME"])
     with (home / "config.yaml").open("x") as f:
         json.dump(config, f)
+    with (home / "SOUL.md").open("x") as f:
+        f.write(soul)
     from run_agent import AIAgent
+    instructions = (request["system"] + "\nScheduled extraction mode. AgentX already read the source. "
+                    "No tools or conversation are available. Your entire reply must be one JSON object. "
+                    "Start with { and end with }. No Markdown, code fences or surrounding text.")
+    response_format = {"type": "json_schema", "json_schema": {
+        "name": "secretary_extraction", "strict": True, "schema": request["schema"]}}
     agent = AIAgent(
         provider="custom", model="agentx-primary", base_url=base, api_mode="chat_completions",
         api_key=request["token"], session_id=identity, enabled_toolsets=[], max_iterations=1,
         quiet_mode=True, skip_memory=True, skip_context_files=True, skip_background_review=True,
+        load_soul_identity=True, ephemeral_system_prompt=instructions,
         reasoning_config={"enabled": False},
-        request_overrides={"extra_body": {"temperature": 0, "response_format": {"type": "json_object"},
+        request_overrides={"extra_body": {"temperature": 0, "response_format": response_format,
                                           "reasoning_effort": "none"}})
     try:
         require(not agent.tools and agent.session_id == identity)
-        system = (soul + "\n\nScheduled extraction mode. AgentX has already read the source. "
-                  "No tools or conversation are available. Return only the requested JSON.\n" + request["system"])
-        reply = agent.run_conversation(request["message"], system_message=system, task_id=identity)
+        reply = agent.run_conversation(request["message"], task_id=identity)
         return {"turnId": identity, "answer": extract(reply)}
     finally:
         agent.close()
