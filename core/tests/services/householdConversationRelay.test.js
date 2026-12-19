@@ -339,6 +339,11 @@ test.each([['text', 'en', false], ['voice', 'fr', false], ['voice', 'fr', true]]
   expect((await conversations.getTurn({ sessionId: world.session.sessionId, traceId: relayId })).replyText).toBe(answer);
   expect(world.state.runs).toHaveLength(1);
   expect(world.state.inference.every(input => input.model === 'synthetic-guardian')).toBe(true);
+  if (explicit) {
+    const messages = world.state.inference.at(-1).messages;
+    expect(messages[0].content).toContain('demande quel sujet reprendre');
+    expect(messages.filter(m => m.role !== 'system')).toEqual([{ role: 'user', content: question }]);
+  }
   expect(done(relay).tools.conversationRelay.relayFor).toMatchObject({ authority: 'hermes', runId: running.runId, turnId: firstId });
   expect(done(relay).continuity).toMatchObject({ status: 'limited', source: 'core.conversation-continuity' });
   expect(done(relay).knowledge).toMatchObject({ enabled: false, used: false });
