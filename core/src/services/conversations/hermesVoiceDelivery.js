@@ -10,14 +10,18 @@ function spokenLines(text) {
 // text. Only the native turn can confirm that those words accompanied tools.
 // No row, argument, reasoning or tool result leaves this comparison.
 function matchesVoiceTurn(page, state, receipt, streamed) {
-  if (page?.session_id !== receipt.session_id || !Array.isArray(page.data)) return false;
+  const foreignRun = item => item.run_id != null && item.run_id !== state.runId;
+  if (page?.session_id !== receipt.session_id || foreignRun(page) || !Array.isArray(page.data)) return false;
   const start = page.data.findLastIndex(row => row.role === 'user');
   if (start < 0) return false;
   const rows = page.data.slice(start);
   const first = rows[0], last = rows.at(-1);
-  if (rows.some(row => row.session_id !== receipt.session_id)
-      || first?.role !== 'user' || first.content !== state.requestText
-      || !Number.isFinite(first.timestamp) || first.timestamp < receipt.created_at
+  const end = receipt.completed_at ?? Date.now() / 1000;
+  const outsideRun = time => !Number.isFinite(time) || time < receipt.created_at || time > end;
+  if (!Number.isFinite(end) || outsideRun(first.timestamp)
+      || rows.some(row => row.session_id !== receipt.session_id || foreignRun(row)
+        || row.timestamp != null && outsideRun(row.timestamp))
+      || first.role !== 'user' || first.content !== state.requestText
       || last?.role !== 'assistant' || last.tool_calls?.length || last.content !== receipt.output) return false;
   const tools = state.toolReceipts.map(r => r.tool);
   const seen = new Set(), pending = new Set();
@@ -28,24 +32,30 @@ function matchesVoiceTurn(page, state, receipt, streamed) {
       continue;
     }
     if (row.role !== 'assistant' || pending.size || !Array.isArray(row.tool_calls) || !row.tool_calls.length) return false;
+    // Parallel tools can finish in any order within this phase only.
+    const batch = tools.splice(0, row.tool_calls.length);
     for (const call of row.tool_calls) {
-      const index = tools.indexOf(call.function?.name);
+      const index = batch.indexOf(call.function?.name);
       if (index < 0 || typeof call.id !== 'string' || !call.id || seen.has(call.id)) return false;
-      tools.splice(index, 1);
+      batch.splice(index, 1);
       seen.add(call.id);
       pending.add(call.id);
     }
     const text = (row.content ?? '').trim();
     if (!rest.startsWith(text)) return false;
     if (text) commentary = true;
-    rest = rest.slice(text.length).trimStart();
+    rest = rest.slice(text.length);
+    if (/[\p{L}\p{M}\p{N}]$/u.test(text) && /^[\p{L}\p{M}\p{N}]/u.test(rest)) return false;
+    rest = rest.trimStart();
   }
   return commentary && !pending.size && !tools.length && spokenLines(rest.trimEnd()) === spokenLines(receipt.output.trim());
 }
 
 async function confirmVoiceDelivery(http, state, receipt, streamed) {
   const tools = state.toolReceipts;
+  const submitted = state.body?.input?.at(-1);
   if (state.channel !== 'voice' || !tools?.length || tools.length > 24
+      || submitted?.role !== 'user' || typeof submitted.content !== 'string' || submitted.content !== state.requestText
       || !state.runId || state.runId !== receipt.run_id || !Number.isFinite(receipt.created_at)
       || receipt.partial || receipt.completed === false || !receipt.output.trim()
       || !streamed.trimEnd().endsWith(receipt.output.trim().split('\n').at(-1))

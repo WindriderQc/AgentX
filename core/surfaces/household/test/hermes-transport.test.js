@@ -443,6 +443,7 @@ function voiceToolTurns(change = () => {}) {
     return reply(receipt);
   } });
   f.request.channel = 'voice';
+  f.request.turnContext = '';
   return { f, output };
 }
 
@@ -471,7 +472,18 @@ test('a different native turn, unverified commentary or changed final answer sti
     ({ page }) => { page.data[1].session_id = 'another'; },
     ({ page }) => { page.data[0].content = 'Another request'; },
     ({ page }) => { page.data[0].timestamp = 99; },
+    ({ page }) => { page.run_id = 'run_another'; },
+    ({ page }) => { page.data[1].run_id = 'run_another'; },
+    ({ page, receipt }) => { page.data[0].timestamp = 200; receipt.completed_at = 102; },
     ({ page }) => { page.data[1].content += ' Unseen words.'; },
+    ({ page, events, receipt }) => {
+      page.data.at(-3).content = events.at(-5).delta = 'Im';
+      page.data.at(-1).content = receipt.output = events.at(-2).delta = 'possible.';
+    },
+    ({ page, events }) => {
+      page.data[1].tool_calls[0].function.name = 'second';
+      events.filter(e => e.event === 'tool.completed')[1].tool = 'second';
+    },
     ({ page }) => { page.data[2].tool_call_id = 'unrelated'; },
     ({ page }) => { page.data[1].tool_calls[0].function.name = 'another'; },
     ({ page }) => { page.data.at(-1).content += ' More.'; },
@@ -507,15 +519,16 @@ test('native paragraph spacing is harmless only for plain speech with every line
 });
 
 test('native voice checks are bounded, optional and never run for a typed mismatch', async () => {
-  for (const scenario of ['text', 'oversize', 'noSession', 'unexpectedRole']) {
+  for (const scenario of ['text', 'oversize', 'noSession', 'unexpectedRole', 'augmented']) {
     const { f } = voiceToolTurns(({ page, receipt }) => {
       if (scenario === 'oversize') page.data[2].content = 'x'.repeat(2 * 1024 * 1024);
       if (scenario === 'noSession') delete receipt.session_id;
       if (scenario === 'unexpectedRole') page.data[1].role = 'system';
     });
     if (scenario === 'text') f.request.channel = 'text';
+    if (scenario === 'augmented') f.request.turnContext = 'synthetic additional context';
     await assert.rejects(f.run(f.request), { code: 'HERMES_OUTPUT_MISMATCH' });
-    assert.equal(f.calls.filter(c => c.path.endsWith('/messages')).length, ['text', 'noSession'].includes(scenario) ? 0 : 1);
+    assert.equal(f.calls.filter(c => c.path.endsWith('/messages')).length, ['text', 'noSession', 'augmented'].includes(scenario) ? 0 : 1);
     assert.equal(f.calls.filter(c => c.method === 'POST').length, 1);
   }
 });
