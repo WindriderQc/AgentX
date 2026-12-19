@@ -207,6 +207,28 @@ describe('trusted runtime services', () => {
       expect(deps.resolveInferenceContract).toHaveBeenCalledWith(expect.anything(), { includeArtifactIdentity: true });
     } finally { authorize.mockRestore(); }
   });
+  test('structured extraction reaches native chat with its exact schema and no provider envelope', async () => {
+    const schema = { type: 'object', required: ['category'], additionalProperties: false,
+      properties: { category: { type: 'string', enum: ['A', 'B'] } } };
+    const request = { mode: 'chat', model: 'model-a', messages: [{ role: 'user', content: 'classify' }],
+      response_format: { type: 'json_schema', json_schema: { name: 'extraction', strict: true, schema } } };
+    for (const format of [undefined, 'json']) {
+      const deps = inferenceDeps();
+      await executeRoutedInference(deps, { ...request, format });
+      const payload = JSON.parse(deps.fetch.mock.calls[0][1].body);
+      expect(payload.format).toEqual(format ?? schema);
+      expect(payload).not.toHaveProperty('response_format');
+    }
+  });
+
+  test.each([null, [], {}, 'json'])('invalid extraction schema %j cannot dispatch free-form chat', async schema => {
+    const deps = inferenceDeps();
+    await expect(executeRoutedInference(deps, { mode: 'chat', model: 'model-a',
+      messages: [{ role: 'user', content: 'classify' }], response_format: { type: 'json_schema', json_schema: { schema } }
+    })).rejects.toMatchObject({ code: 'INFERENCE_SCHEMA_INVALID', statusCode: 400 });
+    expect(deps.fetch).not.toHaveBeenCalled();
+  });
+
   test('accounts for the same tools and tool-call messages sent to the native chat wire', async () => {
     const deps = inferenceDeps();
     const messages = [{ role: 'assistant', content: '',
