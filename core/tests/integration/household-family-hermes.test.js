@@ -128,6 +128,10 @@ test('Family voice through Hermes preserves the timer across a guardian handoff 
 
   const view = await turn('Je veux voir l’écosystème.', 'text');
   expect(view.model.hostKey).toBe('primary');
+  const system = executeForTest.mock.calls.at(-2)[0].messages[0].content;
+  expect(system).toContain(require('../../src/services/voice/presentation').VOICE_PRESENTATION_INSTRUCTION);
+  expect(system).toContain('private information');
+  expect(system).not.toMatch(/<show kind="(?:page|secret)"/);
   expect(executeForTest.mock.calls.at(-2)).toMatchObject([{ model: 'synthetic-primary' },
     { requireIdleHost: true, conversationContinuity: { state: 'primary' } }]);
   expect(executeForTest.mock.calls.at(-1)).toMatchObject([

@@ -1,5 +1,31 @@
 # Content presented during a conversation
 
+## Voice and screen instructions
+
+[Core’s presentation module](../core/src/services/voice/presentation.js)
+owns the spoken opening, complete written detail, explicit reading and
+`<show>` grammar. The assistant’s `SOUL.md` provides identity and tone.
+The AgentX skill follows the active turn's instructions. A client without
+a screen contract gets ordinary prose.
+
+| Surface | Presentation available to the model |
+| --- | --- |
+| Playground voice | Spoken prose and written text, lists, tables, code and links |
+| Personal Hermes voice with explicit input | A fixed plan and presentation instruction adds page IDs, public picture requests and simple math. No instance catalogue or private source travels with it. Typed turns have empty instructions. |
+| Household with context | [Household](../core/surfaces/household/reply-channels.js) supplies enabled picture sources, math guidance and eligible destinations. Only personal turns support masked credentials. |
+| Family | Only a resolved family destination can use a page block. When the turn offers `family_open_view`, that tool handles navigation. Private information stays out of the answer. |
+
+A simple question gets a direct answer. Before substantial native voice work,
+the assistant can give a short plan. A detailed result starts with useful
+findings spoken aloud, followed by complete written details. Requested reading,
+stories and safety guidance stay audible.
+
+[The streaming parser](../core/src/services/voice/replyChannels.js) separates
+speech and display. Each destination and image request still goes through its
+own validation. A display proposal alone cannot establish what the user sees.
+
+## Written answer and playback
+
 Household retains the complete safe written answer on its existing canonical
 Core turn. Versioned `written.segments` keep prose and references to the turn's
 existing display blocks in source order. Bodies remain in `display`; secrets
