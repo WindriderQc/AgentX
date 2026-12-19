@@ -27,6 +27,7 @@ const schema = new Schema({
     temporaryJudge: { type: Schema.Types.Mixed, immutable: true },
     restoration: Schema.Types.Mixed,
     release: Schema.Types.Mixed,
+    settlement: Schema.Types.Mixed,
     finishedAt: Date
 }, { timestamps: true, minimize: false, strict: 'throw' });
 

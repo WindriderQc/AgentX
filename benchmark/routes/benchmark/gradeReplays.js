@@ -1,7 +1,7 @@
 'use strict';
 
 const router = require('express').Router();
-const { startReplay, readReplay } = require('../../src/services/benchmark/gradeReplayJobs');
+const { startReplay, readReplay, reconcileReplay } = require('../../src/services/benchmark/gradeReplayJobs');
 const { comparison } = require('../../src/services/benchmark/gradeReplayComparison');
 const { check, requestIdPattern } = require('../../src/services/benchmark/gradeReplayRequest');
 const logger = require('../../config/logger');
@@ -23,6 +23,7 @@ function json(handler) {
 }
 
 router.post('/grade-replays', json(req => startReplay(req.body)));
+router.post('/grade-replays/reconcile', json(req => reconcileReplay(req.body)));
 router.get('/grade-replays/comparison', json(() => comparison()));
 router.get('/grade-replays/judge-profile/:seriesId', json(req =>
     require('../../src/services/benchmark/replayJudgeProfile').replayJudgeProfile(req.params.seriesId)));

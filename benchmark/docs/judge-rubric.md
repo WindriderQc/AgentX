@@ -317,6 +317,18 @@ snapshot before releasing admission. Only jobs with both receipts can
 contribute grades or authorize blind reasoning. An uncertain outcome
 requires reconciliation by the original request ID.
 
+When recovery records the same Core release before the worker, the worker
+accepts the identical receipt for its own admission. For an older temporary
+judge replay left uncertain with `WORKLOAD_ADMISSION_RELEASE_RECONCILIATION_PENDING`,
+first verify termination and restoration and close the original queue
+dispatch as failed. Submit the original request body unchanged to
+`POST /api/benchmark/grade-replays/reconcile`. Benchmark checks the queue
+receipt and the resolved native workload journal independently. Only an
+empty grading attempt can release its source reservations. Its original
+error and finish time remain visible in storage. Repeating this call
+returns the same failed receipt. Grading requires a new queued request.
+Blind controls and reasoning-only reviews are ineligible.
+
 ### Native inference interruption
 
 A managed standalone calibration stops when its inference times out without a
