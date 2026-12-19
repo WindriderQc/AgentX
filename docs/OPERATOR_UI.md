@@ -381,11 +381,15 @@ check. Planning never starts inference.
 
 **Recent comparisons** shows one recorded experiment at a time. Read the
 paired differences against **Independent** to estimate what sharing changed.
-The three teams share blind drafts in v2. The campaign total counts those
+The three teams share blind drafts from v2 onward. The campaign total counts those
 calls once. Each strategy shows its full cost if run alone. Compare scores
-by seed and check how many patches applied before tests. Expand individual
-trials to inspect verifier outcomes and differing verdicts on identical
-chair inputs. An incomplete experiment has no accuracy report.
+by seed and check how many patches applied before tests. For v3 repairs,
+Benchmark builds diffs from numbered line replacements. **Revision fallback**
+shows original passes, replacements, recovered passes and the final count.
+A chair patch that cannot apply gives way to the first applicable revision
+in seat order, before tests. Expand individual trials to inspect which
+revision was used and compare raw chair verdicts on identical inputs.
+An incomplete experiment has no accuracy report.
 These results stay separate from model ranks and qualifications. See the
 [collaboration protocol](../benchmark/docs/collaboration.md) for budgets,
 scoring and operator steps.

@@ -2,7 +2,9 @@
 
 const { mean, summarizePairedDeltas } = require('../benchmark/pairedStatistics');
 const { isDeepStrictEqual } = require('node:util');
-const { matrix, STRATEGIES, PROTOCOL } = require('./plan');
+const { matrix, STRATEGIES, PROTOCOL, LEGACY, FALLBACK } = require('./plan');
+const { EDIT_FORMAT } = require('./edits');
+const { originalVerdict, validateSelection } = require('./selection');
 const { isPatchStatus } = require('./patchValidation');
 
 const count = (values, matches) => values.filter(matches).length;
@@ -36,7 +38,7 @@ function executionSummary(plan, rows) {
   };
 }
 
-function armSummary(rows) {
+function armSummary(plan, rows) {
   const calls = rows.flatMap(row => row.calls);
   const seats = rows.flatMap(row => row.members);
   const before = seat => seat.initial.pass;
@@ -51,12 +53,20 @@ function armSummary(rows) {
     meanDurationMs: fixed(mean(rows.map(row => row.durationMs))),
     verificationMs: sum(rows, 'verificationMs'),
     ...(calls[0].patch && { patches: patchSummary(calls) }),
+    ...(plan.fallback && {
+      selection: {
+        originalPassed: count(rows, row => originalVerdict(row).pass),
+        applicable: count(rows, row => row.calls.at(-1).patch === 'applies' || row.fallback),
+        fallbackUsed: count(rows, row => row.fallback),
+        fallbackPassed: count(rows, row => row.fallback && row.verdict.pass)
+      }
+    }),
     team: seats.length ? {
       samples: seats.length,
       initialAccuracy: rate(seats, before), revisedAccuracy: rate(seats, after),
       anyRevisedPassRate: rate(rows, row => row.members.some(after)),
-      missedBySynthesis: count(rows, row => row.members.some(after) && !row.verdict.pass),
-      solvedBySynthesis: count(rows, row => !row.members.some(after) && row.verdict.pass),
+      missedBySynthesis: count(rows, row => row.members.some(after) && !originalVerdict(row).pass),
+      solvedBySynthesis: count(rows, row => !row.members.some(after) && originalVerdict(row).pass),
       corrected: count(seats, corrected), regressed: count(seats, regressed),
       changed: count(seats, seat => seat.changed), notesWritten: count(seats, seat => seat.posted),
       sawPeer: count(seats, seat => seat.peersSeen > 0),
@@ -80,7 +90,8 @@ function contrast(plan, groups, strategy, baseline) {
     interval95Points: stats.bootstrapInterval, lowPairCount: stats.lowPairCount,
     ...(plan.sharedDrafts && baseline !== 'solo' && {
       matchingChairInputs: sameChair.length,
-      discordantChairVerdicts: count(sameChair, group => group[strategy].verdict.pass !== group[baseline].verdict.pass)
+      discordantChairVerdicts: count(sameChair, group =>
+        originalVerdict(group[strategy]).pass !== originalVerdict(group[baseline]).pass)
     }),
     matchingDrafts: baseline === 'solo' ? null : count(groups, group =>
       group[strategy].calls.slice(0, plan.seats).every((call, i) =>
@@ -98,18 +109,25 @@ function validateArm(plan, row, pair) {
     const phase = !k ? 'solo' : i < k ? 'draft' : i < 2 * k ? 'revision' : 'synthesis';
     const seat = i < 2 * k ? i % k + 1 : null;
     const expectedReuse = plan.sharedDrafts && phase === 'draft' && row.strategy !== pair.order.find(s => s !== 'solo');
-    if (call.phase !== phase || call.seat !== seat || call.seed !== pair.seed + i
+    const validPatch = !plan.patchValidation ? call.patch === undefined
+      : isPatchStatus(call.patch) || (plan.protocol === 'agentx.collaboration/v2' && call.patch === 'hunk_counts');
+    if (!validPatch || call.phase !== phase || call.seat !== seat || call.seed !== pair.seed + i
       || Boolean(call.reused) !== Boolean(expectedReuse)
-      || (plan.patchValidation ? !isPatchStatus(call.patch) : call.patch !== undefined)
       || call.cap !== (plan.caps?.[phase] ?? (k ? plan.tokens : plan.armBudget))
       || (call.tokensOut !== null && (!Number.isSafeInteger(call.tokensOut) || call.tokensOut < 0 || call.tokensOut > call.cap))) {
       throw new Error('Mismatched collaboration protocol');
     }
   });
+  if (plan.fallback) validateSelection(row);
+  else if (row.fallback !== undefined) throw new Error('Unexpected revision fallback');
 }
 
 function summarize(plan, rows, dryRun) {
-  if (plan.protocol !== 'agentx.collaboration/v1' && (plan.protocol !== PROTOCOL || !plan.sharedDrafts || !plan.caps)) {
+  const edits = plan.protocol === PROTOCOL && plan.suite === 'repo';
+  if ((!LEGACY.includes(plan.protocol) && plan.protocol !== PROTOCOL)
+    || (plan.protocol !== 'agentx.collaboration/v1' && (!plan.sharedDrafts || !plan.caps))
+    || (edits ? !plan.patchValidation || plan.editFormat !== EDIT_FORMAT || plan.fallback !== FALLBACK
+      : plan.editFormat !== undefined || plan.fallback !== undefined)) {
     throw new Error('Unknown collaboration protocol');
   }
   const pairs = matrix(plan);
@@ -139,7 +157,7 @@ function summarize(plan, rows, dryRun) {
     return group;
   });
   if (!groups.length || rows.length !== groups.length * STRATEGIES.length) throw new Error('Unexpected collaboration rows');
-  const strategies = Object.fromEntries(STRATEGIES.map(strategy => [strategy, armSummary(groups.map(g => g[strategy]))]));
+  const strategies = Object.fromEntries(STRATEGIES.map(strategy => [strategy, armSummary(plan, groups.map(g => g[strategy]))]));
   return {
     kind: dryRun ? 'reference_check' : 'measured',
     planFingerprint: plan.fingerprint, strategies,
@@ -159,6 +177,8 @@ function summarize(plan, rows, dryRun) {
       taskId: group.solo.taskId, repeat: group.solo.repeat,
       ...(plan.sharedDrafts && { seed: pairs[index].seed }),
       ...(plan.patchValidation && { patches: Object.fromEntries(STRATEGIES.map(s => [s, group[s].calls.at(-1).patch])) }),
+      ...(plan.fallback && { fallbacks: Object.fromEntries(STRATEGIES.filter(s => group[s].fallback).map(s =>
+        [s, { seat: group[s].fallback.seat, originalOutcome: group[s].fallback.original.outcome }])) }),
       outcomes: Object.fromEntries(STRATEGIES.map(strategy => [strategy, group[strategy].verdict.outcome]))
     }))
   };

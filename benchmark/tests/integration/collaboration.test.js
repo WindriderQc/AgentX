@@ -62,7 +62,8 @@ function setup() {
 test('read-only planning validates options and lists no invented measurements', async () => {
   const result = await request(app).get(base + '/plan?suite=repo&tasks=sum-sign&seats=3&tokens=512').expect(200);
   expect(result.headers['cache-control']).toBe('no-store');
-  expect(result.body.data).toMatchObject({ calls: 16, armBudget: 3584, maxGeneratedTokens: 11072 });
+  expect(result.body.data).toMatchObject({ calls: 16, armBudget: 3584, maxGeneratedTokens: 11072,
+    protocol: 'agentx.collaboration/v3', editFormat: 'line-replacements/v1', fallback: 'first-applicable-revision' });
   expect(JSON.stringify(result.body)).not.toMatch(/solutionDiff|hiddenTest|unified diff/);
   for (const q of ['seats=1', 'tokens=-1', 'tasks=bad', 'host=example', 'tasks=a&tasks=b']) {
     await request(app).get(base + '/plan?' + q).expect(400);
@@ -219,7 +220,7 @@ test('the native standalone resolver accepts each cap and the real draft protoco
   });
 });
 
-test('retrying the same v1 request reads the original result without admitting a v2 campaign', async () => {
+test('retrying the same v1 request reads the original result without admitting a new campaign', async () => {
   const deps = setup();
   const { fingerprint } = require('../../../shared/workerContract');
   const { plan } = require('../../src/services/collaboration/plan').prepareEvaluation(input);
@@ -239,3 +240,33 @@ test('retrying the same v1 request reads the original result without admitting a
   expect(deps.events).toEqual([]);
   expect(deps.generate).not.toHaveBeenCalled();
 });
+
+test.each(['agentx.collaboration/v1', 'agentx.collaboration/v2'])(
+  'a %s repair request still replays its original diff protocol and rejects changed inputs', async protocol => {
+    const deps = setup();
+    const { fingerprint } = require('../../../shared/workerContract');
+    const trial = { ...input, suite: 'repo', tasks: ['sum-sign'] };
+    const { plan, tasks } = require('../../src/services/collaboration/plan').prepareEvaluation(trial);
+    const { requestId, model, host, core } = trial;
+    expect(plan.tasks[0].fingerprint).not.toEqual(tasks[0].legacyFingerprint);
+    plan.protocol = protocol;
+    plan.tasks[0].fingerprint = tasks[0].legacyFingerprint;
+    for (const key of ['fingerprint', 'fallback', 'editFormat']) delete plan[key];
+    if (protocol.endsWith('/v1')) {
+      for (const key of ['seeds', 'caps', 'patchValidation', 'sharedDrafts']) delete plan[key];
+      plan.calls = 16;
+      plan.maxGeneratedTokens = plan.armBudget * 4;
+    }
+    plan.fingerprint = fingerprint(plan);
+    await Run.create({ _id: requestId, model, host, plan, status: 'completed',
+      requestFingerprint: fingerprint({ plan, model, host, core }),
+      report: { kind: 'measured', planFingerprint: plan.fingerprint } });
+    expect(await runCampaign(trial, deps)).toMatchObject({
+      replayed: true, protocol, report: { planFingerprint: plan.fingerprint }
+    });
+    for (const change of [{ seed: 102 }, { tasks: ['max-pick'] }, { model: 'other' }]) {
+      await expect(runCampaign({ ...trial, ...change }, deps)).rejects.toThrow(/different plan/);
+    }
+    expect(deps.events).toEqual([]);
+    expect(deps.generate).not.toHaveBeenCalled();
+  });

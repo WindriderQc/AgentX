@@ -44,7 +44,7 @@ call. No phase borrows unspent tokens from a previous call.
 | Repository repairs | `t + floor(t / 16)` | `2t − draft` | 1,088 / 960 / 1,024 | 5,120 |
 
 Math gives more room to review a short answer. Repair drafts need space
-for both a check and a complete diff. At the default two seats the four
+for both a check and complete replacement blocks. At the default two seats the four
 strategies together use 12 distinct calls per trial. The maximum actual
 output is 19,456 tokens for math and 16,128 for repairs if the base is 1,024.
 Input length, actual generation and elapsed time can differ.
@@ -72,13 +72,14 @@ and synthesis. Compare Council and the board against that team to estimate
 the effect of showing peers' work at revision. Compare them against solo to
 assess the whole strategy within a fixed output allowance.
 
-In protocol v2 the first team to run generates the blind drafts once.
+Since protocol v2 the first team to run generates the blind drafts once.
 All teams receive exactly the same ordered answers, notes and truncations.
 Their hashes, receipts and private draft grades must match. Reuse ends
 at the task and repetition boundary. Reviews and chairs still run separately.
 Even identical synthesis inputs and seeds may yield different verdicts.
 The report counts those disagreements. Historical v1 reports retain their
-original budgets and independently generated drafts.
+original budgets and independently generated drafts. Historical v2 repairs
+retain model-authored diffs and the original chair verdict.
 
 Order rotates across tasks and repetitions. Each repetition adds 1,000
 to the starting seed. Each task adds its zero-based index times `2k + 1`.
@@ -89,25 +90,63 @@ for a single run. For five repetitions starting at 101, the starting seeds
 are 101, 1101, 2101, 3101 and 4101. The full two-seat plan requires 360
 math calls and 780 repair calls.
 
-## Patch feedback before selection
+## Deterministic repair patches and revision fallback
 
-The repair runner checks the extracted diff with `git apply --check` on
-fresh copies of only the editable prompt files. Each member receives a
-diagnostic on its own draft. The board carries only the peer's posted note.
-The chair sees diagnostics for all submitted proposals. Feedback is limited
-to applicability, missing or truncated patches, invalid scope, malformed
-diffs, context mismatches and incorrect hunk counts. A second check with
-`--recount` can identify a count error and provide the old and new line
-counts. It never rewrites or accepts a candidate for grading. Git error text,
-private files and test outcomes stay out of the prompts. Checks on solo and
-final answers are recorded for analysis only.
+In v3, the editable files have numbered lines. Each repair answer gives one
+or more replacements against those originals. The following example replaces
+line 2 with two lines. The numbers and the `|` separators stay out of the
+replacement text.
+
+```text
+REPLACE src/example.js 2 2
+  const value = read();
+  return value;
+END
+```
+
+Both line numbers are inclusive. An empty block removes the specified lines.
+To insert lines, replace an adjacent line and include it in the result.
+Separate blocks can target distinct ranges or files in any order. An
+unclosed block, trailing prose, an invalid range, overlapping edits, or an
+unlisted path rejects the entire proposal. A no-op cannot count as a patch.
+
+Benchmark constructs the changed contents in memory in original coordinates.
+It emits a single unified hunk per changed file in fixture order. File paths,
+old lines, context, counts and line endings come from the editable originals
+and the computed result. The model never sets Git metadata. The exact diff
+passes through `git apply --check` on fresh copies of only the editable files.
+The isolated grader receives that same diff. No relaxed application, repair
+of malformed replies or test feedback occurs.
+
+Each reviewing member sees only its own draft diagnostic. The board carries
+only a peer's posted note. The chair sees diagnostics on all proposals.
+Diagnostics use fixed messages and omit Git errors and private file names.
+
+If the chair's patch applies, it is the selected answer, even if tests later
+fail. Otherwise, the first applicable **revision** in seat order replaces it.
+With no eligible revision the original failure stands. Solo, drafts and math
+never participate in fallback. Selection precedes grading. An eligible
+revision is graded once and its verdict is reused. No extra model call,
+additional token allowance or verifier-guided search is involved.
+
+The report distinguishes raw and selected results.
+
+- Patch status by phase and chair misses, solves and verdict disagreements
+  describe the raw answers. The last phase is the original Solo or chair call.
+- The selection table gives the original success count, replacements,
+  recovered passes, and how many selected answers applied and passed.
+  Individual trials identify the seat and original failure on replacement.
+- Final accuracy, per-seed counts and paired contrasts use the selected
+  verdicts. The difference between original and selected success counts
+  measures the observed contribution of fallback on these same calls.
+  Comparing v3 with v2 also changes the repair prompt and output format.
 
 ## Scoring and interpretation
 
 - **Math** uses the hard catalog's six exact integer prompts. A single
   integer must match with zero tolerance.
 - **Repository repairs** use the 13 authored fixtures. The candidate sees
-  the stated task, allowed files and public test. Each patch must apply in
+  the stated task, numbered editable files and public test. Each patch must apply in
   a fresh scratch tree, stay in scope and pass public, withheld and applicable
   regression tests. Candidate commands run with a five-second timeout per
   test, a read-only checkout, private temporary storage and no network.
@@ -118,12 +157,13 @@ final answers are recorded for analysis only.
   the same Benchmark configuration. Keep the service permissions intact.
   No unsandboxed fallback exists for this suite.
 - Empty or token-limited responses fail and supply no usable partial answer.
+  A truncated chair answer may trigger revision fallback in v3.
   Failed reference checks or unavailable isolation stop the comparison.
   The reference answer and test verdicts never enter a live model request.
 - **Final accuracy** counts the selected answers that pass. The fraction of
   trials with at least one correct revision measures what was available to
-  the chair. It cannot substitute for the final accuracy. A chair miss loses
-  a correct revision. A chair solve succeeds when every revision failed.
+  the chair. A chair miss means the original synthesis failed despite a
+  correct revision. A chair solve succeeds when every revision failed.
 - **Corrected** and **regressed** count individual transitions from wrong
   to right and right to wrong. Exact matches to another participant's draft
   are descriptive. A visible note need not contain that participant's answer,
@@ -169,8 +209,8 @@ keeps native heartbeats active. It never edits the host pin. The report
 becomes available only after all trials and both native releases succeed.
 
 The private `CollaborationRun` journal has one entry per request ID. It
-holds the plan and contract identities, call hashes, counts, grades, pending
-dispatch and native release receipts. It stores no raw answers, private
+holds the plan and contract identities, call and generated patch hashes,
+counts, grades, fallback choices, pending dispatch and native release receipts. It stores no raw answers, private
 reasoning, prompts or test output. Preserve the native evidence when closing
 the queue's operator receipt. A lost reply requires reconciliation with that
 same identity. An identical invocation reads the existing entry without
