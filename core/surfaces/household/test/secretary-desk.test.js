@@ -134,6 +134,25 @@ test('the desk follows scheduled Operations evidence without an OpenClaw invento
   }
 });
 
+test('the Gmail desk distinguishes hourly triage from catch-up while keeping the watchdog independent', () => {
+  for (const minutes of [60, 5]) {
+    const desk = localDesk({ mutate(job) {
+      if (job.id !== triageId) return;
+      job.schedule.minutes = minutes;
+      job.lastRun.metrics = { verified: true };
+      job.lastRun.exitCode = 0;
+      job.nextRunAt = new Date(now.getTime() + minutes * 60000).toISOString();
+    } });
+    assert.equal(desk.mail.status, 'ready');
+    assert.equal(desk.mail.triage.scheduler, 'agentx-operations');
+    assert.equal(desk.mail.triage.cadenceMinutes, minutes);
+    assert.equal(Date.parse(desk.mail.triage.nextRunAt) - now.getTime(), minutes * 60000);
+    assert.equal(desk.mail.watchdog.cadenceMinutes, 15);
+    assert.match(desk.mail.summary, minutes === 60 ? /tri toutes les heures/ : /rattrapage toutes les 5 min/);
+    assert.notEqual(desk.reminder.status, 'active');
+  }
+});
+
 test('native jobs cannot claim a scheduled success from stale, absent, manual or conflicting evidence', () => {
   for (const mutate of [
     job => { job.lastRun = null; }, job => { job.lastRun.trigger = 'manual'; }, job => { job.enabled = false; },

@@ -266,12 +266,14 @@ function dadDesk(reportBody = {}, taskItems = [], cronBody = {}, now = new Date(
     : !triage.enabled
       ? `Le tri Gmail est désactivé${triage.ageHours === null ? '' : ` · dernière exécution il y a ${triage.ageHours} h`}.`
       : `Dernier tri Gmail : ${triage.ageHours === null ? 'aucune exécution' : `il y a ${triage.ageHours} h`}${triage.cadenceMinutes ? ` · attendu toutes les ${triage.cadenceMinutes} min` : ''}.`;
+  const rhythm = triage?.cadenceMinutes === 60 ? 'tri toutes les heures'
+    : triage?.cadenceMinutes ? `rattrapage toutes les ${triage.cadenceMinutes} min` : '';
   const mailSummary = mailUnavailable
     ? 'L’état du tri Gmail est indisponible.'
     : triageStopped
       ? triageAge
       : mailReady
-        ? `Le tri Gmail et sa surveillance sont actifs${triage.cadenceMinutes ? ` · rattrapage toutes les ${triage.cadenceMinutes} min` : ''}.`
+        ? `Le tri Gmail et sa surveillance sont actifs${rhythm ? ` · ${rhythm}` : ''}.`
         : triage?.lastStatus === 'duplicate'
           ? 'AgentX et OpenClaw lancent tous deux le tri Gmail. Vérifie les deux planificateurs.'
           : watchdog?.lastStatus === 'duplicate'

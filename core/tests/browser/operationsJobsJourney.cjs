@@ -176,6 +176,26 @@ let server, browser;
   cronOffline = false; await page.locator('#operationsRefresh').click();
   await page.waitForFunction(() => !document.querySelector('#automationSources').textContent.includes('Ancien relevé'));
   await page.locator('#jobsFilter').selectOption('active');
+  for (const [index, kind] of [[2, 'gmail-triage'], [3, 'memory-review-synthesis']]) {
+    const job = jobs[index];
+    job.kind = kind;
+    job.gateType = null;
+    job.lastRun.metrics = {verified: true};
+    job.schedule = index === 2 ? {type: 'interval', minutes: 5, timezone: 'UTC'} : {type: 'daily', at: '03:30', timezone: 'UTC'};
+  }
+  await page.locator('#operationsRefresh').click();
+  for (const id of ['backups', 'archive']) {
+    const card = page.locator(`[data-job-id=${id}]`);
+    await card.getByText('Exécution planifiée confirmée.', {exact: true}).waitFor({state: 'attached'});
+    assert.equal(await card.locator('[data-action=run], [data-action=settings]').count(), 0);
+    assert.equal(await card.locator('[data-action=toggle]').isEnabled(), true);
+  }
+  const triage = page.locator('[data-job-id=backups]');
+  assert.match(await triage.textContent(), /Toutes les 5 minutes/);
+  jobs[2].lastRun.metrics.verified = false;
+  await page.locator('#operationsRefresh').click();
+  await triage.getByText('Intervention requise').waitFor();
+  jobs[2].lastRun.metrics.verified = true;
   const reportJob = jobs[4];
   Object.assign(reportJob, {kind: 'scheduled-report', gateType: null, legacyTask: 'native-31', schedule: {type: 'weekdays', at: '08:00', timezone: 'UTC'},
     lastScheduledRun: {...reportJob.lastRun, metrics: {verified: true, delivered: true}},
@@ -218,7 +238,8 @@ let server, browser;
   await page.setViewportSize({width: 390, height: 844});
   await page.evaluate(() => scrollTo(0, 0)); await page.screenshot({path: report + '/mobile.png', fullPage: true});
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
-  await page.locator('[data-action=settings][data-job=backups]').click();
+  assert.equal(await triage.locator('[data-action=run], [data-action=settings]').count(), 0);
+  await page.locator('[data-action=settings][data-job=usage]').click();
   await page.screenshot({path: report + '/mobile-settings.png'});
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   assert.deepEqual(pageErrors, []);
