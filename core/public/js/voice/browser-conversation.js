@@ -534,6 +534,7 @@
         const family = this.io.naturalFamilySpeech && !this.repairs?.pending && !this.repairs?.carry;
         this.early = this.speculative.offer(blob, this.selection.language, this.abort.signal, { id, progressive,
           familyLanguage: family && standbyLanguage(this.selection.language, this.session),
+          followup: this.selection.wakeWord ? this.captureFollowup : this.answeredEpoch === epoch,
           standby: this.selection.wakeWord && !this.captureFollowup });
         return;
       }
@@ -577,13 +578,12 @@
       const cancel = () => { turn.request.abort(); turn.speech.abort(); this.releaseCandidate(turn); };
       lifetimeSignal.addEventListener('abort', cancel, { once: true });
       try {
-        const followup = this.selection.wakeWord ? wakeFollowup : this.answeredEpoch === epoch;
         const early = this.early && capture.earlyId != null && this.early.id === capture.earlyId ? this.early : null;
         if (!early) this.dropEarly();
         this.early = null;
         const preview = early && (await early.result)?.value;
         if (!this.current(epoch)) return;
-        const confirmed = preview && followup && !previous && await confirmFollowup(early, preview, blob, lifetimeSignal, this.io.confirmFollowup);
+        const confirmed = preview && early.followup && !previous && await confirmFollowup(early, preview, blob, lifetimeSignal, this.io.confirmFollowup);
         if (!this.current(epoch)) return;
         const offered = !confirmed && preview;
         const result = confirmed || offered || await this.io.transcribe(blob, recognitionLanguage, lifetimeSignal);

@@ -955,7 +955,15 @@ the same recordings with both versions of the control parser.
 For normal French Family listening with the default 1,000 ms pause, an
 existing local preview of the **current silent pause** can adjust the end
 of speech. Certain short information questions can end after 650 ms of
-continuous silence once recognition has returned. An unfinished phrase or
+continuous silence once recognition has returned. In an active French
+Family exchange, this includes complete follow-ups such as “Et après ?”
+or “Et le lendemain ?”. This shorter wait needs a single confident French
+segment of at most two seconds, a recognized question form and a final
+question mark. It uses the same preview as the full wait. In open listening
+this rule starts only after the first answer. With a wake word it applies
+after activation. A bare conjunction keeps the existing pause rules.
+
+An unfinished phrase or
 trailing hesitation such as “euh…” can wait up to 1,400 ms. A short
 location fragment like “C’était au parc.” gets the same margin because
 recognition may finish a partial word and insert a period. This may also

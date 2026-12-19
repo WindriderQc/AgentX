@@ -152,7 +152,7 @@
 
   // A recognition preview can suggest a pause, never request an action or
   // change wake state. No preview text needs to be stored on the detector.
-  function familyPauseMs(result, language, standby) {
+  function familyPauseMs(result, language, standby, followup = false) {
     const raw = typeof result === 'string' ? result : result?.text;
     if (language !== 'fr' || typeof raw !== 'string' || !raw.trim() || raw.length > 180
         || result?.control || (result?.detectedLanguage && !/^fr(?:-|$)/i.test(result.detectedLanguage))) return;
@@ -160,6 +160,14 @@
     if (!body || isStandbyControl(body, 'fr') || isStopControl(body) || isSubtitleArtifact(body)) return;
     const words = controlWords(body);
     if (!words) return;
+    // Allow "Et le lendemain ?" in a live exchange without treating an
+    // arbitrary conjunction or an interrupted sentence as a finished turn.
+    const evidence = result.recognition;
+    if (followup && !standby && result.detectedLanguage === 'fr' && body === raw.trim()
+        && shortQuestion.test(words) && /^\p{L}+(?:[ ’'-]\p{L}+)*\s*\?$/u.test(body)
+        && ['fr', 'fr-en'].includes(evidence?.requestedLanguage) && evidence.segments === 1
+        && Number.isFinite(evidence.audioSeconds) && evidence.audioSeconds > 0 && evidence.audioSeconds <= 2
+        && Number.isFinite(evidence.avgLogProbability) && evidence.avgLogProbability >= -.7) return CLEAR_PAUSE_MS;
     const tokens = words.split(' ');
     const filler = token => /^(?:eu+h+|heu+|hu+m+|hmm+|uh+|um+)$/.test(token);
     const unfinished = /(?:^| )(?:un|une|le|la|les|l|de|d|du|des|a|au|aux|avec|dans|sur|pour|avant|apres|et|ou|mais|donc|puis|que|qu|en|si|tu|me|nous|je|peux|pourrais|est ce)$/;
@@ -373,7 +381,7 @@
       item.blob = null;
       Promise.resolve(request).then(value => {
         if (value && this.current === item && item.familyLanguage) {
-          item.pauseMs = familyPauseMs(value, item.familyLanguage, item.standby);
+          item.pauseMs = familyPauseMs(value, item.familyLanguage, item.standby, item.followup);
         }
         item.resolve(value ? { value } : null);
       }, () => item.resolve(null))
