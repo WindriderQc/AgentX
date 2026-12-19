@@ -93,6 +93,28 @@ test('short choices and return commands respect wake, explicit aliases and the a
   assert.equal(alias('deux').action, 'next');
 });
 
+test('only an explicit play request starts a numbered selection, independently of fullscreen', () => {
+  const run = handler({ command: (_action, options) => options });
+  assert.deepEqual(run('Joue la deuxième en plein écran.'), {
+    action: 'videoChoice', number: 2, fullscreen: true, autoplay: true, addressed: false
+  });
+  assert.deepEqual(run('Hey Nestor, joue la 2e en plein écran, s’il te plaît', { followup: false }), {
+    action: 'videoChoice', number: 2, fullscreen: true, autoplay: true, addressed: true
+  });
+  for (const phrase of ['Joue-moi la deuxième', 'Lance la vidéo numéro deux', 'Fais jouer la 2ème', 'Play the second one']) {
+    const result = run(phrase);
+    assert.equal(result.number, 2, phrase);
+    assert.equal(result.autoplay, true, phrase);
+    assert.equal(result.fullscreen, false, phrase);
+  }
+  for (const phrase of ['2', 'ouvre la deuxième', 'choisis la 2e', 'la deuxième en plein écran', 'open the second video']) {
+    assert.equal(run(phrase).autoplay, false, phrase);
+  }
+  assert.equal(run('joue la deuxième en plein écran', { followup: false }), null);
+  assert.equal(run('ne joue pas la deuxième'), null);
+  assert.equal(run('joue la deuxième et résume-la'), null);
+});
+
 test('direct links work offline in personal sessions and an unavailable search reports no result', async () => {
   for (const backend of ['hermes', 'openclaw', 'agentx']) {
     const run = harness({ packId, backend, conversationEnv: { HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY: 'true' } });

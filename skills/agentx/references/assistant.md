@@ -303,7 +303,9 @@ supported HTTPS/localhost browser. It grants no continuous screen access.
   show up to five numbered YouTube choices. Tap a title, type a number or
   say “ouvre la deuxième”. “Retour à la liste” restores those same choices.
   “Ouvre” and a YouTube link open its player directly. The player accepts
-  “plein écran” and “quitte le plein écran”. Press Play to start. Voice can
+  “plein écran” and “quitte le plein écran”. From the list, “joue la deuxième
+  en plein écran” requests immediate playback with sound. Press Play if the
+  browser blocks automatic playback or you just opened a selection. Voice can
   fill the window when native fullscreen needs a tap. A selected title gives
   no evidence of the video's contents or playback.
 - For "this page, chart or image", use the current presentation selection, not

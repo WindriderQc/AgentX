@@ -141,8 +141,12 @@ or say “mets la vidéo en plein écran” afterwards. Use “quitte le plein
 écran” to return to the conversation.
 A tap on **Plein écran** requests native fullscreen. When the browser requires
 a fresh gesture, the same player fills the window with a visible exit button.
-Playback starts with the player's own play control. **Ouvrir sur YouTube**
-remains available if a video cannot be embedded.
+Say “Joue la deuxième en plein écran” or “Play the second one” to request
+playback with sound as soon as that choice opens. The browser grants autoplay
+permission to that player only for an explicit play command. A tap, a number
+or “ouvre la deuxième” opens the player for manual playback. If the browser
+blocks autoplay, press **Lecture**. **Ouvrir sur YouTube** remains available
+if a video cannot be embedded.
 
 Core handles standalone personal requests before native dispatch, after
 the normal safety check and without inference. A topic goes to the configured

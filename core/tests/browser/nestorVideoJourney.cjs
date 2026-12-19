@@ -68,8 +68,9 @@ async function check(origin, viewport, scene) {
         <path d="M124 68H176L199 86L160 80L133 99L137 82L102 89Z" fill="#f59048"/></svg>` });
     }
     if (url.origin !== 'https://www.youtube-nocookie.com') return route.abort();
-    embeds.push({ path: url.pathname, referer: route.request().headers().referer });
-    return route.fulfill({ contentType: 'text/html', body: '<p>Player fixture</p>' });
+    embeds.push({ path: url.pathname, autoplay: url.searchParams.get('autoplay') === '1', referer: route.request().headers().referer });
+    // A browser can decline automatic playback. Keep the player's own control reachable.
+    return route.fulfill({ contentType: 'text/html', body: '<p>Player fixture</p><button>Lecture</button>' });
   });
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
@@ -86,26 +87,32 @@ async function check(origin, viewport, scene) {
   }, scene);
   const guard = await page.evaluate(({ direct, list }) => {
     const render = (block, options = {}) => DisplayBoard.render(block, { space: 'personal', ...options });
-    const history = render(list, { history: {} });
+    const history = render({ ...list, autoplay: true }, { history: {} });
     for (const choices of [[], [{ id: '../redirect', title: 'Rejected' }], [null], [...list.choices, ...list.choices]]) {
       if (render({ ...list, choices })) throw new Error('Untrusted video choices reached the display');
     }
-    const inert = [history, render(direct, { history: {} }), render(list, { space: 'family' }),
+    const savedLink = render({ ...direct, autoplay: true }, { history: {} });
+    const inert = [history, savedLink, render(list, { space: 'family' }),
       render(direct, { space: 'family' }), render({ ...direct, body: 'https://example.test/watch?v=abc_DEF-123' })];
-    return { external: inert.some(card => card?.querySelector('iframe, img[src]')),
+    const external = inert.some(card => card?.querySelector('iframe, img[src]'));
+    savedLink.querySelector('.youtube-player button:not([hidden]):last-of-type').click();
+    return { external, opened: savedLink.querySelector('iframe').src,
       saved: history.querySelectorAll('.youtube-choice').length, direct: render(direct).querySelector('iframe').src };
   }, { direct, list });
   assert.equal(guard.external, false, 'No player or thumbnails in Family, on a foreign URL or in history');
   assert.equal(guard.saved, choices.length);
   assert.equal(new URL(guard.direct).pathname, '/embed/' + choices[0].id);
+  assert.equal(guard.opened, guard.direct, 'Opening a saved link never restores playback intent');
+  assert.notEqual(new URL(guard.direct).searchParams.get('autoplay'), '1');
 
   const input = page.locator(scene ? '#avatarSceneMessage' : '#conversationMessage');
   const type = async text => { await input.fill(text); await input.press('Enter'); };
   const card = page.locator('.page-presentation article[data-kind=video]');
   const frame = card.locator('iframe'), options = card.locator('button.youtube-choice');
-  const player = async item => {
+  const player = async (item, autoplay = false) => {
     await frame.contentFrame().getByText('Player fixture').waitFor();
     assert.equal(await frame.getAttribute('title'), item.title);
+    assert.equal(/(?:^|;)\s*autoplay(?:\s|;|$)/.test(await frame.getAttribute('allow')), autoplay);
     assert.equal(await card.getByRole('link', { name: /ouvrir sur YouTube/i }).getAttribute('href'), watch(item));
   };
   await type('Montre-moi une vidéo sur les volcans' + (scene ? ' en plein écran' : ''));
@@ -165,6 +172,21 @@ async function check(origin, viewport, scene) {
   await say('Retour à la liste');
   await options.first().waitFor();
   assert.equal(await frame.count(), 0);
+  await say('Nestor, joue la deuxième en plein écran');
+  await player(choices[1], true);
+  const params = new URL(await frame.getAttribute('src')).searchParams;
+  assert.equal(params.get('autoplay'), '1');
+  assert.notEqual(params.get('mute'), '1');
+  assert.notEqual(params.get('controls'), '0');
+  await exit.waitFor();
+  await fullSize();
+  await frame.contentFrame().getByRole('button', { name: 'Lecture' }).click({ trial: true });
+  await say('Quitte le plein écran');
+  await exit.waitFor({ state: 'hidden' });
+  await player(choices[1], true);
+  await say('Retour à la liste');
+  await options.first().waitFor();
+  assert.equal(await frame.count(), 0);
   await type('1');
   await player(choices[0]);
   await say('Nestor, mets la vidéo en plein écran');
@@ -175,8 +197,9 @@ async function check(origin, viewport, scene) {
   await type('Plein écran');
   await exit.click();
   await expand.waitFor();
-  assert.deepEqual(embeds, choices.slice().reverse().map(item => ({ path: '/embed/' + item.id, referer: origin + '/' })),
-    'Only the origin reaches the player, and resizing preserves the loaded video');
+  const embed = (item, autoplay = false) => ({ path: '/embed/' + item.id, autoplay, referer: origin + '/' });
+  assert.deepEqual(embeds, [embed(choices[2]), embed(choices[1]), embed(choices[1], true), embed(choices[0])],
+    'Only the origin reaches the player, only explicit play requests autoplay, and resizing keeps the loaded video');
   assert.equal(submissions.length, turns + 1, 'Screen commands stay local');
   await page.getByRole('button', { name: scene ? 'Close display' : 'Fermer le contenu', exact: true }).click();
   await page.waitForFunction(() => !document.querySelector('[data-kind=video] iframe[src*="youtube-nocookie.com"]'));

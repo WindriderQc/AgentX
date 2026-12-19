@@ -69,10 +69,10 @@
       heading.textContent = list && frame ? choices[number - 1].title : originalTitle;
     }
 
-    function choose(index, fullscreen = false) {
+    function choose(index, { fullscreen = false, autoplay = false } = {}) {
       if (frame || !choices?.[index - 1]) return false;
       number = index;
-      mount();
+      mount(autoplay);
       const large = fullscreen || fullscreenOnChoice;
       fullscreenOnChoice = false;
       if (large) enlarge();
@@ -89,16 +89,18 @@
       button?.scrollIntoView({ block: 'nearest' });
     }
 
-    function mount() {
+    function mount(autoplay = false) {
       if (frame) return;
       const item = choices ? choices[number - 1] : { id, title: block.title };
       frame = node('iframe', 'youtube-frame');
       frame.title = item.title || 'Vidéo YouTube';
-      frame.allow = 'fullscreen; encrypted-media; picture-in-picture';
+      // Only a play command on this choice delegates autoplay. Leave the
+      // standard YouTube controls available if the browser blocks it.
+      frame.allow = (autoplay ? 'autoplay; ' : '') + 'fullscreen; encrypted-media; picture-in-picture';
       frame.allowFullscreen = true;
       // YouTube requires an embedding origin. No conversation path or query.
       frame.referrerPolicy = 'strict-origin';
-      frame.src = 'https://www.youtube-nocookie.com/embed/' + item.id + '?playsinline=1&fs=1';
+      frame.src = 'https://www.youtube-nocookie.com/embed/' + item.id + '?playsinline=1&fs=1' + (autoplay ? '&autoplay=1' : '');
       player.append(frame);
       controls();
     }
@@ -155,7 +157,7 @@
     if (list) back.addEventListener('click', showList);
     expand.addEventListener('click', enlarge);
     exit.addEventListener('click', shrink);
-    load.addEventListener('click', mount);
+    load.addEventListener('click', () => mount());
     player._video = { enlarge, shrink, expanded, stop, picking: () => Boolean(list && !frame),
       ...(list && { choose, showList, count: choices.length }) };
     player._dispose = stop;
