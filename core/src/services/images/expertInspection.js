@@ -1,12 +1,23 @@
 'use strict';
 const { randomUUID } = require('node:crypto');
-const { analyzeImages, visionMessages } = require('../imageAnalysisService');
+const { analyzeImages, visionMessages, isVisionReceipt } = require('../imageAnalysisService');
+const { REFERENCE_INSPECTION_VERSION } = require('./expertGateway');
+const SOURCE = 'agentx-vision';
 const fail = message => Object.assign(new Error(message), { statusCode: 409 });
 const safeReceipt = receipt => receipt && ({ source: receipt.source, mode: receipt.mode,
   requestId: receipt.requestId, runId: receipt.runId, completion: receipt.completion,
-  requested: { agentId: receipt.requested?.agentId } });
+  requested: receipt.source === 'agentx' ? { model: receipt.requested?.model } : { agentId: receipt.requested?.agentId } });
 const safeInspection = inspection => inspection && ({ ...inspection,
   ...(inspection.nativeReceipt && { nativeReceipt: safeReceipt(inspection.nativeReceipt) }) });
+function verifiedInspection(inspection) {
+  if (inspection?.state !== 'completed' || !inspection.requestId) return false;
+  const receipt = inspection.nativeReceipt;
+  if (inspection.source === SOURCE) return isVisionReceipt(receipt, inspection.requestId);
+  // Historical proposals keep their original evidence. They never become v2 inputs.
+  return inspection.source === undefined && receipt?.source === 'openclaw' && receipt.mode === 'agent'
+    && receipt.requested?.agentId === 'main' && receipt.requestId === inspection.requestId
+    && !!receipt.runId && receipt.completion === 'completed';
+}
 function prepare(input, resolved, sessionId) {
   if (!input.context.inspectReferences) return { inspection: { state: 'not-requested' } };
   const requestId = randomUUID();
@@ -18,8 +29,8 @@ function prepare(input, resolved, sessionId) {
     type: 'image_url', image_url: { url: `data:${row.mimeType};base64,${row.bytes.toString('base64')}` }
   }))] }];
   visionMessages(messages); // Refuse impossible current input before durable acceptance.
-  const inspection = { state: 'prepared', requestId, referenceSha256: resolved.sha256,
-    references: resolved.references, sessionKey: `agent:main:agentx:${sessionId}:${requestId}` };
+  const inspection = { state: 'prepared', source: SOURCE, requestId, referenceSha256: resolved.sha256,
+    references: resolved.references, sessionKey: `${SOURCE}:${sessionId}:${requestId}` };
   return { inspection, messages };
 }
 function createLifecycle({ conversations, analyze = analyzeImages }) {
@@ -32,8 +43,9 @@ function createLifecycle({ conversations, analyze = analyzeImages }) {
     if (!fence) return;
     const turn = await conversations.getTurn({ ...scope, traceId: fence.turnId });
     const inspection = turn?.toolEvidence?.imagex?.inspection;
-    if (inspection?.state === 'completed' && inspection.nativeReceipt?.completion === 'completed'
-      && inspection.nativeReceipt?.requestId === fence.requestId) return clear(scope, fence.turnId, fence.requestId, fence.state);
+    if (verifiedInspection(inspection) && inspection.requestId === fence.requestId) {
+      return clear(scope, fence.turnId, fence.requestId, fence.state);
+    }
     if (['failed', 'cancelled'].includes(inspection?.state) && inspection.executionState === 'not-dispatched') return clear(scope, fence.turnId, fence.requestId, fence.state);
     throw fail('A reference inspection still has an unknown native outcome. Reconcile its saved request identity with the native owner before another inspection. Text-only advice remains available.');
   }
@@ -52,7 +64,10 @@ function createLifecycle({ conversations, analyze = analyzeImages }) {
       signal.throwIfAborted();
       dispatchStarted = true;
       result = await analyze({ messages, requestId: inspection.requestId, sessionId: scope.sessionId,
-        signal, callerDetail: 'atelier-reference-inspection', consumerContract: 'atelier-reference-inspection-v1' });
+        signal, callerDetail: 'atelier-reference-inspection', consumerContract: 'atelier-reference-inspection-v2' });
+      if (!isVisionReceipt(result?.nativeReceipt, inspection.requestId)) {
+        throw new Error('The AgentX vision receipt could not be verified for this request.');
+      }
     } catch (error) {
       if (!dispatchStarted) error.executionState = 'not-dispatched';
       const state = error.executionState === 'not-dispatched' ? (signal.aborted ? 'cancelled' : 'failed') : 'unknown';
@@ -63,17 +78,17 @@ function createLifecycle({ conversations, analyze = analyzeImages }) {
       if (inspection.executionState === 'not-dispatched') await clear(scope, turnId, inspection.requestId, 'unknown');
       throw error;
     }
-    inspection = { ...inspection, state: 'completed', nativeReceipt: result.nativeReceipt,
+    inspection = { ...inspection, state: 'completed', nativeReceipt: safeReceipt(result.nativeReceipt),
       finishedAt: new Date().toISOString(), durationMs: Date.now() - Date.parse(startedAt) };
     // Retain the actual completed native receipt even when cancellation arrives before reasoning.
     await save({ inspection });
     await clear(scope, turnId, inspection.requestId, 'unknown');
     signal.throwIfAborted();
-    if (typeof result.text !== 'string' || !result.text.isWellFormed() || result.text.length > 16000) {
+    if (typeof result.text !== 'string' || !result.text.trim() || !result.text.isWellFormed() || result.text.length > 16000) {
       throw new Error('The verified analysis exceeds the bounded expert evidence capacity. No advice was requested.');
     }
-    return { version: 1, source: 'openclaw-main', referenceSha256: inspection.referenceSha256,
-      references: inspection.references, analysis: result.text, nativeReceipt: safeReceipt(result.nativeReceipt) };
+    return { version: REFERENCE_INSPECTION_VERSION, source: SOURCE, referenceSha256: inspection.referenceSha256,
+      references: inspection.references, analysis: result.text, nativeReceipt: inspection.nativeReceipt };
   }
   async function interrupted(scope, turnId, inspection, save) {
     if (!inspection || ['not-requested', 'completed', 'failed', 'cancelled'].includes(inspection.state)) return false;
@@ -90,4 +105,4 @@ function createLifecycle({ conversations, analyze = analyzeImages }) {
   }
   return { run, checkFence, clear, interrupted };
 }
-module.exports = { prepare, createLifecycle, safeInspection, safeReceipt };
+module.exports = { SOURCE, prepare, createLifecycle, safeInspection, safeReceipt, verifiedInspection };

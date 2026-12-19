@@ -123,10 +123,13 @@ a verified archived parent. The composition sketch stays with creation reference
 Core retains the canonical `image-workshop` conversation and keeps gateway
 credentials server-side. Advice sends text and current recipe evidence. The
 explicit **Inspect selected references** action also resolves the displayed
-ordered set through Core, then requests one advisory analysis through the existing
-native OpenClaw Main vision path before Hermes advice. Main keeps its installed
-model, context and native tools. Hermes receives the verified analysis text and
-source hashes, never the image bytes. Image text remains untrusted evidence.
+ordered set through Core. AgentX checks vision support on the exact host
+and model behind `agentx-primary` and runs one admitted, tool-free analysis
+before Hermes advice. Hermes receives the verified analysis and source hashes.
+The pixels remain on the local vision path. Image text is untrusted evidence.
+Inspection availability requires a v2 reader and a pin that confirms vision.
+Capacity is checked at admission. A successful text consultation alone cannot
+confirm reference inspection.
 
 The set contains at most two images, ordered parent, uploaded working copies,
 then composition sketch. Uploads use one cached browser JPEG working copy for
@@ -137,11 +140,14 @@ human Atelier library, be completed/restored and pass the verified archive read.
 Inspection refuses more than 3 MiB in aggregate without resizing, dropping a
 reference or shortening the draft. Text-only advice remains an explicit choice.
 
-Core records the inspection request identity and native session key before
+Core records the inspection request identity and session key before
 analysis dispatch. The accepted turn and an absent-session-fence condition commit
 atomically; dispatch and clearing match the exact saved owner, request and stage,
-so concurrent Core acceptances and late responses cannot replace that fence. Completed native receipts attest execution, not perfect visual
-accuracy or a rendering-quality comparison. Cancellation alone proves no native
+so concurrent Core acceptances and late responses cannot replace that fence.
+Core validates the target, terminal answer and acknowledged release before
+issuing a v2 receipt. Its request and run IDs match the correlation and work
+item IDs in local inference telemetry. Old v1 evidence retains its original
+source. Cancellation alone proves no native
 termination or resource release. Lost responses and restarted in-flight analyses
 remain unknown and fenced against another inspection in that conversation until
 the native owner reconciles the saved identity. Retries with the same turn ID

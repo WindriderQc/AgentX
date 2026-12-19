@@ -10,6 +10,10 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 import worker
+if __package__:
+    from .test_inspection import vision_fixture
+else:
+    from test_inspection import vision_fixture
 
 
 class WorkerTests(unittest.TestCase):
@@ -30,6 +34,7 @@ class WorkerTests(unittest.TestCase):
                           'import json,sys,pathlib\n'
                           'raw=sys.stdin.read()\n'
                           'pathlib.Path("query").write_text(raw)\n'
+                          'pathlib.Path("argv").write_text(json.dumps(sys.argv[1:]))\n'
                           'p=json.loads(raw.split("evidence:\\n",1)[1])\n'
                           'counter=pathlib.Path("count")\n'
                           'counter.write_text(str(int(counter.read_text())+1) if counter.exists() else "1")\n'
@@ -37,6 +42,7 @@ class WorkerTests(unittest.TestCase):
                           'print(json.dumps({"type":"result","exit_code":0,"text":"fixture plan","session_id":"fixture-session"}))\n')
         binary.chmod(0o700)
         self.env = {**os.environ, 'IMAGEX_HOME': str(self.home), 'HERMES_BIN': str(binary)}
+        self.env.pop('IMAGEX_RUN_BUDGET_SOURCE', None)
 
     def tearDown(self):
         self.temp.cleanup()
@@ -45,6 +51,18 @@ class WorkerTests(unittest.TestCase):
         process = subprocess.run([sys.executable, str(ROOT / 'worker.py')], input=json.dumps(payload, ensure_ascii=False, separators=(',', ':')),
                                  capture_output=True, text=True, env=self.env, timeout=10)
         return process.returncode, json.loads(process.stdout)
+
+    def test_gateway_mode_uses_the_native_profile_budget(self):
+        request = {'action': 'consult', 'prompt': 'A lake'}
+        self.assertEqual(self.call(request)[0], 0)
+        argv_path = self.home / 'workspace/argv'
+        default_args = json.loads(argv_path.read_text())
+        offset = default_args.index('--run-budget')
+        self.assertEqual(default_args[offset + 1], '120')
+
+        self.env['IMAGEX_RUN_BUDGET_SOURCE'] = 'profile'
+        self.assertEqual(self.call(request)[0], 0)
+        self.assertEqual(json.loads(argv_path.read_text()), default_args[:offset] + default_args[offset + 2:])
 
     def test_plan_replay_uses_identical_result_without_another_inference(self):
         request = {'action': 'plan', 'request': {'prompt': 'A lake'}, 'actionKey': 'a' * 64}
@@ -56,6 +74,15 @@ class WorkerTests(unittest.TestCase):
         code, changed = self.call({**request, 'request': {'prompt': 'A mountain'}})
         self.assertEqual(code, 1)
         self.assertFalse(changed['ok'])
+        self.assertEqual((self.home / 'workspace/count').read_text(), '1')
+
+    def test_inspected_plan_replay_requires_identical_evidence(self):
+        request = {**vision_fixture(), 'actionKey': 'c' * 64}
+        code, first = self.call(request)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.call(request), (0, first))
+        request['referenceInspection']['nativeReceipt']['runId'] = '33333333-3333-4333-8333-333333333333'
+        self.assertEqual(self.call(request)[0], 1)
         self.assertEqual((self.home / 'workspace/count').read_text(), '1')
 
     def test_profile_lock_refuses_concurrent_consultation(self):
@@ -172,6 +199,8 @@ class WorkerTests(unittest.TestCase):
         code, result = self.call({'action': 'describe'})
         self.assertEqual(code, 0)
         self.assertEqual(result['routing']['model'], 'fixture:free')
+        self.assertEqual(result['capabilities']['referenceInspectionEvidence'], 2)
+        self.assertFalse(result['capabilities']['visualInspection'])
         self.assertNotIn('SECRET', json.dumps(result))
         self.assertEqual(self.call({'action': 'resource', 'id': 'identity'})[1]['resource']['content'], 'Image specialist')
         self.assertEqual(self.call({'action': 'resource', 'id': '../config.yaml'})[0], 1)
