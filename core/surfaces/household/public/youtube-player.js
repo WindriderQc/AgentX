@@ -3,6 +3,62 @@
 (function (root) {
   'use strict';
 
+  const EMBED = 'https://www.youtube-nocookie.com';
+
+  // Speak the iframe player's message protocol directly. No third-party
+  // script runs in the personal workspace. Keep the clock on this frame only.
+  function playback(frame) {
+    let ready = false, current, duration, state, retry;
+    function send(message) {
+      frame.contentWindow.postMessage(JSON.stringify(message), EMBED);
+    }
+    function listen() {
+      root.addEventListener('message', receive);
+      clearTimeout(retry);
+      ready = false;
+      current = duration = state = undefined;
+      let attempts = 0;
+      function connect() {
+        if (ready || !frame.contentWindow) return;
+        send({ event: 'listening' });
+        if (++attempts < 20) retry = setTimeout(connect, 250);
+      }
+      connect();
+    }
+    function receive(event) {
+      if (event.origin !== EMBED || event.source !== frame.contentWindow || typeof event.data !== 'string') return;
+      let message;
+      try { message = JSON.parse(event.data); } catch { return; }
+      if (!['initialDelivery', 'infoDelivery', 'onReady'].includes(message?.event)) return;
+      ready = true;
+      clearTimeout(retry);
+      const info = message.info;
+      if (Number.isFinite(info?.currentTime) && info.currentTime >= 0) current = info.currentTime;
+      if (Number.isFinite(info?.duration) && info.duration > 0) duration = info.duration;
+      if (Number.isInteger(info?.playerState)) state = info.playerState;
+    }
+    frame.addEventListener('load', listen);
+    return {
+      control(action, seconds) {
+        if (!ready || !frame.contentWindow) return false;
+        if (action === 'pause' || action === 'resume') {
+          send({ event: 'command', func: action === 'pause' ? 'pauseVideo' : 'playVideo', args: [] });
+        } else if (action === 'seek' && Number.isFinite(seconds) && current !== undefined
+          && [1, 2, 3].includes(state)) {
+          // Seeking an unstarted or cued video would implicitly start it.
+          const target = Math.max(0, Math.min(duration ?? Infinity, current + seconds));
+          send({ event: 'command', func: 'seekTo', args: [target, true] });
+        } else return false;
+        return true;
+      },
+      dispose() {
+        clearTimeout(retry);
+        frame.removeEventListener('load', listen);
+        root.removeEventListener('message', receive);
+      }
+    };
+  }
+
   function results({ choices, history, node, choose }) {
     const list = node('ol', 'youtube-choices');
     list.setAttribute('aria-label', 'Vidéos YouTube');
@@ -51,7 +107,7 @@
     player.append(exit, load);
     const list = choices && results({ choices, history, node, choose });
     if (list) player.append(list);
-    let frame = null, windowed = false, pending = false, number = 0;
+    let frame = null, remote = null, windowed = false, pending = false, number = 0;
     let fullscreenOnChoice = !history && block.fullscreen === true;
 
     function controls() {
@@ -100,7 +156,10 @@
       frame.allowFullscreen = true;
       // YouTube requires an embedding origin. No conversation path or query.
       frame.referrerPolicy = 'strict-origin';
-      frame.src = 'https://www.youtube-nocookie.com/embed/' + item.id + '?playsinline=1&fs=1' + (autoplay ? '&autoplay=1' : '');
+      const params = new URLSearchParams({ playsinline: 1, fs: 1, enablejsapi: 1, origin: root.location.origin });
+      if (autoplay) params.set('autoplay', '1');
+      frame.src = EMBED + '/embed/' + item.id + '?' + params;
+      remote = playback(frame);
       player.append(frame);
       controls();
     }
@@ -149,6 +208,8 @@
     }
     function stop() {
       shrink();
+      remote?.dispose();
+      remote = null;
       frame?.remove();
       frame = null;
       controls();
@@ -159,6 +220,7 @@
     exit.addEventListener('click', shrink);
     load.addEventListener('click', () => mount());
     player._video = { enlarge, shrink, expanded, stop, picking: () => Boolean(list && !frame),
+      control: (action, seconds) => remote?.control(action, seconds) ?? null,
       ...(list && { choose, showList, count: choices.length }) };
     player._dispose = stop;
     if (!history && !list) mount();

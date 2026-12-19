@@ -292,8 +292,10 @@ supported HTTPS/localhost browser. It grants no continuous screen access.
   “Ouvre” and a YouTube link open its player directly. The player accepts
   “plein écran” and “quitte le plein écran”. From the list, “joue la deuxième
   en plein écran” requests immediate playback with sound. Press Play if the
-  browser blocks automatic playback or you just opened a selection. Voice can
-  fill the window when native fullscreen needs a tap. A selected title gives
+  browser blocks automatic playback or you just opened a selection. With the
+  player open, say “pause”, “continue”, “recule de 30 secondes” or “avance
+  de 10 secondes”, even in fullscreen. In standby, start with “Hey Nestor”.
+  Voice can fill the window when native fullscreen needs a tap. A selected title gives
   no evidence of the video's contents or playback.
 - For "this page, chart or image", use the current presentation selection, not
   an old show block in history. `read_presentation` reads its exact id and

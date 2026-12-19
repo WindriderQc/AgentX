@@ -174,6 +174,15 @@ or “ouvre la deuxième” opens the player for manual playback. If the browser
 blocks autoplay, press **Lecture**. **Ouvrir sur YouTube** remains available
 if a video cannot be embedded.
 
+With a player open, say or type “pause”, “continue”, “recule de 30 secondes”
+or “avance de 10 secondes”. In English, try “pause”, “resume”, “go back
+30 seconds” or “skip forward 10 seconds”. These commands also work in
+fullscreen. In standby, say “Hey Nestor” first. A relative jump uses the
+current player's clock and stops at the start or end of the video. The
+browser exchanges player messages only with the selected YouTube frame,
+without sending playback positions to Core. If the player cannot accept
+the command, use its own controls.
+
 Core handles standalone personal requests before native dispatch, after
 the normal safety check and without inference. A topic goes to the configured
 SearXNG service (`SEARXNG_URL`), first to the YouTube engine and then to a

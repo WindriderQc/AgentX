@@ -99,14 +99,44 @@
     + '(?: video| one)?( (?:en |in )?(?:plein ecran|full ?screen))?');
   const NUMBERS = ['un une premier premiere one first', 'deux deuxieme seconde two second', 'trois troisieme three third',
     'quatre quatrieme four fourth', 'cinq cinquieme five fifth'];
+  const VIDEO_PAUSE = wrap('pause(?: (?:la video|the video|it))?|mets?(?: la(?: video)?)? (?:en|sur) pause');
+  const VIDEO_RESUME = wrap('(?:continue|reprends?)(?: (?:la video|la lecture))?|(?:continue|resume)(?: (?:the video|playback))?');
+  const VIDEO_SEEK = wrap('(?:(recule|rewind|go back|skip back)|avance|skip forward|fast forward)(?: de)? '
+    + '(?:([1-9][0-9]{0,2}) ?|([a-z]+(?: [a-z]+){0,3}) )(?:s|secs?|secondes?|seconds?)');
 
-  // Numbered choices belong to a visible video list only. Keep aliases and
-  // ordinary utterances such as "two" available everywhere else.
+  // A recognizer can return either digits or the spoken number.
+  const spokenSeconds = new Map();
+  const spokenTime = typeof module === 'object' && module.exports
+    ? require('../../../public/js/voice/spoken-time') : root.AgentXSpokenTime;
+  const units = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ');
+  const tens = 'twenty thirty forty fifty sixty seventy eighty ninety'.split(' ');
+  for (let n = 1; n < 100; n++) {
+    if (spokenTime) spokenSeconds.set(normalize(spokenTime.frenchNumber(n)).replace(/\bun$/, 'une'), n);
+    const english = n < 20 ? units[n] : tens[Math.floor(n / 10) - 2] + (n % 10 ? ' ' + units[n % 10] : '');
+    spokenSeconds.set(english, n);
+  }
+
+  // The workspace accepts these only for a visible list or mounted player.
+  // Ordinary utterances such as "two" or "continue" remain available elsewhere.
   function videoCommand(text) {
     const input = normalize(text);
     if (!input || input.length > 80 || capture?.isStandbyControl?.(text)) return null;
     const list = VIDEO_LIST.exec(input);
     if (list) return { action: 'videoList', addressed: Boolean(list[1] || list[2]) };
+    const pause = VIDEO_PAUSE.exec(input);
+    const playback = pause || VIDEO_RESUME.exec(input);
+    if (playback) {
+      // Normalization erases accents from the French request “résume”.
+      if (input.includes('resume') && !/\bresume\b/i.test(text)) return null;
+      return { action: 'videoControl', control: pause ? 'pause' : 'resume', addressed: Boolean(playback[1] || playback[2]) };
+    }
+    const seek = VIDEO_SEEK.exec(input);
+    if (seek) {
+      const [, before, backward, digits, words, after] = seek;
+      const seconds = digits ? Number(digits) : spokenSeconds.get(words);
+      if (!seconds || /[+−-]\s*\d/u.test(text)) return null;
+      return { action: 'videoControl', control: 'seek', seconds: backward ? -seconds : seconds, addressed: Boolean(before || after) };
+    }
     const match = VIDEO_NUMBER.exec(input);
     if (!match) return null;
     const [, before, play, choice, fullscreen, after] = match;

@@ -7,6 +7,7 @@ const { videoRequest } = require('../personal-video');
 const { presentationEvidence } = require('../screen-context');
 const { presentationForTurn } = require('../turn-presentation');
 const { handler, parse } = require('../public/screen-commands');
+require('../public/presentation-commands');
 const { text } = require('../../../public/js/conversation-written');
 
 const packId = 'personal_operator';
@@ -113,6 +114,65 @@ test('only an explicit play request starts a numbered selection, independently o
   assert.equal(run('joue la deuxième en plein écran', { followup: false }), null);
   assert.equal(run('ne joue pas la deuxième'), null);
   assert.equal(run('joue la deuxième et résume-la'), null);
+});
+
+test('playback commands require a complete utterance and respect wake and saved aliases', () => {
+  const html = require('node:fs').readFileSync(require.resolve('../public/index.html'), 'utf8');
+  assert.ok(html.indexOf('spoken-time.js') > 0 && html.indexOf('spoken-time.js') < html.indexOf('screen-commands.js'));
+  const run = handler({ command: (_action, options) => options });
+  for (const [phrase, control, seconds] of [
+    ['pause', 'pause'], ['Mets la vidéo en pause.', 'pause'], ['Mets sur pause', 'pause'], ['Pause the video', 'pause'],
+    ['continue', 'resume'], ['Reprends la lecture', 'resume'], ['Resume playback', 'resume'],
+    ['recule de 30 secondes', 'seek', -30], ['Recule de trente secondes', 'seek', -30],
+    ['Avance de quarante-cinq secondes.', 'seek', 45], ['Avance 5 s', 'seek', 5], ['Recule de 30s', 'seek', -30],
+    ['Rewind thirty seconds', 'seek', -30], ['Skip forward twenty-five seconds', 'seek', 25]
+  ]) {
+    const result = run(phrase);
+    assert.equal(result?.control, control, phrase);
+    assert.equal(result.seconds, seconds, phrase);
+    assert.equal(run(phrase, { followup: false }), null, phrase);
+  }
+  assert.deepEqual(run('Hey Nestor, recule de 30 secondes, s’il te plaît.', { followup: false }),
+    { action: 'videoControl', control: 'seek', seconds: -30, addressed: true });
+  assert.equal(run('Continue, Nestor', { followup: false }).control, 'resume');
+  for (const phrase of ['continue la recette', 'pause et explique', 'ne mets pas en pause', 'recule',
+    'Nestor, résume la vidéo', 'resume la video', 'résume', 'Résumé', 'résume, Nestor',
+    'recule de 30', 'recule de 0 seconde', 'recule de -30 secondes', 'avance de 1000 secondes',
+    'avance de deux pages', 'recule de 30 secondes puis continue', 'dors Nestor']) assert.equal(run(phrase), null, phrase);
+  const alias = handler({ command: action => ({ action }) }, { phrases: () => [{ phrase: 'continue', action: 'next' }] });
+  assert.equal(alias('continue').action, 'next');
+});
+
+test('only the selected, visible and mounted player receives controls, with a fallback when unavailable', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const calls = [], feedback = {};
+  let active = true, mounted = true, available = true;
+  const region = { classList: { contains: name => active && name === 'is-active' } };
+  const card = { _video: { control(action, seconds) {
+    if (!mounted) return null;
+    calls.push([action, seconds]);
+    return available;
+  } } };
+  const other = {};
+  let selected = card;
+  const run = handler(globalThis.NestorPresentationCommands.create({
+    region, feedback, cards: () => [card, other], selected: () => selected
+  }));
+  assert.equal(run('pause').applied, true);
+  assert.equal(run('continue').applied, true);
+  assert.equal(run('recule de 30 secondes').applied, true);
+  available = false;
+  assert.equal(run('pause').applied, false);
+  assert.match(feedback.textContent, /indisponible/);
+  active = false;
+  assert.equal(run('pause'), null);
+  active = true;
+  selected = other;
+  assert.equal(run('continue'), null);
+  selected = card;
+  mounted = false;
+  assert.equal(run('continue'), null, 'no player on a list or an unopened history card');
+  assert.deepEqual(calls, [['pause', undefined], ['resume', undefined], ['seek', -30], ['pause', undefined]]);
 });
 
 test('direct links work offline in personal sessions and an unavailable search reports no result', async () => {
