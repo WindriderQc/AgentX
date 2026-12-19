@@ -28,14 +28,34 @@ function patchTable(entries) {
         const n = Object.values(totals).reduce((a, b) => a + b, 0);
         return number(totals.applies || 0) + ' / ' + number(n);
     }
-    return table('Patch checks before tests', ['Strategy', 'Drafts apply', 'Revisions apply', 'Finals apply',
-        'Wrong counts', 'Context mismatch', 'Malformed', 'Scope', 'Missing or cut'],
+    const edits = Boolean(entries[0][1].selection);
+    const problems = edits ? ['Invalid range', 'Overlap', 'No change', 'Git rejected'] : ['Wrong counts', 'Context mismatch'];
+    return table('Patch checks before tests', ['Strategy', 'Drafts apply', 'Revisions apply', edits ? 'Originals apply' : 'Finals apply',
+        ...problems, 'Malformed', 'Scope', 'Missing or cut'],
     entries.map(([key, { patches }]) => {
         const final = patches.final;
         return [names[key], applies(patches.draft), applies(patches.revision), applies(final),
-            final.hunk_counts || 0, final.context || 0, final.malformed || 0, final.scope || 0,
+            ...(edits ? [final.range || 0, final.overlap || 0, final.unchanged || 0] : [final.hunk_counts || 0]),
+            final.context || 0, final.malformed || 0, final.scope || 0,
             (final.missing || 0) + (final.truncated || 0)];
     }));
+}
+
+function selectionTable(entries) {
+    return table('Revision fallback', ['Strategy', 'Passed before', 'Replaced', 'Recovered', 'Applicable after', 'Passed after'],
+        entries.map(([key, { trials, passed, selection }]) => {
+            const fraction = value => number(value) + ' / ' + number(trials);
+            return [names[key], fraction(selection.originalPassed), number(selection.fallbackUsed),
+                number(selection.fallbackPassed), fraction(selection.applicable), fraction(passed)];
+        }));
+}
+
+function trialOutcome(trial, key) {
+    const outcome = trial.outcomes[key].replaceAll('_', ' ');
+    const patch = trial.patches?.[key];
+    const fallback = trial.fallbacks?.[key];
+    if (fallback) return outcome + ' via revision ' + fallback.seat + ' (original ' + patch + ')';
+    return patch && patch !== 'applies' ? outcome + ' (' + patch.replaceAll('_', ' ') + ')' : outcome;
 }
 
 function table(title, headings, rows) {
@@ -102,7 +122,12 @@ function renderReport(run) {
             report.bySeed.map(row => [String(row.seed), ...Object.keys(names).map(s =>
                 number(row.passed[s]) + ' / ' + number(plan.tasks.length))])));
     }
-    if (plan.patchValidation) {
+    if (plan.fallback) {
+        target.append(patchTable(entries),
+            node('p', 'Benchmark builds a diff from numbered line replacements. Problems count original Solo and chair answers before fallback.'),
+            selectionTable(entries),
+            node('p', 'If the chair patch cannot apply, the first applicable revision in seat order replaces it. Recovered counts replacements that pass the isolated tests. Chair statistics below use the original answer.'));
+    } else if (plan.patchValidation) {
         target.append(patchTable(entries), node('p', 'The last five columns explain final patch problems. Only editable files are checked before review and synthesis. Final success also requires the isolated tests.'));
     }
     if (contrasts.some(c => c.lowPairCount)) {
@@ -115,7 +140,7 @@ function renderReport(run) {
     ]);
     target.append(
         table('Revision and synthesis', ['Strategy', 'Draft accuracy', 'Revised accuracy', 'Corrected', 'Regressed', 'Saw peer', 'Any revision correct', 'Chair missed', 'Chair solved'], teamRows),
-        node('p', 'Corrections and regressions count individual answers. The chair misses when a correct revision exists and the final answer fails. The chair solves when all revisions fail and the final answer passes.')
+        node('p', 'Corrections and regressions count individual answers. The chair misses when a correct revision exists and its own answer fails. The chair solves when all revisions fail and its own answer passes.')
     );
     const board = report.strategies.board.team;
     target.append(node('p', board.sawPeer
@@ -130,13 +155,9 @@ function renderReport(run) {
     }
     details.append(
         table('Verifier outcomes', [plan.seeds ? 'Task · trial seed' : 'Task · repeat', ...Object.values(names)], report.trials.map(trial => [
-            `${trial.taskId} · ${trial.seed ?? trial.repeat}`, ...Object.keys(names).map(key => {
-                const outcome = trial.outcomes[key].replaceAll('_', ' ');
-                return trial.patches && trial.patches[key] !== 'applies'
-                    ? outcome + ' (' + trial.patches[key].replaceAll('_', ' ') + ')' : outcome;
-            })
+            `${trial.taskId} · ${trial.seed ?? trial.repeat}`, ...Object.keys(names).map(key => trialOutcome(trial, key))
         ])),
-        node('p', `Plan ${plan.fingerprint} · Artifact ${run.contract.digest} · Context ${number(run.contract.context)} tokens`));
+        node('p', `${plan.protocol} · Plan ${plan.fingerprint} · Artifact ${run.contract.digest} · Context ${number(run.contract.context)} tokens`));
     target.append(details);
 }
 
@@ -157,7 +178,7 @@ async function updatePlan() {
         if (version !== planVersion) return;
         estimate.textContent = `${trials(plan)} · ${number(plan.calls)} calls · ${number(plan.armBudget)} output tokens per strategy and task · ${number(plan.maxGeneratedTokens)} maximum output tokens overall. ${phaseBudget(plan)}.`
             + (plan.seeds ? ' Starting seeds ' + plan.seeds.join(', ') + '.' : '')
-            + (plan.patchValidation ? ' Git checks patch applicability before revision and synthesis. Test results stay private.' : '');
+            + (plan.fallback ? ' Benchmark builds and checks the diffs. If a chair patch cannot apply, the first applicable revision wins before testing.' : '');
         field('command').textContent = `npm run evaluate:collaboration --prefix benchmark -- --dry-run --suite ${plan.suite} --seats ${plan.seats} --tokens ${plan.tokens} --repeats ${plan.repeats} --seed ${plan.seed}`;
         field('check').hidden = false;
     } catch {
