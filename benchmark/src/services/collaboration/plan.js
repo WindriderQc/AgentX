@@ -2,8 +2,11 @@
 
 const { fingerprint } = require('../../../../shared/workerContract');
 const { loadTasks, InvalidPlan } = require('./tasks');
+const { EDIT_FORMAT } = require('./edits');
 
-const PROTOCOL = 'agentx.collaboration/v2';
+const PROTOCOL = 'agentx.collaboration/v3';
+const LEGACY = ['agentx.collaboration/v1', 'agentx.collaboration/v2'];
+const FALLBACK = 'first-applicable-revision';
 const SEED_STRIDE = 1000;
 const STRATEGIES = ['solo', 'independent', 'council', 'board'];
 const SETTINGS = { response_mode: 'final_only', sampling_profile: 'controlled',
@@ -26,7 +29,7 @@ function prepareEvaluation(input = {}) {
   const teamCalls = 2 * seats + 1;
   const armBudget = teamCalls * tokens;
   // Short numerical proposals leave room for review. Code proposals need
-  // both the diff and the note. Each standalone strategy keeps its allowance.
+  // both the edits and the note. Each standalone strategy keeps its allowance.
   const draft = suite === 'math' ? Math.ceil(tokens / 4) : tokens + Math.floor(tokens / 16);
   const caps = { draft, revision: 2 * tokens - draft, synthesis: tokens, solo: armBudget };
   if (tasks.length * teamCalls > SEED_STRIDE) throw new InvalidPlan('Too many tasks for disjoint seeds');
@@ -36,6 +39,7 @@ function prepareEvaluation(input = {}) {
   const spec = {
     protocol: PROTOCOL, suite, seats, tokens, repeats, seed, seeds, strategies: [...STRATEGIES],
     sampling: { ...SETTINGS }, armBudget, caps, sharedDrafts: true, patchValidation: suite === 'repo',
+    ...(suite === 'repo' && { editFormat: EDIT_FORMAT, fallback: FALLBACK }),
     tasks: tasks.map(task => ({ id: task.id, fingerprint: task.fingerprint })),
     maxGeneratedTokens: (STRATEGIES.length * armBudget - reused * draft) * trials,
     calls: (1 + (STRATEGIES.length - 1) * teamCalls - reused) * trials
@@ -59,4 +63,4 @@ function matrix(plan) {
   }));
 }
 
-module.exports = { prepareEvaluation, matrix, STRATEGIES, PROTOCOL, InvalidPlan };
+module.exports = { prepareEvaluation, matrix, STRATEGIES, PROTOCOL, LEGACY, FALLBACK, InvalidPlan };

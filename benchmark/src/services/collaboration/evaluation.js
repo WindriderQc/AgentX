@@ -8,6 +8,7 @@ const {
 const { visibleContent } = require('../../helpers/ollamaResponseHandler');
 const { matrix } = require('./plan');
 const { patchFeedback } = require('./patchValidation');
+const { fallbackSeat } = require('./selection');
 const { summarize } = require('./report');
 
 const MAX_NOTE = 360;
@@ -50,7 +51,7 @@ function checkedTokens(value, limit, label) {
 function answerGrade(task, reply) {
   if (reply.truncated) return { pass: false, outcome: 'truncated' };
   if (!reply.answer.trim()) return { pass: false, outcome: 'empty' };
-  return task.grade(reply.answer);
+  return task.grade(reply.answer, reply.patch);
 }
 
 async function runArm({ plan, task, pair, strategy, shared, callModel, dryRun, onDispatch, now }) {
@@ -70,7 +71,7 @@ async function runArm({ plan, task, pair, strategy, shared, callModel, dryRun, o
       : await callModel({ messages, seed, cap });
     // The admitted adapter owns exact terminal proof. No thinking, prompts,
     // raw answers, test output or judge feedback enter the receipt.
-    // A trailing space on a unified-diff context line is significant.
+    // Preserve significant whitespace on replacement lines.
     const text = typeof reply.content === 'string' ? visibleContent(reply.content) : '';
     const truncated = reply.doneReason === 'length';
     const tokensOut = dryRun ? null : checkedTokens(reply.metrics?.evalCount, cap, 'output');
@@ -80,7 +81,8 @@ async function runArm({ plan, task, pair, strategy, shared, callModel, dryRun, o
     const parsed = phase === 'draft' ? parseDraft(visible) : { answer: visible, note: '' };
     const patch = task.validatePatch?.({ answer: parsed.answer, truncated });
     calls.push({ phase, seat, seed, cap, promptHash: call.promptHash, answerHash: fingerprint(text),
-      tokensIn, tokensOut, truncated, ...(patch && { patch: patch.status }) });
+      tokensIn, tokensOut, truncated, ...(patch && { patch: patch.status }),
+      ...(patch?.diff && { patchHash: fingerprint(patch.diff) }) });
     return { agentId: `seat-${seat}`, role: `Participant ${seat}`, round: phase === 'draft' ? 1 : 2,
       response: visible, answer: parsed.answer, note: parsed.note, truncated, patch };
   }
@@ -111,6 +113,9 @@ async function runArm({ plan, task, pair, strategy, shared, callModel, dryRun, o
       role: 'user', content: buildSynthesisRequest(question + patchFeedback(turns), JSON.stringify(evidence))
     }]);
   }
+  // Fix selection using only phase, seat and applicability, before the
+  // verifier sees any participant. Drafts are never fallback candidates.
+  const seat = plan.fallback ? fallbackSeat(calls) : null;
   const end = now();
 
   // Grade only after selection. The private tests never pick the best sample
@@ -130,11 +135,13 @@ async function runArm({ plan, task, pair, strategy, shared, callModel, dryRun, o
       matchedPeer: Boolean(revisions[i].answer.trim()) && peers.some(peer => peer.answer === revisions[i].answer)
     });
   }
-  const verdict = answerGrade(task, final);
+  const original = answerGrade(task, final);
+  const verdict = seat === null ? original : { ...members[seat - 1].revised };
   // Standalone costs include the same draft work in every team. Campaign
   // totals count the actual time and calls only once.
   const draftMs = drafts.length ? shared.durationMs : 0;
-  return { ...key, calls, members, verdict, draftMs, durationMs: Math.round(end - start) + (reuse ? draftMs : 0),
+  return { ...key, calls, members, verdict, ...(seat !== null && { fallback: { seat, original } }),
+    draftMs, durationMs: Math.round(end - start) + (reuse ? draftMs : 0),
     verificationMs: Math.round(now() - end) };
 }
 

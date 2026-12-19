@@ -3,8 +3,9 @@
 const { fingerprint } = require('../../../../shared/workerContract');
 const { numericEval } = require('../deterministicScorer');
 const { loadRepoTasks } = require('../qualification/repoTaskFixtures');
-const { buildRepairPrompt, evaluateResponseContract, readTaskContext } = require('../qualification/repoQualificationRunner');
-const { makePatchValidator } = require('./patchValidation');
+const { buildRepairPrompt, readTaskContext } = require('../qualification/repoQualificationRunner');
+const { makePatchValidator, referenceEdits } = require('./patchValidation');
+const { responseFormat, numberedContext } = require('./edits');
 const { gradeRun } = require('../qualification/executableRepoGrader');
 const hardPrompts = require('../../../data/benchmark-prompts-hard.json');
 
@@ -32,15 +33,19 @@ function repairTasks() {
   return loadRepoTasks().map(task => {
     if (!task.fixture.hiddenTest) throw new Error(`Missing hidden test for ${task.id}`);
     const context = readTaskContext(task);
-    const question = buildRepairPrompt(task, { context });
+    const question = buildRepairPrompt(task, { context: numberedContext(context), responseFormat });
+    const validatePatch = makePatchValidator(context.editable, task.fixture.strip);
+    let example;
     return {
-      id: task.id, question, reference: task.solutionDiff,
-      validatePatch: makePatchValidator(context.editable, task.fixture.strip),
+      id: task.id, question, validatePatch,
+      get reference() { return example ??= referenceEdits(context.editable, task.solutionDiff); },
+      legacyFingerprint: fingerprint([task.fixtureFingerprint, buildRepairPrompt(task, { context })]),
       fingerprint: fingerprint([task.fixtureFingerprint, question]),
-      grade(answer) {
-        const contract = evaluateResponseContract({ content: answer });
-        if (!contract.ok) return { pass: false, outcome: contract.violation };
-        const { grade } = gradeRun({ task: task.id, fixture: task.fixture, diff: contract.diff,
+      grade(answer, patch = validatePatch({ answer })) {
+        if (patch.status !== 'applies') {
+          return { pass: false, outcome: patch.status === 'scope' ? 'scope_violation' : 'patch_rejected' };
+        }
+        const { grade } = gradeRun({ task: task.id, fixture: task.fixture, diff: patch.diff,
           timeoutMs: GRADE_TIMEOUT_MS, sandbox: true });
         if (grade.reason.startsWith('grader_error:')) throw new Error(`Verifier failed for ${task.id}: ${grade.reason}`);
         const outcome = !grade.applied ? 'patch_rejected' : grade.scopeViolation ? 'scope_violation'
@@ -69,10 +74,11 @@ function loadTasks(suite, ids) {
 
 function verifyReferences(tasks) {
   for (const task of tasks) {
-    if (task.validatePatch && task.validatePatch({ answer: task.reference }).status !== 'applies') {
+    const patch = task.validatePatch?.({ answer: task.reference });
+    if (task.validatePatch && patch?.status !== 'applies') {
       throw new Error('Reference failed patch validation for ' + task.id);
     }
-    const reference = task.grade(task.reference);
+    const reference = task.grade(task.reference, patch);
     if (!reference.pass) throw new Error(`Reference failed for ${task.id}: ${reference.outcome}`);
   }
 }

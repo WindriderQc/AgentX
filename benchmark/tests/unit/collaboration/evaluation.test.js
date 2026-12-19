@@ -20,7 +20,7 @@ function scripted(contents) {
 
 test('plan counts actual calls with an identical generation cap per strategy and a balanced order', () => {
   const { plan } = prepareEvaluation({ seats: 3, tokens: 512, repeats: 2 });
-  expect(plan).toMatchObject({ protocol: 'agentx.collaboration/v2', armBudget: 3584,
+  expect(plan).toMatchObject({ protocol: 'agentx.collaboration/v3', armBudget: 3584,
     caps: { draft: 128, revision: 896, synthesis: 512, solo: 3584 }, seeds: [101, 1101],
     calls: 192, maxGeneratedTokens: 162816 });
   expect(plan.tasks).toHaveLength(6);

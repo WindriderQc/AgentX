@@ -36,12 +36,12 @@ test('a repository repair needs both executable verdicts inside the isolated che
 });
 
 test('non-answers, bad patches, out-of-scope writes and symbolic links never run a candidate', () => {
-  expect(sum.grade('I fixed it.')).toMatchObject({ pass: false, outcome: 'no_diff_in_final' });
-  expect(sum.grade(sum.reference.replace('return a - b', 'return impossible'))).toMatchObject({ outcome: 'patch_rejected' });
-  const extra = '--- /dev/null\n+++ b/extra.js\n@@ -0,0 +1 @@\n+noop\n';
+  expect(sum.grade('I fixed it.')).toMatchObject({ pass: false, outcome: 'patch_rejected' });
+  expect(sum.grade(sum.reference.replace(' 1 4', ' 1 91'))).toMatchObject({ outcome: 'patch_rejected' });
+  const extra = '\nREPLACE extra.js 1 1\nnoop\nEND';
   expect(sum.grade(sum.reference + extra)).toEqual({ pass: false, outcome: 'scope_violation' });
   const link = 'diff --git a/link.js b/link.js\nnew file mode 120000\n--- /dev/null\n+++ b/link.js\n@@ -0,0 +1 @@\n+src/sum.js\n';
-  expect(sum.grade(sum.reference + link)).toEqual({ pass: false, outcome: 'scope_violation' });
+  expect(sum.grade(sum.reference + link)).toEqual({ pass: false, outcome: 'patch_rejected' });
   expect(sandboxVerify).not.toHaveBeenCalled();
 });
 
@@ -69,26 +69,22 @@ test('dry runs preserve significant trailing whitespace on diff context lines th
   expect(sandboxVerify).toHaveBeenCalledTimes(24);
 });
 
-test('patch validation uses only editable files, diagnoses ranges and never repairs a graded answer', () => {
-  const bad = sum.reference.replace('1,3 +1,3', '1,8 +1,9');
+test('only editable locations become candidate patches, even when paths refer to real withheld files', () => {
   const check = answer => sum.validatePatch({ answer });
-  expect(check(sum.reference)).toEqual({ status: 'applies' });
-  expect(check(bad)).toEqual({ status: 'hunk_counts', hint: 'Hunk 1 has 3 old and 3 new lines.' });
-  expect(check(sum.reference.replace('return a - b', 'return a + b'))).toEqual({ status: 'context' });
-  expect(check('No patch')).toEqual({ status: 'missing' });
+  expect(sum.question).toContain('2|  return a - b;');
+  expect(check(sum.reference)).toMatchObject({ status: 'applies' });
+  expect(check('')).toEqual({ status: 'missing' });
   expect(check('--- a/src/sum.js\n+++ b/src/sum.js\n+line')).toEqual({ status: 'malformed' });
-  expect(check('--- /dev/null\n+++ b/unlisted.js\n@@ -0,0 +1 @@\n+text\n')).toEqual({ status: 'scope' });
-  for (const target of ['test/hidden.js', 'test/nonexistent.js']) {
+  for (const target of ['test/hidden.js', 'test/nonexistent.js', '../src/sum.js', 'src/../src/sum.js']) {
     expect(check(sum.reference.replaceAll('src/sum.js', target))).toEqual({ status: 'scope' });
   }
   expect(sum.validatePatch({ truncated: true, answer: sum.reference })).toEqual({ status: 'truncated' });
-  expect(sum.grade(bad)).toMatchObject({ pass: false, outcome: 'patch_rejected' });
   expect(sandboxVerify).not.toHaveBeenCalled();
 });
 
 test('pre-selection feedback is advisory and private to the reviewer until the common chair', async () => {
   const opts = prepareEvaluation({ suite: 'repo', tasks: [sum.id] });
-  const bad = sum.reference.replace('1,3 +1,3', '1,8 +1,9');
+  const bad = sum.reference.replace(' 1 4', ' 1 14');
   const inputs = [];
   const answers = [
     bad,
@@ -104,10 +100,10 @@ test('pre-selection feedback is advisory and private to the reviewer until the c
   const { rows, report } = await runEvaluation({ ...opts, callModel });
   expect(inputs).toHaveLength(12);
   for (const n of [0, 1, 2]) expect(inputs[n]).not.toContain('Git applicability');
-  for (const n of [3, 6, 9]) expect(inputs[n]).toContain('Hunk 1 has 3 old and 3 new lines.');
+  for (const n of [3, 6, 9]) expect(inputs[n]).toContain('Use valid inclusive line numbers');
   for (const n of [4, 7, 10]) {
     expect(inputs[n]).toContain('Applies to the original files');
-    expect(inputs[n]).not.toContain('Hunk 1 has');
+    expect(inputs[n]).not.toContain('Use valid inclusive line numbers');
   }
   for (const n of [5, 8, 11]) {
     expect(inputs[n]).toContain('Round 1 seat-1');
@@ -118,13 +114,20 @@ test('pre-selection feedback is advisory and private to the reviewer until the c
   expect(inputs.join('')).not.toMatch(/test\/hidden|hidden_failed|patch_rejected|corrupt patch|grader_error/);
   expect(rows[0].verdict).toEqual({ pass: false, outcome: 'patch_rejected' });
   expect(report.strategies.independent.patches).toEqual({
-    draft: { hunk_counts: 1, applies: 1 }, revision: { applies: 1, hunk_counts: 1 }, final: { applies: 1 }
+    draft: { range: 1, applies: 1 }, revision: { applies: 1, range: 1 }, final: { applies: 1 }
   });
   expect(report.trials[0].patches).toEqual({
-    solo: 'hunk_counts', independent: 'applies', council: 'hunk_counts', board: 'applies'
+    solo: 'range', independent: 'applies', council: 'range', board: 'applies'
   });
-  expect(JSON.stringify({ rows, report })).not.toMatch(/Hunk 1 has|check sign|return a|src\/sum.js/);
-  // Only successfully applied candidates reach either verifier, after selection.
+  expect(JSON.stringify({ rows, report })).not.toMatch(/Use valid inclusive line numbers|check sign|return a|src\/sum.js/);
+  expect(rows[2].fallback).toEqual({ seat: 2, original: { pass: false, outcome: 'patch_rejected' } });
+  expect(rows[2].verdict).toEqual({ pass: true, outcome: 'pass' });
+  expect(report.trials[0].fallbacks).toEqual({ council: { seat: 2, originalOutcome: 'patch_rejected' } });
+  expect(report.strategies.council.selection).toEqual({
+    applicable: 1, originalPassed: 0, fallbackUsed: 1, fallbackPassed: 1
+  });
+  expect(report.strategies.council.team.missedBySynthesis).toBe(1);
+  // The selected revision is graded once, never resampled.
   expect(sandboxVerify).toHaveBeenCalledTimes(14);
   rows[0].calls[0].patch = '__proto__';
   expect(() => summarize(opts.plan, rows, false)).toThrow(/protocol/);
