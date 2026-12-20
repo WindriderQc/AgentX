@@ -11,6 +11,7 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from host_jobs import handlers
+from host_jobs.local_jobs import confirmed_triage_failure
 from host_jobs.store import JobError, LOCAL_WRAPPERS, save
 from host_jobs.supervisor import Supervisor
 from host_jobs.worker import Worker
@@ -18,6 +19,15 @@ from host_jobs.worker import Worker
 
 def identity():
     return str(uuid.uuid4())
+
+
+TRIAGE_FAILURE = {"kind": "gmail-triage", "verified": False, "state": "failed",
+                  "phase": "review-validation", "pendingWrite": False, "pendingModel": False}
+
+
+def failure_output(exit_code=3, **fields):
+    receipt = {**TRIAGE_FAILURE, **fields}
+    return f"print(json.dumps(dict({receipt!r}, requestId=request)))\nsys.exit({exit_code})"
 
 
 class LocalJobTests(unittest.TestCase):
@@ -212,6 +222,70 @@ class LocalJobTests(unittest.TestCase):
         self.supervisor.tick()
         self.assertEqual(self.calls.read_text().splitlines(), [result["requestId"]])
         self.assertEqual(self.supervisor.status()["jobs"][0]["failureCount"], 1)
+
+    def test_lost_triage_failure_reply_is_reconciled_once_without_replaying(self):
+        self.install(body=failure_output())
+        original = self.supervisor.remote
+        calls = []
+
+        def lose_reply(host, verb, *args, **kwargs):
+            if verb != "inventory":
+                calls.append(verb)
+            result = original(host, verb, *args, **kwargs)
+            if verb == "run":
+                raise JobError("NATIVE_OUTCOME_UNKNOWN", "Lost reply")
+            return result
+
+        self.supervisor.remote = lose_reply
+        initial = self.due()
+        self.assertEqual(initial["state"], "unknown")
+        request = initial["requestId"]
+        settled = self.supervisor.reconcile(request)
+        self.assertEqual((settled["state"], settled["exitCode"], settled["code"], settled["metrics"]),
+                         ("failed", 3, "TRIAGE_CONFIRMED_FAILURE", {}))
+        self.assertEqual(self.supervisor.store.record(request)["phase"], "terminal")
+        self.assertEqual(self.worker.store.record(request)["phase"], "terminal")
+        self.assertEqual(self.worker.run(self.job["id"], request)["state"], "failed")
+        self.assertEqual(self.supervisor.reconcile(request), settled)
+        self.supervisor.tick()
+        job = self.supervisor.status()["jobs"][0]
+        self.assertEqual(job["failureCount"], 1)
+        self.assertIsNone(job["lastSuccessAt"])
+        self.assertIsNotNone(job["nextRunAt"])
+        self.assertEqual(calls, ["run", "status"])
+        self.assertEqual(self.calls.read_text().splitlines(), [request])
+
+    def test_only_triage_exit_three_can_confirm_a_failure(self):
+        for kind, code in [("gmail-triage", 1), ("memory-review-synthesis", 3)]:
+            self.install(kind, body=failure_output(code))
+            self.assertEqual(self.due()["state"], "unknown")
+
+    def test_uncertain_triage_failure_stays_fenced(self):
+        self.install(body=failure_output(pendingWrite=True))
+        initial = self.due()
+        self.assertEqual(initial["state"], "unknown")
+        self.supervisor.tick()
+        self.assertEqual(self.worker.status(initial["requestId"])["state"], "unknown")
+        self.assertEqual(self.calls.read_text().splitlines(), [initial["requestId"]])
+
+    def test_failure_receipt_must_be_exact_bounded_and_uniquely_keyed(self):
+        request = identity()
+        output = self.root / "stdout"
+        valid = {**TRIAGE_FAILURE, "requestId": request}
+        for phase in ("rules-check", "classification-validation", "review-validation"):
+            output.write_bytes(json.dumps({**valid, "phase": phase}).encode().ljust(1024))
+            self.assertTrue(confirmed_triage_failure(output, request))
+        raw = json.dumps(valid).encode()
+        for data in [b"", b"null", raw.ljust(1025), raw + raw, raw + b"\xff",
+                     raw[:-1] + b', "pendingWrite":false}', raw[:-1], b"\xef\xbb\xbf" + raw,
+                     *[json.dumps({k: v for k, v in valid.items() if k != field}).encode() for field in valid],
+                     *[json.dumps({**valid, **bad}).encode() for bad in [
+                         {"requestId": identity()}, {"kind": "other"}, {"state": "completed"}, {"phase": "record"},
+                         {"verified": True}, {"verified": 0}, {"pendingWrite": True}, {"pendingWrite": 0},
+                         {"pendingModel": True}, {"pendingModel": 0}, {"private": "extra"}]]]:
+            with self.subTest(data=data):
+                output.write_bytes(data)
+                self.assertFalse(confirmed_triage_failure(output, request))
 
     def test_success_requires_one_exact_non_private_native_receipt(self):
         self.install()

@@ -36,9 +36,14 @@ def extract(reply):
             and reply.get("turn_exit_reason") == "text_response(finish_reason=stop)")
     require(not any(m.get("tool_calls") or m.get("function_call") or m.get("role") == "tool"
                     for m in reply["messages"]))
-    result = json.loads(reply["final_response"], object_pairs_hook=unique)
-    require(isinstance(result, dict))
-    return result
+    # Only a completed, tool-free turn can report a rejected extraction.
+    # A lost or partial response still leaves the original intent open.
+    require(isinstance(reply.get("final_response"), str))
+    try:
+        result = json.loads(reply["final_response"], object_pairs_hook=unique)
+    except ValueError:
+        return None
+    return result if isinstance(result, dict) else None
 
 
 def main(request):
@@ -82,7 +87,10 @@ def main(request):
     try:
         require(not agent.tools and agent.session_id == identity)
         reply = agent.run_conversation(request["message"], task_id=identity)
-        return {"turnId": identity, "answer": extract(reply)}
+        answer = extract(reply)
+        if answer is None:
+            return {"turnId": identity, "invalidOutput": True}
+        return {"turnId": identity, "answer": answer}
     finally:
         agent.close()
 

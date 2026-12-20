@@ -81,3 +81,18 @@ test('an ambiguous or mismatched turn stays claimed without a second call', asyn
     assert.equal(JSON.parse(await readFile(join(ctx.dir, '1.json'))).finishedAt, undefined);
   }
 });
+
+test('a completed unusable extraction has its own matching turn receipt', async t => {
+  const ctx = await fixture(t);
+  const extract = hermesExtractor(ctx, async (_, { turnId }) => ({ turnId, invalidOutput: true }));
+  assert.equal(await extract('rules', 'private'), null);
+  const record = JSON.parse(await readFile(join(ctx.dir, '1.json')));
+  assert.ok(record.finishedAt && record.invalidOutput);
+  assert.equal(record.requestId, ctx.requestId);
+  assert.doesNotMatch(JSON.stringify(record), /private/);
+  for (const fields of [{ turnId: 'wrong' }, { answer: {} }, { error: 'unknown' }]) {
+    const bad = await fixture(t);
+    await assert.rejects(hermesExtractor(bad, async (_, { turnId }) => ({ turnId, invalidOutput: true, ...fields }))('rules', 'private'));
+    assert.equal(JSON.parse(await readFile(join(bad.dir, '1.json'))).finishedAt, undefined);
+  }
+});

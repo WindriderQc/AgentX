@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 import sys
+from unicodedata import category
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "secretary"))
 from evidence_record import attribute_page_review
@@ -48,6 +49,30 @@ def check(value, schema):
         raise ValueError
 
 
+def blank_text(text):
+    # Match String.trim() in the scheduled runner, including a byte order mark.
+    return all(char in "\t\n\v\f\r\ufeff" or category(char).startswith("Z") for char in text)
+
+
+def blank_body_review(archive, manifest, page):
+    # A stale or truncated cursor must not turn a real page into a blank one.
+    # Rebuild the page (including its content-based ID) from the archive.
+    current = next((p for p in archive.review_pages(manifest) if p["pageId"] == page["pageId"]), None)
+    fields = ("threadId", "messageId", "kind", "offset", "totalChars", "moreOfThisSource",
+              "attachment", "externalUntrustedContent")
+    if not current or any(current[key] != page[key] for key in fields):
+        raise ValueError
+    unresolved = []
+    mime = current["sourceContext"]["mimeOverview"]
+    parts = mime["declaredTextParts"]
+    if mime["structureTruncated"] or len(parts) > 1 or any(not p["contentAvailable"] for p in parts):
+        unresolved.append("La page de texte vide ne permet pas de vérifier toutes les versions MIME.")
+    review = to_review(current, {"summary": "Cette page du corps du message ne contient aucun texte lisible.",
+                                 "unresolved": unresolved})
+    review["reviewedBy"] = "secretary-triage:blank-body"
+    return {"local": "blank-body", "review": review, "proposed": []}
+
+
 def prepare(root, request):
     page = load(root / "native-worker.json", {}).get("issued")
     if (not page or page["pageId"] != request["pageId"] or page["evidenceHash"] != request["evidenceHash"]
@@ -57,6 +82,10 @@ def prepare(root, request):
     if not manifest or manifest["evidenceHash"] != page["evidenceHash"]:
         raise ValueError
     archive = Archive(root)
+    if page["kind"] == "body" and blank_text(page["externalUntrustedContent"]):
+        if "raw" in request:
+            raise ValueError
+        return blank_body_review(archive, manifest, page)
     if "raw" not in request:
         return {"instructions": GUIDANCE, "schema": SCHEMA,
                 "source": page_prompt(archive, page, page.get("namedCorrespondence", False))}

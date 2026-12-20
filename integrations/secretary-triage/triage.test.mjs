@@ -187,3 +187,35 @@ test('only Core native model endpoint receives the token; no retry, redirect or 
     assert.equal(calls, 1);
   }
 });
+
+test('only a fully read message without a subject or body goes to Review without inference', async () => {
+  for (const subject of ['', 'Please reply']) {
+    const { mail, calls } = fixture({ recent: ready('recent', { ...message, subject, body: ' \t\n ' }) });
+    const stats = await runTriage(mail);
+    assert.equal(stats.classified, 1);
+    assert.equal(stats.cards, 0);
+    assert.equal(calls.some(([name]) => name === 'model'), Boolean(subject));
+    const applied = calls.find(([name]) => name === 'apply_triage')[1];
+    assert.equal(applied.category, subject ? 'FYI' : 'Review');
+    assert.equal(applied.messageId, id);
+  }
+});
+
+test('local blank review still verifies native recording and never proposes or calls a model', async () => {
+  const blank = { ...page, kind: 'body', externalUntrustedContent: ' \t\n' };
+  for (const invalid of ['', 'page', 'proposal', 'record', 'attachment', 'content']) {
+    const issued = { ...blank, ...(invalid === 'attachment' && { kind: 'attachment' }),
+      ...(invalid === 'content' && { externalUntrustedContent: 'keep' }) };
+    const { mail, calls } = fixture({ evidence: [{ outcome: 'ready', page: issued }] });
+    mail.prepare = () => ({ local: 'blank-body', review: { pageId: invalid === 'page' ? 'other' : blank.pageId,
+      actions: [], memories: [], invoices: [], deliverables: [] }, proposed: invalid === 'proposal' ? [0] : [] });
+    const original = mail.gmail;
+    mail.gmail = (name, args) => args.action === 'record' && invalid === 'record' ? {} : original(name, args);
+    if (invalid) await assert.rejects(runTriage(mail));
+    else {
+      assert.equal((await runTriage(mail)).reviewed, 1);
+      assert.equal(calls.filter(([, arg]) => arg.action === 'record').length, 1);
+    }
+    assert.equal(calls.some(([name]) => name === 'model' || name === 'add_personal_task'), false);
+  }
+});
