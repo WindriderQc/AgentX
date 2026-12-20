@@ -6,7 +6,6 @@ const {
   buildAgentOpsProjection,
   mergeAutomations,
   parseAgentRegistry,
-  parseRuntimeStatus,
   parseOpenClawManifest,
   openClawManifestProvenance,
   parseScheduled,
@@ -15,6 +14,7 @@ const {
   productAlertEvidence,
   requireEcosystemSnapshot,
 } = require('../agent-ops/projection');
+const { buildFullSnapshot } = require('../ecosystem-snapshot-mcp');
 const { buildServiceHealth } = require('../agent-ops/health');
 const { registerAgentOps } = require('../agent-ops/routes');
 
@@ -176,42 +176,48 @@ test('bounded parsers retain registry, manifest, and Active schedule contracts',
   assert.deepEqual(declared.find((agent) => agent.id === 'overseer').owns, ['mongodb:pipelinetasks']);
   assert.equal(parseOpenClawManifest(manifest)[0].name, 'Nestor');
   assert.equal(parseScheduled(schedules).length, 2);
-  assert.equal(parseRuntimeStatus(`${registry}\nruntimes:\n  hermes:\n    status: retired_2026_09_03\n`, 'hermes'), 'retired_2026_09_03');
 });
 
-test('retired and stopped Hermes is omitted from live readiness', async () => {
-  const routes = [];
-  const retiredRegistry = `${registry}\nruntimes:\n  hermes:\n    status: retired_2026_09_03_openclaw_migration\n`;
-  const data = await buildAgentOpsProjection({
+function projectionWithLegacyRegistry(fetchJson = fakeFetch) {
+  const legacy = `${registry}\nruntimes:\n  hermes:\n    status: retired_2026_09_03_openclaw_migration\n`;
+  return buildAgentOpsProjection({
     repoRoot: '/workspace/agentx',
-    readText: (file) => file.endsWith('agent-registry.yml')
-      ? Promise.resolve(retiredRegistry)
-      : fakeRead(file),
-    fetchJson: async (route) => {
-      routes.push(route);
-      if (route === '/api/hermes/status') return { ok: false, statusCode: 503, error: 'retired service unavailable', durationMs: 1 };
-      return fakeFetch(route);
-    },
+    readText: (file) => file.endsWith('agent-registry.yml') ? Promise.resolve(legacy) : fakeRead(file),
+    fetchJson,
     getOpenClawRuntimeEvidence: async () => openclawEvidence,
   });
-  assert.equal(routes.includes('/api/hermes/status'), true);
-  assert.equal(Object.hasOwn(data.sources, 'hermes'), false);
-  assert.equal(data.runtimeLayers.some((runtime) => runtime.id === 'hermes'), false);
-  assert.equal(data.warnings.some((warning) => warning.id === 'source-hermes'), false);
+}
+
+test('Agent Ops and ecosystem_snapshot show Hermes as active despite a historical registry label', async () => {
+  const data = await projectionWithLegacyRegistry();
+  const snapshot = buildFullSnapshot(data);
+  assert.equal(data.sources.hermes.status, 'ok');
+  assert.deepEqual(data.sources.hermes.issues, []);
+  for (const layers of [data.runtimeLayers, snapshot.runtime.layers]) {
+    assert.equal(layers.find(layer => layer.id === 'hermes').type, 'active agent runtime');
+    assert.equal(layers.find(layer => layer.id === 'hermes').status, 'ok');
+    assert.equal(layers.find(layer => layer.id === 'openclaw').type, 'retiring runtime');
+    assert.equal(layers.find(layer => layer.id === 'openclaw').status, 'ok');
+  }
+  for (const records of [data.warnings, snapshot.operatorWarnings.records, snapshot.drift.records]) {
+    assert.equal(records.some(record => record.id === 'source-hermes'), false);
+  }
 });
 
-test('retired but active Hermes is surfaced as runtime drift', async () => {
-  const retiredRegistry = `${registry}\nruntimes:\n  hermes:\n    status: retired_2026_09_03_openclaw_migration\n`;
-  const data = await buildAgentOpsProjection({
-    repoRoot: '/workspace/agentx',
-    readText: (file) => file.endsWith('agent-registry.yml') ? Promise.resolve(retiredRegistry) : fakeRead(file),
-    fetchJson: fakeFetch,
-    getOpenClawRuntimeEvidence: async () => openclawEvidence,
-  });
-  assert.equal(data.sources.hermes.status, 'degraded');
-  assert.deepEqual(data.sources.hermes.issues, ['HERMES_RETIRED_RUNTIME_ACTIVE']);
-  assert.equal(data.runtimeLayers.find((runtime) => runtime.id === 'hermes').type, 'retired runtime drift');
-  assert.equal(data.warnings.some((warning) => warning.id === 'source-hermes'), true);
+test('Hermes readiness still requires a running gateway and fresh evidence', async () => {
+  for (const response of [
+    { ok: false, statusCode: 503, error: 'service unavailable' },
+    { ok: true, body: { gateway: { running: false, freshness: { fresh: true } } } },
+    { ok: true, body: { gateway: { running: true, freshness: { fresh: false, reason: 'stale' } } } },
+    { ok: true, body: { gateway: { running: true } } },
+  ]) {
+    const data = await projectionWithLegacyRegistry(async route => route === '/api/hermes/status' ? response : fakeFetch(route));
+    assert.equal(data.sources.hermes.status, 'degraded');
+    assert.equal(data.warnings.some(warning => warning.id === 'source-hermes'), true);
+    const layer = buildFullSnapshot(data).runtime.layers.find(runtime => runtime.id === 'hermes');
+    assert.equal(layer.type, 'active agent runtime');
+    assert.equal(layer.status, 'degraded');
+  }
 });
 
 test('stale OpenClaw manifests expose provenance and cannot mask registry or runtime agents', async () => {
