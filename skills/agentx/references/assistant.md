@@ -294,7 +294,9 @@ supported HTTPS/localhost browser. It grants no continuous screen access.
   en plein écran” requests immediate playback with sound. Press Play if the
   browser blocks automatic playback or you just opened a selection. With the
   player open, say “pause”, “continue”, “recule de 30 secondes” or “avance
-  de 10 secondes”, even in fullscreen. In standby, start with “Hey Nestor”.
+  de 10 secondes”, even in fullscreen. “Monte le son” and “baisse le son”
+  adjust just the video's volume. “Coupe le son” mutes the player and
+  “remets le son” restores its sound. In standby, start with “Hey Nestor”.
   Voice can fill the window when native fullscreen needs a tap. A selected title gives
   no evidence of the video's contents or playback.
 - For "this page, chart or image", use the current presentation selection, not

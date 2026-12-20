@@ -110,6 +110,9 @@
         video(en ? 'Choose from the list' : 'Choisir dans la liste',
           en ? ['Play the second one in full screen', 'Back to the list'] : ['Joue la deuxième en plein écran', 'Retour à la liste']);
         video(en ? 'Playback' : 'Lecture', en ? ['Pause', 'Resume'] : ['Pause', 'Continue']);
+        video(en ? 'Video volume' : 'Son de la vidéo', en
+          ? ['Volume up', 'Volume down', 'Mute the video', 'Unmute the video']
+          : ['Monte le son', 'Baisse le son', 'Coupe le son', 'Remets le son']);
         video(en ? 'Change position' : 'Se déplacer',
           en ? ['Go back 30 seconds', 'Skip forward 10 seconds'] : ['Recule de 30 secondes', 'Avance de 10 secondes']);
         const members = switcher();

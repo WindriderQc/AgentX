@@ -187,6 +187,7 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
   await localPhrase('Hey Nestor, aide vocale');
   assert.equal(await help.isVisible(), true);
   assert.equal(await help.getByText('Recule de 30 secondes', { exact: true }).count(), 1);
+  assert.equal(await help.getByText('Coupe le son', { exact: true }).count(), 1);
   await localPhrase('Ferme l’aide');
   assert.equal(await help.isVisible(), false);
   await page.locator('#conversationWake').evaluate(input => input.click());
@@ -333,15 +334,17 @@ const fakeAudio = `window.NestorConversation.openAudio = async () => {
   assert.equal(await page.locator('#conversationAgent').inputValue(), 'main');
   assert.equal(await page.locator('.presentation-companion-toggle').isVisible(), false);
   await page.locator('#conversationSettingsToggle').click();
+  const beforeLocalWake = sessions.size;
   await page.locator('#conversationStart').click(); await listening();
-  assert.equal([...sessions.values()].at(-1).backend, 'openclaw');
-  assert.equal([...sessions.values()].at(-1).agentId, 'main');
+  assert.equal(await page.locator('#conversationBackend').inputValue(), 'openclaw');
+  assert.equal(await page.locator('#conversationAgent').inputValue(), 'main');
   await page.evaluate(() => document.activeElement?.blur());
   await page.clock.fastForward(121000);
   await photoFrame.waitFor({ state: 'visible' });
   heard = 'Hey Nestor'; await page.evaluate(() => window.say());
   await photoFrame.waitFor({ state: 'hidden' }); await listening();
   assert.equal(submissions.length, photoTurns, 'local-backend photo wake creates no model request');
+  assert.equal(sessions.size, beforeLocalWake, 'local commands without native warm-up do not allocate a conversation');
   await require('./fixtures/replyOverview.cjs')({ context, origin, output });
   assert.deepEqual(errors, []);
   fs.writeFileSync(path.join(output, 'steps.json'), JSON.stringify(steps, null, 2));

@@ -183,6 +183,12 @@ browser exchanges player messages only with the selected YouTube frame,
 without sending playback positions to Core. If the player cannot accept
 the command, use its own controls.
 
+“Monte le son” and “baisse le son” adjust the selected video's volume in
+steps of 10 on a scale of 0 to 100. “Coupe le son” mutes it without
+pausing. “Remets le son” restores audio at the player's current level.
+The English commands are “volume up”, “volume down”, “mute the video”
+and “unmute the video”. They leave the microphone and device volume alone.
+
 Core handles standalone personal requests before native dispatch, after
 the normal safety check and without inference. A topic goes to the configured
 SearXNG service (`SEARXNG_URL`), first to the YouTube engine and then to a
