@@ -88,6 +88,10 @@ async function reply({ text, language, visuals, signal, turnId, frameAllowed, fr
   if (reviewed && !choice) return null;
   const intent = choice ? { subject: word(choice.query), animal: names.get(word(choice.query)) } : genericPicture(text);
   if (!intent) return null;
+  return publicReply(intent, { language, visuals, signal, turnId }, reviewed);
+}
+
+async function publicReply(intent, { language, visuals, signal, turnId }, reviewed) {
   const en = language === 'en';
   const none = en ? 'No approved public image source is available right now.' : 'Je n’ai pas de source publique d’images approuvée pour le moment.';
   if (!visuals.sources({ family: true }).includes('web')) return { text: none, display: [] };
@@ -185,6 +189,12 @@ async function replyForTurn(req, browser, packId, session, request) {
   const en = request.language === 'en';
   if (session.ephemeral && (source === 'photos' || requestsFamilyPhotos(request.text))) {
     return householdReply({ source: 'photos' }, request);
+  }
+  // A public photograph may select an exact reviewed label, even in frame-only
+  // mode. Do not infer an animal search, a private lookup or a follow-up.
+  if (!session.ephemeral && /\b(?:photo(?:graphie)? publique|public photo(?:graph)?)\b/.test(fold(request.text))) {
+    const subject = request.visuals?.publicPhotoSelection?.(spokenRequest(request.text));
+    if (subject) return publicReply({ subject }, request, request.visuals.reviewedFamilyPicturesEnabled());
   }
   if (!source && !session.ephemeral && request.followupAllowed !== false) {
     const next = await followup(device, session, request);

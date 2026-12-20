@@ -7,12 +7,13 @@ const { join } = require('node:path');
 const { harness } = require('./fixtures/persona-journey.cjs');
 const service = require('../../../src/services/photos/photoFrameService');
 const { replyForTurn } = require('../family-picture-lookup');
+const { createVisuals } = require('../visuals');
 
 const pin = { tokenHash: 'synthetic-device' };
 const first = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const second = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 
-function fixture(t, { ranked = true, hermes = false } = {}) {
+function fixture(t, { ranked = true, hermes = false, visuals } = {}) {
   const previous = process.env.AGENTX_INSTANCE_ROOT;
   const root = mkdtempSync(join(tmpdir(), 'frame-followup-'));
   t.after(() => {
@@ -33,7 +34,7 @@ function fixture(t, { ranked = true, hermes = false } = {}) {
   } }));
   const h = harness({ packId: 'kidx_nestor', backend: hermes ? 'hermes' : 'agentx',
     onReview: () => effects.push('review'), validClientTurnId: Boolean,
-    visuals: { sources: () => ['web'], present: async block => { effects.push('web'); return block; } },
+    visuals: visuals || { sources: () => ['web'], present: async block => { effects.push('web'); return block; } },
     response: 'Independent. <show kind="image" source="web" title="fox">fox</show>',
     conversationEnv: hermes ? { HOUSEHOLD_CONVERSATION_RELAY_ENABLED: 'true', HOUSEHOLD_FAMILY_HERMES_URL: 'http://localhost:8002',
       HOUSEHOLD_FAMILY_HERMES_TOKEN: 'family-synthetic-token', HOUSEHOLD_FAMILY_HERMES_PROVIDER_TOKEN: 'family-synthetic-provider' } : {}
@@ -78,6 +79,37 @@ for (const hermes of [false, true]) test('local frame comments and requests for 
   assert.deepEqual(lookups[1], { query: 'mer', exclude: first });
   assert.deepEqual(h.sent, []);
   assert.deepEqual(effects, []);
+});
+
+for (const hermes of [false, true]) test('an explicit public photograph uses only the reviewed catalogue on ' + (hermes ? 'Family Hermes' : 'Core'), async t => {
+  const photo = { names: ['Lune', 'Moon'], url: 'https://images.example.test/moon.jpg',
+    origin: 'https://science.example.test/moon', credit: 'Synthetic observatory' };
+  const env = { SEARXNG_URL: 'https://search.example.test', HOUSEHOLD_FAMILY_PUBLIC_PICTURES_JSON: JSON.stringify([photo]) };
+  const calls = [];
+  const visuals = createVisuals({ env, fetchImpl: async url => { calls.push(url); throw Error('Unexpected search'); } });
+  const { h, lookups, turn } = fixture(t, { hermes, visuals });
+  for (const text of ['Affiche la photo publique de la Lune.', 'Montre moi une photographie publique de la Lune.',
+    'Show me a public photo of the Moon.']) {
+    const out = await turn(text);
+    assert.equal(out.display?.length, 1, text);
+    const [block] = out.display;
+    assert.equal(block.source, 'web');
+    assert.equal(block.status, 'found');
+    assert.deepEqual(block.image, { url: photo.url, origin: photo.origin, originTitle: photo.credit, sourceLabel: 'Internet' });
+    assert.doesNotMatch(out.reply.text, /Cadre|https:/);
+  }
+  assert.match((await turn('Montre-moi une photo de la Lune sur le Web.')).reply.text, /Cadre/);
+  for (const text of ['Affiche la photo publique de mon amie.', 'Montre-moi la photo publique du renard.',
+    'Affiche la photo publique de la Lune dans nos photos.']) {
+    assert.equal((await turn(text)).display?.length || 0, 0, text);
+  }
+  env.HOUSEHOLD_IMAGE_FAMILY_SOURCES = 'photos';
+  assert.equal((await turn('Affiche la photo publique de la Lune.')).display?.length || 0, 0);
+  assert.deepEqual(lookups, []);
+  assert.deepEqual(calls, []);
+  assert.deepEqual(h.sent, []);
+  assert.equal((await turn('Montre-moi une photo de la Lune.')).display[0].source, 'photos');
+  assert.deepEqual(lookups, [{ query: 'lune', exclude: undefined }]);
 });
 
 test('the search method is accurate and a different request breaks the sequence', async t => {
