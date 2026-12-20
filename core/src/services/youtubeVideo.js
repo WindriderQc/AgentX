@@ -35,18 +35,44 @@ function terms(text) {
   return new Set(words.filter(word => !FILLER.has(word)).map(word => word.length > 4 ? word.replace(/s$/, '') : word));
 }
 
+// An episode title often omits its publisher. Keep the whole channel name
+// (including stopwords) distinct from similarly named clips channels.
+function channelKey(name) {
+  return name.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+}
+
+function fromChannel(author, key) {
+  if (!key || typeof author !== 'string' || author.length > 500) return false;
+  const name = channelKey(author);
+  // YouTube names the lead channel first on collaborative uploads.
+  return name === key || name.startsWith(key + ' et ') || name.startsWith(key + ' and ');
+}
+
 // General search can return unrelated videos, generic "- YouTube" titles,
 // and redirects. Prefer topical matches, then instructional titles for how-to
 // requests, then the provider's own order.
-function rankedVideos(results, wanted, howTo) {
+function rankedVideos(results, { wanted, howTo, channel, timeRange }) {
   if (!Array.isArray(results)) return [];
   const videos = [];
+  const now = Date.now();
+  const earliest = now - (timeRange === 'week' ? 7 : 31) * 86400000;
   for (const row of results.slice(0, MAX_CANDIDATES)) {
     const id = videoId(row?.url);
     if (!id || typeof row.title !== 'string') continue;
     const title = row.title.slice(0, 500).replace(/<[^>]*>|[<>\p{C}]/gu, ' ').replace(/\s+/g, ' ').trim().slice(0, 200);
+    if (!title || /^[-–— ]*youtube$/i.test(title)) continue;
+    const publisher = fromChannel(row.author, channel);
+    if (timeRange) {
+      if (!publisher) continue;
+      const published = typeof row.publishedDate === 'string' ? Date.parse(row.publishedDate) : NaN;
+      // Some providers only filter by window and return no timestamp.
+      if (published < earliest || published > now) continue;
+      videos.push({ id, title, rank: published || 0 });
+      continue;
+    }
     const words = terms(title);
-    const matches = [...wanted].filter(word => words.has(word)).length;
+    const matches = publisher ? wanted.size : [...wanted].filter(word => words.has(word)).length;
     if (matches < Math.min(wanted.size, 2)) continue;
     const rank = 2 * matches + Number(howTo && HOW_TO.test(title));
     videos.push({ id, title, rank });
@@ -54,23 +80,29 @@ function rankedVideos(results, wanted, howTo) {
   return videos.sort((a, b) => b.rank - a.rank);
 }
 
-async function searchVideos(input, minimum, { env = process.env, fetchImpl = globalThis.fetch, language = 'fr', signal } = {}) {
+async function searchVideos(input, minimum, { env = process.env, fetchImpl = globalThis.fetch, language = 'fr', signal, recentChannel = false } = {}) {
   if (signal?.aborted || typeof input !== 'string' || input.length > 2048) return [];
   const query = input.trim();
   const id = videoId(query);
-  if (id) return [{ id, title: 'YouTube' }];
+  if (id) return recentChannel ? [] : [{ id, title: 'YouTube' }];
 
   // Never forward a refused URL, markup, or SearXNG engine override as a topic.
   if (!query || query.length > MAX_QUERY || /[:<>@\\]|\/\/|\w\.\p{L}{2,}\b|(?:^|\s)!\S/iu.test(query)) return [];
   const base = String(env.SEARXNG_URL || '').trim().replace(/\/+$/, '');
   const wanted = terms(query);
-  if (!base || !wanted.size) return [];
+  const channel = channelKey(query);
+  if (!base || !channel || (!recentChannel && !wanted.size)) return [];
 
   // "engines" alone selects YouTube. Adding "categories=videos" would also
   // select all the other video engines. A targeted web search may supplement
   // a short list, but never reorder or relabel the first engine's choices.
   const choices = new Map();
-  for (const search of [{ engines: 'youtube', q: query }, { categories: 'general', q: 'site:youtube.com ' + query }]) {
+  // Only the YouTube engine provides a time window and publisher. Never
+  // substitute a web result mentioning the channel for a recent upload.
+  const searches = recentChannel
+    ? ['week', 'month'].map(time_range => ({ engines: 'youtube', q: query, time_range }))
+    : [{ engines: 'youtube', q: query }, { categories: 'general', q: 'site:youtube.com ' + query }];
+  for (const search of searches) {
     if (signal?.aborted) return [];
     const params = new URLSearchParams({ ...search, format: 'json', safesearch: '1',
       language: /^en\b/i.test(language) ? 'en' : 'fr' });
@@ -81,11 +113,12 @@ async function searchVideos(input, minimum, { env = process.env, fetchImpl = glo
       if (!response.ok || requestSignal.aborted) continue;
       const body = await response.json();
       if (requestSignal.aborted) continue;
-      for (const { id, title } of rankedVideos(body?.results, wanted, HOW_TO.test(query))) {
+      const ranking = { wanted, howTo: HOW_TO.test(query), channel, timeRange: search.time_range };
+      for (const { id, title } of rankedVideos(body?.results, ranking)) {
         if (!choices.has(id)) choices.set(id, { id, title });
         if (choices.size === MAX_CHOICES) break;
       }
-      if (choices.size >= minimum) break;
+      if (choices.size >= (recentChannel ? 1 : minimum)) break;
     } catch { /* Keep earlier matches and keep queries out of logs. */ }
   }
   return signal?.aborted ? [] : [...choices.values()];

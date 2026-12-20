@@ -19,6 +19,9 @@ test('French and English requests isolate the topic or direct URL and optional f
     ['montre moi une video sur comment faire des avions en papier', 'comment faire des avions en papier'],
     ['montre moi une liste de video possible sur les avions en papier', 'les avions en papier'],
     ['Peux-tu me montrer des vidéos YouTube sur les volcans ?', 'les volcans'],
+    ['Est-ce que tu peux me faire jouer une vidéo YouTube sur les volcans ?', 'les volcans'],
+    ['Fais-moi jouer sur YouTube une vidéo de ski', 'ski'],
+    ['Tu voudrais bien me montrer une vidéo de ski sur YouTube ?', 'ski'],
     ['Affiche les vidéos qui montrent les aurores', 'les aurores'],
     ['Show me a list of YouTube videos about foxes', 'foxes'],
     ['Hey Nestor, peux-tu me montrer une vidéo YouTube sur les volcans, s’il te plaît ?', 'les volcans'],
@@ -32,9 +35,51 @@ test('French and English requests isolate the topic or direct URL and optional f
   for (const request of ['Explique cette vidéo', 'Ne montre pas de vidéo sur les volcans', 'Affiche une vidéo de mes vacances',
     'Montre-moi une vidéo', 'Montre-moi une vidéo sur YouTube', 'Play my videos', 'Montre-moi une vidéo sur le pain et donne la recette',
     'Show me a video about https://example.test', 'Affiche ma liste', 'Recette de pain', 'Transcris ' + watch,
-    'Montre une liste de vidéos possibles', 'Montre des vidéos de mes vacances', 'Ouvre la vidéo numéro deux']) {
+    'Montre une liste de vidéos possibles', 'Montre des vidéos de mes vacances', 'Ouvre la vidéo numéro deux',
+    'Est-ce que tu voudrais jouer la dernière vidéo de ma chaîne sur YouTube ?',
+    'Joue sur YouTube la dernière vidéo de Studio et résume le contenu', 'Play the latest video from my account']) {
     assert.equal(videoRequest(request), null, request);
   }
+});
+
+test('spoken requests for a recent upload search only the named channel and keep the numbered choices', async t => {
+  const calls = [];
+  t.mock.method(globalThis, 'fetch', async url => {
+    calls.push(new URL(url));
+    return Response.json({ results: [
+      { title: 'Entrevue sur les étoiles', author: 'Les Voix du Ciel et Invité', url: watch },
+      { title: 'Les Voix du Ciel', author: 'Les Voix du Ciel Clips', url: 'https://youtu.be/12345abcDEF' }
+    ] });
+  });
+  const run = harness({ packId, backend: 'agentx', conversationEnv: { SEARXNG_URL: 'https://search.test' } });
+  const res = await run.turn('Est-ce que tu voudrais jouer sur YouTube la dernière vidéo de Les Voix du Ciel ?', 'voice');
+  assert.deepEqual(run.sent, []);
+  assert.deepEqual(calls.map(url => [url.searchParams.get('q'), url.searchParams.get('time_range')]), [['Les Voix du Ciel', 'week']]);
+  assert.equal(res.tools.authority, 'core.youtube');
+  assert.equal(res.tools.receipts[0].browserApplied, false);
+  assert.deepEqual(res.display[0].choices, [{ id, title: 'Entrevue sur les étoiles' }]);
+  assert.match(res.reply.text, /récente.*ne peux pas confirmer.*joue la première/);
+  for (const phrase of ['Joue la dernière vidéo de la chaîne Horizon sur YouTube', 'Fais jouer les dernières vidéos d’Horizon',
+    'Play the latest YouTube video from Horizon', 'Joue la vidéo la plus récente de Horizon']) {
+    assert.deepEqual(videoRequest(phrase), { input: 'Horizon', full: false, recentChannel: true });
+  }
+});
+
+test('questions about playback get local help without sending a query or inventing a receipt', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => assert.fail('Unexpected search'));
+  for (const backend of ['agentx', 'hermes']) {
+    const run = harness({ packId, backend, hermesClient: () => assert.fail('Unexpected dispatch'),
+      conversationEnv: { SEARXNG_URL: 'https://search.test', HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY: 'true' } });
+    for (const phrase of ['Peux-tu jouer des vidéos YouTube ?', 'Est-ce que tu es capable de faire jouer une vidéo sur YouTube ?',
+      'As-tu la capacité de lire des vidéos YouTube ?', 'Can you play YouTube videos?']) {
+      const response = await run.turn(phrase, 'voice', { language: phrase.startsWith('Can') ? 'en' : 'fr' });
+      assert.match(response.reply.text, /^(Oui|Yes).*YouTube/);
+      assert.deepEqual(response.tools.receipts, []);
+      assert.equal(response.display?.length || 0, 0);
+    }
+    assert.deepEqual(run.sent, []);
+  }
+  assert.equal(fetch.mock.callCount(), 0);
 });
 
 test('a voice search presents choices without speaking titles, preselecting one or retaining fullscreen', async t => {

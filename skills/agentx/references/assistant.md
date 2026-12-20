@@ -287,7 +287,9 @@ flow is unavailable in family, ephemeral and LLMx conversations, or without a
 supported HTTPS/localhost browser. It grants no continuous screen access.
 
 - In personal Nestor, “Montre-moi une vidéo sur…” and a public topic
-  show up to five numbered YouTube choices. Tap a title, type a number or
+  show up to five numbered YouTube choices. “Joue sur YouTube la dernière
+  vidéo de la chaîne …” offers recent matches by publisher. Search cannot
+  guarantee the newest upload. Tap a title, type a number or
   say “ouvre la deuxième”. “Retour à la liste” restores those same choices.
   “Ouvre” and a YouTube link open its player directly. The player accepts
   “plein écran” and “quitte le plein écran”. From the list, “joue la deuxième

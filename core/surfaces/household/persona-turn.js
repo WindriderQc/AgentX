@@ -55,7 +55,7 @@ function createPersonaTurnHandler({
       + (imagesEnabled && conversationImages ? '\n' + conversationImages.contract(imageSession, imageBackend) : ''));
   // What an ordinary spoken turn of the conversation's own agent sends, in a personal session nobody has spoken in yet.
   const openingInstructions = (session, pack, selectedMode) => nativeInstructionsFor({ turnSession: session, pack, selectedMode,
-    channel: 'voice', soundPlayback: true, presentation: presentationFor(pack, { pages: !pack.childSafe }),
+    channel: 'voice', soundPlayback: true, presentation: presentationFor(pack, { pages: !pack.childSafe, personalVideo: !session.llmx && session.scopeId === 'personal' }),
     addressed: memberWork ? teamAddress.consultContract(teamAddress.teamMembers(conversationEnv), agentIdFor(session)) : '',
     workshop: workshopContext(undefined, session) });
   const handle = async (req, res, access, requiredSession = null) => {
@@ -433,6 +433,7 @@ function createPersonaTurnHandler({
         const compactFamilyReply = familyVoice && !entry.familyPage?.target && (screenRead || entry.presentationContext?.kind !== 'page');
         const allowPages = pack.id !== VOIX_FAMILY_PACK_ID || !!entry.familyPage?.target;
         const presentation = isLlmX || picture ? '' : presentationFor(pack, {
+          personalVideo: ownerScreen && !session.llmx && !member && !inputOnly,
           pages: allowPages && !familyTools?.names.includes(displayTool.NAME), reservedViews: offeredView, compact: compactFamilyReply });
         const currentDirective = picture ? '' : [turnDirective(context, { compactLanguage: compactFamilyReply }), pack.id === VOIX_FAMILY_PACK_ID && !familyTools?.names.includes(displayTool.NAME) ? familyPages.directive(entry.familyPage, userText, { defaultInPolicy: compactFamilyReply }) : '', pack.childSafe && !clipPlayer ? 'This client cannot play audio clips. If asked to play one, explain the limitation.' : '', repairContext ? familyRepairDirective : '', acceptedTaskWork
           ? 'Core has already accepted this current personal task lookup. Its verified intake is ' + JSON.stringify(acceptedTaskWork)

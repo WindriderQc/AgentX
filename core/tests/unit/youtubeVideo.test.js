@@ -94,6 +94,70 @@ describe('Core YouTube video resolution', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
+  describe('recent videos from a named channel', () => {
+    const channel = 'Echo Lilas';
+    const recent = () => list(channel, { recentChannel: true });
+    const item = (n, author = channel) => ({
+      url: 'https://youtu.be/Example_00' + n, title: 'Épisode ' + n, author
+    });
+    const choice = n => ({ id: 'Example_00' + n, title: 'Épisode ' + n });
+
+    it('keeps exact and leading coauthors in provider order when dates are absent', async () => {
+      fetchImpl.mockResolvedValueOnce(response([
+        item(3, 'ÉCHO-Lilas'), item(1, 'Echo Lilas et Azur'), item(2, 'Echo Lilas and Indigo')
+      ]));
+      expect(await recent()).toEqual([choice(3), choice(1), choice(2)]);
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    });
+
+    it('widens only an empty week to a month, always using the configured YouTube engine', async () => {
+      fetchImpl.mockResolvedValueOnce(response([])).mockResolvedValueOnce(response([item(1)]));
+      expect(await recent()).toEqual([choice(1)]);
+      expect(fetchImpl.mock.calls.map(([request]) => {
+        const url = new URL(request);
+        expect(url.origin + url.pathname).toBe(env.SEARXNG_URL + 'search');
+        return Object.fromEntries(url.searchParams);
+      })).toEqual(['week', 'month'].map(time_range => ({
+        q: channel, engines: 'youtube', time_range, language: 'fr', safesearch: '1', format: 'json'
+      })));
+    });
+
+    it('rejects title mentions, lookalike channels, guest credits and invalid links before widening', async () => {
+      fetchImpl.mockResolvedValueOnce(response([
+        { ...item(0, 'Echo Lilas Clips'), title: channel },
+        { ...item(1, 'Indigo'), title: 'Hommage à Echo Lilas' },
+        { ...item(2, null), title: channel },
+        item(3, 'Indigo et Echo Lilas'), item(4, 'Azur'),
+        { ...item(5), url: 'https://youtube.com.example.test/watch?v=' + id },
+        { ...item(6), url: 'https://youtu.be/bad' }
+      ])).mockResolvedValueOnce(response([item(7)]));
+      expect(await recent()).toEqual([choice(7)]);
+      expect(fetchImpl).toHaveBeenCalledTimes(2);
+    });
+
+    it('sorts valid publication dates before limiting the week to five distinct videos', async () => {
+      const rows = [1, 4, 2, 3, 5, 5, 6].map(n => ({
+        ...item(n), publishedDate: new Date(Date.now() - (7 - n) * 3600000).toISOString()
+      }));
+      fetchImpl.mockResolvedValueOnce(response([{ ...item(0), publishedDate: 'unknown' }, ...rows]));
+      expect(await recent()).toEqual([6, 5, 4, 3, 2].map(choice));
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    });
+
+    it('stops after a single matching video in the week', async () => {
+      const dated = days => ({ ...item(2), publishedDate: new Date(Date.now() + days * 86400000).toISOString() });
+      fetchImpl.mockResolvedValueOnce(response([dated(-10), item(1), dated(2)]));
+      expect(await recent()).toEqual([choice(1)]);
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+    });
+
+    it('also recognizes the channel as a topic even if no episode title repeats its name', async () => {
+      fetchImpl.mockResolvedValueOnce(response([item(3), item(4), item(5)]));
+      expect(await list(channel)).toEqual([choice(3), choice(4), choice(5)]);
+      expect(new URL(fetchImpl.mock.calls[0][0]).searchParams.has('time_range')).toBe(false);
+    });
+  });
+
   it('retains a partial list on fallback failure but discards it when the caller cancels', async () => {
     const first = response([{ url: watch, title: 'Avion' }]);
     fetchImpl.mockResolvedValueOnce(first).mockRejectedValueOnce(new Error('offline'));

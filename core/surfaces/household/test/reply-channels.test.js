@@ -280,6 +280,14 @@ test('the prompt contract offers secrets only outside Famille', () => {
   assert.match(contract({ family: true }), /Never show passwords/);
 });
 
+test('only the personal player prompt explains YouTube without offering a model-generated video block', () => {
+  const prompt = contract({ personalVideo: true });
+  assert.match(prompt, /YouTube.*Montre-moi une vidéo sur.*waits for the user’s choice/);
+  assert.doesNotMatch(prompt, /<show kind="video"/);
+  assert.doesNotMatch(contract({ pages: true }), /YouTube/);
+  assert.doesNotMatch(contract({ family: true, personalVideo: true }), /YouTube/);
+});
+
 test('plainReply keeps its previous behaviour', () => {
   assert.equal(plainReply('**Bon** [lien](http://x) `code`\n- item'), 'Bon lien code\nitem');
   assert.equal(plainReply(''), '');
