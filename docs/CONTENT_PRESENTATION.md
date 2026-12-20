@@ -24,6 +24,22 @@ stories and safety guidance stay audible.
 speech and display. Each destination and image request still goes through its
 own validation. A display proposal alone cannot establish what the user sees.
 
+### Direct page requests
+
+[Core](../core/surfaces/household/direct-screen-view.js) resolves a direct
+request for an embedded page against the current surface’s catalogue. A simple
+opening gets a short spoken response and one canonical page block. A request
+to open a page and explain a topic keeps the question for the selected engine
+and reserves the page for Core. The original words remain in the transcript.
+An opening does not confirm that a browser loaded the page.
+
+Personal Nestor recognises unique local page IDs and labels with an explicit
+page command. The ecosystem, Pipeline and ISS also have short spoken names.
+Only a voice command naming a page or view accepts the transcription
+“PeopleIn” for Pipeline. Status, focus, guided visits and unrelated mentions
+keep their existing handlers. Family uses its own catalogue for the ecosystem
+and ISS. Pipeline remains private.
+
 ## Written answer and playback
 
 Household retains the complete safe written answer on its existing canonical
