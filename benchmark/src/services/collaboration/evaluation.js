@@ -7,18 +7,17 @@ const {
 } = require('../../../../shared/councilProtocol');
 const { visibleContent } = require('../../helpers/ollamaResponseHandler');
 const { matrix } = require('./plan');
+const { MAX_NOTE } = require('./formats');
 const { patchFeedback } = require('./patchValidation');
 const { fallbackSeat } = require('./selection');
 const { summarize } = require('./report');
 
-const MAX_NOTE = 360;
 const participant = { role: 'system', content: withCouncilAdvisoryGuard(
   'Solve the task independently. Verify your answer and follow the required output format.'
 ) };
 const chair = { role: 'system', content: withCouncilAdvisoryGuard(
   'Resolve the task from the evidence. Check each proposed result independently before returning one final answer.'
 ) };
-const draftInstruction = `For this first draft only, prefix your answer with one line starting CHECK: and a falsifiable claim or test a peer can verify (at most ${MAX_NOTE} characters). Then start a new line with the complete answer in the requested format. Do not include private reasoning.`;
 
 function parseDraft(text) {
   const match = /^\s*CHECK:[ \t]*([^\r\n]*)(?:\r?\n|$)/i.exec(text);
@@ -97,7 +96,7 @@ async function runArm({ plan, task, pair, strategy, shared, callModel, dryRun, o
       calls.push(...shared.receipts.map(call => ({ ...call, reused: true })));
     } else {
       for (let seat = 1; seat <= plan.seats; seat++) {
-        drafts.push(await ask('draft', seat, [participant, { role: 'user', content: question + '\n\n' + draftInstruction }]));
+        drafts.push(await ask('draft', seat, [participant, { role: 'user', content: task.draftQuestion }]));
       }
       shared.drafts = drafts.slice();
       shared.receipts = calls.map(call => ({ ...call }));

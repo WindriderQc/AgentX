@@ -143,6 +143,9 @@ function renderReport(run) {
         node('p', 'Corrections and regressions count individual answers. The chair misses when a correct revision exists and its own answer fails. The chair solves when all revisions fail and its own answer passes.')
     );
     const board = report.strategies.board.team;
+    if (board.notesWithApplicablePatch != null) {
+        target.append(node('p', `${board.notesWithApplicablePatch} of ${board.samples} shared drafts included both a CHECK line and an applicable patch.`));
+    }
     target.append(node('p', board.sawPeer
         ? `The board received ${board.notesWritten} checks from ${board.samples} drafts. A peer check was available for ${board.sawPeer} revisions.`
         : 'No board revision received a peer check. This run cannot show the effect of sharing notes.'));
@@ -178,6 +181,7 @@ async function updatePlan() {
         if (version !== planVersion) return;
         estimate.textContent = `${trials(plan)} · ${number(plan.calls)} calls · ${number(plan.armBudget)} output tokens per strategy and task · ${number(plan.maxGeneratedTokens)} maximum output tokens overall. ${phaseBudget(plan)}.`
             + (plan.seeds ? ' Starting seeds ' + plan.seeds.join(', ') + '.' : '')
+            + (plan.draftFormat ? ' Each draft starts with one CHECK line followed by REPLACE blocks.' : '')
             + (plan.fallback ? ' Benchmark builds and checks the diffs. If a chair patch cannot apply, the first applicable revision wins before testing.' : '');
         field('command').textContent = `npm run evaluate:collaboration --prefix benchmark -- --dry-run --suite ${plan.suite} --seats ${plan.seats} --tokens ${plan.tokens} --repeats ${plan.repeats} --seed ${plan.seed}`;
         field('check').hidden = false;

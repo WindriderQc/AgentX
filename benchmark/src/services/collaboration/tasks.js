@@ -5,7 +5,8 @@ const { numericEval } = require('../deterministicScorer');
 const { loadRepoTasks } = require('../qualification/repoTaskFixtures');
 const { buildRepairPrompt, readTaskContext } = require('../qualification/repoQualificationRunner');
 const { makePatchValidator, referenceEdits } = require('./patchValidation');
-const { responseFormat, numberedContext } = require('./edits');
+const { numberedContext } = require('./edits');
+const { mathDraftInstruction, draftResponseFormat, responseFormat } = require('./formats');
 const { gradeRun } = require('../qualification/executableRepoGrader');
 const hardPrompts = require('../../../data/benchmark-prompts-hard.json');
 
@@ -17,6 +18,7 @@ function mathTasks() {
     && p.deterministic_scoring.numeric_tolerance === 0).map(prompt => ({
     id: prompt.name.toLowerCase().replace(/\s+/g, '-'),
     question: prompt.prompt,
+    draftQuestion: prompt.prompt + '\n\n' + mathDraftInstruction,
     reference: prompt.expected_answer,
     fingerprint: fingerprint(prompt),
     grade(answer) {
@@ -33,14 +35,17 @@ function repairTasks() {
   return loadRepoTasks().map(task => {
     if (!task.fixture.hiddenTest) throw new Error(`Missing hidden test for ${task.id}`);
     const context = readTaskContext(task);
-    const question = buildRepairPrompt(task, { context: numberedContext(context), responseFormat });
+    const numbered = numberedContext(context);
+    const question = buildRepairPrompt(task, { context: numbered, responseFormat });
+    const draftQuestion = buildRepairPrompt(task, { context: numbered, responseFormat: draftResponseFormat });
     const validatePatch = makePatchValidator(context.editable, task.fixture.strip);
     let example;
     return {
-      id: task.id, question, validatePatch,
+      id: task.id, question, draftQuestion, validatePatch,
       get reference() { return example ??= referenceEdits(context.editable, task.solutionDiff); },
       legacyFingerprint: fingerprint([task.fixtureFingerprint, buildRepairPrompt(task, { context })]),
-      fingerprint: fingerprint([task.fixtureFingerprint, question]),
+      v3Fingerprint: fingerprint([task.fixtureFingerprint, question]),
+      fingerprint: fingerprint([task.fixtureFingerprint, question, draftQuestion]),
       grade(answer, patch = validatePatch({ answer })) {
         if (patch.status !== 'applies') {
           return { pass: false, outcome: patch.status === 'scope' ? 'scope_violation' : 'patch_rejected' };

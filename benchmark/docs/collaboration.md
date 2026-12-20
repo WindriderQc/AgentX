@@ -90,9 +90,35 @@ for a single run. For five repetitions starting at 101, the starting seeds
 are 101, 1101, 2101, 3101 and 4101. The full two-seat plan requires 360
 math calls and 780 repair calls.
 
+## Repair draft format
+
+For repository repairs, v4 gives the first round a single format. The first
+line contains a concrete check. Complete replacement blocks start on the
+next line. A draft for an unrelated example might read
+
+```text
+CHECK: double(4) returns 8.
+REPLACE src/example.js 2 2
+  return n * 2;
+END
+```
+
+The parser removes this leading line only for drafts. The board shares the
+check, and Git checks the remaining edits. The joint count in the report
+requires both a nonempty check and an applicable patch in the same draft.
+It measures format compliance. The executable tests measure correctness.
+A missing check leaves the board entry empty. An invalid patch can still
+accompany a useful check.
+
+Solo, revisions and synthesis retain the v3 blocks-only request. Reviewers
+and the chair can receive different evidence as drafts change. Both the
+draft question and the final question contribute to the v4 task fingerprint.
+The math suite keeps the v3 plan and prompts. Historical v1 through v3
+requests replay their recorded protocol without starting a new evaluation.
+
 ## Deterministic repair patches and revision fallback
 
-In v3, the editable files have numbered lines. Each repair answer gives one
+Since v3, the editable files have numbered lines. Each repair answer gives one
 or more replacements against those originals. The following example replaces
 line 2 with two lines. The numbers and the `|` separators stay out of the
 replacement text.
@@ -140,6 +166,7 @@ The report distinguishes raw and selected results.
   verdicts. The difference between original and selected success counts
   measures the observed contribution of fallback on these same calls.
   Comparing v3 with v2 also changes the repair prompt and output format.
+  Comparing v4 with v3 isolates the first-round format change in the prompts.
 
 ## Scoring and interpretation
 
@@ -157,7 +184,7 @@ The report distinguishes raw and selected results.
   the same Benchmark configuration. Keep the service permissions intact.
   No unsandboxed fallback exists for this suite.
 - Empty or token-limited responses fail and supply no usable partial answer.
-  A truncated chair answer may trigger revision fallback in v3.
+  A truncated chair answer may trigger revision fallback from v3 onward.
   Failed reference checks or unavailable isolation stop the comparison.
   The reference answer and test verdicts never enter a live model request.
 - **Final accuracy** counts the selected answers that pass. The fraction of

@@ -78,6 +78,7 @@ async function exercise() {
             await page.locator('select[name="seats"]').selectOption('3');
             await page.getByText(/208 calls · 7,168/).waitFor();
             await page.getByText(/1,088 tokens per draft · 960 per revision/).waitFor();
+            await page.getByText(/one CHECK line followed by REPLACE blocks/).waitFor();
             await page.getByText(/first applicable revision wins/).waitFor();
             await page.locator('#collab-check > summary').click();
             assert.match(await page.locator('#collab-command').textContent(), /--dry-run --suite repo --seats 3/);
@@ -106,6 +107,7 @@ async function exercise() {
                 grids.every(grid => grid.clientWidth && grid.getBoundingClientRect().right <= innerWidth)), true);
             await page.locator('#collab-runs').selectOption(repairs._id);
             await page.getByText('Patch checks before tests').waitFor();
+            await page.getByText('0 of 4 shared drafts included both a CHECK line and an applicable patch.').waitFor();
             const fallback = page.getByRole('table', { name: 'Revision fallback' });
             assert.deepEqual(await fallback.locator('tbody tr').nth(2).locator('td').allTextContents(),
                 ['0 / 2', '2', '2', '2 / 2', '2 / 2']);
