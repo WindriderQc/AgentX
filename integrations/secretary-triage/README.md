@@ -63,6 +63,12 @@ still contain a request. An issued blank body page is verified against the
 archive and recorded locally with no new findings. Further pages, alternate
 MIME parts and attachments retain their normal coverage checks.
 
+If a finding cites an excerpt absent from the issued page, the runner
+discards that finding and records an unresolved item for its section.
+The native archive keeps the review partial and the other pages can advance.
+A task proposal with a mismatched citation still rejects the entire extraction
+before any task or review write. Schema and attribution checks still apply.
+
 Success writes one JSON receipt on stdout with `kind=gmail-triage`, the
 operation `requestId` and `verified=true`. Exit 2 indicates a launch validation
 failure before dispatch. Exit 3 is a confirmed failed pass only with the

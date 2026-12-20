@@ -135,6 +135,15 @@ test('private archive preparation uses issued content, exact citations and exist
   const output = await prepareReview(dir, { ...input, raw });
   assert.deepEqual(output.review, { ...raw, pageId: page.pageId });
   assert.deepEqual(output.proposed, []);
+  const invalid = { text: 'Bad claim', status: 'current', owner: 'recipient', due: 'unknown',
+    excerpt: 'not on page', propose: false };
+  const valid = { ...invalid, text: 'Cited claim', excerpt: 'Synthetic page.' };
+  const partial = await prepareReview(dir, { ...input, raw: { ...raw, actions: [invalid, valid] } });
+  assert.deepEqual(partial.review.actions.map(a => a.text), ['Cited claim']);
+  assert.deepEqual(partial.proposed, []);
+  assert.equal(partial.review.unresolved.length, 1);
+  assert.doesNotMatch(JSON.stringify(partial), /not on page|Bad claim/);
+  await assert.rejects(prepareReview(dir, { ...input, raw: { ...raw, actions: [{ ...invalid, text: '' }, valid] } }));
   await assert.rejects(prepareReview(dir, { ...input, raw, pageId: 'e'.repeat(64) }));
   await assert.rejects(prepareReview(dir, { ...input, raw: { ...raw, personalTaskId: 'invented' } }));
   await assert.rejects(prepareReview(dir, { ...input, raw: { ...raw,

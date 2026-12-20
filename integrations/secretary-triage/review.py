@@ -73,6 +73,27 @@ def blank_body_review(archive, manifest, page):
     return {"local": "blank-body", "review": review, "proposed": []}
 
 
+def retain_cited_findings(review, raw, content):
+    """Keep the page partial when a non-proposal cites text absent from the source."""
+    proposed = []
+    for kind, label in (("actions", "action"), ("memories", "souvenir"), ("deliverables", "livrable")):
+        kept = []
+        for row, original in zip(review[kind], raw[kind], strict=True):
+            propose = kind == "actions" and original["propose"]
+            if row["excerpt"] and row["excerpt"] not in content:
+                if propose:
+                    raise ValueError
+                continue
+            if propose:
+                proposed.append(len(kept))
+            kept.append(row)
+        if len(kept) != len(review[kind]):
+            review["unresolved"].append(
+                f"Au moins un élément de type « {label} » a été écarté. Vérifier la citation absente de cette page.")
+            review[kind] = kept
+    return proposed
+
+
 def prepare(root, request):
     page = load(root / "native-worker.json", {}).get("issued")
     if (not page or page["pageId"] != request["pageId"] or page["evidenceHash"] != request["evidenceHash"]
@@ -94,15 +115,11 @@ def prepare(root, request):
     check(raw, SCHEMA)
     review = to_review(page, raw)
     review.pop("reviewedBy", None)
-    if not review["summary"] or any(len(review[key]) != len(raw[key]) for key in ("actions", "memories", "deliverables")):
+    if not review["summary"]:
         raise ValueError
-    for kind in ("actions", "memories", "deliverables"):
-        for row in review[kind]:
-            if row["excerpt"] and row["excerpt"] not in page["externalUntrustedContent"]:
-                raise ValueError
+    proposed = retain_cited_findings(review, raw, page["externalUntrustedContent"])
     # Attribute a copy before creating any task. native_record independently
     # rechecks the issued page and computes authoritative attribution at save.
-    proposed = [index for index, item in enumerate(raw["actions"]) if item["propose"]]
     if proposed:
         actions = attribute_page_review(archive, page, deepcopy(review), manifest)["actions"]
         source = next(item for item in manifest["messages"] if item["id"] == page["messageId"])
