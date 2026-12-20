@@ -42,6 +42,7 @@ function presentationInstruction({ family = false, secrets = false, pages = fals
 // No catalogue, session, tool list, environment or request data in explicit-input mode.
 const FIXED_VOICE_PRESENTATION = presentationInstruction({
   pages: true, imageSources: ['web'], math: 'For a function use <show kind="math" title="Graph">y = x^2</show>.'
-});
+})
+  + ' Core handles local page navigation in the conversation. Never launch a browser, search or run code to open a local AgentX page. Answer any accompanying question directly without announcing navigation.';
 
 module.exports = { VOICE_PLAN_INSTRUCTION, VOICE_PRESENTATION_INSTRUCTION, FIXED_VOICE_PRESENTATION, presentationInstruction, readingRequested };

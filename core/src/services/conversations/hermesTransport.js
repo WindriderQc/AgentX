@@ -6,8 +6,11 @@ const { createHermesRunTransport, readEvents, fault } = require('./hermesRunTran
 const { isDeepStrictEqual } = require('node:util');
 const { createHash } = require('node:crypto');
 
-// Frozen direct voice instruction from fdb4a7342, for pending admissions only.
-const PREVIOUS_VOICE_STYLE_SHA256 = '5525a2164f9579ed62adc81e74709c7a45c66615bd7f42cab97a22a866cde954';
+// Frozen direct voice instructions for pending admissions only.
+const PREVIOUS_VOICE_STYLES = new Set([
+  '5525a2164f9579ed62adc81e74709c7a45c66615bd7f42cab97a22a866cde954',
+  '27f1dabe8c5f039a0481a81dca1a0a75c4c90319ca2c645e3f5d771f6c9ad946'
+]);
 
 function configuration(env) {
   if (!env.HOUSEHOLD_HERMES_URL || !env.HOUSEHOLD_HERMES_TOKEN) return null;
@@ -36,7 +39,7 @@ function createHermesTransport({ env = process.env, ...dependencies } = {}) {
         const instructions = state.body?.instructions;
         // Match older voice admissions without rewriting the body under its original key.
         if (state.channel === 'voice' && typeof instructions === 'string' && instructions !== expected.instructions
-            && (instructions === '' || createHash('sha256').update(instructions).digest('hex') === PREVIOUS_VOICE_STYLE_SHA256)) {
+            && (instructions === '' || PREVIOUS_VOICE_STYLES.has(createHash('sha256').update(instructions).digest('hex')))) {
           expected.instructions = instructions;
         }
         if (!isDeepStrictEqual(state.body, expected)) throw sourceTransferError();

@@ -197,6 +197,12 @@ or sends the subject to a public provider. If a retrieval request mentions
 a photo but its subject cannot be safely parsed, Family asks for clarification
 locally. Without this mode, an ambiguous photo request asks which source to use.
 
+An explicit public photograph request such as “Affiche la photo publique de la
+Lune” selects an exact entry in `HOUSEHOLD_FAMILY_PUBLIC_PICTURES_JSON`
+when Family allows the `web` source. Core returns the reviewed image and credit
+directly, including in frame-only mode. A missing entry never triggers an
+Internet search or a frame lookup.
+
 With conversation history enabled, a recent frame result also supports
 short follow-ups on the same Family device or browser. Core can explain
 how it selected the photo. It cannot see the pixels or confirm the scene

@@ -9,7 +9,7 @@ const NO_ISS_DISPLAY=/\b(?:ne (?:me |nous )?(?:veux|veut|montre|affiche|ouvre) p
 const KIDS_TOPIC = /\b(?:(?:taches?|routines?|missions?|corvees?) (?:des|de nos|de mes|pour (?:les|nos|mes)) enfants|(?:children|kids) (?:s )?(?:tasks?|chores?)|(?:tasks?|chores?) for (?:the )?(?:children|kids))\b/;
 const KIDS_ROOM = /\b(?:salle des enfants|kids room)\b/;
 const SCREEN_OPENING = new RegExp('\\bouvre\\s+(?:(?:moi|nous|aussi|le|la|les|l|un|une|cette|ce)\\s+)*'
-  + '(?:page|site|vue|ecran|iss|station spatiale|station internationale|kid|' + KIDS_TOPIC.source + '|' + KIDS_ROOM.source + ')\\b', 'g');
+  + '(?:page|site|vue|ecran|ecosysteme?|iss|station spatiale|station internationale|kid|' + KIDS_TOPIC.source + '|' + KIDS_ROOM.source + ')\\b', 'g');
 const CHORE_DATE = '(?: (?:pour )?(?:aujourd hui|demain|today|tomorrow))?';
 const COURTESY = '(?: s il te plait| svp| stp| please)?';
 const KID_SHORTCUT = new RegExp(NAV.source + ' (?:moi |me )?(?:la page |the page )?kid' + COURTESY + '$');
@@ -116,6 +116,8 @@ function safetyText(text){
  return fold(text).replace(SCREEN_OPENING,match=>match.replace(/^ouvre\b/,''));
 }
 async function forTurn(text,catalog,conversations,session,{companion=true,navigation}={}){
+ const page=require('./direct-screen-view').directScreenView(text,catalog,{family:companion});
+ if(page&&(companion||navigation?.has(page.id)))return page;
  const directIntent=direct(text);
  if(!companion&&!(directIntent?.standalone&&navigation?.has(directIntent.id)))return null;
  const rows=companion&&!directIntent&&CONTEXTUAL.test(fold(text))?await conversations.listTurns({sessionId:session.sessionId,packId:session.packId,scopeId:session.scopeId},{sort:{createdAt:-1},limit:2}):[];
