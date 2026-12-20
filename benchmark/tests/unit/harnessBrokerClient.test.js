@@ -75,11 +75,19 @@ function fakeCellBudgets({ budgetId, counts = {} } = {}) {
   };
 }
 
-function receiptFor(request, output) {
+function receiptFor(request, output, mode) {
   const selected = request.target;
   const envelope = request.envelope;
   return normalizeWorkerReceipt({
     schema: 'agentx.worker-receipt/v1', schemaVersion: 1, executionProfile: envelope.executionProfile,
+    execution: selected.adapter.name === 'hermes-subscription' ? {
+      source: 'hermes', mode: 'model', modelCalls: 1, toolsExecuted: 0,
+      modelVersionSource: 'not-observed', upstreamProvider: null, costSource: 'runtime-estimate',
+      nativeReceiptFingerprint: HEX('1'), targetFingerprint: mode === 'other-catalog' ? HEX('2') : selected.catalogFingerprint,
+      contextFingerprint: HEX('3'), payloadFingerprint: HEX('4'),
+      noMemory: true, noAgentPrompt: true, noTools: true, noRuntimeFallback: true, providerRoutingPinned: true,
+      reasoningEffort: 'low', outputLimitMode: 'verified-usage', providerMaxOutputTokens: 2048,
+    } : undefined,
     identity: {
       harness: selected.harness, adapter: selected.adapter,
       provider: { name: selected.provider, version: 'fixture-api' },
@@ -143,7 +151,7 @@ describe('harness broker client', () => {
               return {
                 schema: 'agentx.harness-execution/v1', schemaVersion: 1, output,
                 finishReason: 'stop', fallbackUsed: executionMode === 'fallback',
-                receipt: receiptFor(request, output),
+                receipt: receiptFor(request, output, executionMode),
               };
             })();
         return jsonResponse(200, { status: 'success', data });
@@ -188,6 +196,23 @@ describe('harness broker client', () => {
         policies: { filesystem: { mode: 'none' } },
       });
     }
+  });
+
+  test('verifies a Hermes subscription against the frozen catalogue and actual output limit', async () => {
+    currentTarget = target({ id: 'hermes-subscription-fixture', model: 'fixture', provider: 'openai',
+      harness: { name: 'hermes', version: '1' }, adapter: { name: 'hermes-subscription', version: '1.0.0' },
+      api: { name: 'hermes-codex-responses', version: '1' }, capabilities: { candidate: true, judge: false },
+      billing: 'included' });
+    const run = maxTokens => executeHarnessTarget({ batchId: 'batch', batchFingerprint: HEX('f'), cellId: 'cell',
+      target: currentTarget, promptText: 'question', parameters: { thinking: true, maxTokens } });
+    const result = await run(20);
+    expect(result.publicReceipt.execution).toMatchObject({ source: 'hermes', reasoningEffort: 'low' });
+    expect(result.envelope.budgets).toMatchObject({ maxTokens: currentTarget.contextWindow + 20, maxCostNanodollars: 0 });
+    expect(requests[0].spendGrant).toBeNull();
+    await expect(run(2)).rejects.toMatchObject({ code: 'HARNESS_IDENTITY_DRIFT' });
+    await expect(run(2049)).rejects.toMatchObject({ code: 'HARNESS_IDENTITY_DRIFT' });
+    executionMode = 'other-catalog';
+    await expect(run(20)).rejects.toMatchObject({ code: 'HARNESS_IDENTITY_DRIFT' });
   });
 
   test('forwards existing reservations only to local harness executors', async () => {

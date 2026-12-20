@@ -5,6 +5,7 @@
 const { readFile } = require('node:fs/promises');
 const { dirname, isAbsolute, join } = require('node:path');
 const { pathToFileURL } = require('node:url');
+const subscriptionClient = require('../subscription/client.cjs');
 
 const CODEX = 'https://chatgpt.com/backend-api/codex';
 const ROUTER = 'https://openrouter.ai/api/v1';
@@ -22,14 +23,34 @@ function pickFree(config, available) {
   return chosen.id;
 }
 
-// The catalogue snapshot supplies only the model and its context. The SDK
-// profile still owns the identity, provider and endpoint for both routes.
+// The catalogue snapshot supplies only the model and its context. The
+// subscription owner controls the identity, provider and endpoint.
 function includedRoute(pin, agentId, native) {
   requireValue(pin?.agentId === agentId && pin.provider === native.provider
     && pin.billing === 'included' && pin.api === 'openai-chatgpt-responses'
     && typeof pin.model === 'string' && /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,149}$/.test(pin.model)
     && Number.isSafeInteger(pin.contextWindow) && pin.contextWindow > 0);
   return { ...native, id: pin.model, context: pin.contextWindow };
+}
+
+// No account reads in --describe or before Core's first budget decision.
+// The shared owner rechecks this exact descriptor when resolving the bearer.
+function hermesRoutes({ configPath, subscriptionFile, pinFile, core }, client = subscriptionClient) {
+  requireValue(isAbsolute(configPath) && isAbsolute(subscriptionFile || '') && pinFile === undefined);
+  return async () => {
+    const owner = await client.describe(configPath);
+    requireValue(core === undefined || core === owner.core);
+    const pair = await subscriptionClient.readPrivate(subscriptionFile);
+    function resolve(pin) {
+      const route = includedRoute(pin, owner.agentId, { provider: 'openai', endpoint: CODEX });
+      const models = owner.models.filter(m => m.id === route.id);
+      requireValue(models.length === 1 && models[0].contextWindow === route.context);
+      return route;
+    }
+    const main = resolve(pair.primary), backup = resolve(pair);
+    requireValue(main.id !== backup.id);
+    return { main, backup, headers: () => client.headers(configPath, owner) };
+  };
 }
 
 function select(config, agentId, freePin, subscription) {
@@ -114,4 +135,4 @@ async function discoverFree(configPath) {
   return pickFree(config, (await response.json()).data);
 }
 
-module.exports = { nativeRoutes, select, nativeHeaders, pickFree, discoverFree };
+module.exports = { hermesRoutes, nativeRoutes, select, nativeHeaders, pickFree, discoverFree };

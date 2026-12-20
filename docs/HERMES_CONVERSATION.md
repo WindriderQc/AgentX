@@ -188,7 +188,7 @@ what Hermes observed. For CloudX, the owner MCP tool checks Core’s current
 cloud budget before a new request. A closed or unavailable budget blocks a
 new request and leaves `status` available for earlier requests.
 See the optional [subscription transport](../integrations/hermes/cloud-transport/README.md)
-for SDK credential reuse and the additional budget check at each model call.
+for shared Hermes OAuth and the additional budget checks at each model call.
 
 ## Turns and interruption
 

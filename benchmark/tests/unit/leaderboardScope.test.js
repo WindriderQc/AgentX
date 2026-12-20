@@ -285,23 +285,28 @@ test('literal request modes are resolved only when consistent, and schema defaul
   expect(models('unknown')).toEqual(['contradiction', 'contradiction-2', 'default', 'harness']);
 });
 
-test('an isolated subscription needs a matching observed effort on every measured answer', async () => {
-  const adapter = { name: 'openclaw-subscription', version: '1' };
+test.each(['openclaw', 'hermes'])('an isolated %s subscription needs matching effort on every measured answer', async source => {
+  const adapter = { name: source + '-subscription', version: '1' };
+  const harness = source === 'hermes' ? { name: source } : undefined;
+  const api = { name: source === 'hermes' ? 'hermes-codex-responses' : 'openclaw-model-sdk' };
   const target = { executionKind: 'harness', mode: 'isolated_model', tier: 'free_cloud', billing: 'included',
-    adapter, api: { name: 'openclaw-model-sdk' }, available: true, catalogFingerprint: '1'.repeat(64), fingerprint: '2'.repeat(64) };
-  const execution = { source: 'openclaw', mode: 'model', modelCalls: 1, toolsExecuted: 0,
+    adapter, api, harness, available: true, catalogFingerprint: '1'.repeat(64), fingerprint: '2'.repeat(64) };
+  const execution = { source, mode: 'model', modelCalls: 1, toolsExecuted: 0,
     targetFingerprint: target.catalogFingerprint, reasoningEffort: 'low', outputLimitMode: 'verified-usage',
     providerMaxOutputTokens: 128000 };
-  const receipt = { schema: 'agentx.worker-receipt/v1', identity: { adapter }, executionProfile: 'portable',
+  const receipt = { schema: 'agentx.worker-receipt/v1', identity: { adapter, harness, api }, executionProfile: 'portable',
     result: { contractSatisfied: true }, finalState: 'succeeded', usage: { outputTokens: 200 },
     fingerprint: '3'.repeat(64), execution };
   const settings = { sampling_profile: 'production', think: true, think_mode: 'on', num_predict: 16384 };
-  const make = (model, overrides = {}) => row({ model, host: 'harness:openclaw',
+  const make = (model, overrides = {}) => row({ model, host: 'harness:' + source,
     execution_settings: settings, execution_target: target, execution_receipt: receipt, ...overrides });
-  const unverified = { execution_receipt: { ...receipt, execution: { source: 'openclaw' } } };
+  const unverified = { execution_receipt: { ...receipt, execution: { source } } };
+  const other = source === 'hermes' ? 'openclaw' : 'hermes';
   await BenchmarkResult.collection.insertMany([
     make('observed'), make('older-broker', unverified),
     make('other-adapter', { execution_target: { ...target, adapter: { name: 'openclaw-model' } } }),
+    make('source-drift', { execution_receipt: { ...receipt, execution: { ...execution, source: other } } }),
+    make('mixed-target', { execution_target: { ...target, harness: { name: other } } }),
     make('paid', { execution_target: { ...target, tier: 'paid_cloud', billing: 'paid' } }),
     make('drift', { execution_target: { ...target, catalogFingerprint: '4'.repeat(64) } }),
     make('conflict', { execution_settings: { ...settings, think: false, think_mode: 'off' } }),
@@ -314,7 +319,7 @@ test('an isolated subscription needs a matching observed effort on every measure
   const models = mode => series.find(s => s.reasoningMode === mode)?.groups.map(g => g.model).sort();
   expect(models('on')).toEqual(['observed']);
   expect(models('unknown')).toEqual([
-    'conflict', 'drift', 'lower-cap', 'mixed-evidence', 'older-broker', 'other-adapter', 'over-budget', 'paid'
+    'conflict', 'drift', 'lower-cap', 'mixed-evidence', 'mixed-target', 'older-broker', 'other-adapter', 'over-budget', 'paid', 'source-drift'
   ]);
   const verified = await service.getGeneralistLeaderboard({ ...options, reasoningMode: 'on' });
   expect(verified.series[0].groups[0].headline).toMatchObject({

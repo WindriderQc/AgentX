@@ -230,6 +230,15 @@ def subscription_target(profile):
     """Freeze a single, reviewed, subscription-only model from GET targets."""
     pricing = profile.get('pricing') or {}
     caps = profile.get('capabilities') or {}
+    harness = profile.get('harness') or {}
+    adapter = profile.get('adapter') or {}
+    api = profile.get('api') or {}
+    route = harness.get('name'), adapter.get('name'), api.get('name')
+    legacy = route == ('openclaw', 'openclaw-subscription', 'openclaw-model-sdk')
+    hermes = (route == ('hermes', 'hermes-subscription', 'hermes-codex-responses')
+              and profile.get('provider') == 'openai' and caps.get('judge') is False
+              and adapter.get('version') == '1.0.0' and api.get('version') == harness.get('version')
+              and re.fullmatch('[a-f0-9]{40}', harness.get('version') or ''))
     require(profile.get('schema') == 'agentx.benchmark-target/v1'
             and profile.get('executionKind') == 'harness' and profile.get('mode') == 'isolated_model'
             and profile.get('available') is True and profile.get('tier') == 'free_cloud'
@@ -237,13 +246,11 @@ def subscription_target(profile):
             and all(pricing.get(k) == 0 for k in ('callNanodollars', 'inputNanodollarsPerMillion',
                 'outputNanodollarsPerMillion', 'cacheReadNanodollarsPerMillion', 'cacheWriteNanodollarsPerMillion'))
             and caps.get('candidate') is True and caps.get('nativeAgent') is False
-            and (profile.get('harness') or {}).get('name') == 'openclaw'
-            and (profile.get('adapter') or {}).get('name') == 'openclaw-subscription'
-            and (profile.get('api') or {}).get('name') == 'openclaw-model-sdk'
+            and (legacy or hermes)
             and all(re.fullmatch('[a-f0-9]{64}', value or '') for value in
                     (profile.get('fingerprint'), profile.get('catalogFingerprint'),
                      (profile.get('profile') or {}).get('fingerprint'))), 'unapproved subscription target')
-    return dict(id=profile['id'], priority=0, mode='on', host='harness:openclaw', model=profile['model'],
+    return dict(id=profile['id'], priority=0, mode='on', host='harness:' + harness['name'], model=profile['model'],
                 prior={}, subscription=profile,
                 execution=dict(think=True, sampling_profile='production', repeats=1, early_stop_enabled=False,
                                response_max_tokens=16384, per_test_timeout_ms=180000))

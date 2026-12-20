@@ -1,6 +1,13 @@
+import json
+import os
+from pathlib import Path
+import tempfile
 import unittest
+from unittest.mock import patch
 
-from configure import render
+import yaml
+
+from configure import main, render
 
 
 class Render(unittest.TestCase):
@@ -30,6 +37,31 @@ class Render(unittest.TestCase):
         self.assertEqual(entry["model"], "second")
         self.assertEqual(entry["base_url"], config["model"]["base_url"])
         self.assertEqual(entry["key_env"], "RELAY_KEY")
+
+    def test_hermes_owner_keeps_review_and_does_not_replace_oauth(self):
+        self.routes["backup"] = {"provider": "openai", "id": "second",
+                                 "endpoint": "https://chatgpt.com/backend-api/codex"}
+        review = {"review": {"tools": {"include": ["codex_review"]}}}
+        self.template["mcp_servers"] = review
+        with tempfile.TemporaryDirectory() as directory:
+            home = Path(directory)
+            owner = str(home / "owner.json")
+            (home / "config.yaml.template").write_text(yaml.safe_dump(self.template))
+            with (patch.dict(os.environ, RELAY_KEY=self.key),
+                  patch("sys.argv", ["configure.py", directory, "--hermes", owner]),
+                  patch("subprocess.check_output", return_value=json.dumps(self.routes)) as describe):
+                main()
+                self.assertEqual(describe.call_args.args[0][2:], ["--hermes", owner, "--describe"])
+                config = yaml.safe_load((home / "config.yaml").read_text())
+                self.assertEqual(config["mcp_servers"], review)
+                self.assertEqual(config["fallback_providers"][0]["model"], "second")
+                auth = home / "auth.json"
+                self.assertNotIn("refresh_token", auth.read_text())
+                unrelated = '{"providers":{"openai-codex":{"refresh_token":"private"}}}'
+                auth.write_text(unrelated)
+                with self.assertRaisesRegex(ValueError, "unrelated"):
+                    main()
+                self.assertEqual(auth.read_text(), unrelated)
 
     def test_no_foreign_origin(self):
         self.template["model"]["base_url"] = "https://example.invalid"

@@ -121,7 +121,49 @@ The subscription command and in-place model refresh share a short
 Retry against the current files. If an interrupted publication left a lock,
 confirm both writers are idle before removing that lock.
 
-### Publish an isolated subscription candidate
+### Publish an isolated Hermes subscription candidate
+
+Use the immutable settings from [the Hermes subscription owner](../hermes/subscription/),
+a private catalogue with a current observation window, and a provider/model
+listed in those settings. The optional last argument is required to replace
+the **same** included OpenClaw model. Obtain it from the reviewed target's
+`fingerprint`. Omit it for a new selection or an idempotent verification.
+
+```sh
+node materialize-hermes-subscription.js /private/subscription.json /private/targets.json AGENT_ID PROVIDER/MODEL OLD_FINGERPRINT
+```
+
+This command checks the local runtime and profile pins and publishes by
+atomic rename. It keeps other entries, timestamps and receipts untouched.
+It sends no prompt, refreshes no bearer and grants no campaign approval.
+The printed JSON names a new `hermes-subscription-…` target. An existing
+ranking plan must be reviewed separately to select it. Its `harness:hermes`
+results stay separate from earlier OpenClaw runs.
+
+Keep the first successful publication's `priorSha256` and `publishedSha256`.
+Its private backup is stored beside the catalogue under
+`targets.json.before-hermes-PRIOR_SHA256.json`. While the previous pins
+are still available and the catalogue is unchanged, undo that publication
+with the following command.
+
+```sh
+node materialize-hermes-subscription.js --restore /private/targets.json PRIOR_SHA256 PUBLISHED_SHA256
+```
+
+Restoration verifies both digests and loads the prior catalogue before
+publication. It restores catalogue metadata only. It cannot revert a token
+rotation. Keep one active OAuth owner and reconcile its current grant
+before re-enabling any previous consumer.
+
+Each admitted cell checks Core's cloud spending gate before resolving
+Hermes OAuth and again before the single Codex Responses POST. It sends
+one user text with low reasoning effort and no agent instructions, tools,
+storage, retries, fallback or judge role. The subscription carries zero
+marginal cost. The provider's generation ceiling is fixed. An answer that
+exceeds the requested limit, including reasoning, fails the usage check.
+The rotating private store stays outside the profile and runtime pins.
+
+### Publish an isolated OpenClaw subscription candidate
 
 An operator can publish a single explicit model from a separately installed
 OpenClaw runtime. Use the runtime package directory, the private OpenClaw

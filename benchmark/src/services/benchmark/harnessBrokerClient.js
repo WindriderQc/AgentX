@@ -9,6 +9,28 @@ const {
   normalizeHarnessExecutionResponse,
 } = require('../../../../shared/benchmarkTargetContract');
 const { fingerprint, normalizeWorkerEnvelope } = require('../../../../shared/workerContract');
+const { subscriptionSources } = require('../../../../shared/executionEvidence');
+
+// A native Responses payload includes provider framing absent from the prompt.
+// Reserve the whole context in both the envelope and any spend bound.
+function inputBudget(target, estimate) {
+  return subscriptionSources.some(({ api }) => api === target.api?.name) ? target.contextWindow : estimate;
+}
+
+// A valid receipt from a different catalogue entry cannot certify this cell.
+// The Responses endpoint reports actual output after generation.
+function verifyHermesSubscription(target, receipt, limit) {
+  if (target.adapter.name !== 'hermes-subscription') return;
+  const { execution, identity, usage } = receipt;
+  if (execution?.source !== 'hermes' || execution.targetFingerprint !== target.catalogFingerprint
+    || identity.adapter.name !== target.adapter.name || identity.adapter.version !== target.adapter.version
+    || identity.api.name !== target.api.name || identity.api.version !== target.api.version
+    || identity.environment.fingerprint !== target.profile.fingerprint
+    || usage.turns !== 1 || usage.costNanodollars !== 0 || usage.outputTokens < 1
+    || usage.outputTokens > limit || limit > execution.providerMaxOutputTokens) {
+    throw brokerError('HARNESS_IDENTITY_DRIFT', 'Hermes subscription receipt does not match the frozen cell', 409);
+  }
+}
 
 const CATALOG_TTL_MS = 15_000;
 const MAX_CATALOG_BYTES = 1_000_000;
@@ -256,7 +278,7 @@ function buildHarnessEnvelope({
   const estimatedInputTokens = Math.max(1, Math.ceil(Buffer.byteLength(String(promptText || ''), 'utf8') / 3));
   const totalTokenBudget = Math.min(1_000_000_000, isNative
     ? (targetIdentity.contextWindow + invocationParameters.maxTokens) * nativePolicy.maxTurns
-    : (targetIdentity.api?.name === 'openclaw-model-sdk' ? targetIdentity.contextWindow : estimatedInputTokens) + invocationParameters.maxTokens);
+    : inputBudget(targetIdentity, estimatedInputTokens) + invocationParameters.maxTokens);
   return normalizeWorkerEnvelope({
     schema: 'agentx.worker-envelope/v1',
     schemaVersion: 1,
@@ -386,6 +408,7 @@ async function executeHarnessTarget({ batchId, batchFingerprint, cellId, target,
   }
   try {
     const normalized = normalizeHarnessExecutionResponse(response, { envelope, target: currentTarget });
+    verifyHermesSubscription(currentTarget, normalized.receipt, invocationParameters.maxTokens);
     if (coreCellBudget && coreCellBudget.turns !== normalized.receipt.usage.turns) {
       const error = brokerError('BUDGET_COUNT_MISMATCH',
         `Core saw ${coreCellBudget.turns} model turns but the receipt reports ${normalized.receipt.usage.turns}`, 409);
@@ -444,7 +467,7 @@ function buildSpendPlan({ batchId, batchFingerprint, targets, judgeTarget = null
   const units = paidExecutionUnits.map(unit => ({
     ...unit,
     inputTokensPerCall: unit.target.mode === 'native_agent' ? unit.target.contextWindow * unit.target.nativePolicy.maxTurns
-      : unit.target.api?.name === 'openclaw-model-sdk' ? unit.target.contextWindow : inputTokensPerCall,
+      : inputBudget(unit.target, inputTokensPerCall),
     outputTokensPerCall: outputTokensPerCall * (unit.target.mode === 'native_agent' ? unit.target.nativePolicy.maxTurns : 1)
   }));
   const maxTokens = units.reduce((sum, unit) => sum + unit.calls * (unit.inputTokensPerCall + unit.outputTokensPerCall), 0);
