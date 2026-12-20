@@ -322,6 +322,13 @@ as historical reference: applied, rejected or unconfirmed. This does not select
 the current screen or prove that a child saw the picture. Browser receipt text
 and owner screen content are not included.
 
+On streamed Family voice follow-ups through Hermes with retained history,
+Core reads the selected notes and approved knowledge concurrently. Any
+explicit save completes first. Both reads finish before the native request.
+The same scope, preferences, source limits and prompt order apply. A failed
+Family note read retains the unavailable warning. A first turn, typed
+message or personal session keeps the sequential read order.
+
 The fast personal voice lane with a single `delegate` tool is an **offline
 qualification definition**, not an enabled production conversation route. Its
 rule delegates actions, live checks and memory changes instead of promising to
@@ -1061,6 +1068,16 @@ forwarded to the presentation parser when reported by the explicit streaming
 relay. It can contain a routing prefix before visible reply text; it is separate
 from the browser's `voiceTimings.firstDelta`. Generation events, reasoning, tool
 events and first-token timings do not substitute for either observation.
+
+Hermes measures `agent.accepted` when its run ID arrives. On Family turns
+`agent.generating` marks the first nonblank text from the local provider.
+`agent.firstDelta` marks the first nonblank reply fragment forwarded from
+the native message stream. Confirmed interim commentary, a suffix available
+only in the final receipt and replay of an earlier receipt cannot establish
+that mark. Compare like turns using `voiceTimings.firstDelta` minus
+`voiceTimings.requestSent` after checking that the browser received an
+actual reply delta. Report `serverTimings.prepared` separately.
+
 The outer server marks start at the turn request, agent marks at the native
 request, and voice marks at the browser's endpoint decision. Server and agent
 offsets are Core-observed on the Core clock; voice offsets are browser-reported

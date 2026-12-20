@@ -72,7 +72,7 @@ function createHermesRunTransport({ config, policy, fetchImpl = globalThis.fetch
     request.session.hermesRuntime = state;
     return state;
   }
-  async function accept(request, state, signal) {
+  async function accept(request, state, signal, acceptedRun) {
     policy.checkReplay(request, state);
     // Native terminal idempotency records expire. A stale lost acceptance may
     // only be reconciled by its native owner, never re-admitted after retention.
@@ -82,6 +82,7 @@ function createHermesRunTransport({ config, policy, fetchImpl = globalThis.fetch
     const accepted = await json('/v1/runs', { method: 'POST', body: state.body,
       key: state.key, sessionKey: state.sessionKey, signal });
     if (!/^run_[a-zA-Z0-9_-]+$/.test(accepted.run_id || '')) throw fault('Hermes did not return a native run identity.');
+    acceptedRun?.();
     return save(request, { ...state, runId: accepted.run_id, state: 'running' });
   }
   async function status(state, signal) {
@@ -153,6 +154,9 @@ function createHermesRunTransport({ config, policy, fetchImpl = globalThis.fetch
       await terminal(request, known, observed, false);
     }
     const sessionKey = policy.sessionKey(request.session, request.turnId);
+    // Core's native request clock starts after the journal fence. Replaying a
+    // receipt or reconciling an earlier acceptance cannot create fresh marks.
+    let requestedAt, phases;
     let interimEnd = 0;
     function publishDelta(delta, streamed) {
       // Keep a confirmed commentary phase separate in the transcript and speech.
@@ -177,10 +181,12 @@ function createHermesRunTransport({ config, policy, fetchImpl = globalThis.fetch
       const suffix = streamed ? canonical.slice(prefix.length) : text;
       if (suffix) publishDelta(suffix, streamed);
       const runtime = observed.runtime || {};
+      const generatedAt = request.providerTiming?.firstOutputAt;
+      if (phases && generatedAt >= requestedAt) phases.generating = generatedAt - requestedAt;
       return { backend: 'hermes', text, sessionKey,
         metadata: { model: runtime.model || '', provider: runtime.provider || '', routingSource: policy.routingSource, runId: state.runId,
           // A custom provider can be the configured primary. A served pair alone cannot prove a fallback.
-          usage: observed.usage || {} },
+          usage: observed.usage || {}, ...(phases && { phases }) },
         tools: { status: 'observed', authority: 'hermes', runId: state.runId, sessionKey, receipts } };
     }
     // A duplicate browser identity must never rebuild a different native body.
@@ -203,7 +209,8 @@ function createHermesRunTransport({ config, policy, fetchImpl = globalThis.fetch
     let settled = false, streamed = '';
     const receipts = [];
     try {
-      state = await accept(request, state, request.signal);
+      requestedAt = Date.now();
+      state = await accept(request, state, request.signal, () => { phases = { accepted: Date.now() - requestedAt }; });
       await request.onStarted?.(sessionKey, state.runId);
       request.onActivity?.({ kind: 'processing', agentId: 'hermes' });
       const response = await http(pathFor(state) + '/events', { signal: request.signal, sessionKey });
@@ -211,6 +218,7 @@ function createHermesRunTransport({ config, policy, fetchImpl = globalThis.fetch
         if (event.run_id && event.run_id !== state.runId) throw fault('Hermes returned an event for another run.');
         const type = event.event || event.type;
         if (type === 'message.delta' && typeof event.delta === 'string') {
+          if (phases.firstDelta == null && request.onDelta && event.delta.trim()) phases.firstDelta = Date.now() - requestedAt;
           publishDelta(event.delta, streamed);
           streamed += event.delta;
         }
@@ -227,6 +235,8 @@ function createHermesRunTransport({ config, policy, fetchImpl = globalThis.fetch
             request.onDelta?.(commentary);
           }
           if (confirmed || standalone) {
+            // Hermes can identify already-streamed commentary retroactively.
+            delete phases.firstDelta;
             interimEnd = streamed.length;
             if (voice) request.onActivity?.({ kind: 'interim', agentId: 'hermes' });
           }

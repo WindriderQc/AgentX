@@ -94,3 +94,47 @@ test('raw continuations resolve the Family task and reject unresolved or remote 
     await assert.rejects(pinTask(routing(change), { taskType: 'family' }, {}));
   }
 });
+
+test('Family carries the local generation and Hermes delivery marks on the same native clock', async t => {
+  const { createFamilyHermes } = require('../family-hermes');
+  const { householdUserText } = require('../../../src/services/conversations/protectedSources');
+  const { serverTimingsOf } = require('../turn-phases');
+  let now = Date.now(), payload;
+  t.mock.method(Date, 'now', () => now);
+  const session = { ...family, sessionId: 'synthetic' }, run_id = 'run_synthetic', output = 'Samedi.';
+  const delivered = [];
+  const service = createFamilyHermes({ env,
+    persist: async () => { now += 10; },
+    fetchImpl: async (url, init) => {
+      if (init.method === 'POST') {
+        payload = JSON.parse(init.body);
+        now += 20;
+        return Response.json({ run_id });
+      }
+      if (url.endsWith('/events')) {
+        const messages = [{ role: 'system', content: '<family-persona>Fixture</family-persona>\n' + payload.instructions }, ...payload.input];
+        const headers = { authorization: 'Bearer ' + env.HOUSEHOLD_FAMILY_HERMES_PROVIDER_TOKEN };
+        await service.handle({ headers, body: { model: 'agentx-primary', messages, stream: true } },
+          { once() {}, set() {}, write() {}, end() {} });
+        assert.deepEqual(delivered, [], 'only the native stream can deliver the reply');
+        now += 40;
+        return new Response('data: ' + JSON.stringify({ run_id, event: 'message.delta', delta: output }) + '\n\n');
+      }
+      return Response.json({ run_id, status: 'completed', output });
+    } });
+  const result = await service.execute({ session, pack, turnId: 'fixture', channel: 'voice',
+    [householdUserText]: 'Et demain ?', onDelta: delta => delivered.push(delta) }, async local => {
+    local.onDelta(' ');
+    now += 30;
+    local.onDelta('Sam');
+    now += 6;
+    local.onDelta('edi.');
+    return { text: ' ' + output, metadata: { model: 'fixture' } };
+  });
+  assert.deepEqual(delivered, [output]);
+  assert.equal(result.metadata.runId, run_id);
+  assert.deepEqual(serverTimingsOf({ agent: result.metadata.phases }).serverTimings.agent,
+    { accepted: 20, generating: 60, firstDelta: 106 });
+  assert.equal(session.hermesRuntime.phases, undefined);
+  assert.equal(session.hermesRuntime.providerTiming, undefined);
+});

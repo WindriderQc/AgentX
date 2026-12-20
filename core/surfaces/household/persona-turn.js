@@ -21,7 +21,7 @@ const { plainReply } = replyChannels, { displayForReply, recordedTurn } = requir
 const { conversationLanguage } = require('./conversation-language');
 const { speechText, explicitSpeechLanguage } = require('../../public/js/voice/speech-language');
 const nestorKnowledge = require('./nestor-knowledge');
-const { voiceRecallOptions } = require('./voice-note-recall');
+const { readTurnRecall } = require('./turn-recall');
 const teamAddress = require('./team-address');
 const { observedTurnPhases } = require('./turn-phase-evidence');
 const { turnDirective, localTimeContext } = require('./persona-prompt');
@@ -343,18 +343,17 @@ function createPersonaTurnHandler({
                 sourceTraceId: `household:${session.sessionId}:${clientTurnId || entry.traceId}` },
               captureByTool, withChores: !familyCards && features.householdContext !== false && pack.id === VOIX_FAMILY_PACK_ID }));
           }
-          try {
-            if (features.memoryContext !== false) memories = (await notes.search(userText, voiceRecallOptions(userText, personalVoice(session, req.body?.channel), MEMORY_RECALL_LIMIT))).notes;
-          } catch (error) {
-            logger?.error?.('Core note recall failed', { error: error.message });
-            if (pack.id !== VOIX_FAMILY_PACK_ID || backend !== 'agentx') return fail(res, 503, 'Memories are unavailable. Try again before continuing.', 'MEMORY_NOTES_UNAVAILABLE');
-            memories = null;
-          }
-          if (features.knowledgeContext !== false && (pack.childSafe || backend === 'agentx')) {
-            knowledge = await nestorKnowledge.retrieve(knowledgeState, pack.id, userText, {
-              logger, memory: pack.childSafe ? familyMemory : ownerMemory
-            });
-          }
+          const readKnowledge = () => features.knowledgeContext !== false && (pack.childSafe || backend === 'agentx')
+            ? nestorKnowledge.retrieve(knowledgeState, pack.id, userText, { logger, memory: pack.childSafe ? familyMemory : ownerMemory })
+            : knowledge;
+          const recalled = await readTurnRecall({
+            notes, notesEnabled: features.memoryContext !== false, text: userText, logger, limit: MEMORY_RECALL_LIMIT,
+            personalVoice: personalVoice(session, req.body?.channel), readKnowledge,
+            allowMissingNotes: pack.id === VOIX_FAMILY_PACK_ID && backend === 'agentx',
+            parallel: familyHermes && familyVoice && streaming && history.length > 0
+          });
+          if (!recalled) return fail(res, 503, 'Memories are unavailable. Try again before continuing.', 'MEMORY_NOTES_UNAVAILABLE');
+          ({ memories, knowledge } = recalled);
         }
         if (!picture && !pack.childSafe && clipPlayer) sound = sounds.select(userText);
         const preselected = Boolean(sound);
