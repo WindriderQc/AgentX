@@ -138,3 +138,109 @@ test('Family carries the local generation and Hermes delivery marks on the same 
   assert.equal(session.hermesRuntime.phases, undefined);
   assert.equal(session.hermesRuntime.providerTiming, undefined);
 });
+
+// Drive the native callback in memory, independently of context availability.
+function contextTurn({ resolveFamilyContext, onGrant, signal, turnContext }) {
+  const { createFamilyHermes } = require('../family-hermes');
+  const { householdUserText } = require('../../../src/services/conversations/protectedSources');
+  const run_id = 'run_context', text = 'Et après ?', output = 'Dimanche.';
+  const journal = [], calls = [], bodies = [];
+  let payload, failed = false;
+  async function invoke({ token = env.HOUSEHOLD_FAMILY_HERMES_PROVIDER_TOKEN, input = text, onClose } = {}) {
+    const messages = [{ role: 'system', content: '<family-persona>Fixture</family-persona>\n' + payload.instructions },
+      { role: 'user', content: input }];
+    let code = 200;
+    await service.handle({ headers: { authorization: 'Bearer ' + token }, body: { messages, model: 'agentx-primary' } }, {
+      once(event, close) { onClose?.(close); },
+      status(value) { code = value; return this; },
+      json(body) { bodies.push(body); }
+    });
+    return code;
+  }
+  const service = createFamilyHermes({ env,
+    persist: async (_id, row) => journal.push(row),
+    fetchImpl: async (url, init) => {
+      if (init.method === 'POST') {
+        payload = JSON.parse(init.body);
+        return Response.json({ run_id });
+      }
+      if (url.endsWith('/events')) {
+        failed = (await onGrant(invoke)) !== 200;
+        const event = failed ? { event: 'run.failed' } : { event: 'message.delta', delta: output };
+        return new Response('data: ' + JSON.stringify({ run_id, ...event }) + '\n\n');
+      }
+      return Response.json({ run_id, status: failed ? 'failed' : 'completed', output });
+    } });
+  const result = service.execute({ pack, session: { ...family, sessionId: 'fixture' }, turnId: 'fixture', channel: 'voice',
+    [householdUserText]: text, turnContext, resolveFamilyContext, signal, agentxInstructions: 'Policy' }, async request => {
+      calls.push(request);
+      return { text: output, metadata: {} };
+    });
+  return { result, calls, journal, bodies };
+}
+
+test('Family context joins the authenticated grant once, before local inference and outside the native journal', async () => {
+  const context = '  Private fixture\nExact wording.  ';
+  const pending = Promise.withResolvers();
+  let reads = 0;
+  const turn = contextTurn({
+    resolveFamilyContext: () => { reads++; return pending.promise; },
+    onGrant: async invoke => {
+      assert.equal(await invoke({ token: 'wrong' }), 401);
+      assert.equal(await invoke({ input: 'Changed' }), 409);
+      assert.equal(reads, 0);
+      const response = invoke();
+      assert.equal(await invoke(), 409, 'grant consumed before the await');
+      assert.equal(reads, 1);
+      assert.equal(turn.calls.length, 0);
+      pending.resolve(context);
+      return response;
+    }
+  });
+  assert.equal((await turn.result).text, 'Dimanche.');
+  const direct = contextTurn({ turnContext: context, onGrant: invoke => invoke() });
+  await direct.result;
+  for (const { calls, journal, bodies } of [turn, direct]) {
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].turnContext, context);
+    assert.equal(calls[0].agentxInstructions, 'Policy\n\nFixture');
+    assert.equal(calls[0].backend, 'agentx');
+    assert.equal(typeof calls[0].bindFamilyTask, 'function');
+    assert.equal('resolveFamilyContext' in calls[0], false);
+    assert.deepEqual(journal.map(row => row.state), ['dispatching', 'running', 'completed']);
+    assert.deepEqual(Object.keys(journal[0].body).sort(), ['input', 'instructions']);
+    assert.doesNotMatch(JSON.stringify([journal, bodies]), /Private fixture/);
+  }
+});
+
+test('Family refuses failed or invalid context without disclosing it or using a stale prompt', async () => {
+  for (const resolveFamilyContext of [async () => { throw new Error('Private fixture'); }, async () => ({})]) {
+    const turn = contextTurn({ resolveFamilyContext, turnContext: 'Stale', onGrant: invoke => invoke() });
+    await assert.rejects(turn.result, { code: 'FAMILY_CONTEXT_UNAVAILABLE', message: 'Family context is unavailable.' });
+    assert.equal(turn.calls.length, 0);
+    assert.doesNotMatch(JSON.stringify([turn.journal, turn.bodies]), /Private fixture|Stale/);
+    assert.equal(turn.journal.at(-1).state, 'failed');
+  }
+});
+
+test('browser cancellation before or during recall and provider disconnect prevent local inference', async () => {
+  for (const mode of ['before', 'during', 'disconnect']) {
+    let close, reads = 0;
+    const cancel = new AbortController();
+    const turn = contextTurn({ signal: cancel.signal,
+      onGrant: invoke => {
+        if (mode === 'before') cancel.abort();
+        return invoke({ onClose: listener => { close = listener; } });
+      },
+      resolveFamilyContext: async () => {
+        reads++;
+        if (mode === 'disconnect') close();
+        else cancel.abort();
+        return 'Private fixture';
+      }
+    });
+    await assert.rejects(turn.result, { name: 'AbortError' });
+    assert.equal(reads, mode === 'before' ? 0 : 1);
+    assert.equal(turn.calls.length, 0);
+  }
+});

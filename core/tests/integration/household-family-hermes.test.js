@@ -64,6 +64,7 @@ jest.mock('../../src/extensions/trustedRuntimeServices', () => {
 // The fake native runtime must obtain its answer through the real Family provider.
 const originalFetch = global.fetch;
 const runs = new Map();
+const nativePost = jest.fn();
 const complete = payload => request(app).post(base + '/inference/v1/chat/completions')
   .set('Authorization', 'Bearer ' + providerKey).send(payload);
 global.fetch = async (url, options = {}) => {
@@ -71,6 +72,7 @@ global.fetch = async (url, options = {}) => {
   if (target !== origin || options.headers?.Authorization !== 'Bearer ' + nativeKey) throw new Error('Unexpected native request');
   if (pathname === '/v1/runs' && options.method === 'POST') {
     const body = JSON.parse(options.body);
+    nativePost(body);
     const payload = { model: 'agentx-primary', stream: false, messages: [
       { role: 'system', content: '<family-persona>Famille locale</family-persona>\n' + body.instructions },
       { role: 'user', content: body.input[0].content }
@@ -93,6 +95,18 @@ afterAll(() => { global.fetch = originalFetch; });
 const recallModule = require('../../surfaces/household/turn-recall');
 const originalRecall = recallModule.readTurnRecall;
 const recall = jest.spyOn(recallModule, 'readTurnRecall');
+// Observe the real provider only after it has checked and consumed the grant.
+const providerModule = require('../../src/services/conversations/hermesTurnProvider');
+const createProvider = providerModule.createHermesTurnProvider;
+const providerCalled = jest.fn();
+jest.spyOn(providerModule, 'createHermesTurnProvider').mockImplementation(options => {
+  const provider = createProvider(options);
+  return { ...provider, bind: (text, execute) => provider.bind(text, (...args) => {
+    const pending = execute(...args);
+    providerCalled();
+    return pending;
+  }) };
+});
 const { app } = require('../../src/app');
 const { executeForTest } = require('../../src/extensions/trustedRuntimeServices');
 beforeEach(() => { runs.clear(); executeForTest.mockClear(); });
@@ -197,7 +211,7 @@ test('an explicit Family text drawing through Hermes queues one image without of
   }
 });
 
-test('a streamed Family follow-up sees both sources and its history before local generation', async () => {
+test('a streamed Family follow-up opens Hermes during note recall but waits for both sources before generation', async () => {
   const { session } = (await request(app).post(base + '/sessions')
     .send({ packId: 'kidx_nestor', modeId: 'family', scopeId: 'family' }).expect(201)).body.data;
   const path = base + '/sessions/' + session.sessionId;
@@ -208,23 +222,55 @@ test('a streamed Family follow-up sees both sources and its history before local
     return events.find(e => e.type === 'done')?.data;
   }
   expect((await turn('Quel jour avant samedi ?')).reply.text).toBe('Vendredi.');
-  expect(recall.mock.calls.at(-1)[0].parallel).toBe(false);
   const text = 'Et le lendemain ?';
+  const order = [], notes = Promise.withResolvers();
+  nativePost.mockImplementationOnce(() => order.push('native POST'));
+  providerCalled.mockImplementationOnce(() => {
+    order.push('provider');
+    setImmediate(notes.resolve);
+  });
+  const execute = executeForTest.getMockImplementation();
+  executeForTest.mockImplementationOnce((...args) => {
+    order.push('generation');
+    return execute(...args);
+  });
   recall.mockImplementationOnce(options => originalRecall({ ...options,
-    notes: { search: async () => ({ notes: [{ text: 'Synthetic family note.' }] }) },
-    readKnowledge: async () => ({ context: 'Synthetic approved document.', enabled: true, used: true, sourceCount: 1, status: 'ready' })
+    notes: { search: async () => {
+      order.push('notes pending');
+      await notes.promise;
+      order.push('notes ready');
+      return { notes: [{ text: 'Synthetic family note.' }] };
+    } },
+    readKnowledge: async () => {
+      order.push('documents pending');
+      await new Promise(resolve => setImmediate(resolve));
+      order.push('documents ready');
+      return { context: 'Synthetic approved document.', enabled: true, used: true, sourceCount: 1, status: 'ready' };
+    }
   }));
-  const result = await turn(text);
-  expect(recall.mock.calls.at(-1)[0].parallel).toBe(true);
+  // If a regression waits for notes before the POST, drain the request so
+  // the ordering assertion fails without leaving a pending HTTP connection.
+  const guard = setTimeout(notes.resolve, 3000);
+  const result = await turn(text).finally(() => clearTimeout(guard));
+  expect(order).toEqual(['notes pending', 'native POST', 'provider', 'notes ready',
+    'documents pending', 'documents ready', 'generation']);
+  expect(executeForTest).toHaveBeenCalledTimes(2);
+  expect(nativePost.mock.calls.at(-1)[0]).toEqual({
+    instructions: expect.stringMatching(/^AgentX-Turn [0-9a-f-]{36}$/), input: [{ role: 'user', content: text }]
+  });
   expect(result).toMatchObject({ reply: { text: 'Samedi.' }, routing: { source: 'hermes/family' },
+    knowledge: { status: 'ready', used: true, sourceCount: 1 },
     serverTimings: { agent: { accepted: expect.any(Number), firstDelta: expect.any(Number) } } });
   expect(runs.size).toBe(2);
   expect([...runs.values()].at(-1).payload.messages.at(-1)).toEqual({ role: 'user', content: text });
   const [{ messages }] = executeForTest.mock.calls.at(-1);
   expect(messages.at(-2)).toMatchObject({ role: 'assistant', content: 'Vendredi.' });
-  expect(messages.at(-1).content).toMatch(/Synthetic family note[\s\S]*Synthetic approved document[\s\S]*Et le lendemain/);
+  const content = messages.at(-1).content;
+  const selected = content.match(/<selected_context>\n([\s\S]+?)\n<\/selected_context>/)?.[1];
+  expect(selected).toContain('Saved notes:\n- Synthetic family note.\n\nApproved knowledge:\nSynthetic approved document.');
+  expect(content.endsWith('Current user request:\n' + text)).toBe(true);
   const history = (await request(app).get(path + '/history').expect(200)).body.data;
   const saved = history.turns.find(t => t.traceId === result.traceId);
-  expect(saved.inputText).toBe(text);
+  expect(saved).toMatchObject({ inputText: text, knowledgeStatus: 'ready', knowledgeSourceCount: 1 });
   expect(saved.serverTimings.agent).toEqual(result.serverTimings.agent);
 });

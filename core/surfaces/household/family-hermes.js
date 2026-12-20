@@ -104,22 +104,35 @@ function createFamilyHermes({ env, persist, conversations, fetchImpl, routing })
     return { state: 'failed' };
   }
   const transport = createHermesRunTransport({ config, policy, persist, archive, fetchImpl });
-  async function execute(request, local) {
+  async function execute({ resolveFamilyContext, ...request }, local) {
     if (!config || !accepts(request.session, request.pack) || !request.turnId || request.openTarget || request.attachments?.length) throw unavailable();
     const text = request[householdUserText];
     // The local provider can generate text before Hermes forwards it. Both
     // observations use Core's clock, and neither advances the public stream.
     const providerTiming = {};
-    const slot = provider.bind(text, (role, onDelta, stop) => local({
-      ...request, backend: 'agentx', bindFamilyTask: (body, options) => pinTask(routing, body, options), spoken: null,
-      signal: request.signal ? AbortSignal.any([request.signal, stop]) : stop,
-      agentxInstructions: [request.agentxInstructions, role].filter(Boolean).join('\n\n'),
-      onDelta(delta) {
-        if (providerTiming.firstOutputAt == null && typeof delta === 'string' && delta.trim()) providerTiming.firstOutputAt = Date.now();
-        onDelta(delta);
-      },
-      onExecution: info => request.onExecution?.({ ...info, backend: 'hermes' })
-    }));
+    const slot = provider.bind(text, async (role, onDelta, stop) => {
+      const signal = request.signal ? AbortSignal.any([request.signal, stop]) : stop;
+      // Only the authenticated, single-use provider can join the pending
+      // context read. Neither the resolver nor its result enters the run.
+      signal.throwIfAborted();
+      let turnContext = request.turnContext;
+      if (resolveFamilyContext !== undefined) {
+        try { turnContext = await resolveFamilyContext(); }
+        catch { turnContext = null; }
+        signal.throwIfAborted();
+        if (typeof turnContext !== 'string') throw fault('Family context is unavailable.', 'FAMILY_CONTEXT_UNAVAILABLE');
+      }
+      return local({
+        ...request, backend: 'agentx', bindFamilyTask: (body, options) => pinTask(routing, body, options), spoken: null,
+        signal, turnContext,
+        agentxInstructions: [request.agentxInstructions, role].filter(Boolean).join('\n\n'),
+        onDelta(delta) {
+          if (providerTiming.firstOutputAt == null && typeof delta === 'string' && delta.trim()) providerTiming.firstOutputAt = Date.now();
+          onDelta(delta);
+        },
+        onExecution: info => request.onExecution?.({ ...info, backend: 'hermes' })
+      });
+    });
     try {
       const native = await transport({ ...request, text, binding: slot.instructions, providerTiming });
       if (slot.failure) throw slot.failure;

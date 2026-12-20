@@ -323,11 +323,15 @@ the current screen or prove that a child saw the picture. Browser receipt text
 and owner screen content are not included.
 
 On streamed Family voice follow-ups through Hermes with retained history,
-Core reads the selected notes and approved knowledge concurrently. Any
-explicit save completes first. Both reads finish before the native request.
-The same scope, preferences, source limits and prompt order apply. A failed
-Family note read retains the unavailable warning. A first turn, typed
-message or personal session keeps the sequential read order.
+Core completes any explicit save, then reads notes and approved documents in
+sequence. The native run can open during those reads. It receives the same
+user text and single-use binding as before. The authenticated local provider
+waits for the complete selection before generation, checks cancellation and
+uses the original context order, scope and source limits. A failed Family
+note read retains the unavailable warning. A failure assembling the selection
+stops generation. The deferred path excludes consultations, work items,
+attachments and ephemeral sessions. First turns, typed messages and personal
+sessions finish recall before dispatch.
 
 The fast personal voice lane with a single `delegate` tool is an **offline
 qualification definition**, not an enabled production conversation route. Its
@@ -1076,7 +1080,9 @@ the native message stream. Confirmed interim commentary, a suffix available
 only in the final receipt and replay of an earlier receipt cannot establish
 that mark. Compare like turns using `voiceTimings.firstDelta` minus
 `voiceTimings.requestSent` after checking that the browser received an
-actual reply delta. Report `serverTimings.prepared` separately.
+actual reply delta. Report `serverTimings.prepared` separately. It marks
+dispatch readiness. On an overlapping Family turn, local selection may
+still be in progress at that point.
 
 The outer server marks start at the turn request, agent marks at the native
 request, and voice marks at the browser's endpoint decision. Server and agent
