@@ -253,7 +253,7 @@ function createPersonaTurnHandler({
       } else if (childBoundary || mathTurn) { // #131: the picture first, then Nestor's exact answer without waiting for inference.
         replyText = childBoundary || mathTurn.reply; if (mathTurn) event('scene', { scene: mathTurn.scene });
       } else if (localReply) {
-        if (reader) { speaker = reader.speaker; event('speaker', { speaker }); }
+        if (reader) { speaker = reader.speaker; event('speaker', { speaker, presentation: reader.presentation }); }
         ({ text: replyText, block: entry.localDisplay, metadata, continuity, tools: toolEvidence } = await localReply(preferredSpeechLanguage, timer => event('timer', { timer })));
         if (!sceneEnabled) event('delta', { delta: replyText });
         event('tools', { evidence: toolEvidence });
@@ -264,6 +264,8 @@ function createPersonaTurnHandler({
         backend = conversationBackend(selectedBackend, conversationEnv);
         await require('./persona-relay-turn').prepare({ entry, session, backend, conversationEnv, clientTurnId, streaming, memberWork, activePersonaTurns, res, conversations, userText, channel: req.body?.channel, speechLanguage: preferredSpeechLanguage });
         if (entry.relayDuplicate) return envelope(res, { accepted: true, turnId: clientTurnId, recovery: 'explicit_listen', replayed: false }, 202);
+        const requested = streaming && !entry.attachments.length && require('./private-reader').consultationTarget({ env: conversationEnv, text: userText, session, backend, ownerScreen, childSafe: pack.childSafe });
+        if (requested) event('status', { phase: 'consultation_requested', name: requested });
         const familyImageTurn = pack.id === VOIX_FAMILY_PACK_ID && session.scopeId === 'family' && !isLlmX && !consult
           && !entry.workId && !safety.flagIds?.length && !entry.attachments.length;
         if (familyImageTurn && !entry.ephemeral && !pictureRequest && !inputOnly) replyText = await conversationImages?.statusReply?.(session, userText, preferredSpeechLanguage);
@@ -284,7 +286,6 @@ function createPersonaTurnHandler({
       if (backend && !replyText) {
         const team = !inputOnly && backend === 'openclaw' && !pack.childSafe && !isLlmX ? teamAddress.teamMembers(conversationEnv) : [];
         member = consult ? consult.member : teamAddress.addressedMember(userText, team, agentIdFor(session));
-        // That member is still on an earlier question: the conversation's agent answers and says so.
         if (member && !consult && memberWork?.active(session.sessionId).some(job => job.agentId === member.agentId)) member = null;
         memberPersona = member ? await teamPersona(member.agentId, runtimeServices.personas) : null;
         const guardianSession = !member && entry.workId ? dedicatedGuardian.route(session, entry.guardianSessionId, entry.guardianAgentId) : null;
@@ -292,7 +293,6 @@ function createPersonaTurnHandler({
         if (member) {
           speaker = { agentId: member.agentId, name: memberPersona?.name || member.agentId, personaId: memberPersona?.id || null };
           event('speaker', { speaker });
-          // Speaking again does not cancel a member: its turn detaches and its reply is said later.
           if (clientTurnId && streaming && memberWork) entry.detach = () => {
             if (entry.detached || entry.executionSettled || abort.signal.aborted) return false;
             memberWork.start(session.sessionId, clientTurnId, { agentId: member.agentId, name: speaker.name, question: userText,

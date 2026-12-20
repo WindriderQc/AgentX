@@ -290,7 +290,9 @@ function register(api) {
   });
   personas.get('/private/agents', async (_req, res) => {
     try { const catalog = !protectedSourcesLocalOnly(conversationEnv) && configuredOpenClaw(conversationEnv) ? await nestorClient({ operation: 'agents' }) : { agents: [] };
-      return envelope(res, { ...catalog, agents: catalog.agents.filter(agent => !agent.internal) }); }
+      res.set('Cache-Control', 'no-store');
+      return envelope(res, { ...catalog, agents: catalog.agents.filter(agent => !agent.internal),
+        readers: require('./private-reader').readerPersonas(conversationEnv) }); }
     catch { return fail(res, 503, 'OpenClaw agents are unavailable.', 'CONVERSATION_AGENTS_UNAVAILABLE'); }
   });
   personas.get('/catalog', async (_req, res) => {

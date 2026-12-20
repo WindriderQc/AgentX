@@ -12,7 +12,8 @@ function attributionForTurn(session, input) {
   let persona = session.persona;
   if (agentId !== agentIdFor(session)) {
     const row = catalog.generatedPersonas().find(row => row.uiConfig.layoutConfig.agentId === agentId);
-    persona = row ? catalog.snapshot({ ...row, _id: 'catalog', version: 0 }) : null;
+    persona = row ? catalog.snapshot({ ...row, _id: 'catalog', version: 0 })
+      : input.speaker?.personaId === agentId ? { id: agentId } : null;
   }
   const speaker = input.speaker || { agentId, personaId: persona?.id || null,
     personaVersion: persona?.version ?? null, name: persona?.name || agentId };

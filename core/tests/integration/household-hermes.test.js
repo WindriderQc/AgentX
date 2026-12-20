@@ -78,7 +78,9 @@ test('Nestor capture tool, consent receipt and ordinary attachment reach Hermes 
 });
 
 test('fresh private Hermes chat addresses a reader directly, keeps the principal for delegation and refuses Family', async () => {
-  const env = { HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY: 'true', AGENTX_TEAM_HERMES_JSON: JSON.stringify({
+  const env = { HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY: 'true', AGENTX_NETWORK_READER: 'observer',
+    HOUSEHOLD_PERSONA_VOICES: JSON.stringify({ observer: 'voxcpm|specialist', '*': 'voxcpm|principal' }),
+    AGENTX_TEAM_HERMES_JSON: JSON.stringify({
     observer: { names: ['Observer', 'Test Reader'], expertise: 'inventory', profile: 'observer',
       access: 'read', token: 'reader-only', url: 'http://reader.fixture' }
   }) };
@@ -88,14 +90,34 @@ test('fresh private Hermes chat addresses a reader directly, keeps the principal
     const { randomUUID } = require('node:crypto');
     const start = nativeCalls.length;
     const session = (await request(app).post(base).send({ packId: 'personal_operator', backend: 'hermes' }).expect(201)).body.data.session;
-    const turn = text => request(app).post(base + '/' + session.sessionId + '/turns/text').send({ text, channel: 'text', turnId: randomUUID() });
+    const turn = async (id, text) => {
+      const response = await request(app).post(base + '/' + id + '/turns/text')
+        .send({ text, channel: 'voice', stream: true, turnId: randomUUID() }).expect(200);
+      const events = response.text.trim().split('\n').map(line => JSON.parse(line));
+      expect(events.filter(event => event.type === 'error')).toEqual([]);
+      return { events, reply: events.find(event => event.type === 'done').data.reply };
+    };
+    const catalog = (await request(app).get('/api/voice-personas/private/agents').expect(200)).body.data;
+    expect(catalog.readers[0]).toMatchObject({ id: 'observer', alias: 'Test Reader', network: true });
+    expect(JSON.stringify(catalog)).not.toMatch(/reader-only|reader\.fixture/);
+    expect(catalog.agents.some(agent => agent.id === 'observer')).toBe(false);
     const text = 'Test Reader, mon imprimante a changé d’IP ?';
-    const direct = await turn(text).expect(200);
-    expect(direct.body.data.reply.speaker).toMatchObject({ agentId: 'observer', name: 'Observer' });
+    const direct = await turn(session.sessionId, text);
+    expect(direct.reply.speaker).toMatchObject({ agentId: 'observer', name: 'Observer', personaId: 'observer' });
+    expect(direct.reply.speech).toMatchObject({ provider: 'voxcpm', voice: 'specialist' });
+    expect(direct.events.find(e => e.type === 'speaker').presentation).toMatchObject({ voice: { voices: { fr: 'specialist' } } });
+    expect(direct.events.findIndex(e => e.type === 'speaker')).toBeLessThan(direct.events.findIndex(e => e.type === 'delta'));
+    expect(direct.events.some(e => e.phase === 'consultation_requested')).toBe(false);
     const posts = () => nativeCalls.slice(start).filter(call => call.path === '/v1/runs');
     expect(posts()[0].host).toBe('reader.fixture');
     expect(JSON.parse(posts()[0].body)).toEqual({ input: [{ role: 'user', content: text }], instructions: '' });
-    await turn('Nestor, demande à Observer ce qui a changé depuis hier.').expect(200);
+    const fresh = (await request(app).post(base).send({ packId: 'personal_operator', backend: 'hermes' }).expect(201)).body.data.session;
+    const delegated = await turn(fresh.sessionId, 'Nestor, demande à Observer ce qui a changé depuis hier.');
+    expect(delegated.events.filter(e => e.phase === 'consultation_requested').map(e => e.name)).toEqual(['Observer']);
+    expect(delegated.events.findIndex(e => e.phase === 'consultation_requested')).toBeLessThan(delegated.events.findIndex(e => e.type === 'delta'));
+    expect(delegated.events.some(e => e.type === 'speaker')).toBe(false);
+    expect(delegated.reply.speech.voice).toBe('principal');
+    expect(delegated.reply.speaker.agentId).toBe('main');
     expect(posts()[1].host).toBe('hermes.fixture');
     expect(posts()[1].body).not.toContain('imprimante');
     const family = '/api/voice-personas/family/sessions';

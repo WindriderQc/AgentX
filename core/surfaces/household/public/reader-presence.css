@@ -1,0 +1,12 @@
+.reader-presence:not([hidden]) {
+  display: flex; align-items: center; gap: .8rem; grid-column: 1 / -1;
+  box-sizing: border-box; max-width: 100%; padding: .6rem 1rem;
+  color: #89cbff; border: 1px solid #39678d; border-radius: 14px;
+  background: linear-gradient(110deg, #102f49, #091622 75%); text-align: left;
+  overflow-wrap: anywhere; line-height: 1.25;
+}
+.reader-presence svg { flex: none; }
+.reader-presence strong { display: block; color: #f5faff; font-size: 1.08rem; }
+.reader-presence small { display: block; margin-top: 2px; font-size: .85rem; letter-spacing: .03em; }
+.reader-presence[data-mode=consult] { color: #aeeadf; background: #112d2a; border-color: #377268; }
+.avatar-scene-bar .reader-presence { align-self: center; }

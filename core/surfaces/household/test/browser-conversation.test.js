@@ -1903,6 +1903,31 @@ test('a failure keeps the conversation so starting again continues it', async ()
   assert.equal(h.conversation.session.sessionId, 'private-1');
 });
 
+test('an explicit consultation plays once outside the principal answer and yields to the first reply', async () => {
+  const { create } = require('../public/reader-presence');
+  const view = create({});
+  const pending = deferred(), spoken = [];
+  const h = harness({ transcribe: async () => 'Nestor, demande à Observer de vérifier.',
+    turn: (session, text, signal, delta, { onReaction }) => {
+      const event = { type: 'status', phase: 'consultation_requested', name: 'Observer' };
+      view.handle(event, 'fr', onReaction);
+      view.handle(event, 'fr', onReaction);
+      return pending.promise;
+    },
+    async synthesize(reply) { spoken.push(reply.text); return new ArrayBuffer(4); } });
+  await h.conversation.start({ language: 'fr' });
+  const exchange = h.say();
+  await tick();
+  assert.deepEqual(spoken, ['Je vais consulter Observer.']);
+  assert.equal(h.calls.filter(call => call === 'play').length, 1);
+  assert.equal(view.visual(), null);
+  pending.resolve({ text: 'Voici sa réponse.' });
+  await exchange;
+  assert.deepEqual(spoken, ['Je vais consulter Observer.', 'Voici sa réponse.']);
+  assert.deepEqual(h.messages.filter(m => m.role === 'assistant').map(m => m.text), ['Voici sa réponse.']);
+  h.conversation.stop();
+});
+
 test('a silent wait speaks one holding phrase in the turn language; a quick reply speaks none', async () => {
   const slow = deferred(), spoken = [];
   const h = harness({ holdingDelayMs: 5, transcribe: async () => 'Bonjour Nestor',
