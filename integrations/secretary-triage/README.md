@@ -57,10 +57,28 @@ personal proposals. Only restricted thread cards and review-lane email
 proposals use Core writes besides the existing triage, journal and evidence
 paths. The model receives no callable tools. An empty pass needs no model.
 
+After a complete verified read, a message without subject or readable body
+goes to Review with the usual label and journal checks. A subject alone can
+still contain a request. An issued blank body page is verified against the
+archive and recorded locally with no new findings. Further pages, alternate
+MIME parts and attachments retain their normal coverage checks.
+
 Success writes one JSON receipt on stdout with `kind=gmail-triage`, the
 operation `requestId` and `verified=true`. Exit 2 indicates a launch validation
-failure before dispatch. Any other failure, timeout or unconfirmed reply
-requires reconciliation using the same ID. Inspect the private receipt in
+failure before dispatch. Exit 3 is a confirmed failed pass only with the
+[exact failure receipt](../operations/README.md#reconciling-a-stopped-secretary-triage-pass).
+A rules refusal before selection needs proof of no journal retry. A rejected
+classification or review needs a completed extraction, all prior operations
+confirmed and no outstanding delivery. The next scheduled occurrence uses
+its own identity. A lost inference, label, card, proposal or evidence reply
+remains uncertain. No automatic retry uses the failed operation ID.
+
+The private sibling file `<requestId>.progress` records the last phase,
+model and write status and counters without mail content. It helps diagnose
+an interruption but never authorizes a replay or releases a worker.
+The original intent and success receipt format stay unchanged.
+Any other failure, timeout or unconfirmed reply requires reconciliation
+using the same ID. Inspect the private receipt in
 `<evidenceRoot>/transport-state/gmail-triage/<requestId>.json` and the native
 mail audit. Only a verified receipt can be replayed. Never delete a pending
 receipt to force a rerun.

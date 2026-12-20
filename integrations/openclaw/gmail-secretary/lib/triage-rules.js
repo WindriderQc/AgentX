@@ -53,6 +53,8 @@ function validScheduledRules(rules) {
   return true;
 }
 
+export class ScheduledRulesUnavailable extends Error {}
+
 export async function loadRules(config, fetchImpl = globalThis.fetch, { scheduled = false } = {}) {
   const url = `${String(config.coreUrl || "").replace(/\/$/, "")}/api/secretary/triage-rules?enabled=true`;
   if (!scheduled && cache.url === url && Date.now() - cache.at < RULES_TTL_MS) return cache.rules;
@@ -66,7 +68,7 @@ export async function loadRules(config, fetchImpl = globalThis.fetch, { schedule
     if (!scheduled) cache = { url, at: Date.now(), rules };
     return rules;
   } catch {
-    if (scheduled) throw new Error("Scheduled Gmail triage requires a verified set of Core rules");
+    if (scheduled) throw new ScheduledRulesUnavailable("Scheduled Gmail triage requires a verified set of Core rules");
     // A revoked or edited rule must not keep classifying during an outage.
     return [];
   }

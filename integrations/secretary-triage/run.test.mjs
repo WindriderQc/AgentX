@@ -141,3 +141,24 @@ test('private archive preparation uses issued content, exact citations and exist
     actions: [{ text: 'test', status: 'current', owner: 'recipient', due: 'unknown', excerpt: 'not on page', propose: true }]
   } }));
 });
+
+test('the CLI proves only the first rules refusal and preserves the in-flight intent on re-entry', async t => {
+  const { config, env, argv, file, requestId } = await fixture(t);
+  await writeFile(file('no-rules.mjs'), 'globalThis.fetch = async () => Response.json({ok:false});');
+  const run = () => spawnSync(process.execPath, ['--import', file('no-rules.mjs'), cli, ...argv],
+    { env: { ...env, PATH: process.env.PATH, HOME: config.evidenceRoot }, timeout: 15000, encoding: 'utf8' });
+  const result = run();
+  assert.equal(result.status, 3);
+  assert.equal(result.stderr, '');
+  assert.deepEqual(JSON.parse(result.stdout), { kind: 'gmail-triage', requestId, verified: false,
+    state: 'failed', phase: 'rules-check', pendingWrite: false, pendingModel: false });
+  const base = file('transport-state/gmail-triage/' + requestId);
+  assert.equal(JSON.parse(await readFile(base + '.progress', 'utf8')).state, 'failed');
+  const intent = await readFile(base + '.json', 'utf8');
+  assert.equal(JSON.parse(intent).verified, false);
+  const duplicate = run();
+  assert.equal(duplicate.status, 1);
+  assert.equal(duplicate.stdout, '');
+  assert.equal(await readFile(base + '.json', 'utf8'), intent);
+  assert.equal((await readFile(config.auditLog, 'utf8')).trim().split('\n').length, 1);
+});

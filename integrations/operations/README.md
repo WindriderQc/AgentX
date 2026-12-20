@@ -27,6 +27,22 @@ It installs no jobs until an operator configures its native runtime.
 
 ## Reconciling a stopped Secretary triage pass
 
+The local Gmail triage worker accepts a confirmed failure only after the
+runner exits with code 3 and returns a single UTF-8 JSON object on stdout
+of at most 1,024 bytes. The object must contain exactly the following fields,
+each once. The phase is `rules-check`, `classification-validation` or
+`review-validation`.
+
+```json
+{"kind":"gmail-triage","requestId":"<same request UUID>","verified":false,"state":"failed","phase":"review-validation","pendingWrite":false,"pendingModel":false}
+```
+
+The worker records `failed` with code `TRIAGE_CONFIRMED_FAILURE`. This
+counts toward the normal consecutive failure limit. If the supervisor loses
+the reply, reconciliation reads that worker receipt under the original
+identity. It never launches that occurrence again. A missing or ambiguous
+exit-3 proof, a signal or a timeout leaves the request unresolved.
+
 The local operator can close two specific failures. First check the
 scheduled request in both Operations and the retained worker. Inspect the
 private Gmail audit, outstanding journal, page reviews and inference receipts.

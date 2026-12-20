@@ -54,7 +54,11 @@ export function hermesExtractor({ hermes, evidenceRoot, requestId, token }, run 
     await privateJson(file, intent, { exclusive: true });
     // No fallback on timeout or lost replies. The parent operation remains fenced.
     const reply = await run(hermes, { turnId, system, message, schema, token });
-    if (reply?.turnId !== turnId || !reply.answer || typeof reply.answer !== 'object' || Array.isArray(reply.answer)) {
+    if (reply?.turnId === turnId && reply.invalidOutput === true && Object.keys(reply).length === 2) {
+      await privateJson(file, { ...intent, finishedAt: new Date().toISOString(), invalidOutput: true });
+      return null; // No valid extraction. The caller records a validation failure.
+    }
+    if (reply?.turnId !== turnId || Object.keys(reply).length !== 2 || !reply.answer || typeof reply.answer !== 'object' || Array.isArray(reply.answer)) {
       throw new Error('Invalid Hermes answer');
     }
     await privateJson(file, { ...intent, finishedAt: new Date().toISOString() });

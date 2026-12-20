@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { ScheduledRulesUnavailable } from '../openclaw/gmail-secretary/lib/triage-rules.js';
 import { TRIAGE_CATEGORIES } from '../openclaw/gmail-secretary/lib/backlog.js';
 
 const actions = new Set(['Urgent', 'Needs Reply', 'Waiting']);
@@ -17,7 +18,7 @@ const classification = {
   } }
 };
 
-async function completeMessage(mail, first) {
+async function completeMessage(mail, first, mark, stats) {
   const { id, threadId, sourceHash, totalChars, labels } = first;
   if (!identifier(id) || !identifier(threadId) || !hash(sourceHash) || !Number.isSafeInteger(totalChars)
       || totalChars < 0 || !Array.isArray(labels) || labels.some(label =>
@@ -35,8 +36,12 @@ async function completeMessage(mail, first) {
     if (end === totalChars) break;
     if (end <= offset) uncertain();
     offset = end;
+    await mark('continue-reading');
     const response = await mail.gmail('backlog_next', { continue: { id, sourceHash, offset } });
     if (response?.status !== 'ready' || response.mode !== 'continue') uncertain();
+    const pending = response.journalDelivery?.pending;
+    if (!Number.isSafeInteger(pending) || pending < 0) uncertain();
+    stats.pending = pending;
     page = response.message;
   }
   const reading = await mail.reading(threadId, id);
@@ -46,8 +51,16 @@ async function completeMessage(mail, first) {
   return { body: chunks.join(''), occurredAt: reading.occurredAt };
 }
 
-async function triageOne(mail, mode, stats) {
-  const result = await mail.gmail('backlog_next', { mode });
+async function triageOne(mail, mode, stats, mark) {
+  // Selection can flush the outbox and apply sender rules before returning.
+  await mark(mode === 'recent' ? 'recent-selection' : 'oldest-selection');
+  let result;
+  try {
+    result = await mail.gmail('backlog_next', { mode });
+  } catch (error) {
+    if (error instanceof ScheduledRulesUnavailable) await mark('rules-check');
+    throw error;
+  }
   if (result?.mode !== mode || !Array.isArray(result.autoTriaged)
       || !Number.isSafeInteger(result.journalDelivery?.pending) || result.journalDelivery.pending < 0) uncertain();
   stats.pending = result.journalDelivery.pending;
@@ -56,11 +69,20 @@ async function triageOne(mail, mode, stats) {
   if (result.status !== 'ready' || !result.message) uncertain();
 
   const { id, threadId, subject, from, date } = result.message;
-  const { body, occurredAt } = await completeMessage(mail, result.message);
+  const { body, occurredAt } = await completeMessage(mail, result.message, mark, stats);
   // Neither an untrusted message nor the model can choose the target or timestamp.
   const title = String(subject || '(no subject)').slice(0, 300);
   const sender = String(from || '(unknown sender)').slice(0, 200);
-  const answer = await mail.infer({ ...classification, source: { from, subject, date, occurredAt, body } });
+  // A meaningful subject can itself be a request. With neither subject nor
+  // body, leave it for human review and retain the normal label/journal proof.
+  let answer;
+  if (!body.trim() && !String(subject ?? '').trim()) {
+    answer = { category: 'Review', summary: 'Courriel sans objet ni texte lisible. Vérification requise.', action: '' };
+  } else {
+    await mark('classification-inference');
+    answer = await mail.infer({ ...classification, source: { from, subject, date, occurredAt, body } });
+    await mark('classification-validation');
+  }
   const { category, summary, action } = answer ?? {};
   if (!TRIAGE_CATEGORIES.includes(category) || Object.keys(answer).length !== 3
       || !text(summary, 1000) || summary.trim().length < 10
@@ -68,6 +90,7 @@ async function triageOne(mail, mode, stats) {
 
   if (actions.has(category)) {
     // Core serializes and deduplicates the restricted card by Gmail thread.
+    await mark('email-card');
     const ticket = await mail.mcp('add_email_action', {
       gmailThreadId: threadId, gmailMessageId: id, category, action, subject: title, sender, messageDate: occurredAt
     });
@@ -75,6 +98,7 @@ async function triageOne(mail, mode, stats) {
         || !/^[1-9]\d*$/.test(String(ticket.leantimeTicketId))) uncertain();
     stats.cards++;
   }
+  await mark('apply-labels');
   const receipt = await mail.gmail('apply_triage', {
     threadId, messageId: id, category, summary, subject: title, counterpart: sender
   });
@@ -121,18 +145,32 @@ async function propose(mail, page, item) {
   return result.id;
 }
 
-async function reviewOne(mail, stats) {
+async function reviewOne(mail, stats, mark) {
+  await mark('issue-page');
   const next = await mail.gmail('evidence', { action: 'next' });
   if (next?.outcome === 'empty' && !next.page) return false;
   const page = next?.page;
   if (next?.outcome !== 'ready' || !hash(page?.pageId) || !hash(page.evidenceHash)
       || !identifier(page.messageId) || !identifier(page.threadId) || typeof page.externalUntrustedContent !== 'string') uncertain();
   const identity = { pageId: page.pageId, evidenceHash: page.evidenceHash };
-  const raw = await mail.infer(await mail.prepare(identity));
-  const { review, proposed } = await mail.prepare({ ...identity, raw });
+  await mark('prepare-page');
+  let prepared = await mail.prepare(identity);
+  if (prepared?.local === 'blank-body') {
+    if (page.kind !== 'body' || page.externalUntrustedContent.trim() || prepared.proposed?.length !== 0
+        || ['actions', 'memories', 'deliverables', 'invoices'].some(key =>
+          !Array.isArray(prepared.review?.[key]) || prepared.review[key].length)) uncertain();
+  } else {
+    await mark('review-inference');
+    const raw = await mail.infer(prepared);
+    await mark('review-validation');
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) uncertain();
+    prepared = await mail.prepare({ ...identity, raw });
+  }
+  const { review, proposed } = prepared;
   if (review?.pageId !== page.pageId || !Array.isArray(proposed)) uncertain();
   for (const index of proposed) {
     const item = review.actions[index];
+    await mark('task-proposal');
     const id = await propose(mail, page, item);
     if (id) {
       item.personalTaskId = id;
@@ -141,16 +179,18 @@ async function reviewOne(mail, stats) {
       review.unresolved.push('Possible previous proposal. Reconcile the source before adding another task.');
     }
   }
+  await mark('record-review');
   const receipt = await mail.gmail('evidence', { action: 'record', review });
   if (receipt?.saved !== true || receipt.pageId !== page.pageId) uncertain();
   stats.reviewed++;
   return true;
 }
 
-export async function runTriage(mail) {
+export async function runTriage(mail, checkpoint = () => {}) {
   const stats = { rules: 0, classified: 0, cards: 0, reviewed: 0, proposals: 0, pending: 0 };
-  await triageOne(mail, 'recent', stats);
-  for (let i = 0; i < 2; i++) if (!await reviewOne(mail, stats)) break;
-  for (let i = 0; i < 3; i++) if (!await triageOne(mail, 'oldest', stats)) break;
+  const mark = phase => checkpoint(phase, stats);
+  await triageOne(mail, 'recent', stats, mark);
+  for (let i = 0; i < 2; i++) if (!await reviewOne(mail, stats, mark)) break;
+  for (let i = 0; i < 3; i++) if (!await triageOne(mail, 'oldest', stats, mark)) break;
   return stats;
 }

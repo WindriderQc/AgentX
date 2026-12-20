@@ -2,6 +2,7 @@
 import { constants as fs } from 'node:fs';
 import { access, open, readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { progress } from './progress.mjs';
 import { hermesSettings } from './hermes.mjs';
 import { privateDirectory, privateJson } from '../openclaw/gmail-secretary/lib/private-state.js';
 
@@ -57,7 +58,16 @@ export async function dispatch({ config, requestId }, run) {
     valid(old.kind === receipt.kind && old.requestId === requestId && old.verified === true);
     return receipt;
   }
-  const stats = await run();
+  const trace = progress(dir, started);
+  let stats;
+  try {
+    stats = await run(trace.mark);
+  } catch (error) {
+    const failure = await trace.failed();
+    if (!failure) throw error;
+    return failure;
+  }
+  await trace.complete(stats);
   await privateJson(file, { ...started, verified: true, finishedAt: new Date().toISOString(), stats });
   return receipt;
 }
@@ -73,9 +83,9 @@ if (import.meta.main) {
     const { runTriage } = await import('./triage.mjs');
     const tools = driver(settings.config, settings);
     process.exitCode = 1;
-    const receipt = await dispatch(settings, () => runTriage(tools));
+    const receipt = await dispatch(settings, mark => runTriage(tools, mark));
     process.stdout.write(JSON.stringify(receipt) + '\n');
-    process.exitCode = 0;
+    process.exitCode = receipt.verified ? 0 : 3;
   } catch {
     // Raw Gmail, inference and native diagnostics must not enter Operations.
   }

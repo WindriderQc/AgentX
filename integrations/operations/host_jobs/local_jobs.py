@@ -59,7 +59,7 @@ def command(job):
     return [sys.executable, "-I", str(Path(finance_refresh.__file__).resolve()), options["endpoint"]]
 
 
-def metrics(job, stdout, request_id):
+def _receipt(stdout):
     # Retain logs only on the worker. A stale, ambiguous, or partial answer
     # cannot certify this execution, even after a successful process exit.
     invalid = JobError("INVALID_LOCAL_RECEIPT", "No matching local completion receipt.")
@@ -70,10 +70,32 @@ def metrics(job, stdout, request_id):
         return dict(pairs)
 
     try:
-        receipt = json.loads(stdout, object_pairs_hook=unique)
+        return json.loads(stdout, object_pairs_hook=unique)
     except ValueError:
         raise invalid
+
+
+def confirmed_triage_failure(output, request_id):
+    """Only trust a bounded, exact failure proof from the exited local runner."""
+    with output.open("rb") as stream:
+        raw = stream.read(1025)
+    if len(raw) > 1024:
+        return False
+    try:
+        receipt = _receipt(raw.decode("utf-8"))
+    except (UnicodeError, JobError):
+        return False
+    return (isinstance(receipt, dict)
+            and set(receipt) == {"kind", "requestId", "verified", "state", "phase", "pendingWrite", "pendingModel"}
+            and receipt["kind"] == "gmail-triage" and receipt["requestId"] == request_id
+            and receipt["state"] == "failed" and receipt["verified"] is False
+            and receipt["phase"] in ("rules-check", "classification-validation", "review-validation")
+            and receipt["pendingWrite"] is False and receipt["pendingModel"] is False)
+
+
+def metrics(job, stdout, request_id):
+    receipt = _receipt(stdout)
     if (not request_id or not isinstance(receipt, dict) or set(receipt) != {"kind", "requestId", "verified"}
             or receipt["kind"] != job["kind"] or receipt["requestId"] != request_id or receipt["verified"] is not True):
-        raise invalid
+        raise JobError("INVALID_LOCAL_RECEIPT", "No matching local completion receipt.")
     return {"verified": True, **({"noModelCall": True} if job["kind"] == "finance-alert-refresh" else {})}

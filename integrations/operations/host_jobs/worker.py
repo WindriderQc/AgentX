@@ -49,7 +49,7 @@ class Worker:
                 return public_record(run_report(self.store, job, request_id, active_path))
             local_job = job["kind"] in LOCAL_JOBS
             if local_job:
-                from .local_jobs import authorize
+                from .local_jobs import authorize, confirmed_triage_failure
                 authorize(self.store, job, request_id, source_at)
             command, cwd, environment, receipt = handlers.prepare(job, request_id, source_at)
             # No action has started before configuration is validated.
@@ -80,14 +80,17 @@ class Worker:
                 # A local wrapper may use exit 2 only for a proven refusal
                 # before any effect. Signals, ambiguous errors and timeouts
                 # leave the worker fence in place until reconciliation.
-                if (local_job and exit_code not in {0, 2}) or (
+                if (local_job and job["kind"] == "gmail-triage" and exit_code == 3
+                        and confirmed_triage_failure(output, request_id)):
+                    record["code"] = "TRIAGE_CONFIRMED_FAILURE"
+                elif (local_job and exit_code not in {0, 2}) or (
                         exit_code == 3 and job["kind"] in {"recovery-capture", "recovery-replica"}):
                     record.update(state="unknown", code="NATIVE_OUTCOME_UNKNOWN", phase="executing")
+                elif exit_code:
+                    record["code"] = "HANDLER_FAILED"
                 if local_job and exit_code == 0 and output.stat().st_size > 1024:
                     raise JobError("INVALID_LOCAL_RECEIPT", "Oversized completion receipt.")
                 record["metrics"] = handlers.metrics(job, receipt, output.read_text(encoding="utf-8-sig", errors="replace"), request_id) if exit_code == 0 else {}
-                if exit_code and record["state"] != "unknown":
-                    record["code"] = "HANDLER_FAILED"
             except OSError:
                 if local_job and "childPid" in record:
                     record.update(state="unknown", code="RESULT_UNRESOLVED", phase="executing")

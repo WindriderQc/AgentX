@@ -44,7 +44,8 @@ export function coreClient({ coreUrl, token, prompt, requestId, hermes, evidence
       if (reply?.error || !Array.isArray(choices) || choices.length !== 1 || first?.finish_reason !== 'stop'
           || first.message?.role !== 'assistant' || first.message.refusal || first.message.tool_calls?.length
           || first.message.function_call || typeof first.message.content !== 'string') throw new Error('Incomplete inference');
-      return JSON.parse(first.message.content);
+      try { return JSON.parse(first.message.content); }
+      catch { return null; } // Complete, tool-free reply without a usable extraction.
     },
     async mcp(name, args) {
       if (!permitted.has(name)) throw new Error('Unknown Core action');
