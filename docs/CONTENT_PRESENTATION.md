@@ -30,7 +30,10 @@ own validation. A display proposal alone cannot establish what the user sees.
 request for an embedded page against the current surface’s catalogue. A simple
 opening gets a short spoken response and one canonical page block. A request
 to open a page and explain a topic keeps the question for the selected engine
-and reserves the page for Core. The original words remain in the transcript.
+and reserves the page for Core. Personal Hermes voice receives the complete
+utterance with a fixed instruction to answer only the accompanying question.
+This keeps references to the page intact without sharing a catalogue or URL.
+The original words remain in the transcript and journal.
 An opening does not confirm that a browser loaded the page.
 
 Personal Nestor recognises unique local page IDs and labels with an explicit
