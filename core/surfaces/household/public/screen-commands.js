@@ -99,8 +99,18 @@
     + '(?: video| one)?( (?:en |in )?(?:plein ecran|full ?screen))?');
   const NUMBERS = ['un une premier premiere one first', 'deux deuxieme seconde two second', 'trois troisieme three third',
     'quatre quatrieme four fourth', 'cinq cinquieme five fifth'];
-  const VIDEO_PAUSE = wrap('pause(?: (?:la video|the video|it))?|mets?(?: la(?: video)?)? (?:en|sur) pause');
-  const VIDEO_RESUME = wrap('(?:continue|reprends?)(?: (?:la video|la lecture))?|(?:continue|resume)(?: (?:the video|playback))?');
+  const FR_SOUND = 'le (?:son|volume)(?: de la video)?';
+  const EN_SOUND = '(?:the )?(?:video )?(?:volume|sound)';
+  const VIDEO_CONTROLS = Object.entries({
+    pause: wrap('pause(?: (?:la video|the video|it))?|mets?(?: la(?: video)?)? (?:en|sur) pause'),
+    resume: wrap('(?:continue|reprends?)(?: (?:la video|la lecture))?|(?:continue|resume)(?: (?:the video|playback))?'),
+    volumeUp: wrap(`(?:monte|augmente)(?: un peu)? ${FR_SOUND}(?: un peu)?`
+      + `|(?:turn up|raise|increase) ${EN_SOUND}|(?:turn )?${EN_SOUND} up`),
+    volumeDown: wrap(`(?:baisse|diminue|reduis)(?: un peu)? ${FR_SOUND}(?: un peu)?`
+      + `|(?:turn down|lower|decrease) ${EN_SOUND}|(?:turn )?${EN_SOUND} down`),
+    mute: wrap(`coupe ${FR_SOUND}|mets?(?: la video)? en sourdine|mute(?: (?:the video|it|${EN_SOUND}))?|turn off the sound`),
+    unmute: wrap(`(?:re)?mets? ${FR_SOUND}|enleve la sourdine|unmute(?: (?:the video|it|${EN_SOUND}))?|turn on the sound`)
+  });
   const VIDEO_SEEK = wrap('(?:(recule|rewind|go back|skip back)|avance|skip forward|fast forward)(?: de)? '
     + '(?:([1-9][0-9]{0,2}) ?|([a-z]+(?: [a-z]+){0,3}) )(?:s|secs?|secondes?|seconds?)');
 
@@ -123,12 +133,12 @@
     if (!input || input.length > 80 || capture?.isStandbyControl?.(text)) return null;
     const list = VIDEO_LIST.exec(input);
     if (list) return { action: 'videoList', addressed: Boolean(list[1] || list[2]) };
-    const pause = VIDEO_PAUSE.exec(input);
-    const playback = pause || VIDEO_RESUME.exec(input);
-    if (playback) {
+    for (const [control, pattern] of VIDEO_CONTROLS) {
+      const playback = pattern.exec(input);
+      if (!playback) continue;
       // Normalization erases accents from the French request “résume”.
-      if (input.includes('resume') && !/\bresume\b/i.test(text)) return null;
-      return { action: 'videoControl', control: pause ? 'pause' : 'resume', addressed: Boolean(playback[1] || playback[2]) };
+      if (control === 'resume' && input.includes('resume') && !/\bresume\b/i.test(text)) return null;
+      return { action: 'videoControl', control, addressed: Boolean(playback[1] || playback[2]) };
     }
     const seek = VIDEO_SEEK.exec(input);
     if (seek) {

@@ -4,11 +4,12 @@
   'use strict';
 
   const EMBED = 'https://www.youtube-nocookie.com';
+  const VOLUME_STEP = 10;
 
   // Speak the iframe player's message protocol directly. No third-party
   // script runs in the personal workspace. Keep the clock on this frame only.
   function playback(frame) {
-    let ready = false, current, duration, state, retry;
+    let ready = false, current, duration, state, volume, retry;
     function send(message) {
       frame.contentWindow.postMessage(JSON.stringify(message), EMBED);
     }
@@ -16,7 +17,7 @@
       root.addEventListener('message', receive);
       clearTimeout(retry);
       ready = false;
-      current = duration = state = undefined;
+      current = duration = state = volume = undefined;
       let attempts = 0;
       function connect() {
         if (ready || !frame.contentWindow) return;
@@ -36,6 +37,7 @@
       if (Number.isFinite(info?.currentTime) && info.currentTime >= 0) current = info.currentTime;
       if (Number.isFinite(info?.duration) && info.duration > 0) duration = info.duration;
       if (Number.isInteger(info?.playerState)) state = info.playerState;
+      if (Number.isInteger(info?.volume) && info.volume >= 0 && info.volume <= 100) volume = info.volume;
     }
     frame.addEventListener('load', listen);
     return {
@@ -43,6 +45,14 @@
         if (!ready || !frame.contentWindow) return false;
         if (action === 'pause' || action === 'resume') {
           send({ event: 'command', func: action === 'pause' ? 'pauseVideo' : 'playVideo', args: [] });
+        } else if (action === 'mute' || action === 'unmute') {
+          // YouTube's mute preserves the level set by the listener.
+          send({ event: 'command', func: action === 'mute' ? 'mute' : 'unMute', args: [] });
+        } else if (action === 'volumeUp' || action === 'volumeDown') {
+          if (volume === undefined) return false;
+          const step = action === 'volumeUp' ? VOLUME_STEP : -VOLUME_STEP;
+          const target = Math.max(0, Math.min(100, volume + step));
+          send({ event: 'command', func: 'setVolume', args: [target] });
         } else if (action === 'seek' && Number.isFinite(seconds) && current !== undefined
           && [1, 2, 3].includes(state)) {
           // Seeking an unstarted or cued video would implicitly start it.
