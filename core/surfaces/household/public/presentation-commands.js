@@ -8,6 +8,11 @@
   const TEXT_ZOOM = [0.85, 1, 1.25, 1.5, 1.75, 2];
   const NORMAL_ZOOM = 1;
   const SCROLLABLE = '.display-block-text, .display-block-table, .display-block-code, .display-block-links';
+  const VIDEO_REQUESTS = {
+    pause: 'Pause demandée.', resume: 'Reprise demandée.',
+    volumeUp: 'Hausse du volume demandée.', volumeDown: 'Baisse du volume demandée.',
+    mute: 'Mise en sourdine demandée.', unmute: 'Réactivation du son demandée.'
+  };
 
   function create({ region, picker, feedback, cards, selected, select, present, setExpanded }) {
     let feedbackTimer = null, zoom = NORMAL_ZOOM;
@@ -112,9 +117,8 @@
         const applied = selected()?._video?.control?.(options.control, options.seconds);
         if (applied == null) return null;
         const message = !applied ? 'Commande indisponible. Utilise les boutons du lecteur.'
-          : options.control === 'pause' ? 'Pause demandée.'
-          : options.control === 'resume' ? 'Reprise demandée.'
-          : (options.seconds < 0 ? 'Recul' : 'Avance') + ' de ' + Math.abs(options.seconds) + ' s.';
+          : options.control === 'seek' ? (options.seconds < 0 ? 'Recul' : 'Avance') + ' de ' + Math.abs(options.seconds) + ' s.'
+          : VIDEO_REQUESTS[options.control];
         say(message);
         return { action, applied, message };
       }

@@ -143,6 +143,32 @@ test('playback commands require a complete utterance and respect wake and saved 
   assert.equal(alias('continue').action, 'next');
 });
 
+test('short video sound commands preserve wake, saved aliases and requests for other audio sources', () => {
+  const run = handler({ command: (_action, options) => options });
+  for (const [control, examples] of Object.entries({
+    volumeUp: ['Monte le son', 'Monte le volume', 'Augmente un peu le son de la vidéo', 'Volume up', 'Turn up the volume'],
+    volumeDown: ['Baisse le son', 'Baisse le volume', 'Réduis le volume un peu', 'Volume down', 'Turn the volume down'],
+    mute: ['Coupe le son', 'Coupe le volume', 'Mets la vidéo en sourdine', 'Mute', 'Mute the video'],
+    unmute: ['Remets le son', 'Remets le volume', 'Enlève la sourdine', 'Unmute', 'Unmute the video']
+  })) {
+    for (const phrase of examples) {
+      assert.deepEqual(run(phrase), { action: 'videoControl', control, addressed: false }, phrase);
+      assert.equal(run(phrase, { followup: false }), null, phrase);
+      assert.equal(run('Nestor, ' + phrase, { followup: false }).control, control, phrase);
+    }
+  }
+  assert.equal(run('Baisse le son, s’il te plaît, Nestor.', { followup: false }).control, 'volumeDown');
+  for (const phrase of ['coupe le micro', 'coupe le son du micro', 'remets le son de la tablette', 'monte le son de la télé',
+    'ne coupe pas le son', 'baisse le son et recule', 'baisse le volume de 50 %', 'coupe le son demain',
+    'mute the microphone', 'mute the TV', 'turn the phone volume down', 'turn up the volume and pause']) {
+    assert.equal(run(phrase), null, phrase);
+  }
+  const alias = handler({ command: action => ({ action }) }, { phrases: () => [{ phrase: 'monte le son', action: 'expand' }] });
+  assert.equal(alias('monte le son').action, 'expand');
+  assert.equal(run('monte').action, 'scrollUp');
+  assert.equal(run('ferme la vidéo').action, 'close');
+});
+
 test('only the selected, visible and mounted player receives controls, with a fallback when unavailable', t => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const calls = [], feedback = {};
@@ -161,18 +187,27 @@ test('only the selected, visible and mounted player receives controls, with a fa
   assert.equal(run('pause').applied, true);
   assert.equal(run('continue').applied, true);
   assert.equal(run('recule de 30 secondes').applied, true);
+  for (const phrase of ['monte le son', 'baisse le son', 'coupe le son', 'remets le son']) {
+    assert.equal(run(phrase).applied, true, phrase);
+    assert.match(feedback.textContent, /demandée/, phrase);
+  }
   available = false;
   assert.equal(run('pause').applied, false);
+  assert.equal(run('coupe le son').applied, false);
   assert.match(feedback.textContent, /indisponible/);
   active = false;
   assert.equal(run('pause'), null);
+  assert.equal(run('monte le son'), null);
   active = true;
   selected = other;
   assert.equal(run('continue'), null);
+  assert.equal(run('baisse le son'), null);
   selected = card;
   mounted = false;
   assert.equal(run('continue'), null, 'no player on a list or an unopened history card');
-  assert.deepEqual(calls, [['pause', undefined], ['resume', undefined], ['seek', -30], ['pause', undefined]]);
+  assert.equal(run('remets le son'), null);
+  assert.deepEqual(calls, [['pause', undefined], ['resume', undefined], ['seek', -30], ['volumeUp', undefined],
+    ['volumeDown', undefined], ['mute', undefined], ['unmute', undefined], ['pause', undefined], ['mute', undefined]]);
 });
 
 test('direct links work offline in personal sessions and an unavailable search reports no result', async () => {

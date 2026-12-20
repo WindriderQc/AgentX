@@ -27,22 +27,30 @@ let server, browser, heard;
 // messages communicate its state to the conversation.
 function playerFixture() {
   const origin = new URLSearchParams(location.search).get('origin');
-  const info = { currentTime: 52, duration: 120, playerState: 1 };
+  const slider = document.querySelector('input[type=range]');
+  const info = { currentTime: 52, duration: 120, playerState: 1, volume: 95, muted: false };
+  slider.valueAsNumber = info.volume;
   window.commands = [];
   window.addEventListener('message', event => {
     if (event.source !== parent || event.origin !== origin || typeof event.data !== 'string') return;
     const { event: type, id, channel, func, args } = JSON.parse(event.data);
     const reply = (event, info) => parent.postMessage(JSON.stringify({ event, id, channel, info }), origin);
     if (type === 'listening') {
+      slider.oninput = () => {
+        info.volume = slider.valueAsNumber;
+        reply('infoDelivery', { volume: info.volume });
+      };
       reply('initialDelivery', info);
       reply('onReady');
       document.body.dataset.ready = 'true';
-    } else if (type === 'command' && ['pauseVideo', 'seekTo', 'playVideo'].includes(func)) {
+    } else if (type === 'command' && ['pauseVideo', 'seekTo', 'playVideo', 'setVolume', 'mute', 'unMute'].includes(func)) {
       window.commands.push({ func, args });
       if (func === 'seekTo') info.currentTime = args[0];
+      else if (func === 'setVolume') slider.valueAsNumber = info.volume = args[0];
+      else if (func === 'mute' || func === 'unMute') info.muted = func === 'mute';
       else info.playerState = func === 'pauseVideo' ? 2 : 1;
       reply('infoDelivery', info);
-      document.body.dataset.lastCommand = func;
+      document.body.dataset.commandCount = window.commands.length;
     }
   });
 }
@@ -95,7 +103,7 @@ async function check(origin, viewport, scene) {
     embeds.push({ path: url.pathname, autoplay: url.searchParams.get('autoplay') === '1', referer: route.request().headers().referer });
     // A browser can decline automatic playback. Keep the player's own control reachable.
     return route.fulfill({ contentType: 'text/html', body:
-      `<p>Player fixture</p><button>Lecture</button><script>(${playerFixture})();</script>` });
+      `<p>Player fixture</p><button>Lecture</button><input type="range" aria-label="Volume"><script>(${playerFixture})();</script>` });
   });
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
@@ -210,31 +218,40 @@ async function check(origin, viewport, scene) {
   const embedFrame = frame.contentFrame();
   await embedFrame.getByRole('button', { name: 'Lecture' }).click({ trial: true });
   await embedFrame.locator('body[data-ready]').waitFor();
-  for (const [phrase, command] of [['Pause', 'pauseVideo'], ['Recule de 30 secondes', 'seekTo'], ['Continue', 'playVideo']]) {
-    if (command === 'seekTo') {
-      // Another frame, another origin or malformed data cannot replace the player's clock.
-      await frame.evaluate(el => {
-        const deliver = (origin, source, currentTime) => {
-          const data = JSON.stringify({ event: 'infoDelivery', info: { currentTime } });
-          window.dispatchEvent(new MessageEvent('message', { data, origin, source }));
-        };
-        const origin = new URL(el.src).origin;
-        deliver(origin, window, 101);
-        deliver(location.origin, el.contentWindow, 101);
-        deliver(origin, el.contentWindow, 'unavailable');
-      });
-    }
+  const expectedCommands = [];
+  const control = async (phrase, func, args = []) => {
+    expectedCommands.push({ func, args });
     await say(phrase);
-    await embedFrame.locator(`body[data-last-command="${command}"]`).waitFor();
+    const body = embedFrame.locator(`body[data-command-count="${expectedCommands.length}"]`);
+    assert.deepEqual(await body.evaluate(() => window.commands), expectedCommands, phrase);
     assert.ok(await exit.isVisible(), phrase + ' should keep the full-window player open');
     await fullSize();
-  }
-  await say('Recule de trente secondes');
-  await embedFrame.locator('body[data-last-command="seekTo"]').waitFor();
-  assert.deepEqual(await embedFrame.locator('body').evaluate(() => window.commands), [
-    { func: 'pauseVideo', args: [] }, { func: 'seekTo', args: [22, true] }, { func: 'playVideo', args: [] },
-    { func: 'seekTo', args: [0, true] }
-  ]);
+  };
+  await control('Monte le son', 'setVolume', [100]);
+  await control('Baisse le son', 'setVolume', [90]);
+  await control('Coupe le son', 'mute');
+  await control('Remets le son', 'unMute');
+  await control('Pause', 'pauseVideo');
+  // A manual player change takes precedence over the last voice setting, even when paused.
+  await embedFrame.getByRole('slider', { name: 'Volume' }).fill('37');
+  // Another frame, another origin or malformed data cannot replace the player's clock or volume.
+  await frame.evaluate(el => {
+    const deliver = (origin, source, value) => {
+      const data = JSON.stringify({ event: 'infoDelivery', info: { currentTime: value, volume: value } });
+      window.dispatchEvent(new MessageEvent('message', { data, origin, source }));
+    };
+    const origin = new URL(el.src).origin;
+    deliver(origin, window, 91);
+    deliver(location.origin, el.contentWindow, 91);
+    deliver(origin, el.contentWindow, 'unavailable');
+  });
+  await control('Baisse le son', 'setVolume', [27]);
+  await embedFrame.getByRole('slider', { name: 'Volume' }).fill('7');
+  await control('Baisse le son', 'setVolume', [0]);
+  await control('Monte le son', 'setVolume', [10]);
+  await control('Recule de 30 secondes', 'seekTo', [22, true]);
+  await control('Continue', 'playVideo');
+  await control('Recule de trente secondes', 'seekTo', [0, true]);
   await say('Quitte le plein écran');
   await exit.waitFor({ state: 'hidden' });
   await player(choices[1], true);
