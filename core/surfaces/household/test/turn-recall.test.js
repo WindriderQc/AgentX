@@ -57,7 +57,13 @@ test('sequential turns wait for note recall, personal search keeps its limit, di
   await reading;
   assert.deepEqual(log[1], ['documents']);
   const disabled = { status: 'disabled', context: '' };
-  const result = await readTurnRecall({ ...args, notes: null, readKnowledge: () => disabled });
+  const result = await readTurnRecall({ ...args, notesEnabled: false, readKnowledge: () => disabled });
   assert.deepEqual(result, { memories: [], knowledge: disabled });
   assert.equal(log.length, 2);
+});
+
+test('a missing note service cannot disable mandatory recall', async () => {
+  const { args, log } = setup();
+  assert.equal(await readTurnRecall({ ...args, notes: null, allowMissingNotes: false }), null);
+  assert.deepEqual(log, []);
 });

@@ -347,7 +347,7 @@ function createPersonaTurnHandler({
             ? nestorKnowledge.retrieve(knowledgeState, pack.id, userText, { logger, memory: pack.childSafe ? familyMemory : ownerMemory })
             : knowledge;
           const recalled = await readTurnRecall({
-            notes: features.memoryContext === false ? null : notes, text: userText, logger, limit: MEMORY_RECALL_LIMIT,
+            notes, notesEnabled: features.memoryContext !== false, text: userText, logger, limit: MEMORY_RECALL_LIMIT,
             personalVoice: personalVoice(session, req.body?.channel), readKnowledge,
             allowMissingNotes: pack.id === VOIX_FAMILY_PACK_ID && backend === 'agentx',
             parallel: familyHermes && familyVoice && streaming && history.length > 0
