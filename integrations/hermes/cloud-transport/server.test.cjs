@@ -1,7 +1,10 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { select, nativeHeaders, pickFree } = require('./routes.cjs');
+const { chmod, mkdtemp, rm, symlink, writeFile } = require('node:fs/promises');
+const { join } = require('node:path');
+const { tmpdir } = require('node:os');
+const { hermesRoutes, select, nativeHeaders, pickFree } = require('./routes.cjs');
 const { server } = require('./server.cjs');
 
 const fixture = () => ({ agents: { entries: { specialist: { model: { primary: 'openai/example',
@@ -15,10 +18,10 @@ models: { providers: {
 const token = 'local'.repeat(10);
 const admitted = { escalation: { cloud_allowed: true, gate_basis: 'cloud_spend', recommendation: 'allow' } };
 
-async function harness(t, gates = [admitted, admitted], subscription) {
+async function harness(t, gates = [admitted, admitted], subscription, routes) {
   const calls = [], receipts = [];
-  const service = server({ token, core: 'http://localhost', routes: async () => ({
-    ...select(fixture(), 'specialist', undefined, subscription), headers: async () => ({ authorization: 'Bearer upstream' }) }),
+  const service = server({ token, core: 'http://localhost', routes: routes ?? (async () => ({
+    ...select(fixture(), 'specialist', undefined, subscription), headers: async () => ({ authorization: 'Bearer upstream' }) })),
   async send(url, options) {
     assert.equal(options.redirect, 'error');
     if (url instanceof URL) {
@@ -183,6 +186,77 @@ test('a subscription pin removes the free route and only accepts Responses for b
 });
 
 const primary = { ...subscription, model: 'first', contextWindow: 16384 };
+
+async function hermesFixture(t) {
+  const directory = await mkdtemp(join(tmpdir(), 'hermes-relay-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const settings = { core: 'http://localhost', configPath: join(directory, 'owner.json'),
+    subscriptionFile: join(directory, 'pair.json') };
+  const owner = { agentId: 'specialist', core: settings.core,
+    models: [primary, subscription].map(pin => ({ id: pin.model, contextWindow: pin.contextWindow })) };
+  const resolved = [];
+  const client = {
+    async describe(path) { assert.equal(path, settings.configPath); return owner; },
+    async headers(path, current) {
+      assert.equal(path, settings.configPath);
+      assert.equal(current, owner);
+      resolved.push(current);
+      return { authorization: 'Bearer temporary-' + resolved.length, 'chatgpt-account-id': 'one' };
+    }
+  };
+  const pin = changes => writeFile(settings.subscriptionFile, JSON.stringify({ ...subscription, primary, ...changes }), { mode: 0o600 });
+  await pin();
+  return { resolved, pin, settings, client, routes: hermesRoutes(settings, client) };
+}
+
+test('Hermes requires a private pair matching its owner and inventory without resolving OAuth', async t => {
+  const { resolved, pin, settings, client, routes } = await hermesFixture(t);
+  const { main, backup } = await routes();
+  assert.deepEqual([main.id, backup.id], ['first', 'second']);
+  for (const change of [{ configPath: 'relative' }, { subscriptionFile: undefined }, { pinFile: 'free' }]) {
+    assert.throws(() => hermesRoutes({ ...settings, ...change }, client));
+  }
+  await assert.rejects(hermesRoutes({ ...settings, core: 'http://elsewhere' }, client));
+  for (const change of [{ agentId: 'other' }, { primary: undefined }, { primary: subscription },
+    { primary: { ...primary, billing: 'paid' } }, { model: 'unknown' }, { contextWindow: 16384 }]) {
+    await pin(change);
+    await assert.rejects(routes);
+  }
+  await pin();
+  await chmod(settings.subscriptionFile, 0o644);
+  await assert.rejects(routes);
+  await chmod(settings.subscriptionFile, 0o600);
+  await symlink(settings.subscriptionFile, settings.subscriptionFile + '.link');
+  await assert.rejects(hermesRoutes({ ...settings, subscriptionFile: settings.subscriptionFile + '.link' }, client));
+  assert.deepEqual(resolved, []);
+});
+
+test('Hermes rechecks admission around each OAuth resolution including Codex review and fallback', async t => {
+  const { routes, resolved } = await hermesFixture(t);
+  const gates = [{}, admitted, admitted, admitted, {}, admitted, admitted];
+  const { calls, post, receipts } = await harness(t, gates, undefined, routes);
+  const tools = [{ type: 'function', name: 'mcp_review_codex_review' }];
+  const review = { model: 'first', stream: true, tools };
+  const next = { ...review, input: [
+    { type: 'function_call', name: tools[0].name, call_id: 'a', arguments: '{}' },
+    { type: 'function_call_output', call_id: 'a', output: 'checked' }
+  ] };
+  assert.equal((await post(review, '/chat/completions')).status, 403);
+  assert.equal((await post({ ...review, model: 'unknown' })).status, 403);
+  assert.equal((await post(review)).status, 403);
+  assert.equal(resolved.length, 0);
+  assert.equal((await post(review)).status, 200);
+  assert.equal((await post(next)).status, 403);
+  assert.equal((await post({ ...next, model: 'second' })).status, 200);
+  assert.equal(resolved.length, 3);
+  assert.deepEqual(gates, []);
+  assert.deepEqual(calls.map(c => c.headers.authorization), ['Bearer temporary-1', 'Bearer temporary-3']);
+  assert.ok(calls.every(c => c.url === 'https://chatgpt.com/backend-api/codex/responses'
+    && c.headers['chatgpt-account-id'] === 'one' && c.body.store === false && !c.headers['x-api-key']));
+  assert.deepEqual(calls[0].body.tools, tools);
+  assert.deepEqual(calls[1].body.input, next.input);
+  assert.deepEqual(receipts.map(r => r.model), ['first', 'second']);
+});
 
 test('a subscription pair validates each role and keeps the native profile intact', () => {
   const config = fixture();

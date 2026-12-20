@@ -34,7 +34,7 @@ def render(template, routes, key):
         template["fallback_providers"].append({
             "provider": provider, "model": backup["id"], "base_url": endpoint, "key_env": "RELAY_KEY"
         })
-    # One local API key. The SDK owns OAuth and rotates its tokens outside this profile.
+    # One local API key. The subscription owner rotates OAuth outside this profile.
     pool = {"id": "relay", "label": "relay", "auth_type": "api_key", "priority": 0, "source": "manual",
             "access_token": key, "base_url": endpoint}
     return template, {"version": 1, "credential_pool": {"openai-codex": [pool]}}
@@ -49,13 +49,20 @@ def put(path, contents):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("home", type=Path)
-    parser.add_argument("runtime")
-    parser.add_argument("config")
-    parser.add_argument("agent")
+    parser.add_argument("--hermes", metavar="OWNER_CONFIG")
+    parser.add_argument("legacy", nargs="*", metavar="SDK_ROOT_CONFIG_AGENT")
     args = parser.parse_args()
+    if args.hermes is not None:
+        if args.legacy or not Path(args.hermes).is_absolute():
+            parser.error("Choose a single absolute Hermes owner configuration")
+        source = ["--hermes", args.hermes]
+    elif len(args.legacy) == 3:
+        source = args.legacy
+    else:
+        parser.error("Choose --hermes OWNER_CONFIG or SDK_ROOT CONFIG AGENT")
     template = yaml.safe_load((args.home / "config.yaml.template").read_text())
     routes = json.loads(subprocess.check_output([
-        "node", str(Path(__file__).with_name("server.cjs")), args.runtime, args.config, args.agent, "--describe"]))
+        "node", str(Path(__file__).with_name("server.cjs")), *source, "--describe"]))
     config, auth = render(template, routes, os.environ["RELAY_KEY"])
     path = args.home / "auth.json"
     if path.exists():

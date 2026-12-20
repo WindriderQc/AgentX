@@ -529,7 +529,9 @@ function normalizeWorkerReceipt(rawValue = {}, options = {}) {
     violations: normalizeCountedEntries(raw.violations, 'violations', ['category', 'code']),
     result,
   };
-  if (raw.execution) normalized.execution = require('./executionEvidence').normalizeExecutionEvidence(raw.execution);
+  if (raw.execution || (finalState === 'succeeded' && identity.adapter.name === 'hermes-subscription')) {
+    normalized.execution = require('./executionEvidence').normalizeExecutionEvidence(raw.execution, identity);
+  }
   return {
     ...normalized,
     fingerprint: verifyFingerprint(raw.fingerprint, fingerprint(normalized), 'receipt.fingerprint', 'RECEIPT_FINGERPRINT_MISMATCH'),

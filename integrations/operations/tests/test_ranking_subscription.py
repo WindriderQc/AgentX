@@ -19,6 +19,12 @@ PROFILE = dict(
     adapter=dict(name='openclaw-subscription', version='1'), api=dict(name='openclaw-model-sdk'),
     harness=dict(name='openclaw'), capabilities=dict(candidate=True, nativeAgent=False),
     profile=dict(fingerprint='a' * 64), fingerprint='b' * 64, catalogFingerprint='c' * 64)
+HERMES = dict(PROFILE, id='hermes-subscription-' + 'f' * 20, provider='openai',
+              adapter=dict(name='hermes-subscription', version='1.0.0'),
+              harness=dict(name='hermes', version='a' * 40),
+              api=dict(name='hermes-codex-responses', version='a' * 40),
+              capabilities=dict(candidate=True, nativeAgent=False, judge=False),
+              fingerprint='d' * 64, catalogFingerprint='e' * 64)
 ENTRY = plan.subscription_target(PROFILE)
 CONFIG = dict(CFG, targets=[ENTRY], execution={}, judge=dict(PIN, qualificationContract='contract'))
 BROKER = dict(enabled=True, targets=[PROFILE], expiresAt='2099-01-01T00:00:00Z')
@@ -51,6 +57,23 @@ def released(line):
 
 
 class SubscriptionSelectionTests(unittest.TestCase):
+    def test_hermes_is_a_separate_frozen_selection(self):
+        hermes = plan.subscription_target(HERMES)
+        self.assertEqual(hermes['host'], 'harness:hermes')
+        self.assertEqual(plan.rows_for(series(headline(1, 3)), hermes), {})
+        mixed = dict(CONFIG, targets=[hermes])
+        old = plan.propose(mixed, hermes, GOOD, CATALOG, {}, [], lambda _: BROKER)
+        self.assertEqual(old['status'], 'subscription target changed')
+        row = plan.propose(mixed, hermes, GOOD, CATALOG, {}, [], lambda _: dict(BROKER, targets=[HERMES]))
+        self.assertEqual(row['status'], 'ready')
+        self.assertEqual(row['body']['targets'], [HERMES])
+        self.assertNotIn('paid_approval', row['body'])
+        for change in (dict(adapter=PROFILE['adapter']), dict(api=PROFILE['api']), dict(harness=PROFILE['harness']),
+                       dict(provider='other'), dict(api=dict(HERMES['api'], version='b' * 40)),
+                       dict(capabilities=dict(HERMES['capabilities'], judge=True))):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                plan.subscription_target(dict(HERMES, **change))
+
     def test_shared_timer_alternates_with_eligible_local_contenders(self):
         local = dict(id='local', priority=1)
         pinned = dict(id='pin', priority=0)
@@ -184,6 +207,26 @@ class SubscriptionEvidenceTests(unittest.TestCase):
         self.assertIn('&evidence=generations', self.o.api.call_args_list[2].args[0])
         self.assertEqual(self.o.api.call_args.args[0], plan.API+'results/'+RESULT)
         return self.o.receipt.call_args.kwargs
+
+    def test_hermes_requires_matching_worker_source_api_and_harness(self):
+        detail = deepcopy(self.detail)
+        detail['execution_target'] = HERMES
+        rec = detail['execution_receipt']
+        rec['identity'].update(provider=dict(name='openai'), adapter=HERMES['adapter'],
+                               api=HERMES['api'], harness=HERMES['harness'])
+        rec['execution']['targetFingerprint'] = HERMES['catalogFingerprint']
+        def accepted():
+            return op.subscription_result(detail, HERMES, ENTRY['execution'], COHORT)
+        self.assertFalse(accepted())
+        rec['execution']['source'] = 'hermes'
+        self.assertTrue(accepted())
+        for key in ('api', 'harness', 'adapter'):
+            with self.subTest(key=key):
+                rec['identity'][key] = PROFILE[key]
+                self.assertFalse(accepted())
+                rec['identity'][key] = HERMES[key]
+        rec['usage']['costNanodollars'] = 1
+        self.assertFalse(accepted())
 
     def test_batch_details_bind_each_worker_and_empty_exclusive_claims_to_ledger(self):
         item = self.collect()

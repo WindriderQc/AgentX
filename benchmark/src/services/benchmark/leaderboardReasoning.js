@@ -4,6 +4,7 @@ const ranking = require('./currentGrades');
 const { GENERALIST_AGGREGATION_OPTIONS } = require('./generalistScoreConstants');
 const { attemptScope, entryGroupId, entryKey } = require('./leaderboardPerformance');
 const { budgetFailureExpression } = require('./leaderboardBudget');
+const { subscriptionSources } = require('../../../../shared/executionEvidence');
 
 // The harness runner stores both the requested setting and the broker's
 // normalized, public receipt. Bind the observation to this exact catalog entry
@@ -12,8 +13,14 @@ function verifiedSubscriptionReasoning() {
     const proof = '$execution_receipt.execution';
     return { $and: [
         { $eq: ['$execution_target.mode', 'isolated_model'] },
-        { $eq: ['$execution_target.adapter.name', 'openclaw-subscription'] },
-        { $eq: ['$execution_target.api.name', 'openclaw-model-sdk'] },
+        { $or: subscriptionSources.map(({ source, adapter, api }) => ({ $and: [
+            { $eq: ['$execution_target.adapter.name', adapter] },
+            { $eq: ['$execution_target.api.name', api] },
+            { $eq: [`${proof}.source`, source] },
+            // Older projections may omit the harness identity.
+            { $eq: [{ $ifNull: ['$execution_target.harness.name', 'openclaw'] }, source] },
+            { $eq: [{ $ifNull: ['$execution_receipt.identity.harness.name', 'openclaw'] }, source] }
+        ] })) },
         { $eq: ['$execution_target.tier', 'free_cloud'] },
         { $eq: ['$execution_target.billing', 'included'] },
         { $eq: ['$execution_settings.sampling_profile', 'production'] },
@@ -21,7 +28,6 @@ function verifiedSubscriptionReasoning() {
         { $eq: ['$execution_receipt.finalState', 'succeeded'] },
         { $eq: ['$execution_receipt.result.contractSatisfied', true] },
         { $eq: ['$execution_receipt.identity.adapter.name', '$execution_target.adapter.name'] },
-        { $eq: [`${proof}.source`, 'openclaw'] },
         { $eq: [{ $type: `${proof}.targetFingerprint` }, 'string'] },
         { $eq: [`${proof}.targetFingerprint`, '$execution_target.catalogFingerprint'] },
         { $eq: [`${proof}.reasoningEffort`, 'low'] },

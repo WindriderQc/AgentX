@@ -83,6 +83,21 @@ describe('WorkerReceipt v1', () => {
       { providerMaxOutputTokens: 0 }, { providerMaxOutputTokens: 2.5 }, { providerMaxOutputTokens: '128000' }]) {
       expect(() => withEvidence({ ...observed, ...bad })).toThrow(expect.objectContaining({ code: 'EXECUTION_EVIDENCE_INVALID' }));
     }
+
+    const hermes = { ...execution, ...observed, source: 'hermes' };
+    const raw = receiptInput(envelope, { execution: hermes });
+    raw.identity.harness.name = 'hermes';
+    raw.identity.provider.name = 'openai';
+    raw.identity.adapter.name = 'hermes-subscription';
+    raw.identity.api.name = 'hermes-codex-responses';
+    expect(projectWorkerReceiptPublic(raw).execution).toEqual(hermes);
+    for (const change of [{ execution: undefined }, { execution: { ...execution, source: 'hermes' } },
+      { execution: { ...hermes, source: 'openclaw' } }, { identity: receipt.identity },
+      { identity: { ...raw.identity, api: { name: 'openclaw-model-sdk', version: '1' } } },
+      { identity: { ...raw.identity, provider: receipt.identity.provider } }]) {
+      expect(() => normalizeWorkerReceipt({ ...raw, ...change }))
+        .toThrow(expect.objectContaining({ code: 'EXECUTION_EVIDENCE_INVALID' }));
+    }
   });
 
   test('preserves provider-reported cost provenance and cache usage', () => {

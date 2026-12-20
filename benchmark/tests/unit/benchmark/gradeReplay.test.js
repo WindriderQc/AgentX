@@ -112,6 +112,7 @@ async function numericSource(kind = 'local', question = 'Calculate 11 + 8. Show 
     Object.assign(row.execution_settings, { sampling_profile: 'controlled', seed: null, artifact_digest: digest,
         inference_contract_fingerprint: candidate.contractFingerprint, inference_contract_request_fingerprint: campaign.requestFingerprint });
     if (kind === 'subscription') subscriptionSource(input);
+    if (kind === 'hermes') subscriptionSource(input, 'hermes');
     const fields = { scorer_version: SCORER_VERSION, scoring_method: 'deterministic', deterministic_type: 'numeric', matched_expected: true,
         quality_score: 10, deterministic_score: 10, deterministic_pass: true, quality_breakdown: { overall: 10 } };
     if (kind !== 'historical') {
@@ -125,27 +126,29 @@ async function numericSource(kind = 'local', question = 'Calculate 11 + 8. Show 
     return input;
 }
 
-function subscriptionSource({ row, batch, source }) {
+function subscriptionSource({ row, batch, source }, harness = 'openclaw') {
     const { normalizeBenchmarkTarget } = require('../../../../shared/benchmarkTargetContract');
     const { buildHarnessEnvelope } = require('../../../src/services/benchmark/harnessBrokerClient');
     const { fingerprint, projectWorkerReceiptPublic } = require('../../../../shared/workerContract');
-    const target = normalizeBenchmarkTarget({ id: 'subscription', executionKind: 'harness', mode: 'isolated_model',
-        model: row.model, provider: 'provider', modelVersion: 'v1', harness: { name: 'openclaw', version: '1' },
-        tier: 'free_cloud', billing: 'included', adapter: { name: 'openclaw-subscription', version: '1' },
+    const target = normalizeBenchmarkTarget({ id: harness + '-subscription-test', executionKind: 'harness', mode: 'isolated_model',
+        model: row.model, provider: 'openai', modelVersion: 'unknown', harness: { name: harness, version: '1' },
+        tier: 'free_cloud', billing: 'included', adapter: { name: harness + '-subscription', version: '1.0.0' },
         profile: { id: 'profile-test', version: '1', fingerprint: 'a'.repeat(64) },
-        api: { name: 'openclaw-model-sdk', version: '1' }, contextWindow: 4096, pricing: { kind: 'free' },
+        api: { name: harness === 'hermes' ? 'hermes-codex-responses' : 'openclaw-model-sdk', version: '1' },
+        contextWindow: 4096, pricing: { kind: 'free' },
         catalogFingerprint: 'b'.repeat(64) });
     row.execution_target = target;
     batch.targets = [target];
     delete batch.inference_contract_campaign;
     row.model_digest = null;
-    source.host = row.host = 'harness:openclaw';
+    source.host = row.host = 'harness:' + harness;
     source.think = true;
     batch.execution_config = { think: true, sampling_profile: 'production', response_max_tokens: 2048, per_test_timeout_ms: 60000 };
     Object.assign(row.execution_settings, { seed: null, temperature: null, top_p: null, think: true, think_mode: 'on',
         sampling_profile: 'production', artifact_digest: null, inference_contract_fingerprint: target.profile.fingerprint });
     const envelope = buildHarnessEnvelope({ target, batchId: row.batch_id, cellId: [target.id, row.prompt_id, 0].join(':'),
         promptText: row.prompt, parameters: { thinking: true, maxTokens: 2048, timeoutMs: 60000 } });
+    expect(envelope.budgets.maxTokens).toBe(target.contextWindow + 2048);
     row.provider_usage = { durationMs: 5000, inputTokens: 8, outputTokens: 17, totalTokens: 25,
         costNanodollars: 0, turns: 1, toolCalls: 0 };
     row.execution_receipt = projectWorkerReceiptPublic({
@@ -154,7 +157,7 @@ function subscriptionSource({ row, batch, source }) {
             provider: { name: target.provider, version: '1' }, model: { name: target.model, version: target.modelVersion } },
         fingerprints: { prompt: envelope.prompt.fingerprint, envelope: envelope.fingerprint,
             policies: envelope.policies.fingerprint, tools: envelope.tools.schemaFingerprint },
-        execution: { source: 'openclaw', mode: 'model', modelCalls: 1, toolsExecuted: 0,
+        execution: { source: harness, mode: 'model', modelCalls: 1, toolsExecuted: 0,
             modelVersionSource: 'not-observed', upstreamProvider: null, costSource: 'runtime-estimate',
             noMemory: true, noTools: true, noAgentPrompt: true, noRuntimeFallback: true, providerRoutingPinned: true,
             nativeReceiptFingerprint: 'b'.repeat(64), targetFingerprint: target.catalogFingerprint, contextFingerprint: 'a'.repeat(64),
@@ -316,7 +319,7 @@ describe('judge-free historical numeric entries', () => {
     });
 });
 
-test.each(['local', 'historical', 'subscription'])('supplements one %s numeric match from the frozen visible answer', async kind => {
+test.each(['local', 'historical', 'subscription', 'hermes'])('supplements one %s numeric match from the frozen visible answer', async kind => {
     const input = await numericSource(kind);
     const { base, row, source, purpose, qualificationFingerprint, scorerVersion } = input;
     const before = JSON.stringify(input);
@@ -372,6 +375,9 @@ test.each([
     ['subscription', 'fallback', o => { o.row.execution_receipt.execution.noRuntimeFallback = false; }],
     ['subscription', 'effort', o => { o.row.execution_receipt.execution.reasoningEffort = 'high'; }],
     ['subscription', 'unsealed receipt', o => { delete o.row.execution_receipt.fingerprint; }],
+    ['hermes', 'relabeled receipt', o => { o.row.execution_receipt.execution.source = 'openclaw'; }],
+    ['hermes', 'missing proof', o => { delete o.row.execution_receipt.execution; }],
+    ['hermes', 'billed route', o => { o.row.execution_target.billing = 'paid'; }],
     ['subscription', 'different result', o => {
         o.row.response = 'The final answer is 19';
         o.source.responseSha256 = createHash('sha256').update(o.row.response).digest('hex');

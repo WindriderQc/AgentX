@@ -3,27 +3,13 @@
 const { createServer } = require('node:http');
 const { pipeline } = require('node:stream/promises');
 const { timingSafeEqual } = require('node:crypto');
-const { nativeRoutes, discoverFree } = require('./routes.cjs');
+const { allowed: gate } = require('../subscription/client.cjs');
+const { hermesRoutes, nativeRoutes, discoverFree } = require('./routes.cjs');
 
 function refuse(res, status) {
   if (res.headersSent) return res.destroy();
   res.writeHead(status, { 'content-type': 'application/json' });
   res.end(JSON.stringify({ error: { message: 'Cloud request unavailable', type: 'provider_error' } }));
-}
-
-async function gate(core, send, signal) {
-  const result = await send(new URL('/api/budget/escalation-recommendation', core), {
-    signal: AbortSignal.any([signal, AbortSignal.timeout(5000)]), redirect: 'error', cache: 'no-store'
-  });
-  if (!result.ok) return false;
-  const body = await result.json();
-  // Core returns its recommendation directly. Do not infer a grant from
-  // a wrapper, malformed success flag or another budget's health.
-  if (!body || typeof body !== 'object' || Array.isArray(body) || 'data' in body
-    || ['success', 'ok'].some(key => key in body && body[key] !== true)) return false;
-  const rule = body.escalation;
-  return rule?.gate_basis === 'cloud_spend' && rule.cloud_allowed === true
-    && (rule.recommendation === 'allow' || rule.recommendation === 'limited');
 }
 
 async function forward(req, res, { token, core, routes, send = fetch, report = () => {} }) {
@@ -56,7 +42,7 @@ async function forward(req, res, { token, core, routes, send = fetch, report = (
   signal.throwIfAborted();
   const headers = await policy.headers(route);
   signal.throwIfAborted();
-  // Recheck after an SDK refresh. A denied tool continuation must not leave the host.
+  // Recheck after OAuth refresh. A denied tool continuation must not leave the host.
   if (!await gate(core, send, signal)) return refuse(res, 403);
   if (responses) {
     // Hermes may carry its entire prompt in a developer message.
@@ -89,18 +75,29 @@ function server(options) {
   return createServer((req, res) => forward(req, res, options).catch(() => refuse(res, 503)));
 }
 
-if (require.main === module) {
-  const [runtimeRoot, configPath, agentId, core, port] = process.argv.slice(2);
-  const routes = nativeRoutes({ runtimeRoot, configPath, agentId, pinFile: process.env.RELAY_FREE_PIN,
-    subscriptionFile: process.env.RELAY_SUBSCRIPTION_PIN });
-  if (core === '--pick-free') {
-    discoverFree(configPath).then(id => console.log(JSON.stringify(id)));
-  } else if (core === '--describe') {
-    routes().then(({ main, backup }) => console.log(JSON.stringify({ main, backup })));
-  } else {
-    server({ token: process.env.RELAY_KEY, core, routes, report: row => console.log(JSON.stringify(row)) })
-      .listen(Number(port), '127.0.0.1');
+async function start(argv, env = process.env) {
+  const hermes = argv[0] === '--hermes';
+  const [runtimeRoot, configPath, agentId] = argv;
+  const [core, port, ...extra] = argv.slice(hermes ? 2 : 3);
+  const describe = core === '--describe';
+  const free = !hermes && core === '--pick-free';
+  if (!core || extra.length || ((describe || free) ? port !== undefined
+    : !/^[1-9]\d{0,4}$/.test(port || '') || Number(port) > 65535)) throw new Error('Invalid transport arguments');
+  const settings = { configPath, pinFile: env.RELAY_FREE_PIN, subscriptionFile: env.RELAY_SUBSCRIPTION_PIN };
+  const routes = hermes ? hermesRoutes({ ...settings, core: describe ? undefined : core })
+    : nativeRoutes({ ...settings, runtimeRoot, agentId });
+  if (free) return console.log(JSON.stringify(await discoverFree(configPath)));
+  if (describe || hermes) {
+    const { main, backup } = await routes();
+    if (describe) return console.log(JSON.stringify({ main, backup }));
   }
+  return server({ token: env.RELAY_KEY, core, routes, report: row => console.log(JSON.stringify(row)) })
+    .listen(Number(port), '127.0.0.1');
 }
+
+if (require.main === module) start(process.argv.slice(2)).catch(() => {
+  console.error('Cloud transport configuration unavailable');
+  process.exitCode = 1;
+});
 
 module.exports = { server };

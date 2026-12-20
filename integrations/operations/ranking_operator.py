@@ -121,7 +121,10 @@ def subscription_result(result, profile, execution, cohort):
             and (identity.get('model') or {}).get('name') == profile['model']
             and identity.get('adapter') == profile['adapter']
             and (identity.get('environment') or {}).get('fingerprint') == profile['profile']['fingerprint']
-            and proof.get('source') == 'openclaw' and proof.get('mode') == 'model'
+            and proof.get('source') == profile['harness']['name'] and proof.get('mode') == 'model'
+            and (proof['source'] == 'openclaw' or
+                 (proof['source'] == 'hermes' and identity.get('harness') == profile['harness']
+                  and identity.get('api') == profile['api']))
             and proof.get('targetFingerprint') == profile['catalogFingerprint']
             and proof.get('modelCalls') == 1 and proof.get('toolsExecuted') == 0
             and all(proof.get(k) is True for k in ('noMemory', 'noAgentPrompt', 'noTools',

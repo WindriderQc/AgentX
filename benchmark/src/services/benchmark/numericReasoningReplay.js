@@ -5,6 +5,7 @@
 const { isDeepStrictEqual } = require('node:util');
 const { fingerprint, normalizeWorkerReceipt } = require('../../../../shared/workerContract');
 const { normalizeBenchmarkTarget, executionHost } = require('../../../../shared/benchmarkTargetContract');
+const { isSubscription } = require('../../../../shared/executionEvidence');
 const { buildJudgeQualificationContract, qualificationContractFingerprint } = require('./judgeQualificationContract');
 const { SCORER_VERSION } = require('../scoring/scorerVersion');
 const { numericAssessment, reasoningEvidence, PURPOSE: REASONING_PURPOSE } = require('./numericAssessment');
@@ -19,8 +20,7 @@ function validateSubscription(row, batch, target) {
     const config = batch.execution_config;
     requireSource(target.mode === 'isolated_model' && target.tier === 'free_cloud' && target.billing === 'included'
         && target.pricing.kind === 'free' && target.capabilities.candidate && target.available
-        && target.harness.name === 'openclaw' && target.adapter.name === 'openclaw-subscription'
-        && target.api.name === 'openclaw-model-sdk' && !batch.spend_grant && batch.targets.length === 1
+        && isSubscription(target) && !batch.spend_grant && batch.targets.length === 1
         && settings.think === true && settings.sampling_profile === 'production' && config.sampling_profile === 'production'
         && settings.inference_contract_fingerprint === target.profile.fingerprint
         && settings.num_ctx === target.contextWindow && settings.num_predict === config.response_max_tokens,
@@ -52,7 +52,7 @@ function validateSubscription(row, batch, target) {
         && !receipt.violations.length && !receipt.toolErrors.length && !receipt.humanInterventions.length
         && receipt.usage.turns === 1 && receipt.usage.outputTokens > 0 && receipt.usage.outputTokens <= settings.num_predict
         && isDeepStrictEqual(receipt.usage, row.provider_usage)
-        && proof?.targetFingerprint === target.catalogFingerprint && proof.reasoningEffort === 'low'
+        && proof?.source === target.harness.name && proof.targetFingerprint === target.catalogFingerprint && proof.reasoningEffort === 'low'
         && proof.outputLimitMode === 'verified-usage' && proof.providerMaxOutputTokens >= settings.num_predict,
     'invalid subscription execution');
 }
