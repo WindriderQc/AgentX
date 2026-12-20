@@ -109,6 +109,22 @@ async function publicReply(intent, { language, visuals, signal, turnId }, review
   return { text: en ? 'I found a picture.' : 'J’ai trouvé une image.', display: [found] };
 }
 
+// Personal turns can reuse an exact public catalogue hit. Never invoke the
+// frame, follow-up logic or free-text search through this shortcut.
+function preparePersonalPublicPicture(text, { visuals, signal, turnId }) {
+  const subject = visuals?.publicPhotoSelection?.(spokenRequest(text));
+  if (!subject || !visuals.hasReviewedFamilyPicture?.(subject) || !visuals.sources({ family: true }).includes('web')) return null;
+  return async language => {
+    const result = await publicReply({ subject }, { language, visuals, signal, turnId }, true);
+    const [block] = result.display;
+    const authority = 'core.visuals';
+    return { text: result.text, block,
+      metadata: { routingSource: authority }, continuity: { status: 'not-required', source: authority },
+      tools: { authority, status: 'observed', receipts: [{ tool: 'public_picture', status: block ? 'completed' : 'failed',
+        outcome: block ? 'resolved' : 'unavailable', browserApplied: false }] } };
+  };
+}
+
 // The normalized label selects a catalogue row. Only its reviewed description
 // can leave Core as an animal search query.
 function animalSearchQuery(label, language) {
@@ -241,4 +257,4 @@ async function replyForTurn(req, browser, packId, session, request) {
     issueFrameImage: (id, lookup) => familyFrameReceipts.issue(device, session.sessionId, id, lookup) });
 }
 
-module.exports = { genericPicture, householdPicture, requestsFamilyPhotos, reply, replyForTurn, animalSearchQuery };
+module.exports = { genericPicture, householdPicture, requestsFamilyPhotos, reply, replyForTurn, animalSearchQuery, preparePersonalPublicPicture };

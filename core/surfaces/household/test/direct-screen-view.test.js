@@ -4,7 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createCatalog } = require('../../../public/js/screen-pages');
 const { harness } = require('./fixtures/persona-journey.cjs');
-const { directScreenView } = require('../direct-screen-view');
+const { directScreenView, pageExplanation } = require('../direct-screen-view');
 const { createScreenServices } = require('../screen-services');
 
 const station = { id: 'iss', label: 'Station spatiale', href: 'https://scene.invalid/iss#observer', mode: 'frame', family: true };
@@ -88,13 +88,14 @@ test('only positive direct navigation is handled and the STT alias is restricted
 test('spoken page explanations use a fixed voice style without losing the subject or sharing the catalogue', async () => {
   const { createHermesTransport } = require('../../../src/services/conversations/hermesTransport');
   const { HERMES_VOICE_STYLE, HERMES_PAGE_VOICE_STYLE } = require('../../../src/services/conversations/protectedSources');
-  for (const [id, text] of [
-    ['iss', 'Ouvre la page de la Station Spatiale Internationale et explique en une phrase ce que font les astronautes.'],
+  for (const [id, text, question] of [
+    ['iss', 'Ouvre la page de la Station Spatiale Internationale et explique en une phrase ce que font les astronautes.',
+      'explique en une phrase ce que font les astronautes.'],
     ['iss', 'Ouvre la page ISS puis explique le prochain passage.'],
     ['pipeline', 'Ouvre la page Pipeline et explique les tâches bloquées.']
   ]) {
     const calls = [], journal = [];
-    const client = createHermesTransport({ env,
+    const client = createHermesTransport({ env, pageExplanation,
       persist: async (_, data) => journal.push(data), pollMs: 1, stopMs: 100, fetchImpl: async (url, init) => {
         if (url.endsWith('/v1/runs')) {
           calls.push(JSON.parse(init.body));
@@ -106,13 +107,13 @@ test('spoken page explanations use a fixed voice style without losing the subjec
     const run = personal(client);
     const answer = await run.turn(text, 'voice');
     assert.deepEqual(answer.display.map(b => b.body), [id]);
-    assert.deepEqual(calls.map(post => post.input), [[{ role: 'user', content: text }]]);
+    assert.deepEqual(calls.map(post => post.input), [[{ role: 'user', content: question || text }]]);
     assert.equal(calls[0].instructions, HERMES_PAGE_VOICE_STYLE);
     assert.notEqual(calls[0].instructions, HERMES_VOICE_STYLE);
     assert.doesNotMatch(calls[0].instructions, /https|observer|pipeline/i);
     assert.equal(run.turns[0].inputText, text);
     assert.equal(journal[0].requestText, text);
-    assert.equal(journal[0].inputPolicy, 'explicit-user-text');
+    assert.equal(journal[0].inputPolicy, question ? 'explicit-page-question' : 'explicit-user-text');
   }
 });
 
@@ -120,17 +121,17 @@ test('recovery of a page explanation verifies the original request and exact voi
   const { createHermesTransport } = require('../../../src/services/conversations/hermesTransport');
   const { directHermesBody, householdUserText } = require('../../../src/services/conversations/protectedSources');
   const text = 'Ouvre la page ISS puis explique le rôle des astronautes.';
-  const body = directHermesBody(text, 'voice', true);
+  const body = directHermesBody('explique le rôle des astronautes.', 'voice', true);
   for (const altered of [false, 'input', 'instructions']) {
     const posts = [];
-    const client = createHermesTransport({ env, persist: async () => {},
+    const client = createHermesTransport({ env, pageExplanation, persist: async () => {},
       fetchImpl: async (url, init) => {
         if (url.endsWith('/v1/runs')) posts.push(JSON.parse(init.body));
         return Response.json({ run_id: 'run_recovery', status: 'completed', completed: true, output: 'Réponse.' });
       } });
     const key = require('node:crypto').createHash('sha256').update('fixture:lost').digest('hex');
     const session = { sessionId: 'fixture', packId: 'personal_operator', scopeId: 'personal', hermesRuntime: {
-      state: 'dispatching', key, startedAt: new Date().toISOString(), channel: 'voice', inputPolicy: 'explicit-user-text',
+      state: 'dispatching', key, startedAt: new Date().toISOString(), channel: 'voice', inputPolicy: 'explicit-page-question',
       requestText: text, body: structuredClone(body), sessionKey: 'agentx:personal:fixture' } };
     if (altered === 'instructions') session.hermesRuntime.body.instructions += ' Extra.';
     if (altered === 'input') session.hermesRuntime.body.input[0].content = 'Autre demande';
@@ -138,5 +139,16 @@ test('recovery of a page explanation verifies the original request and exact voi
     if (altered) await assert.rejects(turn, { code: 'HOUSEHOLD_NATIVE_SOURCE_TRANSFER_BLOCKED' });
     else await turn;
     assert.deepEqual(posts, altered ? [] : [body]);
+  }
+});
+
+test('page explanation excerpts require a named subject and no other instruction', () => {
+  assert.equal(pageExplanation('Open the ISS page and explain what astronauts do.'), null);
+  assert.equal(pageExplanation('Show the page ISS and explain how astronauts sleep.'), 'explain how astronauts sleep.');
+  assert.equal(pageExplanation('Ouvre le Pipeline puis explique le fonctionnement du Pipeline.'), 'explique le fonctionnement du Pipeline.');
+  for (const suffix of ['explique le prochain passage.', 'explique comment les astronautes y vivent.',
+    'explique leur rôle.', 'explique la page des astronautes.', 'explique le rôle des astronautes et affiche la Terre.',
+    'explique le rôle des astronautes. Ouvre le site.']) {
+    assert.equal(pageExplanation('Ouvre la page ISS et ' + suffix), null);
   }
 });
