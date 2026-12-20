@@ -187,6 +187,14 @@ and restores the same choices without another search. The browser handles
 these commands only on the active personal video card. A YouTube HTTPS
 link opens that specific player directly.
 
+“Est-ce que tu voudrais jouer sur YouTube la dernière vidéo de la chaîne
+Horizon ?” looks for recent uploads by the named channel. Core asks the
+YouTube engine for the past week, then the past month if needed. It matches
+the publisher name (including a lead collaboration credit) and prefers
+dated results in descending order. Search can omit dates or uploads, so
+Nestor offers choices without promising the newest one. “Peux-tu jouer des
+vidéos YouTube ?” explains how to choose a video without starting a search.
+
 Add “en plein écran” to the search to enlarge the first video you choose,
 or say “mets la vidéo en plein écran” afterwards. Use “quitte le plein
 écran” to return to the conversation.
