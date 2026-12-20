@@ -60,11 +60,16 @@ function createAutomationsService({operations, readCron = () => collectOpenClawC
     }).finally(() => {cronFlight = null;});
     return cronFlight;
   }
-  async function status(options = {}) {
+  async function catalogue(options = {}, readOnly = false) {
     const offset = options.offset || 0;
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > 100000) throw Object.assign(new Error('Invalid history page.'), {status: 400});
-    const results = await Promise.allSettled([operations.status(options), cron(options.refresh), readBackup(), readMirrors()]);
-    if (results[0].status === 'fulfilled' && results[0].value.available) {cachedOperations = results[0].value; cachedOffset = offset;}
+    // The operations status entrance also writes calendar mirrors. Live views
+    // only consume the observer's snapshot and have no use for archive rows.
+    const results = await Promise.allSettled([
+      readOnly ? operations.peek() : operations.status(options),
+      cron(options.refresh), readBackup(), readOnly ? [] : readMirrors()
+    ]);
+    if (!readOnly && results[0].status === 'fulfilled' && results[0].value.available) {cachedOperations = results[0].value; cachedOffset = offset;}
     const native = results[0].status === 'fulfilled' ? results[0].value
       : cachedOperations ? {...cachedOperations, history: cachedOffset === offset ? cachedOperations.history : []} : {};
     const operationsAvailable = results[0].status === 'fulfilled' && native.available === true;
@@ -80,7 +85,14 @@ function createAutomationsService({operations, readCron = () => collectOpenClawC
       if (!id(job.id) || seen.has(job.id)) continue;
       seen.add(job.id); jobs.push(openClawJob(job));
     }
-    if (results[2].status === 'fulfilled') jobs.push(backupJob(results[2].value));
+    if (results[2].status === 'fulfilled') {
+      const schedule = results[2].value;
+      // An attempt without a recorded start cannot light a satellite.
+      jobs.push(backupJob(readOnly ? { ...schedule, lastAttemptAt: null } : schedule));
+    }
+    const view = { contract: 'agentx.automations/v1', available: sources.some(source => source.available),
+      sources, jobs, observedAt: new Date(now()).toISOString() };
+    if (readOnly) return view;
     for (const mirror of results[3].status === 'fulfilled' ? results[3].value : []) {
       const nativeId = mirror.metadata?.originalJobId;
       const archiveId = id(nativeId) ? nativeId : `archive:${text(mirror.sourceId, 180)}`;
@@ -91,11 +103,11 @@ function createAutomationsService({operations, readCron = () => collectOpenClawC
         enabled: false, state: 'archived', archived: true, kind: 'archive', schedule: {}, source: {}});
     }
     const {patchHosts, ...snapshot} = native;
-    return {...snapshot, patchCoverage: patchCoverage(patchHosts, operationsAvailable, now()), available: sources.some(source => source.available), operationsAvailable,
-      contract: 'agentx.automations/v1', sources, jobs, history: native.history || [], historyTotal: native.historyTotal || 0,
+    return {...snapshot, ...view, patchCoverage: patchCoverage(patchHosts, operationsAvailable, now()), operationsAvailable,
+      history: native.history || [], historyTotal: native.historyTotal || 0,
       inventory: {rows: [], unavailable: [], ...native.inventory}, supervisor: native.supervisor || {},
-      observedAt: new Date(now()).toISOString(), archiveAvailable: results[3].status === 'fulfilled'};
+      archiveAvailable: results[3].status === 'fulfilled'};
   }
-  return {status};
+  return {status: options => catalogue(options), readOnly: () => catalogue({}, true)};
 }
 module.exports = {createAutomationsService, openClawJob, backupJob, runState};

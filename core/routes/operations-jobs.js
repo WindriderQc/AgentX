@@ -18,7 +18,8 @@ function mount(app, options = {}) {
   const service = options.service || createOperationsService();
   app.locals.operationsSnapshot = () => service.peek();
   app.use('/api/operations/jobs', createRouter(service));
-  require('./automations').mount(app, service, options.automations);
+  const automations = require('./automations').mount(app, service, options.automations);
+  app.use('/api/nerve-center', require('./nerve-center-orbits-live')({ readCatalogue: () => automations.readOnly() }));
   app.get('/operations-jobs', (req, res) => res.redirect(302, '/automations'));
   service.startObserver();
   return service;

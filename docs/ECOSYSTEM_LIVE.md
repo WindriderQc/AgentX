@@ -57,11 +57,38 @@ under the instance's native maintenance ownership. The Core mount and native
 manifest must contain identical bytes. Roll back both manifests together, or
 restore version 1. No new inbound route, Docker network or secret grant is needed.
 
-Synthetic checks:
+## Automation orbits
+
+`GET /api/nerve-center/orbits/live` is an owner-only read on the same origin.
+It accepts no parameters. The success envelope's `data` contains
+`contract: "agentx.orbit-live/v1"`, UTC `generatedAt` and `expiresAt`, and
+up to 64 unique, enabled, non-archived `satellites` in catalogue order.
+The [automation catalogue](OPERATIONS_JOBS.md) uses the existing supervisor
+observation, native cron inventory and Core scheduler state for this read.
+It never dispatches work or synchronizes calendar mirrors through this route.
+
+Each satellite has these fields.
+
+| Fields | Meaning |
+| --- | --- |
+| `id`, `name` | Owner-qualified job identity and display label. Address-shaped cron keys use opaque references. Unsafe labels fall back to the identity. |
+| `scope`, `hostId` | A declared scope takes precedence. A unique supervisor host label in the ecosystem composition selects a host orbit. Without a declared scope or mapped host, placement defaults to `fleet`. Host IDs omit `eco-node:` and are null for fleet or unmapped jobs. |
+| `cadenceSeconds`, `nextRunAt` | Nominal interval and next dated occurrence from the scheduler. Unknown values are null. Weekday schedules use their usual one-day gap. |
+| `observed`, `lastRunAt`, `lastResult` | A dated execution yields its start and `success`, `failure` or `unknown`. A reported `missed` occurrence has no execution. An attempt, preview, simulation or unconfirmed dispatch stays unobserved. A dedicated scheduled receipt takes precedence over a manual run. |
+
+The cache lasts at most five seconds and preserves the original dates.
+The view expires after 30 seconds or when a contributing observation reaches
+two minutes, whichever comes first. A stale source cannot confirm a run or a
+next occurrence. Missing or expired catalogues and out-of-order completions
+return 503. Clients ignore responses older than their last `generatedAt` and
+grey the view at `expiresAt` even if polling fails.
+
+## Synthetic checks
 
 ```sh
 python3 -m unittest discover -s integrations/ecosystem -p 'test_*.py'
 node --test core/surfaces/diskx/test/ecosystem-*.test.js
+npm test --prefix core -- --runTestsByPath tests/routes/orbitLive.api.test.js
 ```
 
 ## Station cloud map
