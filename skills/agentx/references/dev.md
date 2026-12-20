@@ -140,11 +140,46 @@ copies after publication.
   run and what was not verified. Merging is the owner's or reviewer's call.
 - These are separate facts, reported separately: source change, tests passed,
   PR and CI, merge, deployment, live acceptance.
-- Deployment goes through the instance's operator entrance and lease (named in
-  `references/instance.md`), with short waits. After a deploy that adds a Core
-  route, run the instance's pin drift check. OpenClaw plugins load from the
-  deployed checkout but a running gateway keeps old code until it restarts.
+- Deploy through the instance's operator entrance (`references/instance.md`).
+  After a deploy that adds a Core route, run the instance's pin drift check.
+  OpenClaw plugins load from the deployed checkout but a running gateway
+  keeps old code until it restarts.
 - Record what was installed in the instance repository, not here.
+
+## Maintenance leases
+
+Use the instance wrapper for `./agentx action`. Before making an authorized
+change, declare **all effects and dependencies**. Use exact resource names
+without aliases. If unsure, omit `--resources` for the global lease.
+
+- `checkout:product`, `checkout:instance` or all of `checkout`.
+- `service:core`, `service:benchmark` (includes the runner), `service:rag`,
+  `service:data` or all of `service`.
+- `hermes:<profile-id>` (lowercase letters, digits and hyphens) or all of `hermes`.
+- `telegram`, `networkx`, `gmail`, `operations`, `skills`.
+
+1. Inspect all holders with `lease --dry-run` or add `--actor NAME --resources
+   hermes:alpha,telegram` to check your scope. A valid preview writes no
+   receipt and exits 0 even if blocked. Read `result.available` and
+   `result.blockers` for actor, purpose, resources, conflicts and
+   `estimatedEnd`. A preview grants nothing. Claim a subset from `result.unblocked`
+   separately only if it can safely run alone.
+2. Use `lease --actor NAME --claim NOTE --resources hermes:alpha,telegram
+   --estimate-minutes 5 --queue-minutes 10`. One actor holds one lease.
+   Estimates require named resources and never permit takeover or automatic release.
+   Optional queueing waits in one process with one final receipt. Avoid
+   external polling. After SIGINT or a lost reply, check `lease --dry-run
+   --actor NAME` and any original receipt before retrying.
+3. Verify `result.resources` and keep the UUID in `result.leaseId`. Release
+   with `lease --actor NAME --release NOTE --lease-id UUID`. Only legacy
+   global leases allow release without the UUID.
+
+For deployments, use `deploy --services core --dry-run`. The deploy command
+claims `checkout:product` and the target services itself. A preview only
+checks maintenance contention. Keep the native runtime checks and
+[heavy-work queue](ops.md#heavy-work-queue) in place. If a receipt reports
+`leaseReleaseError`, reconcile the original operation and owner before
+releasing. Never repeat a launch to fix a release.
 
 ## Pipeline tasks
 
