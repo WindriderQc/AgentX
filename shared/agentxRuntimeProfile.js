@@ -46,6 +46,7 @@ const DEMO_DISABLED_PREFIXES = Object.freeze([
   '/api/reports',
   '/api/runtime-bridges',
   '/api/secretary',
+  '/api/station',
   '/api/todos',
   '/api/voice-personas',
   '/api/voix',

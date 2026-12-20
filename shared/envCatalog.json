@@ -3748,6 +3748,16 @@
       "secret": false,
       "description": "Silence after which Data drops the latest point of an MQTT sensor topic (sensors live feed). Unset: 30 days."
     },
+    "STATION_CLOUDS_DIR": {
+      "services": [
+        "core"
+      ],
+      "forwarded": false,
+      "default": null,
+      "category": "other",
+      "secret": false,
+      "description": "Absolute read-only directory containing the published cloud map and its acquisition manifest. Unset disables the cloud feed."
+    },
     "STORAGE_ADVICE_POLICY_JSON": {
       "services": [
         "data"

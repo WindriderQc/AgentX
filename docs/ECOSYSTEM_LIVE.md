@@ -63,3 +63,30 @@ Synthetic checks:
 python3 -m unittest discover -s integrations/ecosystem -p 'test_*.py'
 node --test core/surfaces/diskx/test/ecosystem-*.test.js
 ```
+
+## Station cloud map
+
+Core serves the most recent verified cloud texture on the private owner
+surface. The demo profile and locked family devices have no access. These
+same-origin reads make no external requests and accept no query parameters.
+
+- `GET /api/station/clouds` returns the original image. The
+  `X-Clouds-Acquired-At` header dates those exact bytes if the producer
+  publishes a newer map between requests.
+- `GET /api/station/clouds/meta` returns `status: "success"` and `data`
+  with `acquiredAt`, `expiresAt`, `stale`, `width`, `height`, `mimeType` and
+  `attribution`. Display **Contains modified EUMETSAT data** with the map.
+  Dates are in UTC. At six hours the image remains readable with `stale: true`.
+- Without a valid map both endpoints return HTTP 503 with
+  `STATION_CLOUDS_UNAVAILABLE`.
+
+Set `STATION_CLOUDS_DIR` in the instance Compose override to an absolute
+directory mounted read-only in Core. The producer writes the immutable image
+under `<sha256>.img`, using the lowercase hex SHA-256 digest of its bytes.
+It then atomically replaces `current.json` (at most 1 KiB) in that directory
+with an object containing `sha256` and `acquiredAt` (UTC acquisition time,
+e.g. `2030-01-01T12:00:00.000Z`). Keep the published pair intact on a failed
+download. Core accepts a single 2:1 PNG, JPEG or WebP image up to 4096×2048
+and 16 MiB. It verifies the digest and decodes the image before replacing
+its in-memory copy. Invalid, older or future publications leave the previous
+copy and its dates unchanged. Restarting Core requires a valid pair on disk.
