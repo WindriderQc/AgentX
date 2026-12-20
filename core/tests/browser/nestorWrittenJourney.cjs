@@ -17,6 +17,9 @@ const pauseRequest = 'Fixture interrupted voice request';
 const pauseAnswer = 'La réponse initiale reste disponible après la pause.';
 const persona = { id: 'nestor', name: 'Nestor', version: 1, voice: { provider: 'voxcpm', source: 'instance', voices: { fr: 'gazz', en: 'gazz' } } };
 const sessions = new Map(), calls = [], speech = [], errors = [];
+const reader = { id: 'observer', name: 'Observer', alias: 'Test Reader', network: true,
+  voice: { source: 'instance', provider: 'voxcpm', voices: { fr: 'specialist' } } };
+let finishReader, finishConsultation;
 let fixtureExecutions = 0;
 const mime = { '.js': 'text/javascript', '.css': 'text/css', '.html': 'text/html', '.svg': 'image/svg+xml' };
 function wav(seconds = 0.25) {
@@ -43,7 +46,7 @@ const server = http.createServer(async (req, res) => {
         voices: ['fr', 'en'].map(language => ({ id: 'gazz', name: 'Gazz', provider: 'voxcpm', language, available: true })) });
       if (p === '/api/household/avatar/llmx-face.js') { res.statusCode = 503; return json({ error: 'Avatar is absent in this fixture' }); }
       if (p.endsWith('/synthesize/stream')) { speech.push(input.text); res.setHeader('Content-Type', 'audio/wav');
-        res.setHeader('X-Voix-Provider', 'voxcpm'); res.setHeader('X-Voix-Voice', 'gazz'); res.setHeader('X-Voix-Language', 'fr');
+        res.setHeader('X-Voix-Provider', 'voxcpm'); res.setHeader('X-Voix-Voice', input.voice); res.setHeader('X-Voix-Language', 'fr');
         return res.end(wav(input.text === pauseAnswer ? 2 : undefined)); }
       if (p.endsWith('/transcribe')) return json({ text: pauseRequest, language: 'fr', detectedLanguage: 'fr' });
       if (p.includes('conversation-preferences')) return json({ revision: 0, preferences: {} });
@@ -74,10 +77,19 @@ const server = http.createServer(async (req, res) => {
         fixtureExecutions++;
         res.setHeader('Content-Type', 'application/x-ndjson');
         const event = (type, value = {}) => res.write(JSON.stringify({ type, ...value }) + '\n');
+        const direct = input.text === 'Observer, vérifie.', delegated = input.text === 'Nestor, consulte Observer.';
+        if (direct) {
+          event('speaker', { speaker: { agentId: reader.id, personaId: reader.id, name: reader.name }, presentation: reader });
+          await new Promise(resolve => { finishReader = resolve; });
+        }
+        if (delegated) {
+          event('status', { phase: 'consultation_requested', name: reader.name });
+          await new Promise(resolve => { finishConsultation = resolve; });
+        }
         const channels = createReplyChannels({ onWritten: value => event('written', value),
           onShowStart: () => { if (input.channel === 'voice') event('say_boundary'); },
           onSay: delta => event('delta', { delta }), onShow: block => event('show', { block }) });
-        const text = input.text === pauseRequest ? pauseAnswer : source;
+        const text = direct ? 'Voici mon diagnostic.' : delegated ? 'Voici son diagnostic.' : input.text === pauseRequest ? pauseAnswer : source;
         for (let i = 0; i < text.length; i += 31) channels.push(text.slice(i, i + 31));
         const parsed = channels.end(), traceId = crypto.randomUUID();
         const presentation = captureWritten({ draft: parsed.written, traceId });
@@ -105,6 +117,7 @@ const server = http.createServer(async (req, res) => {
   fs.mkdirSync(report, { recursive: true });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const origin = 'http://127.0.0.1:' + server.address().port, browser = await chromium.launch({ headless: true,
+    ...(process.env.AGENTX_BROWSER_EXECUTABLE && { executablePath: process.env.AGENTX_BROWSER_EXECUTABLE }),
     args: ['--autoplay-policy=no-user-gesture-required'] });
   let page;
   try {
@@ -145,7 +158,7 @@ const server = http.createServer(async (req, res) => {
     assert.match(await transcript.locator('.written-reply-status').innerText(), /Lecture interrompue/);
     assert.equal(await transcript.locator('.written-reply-body').innerText(), expected);
     await transcript.getByRole('button', { name: 'Copier la réponse' }).click();
-    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), expected);
+    assert.equal((await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, '\n'), expected);
     await transcript.locator('summary').click(); assert.equal(await transcript.locator('.written-reply-body').isVisible(), false);
     await transcript.locator('summary').click();
     await transcript.screenshot({ path: report + '/complete-written-desktop.png' });
@@ -296,6 +309,11 @@ const server = http.createServer(async (req, res) => {
       assert.deepEqual(speech.slice(previous), [], 'never synthesize an interrupted fragment or a terminal receipt');
       assert.equal(await input.inputValue(), '');
     }
+    // Windows may have real local voices. Simulate a complete outage without using them.
+    await page.evaluate(() => {
+      window.originalSpeech = window.speechSynthesis;
+      Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: null });
+    });
     await page.route('**/synthesize/stream', route => route.fulfill({ status: 503, body: 'Synthetic audio outage' }));
     await input.fill('Fixture failed playback'); await input.press('Enter');
     await page.waitForFunction(() => document.getElementById('conversationPresence').dataset.state === 'error');
@@ -303,6 +321,7 @@ const server = http.createServer(async (req, res) => {
     assert.equal(await transcript.locator('.written-reply-body').last().innerText(), expected);
     assert.equal(await input.inputValue(), '', 'a playback error is not a rejected message');
     await page.unroute('**/synthesize/stream');
+    await page.evaluate(() => Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: window.originalSpeech }));
 
     await page.route('**/turns/text', route => route.fulfill({ status: 502 }), { times: 1 });
     await page.route(/\/history\?turnId=/, route => route.fulfill({ status: 404 }), { times: 1 });
@@ -320,6 +339,38 @@ const server = http.createServer(async (req, res) => {
     await page.waitForFunction(() => document.querySelector('#conversationText button').disabled === false);
     assert.equal(await input.inputValue(), '', 'no old message in the new conversation');
     assert.equal(await transcript.locator('.conversation-message').count(), 0);
+
+    // Production conversation and TTS request bodies, synthetic routing and playback.
+    const voices = [];
+    page.on('request', request => {
+      if (request.url().endsWith('/synthesize/stream')) {
+        const { text, voice } = request.postDataJSON();
+        voices.push([text, voice]);
+      }
+    });
+    await page.locator('#conversationStart').click();
+    const listening = () => page.waitForFunction(() => document.getElementById('conversationPresence').dataset.state === 'listening');
+    await listening();
+    voices.length = 0;
+    const badge = page.locator('.conversation-live .reader-presence');
+    await input.fill('Observer, vérifie.'); await input.press('Enter');
+    await badge.waitFor();
+    assert.equal(await badge.locator('small').innerText(), reader.alias);
+    await badge.screenshot({ path: report + '/reader.png' });
+    finishReader();
+    await listening();
+    await badge.waitFor({ state: 'hidden' });
+    const notice = page.waitForRequest(req => req.url().endsWith('/synthesize/stream') && req.postDataJSON().text === 'Je vais consulter Observer.');
+    await input.fill('Nestor, consulte Observer.'); await input.press('Enter');
+    await notice;
+    await badge.waitFor();
+    assert.equal(await badge.locator('strong').innerText(), 'Nestor');
+    await badge.screenshot({ path: report + '/consult.png' });
+    await page.waitForFunction(() => document.getElementById('conversationPresence').dataset.state === 'thinking');
+    finishConsultation();
+    await listening();
+    assert.deepEqual(voices, [['Voici mon diagnostic.', 'specialist'], ['Je vais consulter Observer.', 'gazz'], ['Voici son diagnostic.', 'gazz']]);
+    await badge.waitFor({ state: 'hidden' });
 
     // Only the synthetic browser goes offline. Keep the real transport, fallback ladder
     // and device speech adapter, with synthetic voices and no audible output.
@@ -355,7 +406,7 @@ const server = http.createServer(async (req, res) => {
     assert.deepEqual(deviceSpeech.calls, [{ lang: 'fr-FR', localService: true }]);
 
     assert.deepEqual(errors, []);
-    fs.writeFileSync(report + '/result.json', JSON.stringify({ passed: true, mode: 'synthetic CPU browser',
+    fs.writeFileSync(report + '/result.json', JSON.stringify({ passed: true, mode: 'synthetic CPU browser', voices,
       checks: ['typed complete answer', 'late fragment refused', 'playback interruption preserves source', 'copy and collapse', 'history reload', 'typed while listening', 'microphone channel', 'voice projection', '202 recovery without generation', 'mobile layout', 'exact interrupted answer replay with microphone closed', 'failed and empty answers visible without playback after reload'],
       recovery: ['lost gateway response', 'truncated stream', 'empty response', 'broken 202 receipt', 'reload without another send',
         'typed message retained after audio failure', 'unconfirmed result visible', 'no stale draft after leaving during recovery',

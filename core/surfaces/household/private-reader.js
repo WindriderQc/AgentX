@@ -4,7 +4,37 @@ const { createHash } = require('node:crypto');
 const { setTimeout: pause } = require('node:timers/promises');
 const { describeRoutes, selectRoute } = require('../../src/services/agentConsultationRoutes');
 const { addressedMember } = require('./team-address');
+const { instanceVoice } = require('./persona-catalog');
 const { sourceTransferError } = require('../../src/services/conversations/protectedSources');
+
+// Presentation only. Never register readers as selectable session agents or public personas.
+function readerPersona({ member, names }, env) {
+  return { id: member, name: names[0], alias: names[1] || '', voice: instanceVoice(member, {}, env),
+    network: member === env.AGENTX_NETWORK_READER };
+}
+
+function readerPersonas(env) {
+  return describeRoutes(env).filter(row => row.names).map(row => readerPersona(row, env));
+}
+
+// Acknowledgement of the owner's request, not evidence that a tool succeeded.
+function consultationTarget({ env, text, session, backend, ownerScreen, childSafe }) {
+  if (!ownerScreen || childSafe || session.ephemeral || session.scopeId !== 'personal' ||
+      session.packId !== 'personal_operator' || backend !== 'hermes') return null;
+  const fold = s => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().trim();
+  const match = /^(?:(?:hey |eille )?nestor[\s,:!]+)?(?:peux[- ]tu |pourrais[- ]tu )?(demander? a|consulter?|consult|ask)\s+(?:(?:la|le|ma|mon|the|my) )?(.+)$/u.exec(fold(text));
+  if (!match) return null;
+  const team = require('./team-address').teamMembers(env);
+  const candidates = describeRoutes(env).filter(row => row.runtime === 'hermes' && row.configured).filter(row => {
+    const names = row.names || team.find(m => m.agentId === row.member)?.names || [];
+    return names.map(fold).some(name => match[2].startsWith(name) && /^(?:$|[\s,.:!?])/.test(match[2].slice(name.length)));
+  });
+  if (candidates.length !== 1) return null;
+  const { member, names } = candidates[0];
+  const titles = ['ask', 'consult'].includes(match[1]) ? { secretary: 'the secretary', comptable: 'the accountant' }
+    : { secretary: 'la secrétaire', comptable: 'le comptable' };
+  return names?.[0] || titles[member] || member;
+}
 
 // Only a direct vocative selects a reader. A request to consult through
 // the principal stays with the principal and its owner tool.
@@ -22,7 +52,7 @@ function privateReader({ env, session, text, ownerScreen, childSafe, backend, at
   }
   if (attachmentIds?.length) throw sourceTransferError();
   const route = selectRoute(env, member.agentId);
-  const speaker = { agentId: member.agentId, name: member.label, personaId: null };
+  const speaker = { agentId: member.agentId, name: member.label, personaId: member.agentId };
   const hash = createHash('sha256').update(JSON.stringify(['direct', session.sessionId, turnId])).digest('hex');
   const requestId = hash.slice(0, 32).replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, '$1-$2-$3-$4-$5');
   const answer = async () => {
@@ -44,6 +74,6 @@ function privateReader({ env, session, text, ownerScreen, childSafe, backend, at
       metadata: { routingSource: 'hermes/' + member.agentId, model: result.evidence?.runtime?.model || '' },
       continuity: { status: 'ready', source: 'hermes', sessionKey: result.sessionKey } };
   };
-  return { answer, speaker };
+  return { answer, speaker, presentation: readerPersona(route, env) };
 }
-module.exports = { privateReader };
+module.exports = { privateReader, consultationTarget, readerPersonas };

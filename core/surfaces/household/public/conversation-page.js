@@ -239,7 +239,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     synthesize({ text, language: lang, speakerAgentId }, signal, after) {
       const session = conversation.session;
       const member = speakerAgentId && speakerAgentId !== session.agentId && team.find(row => row.agentId === speakerAgentId);
-      const persona = member && personas.find(row => row.id === member.personaId);
+      const persona = readerPresence?.profile(speakerAgentId) || (member && personas.find(row => row.id === member.personaId));
       return synthesize(text, NestorSpeech.normalizeSpeechLanguage(lang) || 'fr',
         persona || session.persona || selected(), persona ? {} : session.voice || {}, signal, 'Replay', after);
     }
@@ -388,7 +388,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     turnId ||= crypto.randomUUID();
     const presentationCompanion = companion?.begin(session, turnId) === true;
     personalNotes.show(null);
-    activeBrowserTurn = turnId; activity('turn'); brain.cancel(); turnSpeaker = null;
+    activeBrowserTurn = turnId; activity('turn'); brain.cancel(); turnSpeaker = null; readerPresence?.clear();
     // The message that starts this turn was just added: its path is drawn under it.
     if (workflow) { const asked = [...transcript.querySelectorAll('.conversation-message.user:not([data-turn])')].at(-1); if (asked) asked.dataset.turn = turnId; }
     workflow?.begin(session.sessionId, turnId, inputChannel);
@@ -449,21 +449,23 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     let pending = '', answer = '', result, noticed = false, workAccepted = false;
     const said = new Set();
     const agentName = id => agents.find(agent => agent.id === id)?.name || id.charAt(0).toUpperCase() + id.slice(1);
+    const activityRow = text => {
+      if (!current()) return;
+      transcript.querySelector('.empty')?.remove();
+      const row = document.createElement('div'); row.className = 'conversation-message activity'; row.textContent = text;
+      transcript.insertBefore(row, partial); transcript.scrollTop = transcript.scrollHeight;
+    };
     const announcements = activityAnnouncements.begin(line => {
       if (!signal.aborted && !interruptedTurns.has(turnId) && !said.has(line.text)) {
         said.add(line.text); el('conversationStatus').textContent = line.text;
-        if (line.spoken) {
-          transcript.querySelector('.empty')?.remove();
-          const row = document.createElement('div'); row.className = 'conversation-message activity'; row.textContent = line.text;
-          transcript.insertBefore(row, partial); transcript.scrollTop = transcript.scrollHeight;
-          onNotice?.(line.text);
-        }
+        if (line.spoken) { activityRow(line.text); onNotice?.(line.text); }
       }
     }, { signal, agentName, onInterim: onSayEnd && (() => { if (current()) onSayEnd(); }) });
     const consume = line => {
       if (signal.aborted) throw new DOMException('Conversation cancelled', 'AbortError');
       if (!line.trim()) return;
       const event = JSON.parse(line);
+      if (current()) readerPresence?.handle(event, turnLanguage, onReaction);
       workflow?.stream(turnId, event);
       if (event.type === 'timer') kitchenTimer?.apply(event.timer);
       if (event.type === 'family-visuals' && family && current()) familyVisuals?.open(event);
@@ -499,12 +501,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
           ? 'One moment, the inference engine is busy. Your message is kept.' : 'Un instant, le moteur est occupé. Ta demande est conservée.'); }
       }
       // One short fixed reaction Core chose for this voice turn. It gets its own automatic line, and only once it is actually said.
-      if (event.type === 'reaction' && typeof event.text === 'string' && !interruptedTurns.has(turnId)) onReaction?.(event.text, () => {
-        if (signal.aborted || interruptedTurns.has(turnId)) return;
-        transcript.querySelector('.empty')?.remove();
-        const row = document.createElement('div'); row.className = 'conversation-message activity'; row.textContent = event.text;
-        transcript.insertBefore(row, partial); transcript.scrollTop = transcript.scrollHeight;
-      });
+      if (event.type === 'reaction' && typeof event.text === 'string' && current()) onReaction?.(event.text, () => activityRow(event.text));
       if (event.type === 'delta' && !interruptedTurns.has(turnId)) {
         answer += event.delta;
         if (!partial) { partial = document.createElement('div'); partial.className = 'conversation-message assistant'; if (turnSpeaker) partial.dataset.speaker = turnSpeaker.name; transcript.append(partial); }
@@ -536,6 +533,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       return received({ ...result.reply, sound: result.sound, ...(family && current() && result.handoff === 'forge-3d' && { handoff: result.handoff }) });
     } catch (error) {
       await reader.cancel().catch(() => {});
+      if (current()) readerPresence?.clear();
       const saved = await recoverReply(error.reportedError, answer);
       if (saved) return received(saved);
       activity('execution-interrupted'); workflow?.stream(turnId, { type: signal.aborted ? 'interrupted' : 'error' }); throw error;
@@ -545,7 +543,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   const currentMember = () => ConversationTeam.currentSelection({ session: conversation.session, engine: backendPicker.value,
     nativeAgentId: selectedAgent().id, personaId: selected().id, state: conversation.state });
   const speakingMember = () => conversation.activeTurn?.speaker || (conversation.activeTurn?.id === activeBrowserTurn ? turnSpeaker : null);
-  const voiceName = speaker => ConversationTeam.memberName(team, agents, family ? 'family' : speaker?.agentId || currentMember().agentId);
+  const voiceName = speaker => speaker?.name || ConversationTeam.memberName(team, agents, family ? 'family' : speaker?.agentId || currentMember().agentId);
   const stateLabel = state => ConversationSettings.voiceStatus(state, language.value === 'fr', voiceName(speakingMember()));
   const renderMicrophone = (state = conversation.state) => ConversationSettings.renderMicrophone(el('conversationStart'), {
     state, fr: language.value === 'fr', name: voiceName(['thinking', 'preparing', 'speaking'].includes(state) ? speakingMember() : null),
@@ -617,6 +615,8 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     onTap: () => { const start = el('conversationStart'); if (start.hidden || start.disabled || !['idle', 'paused', 'error'].includes(conversation.state)) return false; start.click(); return true; },
     // A line typed under the full-screen face goes through the page's own composer.
     onSend: text => { el('conversationMessage').value = text; composer.sync(); el('conversationText').requestSubmit(); return true; } });
+  const readerPresence = family ? null : ReaderPresence.create({ status: el('conversationStatus'), avatar, readers: agentCatalog?.readers,
+    baseVisual: () => conversation.session?.visual || conversation.session?.persona?.visual || selected().visual });
   // Both spaces: the sky, notes and silent moments behind the full-screen face (nestor-ambient.js).
   // Both spaces send their own display observation with the conversation turn.
   const ambient = window.NestorAmbient?.mount({ space });
@@ -634,6 +634,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   const caption = family && ConversationSettings.liveCaption({ status: el('conversationStatus'), current: () => conversation, french: () => language.value !== 'en' });
   const conversation = new NestorConversation.Conversation({
     recoverCapture: true, repairConversation: family, naturalFamilySpeech: family, microphoneIntent: rememberVoiceIntent,
+    holdingLateMs: family ? undefined : 6000, // A cold personal voice can take over a second. The first delta still cancels it.
     canReopenDevice: family && ConversationSettings.canReopenFamilyDevice, selectedInputDevice: () => window.AgentXVoiceSettings?.inputDevice('family'),
     canResumeRecognition: () => !voiceHost.isConnected || !microphoneWanted ? null : !document.hidden && navigator.onLine !== false,
     requestPolicy: requestPrivacy, prepareTurnSession: sessions.prepare,
@@ -653,7 +654,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       return result;
     },
     interrupted() {
-      interruptedTurns.add(activeBrowserTurn); attribution.clear();
+      interruptedTurns.add(activeBrowserTurn); attribution.clear(); readerPresence?.clear();
       workflow?.stream(activeBrowserTurn, { type: 'interrupted' });
       const row = partial || transcript.querySelector('.conversation-message.assistant:last-of-type');
       if (row && row.dataset.turn === activeBrowserTurn) WrittenReply.interrupt(row, language.value);
@@ -695,7 +696,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       const lang = NestorSpeech.normalizeSpeechLanguage(reply.language) || 'fr';
       // A member who answers directly speaks with its own personality's voice, not the session's choices.
       const speaker = reply.speaker?.personaId ? reply.speaker : speakingMember();
-      const member = speaker && personas.find(p => p.id === speaker.personaId);
+      const member = speaker && (readerPresence?.profile(speaker.agentId) || personas.find(p => p.id === speaker.personaId));
       const persona = member || conversation.session?.persona || selected();
       return synthesize(reply.text, lang, persona, member ? {} : conversation.session?.voice || {}, signal, 'Conversation', reply.after);
     },
@@ -714,6 +715,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     }
   }, (state, detail) => {
     if (conversation.session?.sessionId && !conversation.session.ephemeral) { workflow?.follow(conversation.session.sessionId); work?.follow(conversation.session.sessionId); }
+    if (['idle', 'listening', 'error', 'hearing'].includes(state)) readerPresence?.clear();
     if (state === 'listening') void work?.naturalPause();
     if (state === 'paused') work?.refresh();
     if (state === 'idle' && !open.checked) void releaseOpen();
@@ -745,7 +747,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     renderAudioReview();
     window.dispatchEvent(new CustomEvent('persona-presence', { detail: { personaId: conversation.session?.persona?.id || selected().id,
       personaVersion: conversation.session?.persona?.version || selected().version, state,
-      conversationBusy, visual: conversation.session?.visual || conversation.session?.persona?.visual || selected().visual || null,
+      conversationBusy, visual: readerPresence?.visual() || conversation.session?.visual || conversation.session?.persona?.visual || selected().visual || null,
       sample: { speech: () => conversation.audio?.readSpeechSample?.(), input: () => conversation.audio?.readInputLevel?.(),
         // Waiting for "Hey Nestor": the face dozes until the word wakes him.
         asleep: () => !!conversation.selection?.wakeWord && ['listening', 'hearing'].includes(conversation.state) && !conversation.wake.active() } } }));
@@ -866,7 +868,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     el('conversationAgentContext').textContent = family ? 'Nestor · family conversations and memories.' : hermes ? 'Nestor · Hermes conversation with the context provided by AgentX.' : native ? agent.name + ' · conversations, tools and private memories.' : 'Conversation with the context provided to AgentX.';
     if (family) { open.checked = false; personalNotes.show(null); }
     const p = conversation.session?.persona || selected(), visual = P.visual(conversation.session?.visual || p.visual);
-    avatar?.setVisual(visual);
+    avatar?.setVisual(readerPresence?.visual() || visual);
     el('conversationInitial').textContent = visual?.style === 'cloud' ? '☁' : p.name.charAt(0);
     el('conversationInitial').hidden = visual?.style === 'orb';
     el('conversationPresence').dataset.style = visual?.style || 'initials';
@@ -1082,7 +1084,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
         if (turn.inputText) { const asked = message('user', turn.inputText, false, null, turn.attachments); const id = turn.clientTurnId || turn.traceId; if (id && !family) asked.dataset.turn = id; }
         if (turn.outcome === 'cancelled') { message('assistant', window.NestorReplyReplay.cancelledText(language.value), true, null, [], '', turn.clientTurnId); return; }
         if (turn.replyText || ConversationWritten.valid(turn.written) || turn.outcome === 'failed') {
-          const name = turn.speakerAgentId ? ConversationTeam.memberName(team, agents, turn.speakerAgentId) : '';
+          const name = turn.speakerAgentId ? readerPresence?.profile(turn.speakerAgentId)?.name || ConversationTeam.memberName(team, agents, turn.speakerAgentId) : '';
           const row = message('assistant', turn.replyText, turn.interrupted, null, [], name, turn.clientTurnId);
           WrittenReply.render(row, turn, { language: language.value });
           attribution.history(row, turn, language.value);
