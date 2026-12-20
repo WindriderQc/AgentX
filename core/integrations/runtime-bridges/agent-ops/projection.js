@@ -1,6 +1,7 @@
 'use strict';
 
 const fs = require('fs/promises');
+const { buildRuntimeLayers } = require('./runtime-layers');
 const path = require('path');
 const { NEW_MEMBER_TEMPLATE_PATH, buildHandoffs } = require('./handoffs');
 
@@ -140,25 +141,6 @@ function parseAgentRegistry(source) {
     else if (nestedItem && list === 'model_fallbacks') current.model.fallbacks.push(scalar(nestedItem[1]));
   }
   return agents;
-}
-
-function parseRuntimeStatus(source, runtimeId) {
-  let inRuntimes = false;
-  let inRuntime = false;
-  for (const rawLine of String(source || '').split(/\r?\n/)) {
-    if (/^runtimes:\s*$/.test(rawLine)) { inRuntimes = true; continue; }
-    if (inRuntimes && /^\S/.test(rawLine)) break;
-    if (!inRuntimes || /^\s*#/.test(rawLine)) continue;
-    const runtime = rawLine.match(/^  ([a-z0-9_-]+):\s*$/i);
-    if (runtime) {
-      inRuntime = runtime[1] === runtimeId;
-      continue;
-    }
-    if (!inRuntime) continue;
-    const status = rawLine.match(/^    status:\s*(.+?)\s*$/i);
-    if (status) return scalar(status[1]);
-  }
-  return null;
 }
 
 function parseOpenClawManifest(source) {
@@ -677,8 +659,6 @@ async function buildAgentOpsProjection(options = {}) {
   const now = options.now || (() => new Date());
 
   const registryInput = await settled('registry', read(path.join(repoRoot, 'config/agent-registry.yml')));
-  const hermesRuntimeStatus = registryInput.ok ? parseRuntimeStatus(registryInput.value, 'hermes') : null;
-  const hermesExpected = !String(hermesRuntimeStatus || '').startsWith('retired');
   const [manifestInput, scheduledInput, leadInput, pipeline, ecosystem, alerts, budget, hermes, openclaw, newMemberInput] = await Promise.all([
     settled('manifest', read(path.join(repoRoot, 'config/openclaw-agent-manifest.yml'))),
     settled('schedules', read(path.join(repoRoot, 'SCHEDULED.md'))),
@@ -725,8 +705,7 @@ async function buildAgentOpsProjection(options = {}) {
   const pipelineOk = pipeline.ok && pipelineEvidence.valid;
   const hermesOk = hermes.ok && hermes.value?.ok;
   const hermesGateway = hermes.value?.body?.gateway || {};
-  const hermesReady = hermesOk && hermesGateway.running === true && hermesGateway.freshness?.fresh !== false;
-  const hermesUnexpectedActive = !hermesExpected && hermesReady;
+  const hermesReady = hermesOk && hermesGateway.running === true && hermesGateway.freshness?.fresh === true;
   const hermesIssues = [
     hermes.error,
     hermes.value?.error,
@@ -760,6 +739,7 @@ async function buildAgentOpsProjection(options = {}) {
       pipeline.value?.error,
       pipelineEvidence.issueCode
     ]),
+    hermes: sourceState(hermesReady ? 'ok' : 'degraded', '/api/hermes/status', hermes.durationMs, hermesIssues),
     openclaw: sourceState(runtimeEvidence.source?.degraded ? 'degraded' : 'ok', runtimeEvidence.authority || 'official-openclaw-cli', openclaw.durationMs, openclawIssues),
     ecosystem: sourceState('ok', '/api/nerve-center/ecosystem · agentx-product', ecosystem.durationMs),
     alerts: sourceState(
@@ -769,12 +749,6 @@ async function buildAgentOpsProjection(options = {}) {
       [alertEvidence.issueCode]
     ),
   };
-  if (hermesExpected) {
-    sources.hermes = sourceState(hermesReady ? 'ok' : 'degraded', '/api/hermes/status', hermes.durationMs, hermesIssues);
-  } else if (hermesUnexpectedActive) {
-    sources.hermes = sourceState('degraded', '/api/hermes/status', hermes.durationMs, ['HERMES_RETIRED_RUNTIME_ACTIVE']);
-  }
-
   const counts = pipelineCountEvidence.counts;
   const activeTasks = tasks.filter((task) => PIPELINE_ACTIVE_STATUSES.has(task.status));
   const capabilities = [
@@ -829,46 +803,6 @@ async function buildAgentOpsProjection(options = {}) {
 
   const observedAgents = agents.filter((agent) => ['lead', 'observed'].includes(agent.status)).length;
   const observedAutomations = automations.filter((item) => item.confidence === 'live').length;
-  const runtimeLayers = [
-    {
-      id: 'ecosystem', name: 'AgentX Core',
-      host: `${Number(ecosystemSnapshot.health?.onlineHosts || 0)}/${Number(ecosystemSnapshot.health?.configuredHosts || 0)} hosts online`,
-      type: 'product control plane', status: ecosystemSnapshot.health?.status || 'degraded',
-      model: `${Number(ecosystemSnapshot.health?.observedModels || 0)} observed models`,
-      boundary: 'Product-owned machine, model, routing, alert, and inference evidence.',
-    },
-    {
-      id: 'openclaw', name: 'OpenClaw', host: process.env.OPENCLAW_INVENTORY_SSH_TARGET || 'external runtime', type: 'managed worker runtime',
-      status: runtimeEvidence.source?.degraded ? 'degraded' : runtimeEvidence.status?.online ? 'ok' : 'unknown',
-      model: runtimeEvidence.models?.default || null,
-    },
-  ];
-  if (hermesExpected) {
-    runtimeLayers.push({
-      id: 'hermes', name: 'Hermes', host: process.env.HERMES_PUBLIC_URL || process.env.HERMES_DASHBOARD_URL || 'external runtime', type: 'compatibility runtime',
-      status: hermesReady ? 'ok' : 'degraded',
-      model: null,
-    });
-  } else if (hermesUnexpectedActive) {
-    runtimeLayers.push({
-      id: 'hermes', name: 'Hermes', host: process.env.HERMES_PUBLIC_URL || process.env.HERMES_DASHBOARD_URL || 'external runtime', type: 'retired runtime drift',
-      status: 'degraded',
-      model: null,
-    });
-  }
-  if (process.env.DSH_STUDIO_PUBLIC_URL) {
-    let dshHost = 'configured external runtime';
-    try { dshHost = new URL(process.env.DSH_STUDIO_PUBLIC_URL).host; } catch {}
-    const isolation = String(process.env.DSH_STUDIO_ISOLATION || 'bubblewrap').trim().toLowerCase();
-    runtimeLayers.push({
-      id: 'dsh', name: 'DSH Studio', host: dshHost, type: 'interactive coding harness',
-      status: 'unknown',
-      model: String(process.env.DSH_STUDIO_MODEL || '').trim(),
-      boundary: `Human-operated DSH workspace. Configured service isolation: ${isolation}; live state unverified.`,
-      launchUrl: '/api/dsh/control-launch',
-    });
-  }
-
   const generatedAt = now().toISOString();
   return {
     schemaVersion: 5,
@@ -891,7 +825,7 @@ async function buildAgentOpsProjection(options = {}) {
       automations: { documented: documented.length, observed: observedAutomations, documentedOnly: automations.filter((item) => item.confidence === 'documented').length, observedOnly: Math.max(0, observedAutomations - documented.length) },
     },
     sources,
-    runtimeLayers,
+    runtimeLayers: buildRuntimeLayers(ecosystemSnapshot, runtimeEvidence, sources.hermes.status),
     handoffs: buildHandoffs(sources.openclaw.status, newMemberInput),
     warnings,
     utilization: {
@@ -942,7 +876,6 @@ module.exports = {
   fetchJson,
   mergeAutomations,
   parseAgentRegistry,
-  parseRuntimeStatus,
   parseLead,
   parseOpenClawManifest,
   openClawManifestProvenance,

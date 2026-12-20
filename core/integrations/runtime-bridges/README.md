@@ -206,7 +206,11 @@ Set private values through the external `AGENTX_ENV_FILE`; Compose forwards the
 supported integration variables. Mount external inventories read-only through
 `AGENTX_COMPOSE_OVERRIDE` and set `AGENTX_INSTANCE_ROOT` to their container path.
 Its optional `config/agent-registry.yml`, `SCHEDULED.md` and old coordination evidence are read-only projection inputs.
-Its optional `config/agent-ops-new-member.json` gives the agent runtime's entry
+Agent Ops and the full `ecosystem_snapshot` view identify Hermes as the active
+agent runtime and OpenClaw as the retiring runtime. Historical registry labels
+do not determine readiness. Hermes requires fresh evidence of a running gateway
+from `/api/hermes/status`. OpenClaw retains its own observed status.
+The optional `config/agent-ops-new-member.json` gives the agent runtime's entry
 format to the Agent Ops new-member guide: `{ runtime, entryPath, entry, notes[] }`,
 where `entry` may use `{{id}}`, `{{name}}` and `{{model}}` in keys and strings.
 Without it, the guide prepares no runtime-specific entry.
