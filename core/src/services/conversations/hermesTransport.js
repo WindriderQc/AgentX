@@ -23,24 +23,40 @@ function configuration(env) {
 
 function configuredHermes(env = process.env) { return Boolean(configuration(env)); }
 
-function createHermesTransport({ env = process.env, ...dependencies } = {}) {
+function createHermesTransport({ env = process.env, pageExplanation, ...dependencies } = {}) {
+  // Keep the entire command under its original turn identity in Core.
+  // A selected page may leave a verbatim human question for Hermes.
+  function excerpt(text, channel) {
+    const suffix = channel === 'voice' && pageExplanation?.(text);
+    return suffix && text.endsWith(suffix) ? suffix : null;
+  }
+  function submittedText(state) {
+    if (typeof state.requestText !== 'string') throw sourceTransferError();
+    if (state.inputPolicy === 'explicit-user-text') return state.requestText;
+    const question = state.inputPolicy === 'explicit-page-question' && excerpt(state.requestText, state.channel);
+    if (!question) throw sourceTransferError();
+    return question;
+  }
   const accepts = (session, pack) => !pack?.childSafe && session.packId === 'personal_operator'
     && session.scopeId === 'personal' && !session.llmx;
   const policy = {
     routingSource: 'hermes/nestor',
-    confirmVoiceDelivery: require('./hermesVoiceDelivery').confirmVoiceDelivery,
+    confirmVoiceDelivery(http, state, receipt, streamed) {
+      const sent = state.inputPolicy === 'explicit-page-question' ? { ...state, requestText: submittedText(state) } : state;
+      return require('./hermesVoiceDelivery').confirmVoiceDelivery(http, sent, receipt, streamed);
+    },
     accepts,
     sessionKey: session => 'agentx:personal:' + session.sessionId,
     checkReplay(_request, state) {
       requireProtectedBackend('hermes', env);
       if (nativeInputOnly('hermes', env)) {
-        if (state.inputPolicy !== 'explicit-user-text' || typeof state.requestText !== 'string') throw sourceTransferError();
         const instructions = state.body?.instructions;
         // A page may have left the catalogue since admission. Only accept the
         // fixed voice styles and the exact original text under this key.
-        const expected = directHermesBody(state.requestText, state.channel, instructions === HERMES_PAGE_VOICE_STYLE);
+        const question = state.inputPolicy === 'explicit-page-question';
+        const expected = directHermesBody(submittedText(state), state.channel, question || instructions === HERMES_PAGE_VOICE_STYLE);
         // Match older voice admissions without rewriting the body under its original key.
-        if (state.channel === 'voice' && typeof instructions === 'string' && instructions !== expected.instructions
+        if (!question && state.channel === 'voice' && typeof instructions === 'string' && instructions !== expected.instructions
             && (instructions === '' || PREVIOUS_VOICE_STYLES.has(createHash('sha256').update(instructions).digest('hex')))) {
           expected.instructions = instructions;
         }
@@ -51,7 +67,12 @@ function createHermesTransport({ env = process.env, ...dependencies } = {}) {
       requireProtectedBackend('hermes', env);
       const explicitText = nativeInputOnly('hermes', env) ? nativeUserText(request) : null;
       if (!accepts(request.session, request.pack)) throw fault('Hermes is available only in the personal conversation.', 'HERMES_PERSONAL_ONLY', 403);
-      if (explicitText !== null) return { body: directHermesBody(explicitText, request.channel, request.pageSelected === true), inputPolicy: 'explicit-user-text' };
+      if (explicitText !== null) {
+        const page = request.pageSelected === true;
+        const suffix = page && excerpt(explicitText, request.channel);
+        return { body: directHermesBody(suffix || explicitText, request.channel, page),
+          inputPolicy: suffix ? 'explicit-page-question' : 'explicit-user-text' };
+      }
       const history = request.history || [];
       const instructions = [request.hermesInstructions, request.turnDirective,
         request.channel === 'voice' && VOICE_PLAN_INSTRUCTION].filter(Boolean).join('\n\n');

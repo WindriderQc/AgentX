@@ -6,7 +6,7 @@ const { requestsPipelineStatus } = require('./native-pipeline-policy');
 const { prepareTimerReply } = require('./personal-kitchen-timer');
 const { spokenReplyLanguage } = require('./persona-prompt');
 
-async function qualifyTurnSources(session, text, { env, inputOnly, consult, isLlmX, attachmentIds, entry, kitchenTimer, ownerPages, ownerTarget, pageOptions, choreCheckIn, familyWeather, familyVisualEvent }) {
+async function qualifyTurnSources(session, text, { env, inputOnly, consult, isLlmX, attachmentIds, entry, visuals, kitchenTimer, ownerPages, ownerTarget, pageOptions, choreCheckIn, familyWeather, familyVisualEvent }) {
   if (protectedSourcesLocalOnly(env)) {
     // A missing or rewritten selector cannot detach a native journal. Preserve
     // the original identity for reconciliation instead of replaying it locally.
@@ -27,6 +27,9 @@ async function qualifyTurnSources(session, text, { env, inputOnly, consult, isLl
     }
     const video = require('./personal-video').prepareVideoReply(text, { env, signal: entry.abort.signal });
     if (video) return video;
+    const photo = pageOptions && require('./family-picture-lookup').preparePersonalPublicPicture(text, {
+      visuals, signal: entry.abort.signal, turnId: entry.clientTurnId || entry.imageTurnId });
+    if (photo) return photo;
     entry.familyPage = require('./family-pages').kidsTasksView(text, ownerPages);
     if (!entry.familyPage && pageOptions) {
       const page = require('./direct-screen-view').directScreenView(text, ownerPages, pageOptions);

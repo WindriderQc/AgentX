@@ -15,8 +15,8 @@ const ALIASES = new Map([
   ['iss', 'iss'], ['station spatiale', 'iss'], ['station spatiale internationale', 'iss'], ['international space station', 'iss']
 ]);
 
-function directScreenView(text, catalog, { voice = false, family = false } = {}) {
-  if (!catalog?.PAGES || /[«»"“”`\n]/.test(text)) return null;
+function navigationCommand(text) {
+  if (/[«»"“”`\n]/.test(text)) return null;
   const command = fold(text).replace(/[.!?]+$/, '').trim();
   const prefix = command.match(OPEN);
   if (!prefix) return null;
@@ -25,6 +25,13 @@ function directScreenView(text, catalog, { voice = false, family = false } = {})
   const target = (split < 0 ? rest : rest.slice(0, split)).replace(OPTIONS, '');
   const explicit = PAGE.test(target);
   const name = target.replace(explicit ? PAGE : /^(?:l |la |le |the )/, '');
+  return { name, explicit, standalone: split < 0 };
+}
+
+function directScreenView(text, catalog, { voice = false, family = false } = {}) {
+  const command = catalog?.PAGES && navigationCommand(text);
+  if (!command) return null;
+  const { name, explicit, standalone } = command;
   let id = ALIASES.get(name);
   // A common voice transcription. Never rewrite the user's text or route
   // a mention of a person, a status query or a typed name through this alias.
@@ -40,8 +47,30 @@ function directScreenView(text, catalog, { voice = false, family = false } = {})
   if (!id) return null;
   const view = !(family && id === 'pipeline') && !catalog.PAGES[id]?.conversation
     && resolveView(catalog, id, { frameOnly: true });
-  if (!view) return split < 0 ? { id, target: null, standalone: true, unavailable: true } : null;
-  return { ...view, standalone: split < 0 };
+  if (!view) return standalone ? { id, target: null, standalone: true, unavailable: true } : null;
+  return { ...view, standalone };
 }
 
-module.exports = { directScreenView };
+// After Core has selected a view, isolate only an explanation that names
+// its own subject. A reference to "the next pass" or "blocked tasks" would
+// lose context. Keep the grammar independent of the live catalogue so a
+// dispatched request can still be verified after a restart.
+const SUBJECT = {
+  iss: /\b(?:astronautes?|astronauts?|cosmonautes?|iss|station spatiale|international space station)\b/,
+  pipeline: /\bpipeline\b/,
+  ecosystem: /\becosysteme?\b/
+};
+function pageExplanation(text) {
+  const command = navigationCommand(text);
+  if (!command || command.standalone) return null;
+  const subject = SUBJECT[ALIASES.get(command.name)];
+  if (!subject) return null;
+  const parts = /^(.*?)\s+(?:et|puis|and|then)\s+((?:explique(?:-moi)?|explain)\s+[^.!?;\n]+[.!?]?)$/iu.exec(text);
+  if (!parts || navigationCommand(parts[1])?.name !== command.name) return null;
+  const question = fold(parts[2]);
+  if (!subject.test(question)) return null;
+  if (/\b(?:il|ils|elle|elles|cette|ceci|cela|ca|sa|ses|son|leur|leurs|y|page|ecran|vue|it|its|this|that|there|they|their|then|puis|ensuite|et|and|ouvre|affiche|montre|open|show)\b/.test(question)) return null;
+  return parts[2];
+}
+
+module.exports = { directScreenView, pageExplanation };

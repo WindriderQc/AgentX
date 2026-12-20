@@ -77,6 +77,7 @@ function createConversationExecutor({ agentClient, inference, routing, consumerC
   } : undefined;
   const familyHermes = createFamilyHermes({ env, persist, conversations, routing });
   const hermes = hermesClient || createHermesTransport({ env,
+    pageExplanation: require('./direct-screen-view').pageExplanation,
     recordUsage: recordRuntimeUsage || (receipt => require('../../src/services/runtimeUsageService').ingestRuntimeUsage(receipt)),
     archive: conversations ? async (session, state) => {
     const unsuccessful = ['failed', 'cancelled', 'interrupted'].includes(state.receipt?.status);
