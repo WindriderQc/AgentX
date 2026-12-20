@@ -127,6 +127,20 @@ test('Hermes refuses budget and identity drift, including a denial while refresh
   }
 });
 
+test('generic HTTP metadata requires explicit SSE events for the same response', async () => {
+  const start = { type: 'response.created', response: { id: 'one' } };
+  const end = terminal({ ...completed, id: 'one' });
+  const frame = event => 'event: ' + event.type + '\ndata: ' + JSON.stringify(event) + '\n\n';
+  const call = body => execute(request(target), profile, credentials,
+    async url => url instanceof URL ? gate(true) : new Response(body));
+  assert.equal((await call(frame(start) + frame(end))).output, 'réponse');
+  for (const body of [frame(end), frame(start) + frame(terminal({ ...completed, id: 'two' })),
+    frame(start) + frame(start) + frame(end), frame(start) + frame(end).replace('event: response.completed', 'event: wrong'),
+    'data: ' + JSON.stringify(end) + '\n\n', '<html>error</html>\n\n' + frame(start) + frame(end)]) {
+    await assert.rejects(call(body), /HERMES_SUBSCRIPTION/);
+  }
+});
+
 test('the native stream must prove one final answer, model, and bounded usage without retries', async () => {
   for (const reply of [
     new Response('', { status: 429 }), new Response('', { status: 503 }), stream(),

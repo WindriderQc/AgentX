@@ -53,7 +53,7 @@ function admit({ target, envelope, parameters, input }, profile) {
       fingerprint({ schema: 'agentx.benchmark-harness-invocation/v1', parameters })), 'PARAMETERS_INVALID');
 }
 
-async function* events(body) {
+async function* events(body, requireNames) {
   const decoder = new TextDecoder('utf-8', { fatal: true });
   let bytes = 0, pending = '';
   for await (const chunk of body) {
@@ -63,20 +63,38 @@ async function* events(body) {
     const records = pending.split(/\r?\n\r?\n/);
     pending = records.pop();
     for (const record of records) {
-      const data = record.split(/\r?\n/).filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n');
-      if (data) yield data === '[DONE]' ? null : JSON.parse(data);
+      const lines = record.split(/\r?\n/).filter(line => line && !line.startsWith(':'));
+      if (!lines.length) continue;
+      const names = lines.filter(line => line.startsWith('event:')).map(line => line.slice(6).trim());
+      const values = lines.filter(line => line.startsWith('data:'));
+      if (requireNames) check(names.length === 1 && values.length && lines.length === values.length + 1, 'STREAM_FRAMING');
+      const data = values.map(line => line.slice(5).trimStart()).join('\n');
+      if (!data) continue;
+      const event = data === '[DONE]' ? null : JSON.parse(data);
+      if (names.length) check(names.length === 1 && names[0] === event?.type, 'STREAM_EVENT');
+      yield event;
     }
   }
   check(!(pending + decoder.decode()).trim(), 'STREAM_TRUNCATED');
 }
 
 async function readResponse(response, model) {
-  check(response.status === 200 && /^text\/event-stream\b/i.test(response.headers.get('content-type')), 'REQUEST_FAILED');
-  let completed, ended = false;
+  check(response.status === 200 && response.body, 'REQUEST_FAILED');
+  // Some subscription responses arrive with generic HTTP metadata. In
+  // that case require named SSE frames and a single matching run end to end.
+  const requireNames = !/^text\/event-stream\b/i.test(response.headers.get('content-type'));
+  let completed, ended = false, runId;
   const items = new Map();
-  for await (const event of events(response.body)) {
+  for await (const event of events(response.body, requireNames)) {
     check(!ended, 'STREAM_DUPLICATE');
     if (event === null) { ended = true; continue; }
+    if (requireNames) {
+      if (!runId) {
+        runId = event.response?.id;
+        check(event.type === 'response.created' && typeof runId === 'string' && runId, 'STREAM_START');
+      } else check(event.type !== 'response.created', 'STREAM_DUPLICATE');
+      if (event.response || event.type === 'response.completed') check(event.response?.id === runId, 'STREAM_ID');
+    }
     check(!completed && !['error', 'response.failed', 'response.incomplete'].includes(event.type)
       && !event.error && !/call|refusal/.test(event.type), 'STREAM_FAILED');
     if (event.type === 'response.output_item.added' || event.type === 'response.output_item.done') {
