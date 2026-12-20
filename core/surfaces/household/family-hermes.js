@@ -107,18 +107,25 @@ function createFamilyHermes({ env, persist, conversations, fetchImpl, routing })
   async function execute(request, local) {
     if (!config || !accepts(request.session, request.pack) || !request.turnId || request.openTarget || request.attachments?.length) throw unavailable();
     const text = request[householdUserText];
+    // The local provider can generate text before Hermes forwards it. Both
+    // observations use Core's clock, and neither advances the public stream.
+    const providerTiming = {};
     const slot = provider.bind(text, (role, onDelta, stop) => local({
       ...request, backend: 'agentx', bindFamilyTask: (body, options) => pinTask(routing, body, options), spoken: null,
       signal: request.signal ? AbortSignal.any([request.signal, stop]) : stop,
       agentxInstructions: [request.agentxInstructions, role].filter(Boolean).join('\n\n'),
-      onDelta, onExecution: info => request.onExecution?.({ ...info, backend: 'hermes' })
+      onDelta(delta) {
+        if (providerTiming.firstOutputAt == null && typeof delta === 'string' && delta.trim()) providerTiming.firstOutputAt = Date.now();
+        onDelta(delta);
+      },
+      onExecution: info => request.onExecution?.({ ...info, backend: 'hermes' })
     }));
     try {
-      const native = await transport({ ...request, text, binding: slot.instructions });
+      const native = await transport({ ...request, text, binding: slot.instructions, providerTiming });
       if (slot.failure) throw slot.failure;
       const result = slot.result;
       if (!result || native.text.trim() !== result.text.trim()) throw fault('Family delivery could not be verified.', 'FAMILY_HERMES_MISMATCH');
-      return { ...native, metadata: { ...result.metadata, runId: native.metadata.runId,
+      return { ...native, metadata: { ...result.metadata, runId: native.metadata.runId, phases: native.metadata.phases,
         routingSource: result.metadata.conversationContinuity?.state && result.metadata.conversationContinuity.state !== 'primary'
           ? result.metadata.routingSource : 'hermes/family' },
         continuity: result.metadata.conversationContinuity?.state && result.metadata.conversationContinuity.state !== 'primary'

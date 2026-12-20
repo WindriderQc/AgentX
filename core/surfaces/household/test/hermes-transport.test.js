@@ -532,3 +532,40 @@ test('native voice checks are bounded, optional and never run for a typed mismat
     assert.equal(f.calls.filter(c => c.method === 'POST').length, 1);
   }
 });
+
+test('native timing excludes blank deltas, interim commentary, receipt completion and replay', async t => {
+  let now = Date.now();
+  t.mock.method(Date, 'now', () => now);
+  for (const answer of [true, false]) {
+    const run_id = 'run_synthetic';
+    const f = fixture({ fetch: async path => {
+      if (path === '/v1/runs') { now += 12; return reply({ run_id }); }
+      if (path.endsWith('/events')) return { ok: true, body: (async function* () {
+        for (const event of [
+          { event: 'message.interim', text: 'Un instant.', already_streamed: false },
+          { event: 'message.delta', delta: 'Je vérifie.' },
+          { event: 'message.interim', text: 'Je vérifie.', already_streamed: true },
+          { event: 'message.delta', delta: ' ' },
+          { event: 'reasoning.available', text: 'Private thought' },
+          ...(answer ? [{ event: 'message.delta', delta: 'Bon' }, { event: 'message.delta', delta: 'jour' }] : []),
+          { event: 'run.completed' }
+        ]) {
+          now += 10;
+          yield Buffer.from('data: ' + JSON.stringify({ run_id, ...event }) + '\n\n');
+        }
+      })() };
+      return reply(completed());
+    } });
+    f.request.channel = 'voice';
+    const result = await f.run(f.request);
+    assert.deepEqual(result.metadata.phases, { accepted: 12, ...(answer && { firstDelta: 72 }) });
+    assert.equal(f.deltas.join('').trim().endsWith('Bonjour!'), true);
+    assert.equal((await f.run(f.request)).metadata.phases, undefined);
+  }
+});
+
+test('a stream without a text consumer has no forwarded first delta', async () => {
+  const f = fixture();
+  delete f.request.onDelta;
+  assert.equal((await f.run(f.request)).metadata.phases.firstDelta, undefined);
+});
