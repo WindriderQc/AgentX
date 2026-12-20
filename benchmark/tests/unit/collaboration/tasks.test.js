@@ -99,6 +99,15 @@ test('pre-selection feedback is advisory and private to the reviewer until the c
   };
   const { rows, report } = await runEvaluation({ ...opts, callModel });
   expect(inputs).toHaveLength(12);
+  for (const n of [1, 2]) {
+    expect(inputs[n]).toContain('CHECK:');
+    expect(inputs[n]).not.toContain('Return only REPLACE blocks');
+    expect(inputs[n]).toBe(inputs[1]);
+  }
+  for (const n of [0, 3, 4, 5, 6, 7, 8, 9, 10, 11]) {
+    expect(inputs[n]).toContain('Return only REPLACE blocks');
+    expect(inputs[n]).not.toContain('CHECK: double(4)');
+  }
   for (const n of [0, 1, 2]) expect(inputs[n]).not.toContain('Git applicability');
   for (const n of [3, 6, 9]) expect(inputs[n]).toContain('Use valid inclusive line numbers');
   for (const n of [4, 7, 10]) {
@@ -111,6 +120,7 @@ test('pre-selection feedback is advisory and private to the reviewer until the c
   }
   expect(inputs[4]).not.toContain('check sign');
   expect(inputs[10]).toContain('check sign');
+  expect(report.strategies.board.team).toMatchObject({ notesWritten: 2, notesWithApplicablePatch: 1 });
   expect(inputs.join('')).not.toMatch(/test\/hidden|hidden_failed|patch_rejected|corrupt patch|grader_error/);
   expect(rows[0].verdict).toEqual({ pass: false, outcome: 'patch_rejected' });
   expect(report.strategies.independent.patches).toEqual({
@@ -129,6 +139,13 @@ test('pre-selection feedback is advisory and private to the reviewer until the c
   expect(report.strategies.council.team.missedBySynthesis).toBe(1);
   // The selected revision is graded once, never resampled.
   expect(sandboxVerify).toHaveBeenCalledTimes(14);
+  const { draftFormat, ...v3 } = opts.plan;
+  expect(() => summarize(v3, rows, false)).toThrow(/protocol/);
+  v3.protocol = 'agentx.collaboration/v3';
+  const historical = summarize(v3, rows, false);
+  expect(historical.strategies.board.team).not.toHaveProperty('notesWithApplicablePatch');
+  expect(historical.strategies.council.selection).toEqual(report.strategies.council.selection);
+  expect(() => summarize({ ...v3, draftFormat }, rows, false)).toThrow(/protocol/);
   rows[0].calls[0].patch = '__proto__';
   expect(() => summarize(opts.plan, rows, false)).toThrow(/protocol/);
 });

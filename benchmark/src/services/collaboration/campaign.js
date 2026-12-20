@@ -6,7 +6,7 @@ const snapshots = require('../benchmark/inferenceContractSnapshot');
 const { getModelDigest } = require('../benchmark/modelDigestService');
 const Run = require('../../../models/CollaborationRun');
 const { verifyReferences, GRADE_TIMEOUT_MS } = require('./tasks');
-const { prepareEvaluation, LEGACY } = require('./plan');
+const { prepareEvaluation, V3, LEGACY } = require('./plan');
 const { runEvaluation } = require('./evaluation');
 
 const MODEL_TIMEOUT_MS = 600_000;
@@ -80,10 +80,12 @@ async function runCampaign(input, deps = {}) {
     // A retry of an old command must still read its original receipt. Never
     // interpret it as permission to run a new protocol under an existing ID.
     const old = existing.plan;
-    const legacyMatch = LEGACY.includes(old?.protocol)
+    const v3Repair = old?.protocol === V3 && plan.suite === 'repo';
+    const legacyMatch = (v3Repair || LEGACY.includes(old?.protocol))
       && ['suite', 'tokens', 'seats', 'repeats', 'seed'].every(key => old[key] === plan[key])
-      && fingerprint(old.tasks) === fingerprint(tasks.map(task =>
-        ({ id: task.id, fingerprint: task.legacyFingerprint ?? task.fingerprint })))
+      && fingerprint(old.tasks) === fingerprint(tasks.map(task => ({
+        id: task.id, fingerprint: v3Repair ? task.v3Fingerprint : task.legacyFingerprint ?? task.fingerprint
+      })))
       && existing.requestFingerprint === fingerprint({ plan: old, model, host, core });
     if (!legacyMatch && existing.requestFingerprint !== requestFingerprint) throw new Error('Request ID belongs to a different plan');
     return { id: requestId, status: existing.status, replayed: true, protocol: old.protocol,

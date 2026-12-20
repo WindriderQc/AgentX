@@ -3,18 +3,6 @@
 // A proposal describes replacements in ORIGINAL coordinates. Only the fixture
 // supplies file names, old lines, hunk ranges and line terminators to Git.
 const EDIT_FORMAT = 'line-replacements/v1';
-const responseFormat = [
-  '## Response format',
-  'Return only REPLACE blocks. Each header gives the editable path, first line and last line (inclusive, original line numbers).',
-  'Example for replacing lines 2 through 3 of an example file with one line:',
-  'REPLACE src/example.js 2 3',
-  '  return value;',
-  'END',
-  'Write the complete new lines as plain JavaScript between the header and END. Omit the number and | prefix.',
-  'A single line uses the same number twice. To insert, replace a neighboring line and include it. To remove lines, put END immediately after the header.',
-  'Use one or more non-overlapping blocks, including a separate block for each changed file. Preserve unaffected code and exports.',
-  'Use only the listed editable files. No diff, Markdown fences or explanation.'
-].join('\n');
 
 function sourceLines(content) {
   const lf = content.replaceAll('\r\n', '\n');
@@ -119,4 +107,4 @@ function makeCompiler(editable) {
   };
 }
 
-module.exports = { EDIT_FORMAT, responseFormat, numberedContext, makeCompiler, sourceLines };
+module.exports = { EDIT_FORMAT, numberedContext, makeCompiler, sourceLines };

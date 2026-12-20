@@ -63,7 +63,8 @@ test('read-only planning validates options and lists no invented measurements', 
   const result = await request(app).get(base + '/plan?suite=repo&tasks=sum-sign&seats=3&tokens=512').expect(200);
   expect(result.headers['cache-control']).toBe('no-store');
   expect(result.body.data).toMatchObject({ calls: 16, armBudget: 3584, maxGeneratedTokens: 11072,
-    protocol: 'agentx.collaboration/v3', editFormat: 'line-replacements/v1', fallback: 'first-applicable-revision' });
+    protocol: 'agentx.collaboration/v4', editFormat: 'line-replacements/v1', draftFormat: 'check-then-replace/v1',
+    fallback: 'first-applicable-revision' });
   expect(JSON.stringify(result.body)).not.toMatch(/solutionDiff|hiddenTest|unified diff/);
   for (const q of ['seats=1', 'tokens=-1', 'tasks=bad', 'host=example', 'tasks=a&tasks=b']) {
     await request(app).get(base + '/plan?' + q).expect(400);
@@ -241,17 +242,24 @@ test('retrying the same v1 request reads the original result without admitting a
   expect(deps.generate).not.toHaveBeenCalled();
 });
 
-test.each(['agentx.collaboration/v1', 'agentx.collaboration/v2'])(
+test.each(['agentx.collaboration/v1', 'agentx.collaboration/v2', 'agentx.collaboration/v3'])(
   'a %s repair request still replays its original diff protocol and rejects changed inputs', async protocol => {
     const deps = setup();
     const { fingerprint } = require('../../../shared/workerContract');
     const trial = { ...input, suite: 'repo', tasks: ['sum-sign'] };
     const { plan, tasks } = require('../../src/services/collaboration/plan').prepareEvaluation(trial);
     const { requestId, model, host, core } = trial;
-    expect(plan.tasks[0].fingerprint).not.toEqual(tasks[0].legacyFingerprint);
+    const previous = protocol.endsWith('/v3') ? tasks[0].v3Fingerprint : tasks[0].legacyFingerprint;
+    expect(previous).toMatch(/^[a-f0-9]{64}$/);
+    expect(plan.tasks[0].fingerprint).not.toEqual(previous);
     plan.protocol = protocol;
-    plan.tasks[0].fingerprint = tasks[0].legacyFingerprint;
-    for (const key of ['fingerprint', 'fallback', 'editFormat']) delete plan[key];
+    plan.tasks[0].fingerprint = previous;
+    delete plan.fingerprint;
+    delete plan.draftFormat;
+    if (!protocol.endsWith('/v3')) {
+      delete plan.fallback;
+      delete plan.editFormat;
+    }
     if (protocol.endsWith('/v1')) {
       for (const key of ['seeds', 'caps', 'patchValidation', 'sharedDrafts']) delete plan[key];
       plan.calls = 16;

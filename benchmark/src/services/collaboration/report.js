@@ -2,7 +2,8 @@
 
 const { mean, summarizePairedDeltas } = require('../benchmark/pairedStatistics');
 const { isDeepStrictEqual } = require('node:util');
-const { matrix, STRATEGIES, PROTOCOL, LEGACY, FALLBACK } = require('./plan');
+const { matrix, STRATEGIES, PROTOCOL, V3, LEGACY, FALLBACK } = require('./plan');
+const { DRAFT_FORMAT } = require('./formats');
 const { EDIT_FORMAT } = require('./edits');
 const { originalVerdict, validateSelection } = require('./selection');
 const { isPatchStatus } = require('./patchValidation');
@@ -69,6 +70,8 @@ function armSummary(plan, rows) {
       solvedBySynthesis: count(rows, row => !row.members.some(after) && originalVerdict(row).pass),
       corrected: count(seats, corrected), regressed: count(seats, regressed),
       changed: count(seats, seat => seat.changed), notesWritten: count(seats, seat => seat.posted),
+      ...(plan.draftFormat && { notesWithApplicablePatch: rows.reduce((n, row) =>
+        n + row.members.filter((member, i) => member.posted && row.calls[i].patch === 'applies').length, 0) }),
       sawPeer: count(seats, seat => seat.peersSeen > 0),
       correctedMatchingPeer: count(seats, seat => seat.peersSeen && seat.matchedPeer && corrected(seat)),
       regressedMatchingPeer: count(seats, seat => seat.peersSeen && seat.matchedPeer && regressed(seat))
@@ -123,8 +126,10 @@ function validateArm(plan, row, pair) {
 }
 
 function summarize(plan, rows, dryRun) {
-  const edits = plan.protocol === PROTOCOL && plan.suite === 'repo';
-  if ((!LEGACY.includes(plan.protocol) && plan.protocol !== PROTOCOL)
+  const v4 = plan.protocol === PROTOCOL;
+  const edits = (v4 || plan.protocol === V3) && plan.suite === 'repo';
+  if ((!v4 && plan.protocol !== V3 && !LEGACY.includes(plan.protocol))
+    || (v4 ? !edits || plan.draftFormat !== DRAFT_FORMAT : plan.draftFormat !== undefined)
     || (plan.protocol !== 'agentx.collaboration/v1' && (!plan.sharedDrafts || !plan.caps))
     || (edits ? !plan.patchValidation || plan.editFormat !== EDIT_FORMAT || plan.fallback !== FALLBACK
       : plan.editFormat !== undefined || plan.fallback !== undefined)) {
