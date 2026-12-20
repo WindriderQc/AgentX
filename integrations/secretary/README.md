@@ -155,9 +155,12 @@ next try. See [personal dossier review](../../docs/SECRETARY_DOSSIER_REVIEW.md).
 Dad's desk shows the job's progress from `secretary_mail_desk.py
 catchup` (counts only). `--instructions-file` adds private
 owner instructions kept outside Git (for example which correspondence matters).
-While `catchup.lock` is fresh, `native_next` only collects new mail and returns
-`empty`, and the watchdog no longer holds triage at catch-up cadence for deep
-review. `--status` prints `catchup-status.json`: phase, per-lane counts,
+While `catchup.lock` is fresh, `native_next` leaves review to the catch-up job.
+During its single verified live dispatch, the cursor returns `empty` with
+`catchup: true` and pending counts without collecting or issuing another page.
+The original request stays fenced. An unconfirmed response, stale owner or
+mismatched dispatch still blocks review. The watchdog no longer holds triage
+at catch-up cadence for deep review. `--status` prints `catchup-status.json`: phase, per-lane counts,
 proposals, pages per hour, ETA, pause reason and last error, never content.
 
 ```bash
