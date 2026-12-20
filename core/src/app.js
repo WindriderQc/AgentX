@@ -334,8 +334,8 @@ const modelRegistryRoutes = require('../routes/model-registry');
 app.use('/api/models/registry', modelRegistryRoutes);
 
 // Nerve Center (intelligence summary, routing, failover, host preferences, health feed)
-const nerveCenterRoutes = require('../routes/nerve-center');
-app.use('/api/nerve-center', nerveCenterRoutes);
+app.use('/api/nerve-center', require('../routes/nerve-center'));
+app.use('/api/station', require('../routes/station-clouds')());
 
 // Minimal machine-scoped coordination membrane for separately deployed
 // runtime sidecars. It exposes no inference, host, workload, maintenance, or
