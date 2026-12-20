@@ -27,6 +27,8 @@ jest.mock('../../src/extensions/trustedRuntimeServices', () => {
     const last = body.messages.at(-1);
     let result;
     if (body.model === 'synthetic-guardian') result = { response: 'Qui a des aiguilles et ne pique pas ?' };
+    else if (last.content.endsWith('Et le lendemain ?')) result = { response: 'Samedi.' };
+    else if (last.content.endsWith('Quel jour avant samedi ?')) result = { response: 'Vendredi.' };
     else if (last.content.endsWith('Combien de temps reste-t-il sur la minuterie de cuisine ?')) result = { response: 'Incorrect guess: no timer.' };
     else if (last.role === 'tool') result = { response: JSON.parse(last.content).text || 'Voici la vue demandée.' };
     else if (last.content.endsWith('Propose une devinette.')) throw Object.assign(new Error('busy'), {
@@ -88,6 +90,9 @@ global.fetch = async (url, options = {}) => {
 };
 afterAll(() => { global.fetch = originalFetch; });
 
+const recallModule = require('../../surfaces/household/turn-recall');
+const originalRecall = recallModule.readTurnRecall;
+const recall = jest.spyOn(recallModule, 'readTurnRecall');
 const { app } = require('../../src/app');
 const { executeForTest } = require('../../src/extensions/trustedRuntimeServices');
 beforeEach(() => { runs.clear(); executeForTest.mockClear(); });
@@ -190,4 +195,36 @@ test('an explicit Family text drawing through Hermes queues one image without of
     status.mockRestore();
     accept.mockRestore();
   }
+});
+
+test('a streamed Family follow-up sees both sources and its history before local generation', async () => {
+  const { session } = (await request(app).post(base + '/sessions')
+    .send({ packId: 'kidx_nestor', modeId: 'family', scopeId: 'family' }).expect(201)).body.data;
+  const path = base + '/sessions/' + session.sessionId;
+  async function turn(text) {
+    const reply = await request(app).post(path + '/turns/text')
+      .send({ text, turnId: randomUUID(), channel: 'voice', language: 'fr', stream: true }).expect(200);
+    const events = reply.text.trim().split('\n').map(JSON.parse);
+    return events.find(e => e.type === 'done')?.data;
+  }
+  expect((await turn('Quel jour avant samedi ?')).reply.text).toBe('Vendredi.');
+  expect(recall.mock.calls.at(-1)[0].parallel).toBe(false);
+  const text = 'Et le lendemain ?';
+  recall.mockImplementationOnce(options => originalRecall({ ...options,
+    notes: { search: async () => ({ notes: [{ text: 'Synthetic family note.' }] }) },
+    readKnowledge: async () => ({ context: 'Synthetic approved document.', enabled: true, used: true, sourceCount: 1, status: 'ready' })
+  }));
+  const result = await turn(text);
+  expect(recall.mock.calls.at(-1)[0].parallel).toBe(true);
+  expect(result).toMatchObject({ reply: { text: 'Samedi.' }, routing: { source: 'hermes/family' },
+    serverTimings: { agent: { accepted: expect.any(Number), firstDelta: expect.any(Number) } } });
+  expect(runs.size).toBe(2);
+  expect([...runs.values()].at(-1).payload.messages.at(-1)).toEqual({ role: 'user', content: text });
+  const [{ messages }] = executeForTest.mock.calls.at(-1);
+  expect(messages.at(-2)).toMatchObject({ role: 'assistant', content: 'Vendredi.' });
+  expect(messages.at(-1).content).toMatch(/Synthetic family note[\s\S]*Synthetic approved document[\s\S]*Et le lendemain/);
+  const history = (await request(app).get(path + '/history').expect(200)).body.data;
+  const saved = history.turns.find(t => t.traceId === result.traceId);
+  expect(saved.inputText).toBe(text);
+  expect(saved.serverTimings.agent).toEqual(result.serverTimings.agent);
 });
