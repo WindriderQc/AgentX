@@ -137,6 +137,8 @@ function directive(intent,text='',{defaultInPolicy=false}={}){
  return intent.target?'The requested family destination is '+JSON.stringify(intent.target)+'. Its catalogue label is '+JSON.stringify(intent.title)+'. Present that destination only. Do not substitute an ecosystem tour, ask for another confirmation or describe a physical action. Answer any additional requested question normally. A page proposal is not proof of loading.':'No configured family destination matches this request. Say it is unavailable and open no other page. Never substitute the ecosystem tour.';
 }
 function openingText(intent,language='fr'){
+ if(intent.target&&intent.id==='ecosystem')return language==='en'?'I’ll open the ecosystem page.':'J’ouvre la page de l’écosystème.';
+ if(intent.target&&intent.id==='pipeline')return language==='en'?'I’ll open the Pipeline page.':'J’ouvre la page du Pipeline.';
  if(intent.id==='kids-tasks'&&intent.target)return language==='en'?'I’ll open the children’s tasks page.':'J’ouvre la page des tâches des enfants.';
  return intent.target?(language==='en'?'Opening ':'J’ouvre ')+intent.title+'.':language==='en'?'That page is not available in this space.':'Cette page n’est pas disponible dans cet espace.';
 }

@@ -487,7 +487,7 @@ function createPersonaTurnHandler({
         const spoken = require('./spoken-consultation').forTurn({ entry, session, backend, channel: req.body?.channel, env: conversationEnv, event,
           blocked: (familyToolTurn && localTimer) || familyTools?.names.includes('family_tidy_session') || picture || consult || member || entry.familyPage?.target || target || safety.flagIds?.length || savedNow || family.captured || sound || workshop,
           identity: pack.childSafe ? familyIdentity(session.persona) : session.persona?.name, context: [preparedRelayContext, repairContext, memberWork?.contextFor(session.sessionId), require('./spoken-consultation').screenReference(entry.presentationContext)].filter(Boolean).join('\n'), personalTasks: runtimeServices?.tasks?.personal });
-        const run = executeConversation({ backend, spoken, localTimer, navigation: offeredView, session: turnSession, ...((inputOnly || familyHermes) && { [householdUserText]: userText }), ...(guardianSession ? { canonicalSession: session,
+        const run = executeConversation({ backend, spoken, pageSelected: Boolean(entry.familyPage?.target), localTimer, navigation: offeredView, session: turnSession, ...((inputOnly || familyHermes) && { [householdUserText]: userText }), ...(guardianSession ? { canonicalSession: session,
           ...(entry.performance?.guardian?.model && { model: entry.performance.guardian.model }),
           guardianStreaming: true, maxOutputTokens: 1024 } : {}), pack: isOpening ? { ...pack, maxTokens: 180 }
           : sceneEnabled ? { ...pack, maxTokens: 4096 } : pack, text: picture && entry.logoDrawing ? entry.logoDrawing.sceneText : userText,

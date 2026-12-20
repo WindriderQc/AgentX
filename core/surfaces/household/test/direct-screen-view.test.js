@@ -28,6 +28,8 @@ test('explicit page selections are local even with a retained personal Hermes se
     const result = await run.turn(text, 'voice');
     assert.deepEqual(result.display?.map(b => [b.kind, b.body]), [['page', id]], text);
     assert.equal(result.routing.tier, 'deterministic');
+    if (id === 'ecosystem') assert.equal(result.reply.text, 'J’ouvre la page de l’écosystème.');
+    if (id === 'pipeline') assert.equal(result.reply.text, 'J’ouvre la page du Pipeline.');
     assert.equal(run.turns[0].inputText, text);
     assert.equal(run.turns[0].display[0].body, id);
     assert.doesNotMatch(result.reply.text, /https|observer|<show/);
@@ -81,4 +83,60 @@ test('only positive direct navigation is handled and the STT alias is restricted
   assert.equal(directScreenView('Ouvre la page Finance', pages.family, { family: true }), null);
   const duplicates = createCatalog(['one', 'two'].map(id => ({ id, href: '/' + id, label: 'Match', mode: 'frame' })));
   assert.equal(directScreenView('Open the page Match', duplicates), null);
+});
+
+test('spoken page explanations use a fixed voice style without losing the subject or sharing the catalogue', async () => {
+  const { createHermesTransport } = require('../../../src/services/conversations/hermesTransport');
+  const { HERMES_VOICE_STYLE, HERMES_PAGE_VOICE_STYLE } = require('../../../src/services/conversations/protectedSources');
+  for (const [id, text] of [
+    ['iss', 'Ouvre la page de la Station Spatiale Internationale et explique en une phrase ce que font les astronautes.'],
+    ['iss', 'Ouvre la page ISS puis explique le prochain passage.'],
+    ['pipeline', 'Ouvre la page Pipeline et explique les tâches bloquées.']
+  ]) {
+    const calls = [], journal = [];
+    const client = createHermesTransport({ env,
+      persist: async (_, data) => journal.push(data), pollMs: 1, stopMs: 100, fetchImpl: async (url, init) => {
+        if (url.endsWith('/v1/runs')) {
+          calls.push(JSON.parse(init.body));
+          return Response.json({ run_id: 'run_explanation' });
+        }
+        if (url.endsWith('/events')) return new Response('data: {"event":"run.completed"}\n\n');
+        return Response.json({ run_id: 'run_explanation', status: 'completed', output: 'Une explication.', completed: true });
+      } });
+    const run = personal(client);
+    const answer = await run.turn(text, 'voice');
+    assert.deepEqual(answer.display.map(b => b.body), [id]);
+    assert.deepEqual(calls.map(post => post.input), [[{ role: 'user', content: text }]]);
+    assert.equal(calls[0].instructions, HERMES_PAGE_VOICE_STYLE);
+    assert.notEqual(calls[0].instructions, HERMES_VOICE_STYLE);
+    assert.doesNotMatch(calls[0].instructions, /https|observer|pipeline/i);
+    assert.equal(run.turns[0].inputText, text);
+    assert.equal(journal[0].requestText, text);
+    assert.equal(journal[0].inputPolicy, 'explicit-user-text');
+  }
+});
+
+test('recovery of a page explanation verifies the original request and exact voice payload', async () => {
+  const { createHermesTransport } = require('../../../src/services/conversations/hermesTransport');
+  const { directHermesBody, householdUserText } = require('../../../src/services/conversations/protectedSources');
+  const text = 'Ouvre la page ISS puis explique le rôle des astronautes.';
+  const body = directHermesBody(text, 'voice', true);
+  for (const altered of [false, 'input', 'instructions']) {
+    const posts = [];
+    const client = createHermesTransport({ env, persist: async () => {},
+      fetchImpl: async (url, init) => {
+        if (url.endsWith('/v1/runs')) posts.push(JSON.parse(init.body));
+        return Response.json({ run_id: 'run_recovery', status: 'completed', completed: true, output: 'Réponse.' });
+      } });
+    const key = require('node:crypto').createHash('sha256').update('fixture:lost').digest('hex');
+    const session = { sessionId: 'fixture', packId: 'personal_operator', scopeId: 'personal', hermesRuntime: {
+      state: 'dispatching', key, startedAt: new Date().toISOString(), channel: 'voice', inputPolicy: 'explicit-user-text',
+      requestText: text, body: structuredClone(body), sessionKey: 'agentx:personal:fixture' } };
+    if (altered === 'instructions') session.hermesRuntime.body.instructions += ' Extra.';
+    if (altered === 'input') session.hermesRuntime.body.input[0].content = 'Autre demande';
+    const turn = client({ session, turnId: 'lost', channel: 'voice', text, [householdUserText]: text });
+    if (altered) await assert.rejects(turn, { code: 'HOUSEHOLD_NATIVE_SOURCE_TRANSFER_BLOCKED' });
+    else await turn;
+    assert.deepEqual(posts, altered ? [] : [body]);
+  }
 });

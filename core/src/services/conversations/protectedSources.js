@@ -1,6 +1,6 @@
 'use strict';
 
-const { VOICE_PLAN_INSTRUCTION, FIXED_VOICE_PRESENTATION } = require('../voice/presentation');
+const { VOICE_PLAN_INSTRUCTION, VOICE_PRESENTATION_INSTRUCTION, FIXED_VOICE_PRESENTATION } = require('../voice/presentation');
 
 // A configured native agent may choose a cloud provider after accepting the
 // request. Protect the whole household turn, including its unclassified text,
@@ -41,8 +41,17 @@ function nativeUserText(request) {
 // Fixed style only. Never interpolate a persona, request field or private source.
 const HERMES_VOICE_STYLE = VOICE_PLAN_INSTRUCTION + ' ' + FIXED_VOICE_PRESENTATION;
 
-function directHermesBody(text, channel) {
-  return { input: [{ role: 'user', content: text }], instructions: channel === 'voice' ? HERMES_VOICE_STYLE : '' };
+// Core owns the view. Keep the complete utterance so references to the
+// requested page still make sense. Do not transmit any catalogue or URL.
+const HERMES_PAGE_VOICE_STYLE = [
+  VOICE_PRESENTATION_INSTRUCTION,
+  'Core handles the page separately. Your only task is to answer the accompanying question. Do not announce navigation, open anything, describe unseen contents or emit page tags.',
+  'For a general explanation, answer directly from your knowledge without any tool calls or extra facts. Use tools only for data actually requested. Respect the exact sentence count, including any introduction.'
+].join(' ');
+
+function directHermesBody(text, channel, pageSelected = false) {
+  const style = pageSelected ? HERMES_PAGE_VOICE_STYLE : HERMES_VOICE_STYLE;
+  return { input: [{ role: 'user', content: text }], instructions: channel === 'voice' ? style : '' };
 }
 
-module.exports = { protectedSourcesLocalOnly, requireProtectedBackend, nativeInputOnly, sourceTransferError, householdUserText, nativeUserText, directHermesBody, HERMES_VOICE_STYLE };
+module.exports = { protectedSourcesLocalOnly, requireProtectedBackend, nativeInputOnly, sourceTransferError, householdUserText, nativeUserText, directHermesBody, HERMES_VOICE_STYLE, HERMES_PAGE_VOICE_STYLE };
