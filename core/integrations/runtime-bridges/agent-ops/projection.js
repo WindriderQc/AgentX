@@ -268,12 +268,25 @@ function productAlertEvidence(result, ecosystemSnapshot) {
   };
 }
 
+function belongsTo(agent, value) {
+  const key = agentKey(value);
+  return key === agent.id || key === agent.registryId;
+}
+
 function mergeAgents(registryAgents, manifestAgents, runtimeAgents, sessions, automations, tasks, lead, retired) {
   const declared = new Map();
+  const listeners = new Set(retired ? runtimeAgents.filter(agent => agent.runtime === 'hermes').map(agent => agentKey(agent.id)) : []);
   const add = (agent, source) => {
-    const id = agentKey(agent.id);
+    const registryId = agentKey(agent.id);
+    let id = registryId;
+    // Only a matching HTTP listener can resolve a registry alias. Telegram
+    // gateways and CLI profiles have independent identities and evidence.
+    if (source === 'agent-registry' && agent.runtime === 'hermes_gateway_api' && !listeners.has(id)) {
+      const key = agent.type === 'personal_conversation_runtime' ? 'personal' : id.replace(/^hermes-/, '');
+      if (listeners.has(key)) id = key;
+    }
     if (!id) return;
-    const existing = declared.get(id) || { id, registryId: id, model: { primary: null, fallbacks: [] } };
+    const existing = declared.get(id) || { id, registryId, model: { primary: null, fallbacks: [] } };
     declared.set(id, {
       ...existing,
       ...agent,
@@ -298,17 +311,17 @@ function mergeAgents(registryAgents, manifestAgents, runtimeAgents, sessions, au
 
   return [...declared.values()].map((agent) => {
     const id = agentKey(agent.id);
-    const ownedAutomations = automations.filter((item) => agentKey(item.ownerId || item.owner) === id);
-    const ownedWork = tasks.filter((item) => agentKey(item.assignee) === id);
-    const ownedSessions = sessions.filter((item) => agentKey(item.agentId) === id);
-    const isLead = agentKey(lead.heldBy) === id;
+    const ownedAutomations = automations.filter((item) => belongsTo(agent, item.ownerId || item.owner));
+    const ownedWork = tasks.filter((item) => belongsTo(agent, item.assignee));
+    const ownedSessions = sessions.filter((item) => belongsTo(agent, item.agentId));
+    const isLead = belongsTo(agent, lead.heldBy);
     const hermes = agent.runtime === 'hermes';
     const status = isLead && !hermes ? 'lead' : agent.observed ? 'observed'
       : hermes || agent.runtime === 'openclaw' ? 'unobserved' : 'registered';
     const displayName = agent.identity?.name || agent.name || agent.persona || (id === 'main' && !retired ? 'Nestor' : humanize(id));
     return {
       id,
-      registryId: id,
+      registryId: agent.registryId,
       name: displayName,
       type: agent.type || (agent.runtime === 'openclaw' ? 'openclaw_agent' : 'agent'),
       runtime: agent.runtime || null,
@@ -334,8 +347,8 @@ function mergeAgents(registryAgents, manifestAgents, runtimeAgents, sessions, au
 
 function buildResponsibilities(agents, automations, tasks, capabilities) {
   const lanes = agents.map((agent) => {
-    const ownedAutomations = automations.filter((item) => agentKey(item.ownerId || item.owner) === agentKey(agent.id));
-    const ownedWork = tasks.filter((item) => agentKey(item.assignee) === agentKey(agent.id));
+    const ownedAutomations = automations.filter((item) => belongsTo(agent, item.ownerId || item.owner));
+    const ownedWork = tasks.filter((item) => belongsTo(agent, item.assignee));
     const signalCount = ownedAutomations.length + ownedWork.length;
     return {
       agentId: agent.registryId,
@@ -526,7 +539,8 @@ async function buildAgentOpsProjection(options = {}) {
     source: source.authority, action: { kind: 'trace-sources' },
   });
   for (const item of automations.filter((entry) => ['error', 'unknown'].includes(entry.health))) warnings.push({
-    id: `automation-${item.id}`, type: 'automation-error', severity: item.health === 'error' ? 'critical' : 'warning', ownerId: item.ownerId,
+    id: `automation-${item.id}`, type: item.health === 'error' ? 'automation-error' : 'automation-unverified',
+    severity: item.health === 'error' ? 'critical' : 'warning', ownerId: item.ownerId,
     title: item.health === 'error' ? `${item.name} is failing` : `${item.name} has no verified run result`,
     detail: item.lastError || item.lastStatus || 'No completed run result is available from the runtime.',
     impact: 'Scheduled delivery may be delayed.', source: item.source,
