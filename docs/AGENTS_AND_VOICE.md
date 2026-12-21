@@ -1186,7 +1186,7 @@ before relying on these capabilities in a new Core build.
 
 ### Sound playback and spoken repairs
 
-On a personal AgentX turn with a browser clip player, Core can select a
+On a personal AgentX or Hermes turn with a browser clip player, Core can select a
 recording directly for a short command naming one animal. Other phrasings
 leave the choice to the model through the shared `get_sound` tool. The model
 can look up a clip without playing it. Only a successful playback request

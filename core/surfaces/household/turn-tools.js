@@ -1,6 +1,6 @@
 'use strict';
 
-const { turnActivityTools, familyToolset } = require('./family-tools');
+const { turnActivityTools, familyToolset, toolEnabled } = require('./family-tools');
 const { normalize, hasSoundIntent } = require('./sound-library');
 
 // Only a direct command ending in a single catalog name can bypass get_sound.
@@ -51,9 +51,11 @@ function bind(options) {
     toolDeps: { sounds, artx, ambient, familyCards, familyInbox, tidy: activity.tidy, plants: activity.plants }
   }) : null;
   const { picture, isOpening, member, target, guardianSession, safety, workshop } = options;
-  const youtube = require('./video-tools').bind({ ...options,
-    blocked: picture || isOpening || member || target || guardianSession || safety.flagIds?.length || entry.familyPage || workshop });
-  return { familyTools, localTimer, personalSound: soundTools(options), youtube };
+  const blocked = picture || isOpening || member || target || guardianSession || safety.flagIds?.length || entry.familyPage || workshop;
+  const youtube = require('./video-tools').bind({ ...options, blocked });
+  const soundEnabled = !!(options.backend === 'hermes' && options.ownerScreen && !blocked && !entry.workId && !entry.attachments.length
+    && (!session.agentId || session.agentId === 'main') && !options.preselected && soundTurnId && sounds && toolEnabled(features, 'get_sound'));
+  return { familyTools, localTimer, personalSound: soundTools(options), youtube, soundEnabled };
 }
 
 // Keep existing grants and dispatch both catalogs through their original executors.

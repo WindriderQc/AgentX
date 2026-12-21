@@ -171,7 +171,7 @@ function createConversationExecutor({ agentClient, inference, routing, consumerC
         // Rebuild from trusted routing/streaming fields. Do not inherit any source
         // block, tool, history, stored attachment, recap or rendering instruction.
         const staticInstructions = require('./persona-prompt').systemPromptFor(pack, { modeId: session.modeId });
-        return await run({ [householdUserText]: text, text, session, backend, pack, channel, turnId, model, signal, streaming, pageSelected: request.pageSelected === true, youtubeEnabled: request.youtubeEnabled === true,
+        return await run({ [householdUserText]: text, text, session, backend, pack, channel, turnId, model, signal, streaming, pageSelected: request.pageSelected === true, youtubeEnabled: request.youtubeEnabled === true, soundEnabled: request.soundEnabled === true,
           instructions: staticInstructions, agentxInstructions: staticInstructions, history: [], attachments: [],
           onStarted, onSettled, onTerminalFailure, onActivity, onDelta, onRelayProgress, onWaiting });
       }

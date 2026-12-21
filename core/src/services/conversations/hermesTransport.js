@@ -42,10 +42,10 @@ function createHermesTransport({ env = process.env, pageExplanation, ...dependen
   const policy = {
     routingSource: 'hermes/nestor',
     async deliverTools(http, request, state, receipt, response) {
-      if (request.youtubeEnabled !== true || request.signal?.aborted || !accepts(request.session, request.pack)) return;
-      const ticket = await require('./hermesVideoDelivery').videoTicket(http, state, receipt, request.signal);
+      if ((request.youtubeEnabled !== true && request.soundEnabled !== true) || !accepts(request.session, request.pack)) return;
+      const media = await require('./hermesMediaDelivery').mediaDelivery(http, state, receipt, request);
       // Readable by the active surface, absent from JSON, spreads and durable receipts.
-      if (ticket) Object.defineProperty(response, 'youtubeTicket', { value: ticket });
+      if (media && !request.signal?.aborted) Object.defineProperty(response, media.key, { value: media.value });
     },
     confirmVoiceDelivery(http, state, receipt, streamed) {
       const sent = state.inputPolicy === 'explicit-page-question' ? { ...state, requestText: submittedText(state) } : state;

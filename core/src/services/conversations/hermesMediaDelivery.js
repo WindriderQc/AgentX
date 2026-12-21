@@ -2,14 +2,24 @@
 
 // A native tool event carries a name, never a grant. Match the original
 // request, every call/result pair and the final answer in the same native run
-// before passing a one-use Core ticket to the active personal surface.
-const ownerTool = name => typeof name === 'string' && /^(?:mcp__agentx_owner__|mcp_agentx_owner_)youtube_(?:search|play)$/.test(name);
+// before passing one media action to the active personal surface.
+function mediaKey(name) {
+  if (typeof name !== 'string') return null;
+  if (/^(?:mcp__agentx_owner__|mcp_agentx_owner_)youtube_(?:search|play)$/.test(name)) return 'youtubeTicket';
+  if (/^(?:mcp__agentx_core__|mcp_agentx_core_)get_sound$/.test(name)) return 'soundId';
+  return null;
+}
 const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i;
 const failed = value => value?.error || value?.isError || value?.is_error || value?.ok === false
   || value?.success === false || ['failed', 'error', 'cancelled', 'interrupted'].includes(value?.status);
 const decode = value => typeof value === 'string' ? JSON.parse(value) : value;
 
-function validatedTicket(data) {
+function validatedValue(key, data) {
+  if (key === 'soundId') {
+    const id = data?.sound?.id;
+    return !failed(data) && data?.status === 'available' && data.playback === 'client_required'
+      && data.playbackRequested === true && typeof id === 'string' && /^[a-z0-9_-]{1,80}$/.test(id) ? id : null;
+  }
   return data?.contract === 'agentx.youtube/v1' && !failed(data) && (!data.status || data.status === 'prepared')
     && typeof data.youtubeTicket === 'string' && uuid.test(data.youtubeTicket) ? data.youtubeTicket : null;
 }
@@ -40,34 +50,34 @@ function nativeContent(raw, name) {
 
 // Only decode the MCP result envelope. Do not search text, arguments, titles
 // or arbitrary nested JSON for tokens.
-function mcpTicket(raw) {
+function mcpValue(key, raw) {
   const result = decode(raw);
   if (failed(result)) return null;
-  if (result?.contract) return validatedTicket(result);
+  if (result?.contract || result?.sound) return validatedValue(key, result);
   // Hermes serializes the JSON text block under "result" and normally
   // deduplicates the corresponding structuredContent.
   if (result?.result != null) {
-    const ticket = validatedTicket(decode(result.result));
-    return result.content || result.structuredContent && validatedTicket(result.structuredContent) !== ticket ? null : ticket;
+    const value = validatedValue(key, decode(result.result));
+    return result.content || result.structuredContent && validatedValue(key, result.structuredContent) !== value ? null : value;
   }
   const content = Array.isArray(result) ? result : result?.content;
-  if (!content) return validatedTicket(result?.structuredContent);
+  if (!content) return validatedValue(key, result?.structuredContent);
   if (!Array.isArray(content) || content.length !== 1 || content[0].type !== 'text') return null;
-  const ticket = validatedTicket(decode(content[0].text));
-  return result.structuredContent && validatedTicket(result.structuredContent) !== ticket ? null : ticket;
+  const value = validatedValue(key, decode(content[0].text));
+  return result.structuredContent && validatedValue(key, result.structuredContent) !== value ? null : value;
 }
 
-function toolResult({ name, deferred }, row) {
+function toolResult(key, { name, deferred }, row) {
   if (failed(row) || row.content_truncated || row.name && row.name !== name || row.tool_name && row.tool_name !== name) return null;
   const body = nativeContent(row.content, name);
   if (failed(body)) return null;
-  if (!deferred || !body?.results) return mcpTicket(body);
+  if (!deferred || !body?.results) return mcpValue(key, body);
   if (!Array.isArray(body.results) || body.results.length !== 1) return null;
   const [item] = body.results;
-  return failed(item) || item?.name !== name ? null : mcpTicket(item.result);
+  return failed(item) || item?.name !== name ? null : mcpValue(key, item.result);
 }
 
-function verifiedTicket(page, state, receipt, submitted) {
+function verifiedMedia(page, state, receipt, submitted, enabled) {
   const foreign = row => row.run_id != null && row.run_id !== state.runId;
   if (page?.session_id !== receipt.session_id || foreign(page) || !Array.isArray(page.data)) return null;
   const start = page.data.findLastIndex(row => row.role === 'user');
@@ -80,16 +90,18 @@ function verifiedTicket(page, state, receipt, submitted) {
       || last.role !== 'assistant' || last.tool_calls?.length || last.content !== receipt.output) return null;
   const tools = [...state.toolReceipts];
   const seen = new Set(), pending = new Map();
-  let ticket;
+  let media;
   for (const row of rows.slice(1, -1)) {
     if (row.role === 'tool') {
       const call = pending.get(row.tool_call_id);
       if (!call) return null;
       pending.delete(row.tool_call_id);
-      if (ownerTool(call.name)) {
-        if (ticket) return null;
-        ticket = toolResult(call, row);
-        if (!ticket) return null;
+      const key = mediaKey(call.name);
+      if (key) {
+        if (media || !enabled(key)) return null;
+        const value = toolResult(key, call, row);
+        if (!value) return null;
+        media = { key, value };
       }
       continue;
     }
@@ -107,13 +119,15 @@ function verifiedTicket(page, state, receipt, submitted) {
       pending.set(id, { name, deferred });
     }
   }
-  return !pending.size && !tools.length ? ticket : null;
+  return !pending.size && !tools.length ? media : null;
 }
 
-async function videoTicket(http, state, receipt, signal) {
+async function mediaDelivery(http, state, receipt, { signal, youtubeEnabled, soundEnabled }) {
   const tools = state.toolReceipts, submitted = state.body?.input?.at(-1);
+  const enabled = key => key === 'soundId' ? soundEnabled === true : youtubeEnabled === true;
+  const candidates = tools?.filter(r => r.tool === 'tool_call' || mediaKey(r.tool));
   if (!tools?.length || tools.length > 24 || signal?.aborted
-      || tools.filter(r => r.tool === 'tool_call' || ownerTool(r.tool)).length !== 1
+      || candidates.length !== 1 || candidates[0].tool !== 'tool_call' && !enabled(mediaKey(candidates[0].tool))
       || tools.some(r => r.runId !== state.runId || r.status !== 'completed')
       || submitted?.role !== 'user' || typeof submitted.content !== 'string' || !submitted.content.trim()
       || !state.runId || state.runId !== receipt.run_id || !Number.isFinite(receipt.created_at)
@@ -133,8 +147,8 @@ async function videoTicket(http, state, receipt, signal) {
       if (size > 2 * 1024 * 1024 || read.aborted) return null;
       chunks.push(chunk);
     }
-    return read.aborted ? null : verifiedTicket(JSON.parse(Buffer.concat(chunks).toString('utf8')), state, receipt, submitted);
+    return read.aborted ? null : verifiedMedia(JSON.parse(Buffer.concat(chunks).toString('utf8')), state, receipt, submitted, enabled);
   } catch { return null; } // Normal dialogue survives unavailable or malformed native evidence.
 }
 
-module.exports = { videoTicket };
+module.exports = { mediaDelivery };

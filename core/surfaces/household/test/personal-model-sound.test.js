@@ -76,3 +76,20 @@ test('only an observed Core receipt of this personal turn can select a local cli
   assert.ok(!check(proof, { clipPlayer: false }));
   assert.ok(!check(proof, { preselected: true }));
 });
+
+test('native clip discovery and playback stay separate even when the client can play clips', async () => {
+  const { callSecretaryTool } = require('../secretary-mcp');
+  for (const play of [undefined, false, 'true', true]) {
+    const result = await callSecretaryTool('get_sound', { query: 'elephant', play }, { sounds });
+    assert.equal(result.structuredContent.playbackRequested, play === true ? true : undefined);
+  }
+  const conversationEnv = { HOUSEHOLD_NATIVE_EXPLICIT_INPUT_ONLY: 'true', HOUSEHOLD_HERMES_URL: 'http://127.0.0.1:1', HOUSEHOLD_HERMES_TOKEN: 'fixture' };
+  for (const soundPlayback of [false, true]) {
+    const h = harness({ packId: session.packId, backend: 'hermes', sounds, conversationEnv, hermesClient: async request => {
+      assert.equal(request.soundEnabled, soundPlayback);
+      return { text: 'Le barrissement.', metadata: { model: 'synthetic' }, tools: { status: 'observed', receipts: [] }, soundId: 'elephant' };
+    } });
+    const result = await h.turn('J’aimerais écouter un pachyderme barrir.', 'voice', { soundPlayback });
+    assert.equal(result.sound?.id, soundPlayback ? 'elephant' : undefined);
+  }
+});

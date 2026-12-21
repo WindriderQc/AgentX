@@ -488,6 +488,48 @@ test('Hermes reports the resolved owner tool while journalling tool_call and a l
   }
 });
 
+const nativeSound = 'mcp__agentx_core__get_sound';
+const soundGrant = { status: 'available', sound: { id: 'elephant', url: 'not-for-client' },
+  playback: 'client_required', playbackRequested: true };
+
+test('only the verified sound result grants a transient catalogue id, including through deferred discovery', async () => {
+  for (const name of [nativeSound, 'mcp_agentx_core_get_sound', 'tool_call']) {
+    const f = videoTurn({ name, explicit: true, args: { calls: [{ name: nativeSound, arguments: {} }] },
+      answer: { result: JSON.stringify(soundGrant) }, change({ event, rows }) {
+        if (name === 'tool_call') event.tool = nativeSound;
+        rows[2].tool_name = event.tool;
+      } });
+    Object.assign(f.request, { youtubeEnabled: false, soundEnabled: true });
+    const result = await f.run(f.request);
+    assert.equal(result.soundId, 'elephant');
+    assert.equal(result.youtubeTicket, undefined);
+    assert.doesNotMatch(JSON.stringify([result, f.activity, f.deltas, f.writes]), /soundId|elephant|not-for-client/);
+    assert.equal((await f.run(f.request)).soundId, undefined);
+  }
+});
+
+test('lookup alone, invalid sound results, disabled tools and mixed media cannot trigger playback', async () => {
+  for (const patch of [{ playbackRequested: false }, { playbackRequested: undefined }, { playbackRequested: 'true' },
+    { status: 'unavailable' }, { playback: 'other' }, { sound: { id: '../file' } }, { sound: null }, { isError: true }]) {
+    const f = videoTurn({ name: nativeSound, args: { play: true }, answer: { ...soundGrant, ...patch } });
+    f.request.soundEnabled = true;
+    assert.equal((await f.run(f.request)).soundId, undefined);
+  }
+  for (const mode of ['disabled', 'mixed', 'replayed', 'foreign', 'failed', 'video-disabled']) {
+    const f = videoTurn(mode === 'video-disabled' ? {} : { name: mode === 'foreign' ? 'mcp__other__get_sound' : nativeSound,
+      answer: soundGrant, change({ event, events, admission }) {
+        if (mode === 'mixed') events.unshift({ ...event, tool: videoSearch });
+        if (mode === 'replayed') admission.replayed = true;
+        if (mode === 'failed') event.error = true;
+      } });
+    Object.assign(f.request, { soundEnabled: mode !== 'disabled', youtubeEnabled: mode !== 'video-disabled' });
+    const result = await f.run(f.request);
+    assert.equal(result.soundId, undefined);
+    assert.equal(result.youtubeTicket, undefined);
+    assert.ok(!f.calls.some(call => call.path.endsWith('/messages')));
+  }
+});
+
 test('native video delivery adds nothing to explicit input and respects cancellation during the bounded read', async () => {
   const { HERMES_VOICE_STYLE } = require('../../../src/services/conversations/protectedSources');
   for (const channel of ['voice', 'text']) {

@@ -26,7 +26,7 @@ needs her tools, not for an ordinary task or calendar entry.
 | Current owner briefing | `personal_briefing` or My day | Check which sections are available, their dates and accepted tasks. |
 | Keep an idea or propose a chore | `add_idea` or `propose_family_chore` in an authorized personal runtime | Open the idea receipt. A submitted chore still needs the parent review. |
 | Shared shopping | `shopping_list` in a granted runtime, or the Household UI | Read the returned list after an authorized add or purchase check. |
-| Animal recording | `get_sound` or Famille's Sounds page | Open the returned local asset with its kind and playback gain. Confirm actual playback separately when asked. |
+| Animal recording | `get_sound` or Famille's Sounds page | Set `play` to true only if the speaker asks to hear it. Use the returned asset and gain. Confirm actual playback separately when asked. |
 | Identify a plant from its attached photo | `draft_plant_card` in the owner session, or the Plants review page | The draft and identification have their own state. Verify the selected source photo and native result before owner publication. See `docs/PLANT_IMPORT.md` for batch import. |
 | File a vault draft | `write_vault_note` in the owner scope with the vault configured | Verify its inbox receipt. The owner moves a kept file into the indexed documents folder. |
 

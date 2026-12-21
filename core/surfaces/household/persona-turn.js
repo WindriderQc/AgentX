@@ -398,7 +398,7 @@ function createPersonaTurnHandler({
           entry.artxEvidence = artxContext.observe(artx, req.body.artx);
         const offeredView = !picture && !entry.familyPage && !member && (!pack.childSafe || !safety.flagIds?.length) ? navigation : null;
         const readerSound = !picture && backend === 'agentx' && pack.id === 'kidx_reader' && !isLlmX;
-        const { familyTools, localTimer, personalSound, youtube } = require('./turn-tools').bind({ session, preselected, body: req.body, workshop, ownerScreen, entry, event, kitchenTimer, tidySession, familyCards, language: preferredSpeechLanguage,
+        const { familyTools, localTimer, personalSound, youtube, soundEnabled } = require('./turn-tools').bind({ session, preselected, body: req.body, workshop, ownerScreen, entry, event, kitchenTimer, tidySession, familyCards, language: preferredSpeechLanguage,
           features, inputOnly, consult, guardianSession, safety, backend, picture, isOpening, member, target, timerContext, familyToolTurn, readerSound,
           env: conversationEnv, coveredWeather, navigation: offeredView, screenRead, soundTurnId: clipPlayer ? soundTurnId : null, artxDisplayId: req.body?.artx?.displayId,
           sounds, artx, ambient, familyInbox: !savedNow && !family.captured && familyInbox, plants: runtimeServices.household?.plants });
@@ -486,7 +486,7 @@ function createPersonaTurnHandler({
         const spoken = require('./spoken-consultation').forTurn({ entry, session, backend, channel: req.body?.channel, env: conversationEnv, event,
           blocked: (familyToolTurn && localTimer) || familyTools?.names.includes('family_tidy_session') || picture || consult || member || entry.familyPage?.target || target || safety.flagIds?.length || savedNow || family.captured || sound || workshop,
           identity: pack.childSafe ? familyIdentity(session.persona) : session.persona?.name, context: [preparedRelayContext, repairContext, memberWork?.contextFor(session.sessionId), require('./spoken-consultation').screenReference(entry.presentationContext)].filter(Boolean).join('\n'), personalTasks: runtimeServices?.tasks?.personal });
-        const run = executeConversation({ backend, spoken, personalSound, youtubeEnabled: !!youtube, ...(backend === 'agentx' && { youtube }), pageSelected: Boolean(entry.familyPage?.target), localTimer, navigation: offeredView, session: turnSession, ...((inputOnly || familyHermes) && { [householdUserText]: userText }), ...(guardianSession ? { canonicalSession: session,
+        const run = executeConversation({ backend, spoken, personalSound, soundEnabled, youtubeEnabled: !!youtube, ...(backend === 'agentx' && { youtube }), pageSelected: Boolean(entry.familyPage?.target), localTimer, navigation: offeredView, session: turnSession, ...((inputOnly || familyHermes) && { [householdUserText]: userText }), ...(guardianSession ? { canonicalSession: session,
           ...(entry.performance?.guardian?.model && { model: entry.performance.guardian.model }),
           guardianStreaming: true, maxOutputTokens: 1024 } : {}), pack: isOpening ? { ...pack, maxTokens: 180 }
           : sceneEnabled ? { ...pack, maxTokens: 4096 } : pack, text: picture && entry.logoDrawing ? entry.logoDrawing.sceneText : userText,
@@ -527,7 +527,7 @@ function createPersonaTurnHandler({
         if (!result.continuity && !pack.childSafe) continuity.personal = { status: 'ready', authority: 'agentx.core', notes: recall.memories };
         if (backend === 'opencode') knowledge.status = 'not-transmitted';
         toolEvidence = result.tools; youtube?.complete(result, display);
-        const receiptSound = turnReceipts.receiptSound({ pack, clipPlayer, preselected, evidence: toolEvidence, sounds, soundTurnId });
+        const receiptSound = soundEnabled && result.soundId ? sounds.get(result.soundId) : turnReceipts.receiptSound({ pack, clipPlayer, preselected, evidence: toolEvidence, sounds, soundTurnId });
         if (receiptSound !== undefined) sound = receiptSound;
         entry.plantDisplay ||= await turnReceipts.receiptPlant({ pack, backend, evidence: toolEvidence, plants: runtimeServices.household?.plants, language: preferredSpeechLanguage });
         // A native agent owns its knowledge tools: its receipts say whether one ran.
