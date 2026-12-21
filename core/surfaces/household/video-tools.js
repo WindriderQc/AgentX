@@ -33,6 +33,7 @@ function bind({ ownerScreen, entry, body, env, language, backend, session, block
     // Place these cues next to the actual selection. They depend only on
     // the bound tools and never interpolate untrusted titles or wording.
     turnDirective: [
+      search && body?.channel === 'voice' && 'Pour une recherche vidéo, conserve le sujet complet. Si une erreur de dictée rend le sujet incohérent, demande de préciser le nom avant de lancer la recherche. Une graphie phonétique claire suffit.',
       card?.player && 'Le lecteur vidéo est ouvert. Une demande brève de pause, de reprise, de son ou de déplacement concerne ce lecteur. Appelle control_presentation avant de répondre. Pour reprendre la lecture, utilise resume.',
       'Lis toute la demande avant de choisir un outil. La fin peut annuler le début même sans ponctuation. Si la personne renonce, réponds sans aucun appel, même pour une recherche.'
     ].filter(Boolean).join(' '),

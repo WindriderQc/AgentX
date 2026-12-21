@@ -315,7 +315,7 @@
     return holder;
   }
 
-  function render(block, { secrets, space = 'personal', language, history = null, onOpen = null, requestedAt = null }) {
+  function render(block, { secrets, space = 'personal', language, microphoneActive, history = null, onOpen = null, requestedAt = null }) {
     if (!block || (block.kind === 'scene' ? !block.scene : typeof block.body !== 'string') || (block.kind === 'secret' && !secrets)) return null;
     if (block.kind === 'video' && space !== 'personal') return null;
     if (block.kind === 'review' && (space !== 'personal' || block.from !== 'companion')) return null;
@@ -337,7 +337,7 @@
     let content;
     if (block.kind === 'secret') content = secretBody(block, actions);
     else if (block.kind === 'video') {
-      content = root.NestorYoutubePlayer?.create({ block, actions, node, history, heading: header.querySelector('.display-block-title') });
+      content = root.NestorYoutubePlayer?.create({ block, actions, node, history, microphoneActive, heading: header.querySelector('.display-block-title') });
       if (!content) return null;
       card._video = content._video;
     }
@@ -379,7 +379,7 @@
     return card;
   }
 
-  function create(container, { secrets = false, kinds = null, heading = 'On screen', space = 'personal', getLanguage, onChange = null } = {}) {
+  function create(container, { secrets = false, kinds = null, heading = 'On screen', space = 'personal', getLanguage, microphoneActive, onChange = null } = {}) {
     const list = node('div', 'display-board-list');
     container.replaceChildren(node('h2', 'display-board-heading', heading), list);
     const update = () => { container.hidden = !list.childElementCount; onChange?.(Array.from(list.children)); };
@@ -391,7 +391,7 @@
           if (existing) { update(); return true; }
         }
         const history = restoring && space === 'personal' && ['page', 'video'].includes(block?.kind) ? turn : null;
-        const card = render(block, { secrets, space, language: getLanguage?.(), history, requestedAt,
+        const card = render(block, { secrets, space, language: getLanguage?.(), microphoneActive, history, requestedAt,
           onOpen: current => board.add(current, { requestedAt: new Date().toISOString() }) });
         if (!card) return false;
         if (!restoring && !recovered && !requestedAt) root.NestorContentLayouts?.enhance(card);
@@ -450,11 +450,11 @@
 
   // Nestor has one selected content workspace. Family retains its existing
   // scoped boards and permissions; there is no second presentation store.
-  function createScreen({ text, visual }, { secrets = false, space = 'personal', getLanguage } = {}) {
+  function createScreen({ text, visual }, { secrets = false, space = 'personal', getLanguage, microphoneActive } = {}) {
     const presentation = space === 'personal' ? root.NestorPagePresentation?.mount({ visual }) : null;
     if (presentation) {
       text.hidden = visual.hidden = true;
-      const board = create(presentation.board, { secrets, space, getLanguage, heading: 'Contenu', onChange: presentation.update });
+      const board = create(presentation.board, { secrets, space, getLanguage, microphoneActive, heading: 'Contenu', onChange: presentation.update });
       return { add(block) {
         const added = board.add(block);
         if (added && block.kind === 'list') root.NestorReplyOverview?.offerChecklist(presentation.selected());
@@ -484,7 +484,7 @@
         context: () => presentation.active() ? board.context() : [], clear: board.clear };
     }
     const boards = [create(text, { secrets, space, kinds: ['text', 'list', 'table', 'code', 'link', 'secret'] }),
-      create(visual, { secrets, space, getLanguage, kinds: ['page', 'image', 'video', 'scene', 'math'], heading: 'Pages and images' })];
+      create(visual, { secrets, space, getLanguage, microphoneActive, kinds: ['page', 'image', 'video', 'scene', 'math'], heading: 'Pages and images' })];
     // The zone that drew last holds what is "shown" now, so Nestor reads a math card's
     // sliders even when an older note is still in the text zone.
     let latest = null;

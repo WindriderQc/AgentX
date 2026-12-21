@@ -68,6 +68,37 @@ describe('Core YouTube video resolution', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ['tutoriel roses en papier', 'Tutoriel de recyclage du papier', 'Roses en papier'],
+    ['recettes de soupe aux poireaux', 'Recettes de soupe aux lentilles', 'Soupe aux poireaux'],
+    ['paper flowers step-by-step', 'Paper boat step by step', 'Paper flowers'],
+    ['guide photo tutoriel portrait', 'Guide photo pour paysages', 'Photo de portrait']
+  ])('requires subject overlap independently of instructional wording for %s', async (query, unrelated, title) => {
+    fetchImpl.mockResolvedValueOnce(response([{ url: watch, title: unrelated }]))
+      .mockResolvedValueOnce(response([{ url: 'https://youtu.be/' + other, title }]));
+    expect(await resolve(query)).toEqual({ id: other, title });
+    expect(new URL(fetchImpl.mock.calls[0][0]).searchParams.get('q')).toBe(query);
+    expect(fetchImpl).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps a single topic and uses the requested format as a tie breaker', async () => {
+    fetchImpl.mockResolvedValueOnce(response([
+      { url: 'https://youtu.be/Example_000', title: 'Tutoriel de dessin' },
+      { url: watch, title: 'Origami' },
+      { url: 'https://youtu.be/' + other, title: 'Origami pas à pas' }
+    ])).mockResolvedValueOnce(response([]));
+    expect(await list('tutoriel origami')).toEqual([
+      { id: other, title: 'Origami pas à pas' }, { id, title: 'Origami' }
+    ]);
+  });
+
+  it('keeps a format as the topic when it is the entire search', async () => {
+    fetchImpl.mockResolvedValueOnce(response([
+      { url: watch, title: 'Fleurs en papier' }, { url: 'https://youtu.be/' + other, title: 'Recettes faciles' }
+    ]));
+    expect(await resolve('recettes')).toEqual({ id: other, title: 'Recettes faciles' });
+  });
+
   it.each([1, 2])('supplements %i distinct match(es) without reordering or relabelling them', async count => {
     const first = [{ id, title: 'Gâteau aux poires' }, { id: other, title: 'Gâteau aux pommes' }].slice(0, count);
     fetchImpl.mockResolvedValueOnce(response([

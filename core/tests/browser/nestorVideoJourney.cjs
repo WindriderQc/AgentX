@@ -26,10 +26,10 @@ let server, browser, heard;
 
 // Runs inside the intercepted cross-origin embed. Only the player's public
 // messages communicate its state to the conversation.
-function playerFixture() {
+function playerFixture(volume) {
   const origin = new URLSearchParams(location.search).get('origin');
   const slider = document.querySelector('input[type=range]');
-  const info = { currentTime: 52, duration: 120, playerState: 1, volume: 95, muted: false };
+  const info = { currentTime: 52, duration: 120, playerState: 1, volume, muted: false };
   slider.valueAsNumber = info.volume;
   window.commands = [];
   window.addEventListener('message', event => {
@@ -111,7 +111,7 @@ async function check(origin, viewport, scene) {
     embeds.push({ path: url.pathname, autoplay: url.searchParams.get('autoplay') === '1', referer: route.request().headers().referer });
     // A browser can decline automatic playback. Keep the player's own control reachable.
     return route.fulfill({ contentType: 'text/html', body:
-      `<p>Player fixture</p><button>Lecture</button><input type="range" aria-label="Volume"><script>(${playerFixture})();</script>` });
+      `<p>Player fixture</p><button>Lecture</button><input type="range" aria-label="Volume"><script>(${playerFixture})(${mobile ? 100 : 95});</script>` });
   });
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
@@ -177,6 +177,8 @@ async function check(origin, viewport, scene) {
   assert.equal(await page.evaluate(() => !!document.fullscreenElement || document.documentElement.scrollWidth > innerWidth), false);
   await options.nth(2).click();
   await player(choices[2]);
+  const manual = frame.contentFrame().locator('body[data-ready]');
+  assert.deepEqual(await manual.evaluate(() => window.commands), [], 'Opening a player manually preserves its level');
   await page.waitForFunction(() => {
     const bounds = document.querySelector('.page-presentation article[data-kind=video] iframe')?.getBoundingClientRect();
     return bounds?.top >= 0 && bounds.bottom <= innerHeight + 1;
@@ -229,7 +231,10 @@ async function check(origin, viewport, scene) {
   const embedFrame = frame.contentFrame();
   await embedFrame.getByRole('button', { name: 'Lecture' }).click({ trial: true });
   await embedFrame.locator('body[data-ready]').waitFor();
-  const expectedCommands = [];
+  const expectedCommands = mobile ? [{ func: 'setVolume', args: [20] }] : [];
+  if (mobile) await embedFrame.locator('body[data-command-count="1"]').waitFor();
+  assert.deepEqual(await embedFrame.locator('body').evaluate(() => window.commands), expectedCommands,
+    'Only a new voice playback at maximum needs a quieter start');
   const control = async (phrase, func, args = []) => {
     expectedCommands.push({ func, args });
     await say(phrase);
@@ -238,8 +243,8 @@ async function check(origin, viewport, scene) {
     assert.ok(await exit.isVisible(), phrase + ' should keep the full-window player open');
     await fullSize();
   };
-  await control('Monte le son', 'setVolume', [100]);
-  await control('Baisse le son', 'setVolume', [90]);
+  await control('Monte le son', 'setVolume', [mobile ? 30 : 100]);
+  await control('Baisse le son', 'setVolume', [mobile ? 20 : 90]);
   await control('Coupe le son', 'mute');
   await control('Remets le son', 'unMute');
   assert.equal(submissions.length, turns + 1, 'Short controls stay local');
@@ -247,6 +252,8 @@ async function check(origin, viewport, scene) {
   await control('Remets le son', 'unMute');
   await control('Pause', 'pauseVideo');
   // A manual player change takes precedence over the last voice setting, even when paused.
+  await embedFrame.getByRole('slider', { name: 'Volume' }).fill('100');
+  await control('Baisse le son', 'setVolume', [90]);
   await embedFrame.getByRole('slider', { name: 'Volume' }).fill('37');
   // Another frame, another origin or malformed data cannot replace the player's clock or volume.
   await frame.evaluate(el => {

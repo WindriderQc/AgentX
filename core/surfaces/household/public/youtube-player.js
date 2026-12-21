@@ -5,10 +5,12 @@
 
   const EMBED = 'https://www.youtube-nocookie.com';
   const VOLUME_STEP = 10;
+  const VOICE_START_VOLUME = 20;
 
   // Speak the iframe player's message protocol directly. No third-party
   // script runs in the personal workspace. Keep the clock on this frame only.
-  function playback(frame) {
+  function playback(frame, voiceStart) {
+    let checkInitialVolume = voiceStart;
     let ready = false, current, duration, state, volume, retry;
     function send(message) {
       frame.contentWindow.postMessage(JSON.stringify(message), EMBED);
@@ -37,7 +39,15 @@
       if (Number.isFinite(info?.currentTime) && info.currentTime >= 0) current = info.currentTime;
       if (Number.isFinite(info?.duration) && info.duration > 0) duration = info.duration;
       if (Number.isInteger(info?.playerState)) state = info.playerState;
-      if (Number.isInteger(info?.volume) && info.volume >= 0 && info.volume <= 100) volume = info.volume;
+      if (Number.isInteger(info?.volume) && info.volume >= 0 && info.volume <= 100) {
+        volume = info.volume;
+        // At maximum volume a speakerphone can suppress the next spoken command.
+        // Only adjust a new voice autoplay at maximum, never later user changes.
+        if (checkInitialVolume && volume === 100 && info.muted === false) {
+          send({ event: 'command', func: 'setVolume', args: [VOICE_START_VOLUME] });
+        }
+        checkInitialVolume = false;
+      }
     }
     frame.addEventListener('load', listen);
     return {
@@ -93,7 +103,7 @@
     return list;
   }
 
-  function create({ block, actions, node, history, heading }) {
+  function create({ block, actions, node, history, microphoneActive, heading }) {
     const id = /^https:\/\/www\.youtube\.com\/watch\?v=([\w-]{11})$/.exec(block.body)?.[1];
     const choices = block.choices;
     if (block.partial) return null;
@@ -170,7 +180,7 @@
       const params = new URLSearchParams({ playsinline: 1, fs: 1, enablejsapi: 1, origin: root.location.origin });
       if (autoplay) params.set('autoplay', '1');
       frame.src = EMBED + '/embed/' + item.id + '?' + params;
-      remote = playback(frame);
+      remote = playback(frame, autoplay && microphoneActive?.());
       player.append(frame);
       controls();
     }
