@@ -3758,6 +3758,16 @@
       "secret": false,
       "description": "Absolute read-only directory containing the published cloud map and its acquisition manifest. Unset disables the cloud feed."
     },
+    "STATION_MODULE_URL": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": null,
+      "category": "operations",
+      "secret": false,
+      "description": "URL of the trusted GraphysX station.html build served through Core at /station. Unset disables the station relay."
+    },
     "STORAGE_ADVICE_POLICY_JSON": {
       "services": [
         "data"

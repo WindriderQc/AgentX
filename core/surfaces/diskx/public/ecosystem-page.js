@@ -4,6 +4,18 @@
   const view = document.querySelector('agentx-ecosystem');
   const status = document.getElementById('diskx-status');
   if (!view || !status) return;
+
+  async function revealStation() {
+    const entry = document.getElementById('station-entry');
+    if (!entry || window.top !== window) return;
+    try {
+      if (await window.navigator.xr?.isSessionSupported('immersive-vr')) entry.hidden = false;
+    } catch {
+      // A denied capability check leaves the regular tour available.
+    }
+  }
+  void revealStation();
+
   // Presentation-only control over the existing component. The component's
   // rendered observation remains the acknowledgement, never this request.
   window.AgentXPresentationControls = Object.freeze({

@@ -2,12 +2,15 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
 const express = require('express');
 const request = require('supertest');
 
 const diskx = require('../index');
 const { allowedForFamilyDevice } = require('../../household/family-device');
 const { demoSurfaceDisabled } = require('../../../../shared/agentxRuntimeProfile');
+const { buildProductNavigation } = require('../../../../shared/productNavigation');
 
 const SHA = 'ab'.repeat(32);
 const ROOTS = ['/mnt/datalake', '/mnt/media'];
@@ -172,4 +175,42 @@ test('DiskX places short photo and USB links before the scene; Ecosystem has no 
   assert.ok(html.includes(nav));
   assert.ok(html.indexOf(nav) < html.indexOf('<diskx-city'));
   assert.doesNotMatch(diskx.renderPage({roots:ROOTS, attributes:{app:'ecosystem'}}), /class="diskx-utility"/);
+});
+
+test('Station belongs to System on the owner navigation only', () => {
+  const { activeSpace } = buildProductNavigation({ activePage: 'station' });
+  assert.equal(activeSpace.id, 'system-group');
+  const station = activeSpace.children.find(item => item.id === 'station');
+  assert.equal(station.href, '/station');
+  assert.equal(station.label, 'Station');
+  const navAllowedRoute = (path, query) => allowedForFamilyDevice({ method: 'GET', path, query });
+  for (const options of [{ agentxProfile: 'demo' }, { navAllowedRoute }]) {
+    const { navItems } = buildProductNavigation(options);
+    assert.ok(!navItems.flatMap(group => group.children).some(item => item.href === '/station'));
+  }
+});
+
+test('the ecosystem offers its station button only for a configured, standalone immersive VR visit', async () => {
+  const unconfigured = await request(app()).get('/diskx?app=ecosystem').expect(200);
+  assert.doesNotMatch(unconfigured.text, /station-entry/);
+  const script = fs.readFileSync(require.resolve('../public/ecosystem-page.js'), 'utf8');
+  async function visible(xr, embedded = false) {
+    const entry = { hidden: true };
+    const window = { navigator: { xr } };
+    window.top = embedded ? {} : window;
+    const document = {
+      querySelector: () => ({ addEventListener() {} }),
+      getElementById: id => id === 'station-entry' ? entry : {}
+    };
+    vm.runInNewContext(script, { window, document, setTimeout() {} });
+    assert.ok(entry.hidden, 'the button stays hidden while support is unknown');
+    await new Promise(setImmediate);
+    return !entry.hidden;
+  }
+  const headset = { isSessionSupported: async mode => mode === 'immersive-vr' };
+  assert.equal(await visible(headset), true);
+  assert.equal(await visible(headset, true), false);
+  assert.equal(await visible(undefined), false);
+  assert.equal(await visible({ isSessionSupported: async () => false }), false);
+  assert.equal(await visible({ isSessionSupported: async () => { throw Error('denied'); } }), false);
 });

@@ -82,7 +82,7 @@
           <% group.children.forEach(item => { %>
             <% if (item.section) { %><li class="home-tool-section"><%= item.section %></li>
             <% } else if (item.action) { %><li><button type="button" data-home-action="<%= item.action %>"><%= item.label %></button></li>
-            <% } else { %><li><a href="<%= item.href %>" <% if (item.external) { %>target="_blank" rel="noopener"<% } %> <% if (item.description) { %>title="<%= item.description %>"<% } %>><%= item.label %><% if (item.owner) { %> <small><%= item.owner %></small><% } %></a></li><% } %>
+            <% } else { %><li><a href="<%= item.href %>" <% if (item.external) { %>target="_blank" rel="noopener"<% } %> <% if (item.description) { %>title="<%= item.description %>"<% } %>><%= item.homeLabel || item.label %><% if (item.owner) { %> <small><%= item.owner %></small><% } %></a></li><% } %>
           <% }); %>
           </ul>
         </section>
