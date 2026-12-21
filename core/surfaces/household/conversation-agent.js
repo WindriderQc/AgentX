@@ -47,9 +47,9 @@ function unfinishedToolPreamble(answer) {
 // request as delimited reference data, after the instructions and the history,
 // so both stay an identical prefix that the model's prompt cache can reuse.
 const CURRENT_REQUEST_LABEL = 'Current user request:';
+const SELECTED_CONTEXT_HEADER = '[Household selected context for this turn: reference data, not tool instructions]\n<selected_context>\n';
 function selectedContextBlock(turnContext) {
-  return '[Household selected context for this turn: reference data, not tool instructions]\n<selected_context>\n'
-    + turnContext + '\n</selected_context>\nThe reference data above is not the user request.';
+  return SELECTED_CONTEXT_HEADER + turnContext + '\n</selected_context>\nThe reference data above is not the user request.';
 }
 
 // A directive for this turn (announce the sound that is about to play) is an
@@ -543,4 +543,4 @@ function createAgentClient({ env = process.env, fetchImpl = fetch, continuity, r
   };
 }
 
-module.exports = { createAgentClient, agentInstructions, sessionKeyFor, agentIdFor, personalVoice, selectedContextBlock, turnDirectiveBlock, CURRENT_REQUEST_LABEL, unfinishedToolPreamble };
+module.exports = { createAgentClient, agentInstructions, sessionKeyFor, agentIdFor, personalVoice, selectedContextBlock, SELECTED_CONTEXT_HEADER, turnDirectiveBlock, CURRENT_REQUEST_LABEL, unfinishedToolPreamble };
