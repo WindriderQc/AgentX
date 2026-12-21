@@ -146,7 +146,8 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   };
   const kitchenTimer = window.FamilyKitchenTimer?.mount({ host: app, api, getLanguage: () => language.value, surface: family ? 'family' : 'personal' });
   const familyVisuals = family ? window.FamilyVisualControls?.mount({ host: app, language, getSession: () => conversation.session }) : null;
-  const board = window.DisplayBoard.createScreen({ text: el('conversationBoard'), visual: el('conversationVisual') }, { secrets: !family, space: family ? 'family' : 'personal', getLanguage: () => language.value });
+  const board = window.DisplayBoard.createScreen({ text: el('conversationBoard'), visual: el('conversationVisual') }, { secrets: !family, space: family ? 'family' : 'personal',
+    getLanguage: () => language.value, microphoneActive: () => Boolean(conversation.audio) });
   const companion = family ? null : window.NestorPresentationCompanion?.create({ host: app.querySelector('.conversation-live'),
     board, api, base: sessionBase, getSession: () => conversation.session });
   // "Agrandis", "ferme", "suivant"… act on Nestor's content workspace without a turn. Famille has no such workspace.
