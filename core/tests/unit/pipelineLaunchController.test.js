@@ -194,6 +194,24 @@ describe('Pipeline launch reconciliation', () => {
     expect(JSON.parse(posts()[1][1].body)).toEqual({ requestId: NEXT, pipelineId: '0700', expectedAttemptCount: 1, confirm: true });
   });
 
+  test('switching harness cannot replay an unreceived browser request through the new worker', async () => {
+    const original = { ...selection, executorId: 'same-host', harness: 'opencode' };
+    storage.setItem('agentx.pipeline.simpleWorkerRequest.v1', JSON.stringify(original));
+    request.mockResolvedValue(snapshot(run('not_received', 'queued', {
+      executorId: 'same-host', harness: 'hermes', canCancel: true
+    })));
+    const controller = make();
+    await controller.refresh();
+    expect(controller.pending).toEqual(original);
+    expect(controller.changedHarness()).toBe(true);
+    expect(await controller.retry()).toBe(false);
+    expect(posts()).toHaveLength(0);
+    request.mockResolvedValue(snapshot(run('finished')));
+    await controller.cancel();
+    expect(posts()[0][0]).toBe(`/api/runtime-bridges/coding-dispatch/runs/${ID}/cancel`);
+    expect(controller.pending).toBeNull();
+  });
+
   test('a missing receipt is retried only explicitly with its original request identity', async () => {
     storage.setItem('agentx.pipeline.simpleWorkerRequest.v1', JSON.stringify(selection));
     request.mockResolvedValue(snapshot(run('not_received')));

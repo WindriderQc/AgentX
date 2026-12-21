@@ -353,7 +353,7 @@ async function dispatch(task, config) {
         ...(run.executorId && { executorId: run.executorId }) }); return;
     }
     await control.launch({ pipelineId: task.pipelineId, requestId: run.requestId,
-      expectedAttemptCount: run.expectedAttemptCount, confirm: true, autonomous: true,
+      expectedAttemptCount: run.expectedAttemptCount, confirm: true, autonomous: true, harness: run.harness,
       ...(run.executorId && { executorId: run.executorId }) });
     return;
   }
@@ -365,7 +365,7 @@ async function dispatch(task, config) {
       || task.automationLease?.dispatchRequestId !== run.requestId
       || task.codingCapacity?.requestId !== run.requestId) return block(task, 'runner_outcome_unknown');
     await control.launch({ pipelineId: task.pipelineId, requestId: run.requestId,
-      expectedAttemptCount: run.expectedAttemptCount, confirm: true, autonomous: true,
+      expectedAttemptCount: run.expectedAttemptCount, confirm: true, autonomous: true, harness: run.harness,
       ...(run.executorId && { executorId: run.executorId }) });
     return;
   }
