@@ -49,7 +49,7 @@ def isolated(work, name, image, command, source):
         raise Uncertain('Restore container name already exists')
     identifier = None
     try:
-        result = subprocess.run(['docker', 'create', '--pull=never', '--network', 'none', '--name', name,
+        result = subprocess.run(['docker', 'create', '--pull=never', '--init', '--network', 'none', '--name', name,
             '--label', 'agentx.recovery-request=' + work.name,
             '--mount', 'type=bind,src=' + str(source) + ',dst=/source/' + source.name + ',readonly', image] + command,
             capture_output=True, text=True)
@@ -62,7 +62,9 @@ def isolated(work, name, image, command, source):
     finally:
         if identifier:
             try:
-                run(['docker', 'stop', identifier], log)
+                # Fresh database imports can take longer than Docker's default
+                # grace period to flush their journals on a busy disk.
+                run(['docker', 'stop', '--time', '120', identifier], log)
                 run(['docker', 'rm', '-v', identifier], log)
                 save(work / (name + '.release.private.json'), {'id': identifier, 'stoppedAndRemoved': True})
             except Exception as error:
