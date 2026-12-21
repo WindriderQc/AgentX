@@ -64,8 +64,13 @@ test.each([422, 503])('a failed or deferred file (%s) cannot produce a successfu
   await request(app).post(endpoint).send({ operationRequestId }).expect(200);
   await fs.writeFile(path.join(root, 'synthetic.pdf'), 'synthetic');
   ingest.mockRejectedValueOnce(Object.assign(new Error('synthetic.pdf'), { status }));
-  const reply = await request(app).post(endpoint).send({ operationRequestId: 'da276e58-8596-4697-9d96-39912cab238a' }).expect(503);
-  expect(reply.body).toEqual({ status: 'error', code: 'FINANCE_SCAN_FAILED' });
+  const requestId = 'da276e58-8596-4697-9d96-39912cab238a';
+  const reply = await request(app).post(endpoint).send({ operationRequestId: requestId }).expect(status === 503 ? 409 : 503);
+  if (status === 503) {
+    expect(reply.body).toEqual({ status: 'error', code: 'FINANCE_SCAN_DEFERRED',
+      data: { requestId, started: true, deferred: true, completedAt: service.status().lastScanAt } });
+    expect(await access.state()).toMatchObject({ readers: [], ingestion: null });
+  } else expect(reply.body).toEqual({ status: 'error', code: 'FINANCE_SCAN_FAILED' });
   expect(ingest).toHaveBeenCalledTimes(1);
 });
 

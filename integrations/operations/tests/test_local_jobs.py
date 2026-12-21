@@ -245,6 +245,23 @@ class LocalJobTests(unittest.TestCase):
         with self.assertRaises(JobError):
             self.supervisor.patch(self.job["id"], 3, {"continueOnFailure": True})
 
+    def test_verified_deferral_allows_next_occurrence_but_lost_proof_stays_fenced(self):
+        self.install("local-wrapper", 'print(json.dumps(dict(kind="local-wrapper", requestId=request, state="deferred")))\nsys.exit(3)')
+        at = datetime(2026, 2, 1, 12, tzinfo=timezone.utc)
+        for day in range(5):
+            self.tick_at(at + timedelta(days=day))
+            self.tick_at(at + timedelta(days=day))
+        row = self.supervisor.status()["jobs"][0]
+        self.assertEqual((row["state"], row["lastRun"]["code"]), ("failed", "LOCAL_DEFERRED"))
+        self.assertTrue(row["nextRunAt"])
+        self.assertIsNone(row["lastSuccessAt"])
+        self.assertEqual(len(self.calls.read_text().splitlines()), 4)
+        self.executable.write_text(self.executable.read_text().replace("requestId=request", 'requestId="stale"'))
+        self.tick_at(at + timedelta(days=5))
+        self.tick_at(at + timedelta(days=6))
+        self.assertEqual(self.supervisor.status()["jobs"][0]["state"], "unknown")
+        self.assertEqual(len(self.calls.read_text().splitlines()), 5)
+
     def test_daytime_wrapper_skips_missed_night_and_rejects_late_worker(self):
         self.install("local-wrapper")
         self.job.update(schedule=dict(type="interval", minutes=30, activeHours=[4, 24],

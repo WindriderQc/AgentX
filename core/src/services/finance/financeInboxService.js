@@ -126,10 +126,15 @@ function createFinanceInbox({ env = process.env, ingest = ingestDocument, logger
     if (settings.scheduleEnabled || state.lifecycle !== 'active') return null;
     const scan = await scanOnce();
     if (!scan.started) return null;
-    if (!scan.results.every(({ outcome }) => ['reconciled', 'duplicate', 'needs_review'].includes(outcome))) {
+    const receipt = { requestId, started: true, completedAt: state.lastScanAt };
+    // scanFiles stops at the first deferral. Admission has been released,
+    // so a later occurrence can check again without replaying this request.
+    const deferred = scan.results.at(-1)?.outcome === 'deferred';
+    const settled = deferred ? scan.results.slice(0, -1) : scan.results;
+    if (!settled.every(({ outcome }) => ['reconciled', 'duplicate', 'needs_review'].includes(outcome))) {
       throw new Error('Finance inbox scan incomplete');
     }
-    return { requestId, started: true, completedAt: state.lastScanAt };
+    return deferred ? { ...receipt, deferred: true } : receipt;
   }
 
   function start() {

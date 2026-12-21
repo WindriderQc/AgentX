@@ -49,7 +49,7 @@ class Worker:
                 return public_record(run_report(self.store, job, request_id, active_path))
             local_job = job["kind"] in LOCAL_JOBS
             if local_job:
-                from .local_jobs import authorize, confirmed_triage_failure
+                from .local_jobs import authorize, confirmed_triage_failure, confirmed_deferral
                 authorize(self.store, job, request_id, source_at)
             command, cwd, environment, receipt = handlers.prepare(job, request_id, source_at)
             # No action has started before configuration is validated.
@@ -83,6 +83,8 @@ class Worker:
                 if (local_job and job["kind"] == "gmail-triage" and exit_code == 3
                         and confirmed_triage_failure(output, request_id)):
                     record["code"] = "TRIAGE_CONFIRMED_FAILURE"
+                elif job["kind"] == "local-wrapper" and exit_code == 3 and confirmed_deferral(output, request_id):
+                    record["code"] = "LOCAL_DEFERRED"
                 elif (local_job and exit_code not in {0, 2}) or (
                         exit_code == 3 and job["kind"] in {"recovery-capture", "recovery-replica"}):
                     record.update(state="unknown", code="NATIVE_OUTCOME_UNKNOWN", phase="executing")

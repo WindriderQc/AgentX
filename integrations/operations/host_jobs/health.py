@@ -8,6 +8,8 @@ from .store import save
 
 
 def held(job, own, last=None):
+    if job["kind"] == "local-wrapper" and last and last.get("code") == "LOCAL_DEFERRED":
+        return False
     # Only a confirmed pre-effect refusal may opt out of the failure limit.
     # The supervisor still fences every non-terminal request before this check.
     if (job["kind"] == "local-wrapper" and job.get("continueOnFailure") is True and last

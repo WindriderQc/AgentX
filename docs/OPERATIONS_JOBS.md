@@ -61,7 +61,11 @@ the absolute path `executable` owned by the worker user or root, executable
 and not writable by group or others. The supervisor passes no arguments.
 On success print only the JSON object
 `{"kind":"local-wrapper","requestId":"<AGENTX_OPERATION_REQUEST_ID>","verified":true}`
-and exit zero. Exit 2 means a confirmed refusal before effects. Other
+and exit zero. Exit 2 means a confirmed refusal before effects. A confirmed
+deferral after release may return exit 3 with exactly
+`{"kind":"local-wrapper","requestId":"<AGENTX_OPERATION_REQUEST_ID>","state":"deferred"}`.
+It records a failed occurrence with `LOCAL_DEFERRED` and allows the next slot.
+Other
 nonzero exits and uncertain results fence the request until reconciliation.
 A read-only fetch can set `continueOnFailure: true` in the supervisor job to
 keep future occurrences after repeated refusals. It never retries a lost reply.
@@ -85,7 +89,8 @@ with no internal timer before enabling the local schedule. The worker posts
 its UUID v4 as `operationRequestId` to `POST /api/finance/inbox/scan` once.
 Only the active singleton accepts this mode. Check HTTP 200 and the matching
 `data.requestId`, `started: true` and `completedAt` after Finance releases
-its lock. No file details are returned. A normal interactive request still
+its lock. HTTP 409 with `FINANCE_SCAN_DEFERRED` and the matching receipt
+confirms deferral after release. No file details are returned. A normal interactive request still
 returns HTTP 202. To restore polling, pause the job, reconcile any accepted
 scan, then remove the override.
 

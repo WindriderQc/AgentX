@@ -124,6 +124,7 @@ function createFinanceRoutes({ inbox = financeInbox } = {}) {
       try {
         const receipt = await inbox().scanForOperations(requestId);
         if (!receipt) return res.status(409).json({ status: 'error', code: 'FINANCE_SCAN_UNAVAILABLE' });
+        if (receipt.deferred) return res.status(409).json({ status: 'error', code: 'FINANCE_SCAN_DEFERRED', data: receipt });
         return res.json({ status: 'success', data: receipt });
       } catch {
         // File names, ledger data and native errors stay inside Finance.

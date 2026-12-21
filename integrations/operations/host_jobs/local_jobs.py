@@ -77,16 +77,23 @@ def _receipt(stdout):
         raise invalid
 
 
-def confirmed_triage_failure(output, request_id):
-    """Only trust a bounded, exact failure proof from the exited local runner."""
+def _failure_receipt(output):
     with output.open("rb") as stream:
         raw = stream.read(1025)
-    if len(raw) > 1024:
-        return False
-    try:
-        receipt = _receipt(raw.decode("utf-8"))
-    except (UnicodeError, JobError):
-        return False
+    if len(raw) <= 1024:
+        try:
+            return _receipt(raw.decode("utf-8"))
+        except (UnicodeError, JobError):
+            return None
+    return None
+
+
+def confirmed_deferral(output, request_id):
+    return _failure_receipt(output) == {"kind": "local-wrapper", "requestId": request_id, "state": "deferred"}
+
+
+def confirmed_triage_failure(output, request_id):
+    receipt = _failure_receipt(output)
     return (isinstance(receipt, dict)
             and set(receipt) == {"kind", "requestId", "verified", "state", "phase", "pendingWrite", "pendingModel"}
             and receipt["kind"] == "gmail-triage" and receipt["requestId"] == request_id
