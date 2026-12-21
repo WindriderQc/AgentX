@@ -9,7 +9,7 @@ const { visibleContent } = require('../../helpers/ollamaResponseHandler');
 const { matrix } = require('./plan');
 const { MAX_NOTE } = require('./formats');
 const { patchFeedback } = require('./patchValidation');
-const { fallbackSeat } = require('./selection');
+const { selectRevision } = require('./selection');
 const { summarize } = require('./report');
 
 const participant = { role: 'system', content: withCouncilAdvisoryGuard(
@@ -112,13 +112,10 @@ async function runArm({ plan, task, pair, strategy, shared, callModel, dryRun, o
       role: 'user', content: buildSynthesisRequest(question + patchFeedback(turns), JSON.stringify(evidence))
     }]);
   }
-  // Fix selection using only phase, seat and applicability, before the
-  // verifier sees any participant. Drafts are never fallback candidates.
-  const seat = plan.fallback ? fallbackSeat(calls) : null;
   const end = now();
 
-  // Grade only after selection. The private tests never pick the best sample
-  // or tell a participant which answer to copy.
+  // All calls are complete. Grade each physical answer once. No test result
+  // goes back to a participant or costs another generation.
   const members = [];
   for (const [i, draft] of drafts.entries()) {
     await yieldToHeartbeat();
@@ -135,6 +132,7 @@ async function runArm({ plan, task, pair, strategy, shared, callModel, dryRun, o
     });
   }
   const original = answerGrade(task, final);
+  const seat = selectRevision(plan, calls, members, original);
   const verdict = seat === null ? original : { ...members[seat - 1].revised };
   // Standalone costs include the same draft work in every team. Campaign
   // totals count the actual time and calls only once.

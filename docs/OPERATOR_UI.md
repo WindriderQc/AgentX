@@ -383,14 +383,17 @@ check. Planning never starts inference.
 paired differences against **Independent** to estimate what sharing changed.
 The three teams share blind drafts from v2 onward. The campaign total counts those
 calls once. Each strategy shows its full cost if run alone. Compare scores
-by seed and check how many patches applied before tests. For v4 repairs,
+by seed and check how many patches applied before tests. From v4 onward,
 the board also reports how many shared drafts included both a `CHECK:` line
 and an applicable patch. From v3 onward, Benchmark builds diffs from
 numbered line replacements. **Revision fallback**
 shows original passes, replacements, recovered passes and the final count.
 A chair patch that cannot apply gives way to the first applicable revision
-in seat order, before tests. Expand individual trials to inspect which
-revision was used and compare raw chair verdicts on identical inputs.
+in seat order. From v5 onward, an applicable chair patch that fails the
+public test gives way to the first revision that passes it. **Fallback by
+cause** separates these two choices. At most one replacement is made.
+Withheld and regression tests only affect the score. Expand individual trials
+to inspect the selected seat and compare raw chair verdicts on identical inputs.
 An incomplete experiment has no accuracy report.
 These results stay separate from model ranks and qualifications. See the
 [collaboration protocol](../benchmark/docs/collaboration.md) for budgets,

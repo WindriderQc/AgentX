@@ -112,8 +112,9 @@ accompany a useful check.
 
 Solo, revisions and synthesis retain the v3 blocks-only request. Reviewers
 and the chair can receive different evidence as drafts change. Both the
-draft question and the final question contribute to the v4 task fingerprint.
-The math suite keeps the v3 plan and prompts. Historical v1 through v3
+draft question and the final question contribute to the task fingerprint
+from v4 onward. The v5 plan adds a selection rule without changing these
+questions. The math suite keeps the v3 plan and prompts. Historical v1 through v4
 requests replay their recorded protocol without starting a new evaluation.
 
 ## Deterministic repair patches and revision fallback
@@ -148,12 +149,25 @@ Each reviewing member sees only its own draft diagnostic. The board carries
 only a peer's posted note. The chair sees diagnostics on all proposals.
 Diagnostics use fixed messages and omit Git errors and private file names.
 
-If the chair's patch applies, it is the selected answer, even if tests later
-fail. Otherwise, the first applicable **revision** in seat order replaces it.
-With no eligible revision the original failure stands. Solo, drafts and math
-never participate in fallback. Selection precedes grading. An eligible
-revision is graded once and its verdict is reused. No extra model call,
-additional token allowance or verifier-guided search is involved.
+After the chair returns its patch, Benchmark grades each answer once.
+Starting with v5, two **mutually exclusive** rules apply to the original
+chair answer, in the same seat order for every team.
+
+1. If the patch cannot apply, take the first applicable **revision**.
+   This is the v3 and v4 rule. A failing replacement gets no second chance.
+2. If the patch applies and fails the public test, take the first applicable
+   **revision** that passes that test. The plan records this rule as
+   `publicFallback: first-public-passing-revision`. In v3 and v4 an applicable
+   chair patch always stood.
+
+Keep the original answer when it passes the public test or no revision
+qualifies. Solo, drafts and math never participate in fallback. A rejection
+before execution supplies no public test signal. The selector uses only
+patch applicability and the isolated grader's public pass flags. A revision
+that passes the public test but fails a withheld or regression test still
+wins over a later fully correct revision and scores a failure. Neither the
+combined grade nor any test output goes into a model request. Reusing the
+existing verdict adds no test execution, model call or output budget.
 
 The report distinguishes raw and selected results.
 
@@ -162,11 +176,17 @@ The report distinguishes raw and selected results.
 - The selection table gives the original success count, replacements,
   recovered passes, and how many selected answers applied and passed.
   Individual trials identify the seat and original failure on replacement.
+  In v5, **Fallback by cause** splits team replacements and recoveries by
+  the original problem. The public counts exclude inapplicable syntheses,
+  even if the selected revision subsequently fails the public test.
 - Final accuracy, per-seed counts and paired contrasts use the selected
   verdicts. The difference between original and selected success counts
   measures the observed contribution of fallback on these same calls.
   Comparing v3 with v2 also changes the repair prompt and output format.
   Comparing v4 with v3 isolates the first-round format change in the prompts.
+  For v5, subtract `selection.publicFallbackPassed` from the final pass
+  count to recover the v4 policy's result on the exact same generations.
+  A separate v4 run can also differ because the sampled answers changed.
 
 ## Scoring and interpretation
 
