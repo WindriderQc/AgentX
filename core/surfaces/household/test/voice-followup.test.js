@@ -49,6 +49,22 @@ test('only a weak English preview in an open French Family exchange can request 
   assert.equal(calls, 0);
 });
 
+test('a weak English answer, acknowledgment or number keeps its words even if French would yield a question', async () => {
+  let checks = 0;
+  const decode = () => { checks++; return { ...complete, text: 'Et après ?' }; };
+  for (const text of ['Nope', 'Sure!', 'Yeah', 'Not yet', 'Thanks.', 'Go back', 'One', 'Forty-two',
+    'Again?', 'Great, thanks!', 'Two more', 'I don’t know', 'Okay', 'Yup', 'Not now', 'Right']) {
+    assert.equal(await confirmFollowup(offer, { ...preview, text }, clip, new AbortController().signal, decode), undefined, text);
+  }
+  assert.equal(checks, 0);
+  // A whole acknowledgment differs from a fragment with no reliable cues.
+  for (const text of ['Yeah, okay?', 'Yeah, perfect.']) {
+    const result = await confirmFollowup(offer, { ...preview, text }, clip, new AbortController().signal, decode);
+    assert.equal(result.text, 'Et après ?');
+  }
+  assert.equal(checks, 2);
+});
+
 test('the optional local check never invents speech or adopts commands, a weak guess or an error', async () => {
   for (const alt of [null, { ...complete, control: 'stop' }, { ...complete, detectedLanguage: 'en' },
     { ...complete, recognition: { ...complete.recognition, avgLogProbability: -1.1 } },

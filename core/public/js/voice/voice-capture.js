@@ -103,13 +103,19 @@
   const shortQuestion = new RegExp('^(?:et (?:' + [weekday, relativeDay, timeOfDay, continuation].join('|')
     + ')|(?:ou|quand|comment) ca|(?:avec|pour|chez) qui|a quelle heure)$');
 
+  // A weak score alone cannot turn a short answer or number into a
+  // French question. Keep the original language for complete replies.
+  const englishAnswer = /^(?:yeah|yep|yup|nope|nah|okay|sure|right|correct|please|again|go back|not yet|of course|not now|never mind|i don t know)$/;
+  const englishNumber = /\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million)\b/;
+
   function uncertainQuestion(text, evidence) {
     if (evidence.avgLogProbability > -.6 || !/^[\p{L} ,!?’'.…-]+$/u.test(text.trim())
         || /\p{L}\.\p{L}/u.test(text) || isSubtitleArtifact(text) || isStopControl(text)
         || isStandbyControl(text, 'fr') || addressedText(text) !== null) return false;
     const words = controlWords(text), score = speechLanguage.scoreSpeechLanguage(text);
     return !!words && words.split(' ').length <= 4 && !score.english && !score.french && !shortQuestion.test(words)
-      && !/nestor|\b(?:oui|non|yes|no|ok|help|voice|tomorrow|please|next|when|where|which|who)\b/.test(words)
+      && !englishAnswer.test(words) && !englishNumber.test(words)
+      && !/nestor|\b(?:oui|non|yes|no|ok|help|voice|thanks|thank|tomorrow|please|next|when|where|which|who)\b/.test(words)
       && !/\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b/.test(words);
   }
 

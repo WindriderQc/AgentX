@@ -949,9 +949,10 @@ seconds. The second request uses local French transcription with a
 1.2-second deadline. It cannot start browser dictation.
 
 * A weak English detection can yield to a short French follow-up such as
-  “Et après ?” or “Et le lendemain ?”. Recognizable questions, numbers,
-  controls and clear English cues keep their first transcription. A
-  follow-up check cannot introduce a command.
+  “Et après ?” or “Et le lendemain ?”. Recognizable questions, controls,
+  spoken numbers such as “forty-two” and complete English answers such
+  as “sure” or “not yet” keep their first transcription without a retry.
+  A follow-up check cannot introduce a command.
 * If a French preview contains only the name, standby requires a separate
   full transcription of the verb followed by the name. A bare or repeated
   name never counts as the command.
