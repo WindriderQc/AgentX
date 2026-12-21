@@ -15,7 +15,7 @@ function fixture(options = {}) {
   const fetchImpl = async (url, init) => {
     const path = new URL(url).pathname;
     calls.push({ path, ...init, body: init.body && JSON.parse(init.body) });
-    if (options.fetch) return options.fetch(path, init, calls);
+    if (options.fetch) return options.fetch(path, init, calls, new URL(url).searchParams);
     if (path === '/v1/runs') return reply({ run_id: 'run_synthetic' });
     if (path.endsWith('/events')) return stream([
       { event: 'reasoning.available', text: 'Never speak this internal text' },
@@ -618,16 +618,86 @@ function voiceToolTurns(change = () => {}) {
   const page = { session_id, data: rows.map(row => ({ ...row, session_id })) };
   const receipt = completed({ output, session_id, created_at: 100 });
   change({ page, events, receipt });
-  const f = fixture({ fetch: async path => {
+  const f = fixture({ fetch: async (path, _init, _calls, query) => {
     if (path === '/v1/runs') return reply({ run_id });
     if (path.endsWith('/events')) return stream(events.map(e => ({ run_id, ...e })));
-    if (path.endsWith('/messages')) return reply(page);
+    if (path.endsWith('/messages')) return reply({ ...page, data: page.data.slice(-Number(query.get('limit'))) });
     return reply(receipt);
   } });
   f.request.channel = 'voice';
   f.request.turnContext = '';
   return { f, output };
 }
+
+const refined = { ...videoGrant, youtubeTicket: '9876aaaa-bbbb-4abc-89ab-1234567890ff' };
+function deferredSearch(change = () => {}, tools = [videoSearch, videoSearch]) {
+  const run = voiceToolTurns(({ page, events }) => {
+    const rows = page.data;
+    const toolEvents = events.filter(e => e.event === 'tool.completed');
+    events.length = 0;
+    for (const [i, tool] of ['tool_describe', ...tools].entries()) {
+      const assistant = rows[1 + i * 2], result = rows[2 + i * 2];
+      const call = assistant.tool_calls[0];
+      assistant.content = ['Je cherche.', '', 'Je précise.'][i];
+      const args = { query: 'avions en papier', ...(i === 2 && { recentChannel: false }) };
+      call.function = i ? { name: 'tool_call', arguments: JSON.stringify({ calls: [{ name: tool, arguments: args }] }) } : { name: tool };
+      result.tool_name = tool;
+      if (i) result.content = JSON.stringify({ result: JSON.stringify(i === 1 ? videoGrant : refined) });
+      if (assistant.content) events.push({ event: 'message.delta', delta: assistant.content + '\n\n' });
+      events.push({ ...toolEvents[i], tool, tool_call_id: call.id });
+    }
+    events.push({ event: 'message.delta', delta: rows.at(-1).content }, { event: 'run.completed' });
+    rows.push({ role: 'session_meta', session_id: page.session_id, timestamp: 104, content: null });
+    change({ rows, events });
+  });
+  run.f.request.youtubeEnabled = true;
+  return run;
+}
+
+test('spoken discovery and sequential deferred searches confirm all speech and deliver only the final list', async () => {
+  const { f, output } = deferredSearch();
+  const result = await f.run(f.request);
+  assert.equal(result.youtubeTicket, refined.youtubeTicket);
+  assert.equal(result.text, output);
+  assert.equal(f.deltas.join(''), 'Je cherche.\n\nJe précise.\n\n' + output);
+  assert.equal(f.saved().deliveryProof, 'native_voice_turn');
+  assert.doesNotMatch(JSON.stringify([f.writes, f.deltas, f.activity, result]), /youtubeTicket|9876aaaa|1234aaaa/);
+  assert.equal((await f.run(f.request)).youtubeTicket, undefined);
+});
+
+test('only separate successful search receipts can supersede the previous list', async () => {
+  const play = 'mcp__agentx_owner__youtube_play';
+  for (const [change, tools] of [
+    [({ rows }) => { rows[4].content = '{}'; }],
+    [({ rows }) => { rows[6].content = '{}'; }],
+    [({ rows }) => { rows[6].content = rows[4].content; }],
+    [({ rows, events }) => {
+      rows[3].tool_calls.push(...rows[5].tool_calls);
+      rows.splice(5, 1);
+      events.splice(3, 1);
+    }],
+    [({ events }) => { events[2].tool_call_id = 'foreign'; }],
+    [({ events }) => { events[2].error = true; }],
+    [undefined, [play, play]], [undefined, [play, videoSearch]], [undefined, [videoSearch, play]]
+  ]) {
+    const { f } = deferredSearch(change, tools);
+    assert.equal((await f.run(f.request)).youtubeTicket, undefined);
+  }
+});
+
+test('a metadata trailer cannot hide content or waive any commentary, session or tool match', async () => {
+  for (const change of [
+    ({ rows }) => { rows.at(-1).session_id = 'foreign'; },
+    ({ rows }) => { rows.at(-1).content = 'Another reply'; },
+    ({ rows }) => { rows.at(-1).tool_call_id = 'read_2'; },
+    ({ rows }) => { rows[4].tool_name = 'other'; },
+    ({ rows }) => { rows[3].tool_calls[0].function.arguments = '{"name":"other"}'; },
+    ({ events }) => { events[3].delta = 'Je modifie.\n\n'; }
+  ]) {
+    const { f } = deferredSearch(change);
+    await assert.rejects(f.run(f.request), { code: 'HERMES_OUTPUT_MISMATCH' });
+  }
+});
 
 test('complete tool commentary and final speech can be confirmed by the same native turn without resubmission', async () => {
   for (const missingMarkers of [false, true]) {

@@ -526,7 +526,7 @@ function createPersonaTurnHandler({
         if (selection.knowledge) knowledge = selection.knowledge;
         if (!result.continuity && !pack.childSafe) continuity.personal = { status: 'ready', authority: 'agentx.core', notes: recall.memories };
         if (backend === 'opencode') knowledge.status = 'not-transmitted';
-        toolEvidence = result.tools; youtube?.complete(result, display);
+        toolEvidence = result.tools;
         const receiptSound = soundEnabled && result.soundId ? sounds.get(result.soundId) : turnReceipts.receiptSound({ pack, clipPlayer, preselected, evidence: toolEvidence, sounds, soundTurnId });
         if (receiptSound !== undefined) sound = receiptSound;
         entry.plantDisplay ||= await turnReceipts.receiptPlant({ pack, backend, evidence: toolEvidence, plants: runtimeServices.household?.plants, language: preferredSpeechLanguage });
@@ -572,7 +572,7 @@ function createPersonaTurnHandler({
           entry.generated = replyText;
           throw Object.assign(new Error('The agent did not produce the brief Hello opening. Its attempt was retained; no automatic retry was started.'), { code: 'LLMX_OPENING_INVALID' });
         }
-        if (streaming) event('tools', { evidence: toolEvidence });
+        youtube?.complete(result, display); if (streaming) event('tools', { evidence: toolEvidence });
       }
       if (abort.signal.aborted) return;
       for (const block of [entry.localDisplay, entry.tidyDisplay, entry.plantDisplay].filter(Boolean)) { display.push(block); event('show', { block }); }
