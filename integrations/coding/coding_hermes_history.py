@@ -28,7 +28,10 @@ def tool_state(name, content):
                 meta['exit'] = code
                 error |= code != 0
             if isinstance(record.get('output'), str):
-                content = record['output'] or str(record.get('error') or '')
+                output = record['output']
+                content = output or str(record.get('error') or '')
+                if type(code) is int and code != 0 and not output.strip():
+                    content = str(record.get('error') or '').strip() or f'Command exited with code {code}'
     return {'status': 'error' if error else 'completed', 'metadata': meta,
             'error' if error else 'output': content}
 

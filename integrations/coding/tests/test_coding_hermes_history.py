@@ -78,6 +78,7 @@ class HermesSessions(unittest.TestCase):
                         (self.sid, json.dumps([self.call])))
         self.db.commit()
         self.inv = self.capture.value['invocationId']
+        project_terminal = load('coding_hermes_history').tool_state
 
     def result(self, call='call_id', code=0):
         self.db.execute("INSERT INTO messages(session_id,role,tool_call_id,tool_name,content) VALUES(?, 'tool',?,'terminal',?)",
