@@ -12,11 +12,11 @@ const express = req('express'), {chromium} = require('playwright');
 const {createOperationsService} = req('./src/services/operationsJobsService');
 const {mount} = req('./routes/operations-jobs');
 const {createAutomationsService} = req('./src/services/automationsService');
-const {buildOpenClawCronEvidence} = req('./integrations/runtime-bridges/openclaw/runtimeEvidence');
 const {buildProductNavigation} = require(tree + '/shared/productNavigation');
 const kinds = ['codex-usage', 'memory-review-submit', 'offhost-backup', 'archive-mirror', 'bundle-delivery'];
 const names = ['Activité Codex', 'Collecte mémoire', 'Copies de secours', 'Archives', 'Paquets publiés'];
 const ids = ['usage', 'memory', 'backups', 'archive', 'delivery'];
+const external = {hostLabel: 'Workstation', nativeId: 'user:system-observation.timer', cadence: '1 min +0–2 s'};
 const startedAt = new Date(Date.now() - 60000).toISOString(), finishedAt = new Date(Date.now() - 45000).toISOString();
 let nativeRevision = 1, offline = false, loseReply = false;
 const effects = [], edits = [], runs = [];
@@ -25,9 +25,12 @@ const jobs = kinds.map((kind, index) => ({id: ids[index], name: names[index], de
   gateType: index === 2 ? 'core-backup' : index === 3 ? 'snapshot' : index === 4 ? 'file' : null,
   source: {ready: true, sourceAt: finishedAt}, nextRunAt: new Date(Date.now() + 600000).toISOString(), lastSuccessAt: finishedAt,
   lastRun: {requestId: `12345678-1234-4234-8234-12345678900${index}`, jobId: ids[index], state: 'completed', trigger: 'scheduled', createdAt: startedAt, startedAt, finishedAt, exitCode: 0, metrics: {files: index + 2, verified: index > 1}}}));
+Object.assign(jobs[1], {state: 'failed', lastSuccessAt: null});
+Object.assign(jobs[1].lastRun, {state: 'failed', exitCode: 1, metrics: {}});
 runs.push(...jobs.map(job => job.lastRun));
 function snapshot() {return {contract: 'agentx.operations/v1', available: true, revision: nativeRevision, observedAt: new Date().toISOString(),
   supervisor: {label: 'Operations server', lastTickAt: new Date().toISOString()}, jobs, history: [...runs].reverse(), historyTotal: runs.length,
+  declarations: [external],
   patchHosts: [{id: 'test-host', label: 'Hôte synthétique', maxAgeHours: 24, observation: {requestId: 'f2a71a1c-45b3-4150-8f93-8ced09efb819',
     state: 'completed', finishedAt, metrics: {indexUpdatedAtSeconds: Math.floor(Date.parse(finishedAt) / 1000), confirmedUpgrades: 2, pendingPackages: 3, heldPackages: 0, rebootMarker: true}}},
     {id: 'unobserved', label: 'Hôte sans relevé', maxAgeHours: 24}],
@@ -67,16 +70,13 @@ let server, browser;
   app.use('/vendor/fontawesome/6.4.0', express.static(core + '/node_modules/@fortawesome/fontawesome-free'));
   app.use(express.static(core + '/public'));
   const service = createOperationsService({env: {AGENTX_OPERATIONS_SSH_TARGET: 'operator@synthetic'}, runner, mirror: async () => {}});
-  let cronOffline = false;
-  const cronJobs = Array.from({length: 32}, (_, index) => ({id: `native-${index}`, name: index === 0 ? 'Native promotion' : `Automation ${String(index + 1).padStart(2, '0')}`, enabled: index < 15,
-    agentId: index === 0 ? null : 'assistant', schedule: {kind: 'cron', expr: `${index % 60} ${index % 24} * * *`, tz: 'America/Toronto'},
-    payload: {kind: index === 0 ? 'agentTurn' : 'command', message: index === 0 ? '__openclaw_memory_core_short_term_promotion_dream__' : '', argv: ['private-command']},
-    state: {lastRunAtMs: Date.parse(startedAt), nextRunAtMs: Date.now() + 3600000, lastRunStatus: index === 2 ? 'error' : 'ok'}}));
   const automations = createAutomationsService({operations: service,
-    readCron: async () => {if (cronOffline) throw Error('Native owner offline'); return buildOpenClawCronEvidence({jobs: cronJobs});},
+    composition: () => ({data: {nodes: [{kind: 'host', id: 'synthetic', name: 'Workstation'}]}}),
+    readScopes: () => ({fleetOperations: [], declarations: [{...external, name: 'Contrôle du système', scope: 'host', cadenceSeconds: 60}]}),
     readBackup: () => ({enabled: true, anchor: 'cron', cron: '0 3 * * *', timezone: 'America/Toronto', lastStatus: 'success', lastStartedAt: startedAt}),
-    readMirrors: async () => [...Array.from({length: 13}, (_, index) => ({sourceId: `oc-Retired job ${index}`, name: `Retired job ${index}`, metadata: {scheduler: 'openclaw', originalJobId: `retired-${index}`, mirrorState: 'absent-from-openclaw'}})),
-      {sourceId: 'oc-Native promotion', name: 'Duplicate projection', metadata: {scheduler: 'openclaw', originalJobId: 'native-0', mirrorState: 'absent-from-openclaw'}}]});
+    readMirrors: async () => [
+      {sourceId: 'oc-Retired', name: 'Retired job', metadata: {scheduler: 'openclaw', originalJobId: 'retired', mirrorState: 'absent-from-openclaw'}},
+      {sourceId: 'oc-Duplicate', name: 'Duplicate projection', metadata: {scheduler: 'openclaw', originalJobId: 'retired', mirrorState: 'absent-from-openclaw'}}]});
   mount(app, {service, automations});
   app.get('/api/health', (_r, res) => res.json({status: 'ok'}));
   server = app.listen(0, '127.0.0.1'); await new Promise(resolve => server.once('listening', resolve));
@@ -88,33 +88,52 @@ let server, browser;
   page.on('pageerror', error => pageErrors.push(error.message));
   await page.route('**/*', route => new URL(route.request().url()).origin === base ? route.continue() : route.abort());
   await page.goto(base + '/operations-jobs');
-  await page.waitForFunction(() => document.querySelector('#metricActive').textContent === '21');
-  assert.equal(await page.locator('.oj-job').count(), 21);
-  await page.screenshot({path: report + '/desktop.png', fullPage: true});
+  await page.waitForFunction(() => document.querySelector('#metricActive').textContent === '7');
   assert.equal(new URL(page.url()).pathname, '/automations');
-  assert.equal(await page.locator('.oj-job').count(), 21);
+  assert.equal(await page.locator('.oj-job').count(), 7);
+  assert.equal(await page.locator('.oj-job-details:visible').count(), 7);
+  assert.equal(await page.locator('[data-source-owner=openclaw], #jobsOwner option[value=openclaw]').count(), 0);
+  const usage = page.locator('[data-job-id=usage] .oj-job-details');
+  assert.match(await usage.innerText(), /Hôte · synthetic/);
+  assert.match(await usage.innerText(), /900 s/);
+  assert.match(await usage.innerText(), /Succès · Observé/);
+  assert.match(await page.locator('[data-job-id=memory] .oj-job-details').innerText(), /Échec · Observé/);
+  assert.equal(await usage.locator(`time[datetime="${startedAt}"]`).count(), 1);
+  assert.equal(await usage.locator(`time[datetime="${jobs[0].nextRunAt}"]`).count(), 1);
+  const backup = page.locator('[data-job-id="core:backup"] .oj-job-details');
+  assert.match(await backup.innerText(), /Flotte/);
+  assert.match(await backup.innerText(), /86\s400 s/);
+  const declaration = page.locator('[data-job-id^="declared_"]');
+  assert.match(await declaration.innerText(), /1 min \+0–2 s/);
+  assert.match(await declaration.innerText(), /60 s/);
+  assert.match(await declaration.innerText(), /Résultat inconnu · Non observé/);
+  assert.equal(await declaration.locator('[data-action], a').count(), 0);
   await page.evaluate(() => scrollTo(0, 0)); await page.screenshot({path: report + '/desktop.png', fullPage: true});
   assert.equal(await page.locator('.oj-job-expanded:visible').count(), 0);
   await page.locator('[data-job-expand=usage]').click(); assert.equal(await page.locator('.oj-job-expanded:visible').count(), 1);
-  await page.locator('#densityDetailed').click(); assert.equal(await page.locator('.oj-job-expanded:visible').count(), 21);
+  await page.locator('#densityDetailed').click(); assert.equal(await page.locator('.oj-job-expanded:visible').count(), 7);
   await page.locator('#densityCompact').click();
   await page.locator('#jobsFilter').selectOption('all');
-  assert.equal(await page.locator('.oj-job').count(), 38);
-  assert.equal(await page.locator('.oj-native-job a').count(), 33);
-  assert.equal(await page.locator('#operationsJobs').innerText().then(text => text.includes('Duplicate projection')), false);
-  await page.locator('#jobsFilter').selectOption('archived'); assert.equal(await page.locator('.oj-job').count(), 13);
-  assert.equal(await page.locator('#operationsJobs [data-action]').count(), 0);
-  await page.locator('#jobsFilter').selectOption('all');
-  await page.locator('#jobsOwner').selectOption('openclaw'); assert.equal(await page.locator('.oj-job').count(), 32);
-  await page.locator('#operationsSearch').fill('Native promotion'); assert.equal(await page.locator('.oj-job').count(), 1);
-  assert((await page.locator('.oj-job').innerText()).toLocaleLowerCase().includes('fonction native'));
+  assert.equal(await page.locator('.oj-job').count(), 7);
+  assert.equal(await page.locator('.oj-native-job a[href="/backup"]').count(), 1);
+  await page.locator('#jobsOwner').selectOption('core');
+  assert.equal(await page.locator('.oj-job').count(), 1);
+  await page.locator('#jobsFilter').selectOption('archived');
+  assert.equal(await page.locator('.oj-job').count(), 1);
+  assert.match(await page.locator('#operationsJobs').innerText(), /Référence conservée/);
+  assert.equal(await page.locator('#operationsJobs [data-action], #operationsJobs a').count(), 0);
+  assert.equal(await page.locator('#jobsOwner').isDisabled(), true);
+  await page.locator('[data-source-owner=operations]').click();
+  assert.equal(await page.locator('.oj-job').count(), 6);
+  await page.locator('#operationsSearch').fill('synthetic');
+  assert.equal(await page.locator('.oj-job').count(), 6);
   await page.locator('#operationsSearch').fill(''); await page.locator('#jobsOwner').selectOption('all');
   assert.equal(await page.locator('#calendarTab').getAttribute('href'), '/automations?view=calendar');
   await page.locator('[data-action=toggle][data-job=usage]').click();
-  await page.waitForFunction(() => document.querySelector('#metricActive').textContent === '20');
+  await page.waitForFunction(() => document.querySelector('#metricActive').textContent === '6');
   assert.equal(effects.length, 0);
   await page.locator('[data-action=toggle][data-job=usage]').click();
-  await page.waitForFunction(() => document.querySelector('#metricActive').textContent === '21');
+  await page.waitForFunction(() => document.querySelector('#metricActive').textContent === '7');
   await page.locator('[data-action=settings][data-job=usage]').click();
   await page.locator('#operationsSettings [name=minutes]').selectOption('60');
   await page.locator('#operationsSettings button[type=submit]').click();
@@ -141,6 +160,7 @@ let server, browser;
   await page.locator('#operationsRefresh').click();
   await page.waitForFunction(() => document.querySelector('[data-job-id=usage]').textContent.toLocaleLowerCase().includes('aucun paquet installé'));
   assert((await page.locator('[data-job-id=usage]').innerText()).includes('hors périmètre'));
+  assert.match(await usage.innerText(), /Résultat inconnu · Non observé/);
   await page.locator('[data-action=settings][data-job=usage]').click(); nativeRevision++;
   await page.locator('#operationsSettings button[type=submit]').click();
   await page.waitForFunction(() => document.querySelector('#settingsError').textContent.includes('changé'));
@@ -166,15 +186,14 @@ let server, browser;
   offline = true; await page.locator('#operationsRefresh').click();
   await page.waitForFunction(() => document.querySelector('#operationsConnection').textContent.includes('partielle'));
   assert.equal(await page.locator('[data-action=run]:enabled').count(), 0);
+  assert.match(await usage.innerText(), /Relevé périmé/);
+  assert.match(await usage.innerText(), /Non observé/);
+  assert.equal(await page.locator('.oj-job-stale').count(), 6);
+  assert.equal(await page.locator('.oj-job-stale').first().evaluate(el => getComputedStyle(el).filter), 'grayscale(1)');
   offline = false; await page.locator('#operationsRefresh').click();
   await page.waitForFunction(() => document.querySelector('#operationsConnection').textContent.includes('À jour'));
   assert((await page.locator('#operationsNotice').innerText()).includes('reçu natif'));
-  cronOffline = true; await page.locator('#operationsRefresh').click();
-  await page.waitForFunction(() => document.querySelector('#automationSources').textContent.includes('Ancien relevé'));
-  assert.equal(await page.locator('.oj-native-job a[target=_blank]').count(), 0);
-  assert.equal(await page.locator('.oj-native-job').count(), 16);
-  cronOffline = false; await page.locator('#operationsRefresh').click();
-  await page.waitForFunction(() => !document.querySelector('#automationSources').textContent.includes('Ancien relevé'));
+  assert.equal(await page.locator('.oj-job-stale').count(), 0);
   await page.locator('#jobsFilter').selectOption('active');
   for (const [index, kind] of [[2, 'gmail-triage'], [3, 'memory-review-synthesis']]) {
     const job = jobs[index];
@@ -203,7 +222,7 @@ let server, browser;
   await local.getByText('Chaque minute', {exact: true}).waitFor({state: 'attached'});
   assert.equal(await local.locator('[data-action=run], [data-action=settings]').count(), 0);
   const reportJob = jobs[4];
-  Object.assign(reportJob, {kind: 'scheduled-report', gateType: null, legacyTask: 'native-31', schedule: {type: 'weekdays', at: '08:00', timezone: 'UTC'},
+  Object.assign(reportJob, {kind: 'scheduled-report', gateType: null, schedule: {type: 'weekdays', at: '08:00', timezone: 'UTC'},
     lastScheduledRun: {...reportJob.lastRun, metrics: {verified: true, delivered: true}},
     lastRun: {...reportJob.lastRun, requestId: '72345678-1234-4234-8234-123456789012', trigger: 'manual',
       metrics: {verified: true, manualPreview: true}}});
@@ -227,15 +246,15 @@ let server, browser;
   await delivery.locator('[data-job-expand]').click();
   await delivery.getByText('Rapport produit sans envoi Telegram.', {exact: true}).waitFor();
   assert.doesNotMatch(await delivery.textContent(), /Envoi Telegram confirmé/);
-  cronJobs[31].enabled = true;
+  reportJob.legacyTask = 'retired';
   await page.locator('#operationsRefresh').click();
-  await page.waitForFunction(() => document.querySelector('[data-job-id=delivery]').textContent.includes('encore actif'));
+  await page.waitForFunction(() => document.querySelector('[data-job-id=delivery]').textContent.includes('vérification du transfert'));
   assert.equal(await delivery.locator('[data-action=toggle]').isEnabled(), true);
   await delivery.locator('[data-action=toggle]').click();
   await page.locator('#jobsFilter').selectOption('all');
   await page.waitForFunction(() => document.querySelector('[data-action=toggle][data-job=delivery]').textContent.includes('Reprendre'));
   assert.equal(await delivery.locator('[data-action=toggle]').isDisabled(), true);
-  cronJobs[31].enabled = false;
+  reportJob.legacyTask = '';
   await page.locator('#operationsRefresh').click();
   await page.waitForFunction(() => !document.querySelector('[data-action=toggle][data-job=delivery]').disabled);
   await delivery.locator('[data-action=toggle]').click();
@@ -251,6 +270,6 @@ let server, browser;
   assert.deepEqual(pageErrors, []);
   service.stopObserver();
   fs.writeFileSync(report + '/journey.json', JSON.stringify({passed: true, effects: effects.length, edits: edits.length,
-    checks: ['native inventory deduplication', '32 native jobs and 13 archived mirrors', 'core builtin is not labelled an agent call', 'partial owner outage retains evidence', 'pause/resume does not execute', 'cadence is revision-fenced', 'double-click executes once', 'lost reply retains identity', 'refresh does not redispatch', 'native reconciliation resolves original request', 'inventory escapes names', 'offline disables controls', 'desktop/mobile without overflow'], pageErrors}, null, 2));
+    checks: ['dated catalogue fields and mapped hosts', 'read-only declaration', 'deduplicated archives outside the catalogue', 'partial owner outage retains evidence', 'pause/resume does not execute', 'cadence is revision-fenced', 'double-click executes once', 'lost reply retains identity', 'refresh does not redispatch', 'native reconciliation resolves original request', 'inventory escapes names', 'offline disables controls', 'desktop/mobile without overflow'], pageErrors}, null, 2));
   console.log('Operations browser journey passed: desktop/mobile, native controls and lost-response recovery.');
 })().catch(error => {console.error(error); process.exitCode = 1;}).finally(async () => {if (browser) await browser.close(); if (server) await new Promise(resolve => server.close(resolve));});

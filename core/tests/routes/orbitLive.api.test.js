@@ -4,6 +4,7 @@ const express = require('express');
 const request = require('supertest');
 const { createAgentXProfileGuard } = require('../../../shared/agentxRuntimeProfile');
 const { allowedForFamilyDevice } = require('../../surfaces/household/family-device');
+const { projectSnapshot } = require('../../src/services/operationsJobsService');
 const { createAutomationsService } = require('../../src/services/automationsService');
 const { createOrbitLiveState, projectOrbits } = require('../../src/services/orbitLiveState');
 const { mount } = require('../../routes/operations-jobs');
@@ -15,9 +16,9 @@ const iso = (delta = 0) => new Date(time + delta).toISOString();
 const run = { jobId: 'audit', state: 'completed', startedAt: '2030-05-01T11:00:00.123456+00:00' };
 const job = {
   id: 'audit', owner: 'operations', name: 'Vérification des copies', enabled: true,
-  hostLabel: 'Test Node', schedule: { type: 'interval', minutes: 60 }, lastRun: run, nextRunAt: iso()
+  scope: 'host', hostId: 'test-node', cadenceSeconds: 3600, observed: true,
+  lastRun: { startedAt: run.startedAt, result: 'success' }, nextRunAt: iso()
 };
-const host = { id: 'test-node', kind: 'host', name: 'Test Node' };
 const source = { id: 'operations', available: true, observedAt: iso() };
 function catalogue(overrides = {}) {
   return { contract: 'agentx.automations/v1', available: true, observedAt: iso(), sources: [source], jobs: [job], ...overrides };
@@ -27,7 +28,7 @@ function app(readCatalogue, { profile = 'full', familyDevice } = {}) {
   server.use(createAgentXProfileGuard(profile));
   server.use((req, res, next) => { req.familyDevice = familyDevice; next(); });
   server.use('/api/nerve-center', createRouter({
-    readCatalogue, composition: () => ({ data: { nodes: [host] } }), now: () => time
+    readCatalogue, now: () => time
   }));
   return request(server);
 }
@@ -47,77 +48,80 @@ test('the owner receives only the dated, bounded scene contract with normalized 
 test('the mounted route shares the automation catalogue without a mirror write or an execution entrance', async () => {
   const server = express();
   const now = Date.now();
+  const external = { hostLabel: 'Remote', nativeId: 'private/path.timer', cadence: 'daily' };
+  const snapshot = { available: true, observedAt: new Date(now).toISOString(), jobs: [
+    { id: 'audit', name: 'Audit', enabled: true, hostLabel: 'Remote', lastRun: { ...run, startedAt: new Date(now - 1000).toISOString() },
+      schedule: { type: 'interval', minutes: 60 } },
+    { id: 'paused', enabled: false }
+  ], declarations: [external] };
   const operations = {
-    startObserver: jest.fn(), status: jest.fn(), run: jest.fn(),
-    peek: jest.fn(() => ({ available: true, observedAt: new Date(now).toISOString(), jobs: [
-      { ...job, lastRun: null, lastSuccessAt: new Date(now - 50).toISOString() }
-    ] }))
+    startObserver: jest.fn(), status: jest.fn(async () => snapshot), run: jest.fn(),
+    peek: jest.fn(() => snapshot)
   };
-  const readMirrors = jest.fn();
+  const readMirrors = jest.fn(() => [{ name: 'private', metadata: { scheduler: 'openclaw', originalJobId: 'old' } }]);
   const automations = createAutomationsService({
-    operations, readMirrors,
-    readCron: async () => ({ generatedAt: new Date(now).toISOString(), cron: { available: true, jobs: [
-      { id: 'sample', enabled: true, name: 'Sample', schedule: { kind: 'cron', expr: '0 * * * *' },
-        lastRunAtMs: now - 3600000, lastRunStatus: 'error', payload: { argv: ['private-command'] } }
-    ] } }),
+    operations, readMirrors, composition: () => ({ data: { nodes: [{ id: 'test-node', kind: 'host', name: 'Remote' }] } }),
+    readScopes: () => ({ declarations: [{ ...external, cadenceSeconds: 86400, name: 'Audit', scope: 'fleet' }] }),
     readBackup: () => ({ enabled: true, lastAttemptAt: new Date(now - 10).toISOString(), lastStatus: 'success', normalEveryMs: 86400000 })
   });
   mount(server, { service: operations, automations });
   const response = await request(server).get(route).expect(200);
   expect(response.body.data.satellites).toMatchObject([
-    { id: 'operations:audit', observed: false, lastResult: 'unknown', lastRunAt: null },
-    { id: 'openclaw:sample', observed: true, lastResult: 'failure', cadenceSeconds: 3600 },
+    { id: 'operations:audit', observed: true, lastResult: 'success', hostId: 'test-node', cadenceSeconds: 3600 },
+    { id: expect.stringMatching(/^operations:declared_[a-f0-9]{24}$/), observed: false, lastResult: 'unknown', lastRunAt: null, scope: 'fleet', cadenceSeconds: 86400 },
     { id: 'core:backup', observed: false, lastRunAt: null, scope: 'fleet', cadenceSeconds: 86400 }
   ]);
-  expect(response.text).not.toContain('private-command');
+  expect(response.text).not.toMatch(/private|openclaw|paused|nativeId|hostLabel/);
   await request(server).get(route).expect(200);
   expect(operations.peek).toHaveBeenCalledTimes(1);
   for (const call of [operations.status, operations.run, readMirrors]) expect(call).not.toHaveBeenCalled();
+  const { body: { data } } = await request(server).get('/api/automations').expect(200);
+  expect(data.archives).toHaveLength(1);
+  expect(data.jobs).toHaveLength(4);
+  expect(response.body.data.satellites).toEqual(data.jobs.filter(row => row.enabled).map(row => ({
+    id: row.owner === 'operations' ? 'operations:' + row.id : row.id,
+    name: row.name, scope: row.scope, hostId: row.hostId, cadenceSeconds: row.cadenceSeconds,
+    observed: row.observed, lastResult: row.lastRun.result, lastRunAt: row.lastRun.startedAt, nextRunAt: row.nextRunAt
+  })));
 });
 
-test('only verified starts count and scheduled observations never borrow a manual preview', () => {
-  const cases = [
-    { lastRun: null }, { observed: false }, { lastScheduledRun: null },
-    ...['unknown', 'waiting-host', 'running', 'cancelled', 'accepted', 'skipped'].map(state => ({ lastRun: { ...run, state } })),
-    ...[null, iso(1), '2030-02-30T00:00:00Z', '2030-05-01T10:00:00'].map(startedAt => ({ lastRun: { ...run, startedAt } })),
-    { lastRun: { ...run, jobId: 'other' } }, { lastRun: { ...run, finishedAt: iso(-7200000) } },
-    { lastRun: { ...run, metrics: { simulationOnly: true } } }, { lastRun: { ...run, metrics: { manualPreview: true } } }
-  ];
-  for (const patch of cases) {
-    const { satellites } = projectOrbits(catalogue({ jobs: [{ ...job, ...patch }] }), [host], time);
-    expect(satellites[0]).toMatchObject({ observed: false, lastRunAt: null, lastResult: 'unknown' });
-  }
-  const jobs = [
-    { ...job, hostId: 'eco-node:test-node', lastScheduledRun: { ...run, state: 'failed' }, schedule: { type: 'weekly' } },
-    { ...job, id: 'miss', lastRun: { state: 'missed' }, scope: 'fleet', schedule: { type: 'weekdays' } },
-    { ...job, id: 'once', hostLabel: 'No match', lastRun: null, schedule: { type: 'once' }, nextRunAt: 'invalid' }
-  ];
-  expect(projectOrbits(catalogue({ jobs }), [host], time).satellites).toMatchObject([
-    { hostId: 'test-node', scope: 'host', cadenceSeconds: 604800, observed: true, lastResult: 'failure' },
-    { hostId: null, scope: 'fleet', cadenceSeconds: 86400, observed: false, lastRunAt: null, lastResult: 'missed' },
-    { hostId: null, cadenceSeconds: null, nextRunAt: null, observed: false, lastResult: 'unknown' }
+test('a reported missed occurrence survives the Operations bridge without inventing a start', async () => {
+  const native = projectSnapshot({
+    contract: 'agentx.operations/v1', revision: 1, observedAt: iso(), jobs: [
+      { id: 'audit', enabled: true, kind: 'local-wrapper', lastRun: {
+        jobId: 'audit', requestId: '12345678-1234-4234-8234-123456789012', trigger: 'scheduled', state: 'missed', dueAt: iso(-10000)
+      } }
+    ]
+  });
+  const service = createAutomationsService({ env: {}, now: () => time, operations: { peek: () => native }, readBackup: () => null });
+  const response = await app(service.readOnly).get(route).expect(200);
+  expect(response.body.data.satellites).toMatchObject([
+    { id: 'operations:audit', observed: false, lastRunAt: null, lastResult: 'missed' }
   ]);
 });
 
-test('host identities must match the composition and native cron keys cannot expose addresses', () => {
+test('unobserved, missed and malformed observations cannot light satellites or revive archived runtimes', () => {
   const jobs = [
-    { ...job, id: 'openclaw:private.invalid', owner: 'openclaw', name: 'private.invalid', lastRun: null },
-    { ...job, id: 'other', hostId: 'eco-node:unmapped', scope: 'host', cadenceSeconds: 30, lastRun: null }
+    { ...job, owner: 'openclaw', id: 'openclaw:old' },
+    { ...job, id: 'manual', observed: false },
+    { ...job, id: 'miss', observed: false, lastRun: { result: 'missed', startedAt: null } },
+    { ...job, id: 'bad', lastRun: { result: 'success', startedAt: iso(1000) }, hostId: 'private.example' }
   ];
-  const view = projectOrbits(catalogue({ jobs }), [host], time);
-  expect(view.satellites[0].id).toMatch(/^openclaw:ref:[a-f0-9]{24}$/);
-  expect(view.satellites[1]).toMatchObject({ hostId: null, scope: 'host', cadenceSeconds: 30 });
-  expect(JSON.stringify(view)).not.toMatch(/private|unmapped/);
+  expect(projectOrbits(catalogue({ jobs }), time).satellites).toMatchObject([
+    { observed: false, lastRunAt: null, lastResult: 'unknown' },
+    { observed: false, lastRunAt: null, lastResult: 'missed' },
+    { observed: false, lastRunAt: null, lastResult: 'unknown', hostId: null }
+  ]);
 });
 
 test('source freshness bounds the response without confusing an old execution with a stale catalogue', () => {
   for (const patch of [{ available: false }, { stale: true }, { observedAt: null }, { observedAt: iso(100) }, { observedAt: iso(-120000) }]) {
-    const value = projectOrbits(catalogue({ sources: [{ ...source, ...patch }] }), [host], time);
+    const value = projectOrbits(catalogue({ sources: [{ ...source, ...patch }] }), time);
     expect(value.satellites[0]).toMatchObject({ observed: false, lastRunAt: null, lastResult: 'unknown', nextRunAt: null });
   }
   const nearExpiry = catalogue({ sources: [{ ...source, observedAt: iso(-119000) }] });
-  expect(projectOrbits(nearExpiry, [host], time)).toMatchObject({ expiresAt: iso(1000), satellites: [{ observed: true }] });
-  expect(() => projectOrbits(nearExpiry, [host], time + 1000)).toThrow();
+  expect(projectOrbits(nearExpiry, time)).toMatchObject({ expiresAt: iso(1000), satellites: [{ observed: true }] });
+  expect(() => projectOrbits(nearExpiry, time + 1000)).toThrow();
 });
 
 test('filters archives and disabled jobs, deduplicates IDs, caps at 64 and keeps private fields out', () => {
@@ -130,7 +134,7 @@ test('filters archives and disabled jobs, deduplicates IDs, caps at 64 and keeps
       command: 'private-command', address: 'private-address', source: { label: 'private-source' }
     }))
   ];
-  const result = projectOrbits(catalogue({ jobs }), [host], time);
+  const result = projectOrbits(catalogue({ jobs }), time);
   expect(result.satellites).toHaveLength(64);
   expect(new Set(result.satellites.map(row => row.id)).size).toBe(64);
   expect(result.satellites.at(-1).id).toBe('operations:task-62');
@@ -140,7 +144,7 @@ test('filters archives and disabled jobs, deduplicates IDs, caps at 64 and keeps
 test('cache hits never extend validity, failures stay private and an expired source cannot be replayed', async () => {
   let offset = 0;
   const readCatalogue = jest.fn(async () => catalogue());
-  const read = createOrbitLiveState({ readCatalogue, now: () => time + offset, composition: () => null });
+  const read = createOrbitLiveState({ readCatalogue, now: () => time + offset });
   const initial = await read();
   offset = 4999;
   expect(await read()).toEqual(initial);
@@ -160,7 +164,7 @@ test('a late completion or a clock regression cannot replace a newer observation
   const requests = [];
   let offset = 0;
   const read = createOrbitLiveState({ readCatalogue: () => new Promise(resolve => requests.push(resolve)),
-    now: () => time + offset, composition: () => null });
+    now: () => time + offset });
   const old = read();
   offset = 1;
   const current = read();
