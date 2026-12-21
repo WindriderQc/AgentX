@@ -44,8 +44,10 @@ RUN mkdir -p /app/config-data \
     ! -name 'cloud-lane-campaign.js' \
     ! -name 'collaboration-evaluation.js' \
     ! -name 'repo-coding-qualification.js' \
+    ! -name 'hermes-native-smoke.js' \
     ! -name 'paired-thinking-campaign.js' \
     -delete \
+  && node --check scripts/hermes-native-smoke.js \
   && rm -rf tests coverage test-results .env .env.* .git
 
 EXPOSE 3081
