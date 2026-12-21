@@ -5,8 +5,8 @@ Studio uses Core's OpenAI gateway with request-scoped admission; an idle web
 server holds no inference host. See [Studio setup and qualification](../../docs/DSH_RESUMPTION.md).
 Optional third-party UI packages use the reviewed
 [community plugin compatibility procedure](COMMUNITY_PLUGINS.md).
-The worker also has a replaceable OpenCode adapter; Core and the host runner,
-not either harness, retain task and delivery authority. See the
+The worker also supports Hermes and OpenCode. Core and the host runner
+retain task and delivery authority. See the
 [multi-harness architecture](../../docs/CODING_TEAM_ARCHITECTURE.md).
 The [OpenCode migration procedure](../../docs/OPENCODE_MIGRATION.md) supplies
 read-only archive inventories, native history checks and a synthetic runtime
@@ -24,6 +24,27 @@ limits and synthetic native/browser qualification.
 Core Pipeline is the task queue. One local worker takes one task, writes the
 change and opens a draft pull request. Reviewing that pull request, with its
 normal CI, is the gate. Nothing here merges or deploys.
+
+## Hermes worker
+
+Choose `hermes` in the Core executor registry and set
+`AGENTX_CODING_HARNESS=hermes` on the same worker. Core includes the expected
+harness on each launch. The controller checks this under the dispatch lock
+before creating a receipt. Drain work before switching and keep the original
+executor ID and homes for historical reads.
+
+Set `AGENTX_HERMES_ROOT` to a reviewed, portable installation with
+`workspace`, `venv` and `python` directories. Mount these read-only. The worker
+uses the native agent, a disposable configuration and a durable per-task
+`.hermes/state.db`. It sends `agentx-primary` through the local runner relay.
+Core owns inference admission. Verify tool use and the two output locations
+with a synthetic provider before live qualification through the work queue.
+
+The monitor reads the exact session pinned before each invocation. A report
+can reuse paired tool results from the original drained session within its
+existing budget. Do not infer task completion from a transcript. Reconcile a
+lost result by request ID before any further action. Human copies from the
+monitor are available only for the original OpenCode histories.
 
 ## Compare native repair requests offline
 
@@ -69,7 +90,7 @@ into autonomous authorization.
 After the root runner freezes its bounded code plan, Core can dispatch ready,
 non-overlapping steps to other registered `autonomous` executors. Each step
 starts from Core's exact assembly head in a fresh worktree, uses that executor's
-configured DSH or OpenCode adapter, runs runner-owned focused tests and exports
+configured coding adapter, runs runner-owned focused tests and exports
 one immutable Git bundle. The child never pushes or publishes.
 
 The root executor keeps the task lease and acts as assembler. It polls the
@@ -83,7 +104,7 @@ fall back to the older one-host loop.
 Core stores bundle bytes beneath `AGENTX_CODE_STEP_ARTIFACT_DIR`; configure that
 as private persistent instance state shared by Core restarts. It is not a Git
 checkout or a worker checkpoint. CPU tests use temporary repositories and fake
-harness output. Queue any live DSH/OpenCode model comparison as heavy work.
+harness output. Queue any live harness comparison as heavy work.
 
 ## Bounded qualification transport
 
@@ -566,7 +587,7 @@ live outside Git, by default in `~/.config/agentx/coding.env`
 - `AGENTX_NODE_BIN`: optional path to the Node executable in a complete Node/npm
   distribution. It is selected before the runner imports; the same distribution
   is mounted read-only in both sandboxes. Invalid selections block preparation.
-- `AGENTX_CODING_HARNESS`: `dsh` (default) or `opencode`. This is fixed per host
+- `AGENTX_CODING_HARNESS`: `dsh` (default), `hermes` or `opencode`. This is fixed per host
   executor; a task does not choose it from its prompt.
 - `AGENTX_OPENCODE_ROOT`, `AGENTX_OPENCODE_ENTRY`: reviewed OpenCode runtime and
   its relative executable (default `bin/opencode`) when that adapter is selected.

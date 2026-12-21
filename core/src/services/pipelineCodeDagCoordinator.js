@@ -502,6 +502,7 @@ function createPipelineCodeDagCoordinator(options = {}) {
       try {
         await control.launch({ pipelineId, requestId: attempt.requestId, expectedAttemptCount: workerManifest.expectedAttemptCount,
           confirm: true, distributedRole: 'step', executorId: attempt.executorId, graphId: dag.rootRequestId,
+          harness: dag.executorProfiles?.[attempt.executorId]?.harness,
           stepId: step.id, manifestFingerprint: workerManifest.manifestFingerprint });
       } catch (error) {
         if (error?.code !== 'CODING_DISPATCH_OUTCOME_UNKNOWN') {

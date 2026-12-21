@@ -6,10 +6,11 @@
   const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
   const viewers = new WeakMap();
   const boundDocuments = new WeakSet();
+  const harnessName = harness => harness === 'hermes' ? 'Hermes' : harness === 'opencode' ? 'OpenCode' : null;
   function identity(run) {
-    return run?.harness === 'opencode' && /^\d{4}$/.test(run.pipelineId || '') && UUID.test(run.requestId || '')
+    return harnessName(run?.harness) && /^\d{4}$/.test(run.pipelineId || '') && UUID.test(run.requestId || '')
       && /^[a-z][a-z0-9_-]{0,63}$/.test(run.executorId || '')
-      ? { pipelineId: run.pipelineId, requestId: run.requestId, executorId: run.executorId } : null;
+      ? { pipelineId: run.pipelineId, requestId: run.requestId, executorId: run.executorId, harness: run.harness } : null;
   }
   function safeUrl(value) {
     try {
@@ -52,6 +53,8 @@
       if (!response.ok || body.status !== 'success') throw new Error(body.message || 'Lecture native indisponible');
       if (body.data.pipelineId !== this.run.pipelineId || body.data.requestId !== this.run.requestId
           || body.data.executorId !== this.run.executorId) throw new Error('La réponse ne correspond pas à cette demande.');
+      if (body.data.harness && body.data.harness !== this.run.harness)
+        throw new Error('Le moteur de cette invocation ne correspond pas à la demande.');
       return body.data;
     }
     status(text) { this.$('pipelineNativeSessionStatus').textContent = text; }
@@ -64,7 +67,11 @@
       this.$('pipelineNativeSessionOpen').hidden = true;
       this.$('pipelineNativeSessionHandoff').disabled = true;
       this.$('pipelineNativeSessionMore').hidden = true;
-      this.$('pipelineNativeSessionTitle').textContent = `Conversation OpenCode · tâche ${this.run.pipelineId}`;
+      this.$('pipelineNativeSessionHandoff').hidden = this.run.harness !== 'opencode';
+      const note = this.$('pipelineNativeSessionCopyNote');
+      if (note) note.hidden = this.run.harness !== 'opencode';
+      const engine = harnessName(this.run.harness);
+      this.$('pipelineNativeSessionTitle').textContent = `Conversation ${engine} · tâche ${this.run.pipelineId}`;
       if (!this.dialog.open) this.dialog.showModal();
       this.status('Lecture du journal natif du worker…');
       const generation = this.generation;
@@ -75,13 +82,15 @@
         select.replaceChildren();
         for (const session of data.sessions.slice().sort((a, b) => b.createdAt - a.createdAt)) {
           if (!UUID.test(session.invocationId || '')) continue;
+          if (session.harness && session.harness !== this.run.harness)
+            throw new Error('Le moteur de cette session ne correspond pas à la demande.');
           const option = select.ownerDocument.createElement('option');
           option.value = session.invocationId;
           option.textContent = `${session.nativeSessionId || 'Session en démarrage'} · ${session.state}`;
           select.append(option);
         }
         if (!select.options.length) {
-          this.status('Aucun historique OpenCode lié à cette demande pour le moment.');
+          this.status(`Aucun historique ${engine} lié à cette demande pour le moment.`);
           this.timer = setTimeout(() => { if (generation === this.generation && this.dialog.open) this.open(run); }, 2000);
           return;
         }
@@ -107,10 +116,10 @@
           this.page = { ...page, nextOffset: this.page.nextOffset };
         }
         this.$('pipelineNativeSessionMore').hidden = this.page.nextOffset === null;
-        this.$('pipelineNativeSessionHandoff').disabled = !page.canHandoff || this.copying;
+        this.$('pipelineNativeSessionHandoff').disabled = this.run.harness !== 'opencode' || !page.canHandoff || this.copying;
         this.status(`${page.totalMessages} message(s) natifs · ${page.state === 'running' ? 'worker en cours'
           : page.state === 'exited' ? 'invocation terminée' : 'état incertain'} · actualisé à ${new Date().toLocaleTimeString()}`
-          + (page.handoffConfigured === false ? ' · espace humain OpenCode non configuré' : ''));
+          + (this.run.harness === 'hermes' ? ' · lecture seule' : page.handoffConfigured === false ? ' · espace humain OpenCode non configuré' : ''));
       } catch (error) {
         if (generation === this.generation) {
           this.$('pipelineNativeSessionHandoff').disabled = true;
@@ -159,7 +168,7 @@
       finally { this.$('pipelineNativeSessionMore').disabled = false; }
     }
     async handoff() {
-      if (!this.page?.canHandoff || this.copying) return;
+      if (this.run?.harness !== 'opencode' || !this.page?.canHandoff || this.copying) return;
       const run = { ...this.run }, page = { ...this.page }, generation = this.generation;
       const storageKey = `agentx-opencode-handoff:${run.executorId}:${run.requestId}:${page.invocationId}:${page.revision}`;
       this.copying = true;
@@ -197,7 +206,7 @@
       const button = event.target?.closest?.('button[data-native-step-request]');
       if (!button) return;
       const run = { pipelineId: button.dataset.nativeStepPipeline, requestId: button.dataset.nativeStepRequest,
-        executorId: button.dataset.nativeStepExecutor, harness: 'opencode' };
+        executorId: button.dataset.nativeStepExecutor, harness: button.dataset.nativeStepHarness ?? 'opencode' };
       if (!identity(run)) return;
       event.preventDefault();
       return open(id => document.getElementById(id), run);
@@ -207,6 +216,7 @@
     const button = $('pipelineNativeSessionButton');
     if (!button) return;
     button.hidden = !identity(run);
+    if (!button.hidden) button.textContent = `Voir la conversation ${harnessName(run.harness)}`;
     button.onclick = () => open($, run);
   }
   if (typeof document !== 'undefined') bind(document);

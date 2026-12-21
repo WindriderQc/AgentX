@@ -38,10 +38,12 @@
         : '<span class="pipeline-code-step-tests-empty">Focused tests not recorded</span>';
       const commit = step.commit ? `<code title="${escapeHtml(step.commit)}">${escapeHtml(step.commit.slice(0, 12))}</code>` : 'No verified commit';
       const session = step.nativeSession;
+      const engine = step.executor?.harness === 'hermes' ? 'Hermes' : 'OpenCode';
       const conversation = session && nativeSessionMode === 'pipeline'
-        ? `<a href="/pipeline?task=${encodeURIComponent(session.pipelineId)}" target="_blank" rel="noopener noreferrer">Conversation OpenCode dans le Pipeline</a>`
+        ? `<a href="/pipeline?task=${encodeURIComponent(session.pipelineId)}" target="_blank" rel="noopener noreferrer">Conversation ${engine} dans le Pipeline</a>`
         : session ? `<button type="button" data-native-step-pipeline="${escapeHtml(session.pipelineId)}"
-        data-native-step-request="${escapeHtml(session.requestId)}" data-native-step-executor="${escapeHtml(session.executorId)}">Conversation OpenCode</button>` : '';
+        data-native-step-request="${escapeHtml(session.requestId)}" data-native-step-executor="${escapeHtml(session.executorId)}"
+        data-native-step-harness="${escapeHtml(step.executor.harness)}">Conversation ${engine}</button>` : '';
       const adoption = step.adoption ? step.adoption.state === 'adopted'
         ? `Adopted as <code title="${escapeHtml(step.adoption.assemblyCommit)}">${escapeHtml(step.adoption.assemblyCommit.slice(0, 12))}</code>`
         : step.adoption.state === 'conflict' ? 'Assembly conflict recorded' : 'Awaiting adoption' : 'No adoption receipt';

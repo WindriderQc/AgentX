@@ -221,7 +221,7 @@ The Pipeline launch view exposes eligible code/report
 candidates and compatible installed executors. For optional bridge status
 use `GET /api/runtime-bridges/coding-dispatch/status` with the original
 `requestId` and `executorId` when known. Inspect autonomy with
-`GET /api/pipeline/coding-autonomy`. Core's product registry supports DSH
+`GET /api/pipeline/coding-autonomy`. Core's product registry supports DSH, Hermes
 and OpenCode. Use the installed registry and current native evidence to
 decide which is available. Paused automation, draining/unreachable executors
 and missing launch authority block new work. An accepted or uncertain

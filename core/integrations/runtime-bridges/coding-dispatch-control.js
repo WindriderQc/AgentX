@@ -70,7 +70,8 @@ function launchCommand(input) {
   return `/usr/bin/python3 ${remoteRoot(root)}/integrations/coding/coding_dispatch_control.py ${action} ${exactPipelineId(pipelineId)} ${exactRequestId(requestId)} ${observedAttemptCount(expectedAttemptCount)}${distributed}`
     + (report.reportName ? ` ${report.reportName} --model-call-limit ${report.modelCallLimit}` : '')
     + (report.parentRequestId ? ` --parent-request-id ${report.parentRequestId}` : '')
-    + (report.parentSha256 ? ` --parent-sha256 ${report.parentSha256}` : '');
+    + (report.parentSha256 ? ` --parent-sha256 ${report.parentSha256}` : '')
+    + (input.harness === 'hermes' ? ' --expected-harness hermes' : '');
 }
 async function defaultSshRunner(target, command, options = {}) {
   const { bin, args } = codingSshCommand(target, command, options);
@@ -133,8 +134,15 @@ class CodingDispatchControl {
   }
   decorate(data, executor) {
     const identity = registry.publicExecutor(executor);
+    // The host may keep historical receipts after changing its active harness.
+    // Candidates are current, but the request's original session owner is immutable.
+    const unboundHistory = executor.harness === 'hermes' && data.run?.phase !== 'not_received';
+    const harness = data.run?.harness ?? (unboundHistory ? 'unknown' : executor.harness);
+    if (typeof harness !== 'string' || !/^[a-z][a-z0-9._-]{0,63}$/.test(harness))
+      throw new CodingDispatchControlError('The recorded coding harness is invalid.', {
+        code: 'CODING_DISPATCH_OUTCOME_UNKNOWN', statusCode: 503 });
     return { ...data, executor: identity,
-      ...(data.run && { run: { ...data.run, executorId: executor.id, executorLabel: executor.label, harness: executor.harness } }),
+      ...(data.run && { run: { ...data.run, executorId: executor.id, executorLabel: executor.label, harness } }),
       candidates: (data.candidates || []).map(row => ({ ...row, executorId: executor.id, executorLabel: executor.label,
         executorProfiles: [...executor.profiles], harness: executor.harness })) };
   }
@@ -143,6 +151,10 @@ class CodingDispatchControl {
     if ((data.harness && data.harness !== executor.harness) || (this.requireHarnessIdentity && !data.harness))
       throw new CodingDispatchControlError('The coding executor harness differs from its registry entry.', {
         code: 'CODING_EXECUTOR_HARNESS_MISMATCH', statusCode: 503 });
+    if (requestId && data.run?.requestId === requestId && data.run.phase === 'not_received') {
+      // The host can fence an unreceived UUID under its launch/stop lock.
+      return this.decorate({ ...data, run: { canCancel: true, ...data.run } }, executor);
+    }
     return this.decorate(data, executor);
   }
   async allStatuses(requestId = '') {
@@ -229,6 +241,9 @@ class CodingDispatchControl {
     if (role !== undefined && role !== 'step' && role !== 'assembly') throw new CodingDispatchControlError('Distributed role must be step or assembly.', { code: 'CODING_DISPATCH_INVALID_REQUEST', statusCode: 400 });
     if (role && !input.executorId) throw new CodingDispatchControlError('A distributed launch requires its pinned executor.', { code: 'CODING_DISPATCH_INVALID_REQUEST', statusCode: 400 });
     const executor = await this.owner(input, report.reportName ? 'report' : input.autonomous === true || role ? 'autonomous' : 'code');
+    if (input.harness !== undefined && input.harness !== executor.harness)
+      throw new CodingDispatchControlError('This request targets a different coding harness. Inspect its original receipt.', {
+        code: 'CODING_EXECUTOR_HARNESS_MISMATCH', statusCode: 409 });
     const identity = role ? { distributedRole: role, graphId: exactGraphId(input.graphId),
       stepId: role === 'step' ? exactStepId(input.stepId) : null, manifestFingerprint: exactFingerprint(input.manifestFingerprint) } : {};
     if (role === 'assembly' && input.stepId !== undefined && input.stepId !== null) throw new CodingDispatchControlError('Assembly launches do not have a step id.', { code: 'CODING_DISPATCH_INVALID_REQUEST', statusCode: 400 });
@@ -239,7 +254,7 @@ class CodingDispatchControl {
       return pending.promise;
     }
     const promise = this.call(executor, launchCommand({ pipelineId, requestId, expectedAttemptCount, root: executor.remoteRoot,
-      executorId: executor.id, autonomous: input.autonomous, ...report, ...identity }))
+      executorId: executor.id, harness: executor.harness, autonomous: input.autonomous, ...report, ...identity }))
       .then(data => this.decorate(data, executor));
     this.launching.set(requestId, { executorId: executor.id, pipelineId, expectedAttemptCount, autonomous: input.autonomous === true,
       ...report, ...identity, promise });

@@ -530,7 +530,7 @@ class Progress:
                     args = json.loads(args)
                 except (ValueError, RecursionError):
                     args = {}
-            test = test_command(str(args.get("command", ""))) if isinstance(args, dict) and data.get("name") == "bash" else None
+            test = test_command(str(args.get("command", ""))) if isinstance(args, dict) and data.get("name") in ("bash", "terminal") else None
             call_id = data.get("callId")
             if isinstance(call_id, str) and test:
                 command = str(args.get("command", ""))

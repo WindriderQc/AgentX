@@ -21,6 +21,7 @@
   const BUDGET_FIELDS = ['workSeconds', 'testSeconds', 'modelSeconds', 'modelCalls', 'ciSeconds'];
   const IDENTIFIER = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/;
   const EXECUTOR_ID = /^[a-z][a-z0-9_-]{0,63}$/;
+  const supportsNativeSession = harness => harness === 'opencode' || harness === 'hermes';
   const HARNESS = /^[a-z][a-z0-9._-]{0,63}$/;
   const SHA40 = /^[a-f0-9]{40}$/;
   const SHA256 = /^[a-f0-9]{64}$/;
@@ -108,8 +109,8 @@
     if (raw.nativeSession != null) {
       const target = object(raw.nativeSession, `${name}.nativeSession`);
       if (!/^\d{4}$/.test(target.pipelineId || '') || !UUID.test(target.requestId || '')
-          || attempt < 1 || executor?.harness !== 'opencode' || target.executorId !== executor.id) {
-        fail(`${name}.nativeSession must name this exact OpenCode attempt`);
+          || attempt < 1 || !supportsNativeSession(executor?.harness) || target.executorId !== executor.id) {
+        fail(`${name}.nativeSession must name this exact native worker attempt`);
       }
       nativeSession = { pipelineId: target.pipelineId, requestId: target.requestId, executorId: target.executorId };
     }
@@ -228,5 +229,5 @@
   }
 
   return { SCHEMA, GRAPH_STATES, STEP_STATES, TEST_OUTCOMES, ASSEMBLY_STATES, ADOPTION_STATES,
-    PUBLICATION_STATES, BUDGET_FIELDS, normalize };
+    PUBLICATION_STATES, BUDGET_FIELDS, supportsNativeSession, normalize };
 });

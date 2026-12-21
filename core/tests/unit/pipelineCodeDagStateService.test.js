@@ -114,6 +114,15 @@ test('creates one DAG only for the exact active root, source commit, task basis,
     .rejects.toMatchObject({ code: 'DAG_REVIEWED_SCOPE_CHANGED' });
 });
 
+test('the exact attempt on a Hermes executor has a native conversation', async () => {
+  FakeTaskModel.task.codingAutonomy.runs[0].harness = 'hermes';
+  await service.create('0946', createInput());
+  const started = await service.startAttempt('0946', { expectedRevision: 0, stepId: 'step-01',
+    executorId: 'host-b', requestId: NEXT_ROOT, baseCommit: SOURCE, budget: budget(10, 10, 10, 1), startedAt: T0 });
+  expect(started.summary.steps[0]).toMatchObject({ executor: { id: 'host-b', harness: 'hermes' },
+    nativeSession: { pipelineId: '0946', executorId: 'host-b', requestId: NEXT_ROOT } });
+});
+
 test('persists pure transitions with a single-document revision fence and replays a lost acknowledgement', async () => {
   await service.create('0946', createInput());
   const input = { expectedRevision: 0, stepId: 'step-01', executorId: 'host-c', requestId: 'step-request-01',

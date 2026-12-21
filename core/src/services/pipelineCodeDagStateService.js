@@ -62,6 +62,7 @@ function attemptExecutor(dag, step) {
 function projectStep(dag, step) {
   const state = stepState(dag, step);
   const attempt = step.attempts[step.attempts.length - 1];
+  const executor = attemptExecutor(dag, step);
   const adoption = dag.assembly.adoptions.find(item => item.stepId === step.id);
   const projected = {
     id: step.id,
@@ -70,7 +71,7 @@ function projectStep(dag, step) {
     dependsOn: [...step.effectiveDependsOn],
     attempt: step.attempts.length,
     ...(attempt && /^\d{4}$/.test(dag.pipelineId) && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(attempt.requestId)
-      && attemptExecutor(dag, step)?.harness === 'opencode' && {
+      && graphSummary.supportsNativeSession(executor?.harness) && {
       nativeSession: { pipelineId: dag.pipelineId, requestId: attempt.requestId, executorId: attempt.executorId },
     }),
     tests: step.verifiedReceipt?.tests.map(test => ({
@@ -79,7 +80,6 @@ function projectStep(dag, step) {
       durationMs: test.durationMs,
     })) || [],
   };
-  const executor = attemptExecutor(dag, step);
   if (executor) projected.executor = executor;
   if (state === 'passed') projected.commit = step.verifiedReceipt.commit;
   if (state === 'waiting') projected.waitCode = 'dependencies_pending';
