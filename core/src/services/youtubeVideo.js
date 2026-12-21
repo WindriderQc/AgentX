@@ -28,7 +28,7 @@ function videoId(value) {
 const FILLER = new Set(('a an and for how make me of on show the to video videos youtube '
   + 'au aux comment d dans de des du en et faire l la le les moi montre pour sur un une').split(' '));
 
-const HOW_TO = /\b(?:comment|how[\s-]+to|tuto(?:riel)?|tutorial|recette|recipe|guide|pas à pas|step[\s-]+by[\s-]+step)\b/i;
+const HOW_TO = /\b(?:comment|how[\s-]+to|(?:tuto(?:riel)?|tutorial|recette|recipe|guide)s?|pas[\s-]+[aà][\s-]+pas|step[\s-]+by[\s-]+step)\b/i;
 
 function terms(text) {
   const words = text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').match(/[\p{L}\p{N}]+/gu) || [];
@@ -89,7 +89,10 @@ async function searchVideos(input, minimum, { env = process.env, fetchImpl = glo
   // Never forward a refused URL, markup, or SearXNG engine override as a topic.
   if (!query || query.length > MAX_QUERY || /[:<>@\\]|\/\/|\w\.\p{L}{2,}\b|(?:^|\s)!\S/iu.test(query)) return [];
   const base = String(env.SEARXNG_URL || '').trim().replace(/\/+$/, '');
-  const wanted = terms(query);
+  // A tutorial about a different topic can share both a format and one
+  // noun. Reserve format matches for ranking unless the query is just a format.
+  const topic = terms(query.split(HOW_TO).join(' '));
+  const wanted = topic.size ? topic : terms(query);
   const channel = channelKey(query);
   if (!base || !channel || (!recentChannel && !wanted.size)) return [];
 
