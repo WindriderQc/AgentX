@@ -41,7 +41,7 @@ test('the joint count requires a note and an applicable edit from the same membe
   const prep = prepareEvaluation({ suite: 'repo', tasks: ['sum-sign'], seats: 3 });
   const task = prep.tasks[0];
   task.grade = (_text, patch) => patch.status === 'applies'
-    ? { pass: false, outcome: 'hidden_failed' }
+    ? { pass: false, outcome: 'hidden_failed', publicPass: true }
     : { pass: false, outcome: 'patch_rejected' };
   const drafts = ['CHECK: present but invalid\ninvalid', task.reference, 'CHECK: valid note\n' + task.reference];
   const callModel = jest.fn(async ({ messages }) => ({

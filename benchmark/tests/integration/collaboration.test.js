@@ -63,7 +63,8 @@ test('read-only planning validates options and lists no invented measurements', 
   const result = await request(app).get(base + '/plan?suite=repo&tasks=sum-sign&seats=3&tokens=512').expect(200);
   expect(result.headers['cache-control']).toBe('no-store');
   expect(result.body.data).toMatchObject({ calls: 16, armBudget: 3584, maxGeneratedTokens: 11072,
-    protocol: 'agentx.collaboration/v4', editFormat: 'line-replacements/v1', draftFormat: 'check-then-replace/v1',
+    protocol: 'agentx.collaboration/v5', editFormat: 'line-replacements/v1', draftFormat: 'check-then-replace/v1',
+    publicFallback: 'first-public-passing-revision',
     fallback: 'first-applicable-revision' });
   expect(JSON.stringify(result.body)).not.toMatch(/solutionDiff|hiddenTest|unified diff/);
   for (const q of ['seats=1', 'tokens=-1', 'tasks=bad', 'host=example', 'tasks=a&tasks=b']) {
@@ -242,21 +243,24 @@ test('retrying the same v1 request reads the original result without admitting a
   expect(deps.generate).not.toHaveBeenCalled();
 });
 
-test.each(['agentx.collaboration/v1', 'agentx.collaboration/v2', 'agentx.collaboration/v3'])(
+test.each(['agentx.collaboration/v1', 'agentx.collaboration/v2', 'agentx.collaboration/v3', 'agentx.collaboration/v4'])(
   'a %s repair request still replays its original diff protocol and rejects changed inputs', async protocol => {
     const deps = setup();
     const { fingerprint } = require('../../../shared/workerContract');
     const trial = { ...input, suite: 'repo', tasks: ['sum-sign'] };
     const { plan, tasks } = require('../../src/services/collaboration/plan').prepareEvaluation(trial);
     const { requestId, model, host, core } = trial;
-    const previous = protocol.endsWith('/v3') ? tasks[0].v3Fingerprint : tasks[0].legacyFingerprint;
-    expect(previous).toMatch(/^[a-f0-9]{64}$/);
-    expect(plan.tasks[0].fingerprint).not.toEqual(previous);
+    if (!protocol.endsWith('/v4')) {
+      const previous = protocol.endsWith('/v3') ? tasks[0].v3Fingerprint : tasks[0].legacyFingerprint;
+      expect(previous).toMatch(/^[a-f0-9]{64}$/);
+      expect(plan.tasks[0].fingerprint).not.toEqual(previous);
+      plan.tasks[0].fingerprint = previous;
+      delete plan.draftFormat;
+    }
     plan.protocol = protocol;
-    plan.tasks[0].fingerprint = previous;
     delete plan.fingerprint;
-    delete plan.draftFormat;
-    if (!protocol.endsWith('/v3')) {
+    delete plan.publicFallback;
+    if (!protocol.endsWith('/v3') && !protocol.endsWith('/v4')) {
       delete plan.fallback;
       delete plan.editFormat;
     }

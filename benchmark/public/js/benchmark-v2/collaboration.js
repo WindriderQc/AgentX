@@ -50,11 +50,25 @@ function selectionTable(entries) {
         }));
 }
 
+function fallbackCauses(entries) {
+    return table('Fallback by cause', ['Team', 'Original problem', 'Failures', 'Replaced', 'Recovered'],
+        entries.filter(([, arm]) => arm.team).flatMap(([key, { trials, patches, selection }]) => [
+            [names[key], 'Patch did not apply', number(trials - (patches.final.applies || 0)),
+                number(selection.fallbackUsed - selection.publicFallbackUsed),
+                number(selection.fallbackPassed - selection.publicFallbackPassed)],
+            [names[key], 'Public test failed', number(selection.publicFailures),
+                number(selection.publicFallbackUsed), number(selection.publicFallbackPassed)]
+        ]));
+}
+
 function trialOutcome(trial, key) {
     const outcome = trial.outcomes[key].replaceAll('_', ' ');
     const patch = trial.patches?.[key];
     const fallback = trial.fallbacks?.[key];
-    if (fallback) return outcome + ' via revision ' + fallback.seat + ' (original ' + patch + ')';
+    if (fallback) {
+        const reason = fallback.originalOutcome === 'public_failed' ? 'failed public test' : patch;
+        return outcome + ' via revision ' + fallback.seat + ' (original ' + reason + ')';
+    }
     return patch && patch !== 'applies' ? outcome + ' (' + patch.replaceAll('_', ' ') + ')' : outcome;
 }
 
@@ -126,7 +140,10 @@ function renderReport(run) {
         target.append(patchTable(entries),
             node('p', 'Benchmark builds a diff from numbered line replacements. Problems count original Solo and chair answers before fallback.'),
             selectionTable(entries),
-            node('p', 'If the chair patch cannot apply, the first applicable revision in seat order replaces it. Recovered counts replacements that pass the isolated tests. Chair statistics below use the original answer.'));
+            node('p', 'If the chair patch cannot apply, the first applicable revision in seat order replaces it. Recovered counts replacements that pass all tests. Chair statistics below use the original answer.'));
+        if (plan.publicFallback) {
+            target.append(fallbackCauses(entries), node('p', 'If the chair patch applies but fails the public test, the first revision that passes that test replaces it. Hidden and regression tests affect the score only. Each answer can be replaced once.'));
+        }
     } else if (plan.patchValidation) {
         target.append(patchTable(entries), node('p', 'The last five columns explain final patch problems. Only editable files are checked before review and synthesis. Final success also requires the isolated tests.'));
     }
@@ -182,7 +199,8 @@ async function updatePlan() {
         estimate.textContent = `${trials(plan)} · ${number(plan.calls)} calls · ${number(plan.armBudget)} output tokens per strategy and task · ${number(plan.maxGeneratedTokens)} maximum output tokens overall. ${phaseBudget(plan)}.`
             + (plan.seeds ? ' Starting seeds ' + plan.seeds.join(', ') + '.' : '')
             + (plan.draftFormat ? ' Each draft starts with one CHECK line followed by REPLACE blocks.' : '')
-            + (plan.fallback ? ' Benchmark builds and checks the diffs. If a chair patch cannot apply, the first applicable revision wins before testing.' : '');
+            + (plan.fallback ? ' Benchmark builds and checks the diffs. If a chair patch cannot apply, the first applicable revision wins.' : '')
+            + (plan.publicFallback ? ' If it applies but fails the public test, the first revision passing that test wins.' : '');
         field('command').textContent = `npm run evaluate:collaboration --prefix benchmark -- --dry-run --suite ${plan.suite} --seats ${plan.seats} --tokens ${plan.tokens} --repeats ${plan.repeats} --seed ${plan.seed}`;
         field('check').hidden = false;
     } catch {

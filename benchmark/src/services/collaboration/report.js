@@ -2,7 +2,7 @@
 
 const { mean, summarizePairedDeltas } = require('../benchmark/pairedStatistics');
 const { isDeepStrictEqual } = require('node:util');
-const { matrix, STRATEGIES, PROTOCOL, V3, LEGACY, FALLBACK } = require('./plan');
+const { matrix, STRATEGIES, PROTOCOL, V4, V3, LEGACY, FALLBACK, PUBLIC_FALLBACK } = require('./plan');
 const { DRAFT_FORMAT } = require('./formats');
 const { EDIT_FORMAT } = require('./edits');
 const { originalVerdict, validateSelection } = require('./selection');
@@ -59,7 +59,12 @@ function armSummary(plan, rows) {
         originalPassed: count(rows, row => originalVerdict(row).pass),
         applicable: count(rows, row => row.calls.at(-1).patch === 'applies' || row.fallback),
         fallbackUsed: count(rows, row => row.fallback),
-        fallbackPassed: count(rows, row => row.fallback && row.verdict.pass)
+        fallbackPassed: count(rows, row => row.fallback && row.verdict.pass),
+        ...(plan.publicFallback && seats.length > 0 && {
+          publicFailures: count(rows, row => originalVerdict(row).publicPass === false),
+          publicFallbackUsed: count(rows, row => row.fallback?.original.publicPass === false),
+          publicFallbackPassed: count(rows, row => row.fallback?.original.publicPass === false && row.verdict.pass)
+        })
       }
     }),
     team: seats.length ? {
@@ -121,15 +126,17 @@ function validateArm(plan, row, pair) {
       throw new Error('Mismatched collaboration protocol');
     }
   });
-  if (plan.fallback) validateSelection(row);
+  if (plan.fallback) validateSelection(plan, row);
   else if (row.fallback !== undefined) throw new Error('Unexpected revision fallback');
 }
 
 function summarize(plan, rows, dryRun) {
-  const v4 = plan.protocol === PROTOCOL;
-  const edits = (v4 || plan.protocol === V3) && plan.suite === 'repo';
-  if ((!v4 && plan.protocol !== V3 && !LEGACY.includes(plan.protocol))
-    || (v4 ? !edits || plan.draftFormat !== DRAFT_FORMAT : plan.draftFormat !== undefined)
+  const v5 = plan.protocol === PROTOCOL;
+  const structuredDrafts = v5 || plan.protocol === V4;
+  const edits = (structuredDrafts || plan.protocol === V3) && plan.suite === 'repo';
+  if ((!structuredDrafts && plan.protocol !== V3 && !LEGACY.includes(plan.protocol))
+    || plan.publicFallback !== (v5 ? PUBLIC_FALLBACK : undefined)
+    || (structuredDrafts ? !edits || plan.draftFormat !== DRAFT_FORMAT : plan.draftFormat !== undefined)
     || (plan.protocol !== 'agentx.collaboration/v1' && (!plan.sharedDrafts || !plan.caps))
     || (edits ? !plan.patchValidation || plan.editFormat !== EDIT_FORMAT || plan.fallback !== FALLBACK
       : plan.editFormat !== undefined || plan.fallback !== undefined)) {

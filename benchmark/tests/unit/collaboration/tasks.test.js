@@ -27,7 +27,7 @@ test('a repository repair needs both executable verdicts inside the isolated che
   sandboxVerify.mockReturnValueOnce(passed).mockReturnValueOnce({
     pass: false, code: 'VERIFICATION_FAILED', output: 'hidden FAIL'
   });
-  expect(sum.grade(sum.reference)).toEqual({ pass: false, outcome: 'hidden_failed' });
+  expect(sum.grade(sum.reference)).toEqual({ pass: false, outcome: 'hidden_failed', publicPass: true });
   expect(sandboxVerify.mock.calls.map(([, request]) => request.argv)).toEqual([
     ['/node/node', 'test/public.js'], ['/node/node', 'test/hidden.js']
   ]);
@@ -55,7 +55,7 @@ test.each([
 
 test('a candidate test timeout cannot pass, and a bad reference invalidates a dry run', async () => {
   sandboxVerify.mockReturnValue({ pass: false, code: 'ETIMEDOUT', output: '' });
-  expect(sum.grade(sum.reference)).toMatchObject({ pass: false, outcome: 'public_failed' });
+  expect(sum.grade(sum.reference)).toMatchObject({ pass: false, outcome: 'public_failed', publicPass: false });
   await expect(runEvaluation({ ...prepareEvaluation({ suite: 'repo', tasks: [sum.id] }),
     dryRun: true })).rejects.toThrow(/Reference failed/);
 });
@@ -131,20 +131,24 @@ test('pre-selection feedback is advisory and private to the reviewer until the c
   });
   expect(JSON.stringify({ rows, report })).not.toMatch(/Use valid inclusive line numbers|check sign|return a|src\/sum.js/);
   expect(rows[2].fallback).toEqual({ seat: 2, original: { pass: false, outcome: 'patch_rejected' } });
-  expect(rows[2].verdict).toEqual({ pass: true, outcome: 'pass' });
+  expect(rows[2].verdict).toEqual({ pass: true, outcome: 'pass', publicPass: true });
   expect(report.trials[0].fallbacks).toEqual({ council: { seat: 2, originalOutcome: 'patch_rejected' } });
   expect(report.strategies.council.selection).toEqual({
-    applicable: 1, originalPassed: 0, fallbackUsed: 1, fallbackPassed: 1
+    applicable: 1, originalPassed: 0, fallbackUsed: 1, fallbackPassed: 1,
+    publicFailures: 0, publicFallbackUsed: 0, publicFallbackPassed: 0
   });
   expect(report.strategies.council.team.missedBySynthesis).toBe(1);
   // The selected revision is graded once, never resampled.
   expect(sandboxVerify).toHaveBeenCalledTimes(14);
-  const { draftFormat, ...v3 } = opts.plan;
+  const { draftFormat, publicFallback, ...v3 } = opts.plan;
   expect(() => summarize(v3, rows, false)).toThrow(/protocol/);
   v3.protocol = 'agentx.collaboration/v3';
   const historical = summarize(v3, rows, false);
   expect(historical.strategies.board.team).not.toHaveProperty('notesWithApplicablePatch');
-  expect(historical.strategies.council.selection).toEqual(report.strategies.council.selection);
+  expect(historical.strategies.council.selection).toEqual({
+    applicable: 1, originalPassed: 0, fallbackUsed: 1, fallbackPassed: 1
+  });
+  expect(() => summarize({ ...v3, publicFallback }, rows, false)).toThrow(/protocol/);
   expect(() => summarize({ ...v3, draftFormat }, rows, false)).toThrow(/protocol/);
   rows[0].calls[0].patch = '__proto__';
   expect(() => summarize(opts.plan, rows, false)).toThrow(/protocol/);
@@ -167,4 +171,30 @@ test('a successful format check cannot override a failing hidden test', async ()
     expect(arm.passed).toBe(0);
   }
   expect(JSON.stringify(callModel.mock.calls)).not.toMatch(/private assertion|hidden_failed/);
+});
+
+test('the isolated public test drives selection even if its first passing revision fails a withheld check', async () => {
+  const prepared = prepareEvaluation({ suite: 'repo', tasks: [sum.id] });
+  const right = sum.reference;
+  const failsPublic = 'REPLACE src/sum.js 2 2\n  return 0;\nEND';
+  const failsHidden = 'REPLACE src/sum.js 2 2\n  return b;\nEND';
+  const proposals = [right, right, right, failsPublic, right, failsPublic,
+    failsHidden, right, failsPublic, right, right, failsHidden];
+  sandboxVerify.mockImplementation((dir, { argv }) => {
+    const source = require('node:fs').readFileSync(dir + '/src/sum.js', 'utf8');
+    const fail = argv[1] === 'test/public.js' ? source.includes('return 0;') : source.includes('return b;');
+    return fail ? { pass: false, code: 'VERIFICATION_FAILED', output: 'private test output' } : passed;
+  });
+  const callModel = jest.fn(async () => ({ content: proposals.shift(), metrics: { evalCount: 5 } }));
+  const { rows, report } = await runEvaluation({ ...prepared, callModel });
+  expect(callModel).toHaveBeenCalledTimes(12);
+  expect(sandboxVerify).toHaveBeenCalledTimes(24);
+  expect(rows[1].fallback.seat).toBe(2);
+  expect(rows[1].verdict.pass).toBe(true);
+  expect(rows[2].fallback.seat).toBe(1);
+  expect(rows[2].verdict).toEqual({ pass: false, outcome: 'hidden_failed', publicPass: true });
+  expect(rows[3].fallback).toBeUndefined();
+  expect(report.strategies.board.selection.publicFailures).toBe(0);
+  expect(JSON.stringify(callModel.mock.calls)).not.toMatch(/publicPass|private test output|_failed|test\/hidden/);
+  expect(JSON.stringify({ rows, report })).not.toContain('private test output');
 });

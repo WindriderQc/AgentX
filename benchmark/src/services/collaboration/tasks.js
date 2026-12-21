@@ -56,7 +56,10 @@ function repairTasks() {
         const outcome = !grade.applied ? 'patch_rejected' : grade.scopeViolation ? 'scope_violation'
           : !grade.publicPass ? 'public_failed' : !grade.hiddenPass ? 'hidden_failed'
             : grade.pass ? 'pass' : 'regression_failed';
-        return { pass: grade.pass, outcome };
+        // Keep the public signal separate from the combined grade. A patch
+        // rejected before execution has no public test result.
+        return { pass: grade.pass, outcome,
+          ...(grade.applied && !grade.scopeViolation && { publicPass: grade.publicPass }) };
       }
     };
   });

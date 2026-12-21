@@ -80,11 +80,13 @@ test('fixture paths cannot inject headers, repeat, or leave the editable tree', 
 
 test('the edit policy is part of the plan only for repairs and never affects sampling or call count', () => {
   const { plan } = prepareEvaluation({ suite: 'repo', repeats: 5 });
-  expect(plan).toMatchObject({ protocol: 'agentx.collaboration/v4', editFormat: 'line-replacements/v1',
+  expect(plan).toMatchObject({ protocol: 'agentx.collaboration/v5', editFormat: 'line-replacements/v1',
+    publicFallback: 'first-public-passing-revision',
     draftFormat: 'check-then-replace/v1',
     fallback: 'first-applicable-revision', calls: 780, seeds: [101, 1101, 2101, 3101, 4101] });
   const math = prepareEvaluation({ suite: 'math', repeats: 5 }).plan;
   expect(math).not.toHaveProperty('fallback');
+  expect(math).not.toHaveProperty('publicFallback');
   expect(math).not.toHaveProperty('editFormat');
   expect(math).not.toHaveProperty('draftFormat');
   expect(math.sampling).toEqual(plan.sampling);

@@ -5,10 +5,12 @@ const { loadTasks, InvalidPlan } = require('./tasks');
 const { EDIT_FORMAT } = require('./edits');
 const { DRAFT_FORMAT } = require('./formats');
 
-const PROTOCOL = 'agentx.collaboration/v4';
+const PROTOCOL = 'agentx.collaboration/v5';
+const V4 = 'agentx.collaboration/v4';
 const V3 = 'agentx.collaboration/v3';
 const LEGACY = ['agentx.collaboration/v1', 'agentx.collaboration/v2'];
 const FALLBACK = 'first-applicable-revision';
+const PUBLIC_FALLBACK = 'first-public-passing-revision';
 const SEED_STRIDE = 1000;
 const STRATEGIES = ['solo', 'independent', 'council', 'board'];
 const SETTINGS = { response_mode: 'final_only', sampling_profile: 'controlled',
@@ -39,10 +41,11 @@ function prepareEvaluation(input = {}) {
   const reused = (STRATEGIES.length - 2) * seats;
   const trials = tasks.length * repeats;
   const spec = {
-    // Only repository drafts change. Math keeps its complete v3 identity.
+    // Only repository selection changes. Math keeps its complete v3 identity.
     protocol: suite === 'repo' ? PROTOCOL : V3, suite, seats, tokens, repeats, seed, seeds, strategies: [...STRATEGIES],
     sampling: { ...SETTINGS }, armBudget, caps, sharedDrafts: true, patchValidation: suite === 'repo',
-    ...(suite === 'repo' && { editFormat: EDIT_FORMAT, draftFormat: DRAFT_FORMAT, fallback: FALLBACK }),
+    ...(suite === 'repo' && { editFormat: EDIT_FORMAT, draftFormat: DRAFT_FORMAT,
+      fallback: FALLBACK, publicFallback: PUBLIC_FALLBACK }),
     tasks: tasks.map(task => ({ id: task.id, fingerprint: task.fingerprint })),
     maxGeneratedTokens: (STRATEGIES.length * armBudget - reused * draft) * trials,
     calls: (1 + (STRATEGIES.length - 1) * teamCalls - reused) * trials
@@ -66,4 +69,4 @@ function matrix(plan) {
   }));
 }
 
-module.exports = { prepareEvaluation, matrix, STRATEGIES, PROTOCOL, V3, LEGACY, FALLBACK, InvalidPlan };
+module.exports = { prepareEvaluation, matrix, STRATEGIES, PROTOCOL, V4, V3, LEGACY, FALLBACK, PUBLIC_FALLBACK, InvalidPlan };

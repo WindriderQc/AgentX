@@ -24,11 +24,15 @@ async function exercise() {
     const repo = prepareEvaluation({ suite: 'repo', tasks: ['sum-sign'], repeats: 2 });
     // One applicable revision per team. Keep this journey independent of
     // the host sandbox while exercising the actual compiler and selection.
-    repo.tasks[0].grade = (_answer, patch) => patch.status === 'applies' ?
-        { pass: true, outcome: 'pass' } : { pass: false, outcome: 'patch_rejected' };
+    repo.tasks[0].grade = (answer, patch) => {
+        if (patch.status !== 'applies') return { pass: false, outcome: 'patch_rejected' };
+        const publicPass = !answer.includes('return 0');
+        return { pass: publicPass, publicPass, outcome: publicPass ? 'pass' : 'public_failed' };
+    };
     const repairs = { ...run, _id: 'example-repairs', plan: repo.plan, report: (await runEvaluation({
         ...repo, callModel: async ({ seed }) => ({
-            content: seed % 1000 === 103 ? 'REPLACE src/sum.js 2 2\n  return a + b;\nEND' : '',
+            content: seed % 1000 === 103 ? 'REPLACE src/sum.js 2 2\n  return a + b;\nEND' :
+                seed === 1105 ? 'REPLACE src/sum.js 2 2\n  return 0;\nEND' : '',
             metrics: { evalCount: 2 }
         })
     })).report };
@@ -80,6 +84,7 @@ async function exercise() {
             await page.getByText(/1,088 tokens per draft · 960 per revision/).waitFor();
             await page.getByText(/one CHECK line followed by REPLACE blocks/).waitFor();
             await page.getByText(/first applicable revision wins/).waitFor();
+            await page.getByText(/first revision passing that test wins/).waitFor();
             await page.locator('#collab-check > summary').click();
             assert.match(await page.locator('#collab-command').textContent(), /--dry-run --suite repo --seats 3/);
             const seed = page.locator('input[name="seed"]');
@@ -111,15 +116,24 @@ async function exercise() {
             const fallback = page.getByRole('table', { name: 'Revision fallback' });
             assert.deepEqual(await fallback.locator('tbody tr').nth(2).locator('td').allTextContents(),
                 ['0 / 2', '2', '2', '2 / 2', '2 / 2']);
+            const causes = page.getByRole('table', { name: 'Fallback by cause' });
+            assert.equal(await causes.locator('tbody tr').count(), 6);
+            assert.deepEqual(await causes.locator('tbody tr').nth(2).locator('td').allTextContents(),
+                ['Patch did not apply', '1', '1', '1']);
+            assert.deepEqual(await causes.locator('tbody tr').nth(3).locator('td').allTextContents(),
+                ['Public test failed', '1', '1', '1']);
             const bySeed = page.getByRole('table', { name: 'Tasks passed by starting seed' });
             assert.equal(await bySeed.locator('tbody tr').count(), 2);
             await page.getByText('Inspect individual trials').click();
             await verdicts.getByText('sum-sign · 1101').waitFor();
             assert.equal(await verdicts.locator('td').filter({ hasText: '(missing)' }).count(), 2);
             assert.equal(await verdicts.locator('td').filter({ hasText: 'pass via revision 1' }).count(), 6);
+            assert.equal(await verdicts.locator('td').filter({ hasText: 'original failed public test' }).count(), 3);
+            assert.equal(await verdicts.locator('td').filter({ hasText: 'original applies' }).count(), 0);
             assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
             await page.locator('#collab-runs').selectOption(legacy._id);
             await page.getByText(/Separate drafts for each team/).waitFor();
+            assert.equal(await causes.count(), 0);
             assert.equal(await page.locator('#collab-report table').count(), 4);
             await page.getByText('Inspect individual trials').click();
             await verdicts.getByText('Task · repeat').waitFor();
