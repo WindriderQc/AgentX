@@ -36,7 +36,7 @@
         <span>Ops graph</span>
       </div>
       <div class="agent-ops-orbit-node registry" tabindex="0" data-cockpit-tip-title="Registry" data-cockpit-tip="Configured identity, role, and responsibility authority."><i class="fas fa-address-book"></i><span>Registry</span></div>
-      <div class="agent-ops-orbit-node runtime" tabindex="0" data-cockpit-tip-title="Runtime" data-cockpit-tip="Observed OpenClaw, Hermes, and product evidence; observation does not imply active execution."><i class="fas fa-satellite-dish"></i><span>Runtime</span></div>
+      <div class="agent-ops-orbit-node runtime" tabindex="0" data-cockpit-tip-title="Runtime" data-cockpit-tip="Runtime status comes from health checks and does not imply active execution."><i class="fas fa-satellite-dish"></i><span>Runtime</span></div>
       <div class="agent-ops-orbit-node cadence" tabindex="0" data-cockpit-tip-title="Cadence" data-cockpit-tip="Live automation receipts reconciled with documented recurring obligations."><i class="fas fa-clock"></i><span>Cadence</span></div>
       <div class="agent-ops-orbit-node delivery" tabindex="0" data-cockpit-tip-title="Delivery" data-cockpit-tip="Open coding work and ownership projected from the Mongo pipeline."><i class="fas fa-list-check"></i><span>Delivery</span></div>
       <div class="agent-ops-orbit-live"><span></span><strong id="agentOpsOrbitStatus">Checking projection</strong></div>
@@ -91,7 +91,7 @@
       <i class="fas fa-arrow-right agent-ops-card-arrow"></i>
     </button>
     <button class="agent-ops-metric blue" type="button" data-automation-hub>
-      <span>OpenClaw jobs</span>
+      <span>Scheduled jobs</span>
       <strong id="agentOpsMetricAutomations">—</strong>
       <small id="agentOpsMetricAutomationsDetail">Native inventory</small>
       <i class="fas fa-arrow-right agent-ops-card-arrow"></i>
@@ -157,7 +157,7 @@
       <article class="agent-ops-panel span-two">
         <header class="agent-ops-panel-head">
           <div class="ax-head ax-head--section">
-            <h2 class="ax-head__title">Control-plane topology <button class="cockpit-help-dot" type="button" data-cockpit-tip-title="Runtime layers" data-cockpit-tip="Select a layer for its bounded dossier. AgentX Core is the product plane; OpenClaw and Hermes remain separately operated runtimes." aria-label="Explain runtime layers"><i class="fas fa-question"></i></button></h2>
+            <h2 class="ax-head__title">Control-plane topology <button class="cockpit-help-dot" type="button" data-cockpit-tip-title="Runtime layers" data-cockpit-tip="Select a layer for its bounded dossier. AgentX Core and external runtimes report their own health." aria-label="Explain runtime layers"><i class="fas fa-question"></i></button></h2>
             <div class="ax-head__meta">
               <span class="ax-head__eyebrow">Runtime layers</span>
             </div>
@@ -307,7 +307,7 @@
         { title: 'Start with attention', body: 'Needs Attention and Inbox surface failures, blocked work, and visibility gaps. Every item keeps its owner, impact, source, and narrow next move.' },
         { title: 'Drill through the counts', body: 'Summary cards and tabs are filters, not separate datasets. They all project the same schema-versioned response.' },
         { title: 'Inspect the dossier', body: 'Select a runtime, automation, or agent for recent evidence and linked responsibilities. Dossiers remain read-only.' },
-        { title: 'Continue at the authority', body: 'OpenClaw owns native agents, sessions, and cron; Pipeline owns coding delivery; Nerve Center owns hosts, models, and routing health.' },
+        { title: 'Continue at the authority', body: 'Inspect jobs in Automations, coding delivery in Pipeline, and host and model health in Nerve Center.' },
         { title: 'Interpret confidence', body: 'Observed means a runtime exposed evidence. Documentation-only means an obligation exists without a live receipt. Neither implies active execution.' },
         { title: 'Trace the source', body: 'Coverage and Signal Map expose latency, health, and gaps source by source instead of replacing missing data with a fallback.' }
       ],

@@ -1,5 +1,6 @@
 'use strict';
 
+const { nativeHarnessHost } = require('./nativeHarnessHost');
 const nodeFetch = require('node-fetch');
 const { createNodeFetchPeerTransport } = require('../../helpers/outboundHttpTransport');
 const { createOutboundHttpExecutor } = require('../../../../shared/outboundHttpExecutor');
@@ -371,6 +372,8 @@ async function executeHarnessTarget({ batchId, batchFingerprint, cellId, target,
   });
   const budgets = currentTarget.mode === 'native_agent' && currentTarget.tier === 'local'
     ? cellBudgets || require('../../clients/coreApiClient') : null;
+  const nativeHost = nativeHarnessHost(currentTarget);
+  if (nativeHost) runtimeClaims = runtimeClaims.filter(claim => claim.host === nativeHost);
   const cell = budgets ? await openNativeCellBudget({ cellBudgets: budgets, cellId, envelope, target: currentTarget,
     runtimeClaims, timeoutMs: invocationParameters.timeoutMs }) : null;
   let response;
@@ -414,6 +417,12 @@ async function executeHarnessTarget({ batchId, batchFingerprint, cellId, target,
         `Core saw ${coreCellBudget.turns} model turns but the receipt reports ${normalized.receipt.usage.turns}`, 409);
       error.coreCellBudget = coreCellBudget;
       throw error;
+    }
+    if (nativeHost && (!coreCellBudget || coreCellBudget.turns < 1 || coreCellBudget.inFlight
+      || coreCellBudget.unsettledTurns || coreCellBudget.envelopeFingerprint !== envelope.fingerprint
+      || ['toolCalls', 'inputTokens', 'outputTokens'].some(key => coreCellBudget[key] !== normalized.receipt.usage[key])
+      || normalized.receipt.usage.costNanodollars !== 0)) {
+      throw brokerError('BUDGET_COUNT_MISMATCH', 'Core and Hermes do not attest the same native cell usage', 409);
     }
     if (repoFixture) {
       const id = `repo-fixture.${repoFixture.id}`;

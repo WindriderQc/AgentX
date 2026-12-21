@@ -603,3 +603,47 @@ test('automation health requires an observed terminal result and retains a runni
   assert.deepEqual(result.map(job => job.health), ['unknown', 'unknown', 'unknown', 'healthy', 'skipped', 'running', 'error', 'paused']);
   assert.equal(result.find(job => job.id === 'succeeded').lastDurationMs, 0);
 });
+
+test('retired Agent Ops reads only Hermes listeners and AgentX receipts without legacy manifests or schedules', async () => {
+  const now = () => new Date('2026-08-20T01:20:00.000Z');
+  const startedAt = now().toISOString();
+  const calls = [];
+  const snapshot = {
+    available: true, supervisor: { lastTickAt: startedAt },
+    jobs: [{ id: 'scheduled', name: 'Summary', state: 'completed', enabled: true,
+      lastRun: { trigger: 'manual', state: 'completed', startedAt },
+      lastScheduledRun: { trigger: 'scheduled', state: 'failed', startedAt, code: 'DROPPED' },
+      schedule: { type: 'daily', at: '04:00', timezone: 'UTC' } }]
+  };
+  const options = {
+    env: { AGENTX_OPENCLAW_RETIRED: 'true' }, fetchJson: fakeFetch, now,
+    readText: file => { calls.push(file); return fakeRead(file); },
+    getOpenClawRuntimeEvidence: async () => { calls.push('unexpected CLI'); return openclawEvidence; },
+    getHermesProfileEvidence: async () => ({ available: false, agents: [
+      { id: 'main', runtime: 'hermes', observed: true }, { id: 'family', runtime: 'hermes', observed: false }
+    ], issues: ['Family unavailable'] }),
+    operationsSnapshot: () => snapshot
+  };
+  const data = await buildAgentOpsProjection(options);
+  assert.equal(data.openclawRetired, true);
+  assert.equal(data.sources.hermesProfiles.status, 'degraded');
+  assert.equal(data.sources.operations.status, 'ok');
+  assert.equal(data.sources.openclaw, undefined);
+  assert.equal(data.runtimeLayers.some(row => row.id === 'openclaw'), false);
+  assert.equal(data.links.openclaw, null);
+  assert.equal(data.handoffs.openclaw, null);
+  assert.equal(data.agents.find(row => row.id === 'family').status, 'unobserved');
+  const main = data.agents.find(row => row.id === 'main');
+  assert.equal(main.runtime, 'hermes');
+  assert.equal(main.model.primary, null);
+  assert.equal(main.status, 'observed');
+  assert.equal(data.summary.observedAgents, 1);
+  assert.equal(data.automations[0].health, 'error');
+  assert.equal(data.automations[0].lastError, 'DROPPED');
+  assert.equal(data.automations[0].source, 'agentx-operations');
+  snapshot.supervisor.lastTickAt = '2026-08-19T11:00:00.000Z';
+  const stale = await buildAgentOpsProjection(options);
+  assert.equal(stale.sources.operations.status, 'degraded');
+  assert.equal(stale.automations.length, 0);
+  assert.doesNotMatch(calls.join(' '), /SCHEDULED|manifest|CLI/);
+});

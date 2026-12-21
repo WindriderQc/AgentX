@@ -1,5 +1,6 @@
 'use strict';
 
+const { openClawRetired } = require('../../src/services/openClawRetirement');
 const { conversationInput } = require('./llmx-conversation');
 const { selectedContextBlock, turnDirectiveBlock, CURRENT_REQUEST_LABEL } = require('./conversation-agent');
 const interactivePriority = require('../../src/services/interactivePriorityService');
@@ -13,7 +14,7 @@ const { voiceTask } = require('./conversation-inference');
 const HOST_BUSY_CODES = new Set(['BENCHMARK_CLAIM_ACTIVE', 'RUNTIME_INFERENCE_ADMISSION_DENIED']);
 
 function configuredOpenClaw(env = process.env) {
-  return Boolean(env.OPENCLAW_GATEWAY_URL && env.OPENCLAW_GATEWAY_TOKEN);
+  return !openClawRetired(env) && Boolean(env.OPENCLAW_GATEWAY_URL && env.OPENCLAW_GATEWAY_TOKEN);
 }
 
 // Instance gate for the optional browser speech recognition fallback: off by

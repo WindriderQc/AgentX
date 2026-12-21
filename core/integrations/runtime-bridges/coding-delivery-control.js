@@ -2,7 +2,7 @@
 const { isArchivedQualification } = require('./archivedCodingQualification');
 const { execFile } = require('child_process');
 const { promisify } = require('util');
-const { buildSshArgs } = require('./openclaw/agentInventory');
+const { codingSshCommand } = require('./host-ssh');
 
 const execFileAsync = promisify(execFile);
 const PIPELINE_ID_PATTERN = /^\d{4}$/;
@@ -680,11 +680,10 @@ function promotionReceiptCommand(root, pipelineId, attempt) {
 
 async function defaultPromotionReceiptReader({ target, root, pipelineId, attempt, sshOptions = {} }) {
   if (!target) return null;
-  const sshBin = sshOptions.sshBin || process.env.OPENCLAW_INVENTORY_SSH_BIN || 'ssh';
+  const { bin, args } = codingSshCommand(target, promotionReceiptCommand(root, pipelineId, attempt), sshOptions);
   try {
     const { stdout } = await execFileAsync(
-      sshBin,
-      buildSshArgs(target, promotionReceiptCommand(root, pipelineId, attempt), sshOptions),
+      bin, args,
       { timeout: Number(sshOptions.timeoutMs) || DEFAULT_TIMEOUT_MS, maxBuffer: 64 * 1024, windowsHide: true }
     );
     const receipt = JSON.parse(String(stdout || ''));
@@ -717,11 +716,10 @@ function parseProductionState(stdout) {
 
 async function defaultProductionReader({ target, root, envFile, projectName, overrideFile, sshOptions = {} }) {
   if (!target || !envFile) return { available: false, checkoutSha: null, clean: null, healthy: null, services: {} };
-  const sshBin = sshOptions.sshBin || process.env.OPENCLAW_INVENTORY_SSH_BIN || 'ssh';
+  const { bin, args } = codingSshCommand(target, productionCommand(root, { envFile, projectName, overrideFile }), sshOptions);
   try {
     const { stdout } = await execFileAsync(
-      sshBin,
-      buildSshArgs(target, productionCommand(root, { envFile, projectName, overrideFile }), sshOptions),
+      bin, args,
       { timeout: Number(sshOptions.timeoutMs) || DEFAULT_TIMEOUT_MS, maxBuffer: 32 * 1024, windowsHide: true }
     );
     return parseProductionState(stdout);

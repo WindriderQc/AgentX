@@ -8,7 +8,7 @@ import subprocess
 import tarfile
 import uuid
 
-from . import hermes, openclaw
+from . import hermes, hermes_profiles
 from .common import archive_paths, digest, json_command, now, run, save, seal
 from .queue import Queue, Uncertain
 from .validate import POINT_DIGEST, validate
@@ -125,9 +125,12 @@ def capture(config, request_id):
         queue.admit()
         before = shared_fingerprint(config, work, 'before')
         started = now()
-        versions = {}
+        pinned = None
+        if hermes_profiles.scope(config):
+            pinned = hermes_profiles.pinned_runtime(config)
+            save(artifacts / 'hermes-coverage.private.json', hermes_profiles.inventory(config))
         for runtime in config.get('hermes', []):
-            hermes.create_backup(runtime, work, artifacts)
+            hermes.create_backup(runtime, work, artifacts, pinned)
         save(artifacts / 'hermes-links.private.json', {
             runtime['id']: [{'path': str(path.relative_to(runtime['home'])), 'target': os.readlink(path)}
                             for path in Path(runtime['home']).rglob('*') if path.is_symlink()]
@@ -135,6 +138,7 @@ def capture(config, request_id):
         save(artifacts / 'recovery-config.private.json', config)
         runtime = config.get('openclaw')
         if runtime:
+            from . import openclaw
             run(runtime['command'] + ['--version'], work / 'openclaw-version.log', output=artifacts / 'openclaw-version.txt')
             archive_paths(artifacts / 'openclaw-runtime.tar.gz', [runtime['packageRoot']])
             openclaw.capture(runtime, work, artifacts)

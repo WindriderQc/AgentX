@@ -1,5 +1,6 @@
 'use strict';
 
+const {openClawRetired} = require('./openClawRetirement');
 const {patchCoverage} = require('./operationsPatchCoverage');
 const { collectOpenClawCronEvidence } = require('../../integrations/runtime-bridges/openclaw/runtimeEvidence');
 const { getAllEntries } = require('./clusterScheduleService');
@@ -47,9 +48,10 @@ function backupJob(schedule) {
     gateType: null, source: {}, controlUrl: '/backup', archived: false};
 }
 
-function createAutomationsService({operations, readCron = () => collectOpenClawCronEvidence({includeDisabledCron: true}),
+function createAutomationsService({operations, env = process.env, readCron = () => collectOpenClawCronEvidence({includeDisabledCron: true}),
   readMirrors = () => getAllEntries({source: 'agentx-system'}),
   readBackup = () => require('./backupSchedulerService').getStatus(), now = () => Date.now()} = {}) {
+  const retired = openClawRetired(env);
   let cachedOperations = null, cachedOffset = null;
   let cachedCron = null, cronReadAt = 0, cronFlight = null;
   async function cron(refresh) {
@@ -67,7 +69,7 @@ function createAutomationsService({operations, readCron = () => collectOpenClawC
     // only consume the observer's snapshot and have no use for archive rows.
     const results = await Promise.allSettled([
       readOnly ? operations.peek() : operations.status(options),
-      cron(options.refresh), readBackup(), readOnly ? [] : readMirrors()
+      retired ? null : cron(options.refresh), readBackup(), readOnly ? [] : readMirrors()
     ]);
     if (!readOnly && results[0].status === 'fulfilled' && results[0].value.available) {cachedOperations = results[0].value; cachedOffset = offset;}
     const native = results[0].status === 'fulfilled' ? results[0].value
@@ -76,7 +78,7 @@ function createAutomationsService({operations, readCron = () => collectOpenClawC
     const evidence = results[1].status === 'fulfilled' ? results[1].value : cachedCron;
     const sources = [
       {id: 'operations', label: 'AgentX', available: operationsAvailable, stale: results[0].status === 'rejected', observedAt: native.observedAt || null},
-      {id: 'openclaw', label: 'OpenClaw', available: results[1].status === 'fulfilled', stale: results[1].status === 'rejected' && !!cachedCron, observedAt: evidence?.generatedAt || null},
+      ...retired ? [] : [{id: 'openclaw', label: 'OpenClaw', available: results[1].status === 'fulfilled', stale: results[1].status === 'rejected' && !!cachedCron, observedAt: evidence?.generatedAt || null}],
       {id: 'core', label: 'Core', available: results[2].status === 'fulfilled', stale: false, observedAt: new Date(now()).toISOString()}
     ];
     const jobs = (native.jobs || []).map(job => ({...job, owner: 'operations', ownerLabel: 'AgentX', nativeId: job.id, archived: false}));
@@ -91,7 +93,7 @@ function createAutomationsService({operations, readCron = () => collectOpenClawC
       jobs.push(backupJob(readOnly ? { ...schedule, lastAttemptAt: null } : schedule));
     }
     const view = { contract: 'agentx.automations/v1', available: sources.some(source => source.available),
-      sources, jobs, observedAt: new Date(now()).toISOString() };
+      openclawRetired: retired, sources, jobs, observedAt: new Date(now()).toISOString() };
     if (readOnly) return view;
     for (const mirror of results[3].status === 'fulfilled' ? results[3].value : []) {
       const nativeId = mirror.metadata?.originalJobId;

@@ -270,6 +270,16 @@
       "secret": false,
       "description": "Maximum age of the OpenClaw manifest in the agent-ops projection before it counts as stale. Unset: a built-in default."
     },
+    "AGENTX_OPENCLAW_RETIRED": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": "false",
+      "category": "bridges",
+      "secret": false,
+      "description": "After retiring OpenClaw, supervise AgentX jobs and Hermes profile health without probing OpenClaw. Keep route and export pin checks active."
+    },
     "AGENTX_OPERATIONS_SSH_BIN": {
       "services": [
         "core"

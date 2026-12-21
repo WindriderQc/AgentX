@@ -1,5 +1,7 @@
 'use strict';
 
+const { openClawRetired } = require('../../src/services/openClawRetirement');
+
 const OPENCLAW_STATUS_TIMEOUT_MS = 3000;
 const TIMEOUT = Symbol('openclaw-status-timeout');
 
@@ -50,6 +52,20 @@ async function openClawPanelStatus(evidence, timeoutMs = OPENCLAW_STATUS_TIMEOUT
   }
 }
 
+async function runtimePanelStatus(evidence, env = process.env) {
+  if (!openClawRetired(env)) return openClawPanelStatus(evidence);
+  const crew = { id: 'hermes', name: 'Hermes', role: 'Agent profile APIs', href: '/agent-ops' };
+  try {
+    const result = await evidence.getHermesProfileEvidence();
+    const agents = result.agents.filter(agent => agent.observed).length;
+    if (result.agents.length) return {
+      ...crew, status: result.available && agents === result.agents.length ? 'ok' : 'degraded', agents,
+      detail: `${agents}/${result.agents.length} profile APIs responding`
+    };
+  } catch { /* Surface the missing evidence below. */ }
+  return { ...crew, status: 'unknown', detail: 'Profile API status unavailable' };
+}
+
 // Required services decide whether AgentX is down. An optional service (Data,
 // Compose profile `data`) that is stopped or not deployed only degrades the
 // tile, and the detail names it.
@@ -75,4 +91,4 @@ function panelCrewReady(crew, fleet) {
     && fleet.status === 'ok';
 }
 
-module.exports = { agentxCrew, openClawCrew, openClawPanelStatus, panelCrewReady };
+module.exports = { agentxCrew, openClawCrew, openClawPanelStatus, runtimePanelStatus, panelCrewReady };

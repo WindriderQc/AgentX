@@ -9,17 +9,15 @@
   "keep": 7,
   "requireReleaseReceipt": true,
   "repositories": [
-    {"id": "instance", "path": "/opt/agentx-home"},
-    {"id": "product", "path": "/opt/AgentX"},
+    {"id": "agentx-home", "path": "/opt/agentx-home"},
+    {"id": "agentx", "path": "/opt/AgentX"},
     {"id": "hermes-source", "path": "/opt/hermes/source"}
   ],
-  "hermes": [{"id": "hermes-personal", "home": "/var/lib/hermes/personal", "command": ["/opt/hermes/bin/hermes"]}],
-  "openclaw": {
-    "home": "/var/lib/openclaw",
-    "command": ["node", "/opt/openclaw/openclaw.mjs"],
-    "packageRoot": "/opt/openclaw",
-    "historicalTrees": ["archive-disabled", "backups", "rollback", "session-sqlite-migration-runs", "state-backups"]
-  },
+  "hermesRuntimeRoot": "/opt/hermes/runtime",
+  "hermes": [
+    {"id": "hermes-nestor", "home": "/var/lib/hermes/personal"},
+    {"id": "hermes-default", "home": "/var/lib/hermes/default", "nestedProfiles": ["secondary"]}
+  ],
   "mongo": {
     "container": "instance-mongo-1",
     "database": "agentx_product",
@@ -27,15 +25,16 @@
   },
   "qdrant": {"container": "instance-qdrant-1", "clientContainer": "instance-rag-1"},
   "runtimeContainers": ["instance-core-1", "instance-rag-1"],
-  "privatePaths": ["/etc/agentx/private", "/srv/documents/originals"],
+  "privatePaths": ["/etc/agentx/private/primary.env", "/opt/hermes/runtime", "/opt/hermes/import-kit", "/srv/documents/originals"],
   "consistencyTrees": ["/srv/documents/originals", "/var/lib/hermes/personal/memories"],
-  "consistencyFiles": ["/var/lib/hermes/personal/SOUL.md", "/var/lib/openclaw/openclaw.json"],
+  "consistencyFiles": ["/var/lib/hermes/personal/SOUL.md", "/var/lib/hermes/default/SOUL.md"],
   "restoreReadme": "/opt/AgentX/integrations/operations/recovery_set/RESTORE.md",
   "queue": {
     "coreUrl": "http://127.0.0.1:3180",
     "actor": "native-recovery",
     "hosts": ["http://home-server:3180"],
     "estimatedMinutes": 90,
+    "startWindowMinutes": 10,
     "archiveTerminalAtCount": 300,
     "source": {"type": "coding", "taskId": "replace-with-authorized-session-or-task-reference"}
   },

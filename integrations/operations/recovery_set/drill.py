@@ -13,6 +13,7 @@ import shutil
 import tarfile
 import uuid
 
+from .hermes_profiles import scope
 from .common import digest, now, save, verify
 from .queue import Uncertain
 from .validate import validate
@@ -72,7 +73,8 @@ def stage(config, generation, expected, work):
 
     if saved.get('version') != 1 or config.get('version') != 1:
         raise ValueError('Unsupported recovery configuration')
-    if profiles(saved) != profiles(config) or bool(saved.get('openclaw')) != bool(config.get('openclaw')):
+    if (profiles(saved) != profiles(config) or scope(saved) != scope(config)
+            or bool(saved.get('openclaw')) != bool(config.get('openclaw'))):
         raise ValueError('Native recovery profiles differ from the requested scope')
     if (saved['mongo']['database'] != config['mongo']['database'] or
             sorted(saved['mongo']['consistencyCollections']) != sorted(config['mongo']['consistencyCollections'])):
@@ -85,6 +87,11 @@ def stage(config, generation, expected, work):
         raise ValueError('Incomplete Mongo comparison input')
     for name in profiles(config):
         copy(name + '.zip')
+    if scope(config):
+        if any(name.startswith('openclaw-') for name in hashes):
+            raise ValueError('Unexpected legacy archive in independent generation')
+        for name in ('hermes-coverage.private.json', 'hermes-links.private.json', 'instance-private.tar.gz'):
+            copy(name)
     original_stage = None
     if config.get('openclaw'):
         root = Path(saved['root'])
@@ -127,6 +134,8 @@ def rehearse(config, generation, expected, work):
         if any(counts[k] != previous[k] for k in ('hermesFiles', 'hermesSQLite', 'mongoCriticalCollections',
                                                    'qdrantCollections', 'qdrantPoints')):
             raise RuntimeError('Rehearsal counts diverged from original restoration')
+        if scope(config) and counts != previous:
+            raise RuntimeError('Independent rehearsal coverage changed')
         if counts['openclawDurableFiles'] < previous['openclawDurableFiles']:
             raise RuntimeError('OpenClaw durable coverage decreased')
         if digest(generation / 'manifest.private.json') != expected:

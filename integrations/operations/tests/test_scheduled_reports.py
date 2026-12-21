@@ -74,6 +74,49 @@ class ReportTests(unittest.TestCase):
         self.render.assert_not_called()
         self.telegram.assert_not_called()
 
+    def install_operations_report(self, muted=False):
+        self.name = "weekly-review"
+        self.cfg["jobs"][0].update(id=self.name, deliveryMuted=muted)
+        save(self.root / "config.json", self.cfg)
+        cfg = self.worker.store.config()
+        self.options = dict(ownership="operations", supervisorRoot=str(self.root), report=self.name,
+                            deliveryIdentity={k: self.settings[k] for k in ("accountId", "chatId", "topicId")},
+                            deliveryConfig=str(self.root / "private.json"))
+        cfg["jobs"][0].update(id=self.name, options=self.options)
+        save(self.worker.store.config_path, cfg)
+
+    def test_operations_report_validates_recipient_without_legacy_cli(self):
+        self.install_operations_report()
+        receipt = self.supervisor.start(self.name, str(uuid.uuid4()))
+        self.assertTrue(receipt["metrics"]["manualPreview"])
+        self.assertEqual(self.calls, [])
+        self.assertTrue(self.due()["metrics"]["delivered"])
+        self.assertEqual(self.calls, ["private output"])
+        self.owner.assert_not_called()
+
+    def test_operations_report_preserves_mute_and_ownership_fence(self):
+        self.install_operations_report(muted=True)
+        self.assertTrue(self.due()["metrics"]["deliveryMuted"])
+        self.telegram.assert_not_called()
+        self.owner.assert_not_called()
+
+    def test_operations_report_rejects_mixed_ownership(self):
+        self.install_operations_report()
+        self.cfg["jobs"][0]["legacyTask"] = "old"
+        save(self.root / "config.json", self.cfg)
+        self.assertEqual(self.due()["code"], "REPORT_POLICY_INVALID")
+        self.render.assert_not_called()
+        self.telegram.assert_not_called()
+
+    def test_operations_rechecks_recipient_after_render(self):
+        self.install_operations_report()
+        def change(*_args):
+            save(self.root / "private.json", dict(self.settings, topicId=123))
+            return "report"
+        self.render.side_effect = change
+        self.assertEqual(self.due()["code"], "REPORT_OWNER_MISMATCH")
+        self.assertEqual(self.calls, [])
+
     def due(self):
         self.supervisor.patch(self.name, 1, {"enabled": True})
         state = self.supervisor.store.state()

@@ -2,7 +2,7 @@
 
 const { execFile } = require('child_process');
 const { promisify } = require('util');
-const { buildSshArgs } = require('./openclaw/agentInventory');
+const { codingSshCommand } = require('./host-ssh');
 const registry = require('./coding-executor-registry');
 const execFileAsync = promisify(execFile);
 const DEFAULT_REMOTE_ROOT = '/opt/agentx';
@@ -73,7 +73,8 @@ function launchCommand(input) {
     + (report.parentSha256 ? ` --parent-sha256 ${report.parentSha256}` : '');
 }
 async function defaultSshRunner(target, command, options = {}) {
-  return execFileAsync(options.sshBin || process.env.OPENCLAW_INVENTORY_SSH_BIN || 'ssh', buildSshArgs(target, command, options), {
+  const { bin, args } = codingSshCommand(target, command, options);
+  return execFileAsync(bin, args, {
     timeout: Number(options.timeoutMs) || DEFAULT_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024, windowsHide: true
   });
 }

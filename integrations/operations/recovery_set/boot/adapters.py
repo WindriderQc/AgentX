@@ -142,12 +142,17 @@ def metadata(home):
     return records, 'session_nodes' if records else 'no-eligible-UUIDs'
 
 
+def adapter_ports(legacy):
+    return {key: value for key, value in PORTS.items() if legacy or key != 'openclaw'}
+
+
 def prepare(a):
     global stage
     stage = 'new-scratch'
     w = a.work
     w.mkdir(mode=0o700)
-    for label in PORTS:
+    check(bool(a.claw) == bool(a.openclaw_home))
+    for label in adapter_ports(a.claw):
         (w / label).mkdir()
         (w / ('status-' + label)).mkdir()
     exclusive(w / 'passwd', f'operator:x:{os.getuid()}:{os.getgid()}::/home/operator:/bin/sh\n')
@@ -165,18 +170,15 @@ def prepare(a):
         directory = Path(profile[key])
         check(directory.is_absolute() and '..' not in directory.parts and len(directory.parts) > 3)
         check(directory.parts[1] in ('home', 'srv', 'opt'))
-    claw = a.claw.resolve(strict=True)
-    check(claw.is_relative_to(install.parent / 'runtime'))
+    config = g / 'recovery-config.private.json'
+    check(sha(config) == hashes[config.name] and bool(read(config).get('openclaw')) == bool(a.claw))
     rev = subprocess.check_output(['/usr/bin/git', '-C', source, 'rev-parse', 'HEAD'],
                                   env=RUNENV, stderr=subprocess.DEVNULL, timeout=12).decode().strip()
     check(rev == manifest['sourceRevisions']['hermes-source'] == profile['source'])
     check(manifest['generation'] == g.name)
-    version = read(claw / 'package.json')['version']
-    check(NODE.is_file() and version in (g / 'openclaw-version.txt').read_text().split())
-    desc = dict(source=str(source), install=str(install), claw=str(claw),
-                env=profile['env'], python=profile['python'])
+    desc = dict(source=str(source), install=str(install), env=profile['env'], python=profile['python'])
     result = dict(generation=manifest['generation'], sourceRevision=rev, profiles={},
-                  openclawInstalled=version, hermesManifest=sha(g / 'manifest.private.json'))
+                  hermesManifest=sha(g / 'manifest.private.json'))
     for label in ('nestor', 'default'):
         stage = 'native-import-' + label
         archive = g / ('hermes-' + label + '.zip')
@@ -186,6 +188,22 @@ def prepare(a):
         check({p.name for p in (w / label).iterdir()} <= {'state.db','state.db-wal','state.db-shm'})
         check((w / label / 'state.db').is_file())
         result['profiles'][label] = read(w / ('status-' + label) / 'import.json')
+    if a.claw:
+        prepare_legacy(a, w, install, g, desc, result)
+    exclusive(w / 'hermes.token', secrets.token_hex(32))
+    save(w / 'mounts.json', desc)
+    save(w / 'prepared.json', result)
+    print('adapters prepared', flush=True)
+
+
+def prepare_legacy(a, w, install, g, desc, result):
+    global stage
+    claw = a.claw.resolve(strict=True)
+    check(claw.is_relative_to(install.parent / 'runtime'))
+    version = read(claw / 'package.json')['version']
+    check(NODE.is_file() and version in (g / 'openclaw-version.txt').read_text().split())
+    desc['claw'] = str(claw)
+    result['openclawInstalled'] = version
     stage = 'openclaw-metadata'
     records, kind = metadata(a.openclaw_home.resolve())
     save(w / 'index.json', records)
@@ -209,10 +227,6 @@ def prepare(a):
     save(state / 'openclaw.json', config)
     stage = 'openclaw-seed'
     isolated(w, stage, sandbox(w, desc, 'openclaw', 'seed'))
-    exclusive(w / 'hermes.token', secrets.token_hex(32))
-    save(w / 'mounts.json', desc)
-    save(w / 'prepared.json', result)
-    print('adapters prepared', flush=True)
 
 
 def inspect_base(name, dispatch):
@@ -240,15 +254,16 @@ def group(a):
     stage = 'private-namespace'
     ns = os.stat('/proc/self/ns/net').st_ino
     check(ns != a.host_inode and {n for _, n in socket.if_nameindex()} == {'lo'})
-    check(not any(listener(p) for p in PORTS.values()))
     desc = read(w / 'mounts.json')
+    ports = adapter_ports('claw' in desc)
+    check(not any(listener(p) for p in ports.values()))
     result = dict(read(w / 'prepared.json'), netns=ns, loopbackOnly=True, adapters={},
                   dispatchId=a.dispatch_id, simultaneous=False)
     start = time.monotonic()
     children = {}
     reason = 'error'
     try:
-        for label in PORTS:
+        for label in ports:
             stage = 'start-' + label
             cmd = sandbox(w, desc, label, 'run', ns)
             with (w / (label + '.stderr')).open('xb') as err:
@@ -269,8 +284,8 @@ def group(a):
                     result['adapters'][label] = read(status)
             if not result['simultaneous']:
                 check(time.monotonic() - start < 200)
-                if len(result['adapters']) == len(PORTS):
-                    for label, port in PORTS.items():
+                if len(result['adapters']) == len(ports):
+                    for label, port in ports.items():
                         check(result['adapters'][label]['netns'] == ns)
                         conn = http.client.HTTPConnection('127.0.0.1', port, timeout=4)
                         try:
@@ -284,7 +299,7 @@ def group(a):
                     result['simultaneous'] = True
                     save(w / 'ready.json', result)
                     stage = 'running'
-                    print('three isolated adapters ready', flush=True)
+                    print(len(ports), 'isolated adapters ready', flush=True)
             time.sleep(0.25)
     finally:
         for label in children:
@@ -297,8 +312,8 @@ def group(a):
                 proc.kill()
                 proc.wait(timeout=5)
         result.update(stop=reason, exitCodes={name:p.returncode for name,p in children.items()},
-                      disconnected=all((w/('status-' + label)/'closed.json').is_file() for label in PORTS),
-                      portsClosed=all(not listener(port) for port in PORTS.values()))
+                      disconnected=all((w/('status-' + label)/'closed.json').is_file() for label in ports),
+                      portsClosed=all(not listener(port) for port in ports.values()))
         save(w / 'result.json', result)
     stage = 'shutdown'
     check(result['disconnected'] and result['portsClosed'] and result['simultaneous']
@@ -350,7 +365,9 @@ def cli():
         p = subs.add_parser(name)
         p.add_argument('--work', type=Path, required=True)
         if name == 'prepare':
-            for k in ('generation', 'source', 'install', 'profile', 'openclaw-home', 'claw'):
+            p.add_argument('--claw', type=Path)
+            p.add_argument('--openclaw-home', type=Path)
+            for k in ('generation', 'source', 'install', 'profile'):
                 p.add_argument('--' + k, type=Path, required=True)
         else:
             p.add_argument('--ttl', type=int, default=1200)

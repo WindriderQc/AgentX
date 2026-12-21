@@ -198,7 +198,7 @@
     const fresh = stamp && Date.now() - Date.parse(stamp) < 180000;
     const sources = snapshot.sources || [];
     const available = sources.filter(source => source.available).length;
-    $('operationsSupervisor').textContent = 'AgentX · Core · OpenClaw';
+    $('operationsSupervisor').textContent = sources.map(source => source.label).join(' · ');
     $('operationsHeartbeat').textContent = `${available} sources accessibles sur ${sources.length} · relevé ${when(snapshot.observedAt)}`;
     $('operationsConnection').innerHTML = `<span class="oj-badge oj-badge-${available === sources.length && (!snapshot.operationsAvailable || fresh) ? 'good' : 'warning'}">${available === sources.length && (!snapshot.operationsAvailable || fresh) ? 'À jour' : 'Lecture partielle'}</span>`;
     window.AutomationsHub.update(snapshot, state.search);

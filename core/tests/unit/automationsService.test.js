@@ -49,3 +49,15 @@ test('coalesces concurrent native reads and rejects an invalid page before conta
   expect(readCron).toHaveBeenCalledTimes(1);
   await expect(service.status({offset: -1})).rejects.toMatchObject({status: 400});
 });
+
+test('retirement drops native CLI reads from both views, keeping only inert archive rows', async () => {
+  const readCron = jest.fn(async () => { throw new Error('unexpected CLI'); });
+  const service = fixture({env: {AGENTX_OPENCLAW_RETIRED: 'true'}, readCron,
+    operations: {status: async () => native, peek: () => native}});
+  const data = await service.status({refresh: true});
+  expect(data.openclawRetired).toBe(true);
+  expect(data.sources.map(row => row.id)).toEqual(['operations', 'core']);
+  expect(data.jobs.filter(job => job.owner === 'openclaw').every(job => job.archived && !job.enabled)).toBe(true);
+  expect((await service.readOnly()).jobs.map(row => row.id)).toEqual(['usage', 'core:backup']);
+  expect(readCron).not.toHaveBeenCalled();
+});

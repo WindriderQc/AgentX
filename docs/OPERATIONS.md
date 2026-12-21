@@ -770,6 +770,12 @@ read through the inventory SSH target, projected on the host to provider
 endpoints, model ids and agent model references. The export names the pinned
 principal `agentx-primary`, as the installed config does.
 
+With [OpenClaw retired](../core/integrations/runtime-bridges/README.md)
+(`AGENTX_OPENCLAW_RETIRED=true`), the periodic comparison still checks
+the routes and export lanes. The result reports `openclaw.status=retired`
+and skips the installed config and inventory SSH. Missing installation
+evidence on an instance still using OpenClaw continues to report `partial`.
+
 Switch the operations watch on in the Nerve Center, section "Operations
 watch", which also shows the latest report, checks on demand and sets the
 interval and the report language. Core stores these settings; `OPS_WATCH_MS`

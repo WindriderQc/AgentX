@@ -7,6 +7,8 @@ const { normalizeJudgeNumCtx } = require('../scoring/judgeRuntimeConfig');
 const { assertBenchmarkHosts } = require('../../../../shared/benchmarkProtectedHosts');
 const { hostUrlKey } = require('../../../../shared/ollamaHostConfig');
 
+const { nativeHarnessHost } = require('./nativeHarnessHost');
+const candidateHost = target => nativeHarnessHost(target) || target.host;
 const trimHost = host => String(host || '').trim().replace(/\/+$/, '');
 const modelKey = name => normalizeModelName(String(name || '')).toLowerCase();
 
@@ -29,7 +31,7 @@ function judgeSharesHost(hostPins, host, judgeModel) {
 // A batch's admission intent is immutable. Creation, execution and resume
 // include its judge from the start, even when only some targets remain pending.
 function batchAdmissionScope(targets, judgeConfig = {}, { hostPins = null } = {}) {
-    const hosts = (targets || []).map(target => target.host).filter(Boolean);
+    const hosts = (targets || []).map(candidateHost).filter(Boolean);
     const externalJudge = judgeConfig.target?.executionKind
         && judgeConfig.target.executionKind !== 'ollama';
     const judgeHosts = externalJudge ? [] : (hosts.length ? hosts : [''])
@@ -39,7 +41,7 @@ function batchAdmissionScope(targets, judgeConfig = {}, { hostPins = null } = {}
         hosts: [...new Set([...hosts, ...judgeHosts])],
         sharedHosts: [...new Set(judgeHosts.filter(host => !hosts.includes(host)
             && judgeSharesHost(hostPins, host, judgeModel)))],
-        kind: externalJudge || (targets || []).some(target => target.executionKind !== 'ollama')
+        kind: externalJudge || (targets || []).some(target => target.executionKind !== 'ollama' && !nativeHarnessHost(target))
             ? 'benchmark-cloud' : 'benchmark'
     };
 }
@@ -78,11 +80,11 @@ function judgeIntents(config) {
 async function resolveBatchAdmissionScope(targets, judgeConfig = {}, deps = {}) {
     judgeConfig ??= {};
     let scope = batchAdmissionScope(targets, judgeConfig);
-    const separate = scope.hosts.filter(host => !(targets || []).some(target => target.host === host));
+    const separate = scope.hosts.filter(host => !(targets || []).some(target => candidateHost(target) === host));
     const statuses = separate.length ? await loadPreferences(deps) : null;
     if (separate.length) scope = batchAdmissionScope(targets, judgeConfig, { hostPins: pinNames(statuses) });
     if (process.env.AGENTX_BENCHMARK_PROTECTED_HOSTS?.trim()) {
-        const executionHosts = new Set((targets || []).map(target => hostUrlKey(target.host)));
+        const executionHosts = new Set((targets || []).map(target => hostUrlKey(candidateHost(target))));
         scope.sharedHosts = scope.sharedHosts.filter(host => !executionHosts.has(hostUrlKey(host)));
         scope.judges = judgeIntents(judgeConfig);
         await assertBenchmarkHosts({ ...scope, loadPins: () => statuses });

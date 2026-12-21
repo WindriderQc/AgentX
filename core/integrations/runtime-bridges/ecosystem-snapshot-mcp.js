@@ -44,6 +44,8 @@ const SOURCE_AUTHORITIES = Object.freeze({
   schedules: 'repository-active-schedule',
   pipeline: 'mongodb-pipeline-api',
   openclaw: 'official-openclaw-cli',
+  hermesProfiles: 'hermes-profile-health',
+  operations: 'agentx-operations',
   hermes: 'hermes-status-api',
   ecosystem: 'agentx-product-ecosystem',
   alerts: 'agentx-product-alerts',

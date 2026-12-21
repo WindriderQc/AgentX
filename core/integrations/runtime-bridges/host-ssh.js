@@ -1,7 +1,9 @@
 'use strict';
 
+const { openClawRetired } = require('../../src/services/openClawRetirement');
 const path = require('path');
 
+const inventory = value => openClawRetired() ? undefined : value;
 const firstNonEmpty = (...values) => values.find(value => String(value || '').trim());
 
 function normalizeStrictHostKey(value) {
@@ -15,18 +17,18 @@ function normalizeStrictHostKey(value) {
 function buildSshArgs(target, command, options = {}) {
   const strict = normalizeStrictHostKey(
     options.sshStrictHostKeyChecking
-      ?? process.env.OPENCLAW_INVENTORY_SSH_STRICT_HOST_KEY_CHECKING
+      ?? inventory(process.env.OPENCLAW_INVENTORY_SSH_STRICT_HOST_KEY_CHECKING)
       ?? process.env.OLLAMA_SSH_STRICT_HOST_KEY_CHECKING
       ?? 'no'
   );
   const keyPath = firstNonEmpty(
     options.sshKeyPath,
-    process.env.OPENCLAW_INVENTORY_SSH_KEY_PATH,
+    inventory(process.env.OPENCLAW_INVENTORY_SSH_KEY_PATH),
     process.env.OLLAMA_SSH_KEY_PATH
   );
   const knownHostsPath = firstNonEmpty(
     options.sshKnownHostsPath,
-    process.env.OPENCLAW_INVENTORY_SSH_KNOWN_HOSTS_PATH,
+    inventory(process.env.OPENCLAW_INVENTORY_SSH_KNOWN_HOSTS_PATH),
     keyPath
       ? (String(keyPath).startsWith('/')
         ? path.posix.join(path.posix.dirname(String(keyPath)), 'known_hosts')
@@ -43,7 +45,7 @@ function buildSshArgs(target, command, options = {}) {
     args.push('-o', `UserKnownHostsFile=${knownHostsPath}`);
   }
 
-  const port = firstNonEmpty(options.sshPort, process.env.OPENCLAW_INVENTORY_SSH_PORT);
+  const port = firstNonEmpty(options.sshPort, inventory(process.env.OPENCLAW_INVENTORY_SSH_PORT));
   if (port) args.push('-p', String(port));
 
   if (keyPath) args.push('-i', String(keyPath));
@@ -55,7 +57,7 @@ function buildSshArgs(target, command, options = {}) {
 // Mail and Calendar select separate credential hosts. A missing service
 // setting preserves the old inventory target, never the supervisor's target.
 function credentialHostTarget(configured, override) {
-  const target = String(override ?? (configured || process.env.OPENCLAW_INVENTORY_SSH_TARGET || '')).trim();
+  const target = String(override ?? (configured || inventory(process.env.OPENCLAW_INVENTORY_SSH_TARGET) || '')).trim();
   return /^[a-z0-9_.@:-]+$/i.test(target) && !target.startsWith('-') ? target : '';
 }
 
@@ -63,7 +65,7 @@ function credentialHostTarget(configured, override) {
 // the corresponding bridge defaults without changing inventory credentials.
 function operationsSshCommand(target, command, options = {}) {
   const bin = firstNonEmpty(options.sshBin, process.env.AGENTX_OPERATIONS_SSH_BIN,
-    process.env.OPENCLAW_INVENTORY_SSH_BIN, 'ssh');
+    inventory(process.env.OPENCLAW_INVENTORY_SSH_BIN), 'ssh');
   const args = buildSshArgs(target, command, {
     sshKeyPath: firstNonEmpty(options.sshKeyPath, process.env.AGENTX_OPERATIONS_SSH_KEY_PATH),
     sshKnownHostsPath: firstNonEmpty(options.sshKnownHostsPath, process.env.AGENTX_OPERATIONS_SSH_KNOWN_HOSTS_PATH),
@@ -74,4 +76,9 @@ function operationsSshCommand(target, command, options = {}) {
   return { bin, args };
 }
 
-module.exports = { buildSshArgs, credentialHostTarget, operationsSshCommand };
+function codingSshCommand(target, command, options = {}) {
+  if (openClawRetired()) return operationsSshCommand(target, command, options);
+  return { bin: firstNonEmpty(options.sshBin, inventory(process.env.OPENCLAW_INVENTORY_SSH_BIN), 'ssh'), args: buildSshArgs(target, command, options) };
+}
+
+module.exports = { buildSshArgs, codingSshCommand, credentialHostTarget, operationsSshCommand };

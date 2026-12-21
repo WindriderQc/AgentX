@@ -55,6 +55,25 @@ class DarkSquadReportTests(unittest.TestCase):
         self.assertEqual(lines[-1], "• Hôte core-a — disque 40% (120.0 Gio libres), mémoire disponible 8.0 Gio.")
         self.assertTrue(stub.requests[0].full_url.startswith("http://127.0.0.1:3180/"))
 
+    def test_native_supervision_never_polls_a_retired_gateway(self):
+        route_map = routes()
+        del route_map["/api/openclaw/status"]
+        agent_ops = route_map["/api/agent-ops"]["data"]
+        agent_ops.update(openclawRetired=True, sources={
+            key: {"status": "ok"} for key in ("hermes", "hermesProfiles", "operations")
+        })
+        code, out, _, stub = run([], route_map)
+        self.assertEqual(code, 0)
+        self.assertTrue(out.startswith("Dark Squad — OK"))
+        self.assertIn("1/1 traitements AgentX sains", out)
+        self.assertIn("passerelle Hermes active", out)
+        self.assertNotIn("OpenClaw", out)
+        self.assertFalse(any("/api/openclaw/" in r.full_url for r in stub.requests))
+        agent_ops["sources"]["hermesProfiles"]["status"] = "degraded"
+        code, out, _, _ = run([], route_map)
+        self.assertTrue(out.startswith("Dark Squad — ATTENTION"))
+        self.assertIn("API des profils à vérifier", out)
+
     def test_host_label_is_optional(self):
         _, out, _, _ = run([], routes())
         self.assertTrue(out.strip().splitlines()[-1].startswith("• Hôte — disque 40%"))

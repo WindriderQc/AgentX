@@ -5,6 +5,7 @@
 // Each must agree with the HostPreference pin. Read-only: a disagreement is an
 // alert for the operator, never a correction.
 
+const { openClawRetired } = require('../../src/services/openClawRetirement');
 const fs = require('fs/promises');
 const path = require('path');
 const { buildRuntimeConfigExport, compareOpenClawConfig } = require('./runtime-config');
@@ -72,6 +73,7 @@ PY`;
 
 /** The installed OpenClaw config, projected; null when no source is configured. */
 async function readInstalledOpenClawConfig(env = process.env, deps = {}) {
+  if (openClawRetired(env)) return null;
   const target = env.OPENCLAW_INVENTORY_SSH_TARGET;
   if (target) {
     const home = env.OPENCLAW_INVENTORY_REMOTE_HOME || '/home/agentx/.openclaw';
@@ -89,15 +91,17 @@ function unpinnedRoutes(snapshot) {
       pinnedModels: task.hostPreference.pinnedModels.map(pin => pin.model) }));
 }
 
-async function checkPinDrift({ runtimeServices, readConfig = readInstalledOpenClawConfig, now = () => new Date() } = {}) {
+async function checkPinDrift({ runtimeServices, env = process.env, readConfig = readInstalledOpenClawConfig, now = () => new Date() } = {}) {
   const snapshot = await runtimeServices.routing.getEffectiveSnapshot({ includeCatalog: false });
   const routes = unpinnedRoutes(snapshot);
   const exported = await buildRuntimeConfigExport(runtimeServices, { includeCandidates: false });
   const lanes = Object.values(exported.lanes).filter(lane => lane.model && lane.hostPreference?.pinnedModels?.length
     && !lane.pinAligned).map(lane => ({ role: lane.role, model: lane.model, hostKey: lane.hostKey }));
   let openclaw;
-  try {
-    const installed = await readConfig();
+  if (openClawRetired(env)) {
+    openclaw = { status: 'retired', drift: [] };
+  } else try {
+    const installed = await readConfig(env);
     openclaw = installed ? compareOpenClawConfig(installed, exported.openclaw)
       : { status: 'not_checked', drift: [], reason: 'no OpenClaw config source is configured' };
   } catch (error) {
@@ -128,7 +132,7 @@ function createPinDriftWatch({ runtimeServices, logger, alertService, env = proc
   let first = null;
   const run = async () => {
     try {
-      last = await check({ runtimeServices });
+      last = await check({ runtimeServices, env });
     } catch (error) {
       last = { checkedAt: new Date().toISOString(), status: 'error', error: error.message };
     }

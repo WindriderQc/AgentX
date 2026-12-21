@@ -393,7 +393,7 @@ async function runExecutor({ entry, request, signal }) {
       child.stdin.end(input);
     });
     if (outcome.code !== 0) {
-      const nativeFailure = /^(?:OPENCLAW|HERMES_SUBSCRIPTION)_[A-Z_]{1,80}$/.test(outcome.stderr.trim()) ? outcome.stderr.trim() : null;
+      const nativeFailure = /^(?:OPENCLAW|HERMES_SUBSCRIPTION|HERMES_NATIVE)_[A-Z_]{1,80}$/.test(outcome.stderr.trim()) ? outcome.stderr.trim() : null;
       throw publicError('EXECUTOR_FAILED', nativeFailure ? `executor failed: ${nativeFailure}` : `executor exited ${outcome.code}`, 502);
     }
     let result;

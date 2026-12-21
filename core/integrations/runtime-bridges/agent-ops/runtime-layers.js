@@ -14,11 +14,11 @@ function buildRuntimeLayers(ecosystemSnapshot, runtimeEvidence, hermesStatus) {
       id: 'hermes', name: 'Hermes', host: process.env.HERMES_PUBLIC_URL || process.env.HERMES_DASHBOARD_URL || 'external runtime',
       type: 'active agent runtime', status: hermesStatus, model: null,
     },
-    {
+    ...(runtimeEvidence ? [{
       id: 'openclaw', name: 'OpenClaw', host: process.env.OPENCLAW_INVENTORY_SSH_TARGET || 'external runtime', type: 'retiring runtime',
       status: runtimeEvidence.source?.degraded ? 'degraded' : runtimeEvidence.status?.online ? 'ok' : 'unknown',
       model: runtimeEvidence.models?.default || null,
-    },
+    }] : []),
   ];
   if (process.env.DSH_STUDIO_PUBLIC_URL) {
     let dshHost = 'configured external runtime';
