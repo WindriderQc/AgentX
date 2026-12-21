@@ -12,6 +12,11 @@ const env = { STATION_MODULE_URL: source + '/station.html' };
 const page = '/station?live=core';
 const script = '/api/station/assets/station-abc.js';
 const texture = '/assets/sbqc/orbital/earth-day.jpg';
+const textures = [
+  texture, '/assets/sbqc/orbital/earth-night.jpg', '/assets/sbqc/orbital/earth-mask.jpg',
+  '/assets/sbqc/orbital/earth-clouds.png', '/assets/station/earth-clouds-4k.jpg',
+  '/assets/archives/milky-way/moon.jpg', '/assets/sbqc/orbital/iss.png'
+];
 const hand = '/assets/xr/profiles/generic-hand/left.glb';
 const html = `<!doctype html>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg'/>">
@@ -61,18 +66,41 @@ test('the browser and upstream both get live=core, with only build-declared sibl
     assert.equal(js.headers['cache-control'], privateCache);
   }
   assert.equal(result.headers['cache-control'], privateCache);
-  assert.deepEqual(calls, ['/station.html?live=core', '/assets/station-abc.js', '/assets/three.module-test.js']
-    .map(path => ({ url: source + path, options: { redirect: 'error' } })));
+  assert.deepEqual(calls, ['/station.html?live=core', '/assets/station-abc.js', '/assets/three.module-test.js', '/assets/station-abc.js']
+    .map(path => ({ url: source + path, options: { redirect: 'error', cache: 'no-store' } })));
 });
 
-test('the fixed orbital textures, XR models and profiles retain their bytes and types', async () => {
+test('the station follows a new build immediately and never serves a stale script on failure', async () => {
+  let entry = 'station-abc.js';
+  let body = 'export const version = 1;';
+  const owner = server(async url => {
+    if (url.includes('station.html')) return response('text/html', html.replace('station-abc.js', entry));
+    if (!body) throw new Error('Upstream unavailable');
+    return response('text/javascript', body);
+  });
+  await owner.get(page).expect(200);
+  await owner.get(script).expect(200, body);
+  body = 'export const version = 2;';
+  await owner.get(script).expect(200, body);
+  body = null;
+  await owner.get(script).expect(502);
+  entry = 'station-new.js';
+  body = 'export const host = row => row.hostname;';
+  const next = await owner.get(page).expect(200);
+  assert.ok(next.text.includes('/api/station/assets/' + entry));
+  await owner.get(script).expect(404);
+  await owner.get('/api/station/assets/' + entry).expect(200, body);
+});
+
+test('all station textures, XR models and profiles retain their bytes and types', async () => {
   const bytes = Buffer.from([0, 255, 42, 10]);
-  for (const [path, mime] of [[texture, 'image/jpeg'], ['/assets/sbqc/orbital/earth-clouds.png', 'image/png'],
+  const images = textures.map(path => [path, path.endsWith('.png') ? 'image/png' : 'image/jpeg']);
+  for (const [path, mime] of [...images,
     [hand, 'model/gltf-binary'], ['/assets/xr/profiles/generic-trigger/controller.gltf', 'model/gltf+json'],
     ['/assets/xr/profiles/profilesList.json', 'application/json']]) {
     const owner = server(async (url, options) => {
       assert.equal(url, source + path);
-      assert.deepEqual(options, { redirect: 'error' });
+      assert.deepEqual(options, { redirect: 'error', cache: 'no-store' });
       return response(mime.startsWith('model/') ? 'application/octet-stream' : mime, mime.endsWith('json') ? '{}' : bytes);
     });
     const result = await owner.get(path).expect(200);
@@ -92,9 +120,9 @@ test('no arbitrary proxy, test data, writes, demo profile or locked device', asy
     await owner.get('/station?' + query).expect(400);
   }
   for (const path of ['/api/station/assets/other.js', '/api/station/assets/a%2Fb.js', '/assets/xr/profiles/other.json',
-    '/assets/sbqc/orbital/private.jpg']) await owner.get(path).expect(404);
-  for (const path of [script, texture, hand]) await owner.get(path + '?url=other').expect(400);
-  for (const path of ['/station', page, script, texture, hand]) {
+    '/assets/sbqc/orbital/private.jpg', '/assets/station/other.jpg', '/assets/archives/milky-way/other.jpg']) await owner.get(path).expect(404);
+  for (const path of [script, ...textures, hand]) await owner.get(path + '?url=other').expect(400);
+  for (const path of ['/station', page, script, ...textures, hand]) {
     await owner.post(path).expect(404);
     await server(fetcher, { device: {} }).get(path).expect(403);
     await server(fetcher, { env: {} }).get(path).expect(404);
@@ -114,7 +142,7 @@ test('rejects static-host fallbacks, external resources, mismatched MIME types a
   }
   const fallback = server(async () => response('text/html', html));
   await fallback.get(page).expect(200);
-  for (const path of [script, texture, hand]) await fallback.get(path).expect(502);
+  for (const path of [script, ...textures, hand]) await fallback.get(path).expect(502);
   await server(async () => response('image/png', 'test')).get(texture).expect(502);
   await server(async () => response('image/jpeg', 'a', { 'content-length': String(ASSET_LIMIT + 1) })).get(texture).expect(502);
   const large = server(async url => url.includes('station.html') ? response('text/html', html)

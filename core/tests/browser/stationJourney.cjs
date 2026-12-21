@@ -14,7 +14,11 @@ if (!process.env.STATION_TEST_DIST) throw new Error('STATION_TEST_DIST must poin
 const dist = path.resolve(process.env.STATION_TEST_DIST);
 fs.accessSync(path.join(dist, 'station.html'));
 
-const textures = ['day.jpg', 'night.jpg', 'mask.jpg', 'clouds.png'].map(name => '/assets/sbqc/orbital/earth-' + name);
+const textures = [
+  ...['day.jpg', 'night.jpg', 'mask.jpg'].map(name => '/assets/sbqc/orbital/earth-' + name),
+  '/assets/station/earth-clouds-4k.jpg', '/assets/archives/milky-way/moon.jpg', '/assets/sbqc/orbital/iss.png'
+];
+const cloudFallback = '/assets/sbqc/orbital/earth-clouds.png';
 const profiles = [
   'profilesList.json', 'generic-hand/left.glb', 'generic-hand/right.glb',
   'generic-trigger/profile.json', 'generic-trigger/controller.gltf',
@@ -36,7 +40,10 @@ function mountFixtures(app) {
       }
     }],
     '/api/nerve-center/ecosystem/live': {
-      contract: 'agentx.ecosystem-live/v1', generatedAt, expiresAt, nodes: [],
+      contract: 'agentx.ecosystem-live/v2', generatedAt, expiresAt,
+      // A Core composition can include nodes outside the station's static catalogue.
+      nodes: [{ id: 'fixture-sensor', state: 'online', source: 'host_collector',
+        observedAt: generatedAt, expiresAt, freshness: 'current' }],
       read: { contract: 'agentx.presentation-read/v1', id: 'view_' + revision, revision,
         source: 'core.ecosystem.live', observedAt: generatedAt, expiresAt }
     },
@@ -48,7 +55,7 @@ function mountFixtures(app) {
     app.get(route, (_req, res) => res.json({ status: 'success', data: payload }));
   }
   app.get('/api/station/clouds', (_req, res) => res.set('X-Clouds-Acquired-At', generatedAt)
-    .sendFile(path.join(dist, 'assets/sbqc/orbital/earth-clouds.png')));
+    .sendFile(path.join(dist, cloudFallback)));
   return { generatedAt, endpoints: [...Object.keys(data), '/api/station/clouds'] };
 }
 
@@ -101,11 +108,26 @@ async function checkStation(page, origin, { generatedAt, endpoints }) {
   assert.equal(state.clouds.acquiredAt, generatedAt);
   for (const url of [...textures, ...endpoints]) assert.ok(loaded.has(url), 'Missing GET ' + url);
 
-  // XR devices normally trigger these downloads when they connect.
+  // Use a module from this release without embedding a host inventory here.
+  // Core identifies the role in hostId and the machine in hostname.
+  const label = await page.evaluate(() => {
+    const station = window.graphysxStation;
+    const { hostId, index } = station.state().station.reactors[0];
+    station.setGpuStatus({ status: 'success', data: [{
+      hostId: 'fixture-role', hostname: hostId.toUpperCase(), telemetry: { status: 'fresh' },
+      gpus: [{ index, name: 'Fixture GPU', utilization: 42, temperature: 50, vramUsed: 1, vramTotal: 4 }]
+    }] });
+    return station.state().station.reactors[0].label;
+  });
+  assert.match(label, /Fixture GPU .*42 % .*50 °C .*VRAM 25 %/);
+  await page.waitForFunction(() => document.querySelector('#station-readout')?.textContent.includes('Fixture'));
+  assert.match(await page.locator('#station-readout').textContent(), /Nuages .*UTC/);
+
+  // A healthy sky never requests the fallback. XR devices fetch profiles on connection.
   await page.evaluate(async paths => Promise.all(paths.map(async url => {
     const result = await fetch(url);
-    if (!result.ok || !(await result.arrayBuffer()).byteLength) throw new Error('Missing XR profile ' + url);
-  })), profiles);
+    if (!result.ok || !(await result.arrayBuffer()).byteLength) throw new Error('Missing station asset ' + url);
+  })), [cloudFallback, ...profiles]);
   assert.deepEqual(await page.evaluate(() => window.xrRequests), []);
   await page.getByRole('button', { name: 'Entrer dans la station' }).click();
   assert.deepEqual(await page.evaluate(() => window.xrRequests), [{ mode: 'immersive-vr', activated: true }]);
@@ -113,7 +135,7 @@ async function checkStation(page, origin, { generatedAt, endpoints }) {
   const scripts = [...loaded].filter(file => file.endsWith('.js'));
   assert.ok(scripts.length > 0);
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ ok: true, sameOrigin: true, cspViolations: 0, scripts: scripts.length, textures: textures.length,
+  console.log(JSON.stringify({ ok: true, sameOrigin: true, cspViolations: 0, scripts: scripts.length, textures: textures.length + 1,
     apiReads: endpoints.length, xrAssets: profiles.length, xrRequest: 'immersive-vr (simulated)', physicalHeadset: false }));
 }
 
