@@ -136,11 +136,14 @@ async function check(origin, viewport, scene) {
     const inert = [history, savedLink, render(list, { space: 'family' }),
       render(direct, { space: 'family' }), render({ ...direct, body: 'https://example.test/watch?v=abc_DEF-123' })];
     const external = inert.some(card => card?.querySelector('iframe, img[src]'));
+    const before = AgentXPresentationObservation.observe(savedLink).player;
     savedLink.querySelector('.youtube-player button:not([hidden]):last-of-type').click();
-    return { external, opened: savedLink.querySelector('iframe').src,
+    return { external, before, after: AgentXPresentationObservation.observe(savedLink).player, opened: savedLink.querySelector('iframe').src,
       saved: history.querySelectorAll('.youtube-choice').length, direct: render(direct).querySelector('iframe').src };
   }, { direct, list });
   assert.equal(guard.external, false, 'No player or thumbnails in Family, on a foreign URL or in history');
+  assert.equal(guard.before, undefined);
+  assert.equal(guard.after, 1, 'A fresh opening can receive the same controls, even for a saved link');
   assert.equal(guard.saved, choices.length);
   assert.equal(new URL(guard.direct).pathname, '/embed/' + choices[0].id);
   assert.equal(guard.opened, guard.direct, 'Opening a saved link never restores playback intent');

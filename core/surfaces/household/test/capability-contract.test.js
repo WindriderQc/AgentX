@@ -49,6 +49,8 @@ test('review the composed public, private and restricted repertoires independent
   check('Shortcut', Object.keys(shortcuts));
   check('Screen', screen.actions);
   const actions = new Set(control.definition().inputSchema.properties.action.enum);
+  assert.deepEqual(new Set([...screen.actions.filter(a => !['openTab', 'show'].includes(a)),
+    ...screen.playerActions, 'seek', 'videoList']), actions);
   for (const action of screen.actions) assert.equal(actions.has(action), !['openTab', 'show'].includes(action), action);
 });
 
@@ -103,7 +105,18 @@ test('an optional page hint cannot hide other tools and a real turn can complete
 
 test('the model retains navigation when a safety flag excludes other actions', async () => {
   const { offered } = await probe('Ouvre la station spatiale');
-  assert.deepEqual(offered, ['family_open_view']);
+  assert.ok(offered.includes('family_open_view'));
+  assert.ok(!offered.includes('family_kitchen_timer'));
+  for (const [text, card, name] of [
+    ['Ouvre celle juste après la première en grand', list, 'youtube_play'],
+    ['Éteins le son du lecteur', player, 'control_presentation'],
+    ['Un tutoriel vidéo pour isoler ma porte de garage, ça existe ?', null, 'youtube_search']
+  ]) {
+    const result = await probe(text, card, 'voice', { shortcuts });
+    assert.ok(result.offered.includes(name), text);
+    assert.ok(!result.offered.includes('family_kitchen_timer'));
+    assert.ok(!result.offered.includes('home_assistant'));
+  }
   const other = await probe('Ouvre la porte du garage');
   assert.ok(!other.offered.includes('family_kitchen_timer'));
 });

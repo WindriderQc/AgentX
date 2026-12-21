@@ -230,7 +230,7 @@
     expand.addEventListener('click', enlarge);
     exit.addEventListener('click', shrink);
     load.addEventListener('click', () => mount());
-    player._video = { enlarge, shrink, expanded, stop, generation: () => frame && !history ? generation : null, picking: () => Boolean(list && !frame),
+    player._video = { enlarge, shrink, expanded, stop, generation: () => frame ? generation : null, picking: () => Boolean(list && !frame),
       control: (action, seconds) => remote?.control(action, seconds) ?? null,
       ...(list && { choose, showList, count: choices.length }) };
     player._dispose = stop;

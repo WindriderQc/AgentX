@@ -41,9 +41,13 @@ function videoIntent(text) {
     input = input.replace(fullStart, '').replace(/^(?:sur|de|pour|about|on|of) /i, '');
   }
   if (!recent && direct.test(input)) return { input, full };
-  if (!input || input.length > 200 || /^(?:youtube|sur|de|pour|about|on|of|une? vid[eé]o|a video|possibles?)$/i.test(input)
+  // A shortcut can send its topic to a public service immediately. Keep
+  // clauses, quotations, dictation repairs and combined requests for the
+  // model to interpret before any external search.
+  if (!/^[\p{L}\p{N}][\p{L}\p{M}\p{N} '’+-]{0,199}$/u.test(input) || /\b(?:et|and)\b/i.test(input)) return null;
+  if (/^(?:youtube|sur|de|pour|about|on|of|une? vid[eé]o|a video|possibles?)$/i.test(input)
     || /^(?:(?:num[eé]ro|number) )?(?:[1-9]|une?|deux|trois|quatre|cinq|one|two|three|four|five)$/i.test(input)
-    || /(?:^|\s)(?:mes|nos|ma|mon|notre|my|our)\s|\b(?:et|and) (?:dis|montre|explique|donne|r[eé]sume|ouvre|cherche|tell|show|explain|summarize|open)\b|https?:|[<>@]/i.test(input)) return null;
+    || /(?:^|\s)(?:mes|nos|ma|mon|notre|my|our)\s/i.test(input)) return null;
   return { input, full, ...(recent && { recentChannel: true }) };
 }
 

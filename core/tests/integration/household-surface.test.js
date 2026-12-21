@@ -1112,7 +1112,11 @@ describe('built-in Household surface on Core', () => {
     expect(turn.body.data.reply.text).toBe('Synthetic response');
     expect(turn.body.data.speaker).toMatchObject({ agentId: 'main', personaId: 'nestor', personaVersion: 1, name: 'Nestor · Majordome' });
     expect(turn.body.data.reply.speaker).toEqual(turn.body.data.speaker);
-    expect(turn.body.data.tools.status).toBe('not_supported');
+    // The weather reader is available even on an unrelated turn. No
+    // service should be called merely because the tool is offered.
+    expect(turn.body.data.tools).toMatchObject({
+      status: 'observed', authority: 'agentx/core', offered: ['source_read'], receipts: []
+    });
     const canonical = await Conversation.findOne({ 'surfaceSession.sessionId': id }).lean();
     expect(canonical.messages.map(message => message.content)).toEqual(['Synthetic private input', 'Synthetic response']);
     expect(canonical.surfaceSession.turnCount).toBe(1);

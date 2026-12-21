@@ -20,15 +20,23 @@ function personalTurn({ ownerScreen, backend, session, entry, picture, isOpening
     && !picture && !isOpening && !member && !entry.workId && !target;
 }
 
-function eligibleTurn({ inputOnly, entry, consult, guardianSession, safety }) {
-  return !inputOnly && !consult && !guardianSession && !entry.attachments.length && !safety.flagIds?.length;
+// The home-action classifier also sees "open" and "turn off" in requests
+// about a video. It remains in force for physical actions and mutations.
+// Only personal presentation, catalogue and weather readers use this filter.
+function blocksPresentation(safety) {
+  return safety.deterministicEscalation || safety.flagIds?.some(id => id !== 'home_action_requested');
+}
+
+function eligibleTurn({ inputOnly, entry, consult, guardianSession, safety }, presentation = false) {
+  return !inputOnly && !consult && !guardianSession && !entry.attachments.length
+    && !(presentation ? blocksPresentation(safety) : safety.flagIds?.length);
 }
 
 // The personal player has its own grant for the shared clip catalog. Never
 // inherit other tools from the family's installation or replay a chosen clip.
 function soundTools(options) {
   const { session, preselected, soundTurnId, sounds, features } = options;
-  if (!soundTurnId || !sounds || preselected || !personalTurn(options) || !eligibleTurn(options)
+  if (!soundTurnId || !sounds || preselected || !personalTurn(options) || !eligibleTurn(options, true)
     || session.packId !== 'personal_operator' || session.scopeId !== 'personal' || session.llmx) return null;
   return familyToolset({ HOUSEHOLD_FAMILY_TOOLS: 'get_sound' },
     { features, soundOnly: true, soundTurnId, toolDeps: { sounds } });
@@ -39,7 +47,7 @@ function soundTools(options) {
 // projection and narrow both the schema and the call to weather.
 function weatherTools(options) {
   const { session, features, ambient } = options;
-  if ((!ambient?.weather && !ambient?.preparedWeather) || !personalTurn(options) || !eligibleTurn(options)
+  if ((!ambient?.weather && !ambient?.preparedWeather) || !personalTurn(options) || !eligibleTurn(options, true)
     || session.packId !== 'personal_operator' || session.scopeId !== 'personal' || session.llmx
     || features?.householdContext === false) return null;
   const tools = familyToolset({ HOUSEHOLD_FAMILY_TOOLS: 'source_read' }, { features, toolDeps: { ambient } });
@@ -82,7 +90,7 @@ function bind(options) {
     toolDeps: { sounds, artx, ambient, familyCards, familyInbox, tidy: activity.tidy, plants: activity.plants }
   }) : null;
   const { picture, isOpening, member, target, guardianSession, safety, workshop } = options;
-  const blocked = picture || isOpening || member || target || guardianSession || safety.flagIds?.length || entry.familyPage || workshop;
+  const blocked = picture || isOpening || member || target || guardianSession || blocksPresentation(safety) || entry.familyPage || workshop;
   const youtube = require('./video-tools').bind({ ...options, blocked });
   const soundEnabled = !!(options.backend === 'hermes' && options.ownerScreen && !blocked && !entry.workId && !entry.attachments.length
     && (!session.agentId || session.agentId === 'main') && !options.preselected && soundTurnId && sounds && toolEnabled(features, 'get_sound'));

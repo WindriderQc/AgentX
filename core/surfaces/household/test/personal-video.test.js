@@ -290,3 +290,18 @@ test('screen commands stay local and the selected video gives no playback eviden
   assert.equal(value.text, undefined);
   assert.equal(value.playing, undefined);
 });
+
+test('an initial video command cannot send a second clause or a withdrawal to the search provider', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', assert.fail);
+  for (const text of ['Montre-moi une vidéo sur le kayak. Non, laisse tomber.',
+    'Trouve-moi une vidéo sur les fusées, non merci.', 'Montre-moi une vidéo sur les motos et ensuite une photo du chien',
+    'Show me a video of maple trees; actually forget it.', 'Montre-moi une vidéo sur « ne cherche rien »']) {
+    assert.equal(videoRequest(text), null, text);
+    const run = harness({ packId, backend: 'agentx', conversationEnv: { SEARXNG_URL: 'https://search.invalid' } });
+    const response = await run.turn(text, 'voice');
+    assert.ok(run.sent[0]?.request.includes(text), text);
+    assert.ok(run.sent[0].tools.some(t => t.function.name === 'youtube_search'));
+    assert.equal(response.tools.receipts.length, 0);
+  }
+  assert.equal(fetch.mock.callCount(), 0);
+});
