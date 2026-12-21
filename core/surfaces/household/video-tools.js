@@ -17,8 +17,9 @@ function picker(row) {
 function bind({ ownerScreen, entry, body, env, language, backend, session, blocked, event }) {
   if (!ownerScreen || blocked || !['agentx', 'hermes'].includes(backend) || entry.workId || entry.attachments.length
     || session.agentId && session.agentId !== 'main' || session.llmx) return null;
-  const active = body?.stream === true && picker(body.screen?.[0]);
-  const card = body?.stream === true && control.target(body.screen?.[0]);
+  const miss = entry.missedVideoTopic;
+  const active = !miss && body?.stream === true ? picker(body.screen?.[0]) : null;
+  const card = !miss && body?.stream === true && control.target(body.screen?.[0]);
   const search = Boolean(env?.SEARXNG_URL?.trim());
   const offer = youtube.definitions.filter(item => item.name === 'youtube_search' ? search : active);
   if (card) offer.push(control.definition(card.actions));
@@ -33,8 +34,9 @@ function bind({ ownerScreen, entry, body, env, language, backend, session, block
     // Place these cues next to the actual selection. They depend only on
     // the bound tools and never interpolate untrusted titles or wording.
     turnDirective: [
-      search && body?.channel === 'voice' && 'Pour une recherche vidéo, conserve le sujet complet. Si une erreur de dictée rend le sujet incohérent, demande de préciser le nom avant de lancer la recherche. Une graphie phonétique claire suffit.',
-      card?.player && 'Le lecteur vidéo est ouvert. Une demande brève de pause, de reprise, de son ou de déplacement concerne ce lecteur. Appelle control_presentation avant de répondre. Pour reprendre la lecture, utilise resume.',
+      miss && 'La recherche vidéo littérale n’a rien donné. Si la dictée suggère une correction phonétique claire, appelle youtube_search une seule fois avec le sujet corrigé. Sinon, demande de préciser le nom. Ne répète pas la recherche initiale.',
+      !miss && search && body?.channel === 'voice' && 'Pour une recherche vidéo, conserve le sujet complet. Si une erreur de dictée rend le sujet incohérent, demande de préciser le nom avant de lancer la recherche. Une graphie phonétique claire suffit.',
+      card?.player && 'Le lecteur vidéo est ouvert. Une demande brève de pause, de reprise, de son ou de déplacement concerne ce lecteur. Appelle control_presentation avant de répondre. Pour reprendre la lecture, utilise resume. Pour augmenter ou diminuer le son, même si la dictée est phonétique, utilise volumeUp ou volumeDown. Réserve unmute au rétablissement du son coupé.',
       'Lis toute la demande avant de choisir un outil. La fin peut annuler le début même sans ponctuation. Si la personne renonce, réponds sans aucun appel, même pour une recherche.'
     ].filter(Boolean).join(' '),
     instructions: (search ? 'Use youtube_search for a request to find or watch videos. Ask the user to choose from the results. ' : '')
@@ -51,7 +53,14 @@ function bind({ ownerScreen, entry, body, env, language, backend, session, block
         if (typeof args === 'string') {
           try { args = JSON.parse(args); } catch { args = null; }
         }
-        answer = name === control.name ? control.prepare(args, card.actions) : await youtube.perform(name, args, { env, language, signal, count: active?.titles.length || 0 });
+        const same = miss && typeof args?.query === 'string'
+          && args.query.trim().replace(/\s+/g, ' ').localeCompare(miss, 'fr', { sensitivity: 'accent' }) === 0;
+        if (same || (miss && args?.recentChannel)) {
+          answer = { data: { status: 'refused', next: 'Ask the speaker to clarify the name.' } };
+        } else {
+          answer = name === control.name ? control.prepare(args, card.actions)
+            : await youtube.perform(name, args, { env, language, signal, count: active?.titles.length || 0 });
+        }
         if (answer.action && !signal.aborted) prepared = answer.action;
       }
       const data = answer?.data || { status: 'refused' };

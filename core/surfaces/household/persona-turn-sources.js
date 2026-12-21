@@ -59,4 +59,17 @@ async function qualifyTurnSources(session, text, { shortcuts = require('./person
     ? require('./chore-check-in').prepareChoreCheckIn({ ...choreCheckIn, session }) : null;
 }
 
-module.exports = { qualifyTurnSources };
+function initialKnowledge(entry, safety, childBoundary, knowledgeState) {
+  return {
+    status: entry.ephemeral ? 'skipped_ephemeral' : safety.deterministicEscalation
+      ? 'skipped_safety_escalation'
+      : childBoundary ? 'skipped_child_boundary' : knowledgeState.status.status,
+    enabled: false,
+    used: false,
+    sourceCount: 0,
+    corpusFingerprint: knowledgeState.status.corpusFingerprint,
+    context: ''
+  };
+}
+
+module.exports = { qualifyTurnSources, initialKnowledge };

@@ -176,3 +176,41 @@ test('a model-written companion and the real picker have distinct presentation i
   assert.deepEqual(cards.map(c => c.kind), ['text', 'video']);
   assert.notEqual(cards[0].id, cards[1].id);
 });
+
+test('an empty literal voice search lets the model repair a public topic once without playing an old list', async t => {
+  const topic = 'pliage avion papyé';
+  const utterance = 'Montre-moi une vidéo sur ' + topic;
+  const seen = [];
+  t.mock.method(global, 'fetch', async url => {
+    const q = new URL(url).searchParams.get('q');
+    seen.push(q);
+    return Response.json({ results: q !== query ? [] : ['Ab123-X_yZ9', 'Cd123-X_yZ9', 'Ef123-X_yZ9'].map(id =>
+      ({ title: query, url: 'https://youtu.be/' + id })) });
+  });
+  const run = harness({ packId, backend: 'agentx', conversationEnv, response: answer(call('youtube_search', { query })) });
+  const events = await stream(run, utterance, [row]);
+  assert.deepEqual(seen, [topic, 'site:youtube.com ' + topic, query]);
+  assert.ok(JSON.stringify(run.sent[0].messages).includes(utterance));
+  assert.ok(JSON.stringify(run.sent[0].messages).includes('correction phonétique'));
+  assert.deepEqual(run.sent[0].tools.map(t => t.function.name), ['youtube_search']);
+  assert.equal(events.find(e => e.type === 'show').block.body, query);
+  seen.length = 0;
+  const repeated = harness({ packId, backend: 'agentx', conversationEnv,
+    response: answer(call('youtube_search', { query: topic.toUpperCase() })) });
+  await stream(repeated, utterance);
+  assert.deepEqual(seen, [topic, 'site:youtube.com ' + topic]);
+});
+
+test('voice search transport failures stay local', async t => {
+  t.mock.method(global, 'fetch', async () => new Response(null, { status: 503 }));
+  const run = harness({ packId, backend: 'agentx', conversationEnv });
+  await stream(run, 'Montre-moi une vidéo sur les avions');
+  assert.equal(run.sent.length, 0);
+});
+
+test('a video provider timeout in a successful search response stays local', async t => {
+  t.mock.method(global, 'fetch', async () => Response.json({ results: [], unresponsive_engines: [['youtube', 'timeout']] }));
+  const run = harness({ packId, backend: 'agentx', conversationEnv });
+  await stream(run, 'Montre-moi une vidéo sur les avions');
+  assert.equal(run.sent.length, 0);
+});
