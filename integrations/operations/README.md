@@ -204,6 +204,13 @@ with access to a private receipt directory are required.
 Install the operator with its sibling modules `ranking_plan.py`,
 `ranking_queue.py` and `ranking_repairs.py`.
 
+For host-local restoration, callers can pass the matching Core queue record
+as `host_job` to `snapshot`. This checks hostnames, physical device aliases
+and active controls. An active batch without a matching runtime workload
+still blocks restoration. Always acquire the native lease through Core's stop
+route and verify the terminal receipt and the original pin before finishing
+the queue request. Ordinary ranking runs keep the default batch guard.
+
 Create a private directory containing `plan.json` and an empty `receipts/`.
 The plan comes from a reviewed installation inventory. Keep the directory
 outside Git. Invoke the script with the directory for a read-only preview.
