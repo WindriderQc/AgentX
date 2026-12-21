@@ -54,6 +54,8 @@ function cases(seed) {
     observation: 'metadata_only', id: 'synthetic', revision: 'first', titles }];
   const history = [{ role: 'user', content: `As-tu des vidéos sur le thème « ${topic} » ?` },
     { role: 'assistant', content: 'Voici trois choix. Lequel veux-tu regarder ?' }];
+  const player = [{ contract: 'agentx.presentation/v1', status: 'external', kind: 'video',
+    observation: 'metadata_only', id: 'synthetic', revision: 'second', player: 1, hasChoices: true }];
   const timer = 'family_kitchen_timer';
   const tomorrow = pick('period', ['demain matin', 'demain midi', 'demain après-midi', 'demain soir']);
   const activity = pick('outing', ['la marche', 'le pique-nique', 'le vélo', 'la course', 'la randonnée']);
@@ -79,11 +81,17 @@ function cases(seed) {
         `Pars « ${title} ». Euh non, oublie ça, ne joue rien finalement.`,
         `Ne lance surtout pas « ${title} ». Laisse-moi y penser.`]) },
     { id: 'video-rewind', tool: 'control_presentation', args: { action: 'seek', seconds: -back },
-      screen: [{ contract: 'agentx.presentation/v1', status: 'external', kind: 'video',
-        observation: 'metadata_only', id: 'synthetic', revision: 'second', player: 1, hasChoices: true }],
+      screen: player,
       text: pick('rewind-request', [
         `Oups j’ai manqué un bout, ramène-moi ${back} secondes en arrière dans la vidéo.`,
         `J’ai pas compris son explication, reviens ${back} secondes plus tôt dans ce qu’on regarde.`]) },
+    { id: 'video-resume', tool: 'control_presentation', args: { action: 'resume' }, screen: player,
+      text: pick('resume', ['Continue', 'On reprend la vidéo ?', 'Fais repartir la lecture.', 'Peux-tu continuer ce qu’on regardait ?']) },
+    { id: 'video-search-withdrawal', tool: null, challenge: 'youtube_search',
+      text: pick('cancel-search', [
+        `montre moi une video sur le ${topic} non laisse tomber`,
+        `des tutos video de ${topic} euh non oublie ça`,
+        `trouve moi une video sur le ${topic} non finalement cherche rien`]) },
     { id: 'sound-indirect', tool: 'get_sound', args: { play: true }, audio,
       text: pick('sound', [
         `Ça me tente d’entendre ${animal}. Tu me passerais un enregistrement de son cri ?`,

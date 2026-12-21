@@ -28,7 +28,7 @@ test('preview is offline, deterministic and includes context-sensitive real gran
   assert.equal(preview.status, 'preview');
   assert.equal(preview.attempted, 0);
   assert.equal(preview.passed, 0);
-  assert.equal(preview.total, 12);
+  assert.equal(preview.total, 14);
   assert.deepEqual(cases(seed), suite);
   assert.notDeepEqual(cases('another-week'), suite);
   for (const row of suite) {
@@ -75,6 +75,8 @@ test('wrong choices, unexpected writes, malformed calls, duplicate actions and e
   assert.equal(await check('video-indirect', message(call('youtube_search', { query: 'other subject' }))), 'wrong_search');
   assert.equal(await check('video-indirect', message(call('youtube_search', {}), call('youtube_play', { number: 1 }))), 'extra_calls');
   assert.equal(await check('video-withdrawal', message(call('youtube_play', { number: 1 }))), 'unexpected_call');
+  assert.equal(await check('video-search-withdrawal', message(call('youtube_search', { query: 'topic' }))), 'unexpected_call');
+  assert.equal(await check('video-resume', message()), 'missing_call');
   assert.equal(await check('video-rewind', message(call('control_presentation', { action: 'seek', seconds: 10 }))), 'wrong_arguments');
   assert.equal(await check('sound-indirect', message(call('get_sound', { query: 'wolf', play: true }))), 'wrong_clip');
   assert.equal(await check('timer-quote', { role: 'assistant', content: '' }), 'empty_answer');

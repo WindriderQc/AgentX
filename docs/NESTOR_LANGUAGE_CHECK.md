@@ -7,13 +7,13 @@ operator schedule. Give each window its own queue request and use a stable seed
 such as its operation UUID or UTC date. Use the original seed in a separately
 admitted comparison when a change appears to affect a case.
 
-Twelve [synthetic cases](../core/scripts/nestor-language-cases.cjs) vary Quebec
+Fourteen [synthetic cases](../core/scripts/nestor-language-cases.cjs) vary Quebec
 French phrasing, topics, clip names, durations and video selection. The
 generator recombines forms of address, politeness and dictation errors with
 each task. It uses a finite vocabulary and can repeat a prompt. Cases cover
 indirect and imperfectly transcribed searches, a title selected from the current
-list, full screen, a signed rewind, a sound request, a timer and its follow-up,
-local forecasts, an interactive view, a withdrawal, a quotation and a negation.
+list, full screen, a signed rewind, resuming playback, a sound request, a timer and its follow-up,
+local forecasts, an interactive view, withdrawn searches and choices, a quotation and a negation.
 The check validates tool names, schemas and the requested argument values.
 Extra calls fail. A negative case must have access to the tempting tool and
 produce a nonempty answer without calling any tool or emitting display markup.
@@ -46,7 +46,7 @@ inferences and awards zero passes.
 1. Follow [custom coding work](HEAVY_WORK_QUEUE.md#custom-coding-work).
    Reserve the current principal endpoint under a single operator identity.
    Record the issue or task, session, permitted window and receipt reference.
-   The client issues up to twelve sequential requests with 90-second timeouts.
+   The client issues up to fourteen sequential requests with 90-second timeouts.
    Allow 20 minutes for a slow installation. Each call must fit within the
    remaining reservation and normal Core admission.
 2. After `begin-operator`, save both IDs and persist a one-launch record
