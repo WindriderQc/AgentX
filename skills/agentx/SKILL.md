@@ -34,7 +34,7 @@ grants. Read the chapter for the request.
 | Read a Secretary or Accountant artifact, weather or AgentX reachability | `source_catalogue`, `source_read` | [Living Sources](references/sources.md) |
 | Work with memory, documents, tasks, calendar, photos or the personal team | `memory_search`, `rag_search`, `personal_calendar`, `team_brief` | [Personal assistant](references/assistant.md) |
 | Use ideas, the shopping list, plants or household media | Discover the matching tool or review page | [Daily workflows](references/assistant.md#daily-workflows) |
-| Find YouTube videos, play a chosen video control playback or hear a clip in personal Nestor | `youtube_search`, then `youtube_play` after a choice, `control_presentation` or `get_sound` | [Display](references/assistant.md#what-is-on-screen) |
+| Find YouTube videos, play a chosen video, control playback or hear a clip in personal Nestor | `youtube_search`, then `youtube_play` after a choice, `control_presentation` or `get_sound` | [Display](references/assistant.md#what-is-on-screen) |
 | Use Famille, its sources, activities or shared tools | Household surface or scoped family tools | [Famille](references/assistant.md#famille) |
 | Answer through a speaking avatar | Follow Core’s presentation instructions for the current turn | [Avatar and voice](references/assistant.md#avatar-and-voice) |
 | Read a displayed page, see ISS passes or change ArtX | `read_presentation`, `iss_passes`, `artx_read` | [Display](references/assistant.md#what-is-on-screen) · [ArtX](references/artx.md) |

@@ -3,9 +3,9 @@
 The [language check](../core/scripts/nestor-language-check.cjs) measures
 the principal model’s first decision **after** a local shortcut misses.
 Run it on changes to prompts, tools, model pins or context, and on a recurring
-operator schedule. Give each window its own queue request and use the UTC date
-as its seed. Use the original seed in a separately admitted comparison when a
-change appears to affect a case.
+operator schedule. Give each window its own queue request and use a stable seed
+such as its operation UUID or UTC date. Use the original seed in a separately
+admitted comparison when a change appears to affect a case.
 
 Twelve [synthetic cases](../core/scripts/nestor-language-cases.cjs) vary Quebec
 French phrasing, topics, clip names, durations and video selection. The

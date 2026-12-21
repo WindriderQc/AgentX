@@ -44,7 +44,10 @@ function videoIntent(text) {
   // A shortcut can send its topic to a public service immediately. Keep
   // clauses, quotations, dictation repairs and combined requests for the
   // model to interpret before any external search.
-  if (!/^[\p{L}\p{N}][\p{L}\p{M}\p{N} '’+-]{0,199}$/u.test(input) || /\b(?:et|and)\b/i.test(input)) return null;
+  if (!/^[\p{L}\p{N}][\p{L}\p{M}\p{N} '’+-]{0,199}$/u.test(input)) return null;
+  // Speech recognition may omit punctuation between clauses. Uncertainty
+  // only declines the shortcut. The complete turn keeps the search tool.
+  if (/\b(?:et|and|mais|but|euh|non|no|never|forget|oublie|laisse|annule|cancel)\b/i.test(input)) return null;
   if (/^(?:youtube|sur|de|pour|about|on|of|une? vid[eé]o|a video|possibles?)$/i.test(input)
     || /^(?:(?:num[eé]ro|number) )?(?:[1-9]|une?|deux|trois|quatre|cinq|one|two|three|four|five)$/i.test(input)
     || /(?:^|\s)(?:mes|nos|ma|mon|notre|my|our)\s/i.test(input)) return null;

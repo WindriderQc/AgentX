@@ -294,6 +294,7 @@ test('screen commands stay local and the selected video gives no playback eviden
 test('an initial video command cannot send a second clause or a withdrawal to the search provider', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', assert.fail);
   for (const text of ['Montre-moi une vidéo sur le kayak. Non, laisse tomber.',
+    'montre moi une video sur le kayak non laisse tomber', 'show me a video of maple trees never mind',
     'Trouve-moi une vidéo sur les fusées, non merci.', 'Montre-moi une vidéo sur les motos et ensuite une photo du chien',
     'Show me a video of maple trees; actually forget it.', 'Montre-moi une vidéo sur « ne cherche rien »']) {
     assert.equal(videoRequest(text), null, text);
