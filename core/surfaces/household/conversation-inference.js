@@ -229,7 +229,7 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
       };
       if (localToolOffer) options.localToolOffer = localToolOffer;
       if (containsTimerResult || request.bindFamilyTask) options.sourcePolicy = 'local-only';
-      if (primed && !rounds && !thinker) primeBase ??= { body, localToolOffer };
+      if (primed && !rounds && !thinker) primeBase ??= { body, localToolOffer, sourcePolicy: options.sourcePolicy };
       const eligible = !continuityConsidered && !thinker && !rounds && !receipts.length
         && (backend === 'agentx' || request.relayOccupation) && surfaceDialogue(request, env);
       continuityConsidered = true;
@@ -290,6 +290,8 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
       const error = result?.body?.error;
       throw Object.assign(new Error((typeof error === 'string' ? error : error?.message) || 'AgentX inference failed'), { statusCode: result?.status || 502 });
     }
+    // A tool continuation need not carry the original primary's routing proof.
+    if (primeBase && !rounds) primeBase.metadata = result.metadata;
     request.onExecution?.({ model: result.metadata?.model || '', backend: 'agentx', continuity: result.metadata?.conversationContinuity || null });
     const finishSoundAnswer = Boolean(streamed.trim() && receipts.some(row => row.tool === 'get_sound'));
     if (!rounds && !relaySource && result.stream && offerTools && toolset?.names?.includes('artx_present')
@@ -367,7 +369,7 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
     onDelta?.(streamed);
   }
   if (primeBase && !relay && !relaySource && !signal?.aborted) prime.start({ sessionId: session.sessionId, inference, consumerContract, base: primeBase,
-    metadata: result.metadata, prefix: turnStart, history: { start: withReference ? 2 : 1, count: prepared.length - 1 }, text: request.text, reply: streamed });
+    metadata: primeBase.metadata, receipts, prefix: turnStart, history: { start: withReference ? 2 : 1, count: prepared.length - 1 }, text: request.text, reply: streamed });
   const tools = result.metadata?.conversationContinuity?.state === 'status_only'
 
       ? { status: 'not_run', authority: 'agentx/core', receipts: [], reason: 'automatic_service_notice',

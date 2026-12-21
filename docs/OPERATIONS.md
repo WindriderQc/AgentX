@@ -1320,8 +1320,13 @@ that resumes its prompt cache only near the end of the previous prompt then
 reads everything again before the first word of every follow-up, and the turn's
 inference record reads `reread`. Once the reply is written, Core sends the
 model the beginning the next turn will have (the same system message, tools and
-reference, the history, then this request and its reply) and asks for one
-token, which it discards. That request is recorded with the caller
+reference, the history, then this request and its reply) and discards the
+single output token. When Core confirms the primary, the preparation can
+also include the fixed opening delimiter for selected context. The next
+turn still selects its own notes, sources, clock and instructions. A local
+timer offer checks permission again and describes the just-completed
+exchange. Disabling history also disables preparation.
+That request is recorded with the caller
 `agentx-household/prompt-prime/<pack>`; the first one of a conversation reads
 its whole prompt (`reread`), the next ones and each follow-up are `warm` with a
 short prompt read. It is not a turn (nothing recorded, spoken or shown, no tool can run). It goes to
