@@ -183,3 +183,13 @@ class HermesSessions(unittest.TestCase):
             start.assert_not_called()
         self.assertEqual(json.loads((self.receipts / (self.request + '.json')).read_bytes()), original)
 
+    def test_initialization_does_not_count_as_completion(self):
+        self.db.execute("DELETE FROM messages")
+        self.db.commit()
+        self.observer.scan(self.progress)
+        with self.assertRaisesRegex(history.SessionError, 'No committed messages'):
+            self.capture.finish(0)
+        self.capture.finish(None)
+        self.assertEqual(self.read()['state'], 'uncertain')
+        with self.assertRaisesRegex(ValueError, 'drained'):
+            self.capsule()
