@@ -10,7 +10,7 @@ jest.mock('../../../src/services/benchmark/blindQualificationControls', () => ({
     passesBlindControls: jest.fn(() => true)
 }));
 const { currentBlindQualification, CONTROL_PURPOSE } = require('../../../src/services/benchmark/blindQualification');
-const { runBlindControls } = require('../../../src/services/benchmark/blindQualificationControls');
+const { runBlindControls, passesBlindControls } = require('../../../src/services/benchmark/blindQualificationControls');
 const Replay = require('../../../models/BenchmarkGradeReplay');
 const Result = require('../../../models/BenchmarkResult');
 const Prompt = require('../../../models/BenchmarkPrompt');
@@ -21,7 +21,8 @@ const { resolveBatchAdmissionScope } = require('../../../src/services/benchmark/
 const { replayJudgeProfile } = require('../../../src/services/benchmark/replayJudgeProfile');
 const { claimReplayJudge } = require('../../../src/services/benchmark/replayJudgeClaim');
 const { replayGrade } = require('../../../src/services/benchmark/gradeReplay');
-const { listQualifications, qualifiedReplayRecords } = require('../../../src/services/benchmark/judgeQualification');
+const { candidateControlJudge, listQualifications, qualifiedReplayRecords } = require('../../../src/services/benchmark/judgeQualification');
+const { CANDIDATE_SCORER_VERSION, usingCandidateRubric } = require('../../../src/services/scoring/candidateRubric');
 const { SCORER_VERSION } = require('../../../src/services/scoring/scorerVersion');
 const { intentHash, validateRequest, judgeFor } = require('../../../src/services/benchmark/gradeReplayRequest');
 const { startReplay, execute, readReplay } = require('../../../src/services/benchmark/gradeReplayJobs');
@@ -31,7 +32,7 @@ jest.mock('../../../src/clients/coreHeavyQueue', () => ({ getHeavyWork: jest.fn(
 jest.mock('../../../src/services/benchmark/gradeReplay', () => ({ replayGrade: jest.fn(), validateSource: jest.fn() }));
 jest.mock('../../../src/services/benchmark/workloadAdmissionLifecycle', () => ({ beginManagedWorkload: jest.fn() }));
 jest.mock('../../../src/services/benchmark/judgeQualification', () => ({
-    qualifiedReplayRecords: jest.fn(), listQualifications: jest.fn(), getQualificationRecord: async () => ({ judge_host: 'host', judge_model: 'grader' }),
+    candidateControlJudge: jest.fn(), qualifiedReplayRecords: jest.fn(), listQualifications: jest.fn(), getQualificationRecord: async () => ({ judge_host: 'host', judge_model: 'grader' }),
     assessJudgeCategories: async () => ({ math: { status: 'validated', record_id: 'a'.repeat(24) } })
 }));
 jest.mock('../../../src/services/benchmark/judgeQualificationContract', () => ({
@@ -311,6 +312,31 @@ describe('temporary replay judge', () => {
             { restoration: { ...restoration, restored: false } }, { restoration: { restored: true, snapshotIdentity: 'short' } },
             { temporaryJudge: { ...temporaryJudge, profileFingerprint: '9'.repeat(64) } }];
         expect(await qualifiedReplayJobs([valid, ...invalid.map(change => ({ ...valid, ...change }))])).toEqual([valid]);
+    });
+
+    test('a qualified candidate can only run isolated controls with its own evidence version', async () => {
+        const controls = { ...job, purpose: CONTROL_PURPOSE, sources: [], scorerVersion: CANDIDATE_SCORER_VERSION };
+        getHeavyWork.mockResolvedValue({ ...queue, title: 'Replay ' + intentHash(controls) });
+        candidateControlJudge.mockResolvedValue(qualified.judge_config);
+        const scopes = [];
+        runBlindControls.mockImplementationOnce(async () => {
+            await Promise.resolve();
+            scopes.push(usingCandidateRubric());
+            return { readings: [], suiteFingerprint: 'candidate' };
+        });
+        await startReplay(controls);
+        await new Promise(setImmediate);
+        const receipt = await readReplay(job.requestId);
+        expect(receipt).toMatchObject({ state: 'completed', runtimeReleased: true, restoration,
+            scorerVersion: CANDIDATE_SCORER_VERSION, grades: [], blindQualification: { passed: true } });
+        expect(await startReplay(controls)).toEqual(receipt);
+        expect(scopes).toEqual([true]);
+        expect(usingCandidateRubric()).toBe(false);
+        expect(candidateControlJudge).toHaveBeenCalledTimes(2);
+        expect(passesBlindControls).toHaveBeenCalledWith(record.controls, contract.key, CANDIDATE_SCORER_VERSION);
+        expect(Result.find).not.toHaveBeenCalled();
+        expect(replayGrade).not.toHaveBeenCalled();
+        expect(currentBlindQualification).not.toHaveBeenCalled();
     });
 
     test('runs blind controls through the same claim and restoration path, without grading sources', async () => {

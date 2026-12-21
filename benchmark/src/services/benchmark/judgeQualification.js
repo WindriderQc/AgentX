@@ -24,6 +24,7 @@ const crypto = require('crypto');
 const mongoose = require('mongoose');
 const JudgeQualification = require('../../../models/JudgeQualification');
 const { hostUrlKey } = require('../../../../shared/ollamaHostConfig');
+const { CANDIDATE_SCORER_VERSION } = require('../scoring/candidateRubric');
 const { SCORER_VERSION } = require('../scoring/scorerVersion');
 const { QUALIFICATION_CRITERIA, qualificationFailures } = require('./judgeCalibration');
 const { buildJudgeQualificationContract, qualificationContractFingerprint, resultJudgeTargets } = require('./judgeQualificationContract');
@@ -418,6 +419,34 @@ function categoryValidation(assessment, record, category) {
     return { status: causes.length ? 'failed' : 'validated', cases: cases.length, settled, mae, causes, record_id: String(record._id) };
 }
 
+// Only the latest decisive candidate can measure its own blind controls.
+// The active registry and ordinary regrading continue to use SCORER_VERSION.
+async function candidateControlJudge(id, fingerprint) {
+    const record = await getQualificationRecord(id);
+    const refs = loadReferenceSet();
+    const metrics = record?.metrics;
+    const config = record?.judge_config;
+    if (!record?.qualified || record.failed.length || record.scorer_version !== CANDIDATE_SCORER_VERSION
+        || record.reference_source !== 'authored_calibration_set' || record.reference_count !== refs.length
+        || metrics?.total !== refs.length || metrics.scored !== refs.length || record.cases.length !== refs.length
+        || !refs.every((item, index) => {
+            const row = record.cases[index];
+            return row?.id === item.id && row.category === item.category && row.gold_score === item.gold_score
+                && Number.isFinite(row.judge_score) && Number.isFinite(row.abs_diff);
+        })
+        || !config || config.host !== record.judge_host || config.model !== record.judge_model
+        || config.multi_judge?.enabled || config.target?.executionKind || config.voting_count !== 1
+        || !fingerprint || record.qualification_contract_fingerprint !== fingerprint
+        || qualificationContractFingerprint(buildJudgeQualificationContract(config)) !== fingerprint) return null;
+    const { host, model } = config;
+    const records = recordsFor(await loadRecordsFor([{ host, model }]), host, model);
+    const assessment = assessJudge({ host, model, qualification_contract: record.qualification_contract,
+        scorerVersion: CANDIDATE_SCORER_VERSION, records, referenceFingerprint: currentReferenceFingerprint() });
+    if (assessment.record?.id !== id) return null;
+    const math = categoryValidation(assessment, { _id: id, cases: record.cases }, 'math');
+    return math.status === 'validated' ? config : null;
+}
+
 /**
  * The judge's calibration per prompt category (#397), from the record that
  * decides its qualification: the category's cases the judge graded, their
@@ -489,6 +518,7 @@ module.exports = {
     QUALIFICATION_SCHEMA,
     assessJudge,
     assessJudgeCategories,
+    candidateControlJudge,
     assessLeaderboardRows,
     assessResult,
     buildAccuracyCalibrationReport,

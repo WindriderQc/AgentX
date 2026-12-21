@@ -260,6 +260,13 @@ record keep that version. The model's execution settings stay identical.
 A candidate record cannot replace a current qualification, authorize a replay
 or change the leaderboard. Read the verdict by its qualification ID.
 
+After a successful candidate run that validates math, the operator can
+submit the existing blind controls with that exact candidate version,
+qualification and temporary judge profile. The control request requires
+an empty source list. Its receipt under `GET /api/benchmark/grade-replays/:requestId`
+reports the eight readings and verdict. Its suite fingerprint includes the
+candidate version. This diagnostic cannot satisfy the active blind check.
+
 Both versions use the same references, criteria, weights, caps and qualification
 thresholds. The candidate asks the judge to assess one property at a time.
 Conditional checks first test whether their condition holds. Counted checks

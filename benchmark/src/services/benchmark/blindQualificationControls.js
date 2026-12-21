@@ -5,10 +5,11 @@
 const { fingerprint } = require('../../../../shared/workerContract');
 const { getJudgeCancelSignal, throwIfJudgeCancelled } = require('../scoring/judgeCall');
 const { SCORER_VERSION } = require('../scoring/scorerVersion');
+const { CANDIDATE_SCORER_VERSION, usingCandidateRubric } = require('../scoring/candidateRubric');
 const { BLIND_PROTOCOL, MARKER_CHECKS, blindInput, scoreBlindReasoning } = require('./blindReasoning');
 const { buildJudgeQualificationContract, qualificationContractFingerprint } = require('./judgeQualificationContract');
 const { reasoningEvidence } = require('./numericAssessment');
-const { validReasoningScore } = require('./numericReasoningReplay');
+const { validReasoningMeasurement } = require('./numericReasoningReplay');
 
 const criteria = {
     minMethod: 8, minMean: 8, maxVariation: 1,
@@ -44,13 +45,16 @@ const cases = [
         'Since 5 × 7 = 35 and 6 × 7 = 42, we have 35 ≤ 38 < 42. The remainder is 38 − 35.',
         3, 4)
 ];
-const suiteFingerprint = fingerprint({ version: 'blind-controls/v2', protocol: BLIND_PROTOCOL,
-    markerChecks: MARKER_CHECKS,
-    scorer: SCORER_VERSION, cases, criteria });
 
-function measurement(score, config, input) {
-    const grade = { ...score, scorer_version: SCORER_VERSION, quality_breakdown: score?.breakdown };
-    if (!validReasoningScore(grade) || score.decomposed_breakdown?.blind_protocol !== BLIND_PROTOCOL
+function fingerprintFor(scorer) {
+    return fingerprint({ version: 'blind-controls/v2', protocol: BLIND_PROTOCOL,
+        markerChecks: MARKER_CHECKS, scorer, cases, criteria });
+}
+const suiteFingerprint = fingerprintFor(SCORER_VERSION);
+
+function measurement(score, config, input, scorerVersion) {
+    const grade = { ...score, scorer_version: scorerVersion, quality_breakdown: score?.breakdown };
+    if (!validReasoningMeasurement(grade) || score.decomposed_breakdown?.blind_protocol !== BLIND_PROTOCOL
         || score.judge_model !== config.model || score.judge_host !== config.host
         || score.judge_errors !== 0 || score.response_chars !== input.text.length
         || score.judge_window_chars !== input.text.length) return null;
@@ -76,6 +80,7 @@ async function runBlindControls(judgeConfig) {
         throw new Error('Blind controls require one frozen judge and a workload signal');
     }
     const qualificationFingerprint = qualificationContractFingerprint(contract);
+    const scorerVersion = usingCandidateRubric() ? CANDIDATE_SCORER_VERSION : SCORER_VERSION;
     const readings = [];
     for (const { id, response, prompt } of cases) {
         throwIfJudgeCancelled(judgeConfig);
@@ -86,7 +91,7 @@ async function runBlindControls(judgeConfig) {
             || qualificationContractFingerprint(buildJudgeQualificationContract(judgeConfig)) !== qualificationFingerprint) {
             throw Object.assign(new Error('Blind qualification judge changed'), { code: 'JUDGE_EXECUTION_CONTRACT_MISMATCH' });
         }
-        const grade = measurement(score, judgeConfig, input);
+        const grade = measurement(score, judgeConfig, input, scorerVersion);
         // Retain only bounded diagnostic facts on a rejection. A failed
         // observation never supplies a grade or counts as a passing check.
         const probes = score?.attention_check?.probes;
@@ -94,12 +99,15 @@ async function runBlindControls(judgeConfig) {
             typeof probe?.answer === 'boolean' ? probe.answer : null) : [];
         readings.push({ id, inputFingerprint: fingerprint(input), grade, ...(!grade && { probeAnswers: answers }) });
     }
-    return { protocol: BLIND_PROTOCOL, suiteFingerprint, qualificationFingerprint, readings };
+    return { protocol: BLIND_PROTOCOL, suiteFingerprint: fingerprintFor(scorerVersion), qualificationFingerprint, readings };
 }
 
-function passesBlindControls(evidence, qualificationFingerprint = evidence?.qualificationFingerprint) {
+// Verification never infers the version from the receipt or ambient scope.
+// Only the explicit candidate job can assess a candidate suite.
+function passesBlindControls(evidence, qualificationFingerprint = evidence?.qualificationFingerprint, scorerVersion = SCORER_VERSION) {
+    if (scorerVersion !== SCORER_VERSION && scorerVersion !== CANDIDATE_SCORER_VERSION) return false;
     const readings = evidence?.readings;
-    if (evidence?.protocol !== BLIND_PROTOCOL || evidence?.suiteFingerprint !== suiteFingerprint
+    if (evidence?.protocol !== BLIND_PROTOCOL || evidence?.suiteFingerprint !== fingerprintFor(scorerVersion)
         || typeof qualificationFingerprint !== 'string' || !/^[0-9a-f]{64}$/.test(qualificationFingerprint)
         || evidence.qualificationFingerprint !== qualificationFingerprint
         || !Array.isArray(readings) || readings.length !== cases.length) return false;
@@ -109,8 +117,8 @@ function passesBlindControls(evidence, qualificationFingerprint = evidence?.qual
         const reading = readings[index];
         const grade = reading?.grade;
         if (reading?.id !== control.id || reading.inputFingerprint !== control.expectedInput
-            || grade?.decomposed_breakdown?.blind_protocol !== BLIND_PROTOCOL
-            || grade.judge_errors !== 0 || !validReasoningScore(grade)) return false;
+            || grade?.scorer_version !== scorerVersion || grade.decomposed_breakdown?.blind_protocol !== BLIND_PROTOCOL
+            || grade.judge_errors !== 0 || !validReasoningMeasurement(grade)) return false;
         const score = reasoningEvidence(grade);
         if (grade.quality_score !== Math.round(score.mean * 10) / 10) return false;
         scores[control.id] = score;
