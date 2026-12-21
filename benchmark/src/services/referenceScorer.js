@@ -353,7 +353,11 @@ async function score(response, prompt, judgeConfig) {
     const criteria = [...new Set((Array.isArray(prompt.judge_criteria) ? prompt.judge_criteria : [])
         .filter(value => typeof value === 'string' && value.trim()).map(value => value.trim()))];
     const keyPoints = criteria.length ? criteria : extractKeyPoints(reference);
-    const category = normalizeScoringCategory(prompt.scoring_type || prompt.category, DEFAULT_SCORING_CATEGORY);
+    const scoring = {
+        scoring_method: 'reference',
+        scoring_type: normalizeScoringCategory(prompt.scoring_type || prompt.category, DEFAULT_SCORING_CATEGORY)
+    };
+    const category = scoring.scoring_type;
 
     // Check key points sequentially. The 14B judge can sit near the VRAM
     // ceiling at 8k context, so parallel judge calls make scoring flaky.
@@ -418,9 +422,8 @@ async function score(response, prompt, judgeConfig) {
         judge_reliable: judgeReliable,
         ...(!judgeReliable ? { error: 'Reference judge calls failed; quality was not evaluated', needs_review: true } : {}),
         ...prepareJudgeResponse(response, judgeConfig).evidence,
-        scoring_method: 'reference',
+        ...scoring,
         ...judgeCallEvidenceFields(judgeCalls),
-        scoring_type: category,
         ...(gates.length ? { gates } : {}),
         breakdown: {
             similarity_rating: similarity.similarity,
