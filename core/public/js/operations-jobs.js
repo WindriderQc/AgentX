@@ -8,7 +8,7 @@
   const icons = {'codex-usage': 'fa-chart-simple', 'memory-review-submit': 'fa-brain', 'offhost-backup': 'fa-box-archive', 'archive-mirror': 'fa-copy', 'bundle-delivery': 'fa-file-invoice', 'session-archive': 'fa-comments'};
   const colors = {'codex-usage': '#83b3ff', 'memory-review-submit': '#baa3ff', 'offhost-backup': '#ffd180', 'archive-mirror': '#66e0c0', 'bundle-delivery': '#ffb3d3', 'session-archive': '#9fd8ff'};
   const categories = {'codex-usage': 'Activité', 'memory-review-submit': 'Mémoire', 'offhost-backup': 'Sauvegarde', 'archive-mirror': 'Archives', 'bundle-delivery': 'Livraison', 'session-archive': 'Sessions'};
-  const labels = {accepted: 'Acceptée', running: 'En cours', completed: 'Réussie', failed: 'En erreur', cancelled: 'Annulée', unknown: 'À vérifier', 'waiting-host': 'Poste indisponible', never: 'À valider', attention: 'Intervention requise', paused: 'En pause', enabled: 'Activée', disabled: 'Désactivée'};
+  const labels = {accepted: 'Acceptée', running: 'En cours', completed: 'Réussie', failed: 'En erreur', missed: 'Passage manqué', cancelled: 'Annulée', unknown: 'À vérifier', 'waiting-host': 'Poste indisponible', never: 'À valider', attention: 'Intervention requise', paused: 'En pause', enabled: 'Activée', disabled: 'Désactivée'};
   const scheduledOnly = new Set(['gmail-triage', 'memory-review-synthesis', 'local-wrapper']);
   const activeStates = new Set(['accepted', 'running', 'unknown', 'waiting-host']);
   const errors = {REVISION_CONFLICT: 'Les réglages ont changé. Actualisez puis recommencez.', JOB_ACTIVE: 'Une demande est déjà en cours pour ce traitement.',
@@ -32,7 +32,7 @@
   function duration(ms) {if (ms == null) return '—'; if (ms < 1000) return '< 1 s'; if (ms < 60000) return `${Math.round(ms / 1000)} s`; return `${Math.round(ms / 60000)} min`;}
   function bytes(n) {if (!n) return '0 octet'; const units = ['o', 'Ko', 'Mo', 'Go', 'To']; const power = Math.min(4, Math.floor(Math.log(n) / Math.log(1024))); return `${new Intl.NumberFormat('fr-CA', {maximumFractionDigits: 1}).format(n / 1024 ** power)} ${units[power]}`;}
   function badge(status) {
-    const tone = ['completed', 'enabled'].includes(status) ? 'good' : ['running', 'accepted'].includes(status) ? 'live' : ['failed', 'attention'].includes(status) ? 'error' : ['unknown', 'waiting-host'].includes(status) ? 'warning' : 'neutral';
+    const tone = ['completed', 'enabled'].includes(status) ? 'good' : ['running', 'accepted'].includes(status) ? 'live' : ['failed', 'missed', 'attention'].includes(status) ? 'error' : ['unknown', 'waiting-host'].includes(status) ? 'warning' : 'neutral';
     return `<span class="oj-badge oj-badge-${tone}">${esc(labels[status] || status || '—')}</span>`;
   }
   function cadence(job) {
@@ -65,6 +65,7 @@
   }
   function resultText(run, job) {
     if (!run) return 'La première exécution reste à valider.';
+    if (run.state === 'missed') return 'Le superviseur signale un passage manqué.';
     if (run.state === 'unknown') return 'Résultat non confirmé. La demande reste protégée contre un second départ.';
     if (run.state === 'waiting-host') return 'Le poste est indisponible. Reprise de la même demande à son retour.';
     if (run.state === 'failed') return `Dernière exécution en erreur${run.exitCode != null ? ` · code ${run.exitCode}` : ''}.`;
@@ -118,12 +119,13 @@
       state.snapshot = await api(`?offset=${state.historyOffset}${refresh ? '&refresh=1' : ''}`, {}, '/api/automations');
       state.connected = state.snapshot.available;
       for (const [id, requestId] of Object.entries(state.pending)) {
-        if (state.snapshot.jobs.some(job => job.id === id && job.lastRun?.requestId === requestId) || state.snapshot.history.some(run => run.requestId === requestId)) delete state.pending[id];
+        if (state.snapshot.jobs.some(job => job.id === id && job.lastNativeRun?.requestId === requestId) || state.snapshot.history.some(run => run.requestId === requestId)) delete state.pending[id];
       }
       savePending();
       render();
     } catch {
       state.connected = false;
+      window.AutomationsHub.update(state.snapshot, false);
       renderPatches();
       $('operationsConnection').innerHTML = badge('unknown');
       $('operationsSupervisor').textContent = 'Connexion au superviseur indisponible';
@@ -141,22 +143,22 @@
   function empty(title, message, icon = 'fa-inbox') {return `<div class="oj-empty"><i class="fas ${esc(icon)}" aria-hidden="true"></i><h3>${esc(title)}</h3><p>${esc(message)}</p></div>`;}
   function reportWarning(job) {
     if (job.kind !== 'scheduled-report' || !job.legacyTask) return '';
-    const source = state.snapshot.sources?.find(row => row.id === 'openclaw');
-    const legacy = state.snapshot.jobs.find(row => row.owner === 'openclaw' && row.nativeId === job.legacyTask && !row.archived);
-    if (!source?.available || source.stale || !legacy) return 'Impossible de vérifier la pause de l’ancien rapport OpenClaw.';
-    if (legacy.enabled || legacy.state === 'running') return 'Le rapport OpenClaw est encore actif. Attendez sa mise en pause avant la reprise.';
-    return '';
+    // An archived reference cannot prove that the original report is paused.
+    return 'La reprise du rapport exige une vérification du transfert depuis OpenClaw.';
   }
   function displayState(job) {
     if (job.enabled && reportWarning(job) && !activeStates.has(job.state)) return 'attention';
-    if (scheduledOnly.has(job.kind) && job.state === 'completed' && !scheduledReceipt(job, job.lastRun)) return 'attention';
+    if (scheduledOnly.has(job.kind) && job.state === 'completed' && !scheduledReceipt(job, job.lastNativeRun)) return 'attention';
     if (job.kind !== 'scheduled-report' || job.state !== 'completed') return job.state;
     const scheduled = job.lastScheduledRun;
     if (!scheduled) return 'never';
     if (scheduled.state !== 'completed') return scheduled.state;
     return reportOutcome(scheduled) ? 'completed' : 'attention';
   }
-  function isAttention(job) {return ['failed', 'unknown', 'attention', 'waiting-host'].includes(displayState(job)) || (job.enabled && job.source.code === 'SOURCE_UNAVAILABLE');}
+  function isAttention(job) {
+    if (job.declared) return false;
+    return ['failed', 'missed', 'unknown', 'attention', 'waiting-host'].includes(displayState(job)) || (job.enabled && job.source?.code === 'SOURCE_UNAVAILABLE');
+  }
   function renderPatches() {
     const panel = $('patchCoveragePanel');
     const data = state.snapshot?.patchCoverage;
@@ -185,7 +187,8 @@
   function render() {
     renderPatches();
     const snapshot = state.snapshot;
-    if (!snapshot.available) {
+    window.AutomationsHub.update(snapshot, state.connected);
+    if (!snapshot.available && !snapshot.jobs.length && !snapshot.archives?.length) {
       $('operationsSupervisor').textContent = 'Superviseur à configurer';
       $('operationsHeartbeat').textContent = 'Aucun traitement n’est configuré pour cette instance.';
       $('operationsConnection').innerHTML = badge('never');
@@ -199,60 +202,64 @@
     const stamp = snapshot.supervisor.lastTickAt;
     const fresh = stamp && Date.now() - Date.parse(stamp) < 180000;
     const sources = snapshot.sources || [];
-    const available = sources.filter(source => source.available).length;
+    const available = sources.filter(source => source.available && !source.stale).length;
     $('operationsSupervisor').textContent = sources.map(source => source.label).join(' · ');
     $('operationsHeartbeat').textContent = `${available} sources accessibles sur ${sources.length} · relevé ${when(snapshot.observedAt)}`;
     $('operationsConnection').innerHTML = `<span class="oj-badge oj-badge-${available === sources.length && (!snapshot.operationsAvailable || fresh) ? 'good' : 'warning'}">${available === sources.length && (!snapshot.operationsAvailable || fresh) ? 'À jour' : 'Lecture partielle'}</span>`;
-    window.AutomationsHub.update(snapshot, state.search);
     $('metricActive').textContent = count(jobs.filter(job => job.enabled).length);
     $('metricRunning').textContent = count(jobs.filter(job => ['accepted', 'running'].includes(job.state)).length);
     $('metricAttention').textContent = count(jobs.filter(isAttention).length);
     $('metricAttention').parentElement.classList.toggle('oj-needs-attention', jobs.some(isAttention));
     $('metricLegacy').textContent = snapshot.inventory.observedAt ? count(legacy) : '—';
     $('metricLegacy').parentElement.classList.toggle('oj-needs-attention', legacy > 0);
-    $('jobsCount').textContent = count(jobs.filter(job => !job.archived).length);
+    $('jobsCount').textContent = count(jobs.length);
     $('historyCount').textContent = count(snapshot.historyTotal);
     $('inventoryCount').textContent = snapshot.inventory.observedAt ? count(snapshot.inventory.rows.length) : '—';
     if (snapshot.inventory.unavailable.length) notice('L’inventaire Windows est ancien : le poste est indisponible. Les derniers résultats reçus restent affichés.', false, 'inventory');
     renderJobs(); renderHistory(); renderInventory();
   }
   function renderJobs() {
-    if (!state.snapshot?.available) return;
+    if (!state.snapshot) return;
     const prior = document.activeElement;
     const focusAction = prior?.dataset.action;
     const focusJob = prior?.dataset.job;
     const query = state.search.toLocaleLowerCase();
-    const jobs = state.snapshot.jobs.filter(job => (!query || `${job.name} ${job.description} ${job.hostLabel} ${job.agentId || ''} ${job.ownerLabel}`.toLocaleLowerCase().includes(query)) &&
-      (state.jobsOwner === 'all' || state.jobsOwner === job.owner) &&
-      (state.jobsFilter === 'archived' ? job.archived : !job.archived) &&
-      (state.jobsFilter === 'archived' || state.jobsFilter === 'all' || (state.jobsFilter === 'active' && job.enabled) || (state.jobsFilter === 'paused' && !job.enabled) || (state.jobsFilter === 'attention' && isAttention(job))));
+    const archived = state.jobsFilter === 'archived';
+    const archives = state.snapshot.archives || [];
+    $('jobsOwner').disabled = archived;
+    $('jobsOwner').closest('label').hidden = archived;
+    const jobs = (archived ? archives : state.snapshot.jobs).filter(job =>
+      (!query || [job.name, job.description, job.hostLabel, job.hostId, job.nativeId, job.ownerLabel].join(' ').toLocaleLowerCase().includes(query)) &&
+      (archived || state.jobsOwner === 'all' || state.jobsOwner === job.owner) &&
+      (archived || state.jobsFilter === 'all' || (state.jobsFilter === 'active' && job.enabled) ||
+        (state.jobsFilter === 'paused' && !job.enabled) || (state.jobsFilter === 'attention' && isAttention(job))));
     $('operationsJobs').innerHTML = jobs.length ? jobs.map(job => {
-      if (job.owner !== 'operations') return window.AutomationsHub.card(job);
+      if (archived || job.declared || job.owner !== 'operations') return window.AutomationsHub.card(job);
       const busy = state.busy.has(job.id) || activeStates.has(job.state);
-      const disabled = !state.connected || !state.snapshot.operationsAvailable || state.busy.has(job.id);
-      const nextLabel = job.gateType ? 'PROCHAINE VÉRIFICATION' : 'PROCHAIN DÉPART';
-      const next = job.enabled ? when(job.nextRunAt) : 'Départs automatiques en pause';
+      const stale = window.AutomationsHub.stale(job);
+      const disabled = stale || !state.snapshot.operationsAvailable || state.busy.has(job.id);
       const automatic = scheduledOnly.has(job.kind);
       const report = job.kind === 'scheduled-report';
-      const run = report ? job.lastScheduledRun : job.lastRun;
+      const run = report ? job.lastScheduledRun : job.lastNativeRun;
       const warning = reportWarning(job);
-      return `<article class="oj-job" data-job-id="${esc(job.id)}" style="--job-color:${colors[job.kind] || '#83b3ff'}">
+      return `<article class="oj-job${stale ? ' oj-job-stale' : ''}" data-job-id="${esc(job.id)}" style="--job-color:${colors[job.kind] || '#83b3ff'}">
         <div class="oj-job-top"><div class="oj-job-identity"><div class="oj-job-icon"><i class="fas ${icons[job.kind] || 'fa-gears'}" aria-hidden="true"></i></div><div><h3>${esc(job.name)}</h3><span class="oj-kind">AgentX · ${esc(report ? 'Rapport Telegram' : categories[job.kind] || 'Traitement')}</span></div></div>${badge(!job.enabled && !activeStates.has(job.state) ? 'paused' : displayState(job))}</div>
         ${report && job.deliveryMuted ? badge('Telegram en sourdine') : ''}
         <p class="oj-job-description">${esc(job.description)}</p>
         <div class="oj-route"><span class="oj-route-node"><i class="fas fa-server" aria-hidden="true"></i>${esc(job.supervisorLabel)}</span><i class="fas fa-arrow-right oj-route-arrow" aria-label="déclenche sur"></i><span class="oj-route-node"><i class="fas fa-desktop" aria-hidden="true"></i>${esc(job.hostLabel)}</span></div>
-        <div class="oj-job-details"><div><span class="oj-detail-label">DÉCLENCHEMENT</span><strong class="oj-detail-value">${esc(dependency(job))}</strong><span class="oj-detail-caption">${esc(job.gateType ? `Vérification : ${cadence(job).toLocaleLowerCase()}` : job.schedule.timezone)}</span></div><div><span class="oj-detail-label">${nextLabel}</span><strong class="oj-detail-value">${esc(next)}</strong><span class="oj-detail-caption">${esc(run ? `Dernier départ : ${when(run.startedAt || run.createdAt)}` : 'Première exécution à valider')}</span></div></div>
+        ${window.AutomationsHub.details(job, dependency(job), job.gateType ? `Vérification · ${cadence(job).toLocaleLowerCase()}` : job.schedule.timezone)}
         <p class="oj-result${run?.state === 'failed' ? ' oj-result-error' : ''}"><i class="fas ${run?.state === 'failed' ? 'fa-circle-exclamation' : 'fa-check-circle'}" aria-hidden="true"></i><span>${esc(resultText(run, job))}</span></p>
-        ${report && job.lastRun?.trigger === 'manual' ? `<p class="oj-result"><span>${esc(resultText(job.lastRun))}</span></p>` : ''}
+        ${report && job.lastNativeRun?.trigger === 'manual' ? `<p class="oj-result"><span>${esc(resultText(job.lastNativeRun))}</span></p>` : ''}
         ${warning ? `<p class="oj-result oj-result-error"><span>${esc(warning)}</span></p>` : ''}
         <div class="oj-job-actions">${automatic ? '' : `<button class="oj-button oj-button-primary" data-action="run" data-job="${job.id}" ${disabled || busy ? 'disabled' : ''}><i class="fas fa-play" aria-hidden="true"></i>${state.pending[job.id] ? 'Vérifier ma demande' : report ? 'Aperçu' : 'Exécuter'}</button>`}
         <button class="oj-button oj-button-quiet" data-action="toggle" data-job="${job.id}" ${disabled || (!job.enabled && warning) ? 'disabled' : ''}><i class="fas ${job.enabled ? 'fa-pause' : 'fa-play'}" aria-hidden="true"></i>${job.enabled ? 'Pause' : 'Reprendre'}</button>
-        ${job.state === 'unknown' && job.lastRun ? `<button class="oj-button oj-button-quiet" data-action="reconcile" data-job="${job.id}" ${disabled ? 'disabled' : ''}>Vérifier</button>` : ''}
+        ${job.state === 'unknown' && job.lastNativeRun ? `<button class="oj-button oj-button-quiet" data-action="reconcile" data-job="${job.id}" ${disabled ? 'disabled' : ''}>Vérifier</button>` : ''}
         ${report || automatic ? '' : `<button class="oj-button oj-button-quiet oj-settings-button" data-action="settings" data-job="${job.id}" aria-label="Régler la fréquence de ${esc(job.name)}" ${disabled ? 'disabled' : ''}><i class="fas fa-sliders" aria-hidden="true"></i></button>`}</div></article>`;
     }).join('') : empty('Aucun traitement dans cette vue', 'Essayez un autre filtre ou une autre recherche.');
     $('operationsJobs').setAttribute('aria-busy', 'false');
     window.AutomationsHub.decorate();
-    $('jobsResultCount').textContent = `${count(jobs.length)} traitements affichés · ${count(state.snapshot.jobs.filter(job => job.archived).length)} anciennes projections en archives`;
+    const archiveCount = state.snapshot.archiveAvailable === false ? 'Archives indisponibles' : `Archives OpenClaw · ${count(archives.length)}`;
+    $('jobsResultCount').textContent = `${count(jobs.length)} ${jobs.length === 1 ? 'traitement affiché' : 'traitements affichés'} · ${archiveCount}`;
     if (focusAction && focusJob) $('operationsJobs').querySelector(`[data-action="${focusAction}"][data-job="${focusJob}"]`)?.focus({preventScroll: true});
   }
   function renderHistory() {
@@ -323,7 +330,7 @@
   function settingsType() {const type = $('operationsSettingsForm').elements.type.value; $('settingsInterval').hidden = type !== 'interval'; $('settingsDaily').hidden = type === 'interval'; $('settingsWeekday').hidden = type !== 'weekly';}
   async function act(action, identifier) {
     const job = state.snapshot.jobs.find(item => item.id === identifier);
-    if (!job || job.owner !== 'operations' || !state.connected || !state.snapshot.operationsAvailable) return;
+    if (!job || job.owner !== 'operations' || job.declared || window.AutomationsHub.stale(job) || !state.snapshot.operationsAvailable) return;
     if (scheduledOnly.has(job.kind) && ['run', 'settings'].includes(action)) return;
     if (action === 'toggle' && !job.enabled && reportWarning(job)) return;
     if (action === 'settings') {if (job.kind !== 'scheduled-report') openSettings(job); return;}
@@ -343,7 +350,7 @@
         await api(`/${identifier}`, {method: 'PATCH', body: JSON.stringify({revision: state.snapshot.revision, enabled: !job.enabled})});
         notice(job.enabled ? 'Les prochains départs sont en pause. Une exécution déjà acceptée conserve son suivi.' : 'Les départs automatiques reprennent.', true);
       } else if (action === 'reconcile') {
-        const result = await api(`/runs/${job.lastRun.requestId}/reconcile`, {method: 'POST'});
+        const result = await api(`/runs/${job.lastNativeRun.requestId}/reconcile`, {method: 'POST'});
         notice(result.state === 'unknown' ? 'Le résultat reste non confirmé. Aucun second départ n’a été lancé.' : 'Le reçu natif a été vérifié.', result.state !== 'unknown');
       }
     } catch (error) {
@@ -359,7 +366,7 @@
       if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) {event.preventDefault(); setTab(event.key === 'Home' ? names[0] : event.key === 'End' ? names[names.length - 1] : names[(index + (event.key === 'ArrowRight' ? 1 : names.length - 1)) % names.length], true);}
     });
   });
-  $('operationsSearch').addEventListener('input', event => {state.search = event.target.value; window.AutomationsHub.update(state.snapshot, state.search); renderJobs(); renderHistory(); renderInventory();});
+  $('operationsSearch').addEventListener('input', event => {state.search = event.target.value; renderJobs(); renderHistory(); renderInventory();});
   $('jobsOwner').addEventListener('change', event => {state.jobsOwner = event.target.value; renderJobs();});
   $('jobsFilter').addEventListener('change', event => {state.jobsFilter = event.target.value; renderJobs();});
   $('inventoryFilter').addEventListener('change', event => {state.inventoryFilter = event.target.value; renderInventory();});
