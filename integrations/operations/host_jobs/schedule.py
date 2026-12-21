@@ -80,6 +80,16 @@ def fingerprint(value):
     return hashlib.sha256(value.encode("utf-8")).hexdigest()
 
 
+def valid_backup_completion(value):
+    if not isinstance(value, str):
+        return False
+    try:
+        stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return stamp.tzinfo is not None and stamp.timestamp() > 0
+    except (ValueError, OverflowError, OSError):
+        return False
+
+
 def source_marker(job, previous=None):
     gate = job.get("gate")
     if not gate:
@@ -93,12 +103,13 @@ def source_marker(job, previous=None):
                     body = json.load(response)
                 schedule = body["config"]["policyEvidence"]["schedule"]
                 stamp = schedule.get("lastSuccessAt")
-                if not stamp:
+                if not valid_backup_completion(stamp):
                     return {"ready": False, "code": "WAITING_BACKUP", "label": "Waiting for a completed backup"}
                 marker = fingerprint(stamp)
                 return {"ready": True, "marker": marker, "sourceAt": stamp, "label": "After a completed Core backup"}
             except Exception:
-                if previous and previous.get("ready") and previous.get("marker"):
+                if (previous and previous.get("ready") and previous.get("marker")
+                        and valid_backup_completion(previous.get("sourceAt"))):
                     return {**previous, "cached": True}
                 raise
         if gate["type"] == "snapshot":

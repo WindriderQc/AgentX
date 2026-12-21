@@ -3345,7 +3345,10 @@ needs an independent restore test.
 [Native recovery sets](RECOVERY_SETS.md) extend these Core backups with native
 agent homes, private parameters and full Qdrant storage. Their existing operations
 supervisor owns recurrence and verified off-host transfer; its private instance
-configuration determines cadence and retention.
+configuration determines cadence and retention. When Core does not report a valid
+completed backup timestamp, replication waits instead of treating an empty
+timestamp as the Unix epoch. An unreachable Core permits only a previously
+validated completion marker.
 
 Core creates the Mongo, configuration and Qdrant backup set once per
 occurrence of a cron expression. The occurrence state is persisted, so a Core
