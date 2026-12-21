@@ -102,12 +102,28 @@ function buildAdmittedCallModel({ host, modelConfigs, timeoutMs, session, genera
     throw new Error('An owned workload admission is required for repository inference');
   }
   const generate = generateImpl || require('../../clients/coreApiClient').generateWithWorkloadAdmission;
-  return async ({ model, prompt, messages, seed }) => {
+  async function requireProof(action) {
     try {
+      return await action();
+    } catch (error) {
+      // A client failure cannot prove remote termination. Stop the matrix;
+      // retain admission and host authority for shared reconciliation.
+      error.retainAdmission = true;
+      throw error;
+    }
+  }
+  return async ({ model, prompt, messages, seed, beforeGenerate }) => {
+    const config = await requireProof(async () => {
       await session.assertActive();
       if (assertArtifact) await assertArtifact(model);
       const config = modelConfigs.get(model);
       if (!config?.artifact_digest) throw new Error('Frozen repository candidate is missing');
+      return config;
+    });
+    // Serialize the dispatch with owner stop after the last remote preflight.
+    // A rejected journal write here is known to precede any inference.
+    if (beforeGenerate) await beforeGenerate();
+    return requireProof(async () => {
       const signal = AbortSignal.any([session.signal, AbortSignal.timeout(timeoutMs)]);
       const options = { num_ctx: config.num_ctx, num_predict: config.response_max_tokens };
       for (const key of ['temperature', 'top_p', 'top_k', 'repeat_penalty']) {
@@ -126,12 +142,7 @@ function buildAdmittedCallModel({ host, modelConfigs, timeoutMs, session, genera
         doneReason: raw.done_reason || null,
         metrics: { effectiveModel: raw.model, promptEvalCount: raw.prompt_eval_count ?? null,
           evalCount: raw.eval_count ?? null, totalDuration: raw.total_duration ?? null } };
-    } catch (error) {
-      // A client failure cannot prove remote termination. Stop the matrix;
-      // retain admission and host authority for shared reconciliation.
-      error.retainAdmission = true;
-      throw error;
-    }
+    });
   };
 }
 

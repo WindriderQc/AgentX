@@ -394,7 +394,10 @@ public test gives way to the first revision that passes it. **Fallback by
 cause** separates these two choices. At most one replacement is made.
 Withheld and regression tests only affect the score. Expand individual trials
 to inspect the selected seat and compare raw chair verdicts on identical inputs.
-An incomplete experiment has no accuracy report.
+An incomplete experiment has no accuracy report. For an active collaboration
+runner, copy the owner stop command to the Benchmark shell. Refresh to
+distinguish a requested stop from a confirmed release. The stopped view
+shows how to check the checkpoint and resume under a new queue ID.
 These results stay separate from model ranks and qualifications. See the
 [collaboration protocol](../benchmark/docs/collaboration.md) for budgets,
 scoring and operator steps.

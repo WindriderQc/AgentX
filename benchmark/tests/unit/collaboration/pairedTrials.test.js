@@ -32,10 +32,8 @@ test('drafts belong to one task and repetition, including when the first team ro
   const opts = prepareEvaluation({ seats: 3, repeats: 3, tasks: ['digit-sum-of-a-factorial', 'bounded-integer-solutions'] });
   let serial = 0;
   const callModel = jest.fn(async () => response('CHECK: note ' + (++serial) + '\n' + serial));
-  const onDispatch = jest.fn();
-  const { rows, report } = await runEvaluation({ ...opts, callModel, onDispatch });
+  const { rows, report } = await runEvaluation({ ...opts, callModel });
   expect(callModel).toHaveBeenCalledTimes(96);
-  expect(onDispatch).toHaveBeenCalledTimes(96);
   expect(report.execution).toMatchObject({ calls: 96, reusedDrafts: 36, inputTokens: 1056, outputTokens: 672 });
   expect(report.bySeed.map(s => s.seed)).toEqual(opts.plan.seeds);
   expect(report.comparisons.slice(0, 3).every(c => c.matchingDrafts === 6)).toBe(true);
@@ -52,7 +50,7 @@ test('drafts belong to one task and repetition, including when the first team ro
     }
   }
   expect(hashes.size).toBe(18);
-  expect(onDispatch.mock.calls.filter(([c]) => c.phase === 'draft')).toHaveLength(18);
+  expect(callModel.mock.calls.filter(([, c]) => c.phase === 'draft')).toHaveLength(18);
   expect(JSON.stringify(rows)).not.toContain('CHECK: note');
   const reused = rows.find(row => row.calls[0].reused);
   reused.calls[0].reused = false;

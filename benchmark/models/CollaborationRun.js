@@ -10,7 +10,13 @@ const schema = new mongoose.Schema({
   requestFingerprint: { type: String, required: true },
   model: { type: String, required: true },
   host: { type: String, required: true, select: false },
-  status: { type: String, required: true, enum: ['preparing', 'running', 'completed', 'failed', 'reconcile'] },
+  status: { type: String, required: true,
+    enum: ['preparing', 'running', 'stopping', 'stopped', 'finishing', 'completed', 'failed', 'reconcile'] },
+  // No default. A runner started before cooperative stop cannot honor the request.
+  controlVersion: Number,
+  stopRequestedAt: Date,
+  resumeFrom: String,
+  carriedCalls: Number,
   plan: { type: Mixed, required: true },
   contract: Mixed,
   pendingCall: { type: Mixed, select: false },
@@ -23,4 +29,10 @@ const schema = new mongoose.Schema({
 }, { timestamps: true, versionKey: false });
 
 schema.index({ createdAt: -1 });
+// Only one successor can own a checkpoint. A clean failure (e.g. contract
+// drift before dispatch) can be retried. Uncertain releases stay fenced.
+schema.index({ resumeFrom: 1 }, { unique: true, partialFilterExpression: {
+  resumeFrom: { $exists: true },
+  status: { $in: ['preparing', 'running', 'stopping', 'stopped', 'finishing', 'completed', 'reconcile'] }
+} });
 module.exports = mongoose.model('CollaborationRun', schema);

@@ -262,9 +262,67 @@ reasoning, prompts or test output. Preserve the native evidence when closing
 the queue's operator receipt. A lost reply requires reconciliation with that
 same identity. An identical invocation reads the existing entry without
 launching. Changing a plan under an existing ID fails. A stuck
-`preparing`, `running` or `reconcile` entry needs inspection by the native
+`preparing`, `running`, `stopping`, `finishing` or `reconcile` entry needs inspection by the native
 owner. Never clear a quarantine or substitute another launch for a missing
 receipt.
+
+## Owner stop and resume
+
+Use a second operator shell in the Benchmark service with access to the same
+private database. The owner boundary is shell and database access. The
+browser shows the commands and makes no control requests. Use the exact
+queue request ID without the `collaboration-` workload prefix.
+
+```sh
+node scripts/collaboration-evaluation.js --stop --request-id "$QUEUE_REQUEST_ID"
+node scripts/collaboration-evaluation.js --status --request-id "$QUEUE_REQUEST_ID"
+```
+
+The first command durably changes a stop-aware `preparing` or `running`
+entry to `stopping`. Repeating it keeps the original request time. Each
+dispatch and verdict checks that state in its journal write. Once the final
+verdict has committed the run is `finishing` and the stop window is closed.
+An older runner cannot accept a stop. Keep the live process running.
+
+* A dispatch already committed drains with its normal heartbeat and timeout.
+  A terminal answer from the exact model is discarded before grading. If
+  grading has already started the journal refuses the verdict. The runner
+  verifies ownership, restores the host and releases the managed workload
+  without waiting for claim expiry.
+* Wait for **both** `stopped` and `released: true`. A stop request, a dead
+  process or elapsed time alone cannot prove release. An uncertain dispatch
+  or release stays in `reconcile`. Check the original native receipts.
+* Close the original [operator dispatch](../../docs/HEAVY_WORK_QUEUE.md#custom-coding-work)
+  as `cancelled` with its release proof. Release only its own maintenance
+  lease and check the Core restart gate for other work. The CLI has no
+  authority to close other owners' reservations or restart Core.
+
+The unscored journal preserves the partial trial for audit. A checkpoint
+keeps only the contiguous prefix of complete task/repetition groups, with all
+four strategies and matching draft receipts. The unfinished group starts over
+with its original seed and strategy order because the runner retains no draft
+text. The status command reports the discarded calls, next trial and remaining
+budget. A pre-control `failed` journal needs a matching terminal operator
+cancellation and both verified native releases to qualify.
+
+To continue, obtain a **new approved queue dispatch** for the remaining work.
+Use the original live command with the same Core, host, candidate, task order,
+budget, repetitions and seeds. Change the request ID and add the source ID.
+For the math example above, run
+
+```sh
+npm run --silent evaluate:collaboration --prefix benchmark -- \
+  --live --suite math --seats 2 --tokens 1024 --repeats 1 --seed 101 \
+  --request-id "$NEW_QUEUE_REQUEST_ID" --resume-from "$QUEUE_REQUEST_ID" \
+  --core "$CORE_URL" --host "$BENCHMARK_HOST" --model "$BENCHMARK_CANDIDATE"
+```
+
+The new runner checks the plan and checkpoint, obtains fresh admission and
+compares the artifact, runtime, context and cap contracts before generation.
+It copies only the verified prefix into its own journal. `callsStarted` counts
+new calls. The final report counts retained and new calls once, excluding
+discarded work. If status lists a successor, reconcile that ID first. A
+second stop continues from that successor. Nothing resumes automatically.
 
 ## Read-only API
 

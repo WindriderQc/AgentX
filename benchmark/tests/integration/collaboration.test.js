@@ -282,3 +282,189 @@ test.each(['agentx.collaboration/v1', 'agentx.collaboration/v2', 'agentx.collabo
     expect(deps.events).toEqual([]);
     expect(deps.generate).not.toHaveBeenCalled();
   });
+
+const { requestStop, status } = require('../../src/services/collaboration/control');
+
+function withReleases() {
+  const deps = setup();
+  deps.admission.releaseBenchmarkClaim.mockImplementation(async (hostUrl, batchId) => {
+    deps.events.push('restore');
+    return { released: true, releaseReceipt: { hostUrl, batchId,
+      state: { claimCleared: true, finalizerCleared: true },
+      verification: { verified: true, ready: true, degraded: false } } };
+  });
+  deps.workload.complete.mockImplementation(async () => {
+    deps.events.push('complete');
+    const [workloadId] = deps.admission.beginManagedWorkload.mock.calls.at(-1);
+    return { released: true, workloadId, requestId: workloadId, recoveryState: 'RESTORED' };
+  });
+  return deps;
+}
+
+const resumed = { ...input, repeats: 2, requestId: 'trial-0002', resumeFrom: input.requestId };
+
+async function stopDuringCall(number, onStop, job = { ...input, repeats: 2 }) {
+  const deps = withReleases();
+  const generate = deps.generate.getMockImplementation();
+  deps.generate.mockImplementation(async () => {
+    if (deps.generate.mock.calls.length !== number) return generate();
+    const stop = await requestStop(job.requestId);
+    expect(stop).toMatchObject({ status: 'stopping', released: false, callsStarted: number });
+    expect((await requestStop(job.requestId)).stopRequestedAt).toEqual(stop.stopRequestedAt);
+    expect(deps.admission.releaseBenchmarkClaim).not.toHaveBeenCalled();
+    expect(deps.workload.signal.aborted).toBe(false);
+    if (onStop) return onStop(deps);
+    deps.events.push('terminal');
+    // Terminal proof is sufficient. This answer would fail token validation
+    // if it ever reached the grader.
+    return { done: true, model: input.model, response: 'discard-me' };
+  });
+  const result = await runCampaign(job, deps);
+  expect(deps.events.slice(-3)).toEqual(['terminal', 'restore', 'complete']);
+  expect(deps.generate).toHaveBeenCalledTimes(number);
+  return result;
+}
+
+test('stop drains one call, retains only whole trials and resumes with the same rotated seed and shared drafts', async () => {
+  const stopped = await stopDuringCall(18);
+  expect(stopped).toMatchObject({ status: 'stopped', released: true, checkpoint: {
+    keptTrials: 1, totalTrials: 2, carriedCalls: 12, remainingCalls: 12, discardedRows: 1, discardedCalls: 6,
+    next: { taskId: input.tasks[0], repeat: 2, seed: 1101 }
+  } });
+  const original = () => Run.findById(input.requestId).select('+rows +release +pendingCall').lean();
+  const before = await original();
+  expect(before.rows).toHaveLength(5);
+  expect(before.report).toBeUndefined();
+  expect(JSON.stringify(before)).not.toContain('discard-me');
+  expect(await requestStop(input.requestId)).toEqual(stopped);
+  const visible = (await request(app).get(base + '/' + input.requestId).expect(200)).body.data;
+  expect(visible.status).toBe('stopped');
+  expect(JSON.stringify(visible)).not.toMatch(/pendingCall|host.test|releaseReceipt|promptHash|report/);
+  await request(app).post(base + '/' + input.requestId + '/stop').expect(404);
+
+  const deps = withReleases();
+  const result = await runCampaign(resumed, deps);
+  expect(result.report.execution).toMatchObject({ calls: 24, reusedDrafts: 8, outputTokens: 96 });
+  expect(result.report.trials).toHaveLength(2);
+  expect(deps.generate).toHaveBeenCalledTimes(12);
+  expect(deps.generate.mock.calls[0][1].options.seed).toBe(1101);
+  const child = await Run.findById(resumed.requestId).select('+rows').lean();
+  expect(child).toMatchObject({ status: 'completed', callsStarted: 12, carriedCalls: 12, resumeFrom: input.requestId });
+  expect(child.rows.slice(0, 4)).toEqual(before.rows.slice(0, 4));
+  expect(await original()).toEqual(before);
+  expect(await status(input.requestId)).toMatchObject({ successor: resumed.requestId });
+  expect(await runCampaign(resumed, deps)).toMatchObject({ replayed: true, status: 'completed' });
+  await expect(runCampaign({ ...resumed, resumeFrom: undefined }, deps)).rejects.toThrow(/different plan/);
+  await expect(runCampaign({ ...resumed, requestId: 'trial-0003' }, deps)).rejects.toThrow(/successor/);
+  expect(deps.admission.beginManagedWorkload).toHaveBeenCalledTimes(1);
+});
+
+test('stop wins during preflight before dispatch, even on a second stop after resume', async () => {
+  await stopDuringCall(13);
+  const deps = withReleases();
+  deps.checkDigest.mockImplementationOnce(() => requestStop(resumed.requestId));
+  const result = await runCampaign(resumed, deps);
+  expect(result).toMatchObject({ status: 'stopped', callsStarted: 0,
+    checkpoint: { keptTrials: 1, carriedCalls: 12, discardedCalls: 0, remainingCalls: 12 } });
+  expect(deps.generate).not.toHaveBeenCalled();
+  const next = withReleases();
+  const done = await runCampaign({ ...resumed, resumeFrom: resumed.requestId, requestId: 'trial-0003' }, next);
+  expect(done.report.execution.calls).toBe(24);
+  expect(next.generate).toHaveBeenCalledTimes(12);
+});
+
+test('stopping on the last outstanding call leaves the entire last trial unscored', async () => {
+  expect(await stopDuringCall(24)).toMatchObject({
+    status: 'stopped', checkpoint: { keptTrials: 1, discardedRows: 3, remainingCalls: 12, discardedCalls: 12 }
+  });
+});
+
+test('a stop during admission releases without a first generation', async () => {
+  const deps = withReleases();
+  const begin = deps.admission.beginManagedWorkload.getMockImplementation();
+  deps.admission.beginManagedWorkload.mockImplementationOnce(async () => {
+    expect((await requestStop(input.requestId)).status).toBe('stopping');
+    return begin();
+  });
+  const result = await runCampaign(input, deps);
+  expect(result).toMatchObject({ status: 'stopped', released: true, callsStarted: 0,
+    checkpoint: { keptTrials: 0, discardedRows: 0, remainingCalls: 12 } });
+  expect(deps.generate).not.toHaveBeenCalled();
+  expect(deps.resolve).not.toHaveBeenCalled();
+});
+
+test('two separately named resumes cannot both acquire the same checkpoint', async () => {
+  await stopDuringCall(13);
+  const deps = withReleases();
+  const attempts = await Promise.allSettled([runCampaign(resumed, deps),
+    runCampaign({ ...resumed, requestId: 'trial-0003' }, deps)]);
+  expect(attempts.filter(r => r.value?.status === 'completed')).toHaveLength(1);
+  expect(attempts.find(r => r.status === 'rejected').reason.message).toMatch(/successor/);
+  expect(deps.admission.beginManagedWorkload).toHaveBeenCalledTimes(1);
+  expect(deps.generate).toHaveBeenCalledTimes(12);
+});
+
+test.each(['lost', 'wrong-model', 'release'])('stop does not override uncertain proof (%s)', async fault => {
+  let deps;
+  await expect(stopDuringCall(1, async context => {
+    deps = context;
+    if (fault === 'lost') throw new Error('transport lost');
+    if (fault === 'release') deps.workload.complete.mockResolvedValueOnce({ released: false });
+    return { done: true, model: fault === 'wrong-model' ? 'other' : input.model };
+  })).rejects.toThrow(/lost|terminal result|release not confirmed/);
+  expect(deps.admission.releaseBenchmarkClaim).toHaveBeenCalledTimes(fault === 'release' ? 1 : 0);
+  expect(deps.workload.retainForRecovery).toHaveBeenCalled();
+  expect(await status(input.requestId)).toMatchObject({ status: 'reconcile', released: false });
+  await expect(runCampaign(resumed, deps)).rejects.toThrow(/owner stop/);
+});
+
+test('resume refuses changed inputs, runtime drift, a corrupt prefix or a foreign receipt', async () => {
+  await stopDuringCall(13);
+  const deps = withReleases();
+  for (const changes of [{ seed: 19 }, { requestId: input.requestId }, { model: 'other' }, { host: 'http://other.test' }]) {
+    await expect(runCampaign({ ...resumed, ...changes }, deps)).rejects.toThrow(/original plan|new approved/);
+  }
+  expect(deps.admission.beginManagedWorkload).not.toHaveBeenCalled();
+  const resolve = deps.resolve.getMockImplementation();
+  deps.resolve.mockImplementation(async config => {
+    const candidate = await resolve(config);
+    candidate.candidates[0].contract.artifact.runtimeFingerprint = 'changed';
+    return candidate;
+  });
+  await expect(runCampaign(resumed, deps)).rejects.toThrow(/original frozen/);
+  expect(deps.generate).not.toHaveBeenCalled();
+  expect(deps.workload.complete).toHaveBeenCalledTimes(1);
+  await Run.updateOne({ _id: input.requestId }, { $set: { 'rows.1.calls.0.seed': 0 } });
+  await expect(runCampaign({ ...resumed, requestId: 'trial-0003' }, deps)).rejects.toThrow(/Mismatched/);
+  await Run.updateOne({ _id: input.requestId }, { $set: { 'release.workload.workloadId': 'unrelated' } });
+  await expect(runCampaign({ ...resumed, requestId: 'trial-0003' }, deps)).rejects.toThrow(/exact releases/);
+});
+
+test('an older failed journal requires a matching terminal operator cancellation and restored claim', async () => {
+  await stopDuringCall(14);
+  const update = change => Run.updateOne({ _id: input.requestId }, change);
+  await update({ $unset: { controlVersion: 1, stopRequestedAt: 1 }, $set: { status: 'failed',
+    'release.operator': { state: 'cancelled', queueRequestId: 'someone-else', dispatchId: 'dispatch',
+      receiptSha256: 'a'.repeat(64), finishedAt: new Date() } } });
+  const deps = withReleases();
+  await expect(runCampaign(resumed, deps)).rejects.toThrow(/owner stop/);
+  await update({ $set: { 'release.operator.queueRequestId': input.requestId } });
+  expect((await status(input.requestId)).checkpoint.keptTrials).toBe(1);
+  expect((await runCampaign(resumed, deps)).status).toBe('completed');
+  expect(deps.generate).toHaveBeenCalledTimes(12);
+});
+
+test('owner stop requires the exact, stop-aware job and cannot race a committed final arm', async () => {
+  const deps = withReleases();
+  deps.admission.releaseBenchmarkClaim.mockImplementationOnce(async () => {
+    expect((await status(input.requestId)).status).toBe('finishing');
+    await expect(requestStop(input.requestId)).rejects.toThrow(/cannot accept/);
+    return { released: true };
+  });
+  await expect(requestStop('unknown-job')).rejects.toThrow(/Unknown/);
+  await expect(requestStop({})).rejects.toThrow(/stable/);
+  expect((await runCampaign(input, deps)).status).toBe('completed');
+  await expect(requestStop(input.requestId)).rejects.toThrow(/cannot accept/);
+  await Run.updateOne({ _id: input.requestId }, { $set: { status: 'running' }, $unset: { controlVersion: 1 } });
+  await expect(requestStop(input.requestId)).rejects.toThrow(/cannot accept/);
+});
