@@ -264,6 +264,29 @@ describe('harness broker client', () => {
         .rejects.toMatchObject({ code: 'EXECUTION_BUDGET_EXCEEDED' });
     });
 
+    test('Hermes receives only its host claim and its usage must agree with the closed budget', async () => {
+      currentTarget = target({ tier: 'local', provider: 'ollama', mode: 'native_agent', pricing: null,
+        id: 'hermes-local', model: 'agentx-primary', harness: { name: 'hermes', version: '1' },
+        adapter: { name: 'hermes-native', version: '1' },
+        nativePolicy: { tools: [], filesystemMode: 'none', allowedOperations: [],
+          networkDestinations: ['ollama', 'http:ollama.test:11434'], maxTurns: 3, maxToolCalls: 2 } });
+      const unrelated = { ...claims[0], host: 'http://other.test:11434' };
+      const budgets = fakeCellBudgets({ budgetId });
+      await expect(run(budgets, { runtimeClaims: [unrelated] })).rejects.toMatchObject({ code: 'CORE_CELL_BUDGET_CLAIMS_REQUIRED' });
+      expect(budgets.openCellBudget).not.toHaveBeenCalled();
+      let mismatch = {};
+      budgets.closeCellBudget.mockImplementation(async () => ({ budgetId,
+        envelopeFingerprint: budgets.openCellBudget.mock.calls.at(-1)[0].envelope.fingerprint,
+        turns: 1, toolCalls: 0, inputTokens: 4, outputTokens: 3, inFlight: false, unsettledTurns: 0, ...mismatch }));
+      await run(budgets, { runtimeClaims: [unrelated, ...claims] });
+      expect(budgets.openCellBudget.mock.calls[0][0].claims).toEqual(claims);
+      expect(requests[0].runtimeClaims).toEqual([{ ...claims[0], budgetId }]);
+      for (mismatch of [{ inputTokens: 2 }, { outputTokens: 2 }, { toolCalls: 1 }, { inFlight: true },
+        { unsettledTurns: 1 }, { envelopeFingerprint: HEX('1') }]) {
+        await expect(run(budgets)).rejects.toMatchObject({ code: 'BUDGET_COUNT_MISMATCH' });
+      }
+    });
+
     test('Core and receipt turn counts must agree', async () => {
       await expect(run(fakeCellBudgets({ budgetId, counts: { turns: 2 } })))
         .rejects.toMatchObject({ code: 'BUDGET_COUNT_MISMATCH', coreCellBudget: expect.objectContaining({ turns: 2 }) });
