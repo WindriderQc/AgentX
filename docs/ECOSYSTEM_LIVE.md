@@ -111,10 +111,15 @@ For the ISS, the scene reads the latest orbital elements for NORAD 25544 from
 The optional `intro=0` and `view=station` switches affect only the initial view.
 Starting an immersive session requires a user gesture on the station page.
 
-Core fetches the published HTML (64 KiB maximum), relays the Vite entry and
-its modulepreloads under `/api/station/assets/` (6 MiB per script), and retains
-the fixed orbital texture and XR profile paths (16 MiB per asset). GraphysX
-generates the Moon and stars procedurally. The page policy limits scripts
+Core fetches the published HTML (64 KiB maximum) on each visit. It allows
+only the Vite entry and modulepreloads declared by that page under
+`/api/station/assets/` (6 MiB per script). Core fetches each script anew and
+returns 502 if the upstream fails. Station responses use `private, no-store`.
+
+Core relays the exact paths from GraphysX’s `STATION_TEXTURES` in
+`src/station/station-assets.ts` and the XR profiles (16 MiB per asset).
+The textures cover Earth’s day, night and ocean maps, 4K clouds and their
+PNG fallback, the Moon and the ISS. The page policy limits scripts
 and network reads to Core, permits local blob and data resources for images
 and glTF, and grants spatial tracking to the same origin. Upstream requests
 carry no browser credentials and refuse redirects.

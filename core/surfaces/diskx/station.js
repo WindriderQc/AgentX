@@ -10,6 +10,7 @@ const PAGE_LIMIT = 64 * 1024;
 const SCRIPT_LIMIT = 6 * 1024 * 1024;
 const ASSET_LIMIT = 16 * 1024 * 1024;
 const PRIVATE = 'private, no-store';
+const FETCH_OPTIONS = { redirect: 'error', cache: 'no-store' };
 const POLICY = [
   "default-src 'none'", "script-src 'self'", "style-src 'self' 'unsafe-inline'",
   // The favicon and glTF buffers are embedded. Three loads local blobs for
@@ -18,9 +19,12 @@ const POLICY = [
   "base-uri 'none'", "form-action 'none'", "frame-ancestors 'none'"
 ].join('; ');
 
-// Literal paths in station-assets and vr-input. The Moon and stars are procedural.
+// GraphysX STATION_TEXTURES (including the cloud fallback) and vr-input.
 const ASSETS = [
   ...['day.jpg', 'night.jpg', 'mask.jpg', 'clouds.png'].map(name => '/assets/sbqc/orbital/earth-' + name),
+  '/assets/station/earth-clouds-4k.jpg',
+  '/assets/archives/milky-way/moon.jpg',
+  '/assets/sbqc/orbital/iss.png',
   ...['profilesList.json', 'generic-trigger/profile.json', 'generic-trigger/controller.gltf',
     'generic-hand/left.glb', 'generic-hand/right.glb',
     ...['meta-quest-touch-plus', 'oculus-touch-v3'].flatMap(controller =>
@@ -44,7 +48,7 @@ function unavailable(res, error) {
 }
 
 async function read(url, type, limit, fetchWithTimeout) {
-  const response = await fetchWithTimeout(url.href, { redirect: 'error' }, 15_000);
+  const response = await fetchWithTimeout(url.href, FETCH_OPTIONS, 15_000);
   const actual = response.headers.get('content-type')?.split(';')[0].trim().toLowerCase();
   const binaryModel = type.startsWith('model/') && actual === 'application/octet-stream';
   if (!response.ok || (actual !== type && !binaryModel)) {
@@ -71,7 +75,7 @@ function stationPage(html) {
 }
 
 function register({ app, env = process.env, fetchWithTimeout = require('../../src/services/voice/transport').fetchWithTimeout }) {
-  let scripts = new Map();
+  let scripts = new Set();
   app.get('/station', ownerOnly, async (req, res) => {
     res.set('Cache-Control', PRIVATE);
     const { live, intro, view } = req.query;
@@ -84,16 +88,7 @@ function register({ app, env = process.env, fetchWithTimeout = require('../../sr
       if (!live) return res.redirect('/station?live=core' + (intro ? '&intro=0' : '') + (view ? '&view=station' : ''));
       const html = await read(url, 'text/html', PAGE_LIMIT, fetchWithTimeout);
       const { page, files } = stationPage(html.toString('utf8'));
-      const next = new Map();
-      for (const file of files) {
-        const source = new URL(file, url).href;
-        next.set(source, scripts.get(source) || createScriptRelay({
-          resolveUrl: () => source, requireScriptType: true, maxBytes: SCRIPT_LIMIT,
-          cacheControl: PRIVATE, unavailable,
-          fetchWithTimeout: (src, _, ms) => fetchWithTimeout(src, { redirect: 'error' }, ms)
-        }));
-      }
-      scripts = next;
+      scripts = new Set(Array.from(files, file => new URL(file, url).href));
       return res.set({ 'Content-Security-Policy': POLICY, 'Permissions-Policy': 'xr-spatial-tracking=(self)' })
         .type('html').send(page);
     } catch (error) { return unavailable(res, error); }
@@ -103,8 +98,16 @@ function register({ app, env = process.env, fetchWithTimeout = require('../../sr
     res.set('Cache-Control', PRIVATE);
     if (Object.keys(req.query).length) return res.sendStatus(400);
     try {
-      const relay = scripts.get(stationUrl(env).origin + '/assets/' + req.params.file);
-      return relay ? relay(req, res) : res.sendStatus(404);
+      const source = stationUrl(env).origin + '/assets/' + req.params.file;
+      if (!scripts.has(source)) return res.sendStatus(404);
+      // Keep only the build allowlist across requests. A shared relay instance
+      // would cache the script and fall back to stale bytes on upstream failure.
+      const relay = createScriptRelay({
+        resolveUrl: () => source, requireScriptType: true, maxBytes: SCRIPT_LIMIT,
+        cacheControl: PRIVATE, unavailable,
+        fetchWithTimeout: (src, _, ms) => fetchWithTimeout(src, FETCH_OPTIONS, ms)
+      });
+      return relay(req, res);
     } catch (error) { return unavailable(res, error); }
   });
 
