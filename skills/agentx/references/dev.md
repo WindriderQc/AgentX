@@ -66,6 +66,10 @@ Benchmark/Profiler, renders images or holds shared compute goes through the
 heavy-work queue first ([ops](ops.md#heavy-work-queue)). Unit tests, builds and
 source checks stay direct.
 
+For conversational work read [the capability inventory](https://github.com/WindriderQc/AgentX/blob/main/docs/NESTOR_CAPABILITIES.md).
+Bind tools to grants and context. Exercise every new action through its model
+path with local shortcuts disabled, plus an indirect request and a withdrawal.
+
 ## Rules that reviewers check
 
 - **Public repository.** Every commit is published. No secrets, personal

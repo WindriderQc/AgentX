@@ -1,0 +1,109 @@
+'use strict';
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const { harness } = require('./fixtures/persona-journey.cjs');
+const { createSoundLibrary } = require('../sound-library');
+const shortcuts = require('../personal-shortcuts');
+const screen = require('../public/screen-commands');
+const { handleOwnerMcp } = require('../../../src/services/mcpOwnerTools');
+const { handleMcpMessage } = require('../../../src/services/mcpSkillBus');
+const control = require('../../../src/services/presentationControl');
+const pages = require('../../../public/js/screen-pages').createCatalog([
+  { id: 'iss', label: 'Station spatiale', href: '/example/iss', mode: 'frame' },
+  { id: 'math-lab', label: 'Math Lab', href: '/example/math', mode: 'frame' }
+]);
+const inventory = fs.readFileSync(require.resolve('../../../../docs/NESTOR_CAPABILITIES.md'), 'utf8');
+const disabled = Object.fromEntries(Object.keys(shortcuts).map(name => [name, () => null]));
+const base = { packId: 'personal_operator', backend: 'agentx', shortcuts: disabled, screenPages: pages,
+  conversationEnv: { SEARXNG_URL: 'https://search.invalid', PERSONAL_CONVERSATION_WORK_MODE: 'observe' },
+  sounds: createSoundLibrary(), ambient: { weather: async () => null, preparedWeather: async () => null },
+  kitchenTimer: { perform: assert.fail }, validClientTurnId: Boolean };
+const list = { contract: 'agentx.presentation/v1', status: 'external', observation: 'metadata_only',
+  id: 'list', revision: 'A', kind: 'video', titles: ['Premier', 'Autre'] };
+const player = { ...list, titles: undefined, player: 1, hasChoices: true };
+function check(path, names) {
+  const reviewed = inventory.split('\n').filter(line => line.startsWith('| ' + path + ' |'))
+    .flatMap(line => line.split('|')[3].trim().split(/\s+/));
+  assert.ok(reviewed.length);
+  assert.deepEqual([...names].sort(), reviewed.sort(), 'Review the ' + path + ' capability inventory and its model path');
+  assert.equal(new Set(names).size, names.length, path + ' duplicate');
+}
+test('review the composed public, private and restricted repertoires independently', async () => {
+  const rpc = { id: 1, jsonrpc: '2.0', method: 'tools/list' };
+  const general = require('../../graphysx/center').appendTool(
+    require('../../../integrations/runtime-bridges/ecosystem-snapshot-mcp').mergeTools(
+      require('../secretary-mcp').mergeTools(await handleMcpMessage(rpc))));
+  const owner = await handleOwnerMcp(rpc);
+  for (const [path, catalog] of [['General', general], ['Owner', owner]]) {
+    const tools = catalog.result.tools;
+    check(path, tools.map(t => t.name));
+    for (const t of tools) {
+      assert.ok(t.description?.trim() && t.inputSchema?.type === 'object', t.name);
+      if (path === 'Owner') assert.equal(typeof require('../../../src/services/mcpOwnerTools').HANDLERS[t.name], 'function', t.name);
+    }
+  }
+  check('Family', [...require('../family-tools').FAMILY_ELIGIBLE_TOOLS, require('../family-display-tool').NAME, require('../family-screen-read').NAME]);
+  check('Guardian', require('../guardian-read-tools').CATALOGUE.map(t => t.name));
+  check('Consultation', require('../spoken-personal-reads').personalReads({ packId: base.packId, scopeId: 'personal' }).names);
+  check('Shortcut', Object.keys(shortcuts));
+  check('Screen', screen.actions);
+  const actions = new Set(control.definition().inputSchema.properties.action.enum);
+  for (const action of screen.actions) assert.equal(actions.has(action), !['openTab', 'show'].includes(action), action);
+});
+
+async function probe(text, selected, channel = 'voice', overrides = {}) {
+  const h = harness({ ...base, ...overrides });
+  const events = [];
+  const res = { on() {}, removeListener() {}, status() { return this; }, set() { this.headersSent = true; },
+    write(line) { events.push(JSON.parse(line)); }, end() { this.writableEnded = true; } };
+  const body = { text, channel, screen: selected ? [selected] : [], soundPlayback: true, stream: true, turnId: 'synthetic' };
+  await h.handle({ params: { sessionId: h.session.sessionId }, body }, res, 'private');
+  assert.equal(res.failure, undefined);
+  assert.ok(events.some(e => e.type === 'done'));
+  assert.ok(h.sent[0]?.request.includes(text), 'model lost the request: ' + text);
+  return { offered: h.sent[0].tools.map(t => t.function.name).sort(), events, h };
+}
+
+test('direct, indirect, ASR-like and withdrawn requests have the same eligible offer with every personal shortcut disabled', async () => {
+  const cases = ['Montre-moi une vidéo sur les baleines', 'Fais-moi le bruit du loup', 'Mets une minuterie de deux minutes',
+    'Montre-moi la station spatiale', 'Joue la deuxième en plein écran', 'Pause', 'Reviens 30 secondes en arrière',
+    'Me semble que ça serait le fun de voir les baleines de près.', 'Chu curieux, comment y font ça au juste ?',
+    'Ne lance rien, je lis juste la liste.'];
+  const all = new Set();
+  for (const selected of [null, list, player]) {
+    const baseline = (await probe('Bonjour', selected)).offered;
+    assert.equal(baseline.includes('youtube_play'), selected === list);
+    assert.equal(baseline.includes('control_presentation'), selected === player);
+    for (const name of baseline) all.add(name);
+    for (const [i, text] of cases.entries()) {
+      const { offered, events } = await probe(text, selected, i % 2 ? 'text' : 'voice');
+      assert.deepEqual(offered, baseline, text);
+      assert.equal(events.some(e => ['youtube-play', 'presentation-control', 'timer', 'show'].includes(e.type)), false, text);
+    }
+  }
+  check('Personal', [...all]);
+});
+
+test('an optional page hint cannot hide other tools and a real turn can complete without a shortcut', async () => {
+  const text = 'Un tutoriel vidéo pour configurer Home Assistant, ça existe ?';
+  const pageHint = { ...pages, automaticPage: () => ({ page: 'home-assistant-panel', force: false }) };
+  const { offered } = await probe(text, null, 'voice', { screenPages: pageHint, shortcuts });
+  assert.deepEqual(offered, (await probe(text)).offered);
+  for (const [question, selected, name, args, expected] of [
+    ['Joue la deuxième en plein écran', list, 'youtube_play', { number: 2, fullscreen: true }, 'youtube-play'],
+    ['Pause', player, 'control_presentation', { action: 'pause' }, 'presentation-control']
+  ]) {
+    const { events } = await probe(question, selected, 'voice', {
+      response: body => body.messages.at(-1).role === 'tool' ? 'Demandé.' : { message: { tool_calls: [{ function: { name, arguments: args } }] } }
+    });
+    assert.equal(events.filter(e => e.type === expected).length, 1, question);
+  }
+});
+
+test('the model retains navigation when a safety flag excludes other actions', async () => {
+  const { offered } = await probe('Ouvre la station spatiale');
+  assert.deepEqual(offered, ['family_open_view']);
+  const other = await probe('Ouvre la porte du garage');
+  assert.ok(!other.offered.includes('family_kitchen_timer'));
+});
