@@ -20,6 +20,7 @@ function personalMemoryTool(familyRead) {
 const { describeRoutes } = require('./agentConsultationRoutes');
 const TOOLS = [
   ...require('./youtubeTools').definitions,
+  require('./presentationControl').definition(),
   tool('model_status', 'Read the current model configured for the personal Nestor Hermes profile. Ask this tool when the speaker wants to know which model powers that assistant. Resolves local aliases from Core. It cannot identify the provider that served a past turn or a different assistant.', {}),
   tool('pipeline_executors', 'Read the current Pipeline dispatch registry and its configured admission flags. Filter by work profile (code, report or autonomous). An enabled executor with acceptNewWork accepts that profile by configuration. This read does not probe capacity or start work.',
     { profile: { type: 'string', enum: ['code', 'report', 'autonomous'] } }),
@@ -126,6 +127,7 @@ function homeAssistant({ action, device, room, command, brightness }) {
 }
 const HANDLERS = {
   ...require('./youtubeTools').handlers,
+  control_presentation: require('./presentationControl').issue,
   model_status: () => require('./conversations/hermesModelStatus').ownerModelStatus(),
   pipeline_executors: input => require('./pipelineCodingAutonomyService').readExecutorRegistry(input),
   task_route: input => require('./routing/readTaskRoute')(input),

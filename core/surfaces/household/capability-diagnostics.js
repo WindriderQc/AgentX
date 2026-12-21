@@ -28,7 +28,8 @@ const basis = {
 function catalogue() {
   const { mergeTools } = require('./secretary-mcp');
   const core = mergeTools({ result: { tools: require('../../src/services/mcpSkillBus').TOOLS } });
-  return [...core.result.tools, ...require('../../src/services/mcpOwnerTools').TOOLS].map(item => item.name);
+  const publicTools = require('../../integrations/runtime-bridges/ecosystem-snapshot-mcp').mergeTools(core);
+  return [...require('../graphysx/center').appendTool(publicTools).result.tools, ...require('../../src/services/mcpOwnerTools').TOOLS].map(item => item.name);
 }
 
 function eligible(binding, evidence) {

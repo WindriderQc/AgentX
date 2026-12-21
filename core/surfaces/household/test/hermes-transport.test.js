@@ -821,3 +821,21 @@ test('a stream without a text consumer has no forwarded first delta', async () =
   delete f.request.onDelta;
   assert.equal((await f.run(f.request)).metadata.phases.firstDelta, undefined);
 });
+
+test('a presentation control requires the current owner action and its own transient receipt', async () => {
+  const answer = { contract: 'agentx.presentation-control/v1', status: 'prepared', controlTicket: videoGrant.youtubeTicket };
+  for (const [name, enabled, expected] of [
+    ['mcp__agentx_owner__control_presentation', true, true],
+    ['mcp_agentx_owner_control_presentation', true, true],
+    ['mcp__agentx_owner__control_presentation', false, false],
+    ['mcp__agentx_core__control_presentation', true, false],
+    [videoSearch, true, false]
+  ]) {
+    const f = videoTurn({ name, answer, explicit: true });
+    f.request.youtubeEnabled = enabled;
+    const result = await f.run(f.request);
+    assert.equal(result.controlTicket, expected ? answer.controlTicket : undefined);
+    assert.equal(result.youtubeTicket, undefined);
+    assert.doesNotMatch(JSON.stringify([result, f.activity, f.deltas, f.writes]), /controlTicket|1234aaaa/);
+  }
+});

@@ -8,6 +8,7 @@ const { readVerifiedTurn } = require('./hermesVoiceDelivery');
 function mediaKey(name) {
   if (typeof name !== 'string') return null;
   if (/^(?:mcp__agentx_owner__|mcp_agentx_owner_)youtube_(?:search|play)$/.test(name)) return 'youtubeTicket';
+  if (/^(?:mcp__agentx_owner__|mcp_agentx_owner_)control_presentation$/.test(name)) return 'controlTicket';
   if (/^(?:mcp__agentx_core__|mcp_agentx_core_)get_sound$/.test(name)) return 'soundId';
   return null;
 }
@@ -22,6 +23,8 @@ function validatedValue(key, data) {
     return !failed(data) && data?.status === 'available' && data.playback === 'client_required'
       && data.playbackRequested === true && typeof id === 'string' && /^[a-z0-9_-]{1,80}$/.test(id) ? id : null;
   }
+  if (key === 'controlTicket') return data?.contract === 'agentx.presentation-control/v1' && !failed(data)
+    && data.status === 'prepared' && typeof data.controlTicket === 'string' && uuid.test(data.controlTicket) ? data.controlTicket : null;
   return data?.contract === 'agentx.youtube/v1' && !failed(data) && (!data.status || data.status === 'prepared')
     && typeof data.youtubeTicket === 'string' && uuid.test(data.youtubeTicket) ? data.youtubeTicket : null;
 }

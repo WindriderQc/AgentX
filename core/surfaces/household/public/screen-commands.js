@@ -228,7 +228,28 @@
     };
   }
 
-  const api = Object.freeze({ parse, validate, handler, normalize, ACTIONS, actions: Object.freeze(Object.keys(COMMANDS)), MAX_CUSTOM });
+  // Never execute text returned by the model. Revalidate the live selection,
+  // including a new video loaded in the same card while inference was running.
+  function applyEvent(board, event) {
+    if (event.type === 'youtube-play') return root.NestorYoutubePlayer?.playChoice(board, event);
+    if (event.type !== 'presentation-control') return;
+    const row = board.context()[0];
+    if (!row?.id || row.id !== event.id || !row.revision || row.revision !== event.revision
+      || row.partial || row.historical || row.kind === 'secret') return;
+    const { action, seconds } = event;
+    if (row.kind === 'video') {
+      if (!row.player || row.player !== event.player || row.titles) return;
+      if (action === 'videoList' && row.hasChoices) return board.command('videoList');
+      if (action === 'seek' && Number.isSafeInteger(seconds) && seconds && Math.abs(seconds) <= 3600)
+        return board.command('videoControl', { control: 'seek', seconds });
+      if (['pause', 'resume', 'mute', 'unmute', 'volumeUp', 'volumeDown'].includes(action))
+        return board.command('videoControl', { control: action });
+      if (!['expand', 'shrink', 'close'].includes(action)) return;
+    } else if (row.status !== 'visible' || event.player !== undefined) return;
+    if (Object.hasOwn(ACTIONS, action) && !['show', 'openTab'].includes(action)) return board.command(action);
+  }
+
+  const api = Object.freeze({ applyEvent, parse, validate, handler, normalize, ACTIONS, actions: Object.freeze(Object.keys(COMMANDS)), MAX_CUSTOM });
   root.NestorScreenCommands = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
 }(typeof window !== 'undefined' ? window : globalThis));

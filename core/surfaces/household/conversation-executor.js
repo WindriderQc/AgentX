@@ -70,7 +70,7 @@ function inputCapabilities(env = process.env) {
 // These are transports, not two agent loops. OpenClaw runs its native agent;
 // AgentX runs the existing routed inference contract. A started turn is never
 // replayed through the other transport, including after an ambiguous failure.
-function createConversationExecutor({ agentClient, inference, routing, consumerContract, env = process.env, personalRecaps = null, conversations, hermesClient, opencodeClient, recordRuntimeUsage, screenPages }) {
+function createConversationExecutor({ agentClient, inference, routing, consumerContract, env = process.env, personalRecaps = null, conversations, hermesClient, opencodeClient, recordRuntimeUsage, screenPages, shortcuts = require('./personal-shortcuts') }) {
   const persist = conversations ? async (sessionId, state, expected) => {
     const basis = Object.fromEntries(Object.entries(expected || {}).map(([key, value]) => ['hermesRuntime.' + key, value === undefined ? { $exists: false } : value]));
     const updated = await conversations.updateSession({ sessionId, status: 'active', ...basis }, { $set: { hermesRuntime: state } });
@@ -164,8 +164,8 @@ function createConversationExecutor({ agentClient, inference, routing, consumerC
         // Core can answer this bounded read in the owner transcript before native submission.
         if (backend === 'hermes' && session.scopeId === 'personal' && session.packId === 'personal_operator'
             && !pack?.childSafe) {
-          const reply = await require('./pipeline-turn-facts').statusReply(text, request.speechLanguage, signal)
-            || (!session.llmx && await require('./model-turn-facts').modelReply(
+          const reply = await shortcuts.pipeline(text, request.speechLanguage, signal)
+            || (!session.llmx && await shortcuts.model(
               text, request.speechLanguage, signal, hermes, routing, env.HOUSEHOLD_HERMES_ASSISTANT_NAME));
           if (reply) return reply;
         }
