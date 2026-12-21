@@ -565,6 +565,13 @@ New workloads and other maintenance leases still wait for it. Release it with
 the usual `DELETE …/maintenance-leases/:leaseId`; the pin reconciler then warms
 the host's pins back.
 
+`POST /api/models/ollama/stop` takes this same host lease for the validated
+target through Ollama's terminal unload receipt. Existing workloads on
+independent resources can continue. Start, pull and delete still take global
+maintenance. Only a 409 with `code: RUNTIME_MUTATION_LEASE_DENIED` proves
+that Core refused the unload before dispatch. If a response is lost or the
+terminal receipt is invalid, reconcile the original operation before retrying.
+
 A refusal stops with exit code 4 without touching a container and names each
 blocker (kind, id, hosts, owner, start, reason) with its clean cancel route:
 the Profiler panel or `POST /api/profiler/pipeline/profile/:profileId/cancel`,

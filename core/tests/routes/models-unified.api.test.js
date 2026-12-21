@@ -44,7 +44,30 @@ describe('Unified models routes', () => {
     });
 
     app = express();
+    app.use(express.json());
     app.use('/api/models', require('../../routes/models-unified'));
+  });
+
+  it.each([
+    ['RUNTIME_MUTATION_LEASE_DENIED', true],
+    ['OLLAMA_MUTATION_TERMINAL_UNVERIFIED', false],
+    ['RUNTIME_MUTATION_RELEASE_UNVERIFIED', false]
+  ])('identifies only pre-dispatch unload refusals on HTTP 409 (%s)', async (code, retryable) => {
+    const priorHost = process.env.OLLAMA_HOST;
+    process.env.OLLAMA_HOST = 'http://target.test:11434';
+    const operations = require('../../src/services/ollamaModelOperations');
+    const message = 'busy';
+    const stop = jest.spyOn(operations, 'stopModel')
+      .mockRejectedValueOnce(Object.assign(new Error(message), { statusCode: 409, code }));
+    try {
+      const response = await request(app).post('/api/models/ollama/stop')
+        .send({ name: 'temporary', host: process.env.OLLAMA_HOST }).expect(409);
+      expect(response.body).toEqual({ status: 'error', message, ...(retryable ? { code } : {}) });
+    } finally {
+      stop.mockRestore();
+      if (priorHost === undefined) delete process.env.OLLAMA_HOST;
+      else process.env.OLLAMA_HOST = priorHost;
+    }
   });
 
   it('publishes both execution sources independently of Ollama inventory', async () => {

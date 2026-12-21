@@ -68,7 +68,38 @@ def conflicts(line, jobs, at, minutes):
     return None
 
 
-def snapshot(config, get, hosts):
+def host_job_busy(runtime, active, hosts, job):
+    """Advisory only. Core fences aliases again at admission, unload and operator finish."""
+    require(hosts and job['hosts'] == hosts and isinstance(job.get('resourceIds'), list)
+            and job.get('topologyHash'), 'missing host job topology')
+    names = {urlsplit(host).hostname for host in hosts}
+    resources = set(job['resourceIds'])
+
+    def overlaps(item, endpoints):
+        # Unidentified work cannot establish that the target is free.
+        return (not endpoints or not isinstance(item.get('resourceIds'), list)
+                or bool(resources.intersection(item['resourceIds']))
+                or any(not endpoint or not urlsplit(endpoint).hostname
+                       or urlsplit(endpoint).hostname in names for endpoint in endpoints))
+
+    for control in runtime['hostControls']:
+        if control.get('active') is False:
+            continue
+        if (control.get('active') is not True or not control.get('hostnames')
+                or names.intersection(control['hostnames']) or overlaps(control, control.get('hosts'))):
+            return True
+    if any(overlaps(i, [i.get('host')]) for i in runtime['inferences']):
+        return True
+    remote_batches = set()
+    for workload in runtime['workloads']:
+        if overlaps(workload, workload.get('hosts')):
+            return True
+        if workload.get('batchId'):
+            remote_batches.add(workload['batchId'])
+    return any(batch.get('_id') not in remote_batches for batch in active)
+
+
+def snapshot(config, get, hosts, *, host_job=None):
     preferences = {h['hostUrl']: h for h in get(PINS)}
     runtime = get('/api/nerve-center/runtime-coordination/active')
     active = get(API + 'batches/active')
@@ -83,11 +114,14 @@ def snapshot(config, get, hosts):
         observations[host] = dict(pins=pins, loaded=bool(loaded),
                                   claim=(entry.get('benchmarkClaim') or {}).get('batchId'))
     topology = runtime['physicalResources']
-    # Native admission (and operator finish) still checks all device aliases.
-    busy = (active or runtime['maintenance'] or runtime['drain'] or runtime['coreWriters']
-            or runtime['hostControls'] or not topology['configurationValid'] or topology['mappingChangeBlocked']
-            or any(set(hosts).intersection(w['hosts']) for w in runtime['workloads'])
-            or any(i.get('host') in hosts for i in runtime['inferences'])
+    if host_job is None:
+        occupied = (active or runtime['hostControls']
+                    or any(set(hosts).intersection(w['hosts']) for w in runtime['workloads'])
+                    or any(i.get('host') in hosts for i in runtime['inferences']))
+    else:
+        occupied = host_job_busy(runtime, active, hosts, host_job)
+    busy = (occupied or runtime['maintenance'] or runtime['drain'] or runtime['coreWriters']
+            or not topology['configurationValid'] or topology['mappingChangeBlocked']
             or any(not e['loaded'] or e['claim'] for e in observations.values()))
     return dict(at=iso(), hosts=observations, clear=not busy,
                 workloads=[w['batchId'] for w in runtime['workloads'] if w.get('batchId')])
