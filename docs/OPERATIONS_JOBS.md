@@ -1,21 +1,35 @@
 # Native operational jobs
 
 `/automations` is Core's shared operations hub. Its catalogue and calendar combine
-server-owned host jobs, Core backups and the official OpenClaw cron inventory.
-Native OpenClaw core functions remain distinct from agent turns and commands.
+the Operations supervisor and the Core backup scheduler. The catalogue also
+shows external schedules declared to Operations. Their native clocks stay on
+the originating machines.
 The shared System navigation has one entry. `/operations-jobs` redirects here.
 `/cluster-schedule` redirects to `/automations?view=calendar` for placement,
 measured usage and the heavy-work queue. The explicit `?view=screen` form
 renders the embedded schedule. Agent Ops retains agent dossiers,
 responsibilities, attention and documented obligations.
 
-`GET /api/automations` reads each owner independently. Job identity is the owner
-plus its native ID, never its name. Native jobs appear once; obsolete OpenClaw
-mirrors are disabled archive references. Cached evidence is labelled per source
-and unavailable owners have no active controls. The catalogue does not install,
-run, delete or reschedule OpenClaw jobs. Their existing Control UI owns these
-changes; Core's Backup screen owns its policy. Host-job actions retain the bounded
-`/api/operations/jobs` entrance and native revision/request fences.
+`GET /api/automations` returns the `agentx.automations/v1` catalogue in
+`data`. Only native Operations definitions, its external declarations and the
+Core backup appear in `jobs`. This includes paused definitions. A host inventory
+row, an agent heartbeat or a calendar mirror cannot add a job. OpenClaw mirrors
+appear only in `archives` as disabled references. Core never polls the retired
+runtime here. A runtime with no scheduled jobs has no catalogue source.
+
+| Job fields | Meaning |
+| --- | --- |
+| `owner`, `id`, `nativeId` | Supervisor IDs remain usable by existing controls. An external declaration uses a stable opaque ID derived from its host label and native ID. Its original identity is available on the owner page only. |
+| `scope`, `hostId` | Fleet jobs have a null host. A unique machine label identifies a host, VM or edge node in the ecosystem composition. Core backup follows the Core service placement. An explicit host scope without a match keeps a null ID. The default without either is fleet. |
+| `cadenceSeconds`, `nextRunAt` | Nominal frequency and the scheduler's upcoming UTC occurrence. Missing values are null. Weekday jobs have a nominal daily cadence. |
+| `lastRun.startedAt`, `lastRun.result` | Confirmed UTC start and `success`, `failure`, `missed` or `unknown`. A missed slot has no start. A dedicated scheduled receipt takes precedence. `lastNativeRun` preserves the original supervisor receipt for troubleshooting and reconciliation. |
+| `observed`, `observedAt`, `stale` | A fresh source confirms an execution. Source time and run time are distinct. Unconfirmed starts, simulations and manual previews cannot confirm a scheduled run. An unavailable, undated, future or two-minute-old source cannot certify a run or next occurrence. |
+
+Only enabled jobs feed the [orbit view](ECOSYSTEM_LIVE.md#automation-orbits).
+Both reads leave calendar synchronization to the existing observer. Neither
+read starts work or changes a schedule. Core's Backup screen owns its policy.
+Existing host-job actions use `/api/operations/jobs` with native revision and
+request fences. Declarations and archives have no execution controls.
 
 The Calendar view reuses the existing Cluster Schedule page and its
 `/api/cluster/schedule` timeline, host, queue, placement and utilization APIs.
@@ -24,8 +38,8 @@ search and owner filters share that view. Measured utilization is an expandable
 section of the same page. The former Resources URL redirects here; there is no
 parallel agenda or second calendar API. Core backup recurrence is a read-only
 virtual entry from its native scheduler, without another persisted schedule.
-The History tab contains complete supervisor receipts; Core and OpenClaw history
-stay in their owning screens. Windows inventory and local execution retain
+The History tab contains supervisor receipts. The Backup screen retains
+Core backup history. Windows inventory and local execution retain
 their source boundaries. This full-profile capability adds no Nestor or family
 grants.
 
@@ -82,6 +96,24 @@ through Core are refused.
 Use a top-level `declarations` list for schedules still owned by other hosts.
 Operations exposes only `hostLabel`, `nativeId` and `cadence` for each entry.
 Declarations have no worker, recurrence in the supervisor or launch controls.
+
+An optional private `AGENTX_INSTANCE_ROOT/config/automation-scopes.json`
+annotates existing rows. Use `fleetOperations` for work that covers several
+machines even when its executor is local. Match declarations by exact host
+label and native ID. A changed cadence string invalidates the annotated
+seconds until reviewed. Declarations have no observed run or next occurrence.
+The file cannot install a schedule, create a row or supply a receipt.
+
+```json
+{
+  "version": 1,
+  "fleetOperations": ["replicate"],
+  "declarations": [{
+    "hostLabel": "Lab", "nativeId": "audit.timer", "cadence": "daily",
+    "scope": "host", "cadenceSeconds": 86400, "name": "Audit"
+  }]
+}
+```
 
 To transfer the Finance inbox clock, set `FINANCE_INBOX_SCHEDULE_ENABLED=false`
 while keeping the existing paths. Verify that Core reports an enabled inbox

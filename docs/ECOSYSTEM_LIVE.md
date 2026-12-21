@@ -64,15 +64,18 @@ It accepts no parameters. The success envelope's `data` contains
 `contract: "agentx.orbit-live/v1"`, UTC `generatedAt` and `expiresAt`, and
 up to 64 unique, enabled, non-archived `satellites` in catalogue order.
 The [automation catalogue](OPERATIONS_JOBS.md) uses the existing supervisor
-observation, native cron inventory and Core scheduler state for this read.
+observation, its external declarations and Core backup state for this read.
+The route projects the same placement, cadence and results as the catalogue.
+Paused jobs and OpenClaw archives have no satellites. External declarations
+are unobserved until the supervisor can provide execution evidence.
 It never dispatches work or synchronizes calendar mirrors through this route.
 
 Each satellite has these fields.
 
 | Fields | Meaning |
 | --- | --- |
-| `id`, `name` | Owner-qualified job identity and display label. Address-shaped cron keys use opaque references. Unsafe labels fall back to the identity. |
-| `scope`, `hostId` | A declared scope takes precedence. A unique supervisor host label in the ecosystem composition selects a host orbit. Without a declared scope or mapped host, placement defaults to `fleet`. Host IDs omit `eco-node:` and are null for fleet or unmapped jobs. |
+| `id`, `name` | Owner-qualified job identity and display label. External declarations use opaque references. Unsafe labels fall back to the identity. |
+| `scope`, `hostId` | A declared scope takes precedence. A unique supervisor host label in the ecosystem composition selects a host, VM or edge orbit. Without a declared scope or mapped host, placement defaults to `fleet`. Host IDs omit `eco-node:` and are null for fleet or unmapped jobs. |
 | `cadenceSeconds`, `nextRunAt` | Nominal interval and next dated occurrence from the scheduler. Unknown values are null. Weekday schedules use their usual one-day gap. |
 | `observed`, `lastRunAt`, `lastResult` | A dated execution yields its start and `success`, `failure` or `unknown`. A reported `missed` occurrence has no execution. An attempt, preview, simulation or unconfirmed dispatch stays unobserved. A dedicated scheduled receipt takes precedence over a manual run. |
 

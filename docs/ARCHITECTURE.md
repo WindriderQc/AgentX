@@ -46,8 +46,9 @@ coverage and explicit continuation independently of producer update schedules.
 
 Native operational jobs use one server supervisor for recurrence and effect
 receipts. Core provides bounded status and controls through its existing SSH
-bridge. The Automations catalogue reads each native scheduler directly; its Calendar
-view reuses Cluster Schedule and the existing resource projections.
+bridge. The Automations catalogue combines supervisor observations and declarations
+with the Core backup schedule. The orbit view projects enabled jobs from this
+catalogue. The Calendar view reuses Cluster Schedule and its resource projections.
 Calendar recurrence is a read-only projection of its native owner. Local collectors and
 verified off-host transfers execute beside their data. A lost launch/result
 retains its identity and blocks replacement. See [operational jobs](OPERATIONS_JOBS.md).

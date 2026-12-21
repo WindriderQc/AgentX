@@ -7,7 +7,7 @@ const { operationsSshCommand } = require('../../integrations/runtime-bridges/hos
 const execFileAsync = promisify(execFile);
 const JOB_ID = /^[a-z][a-z0-9-]{0,63}$/;
 const REQUEST_ID = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
-const RUN_STATES = new Set(['accepted', 'running', 'completed', 'failed', 'cancelled', 'unknown', 'waiting-host']);
+const RUN_STATES = new Set(['accepted', 'running', 'completed', 'failed', 'cancelled', 'unknown', 'waiting-host', 'missed']);
 const METRICS = ['files', 'bytes', 'unchanged', 'sourceFiles', 'accepted', 'sessions', 'filesScanned', 'verified', 'noModelCall',
   'simulationOnly', 'pendingPackages', 'selectedPackages', 'excludedPackages', 'indexesFresh', 'withinWindow'];
 
@@ -182,7 +182,7 @@ function createOperationsService(options = {}) {
       if (!cached || Date.now() - cacheAt >= 180_000) return {available: false};
       return cached;
     },
-    async status({offset = 0, refresh = false} = {}) {
+    async status({offset = 0, refresh = false, readOnly = false} = {}) {
       if (!target) return {available: false, code: 'NOT_CONFIGURED', jobs: [], history: [], historyTotal: 0, inventory: {rows: []}};
       if (!Number.isSafeInteger(offset) || offset < 0 || offset > 100000) throw new OperationsError('INVALID_OFFSET', 'Invalid history page.', 400);
       if (!offset && !refresh && cached && Date.now() - cacheAt < 4000) return cached;
@@ -193,7 +193,9 @@ function createOperationsService(options = {}) {
         if (read === generation) invalidate();
         throw error;
       }
-      try { await mirror(snapshot); } catch { snapshot.timelineProjectionUnavailable = true; }
+      if (!readOnly) {
+        try { await mirror(snapshot); } catch { snapshot.timelineProjectionUnavailable = true; }
+      }
       if (read === generation) { cached = snapshot; cacheAt = Date.now(); }
       return snapshot;
     },
