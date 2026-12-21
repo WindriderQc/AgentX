@@ -2202,8 +2202,10 @@ comparison of solo, independent, Council and note-board strategies.
 `--dry-run` verifies the references without model calls or database writes.
 The [collaboration protocol](../benchmark/docs/collaboration.md) describes
 the suites, isolated verifier, interpretation, queue dispatch and recovery
-under the original request ID. Only a separately approved live run writes to
-the experiment journal. Read it from **Measure collaboration** in Benchmark.
+under the original request ID. The owner can [stop a collaboration run](../benchmark/docs/collaboration.md#owner-stop-and-resume)
+from the Benchmark shell with `node scripts/collaboration-evaluation.js --stop --request-id "$QUEUE_REQUEST_ID"`.
+Check `--status` for confirmed release. Resuming complete paired trials requires
+a new approved dispatch. Read the journal summary from **Measure collaboration** in Benchmark.
 
 ### Paired artifact comparison
 

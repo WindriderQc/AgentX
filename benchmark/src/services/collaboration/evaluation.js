@@ -53,7 +53,7 @@ function answerGrade(task, reply) {
   return task.grade(reply.answer, reply.patch);
 }
 
-async function runArm({ plan, task, pair, strategy, shared, callModel, dryRun, onDispatch, now }) {
+async function runArm({ plan, task, pair, strategy, shared, callModel, dryRun, now, checkActive }) {
   const start = now();
   const calls = [];
   const drafts = [];
@@ -64,10 +64,9 @@ async function runArm({ plan, task, pair, strategy, shared, callModel, dryRun, o
     const cap = plan.caps[phase];
     const seed = pair.seed + calls.length;
     const call = { ...key, phase, seat, cap, seed, promptHash: fingerprint(messages) };
-    await onDispatch(call, [...calls]);
     const reply = dryRun
       ? { content: (phase === 'draft' ? 'CHECK: Verify the supplied reference.\n' : '') + task.reference }
-      : await callModel({ messages, seed, cap });
+      : await callModel({ messages, seed, cap }, call, [...calls]);
     // The admitted adapter owns exact terminal proof. No thinking, prompts,
     // raw answers, test output or judge feedback enter the receipt.
     // Preserve significant whitespace on replacement lines.
@@ -119,8 +118,10 @@ async function runArm({ plan, task, pair, strategy, shared, callModel, dryRun, o
   const members = [];
   for (const [i, draft] of drafts.entries()) {
     await yieldToHeartbeat();
+    await checkActive();
     shared.grades[i] ??= answerGrade(task, draft);
     const initial = { ...shared.grades[i] };
+    await checkActive();
     const revised = answerGrade(task, revisions[i]);
     const peers = drafts.filter(peer => peer !== draft && (strategy === 'board'
       ? peer.note : strategy === 'council' && peer.response.trim()));
@@ -131,6 +132,7 @@ async function runArm({ plan, task, pair, strategy, shared, callModel, dryRun, o
       matchedPeer: Boolean(revisions[i].answer.trim()) && peers.some(peer => peer.answer === revisions[i].answer)
     });
   }
+  await checkActive();
   const original = answerGrade(task, final);
   const seat = selectRevision(plan, calls, members, original);
   const verdict = seat === null ? original : { ...members[seat - 1].revised };
@@ -142,23 +144,25 @@ async function runArm({ plan, task, pair, strategy, shared, callModel, dryRun, o
     verificationMs: Math.round(now() - end) };
 }
 
-async function runEvaluation({ plan, tasks, callModel, dryRun = false, onDispatch = async () => {},
-  onArm = async () => {}, now = () => performance.now() }) {
+async function runEvaluation({ plan, tasks, callModel, dryRun = false, initialRows = [],
+  onArm = async () => {}, checkActive = async () => {}, now = () => performance.now() }) {
   if (!dryRun && typeof callModel !== 'function') throw new Error('An admitted model is required');
-  const rows = [];
-  for (const pair of matrix(plan)) {
+  const rows = [...initialRows];
+  const start = rows.length / plan.strategies.length;
+  if (!Number.isInteger(start)) throw new Error('Cannot resume a partial trial');
+  for (const pair of matrix(plan).slice(start)) {
     const task = tasks.find(t => t.id === pair.taskId);
     if (!task || task.fingerprint !== plan.tasks.find(t => t.id === pair.taskId).fingerprint) {
       throw new Error('Collaboration fixture changed');
     }
     const shared = {};
     for (const strategy of pair.order) {
-      const row = await runArm({ plan, task, pair, strategy, shared, callModel, dryRun, onDispatch, now });
+      const row = await runArm({ plan, task, pair, strategy, shared, callModel, dryRun, now, checkActive });
       if (dryRun && (!row.verdict.pass || row.members.some(m => !m.initial.pass || !m.revised.pass)
           || row.calls.some(c => c.patch && c.patch !== 'applies'))) {
         throw new Error(`Reference failed in ${strategy} for ${task.id}`);
       }
-      await onArm(row);
+      await onArm(row, rows.length + 1 === plan.tasks.length * plan.repeats * plan.strategies.length);
       rows.push(row);
     }
   }

@@ -42,7 +42,7 @@ router.get('/collaboration', async (_req, res) => {
 router.get('/collaboration/:id', async (req, res) => {
   try {
     const run = await Run.findById(req.params.id)
-      .select('_id model status createdAt completedAt callsStarted plan contract report').lean();
+      .select('_id model status createdAt completedAt callsStarted controlVersion stopRequestedAt resumeFrom carriedCalls plan contract report').lean();
     if (!run) return res.status(404).json({ status: 'error', error: 'Unknown collaboration run' });
     if (run.status !== 'completed') delete run.report;
     res.json({ status: 'success', data: run });

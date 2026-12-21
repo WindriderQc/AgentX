@@ -130,6 +130,32 @@ function validateArm(plan, row, pair) {
   else if (row.fallback !== undefined) throw new Error('Unexpected revision fallback');
 }
 
+function validateTrial(plan, rows, pair) {
+  const group = {};
+  for (const strategy of STRATEGIES) {
+    const matches = rows.filter(row => row.strategy === strategy && row.taskId === pair.taskId && row.repeat === pair.repeat);
+    if (matches.length !== 1) throw new Error('Expected one result per task, repetition and strategy');
+    validateArm(plan, matches[0], pair);
+    group[strategy] = matches[0];
+  }
+  for (const [index, draft] of group.independent.calls.slice(0, plan.seats).entries()) {
+    if (!draft.promptHash || [group.council, group.board].some(arm => arm.calls[index].promptHash !== draft.promptHash)) {
+      throw new Error('Draft prompts differ between matched arms');
+    }
+    if (plan.sharedDrafts) {
+      for (const arm of [group.council, group.board]) {
+        const original = group.independent;
+        if (!draft.answerHash || !isDeepStrictEqual({ ...draft, reused: false }, { ...arm.calls[index], reused: false })
+          || !isDeepStrictEqual(original.members[index].initial, arm.members[index].initial)
+          || original.members[index].posted !== arm.members[index].posted || original.draftMs !== arm.draftMs) {
+          throw new Error('Shared draft receipts differ between matched arms');
+        }
+      }
+    }
+  }
+  return group;
+}
+
 function summarize(plan, rows, dryRun) {
   const v5 = plan.protocol === PROTOCOL;
   const structuredDrafts = v5 || plan.protocol === V4;
@@ -143,31 +169,7 @@ function summarize(plan, rows, dryRun) {
     throw new Error('Unknown collaboration protocol');
   }
   const pairs = matrix(plan);
-  const groups = pairs.map(pair => {
-    const group = {};
-    for (const strategy of STRATEGIES) {
-      const matches = rows.filter(row => row.strategy === strategy && row.taskId === pair.taskId && row.repeat === pair.repeat);
-      if (matches.length !== 1) throw new Error('Expected one result per task, repetition and strategy');
-      validateArm(plan, matches[0], pair);
-      group[strategy] = matches[0];
-    }
-    for (const [index, draft] of group.independent.calls.slice(0, plan.seats).entries()) {
-      if (!draft.promptHash || [group.council, group.board].some(arm => arm.calls[index].promptHash !== draft.promptHash)) {
-        throw new Error('Draft prompts differ between matched arms');
-      }
-      if (plan.sharedDrafts) {
-        for (const arm of [group.council, group.board]) {
-          const original = group.independent;
-          if (!draft.answerHash || !isDeepStrictEqual({ ...draft, reused: false }, { ...arm.calls[index], reused: false })
-            || !isDeepStrictEqual(original.members[index].initial, arm.members[index].initial)
-            || original.members[index].posted !== arm.members[index].posted || original.draftMs !== arm.draftMs) {
-            throw new Error('Shared draft receipts differ between matched arms');
-          }
-        }
-      }
-    }
-    return group;
-  });
+  const groups = pairs.map(pair => validateTrial(plan, rows, pair));
   if (!groups.length || rows.length !== groups.length * STRATEGIES.length) throw new Error('Unexpected collaboration rows');
   const strategies = Object.fromEntries(STRATEGIES.map(strategy => [strategy, armSummary(plan, groups.map(g => g[strategy]))]));
   return {
@@ -196,4 +198,4 @@ function summarize(plan, rows, dryRun) {
   };
 }
 
-module.exports = { summarize };
+module.exports = { summarize, validateTrial };

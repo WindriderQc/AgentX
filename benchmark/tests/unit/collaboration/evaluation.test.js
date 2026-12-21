@@ -7,6 +7,21 @@ const { parse, main } = require('../../../scripts/collaboration-evaluation');
 
 const tasks = ['remainder-of-a-large-power'];
 const small = { suite: 'math', tasks, tokens: 256 };
+test('owner commands take exactly one request ID, resume stays in the admitted live path', () => {
+  for (const mode of ['stop', 'status']) {
+    const args = ['--' + mode, '--request-id', 'trial-0001'];
+    expect(parse(args)).toEqual({ mode, input: { requestId: 'trial-0001' } });
+    expect(() => parse(['--' + mode])).toThrow();
+    expect(() => parse([...args, '--live'])).toThrow();
+    expect(() => parse([...args, '--model', 'other'])).toThrow();
+  }
+  expect(() => parse(['--dry-run', '--resume-from', 'trial-0001'])).toThrow();
+  expect(parse(['--live', '--resume-from', 'trial-0001', '--request-id', 'trial-0002',
+    '--model', 'fixture', '--host', 'http://host.test', '--core', 'http://core.test'])).toMatchObject({
+    mode: 'live', input: { resumeFrom: 'trial-0001', requestId: 'trial-0002' }
+  });
+});
+
 const reply = (content, metrics = {}) => ({
   content, thinking: 'hidden reasoning', doneReason: 'stop', metrics: { evalCount: 20, promptEvalCount: 40, ...metrics }
 });

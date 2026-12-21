@@ -102,11 +102,27 @@ function renderReport(run) {
     const status = field('status');
     if (run.status !== 'completed' || report?.kind !== 'measured' || report.planFingerprint !== plan.fingerprint) {
         const advice = run.status === 'reconcile' ? ' Reconcile the original request before scheduling another run.' : '';
-        status.textContent = `${run.status} · ${run.callsStarted} of ${plan.calls} calls started. No complete comparison.${advice}`;
+        const carried = run.carriedCalls || 0;
+        const progress = `${run.callsStarted} of ${plan.calls - carried} new calls started`;
+        status.textContent = `${run.status} · ${progress}. No complete comparison.${advice}`;
+        const owner = field('report');
+        if (run.controlVersion === 1 && ['running', 'preparing'].includes(run.status)) {
+            owner.append(node('p', 'Owner shell in Benchmark · stop after the current inference and discard the unfinished trial.'),
+                node('code', `node scripts/collaboration-evaluation.js --stop --request-id ${run._id}`));
+        } else if (run.status === 'stopping') {
+            owner.append(node('p', 'Stop requested. Wait for terminal inference and both native releases before restarting Core.'));
+        } else if (run.status === 'stopped') {
+            const callsPerTrial = plan.calls / (plan.tasks.length * plan.repeats);
+            owner.append(node('p', 'Native releases confirmed. Check the checkpoint in the owner shell.'),
+                node('code', `node scripts/collaboration-evaluation.js --status --request-id ${run._id}`),
+                node('p', `Resume the original plan under a new approved queue ID with --resume-from ${run._id}. An unfinished trial replays all ${callsPerTrial} calls.`));
+        }
         return;
     }
     status.textContent = `${suites[plan.suite]} · ${trials(plan)} · ${plan.seats} members · ${number(plan.armBudget)} output tokens per strategy and task · first seed ${plan.seed}`;
     const target = field('report');
+    if (run.resumeFrom) target.append(node('p',
+        `Resumed from ${run.resumeFrom} · ${run.carriedCalls} prior calls retained · ${run.callsStarted} new calls. Discarded trials are excluded.`));
     const entries = Object.entries(report.strategies);
     const contrasts = report.comparisons;
     target.append(node('p', phaseBudget(plan)));

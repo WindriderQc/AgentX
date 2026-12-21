@@ -21,6 +21,9 @@ async function exercise() {
     const run = { _id: 'example-complete', status: 'completed', plan: prepared.plan, report,
         contract: { digest: 'a'.repeat(64), context: 8192 }, model: '<b>example</b>' };
     const pending = { ...run, _id: 'example-pending', status: 'reconcile', callsStarted: 3 };
+    const active = { ...pending, _id: 'example-running', status: 'running', controlVersion: 1 };
+    const draining = { ...active, _id: 'example-stopping', status: 'stopping' };
+    const stopped = { ...active, _id: 'example-stopped', status: 'stopped' };
     const repo = prepareEvaluation({ suite: 'repo', tasks: ['sum-sign'], repeats: 2 });
     // One applicable revision per team. Keep this journey independent of
     // the host sandbox while exercising the actual compiler and selection.
@@ -56,7 +59,7 @@ async function exercise() {
         </body></html>`));
     app.use(api, (req, _res, next) => { calls.push(req.method); next(); });
     app.get(api, (_req, res) => history ? res.json({ data: history }) : res.sendStatus(503));
-    for (const record of [run, pending, repairs, legacy]) {
+    for (const record of [run, pending, repairs, legacy, active, draining, stopped]) {
         app.get(api + '/' + record._id, (_req, res) => res.json({ data: record }));
     }
     app.use('/benchmark/api/benchmark', require('../../routes/benchmark/collaboration'));
@@ -94,7 +97,7 @@ async function exercise() {
             await page.getByText(/--repeats 1 --seed 77/).waitFor();
             await page.locator('select[name="repeats"]').selectOption('5');
             await page.getByText(/Starting seeds 77, 1077, 2077, 3077, 4077/).waitFor();
-            history = [run, pending, repairs, legacy];
+            history = [run, pending, repairs, legacy, active, draining, stopped];
             await page.locator('#collab-refresh').click();
             await page.getByText('Final answers and cost').waitFor();
             await page.getByText(/72 actual calls · 24 draft calls saved/).waitFor();
@@ -140,6 +143,14 @@ async function exercise() {
             await page.locator('#collab-runs').selectOption(pending._id);
             await page.getByText(/Reconcile the original request/).waitFor();
             assert.equal(await page.locator('#collab-report table').count(), 0);
+            await page.locator('#collab-runs').selectOption(active._id);
+            await page.getByText(/--stop --request-id example-running/).waitFor();
+            await page.locator('#collab-runs').selectOption(draining._id);
+            await page.getByText(/Wait for terminal inference/).waitFor();
+            await page.locator('#collab-runs').selectOption(stopped._id);
+            await page.getByText(/--resume-from example-stopped/).waitFor();
+            assert.equal(await page.locator('#collab-report table').count(), 0);
+            assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
             history = null;
             await page.locator('#collab-refresh').click();
             await page.getByText(/Could not read the comparison/).waitFor();
