@@ -5,6 +5,8 @@ jest.mock('../../../src/clients/coreHeavyQueue', () => ({ getHeavyWork: jest.fn(
 const { getHeavyWork } = require('../../../src/clients/coreHeavyQueue');
 const { validateRequest, verifyDispatch, intentHash, seriesPattern } =
     require('../../../src/services/benchmark/calibrationSeriesRequest');
+const { CANDIDATE_SCORER_VERSION } = require('../../../src/services/scoring/candidateRubric');
+const { SCORER_VERSION } = require('../../../src/services/scoring/scorerVersion');
 
 const judge = {
     host: 'http://judge.test:11000', model: 'example:tag', num_ctx: 2048, num_predict: 400,
@@ -54,7 +56,10 @@ test.each([
     { num_ctx: 511 }, { num_ctx: '512' }, { num_predict: 99 }, { timeout: 4999 }, { timeout: 2147483648 },
     { temperature: Infinity }, { temperature: -1 }, { temperature: '0' }, { seed: null }, { seed: 1.5 },
     { max_retries: -1 }, { max_retries: true }, { think: null }, { think: 'false' }, { voting_count: 2 },
-    { multi_judge: {} }, { case_ids: [] }, { execution_contract: {} }
+    { multi_judge: {} }, { case_ids: [] }, { execution_contract: {} },
+    { scorerVersion: null }, { scorerVersion: undefined }, { scorerVersion: SCORER_VERSION },
+    { scorerVersion: 'latest' }, { scorerVersion: [CANDIDATE_SCORER_VERSION] },
+    { scorerVersion: CANDIDATE_SCORER_VERSION, rubric: {} }
 ])('rejects implicit, invalid or extra judge settings %j', changes => {
     expect(() => validateRequest({ ...request, judge: { ...judge, ...changes } })).toThrow(invalid);
 });
@@ -90,6 +95,15 @@ describe('Core dispatch', () => {
         getHeavyWork.mockResolvedValue({ ...job, state });
         await expect(verifyDispatch(request)).resolves.toBeUndefined();
         expect(getHeavyWork).toHaveBeenCalledWith(request.queueRequestId);
+    });
+
+    test('the candidate requires an explicit selector committed in the dispatch title', async () => {
+        const candidate = { ...request, judge: { ...judge, scorerVersion: CANDIDATE_SCORER_VERSION } };
+        getHeavyWork.mockResolvedValue(job);
+        await expect(verifyDispatch(candidate)).rejects.toMatchObject({ code: 'CALIBRATION_DISPATCH_MISMATCH' });
+        getHeavyWork.mockResolvedValue({ ...job, title: 'Calibration ' + intentHash(candidate) });
+        await expect(verifyDispatch(candidate)).resolves.toBeUndefined();
+        await expect(verifyDispatch(request)).rejects.toMatchObject({ code: 'CALIBRATION_DISPATCH_MISMATCH' });
     });
 
     test.each([

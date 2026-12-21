@@ -312,7 +312,7 @@ function summarizeAccuracyCalibration(results, total) {
 const QUALIFICATION_CRITERIA = Object.freeze({
     ordering_ties_half_min: 85,
     mae_max: 1.5,
-    identity: 'every reference answer earns full marks',
+    identity: 'every identical reference answer earns full marks within the case tolerance (default 1 point)',
     attention: 'no failed known-answer probe'
 });
 

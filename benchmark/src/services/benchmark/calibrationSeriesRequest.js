@@ -3,20 +3,35 @@
 const { fingerprint } = require('../../../../shared/workerContract');
 const { getHeavyWork } = require('../../clients/coreHeavyQueue');
 const { checkJudgeLimits } = require('./judgeLaunchLimits');
+const { SCORER_VERSION } = require('../scoring/scorerVersion');
+const { CANDIDATE_SCORER_VERSION } = require('../scoring/candidateRubric');
 
 const seriesPattern = /^[a-z0-9-]{1,48}-[a-f0-9]{32}$/;
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/;
 const requestKeys = ['seriesId', 'requestId', 'queueRequestId', 'dispatchId', 'offset', 'count', 'judge'];
 const judgeKeys = ['host', 'model', 'num_ctx', 'num_predict', 'timeout', 'temperature', 'seed', 'max_retries',
     'think', 'voting_count'];
+const candidateKeys = [...judgeKeys, 'scorerVersion'];
 
 function exact(value, keys) {
     return value && typeof value === 'object' && !Array.isArray(value)
         && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
 }
 
+// Keep the selector in the queued intent and the immutable series input.
+// The execution contract describes the model, not the scoring protocol.
+function seriesScorerVersion(judge) {
+    if (exact(judge, judgeKeys)) return SCORER_VERSION;
+    if (exact(judge, candidateKeys) && judge.scorerVersion === CANDIDATE_SCORER_VERSION) return CANDIDATE_SCORER_VERSION;
+    return null;
+}
+
+function executionJudge({ scorerVersion, ...settings }) {
+    return settings;
+}
+
 function validJudge(judge) {
-    if (!exact(judge, judgeKeys)) return false;
+    if (!seriesScorerVersion(judge)) return false;
     const { host, model, num_ctx, num_predict, timeout, temperature, seed, max_retries, think, voting_count } = judge;
     const url = typeof host === 'string' && URL.parse(host);
     // Bind the literal queue endpoint. Wildcards would resolve to a different judge host.
@@ -61,4 +76,4 @@ async function verifyDispatch(body) {
     throw Object.assign(new Error(code), { code, statusCode: 409 });
 }
 
-module.exports = { validateRequest, verifyDispatch, intentHash, seriesPattern };
+module.exports = { validateRequest, verifyDispatch, intentHash, seriesPattern, seriesScorerVersion, executionJudge };

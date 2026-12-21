@@ -2,9 +2,10 @@
 
 const { createHash } = require('node:crypto');
 const { getHeavyWork } = require('../../clients/coreHeavyQueue');
-const { listQualifications, getQualificationRecord, assessJudgeCategories } = require('./judgeQualification');
+const { listQualifications, getQualificationRecord, assessJudgeCategories, candidateControlJudge } = require('./judgeQualification');
 const { buildJudgeQualificationContract, qualificationContractFingerprint } = require('./judgeQualificationContract');
 const { assessJudgeModels, modelFamily } = require('./judgeIndependence');
+const { CANDIDATE_SCORER_VERSION } = require('../scoring/candidateRubric');
 const { SCORER_VERSION } = require('../scoring/scorerVersion');
 const { CONTROL_PURPOSE } = require('./blindQualification');
 const { REASONING_PURPOSE } = require('./numericReasoningReplay');
@@ -33,7 +34,8 @@ function validateRequest(body) {
     check(controls || body?.purpose === REASONING_PURPOSE ? exact(body, keys + ' purpose') : exact(body, keys));
     check(matches(requestIdPattern, body.requestId) && matches(uuid, body.queueRequestId) && matches(uuid, body.dispatchId));
     check(matches(objectId, body.qualificationId) && matches(hash, body.qualificationFingerprint)
-        && typeof body.scorerVersion === 'string' && /^\d+\.\d+\.\d+$/.test(body.scorerVersion));
+        && typeof body.scorerVersion === 'string' && (/^\d+\.\d+\.\d+$/.test(body.scorerVersion)
+            || (body.scorerVersion === CANDIDATE_SCORER_VERSION && controls && body.temporaryJudge)));
     validateSources(body.sources, controls);
 }
 
@@ -78,6 +80,14 @@ async function verifyDispatch(request, host) {
 }
 
 async function judgeFor(request, categories = []) {
+    if (request.scorerVersion === CANDIDATE_SCORER_VERSION) {
+        validateRequest(request);
+        check(request.purpose === CONTROL_PURPOSE && request.temporaryJudge && request.sources.length === 0
+            && categories.length === 1 && categories[0] === 'math', 'REPLAY_NOT_QUALIFIED', 409);
+        const config = await candidateControlJudge(request.qualificationId, request.qualificationFingerprint);
+        check(config && modelFamily(config.model), 'REPLAY_NOT_QUALIFIED', 409);
+        return config;
+    }
     const registry = await listQualifications({ limit: 200 });
     // The registry shows the last attempt. An interrupted calibration does
     // not supersede the decisive record. Dispatch still requires that exact

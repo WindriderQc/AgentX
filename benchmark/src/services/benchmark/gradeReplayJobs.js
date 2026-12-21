@@ -13,6 +13,7 @@ const { freezeJudgeConfig } = require('./judgeExecutionContract');
 const { buildJudgeQualificationContract, qualificationContractFingerprint } = require('./judgeQualificationContract');
 const { validateSource, replayGrade } = require('./gradeReplay');
 const { REASONING_PURPOSE, sourceFingerprint } = require('./numericReasoningReplay');
+const { CANDIDATE_SCORER_VERSION, withCandidateRubric } = require('../scoring/candidateRubric');
 const { CONTROL_PURPOSE, currentBlindQualification } = require('./blindQualification');
 const { check, validateRequest, intentHash, verifyDispatch, judgeFor } = require('./gradeReplayRequest');
 
@@ -42,7 +43,7 @@ function receipt(doc) {
         ...(doc.purpose && { purpose: doc.purpose }),
         state, runtimeReleased, workloadId: workload(_id), errorCode: code || null,
         ...(doc.controls && { blindQualification: {
-            passed: require('./blindQualificationControls').passesBlindControls(doc.controls, doc.qualificationFingerprint),
+            passed: require('./blindQualificationControls').passesBlindControls(doc.controls, doc.qualificationFingerprint, doc.scorerVersion),
             suiteFingerprint: doc.controls.suiteFingerprint, readings: doc.controls.readings
         } }),
         sourceIds: sources.map(s => s.resultId),
@@ -144,7 +145,9 @@ async function execute(request) {
             lifecycle.assertActive();
             claim?.assertActive();
             started = true;
-            controls = await require('./blindQualificationControls').runBlindControls(judgeConfig);
+            const measure = () => require('./blindQualificationControls').runBlindControls(judgeConfig);
+            controls = await (request.scorerVersion === CANDIDATE_SCORER_VERSION
+                ? withCandidateRubric(measure) : measure());
         }
         for (const input of inputs) {
             lifecycle.assertActive();

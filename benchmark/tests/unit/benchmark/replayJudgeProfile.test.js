@@ -21,6 +21,7 @@ const { beginManagedWorkload } = require('../../../src/services/benchmark/worklo
 const { intentHash } = require('../../../src/services/benchmark/calibrationSeriesRequest');
 const { loadReferenceSet, currentReferenceFingerprint } = require('../../../src/services/benchmark/judgeQualification');
 const { SCORER_VERSION } = require('../../../src/services/scoring/scorerVersion');
+const { CANDIDATE_SCORER_VERSION } = require('../../../src/services/scoring/candidateRubric');
 const { buildJudgeQualificationContract, qualificationContractFingerprint } =
     require('../../../src/services/benchmark/judgeQualificationContract');
 const { replayJudgeProfile } = require('../../../src/services/benchmark/replayJudgeProfile');
@@ -83,6 +84,24 @@ beforeEach(() => {
 
 const reject = () => expect(replayJudgeProfile(seriesId)).rejects.toMatchObject({
     statusCode: 409, code: expect.stringMatching(/^REPLAY_JUDGE_PROFILE_/)
+});
+
+test('the candidate selector binds every step but stays outside the model execution profile', async () => {
+    doc = series('running');
+    doc.judge = { ...judge, scorerVersion: CANDIDATE_SCORER_VERSION };
+    doc.scorerVersion = CANDIDATE_SCORER_VERSION;
+    for (const step of doc.steps) {
+        await reject();
+        step.intentHash = intentHash({ ...step, seriesId, judge: doc.judge });
+    }
+    expect(freezeJudgeConfig).not.toHaveBeenCalled();
+    await expect(replayJudgeProfile(seriesId)).resolves.toMatchObject({
+        contractFingerprint: doc.contractFingerprint, offset: 2, qualificationId: null
+    });
+    expect(freezeJudgeConfig).toHaveBeenCalledWith(judge);
+    doc.scorerVersion = SCORER_VERSION;
+    await reject();
+    expect(freezeJudgeConfig).toHaveBeenCalledTimes(1);
 });
 
 test('a settled interruption can attest the unchanged profile but cannot publish a qualification', async () => {

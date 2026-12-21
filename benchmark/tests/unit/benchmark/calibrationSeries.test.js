@@ -32,7 +32,10 @@ const { intentHash } = require('../../../src/services/benchmark/calibrationSerie
 const Authority = require('../../../models/BenchmarkAuthorityReconciliation');
 const Series = require('../../../models/JudgeCalibrationSeries');
 const { isIdentityCase, summarizeAccuracyCalibration } = require('../../../src/services/benchmark/judgeCalibration');
-const { buildAccuracyCalibrationReport, loadReferenceSet } = require('../../../src/services/benchmark/judgeQualification');
+const { buildAccuracyCalibrationReport, loadReferenceSet, listQualifications, qualifiedReplayRecords, recordAccuracyCalibration } =
+    require('../../../src/services/benchmark/judgeQualification');
+const { CANDIDATE_SCORER_VERSION, usingCandidateRubric } = require('../../../src/services/scoring/candidateRubric');
+const { SCORER_VERSION } = require('../../../src/services/scoring/scorerVersion');
 const {
     buildJudgeQualificationContract, qualificationContractFingerprint
 } = require('../../../src/services/benchmark/judgeQualificationContract');
@@ -43,6 +46,7 @@ const judge = {
     host: 'http://judge.test:11434', model: 'test-judge:latest', num_ctx: 8192, num_predict: 800,
     timeout: 60000, think: false, temperature: 0.1, seed: 7, voting_count: 1, max_retries: 2
 };
+const candidateJudge = { ...judge, scorerVersion: CANDIDATE_SCORER_VERSION };
 function frozen() {
     return { ...judge, execution_contract: {
         schema: 'agentx.benchmark-judge-execution/v1', num_ctx: judge.num_ctx,
@@ -100,17 +104,19 @@ async function settle(seriesId) {
     throw new Error('Series did not settle from ' + receipt.state);
 }
 
-async function completeSeries() {
+async function completeSeries(settings = judge) {
     const seriesId = key();
+    const initialRecords = await JudgeQualification.countDocuments();
     let receipt;
     for (let offset = 0; offset < refs.length; offset += 4) {
         const count = Math.min(4, refs.length - offset);
-        const step = request(seriesId, offset, count);
-        expect(await JudgeQualification.countDocuments()).toBe(0);
+        const step = { ...request(seriesId, offset, count), judge: settings };
+        expect(await JudgeQualification.countDocuments()).toBe(initialRecords);
         await startSeries(step);
         receipt = await settle(seriesId);
         expect(receipt).toMatchObject({
             seriesId, offset: offset + count, total: refs.length,
+            scorerVersion: settings.scorerVersion || SCORER_VERSION,
             state: offset + count === refs.length ? 'completed' : 'ready'
         });
         expect(receipt.steps.at(-1)).toMatchObject({
@@ -121,12 +127,69 @@ async function completeSeries() {
         await startSeries(step);
         expect(scoreCalibrationCases).toHaveBeenCalledTimes(receipt.steps.length);
     }
-    expect(await JudgeQualification.countDocuments()).toBe(1);
+    expect(await JudgeQualification.countDocuments()).toBe(initialRecords + 1);
     return JudgeQualification.findById(receipt.qualificationId).lean();
 }
 
+test('a full candidate uses the requested rubric but cannot replace a current qualification or authorize a replay', async () => {
+    const results = perfect(refs);
+    const report = buildAccuracyCalibrationReport({
+        host: judge.host, model: judge.model, numCtx: judge.num_ctx, results,
+        summary: summarizeAccuracyCalibration(results, refs.length), calibrationSet: refs
+    });
+    const active = await recordAccuracyCalibration({ ...report, judge_config: frozen() });
+    const observed = [];
+    scoreCalibrationCases.mockImplementation(async cases => {
+        await Promise.resolve();
+        observed.push(usingCandidateRubric());
+        return perfect(cases);
+    });
+    const candidate = await completeSeries(candidateJudge);
+    expect(observed).toEqual(Array(Math.ceil(refs.length / 4)).fill(true));
+    expect(usingCandidateRubric()).toBe(false);
+    expect(freezeJudgeConfig.mock.calls.every(([settings]) => !Object.hasOwn(settings, 'scorerVersion'))).toBe(true);
+    expect(candidate).toMatchObject({
+        qualified: true, scorer_version: CANDIDATE_SCORER_VERSION, criteria: report.qualification.criteria,
+        reference_fingerprint: active.reference_fingerprint, reference_count: refs.length,
+        qualification_contract_fingerprint: active.qualification_contract_fingerprint
+    });
+    expect(candidate.judge_config).toEqual(active.judge_config);
+    const registry = await listQualifications();
+    expect(registry.scorer_version).toBe(SCORER_VERSION);
+    expect(registry.records.find(r => r.id === active.id).current).toMatchObject({
+        status: 'qualified', decisive_record_id: active.id
+    });
+    expect(registry.records.find(r => r.id === String(candidate._id)).current).toMatchObject({
+        status: 'unknown', causes: ['calibration_for_other_scorer_version'], decisive_record_id: null
+    });
+    const allowed = await qualifiedReplayRecords([active.id, String(candidate._id)].map(qualificationId => ({
+        judgeHost: judge.host, judgeModel: judge.model, qualificationId
+    })));
+    expect([...allowed.keys()]).toEqual([active.id]);
+}, 15000);
+
+test('an admitted candidate cannot be downgraded on a retry, on resume or by editing its version', async () => {
+    const id = key();
+    const first = { ...request(id, 0, 1), judge: candidateJudge };
+    await startSeries(first);
+    expect(await settle(id)).toMatchObject({ state: 'ready', offset: 1, scorerVersion: CANDIDATE_SCORER_VERSION });
+    await expect(startSeries({ ...first, judge })).rejects.toThrow('CALIBRATION_SERIES_CONFLICT');
+    const next = request(id, 1, 2);
+    await expect(startSeries(next)).rejects.toThrow('CALIBRATION_SERIES_CONFLICT');
+    await Series.updateOne({ _id: id }, { $set: { scorerVersion: SCORER_VERSION } });
+    await expect(startSeries({ ...next, judge: candidateJudge })).rejects.toThrow('CALIBRATION_SUITE_CHANGED');
+    expect(scoreCalibrationCases).toHaveBeenCalledTimes(1);
+    expect(await JudgeQualification.countDocuments()).toBe(0);
+});
+
 test('four-case slices publish one full qualification with the same ordering and metrics as a single pass', async () => {
+    const observed = [];
+    scoreCalibrationCases.mockImplementation(async cases => {
+        observed.push(usingCandidateRubric());
+        return perfect(cases);
+    });
     const record = await completeSeries();
+    expect(observed).toEqual(Array(Math.ceil(refs.length / 4)).fill(false));
     const results = perfect(refs);
     const summary = summarizeAccuracyCalibration(results, refs.length);
     const expected = buildAccuracyCalibrationReport({
@@ -149,13 +212,13 @@ test('four-case slices publish one full qualification with the same ordering and
     expect(release).toHaveBeenCalledTimes(beginManagedWorkload.mock.calls.length);
 }, 15000);
 
-test('a failed attention check in the first slice survives all later successes', async () => {
+test.each([judge, candidateJudge])('a failed attention check survives later successes for %j', async settings => {
     scoreCalibrationCases.mockImplementationOnce(async cases => {
         const rows = perfect(cases);
         rows[0].attention_check.passed = false;
         return rows;
     });
-    const record = await completeSeries();
+    const record = await completeSeries(settings);
     expect(record).toMatchObject({ qualified: false, failed: ['attention'], metrics: { attention: { failed: 1 } } });
     expect(record.cases[0].attention_passed).toBe(false);
 }, 15000);
@@ -211,6 +274,7 @@ test('changed settings, runtime or prior evidence cannot silently enter a series
     await settle(id);
     const next = request(id, 4);
     await expect(startSeries({ ...next, judge: { ...judge, temperature: 0 } })).rejects.toThrow();
+    await expect(startSeries({ ...next, judge: candidateJudge })).rejects.toThrow('CALIBRATION_SERIES_CONFLICT');
     const different = frozen();
     different.execution_contract.artifact.runtimeFingerprint = 'updated-runtime';
     freezeJudgeConfig.mockResolvedValueOnce(different);

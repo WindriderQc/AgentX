@@ -413,3 +413,52 @@ describe('qualification belongs to the recorded execution contract', () => {
         } finally { await BenchmarkResult.collection.deleteMany({ batch_id: batchId }); }
     });
 });
+
+describe('candidate blind controls', () => {
+    const { randomUUID } = require('node:crypto');
+    const { CANDIDATE_SCORER_VERSION } = require('../../../src/services/scoring/candidateRubric');
+    const { CONTROL_PURPOSE } = require('../../../src/services/benchmark/blindQualification');
+    const { judgeFor, validateRequest } = require('../../../src/services/benchmark/gradeReplayRequest');
+    const refs = require('../../../data/judge-calibration-set.json');
+    function candidateReport() {
+        return { ...report({ total: refs.length, scored: refs.length }), scorer_version: CANDIDATE_SCORER_VERSION,
+            results: refs.map(({ id, category, gold_score }) => ({ id, category, gold_score,
+                judge_score: gold_score, abs_diff: 0, scoring_method: 'decomposed', attention_check: { passed: true } })) };
+    }
+    function control(record) {
+        return { scorerVersion: CANDIDATE_SCORER_VERSION, purpose: CONTROL_PURPOSE, sources: [],
+            qualificationId: record.id, qualificationFingerprint: record.qualification_contract_fingerprint,
+            requestId: 'control-' + 'a'.repeat(32), queueRequestId: randomUUID(), dispatchId: randomUUID(),
+            temporaryJudge: { seriesId: 'series-' + 'b'.repeat(32), profileFingerprint: 'c'.repeat(64) } };
+    }
+
+    test('only a temporary judge with empty sources and a current decisive math pass can read controls', async () => {
+        const request = control(await recordAccuracyCalibration(candidateReport()));
+        await expect(judgeFor(request, ['math'])).resolves.toEqual(judgeConfig());
+        for (const changes of [{ sources: [{}] }, { purpose: 'numeric-reasoning-v2' },
+            { scorerVersion: '2.25.0-rc.99' }, { temporaryJudge: null }]) {
+            expect(() => validateRequest({ ...request, ...changes })).toThrow('REPLAY_INVALID_REQUEST');
+        }
+        const { temporaryJudge, ...unbound } = request;
+        expect(() => validateRequest(unbound)).toThrow('REPLAY_INVALID_REQUEST');
+        await expect(judgeFor(request, ['agent'])).rejects.toThrow('REPLAY_NOT_QUALIFIED');
+        await expect(judgeFor({ ...request, qualificationFingerprint: 'c'.repeat(64) }, ['math'])).rejects.toThrow('REPLAY_NOT_QUALIFIED');
+        await expect(judgeFor({ ...request, scorerVersion: SCORER_VERSION }, ['math'])).rejects.toThrow('REPLAY_NOT_QUALIFIED');
+        const failed = await recordAccuracyCalibration({ ...candidateReport(), valid: false });
+        await expect(judgeFor(request, ['math'])).rejects.toThrow('REPLAY_NOT_QUALIFIED');
+        await expect(judgeFor(control(failed), ['math'])).rejects.toThrow('REPLAY_NOT_QUALIFIED');
+    });
+
+    test.each([
+        ['active version', r => { r.scorer_version = SCORER_VERSION; }],
+        ['old references', r => { r.reference_fingerprint = 'old'; }],
+        ['missing case', r => { r.results.pop(); }],
+        ['incomplete measurement', r => { r.scored--; }],
+        ['unvalidated math', r => { for (const item of r.results) if (item.category === 'math') item.abs_diff = 2; }]
+    ])('rejects a nominal pass with %s', async (_reason, mutate) => {
+        const input = candidateReport();
+        mutate(input);
+        const request = control(await recordAccuracyCalibration(input));
+        await expect(judgeFor(request, ['math'])).rejects.toThrow('REPLAY_NOT_QUALIFIED');
+    });
+});

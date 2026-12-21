@@ -183,11 +183,12 @@ in the run's overall figures but not in the judge's validation for its
 category. Changing the set changes its fingerprint, so every judge has to be
 calibrated again before its grades qualify.
 
-A judge **qualifies** on ordering, because the product ranks models: ordering
-with ties at half ≥ 85 %, MAE ≤ 1.5, every reference answer at full marks, and
-no failed attention probe. Absolute agreement and correlation are diagnostics;
-on the authored set, the judge with the best absolute agreement was the worst at
-ordering. The response names the criteria and which ones a run failed.
+A judge **qualifies** after scoring every reference with ordering accuracy
+of at least 85 % (half credit for ties), MAE at most 1.5 and no failed
+attention probe. A response identical to its expected answer must also
+receive 10 within the case tolerance. The default tolerance is one point,
+so 9 passes and 8.9 fails. Absolute agreement and correlation are diagnostics.
+The response names the criteria and which ones a run failed.
 
 ## Grader qualification and the qualification card
 
@@ -250,6 +251,31 @@ key-sorted JSON object containing `seriesId`, `requestId`, `offset`, `count`
 and `judge`. The judge requires explicit `host`, `model`, `num_ctx`,
 `num_predict`, `timeout`, `temperature`, `seed`, `think`, `max_retries`
 and a single vote with `voting_count` set to 1.
+
+To evaluate the revised instructions before adopting them, an operator may
+include `judge.scorerVersion` with the exact value `2.25.0-rc.1` on every
+slice of a new series. Omitting the field selects the active scorer. Core's
+intent hash covers the choice. The series, its receipts and its qualification
+record keep that version. The model's execution settings stay identical.
+A candidate record cannot replace a current qualification, authorize a replay
+or change the leaderboard. Read the verdict by its qualification ID.
+
+After a successful candidate run that validates math, the operator can
+submit the existing blind controls with that exact candidate version,
+qualification and temporary judge profile. The control request requires
+an empty source list. Its receipt under `GET /api/benchmark/grade-replays/:requestId`
+reports the eight readings and verdict. Its suite fingerprint includes the
+candidate version. This diagnostic cannot satisfy the active blind check.
+
+Both versions use the same references, criteria, weights, caps and qualification
+thresholds. The candidate asks the judge to assess one property at a time.
+Conditional checks first test whether their condition holds. Counted checks
+count only the requested units. The same instructions and evidence accompany
+ordinary questions and known-answer probes. An ambiguous binary answer gets
+one constrained retry. A missing probe answer leaves that reading incomplete.
+Checks against a reference require evidence in the submitted answer. A
+diagnosis alone earns no credit for implementing a fix. Omitting a fact can
+lose coverage credit but only incompatible claims constitute a contradiction.
 
 After Core dispatch, add `queueRequestId` and `dispatchId` to that object
 and POST it to `/api/benchmark/judge/calibration-series`. The first offset

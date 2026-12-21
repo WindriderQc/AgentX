@@ -9,7 +9,7 @@ const { getDedicationStatuses } = require('../../clients/coreApiClient');
 const { listRunning } = require('../../clients/ollamaClient');
 const { discardedAttempt } = require('./calibrationSettlement');
 const { validateProgress } = require('./calibrationSeries');
-const { seriesPattern, intentHash } = require('./calibrationSeriesRequest');
+const { seriesPattern, intentHash, executionJudge } = require('./calibrationSeriesRequest');
 const { loadReferenceSet } = require('./judgeQualification');
 const { resolveReadyJudgeTarget } = require('./judgeReadiness');
 const { freezeJudgeConfig } = require('./judgeExecutionContract');
@@ -94,7 +94,8 @@ async function replayJudgeProfile(seriesId) {
     try {
         const doc = await Series.findById(seriesId).lean();
         validateSeries(doc, seriesId);
-        const { contractFingerprint, offset, total, state, judge } = doc;
+        const { contractFingerprint, offset, total, state } = doc;
+        const judge = executionJudge(doc.judge);
         const { host, model, num_ctx: contextSize } = judge;
         if (getHostResidency(host) !== 'cpu') throw conflict('HOST');
         const ready = await resolveReadyJudgeTarget({ host, model });

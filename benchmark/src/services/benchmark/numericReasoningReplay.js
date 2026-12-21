@@ -136,8 +136,14 @@ function validateReasoningSource(input) {
 }
 
 function validReasoningScore(score) {
+    return score?.scorer_version === SCORER_VERSION && validReasoningMeasurement(score);
+}
+
+// Controls bind the measurement to their own versioned suite. Saved
+// generations must always go through validReasoningScore above.
+function validReasoningMeasurement(score) {
     const probes = score?.attention_check?.probes;
-    return score?.scoring_type === 'math' && score.scorer_version === SCORER_VERSION
+    return score?.scoring_type === 'math'
         && score.judge_reliable === true && !score.error && !score.judge_errors
         && Number.isFinite(score.quality_score) && score.quality_score >= 0 && score.quality_score <= 10
         && reasoningEvidence(score) !== null && Array.isArray(probes) && probes.length === 2
@@ -180,4 +186,4 @@ function acceptedReasoningGrade(job, source, grade, row, base) {
         && qualificationContractFingerprint(score.judge_qualification_contract) === job.qualificationFingerprint);
 }
 
-module.exports = { validateOriginalExecution, REASONING_PURPOSE, validateReasoningSource, validReasoningScore, sourceFingerprint, acceptedReasoningGrade };
+module.exports = { validateOriginalExecution, REASONING_PURPOSE, validateReasoningSource, validReasoningScore, validReasoningMeasurement, sourceFingerprint, acceptedReasoningGrade };

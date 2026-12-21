@@ -11,6 +11,10 @@ const { blindInput, scoreBlindReasoning } = require('../../../src/services/bench
 const { runBlindControls, passesBlindControls, suiteFingerprint } = require('../../../src/services/benchmark/blindQualificationControls');
 const { askBinaryQuestion } = require('../../../src/services/scoring/binaryJudgeQuestion');
 
+const { CANDIDATE_SCORER_VERSION, withCandidateRubric } = require('../../../src/services/scoring/candidateRubric');
+const { SCORER_VERSION } = require('../../../src/services/scoring/scorerVersion');
+const { validReasoningScore } = require('../../../src/services/benchmark/numericReasoningReplay');
+
 const host = 'http://judge:11434';
 const model = 'grader';
 let controller, config;
@@ -64,6 +68,36 @@ test('uses the frozen judge for eight readings and stores only the measurements 
     expect(serialized).not.toMatch(/not part of the receipt|Show your work|cancelSignal/);
     expect(passesBlindControls(JSON.parse(serialized), evidence.qualificationFingerprint)).toBe(true);
     expect(passesBlindControls(evidence, '0'.repeat(64))).toBe(false);
+});
+
+test('only the explicit candidate receipt can verify candidate measurements, even in the candidate scope', async () => {
+    const [candidate, production] = await Promise.all([
+        withCandidateRubric(() => runBlindControls(config)), runBlindControls(config)
+    ]);
+    const key = candidate.qualificationFingerprint;
+    expect(production.qualificationFingerprint).toBe(key);
+    expect(production.suiteFingerprint).toBe(suiteFingerprint);
+    expect(candidate.suiteFingerprint).not.toBe(suiteFingerprint);
+    expect(candidate.readings.map(r => r.inputFingerprint)).toEqual(production.readings.map(r => r.inputFingerprint));
+    expect(candidate.readings.every(r => r.grade.scorer_version === CANDIDATE_SCORER_VERSION)).toBe(true);
+    expect(passesBlindControls(candidate, key, CANDIDATE_SCORER_VERSION)).toBe(true);
+    expect(passesBlindControls(candidate, key, 'unknown')).toBe(false);
+    expect(passesBlindControls(production, key, CANDIDATE_SCORER_VERSION)).toBe(false);
+    withCandidateRubric(() => {
+        expect(passesBlindControls(production, key)).toBe(true);
+        expect(passesBlindControls(candidate, key)).toBe(false);
+        expect(validReasoningScore(candidate.readings[0].grade)).toBe(false);
+        expect(validReasoningScore(production.readings[0].grade)).toBe(true);
+    });
+    expect(passesBlindControls({ ...candidate, suiteFingerprint }, key)).toBe(false);
+    candidate.readings[0].grade.scorer_version = SCORER_VERSION;
+    expect(passesBlindControls(candidate, key, CANDIDATE_SCORER_VERSION)).toBe(false);
+});
+
+test('candidate controls still reject a judge that misses the intermediate error', async () => {
+    const evidence = await withCandidateRubric(() => runBlindControls(config));
+    evidence.readings[3].grade = evidence.readings[0].grade;
+    expect(passesBlindControls(evidence, evidence.qualificationFingerprint, CANDIDATE_SCORER_VERSION)).toBe(false);
 });
 
 test('the actual blind rubric sends the same visible proof for all three endings and still probes the empty case', async () => {
