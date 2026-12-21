@@ -32,6 +32,33 @@ describe('AlertService', () => {
   });
 
   describe('Alert correctness regressions', () => {
+    test('Nestor capability signals coalesce in the local alert feed without conversation content', async () => {
+      const rule = require('../../config/default-alert-rules.json').find(item => item.id === 'nestor-capability-denial');
+      const { remember, published } = require('../../surfaces/household/capability-diagnostics');
+      const previousRules = alertService.rules;
+      alertService.loadRules([rule]);
+      const evaluate = jest.spyOn(alertService, 'evaluateEvent');
+      try {
+        for (const channel of ['voice', 'text']) {
+          const entry = {};
+          remember(entry, { ownerScreen: true, backend: 'agentx' });
+          published({ entry, channel, session: { scopeId: 'personal', packId: 'personal_operator', sessionId: 'PRIVATE_ID' },
+            userText: 'YouTube PRIVATE_QUERY', replyText: 'Je ne peux pas utiliser YouTube. PRIVATE_REPLY',
+            toolEvidence: { status: 'observed', authority: 'agentx/core', offered: ['youtube_search'], receipts: [] } });
+          await evaluate.mock.results.at(-1).value;
+        }
+        const rows = await Alert.find({ ruleId: rule.id }).lean();
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({ occurrenceCount: 2, status: 'active', severity: 'info', channels: ['local_log'] });
+        expect(rows[0].title).toContain('youtube_search');
+        expect(rows[0].message).toContain('offered');
+        expect(JSON.stringify(rows)).not.toMatch(/PRIVATE_|template_error/);
+      } finally {
+        evaluate.mockRestore();
+        alertService.loadRules(previousRules);
+      }
+    });
+
     test('missing template values render an explicit diagnostic instead of a truncated message', async () => {
       alertService.loadRules([{
         id: 'template-diagnostic',

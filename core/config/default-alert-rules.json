@@ -1,5 +1,19 @@
 [
     {
+        "id": "nestor-capability-denial",
+        "name": "Nestor possible capability denial",
+        "enabled": true,
+        "severity": "info",
+        "title": "Check Nestor tool access for {{tools}}",
+        "message": "A {{backend}} {{channel}} answer may have denied a relevant capability. {{basis}} Review tool selection before treating this as a regression.",
+        "description": "Advisory signal for retained personal conversations. No user text, reply, arguments or session identifiers are attached.",
+        "conditions": { "all": [
+            { "fact": "component", "operator": "equal", "value": "nestor" },
+            { "fact": "metric", "operator": "equal", "value": "possible_capability_denial" }
+        ]},
+        "channels": ["local_log"]
+    },
+    {
         "id": "latency-spike",
         "name": "Inference latency spike (>10s)",
         "enabled": true,
