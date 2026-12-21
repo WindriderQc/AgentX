@@ -11,6 +11,7 @@
  * Moved out of decomposedJudge.js unchanged, which re-exports it.
  */
 
+const { usingCandidateRubric, candidateQuestion, candidateVerdict } = require('./candidateRubric');
 const fetch = require('node-fetch');
 const logger = require('../../../config/logger');
 const { getFetchOptions } = require('../../helpers/httpAgent');
@@ -61,7 +62,11 @@ async function singleBinaryCall(response, question, judgeConfig, taskContext = {
         : '';
     const { answerRule, meaning, format } = judgeAnswerSpec({ graded, conditional });
 
-    const prompt = `You are evaluating ONE specific aspect of a model's response to a task.
+    const candidate = usingCandidateRubric();
+    const prompt = candidate ? candidateQuestion({
+        taskSection, response: prepareJudgeResponse(response, judgeConfig).text,
+        question, conditional, graded, answerRule
+    }) : `You are evaluating ONE specific aspect of a model's response to a task.
 ${meaning}
 Rules:
 - Judge only what the TASK asks for. Do not require properties the task did not request.
@@ -137,11 +142,11 @@ ${answerRule}: ${question}`;
             logger.warn('Ambiguous graded response', { question, response: text });
             return null;
         }
-        const verdict = matchBinaryVerdict(text);
+        const verdict = candidate ? candidateVerdict(text, conditional) : matchBinaryVerdict(text)?.[1];
 
-        if (verdict && verdict[1] === 'yes') {
+        if (verdict === 'yes') {
             return true;
-        } else if (verdict && verdict[1] === 'no') {
+        } else if (verdict === 'no') {
             return false;
         } else if (verdict) {
             if (conditional) return NOT_APPLICABLE;

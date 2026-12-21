@@ -1,6 +1,7 @@
 'use strict';
 
 const { calibrationPrompt, evaluateCalibrationCase } = require('./judgeCalibration');
+const { usingCandidateRubric } = require('../scoring/candidateRubric');
 const { rethrowIfJudgeCancelled } = require('../scoring/judgeCall');
 
 async function scoreCalibrationCases(cases, judgeConfig) {
@@ -15,7 +16,14 @@ async function scoreCalibrationCases(cases, judgeConfig) {
                 judgeConfig
             });
 
-            const grade = evaluateCalibrationCase({ ...item, expert_scores: { overall: item.gold_score } }, scores);
+            // Only decomposed scoring asks these two probes. A missing answer
+            // cannot make the candidate pass with an unknown attention check.
+            const incomplete = usingCandidateRubric() && scores.scoring_method === 'decomposed'
+                && (typeof scores.attention_check?.passed !== 'boolean'
+                    || scores.attention_check.probes?.length !== 2
+                    || !scores.attention_check.probes.every(p => typeof p.answer === 'boolean'));
+            const grade = evaluateCalibrationCase({ ...item, expert_scores: { overall: item.gold_score } },
+                incomplete ? { ...scores, quality_score: null } : scores);
             results.push({
                 id: item.id,
                 category: item.category,
@@ -40,7 +48,7 @@ async function scoreCalibrationCases(cases, judgeConfig) {
                 primary_cap: scores.primary_cap || null,
                 identity_full_marks: grade.identity_full_marks,
                 keying: grade.keying,
-                error: grade.judge_score === null ? (scores.error || 'Scoring returned no valid grade') : null
+                error: incomplete ? 'Incomplete attention check' : grade.judge_score === null ? (scores.error || 'Scoring returned no valid grade') : null
             });
         } catch (err) {
             rethrowIfJudgeCancelled(err, judgeConfig);

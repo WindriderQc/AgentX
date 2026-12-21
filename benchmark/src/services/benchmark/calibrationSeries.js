@@ -6,7 +6,7 @@ const { isDeepStrictEqual } = require('node:util');
 const { UNKNOWN, workload, closedDispatch, lateRelease, discardedAttempt } = require('./calibrationSettlement');
 const Series = require('../../../models/JudgeCalibrationSeries');
 const logger = require('../../../config/logger');
-const { SCORER_VERSION } = require('../scoring/scorerVersion');
+const { CANDIDATE_SCORER_VERSION, withCandidateRubric } = require('../scoring/candidateRubric');
 const { beginManagedWorkload } = require('./workloadAdmissionLifecycle');
 const { resolveReadyJudgeTarget } = require('./judgeReadiness');
 const { freezeJudgeConfig } = require('./judgeExecutionContract');
@@ -18,7 +18,8 @@ const { buildAccuracyCalibrationReport, recordAccuracyCalibration, getQualificat
 const { warmupModel } = require('./modelWarmup');
 const { enterJudgeInference, judgeRequestIdentity } = require('../scoring/judgeRequestIdentity');
 const { scoreCalibrationCases } = require('./scoreCalibrationCases');
-const { validateRequest, verifyDispatch, intentHash, seriesPattern } = require('./calibrationSeriesRequest');
+const { validateRequest, verifyDispatch, intentHash, seriesPattern, seriesScorerVersion, executionJudge } =
+    require('./calibrationSeriesRequest');
 
 const PROTOCOL = 'agentx.judge-calibration-series/v1';
 const contractOf = config => qualificationContractFingerprint(buildJudgeQualificationContract(config));
@@ -86,7 +87,8 @@ async function verifyFailedDispatch(doc) {
 }
 
 function validateProgress(doc, cases) {
-    check(doc.protocol === PROTOCOL && doc.scorerVersion === SCORER_VERSION && doc.total === cases.length
+    check(doc.protocol === PROTOCOL && doc.scorerVersion && doc.scorerVersion === seriesScorerVersion(doc.judge)
+        && doc.total === cases.length
         && doc.referenceFingerprint === currentReferenceFingerprint(), 'CALIBRATION_SUITE_CHANGED');
     check(doc.results.length === doc.offset && doc.offset <= doc.total && doc.results.every((item, i) =>
         item.id === cases[i].id && item.gold_score === cases[i].gold_score && item.category === cases[i].category));
@@ -113,6 +115,7 @@ async function publish(doc) {
     const { host, model, num_ctx: numCtx } = doc.judgeConfig;
     const summary = summarizeAccuracyCalibration(doc.results, cases.length);
     const report = buildAccuracyCalibrationReport({ host, model, numCtx, summary, results: doc.results, calibrationSet: cases });
+    report.scorer_version = doc.scorerVersion;
     report.judge_config = doc.judgeConfig;
     try {
         await recordAccuracyCalibration(report, { recordId: doc.publicationId });
@@ -167,11 +170,15 @@ async function warmResumedJudge(judge, lifecycle) {
     }
 }
 
-async function execute(request, previousContract, cases, resumed) {
-    const { judge, requestId } = request;
+async function execute(request, doc, cases, resumed) {
+    const { requestId } = request;
+    const { scorerVersion, contractFingerprint: previousContract } = doc;
+    const judge = executionJudge(doc.judge);
     let lifecycle, admitting, started, failure, release, config, results, contractFingerprint;
     try {
         await verifyDispatch(request);
+        check(isDeepStrictEqual(doc.judge, request.judge) && scorerVersion === seriesScorerVersion(doc.judge),
+            'CALIBRATION_SUITE_CHANGED');
         const ready = await resolveReadyJudgeTarget({ host: judge.host, model: judge.model });
         check(ready.ready && ready.target?.host === judge.host && ready.target?.model === judge.model,
             'CALIBRATION_TARGET_UNAVAILABLE');
@@ -187,7 +194,8 @@ async function execute(request, previousContract, cases, resumed) {
         lifecycle.assertActive();
         if (resumed) await warmResumedJudge(frozen, lifecycle);
         started = true;
-        const scored = await scoreCalibrationCases(cases, { ...frozen, cancelSignal: lifecycle.signal });
+        const score = () => scoreCalibrationCases(cases, { ...frozen, cancelSignal: lifecycle.signal });
+        const scored = await (scorerVersion === CANDIDATE_SCORER_VERSION ? withCandidateRubric(score) : score());
         // Persist the JSON representation used by the ordinary HTTP report.
         results = JSON.parse(JSON.stringify(scored));
         lifecycle.assertActive();
@@ -250,7 +258,7 @@ async function startSeries(request) {
                 { $set: { state: 'running' }, $push: { steps: step } }, { returnDocument: 'after' }).lean();
         } else {
             doc = (await Series.create({ _id: seriesId, protocol: PROTOCOL, offset, judge, total: cases.length,
-                scorerVersion: SCORER_VERSION, referenceFingerprint: currentReferenceFingerprint(),
+                scorerVersion: seriesScorerVersion(judge), referenceFingerprint: currentReferenceFingerprint(),
                 state: 'running', results: [], steps: [step] })).toObject();
         }
     } catch (err) {
@@ -258,7 +266,7 @@ async function startSeries(request) {
     }
     if (!doc) return duplicate(await Series.findById(seriesId).lean(), request);
     const resumed = old?.state === 'failed' && Boolean(old.steps.at(-1).settlement);
-    execute(request, doc.contractFingerprint, cases.slice(offset, offset + count), resumed)
+    execute(request, doc, cases.slice(offset, offset + count), resumed)
         .catch(err => logger.error('Judge calibration needs reconciliation', { requestId, code: errorCode(err) }));
     return receipt(doc);
 }

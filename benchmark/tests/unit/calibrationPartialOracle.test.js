@@ -13,6 +13,7 @@ const { scoreResponse } = require('../../src/services/qualityScorer');
 const { calibrationPrompt } = require('../../src/services/benchmark/judgeCalibration');
 const { DECOMPOSED_QUESTIONS } = require('../../src/services/decomposedJudgeQuestions');
 const set = require('../../data/judge-calibration-set.json');
+const { withCandidateRubric } = require('../../src/services/scoring/candidateRubric');
 const oracle = require('../fixtures/calibrationPartialOracle');
 const mockFetch = require('node-fetch');
 let mockCase;
@@ -36,7 +37,12 @@ function answerFor(body, fixture) {
 }
 
 describe('partial calibration answers through scoreResponse with an independently authored judge', () => {
-  test.each(Object.entries(oracle))('%s preserves earned credit without changing caps or language gates', async (id, fixture) => {
+  const variants = [
+    { label: 'active', run: fn => fn() },
+    { label: 'candidate', run: withCandidateRubric }
+  ];
+  test.each(variants.flatMap(v => Object.entries(oracle).map(([id, fixture]) => ({ ...v, id, fixture }))))(
+    '$label $id preserves earned credit without changing caps or language gates', async ({ run, id, fixture }) => {
     mockCase = set.find(item => item.id === id);
     mockFetch.mockImplementation(async (_url, options) => {
       const verdict = answerFor(JSON.parse(options.body), fixture);
@@ -44,8 +50,8 @@ describe('partial calibration answers through scoreResponse with an independentl
       return { ok: true, status: 200, json: async () => ({ done: true, done_reason: 'stop',
         response: verdict === true ? 'YES' : verdict === false ? 'NO' : verdict }) };
     });
-    const result = await scoreResponse({ response: mockCase.response, prompt: calibrationPrompt(mockCase),
-      judgeConfig: { model: 'synthetic-judge', host: 'http://judge:11434', max_retries: 0, voting_count: 1 } });
+    const result = await run(() => scoreResponse({ response: mockCase.response, prompt: calibrationPrompt(mockCase),
+      judgeConfig: { model: 'synthetic-judge', host: 'http://judge:11434', max_retries: 0, voting_count: 1 } }));
     expect(result.quality_score).not.toBeNull();
     expect(result.quality_score).toBe(fixture.expectedScore);
     if (id !== 'cal-tr-02') expect(Math.abs(result.quality_score - mockCase.gold_score)).toBeLessThanOrEqual(1);
