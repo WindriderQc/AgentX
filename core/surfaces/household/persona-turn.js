@@ -352,7 +352,7 @@ function createPersonaTurnHandler({
           recall = overlap ? deferredRecall(reading) : await reading;
           if (!recall) return fail(res, 503, 'Memories are unavailable. Try again before continuing.', 'MEMORY_NOTES_UNAVAILABLE');
         }
-        if (!picture && !pack.childSafe && clipPlayer) sound = sounds.select(userText);
+        if (!picture && !pack.childSafe && clipPlayer) sound = ownerScreen ? require('./turn-tools').preselectSound(sounds, userText) : sounds.select(userText);
         const preselected = Boolean(sound);
         const context = { savedNow, captured: family.captured, modeId: session.modeId, sound, latestUserText: userText,
           speechLanguage: preferredSpeechLanguage, automaticLanguage: !explicitSpeechLanguage(preference) };
@@ -398,7 +398,7 @@ function createPersonaTurnHandler({
           entry.artxEvidence = artxContext.observe(artx, req.body.artx);
         const offeredView = !picture && !entry.familyPage && !member && (!pack.childSafe || !safety.flagIds?.length) ? navigation : null;
         const readerSound = !picture && backend === 'agentx' && pack.id === 'kidx_reader' && !isLlmX;
-        const { familyTools, localTimer } = require('./turn-tools').bind({ session, ownerScreen, entry, event, kitchenTimer, tidySession, familyCards, language: preferredSpeechLanguage,
+        const { familyTools, localTimer, personalSound, youtube } = require('./turn-tools').bind({ session, preselected, body: req.body, workshop, ownerScreen, entry, event, kitchenTimer, tidySession, familyCards, language: preferredSpeechLanguage,
           features, inputOnly, consult, guardianSession, safety, backend, picture, isOpening, member, target, timerContext, familyToolTurn, readerSound,
           env: conversationEnv, coveredWeather, navigation: offeredView, screenRead, soundTurnId: clipPlayer ? soundTurnId : null, artxDisplayId: req.body?.artx?.displayId,
           sounds, artx, ambient, familyInbox: !savedNow && !family.captured && familyInbox, plants: runtimeServices.household?.plants });
@@ -455,7 +455,7 @@ function createPersonaTurnHandler({
           : [pack.childSafe ? familyIdentity(session.persona) : '', familyVoice && CLOCK_GUIDANCE,
           entry.ephemeral ? 'This is an ephemeral conversation. Use only its supplied active dialogue and attachments. Persistent personal memory and RAG are unavailable; no memory save or later recollection is confirmed.' : '',
           systemPromptFor(pack, { modeId: session.modeId }), pack.childSafe ? '' : session.persona?.identity,
-          familyTools ? familyTools.instructions : 'This turn uses AgentX/Ollama inference with the supplied context. No native agent tools, skills or Dreaming run here. Do not claim to access OpenClaw memory or execute actions. A note is saved only when the supplied context explicitly confirms it.',
+          familyTools ? familyTools.instructions : 'This turn uses AgentX/Ollama inference with the supplied context. No native agent tools, skills or Dreaming run here. Use supplied Core tools when relevant. Do not claim access to native memory or unconfirmed actions. A note is saved only when the supplied context explicitly confirms it.',
           workshopPrompt(workshop), sceneInstructions, isOpening ? llmx.openingPrompt(entry.applicationEvent) : '', presentation,
           isLlmX || member ? '' : conversationImages?.contract(session, backend, { familyVoice }), !isLlmX && pack.childSafe && visuals.publicWebHint?.(userText)].filter(Boolean).join('\n\n');
         const hermesInstructions = [session.persona?.identity,
@@ -486,7 +486,7 @@ function createPersonaTurnHandler({
         const spoken = require('./spoken-consultation').forTurn({ entry, session, backend, channel: req.body?.channel, env: conversationEnv, event,
           blocked: (familyToolTurn && localTimer) || familyTools?.names.includes('family_tidy_session') || picture || consult || member || entry.familyPage?.target || target || safety.flagIds?.length || savedNow || family.captured || sound || workshop,
           identity: pack.childSafe ? familyIdentity(session.persona) : session.persona?.name, context: [preparedRelayContext, repairContext, memberWork?.contextFor(session.sessionId), require('./spoken-consultation').screenReference(entry.presentationContext)].filter(Boolean).join('\n'), personalTasks: runtimeServices?.tasks?.personal });
-        const run = executeConversation({ backend, spoken, pageSelected: Boolean(entry.familyPage?.target), localTimer, navigation: offeredView, session: turnSession, ...((inputOnly || familyHermes) && { [householdUserText]: userText }), ...(guardianSession ? { canonicalSession: session,
+        const run = executeConversation({ backend, spoken, personalSound, youtubeEnabled: !!youtube, ...(backend === 'agentx' && { youtube }), pageSelected: Boolean(entry.familyPage?.target), localTimer, navigation: offeredView, session: turnSession, ...((inputOnly || familyHermes) && { [householdUserText]: userText }), ...(guardianSession ? { canonicalSession: session,
           ...(entry.performance?.guardian?.model && { model: entry.performance.guardian.model }),
           guardianStreaming: true, maxOutputTokens: 1024 } : {}), pack: isOpening ? { ...pack, maxTokens: 180 }
           : sceneEnabled ? { ...pack, maxTokens: 4096 } : pack, text: picture && entry.logoDrawing ? entry.logoDrawing.sceneText : userText,
@@ -526,7 +526,7 @@ function createPersonaTurnHandler({
         if (selection.knowledge) knowledge = selection.knowledge;
         if (!result.continuity && !pack.childSafe) continuity.personal = { status: 'ready', authority: 'agentx.core', notes: recall.memories };
         if (backend === 'opencode') knowledge.status = 'not-transmitted';
-        toolEvidence = result.tools;
+        toolEvidence = result.tools; youtube?.complete(result, display);
         const receiptSound = turnReceipts.receiptSound({ pack, clipPlayer, preselected, evidence: toolEvidence, sounds, soundTurnId });
         if (receiptSound !== undefined) sound = receiptSound;
         entry.plantDisplay ||= await turnReceipts.receiptPlant({ pack, backend, evidence: toolEvidence, plants: runtimeServices.household?.plants, language: preferredSpeechLanguage });

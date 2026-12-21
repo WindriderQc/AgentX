@@ -1,0 +1,78 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { harness } = require('./fixtures/persona-journey.cjs');
+const { createSoundLibrary } = require('../sound-library');
+const { bind, preselectSound, soundTools } = require('../turn-tools');
+const { receiptSound } = require('../turn-receipts');
+
+const sounds = createSoundLibrary();
+const session = { packId: 'personal_operator', scopeId: 'personal', agentId: 'main' };
+const owner = { session, ownerScreen: true, backend: 'agentx', sounds, soundTurnId: 'current',
+  entry: { attachments: [], abort: new AbortController(), clientTurnId: 'current' }, safety: {} };
+const call = play => ({ function: { name: 'get_sound', arguments: { query: 'elephant', play } } });
+
+test('only direct commands for a named clip use the personal shortcut', () => {
+  assert.equal(preselectSound(sounds, 'Fais-moi le bruit d’un éléphant.').id, 'elephant');
+  assert.equal(preselectSound(sounds, 'Cet éléphant est immense. Est-ce que tu peux faire le bruit d’un oiseau?').id, 'bird');
+  assert.equal(preselectSound(sounds, 'Play the sound of a wolf.').id, 'wolf');
+  for (const text of ['Ne joue pas le son du loup.', '« Fais le son du loup »', 'Pourquoi le loup pousse-t-il ce cri ?',
+    'Je cherche une vidéo du cri du loup.', 'Le loup', 'Fais le son du loup sans faire de bruit.',
+    'Fais-moi entendre le loup. Non, laisse tomber.', 'Play the sound of a wolf on YouTube.']) {
+    assert.equal(preselectSound(sounds, text), null, text);
+  }
+});
+
+test('personal playback is independent of the local wording, with no family grants or page navigation', async () => {
+  const text = 'J’aimerais écouter un pachyderme barrir.';
+  assert.equal(sounds.select(text), null);
+  const h = harness({ packId: session.packId, backend: 'agentx', sounds,
+    response: body => body.messages.at(-1).role === 'tool' ? 'Voici son barrissement.'
+      : { message: { tool_calls: [call(true), call(true)] } } });
+  const result = await h.turn(text, 'voice', { soundPlayback: true });
+  assert.ok(h.sent[0].tools.some(tool => tool.function.name === 'get_sound'));
+  assert.equal(result.tools.receipts.length, 1);
+  assert.deepEqual(result.sound, { ...sounds.get('elephant'), play: 'after-reply' });
+  assert.equal(h.turns[0].soundId, 'elephant');
+});
+
+test('looking up a personal clip without requesting playback never attaches it', async () => {
+  const h = harness({ packId: session.packId, backend: 'agentx', sounds,
+    response: body => body.messages.at(-1).role === 'tool' ? 'Oui.' : { message: { tool_calls: [call(false)] } } });
+  const result = await h.turn('Ton catalogue contient-il un barrissement ?', 'text', { soundPlayback: true });
+  assert.equal(result.tools.receipts[0].availability, 'available');
+  assert.equal(result.tools.receipts[0].playbackRequested, false);
+  assert.equal(result.sound, null);
+});
+
+test('the personal sound grant adds only the clip catalog and preserves separately bound tools', () => {
+  const { personalSound, localTimer, familyTools } = bind({ ...owner, kitchenTimer: {},
+    env: { HOUSEHOLD_FAMILY_TOOLS: 'network_devices,source_read' } });
+  assert.deepEqual(personalSound.names, ['get_sound']);
+  assert.deepEqual(localTimer.names, ['family_kitchen_timer']);
+  assert.equal(familyTools, null);
+  for (const change of [
+    { soundTurnId: null }, { sounds: null }, { preselected: true }, { ownerScreen: false }, { backend: 'openclaw' },
+    { features: { tool_get_sound: false } }, { session: { ...session, scopeId: 'family' } },
+    { session: { ...session, agentId: 'specialist' } }, { session: { ...session, llmx: true } },
+    { inputOnly: true }, { member: true }, { picture: true }, { consult: true }, { guardianSession: true },
+    { safety: { flagIds: ['danger'] } }, { entry: { ...owner.entry, attachments: [{}] } }
+  ]) assert.equal(soundTools({ ...owner, ...change }), null, JSON.stringify(change));
+});
+
+test('only an observed Core receipt of this personal turn can select a local clip', async () => {
+  const { receipt } = await soundTools(owner).execute(call(true));
+  const proof = { authority: 'agentx/core', status: 'observed', receipts: [receipt] };
+  const check = (evidence, extra) => receiptSound({ pack: { id: session.packId, childSafe: false },
+    clipPlayer: true, sounds, soundTurnId: 'current', evidence, ...extra });
+  assert.equal(check(proof).id, 'elephant');
+  for (const change of [{ turnId: 'older' }, { availability: 'unavailable' }, { playbackRequested: false },
+    { status: 'failed' }, { soundId: '../outside' }, { tool: 'other' }]) {
+    assert.ok(!check({ ...proof, receipts: [{ ...receipt, ...change }] }));
+  }
+  assert.ok(!check({ ...proof, status: 'unavailable' }));
+  assert.ok(!check({ ...proof, authority: 'other' }));
+  assert.ok(!check(proof, { clipPlayer: false }));
+  assert.ok(!check(proof, { preselected: true }));
+});

@@ -2,8 +2,8 @@
 
 const { resolveYoutubeVideos } = require('../../src/services/youtubeVideo');
 
-// Only a standalone personal request supplies a public search topic. Never
-// turn model output, previous screen content or a conversation into a query.
+// Standalone shortcuts only. Other phrasings go through the normal model
+// turn with video-tools. Never parse an assistant reply as a user command.
 const action = /^(?:(?:montre|affiche|mets?|lance|joue|trouve|cherche|ouvre)(?:[- ]moi)?|fais(?:[- ]moi)? jouer|(?:je veux|je voudrais|j['’]aimerais) (?:voir|regarder|(?:faire )?jouer)|(?:(?:can|could|would) you )?(?:show(?: me)?|find(?: me)?|play|open|put on)) /i;
 const question = /^(?:est[- ]ce que )?(?:(?:peux|pourrais|voudrais|veux|sais)[- ]tu|tu (?:peux|pourrais|voudrais|veux|sais)|(?:es[- ]tu|tu es) capable de|(?:as[- ]tu|tu as) la capacit[ée] de) (?:bien )?(?:me )?(?:montrer|afficher|mettre|lancer|lire|(?:faire )?jouer|trouver|chercher|ouvrir) /i;
 const noTopic = /^(?:(?:une?|la|des|les|a|the|some) )?(?:youtube )?vid[ée]os?(?: (?:sur |on )?youtube)?$|^(?:sur |on )?youtube$/i;

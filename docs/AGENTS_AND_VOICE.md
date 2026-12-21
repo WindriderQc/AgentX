@@ -1184,7 +1184,14 @@ still require device acceptance. Deploy the speech service and worker together
 before relying on these capabilities in a new Core build.
 
 
-### Family sound playback and spoken repairs
+### Sound playback and spoken repairs
+
+On a personal AgentX turn with a browser clip player, Core can select a
+recording directly for a short command naming one animal. Other phrasings
+leave the choice to the model through the shared `get_sound` tool. The model
+can look up a clip without playing it. Only a successful playback request
+bound to the current turn can attach a clip through the tool. This grant
+does not include the other Family tools.
 
 A local Family or Reader turn can use `get_sound` when the instance enables
 it and the client advertises clip playback. The model chooses whether to ask

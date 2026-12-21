@@ -222,7 +222,11 @@ function createNestorConsumerV1Routes({ runtimeServices, systemHealth } = {}) {
   }));
   router.post('/mcp', require('../src/services/agentToolUsage').usageMiddleware({ bus: 'owner' }), asyncRoute(async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
-    const message = await require('../src/services/mcpOwnerTools').handleOwnerMcp(req.body);
+    const message = await require('../src/services/mcpOwnerTools').handleOwnerMcp(req.body, {
+      model_status: () => require('../src/services/conversations/hermesModelStatus').ownerModelStatus({
+        env: req.app.locals.agentxConversationEnv, routing: runtimeServices.routing
+      })
+    });
     if (!message) return res.status(202).end();
     return res.json(message);
   }));

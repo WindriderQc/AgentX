@@ -237,5 +237,13 @@
     else controls();
     return player;
   }
-  root.NestorYoutubePlayer = Object.freeze({ create });
+  // Recheck the selected list after inference. Navigating away, starting
+  // playback or replacing the list invalidates the pending choice.
+  function playChoice(board, event) {
+    const row = board.context()[0];
+    if (row?.kind !== 'video' || !row.id || !row.revision || row.id !== event.id || row.revision !== event.revision
+      || !Array.isArray(row.titles) || !Number.isInteger(event.number) || event.number < 1 || event.number > row.titles.length) return;
+    return board.command('videoChoice', { number: event.number, autoplay: true, fullscreen: event.fullscreen === true });
+  }
+  root.NestorYoutubePlayer = Object.freeze({ create, playChoice });
 })(window);

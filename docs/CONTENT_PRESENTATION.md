@@ -222,8 +222,19 @@ pausing. “Remets le son” restores audio at the player's current level.
 The English commands are “volume up”, “volume down”, “mute the video”
 and “unmute the video”. They leave the microphone and device volume alone.
 
-Core handles standalone personal requests before native dispatch, after
-the normal safety check and without inference. A topic goes to the configured
+Standalone commands and direct links keep their fast local path. For other
+phrasings the personal model can call `youtube_search` with the requested
+public topic, then `youtube_play` with the number chosen in a later turn.
+The spoken decision passes video requests to the worker with those tools.
+The local worker can match a title using the current picker's numbered titles.
+The personal Hermes profile discovers the same tools on the owner MCP bus.
+In explicit-input-only mode Hermes receives the user's words and keeps its
+own history. Core checks the native run and its tool result before redeeming
+a short-lived, single-use ticket. Ambiguous or missing evidence leaves the
+player alone. The browser checks the selected list and revision again before
+requesting autoplay. Saved turns never repeat playback.
+
+A topic goes to the configured
 SearXNG service (`SEARXNG_URL`), first to the YouTube engine and then to a
 site-restricted web search if fewer than three matches are found. A direct
 link needs no search service. Only the validated video ID determines the

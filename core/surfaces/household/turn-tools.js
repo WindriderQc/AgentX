@@ -1,15 +1,47 @@
 'use strict';
 
 const { turnActivityTools, familyToolset } = require('./family-tools');
+const { normalize, hasSoundIntent } = require('./sound-library');
 
-function bind({ session, ownerScreen, entry, event, kitchenTimer, tidySession, familyCards, language, features,
-  inputOnly, consult, guardianSession, safety, backend, picture, isOpening, member, target, timerContext, familyToolTurn, readerSound,
-  env, coveredWeather, navigation, screenRead, soundTurnId, artxDisplayId, sounds, artx, ambient, familyInbox, plants }) {
-  const eligible = !inputOnly && !entry.ephemeral && !consult && !guardianSession && !entry.attachments.length && !safety.flagIds?.length;
+// Only a direct command ending in a single catalog name can bypass get_sound.
+// Send the name alone to the catalog so that its broad question/keyword
+// matcher cannot turn a discussion, a quote or a video topic into playback.
+function preselectSound(sounds, text) {
+  const raw = String(text || '').trim();
+  if (/[«»"“”]|(?:^|\s)['‘]|['’](?:\s|$)/.test(raw)) return null;
+  const command = normalize(raw.replace(/[.!?]+$/, '').split(/[.!?\n]/).at(-1));
+  const target = /^(?:fais(?:[- ]moi)?|joue(?:[- ]moi)?|(?:est[- ]ce que )?tu peux (?:me )?faire) (?:entendre |(?:le |un )?(?:bruit|son|cri|chant) (?:de |du |des |d'))(.+)$/.exec(command)
+    || /^(?:play (?:me )?(?:the |a )?(?:sound|call|noise) of |let me hear )(.+)$/.exec(command);
+  return target && !hasSoundIntent(target[1]) ? sounds.select(target[1]) : null;
+}
+
+function personalTurn({ ownerScreen, backend, session, entry, picture, isOpening, member, target }) {
+  return ownerScreen && backend === 'agentx' && (!session.agentId || session.agentId === 'main')
+    && !picture && !isOpening && !member && !entry.workId && !target;
+}
+
+function eligibleTurn({ inputOnly, entry, consult, guardianSession, safety }) {
+  return !inputOnly && !entry.ephemeral && !consult && !guardianSession && !entry.attachments.length && !safety.flagIds?.length;
+}
+
+// The personal player has its own grant for the shared clip catalog. Never
+// inherit other tools from the family's installation or replay a chosen clip.
+function soundTools(options) {
+  const { session, preselected, soundTurnId, sounds, features } = options;
+  if (!soundTurnId || !sounds || preselected || !personalTurn(options) || !eligibleTurn(options)
+    || session.packId !== 'personal_operator' || session.scopeId !== 'personal' || session.llmx) return null;
+  return familyToolset({ HOUSEHOLD_FAMILY_TOOLS: 'get_sound' },
+    { features, soundOnly: true, soundTurnId, toolDeps: { sounds } });
+}
+
+function bind(options) {
+  const { session, entry, event, kitchenTimer, tidySession, familyCards, language, features,
+    timerContext, familyToolTurn, readerSound, env, coveredWeather, navigation, screenRead, soundTurnId,
+    artxDisplayId, sounds, artx, ambient, familyInbox, plants } = options;
+  const eligible = eligibleTurn(options);
   const activity = turnActivityTools({ eligible, session, entry, language, kitchenTimer, tidySession, familyCards, plants });
   const onTimer = timer => event('timer', { timer });
-  const personal = ownerScreen && backend === 'agentx' && entry.clientTurnId && (!session.agentId || session.agentId === 'main')
-    && !picture && !isOpening && !member && !entry.workId && !target;
+  const personal = entry.clientTurnId && personalTurn(options);
   const localTimer = (familyToolTurn || personal) && activity.kitchenTimer
     ? familyToolset({}, { features, onTimer, toolDeps: { kitchenTimer: { ...activity.kitchenTimer, surface: personal ? 'personal' : 'family' } } }) : null;
   if (localTimer) localTimer.previousExchange = timerContext;
@@ -18,7 +50,10 @@ function bind({ session, ownerScreen, entry, event, kitchenTimer, tidySession, f
     soundOnly: readerSound, soundTurnId, artxDisplayId, artxRequestId: entry.clientTurnId || entry.imageTurnId,
     toolDeps: { sounds, artx, ambient, familyCards, familyInbox, tidy: activity.tidy, plants: activity.plants }
   }) : null;
-  return { familyTools, localTimer };
+  const { picture, isOpening, member, target, guardianSession, safety, workshop } = options;
+  const youtube = require('./video-tools').bind({ ...options,
+    blocked: picture || isOpening || member || target || guardianSession || safety.flagIds?.length || entry.familyPage || workshop });
+  return { familyTools, localTimer, personalSound: soundTools(options), youtube };
 }
 
 // Keep existing grants and dispatch both catalogs through their original executors.
@@ -30,4 +65,4 @@ function scopedTools(base, extra) {
     } };
 }
 
-module.exports = { bind, scopedTools };
+module.exports = { bind, scopedTools, soundTools, preselectSound };

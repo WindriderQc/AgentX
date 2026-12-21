@@ -82,7 +82,7 @@ function createHermesRunTransport({ config, policy, fetchImpl = globalThis.fetch
     const accepted = await json('/v1/runs', { method: 'POST', body: state.body,
       key: state.key, sessionKey: state.sessionKey, signal });
     if (!/^run_[a-zA-Z0-9_-]+$/.test(accepted.run_id || '')) throw fault('Hermes did not return a native run identity.');
-    acceptedRun?.();
+    acceptedRun?.(accepted);
     return save(request, { ...state, runId: accepted.run_id, state: 'running' });
   }
   async function status(state, signal) {
@@ -208,9 +208,13 @@ function createHermesRunTransport({ config, policy, fetchImpl = globalThis.fetch
       pendingUsage: request.session.hermesRuntime?.pendingUsage || [] });
     let settled = false, streamed = '';
     const receipts = [];
+    let deliveryReceipts;
     try {
       requestedAt = Date.now();
-      state = await accept(request, state, request.signal, () => { phases = { accepted: Date.now() - requestedAt }; });
+      state = await accept(request, state, request.signal, accepted => {
+        phases = { accepted: Date.now() - requestedAt };
+        if (policy.deliverTools && !accepted.replayed) deliveryReceipts = [];
+      });
       await request.onStarted?.(sessionKey, state.runId);
       request.onActivity?.({ kind: 'processing', agentId: 'hermes' });
       const response = await http(pathFor(state) + '/events', { signal: request.signal, sessionKey });
@@ -244,9 +248,13 @@ function createHermesRunTransport({ config, policy, fetchImpl = globalThis.fetch
         if (type === 'tool.started') request.onActivity?.({ kind: 'tool', agentId: 'hermes', tool: String(event.tool || '').slice(0, 120) });
         if (type === 'tool.completed') request.onActivity?.({ kind: 'tool_result', agentId: 'hermes',
           tool: String(event.tool || '').slice(0, 120), status: event.error ? 'failed' : 'completed' });
+        if (type === 'tool.failed') deliveryReceipts = undefined;
         if (type === 'tool.completed') {
           receipts.push({ tool: String(event.tool || '').slice(0, 120),
             status: event.error ? 'failed' : 'completed', runId: state.runId, authority: 'hermes' });
+          // Some native streams include a pairing id. Match it in memory
+          // without publishing it or adding it to durable activity records.
+          deliveryReceipts?.push({ ...receipts.at(-1), runId: event.run_id, callId: event.tool_call_id });
           // Retain content-free evidence before consuming another event. A
           // restart must not turn a known retrieval into an empty receipt list.
           state = await save(request, { ...state, toolReceipts: [...receipts] });
@@ -259,7 +267,11 @@ function createHermesRunTransport({ config, policy, fetchImpl = globalThis.fetch
       }, request.signal);
       const observed = await status(state, request.signal);
       await terminal(request, state, observed, true, { streamed, interimEnd }); settled = true;
-      return result(observed, request.session.hermesRuntime, streamed, receipts);
+      const delivered = result(observed, request.session.hermesRuntime, streamed, receipts);
+      // Only a newly observed, successful run can deliver an interactive result.
+      // Neither replay nor stop/recovery can issue the action again.
+      if (deliveryReceipts?.length) await policy.deliverTools(http, request, { ...state, toolReceipts: deliveryReceipts }, observed, delivered);
+      return delivered;
     } catch (error) {
       // Background consultations have a durable status reader. A transport
       // failure alone cannot authorize a second acceptance or a stop.

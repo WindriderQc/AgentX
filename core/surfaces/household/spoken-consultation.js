@@ -73,6 +73,8 @@ function messagesFor(request) {
     'Dans ce cas laisse texte vide, Core transmet la demande originale. Une citation ou une demande retirée ne lance rien. ' +
     'Tu ne réalises aucune action. Un travail déjà en cours continue séparément, réponds à la nouvelle question.',
     pack.childSafe ? 'Espace Famille : refuse les données personnelles privées, même par délégation.' : 'Respecte les capacités de cet espace personnel.',
+    request.youtube && 'Nestor peut chercher et jouer des vidéos YouTube. Pour trouver, montrer ou lancer une vidéo, y compris un choix dans la liste, choisis consulter.',
+    request.personalSound && 'Pour faire entendre un bruit du catalogue sonore, choisis consulter.',
     request.navigation && 'Pour présenter une vue demandée à l’écran, choisis consulter. Le sélecteur de vues appartient au tour qui suit.',
     speechLanguage ? 'Langue : ' + speechLanguage : ''].filter(Boolean).join('\n');
   const current = spoken.context ? [selectedContextBlock(spoken.context), CURRENT_REQUEST_LABEL, text].join('\n\n') : text;

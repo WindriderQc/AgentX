@@ -41,6 +41,12 @@ function createHermesTransport({ env = process.env, pageExplanation, ...dependen
     && session.scopeId === 'personal' && !session.llmx;
   const policy = {
     routingSource: 'hermes/nestor',
+    async deliverTools(http, request, state, receipt, response) {
+      if (request.youtubeEnabled !== true || request.signal?.aborted || !accepts(request.session, request.pack)) return;
+      const ticket = await require('./hermesVideoDelivery').videoTicket(http, state, receipt, request.signal);
+      // Readable by the active surface, absent from JSON, spreads and durable receipts.
+      if (ticket) Object.defineProperty(response, 'youtubeTicket', { value: ticket });
+    },
     confirmVoiceDelivery(http, state, receipt, streamed) {
       const sent = state.inputPolicy === 'explicit-page-question' ? { ...state, requestText: submittedText(state) } : state;
       return require('./hermesVoiceDelivery').confirmVoiceDelivery(http, sent, receipt, streamed);

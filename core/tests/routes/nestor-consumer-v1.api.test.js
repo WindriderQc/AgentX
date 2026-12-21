@@ -29,9 +29,9 @@ jest.mock('../../config/logger', () => ({ error: jest.fn(), warn: jest.fn(), inf
 
 const createRoutes = require('../../routes/nestor-consumer-v1');
 
-function buildApp() {
+function buildApp(routing) {
   const app = express();
-  const runtimeServices = { inference: { execute: jest.fn() } };
+  const runtimeServices = { inference: { execute: jest.fn() }, routing };
   app.use(express.json());
   app.use((req, _res, next) => {
     Object.defineProperty(req, 'ip', {
@@ -65,6 +65,36 @@ describe('Nestor v1 consumer contract routes', () => {
 
     expect(capabilities.body.data.contract.version).toBe('1.2.0');
     expect(capabilities.headers['x-agentx-consumer-contract']).toBe('1.2.0');
+  });
+
+  it('offers the configured personal Hermes model on the owner bus without accepting a profile, host or question', async () => {
+    let target = 'synthetic-current';
+    const routing = { getEffectiveSnapshot: jest.fn(async () => ({
+      principalTopology: { model: target, pinAligned: true, hostUrl: 'http://fixture.local', contextSize: 2048 }
+    })) };
+    const owner = buildApp(routing);
+    owner.locals.agentxConversationEnv = { HOUSEHOLD_HERMES_URL: 'http://hermes.test', HOUSEHOLD_HERMES_TOKEN: 'fixture-secret' };
+    const mcp = async (method, params) => (await request(owner).post('/api/consumers/nestor/v1/mcp')
+      .send({ jsonrpc: '2.0', id: 1, method, params }).expect(200)).body.result;
+    const read = args => mcp('tools/call', { name: 'model_status', arguments: args });
+    const fetch = jest.spyOn(globalThis, 'fetch').mockImplementation(async () =>
+      Response.json({ provider: 'custom', model: 'agentx-primary', ignored: 'private details' }));
+    try {
+      const list = await mcp('tools/list');
+      expect(list.tools.find(tool => tool.name === 'model_status').annotations.readOnlyHint).toBe(true);
+      for (const args of [{ profile: 'other' }, { host: 'outside' }, { text: 'context' }]) expect((await read(args)).isError).toBe(true);
+      expect(fetch).not.toHaveBeenCalled();
+      expect((await read({})).structuredContent).toEqual({ source: 'hermes.personal.configuration',
+        status: 'available', model: target, observedAt: expect.any(String) });
+      target = 'synthetic-changed';
+      expect((await read({})).structuredContent.model).toBe(target);
+      expect(fetch).toHaveBeenCalledWith('http://hermes.test/api/model/options', expect.objectContaining({ method: 'GET' }));
+      expect(routing.getEffectiveSnapshot).toHaveBeenCalledWith(expect.objectContaining({ configuredOnly: true }));
+      owner.locals.agentxConversationEnv.HOUSEHOLD_PROTECTED_SOURCES_LOCAL_ONLY = 'true';
+      expect((await read({})).isError).toBe(true);
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(mockExecuteInference).not.toHaveBeenCalled();
+    } finally { fetch.mockRestore(); }
   });
 
   it('delegates inference, memory, metrics, and router reads', async () => {

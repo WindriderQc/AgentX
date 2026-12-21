@@ -159,6 +159,9 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
   // Each surface supplies its own turn-bound tools. A spoken personal
   // consultation can also use its existing scoped reads.
   let toolset = request.familyTools || require('./family-tools').withNavigation(request.navigation, thinker && request.spoken.personalReads);
+  const extras = !request.relayOccupation && backend === 'agentx' && !pack.childSafe
+    ? [request.personalSound, request.youtube].filter(Boolean) : [];
+  for (const extra of extras) toolset = require('./turn-tools').scopedTools(toolset, extra);
   const baseTools = toolset;
   const localTimer = !request.relayOccupation && backend === 'agentx' && request.localTimer;
   const combined = localTimer && require('./turn-tools').scopedTools(baseTools, localTimer);
@@ -168,7 +171,7 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
     && session.packId === 'kidx_nestor' && session.scopeId === 'family' && ['voice', 'text'].includes(request.channel);
   const instructions = [agentxInstructions,
     thinker && request.spoken.personalReads && 'Only the listed Core tools are available. Base current task and calendar answers on their receipts.',
-    request.navigation && !request.familyTools && toolset.instructions
+    request.navigation && !request.familyTools && toolset.instructions, ...extras.map(extra => extra.instructions)
   ].filter(Boolean).join('\n');
   const conversationMessages = prepared.map(({ attachments, ...message }) => message);
   // Prepared references belong to this request, outside the system role and saved dialogue.
