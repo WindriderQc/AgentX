@@ -1556,6 +1556,16 @@
       "secret": false,
       "description": "Finance inbox scan interval in milliseconds, at least 60000. Unset or lower: 900000 (15 minutes)."
     },
+    "FINANCE_INBOX_SCHEDULE_ENABLED": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": "true",
+      "category": "finance",
+      "secret": false,
+      "description": "Core polls a configured Finance inbox by default. Set to false for Operations to trigger scheduled scans while Core keeps its singleton and manual scans."
+    },
     "FINANCE_REVIEW_PATH": {
       "services": [
         "core"

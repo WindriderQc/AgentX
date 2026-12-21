@@ -22,6 +22,7 @@ const statementDeposit = require('../src/services/finance/financeStatementDeposi
 const access = require('../src/services/finance/financeAccess');
 const goals = require('../src/services/finance/financeGoals');
 const { readScope } = require('../src/services/finance/financeReadScope');
+const OPERATION_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
 function sendError(res, error) {
   const status = Number.isInteger(error.status) && error.status >= 400 && error.status < 600 ? error.status : 500;
@@ -112,9 +113,23 @@ function createFinanceRoutes({ inbox = financeInbox } = {}) {
     { createdBy: String(req.body?.createdBy || 'owner').slice(0, 40) })));
   router.get('/inbox', handle(() => inbox().status()));
 
-  // Ingestion can take minutes per statement; the scan runs in the background
-  // and its results appear on GET /inbox.
+  // Interactive scans return immediately. Operations waits for scanOnce's own
+  // admission and release; an outer reader would prevent an ingestion upgrade.
   router.post('/inbox/scan', async (req, res) => {
+    if (Object.hasOwn(req.body || {}, 'operationRequestId')) {
+      const requestId = req.body.operationRequestId;
+      if (typeof requestId !== 'string' || !OPERATION_ID.test(requestId)) {
+        return res.status(400).json({ status: 'error', code: 'FINANCE_OPERATION_ID_INVALID' });
+      }
+      try {
+        const receipt = await inbox().scanForOperations(requestId);
+        if (!receipt) return res.status(409).json({ status: 'error', code: 'FINANCE_SCAN_UNAVAILABLE' });
+        return res.json({ status: 'success', data: receipt });
+      } catch {
+        // File names, ledger data and native errors stay inside Finance.
+        return res.status(503).json({ status: 'error', code: 'FINANCE_SCAN_FAILED' });
+      }
+    }
     try { return await access.withAccess(async () => {
     const target = inbox();
     if (!target.settings.enabled) {
