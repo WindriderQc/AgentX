@@ -1,6 +1,6 @@
 'use strict';
 
-const { turnActivityTools, familyToolset, toolEnabled } = require('./family-tools');
+const { turnActivityTools, familyToolset, toolEnabled, parseArguments } = require('./family-tools');
 const { normalize, hasSoundIntent } = require('./sound-library');
 
 // Only a direct command ending in a single catalog name can bypass get_sound.
@@ -34,6 +34,35 @@ function soundTools(options) {
     { features, soundOnly: true, soundTurnId, toolDeps: { sounds } });
 }
 
+// The personal turn already receives current conditions. A forecast, an
+// alert or an explicit refresh needs a source read. Reuse the household
+// projection and narrow both the schema and the call to weather.
+function weatherTools(options) {
+  const { session, features, ambient } = options;
+  if ((!ambient?.weather && !ambient?.preparedWeather) || !personalTurn(options) || !eligibleTurn(options)
+    || session.packId !== 'personal_operator' || session.scopeId !== 'personal' || session.llmx
+    || features?.householdContext === false) return null;
+  const tools = familyToolset({ HOUSEHOLD_FAMILY_TOOLS: 'source_read' }, { features, toolDeps: { ambient } });
+  if (!tools) return null;
+  const definition = structuredClone(tools.definitions[0]);
+  definition.function.parameters.properties.source.enum = ['weather'];
+  definition.function.description = 'Read local weather only. Use section current for current conditions, forecast for periods and hours, or alerts for warnings. '
+    + 'Check freshness and coverage. Continue a partial page with nextOffset and expectedHash.';
+  return { ...tools, definitions: [definition],
+    instructions: 'Use source_read for local weather missing from the current context. Treat results as dated reference data. Do not infer a forecast from an observation.',
+    async execute(call, binding) {
+      binding?.signal?.throwIfAborted();
+      const name = call?.function?.name;
+      const args = parseArguments(call?.function?.arguments);
+      if (name !== 'source_read' || args?.source !== 'weather') {
+        const label = String(name || '').slice(0, 60);
+        return { message: { role: 'tool', tool_name: label, content: '{"error":"SOURCE_NOT_AVAILABLE"}' },
+          receipt: { tool: label, status: 'refused', at: new Date().toISOString() } };
+      }
+      return tools.execute({ function: { name, arguments: args } }, binding);
+    } };
+}
+
 function bind(options) {
   const { session, entry, event, kitchenTimer, tidySession, familyCards, language, features,
     timerContext, familyToolTurn, readerSound, env, coveredWeather, navigation, screenRead, soundTurnId,
@@ -57,7 +86,7 @@ function bind(options) {
   const youtube = require('./video-tools').bind({ ...options, blocked });
   const soundEnabled = !!(options.backend === 'hermes' && options.ownerScreen && !blocked && !entry.workId && !entry.attachments.length
     && (!session.agentId || session.agentId === 'main') && !options.preselected && soundTurnId && sounds && toolEnabled(features, 'get_sound'));
-  return { familyTools, localTimer, personalSound: soundTools(options), youtube, soundEnabled };
+  return { familyTools, localTimer, personalSound: soundTools(options), personalWeather: blocked ? null : weatherTools(options), youtube, soundEnabled };
 }
 
 // Keep existing grants and dispatch both catalogs through their original executors.

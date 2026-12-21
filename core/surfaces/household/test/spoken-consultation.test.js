@@ -125,8 +125,12 @@ test('the spoken decision learns about available reads, the timer and the active
   assert.match(prompt(), /agenda.*tâches personnelles.*consulter/);
   assert.match(prompt(), /minuterie.*consulter/);
   assert.doesNotMatch(prompt(), /contrôler la vidéo/);
-  req.youtube.names.push('control_presentation');
+  req.youtube.names = ['control_presentation'];
   assert.match(prompt(), /contrôler la vidéo.*consulter/);
+  assert.doesNotMatch(prompt(), /YouTube/);
+  req.youtube.names = ['youtube_play'];
+  assert.match(prompt(), /jouer une vidéo YouTube.*consulter/);
+  assert.doesNotMatch(prompt(), /trouver ou montrer/);
 });
 
 test('only a pending consulted turn detaches and its original id owns the worker', async () => {
