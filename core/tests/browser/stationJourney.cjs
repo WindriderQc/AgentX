@@ -1,7 +1,8 @@
 'use strict';
 // STATION_TEST_DIST=/path/to/GraphysX-Web/dist node core/tests/browser/stationJourney.cjs
 // Two loopback origins, the real Core relay and a built GraphysX station. The
-// telemetry is synthetic. The XR stub stops at requestSession, before headset use.
+// telemetry is synthetic except for a fixed historical ISS element set. The
+// XR stub stops at requestSession, before headset use.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -24,6 +25,16 @@ function mountFixtures(app) {
   const generatedAt = new Date().toISOString(), expiresAt = new Date(Date.now() + 60000).toISOString();
   const revision = 'a'.repeat(64);
   const data = {
+    // Historical CelesTrak pair used in mcpIssTools.test.js. The feed carries
+    // NORAD identifiers as strings, and the orbit epoch comes from the TLE.
+    '/api/data-toolbox/live-data/satellites/latest': [{
+      ts: '2026-10-24T06:00:00Z',
+      payload: {
+        noradId: '25544',
+        tle1: '1 25544U 98067A   26297.20915682  .00007800  00000+0  14938-3 0  9991',
+        tle2: '2 25544  51.6335  21.6229 0006884 302.9098  57.1228 15.49030149591752'
+      }
+    }],
     '/api/nerve-center/ecosystem/live': {
       contract: 'agentx.ecosystem-live/v1', generatedAt, expiresAt, nodes: [],
       read: { contract: 'agentx.presentation-read/v1', id: 'view_' + revision, revision,
@@ -77,12 +88,15 @@ async function checkStation(page, origin, { generatedAt, endpoints }) {
   assert.equal(response.headers()['permissions-policy'], 'xr-spatial-tracking=(self)');
   await page.waitForFunction(() => {
     const state = window.graphysxStation?.state();
-    return state?.earth === 'ready' && state.clouds.source === 'core' && state.satellites.status === 'available';
+    return state?.earth === 'ready' && state.clouds.source === 'core' &&
+      state.satellites.status === 'available' && state.iss?.world?.length === 3;
   });
   const state = await page.evaluate(() => window.graphysxStation.state());
   assert.equal(state.station.pollCore, true);
   assert.equal(await page.locator('a[data-param="demo"]').count(), 0);
   assert.equal(state.station.live, 'available');
+  assert.equal(state.iss.epoch, '2026-10-24T05:01:11.149Z');
+  assert.ok(state.iss.world.every(Number.isFinite), 'The ISS has a computed position');
   assert.equal(state.demo, false);
   assert.equal(state.clouds.acquiredAt, generatedAt);
   for (const url of [...textures, ...endpoints]) assert.ok(loaded.has(url), 'Missing GET ' + url);

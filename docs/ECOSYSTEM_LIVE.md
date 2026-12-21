@@ -102,8 +102,10 @@ cannot reach the station or its assets.
 The System menu links to **Station**. The standalone ecosystem view also offers
 **Entrer dans la station** when configured and the browser reports support for
 `immersive-vr`. Opening `/station` redirects locally to `/station?live=core` so
-the scene reads the existing ecosystem, GPU, orbit and cloud endpoints. The
-optional `intro=0` and `view=station` switches affect only the initial view.
+the scene reads the existing ecosystem, GPU, orbit and cloud endpoints.
+For the ISS, the scene reads the latest orbital elements for NORAD 25544 from
+`GET /api/data-toolbox/live-data/satellites/latest?limit=100` on Core.
+The optional `intro=0` and `view=station` switches affect only the initial view.
 Starting an immersive session requires a user gesture on the station page.
 
 Core fetches the published HTML (64 KiB maximum), relays the Vite entry and
@@ -121,7 +123,8 @@ directory and `AGENTX_PLAYWRIGHT_MODULE` pointing to Playwright:
 node core/tests/browser/stationJourney.cjs
 ```
 
-The check uses synthetic observations and intercepts the WebXR session request.
+The check uses synthetic observations and a historical ISS element set,
+verifies the computed position and intercepts the WebXR session request.
 Verify immersive entry and frame rate separately on a physical headset.
 
 ## Station cloud map
