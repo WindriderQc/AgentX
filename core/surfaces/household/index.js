@@ -461,6 +461,7 @@ function register(api) {
   const validClientTurnId = value => typeof value === 'string' && /^[a-zA-Z0-9-]{16,80}$/.test(value);
   const registerBrowserSessionControls = createBrowserSessionControls({
     personas, conversations, envelope, cleanText, fail, activePersonaTurns, retired, archiveWorks: () => conversationWorks?.repo,
+    openCodeAvailable: configuredOpenCode(conversationEnv) && !protectedSourcesLocalOnly(conversationEnv),
     validClientTurnId, nestorClient, memberWork, desktopHistory: executeConversation.desktopHistory, reconcileConversation: session => executeConversation.reconcile?.(session)
   });
   registerBrowserSessionControls('/private', 'personal_operator'); visuals.register(personas); brain.register(personas); memberWork.register(personas);

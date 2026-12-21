@@ -677,6 +677,10 @@ a.service { text-decoration: none; }
 .conversation-team .team-card.active { border-color: #52cfc5; background: #173d43; font-weight: 600; }
 .conversation-team .team-card:disabled { opacity: .45; cursor: not-allowed; }
 .conversation-message.assistant[data-speaker]::before { content: attr(data-speaker); display: block; margin-bottom: 4px; color: #e0b252; font-size: .78rem; font-weight: 600; letter-spacing: .02em; }
+.oc-reader { width: min(46rem, 90vw); max-height: 85dvh; padding: 0 1rem 1rem; background: #1a1c13; color: inherit; border: 1px solid #3c3f30; border-radius: 18px; }
+.oc-reader::backdrop { background: rgb(0 0 0 / .55); }
+.oc-reader > header { position: sticky; top: 0; padding: .75rem 0; background: inherit; display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
+.oc-reader > header a { margin-left: auto; }
 .conversation-history { border: 1px solid #3c3f30; border-radius: 18px; padding: 18px; margin-bottom: 24px; background: #1a1c13; }
 .conversation-history-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
 .conversation-history-heading h2 { font-size: 1.05rem; margin: 0; }

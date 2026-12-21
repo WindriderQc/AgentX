@@ -3,8 +3,8 @@ window.ConversationEngines = {
   available(runtime, family) {
     if (runtime?.protectedSourcesLocalOnly) return ['agentx'];
     const allowed = runtime?.inputCapabilities?.[family ? 'family' : 'personal'];
-    if (allowed) return Object.keys(allowed).filter(engine => !family || ['agentx', 'openclaw'].includes(engine)
-      || engine === 'hermes' && runtime.familyDefaultBackend === 'hermes');
+    if (allowed) return Object.keys(allowed).filter(engine => engine === 'opencode' ? !family && runtime.opencodeConfigured !== false
+      : !family || ['agentx', 'openclaw'].includes(engine) || engine === 'hermes' && runtime.familyDefaultBackend === 'hermes');
     return [runtime?.openclawConfigured !== false && 'openclaw', 'agentx', !family && runtime?.hermesConfigured === true && 'hermes', !family && runtime?.opencodeConfigured === true && 'opencode'].filter(Boolean);
   },
   choose(runtime, family, preferred) {
@@ -55,6 +55,8 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   const [{ personas: catalog, runtime }, agentCatalog, screenCatalog] = await Promise.all([api('/api/voice-personas/catalog'),
     family ? Promise.resolve({ agents: [{ id: 'family', name: 'Nestor Family' }] }) : api('/api/voice-personas/private/agents').catch(() => null),
     api('/api/voice-personas/' + (family ? 'family' : 'private') + '/screen-pages').catch(() => null)]);
+  const openCode = engines.available(runtime, family).includes('opencode');
+  const readOnly = session => session.backend === 'opencode' && (!openCode || session.readOnly === true);
   if (screenCatalog) window.AgentXScreenPages?.configure(screenCatalog.destinations);
   const personas = family ? catalog.filter(p => p.id === 'nestor') : catalog;
   const agents = agentCatalog?.agents?.length ? agentCatalog.agents : [{ id: 'main', name: 'Main', personalNotes: true }];
@@ -86,7 +88,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
         <div id="conversationLocked" class="ss-lock" role="status" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg><span id="conversationLockedText"></span><button id="conversationLockedNew" class="ss-link" type="button">New conversation</button></div>
         <div class="ss-fields">
           <label class="ss-field">Engine<select id="conversationBackend" aria-describedby="conversationNativeSourceNotice">${engines.available(runtime, family).map(value => `<option value="${esc(value)}">${esc(engines.label(value))}</option>`).join('')}</select></label>
-          ${family ? '' : window.OpenCodeModelPicker.fields}
+          ${openCode ? window.OpenCodeModelPicker.fields : ''}
           <label class="ss-field" id="conversationNativeAgent">Member<select id="conversationAgent">${agents.map(agent => `<option value="${esc(agent.id)}" ${agent.id === 'main' ? 'selected' : ''}>${esc(agent.name)}</option>`).join('')}</select></label>
           <label class="ss-field" id="conversationPersonaField">Style<select id="conversationPersona">${personas.map(p => `<option value="${esc(p.id)}" ${p.id === 'nestor' ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select></label>
         </div>
@@ -192,7 +194,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   const backendPicker = el('conversationBackend');
   backendPicker.value = engines.choose(runtime, family);
   let followDesktop;
-  const ocPicker = !family && window.OpenCodeModelPicker.mount(el, api);
+  const ocPicker = openCode && window.OpenCodeModelPicker.mount(el, api);
   const agentPicker = el('conversationAgent');
   agentPicker.disabled = family || !agentCatalog;
   if (family) agentPicker.value = 'family';
@@ -759,7 +761,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     toolbar: app.querySelector('.conversation-toolbar'), sceneBar: avatar?.sceneBar, family, language, signal: voiceEvents.signal,
     phrases: () => screenWords?.phrases() || [], switcher: () => quickAgents && team
   });
-  if (!family) followDesktop = window.OpenCodeDesktop.mount({ api, sessionBase, transcript, avatar, signal: voiceEvents.signal });
+  if (openCode) followDesktop = window.OpenCodeDesktop.mount({ api, sessionBase, transcript, avatar, signal: voiceEvents.signal });
   window.addEventListener('online', onRecognitionOnline, { signal: voiceEvents.signal }); window.addEventListener('storage', onVoiceIntent, { signal: voiceEvents.signal });
   const voiceLifetime = new MutationObserver(() => {
     if (voiceHost.isConnected) return;
@@ -1038,7 +1040,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   const recap = family ? null : ConversationRecap.mount({ host: el('conversationRecap'), api, base: sessionBase,
     currentId: () => conversation.session?.sessionId || null, title: 'Conversation recap',
     prepare: async () => { if (textBusy || conversation.state === 'thinking') return false; conversation.stop(true); await releaseOpen(); },
-    onResume: async id => { const data = await api(`${sessionBase}/${encodeURIComponent(id)}/history`); return resumeSession(data.session, el('conversationHistoryToggle')); }
+    onResume: async id => { const history = await api(`${sessionBase}/${encodeURIComponent(id)}/history`); return resumeSession(history.session, el('conversationHistoryToggle'), { history }); }
   });
   if (!privacyChoice.snapshot().ephemeral) void recap?.refresh();
   window.HouseholdArchive.mount(el('conversationRecent'), { sessionBase, api, family });
@@ -1060,7 +1062,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     stopPreview();
     if (framed) window.IllustratedFrame?.end();
     captureRequests?.reset(); recap?.clear();
-    el('conversationResume').hidden = true; conversation.stop();
+    el('conversationResume').hidden = true; conversation.stop(readOnly(session));
     void releaseOpen();
     const epoch = conversation.epoch;
     if (button) button.disabled = true;
@@ -1068,6 +1070,10 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
     try {
       const data = history || await api(`${sessionBase}/${encodeURIComponent(session.sessionId)}/history`);
       if (epoch !== conversation.epoch) return;
+      if (readOnly(data.session)) {
+        conversation.show(conversation.state);
+        return window.OpenCodeDesktop.showArchive(data, sessionBase);
+      }
       conversation.session = data.session; privacyChoice.restore(data.session); privacyBackend = null; renderPrivacy(); workflow?.follow(data.session.sessionId); work?.follow(data.session.sessionId);
       drafts.clear();
       const saved = data.session;
@@ -1096,11 +1102,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
         }), turn);
       });
       workflow?.restore(data.session.sessionId, data.turns || []);
-      if (data.turns?.length >= data.policy?.maximumDisplayedTurns && saved.turnCount > data.turns.length) {
-        const earlier = document.createElement('p'); earlier.className = 'conversation-earlier';
-        earlier.textContent = `The ${data.turns.length} most recent messages are shown; older ones remain saved.`;
-        transcript.prepend(earlier);
-      }
+      ConversationSettings.historyLimit(transcript, data);
       void ConversationImages.resume(`${sessionBase}/${encodeURIComponent(data.session.sessionId)}`, block => { if (!board.has(`image:${block.operation.id}`)) board.add(block, { recovered: true }); },
         { current: () => conversation.session?.sessionId === data.session.sessionId }); // starting voice moves the epoch
       personalNotes.show(data.turns?.at(-1)?.personalContinuity);
@@ -1127,11 +1129,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
         const item = document.createElement('div'); item.className = 'conversation-history-entry';
         item.append(button);
         if (!family) {
-          const actions = document.createElement('div'); actions.className = 'conversation-history-actions';
-          const desktop = session.backend === 'opencode' && window.OpenCodeDesktop.link(session.openCodeSessionId);
-          if (desktop) actions.append(desktop);
-          const download = document.createElement('a'); download.className = 'button'; download.textContent = 'Export';
-          download.href = `${sessionBase}/${encodeURIComponent(session.sessionId)}/export`; download.download = 'agentx-conversation.json';
+          const actions = ConversationSettings.historyActions(sessionBase, session, readOnly(session));
           const erase = document.createElement('button'); erase.type = 'button'; erase.className = 'button'; erase.textContent = 'Delete';
           erase.onclick = async () => {
             if (!window.confirm('Delete this conversation and its files in AgentX? Memories saved separately and copies in external services are kept.')) return;
@@ -1142,7 +1140,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
               setHistoryOpen(true);
             } catch (error) { el('conversationStatus').textContent = error.message; erase.disabled = false; }
           };
-          actions.append(download, erase); item.append(actions);
+          actions.append(erase); item.append(actions);
         }
         recent.append(item);
       }
