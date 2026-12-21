@@ -189,3 +189,28 @@ test('the principal handles scoped speech and the admitted guardian reply keeps 
     }
   }
 });
+
+test('personal voice can consult for a freely phrased video choice without replacing scoped reads', async t => {
+  t.mock.method(spoken, 'pinned', target);
+  const req = { ...request(), session: personal, pack: { ...pack, id: personal.packId, childSafe: false },
+    text: 'Je prendrais celle avec le planeur, fais partir ça en grand.' };
+  const entry = { abort: new AbortController(), attachments: [] };
+  const events = [];
+  const row = { contract: 'agentx.presentation/v1', id: 'list', revision: 'r', kind: 'video',
+    status: 'external', observation: 'metadata_only', titles: ['Acrobatie', 'Planeur'] };
+  req.youtube = require('../video-tools').bind({ ownerScreen: true, session: personal, backend: 'agentx', entry,
+    body: { stream: true, screen: [row] }, env: { SEARXNG_URL: 'https://search.invalid' }, event: (...e) => events.push(e) });
+  req.spoken.personalReads = personalReads(personal, { personalTasks: { list() {} } });
+  const reply = await run(req, async body => {
+    if (body.model === 'speaker') {
+      assert.match(body.messages[0].content, /YouTube.*consulter/);
+      return result('speaker', '{"mode":"consulter","texte":""}');
+    }
+    if (body.messages.at(-1).role === 'tool') return result('worker', 'Le planeur.');
+    const names = body.tools.map(d => d.function.name);
+    assert.ok(names.includes('youtube_play') && names.includes('youtube_search') && names.includes('list_personal_tasks'));
+    return result('worker', '', { message: { tool_calls: [{ function: { name: 'youtube_play', arguments: { number: 2, fullscreen: true } } }] } });
+  });
+  req.youtube.complete(reply, []);
+  assert.deepEqual(events, [['youtube-play', { id: 'list', revision: 'r', number: 2, fullscreen: true }]]);
+});

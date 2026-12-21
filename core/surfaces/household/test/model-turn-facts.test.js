@@ -39,6 +39,21 @@ test('an addressed model question uses the configured name and its own language'
   assert.equal(fallback?.text, 'Hermes is configured to use fixture/remote.');
 });
 
+test('the profile read works without a matching command and rejects an alias outside the custom provider', async () => {
+  const { readModelStatus } = require('../../../src/services/conversations/hermesModelStatus');
+  assert.equal(requestsCurrentModel('Avec quel moteur est-ce que tu me réponds ?'), false);
+  const profile = { provider: 'remote', model: 'fixture/other' };
+  const transport = { configuredProfile: async () => profile };
+  let reads = 0;
+  const routing = { getEffectiveSnapshot: async () => { reads++; return {}; } };
+  assert.equal((await readModelStatus(transport, routing)).model, 'fixture/other');
+  for (const model of ['agentx-primary', 'agentx-host/other', 'https://fixture.invalid/private']) {
+    profile.model = model;
+    assert.deepEqual(await readModelStatus(transport, routing), { source: 'hermes.personal.configuration', status: 'unavailable' });
+  }
+  assert.equal(reads, 0);
+});
+
 test('typed and spoken questions read the profile and the current route without creating a native run', async () => {
   const calls = [], events = [];
   const hermesClient = createHermesTransport({ env, fetchImpl: async (url, options) => {

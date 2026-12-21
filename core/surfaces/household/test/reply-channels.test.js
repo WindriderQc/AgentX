@@ -282,7 +282,7 @@ test('the prompt contract offers secrets only outside Famille', () => {
 
 test('only the personal player prompt explains YouTube without offering a model-generated video block', () => {
   const prompt = contract({ personalVideo: true });
-  assert.match(prompt, /YouTube.*Montre-moi une vidéo sur.*waits for the user’s choice/);
+  assert.match(prompt, /YouTube.*waits for the user’s choice.*video tools/);
   assert.doesNotMatch(prompt, /<show kind="video"/);
   assert.doesNotMatch(contract({ pages: true }), /YouTube/);
   assert.doesNotMatch(contract({ family: true, personalVideo: true }), /YouTube/);

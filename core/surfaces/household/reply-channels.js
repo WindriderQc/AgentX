@@ -42,8 +42,8 @@ const FAMILY_MATH_CONTRACT = 'Counting and additions up to 20 get Core\'s cube p
   + 'Core checks the formula and draws every point: explain aloud what the picture shows and what each slider changes, never list points, and do not claim the picture loaded. '
   + 'When a math card is on screen, its formula and current slider values come from the current presentation.';
 
-const VIDEO_GUIDANCE = 'Personal Nestor can show and play YouTube videos. For “Montre-moi une vidéo sur …” with a public topic, '
-  + 'Core lists matches and the browser waits for the user’s choice. No model tool is needed. Never claim you searched or started playback.';
+const VIDEO_GUIDANCE = 'Personal Nestor can show and play YouTube videos. Core lists public matches and the browser waits for the user’s choice. '
+  + 'Use the available video tools on request. Never claim playback started.';
 
 function contract({ family = false, math = !family, imageSources = [], personalVideo = false, pages = false, pageCatalog = screenPages, reservedViews, compact = false } = {}) {
   if (family && compact) pages = false;

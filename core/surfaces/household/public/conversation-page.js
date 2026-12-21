@@ -467,6 +467,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       const event = JSON.parse(line);
       if (current()) readerPresence?.handle(event, turnLanguage, onReaction);
       workflow?.stream(turnId, event);
+      if (event.type === 'youtube-play' && !family && current()) window.NestorYoutubePlayer?.playChoice(board, event);
       if (event.type === 'timer') kitchenTimer?.apply(event.timer);
       if (event.type === 'family-visuals' && family && current()) familyVisuals?.open(event);
       if (event.type === 'accepted') { workAccepted = true; void work?.poll(); }
@@ -479,7 +480,6 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       }
       if (event.type === 'tools') { showTools(event.evidence); activity('tools', { count: event.evidence?.receipts?.length || 1 }); }
       if (event.type === 'scene' && !interruptedTurns.has(turnId)) activity('scene', { scene: event.scene });
-      // An illustration goes to its corner frame (#1304), never to the board.
       if (event.type === 'show' && (family ? current() : !interruptedTurns.has(turnId))) {
         if (event.block?.presentation === 'illustration') { if (framed) window.IllustratedFrame?.show(event.block); }
         else {

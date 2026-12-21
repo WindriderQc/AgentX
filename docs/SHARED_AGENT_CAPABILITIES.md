@@ -201,6 +201,8 @@ new model-supplied audience. Do not configure it for a family runtime.
 | Capability | Shared execution |
 | --- | --- |
 | Current local collaboration | `collaboration_context`, scoped selected display and sourced research excerpts; no work dispatch or business effect |
+| Personal YouTube player | [`youtube_search`, `youtube_play`](CONTENT_PRESENTATION.md#youtube-in-personal-nestor) share the public-topic resolver with local Nestor. Playback requires a separate choice on the current list. |
+| Personal model | `model_status` reads the current Hermes profile and resolves its configured alias through Core. It cannot attest which model served an earlier turn. |
 | Home Assistant plug | `home_assistant_plug`, a configured plug’s reported state, watts and optional cumulative kWh. The [Maison page](HOME_ASSISTANT.md) uses the same Core reader. |
 | Home Assistant lights, switches and sensors | `home_assistant`: list, dated reads and on/off commands for the [devices the instance lists](HOME_ASSISTANT.md#lights-switches-and-sensors). A command is reported done only after a matching fresh read. |
 | Owner notes, mail journal and archive | Existing Core note, journal and owner-private recall services; `mail_recall` results add bounded links to records sharing an exact message or thread id |

@@ -93,7 +93,9 @@ For a direct question about the configured model, Core reads the personal
 Hermes profile's model selection and resolves local aliases against the active
 routing snapshot. Core gives the read 1.5 seconds and reports the configured
 target or an unavailable reading with a local status receipt. This read starts
-no native run or inference.
+no native run or inference. For other wordings, the personal agent can call
+the owner-only `model_status` tool to read the same configured target. It
+accepts no profile or host supplied by the model.
 The provider that actually served an earlier turn belongs to that turn's receipt.
 
 This mode allows the native engine to use its own previous history and actual

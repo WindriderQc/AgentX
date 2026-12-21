@@ -93,7 +93,12 @@ function presentationEvidence(value, catalog) {
       selected.liveRead = liveReads(row.live);
     }
   } else if (row.kind === 'secret') selected.status = 'unavailable';
-  else if (row.kind === 'video') { selected.status = 'external'; selected.observation = 'metadata_only'; }
+  else if (row.kind === 'video') {
+    selected.status = 'external';
+    selected.observation = 'metadata_only';
+    const list = require('./video-tools').picker(row);
+    if (list) selected.choices = list.titles.map((title, i) => ({ number: i + 1, title: clean(title, 200) }));
+  }
   else if (row.kind === 'image') selected.observation = 'pixels_not_supplied';
   else if (row.kind === 'math') {
     // #1270: the browser reports the formula and slider values; Core re-validates
