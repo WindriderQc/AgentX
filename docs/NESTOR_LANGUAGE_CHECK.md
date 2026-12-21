@@ -1,0 +1,78 @@
+# Personal Nestor tool selection
+
+The [language check](../core/scripts/nestor-language-check.cjs) measures
+the principal model’s first decision **after** a local shortcut misses.
+Run it on changes to prompts, tools, model pins or context, and on a recurring
+operator schedule. Give each window its own queue request and use the UTC date
+as its seed. Use the original seed in a separately admitted comparison when a
+change appears to affect a case.
+
+Twelve [synthetic cases](../core/scripts/nestor-language-cases.cjs) vary Quebec
+French phrasing, topics, clip names, durations and video selection. They cover
+indirect and imperfectly transcribed searches, a title selected from the current
+list, full screen, a signed rewind, a sound request, a timer and its follow-up,
+local forecasts, an interactive view, a withdrawal, a quotation and a negation.
+The check validates tool names, schemas and the requested argument values.
+Extra calls fail. A negative case must have access to the tempting tool and
+produce a nonempty answer without calling any tool or emitting display markup.
+
+The case builder runs the local AgentX conversation executor with the personal
+pack, turn-bound definitions, presentation context and synthetic local timer
+offer. It captures the request before inference. A separate Core gateway call
+receives that request without the answer key. Its response goes only to the
+scorer. No tool handler receives the decision. No real conversation, personal
+history, weather service, YouTube request, timer or browser is needed. Use
+[conversation qualification](NESTOR_CONTEXT_QUALIFICATION.md) for separate
+checks of actual delivery, Hermes, service permissions and speech.
+
+## Offline checks
+
+With Core dependencies installed, inspect the generated requests and run the
+fixtures without network access.
+
+```sh
+node core/scripts/nestor-language-check.cjs --dry-run --seed example
+node --test core/surfaces/household/test/nestor-language-check.test.js
+```
+
+A preview lists synthetic user text and the offered tools. It runs zero
+inferences and awards zero passes.
+
+## Live operator check
+
+1. Follow [custom coding work](HEAVY_WORK_QUEUE.md#custom-coding-work).
+   Reserve the current principal endpoint under a single operator identity.
+   Record the issue or task, session, permitted window and receipt reference.
+   The client issues up to twelve sequential requests with 90-second timeouts.
+   Allow 20 minutes for a slow installation. Each call must fit within the
+   remaining reservation and normal Core admission.
+2. After `begin-operator`, save both IDs and persist a one-launch record
+   before starting the process. Use a trusted Core HTTPS origin or loopback
+   HTTP. Inject an existing gateway client's key as `AGENTX_LLM_API_KEY` from
+   the operator's secret store. Keep keys out of arguments, files and logs.
+3. Run the following command once. Redirect stdout to private evidence outside
+   Git. In the Core container, omit the leading `core/` from the script path.
+
+```sh
+node core/scripts/nestor-language-check.cjs \
+  --core "$CORE_ORIGIN" --request-id "$QUEUE_ID" --dispatch-id "$DISPATCH_ID" \
+  --seed "$WINDOW_DATE"
+```
+
+Core verifies the operator dispatch before each call. The gateway uses
+`agentx-primary` under the installed pin. A changed or unverified target
+stops the check. The single JSON report records the seed, dispatch identity,
+attempts, completions, offered tools, selected names, timings and verdicts.
+It omits raw model output and arguments.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | All decisions passed, or the explicit offline preview completed |
+| 1 | Complete suite with at least one mismatch or missing offer |
+| 2 | Incomplete run, invalid invocation or unverified evidence |
+
+Inspect partial results before recording an outcome. The client sends no
+replacement request. A lost response, `unresolved: true` or a missing report
+requires reconciliation under the original dispatch. Record the product
+revision, check result and native release evidence in the private operator
+receipt. Use `finish-operator` only after confirming termination and release.
