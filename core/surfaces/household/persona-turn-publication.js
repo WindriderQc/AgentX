@@ -11,7 +11,7 @@ async function publishTurn({ conversations, entry, backend, traceId, speechLangu
     isOpening, sceneProposal, display, mathTurn, clientTurnId, session, pack, channel, userText, replyText, safety,
     childBoundary, sound, metadata, routeTier, fallbackUsed, fallbackReason, knowledge, continuity, toolEvidence,
     speaker, memberPersona, adviceRefs, serverPhases, startedAt }) {
-  return conversations[entry.workId || entry.relayIntake || backend === 'opencode' ? 'settleTurn' : 'recordTurn']({
+  const saved = await conversations[entry.workId || entry.relayIntake || backend === 'opencode' ? 'settleTurn' : 'recordTurn']({
     traceId, speechLanguage, ...(relayStopped && { writtenStatus: 'partial', outcome: 'failed' }),
     ...(isLlmX ? { source: 'graphysx-llmx', origin: isOpening ? 'application_opening' : 'human', outcome: 'completed', applicationEvent: entry.applicationEvent || null } : {}),
     ...(sceneProposal ? { sceneProposal } : {}), ...(display.length ? { display: replyChannels.storedDisplay(display) } : {}),
@@ -54,6 +54,11 @@ async function publishTurn({ conversations, entry, backend, traceId, speechLangu
     'llmx.opening.status': 'completed', 'llmx.opening.completedAt': new Date(),
     'llmx.opening.traceId': traceId, 'llmx.opening.replyText': replyText
   } : {} });
+  if (saved && (!saved.outcome || saved.outcome === 'completed') && saved.written?.status !== 'partial'
+      && !relayStopped && !isLlmX && !isOpening && !fallbackUsed && !childBoundary) {
+    require('./capability-diagnostics').published({ entry, session, channel, userText, replyText, safety, toolEvidence });
+  }
+  return saved;
 }
 
 function routingDetails({ session, metadata, routeTier, fallbackUsed, fallbackReason, holdState, knowledge }) {

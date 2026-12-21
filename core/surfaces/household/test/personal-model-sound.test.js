@@ -46,6 +46,32 @@ test('looking up a personal clip without requesting playback never attaches it',
   assert.equal(result.sound, null);
 });
 
+test('ephemeral personal playback works with and without the shortcut and acquires no persistent activity tools', async () => {
+  const h = harness({ packId: session.packId, backend: 'agentx', sounds, kitchenTimer: {},
+    validClientTurnId: id => Boolean(id), failContext: name => assert.fail('read private context: ' + name),
+    response: body => body.messages.at(-1).role === 'tool' ? 'Voilà.'
+      : body.tools?.some(t => t.function.name === 'get_sound') ? { message: { tool_calls: [call(true)] } } : 'Voici le son.' });
+  h.session.ephemeral = true;
+  const say = (text, turnId) => h.turn(text, 'text', { ephemeral: true, soundPlayback: true, turnId });
+  const direct = await say('Fais-moi le bruit d’un éléphant.', 'direct');
+  assert.equal(direct.sound.id, 'elephant');
+  assert.ok(!direct.tools.receipts.some(r => r.tool === 'get_sound'));
+  const free = await say('Un pachyderme qui barrit, je pourrais entendre ça ?', 'free');
+  assert.equal(free.sound.id, direct.sound.id);
+  assert.ok(free.tools.receipts.some(r => r.tool === 'get_sound' && r.turnId === 'free' && r.playbackRequested));
+  assert.ok(h.sent.every(body => !body.tools?.some(t => t.function.name === 'family_kitchen_timer')));
+});
+
+test('disabling personal clips also blocks a direct command from bypassing the grant', async () => {
+  const h = harness({ packId: session.packId, backend: 'agentx', sounds,
+    preferencesFor: () => ({ read: async () => ({ values: { tool_get_sound: false } }) }) });
+  for (const text of ['Fais-moi le bruit d’un éléphant.', 'Un pachyderme qui barrit, je pourrais entendre ça ?']) {
+    const result = await h.turn(text, 'voice', { soundPlayback: true });
+    assert.equal(result.sound, null);
+    assert.ok(!h.sent.at(-1).tools?.some(t => t.function.name === 'get_sound'));
+  }
+});
+
 test('the personal sound grant adds only the clip catalog and preserves separately bound tools', () => {
   const { personalSound, localTimer, familyTools } = bind({ ...owner, kitchenTimer: {},
     env: { HOUSEHOLD_FAMILY_TOOLS: 'network_devices,source_read' } });

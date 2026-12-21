@@ -117,7 +117,7 @@
     player.append(exit, load);
     const list = choices && results({ choices, history, node, choose });
     if (list) player.append(list);
-    let frame = null, remote = null, windowed = false, pending = false, number = 0;
+    let generation = 0, frame = null, remote = null, windowed = false, pending = false, number = 0;
     let fullscreenOnChoice = !history && block.fullscreen === true;
 
     function controls() {
@@ -158,6 +158,7 @@
     function mount(autoplay = false) {
       if (frame) return;
       const item = choices ? choices[number - 1] : { id, title: block.title };
+      generation++;
       frame = node('iframe', 'youtube-frame');
       frame.title = item.title || 'Vidéo YouTube';
       // Only a play command on this choice delegates autoplay. Leave the
@@ -229,7 +230,7 @@
     expand.addEventListener('click', enlarge);
     exit.addEventListener('click', shrink);
     load.addEventListener('click', () => mount());
-    player._video = { enlarge, shrink, expanded, stop, picking: () => Boolean(list && !frame),
+    player._video = { enlarge, shrink, expanded, stop, generation: () => frame ? generation : null, picking: () => Boolean(list && !frame),
       control: (action, seconds) => remote?.control(action, seconds) ?? null,
       ...(list && { choose, showList, count: choices.length }) };
     player._dispose = stop;

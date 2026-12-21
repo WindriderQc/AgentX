@@ -190,6 +190,22 @@ Use the current display reference and preserve selected, hidden, expired and
 unavailable states. The skill's [ArtX chapter](../skills/agentx/references/artx.md)
 also guides the silent idle task; it grants no additional runtime permissions.
 
+## Language-independent access
+
+Follow the [audited capability inventory](NESTOR_CAPABILITIES.md). The model
+receives the eligible tools before interpreting an ordinary request. A local
+shortcut can finish a clear standalone command early. A miss must still reach
+the authorized model with the original intent. Keep exclusions explicit and
+scoped. Never grant access, widen an audience or remove a confirmation because
+of wording. The same rule applies to spoken consultation and native profiles.
+
+The surface CI checks the composed catalogues, shortcut registry, browser
+actions and model offers across equivalent contexts. Verify a new intent
+with shortcuts disabled and include a withdrawal or negation. Exercise tool
+choice separately through the [scheduled language check](NESTOR_LANGUAGE_CHECK.md).
+Review [potential denials](FAILURE_DIAGNOSTICS.md#nestor-capability-denials)
+against actual grants and receipts before changing a skill.
+
 ## Personal runtime parity
 
 Personal harnesses retain the general Core MCP bus and may additionally connect
@@ -201,6 +217,7 @@ new model-supplied audience. Do not configure it for a family runtime.
 | Capability | Shared execution |
 | --- | --- |
 | Current local collaboration | `collaboration_context`, scoped selected display and sourced research excerpts; no work dispatch or business effect |
+| Current presentation | `control_presentation` requests a change only on the selected live personal card. It cannot reveal hidden content, supply a URL, select a video or open another tab. |
 | Personal YouTube player | [`youtube_search`, `youtube_play`](CONTENT_PRESENTATION.md#youtube-in-personal-nestor) share the public-topic resolver with local Nestor. Playback requires a separate choice on the current list. |
 | Personal model | `model_status` reads the current Hermes profile and resolves its configured alias through Core. It cannot attest which model served an earlier turn. |
 | Home Assistant plug | `home_assistant_plug`, a configured plug’s reported state, watts and optional cumulative kWh. The [Maison page](HOME_ASSISTANT.md) uses the same Core reader. |

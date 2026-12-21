@@ -222,6 +222,15 @@ pausing. “Remets le son” restores audio at the player's current level.
 The English commands are “volume up”, “volume down”, “mute the video”
 and “unmute the video”. They leave the microphone and device volume alone.
 
+For other requests about a live card the model can call
+`control_presentation`. The active player accepts a signed seek in seconds,
+pause, resume, volume changes, mute, fullscreen and return to choices. A visible
+non-secret card can instead accept navigation, text size and scrolling.
+Controls are delivered once from a completed tool result. Each request applies
+only to the selected card and revision, and to the same player instance when
+a video is loaded. No acknowledgement of application is implied. Only direct
+browser controls reopen hidden content or follow a link in another tab.
+
 Standalone commands and direct links keep their fast local path. For other
 phrasings the personal model can call `youtube_search` with the requested
 public topic, then `youtube_play` with the number chosen in a later turn.

@@ -160,7 +160,7 @@ async function runLocalConversation({ request, prepared, inference, consumerCont
   // consultation can also use its existing scoped reads.
   let toolset = request.familyTools || require('./family-tools').withNavigation(request.navigation, thinker && request.spoken.personalReads);
   const extras = !request.relayOccupation && backend === 'agentx' && !pack.childSafe
-    ? [request.personalSound, request.youtube].filter(Boolean) : [];
+    ? [request.personalSound, request.personalWeather, request.youtube].filter(Boolean) : [];
   for (const extra of extras) toolset = require('./turn-tools').scopedTools(toolset, extra);
   const baseTools = toolset;
   const localTimer = !request.relayOccupation && backend === 'agentx' && request.localTimer;

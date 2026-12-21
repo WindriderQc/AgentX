@@ -114,7 +114,7 @@ function functionDefinition(tool) {
   if (tool.name === 'get_sound') {
     const schema = familyParameters(tool);
     return { type: 'function', function: { name: tool.name,
-      description: 'Look up one catalog clip. Set play to true only when the current speaker asks to hear it. For a quoted request or a request not to play it, leave playback off.',
+      description: 'Look up one catalog clip. For query use only the animal or effect name in the speaker’s language. Resolve pronouns to that name. Set play to true only when the current speaker asks to hear it. For a quoted request or a request not to play it, leave playback off.',
       parameters: { ...schema, properties: { ...schema.properties, play: { type: 'boolean',
         description: 'Attach the clip for playback after the spoken answer.' } }, required: ['query', 'play'] } } };
   }

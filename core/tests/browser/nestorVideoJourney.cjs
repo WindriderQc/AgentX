@@ -21,6 +21,7 @@ const watch = item => 'https://www.youtube.com/watch?v=' + item.id;
 const direct = { id: 'b1', kind: 'video', title: choices[0].title, body: watch(choices[0]) };
 const personas = generatedPersonas().map(row => snapshot({ ...row, _id: 'fixture', version: 1 }));
 const submissions = [], errors = [];
+const indirect = 'La trame sonore couvre nos voix, pourrais-tu la mettre en sourdine un instant ?';
 let server, browser, heard;
 
 // Runs inside the intercepted cross-origin embed. Only the player's public
@@ -77,6 +78,13 @@ function fixture() {
   app.post(sessions, (req, res) => res.json({ data: { session: { ...req.body, sessionId: randomUUID(), status: 'active', turnCount: 0 } } }));
   app.post(sessions + '/:id/turns/text', (req, res) => {
     submissions.push(req.body.text);
+    if (req.body.text === indirect) {
+      const card = require('../../src/services/presentationControl').target(req.body.screen[0]);
+      assert.ok(card?.actions.includes('mute'));
+      const { id, revision, player } = card;
+      res.type('application/x-ndjson').write(JSON.stringify({ type: 'presentation-control', id, revision, player, action: 'mute' }) + '\n');
+      return res.end(JSON.stringify({ type: 'done', data: { traceId: randomUUID(), reply: { text: 'Demandé.' }, display: [] } }) + '\n');
+    }
     const block = req.body.text.endsWith('en plein écran') ? { ...list, fullscreen: true } : list;
     res.type('application/x-ndjson').write(JSON.stringify({ type: 'show', block }) + '\n');
     res.end(JSON.stringify({ type: 'done', data: { traceId: randomUUID(), reply: { text: 'Voici.' }, display: [block] } }) + '\n');
@@ -128,11 +136,14 @@ async function check(origin, viewport, scene) {
     const inert = [history, savedLink, render(list, { space: 'family' }),
       render(direct, { space: 'family' }), render({ ...direct, body: 'https://example.test/watch?v=abc_DEF-123' })];
     const external = inert.some(card => card?.querySelector('iframe, img[src]'));
+    const before = AgentXPresentationObservation.observe(savedLink).player;
     savedLink.querySelector('.youtube-player button:not([hidden]):last-of-type').click();
-    return { external, opened: savedLink.querySelector('iframe').src,
+    return { external, before, after: AgentXPresentationObservation.observe(savedLink).player, opened: savedLink.querySelector('iframe').src,
       saved: history.querySelectorAll('.youtube-choice').length, direct: render(direct).querySelector('iframe').src };
   }, { direct, list });
   assert.equal(guard.external, false, 'No player or thumbnails in Family, on a foreign URL or in history');
+  assert.equal(guard.before, undefined);
+  assert.equal(guard.after, 1, 'A fresh opening can receive the same controls, even for a saved link');
   assert.equal(guard.saved, choices.length);
   assert.equal(new URL(guard.direct).pathname, '/embed/' + choices[0].id);
   assert.equal(guard.opened, guard.direct, 'Opening a saved link never restores playback intent');
@@ -231,6 +242,9 @@ async function check(origin, viewport, scene) {
   await control('Baisse le son', 'setVolume', [90]);
   await control('Coupe le son', 'mute');
   await control('Remets le son', 'unMute');
+  assert.equal(submissions.length, turns + 1, 'Short controls stay local');
+  await control(indirect, 'mute');
+  await control('Remets le son', 'unMute');
   await control('Pause', 'pauseVideo');
   // A manual player change takes precedence over the last voice setting, even when paused.
   await embedFrame.getByRole('slider', { name: 'Volume' }).fill('37');
@@ -271,7 +285,7 @@ async function check(origin, viewport, scene) {
   const embed = (item, autoplay = false) => ({ path: '/embed/' + item.id, autoplay, referer: origin + '/' });
   assert.deepEqual(embeds, [embed(choices[2]), embed(choices[1]), embed(choices[1], true), embed(choices[0])],
     'Only the origin reaches the player, only explicit play requests autoplay, and resizing keeps the loaded video');
-  assert.equal(submissions.length, turns + 1, 'Screen commands stay local');
+  assert.deepEqual(submissions.slice(turns + 1), [indirect], 'Only the indirect request used the model path');
   await page.getByRole('button', { name: scene ? 'Close display' : 'Fermer le contenu', exact: true }).click();
   await page.waitForFunction(() => !document.querySelector('[data-kind=video] iframe[src*="youtube-nocookie.com"]'));
   await context.close();

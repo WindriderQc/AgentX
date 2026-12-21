@@ -63,6 +63,32 @@ There is no substring-based inference of a failure family. Successful retry
 history is not projected as a current failure. Codes and verdicts remain
 separate so old readers can continue using their existing fields.
 
+## Nestor capability denials
+
+In the Core alert inbox, filter by `nestor-capability-denial` or read
+`GET /api/alerts?ruleId=nestor-capability-denial`. Check that the built-in
+rule is enabled in `GET /api/alerts/rules`. It defaults to information level
+and the local log. The inbox groups repeated observations by backend,
+evidence type and candidate tools.
+
+After publishing a retained personal reply, Core checks English and French
+first-person ability denials against topics from tool names and a small
+bilingual vocabulary. A generic denial can refer back to the current
+question. The detector never dispatches tools, changes the answer or runs
+another model. It can miss a paraphrase or match a legitimate limitation.
+Check the evidence in the alert before investigating a regression.
+
+- AgentX reports tools offered on the turn. A direct spoken answer can
+  skip consultation, in which case the alert identifies eligible
+  consultation tools separately.
+- Hermes reports calls. Core checks media eligibility on the active turn
+  and distinguishes other candidates from its published MCP catalog.
+  Verify the installed native profile and permissions for either case.
+- The check skips ephemeral, family, specialist, interrupted and safety
+  turns. A substantive tool call or a failed discovery suppresses it.
+  The alert includes fixed labels, the backend, channel and tool names.
+  It contains no conversation text, tool arguments, results or session IDs.
+
 ## Interruption scenarios
 
 Each boundary is covered either by a **simulated API fixture** (an in-process

@@ -104,11 +104,33 @@ test('private reads enforce the operation before invoking Core', async () => {
   });
   assert.equal(personalReads(family, {}), null);
   const filters = { timeMin: '2030-01-01T01:00:00Z', timeMax: '2030-01-02T01:00:00Z' };
-  for (const [name, args] of [['personal_calendar', { ...filters, action: 'create' }], ['other', {}]]) {
+  for (const [name, args] of [['personal_calendar', { ...filters, action: 'create' }],
+    ['personal_calendar', JSON.stringify({ ...filters, action: 'create' })],
+    ['list_personal_tasks', '{'], ['list_personal_tasks', 'null'], ['list_personal_tasks', ''], ['other', {}]]) {
     assert.equal((await tools.execute({ function: { name, arguments: args } })).receipt.status, 'refused');
   }
-  assert.equal((await tools.execute({ function: { name: 'personal_calendar', arguments: filters } })).receipt.status, 'completed');
-  assert.equal(invoked, 1);
+  for (const args of [filters, JSON.stringify(filters)]) {
+    assert.equal((await tools.execute({ function: { name: 'personal_calendar', arguments: args } })).receipt.status, 'completed');
+  }
+  assert.equal(invoked, 2);
+});
+
+test('the spoken decision learns about available reads, the timer and the active player without an utterance filter', () => {
+  const req = { ...request(), session: personal, pack: { ...pack, id: personal.packId, childSafe: false } };
+  const prompt = () => spoken.messagesFor(req)[0].content;
+  assert.doesNotMatch(prompt(), /agenda|minuterie|contrôler la vidéo/);
+  req.spoken.personalReads = personalReads(personal, {});
+  req.localTimer = { names: ['family_kitchen_timer'] };
+  req.youtube = { names: ['youtube_search'] };
+  assert.match(prompt(), /agenda.*tâches personnelles.*consulter/);
+  assert.match(prompt(), /minuterie.*consulter/);
+  assert.doesNotMatch(prompt(), /contrôler la vidéo/);
+  req.youtube.names = ['control_presentation'];
+  assert.match(prompt(), /contrôler la vidéo.*consulter/);
+  assert.doesNotMatch(prompt(), /YouTube/);
+  req.youtube.names = ['youtube_play'];
+  assert.match(prompt(), /jouer une vidéo YouTube.*consulter/);
+  assert.doesNotMatch(prompt(), /trouver ou montrer/);
 });
 
 test('only a pending consulted turn detaches and its original id owns the worker', async () => {

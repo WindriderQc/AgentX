@@ -467,7 +467,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
       const event = JSON.parse(line);
       if (current()) readerPresence?.handle(event, turnLanguage, onReaction);
       workflow?.stream(turnId, event);
-      if (event.type === 'youtube-play' && !family && current()) window.NestorYoutubePlayer?.playChoice(board, event);
+      if (!family && current() && !interruptedTurns.has(turnId)) window.NestorScreenCommands?.applyEvent(board, event);
       if (event.type === 'timer') kitchenTimer?.apply(event.timer);
       if (event.type === 'family-visuals' && family && current()) familyVisuals?.open(event);
       if (event.type === 'accepted') { workAccepted = true; void work?.poll(); }
