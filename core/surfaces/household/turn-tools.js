@@ -21,7 +21,7 @@ function personalTurn({ ownerScreen, backend, session, entry, picture, isOpening
 }
 
 function eligibleTurn({ inputOnly, entry, consult, guardianSession, safety }) {
-  return !inputOnly && !entry.ephemeral && !consult && !guardianSession && !entry.attachments.length && !safety.flagIds?.length;
+  return !inputOnly && !consult && !guardianSession && !entry.attachments.length && !safety.flagIds?.length;
 }
 
 // The personal player has its own grant for the shared clip catalog. Never
@@ -38,7 +38,9 @@ function bind(options) {
   const { session, entry, event, kitchenTimer, tidySession, familyCards, language, features,
     timerContext, familyToolTurn, readerSound, env, coveredWeather, navigation, screenRead, soundTurnId,
     artxDisplayId, sounds, artx, ambient, familyInbox, plants } = options;
-  const eligible = eligibleTurn(options);
+  // The browser can already play a public catalog clip in a volatile chat.
+  // Keep persistent activity bindings restricted to retained sessions.
+  const eligible = !entry.ephemeral && eligibleTurn(options);
   const activity = turnActivityTools({ eligible, session, entry, language, kitchenTimer, tidySession, familyCards, plants });
   const onTimer = timer => event('timer', { timer });
   const personal = entry.clientTurnId && personalTurn(options);
