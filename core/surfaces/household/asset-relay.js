@@ -8,32 +8,53 @@
 const CACHE_MS = 5 * 60_000;
 const MAX_BYTES = 4 * 1024 * 1024;
 
+// Bound the decoded stream even when Content-Length is compressed or absent.
+async function readAsset(response, maxBytes) {
+  if (Number(response.headers.get('content-length')) > maxBytes) {
+    await response.body?.cancel();
+    throw Object.assign(new Error('Relayed asset is too large'), { status: 502 });
+  }
+  const reader = response.body.getReader(), chunks = [];
+  let size = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return Buffer.concat(chunks, size);
+      size += value.byteLength;
+      if (size > maxBytes) throw Object.assign(new Error('Relayed asset is too large'), { status: 502 });
+      chunks.push(Buffer.from(value));
+    }
+  } finally { await reader.cancel().catch(() => {}); }
+}
+
 // fetchUpstream(url, timeoutMs) optionally replaces the single fetch, e.g. with
 // VoiX's primary/backup choice; it resolves to { response, upstream }.
 // maxBytes narrows or widens the cap for one relay. requireScriptType refuses an
 // upstream answer whose Content-Type is not JavaScript: a static host's HTML
 // fallback for a missing file must never reach a page as a script.
 function createScriptRelay({ resolveUrl, fetchWithTimeout, unavailable, now = () => Date.now(), timeoutMs = 10_000, fetchUpstream,
-  maxBytes = MAX_BYTES, requireScriptType = false }) {
+  maxBytes = MAX_BYTES, requireScriptType = false, cacheControl = 'public, max-age=300' }) {
   const load = fetchUpstream || (async (url, ms) => ({ response: await fetchWithTimeout(url, {}, ms) }));
   let cached = null;
   return async function relay(_req, res) {
     let url;
     try { url = resolveUrl(); } catch (error) { return unavailable(res, error); }
-    if (cached && cached.url === url && now() - cached.at < CACHE_MS) return send(res, cached.body, cached.upstream);
+    if (cached && cached.url === url && now() - cached.at < CACHE_MS) return send(res, cached.body, cached.upstream, cacheControl);
     try {
       const { response, upstream } = await load(url, timeoutMs);
       if (!response.ok) return unavailable(res, Object.assign(new Error(`Upstream answered ${response.status}`), { status: 503 }));
       if (requireScriptType && !isScriptType(response.headers?.get?.('content-type'))) {
         return unavailable(res, Object.assign(new Error('Upstream did not answer with JavaScript'), { status: 502 }));
       }
-      const body = await response.text();
+      const body = response.body?.getReader
+        ? (await readAsset(response, maxBytes)).toString('utf8')
+        : await response.text();
       if (Buffer.byteLength(body) > maxBytes) return unavailable(res, Object.assign(new Error('Relayed script is too large'), { status: 502 }));
       cached = { url, body, at: now(), upstream };
-      return send(res, body, upstream);
+      return send(res, body, upstream, cacheControl);
     } catch (error) {
       // A stale copy beats a missing avatar or player while the upstream restarts.
-      if (cached && cached.url === url) return send(res, cached.body, cached.upstream);
+      if (cached && cached.url === url) return send(res, cached.body, cached.upstream, cacheControl);
       return unavailable(res, error);
     }
   };
@@ -44,9 +65,9 @@ function isScriptType(value) {
   return ['application/javascript', 'text/javascript', 'application/x-javascript', 'application/ecmascript', 'text/ecmascript'].includes(type);
 }
 
-function send(res, body, upstream) {
+function send(res, body, upstream, cacheControl) {
   if (upstream) res.set('X-Voix-Upstream', upstream);
-  return res.type('application/javascript').set('Cache-Control', 'public, max-age=300').send(body);
+  return res.type('application/javascript').set('Cache-Control', cacheControl).send(body);
 }
 
 /** An explicit http(s) module URL from env[name], without credentials; `code` names the refusal. */
@@ -65,4 +86,4 @@ function avatarModuleUrl(env = process.env) {
   return configuredModuleUrl(env, 'HOUSEHOLD_AVATAR_MODULE_URL', 'AVATAR_NOT_CONFIGURED', 'avatar module');
 }
 
-module.exports = { createScriptRelay, configuredModuleUrl, avatarModuleUrl, CACHE_MS, MAX_BYTES };
+module.exports = { createScriptRelay, readAsset, configuredModuleUrl, avatarModuleUrl, CACHE_MS, MAX_BYTES };

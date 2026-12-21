@@ -91,6 +91,39 @@ node --test core/surfaces/diskx/test/ecosystem-*.test.js
 npm test --prefix core -- --runTestsByPath tests/routes/orbitLive.api.test.js
 ```
 
+## WebXR station
+
+Set `STATION_MODULE_URL` to a **trusted** GraphysX release page such as
+`https://graphysx.example/station.html`. Its JavaScript runs with owner access
+on Core's origin. Use the private HTTPS entry for WebXR. Only the full profile
+serves the page. A locked family device retains the static ecosystem tour and
+cannot reach the station or its assets.
+
+The System menu links to **Station**. The standalone ecosystem view also offers
+**Entrer dans la station** when configured and the browser reports support for
+`immersive-vr`. Opening `/station` redirects locally to `/station?live=core` so
+the scene reads the existing ecosystem, GPU, orbit and cloud endpoints. The
+optional `intro=0` and `view=station` switches affect only the initial view.
+Starting an immersive session requires a user gesture on the station page.
+
+Core fetches the published HTML (64 KiB maximum), relays the Vite entry and
+its modulepreloads under `/api/station/assets/` (6 MiB per script), and retains
+the fixed orbital texture and XR profile paths (16 MiB per asset). GraphysX
+generates the Moon and stars procedurally. The page policy limits scripts
+and network reads to Core, permits local blob and data resources for images
+and glTF, and grants spatial tracking to the same origin. Upstream requests
+carry no browser credentials and refuse redirects.
+
+Run the isolated browser check with `STATION_TEST_DIST` set to the release
+directory and `AGENTX_PLAYWRIGHT_MODULE` pointing to Playwright:
+
+```sh
+node core/tests/browser/stationJourney.cjs
+```
+
+The check uses synthetic observations and intercepts the WebXR session request.
+Verify immersive entry and frame rate separately on a physical headset.
+
 ## Station cloud map
 
 Core serves the most recent verified cloud texture on the private owner

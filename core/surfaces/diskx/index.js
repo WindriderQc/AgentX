@@ -160,7 +160,7 @@ function allowWasm(policy) {
 const escapeAttribute = (value) => String(value)
   .replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-function renderPage({ roots, attributes, liveEnabled = false, composition = null }) {
+function renderPage({ roots, attributes, liveEnabled = false, composition = null, stationEnabled = false }) {
   const ecosystem = attributes.app === 'ecosystem';
   const tag = ecosystem ? 'agentx-ecosystem' : 'diskx-city';
   const title = ecosystem ? 'Écosystème' : 'DiskX';
@@ -191,6 +191,7 @@ ${ecosystem ? `<script defer src="/js/voice/spoken-time.js"></script>
 </head>
 <body${ecosystem ? '' : ' class="diskx-with-nav"'}>
 ${ecosystem ? '' : '<nav class="diskx-utility" aria-label="Photos et imports"><a href="/diskx/photos">Photothèque</a><a href="/diskx/phone">Imports USB</a></nav>'}
+${ecosystem && stationEnabled ? '<a id="station-entry" href="/station" hidden>Entrer dans la station</a>' : ''}
 <${tag}${attrs}></${tag}>
 <p id="diskx-status" role="status" aria-live="polite">Chargement de la vue ${title}…</p>
 <noscript><p>DiskX a besoin de JavaScript.</p></noscript>
@@ -210,6 +211,7 @@ function register({ app, express, fetchWithTimeout, fetchData, env = process.env
   app.use('/assets/diskx', express.static(path.join(__dirname, 'public'), { fallthrough: false, maxAge: '5m' }));
 
   require('./phone').registerPhone({ app, express });
+  require('./station').register({ app, env, fetchWithTimeout });
 
   app.get('/api/diskx/presentation', async (req, res) => {
     res.set('Cache-Control', 'private, no-store');
@@ -241,11 +243,13 @@ function register({ app, express, fetchWithTimeout, fetchData, env = process.env
     if (policy) res.set('Content-Security-Policy', allowWasm(policy));
     // The static tour remains family-readable. Operational state retains the
     // existing owner Nerve Center boundary, including on a shared device.
-    const liveEnabled = ecosystem && !(req.familyDevice && !req.familyDevice.unlockedUntil)
+    const ownerEcosystem = ecosystem && !(req.familyDevice && !req.familyDevice.unlockedUntil);
+    const stationEnabled = ownerEcosystem && Boolean(env.STATION_MODULE_URL?.trim());
+    const liveEnabled = ownerEcosystem
       && Boolean(env.AGENTX_INSTANCE_ROOT)
       && require('node:fs').existsSync(path.join(env.AGENTX_INSTANCE_ROOT, 'config/ecosystem-live.json'));
     let composition = null;
-    if (ecosystem && !(req.familyDevice && !req.familyDevice.unlockedUntil)) {
+    if (ownerEcosystem) {
       try {
         composition = require('../../src/services/ecosystemComposition').compositionView({ env,
           reader: require('../../src/services/presentationReadService').presentationReader });
@@ -254,7 +258,7 @@ function register({ app, express, fetchWithTimeout, fetchData, env = process.env
           .send(errorPage('Composition de l’écosystème indisponible : vérifiez la configuration de l’instance.'));
       }
     }
-    return res.type('html').set('Cache-Control', 'no-store').send(renderPage({ roots, attributes, liveEnabled, composition }));
+    return res.type('html').set('Cache-Control', 'no-store').send(renderPage({ roots, attributes, liveEnabled, composition, stationEnabled }));
   });
 
   app.get(MODULE_ROUTE, createScriptRelay({

@@ -75,6 +75,7 @@ const DEMO_DISABLED_PREFIXES = Object.freeze([
   '/panel',
   '/pipeline',
   '/planning',
+  '/station',
   '/voice-lab',
   '/voice',
   '/voice-personas'

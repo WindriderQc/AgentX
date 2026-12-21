@@ -67,6 +67,7 @@ function productSpaces(link) {
       ] },
     { id: 'system-group', label: 'System', icon: 'fa-sliders', secondary: true, children: [
       item('nerve-center', 'Nerve Center', '/nerve-center', 'fa-brain'),
+      item('station', 'Station', '/station', 'fa-vr-cardboard', 'core', { homeLabel: 'Entrer dans la station' }),
       item('agent-ops', 'Agent Ops', '/agent-ops', 'fa-users-gear'),
       item('automations', 'Automations', '/automations', 'fa-gears'),
       item('analytics', 'AI activity', '/analytics', 'fa-chart-line'),
