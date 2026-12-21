@@ -12,8 +12,8 @@ import uuid
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from recovery_set.common import digest, save
 from recovery_set.boot import __main__ as cli
-from recovery_set.boot.adapters import metadata
-from recovery_set.boot.prepare import APPS, INDEX, identity, pointer
+from recovery_set.boot.adapters import adapter_ports, metadata
+from recovery_set.boot.prepare import APPS, INDEX, identity, pointer, require_independent
 from recovery_set.boot.settings import settings
 from recovery_set.boot.stack import Stack, check_container, health_ok
 
@@ -49,6 +49,19 @@ class IsolatedBootTests(unittest.TestCase):
         m.write_text('{}')
         with self.assertRaisesRegex(RuntimeError, 'pointer'):
             pointer(self.root)
+
+    def test_independent_boot_uses_exactly_the_two_history_apis(self):
+        profiles = ['hermes-default', 'hermes-nestor', 'hermes-secondary']
+        saved = dict(hermesRuntimeRoot='/opt/runtime',
+                     hermes=[dict(id=n, home='/opt/' + n) for n in profiles])
+        files = {'hermes-coverage.private.json', 'hermes-links.private.json', *(n + '.zip' for n in profiles)}
+        counts = dict(hermesHomes=3, hermesProfiles=3, openclawDurableFiles=0)
+        require_independent(saved, files, counts)
+        self.assertEqual(set(adapter_ports(False)), {'nestor', 'default'})
+        self.assertIn('openclaw', adapter_ports(True))
+        for changed in [files - {'hermes-secondary.zip'}, files | {'openclaw-portable.tar.gz'}]:
+            with self.assertRaises(RuntimeError):
+                require_independent(saved, changed, counts)
 
     def test_identity_is_canonical(self):
         for label in ('../unsafe', self.uid.replace('-', ''), 'latest'):
@@ -123,6 +136,10 @@ class IsolatedBootTests(unittest.TestCase):
         for item in ('ragStatus', 'ragProxy'):
             report[item] = dict(http=200, ready=True, docs=8, chunks=12)
         self.assertTrue(health_ok(report))
+        self.assertFalse(health_ok(report, False))
+        independent = {key: value for key, value in report.items() if key != 'openclaw'}
+        self.assertTrue(health_ok(independent, False))
+        self.assertFalse(health_ok(independent, True))
         report['ragProxy']['chunks'] = 11
         self.assertFalse(health_ok(report))
         report['ragProxy']['chunks'] = 12

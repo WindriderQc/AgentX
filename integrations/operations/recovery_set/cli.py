@@ -10,6 +10,7 @@ import uuid
 from zoneinfo import ZoneInfo
 
 from host_jobs.store import lock
+from . import hermes_profiles
 from .capture import capture, fingerprint_hash, shared_fingerprint
 from .common import now, save, verify
 from .queue import Uncertain
@@ -91,17 +92,29 @@ def report_health(config, result):
 def main(argv=None):
     os.umask(0o077)
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('capture', 'replicate', 'status', 'verify'))
+    parser.add_argument('action', choices=('capture', 'replicate', 'status', 'verify', 'inspect'))
     parser.add_argument('--config', required=True)
     parser.add_argument('--request-id', default=os.environ.get('AGENTX_OPERATION_REQUEST_ID'))
     parser.add_argument('--directory')
+    parser.add_argument('--force-capture', action='store_true',
+                        help='Request a new generation even outside the cadence. Admission still applies.')
     args = parser.parse_args(argv)
+    if args.force_capture and args.action != 'capture':
+        parser.error('--force-capture applies to capture only')
     config = json.loads(Path(args.config).read_text())
     if config.get('version') != 1:
         raise ValueError('Unsupported recovery configuration')
     root = Path(config['root'])
     if not root.is_absolute() or len(root.parts) < 4 or root.is_symlink():
         raise ValueError('Unsafe recovery root')
+    if args.action == 'inspect':
+        try:
+            capture_due(config, {}, datetime.now(timezone.utc))
+            print(json.dumps(hermes_profiles.inspect(config)))
+            return 0
+        except Exception as error:
+            print(json.dumps({'state': 'invalid', 'code': type(error).__name__}))
+            return 1
     root.mkdir(parents=True, exist_ok=True, mode=0o700)
     if args.action == 'verify':
         value = verify(args.directory)
@@ -123,7 +136,7 @@ def main(argv=None):
                 if prior and read(root / 'runs' / prior['requestId'] / 'capture.private.json').get('state') not in ('complete', 'failed'):
                     raise Uncertain('Previous capture outcome is unresolved')
                 latest = read(root / 'latest.private.json')
-                due = capture_due(config, latest, datetime.now(timezone.utc))
+                due = capture_due(config, latest, datetime.now(timezone.utc)) or args.force_capture
                 if not due and config.get('refreshOnCriticalChange'):
                     control = root / 'source-check'
                     control.mkdir(exist_ok=True, mode=0o700)

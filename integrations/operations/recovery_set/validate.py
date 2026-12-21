@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 import time
 import zipfile
 
+from . import hermes_profiles
 from .common import digest, json_command, run, save
 from .queue import Uncertain
 
@@ -68,7 +69,7 @@ def isolated(work, name, image, command, source):
                 raise Uncertain('Restore container release has not been acknowledged') from error
 
 
-def validate_hermes(runtimes, work, artifacts):
+def validate_hermes(runtimes, work, artifacts, pinned=None):
     counts = {'hermesFiles': 0, 'hermesSQLite': 0}
     # The native launcher bootstraps a dependency environment in HERMES_HOME.
     # Use system scratch so the backup volume's package cloning behavior does
@@ -78,14 +79,19 @@ def validate_hermes(runtimes, work, artifacts):
             home = Path(scratch) / 'home'
             home.mkdir(mode=0o700)
             archive_path = artifacts / (runtime['id'] + '.zip')
-            run(runtime['command'] + ['import', '--force', str(archive_path)], work / (runtime['id'] + '-restore.log'),
-                env=dict(os.environ, HERMES_HOME=str(home)))
+            log = work / (runtime['id'] + '-restore.log')
+            if pinned:
+                run(hermes_profiles.sandbox(pinned, 'import', home, archive_path), log, env={})
+            else:
+                run(runtime['command'] + ['import', '--force', str(archive_path)], log,
+                    env=dict(os.environ, HERMES_HOME=str(home)))
             with zipfile.ZipFile(archive_path) as archive:
                 for member in archive.infolist():
                     if member.is_dir() or Path(member.filename).name in {'gateway_state.json', 'gateway.pid', 'cron.pid', 'gateway.lock', 'processes.json'}:
                         continue
                     destination = home / member.filename
-                    if not destination.is_file():
+                    if (not destination.is_file() or destination.resolve() != destination
+                            or not destination.is_relative_to(home)):
                         raise RuntimeError('Hermes restore omitted a durable file')
                     data = archive.read(member)
                     if data.startswith(b'SQLite format 3\x00'):
@@ -102,7 +108,11 @@ def validate_hermes(runtimes, work, artifacts):
 
 
 def validate(config, work, artifacts, *, original_stage=None):
-    counts = validate_hermes(config.get('hermes', []), work, artifacts)
+    counts, pinned = {}, None
+    if hermes_profiles.scope(config):
+        pinned = hermes_profiles.pinned_runtime(config)
+        counts.update(hermes_profiles.verify_coverage(config, artifacts, pinned))
+    counts.update(validate_hermes(config.get('hermes', []), work, artifacts, pinned))
     counts['openclawDurableFiles'] = 0
     restored = work / 'restore-check'
     restored.mkdir(mode=0o700)
