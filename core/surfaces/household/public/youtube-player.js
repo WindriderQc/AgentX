@@ -11,6 +11,7 @@
   // script runs in the personal workspace. Keep the clock on this frame only.
   function playback(frame, voiceStart) {
     let checkInitialVolume = voiceStart;
+    let muted, hearing = false, temporaryMute = false;
     let ready = false, current, duration, state, volume, retry;
     function send(message) {
       frame.contentWindow.postMessage(JSON.stringify(message), EMBED);
@@ -19,7 +20,8 @@
       root.addEventListener('message', receive);
       clearTimeout(retry);
       ready = false;
-      current = duration = state = volume = undefined;
+      temporaryMute = false;
+      current = duration = state = volume = muted = undefined;
       let attempts = 0;
       function connect() {
         if (ready || !frame.contentWindow) return;
@@ -39,6 +41,11 @@
       if (Number.isFinite(info?.currentTime) && info.currentTime >= 0) current = info.currentTime;
       if (Number.isFinite(info?.duration) && info.duration > 0) duration = info.duration;
       if (Number.isInteger(info?.playerState)) state = info.playerState;
+      if (typeof info?.muted === 'boolean') {
+        // A listener who unmutes with the player takes back control.
+        if (muted && !info.muted) temporaryMute = false;
+        muted = info.muted;
+      }
       if (Number.isInteger(info?.volume) && info.volume >= 0 && info.volume <= 100) {
         volume = info.volume;
         // At maximum volume a speakerphone can suppress the next spoken command.
@@ -49,6 +56,22 @@
         checkInitialVolume = false;
       }
     }
+    // Keep the soundtrack out of a spoken command on speakerphones. Only
+    // restore sound we silenced ourselves, without changing volume or time.
+    function presence({ detail }) {
+      const speaking = detail?.state === 'hearing';
+      if (hearing === speaking) return;
+      hearing = speaking;
+      if (!ready || !frame.contentWindow) return;
+      if (hearing && muted === false && [1, 3].includes(state)) {
+        temporaryMute = true;
+        send({ event: 'command', func: 'mute', args: [] });
+      } else if (!hearing && temporaryMute) {
+        temporaryMute = false;
+        send({ event: 'command', func: 'unMute', args: [] });
+      }
+    }
+    root.addEventListener('persona-presence', presence);
     frame.addEventListener('load', listen);
     return {
       control(action, seconds) {
@@ -56,6 +79,7 @@
         if (action === 'pause' || action === 'resume') {
           send({ event: 'command', func: action === 'pause' ? 'pauseVideo' : 'playVideo', args: [] });
         } else if (action === 'mute' || action === 'unmute') {
+          temporaryMute = false;
           // YouTube's mute preserves the level set by the listener.
           send({ event: 'command', func: action === 'mute' ? 'mute' : 'unMute', args: [] });
         } else if (action === 'volumeUp' || action === 'volumeDown') {
@@ -75,6 +99,7 @@
         clearTimeout(retry);
         frame.removeEventListener('load', listen);
         root.removeEventListener('message', receive);
+        root.removeEventListener('persona-presence', presence);
       }
     };
   }

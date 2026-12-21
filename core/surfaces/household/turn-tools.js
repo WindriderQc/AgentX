@@ -71,10 +71,20 @@ function weatherTools(options) {
     } };
 }
 
+function canRepairVideo(options) {
+  const { entry, workshop, session, env } = options;
+  return personalTurn(options) && eligibleTurn(options, true) && !entry.familyPage && !workshop
+    && !session.llmx && !entry.abort.signal.aborted && !entry.detached && !!env.SEARXNG_URL?.trim();
+}
+
 function bind(options) {
   const { session, entry, event, kitchenTimer, tidySession, familyCards, language, features,
     timerContext, familyToolTurn, readerSound, env, coveredWeather, navigation, screenRead, soundTurnId,
     artxDisplayId, sounds, artx, ambient, familyInbox, plants } = options;
+  const { picture, isOpening, member, target, guardianSession, safety, workshop } = options;
+  const blocked = picture || isOpening || member || target || guardianSession || blocksPresentation(safety) || entry.familyPage || workshop;
+  const youtube = require('./video-tools').bind({ ...options, blocked });
+  if (entry.missedVideoTopic) return { youtube };
   // The browser can already play a public catalog clip in a volatile chat.
   // Keep persistent activity bindings restricted to retained sessions.
   const eligible = !entry.ephemeral && eligibleTurn(options);
@@ -89,9 +99,6 @@ function bind(options) {
     soundOnly: readerSound, soundTurnId, artxDisplayId, artxRequestId: entry.clientTurnId || entry.imageTurnId,
     toolDeps: { sounds, artx, ambient, familyCards, familyInbox, tidy: activity.tidy, plants: activity.plants }
   }) : null;
-  const { picture, isOpening, member, target, guardianSession, safety, workshop } = options;
-  const blocked = picture || isOpening || member || target || guardianSession || blocksPresentation(safety) || entry.familyPage || workshop;
-  const youtube = require('./video-tools').bind({ ...options, blocked });
   const soundEnabled = !!(options.backend === 'hermes' && options.ownerScreen && !blocked && !entry.workId && !entry.attachments.length
     && (!session.agentId || session.agentId === 'main') && !options.preselected && soundTurnId && sounds && toolEnabled(features, 'get_sound'));
   return { familyTools, localTimer, personalSound: soundTools(options), personalWeather: blocked ? null : weatherTools(options), youtube, soundEnabled };
@@ -106,4 +113,4 @@ function scopedTools(base, extra) {
     } };
 }
 
-module.exports = { bind, scopedTools, soundTools, preselectSound };
+module.exports = { canRepairVideo, bind, scopedTools, soundTools, preselectSound };

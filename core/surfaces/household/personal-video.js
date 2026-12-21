@@ -72,7 +72,9 @@ function prepareVideoReply(text, { env, signal }) {
         : 'Oui, je peux lire des vidéos YouTube ici. Dis par exemple « Montre-moi une vidéo sur les volcans », puis « Joue la première ». Que veux-tu voir ?',
       metadata, continuity, tools: { authority, status: 'observed', receipts: [] }
     };
-    const choices = await resolveYoutubeVideos(request.input, { env, language, signal, recentChannel: request.recentChannel });
+    let missedVideoTopic;
+    const choices = await resolveYoutubeVideos(request.input, { env, language, signal, recentChannel: request.recentChannel,
+      onTopicMiss: query => { missedVideoTopic = query; } });
     const [result] = choices;
     const linked = direct.test(request.input);
     let reply;
@@ -94,7 +96,7 @@ function prepareVideoReply(text, { env, signal }) {
     else reply = en ? 'Which video would you like? Tap a title or say its number.'
       : 'Laquelle veux-tu voir ? Touche son titre ou dis son numéro.';
     return {
-      text: reply,
+      text: reply, missedVideoTopic,
       ...(result && { block: { id: 'b1', kind: 'video',
         ...(linked ? { title: result.title, body: 'https://www.youtube.com/watch?v=' + result.id }
           : { title: request.input, body: request.input, choices }),

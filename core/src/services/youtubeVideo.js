@@ -80,7 +80,7 @@ function rankedVideos(results, { wanted, howTo, channel, timeRange }) {
   return videos.sort((a, b) => b.rank - a.rank);
 }
 
-async function searchVideos(input, minimum, { env = process.env, fetchImpl = globalThis.fetch, language = 'fr', signal, recentChannel = false } = {}) {
+async function searchVideos(input, minimum, { env = process.env, fetchImpl = globalThis.fetch, language = 'fr', signal, recentChannel = false, onTopicMiss } = {}) {
   if (signal?.aborted || typeof input !== 'string' || input.length > 2048) return [];
   const query = input.trim();
   const id = videoId(query);
@@ -105,6 +105,7 @@ async function searchVideos(input, minimum, { env = process.env, fetchImpl = glo
   const searches = recentChannel
     ? ['week', 'month'].map(time_range => ({ engines: 'youtube', q: query, time_range }))
     : [{ engines: 'youtube', q: query }, { categories: 'general', q: 'site:youtube.com ' + query }];
+  let completed = 0;
   for (const search of searches) {
     if (signal?.aborted) return [];
     const params = new URLSearchParams({ ...search, format: 'json', safesearch: '1',
@@ -121,9 +122,12 @@ async function searchVideos(input, minimum, { env = process.env, fetchImpl = glo
         if (!choices.has(id)) choices.set(id, { id, title });
         if (choices.size === MAX_CHOICES) break;
       }
+      if (Array.isArray(body?.results) && (body.results.length || !body.unresponsive_engines?.length)) completed++;
       if (choices.size >= (recentChannel ? 1 : minimum)) break;
     } catch { /* Keep earlier matches and keep queries out of logs. */ }
   }
+  // A refused query or transport failure is not evidence of a misunderstood topic.
+  if (!signal?.aborted && !recentChannel && !choices.size && completed === searches.length) onTopicMiss?.(query);
   return signal?.aborted ? [] : [...choices.values()];
 }
 

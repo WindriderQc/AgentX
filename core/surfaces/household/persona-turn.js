@@ -229,30 +229,30 @@ function createPersonaTurnHandler({
       let member = null, memberPersona = null, speaker = null, consultRequest = null;
       const serverPhases = {}; // where this turn's server time goes (turn-phases.js)
       let continuity = { status: 'not-required', source: 'session-audit', messageCount: 0 };
-      let toolEvidence = null;
+      let toolEvidence = null, localResult;
       let metadata = { model: '', hostKey: '', routingSource: 'deterministic' };
       let routeTier = 'deterministic', adviceRefs = [];
       let fallbackUsed = false;
       let fallbackReason = '';
       let holdState = null;
-      let knowledge = {
-        status: entry.ephemeral ? 'skipped_ephemeral' : safety.deterministicEscalation
-          ? 'skipped_safety_escalation'
-          : childBoundary ? 'skipped_child_boundary' : knowledgeState.status.status,
-        enabled: false,
-        used: false,
-        sourceCount: 0,
-        corpusFingerprint: knowledgeState.status.corpusFingerprint,
-        context: ''
-      };
+      let knowledge = require('./persona-turn-sources').initialKnowledge(entry, safety, childBoundary, knowledgeState);
       let reactionMode = 'off', reactionJob = null; // the turn's waiting reaction, when it may have one
+      if (localReply && !safety.deterministicEscalation && !childBoundary && !mathTurn) {
+        if (reader) { speaker = reader.speaker; event('speaker', { speaker, presentation: reader.presentation }); }
+        localResult = await localReply(preferredSpeechLanguage, timer => event('timer', { timer }));
+        if (localResult.missedVideoTopic && streaming && req.body?.channel === 'voice'
+            && require('./turn-tools').canRepairVideo({ session, entry, ownerScreen, backend: selectedBackend, safety,
+              inputOnly, consult, workshop, isOpening, target: target?.force, env: conversationEnv })) {
+          entry.missedVideoTopic = localResult.missedVideoTopic;
+          localReply = null;
+        }
+      }
       if (safety.deterministicEscalation) {
         replyText = escalationReply(pack, safety);
       } else if (childBoundary || mathTurn) { // #131: the picture first, then Nestor's exact answer without waiting for inference.
         replyText = childBoundary || mathTurn.reply; if (mathTurn) event('scene', { scene: mathTurn.scene });
       } else if (localReply) {
-        if (reader) { speaker = reader.speaker; event('speaker', { speaker, presentation: reader.presentation }); }
-        ({ text: replyText, block: entry.localDisplay, metadata, continuity, tools: toolEvidence } = await localReply(preferredSpeechLanguage, timer => event('timer', { timer })));
+        ({ text: replyText, block: entry.localDisplay, metadata, continuity, tools: toolEvidence } = localResult);
         if (!sceneEnabled) event('delta', { delta: replyText });
         event('tools', { evidence: toolEvidence });
       } else if (entry.familyPage?.standalone) {
@@ -483,7 +483,7 @@ function createPersonaTurnHandler({
         }
         serverPhases.prepared = Date.now() - startedAt;
         const spoken = require('./spoken-consultation').forTurn({ entry, session, backend, channel: req.body?.channel, env: conversationEnv, event,
-          blocked: (familyToolTurn && localTimer) || familyTools?.names.includes('family_tidy_session') || picture || consult || member || entry.familyPage?.target || target?.force || safety.flagIds?.length || savedNow || family.captured || sound || workshop,
+          blocked: !!entry.missedVideoTopic || (familyToolTurn && localTimer) || familyTools?.names.includes('family_tidy_session') || picture || consult || member || entry.familyPage?.target || target?.force || safety.flagIds?.length || savedNow || family.captured || sound || workshop,
           identity: pack.childSafe ? familyIdentity(session.persona) : session.persona?.name, context: [preparedRelayContext, repairContext, memberWork?.contextFor(session.sessionId), require('./spoken-consultation').screenReference(entry.presentationContext)].filter(Boolean).join('\n'), personalTasks: runtimeServices?.tasks?.personal });
         require('./capability-diagnostics').remember(entry, { backend, ownerScreen, youtube, soundEnabled, personalSound, personalWeather, spoken, localTimer, navigation: offeredView });
         const run = executeConversation({ backend, spoken, personalSound, personalWeather, soundEnabled, youtubeEnabled: !!youtube, ...(backend === 'agentx' && { youtube }), pageSelected: Boolean(entry.familyPage?.target), localTimer, navigation: offeredView, session: turnSession, ...((inputOnly || familyHermes) && { [householdUserText]: userText }), ...(guardianSession ? { canonicalSession: session,
