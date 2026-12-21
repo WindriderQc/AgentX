@@ -122,7 +122,7 @@ async function check(origin, viewport, scene) {
   await page.evaluate(scene => {
     if (!scene) AvatarDock.current.setMode('cache');
     NestorConversation.openAudio = async () => ({
-      canInterrupt: false, listen(callback) { window.say = () => callback(new Blob(['speech']), {}); },
+      canInterrupt: false, listen(callback, start) { window.startPhrase = start; window.say = () => callback(new Blob(['speech']), {}); },
       quiet() {}, close() {}, holdPlayback() {}, resumePlayback() {}, async play() {}, async settle() {}
     });
   }, scene);
@@ -235,25 +235,39 @@ async function check(origin, viewport, scene) {
   if (mobile) await embedFrame.locator('body[data-command-count="1"]').waitFor();
   assert.deepEqual(await embedFrame.locator('body').evaluate(() => window.commands), expectedCommands,
     'Only a new voice playback at maximum needs a quieter start');
-  const control = async (phrase, func, args = []) => {
+  // Use the recorder callbacks and the real conversation state transitions.
+  const startPhrase = async () => {
+    await page.waitForFunction(() => document.querySelector('#conversationPresence').dataset.state === 'listening');
+    await page.evaluate(() => { window.startPhrase(); window.startPhrase(); });
+  };
+  const control = async (phrase, func, args = [], speak = false) => {
     expectedCommands.push({ func, args });
-    await say(phrase);
+    if (speak) {
+      heard = phrase;
+      await page.evaluate(() => window.say());
+    } else await say(phrase);
     const body = embedFrame.locator(`body[data-command-count="${expectedCommands.length}"]`);
     assert.deepEqual(await body.evaluate(() => window.commands), expectedCommands, phrase);
     assert.ok(await exit.isVisible(), phrase + ' should keep the full-window player open');
     await fullSize();
   };
-  await control('Monte le son', 'setVolume', [mobile ? 30 : 100]);
+  await startPhrase();
+  expectedCommands.push({ func: 'mute', args: [] });
+  await embedFrame.locator(`body[data-command-count="${expectedCommands.length}"]`).waitFor();
+  expectedCommands.push({ func: 'unMute', args: [] });
+  await control('Monte le son', 'setVolume', [mobile ? 30 : 100], true);
   await control('Baisse le son', 'setVolume', [mobile ? 20 : 90]);
   await control('Coupe le son', 'mute');
-  await control('Remets le son', 'unMute');
+  await startPhrase(); // A previously silent video must stay silent through recognition.
+  await control('Remets le son', 'unMute', [], true);
   assert.equal(submissions.length, turns + 1, 'Short controls stay local');
   await control(indirect, 'mute');
   await control('Remets le son', 'unMute');
   await control('Pause', 'pauseVideo');
   // A manual player change takes precedence over the last voice setting, even when paused.
   await embedFrame.getByRole('slider', { name: 'Volume' }).fill('100');
-  await control('Baisse le son', 'setVolume', [90]);
+  await startPhrase(); // No automatic sound changes while paused.
+  await control('Baisse le son', 'setVolume', [90], true);
   await embedFrame.getByRole('slider', { name: 'Volume' }).fill('37');
   // Another frame, another origin or malformed data cannot replace the player's clock or volume.
   await frame.evaluate(el => {
