@@ -1,4 +1,4 @@
-"""Project an exactly bound native OpenCode session into runner observations.
+"""Project an exactly bound native coding session into runner observations.
 
 These are transient observations, not translated histories. SQLite remains the
 native transcript; Core and the runner retain budgets and execution authority.
@@ -40,7 +40,9 @@ class Observer:
         sid = binding['nativeSessionId']
         if sid is None:
             return
-        snapshot = history.snapshot(binding['home'], sid)
+        snapshot = history.bound_snapshot(binding, observing=binding['state'] == 'running')
+        if snapshot is None:
+            return
         if snapshot['info']['directory'] != binding['directory']:
             raise ValueError('The observed native session changed its directory')
         scope = binding['invocationId'] + ':' + sid
@@ -93,7 +95,7 @@ class Observer:
 
 def selected(r):
     harness = getattr(r, 'coding_harness', None)
-    return bool(harness and harness.selected() == 'opencode')
+    return bool(harness and harness.selected() in ('opencode', 'hermes'))
 
 
 def sessions(r, workspace, request_id):
@@ -105,6 +107,8 @@ def sessions(r, workspace, request_id):
     workspace = workspace.resolve(strict=True)
     found = {}
     for value in values:
+        if value['harness'] != r.coding_harness.selected():
+            raise ValueError('Report evidence belongs to another harness')
         if value['home'] != str(home) or value['workspace'] != str(workspace):
             raise ValueError('Native report evidence belongs to another workspace')
         found[value['invocationId']] = value
@@ -123,7 +127,7 @@ def capsule(r, workspace, before, request_id, step_output):
     if (binding['state'] != 'exited' or binding.get('readOnly') is not True
             or binding.get('directory') != cwd or binding.get('stepOutput') != cwd + '/' + step_output):
         raise ValueError('The native invocation does not identify this drained report step')
-    snapshot = history.snapshot(binding['home'], binding['nativeSessionId'])
+    snapshot = history.bound_snapshot(binding)
     if snapshot['info']['directory'] != cwd or snapshot['info'].get('parentID'):
         raise ValueError('The native report session is not an independent step')
     pairs, seen = [], set()
@@ -143,6 +147,6 @@ def capsule(r, workspace, before, request_id, step_output):
                 'content': [{'type': 'text', 'text': result(state)}], 'isError': state['status'] == 'error'})
     if not pairs or len(pairs) > 128 or len(history.encoded(pairs)) > 512 * 1024:
         raise ValueError('Native research is missing or exceeds its complete-pair bound')
-    return {'harness': 'opencode', 'invocationId': binding['invocationId'],
+    return {'harness': binding['harness'], 'invocationId': binding['invocationId'],
         'session': binding['nativeSessionId'], 'sessionSha256': history.digest(snapshot),
         'sessionBytes': len(history.encoded(snapshot)), 'pairs': pairs}

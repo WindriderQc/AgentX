@@ -40,11 +40,13 @@ def execute(action, pipeline_id, request_id, executor_id, *args):
         if not re.fullmatch(r'\d{1,5}', args[1]) or args[2] != '-' and not re.fullmatch(r'[a-f0-9]{64}', args[2]):
             raise history.SessionError('Invalid native history page', status=400)
         data = history.read(value, offset=int(args[1]), expected_revision=None if args[2] == '-' else args[2])
-        configured = all(control.setting(key) for key in ('AGENTX_OPENCODE_HANDOFF_ROOT',
+        configured = value['harness'] == 'opencode' and all(control.setting(key) for key in ('AGENTX_OPENCODE_HANDOFF_ROOT',
             'AGENTX_OPENCODE_HUMAN_HOME', 'AGENTX_OPENCODE_HUMAN_URL', 'AGENTX_OPENCODE_ROOT'))
         return {**data, 'canHandoff': data['canHandoff'] and configured,
             'handoffConfigured': configured, 'executorId': executor_id}
     if action == 'handoff' and len(args) == 3:
+        if value['harness'] != 'opencode':
+            raise history.SessionError('Human OpenCode copies require an OpenCode session')
         handoffs = load('coding_opencode_handoff')
         root = control.setting('AGENTX_OPENCODE_HANDOFF_ROOT')
         human_home = control.setting('AGENTX_OPENCODE_HUMAN_HOME')
