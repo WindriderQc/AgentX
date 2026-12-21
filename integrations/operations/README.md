@@ -343,3 +343,20 @@ confirmed, reconcile the private acknowledgements before any intervention.
 Use `lastScheduledRun` for the scheduled result. Only a verified
 `metrics.delivered` proves a send. A muted run and an empty exception-only
 briefing have separate `deliveryMuted` and `suppressed` flags.
+
+## Council team mirror
+
+With `all` off, the Telegram mirror follows discussions with a seated team
+member. It recognizes the existing OpenClaw seats and their named Hermes
+equivalents. A chair alone, an unrelated reader, a Codex participant or a
+model-only panel does not qualify a discussion.
+
+After retirement, Core offers only equivalent Hermes members explicitly
+configured for read access with runtime participation enabled. Each turn
+uses a stable consultation ID derived from the Council, member and round.
+The advisory instructions and the most recent transcript share the 8,000
+character consultation limit. Reconcile an uncertain turn in its original
+journal. Keep the mirror's existing delivery state when updating it.
+
+Run `node --test integrations/operations/tests/council-telegram-relay.test.js`
+to verify filtering and delivery bookkeeping without a Telegram send.

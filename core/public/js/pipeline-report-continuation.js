@@ -64,6 +64,13 @@
 
   function escalationText(policy) {
     if (!policy) return 'Escalation policy unavailable.';
+    if (policy.transport === 'hermes-cloudx') {
+      const available = policy.availableModels?.join(' → ');
+      if (!available) return 'Off · CloudX report transport unavailable';
+      if (policy.availability === 'no-approved-model') return 'Off · no approved model matches CloudX · installed ' + available;
+      if (!policy.enabled) return 'Off · CloudX subscription models available · ' + available;
+      return 'Hermes CloudX · ' + policy.eligibleModels.join(' → ') + ' · included billing only · explicit task grant required';
+    }
     return policy.enabled
       ? `On · ${policy.models.join(' → ')} · cap $${Number(policy.maxCostUsdPerTask).toFixed(2)} per task · only tasks whose grant allows it`
       : 'Off · failed steps stay on the local model and are blocked after a second failure';

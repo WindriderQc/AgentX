@@ -84,3 +84,38 @@ to match the configured inventory to the live catalogue of tool-capable models
 with zero input and output prices. Review the JSON string, save it privately
 and set `RELAY_FREE_PIN` in both services. The Hermes owner path never selects
 this mode or switches credential stores on failure.
+
+## Pipeline report socket
+
+On an installation with `AGENTX_OPENCLAW_RETIRED=true`, run a separate local
+service under the CloudX account, using the same owner descriptor and
+verified pair as the relay. Keep the existing relay and Benchmark untouched.
+
+```sh
+node integrations/hermes/cloud-transport/report.cjs /private/owner.json /private/pair.json /private/sockets/report.sock
+```
+
+Use an owner-only socket directory. The service sets mode 0600 on the socket.
+Mount the directory read-only into Core, with permission to connect, and set
+`AGENTX_REPORT_CLOUDX_SOCKET` to the absolute path there. The sibling
+`report.sock.claims` directory holds durable hashes of consumed call IDs and
+request digests. Back it up and restore it with the report journal. Keep it
+across restarts. Exclude the socket itself. A read of `GET /status` via the
+socket verifies the approved catalogue without requesting OAuth or inference.
+
+Core intersects explicit report approvals with the subscription pair. An
+empty intersection, missing socket or changed policy blocks dispatch. Only
+new executions may bind this transport. The existing task grant, claim,
+campaign, time window, model-call budget and task cost allowance still apply.
+No grant or scheduled work is created by installing the service.
+
+Each delegation uses one approved model and included billing. The service
+checks the cloud spend gate before and after OAuth and records the call ID
+before sending. It never retries a refusal, uncertain call or unusable answer.
+The subscription endpoint does not enforce the requested output ceiling
+during generation. The service checks the completed token receipt and
+withholds over-limit text. Core records confirmed usage even in that case.
+Reconcile uncertain results against the original run and retain its claim.
+
+Run `node --test integrations/hermes/cloud-transport/report.test.cjs` for
+offline socket, authority, usage and replay checks.

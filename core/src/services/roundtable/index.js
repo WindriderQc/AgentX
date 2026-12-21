@@ -99,8 +99,9 @@ async function startRoundtable(options = {}) {
 async function launchRoundtable(options) {
   const resolvedOptions = await resolveStartOptions(options);
   // An agent presiding as chair is a runtime participant too.
-  const chair = resolvedOptions.synthesizer?.runtime === 'openclaw'
-    ? [{ agentId: resolvedOptions.synthesizer.agentId, runtime: 'openclaw' }] : [];
+  const runtime = String(resolvedOptions.synthesizer?.runtime || '').toLowerCase();
+  const chair = ['openclaw', 'hermes'].includes(runtime)
+    ? [{ agentId: resolvedOptions.synthesizer.agentId, runtime }] : [];
   validateRuntimeConfiguration([...(resolvedOptions.panel || DEFAULT_PANEL), ...chair]);
   const doc = await createRoundtable(resolvedOptions);
   const id = doc._id.toString();

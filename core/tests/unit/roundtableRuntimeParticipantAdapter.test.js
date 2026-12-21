@@ -142,3 +142,45 @@ describe('roundtable OpenClaw agent participants', () => {
     expect(await listOpenClawAgents(env, async () => { throw new Error('down'); })).toEqual([]);
   });
 });
+
+describe('Hermes read-only Council seats', () => {
+  const { listHermesAgents } = require('../../src/services/roundtable/runtimeParticipantAdapter');
+  const { normalizePanel, normalizeSynthesizer } = require('../../src/services/roundtable/panelConfig');
+  const env = { AGENTX_OPENCLAW_RETIRED: 'true', ROUNDTABLE_RUNTIME_PARTICIPANTS_ENABLED: 'true',
+    AGENTX_TEAM_HERMES_JSON: JSON.stringify({
+      main: { profile: 'main', url: 'http://main.invalid', token: 'secret1', access: 'read' },
+      secretary: { profile: 'secretary', url: 'http://secretary.invalid', token: 'secret2', access: 'read' },
+      cloudx: { profile: 'cloudx', url: 'http://cloud.invalid', token: 'secret3' }
+    }) };
+  const seat = { agentId: 'secretary', runtime: 'hermes' };
+  test('the panel and chair can only use enabled, read-only equivalents', () => {
+    const panel = normalizePanel([seat]);
+    const chair = normalizeSynthesizer({ runtime: 'hermes', agentId: 'main' }, panel);
+    expect(validateRuntimeConfiguration([...panel, chair], env)).toBe(true);
+    expect(() => normalizeSynthesizer(seat, panel)).toThrow('does not sit');
+    expect(listHermesAgents(env).map(agent => agent.id).sort()).toEqual(['main', 'secretary']);
+    expect(listHermesAgents({ ...env, AGENTX_OPENCLAW_RETIRED: 'false' })).toEqual([]);
+    expect(listHermesAgents({ ...env, HOUSEHOLD_PROTECTED_SOURCES_LOCAL_ONLY: 'true' })).toEqual([]);
+    expect(() => validateRuntimeConfiguration([{ ...seat, agentId: 'cloudx' }], env)).toThrow('Read-only');
+  });
+  test('one discussion and round bind a stable consultation and require its precise receipt', async () => {
+    const consult = jest.fn(async input => ({ requestId: input.requestId, runtime: 'hermes', profile: 'secretary',
+      member: 'secretary', access: 'read', ...(input.action === 'request' ? {state: 'dispatching'}
+        : {state: 'completed', runId: 'run_bound', answer: 'Advisory', evidence: { runId: 'run_bound', authority: 'hermes/secretary' }}) }));
+    const turn = round => callRuntimeParticipant(seat, [{ role: 'user', content: 'x'.repeat(9000) + 'Question' }],
+      { roundtableId: 'council-a', round }, { env, consult });
+    expect(await turn(1)).toMatchObject({ response: 'Advisory', runtime: 'hermes', runtimeRef: 'run_bound' });
+    expect(consult.mock.calls[0][0].question).toContain('advisory only');
+    expect(consult.mock.calls[0][0].question).toHaveLength(8000);
+    expect(consult.mock.calls[0][0].question).toMatch(/Question$/);
+    expect(consult.mock.calls[1][0]).toEqual({ action: 'status', requestId: consult.mock.calls[0][0].requestId });
+    expect(consult.mock.calls[0][1]).toEqual(consult.mock.calls[1][1]);
+    await turn(1);
+    await turn(2);
+    expect(consult.mock.calls[0][0].requestId).toBe(consult.mock.calls[2][0].requestId);
+    expect(consult.mock.calls[0][0].requestId).not.toBe(consult.mock.calls[4][0].requestId);
+    consult.mockResolvedValueOnce({state: 'completed', answer: 'wrong receipt'});
+    expect((await turn(3)).response).toBe('');
+    expect(consult).toHaveBeenCalledTimes(7);
+  });
+});

@@ -8,7 +8,9 @@
 
 const fetch = require('node-fetch');
 
-const RUNTIME_TYPES = new Set(['codex', 'openclaw']);
+const { openClawRetired } = require('../openClawRetirement');
+const { callHermes, listHermesAgents, validateSeat } = require('./hermesSeats');
+const RUNTIME_TYPES = new Set(['codex', 'openclaw', 'hermes']);
 const OPENCLAW_AGENT = /^[a-z0-9_-]{1,64}$/;
 const MAX_PROMPT_CHARS = 30000;
 const MAX_RESPONSE_CHARS = 20000;
@@ -29,7 +31,9 @@ function buildRuntimePrompt(messages, agent) {
     'Return only your concise position, evidence, disagreements, and recommended next step.',
     'Do not reveal hidden chain-of-thought or private credentials.'
   ].join(' ');
-  const transcriptBudget = Math.max(0, MAX_PROMPT_CHARS - guard.length - 2);
+  const limit = String(agent.runtime).toLowerCase() === 'hermes' ? 8000 : MAX_PROMPT_CHARS;
+  const transcriptBudget = limit - guard.length - 2;
+  if (transcriptBudget <= 0) throw new Error('Council role exceeds the prompt budget');
   return `${guard}\n\n${transcript.slice(-transcriptBudget)}`;
 }
 
@@ -54,6 +58,9 @@ function validateRuntimeConfiguration(panel, env = process.env) {
       throw new Error('Runtime participants are disabled; set ROUNDTABLE_RUNTIME_PARTICIPANTS_ENABLED=true');
     }
     if (runtimes.has('codex')) configuredBridgeUrl(env);
+    if (runtimes.has('hermes')) {
+      for (const agent of panel) if (String(agent.runtime).toLowerCase() === 'hermes') validateSeat(agent.agentId, env);
+    }
     if (runtimes.has('openclaw')) {
       gatewayUrl(env);
       const invalid = (panel || []).filter((agent) => String(agent.runtime || '').toLowerCase() === 'openclaw'
@@ -102,6 +109,7 @@ async function callCodex(agent, prompt, context, deps) {
 }
 
 function gatewayUrl(env) {
+  if (openClawRetired(env)) throw new Error('OpenClaw retired');
   if (!env.OPENCLAW_GATEWAY_URL || !env.OPENCLAW_GATEWAY_TOKEN) {
     throw new Error('OpenClaw participants need OPENCLAW_GATEWAY_URL and OPENCLAW_GATEWAY_TOKEN');
   }
@@ -199,10 +207,10 @@ async function callRuntimeParticipant(agent, messages, context = {}, options = {
     if (!enabled(env.ROUNDTABLE_RUNTIME_PARTICIPANTS_ENABLED)) {
       throw new Error('Runtime participants are disabled; set ROUNDTABLE_RUNTIME_PARTICIPANTS_ENABLED=true');
     }
-    const call = runtime === 'openclaw' ? callOpenClaw : callCodex;
+    const call = runtime === 'hermes' ? callHermes : runtime === 'openclaw' ? callOpenClaw : callCodex;
     const result = await call(agent, buildRuntimePrompt(messages, agent), { ...context, timeoutMs }, {
       env,
-      fetchImpl: options.fetchImpl || fetch,
+      consult: options.consult, fetchImpl: options.fetchImpl || fetch,
     });
     const completedAt = new Date();
     return {
@@ -234,7 +242,7 @@ module.exports = {
   buildRuntimePrompt,
   callRuntimeParticipant,
   finalOpenClawText,
-  listOpenClawAgents,
+  listOpenClawAgents, listHermesAgents,
   strictModel,
   validateRuntimeConfiguration
 };

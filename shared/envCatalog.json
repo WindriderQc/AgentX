@@ -393,6 +393,16 @@
       "secret": false,
       "description": "true allows restore rehearsal in Core backups and RAG Qdrant snapshots. Any other value or unset: restore rehearsal is refused."
     },
+    "AGENTX_REPORT_CLOUDX_SOCKET": {
+      "services": [
+        "core"
+      ],
+      "forwarded": true,
+      "default": null,
+      "category": "bridges",
+      "secret": false,
+      "description": "Private Unix socket for included-only Hermes CloudX report escalation after OpenClaw retirement. Requires the existing owner policy and per-task grant."
+    },
     "AGENTX_ROUTE_DEFAULTS_FOLLOW_HOST_PIN": {
       "services": [
         "core"
