@@ -243,7 +243,8 @@ function runTurn({ agentClient, hermesClient, opencodeClient, inference, consume
     // The native agent client adds the same block to its own request.
     const input = conversationInput(request);
     // Reference data first, then what the model must do on this turn, then the request.
-    const framed = [request.turnContext ? selectedContextBlock(request.turnContext) : '', turnDirectiveBlock(request.turnDirective)].filter(Boolean);
+    const directive = [request.turnDirective, backend === 'agentx' && request.youtube?.turnDirective].filter(Boolean).join('\n');
+    const framed = [request.turnContext ? selectedContextBlock(request.turnContext) : '', turnDirectiveBlock(directive)].filter(Boolean);
     const content = backend === 'agentx' && framed.length
       ? `${framed.join('\n\n')}\n\n${CURRENT_REQUEST_LABEL}\n${input}` : input;
     const messages = [...history, { role: 'user', content, attachments: request.attachments || [] }];
