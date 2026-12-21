@@ -134,3 +134,35 @@ test('browser only requests autoplay on the same still open picker', t => {
   assert.deepEqual(playChoice(board, event), ['videoChoice', { number: 2, autoplay: true, fullscreen: true }]);
   assert.equal(playChoice(board, { ...event, number: 3 }), undefined);
 });
+
+test('repeated native searches retain order with independent single-use tickets and controls', async t => {
+  const old = process.env.SEARXNG_URL;
+  process.env.SEARXNG_URL = conversationEnv.SEARXNG_URL;
+  t.after(() => { if (old === undefined) delete process.env.SEARXNG_URL; else process.env.SEARXNG_URL = old; });
+  const fetch = mockSearch(t);
+  const first = await service.handlers.youtube_search({ query, fullscreen: true });
+  const second = await service.handlers.youtube_search({ query, recentChannel: false, language: 'fr' });
+  assert.equal(fetch.mock.callCount(), 1);
+  assert.notEqual(first.youtubeTicket, second.youtubeTicket);
+  assert.deepEqual(first.choices, second.choices);
+  const current = service.take(second.youtubeTicket, 0).block;
+  const original = service.take(first.youtubeTicket, 0).block;
+  assert.deepEqual(current.choices, original.choices);
+  assert.equal(current.fullscreen, undefined);
+  assert.equal(original.fullscreen, true);
+  assert.equal(service.take(first.youtubeTicket, 0), null);
+  await service.handlers.youtube_search({ query, language: 'en' });
+  await service.handlers.youtube_search({ query, language: 'fr' });
+  assert.equal(fetch.mock.callCount(), 3);
+});
+
+test('a model-written companion and the real picker have distinct presentation ids', async t => {
+  mockSearch(t);
+  const run = harness({ packId, backend: 'agentx', conversationEnv, response: body =>
+    body.messages.at(-1).role === 'tool' ? 'Voici. <show kind="text" title="Papier">Une feuille suffit.</show>'
+      : { message: { tool_calls: [call('youtube_search', { query })] } } });
+  const events = await stream(run, text, []);
+  const cards = events.filter(e => e.type === 'show').map(e => e.block);
+  assert.deepEqual(cards.map(c => c.kind), ['text', 'video']);
+  assert.notEqual(cards[0].id, cards[1].id);
+});
