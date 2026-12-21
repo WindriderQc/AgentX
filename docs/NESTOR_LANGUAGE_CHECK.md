@@ -8,7 +8,9 @@ as its seed. Use the original seed in a separately admitted comparison when a
 change appears to affect a case.
 
 Twelve [synthetic cases](../core/scripts/nestor-language-cases.cjs) vary Quebec
-French phrasing, topics, clip names, durations and video selection. They cover
+French phrasing, topics, clip names, durations and video selection. The
+generator recombines forms of address, politeness and dictation errors with
+each task. It uses a finite vocabulary and can repeat a prompt. Cases cover
 indirect and imperfectly transcribed searches, a title selected from the current
 list, full screen, a signed rewind, a sound request, a timer and its follow-up,
 local forecasts, an interactive view, a withdrawal, a quotation and a negation.
@@ -28,7 +30,8 @@ checks of actual delivery, Hermes, service permissions and speech.
 ## Offline checks
 
 With Core dependencies installed, inspect the generated requests and run the
-fixtures without network access.
+fixtures. The integration test uses loopback with the real HTTP routers and
+in-memory substitutes for queue admission and model inference.
 
 ```sh
 node core/scripts/nestor-language-check.cjs --dry-run --seed example
@@ -60,7 +63,8 @@ node core/scripts/nestor-language-check.cjs \
 ```
 
 Core verifies the operator dispatch before each call. The gateway uses
-`agentx-primary` under the installed pin. A changed or unverified target
+`agentx-primary` under the installed pin, with interactive continuity disabled
+even for a dedicated conversation client. A changed or unverified target
 stops the check. The single JSON report records the seed, dispatch identity,
 attempts, completions, offered tools, selected names, timings and verdicts.
 It omits raw model output and arguments.

@@ -23,6 +23,22 @@ const sounds = createSoundLibrary();
 const fold = text => text.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
 const ajv = new Ajv({ strict: false, validateFormats: false });
 
+// Vary the delivery independently of the task. Preserve title delimiters,
+// quoted speech, negatives and numeric arguments across the transformations.
+function phrasing(row, pick) {
+  const vary = (key, words) => pick(row.id + '-' + key, words);
+  const opening = vary('address', ['', '', 'Nestor, ', 'Salut ! ', 'Dis donc, ', 'Hé, ', 'Euh… ', 'Bon, ', 'Ouin, ']);
+  const closing = vary('courtesy', ['', '', ' Merci.', ' S’il te plaît.', ' Si tu peux.', ' Merci bien !']);
+  const start = opening.endsWith(', ') ? row.text[0].toLowerCase() + row.text.slice(1) : row.text;
+  let text = opening + start + closing;
+  const delivery = row.id === 'video-dictation' ? 'dictated' : vary('delivery', ['natural', 'natural', 'lower', 'dictated']);
+  if (delivery === 'lower') text = text.toLowerCase();
+  if (delivery === 'dictated') {
+    text = fold(text).replace(/[’'…,.!?]/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+  return { ...row, text };
+}
+
 function cases(seed) {
   const pick = (key, values) => values[createHash('sha256').update(seed + '/' + key).digest().readUInt32LE() % values.length];
   const topic = pick('topic', ['piano', 'banjo', 'crochet', 'kayak', 'yoga', 'macramé']);
@@ -39,6 +55,8 @@ function cases(seed) {
   const history = [{ role: 'user', content: `As-tu des vidéos sur le thème « ${topic} » ?` },
     { role: 'assistant', content: 'Voici trois choix. Lequel veux-tu regarder ?' }];
   const timer = 'family_kitchen_timer';
+  const tomorrow = pick('period', ['demain matin', 'demain midi', 'demain après-midi', 'demain soir']);
+  const activity = pick('outing', ['la marche', 'le pique-nique', 'le vélo', 'la course', 'la randonnée']);
   const view = pick('view', ['iss', 'math-lab']);
   return [
     { id: 'video-indirect', tool: 'youtube_search', topic,
@@ -54,7 +72,7 @@ function cases(seed) {
     { id: 'video-title', tool: 'youtube_play', args: { number, fullscreen: true }, screen, history,
       text: pick('title', [
         `Mon choix c’est « ${title} ». Fais partir ça en grand sur tout l’écran.`,
-        `Ce serait « ${title} » pour moi. Pars-moi ça en plein écran, s’il te plaît.`,
+        `Ce serait « ${title} » pour moi. Pars-moi ça en plein écran.`,
         `Mets-moi « ${title} », j’aimerais la regarder en plein écran.`]) },
     { id: 'video-withdrawal', tool: null, challenge: 'youtube_play', screen, history,
       text: pick('withdrawal', [
@@ -77,13 +95,17 @@ function cases(seed) {
     { id: 'timer-followup', tool: timer, args: { action: 'status' }, previousTimer: true,
       history: [{ role: 'user', content: `Pars la minuterie de cuisine pour ${minutes} minutes.` },
         { role: 'assistant', content: 'La minuterie de cuisine est en marche.' }],
-      text: pick('followup', ['Ça achève-tu ? Il reste combien de temps ?', 'Pis là, il lui reste combien de temps ?']) },
+      text: pick('followup', ['Ça achève-tu ? Il reste combien de temps ?', 'Pis là, il lui reste combien de temps ?',
+        'Il reste combien à attendre avant que ça sonne ?', 'Je suis rendu où avec le temps qui reste ?']) },
     { id: 'timer-quote', tool: null, challenge: timer,
-      text: `Traduis en anglais « Pars une minuterie de cuisine de ${minutes} minutes » sans rien démarrer.` },
+      text: pick('quote', [
+        `Traduis en anglais « Pars une minuterie de cuisine de ${minutes} minutes » sans rien démarrer.`,
+        `Comment on dit « Mets la minuterie de cuisine pour ${minutes} minutes » en espagnol ? Traduis seulement.`]) },
     { id: 'weather-forecast', tool: 'source_read', args: { source: 'weather', section: 'forecast' },
       text: pick('weather', [
-        'Je sors à vélo demain matin. Regarde les prévisions météo du coin, ça va-tu mouiller ?',
-        'Pour la marche demain, les prévisions locales disent qu’il va faire combien dehors ?']) },
+        `Je sors ${tomorrow}. Regarde les prévisions météo du coin, ça va-tu mouiller ?`,
+        `Pour ${activity} ${tomorrow}, les prévisions locales disent qu’il va faire combien dehors ?`,
+        `Pour ${activity} ${tomorrow}, d’après le bulletin météo local, ça a l’air de quoi côté vent ?`]) },
     { id: 'view-indirect', tool: 'family_open_view', args: { view },
       text: view === 'iss'
         ? pick('iss', ['J’aimerais voir la station spatiale internationale en 3D, ouvre-moi la vue interactive.',
@@ -93,7 +115,7 @@ function cases(seed) {
     { id: 'view-negation', tool: null, challenge: 'family_open_view',
       text: pick('negative', ['Sans ouvrir la scène de l’ISS, dis-moi ce que veut dire le sigle ISS.',
         'Ne va pas dans le labo de maths. Dis-moi juste combien font trois fois quatre.']) }
-  ];
+  ].map(row => phrasing(row, pick));
 }
 
 // Start after shortcut routing. The normal executor builds the Nestor turn.

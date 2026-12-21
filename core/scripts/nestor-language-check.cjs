@@ -51,7 +51,12 @@ async function run({ core, requestId, dispatchId, seed, dryRun }, {
   const queue = '/api/cluster/schedule/work-queue/' + requestId;
   async function request(path, body, timeout = 10000, auth = false) {
     const headers = { 'content-type': 'application/json', 'x-service-caller': 'nestor-language-check' };
-    if (auth) headers.authorization = 'Bearer ' + token;
+    if (auth) {
+      headers.authorization = 'Bearer ' + token;
+      // Even a gateway client normally dedicated to conversations must not
+      // move this scheduled check onto an alternate inference endpoint.
+      headers['x-agentx-continuity'] = 'none';
+    }
     const response = await fetchImpl(core + path, { method: body ? 'POST' : 'GET', headers, redirect: 'error',
       signal: AbortSignal.any([signal, AbortSignal.timeout(timeout)]), body: body && JSON.stringify(body) });
     if (!response.ok) invalid((auth ? 'GATEWAY_' : 'QUEUE_') + response.status);
@@ -90,7 +95,8 @@ async function run({ core, requestId, dispatchId, seed, dryRun }, {
       report.unresolved = false;
       report.completed++;
       const resolved = headers.get('x-agentx-resolved-model-version');
-      if (!resolved || resolved === 'unknown' || headers.get('x-agentx-fallback-used') !== 'false') invalid('UNVERIFIED_TARGET');
+      if (!resolved || resolved === 'unknown' || headers.get('x-agentx-fallback-used') !== 'false'
+        || headers.get('x-agentx-conversation-state')) invalid('UNVERIFIED_TARGET');
       version ??= resolved;
       if (version !== resolved) invalid('TARGET_CHANGED');
       const choice = data.choices[0];

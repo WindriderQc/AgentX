@@ -173,3 +173,59 @@ test('stop on an unverified target or lost response, preserve the dispatch and n
   assert.equal(exitCode(report.status), 2);
   assert.ok(!JSON.stringify(report).includes(token));
 });
+
+test('a rotating seed varies every request without silently changing the case contract', () => {
+  const samples = Array.from({ length: 96 }, (_, index) => cases('run' + index));
+  for (const [index, original] of suite.entries()) {
+    const rows = samples.map(run => run[index]);
+    assert.ok(rows.every(row => row.id === original.id && row.tool === original.tool && row.challenge === original.challenge));
+    assert.ok(new Set(rows.map(row => row.text)).size > 60, original.id);
+    if (original.id === 'video-title') {
+      assert.deepEqual(new Set(rows.map(row => row.args.number)), new Set([1, 2, 3]));
+    }
+    if (original.id === 'video-dictation') assert.ok(rows.every(row => row.text === row.text.toLowerCase()));
+  }
+});
+
+test('real queue and gateway routers keep a conversation client on the principal, with fixture admission and inference', async t => {
+  const express = require('express');
+  const { once } = require('node:events');
+  const queue = require('../../../src/services/heavyWorkQueueService');
+  const { registerLlmGateway } = require('../../../integrations/runtime-bridges/llm-gateway/router');
+  const { parseGatewayClients } = require('../../../integrations/runtime-bridges/llm-gateway/clients');
+  const app = express();
+  app.use(express.json());
+  t.mock.method(queue, 'get', async id => ({ id, dispatchId, state: 'dispatching', executor: { mode: 'operator' },
+    kind: 'diagnostic', reservation: { start: '2030-05-05T00:00:00Z', end: '2030-05-05T00:05:00Z' } }));
+  const fences = t.mock.method(queue, 'assertDispatch', async (id, dispatch) => ({
+    admitted: true, id, dispatchId: dispatch, runtimeAdmissionRequired: true, checkedAt: '2030-05-05T00:01:00Z'
+  }));
+  app.use('/api/cluster', require('../../../routes/cluster-schedule'));
+  const clients = parseGatewayClients(JSON.stringify({ fixture: { token, admission: 'immediate', continuity: 'conversation' } }));
+  const pin = { taskType: 'daily_operator', model: 'fixture', pinAligned: true,
+    hostUrl: 'http://127.0.0.1:1', hostKey: 'principal', contextSize: 8192 };
+  let count = 0;
+  app.use('/api/llm', registerLlmGateway({ express, clients, logger: {}, runtimeServices: {
+    routing: { getEffectiveSnapshot: async () => ({ tasks: { daily_operator: pin } }) },
+    inference: { conversation: assert.fail, execute: async (input, bound) => {
+      assert.equal(input.model, pin.model);
+      assert.equal(input.options.num_ctx, pin.contextSize);
+      assert.equal(bound.hostUrl, pin.hostUrl);
+      assert.equal(bound.consumerContract, 'fixture-gateway-v1');
+      assert.equal(input.think, false);
+      const row = suite[count++];
+      assert.ok(input.messages.at(-1).content.endsWith(row.text));
+      assert.ok(input.tools.some(tool => tool.function.name === (row.tool || row.challenge)));
+      return { ok: true, status: 200, metadata: { model: input.model, upstreamProtocol: 'ollama' },
+        body: { model: input.model, message: expected(row), done: true, done_reason: 'stop' } };
+    } }
+  } }));
+  const server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const core = 'http://127.0.0.1:' + server.address().port;
+  const report = await run({ ...options, core }, { token });
+  assert.equal(report.status, 'pass', JSON.stringify(report));
+  assert.equal(fences.mock.callCount(), suite.length);
+  assert.equal(count, suite.length);
+});
