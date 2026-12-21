@@ -124,7 +124,7 @@ tests only prove command/config generation.
 
 Codex and Claude remain useful interactive/cloud coding clients, but they are
 not local-AI Coding Team harnesses. A host on which those clients happen to be
-installed can still run a separate local DSH or OpenCode executor.
+installed can still run a separate local DSH, Hermes or OpenCode executor.
 
 ## Core-owned distributed code steps
 

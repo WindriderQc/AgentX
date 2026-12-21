@@ -131,7 +131,7 @@ has request-scoped admission; Coding Team freezes the native capacity model
 for each attempt. See [Studio setup](DSH_RESUMPTION.md).
 
 The Coding Team uses a Core-owned executor registry rather than treating its
-harness as the scheduler. Executors may use DSH or OpenCode behind the same
+harness as the scheduler. Executors may use DSH, Hermes or OpenCode behind the same
 host-control protocol; request receipts bind every follow-up to the original
 executor. For an approved autonomous task, Core persists a dependency-aware
 code-step DAG, fans independent non-overlapping steps out to other executors,
