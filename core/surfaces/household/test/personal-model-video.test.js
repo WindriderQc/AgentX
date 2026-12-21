@@ -56,6 +56,16 @@ test('a spoken request outside the shortcut grammar can search through the perso
   assert.equal(result.youtubeTicket, undefined);
 });
 
+test('spoken video search allows a clarification before searching for an unclear subject', async t => {
+  const searched = mockSearch(t);
+  const run = harness({ packId, backend: 'agentx', conversationEnv, response: () => 'Peux-tu préciser le nom ?' });
+  const events = await stream(run, 'Je voudrais voir des vidéos pour apprendre à fabriquer des lampes en…', []);
+  assert.match(run.sent[0].request, /erreur de dictée/);
+  assert.ok(run.sent[0].tools.some(item => item.function.name === 'youtube_search'));
+  assert.equal(searched.mock.callCount(), 0);
+  assert.ok(!events.some(e => e.type === 'youtube-play' || e.type === 'show'));
+});
+
 test('the model can match a title on a live list, without replaying the action from history', async t => {
   const search = mockSearch(t);
   const run = harness({ packId, backend: 'agentx', conversationEnv,
