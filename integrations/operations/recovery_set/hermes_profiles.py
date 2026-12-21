@@ -82,7 +82,7 @@ def profile_paths(runtime):
     return [Path('.')] + [Path('profiles') / name for name in runtime.get('nestedProfiles', [])]
 
 
-def inventory(config):
+def inventory(config, *, private_digest=digest):
     """Fail before capture when a required home, memory or external key is absent."""
     scope(config)
     root = pinned_runtime(config)
@@ -91,7 +91,7 @@ def inventory(config):
     require(root in private, 'Archive the pinned native runtime for recovery')
     require(all(p.is_absolute() and '..' not in p.parts and (p.exists() or p.is_symlink())
                 for p in private), 'Missing private recovery dependency')
-    files = {str(p): digest(p) for p in private if p.is_file() and not p.is_symlink()}
+    files = {str(p): private_digest(p) for p in private if p.is_file() and not p.is_symlink()}
     files.update({str(p): digest(p) for p in (root / 'revision', root / 'workspace/hermes_cli/backup.py')})
     profiles = {}
     for runtime in config['hermes']:

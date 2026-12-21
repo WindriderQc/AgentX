@@ -1,9 +1,11 @@
 """Private files, native commands and immutable recovery manifests."""
+from contextlib import ExitStack
 from datetime import datetime, timezone
 import hashlib
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 import tarfile
 
@@ -49,11 +51,35 @@ def json_command(args):
     return json.loads(result.stdout)
 
 
-def archive_paths(output, paths):
+class PrivateSnapshot(ExitStack):
+    """Keep the exact inodes hashed at inventory, even across atomic saves."""
+
+    def __init__(self):
+        super().__init__()
+        self.files = {}
+
+    def fingerprint(self, path):
+        stream = self.enter_context(open(path, 'rb', opener=lambda p, flags:
+                                         os.open(p, flags | os.O_NOFOLLOW | os.O_NONBLOCK)))
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise ValueError('Expected a regular private source')
+        self.files[path] = stream
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def archive_paths(output, paths, *, snapshot=None):
     """No dereference: explicit external targets must be configured separately."""
     with tarfile.open(output, 'w:gz', dereference=False) as archive:
         for source in paths:
             source = Path(source)
+            if snapshot is not None and source in snapshot.files:
+                stream = snapshot.files[source]
+                stream.seek(0)
+                info = archive.gettarinfo(fileobj=stream, arcname=str(source).lstrip('/'))
+                if not info.isfile():
+                    raise ValueError('Expected a regular private archive member')
+                archive.addfile(info, stream)
+                continue
             if not source.exists() and not source.is_symlink():
                 raise RuntimeError('Required recovery source is absent: ' + str(source))
             archive.add(source, arcname=str(source).lstrip('/'))

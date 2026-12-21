@@ -15,7 +15,7 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from recovery_set import cli, hermes, hermes_profiles
-from recovery_set.common import archive_paths, digest, now, save, seal
+from recovery_set.common import PrivateSnapshot, archive_paths, digest, now, save, seal
 from recovery_set.drill import BASELINES, stage
 from recovery_set.validate import validate_hermes
 
@@ -75,6 +75,37 @@ class ProfileRecoveryTests(unittest.TestCase):
         self.assertNotIn('fixture', output.getvalue())
         self.assertNotIn(str(self.home), output.getvalue())
         self.assertEqual(json.loads(output.getvalue())['hermesProfiles'], 2)
+
+    def test_private_atomic_replacement_keeps_original_inventory_version(self):
+        state = self.root / 'state.json'
+        save(state, {'revision': 1})
+        self.config['privatePaths'].append(str(state))
+        self.prepare()
+        with PrivateSnapshot() as snapshot:
+            data = hermes_profiles.inventory(self.config, private_digest=snapshot.fingerprint)
+            self.assertEqual(data, hermes_profiles.inventory(self.config))
+            save(state, {'revision': 2, 'payload': 'changed length'})
+            archive_paths(self.artifacts / 'instance-private.tar.gz', self.config['privatePaths'],
+                          snapshot=snapshot)
+        self.assertTrue(all(f.closed for f in snapshot.files.values()))
+        self.verify()
+        with tarfile.open(self.artifacts / 'instance-private.tar.gz') as archive:
+            self.assertEqual(json.load(archive.extractfile(str(state).lstrip('/'))), {'revision': 1})
+        self.assertEqual(json.loads(state.read_bytes())['revision'], 2)
+
+    def test_private_in_place_change_still_blocks_verification(self):
+        self.prepare()
+        with PrivateSnapshot() as snapshot:
+            hermes_profiles.inventory(self.config, private_digest=snapshot.fingerprint)
+            self.private.write_text('changed')
+            archive_paths(self.artifacts / 'instance-private.tar.gz', self.config['privatePaths'],
+                          snapshot=snapshot)
+        with self.assertRaisesRegex(ValueError, 'changed during capture'):
+            self.verify()
+
+    def test_private_snapshot_never_follows_substituted_link(self):
+        with PrivateSnapshot() as snapshot, self.assertRaises(OSError):
+            snapshot.fingerprint(self.home / '.env')
 
     def test_relocation_requires_no_homes_or_external_credentials(self):
         self.prepare()
