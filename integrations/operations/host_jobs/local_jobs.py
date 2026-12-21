@@ -6,7 +6,7 @@ import stat
 import sys
 
 from . import finance_refresh, schedule
-from .store import JobError, LOCAL_WRAPPERS, load
+from .store import JobError, LOCAL_WRAPPERS, load, now
 
 
 def authorize(store, job, request_id, source_at):
@@ -32,8 +32,10 @@ def authorize(store, job, request_id, source_at):
     if record.get("trigger") == "manual" and job["kind"] == "finance-alert-refresh" and not record.get("dueAt"):
         return
     if (record.get("trigger") != "scheduled" or accepted.get("enabled") is not True or not record.get("dueAt")
-            or current.get("lastScheduledRequest") != request_id or current.get("lastDueAt") != record["dueAt"]
-            or schedule.window(accepted["schedule"], schedule.instant(record["createdAt"]))[0] != schedule.instant(record["dueAt"])):
+            or current.get("lastScheduledRequest") != request_id or current.get("lastDueAt") != record["dueAt"]):
+        raise refused
+    due, _ = schedule.window(accepted["schedule"], schedule.instant(record["createdAt"]), kind=job["kind"])
+    if due != schedule.instant(record["dueAt"]) or not schedule.dispatch_allowed(accepted["schedule"], due, schedule.instant(now())):
         raise refused
 
 
@@ -75,16 +77,23 @@ def _receipt(stdout):
         raise invalid
 
 
-def confirmed_triage_failure(output, request_id):
-    """Only trust a bounded, exact failure proof from the exited local runner."""
+def _failure_receipt(output):
     with output.open("rb") as stream:
         raw = stream.read(1025)
-    if len(raw) > 1024:
-        return False
-    try:
-        receipt = _receipt(raw.decode("utf-8"))
-    except (UnicodeError, JobError):
-        return False
+    if len(raw) <= 1024:
+        try:
+            return _receipt(raw.decode("utf-8"))
+        except (UnicodeError, JobError):
+            return None
+    return None
+
+
+def confirmed_deferral(output, request_id):
+    return _failure_receipt(output) == {"kind": "local-wrapper", "requestId": request_id, "state": "deferred"}
+
+
+def confirmed_triage_failure(output, request_id):
+    receipt = _failure_receipt(output)
     return (isinstance(receipt, dict)
             and set(receipt) == {"kind", "requestId", "verified", "state", "phase", "pendingWrite", "pendingModel"}
             and receipt["kind"] == "gmail-triage" and receipt["requestId"] == request_id

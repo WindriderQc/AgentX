@@ -53,6 +53,47 @@ memory. Existing synthesis remains under its native owner. These handlers do not
 invoke inference or change model pins. Heavy coding/qualification work still uses
 [the heavy-work queue](HEAVY_WORK_QUEUE.md) and existing native ownership.
 
+### Installed local schedules
+
+A `local-wrapper` runs only for a new scheduled occurrence. Install a local
+worker with a separate state root. Its only options are `supervisorRoot` and
+the absolute path `executable` owned by the worker user or root, executable
+and not writable by group or others. The supervisor passes no arguments.
+On success print only the JSON object
+`{"kind":"local-wrapper","requestId":"<AGENTX_OPERATION_REQUEST_ID>","verified":true}`
+and exit zero. Exit 2 means a confirmed refusal before effects. A confirmed
+deferral after release may return exit 3 with exactly
+`{"kind":"local-wrapper","requestId":"<AGENTX_OPERATION_REQUEST_ID>","state":"deferred"}`.
+It records a failed occurrence with `LOCAL_DEFERRED` and allows the next slot.
+Other
+nonzero exits and uncertain results fence the request until reconciliation.
+A read-only fetch can set `continueOnFailure: true` in the supervisor job to
+keep future occurrences after repeated refusals. It never retries a lost reply.
+
+Install the schedule locally. Besides the regular cadences, only this kind
+allows a one-minute interval. An interval can restrict its local hours with
+`activeHours: [4, 24]` (inclusive start, exclusive end). Use an exact UTC minute
+as `anchorAt` and an interval that divides the hour and aligns with the UTC
+offset. A missed slot cannot trigger a run outside that window. Start disabled,
+stop the old timer while its service is idle, then enable with the current
+revision. The first due slot is the next one. Manual runs and cadence changes
+through Core are refused.
+
+Use a top-level `declarations` list for schedules still owned by other hosts.
+Operations exposes only `hostLabel`, `nativeId` and `cadence` for each entry.
+Declarations have no worker, recurrence in the supervisor or launch controls.
+
+To transfer the Finance inbox clock, set `FINANCE_INBOX_SCHEDULE_ENABLED=false`
+while keeping the existing paths. Verify that Core reports an enabled inbox
+with no internal timer before enabling the local schedule. The worker posts
+its UUID v4 as `operationRequestId` to `POST /api/finance/inbox/scan` once.
+Only the active singleton accepts this mode. Check HTTP 200 and the matching
+`data.requestId`, `started: true` and `completedAt` after Finance releases
+its lock. HTTP 409 with `FINANCE_SCAN_DEFERRED` and the matching receipt
+confirms deferral after release. No file details are returned. A normal interactive request still
+returns HTTP 202. To restore polling, pause the job, reconcile any accepted
+scan, then remove the override.
+
 ### Scheduled reports
 
 The local `scheduled-report` worker runs the existing named report producers.

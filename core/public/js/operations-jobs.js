@@ -9,7 +9,7 @@
   const colors = {'codex-usage': '#83b3ff', 'memory-review-submit': '#baa3ff', 'offhost-backup': '#ffd180', 'archive-mirror': '#66e0c0', 'bundle-delivery': '#ffb3d3', 'session-archive': '#9fd8ff'};
   const categories = {'codex-usage': 'Activité', 'memory-review-submit': 'Mémoire', 'offhost-backup': 'Sauvegarde', 'archive-mirror': 'Archives', 'bundle-delivery': 'Livraison', 'session-archive': 'Sessions'};
   const labels = {accepted: 'Acceptée', running: 'En cours', completed: 'Réussie', failed: 'En erreur', cancelled: 'Annulée', unknown: 'À vérifier', 'waiting-host': 'Poste indisponible', never: 'À valider', attention: 'Intervention requise', paused: 'En pause', enabled: 'Activée', disabled: 'Désactivée'};
-  const scheduledOnly = new Set(['gmail-triage', 'memory-review-synthesis']);
+  const scheduledOnly = new Set(['gmail-triage', 'memory-review-synthesis', 'local-wrapper']);
   const activeStates = new Set(['accepted', 'running', 'unknown', 'waiting-host']);
   const errors = {REVISION_CONFLICT: 'Les réglages ont changé. Actualisez puis recommencez.', JOB_ACTIVE: 'Une demande est déjà en cours pour ce traitement.',
     HOST_UNAVAILABLE: 'Le poste est indisponible. La demande est conservée pour son retour.', NATIVE_OUTCOME_UNKNOWN: 'La réponse du serveur est indisponible. La même demande reste enregistrée : actualisez pour vérifier son résultat.',
@@ -39,7 +39,9 @@
     if (job.schedule.type === 'weekdays') return `Du lundi au vendredi à ${job.schedule.at}`;
     if (job.schedule.type === 'weekly') return `Chaque ${['lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi', 'dimanche'][job.schedule.weekday]} à ${job.schedule.at}`;
     if (job.schedule.type === 'daily') return `Chaque jour à ${job.schedule.at}`;
-    const minutes = job.schedule.minutes;
+    const {minutes, activeHours} = job.schedule;
+    if (activeHours) return `De ${activeHours[0]} h à ${activeHours[1]} h, toutes les ${minutes} min`;
+    if (minutes === 1) return 'Chaque minute';
     return minutes < 60 ? `Toutes les ${minutes} minutes` : minutes === 60 ? 'Toutes les heures' : `Toutes les ${minutes / 60} heures`;
   }
   function dependency(job) {

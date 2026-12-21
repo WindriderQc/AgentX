@@ -196,6 +196,12 @@ let server, browser;
   await page.locator('#operationsRefresh').click();
   await triage.getByText('Intervention requise').waitFor();
   jobs[2].lastRun.metrics.verified = true;
+  jobs[3].kind = 'local-wrapper';
+  jobs[3].schedule = {type: 'interval', minutes: 1, timezone: 'UTC'};
+  await page.locator('#operationsRefresh').click();
+  const local = page.locator('[data-job-id=archive]');
+  await local.getByText('Chaque minute', {exact: true}).waitFor({state: 'attached'});
+  assert.equal(await local.locator('[data-action=run], [data-action=settings]').count(), 0);
   const reportJob = jobs[4];
   Object.assign(reportJob, {kind: 'scheduled-report', gateType: null, legacyTask: 'native-31', schedule: {type: 'weekdays', at: '08:00', timezone: 'UTC'},
     lastScheduledRun: {...reportJob.lastRun, metrics: {verified: true, delivered: true}},
