@@ -35,7 +35,7 @@ function normalizePanel(panel) {
       throw err;
     }
     seenAgentIds.add(agentId);
-    if (!['model', 'codex', 'openclaw'].includes(runtime)) {
+    if (!['model', 'codex', 'openclaw', 'hermes'].includes(runtime)) {
       const err = new Error(`unsupported participant runtime: ${runtime}`);
       err.status = 400;
       throw err;
@@ -66,11 +66,11 @@ function normalizePanel(panel) {
 // (for example the supervising OpenClaw agent), which then does not sit on the panel.
 function normalizeSynthesizer(synthesizer = {}, panel = []) {
   const runtime = String(synthesizer.runtime || 'model').toLowerCase();
-  if (!['model', 'openclaw'].includes(runtime)) throw fail(`unsupported synthesizer runtime: ${runtime}`);
+  if (!['model', 'openclaw', 'hermes'].includes(runtime)) throw fail(`unsupported synthesizer runtime: ${runtime}`);
   const systemPrompt = synthesizer.systemPrompt || DEFAULT_SYNTHESIZER.systemPrompt;
-  if (runtime === 'openclaw') {
+  if (runtime === 'openclaw' || runtime === 'hermes') {
     const agentId = String(synthesizer.agentId || '').trim();
-    if (!/^[a-z0-9_-]{1,64}$/.test(agentId)) throw fail('the chair must be an OpenClaw agent id');
+    if (!/^[a-z0-9_-]{1,64}$/.test(agentId)) throw fail(runtime === 'hermes' ? 'the chair must be a Hermes agent id' : 'the chair must be an OpenClaw agent id');
     if (panel.some((agent) => agent.agentId === agentId)) throw fail('the chair gives the verdict and does not sit on the panel');
     return { runtime, agentId, model: 'runtime-managed', systemPrompt };
   }

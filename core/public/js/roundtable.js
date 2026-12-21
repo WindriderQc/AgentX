@@ -46,28 +46,29 @@
   let currentPanel = [];
   let currentSynth = { model: '', systemPrompt: '' };
   let currentModelReadiness = null;
-  let openclawAgents = [];
-  // The household team at the table: each OpenClaw agent as itself. Nestor (main)
+  let teamAgents = [];
+  // Each installed member speaks as itself. The main agent
   // supervises the team, so he presides and gives the verdict instead of debating.
-  const CHAIR_PREFIX = 'openclaw/';
-  const chairAgent = () => openclawAgents.find((agent) => agent.id === 'main') || null;
+  let teamRuntime = 'openclaw';
+  const chairAgent = () => teamAgents.find((agent) => agent.id === 'main') || null;
   function teamPanel() {
-    return openclawAgents.filter((agent) => agent.id !== chairAgent()?.id).map((agent) => ({
-      agentId: agent.id, role: agent.name, runtime: 'openclaw', model: 'runtime-managed',
+    return teamAgents.filter((agent) => agent.id !== chairAgent()?.id).map((agent) => ({
+      agentId: agent.id, role: agent.name, runtime: teamRuntime, model: 'runtime-managed',
       systemPrompt: '', enableWebSearch: false
     }));
   }
-  // "openclaw/<agent id>" in the synthesizer field means that agent presides.
+  // A native chair uses a runtime-qualified identifier.
   function synthesizerFromForm() {
     const model = $('formSynthModel').value.trim(), systemPrompt = $('formSynthPrompt').value.trim();
-    return model.startsWith(CHAIR_PREFIX)
-      ? { runtime: 'openclaw', agentId: model.slice(CHAIR_PREFIX.length), systemPrompt }
+    const runtime = ['hermes', 'openclaw'].find(name => model.startsWith(name + '/'));
+    return runtime
+      ? { runtime, agentId: model.slice(runtime.length + 1), systemPrompt }
       : { model, systemPrompt };
   }
 
   function renderAgentCard(agent, index) {
     const runtime = agent.runtime || 'model';
-    const runtimeOptions = ['model', 'codex', 'openclaw']
+    const runtimeOptions = ['model', 'codex', ...(teamAgents.length ? [teamRuntime] : [])]
       .map((value) => `<option value="${value}" ${runtime === value ? 'selected' : ''}>${value}</option>`)
       .join('');
     const id = (field) => `agent-${index}-${field}`;
@@ -80,7 +81,7 @@
         </div>
         <div class="rt-agent-edit-row">
           <div><label class="rt-label" for="${id('runtime')}">Runtime</label><select class="rt-input" id="${id('runtime')}" data-field="runtime">${runtimeOptions}</select></div>
-          <div><label class="rt-label" for="${id('model')}">Model</label><input type="text" class="rt-input" id="${id('model')}" data-field="model" list="councilModelOptions" autocomplete="off" value="${escape(agent.model || '')}" placeholder="required for model runtime; openclaw: the agent's own"></div>
+          <div><label class="rt-label" for="${id('model')}">Model</label><input type="text" class="rt-input" id="${id('model')}" data-field="model" list="councilModelOptions" autocomplete="off" value="${escape(agent.model || '')}" placeholder="Required for model seats only"></div>
         </div>
         <div class="rt-agent-edit-row">
           <div><label class="rt-label" for="${id('sessionKey')}">Session key / ID</label><input type="text" class="rt-input" id="${id('sessionKey')}" data-runtime-field="sessionKey" value="${escape(agent.runtimeConfig?.sessionKey || agent.runtimeConfig?.sessionId || '')}" placeholder="optional dedicated runtime session"></div>
@@ -164,8 +165,10 @@
     try {
       const { data } = await jsonFetch('/api/roundtable/defaults');
       currentModelReadiness = data.readiness || { canStart: false };
-      openclawAgents = Array.isArray(data.openclawAgents) ? data.openclawAgents : [];
-      $('formTeamPanel').hidden = !openclawAgents.length;
+      teamRuntime = data.openclawRetired ? 'hermes' : 'openclaw';
+      const seats = teamRuntime === 'hermes' ? data.hermesAgents : data.openclawAgents;
+      teamAgents = Array.isArray(seats) ? seats : [];
+      $('formTeamPanel').hidden = !teamAgents.length;
       $('councilModelOptions').innerHTML = (data.models || [])
         .map((model) => `<option value="${escape(model)}"></option>`)
         .join('');
@@ -863,10 +866,10 @@
     $('formResetBtn').addEventListener('click', () => loadDefaults(true));
     $('formTeamPanel').addEventListener('click', () => {
       currentPanel = teamPanel();
-      if (chairAgent()) currentSynth = { ...currentSynth, model: CHAIR_PREFIX + chairAgent().id };
+      if (chairAgent()) currentSynth = { ...currentSynth, model: teamRuntime + '/' + chairAgent().id };
       $('formTurnOrder').value = 'conversation';
       renderPanel();
-      showToast(chairAgent() ? 'Team seated: Nestor presides and gives the verdict; the others debate.' : 'Team seated: each agent answers as itself.', 'info');
+      showToast(chairAgent() ? 'The main agent presides and gives the verdict.' : 'Each agent answers as itself.', 'info');
     });
     $('formAddAgent').addEventListener('click', () => {
       currentPanel = readPanelFromDOM({ complete: false });

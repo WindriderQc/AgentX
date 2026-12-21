@@ -19,7 +19,7 @@ const express = require('express');
 const router = express.Router();
 const logger = require('../config/logger');
 const roundtableService = require('../src/services/roundtable');
-const { listOpenClawAgents } = require('../src/services/roundtable/runtimeParticipantAdapter');
+const { listOpenClawAgents, listHermesAgents } = require('../src/services/roundtable/runtimeParticipantAdapter');
 const Roundtable = require('../models/Roundtable');
 const { requireTypedConfirmation } = require('../src/helpers/typedConfirmation');
 
@@ -128,8 +128,9 @@ router.get('/defaults', async (_req, res) => {
       status: 'ok',
       data: {
         ...defaults,
-        // The OpenClaw agents a Council may seat; empty when runtime participants are off.
-        openclawAgents,
+        // The available team seats are empty when runtime participants are off.
+        openclawAgents, hermesAgents: listHermesAgents(),
+        openclawRetired: require('../src/services/openClawRetirement').openClawRetired(),
         options: roundtableService.COUNCIL_OPTIONS,
         policy: {
           canonicalSurface: '/council',

@@ -82,3 +82,17 @@ test('a failed send keeps the order and is retried first; preview never needs th
   assert.equal(preview.items.length, 2);
   assert.throws(() => validateConfig({ chatId: 'x', tokenFile: '/t' }), /chatId/);
 });
+
+test('Hermes team seats keep the original opt-in boundary and chair signature', async () => {
+  const eligible = session({ panelConfig: [{ agentId: 'secretary', runtime: 'hermes' }],
+    synthesizerConfig: { runtime: 'hermes', agentId: 'main' }, synthesis: { response: 'Advice.' } });
+  const other = session({ _id: 'other', panelConfig: [{ agentId: 'reader', runtime: 'hermes' }] });
+  const chairOnly = session({ _id: 'chair-only', panelConfig: [{ agentId: 'local', runtime: 'model' }],
+    synthesizerConfig: { runtime: 'hermes', agentId: 'main' } });
+  const calls = [];
+  const preview = await run({ send: false }, { config: CONFIG, now: () => NOW,
+    state: { sessions: {} }, fetchImpl: core([eligible, other, chairOnly], calls) });
+  assert.equal(preview.sessions, 1);
+  assert.equal(calls.length, 0);
+  assert.match(pendingMessages(eligible, {}, CONFIG).at(-1).text, /main \(président\)/);
+});

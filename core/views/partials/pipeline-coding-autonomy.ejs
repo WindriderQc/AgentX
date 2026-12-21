@@ -21,7 +21,7 @@
     <p class="pipeline-subtle">This switch does not revoke a task-specific continuation agreement. Stop an active worker from its exact task; ending a transport is not proof of native termination or release.</p>
     <form id="reportEscalationForm" class="pipeline-report-escalation">
       <h4>Cloud escalation of failed report steps</h4>
-      <p class="pipeline-subtle">After a step group fails once on the local model, the runner sends that group's documents and the source files they cite to a cloud model in one request, then verifies every cited line as for any step. Only tasks whose report grant allows it are affected. Models are tried in order; one OpenClaw cannot call directly is skipped.</p>
+      <p class="pipeline-subtle">After a step group fails once on the local model, the runner sends that group's documents and the source files they cite to a cloud model in one request, then verifies every cited line as for any step. Only tasks whose report grant allows it are affected. Core can try the next approved model only after a confirmed refusal before dispatch.</p>
       <p id="reportEscalationStatus" role="status" aria-live="polite">Reading the escalation policy…</p>
       <label>Models in order, one per line <textarea name="models" rows="2" id="reportEscalationModels"></textarea></label>
       <label>Cost cap per task (USD) <input name="maxCostUsdPerTask" id="reportEscalationCap" type="number" min="0" max="1000" step="0.5"></label>

@@ -27,6 +27,8 @@ jest.mock('../../models/PipelineReportRun', () => ({
 }));
 jest.mock('../../src/services/pipelineReportNotifications', () => ({ publish: jest.fn(async () => 'a') }));
 
+jest.mock('../../src/services/pipelineReportInference', () => ({ assertDispatch: jest.fn() }));
+
 const escalation = require('../../src/services/pipelineReportEscalation');
 const notifications = require('../../src/services/pipelineReportNotifications');
 const SOL = 'openai/gpt-5.6-sol';
@@ -149,5 +151,69 @@ describe('escalation policy display', () => {
     expect(ui.escalationText({ enabled: true, models: [SOL, NEMO], maxCostUsdPerTask: 10 }))
       .toBe(`On · ${SOL} → ${NEMO} · cap $10.00 per task · only tasks whose grant allows it`);
     expect(ui.escalationText({ enabled: false, models: [], maxCostUsdPerTask: 10 })).toMatch(/^Off · failed steps stay on the local model/);
+  });
+});
+
+describe('retired gateway report transport', () => {
+  const cloudx = require('../../src/services/pipelineHermesEscalation');
+  const prior = process.env.AGENTX_OPENCLAW_RETIRED;
+  const model = 'openai/test-authorized';
+  const secondary = 'openai/test-not-approved';
+  const catalogue = { schema: 'agentx.cloudx-report/v1', billing: 'included', fingerprint: 'a'.repeat(64),
+    models: [model, secondary] };
+  const args = { identity: { requestId: 'r', callId: 'c', model, pipelineId: '0001', step: 1 },
+    remainingNanodollars: 10e9, requestId: 'c', messages: [], maxTokens: 10 };
+  beforeEach(() => {
+    process.env.AGENTX_OPENCLAW_RETIRED = 'true';
+    const bind = cloudx.bindPolicy;
+    jest.spyOn(cloudx, 'bindPolicy').mockImplementation(value => bind(value, async () => catalogue));
+  });
+  afterEach(() => {
+    jest.restoreAllMocks();
+    if (prior === undefined) delete process.env.AGENTX_OPENCLAW_RETIRED;
+    else process.env.AGENTX_OPENCLAW_RETIRED = prior;
+  });
+  it('withholds escalation with no approved intersection and never rebinds old runs', async () => {
+    const run = jest.spyOn(cloudx, 'run');
+    const previous = jest.fn();
+    expect(await escalation.policy()).toMatchObject({ enabled: false, requested: true, availability: 'no-approved-model' });
+    expect(await escalation.forRun(grantTask(true))).toBeUndefined();
+    await expect(escalation.configure({ enabled: true, confirm: true, models: [SOL], expectedRevision: 3 })).rejects.toThrow('installed');
+    store.runs = [{ _id: 'r', escalation: { models: [model], maxCostNanodollars: 10e9 } }];
+    await expect(escalation.execute(args, {run: previous})).rejects.toMatchObject({ executionState: 'not-dispatched' });
+    expect(run).not.toHaveBeenCalled();
+    expect(previous).not.toHaveBeenCalled();
+  });
+  it('does not select a default when the owner approved no model', async () => {
+    delete store.settings.escalation.models;
+    expect(await escalation.policy()).toMatchObject({ enabled: false, models: [], eligibleModels: [], availability: 'no-approved-model' });
+    expect(await escalation.forRun(grantTask(true))).toBeUndefined();
+  });
+  it('ends a refused delegation without a second model even when both are approved', async () => {
+    store.settings.escalation.models = [model, secondary];
+    store.runs = [{ _id: 'r', escalation: await escalation.forRun(grantTask(true)) }];
+    const run = jest.spyOn(cloudx, 'run').mockRejectedValue({ code: 'CLOUDX_BUDGET_DENIED', executionState: 'not-dispatched' });
+    await expect(escalation.execute(args)).rejects.toMatchObject({ executionState: 'not-dispatched' });
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(store.runs[0].escalationFailures[0].attempts).toEqual([
+      { model, code: 'CLOUDX_BUDGET_DENIED', executionState: 'not-dispatched' }
+    ]);
+  });
+  it('binds only the approved model, campaign, usage and existing task grant', async () => {
+    store.settings.escalation.models = [model, SOL];
+    const dispatch = jest.spyOn(require('../../src/services/pipelineReportInference'), 'assertDispatch').mockResolvedValue();
+    expect(await escalation.forRun(grantTask(false))).toBeUndefined();
+    const frozen = await escalation.forRun(grantTask(true));
+    expect(frozen).toMatchObject({ transport: 'hermes-cloudx', fingerprint: catalogue.fingerprint, models: [model] });
+    store.runs = [{ _id: 'r', escalation: frozen }];
+    const run = jest.spyOn(cloudx, 'run').mockResolvedValue({ ok: true, body: {}, metadata: {receipt: {
+      native: { usageReceiptId: 'abc' }, billing: {kind: 'included'}, cost: {source: 'subscription', nanodollars: 0} }} });
+    const result = await escalation.execute(args);
+    expect(result.call).toMatchObject({ model, nanodollars: 0, billing: 'included', native: { usageReceiptId: 'abc' } });
+    expect(run).toHaveBeenCalledTimes(1);
+    expect(dispatch).toHaveBeenCalledWith(args.identity);
+    store.settings.escalation.enabled = false;
+    await expect(escalation.execute(args)).rejects.toMatchObject({ executionState: 'not-dispatched' });
+    expect(run).toHaveBeenCalledTimes(1);
   });
 });

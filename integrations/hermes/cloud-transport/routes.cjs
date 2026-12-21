@@ -35,7 +35,7 @@ function includedRoute(pin, agentId, native) {
 
 // No account reads in --describe or before Core's first budget decision.
 // The shared owner rechecks this exact descriptor when resolving the bearer.
-function hermesRoutes({ configPath, subscriptionFile, pinFile, core }, client = subscriptionClient) {
+function hermesRoutes({ configPath, subscriptionFile, pinFile, core, report = false }, client = subscriptionClient) {
   requireValue(isAbsolute(configPath) && isAbsolute(subscriptionFile || '') && pinFile === undefined);
   return async () => {
     const owner = await client.describe(configPath);
@@ -49,7 +49,12 @@ function hermesRoutes({ configPath, subscriptionFile, pinFile, core }, client = 
     }
     const main = resolve(pair.primary), backup = resolve(pair);
     requireValue(main.id !== backup.id);
-    return { main, backup, headers: () => client.headers(configPath, owner) };
+    if (report) requireValue(owner.agentId === 'cloudx');
+    const reportPolicy = report && { account: owner.accountSha256, revision: owner.runtimeVersion,
+      core: owner.core, models: [main, backup].map(route => ({
+        model: 'openai/' + route.id, context: route.context, maxTokens: owner.models.find(m => m.id === route.id).maxTokens
+      })) };
+    return { main, backup, headers: () => client.headers(configPath, owner), ...(report && { reportPolicy }) };
   };
 }
 
