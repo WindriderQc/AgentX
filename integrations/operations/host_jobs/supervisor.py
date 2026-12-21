@@ -19,6 +19,16 @@ def public_run(record):
     return {key: record.get(key) for key in PUBLIC_RUN_KEYS if key in record}
 
 
+def public_declarations(rows):
+    """External schedules are labels only. Never register them as runnable jobs."""
+    limits = {"hostLabel": 100, "nativeId": 180, "cadence": 120}
+    if not isinstance(rows, list):
+        return []
+    return [{key: row[key][:limit] for key, limit in limits.items()}
+            for row in rows[:100] if isinstance(row, dict)
+            and all(isinstance(row.get(key), str) and row[key].strip() for key in limits)]
+
+
 class Supervisor:
     def __init__(self, root, launcher=None, remote=None):
         self.store = Store(root)
@@ -88,9 +98,12 @@ class Supervisor:
                 raise JobError("JOB_ACTIVE", "This job already has an accepted or unresolved execution.")
             # Two overlapping ticks can both read an old window, even if the
             # first process finishes before the second one calls start().
+            created_at = now()
             if job["kind"] in FENCED_SCHEDULES and trigger == "scheduled":
-                due, _ = schedule.window(job["schedule"])
-                if (not due_at or schedule.instant(due_at) != due or not own.get("lastDueAt")
+                at = schedule.instant(created_at)
+                due, _ = schedule.window(job["schedule"], at, kind=job["kind"])
+                if (not schedule.dispatch_allowed(job["schedule"], due, at)
+                        or not due_at or schedule.instant(due_at) != due or not own.get("lastDueAt")
                         or schedule.instant(own["lastDueAt"]) >= due):
                     raise JobError("OCCURRENCE_NOT_DUE", "No new report or operation occurrence is due.")
                 own["lastScheduledRequest"] = request_id
@@ -98,7 +111,7 @@ class Supervisor:
             if not resolved_gate.get("ready"):
                 raise JobError(resolved_gate.get("code", "SOURCE_UNAVAILABLE"), resolved_gate.get("label", "The source is unavailable."))
             record = {"requestId": request_id, "jobId": identifier, "state": "accepted", "phase": "prepared", "trigger": trigger,
-                      "createdAt": now(), "dueAt": due_at, "source": resolved_gate, "sourceAt": resolved_gate.get("sourceAt"),
+                      "createdAt": created_at, "dueAt": due_at, "source": resolved_gate, "sourceAt": resolved_gate.get("sourceAt"),
                       "job": job, "host": config["hosts"][job["hostId"]], "revision": config.get("revision", 1)}
             self.store.write_record(record)
             own.update(activeRequest=request_id, lastRequest=request_id, source=resolved_gate)
@@ -220,7 +233,7 @@ class Supervisor:
                 # Advance before enabling. Never replay an occurrence missed
                 # while paused or one already owned by the previous scheduler.
                 state = self.store.state()
-                due, _ = schedule.window(job["schedule"])
+                due, _ = schedule.window(job["schedule"], kind=job["kind"])
                 state["jobs"].setdefault(identifier, {})["lastDueAt"] = due.isoformat()
                 save(self.store.state_path, state)
             save(self.store.config_path, config)
@@ -244,11 +257,11 @@ class Supervisor:
                 else:
                     self.reconcile(active["requestId"])
                 continue
-            if not job.get("enabled") or health.held(job, own):
+            if not job.get("enabled") or health.held(job, own, active):
                 continue
             if job.get("failureAlert") and own.get("consecutiveFailures", 0) >= 2:
                 health.notify_if_due(self.store, job, at)
-            due, following = schedule.window(job["schedule"], at)
+            due, _ = schedule.window(job["schedule"], at, kind=job["kind"])
             if not own.get("lastDueAt"):
                 # Installation anchors the next occurrence; it never immediately
                 # launches all imported jobs or replays an old daily run.
@@ -257,7 +270,7 @@ class Supervisor:
                     state["jobs"].setdefault(job["id"], {})["lastDueAt"] = due.isoformat()
                     save(self.store.state_path, state)
                 continue
-            if schedule.instant(own["lastDueAt"]) >= due:
+            if schedule.instant(own["lastDueAt"]) >= due or not schedule.dispatch_allowed(job["schedule"], due, at):
                 continue
             source = schedule.source_marker(job, own.get("source"))
             with self.store.locked():
@@ -315,10 +328,10 @@ class Supervisor:
             record = self.store.record(own["lastRequest"]) if own.get("lastRequest") else None
             scheduled = self.store.record(own["lastScheduledRequest"]) if own.get("lastScheduledRequest") else None
             patch_hosts.add_receipt(patches, config["hosts"][job["hostId"]], job, record)
-            _, following = schedule.window(job["schedule"])
+            _, following = schedule.window(job["schedule"], kind=job["kind"])
             source = own.get("source", {})
             status = record.get("state") if record else "never"
-            if record and status in TERMINAL and health.held(job, own):
+            if record and status in TERMINAL and health.held(job, own, record):
                 status = "attention"
             jobs.append({"id": job["id"], "name": job["name"], "description": job.get("description", ""), "kind": job["kind"],
                          **({"deliveryMuted": job.get("deliveryMuted", False) is not False} if job["kind"] == "scheduled-report" else {}),
@@ -334,4 +347,5 @@ class Supervisor:
         return {"contract": "agentx.operations/v1", "available": True, "revision": config.get("revision", 1), "observedAt": now(),
                 "supervisor": {"label": config.get("label", "Operations server"), "lastTickAt": state.get("lastTickAt"), "pollSeconds": 60},
                 "jobs": jobs, "history": [public_run(record) for record in history], "historyTotal": total,
+                "declarations": public_declarations(config.get("declarations", [])),
                 "inventory": inventory, "patchHosts": list(patches.values()), "legacy": config.get("legacy", [])}

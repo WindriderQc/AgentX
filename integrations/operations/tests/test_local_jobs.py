@@ -7,6 +7,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -70,6 +71,11 @@ class LocalJobTests(unittest.TestCase):
         save(self.supervisor.store.state_path, state)
         self.supervisor.tick()
         return self.supervisor.status()["jobs"][0]["lastScheduledRun"]
+
+    def tick_at(self, at):
+        with patch("host_jobs.supervisor.datetime") as clock, patch("host_jobs.supervisor.now", return_value=at.isoformat()):
+            clock.now.return_value = at
+            self.supervisor.tick()
 
     def finance(self, status=200, body=None):
         calls = []
@@ -222,6 +228,80 @@ class LocalJobTests(unittest.TestCase):
         self.supervisor.tick()
         self.assertEqual(self.calls.read_text().splitlines(), [result["requestId"]])
         self.assertEqual(self.supervisor.status()["jobs"][0]["failureCount"], 1)
+
+    def test_installed_minutely_wrapper_runs_once_and_skips_paused_occurrences(self):
+        self.install("local-wrapper")
+        self.job.update(schedule=dict(type="interval", minutes=1))
+        save(self.root / "config.json", self.config)
+        at = datetime(2026, 2, 1, 12, 0, 15, tzinfo=timezone.utc)
+        self.tick_at(at)
+        self.assertFalse(self.calls.exists())
+        self.tick_at(at + timedelta(minutes=1))
+        self.tick_at(at + timedelta(minutes=1, seconds=20))
+        self.assertEqual(len(self.calls.read_text().splitlines()), 1)
+        self.assertEqual(self.supervisor.status()["jobs"][0]["lastScheduledRun"]["state"], "completed")
+        self.supervisor.patch(self.job["id"], 1, {"enabled": False})
+        self.supervisor.patch(self.job["id"], 2, {"enabled": True})
+        with self.assertRaises(JobError):
+            self.supervisor.patch(self.job["id"], 3, {"continueOnFailure": True})
+
+    def test_daytime_wrapper_skips_missed_night_and_rejects_late_worker(self):
+        self.install("local-wrapper")
+        self.job.update(schedule=dict(type="interval", minutes=30, activeHours=[4, 24],
+                                      anchorAt="2020-01-01T00:01:00Z", timezone="UTC"))
+        save(self.root / "config.json", self.config)
+        self.supervisor.launcher = lambda _record: None
+        midnight = datetime(2026, 2, 1, tzinfo=timezone.utc)
+        self.tick_at(midnight - timedelta(hours=2))
+        self.tick_at(midnight)
+        self.tick_at(midnight + timedelta(hours=4))
+        self.assertEqual(self.supervisor.status()["historyTotal"], 0)
+        self.tick_at(midnight + timedelta(hours=4, minutes=1))
+        receipt = self.supervisor.status()["jobs"][0]["lastScheduledRun"]
+        self.assertEqual(receipt["state"], "accepted")
+        request = receipt["requestId"]
+        record = self.supervisor.store.record(request)
+        record.update(state="running", phase="dispatched")
+        self.supervisor.store.write_record(record)
+        with patch("host_jobs.local_jobs.now", return_value=(midnight + timedelta(days=1)).isoformat()):
+            with self.assertRaisesRegex(JobError, "did not authorize"):
+                self.worker.run(self.job["id"], request)
+        self.assertFalse(self.calls.exists())
+
+    def test_installed_retry_policy_waits_for_next_occurrence_and_never_replaces_uncertainty(self):
+        self.install("local-wrapper", "sys.exit(2)")
+        self.job.update(continueOnFailure=True)
+        save(self.root / "config.json", self.config)
+        at = datetime(2026, 2, 1, 12, tzinfo=timezone.utc)
+        for day in range(4):
+            self.tick_at(at + timedelta(days=day))
+            self.tick_at(at + timedelta(days=day))
+        row = self.supervisor.status()["jobs"][0]
+        self.assertEqual((row["state"], row["failureCount"]), ("failed", 3))
+        self.assertTrue(row["nextRunAt"])
+        self.assertNotIn("continueOnFailure", row)
+        self.assertEqual(len(self.calls.read_text().splitlines()), 3)
+        self.executable.write_text(self.executable.read_text().replace("sys.exit(2)", "sys.exit(3)"))
+        self.tick_at(at + timedelta(days=4))
+        self.tick_at(at + timedelta(days=5))
+        row = self.supervisor.status()["jobs"][0]
+        self.assertEqual(row["state"], "unknown")
+        self.assertIsNone(row["nextRunAt"])
+        self.assertEqual(len(self.calls.read_text().splitlines()), 4)
+        self.assertEqual(self.calls.read_text().splitlines()[-1], row["lastScheduledRun"]["requestId"])
+
+    def test_failure_limit_still_applies_to_other_wrappers(self):
+        at = datetime(2026, 2, 1, 12, tzinfo=timezone.utc)
+        for kind in ("local-wrapper", "gmail-triage"):
+            self.install(kind, "sys.exit(2)")
+            if kind == "gmail-triage":
+                self.job.update(continueOnFailure=True)
+                save(self.root / "config.json", self.config)
+            for day in range(5):
+                self.tick_at(at + timedelta(days=day))
+            self.assertEqual(self.supervisor.status()["jobs"][0]["state"], "attention")
+            self.assertEqual(len(self.calls.read_text().splitlines()), 3)
+            self.calls.unlink()
 
     def test_lost_triage_failure_reply_is_reconciled_once_without_replaying(self):
         self.install(body=failure_output())

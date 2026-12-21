@@ -7,7 +7,12 @@ from .schedule import instant
 from .store import save
 
 
-def held(job, own):
+def held(job, own, last=None):
+    # Only a confirmed pre-effect refusal may opt out of the failure limit.
+    # The supervisor still fences every non-terminal request before this check.
+    if (job["kind"] == "local-wrapper" and job.get("continueOnFailure") is True and last
+            and last.get("state") == "failed" and last.get("exitCode") == 2):
+        return False
     return job["kind"] not in {"secretary-health", "scheduled-report"} and own.get("consecutiveFailures", 0) >= 3
 
 

@@ -198,6 +198,50 @@ class OperationsTests(unittest.TestCase):
         self.assertNotIn('"private"', text)
         self.assertEqual(status["historyTotal"], 1)
 
+    def test_declarations_are_bounded_labels_without_dispatch_or_controls(self):
+        row = dict(nativeId="external", hostLabel="Workstation", cadence="hourly")
+        self.config.update(jobs=[], declarations=[
+            dict(row, options={"secret": "private"}, enabled=True),
+            dict(row, nativeId=None), dict(row, cadence=" "), None, *[dict(row, cadence="a" * 500)] * 100])
+        save(self.root / "config.json", self.config)
+        self.supervisor.tick()
+        status = self.supervisor.status()
+        self.assertEqual(status["declarations"], [row] + [dict(row, cadence="a" * 120)] * 96)
+        self.assertEqual(status["jobs"], [])
+        with self.assertRaisesRegex(JobError, "not configured"):
+            self.supervisor.start("external", self.request())
+        with self.assertRaisesRegex(JobError, "not configured"):
+            self.supervisor.patch("external", 1, {"enabled": True})
+        self.assertEqual(self.launches, [])
+
+    def test_only_installed_local_wrapper_schedules_accept_minutely_or_daytime_intervals(self):
+        quick = dict(type="interval", minutes=1)
+        daytime = dict(type="interval", minutes=30, activeHours=[4, 24])
+        for cadence in (quick, daytime):
+            self.assertEqual(schedule.validate(cadence, kind="local-wrapper"), cadence)
+            with self.assertRaises(JobError):
+                self.supervisor.patch("usage", 1, {"schedule": cadence})
+            with self.assertRaises(JobError):
+                schedule.validate(cadence, kind="memory-review-synthesis")
+        for invalid in [dict(minutes=2), dict(minutes=17), dict(minutes=True), dict(type="daily", at="05:00"),
+                        dict(anchorAt="2026-03-01T00:01:01Z"), dict(timezone="Asia/Kathmandu"),
+                        *[dict(activeHours=hours) for hours in (None, [4], [2, 2], [-1, 4], [True, 4], [0, 25])]]:
+            with self.subTest(invalid=invalid), self.assertRaises(JobError):
+                schedule.validate({**daytime, **invalid}, kind="local-wrapper")
+
+    def test_daytime_slots_follow_local_clock_across_both_dst_transitions(self):
+        cadence = dict(type="interval", minutes=30, timezone="America/New_York", activeHours=[4, 24],
+                       anchorAt="2020-01-01T00:01:00Z")
+        for closing, opening in [("2026-03-08T04:31:00Z", "2026-03-08T08:01:00Z"),
+                                 ("2026-11-01T03:31:00Z", "2026-11-01T09:01:00Z")]:
+            last, first = map(schedule.instant, (closing, opening))
+            for at in (last, last + timedelta(minutes=29), first - timedelta(minutes=1)):
+                self.assertEqual(schedule.window(cadence, at, kind="local-wrapper"), (last, first))
+            self.assertTrue(schedule.dispatch_allowed(cadence, last, last))
+            self.assertFalse(schedule.dispatch_allowed(cadence, last, last + timedelta(minutes=29)))
+            self.assertFalse(schedule.dispatch_allowed(cadence, last, first - timedelta(minutes=1)))
+            self.assertEqual(schedule.window(cadence, first, kind="local-wrapper"), (first, first + timedelta(minutes=30)))
+
     def test_interval_and_daily_time_zone_recurrence(self):
         previous, following = schedule.window({"type": "interval", "minutes": 15, "timezone": "UTC"}, schedule.instant("2026-01-01T10:17:00Z"))
         self.assertEqual(previous.minute, 15)

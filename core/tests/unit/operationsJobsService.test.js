@@ -144,3 +144,22 @@ test('weekly maintenance retains its native cadence and projects simulation coun
   const entries = require('../../src/services/clusterScheduleService').syncEntries.mock.calls.at(-1)[0];
   expect(entries[0].schedule).toEqual({type: 'cron', cron: '0 4 * * 0', timezone: 'America/Toronto'});
 });
+
+test('an installed local window reaches the calendar without dispatching external declarations', async () => {
+  const body = snapshot();
+  const external = {hostLabel: 'Workstation', nativeId: 'check.timer', cadence: 'daily'};
+  body.declarations = [{...external, options: {path: '/private'}, enabled: true}, {}, null];
+  Object.assign(body.jobs[0], {kind: 'local-wrapper', schedule: {type: 'interval', minutes: 30,
+    activeHours: [4, 24], anchorAt: '2020-01-01T00:01:00Z', timezone: 'America/Toronto'},
+    lastRun: {requestId: id, jobId: 'usage', state: 'completed', trigger: 'scheduled', metrics: {verified: true}}});
+  const result = await createOperationsService({env, runner: runnerFor(body)}).status();
+  expect(result.declarations).toEqual([external]);
+  expect(result.jobs).toHaveLength(1);
+  expect(result.jobs[0].lastScheduledRun.requestId).toBe(id);
+  expect(JSON.stringify(result)).not.toContain('private');
+  const entries = require('../../src/services/clusterScheduleService').syncEntries.mock.calls.at(-1)[0];
+  expect(entries).toHaveLength(1);
+  expect(entries[0].schedule).toEqual({type: 'cron', cron: '1,31 4-23 * * *', timezone: 'America/Toronto'});
+  body.jobs[0].schedule.activeHours = [24, 4];
+  expect(() => projectSnapshot(body)).toThrow('window');
+});

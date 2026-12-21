@@ -6,7 +6,7 @@ import stat
 import sys
 
 from . import finance_refresh, schedule
-from .store import JobError, LOCAL_WRAPPERS, load
+from .store import JobError, LOCAL_WRAPPERS, load, now
 
 
 def authorize(store, job, request_id, source_at):
@@ -32,8 +32,10 @@ def authorize(store, job, request_id, source_at):
     if record.get("trigger") == "manual" and job["kind"] == "finance-alert-refresh" and not record.get("dueAt"):
         return
     if (record.get("trigger") != "scheduled" or accepted.get("enabled") is not True or not record.get("dueAt")
-            or current.get("lastScheduledRequest") != request_id or current.get("lastDueAt") != record["dueAt"]
-            or schedule.window(accepted["schedule"], schedule.instant(record["createdAt"]))[0] != schedule.instant(record["dueAt"])):
+            or current.get("lastScheduledRequest") != request_id or current.get("lastDueAt") != record["dueAt"]):
+        raise refused
+    due, _ = schedule.window(accepted["schedule"], schedule.instant(record["createdAt"]), kind=job["kind"])
+    if due != schedule.instant(record["dueAt"]) or not schedule.dispatch_allowed(accepted["schedule"], due, schedule.instant(now())):
         raise refused
 
 

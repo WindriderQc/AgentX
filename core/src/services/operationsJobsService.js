@@ -49,6 +49,18 @@ function projectJob(row) {
   if (!JOB_ID.test(row.id || '')) throw new OperationsError('INVALID_NATIVE_SNAPSHOT', 'The job inventory is incomplete.');
   const cadence = row.schedule || {};
   const source = row.source || {};
+  const hours = cadence.activeHours;
+  const window = {};
+  if (row.kind === 'local-wrapper' && hours !== undefined) {
+    const anchor = cadence.anchorAt ? Date.parse(cadence.anchorAt) : 0;
+    if (cadence.type !== 'interval' || !Number.isInteger(cadence.minutes) || cadence.minutes < 1 || 60 % cadence.minutes ||
+        !Array.isArray(hours) || hours.length !== 2 || !hours.every(Number.isInteger) ||
+        hours[0] < 0 || hours[0] >= hours[1] || hours[1] > 24 || !Number.isFinite(anchor) || anchor % 60000) {
+      throw new OperationsError('INVALID_NATIVE_SNAPSHOT', 'The local schedule window is invalid.');
+    }
+    window.activeHours = hours;
+    window.minuteOffset = new Date(anchor).getUTCMinutes() % cadence.minutes;
+  }
   const lastRun = projectRun(row.lastRun);
   const scheduled = lastRun?.trigger === 'scheduled' ? lastRun : projectRun(row.lastScheduledRun);
   const report = row.kind === 'scheduled-report';
@@ -56,12 +68,12 @@ function projectJob(row) {
     && !scheduled.metrics.manualPreview ? scheduled : null;
   return { id: row.id, name: text(row.name, 120), description: text(row.description, 500), kind: text(row.kind, 40),
     enabled: row.enabled === true, state: text(row.state, 40), hostLabel: text(row.hostLabel, 100), supervisorLabel: text(row.supervisorLabel, 100),
-    schedule: { type: ['daily', 'weekly', 'weekdays'].includes(cadence.type) ? cadence.type : 'interval', minutes: Number(cadence.minutes) || null,
+    schedule: { ...window, type: ['daily', 'weekly', 'weekdays'].includes(cadence.type) ? cadence.type : 'interval', minutes: Number(cadence.minutes) || null,
       weekday: Number.isInteger(cadence.weekday) && cadence.weekday >= 0 && cadence.weekday <= 6 ? cadence.weekday : null,
       at: /^\d{2}:\d{2}$/.test(cadence.at || '') ? cadence.at : null, timezone: text(cadence.timezone, 80) || 'UTC' },
     nextRunAt: date(row.nextRunAt), lastSuccessAt: date(row.lastSuccessAt), lastRun,
     ...(report ? {lastScheduledRun, deliveryMuted: row.deliveryMuted === true} : {}),
-    ...(['gmail-triage', 'memory-review-synthesis', 'finance-alert-refresh'].includes(row.kind) ? {lastScheduledRun} : {}),
+    ...(['gmail-triage', 'memory-review-synthesis', 'finance-alert-refresh', 'local-wrapper'].includes(row.kind) ? {lastScheduledRun} : {}),
     failureCount: Number(row.failureCount) || 0, gateType: ['core-backup', 'file', 'snapshot'].includes(row.gateType) ? row.gateType : null,
     source: { ready: source.ready === true, label: text(source.label, 120), code: text(source.code, 80), sourceAt: date(source.sourceAt), cached: source.cached === true },
     legacyTask: text(row.legacyTask, 180) };
@@ -83,6 +95,9 @@ function projectSnapshot(body) {
     supervisor: { label: text(body.supervisor?.label, 100), lastTickAt: date(body.supervisor?.lastTickAt), pollSeconds: Number(body.supervisor?.pollSeconds) || 60 },
     jobs: body.jobs.map(projectJob), history: (body.history || []).slice(0, 100).map(projectRun).filter(Boolean), historyTotal: Number(body.historyTotal) || 0,
     inventory: { observedAt: date(inventory.observedAt), lastAttemptAt: date(inventory.lastAttemptAt), unavailable: (inventory.unavailable || []).map(value => text(value, 100)), rows },
+    declarations: Array.isArray(body.declarations) ? body.declarations.slice(0, 100).map(row => ({
+      hostLabel: text(row?.hostLabel, 100), nativeId: text(row?.nativeId, 180), cadence: text(row?.cadence, 120)
+    })).filter(row => row.hostLabel && row.nativeId && row.cadence) : [],
     legacy: (body.legacy || []).slice(0, 100).map(row => ({name: text(row.name, 180), assessment: text(row.assessment, 80)})) };
 }
 async function defaultRunner(target, command) {
@@ -96,17 +111,25 @@ async function defaultRunner(target, command) {
     throw error;
   }
 }
+function calendarSchedule({type, at, weekday, minutes, timezone, activeHours, minuteOffset}) {
+  if (activeHours) {
+    const [start, end] = activeHours;
+    const hours = start + 1 === end ? start : `${start}-${end - 1}`;
+    const offsets = Array.from({length: 60 / minutes}, (_, i) => minuteOffset + i * minutes);
+    return {type: 'cron', cron: `${offsets.join(',')} ${hours} * * *`, timezone};
+  }
+  if (type === 'interval') return {type, intervalMs: minutes * 60_000, timezone};
+  const days = type === 'weekdays' ? '1-5' : type === 'weekly' ? (weekday + 1) % 7 : '*';
+  return {type: 'cron', cron: `${Number(at.slice(3))} ${Number(at.slice(0, 2))} * * ${days}`, timezone};
+}
 async function mirrorSnapshot(snapshot) {
   const cluster = require('./clusterScheduleService');
   const entries = snapshot.jobs.map(job => {
     const run = Object.hasOwn(job, 'lastScheduledRun') ? job.lastScheduledRun : job.lastRun;
     const requiresGpu = ['gmail-triage', 'memory-review-synthesis'].includes(job.kind);
-    const days = job.schedule.type === 'weekdays' ? '1-5' : job.schedule.type === 'weekly' ? (job.schedule.weekday + 1) % 7 : '*';
     return { source: 'agentx-system', sourceId: `operations-${job.id}`, name: job.name,
     taskType: ['offhost-backup', 'archive-mirror', 'session-archive'].includes(job.kind) ? 'backup' : 'sync', host: null, model: null, agent: null,
-    schedule: ['daily', 'weekly', 'weekdays'].includes(job.schedule.type)
-      ? {type: 'cron', cron: `${Number(job.schedule.at.slice(3))} ${Number(job.schedule.at.slice(0, 2))} * * ${days}`, timezone: job.schedule.timezone}
-      : {type: 'interval', intervalMs: job.schedule.minutes * 60_000, timezone: job.schedule.timezone},
+    schedule: calendarSchedule(job.schedule),
     enabled: job.enabled, lastRun: run?.startedAt || null,
     estimatedDurationMs: run?.durationMs || null, vramMb: requiresGpu ? null : 0,
     metadata: {scheduler: 'agentx-operations', sourceAuthority: 'native-operations-supervisor', controlUrl: '/operations-jobs',
