@@ -42,6 +42,7 @@ test('preview is offline, deterministic and includes context-sensitive real gran
     assert.ok(offered.includes(row.tool || row.challenge), row.id);
     assert.equal(offered.includes('youtube_play'), !!row.screen?.[0].titles);
     assert.equal(offered.includes('control_presentation'), row.screen?.[0].player === 1);
+    if (row.screen?.[0].player) assert.match(payload.messages.at(-1).content, /control_presentation/);
     if (row.previousTimer) assert.match(payload.messages.at(-1).content, /preceding exchange used the kitchen timer/);
     if (row.tool === 'youtube_play') assert.ok(payload.messages.at(-1).content.includes(row.screen[0].titles[row.args.number - 1]));
     assert.equal(assess(row, payload, expected(row)), 'pass', row.id);

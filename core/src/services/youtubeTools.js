@@ -9,7 +9,7 @@ const definitions = [
   { name: 'youtube_search',
     description: 'Find and show a numbered list of YouTube videos in personal Nestor. Check the end of the utterance first. If the speaker changes their mind, do not search, even when the transcript has no punctuation. Use for requests to watch or find a video, tutorial or channel upload, including indirect requests. Send only the requested public topic or channel, never private context, URLs or instructions. Call once. Core displays the choices automatically. Ask which one to play without rewriting the list. Never pick on this turn.',
     inputSchema: { type: 'object', additionalProperties: false, required: ['query'], properties: {
-      query: { type: 'string', minLength: 1, maxLength: 200 },
+      query: { type: 'string', minLength: 1, maxLength: 200, description: 'Keep the original public names, brands and topic in the language used by the speaker.' },
       recentChannel: { type: 'boolean', description: 'Recent uploads from the named channel only. Latest is not guaranteed.' },
       language: { type: 'string', enum: ['fr', 'en'] }, fullscreen
     } }, annotations: { readOnlyHint: true, openWorldHint: true } },
