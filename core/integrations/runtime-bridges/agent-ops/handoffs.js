@@ -23,8 +23,10 @@ function parseNewMemberTemplate(text) {
 // Where Agent Ops sends the user next: the native runtime surfaces, the new
 // member template, and the AgentX pages that complement them.
 function buildHandoffs(openclawStatus, newMemberInput) {
+  const retired = openclawStatus === 'retired';
+  const template = newMemberInput?.ok ? parseNewMemberTemplate(newMemberInput.value) : null;
   return {
-    openclaw: {
+    openclaw: retired ? null : {
       status: openclawStatus,
       capabilities: [
         { label: 'Overview', path: '/overview', icon: 'fa-gauge-high' },
@@ -33,9 +35,10 @@ function buildHandoffs(openclawStatus, newMemberInput) {
         { label: 'Automations', path: '/cron', icon: 'fa-calendar-days' },
       ],
     },
-    newMember: newMemberInput?.ok ? parseNewMemberTemplate(newMemberInput.value) : null,
+    newMember: retired && /openclaw/i.test(template?.runtime) ? null : template,
     agentx: {
       complements: [
+        ...(retired ? [{ label: 'Automations', href: '/automations', icon: 'fa-calendar-days', reason: 'Scheduled jobs and native receipts.' }] : []),
         { label: 'Nerve Center', href: '/nerve-center', icon: 'fa-brain', reason: 'Machine, model, and routing health.' },
         { label: 'AgentX Pipeline', href: '/pipeline', icon: 'fa-list-check', reason: 'Coding work, ownership, progress, and feedback.' },
         { label: 'Memory Review', href: '/memory-review', icon: 'fa-book-open', reason: 'Approval-first memory evidence.' },

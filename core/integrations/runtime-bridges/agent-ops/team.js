@@ -8,6 +8,7 @@
 const { conversationBackend, familyConversationBackend, configuredFamilyHermes, configuredOpenClaw } = require('../../../surfaces/household/conversation-executor');
 const { protectedSourcesLocalOnly } = require('../../../src/services/conversations/protectedSources');
 const { modelChoices } = require('../../../src/services/conversations/opencodeModels');
+const { openClawRetired } = require('../../../src/services/openClawRetirement');
 const { describeRoutes } = require('../../../src/services/agentConsultationRoutes');
 
 const GROUPS = Object.freeze(['team', 'dormant', 'tool', 'role']);
@@ -34,14 +35,15 @@ function conversationDefault(env, family) {
 
 function teamRouting(env, conversationEnv = env) {
   return { personal: conversationDefault(conversationEnv, false),
-    family: conversationDefault(conversationEnv, true), consultations: describeRoutes(env) };
+    family: conversationDefault(conversationEnv, true),
+    consultations: describeRoutes(env).filter(route => !openClawRetired(env) || route.runtime !== 'openclaw') };
 }
 
 // team: a runtime agent the runtime reports. dormant: declared to the runtime
 // but not reported by it. tool: a coding harness. role: a registry entry with
 // no runtime of its own.
 function groupOf(agent) {
-  if (agent.runtime === 'openclaw') return agent.status === 'unobserved' ? 'dormant' : 'team';
+  if (['hermes', 'openclaw'].includes(agent.runtime)) return agent.status === 'unobserved' ? 'dormant' : 'team';
   return agent.type === 'coding_agent' ? 'tool' : 'role';
 }
 

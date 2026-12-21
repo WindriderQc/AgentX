@@ -4,7 +4,7 @@
  * Per-cell model-turn, tool-call and token budget for local native agent
  * Benchmark cells (#897).
  *
- * Every model call of a local OpenClaw cell reaches Core's OpenClaw bridge.
+ * Every model call of a local native cell reaches a Core runtime bridge.
  * Benchmark opens one budget per cell before the broker starts the agent; the
  * cell carries only the opaque budgetId in its claim header, and Core reads
  * every ceiling from its own record. A call is reserved before dispatch and
@@ -166,7 +166,7 @@ function admittedBudget(claims, now) {
   const budgetId = budgetIdFromClaims(claims);
   if (budgetId === null || budgetId === undefined) {
     throw new CellBudgetError('BENCHMARK_CELL_BUDGET_REQUIRED',
-      'A benchmark claim on the OpenClaw bridge requires its cell budget');
+      'A benchmark claim on a native bridge requires its cell budget');
   }
   const budget = budgets.get(budgetId);
   let matches = false;

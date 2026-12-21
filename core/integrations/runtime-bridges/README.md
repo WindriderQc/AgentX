@@ -209,7 +209,32 @@ Its optional `config/agent-registry.yml`, `SCHEDULED.md` and old coordination ev
 Agent Ops and the full `ecosystem_snapshot` view identify Hermes as the active
 agent runtime and OpenClaw as the retiring runtime. Historical registry labels
 do not determine readiness. Hermes requires fresh evidence of a running gateway
-from `/api/hermes/status`. OpenClaw retains its own observed status.
+from `/api/hermes/status`. OpenClaw retains its own observed status until retirement.
+
+Once all legacy jobs are disabled and their receipts reconciled, set
+`AGENTX_OPENCLAW_RETIRED=true` in Core. The default is false. Clear legacy
+gateway, inventory and execution credentials and stop external cron mirror
+and usage collectors. Keep `AGENTX_OPERATIONS_SSH_*`, explicit credential
+hosts `SECRETARY_MAIL_SSH_TARGET` and `GOOGLE_CALENDAR_SSH_TARGET`, and
+their key and known-host mounts. Coding probes use the Operations SSH
+settings with their own configured target.
+
+In this mode Core returns HTTP 410 on `/api/openclaw` and its child routes.
+The local Ollama protocol adapter is independent of the retired control UI.
+Agent Ops skips the historical manifest and schedule, reads the Operations
+observer snapshot and checks its supervisor heartbeat. A heartbeat older
+than three minutes degrades the source. The jobs view retains inert archive
+rows. Each configured Hermes consultation and each Household lane selecting
+Hermes has a bounded unauthenticated GET to `/health` with no redirects and
+a 15-second shared cache. This verifies the listener only. CLI-only agents
+remain registry declarations. No model or native session is started.
+
+Verify `/api/agent-ops` reports `openclawRetired`, `sources.operations`,
+`sources.hermesProfiles` and the independent `sources.hermes` dashboard
+status. Check `/api/automations` for active AgentX jobs and scheduled receipts.
+The [report migration](../../../integrations/operations/README.md#scheduled-reports)
+must be done separately on the worker.
+
 The optional `config/agent-ops-new-member.json` gives the agent runtime's entry
 format to the Agent Ops new-member guide: `{ runtime, entryPath, entry, notes[] }`,
 where `entry` may use `{{id}}`, `{{name}}` and `{{model}}` in keys and strings.

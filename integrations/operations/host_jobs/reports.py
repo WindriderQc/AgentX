@@ -67,6 +67,9 @@ def dispatch(store, job, record):
             or accepted["host"].get("transport") != "local"
             or Path(accepted["host"]["stateRoot"]).resolve() != store.root):
         raise JobError("REPORT_DISPATCH_INVALID", "Report dispatch was not confirmed by the local supervisor.")
+    if options.get("ownership") == "operations" and (
+            accepted["job"].get("legacyTask") or type(accepted["job"].get("deliveryMuted")) is not bool):
+        raise JobError("REPORT_POLICY_INVALID", "Detach the old schedule and set a delivery policy.")
     # A previously silenced owner requires an explicit delivery decision.
     muted = accepted["job"].get("deliveryMuted", None if options.get("legacyDeliveryMode") == "none" else False)
     if type(muted) is not bool:
@@ -81,10 +84,28 @@ def dispatch(store, job, record):
     return due, muted
 
 
+def operations_settings(options, muted):
+    """Use the installed destination binding only after explicit scheduler transfer."""
+    report = options["report"]
+    if report not in report_commands.REPORTS or any(k in options for k in ("legacyJobId", "openclaw")):
+        raise JobError("REPORT_POLICY_INVALID", "Invalid standalone report ownership.")
+    if report == "shared-drive-janitor-assessment":
+        if not muted or any(k in options for k in ("deliveryConfig", "deliveryIdentity")):
+            raise JobError("REPORT_POLICY_INVALID", "Standalone Janitor must be local and silent.")
+        return None
+    settings = load(Path(options["deliveryConfig"]))
+    identity = {k: settings[k] for k in ("accountId", "chatId", "topicId") if k in settings}
+    if not identity.get("accountId") or not identity.get("chatId") or identity != options.get("deliveryIdentity"):
+        raise JobError("REPORT_OWNER_MISMATCH", "The installed report recipient changed.")
+    return settings
+
+
 def muted_now(options):
     """A later mute or pause must also stop a slow scan before its first send."""
     config = load(Path(options["supervisorRoot"]) / "config.json")
     job = next(j for j in config["jobs"] if j["id"] == options["report"])
+    if options.get("ownership") == "operations":
+        return bool(job.get("legacyTask")) or job.get("enabled") is not True or job.get("deliveryMuted") is not False
     default = options.get("legacyDeliveryMode") == "none"
     return job.get("enabled") is not True or job.get("deliveryMuted", default) is not False
 
@@ -121,13 +142,9 @@ def run_report(store, job, request_id, active_path):
         preview = due is None
         record["metrics"]["manualPreview"] = preview
         options = job["options"]
-        if options.get("ownership") == "operations":
-            # Installed only after retiring the old schedule. The supervisor
-            # receipt and occurrence fence still govern every real refresh.
-            if (job["id"] != "shared-drive-janitor-assessment" or not muted
-                    or any(k in options for k in ("legacyJobId", "openclaw", "deliveryConfig"))):
-                raise JobError("REPORT_POLICY_INVALID", "Standalone Janitor must be local and silent.")
-            settings = None
+        standalone = options.get("ownership") == "operations"
+        if standalone:
+            settings = operations_settings(options, muted)
         else:
             settings = load(Path(options["deliveryConfig"]))
             validate_owner(options, settings, due)
@@ -154,13 +171,18 @@ def run_report(store, job, request_id, active_path):
             record["metrics"]["deliveryMuted"] = muted
         if body and not preview and not muted:
             # A scan can run for hours. Check for rollback before delivery.
-            validate_owner(options, settings, due)
+            if not standalone:
+                validate_owner(options, settings, due)
             for index, part in enumerate(parts(body)):
                 if muted_now(options):
                     if record["acks"]:
                         raise JobError("REPORT_INTERRUPTED", "Partial report delivery.")
                     record["metrics"]["deliveryMuted"] = True
                     break
+                if standalone:
+                    current = store.job(store.config(), job["id"])
+                    if current != job or operations_settings(options, False) != settings:
+                        raise JobError("REPORT_OWNER_MISMATCH", "The report changed during generation.")
                 record.update(phase="sending", part=index)
                 store.write_record(record)
                 confirmation = telegram(options, settings, part, False)

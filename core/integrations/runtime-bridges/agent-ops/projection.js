@@ -1,5 +1,11 @@
 'use strict';
 
+const { openClawRetired } = require('../../../src/services/openClawRetirement');
+const {
+  DEFAULT_MANIFEST_MAX_AGE_MS, OPENCLAW_MANIFEST_GENERATOR, OPENCLAW_MANIFEST_SCHEMA_VERSION,
+  agentKey, asArray, cleanText, isoFrom, parseAgentRegistry, parseLead, parseOpenClawManifest,
+  openClawManifestProvenance, parseScheduled, runtimeInputs, settled, sourceState
+} = require('./runtime-inputs');
 const fs = require('fs/promises');
 const { buildRuntimeLayers } = require('./runtime-layers');
 const path = require('path');
@@ -13,51 +19,11 @@ const ALERT_LIST_LIMIT = 100;
 const ALERT_LIST_ROUTE = `/api/alerts?status=active&limit=${ALERT_LIST_LIMIT}&skip=0`;
 const PIPELINE_STATUSES = ['queued', 'in_progress', 'review', 'blocked', 'done'];
 const PIPELINE_ACTIVE_STATUSES = new Set(['queued', 'in_progress', 'review', 'blocked']);
-const DEFAULT_MANIFEST_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
-const OPENCLAW_MANIFEST_SCHEMA_VERSION = 2;
-const OPENCLAW_MANIFEST_GENERATOR = 'agentx-core/openclawAgentInventoryService';
-
-function asArray(value) {
-  return Array.isArray(value) ? value : [];
-}
-
-function cleanText(value) {
-  return String(value || '')
-    .replace(/\[([^\]]+)\]\([^\)]+\)/g, '$1')
-    .replace(/<br\s*\/?>/gi, ' · ')
-    .replace(/[`*_]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function scalar(value) {
-  const text = String(value || '').trim().replace(/\s+#.*$/, '').trim();
-  if ((text.startsWith('"') && text.endsWith('"')) || (text.startsWith("'") && text.endsWith("'"))) {
-    return text.slice(1, -1);
-  }
-  if (text === 'true') return true;
-  if (text === 'false') return false;
-  if (text === 'null') return null;
-  return text;
-}
-
 function humanize(value) {
   return String(value || '')
     .replace(/([a-z])([A-Z])/g, '$1 $2')
     .replace(/[_-]+/g, ' ')
     .replace(/\b\w/g, (letter) => letter.toUpperCase());
-}
-
-function agentKey(value) {
-  return String(value || '').trim().toLowerCase().replace(/[_\s]+/g, '-').replace(/[^a-z0-9-]/g, '');
-}
-
-function isoFrom(value) {
-  if (value === null || value === undefined || value === '') return null;
-  const date = typeof value === 'number' || /^\d+$/.test(String(value))
-    ? new Date(Number(value))
-    : new Date(value);
-  return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }
 
 function safeDiagnostic(value, max = 500) {
@@ -94,169 +60,6 @@ function automationHistory(job) {
     .slice(0, 10);
 }
 
-function parseAgentRegistry(source) {
-  const agents = [];
-  let inAgents = false;
-  let current = null;
-  let list = null;
-  let inModel = false;
-
-  for (const rawLine of String(source || '').split(/\r?\n/)) {
-    if (/^agents:\s*$/.test(rawLine)) { inAgents = true; continue; }
-    if (inAgents && /^\S/.test(rawLine) && !/^agents:/.test(rawLine)) break;
-    if (!inAgents || /^\s*#/.test(rawLine)) continue;
-
-    const start = rawLine.match(/^  ([a-z0-9_]+):\s*$/i);
-    if (start) {
-      current = { id: start[1], owns: [], defaultScope: [], model: { primary: null, fallbacks: [] } };
-      agents.push(current);
-      list = null;
-      inModel = false;
-      continue;
-    }
-    if (!current) continue;
-
-    const property = rawLine.match(/^    ([a-z0-9_]+):(?:\s*(.*))?$/i);
-    if (property) {
-      const [, key, rawValue = ''] = property;
-      list = ['owns', 'default_scope'].includes(key) ? key : null;
-      inModel = key === 'model';
-      if (rawValue) {
-        if (key === 'default_scope') current.defaultScope = [scalar(rawValue)];
-        else if (key !== 'model') current[key] = scalar(rawValue);
-      }
-      continue;
-    }
-    const modelProperty = inModel && rawLine.match(/^      (primary|current_primary|fallbacks):(?:\s*(.*))?$/);
-    if (modelProperty) {
-      const [, key, rawValue = ''] = modelProperty;
-      if (key === 'fallbacks') list = 'model_fallbacks';
-      else if (rawValue && !current.model.primary) current.model.primary = scalar(rawValue);
-      continue;
-    }
-    const item = rawLine.match(/^      -\s+(.+)$/);
-    const nestedItem = rawLine.match(/^        -\s+(.+)$/);
-    if (item && list === 'owns') current.owns.push(scalar(item[1]));
-    else if (item && list === 'default_scope') current.defaultScope.push(scalar(item[1]));
-    else if (nestedItem && list === 'model_fallbacks') current.model.fallbacks.push(scalar(nestedItem[1]));
-  }
-  return agents;
-}
-
-function parseOpenClawManifest(source) {
-  const agents = [];
-  let inAgents = false;
-  let current = null;
-  let section = null;
-  let list = null;
-  for (const rawLine of String(source || '').split(/\r?\n/)) {
-    if (/^agents:\s*$/.test(rawLine)) { inAgents = true; continue; }
-    if (inAgents && /^\S/.test(rawLine)) break;
-    if (!inAgents) continue;
-    const start = rawLine.match(/^  - id:\s*(.+)$/);
-    if (start) {
-      current = { id: scalar(start[1]), name: null, active: true, default: false, model: { primary: null, fallbacks: [] } };
-      agents.push(current);
-      section = null;
-      list = null;
-      continue;
-    }
-    if (!current) continue;
-    const top = rawLine.match(/^    (name|active|default):\s*(.+)$/);
-    if (top) { current[top[1]] = scalar(top[2]); continue; }
-    const sectionStart = rawLine.match(/^    (identity|model):\s*$/);
-    if (sectionStart) { section = sectionStart[1]; list = null; continue; }
-    const item = rawLine.match(/^        -\s+(.+)$/);
-    if (item && list === 'fallbacks') { current.model.fallbacks.push(scalar(item[1])); continue; }
-    const nested = rawLine.match(/^      (name|primary|fallbacks):(?:\s*(.*))?$/);
-    if (!nested) continue;
-    const [, key, rawValue = ''] = nested;
-    if (section === 'identity' && key === 'name' && rawValue) current.name = scalar(rawValue);
-    if (section === 'model' && key === 'primary' && rawValue) current.model.primary = scalar(rawValue);
-    if (section === 'model' && key === 'fallbacks') list = 'fallbacks';
-  }
-  return agents;
-}
-
-function openClawManifestProvenance(source, { now = new Date(), maxAgeMs = DEFAULT_MANIFEST_MAX_AGE_MS } = {}) {
-  const generatedAt = isoFrom(scalar(String(source || '').match(/^generated_at:\s*(.+)$/m)?.[1] || ''));
-  const generatedBy = scalar(String(source || '').match(/^generated_by:\s*(.+)$/m)?.[1] || '') || null;
-  const schemaVersion = Number(String(source || '').match(/^schema_version:\s*(\d+)\s*$/m)?.[1] || 0) || null;
-  const nowMs = now instanceof Date ? now.getTime() : new Date(now).getTime();
-  const generatedMs = generatedAt ? new Date(generatedAt).getTime() : NaN;
-  const ageMs = Number.isFinite(generatedMs) && Number.isFinite(nowMs) ? nowMs - generatedMs : null;
-  let status = 'fresh';
-  const issues = [];
-  if (!generatedAt
-      || generatedBy !== OPENCLAW_MANIFEST_GENERATOR
-      || schemaVersion !== OPENCLAW_MANIFEST_SCHEMA_VERSION) {
-    status = 'invalid';
-    issues.push('OPENCLAW_MANIFEST_PROVENANCE_INVALID');
-  } else if (ageMs < -5 * 60 * 1000) {
-    status = 'invalid';
-    issues.push('OPENCLAW_MANIFEST_TIMESTAMP_IN_FUTURE');
-  } else if (ageMs > maxAgeMs) {
-    status = 'stale';
-    issues.push('OPENCLAW_MANIFEST_STALE');
-  }
-  return {
-    status,
-    usable: status === 'fresh',
-    schemaVersion,
-    generatedAt,
-    generatedBy,
-    ageMs,
-    maxAgeMs,
-    authority: 'config/openclaw-agent-manifest.yml',
-    issues
-  };
-}
-
-function parseLead(source) {
-  const heldBy = String(source || '').match(/^held_by:\s*(\S*)/m)?.[1] || 'none';
-  const since = String(source || '').match(/^since:\s*(\S*)/m)?.[1] || null;
-  const notes = String(source || '').match(/^notes:\s*(.+)$/m)?.[1] || '';
-  return { heldBy, since: isoFrom(since), notes: scalar(notes) };
-}
-
-function parseScheduled(source) {
-  const lines = String(source || '').split(/\r?\n/);
-  const start = lines.findIndex((line) => /^## Active\s*$/.test(line));
-  if (start < 0) return [];
-  const rows = [];
-  for (let index = start + 1; index < lines.length; index += 1) {
-    const line = lines[index];
-    if (/^##\s/.test(line)) break;
-    if (!/^\|/.test(line) || /^\|\s*(?:---|What\s*\|)/.test(line)) continue;
-    const cells = line.split('|').slice(1, -1).map(cleanText);
-    if (cells.length !== 6) continue;
-    const [name, cadence, owner, trigger, purpose, sourceRef] = cells;
-    rows.push({
-      id: `documented-${agentKey(name)}`,
-      name, cadence, owner, trigger, purpose, source: sourceRef,
-      ownerId: inferOwnerId(owner, trigger),
-      confidence: 'documented',
-      health: 'documented',
-      enabled: true,
-      lastRun: null,
-      nextRunAt: null,
-      lastStatus: null,
-      lastError: null,
-    });
-  }
-  return rows;
-}
-
-function inferOwnerId(owner, trigger) {
-  const text = `${owner} ${trigger}`.toLowerCase();
-  for (const [needle, id] of [
-    ['clawdx', 'clawdx-worker'],
-    ['leadx', 'leadx'], ['openclaw `main`', 'main'], ['nestor', 'main'], ['secretary', 'main'],
-    ['hermes', 'hermes'], ['codex', 'codex'], ['agentx-core', 'agentx-core']
-  ]) if (text.includes(needle)) return id;
-  return null;
-}
-
 async function readText(file) {
   return fs.readFile(file, 'utf8');
 }
@@ -281,16 +84,6 @@ async function fetchJson(baseUrl, route, options = {}) {
   } catch (error) {
     return { ok: false, statusCode: null, body: null, durationMs: Date.now() - started, error: error.message };
   } finally { clearTimeout(timer); }
-}
-
-async function settled(label, work) {
-  const started = Date.now();
-  try {
-    const value = await work;
-    return { label, ok: true, value, durationMs: Date.now() - started, error: null };
-  } catch (error) {
-    return { label, ok: false, value: null, durationMs: Date.now() - started, error: error.message };
-  }
 }
 
 function pipelineContract(result) {
@@ -475,7 +268,7 @@ function productAlertEvidence(result, ecosystemSnapshot) {
   };
 }
 
-function mergeAgents(registryAgents, manifestAgents, runtimeAgents, sessions, automations, tasks, lead) {
+function mergeAgents(registryAgents, manifestAgents, runtimeAgents, sessions, automations, tasks, lead, retired) {
   const declared = new Map();
   const add = (agent, source) => {
     const id = agentKey(agent.id);
@@ -493,9 +286,15 @@ function mergeAgents(registryAgents, manifestAgents, runtimeAgents, sessions, au
       declaredFrom: [...new Set([...(existing.declaredFrom || []), source])],
     });
   };
-  registryAgents.forEach((agent) => add(agent, 'agent-registry'));
+  for (const agent of registryAgents) {
+    if (retired && /openclaw/i.test([agent.id, agent.runtime, agent.type].join(' '))) continue;
+    add(agent, 'agent-registry');
+  }
   manifestAgents.forEach((agent) => add({ ...agent, runtime: 'openclaw' }, 'openclaw-manifest'));
-  runtimeAgents.forEach((agent) => add({ ...agent, runtime: 'openclaw', observed: true }, 'openclaw-runtime'));
+  for (const agent of runtimeAgents) {
+    if (retired) add(agent, 'hermes-profile');
+    else add({ ...agent, runtime: 'openclaw', observed: true }, 'openclaw-runtime');
+  }
 
   return [...declared.values()].map((agent) => {
     const id = agentKey(agent.id);
@@ -503,8 +302,10 @@ function mergeAgents(registryAgents, manifestAgents, runtimeAgents, sessions, au
     const ownedWork = tasks.filter((item) => agentKey(item.assignee) === id);
     const ownedSessions = sessions.filter((item) => agentKey(item.agentId) === id);
     const isLead = agentKey(lead.heldBy) === id;
-    const status = isLead ? 'lead' : agent.observed ? 'observed' : agent.runtime === 'openclaw' ? 'unobserved' : 'registered';
-    const displayName = agent.identity?.name || agent.name || agent.persona || (id === 'main' ? 'Nestor' : humanize(id));
+    const hermes = agent.runtime === 'hermes';
+    const status = isLead && !hermes ? 'lead' : agent.observed ? 'observed'
+      : hermes || agent.runtime === 'openclaw' ? 'unobserved' : 'registered';
+    const displayName = agent.identity?.name || agent.name || agent.persona || (id === 'main' && !retired ? 'Nestor' : humanize(id));
     return {
       id,
       registryId: id,
@@ -518,14 +319,14 @@ function mergeAgents(registryAgents, manifestAgents, runtimeAgents, sessions, au
       model: {
         primary: agent.model?.primary || agent.model?.current_primary || null,
         fallbacks: asArray(agent.model?.fallbacks),
-        source: agent.modelAuthority || (agent.observed ? 'openclaw-runtime' : 'not declared'),
+        source: agent.modelAuthority || (agent.observed && !retired ? 'openclaw-runtime' : 'not declared'),
       },
       automationCount: ownedAutomations.length,
       workCount: ownedWork.length,
       blockedWorkCount: ownedWork.filter((item) => item.status === 'blocked').length,
       sessionCount: ownedSessions.length,
       lastSessionAt: ownedSessions.map((item) => isoFrom(item.updatedAt)).filter(Boolean).sort().reverse()[0] || null,
-      observedFrom: agent.observed ? 'official OpenClaw evidence' : agent.declaredFrom?.join(', '),
+      observedFrom: agent.observed ? hermes ? 'Hermes profile /health' : 'official OpenClaw evidence' : agent.declaredFrom?.join(', '),
       confidence: agent.observed ? 'live' : 'configured',
     };
   }).sort((a, b) => a.name.localeCompare(b.name));
@@ -604,10 +405,6 @@ function buildActivity(automations, tasks, sessions, sources) {
   return { items: items.slice(0, 150), counts: items.reduce((out, item) => ({ ...out, [item.kind]: (out[item.kind] || 0) + 1 }), {}) };
 }
 
-function sourceState(status, authority, durationMs, issues = []) {
-  return { status, authority, durationMs, issues: asArray(issues).filter(Boolean) };
-}
-
 const SUPPORTED_ECOSYSTEM_SNAPSHOT_SCHEMAS = new Set([1, 2]);
 
 function requireEcosystemSnapshot(result) {
@@ -658,38 +455,21 @@ async function buildAgentOpsProjection(options = {}) {
   const get = options.fetchJson || ((route) => fetchJson(coreBaseUrl, route, options));
   const now = options.now || (() => new Date());
 
+  const retired = openClawRetired(options.env);
   const registryInput = await settled('registry', read(path.join(repoRoot, 'config/agent-registry.yml')));
-  const [manifestInput, scheduledInput, leadInput, pipeline, ecosystem, alerts, budget, hermes, openclaw, newMemberInput] = await Promise.all([
-    settled('manifest', read(path.join(repoRoot, 'config/openclaw-agent-manifest.yml'))),
-    settled('schedules', read(path.join(repoRoot, 'SCHEDULED.md'))),
+  const [runtime, leadInput, pipeline, ecosystem, alerts, budget, hermes, newMemberInput] = await Promise.all([
+    runtimeInputs({ retired, options, read, repoRoot, now }),
     settled('lead', read(path.join(repoRoot, 'LEAD.md'))),
     settled('pipeline', get(PIPELINE_LIST_ROUTE)),
     settled('ecosystem', get('/api/nerve-center/ecosystem')),
     settled('alerts', get(ALERT_LIST_ROUTE)),
     settled('budget', get('/api/budget/status')),
     settled('hermes', get('/api/hermes/status')),
-    settled('openclaw', options.getOpenClawRuntimeEvidence ? options.getOpenClawRuntimeEvidence() : Promise.resolve(options.openclawEvidence || null)),
     settled('newMember', Promise.resolve().then(() => read(path.join(repoRoot, NEW_MEMBER_TEMPLATE_PATH)))), // optional instance file
   ]);
 
   const registryAgents = registryInput.ok ? parseAgentRegistry(registryInput.value) : [];
-  const manifestProvenance = manifestInput.ok
-    ? openClawManifestProvenance(manifestInput.value, {
-      now: now(),
-      maxAgeMs: Number(options.manifestMaxAgeMs || process.env.AGENTX_OPENCLAW_MANIFEST_MAX_AGE_MS)
-        || DEFAULT_MANIFEST_MAX_AGE_MS
-    })
-    : {
-      status: 'unavailable', usable: false, schemaVersion: null, generatedAt: null,
-      generatedBy: null, ageMs: null, maxAgeMs: DEFAULT_MANIFEST_MAX_AGE_MS,
-      authority: 'config/openclaw-agent-manifest.yml', issues: [manifestInput.error]
-    };
-  const manifestAgents = manifestProvenance.usable ? parseOpenClawManifest(manifestInput.value) : [];
-  const documented = scheduledInput.ok ? parseScheduled(scheduledInput.value) : [];
   const lead = leadInput.ok ? parseLead(leadInput.value) : { heldBy: 'none', since: null, notes: '' };
-  const runtimeEvidence = openclaw.value || { source: { degraded: true, issues: [openclaw.error || 'OpenClaw evidence unavailable'] }, agents: [], cron: { jobs: [] }, status: { sessions: { recent: [] }, online: false } };
-  const runtimeJobs = asArray(runtimeEvidence.cron?.jobs);
-  const sessions = asArray(runtimeEvidence.status?.sessions?.recent);
   const ecosystemSnapshot = requireEcosystemSnapshot(ecosystem);
   const alertEvidence = productAlertEvidence(alerts, ecosystemSnapshot);
   const budgetStatus = budget.value?.body?.data || budget.value?.body || {};
@@ -699,8 +479,9 @@ async function buildAgentOpsProjection(options = {}) {
   const pipelineEvidence = pipelineContract(pipeline.value);
   const tasks = pipeline.ok && pipelineEvidence.valid ? pipelineTasks(pipeline.value) : [];
   const pipelineCountEvidence = pipelineCounts(pipeline.value, tasks);
-  const automations = mergeAutomations(runtimeJobs, documented);
-  const agents = mergeAgents(registryAgents, manifestAgents, asArray(runtimeEvidence.agents), sessions, automations, tasks, lead);
+  const { runtimeEvidence, sessions, documented, manifestAgents } = runtime;
+  const automations = runtime.jobs || mergeAutomations(runtime.runtimeJobs, documented);
+  const agents = mergeAgents(registryAgents, manifestAgents, asArray(runtimeEvidence.agents), sessions, automations, tasks, lead, retired);
 
   const pipelineOk = pipeline.ok && pipelineEvidence.valid;
   const hermesOk = hermes.ok && hermes.value?.ok;
@@ -711,36 +492,15 @@ async function buildAgentOpsProjection(options = {}) {
     hermes.value?.error,
     hermesGateway.freshness?.fresh === false ? hermesGateway.freshness.reason : null
   ];
-  const openclawIssues = [...asArray(runtimeEvidence.source?.issues), ...asArray(runtimeEvidence.knownGaps).map((gap) => gap.detail)];
   const sources = {
     registry: sourceState(registryInput.ok ? 'ok' : 'degraded', 'config/agent-registry.yml', registryInput.durationMs, [registryInput.error]),
-    manifest: {
-      ...sourceState(
-        manifestProvenance.usable ? 'ok' : 'degraded',
-        manifestProvenance.authority,
-        manifestInput.durationMs,
-        manifestProvenance.issues
-      ),
-      provenance: {
-        schemaVersion: manifestProvenance.schemaVersion,
-        generatedAt: manifestProvenance.generatedAt,
-        generatedBy: manifestProvenance.generatedBy
-      },
-      freshness: {
-        status: manifestProvenance.status,
-        ageMs: manifestProvenance.ageMs,
-        maxAgeMs: manifestProvenance.maxAgeMs
-      },
-      usedForAgentModels: manifestProvenance.usable
-    },
-    schedules: sourceState(scheduledInput.ok ? 'ok' : 'degraded', 'SCHEDULED.md Active table', scheduledInput.durationMs, [scheduledInput.error]),
+    ...runtime.sources,
     pipeline: sourceState(pipelineOk ? 'ok' : 'degraded', PIPELINE_LIST_ROUTE, pipeline.durationMs, [
       pipeline.error,
       pipeline.value?.error,
       pipelineEvidence.issueCode
     ]),
     hermes: sourceState(hermesReady ? 'ok' : 'degraded', '/api/hermes/status', hermes.durationMs, hermesIssues),
-    openclaw: sourceState(runtimeEvidence.source?.degraded ? 'degraded' : 'ok', runtimeEvidence.authority || 'official-openclaw-cli', openclaw.durationMs, openclawIssues),
     ecosystem: sourceState('ok', '/api/nerve-center/ecosystem · agentx-product', ecosystem.durationMs),
     alerts: sourceState(
       alertEvidence.degraded ? 'degraded' : 'ok',
@@ -801,11 +561,12 @@ async function buildAgentOpsProjection(options = {}) {
     action: { kind: 'open-link', href: '/analytics' },
   });
 
-  const observedAgents = agents.filter((agent) => ['lead', 'observed'].includes(agent.status)).length;
+  const observedAgents = agents.filter((agent) => retired ? agent.confidence === 'live' : ['lead', 'observed'].includes(agent.status)).length;
   const observedAutomations = automations.filter((item) => item.confidence === 'live').length;
   const generatedAt = now().toISOString();
   return {
     schemaVersion: 5,
+    openclawRetired: retired,
     generatedAt,
     readOnly: true,
     authority: 'aio-ops-runtime-bridges',
@@ -825,8 +586,9 @@ async function buildAgentOpsProjection(options = {}) {
       automations: { documented: documented.length, observed: observedAutomations, documentedOnly: automations.filter((item) => item.confidence === 'documented').length, observedOnly: Math.max(0, observedAutomations - documented.length) },
     },
     sources,
-    runtimeLayers: buildRuntimeLayers(ecosystemSnapshot, runtimeEvidence, sources.hermes.status),
-    handoffs: buildHandoffs(sources.openclaw.status, newMemberInput),
+    runtimeLayers: buildRuntimeLayers(ecosystemSnapshot, retired ? null : runtimeEvidence,
+      sources.hermesProfiles?.status === 'degraded' ? 'degraded' : sources.hermes.status),
+    handoffs: buildHandoffs(sources.openclaw?.status || 'retired', newMemberInput),
     warnings,
     utilization: {
       period: cleanText(budgetStatus.period).slice(0, 24) || '24h',
@@ -858,7 +620,7 @@ async function buildAgentOpsProjection(options = {}) {
       nerveCenter: '/nerve-center',
       pipeline: '/pipeline',
       leantime: String(process.env.LEANTIME_BASE_URL || '').replace(/\/$/, '') || null,
-      openclaw: '/api/openclaw/control-launch/overview',
+      openclaw: retired ? null : '/api/openclaw/control-launch/overview',
       dsh: process.env.DSH_STUDIO_PUBLIC_URL ? '/api/dsh/control-launch' : null,
     },
   };

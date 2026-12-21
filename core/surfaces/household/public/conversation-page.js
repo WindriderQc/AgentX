@@ -97,7 +97,7 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
         <button id="conversationWorkshop" class="ss-link" type="button">Voice workshop<small>mic, voices, diagnostics</small></button>
         ${family ? '' : `<button id="conversationPerformance" class="ss-link" type="button">Context and performance<small>what Core adds</small></button>
         <a class="ss-link" href="/dad/memories">My memories<small>personal notes</small></a>
-        <a class="ss-link" href="/api/openclaw/control-launch/chat" target="_blank" rel="noopener">OpenClaw members<small>tools, native memory</small></a>`}
+        ${engines.available(runtime, false).includes('openclaw') ? '<a class="ss-link" href="/api/openclaw/control-launch/chat" target="_blank" rel="noopener">OpenClaw members<small>tools, native memory</small></a>' : '<a class="ss-link" href="/agent-ops">Agent Ops<small>team and profile health</small></a>'}`}
       </nav>
       <p id="conversationPreferencesStatus" class="ss-hint" role="status"></p>
     </section>
@@ -1030,8 +1030,8 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   el('runtimePill').textContent = 'ready';
   conversation.show('idle');
   const performance = family ? null : ConversationPreferences.mount({ button: el('conversationPerformance'), api, endpoint: '/api/voice-personas/preferences',
-    note: 'These settings control the additions Core provides. With OpenClaw, the agent’s own memory, history and tools are set in its native interface.',
-    integrations: [{ title: 'Models, routing and local hosts', href: '/nerve-center' }, { title: 'Native agent memory and tools · OpenClaw', href: '/api/openclaw/control-launch/chat' }],
+    note: 'These settings control the context Core provides. Each agent manages its own memory, history and tools.',
+    integrations: [{ title: 'Models, routing and local hosts', href: '/nerve-center' }, engines.available(runtime, false).includes('openclaw') ? { title: 'Native agent memory and tools · OpenClaw', href: '/api/openclaw/control-launch/chat' } : { title: 'Team and profile health', href: '/agent-ops' }],
     onSaved: () => brain.reset()
   });
   window.addEventListener('pagehide', () => performance?.clear());

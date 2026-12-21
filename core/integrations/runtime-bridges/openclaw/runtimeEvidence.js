@@ -1,5 +1,11 @@
 'use strict';
 
+const { openClawRetired } = require('../../../src/services/openClawRetirement');
+
+function assertActive() {
+  if (openClawRetired()) throw Object.assign(new Error('OpenClaw retired'), { code: 'OPENCLAW_RETIRED', status: 410 });
+}
+
 const {
   buildOpenClawAgentInventory,
   remoteCliEnvPrefix,
@@ -175,6 +181,7 @@ function buildOpenClawCronEvidence(cronRaw, options = {}) {
 }
 
 async function collectOpenClawCronEvidence(options = {}) {
+  assertActive();
   const readJson = typeof options.nativeJson === 'function' ? options.nativeJson : nativeJson;
   const runtimeOptions = {
     ...options,
@@ -186,6 +193,7 @@ async function collectOpenClawCronEvidence(options = {}) {
 }
 
 async function collectOpenClawRuntimeEvidence(options = {}) {
+  assertActive();
   const runtimeOptions = {
     ...options,
     commandTimeoutMs: options.commandTimeoutMs || DEFAULT_COMMAND_TIMEOUT_MS,
@@ -235,6 +243,7 @@ async function collectOpenClawRuntimeEvidence(options = {}) {
 }
 
 async function getOpenClawRuntimeEvidence(options = {}) {
+  assertActive();
   // Disabled declarations are an explicit operator view. Keep them out of the
   // shared active-runtime cache consumed by Agent Ops and schedule sync.
   if (options.includeDisabledCron === true) return collectOpenClawRuntimeEvidence(options);

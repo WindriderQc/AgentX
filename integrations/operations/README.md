@@ -309,12 +309,32 @@ Run the isolated Python tests with
 ## Scheduled reports
 
 The supervisor owns each calendar and dispatches a named local producer.
-Keep the former cron installed and disabled. The worker verifies its identity,
+During migration, keep the former cron disabled. The worker verifies its identity,
 idle state and destination before starting a scheduled run. Set the worker's
 `legacyDeliveryMode` to match the preserved Telegram setting (`announce` or
 `none`). Import a silenced cron with explicit `deliveryMuted: true` in the
 supervisor job. This preserves normal generation without sending reports or
 failure notices. Manual runs are previews and never send.
+
+After permanently stopping the old scheduler, check for running, unresolved
+and already delivered occurrences. Preserve the supervisor and worker state
+directories and their occurrence records. For each transferred job remove
+`legacyTask` from the supervisor, retain its enabled state and schedule, and
+set `deliveryMuted` explicitly. On the local worker set `options.ownership`
+to `operations` and remove `legacyJobId`, `legacyDeliveryMode` and `openclaw`.
+For Telegram reports, keep a private `deliveryConfig` with a standalone
+`tokenFile` and optional JSON `tokenPointer`. Bind `options.deliveryIdentity`
+to exactly its `accountId`, `chatId` and optional `topicId`. The worker
+checks the recipient before generation and each send. The standalone shared
+drive Janitor is always silent and omits both delivery settings.
+
+Install `host_jobs` and its sibling `alert-telegram-relay.js` together.
+The deterministic producers still live under the historical
+`productRoot/integrations/openclaw/jobs` path. Include the reports,
+Janitor and subscriptions scripts, including `subscription-audit.js`.
+Keep the subscription audit workspace outside any retired runtime and
+preserve its audit state. Verify with a manual preview before resuming
+any paused job. The supervisor only sends a new scheduled occurrence.
 
 The operator can patch `deliveryMuted` alone with the native supervisor
 and current revision. Turning delivery back on leaves completed occurrences

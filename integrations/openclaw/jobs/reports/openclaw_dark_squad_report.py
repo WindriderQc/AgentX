@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Emit a bounded, deterministic OpenClaw ecosystem supervision report."""
+"""Emit a bounded, deterministic AgentX ecosystem supervision report."""
 
 from __future__ import annotations
 
@@ -174,7 +174,7 @@ def runtime_status(base_url: str) -> dict[str, Any] | None:
 
 
 def report_summary(base_url: str) -> tuple[str, bool]:
-    """Agent Ops counts only OpenClaw. Inspect active Operations reports separately."""
+    """Inspect scheduled receipts separately from overall job health."""
     unknown = "État des rapports AgentX inconnu.", True
     try:
         snapshot = success_data(get_json(base_url, "/api/automations"), "Automations")
@@ -250,7 +250,17 @@ def build_report(
         name for name, value in sources.items()
         if isinstance(value, dict) and value.get("status") != "ok"
     ]
-    if openclaw is None:
+    native = agent_ops.get("openclawRetired") is True
+    if native:
+        def available(key):
+            return sources.get(key, {}).get("status") == "ok"
+        runtime_issue = not all(available(key) for key in ("operations", "hermes", "hermesProfiles"))
+        runtime_summary = (
+            f"Superviseur {'actif' if available('operations') else 'non vérifié'}, "
+            f"passerelle Hermes {'active' if available('hermes') else 'non vérifiée'}, "
+            f"API des profils {'disponibles' if available('hermesProfiles') else 'à vérifier'}."
+        )
+    elif openclaw is None:
         runtime_issue = True
         runtime_summary = "diagnostic OpenClaw indisponible, état de la passerelle et nombre de sessions inconnus."
     else:
@@ -295,7 +305,8 @@ def build_report(
            if queued and not active else f"{active} flux actif(s); conserver la limite d’un flux prioritaire.")
     )
     lines.append(
-        f"• Automations — {healthy}/{len(automations)} jobs OpenClaw observés sains; {runtime_summary}"
+        (f"• Automations — {healthy}/{len(automations)} traitements AgentX sains. {runtime_summary}" if native else
+         f"• Automations — {healthy}/{len(automations)} jobs OpenClaw observés sains; {runtime_summary}")
         + (" Action : ouvrir Agent Ops > Automations." if automation_errors or runtime_issue else "")
     )
     lines.append(
@@ -320,9 +331,10 @@ def build_report(
 
 
 def run(base_url: str = DEFAULT_BASE_URL, host_label: str = "") -> str:
+    agent_ops = success_data(get_json(base_url, "/api/agent-ops", timeout=AGENT_OPS_TIMEOUT), "Agent Ops")
     return build_report(
-        success_data(get_json(base_url, "/api/agent-ops", timeout=AGENT_OPS_TIMEOUT), "Agent Ops"),
-        runtime_status(base_url),
+        agent_ops,
+        None if agent_ops.get("openclawRetired") is True else runtime_status(base_url),
         data_or_body(get_json(base_url, "/api/budget/status"), "budget"),
         host_resources(),
         host_label,
