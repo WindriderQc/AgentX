@@ -37,7 +37,8 @@
     if (block.kind === 'secret') return { ...base, status: 'unavailable' };
     if (block.kind !== 'page') {
       if (block.kind === 'video') return { ...base, status: 'external', observation: 'metadata_only',
-        ...(card._video?.generation?.() && { player: card._video.generation(), hasChoices: Boolean(block.choices) }),
+        ...(card._video?.generation?.() && { player: card._video.generation(), hasChoices: Boolean(block.choices),
+          ...(card._video.paused?.() === true && { paused: true }) }),
         ...(card._video?.picking() && block.choices && { titles: block.choices.slice(0, 5).map(choice => choice.title.slice(0, 200)) }) };
       if (block.kind === 'image') {
         const image = card.querySelector('img');

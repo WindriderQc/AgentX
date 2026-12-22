@@ -84,6 +84,7 @@ function fixture() {
     if (req.body.text === indirect) {
       const card = require('../../src/services/presentationControl').target(req.body.screen[0]);
       assert.ok(card?.actions.includes('mute'));
+      assert.equal(req.body.screen[0].paused, true, 'The current pause reaches the model turn');
       const { id, revision, player } = card;
       res.type('application/x-ndjson').write(JSON.stringify({ type: 'presentation-control', id, revision, player, action: 'mute' }) + '\n');
       return res.end(JSON.stringify({ type: 'done', data: { traceId: randomUUID(), reply: { text: 'Demandé.' }, display: [] } }) + '\n');
@@ -155,6 +156,13 @@ async function check(origin, viewport, scene) {
   const input = page.locator(scene ? '#avatarSceneMessage' : '#conversationMessage');
   const type = async text => { await input.fill(text); await input.press('Enter'); };
   const card = page.locator('.page-presentation article[data-kind=video]');
+  const pauseObserved = async paused => {
+    await page.waitForFunction(expected => {
+      const card = document.querySelector('.page-presentation article[data-kind=video]');
+      const row = AgentXPresentationObservation.observe(card);
+      return expected ? row.paused === true : !Object.hasOwn(row, 'paused');
+    }, paused);
+  };
   const frame = card.locator('iframe'), options = card.locator('button.youtube-choice');
   const player = async (item, autoplay = false) => {
     await frame.contentFrame().getByText('Player fixture').waitFor();
@@ -267,20 +275,20 @@ async function check(origin, viewport, scene) {
   await startPhrase(); // A previously silent video must stay silent through recognition.
   await control('Remets le son', 'unMute', [], true);
   assert.equal(submissions.length, turns + 1, 'Short controls stay local');
-  await control(indirect, 'mute');
-  await control('Remets le son', 'unMute');
+  await pauseObserved(false);
   await startPhrase();
   expectedCommands.push({ func: 'mute', args: [] }, { func: 'unMute', args: [] });
   await control('Pause', 'pauseVideo', [], true);
+  await pauseObserved(true);
   // A manual player change takes precedence over the last voice setting, even when paused.
   await embedFrame.getByRole('slider', { name: 'Volume' }).fill('100');
   await startPhrase(); // No automatic sound changes while paused.
   await control('Baisse le son', 'setVolume', [90], true);
   await embedFrame.getByRole('slider', { name: 'Volume' }).fill('37');
-  // Another frame, another origin or malformed data cannot replace the player's clock or volume.
+  // Another frame, another origin or malformed data cannot replace the player's clock, state or volume.
   await frame.evaluate(el => {
     const deliver = (origin, source, value) => {
-      const data = JSON.stringify({ event: 'infoDelivery', info: { currentTime: value, volume: value } });
+      const data = JSON.stringify({ event: 'infoDelivery', info: { currentTime: value, volume: value, playerState: typeof value === 'number' ? 1 : value } });
       window.dispatchEvent(new MessageEvent('message', { data, origin, source }));
     };
     const origin = new URL(el.src).origin;
@@ -288,24 +296,32 @@ async function check(origin, viewport, scene) {
     deliver(location.origin, el.contentWindow, 91);
     deliver(origin, el.contentWindow, 'unavailable');
   });
+  assert.equal(await card.evaluate(el => AgentXPresentationObservation.observe(el).paused), true);
   await control('Baisse le son', 'setVolume', [27]);
+  await control(indirect, 'mute');
+  await control('Remets le son', 'unMute');
   await embedFrame.getByRole('slider', { name: 'Volume' }).fill('7');
   await control('Baisse le son', 'setVolume', [0]);
   await control('Monte le son', 'setVolume', [10]);
   await control('Recule de 30 secondes', 'seekTo', [22, true]);
   await startPhrase();
   await control('Continue', 'playVideo', [], true);
+  await pauseObserved(false);
   await control('Recule de trente secondes', 'seekTo', [0, true]);
   await say('Quitte le plein écran');
   await exit.waitFor({ state: 'hidden' });
   await player(choices[1], true);
+  await say('Pause');
+  await pauseObserved(true);
   await say('Retour à la liste');
   await options.first().waitFor();
   assert.equal(await frame.count(), 0);
+  await pauseObserved(false);
   await say('5', null); // Returning to the picker clears the context, even before choosing again.
   assert.equal(await frame.count(), 0);
   await type('1');
   await player(choices[0]);
+  await pauseObserved(false);
   await say('Nestor, mets la vidéo en plein écran');
   await exit.click({ trial: true });
   await fullSize();
