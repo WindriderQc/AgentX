@@ -111,9 +111,20 @@ class CoverageTest(unittest.TestCase):
         for name in ('Run vendor/bin/paratest', 'Run make kselftest', 'Run ./bin/projecttests',
                      'Run make -C linux kselftest', 'Run make -j4 kselftest', 'Run npx testcafe chrome e2e/',
                      'Run php vendor/bin/paratest', 'Run sudo make kselftest', 'Run npx testem ci', 'Run testr run'):
-            with self.subTest(name=name):
-                coverage = self.coverage_for((name, 'failure'), (name, 'skipped'))
+            for label in (name, name.removeprefix('Run ')):
+                with self.subTest(label=label):
+                    coverage = self.coverage_for((label, 'failure'), (label, 'skipped'))
+                    self.assertEqual(coverage, '0 verification steps succeeded; 1 skipped/out of scope; 1 pending/failed')
+
+    def test_setup_clauses_and_pipelines_can_also_execute_verification(self):
+        for label in ('Install dependencies and run pytest', 'Run cat packages.txt | xargs go test'):
+            with self.subTest(label=label):
+                coverage = self.coverage_for((label, 'failure'), (label, 'skipped'))
                 self.assertEqual(coverage, '0 verification steps succeeded; 1 skipped/out of scope; 1 pending/failed')
+
+    def test_latest_within_a_build_target_does_not_hide_a_skip(self):
+        coverage = self.coverage_for(('Run ./gradlew fetchLatestRelease', 'success'), ('Run pytest', 'skipped'))
+        self.assertEqual(coverage, '0 verification steps succeeded; 1 skipped/out of scope; 0 pending/failed')
 
     def test_installing_a_runner_is_not_running_it(self):
         coverage = self.coverage_for(('Run npm install supertest', 'success'), ('Run npm ci', 'success'),

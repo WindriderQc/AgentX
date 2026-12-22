@@ -117,22 +117,31 @@ PACKAGE_SETUP = re.compile(
     r'(?:\s+-\S+(?:\s+[^-\s]\S*)?)*\s+(?:install|i|add|ci|uninstall|remove|update)(?:\s|$)', re.I)
 
 
+COMMAND_LABEL = re.compile(
+    r'^(?:\S*[/\\]|(?:sudo|env|php|python[\d.]*|make|gmake|ninja|cargo|gradlew?|npm|npx|pnpm|yarn)\s)', re.I)
+CLAUSE_BREAK = re.compile(r'[;&|\n]+|\b(?:and(?:\s+then)?|then)\s+(?=run\b)', re.I)
+
+
 def is_verification(name):
-    # Check each command separately so "install && test" still counts once.
-    # Inspect labels only. Never evaluate shell syntax from a job.
-    run = re.match(r'run\s+', name, re.I)
-    for part in re.split(r'&&|\|\||[;\n]', name[run.end():] if run else name):
-        part = part.strip()
+    # Treat a mixed setup and verification label as one step. This is a
+    # label heuristic, never a shell parser or an instruction to execute.
+    for clause in CLAUSE_BREAK.split(name):
+        part = clause.strip()
+        run = re.match(r'run\s+', part, re.I)
+        if run:
+            part = part[run.end():]
         if FILE_OPERATION.match(part) or PACKAGE_SETUP.match(part):
             continue
         label = re.sub(r'[_0-9]+', ' ', part)
-        if VERIFICATION_STEP.search(label) or VERIFICATION_STEP.search(IDENTIFIER_BREAK.sub(' ', label)):
+        words = IDENTIFIER_BREAK.sub(' ', label)
+        if VERIFICATION_STEP.search(label) or VERIFICATION_STEP.search(words):
             return True
-        # GitHub's Run labels also expose project-specific commands and
-        # targets behind wrappers, interpreters and build options.
-        if run and any('test' in word and not re.fullmatch(r'(?:latest|contest|attest|detest|protest)s?', word)
-                       for word in re.findall(r'[a-z]+', part.casefold())):
-            return True
+        # Project-specific commands can contain compound runner names.
+        # Check identifier components here too, e.g. fetchLatestRelease.
+        if run or COMMAND_LABEL.match(part):
+            for word in re.findall(r'[a-z]+', words.casefold()):
+                if 'test' in word and not re.fullmatch(r'(?:latest|contest|attest|detest|protest)s?', word):
+                    return True
     return False
 
 
