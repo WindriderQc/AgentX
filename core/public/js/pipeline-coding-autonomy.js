@@ -139,6 +139,9 @@
         for (const issue of task.readiness.issues) article.append(element('p', `${issue.message} ${issue.nextAction}`));
       appendCodeStepGraph(article, task.codeStepGraph);
       if (task.nativeAttemptLimit) article.append(element('p', `Native attempts: ${task.nativeAttemptCount}/${task.nativeAttemptLimit} · remaining worker corrections: ${task.remaining.maxResumes}`));
+      const budget = task.reviewBudget;
+      if (budget?.reserved) article.append(element('p', `Ordinary retries left: ${budget.regularRemaining} · Reserved for Codex: ${budget.remaining}/${budget.reserved}`));
+      if (task.codexCriteriaSha256) article.append(element('p', 'Acceptance criteria and scope approved for Codex review.'));
       const exhausted = [['workSeconds', 'work'], ['testSeconds', 'tests'], ['modelSeconds', 'model time'],
         ['modelCalls', 'model calls'], ['ciSeconds', 'CI']].filter(([key]) => task.remaining[key] === 0).map(([, title]) => title);
       if (exhausted.length) article.append(element('p', `Exhausted budgets: ${exhausted.join(', ')}. Review prior usage and the recorded outcome before approving further work; spent costs are retained.`));
@@ -284,6 +287,7 @@
       act(() => request(`${base}/tasks/${data.get('pipelineId')}/authorization`, { authorized: true, confirm: true,
         expectedRevision: snapshot.tasks.find(t => t.pipelineId === data.get('pipelineId'))?.authorizationRevision || 0,
         queueRequestId: data.get('queueRequestId'), lowRisk: true,
+        shareAcceptanceCriteria: data.get('shareAcceptanceCriteria') === 'on',
         scope: String(data.get('scope')).split('\n').map(p => p.trim()).filter(Boolean),
         verificationProfile: data.get('verificationProfile'),
         qualification: {
@@ -292,7 +296,9 @@
           requiredRegressionTests: String(data.get('requiredRegressionTests') || '').split('\n').map(text => text.trim()).filter(Boolean),
           estimate: { workSeconds: Number(data.get('estimatedWorkMinutes')) * 60, modelCalls: Number(data.get('estimatedModelCalls')) }
         },
-        limits: { maxResumes: Number(data.get('maxResumes')), workSeconds: Number(data.get('workMinutes')) * 60,
+        limits: { maxResumes: Number(data.get('maxResumes')),
+          ...(Number(data.get('reviewResumes')) && { reviewResumes: Number(data.get('reviewResumes')) }),
+          workSeconds: Number(data.get('workMinutes')) * 60,
           testSeconds: Number(data.get('testMinutes')) * 60, modelSeconds: Number(data.get('modelMinutes')) * 60,
           modelCalls: Number(data.get('modelCalls')), ciSeconds: Number(data.get('ciMinutes')) * 60,
           noProgressSeconds: Number(data.get('noProgressMinutes')) * 60 } }));

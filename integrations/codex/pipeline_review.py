@@ -30,7 +30,7 @@ class Stop(RuntimeError):
 
 
 class Refresh(Exception):
-    """Concurrent CI observation. Read the exact task before retrying the same receipt."""
+    """Read the same campaign again after a definite conflict with no side effect."""
 
 
 def require(condition, reason):
@@ -98,6 +98,12 @@ class Driver:
     def queue(self, op, *args):
         command = [str(self.args.queue), op, "--actor", self.args.actor, "--core", self.args.core, *map(str, args)]
         reply = subprocess.run(command, capture_output=True, timeout=55, check=False)
+        if op == "reserve" and reply.returncode == 1:
+            # Only a definite resource conflict permits waiting for the same
+            # slot. Do not interpret transport errors as permission to restart.
+            refusal = json.loads(reply.stdout or "{}")
+            if refusal.get("ok") is False and refusal.get("code") == "HEAVY_QUEUE_CONFLICT":
+                raise Refresh
         require(reply.returncode == 0, f"Check queue {op} under the saved identity")
         return json.loads(reply.stdout)["data"]
 
@@ -118,12 +124,15 @@ class Driver:
                 < job["reservation"]["end"], "Original coding campaign is not active")
         return job["reservation"]["end"]
 
-    def begin(self, pr, folder):
+    def begin(self, pr, folder, digest=None):
         request = folder / "request.json"
         if not request.exists():
             manifest = {"schema": "agentx.codex-review/v1", "format": "pipeline-v1",
                         "repository": pr["repository"], "pullRequest": pr["number"],
                         "head": pr["head"], "chat": self.args.session}
+            if digest is not None:
+                require(isinstance(digest, str) and re.fullmatch("[a-f0-9]{64}", digest), "Invalid criteria digest")
+                manifest.update(criteriaSha256=digest, campaign=self.args.campaign)
             end = self.window()
             save(request, {
                 "key": f"codex-{self.args.campaign}-{pr['head']}",
@@ -133,6 +142,10 @@ class Driver:
                 "source": {"type": "coding", "taskId": self.args.task,
                            "ref": json.dumps(manifest, separators=(",", ":"))},
                 "executor": {"mode": "operator", "receiptRef": str(folder / "receipt.json")}})
+        saved = json.loads(request.read_bytes())
+        binding = json.loads(saved["source"]["ref"])
+        require(binding.get("criteriaSha256") == digest and (not digest or binding.get("campaign") == self.args.campaign),
+                "Saved review differs from the approved criteria")
         # Core returns the original request on a repeated key and identical bytes.
         job = self.queue("submit", "--file", request)
         require(job["key"] == f"codex-{self.args.campaign}-{pr['head']}"
@@ -175,6 +188,8 @@ class Driver:
             if release["runtimeReleased"] is not True:
                 return False
             evidence = {k: answer.get(k) for k in ("requestId", "head", "pullRequest", "threadId", "turnId", "state", "review")}
+            if "criteriaSha256" in answer:
+                evidence["criteriaSha256"] = answer["criteriaSha256"]
             save(receipt_path, {
                 "contract": "agentx.operator-heavy-work/v1", "queueRequestId": job["id"],
                 "dispatchId": job["dispatchId"], "actor": self.args.actor, "receiptRef": str(receipt_path),
@@ -188,6 +203,9 @@ class Driver:
         digest = hashlib.sha256(receipt_path.read_bytes()).hexdigest()
         require(current["state"] == "completed" and current["releaseReceipt"]["receiptSha256"] == digest,
                 "Review failed or terminal receipt is unverified")
+        recorded = json.loads(receipt_path.read_bytes())["evidence"]
+        require(recorded.get("criteriaSha256") == manifest.get("criteriaSha256"),
+                "The completed review did not attest to the approved criteria")
         save(folder / "released.json", {"requestId": job["id"], "sha256": digest})
         return True
 
@@ -214,7 +232,7 @@ class Driver:
         folder = self.root / pr["head"]
         folder.mkdir(exist_ok=True)
         if not (folder / "dispatch.json").exists():
-            job = self.begin(pr, folder)
+            job = self.begin(pr, folder, task.get("codexCriteriaSha256"))
             save(folder / "dispatch.json", job)
             print(f"Codex {job['id']} PR #{pr['number']} {pr['head']}", flush=True)
             # The persisted intent always converts subsequent starts to status,

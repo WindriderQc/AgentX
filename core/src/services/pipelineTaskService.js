@@ -497,6 +497,21 @@ async function claimEligibleTask(pipelineId, assignee, now = new Date(), options
   };
   if (automatedUpdate) {
     claimQuery['automation.mode'] = 'review_only';
+    // Only the active Core dispatch may spend native attempts on a reserved campaign.
+    const campaign = current.codingAutonomy;
+    claimQuery['codingAutonomy.limits.reviewResumes'] = campaign?.limits?.reviewResumes ?? null;
+    if (campaign?.limits?.reviewResumes) {
+      const run = campaign.runs.at(-1);
+      if (!campaign.authorized || !run?.requestId || run.finishedAt || run.requestId !== automatedUpdate.lease.dispatchRequestId
+        || run.expectedAttemptCount !== automatedUpdate.expectedAttemptCount)
+        throw pipelineConflict('Claim the selected autonomous request for this reserved campaign', 'CODING_DISPATCH_REQUIRED');
+      if (!options.capacityTaskType && !current.codingCapacity)
+        await require('./pipelineCodingAutonomyService').workerManifest(pipelineId, run.requestId);
+      claimQuery['codingAutonomy.authorized'] = true;
+      claimQuery[`codingAutonomy.runs.${campaign.runs.length - 1}.requestId`] = run.requestId;
+      claimQuery[`codingAutonomy.runs.${campaign.runs.length - 1}.finishedAt`] = null;
+      claimQuery[`codingAutonomy.runs.${campaign.runs.length}`] = { $exists: false };
+    }
     claimQuery.planRevision = current.planRevision || null;
     if (automatedUpdate.expectedAttemptCount === 0) {
       claimQuery.$and = [{
@@ -513,7 +528,6 @@ async function claimEligibleTask(pipelineId, assignee, now = new Date(), options
   const claimUpdate = automatedUpdate?.update || { $set: { assignee, status: 'in_progress', heartbeatAt: now } };
   intake.guard(claimQuery, current);
   const lease = automatedUpdate?.lease;
-
 
   if (automatedUpdate) {
     await acquireAutomationSlot({

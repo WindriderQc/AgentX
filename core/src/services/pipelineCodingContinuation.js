@@ -57,6 +57,9 @@ function preparedTask(task, wanted) {
 function qualify(task, wanted) {
   const saved = task.codingAutonomy.qualification;
   const proposed = wanted.qualification ?? (saved?.taskBasis === readiness.taskBasis(task) ? saved.definition : null);
+  if (task.codingAutonomy.codexCriteriaSha256 && (!proposed?.acceptanceCriteria
+    || policy.digest(proposed.acceptanceCriteria) !== policy.digest(saved?.definition?.acceptanceCriteria || [])))
+    throw fail('Continuations must preserve the exact acceptance criteria shared with Codex');
   const required = [...(saved?.definition?.requiredRegressionTests || [])].sort();
   const nextRequired = [...(proposed?.requiredRegressionTests || [])].sort();
   if (policy.digest(required) !== policy.digest(nextRequired))
@@ -107,7 +110,7 @@ async function evidence(task, requestId, wanted, control) {
   if ((wanted.attemptLimit || state.budgetGrants?.some(grant => grant.attemptLimit))
     && CREDITS.some(key => policy.totalLimits(state)[key] + wanted.budget[key] > TOTAL_CEILINGS[key]))
     throw fail('The cumulative task budget, including every previous grant, exceeds the reviewed continuation ceiling');
-  if ((state.budgetGrants || []).length >= 100 || wanted.additionalRuns > ceiling - task.automationAttemptCount)
+  if ((state.budgetGrants || []).length >= 100 || wanted.additionalRuns + policy.reviewBudget(task).remaining > ceiling - task.automationAttemptCount)
     throw fail('Additional workers must remain within the original reviewed native attempt ceiling');
   if ((state.budgetGrants || []).some(grant => grant.parentRequestId === requestId))
     throw fail('This recovered execution already received its continuation; reconcile that grant');
@@ -235,7 +238,8 @@ async function continueRecovered(pipelineId, requestId, input, control) {
   { $set: { ...(wanted.attemptLimit && { automation }), codingAutonomy: { ...state,
     basis: policy.basis({ ...task, automation }), revision: state.revision + 1, authorized: true, state: 'correction', reason: null,
     qualification: { taskBasis: qualification.taskBasis, definition: qualification.definition },
-    budgetGrants: [...(state.budgetGrants || []), grant], resumeCeiling: state.runs.length - 1 + wanted.additionalRuns,
+    budgetGrants: [...(state.budgetGrants || []), grant],
+    resumeCeiling: state.runs.length - 1 + wanted.additionalRuns + policy.reviewBudget(task).remaining,
     progressWindowStartedAtWorkSeconds: policy.spent(state).workSeconds || 0,
     queueRequestId: wanted.queueRequestId, verificationProfile: wanted.verificationProfile,
     correction: { kind: 'operator_continuation', head: wanted.head, text: wanted.text, by: 'operator' },

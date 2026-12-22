@@ -298,7 +298,7 @@ async function main(argv = process.argv.slice(2), deps = {}) {
 if (require.main === module) main().then(data => {
   process.stdout.write(JSON.stringify({ ok: true, data }, null, 2) + '\n');
 }).catch(error => {
-  process.stdout.write(JSON.stringify({ ok: false, message: error.message, queueId: error.queueId, requestId: error.requestId,
+  process.stdout.write(JSON.stringify({ ok: false, message: error.message, code: error.body?.code, queueId: error.queueId, requestId: error.requestId,
     outcome: error.outcome, leaseReleaseError: error.leaseReleaseError, maintenance: error.maintenance }) + '\n');
   process.exitCode = error.outcome === 'uncertain' ? 3 : error.outcome === 'refused' ? 4 : 1;
 });

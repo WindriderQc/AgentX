@@ -403,6 +403,36 @@ async function workerExit() {
   await Task.updateOne({ pipelineId: '0001' }, { $set: { 'automationAttempts.0.evidence.failureCodes': ['worker_exit'] } });
   const host = await control.status(); host.run.progress.stopReason = 'worker_exit'; control.status.mockResolvedValue(host);
 }
+test('a continuation needs room for both its own grant and every unspent review attempt', async () => {
+  await workerExit();
+  await Task.updateOne({ pipelineId: '0001' }, { $set: {
+    'codingAutonomy.limits.maxResumes': 0, 'codingAutonomy.limits.reviewResumes': 1 } });
+  const original = await task();
+  await expect(grant(await reviewedBody())).rejects.toThrow('ceiling');
+  expect(await task()).toEqual(original);
+  const after = await grant(await reviewedBody({ nativeAttemptLimit: 3 }));
+  expect(autonomy.projection(after)).toMatchObject({ nativeAttemptLimit: 3, remaining: { maxResumes: 2 },
+    reviewBudget: { reserved: 1, remaining: 1, regularRemaining: 1 } });
+  await autonomy.configure({ enabled: true, confirm: true, expectedRevision: (await settings()).revision });
+  await autonomy.tick();
+  const selected = await task();
+  expect(selected.codingAutonomy.runs.at(-1).reservedReviewRequestId).toBeUndefined();
+  expect(policy.reviewBudget(selected)).toEqual({ reserved: 1, remaining: 1, regularRemaining: 0 });
+});
+
+test('a continuation cannot replace acceptance criteria already shared with Codex', async () => {
+  const current = await task();
+  await Task.updateOne({ pipelineId: '0001' }, { $set: { 'codingAutonomy.codexCriteriaSha256': SHA,
+    'codingAutonomy.qualification': { taskBasis: require('../../src/services/pipelineCodingReadiness').taskBasis(current),
+      definition: grantBody().qualification } } });
+  const changed = grantBody();
+  changed.qualification.acceptanceCriteria = ['A different goal.'];
+  const before = await task();
+  await expect(grant(changed)).rejects.toThrow('acceptance criteria');
+  expect(await task()).toEqual(before);
+  await expect(grant()).resolves.toMatchObject({ codingAutonomy: { authorized: true, codexCriteriaSha256: SHA } });
+});
+
 test('reviewed terminal continuation permits a real fourth native claim and retains the three original attempts', async () => {
   await workerExit(); const current = await task();
   const latest = current.automationAttempts[0], run = current.codingAutonomy.runs[0];

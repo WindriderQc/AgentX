@@ -65,8 +65,11 @@ cpu_tests</textarea></label></p>
         <label>Estimated model calls <input name="estimatedModelCalls" type="number" min="1" value="32" required></label></p></fieldset>
       <fieldset><legend>3. Set cumulative work limits</legend>
       <p class="pipeline-subtle">These are total budgets for this authorization, including corrections.</p>
-      <p><label>Maximum corrections <input name="maxResumes" type="number" min="0" max="2" value="2" required></label>
-        <label>Total work minutes <input name="workMinutes" type="number" min="1" max="240" value="240" required></label>
+      <p><label>Ordinary retries <input name="maxResumes" type="number" min="0" max="2" value="2" required></label>
+        <label>Extra attempts reserved for Codex corrections <input name="reviewResumes" type="number" min="0" max="2" value="0" required></label></p>
+      <p><label><input type="checkbox" name="shareAcceptanceCriteria"> Share the acceptance criteria and file scope with Codex for public PR review</label></p>
+      <p class="pipeline-subtle">Review attempts require a verified change request. They use the same time and model budgets. Only share criteria suitable for a public code review.</p>
+      <p><label>Total work minutes <input name="workMinutes" type="number" min="1" max="240" value="240" required></label>
         <label>Total test minutes <input name="testMinutes" type="number" min="1" max="80" value="80" required></label>
         <label>Total model minutes <input name="modelMinutes" type="number" min="1" max="90" value="90" required></label>
         <label>Total model calls <input name="modelCalls" type="number" min="1" max="128" value="128" required></label>
