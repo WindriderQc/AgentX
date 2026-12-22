@@ -23,6 +23,7 @@ const POLICY = [
 const ASSETS = [
   ...['day.jpg', 'night.jpg', 'mask.jpg', 'clouds.png'].map(name => '/assets/sbqc/orbital/earth-' + name),
   '/assets/station/earth-clouds-4k.jpg',
+  '/assets/station/moon-4k.jpg',
   '/assets/archives/milky-way/moon.jpg',
   '/assets/sbqc/orbital/iss.png',
   ...['profilesList.json', 'generic-trigger/profile.json', 'generic-trigger/controller.gltf',

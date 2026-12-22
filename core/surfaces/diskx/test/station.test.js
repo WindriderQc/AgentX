@@ -15,7 +15,7 @@ const texture = '/assets/sbqc/orbital/earth-day.jpg';
 const textures = [
   texture, '/assets/sbqc/orbital/earth-night.jpg', '/assets/sbqc/orbital/earth-mask.jpg',
   '/assets/sbqc/orbital/earth-clouds.png', '/assets/station/earth-clouds-4k.jpg',
-  '/assets/archives/milky-way/moon.jpg', '/assets/sbqc/orbital/iss.png'
+  '/assets/station/moon-4k.jpg', '/assets/archives/milky-way/moon.jpg', '/assets/sbqc/orbital/iss.png'
 ];
 const hand = '/assets/xr/profiles/generic-hand/left.glb';
 const html = `<!doctype html>
