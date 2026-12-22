@@ -103,14 +103,25 @@ def diagnostics(request, origin, check, token):
     return [entry for entry in entries if entry][:12]
 
 
+VERIFICATION_STEP = re.compile(
+    r'\b(?:tests?|unittests?|pytest|vitest|ctest|doctests?|gtest|minitest|smoke(?:tests?)?'
+    r'|Compose renders|Scripts parse|round trip)\b', re.I)
+
+
 def check_coverage(request, origin, check, token):
     job = re.search(r'/actions/runs/\d+/job/(\d+)', str(check.get('details_url') or check.get('html_url') or ''))
     if not job:
         return 'execution coverage unverified'
     try:
         result = request(f'{origin}/actions/jobs/{job.group(1)}', token=token)
-        steps = [step for step in result.get('steps', [])
-                 if re.search(r'\btests?\b|unittest|pytest|smoke|Compose renders|Scripts parse|round trip', str(step.get('name', '')), re.I)]
+        steps = []
+        for step in result.get('steps', []):
+            name = str(step.get('name', '')).lstrip()
+            if re.match(r'(?:pre|post)\s+', name, re.I):
+                continue
+            # Treat underscores as separators in script names such as run_tests.sh.
+            if VERIFICATION_STEP.search(name.replace('_', ' ')):
+                steps.append(step)
         if not steps:
             return 'no verification steps reported'
         performed = sum(step.get('conclusion') == 'success' for step in steps)

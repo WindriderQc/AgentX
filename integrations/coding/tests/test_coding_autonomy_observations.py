@@ -82,9 +82,46 @@ class CoverageTest(unittest.TestCase):
                     {'details_url': 'https://github.com/synthetic/project/actions/runs/1/job/2'}, 'synthetic')
         self.assertEqual(coverage, '1 verification steps succeeded; 0 skipped/out of scope; 0 pending/failed')
 
+    def test_hooks_and_setup_do_not_turn_skipped_verification_into_success(self):
+        call = Mock(return_value={'steps': [
+            {'name': 'Install latest dependencies', 'conclusion': 'success'},
+            {'name': 'Run pytest', 'conclusion': 'skipped'},
+            {'name': 'Post Run pytest', 'conclusion': 'success'},
+        ]})
+        coverage = github.check_coverage(call, 'https://api.github.com/repos/synthetic/project',
+                    {'details_url': 'https://github.com/synthetic/project/actions/runs/1/job/2'}, 'synthetic')
+        self.assertEqual(coverage, '0 verification steps succeeded; 1 skipped/out of scope; 0 pending/failed')
+
+    def test_runners_and_underscore_separated_test_scripts_count(self):
+        for name in ('Run Vitest', 'Run CTest', 'Run ./scripts/run_tests.sh', 'Run test_suite'):
+            with self.subTest(name=name):
+                call = Mock(return_value={'steps': [
+                    {'name': 'Install latest dependencies', 'conclusion': 'success'},
+                    {'name': 'Run contest_setup', 'conclusion': 'success'},
+                    {'name': name, 'conclusion': 'success'},
+                    {'name': name, 'conclusion': 'skipped'},
+                ]})
+                coverage = github.check_coverage(call, 'https://api.github.com/repos/synthetic/project',
+                            {'details_url': 'https://github.com/synthetic/project/actions/runs/1/job/2'}, 'synthetic')
+                self.assertEqual(coverage, '1 verification steps succeeded; 1 skipped/out of scope; 0 pending/failed')
+
+    def test_verification_labels_retain_their_outcomes(self):
+        call = Mock(return_value={'steps': [
+            {'name': 'Run unit tests', 'conclusion': 'success'},
+            {'name': 'python -m unittest', 'conclusion': 'skipped'},
+            {'name': 'Run smoke', 'conclusion': 'failure'},
+            {'name': 'Compose renders', 'conclusion': 'success'},
+            {'name': 'Scripts parse', 'conclusion': 'success'},
+            {'name': 'Round trip', 'conclusion': None},
+        ]})
+        coverage = github.check_coverage(call, 'https://api.github.com/repos/synthetic/project',
+                    {'details_url': 'https://github.com/synthetic/project/actions/runs/1/job/2'}, 'synthetic')
+        self.assertEqual(coverage, '3 verification steps succeeded; 1 skipped/out of scope; 2 pending/failed')
+
     def test_job_with_only_setup_and_cleanup_has_no_verification_steps(self):
         call = Mock(return_value={'steps': [{'name': 'Set up job', 'conclusion': 'success'},
-                                          {'name': 'Post checkout', 'conclusion': 'success'}]})
+                                          {'name': '  pRe Run smoke', 'conclusion': 'success'},
+                                          {'name': 'POST Run tests', 'conclusion': 'success'}]})
         coverage = github.check_coverage(call, 'https://api.github.com/repos/synthetic/project',
                     {'details_url': 'https://github.com/synthetic/project/actions/runs/1/job/2'}, 'synthetic')
         self.assertEqual(coverage, 'no verification steps reported')
