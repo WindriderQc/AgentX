@@ -109,14 +109,25 @@ class CoverageTest(unittest.TestCase):
 
     def test_compound_runner_executables_and_build_targets_keep_outcomes(self):
         for name in ('Run vendor/bin/paratest', 'Run make kselftest', 'Run ./bin/projecttests',
-                     'Run make -C linux kselftest', 'Run make -j4 kselftest', 'Run npx testcafe chrome e2e/'):
+                     'Run make -C linux kselftest', 'Run make -j4 kselftest', 'Run npx testcafe chrome e2e/',
+                     'Run php vendor/bin/paratest', 'Run sudo make kselftest', 'Run npx testem ci', 'Run testr run'):
             with self.subTest(name=name):
                 coverage = self.coverage_for((name, 'failure'), (name, 'skipped'))
                 self.assertEqual(coverage, '0 verification steps succeeded; 1 skipped/out of scope; 1 pending/failed')
 
+    def test_installing_a_runner_is_not_running_it(self):
+        coverage = self.coverage_for(('Run npm install supertest', 'success'), ('Run npm ci', 'success'),
+                                     ('Run npm --prefix core install supertest', 'success'),
+                                     ('Run pip install pytest', 'success'), ('Run npm test', 'skipped'))
+        self.assertEqual(coverage, '0 verification steps succeeded; 1 skipped/out of scope; 0 pending/failed')
+        coverage = self.coverage_for(('Run npm install supertest && npm test', 'failure'))
+        self.assertEqual(coverage, '0 verification steps succeeded; 0 skipped/out of scope; 1 pending/failed')
+
     def test_uploaded_results_do_not_hide_skipped_command(self):
         coverage = self.coverage_for(('Run ./bin/projecttests', 'skipped'),
                                      ('Upload reports/projecttests.xml', 'success'),
+                                     ('Upload reports/test-results.xml', 'success'),
+                                     ('Run cp reports/project_tests.xml out/', 'success'),
                                      ('Run cp reports/projecttests.xml out/', 'success'))
         self.assertEqual(coverage, '0 verification steps succeeded; 1 skipped/out of scope; 0 pending/failed')
 

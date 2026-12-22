@@ -103,35 +103,37 @@ def diagnostics(request, origin, check, token):
     return [entry for entry in entries if entry][:12]
 
 
-# Preserve the specific probes. For the generic "test" marker require a
-# token, an identifier component or a known runner, never an arbitrary suffix.
+# Labels are evidence of coverage, not an execution trace. Match ordinary
+# descriptions by word, including components of script and build task names.
 VERIFICATION_STEP = re.compile(
     r'unittest|pytest|smoke|Compose renders|Scripts parse|round trip'
-    r'|\b(?:tests?|testing|testsuite|testng|testcafe|runtests?|gotestsum|vitest|ctest|nextest|vstest'
+    r'|\b(?:tests?|testing|testsuite|testng|testcafe|testem|testr|runtests?|gotestsum|vitest|ctest|nextest|vstest'
     r'|doctests?|gtest|googletest|minitest|nosetests?|xctest)\b', re.I)
 IDENTIFIER_BREAK = re.compile(r'(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])')
+FILE_OPERATION = re.compile(
+    r'^(?:upload|download|publish|archive|collect|copy|cp|mv|install|cache|restore|cat|chmod|rm|mkdir|echo)(?:\s|$)', re.I)
+PACKAGE_SETUP = re.compile(
+    r'^(?:sudo\s+)?(?:\S*/)?(?:npm|pnpm|yarn|pip\d*|apt(?:-get)?|brew|uv pip|python[\d.]* -m pip)'
+    r'(?:\s+-\S+(?:\s+[^-\s]\S*)?)*\s+(?:install|i|add|ci|uninstall|remove|update)(?:\s|$)', re.I)
 
 
-def is_test_command(name):
-    # A project-specific executable or target can include a prefix. A path
-    # elsewhere in the label can just be an uploaded report. Never execute it.
-    fields = name.casefold().split()
-    explicit = fields[:1] == ['run']
-    if explicit:
-        fields = fields[1:]
-    if not fields:
-        return False
-    program = re.split(r'[/\\]', fields[0].strip('"\''))[-1]
-    candidates = [program] if explicit or '/' in fields[0] or '\\' in fields[0] else []
-    if program in ('make', 'gmake', 'ninja', 'cargo', 'gradle', 'gradlew', 'npm', 'npx', 'pnpm', 'yarn'):
-        args = iter(fields[1:])
-        for arg in args:
-            if arg in ('-c', '--directory', '-f', '--file', '--prefix'):
-                next(args, None)
-            elif not arg.startswith('-'):
-                candidates.append(arg)
-    return any(re.fullmatch(r'(?!(?:latest|contest|attest|detest|protest)s?\b)[a-z]+tests?\d*(?:\.(?:sh|py|js|exe|bat|cmd|ps1))?',
-                            token.strip('"\'')) for token in candidates)
+def is_verification(name):
+    # Check each command separately so "install && test" still counts once.
+    # Inspect labels only. Never evaluate shell syntax from a job.
+    run = re.match(r'run\s+', name, re.I)
+    for part in re.split(r'&&|\|\||[;\n]', name[run.end():] if run else name):
+        part = part.strip()
+        if FILE_OPERATION.match(part) or PACKAGE_SETUP.match(part):
+            continue
+        label = re.sub(r'[_0-9]+', ' ', part)
+        if VERIFICATION_STEP.search(label) or VERIFICATION_STEP.search(IDENTIFIER_BREAK.sub(' ', label)):
+            return True
+        # GitHub's Run labels also expose project-specific commands and
+        # targets behind wrappers, interpreters and build options.
+        if run and any('test' in word and not re.fullmatch(r'(?:latest|contest|attest|detest|protest)s?', word)
+                       for word in re.findall(r'[a-z]+', part.casefold())):
+            return True
+    return False
 
 
 def verification_steps(steps):
@@ -152,11 +154,7 @@ def verification_steps(steps):
             elif re.match(r'run\s+', action) or re.fullmatch(r'[\w.-]+/[\w./-]+@\S+', action):
                 # A partial job can contain only the generated Run or action hook.
                 continue
-        # Split script and build task identifiers, including run_tests.sh
-        # and testDebugUnitTest, without matching ordinary words like latest.
-        label = re.sub(r'[_0-9]+', ' ', name)  # Script separators and runner versions.
-        words = IDENTIFIER_BREAK.sub(' ', label)
-        if VERIFICATION_STEP.search(label) or VERIFICATION_STEP.search(words) or is_test_command(name):
+        if is_verification(name):
             yield step
 
 
