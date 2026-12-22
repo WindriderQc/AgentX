@@ -421,9 +421,6 @@ def _level_video_speech(raw: bytes, rate: int, samples: bytes) -> bytes:
     out = io.BytesIO()
     with wave.open(out, "wb") as audio:
         audio.setparams((1, 2, rate, 0, "NONE", ""))
-        # A short lead-in shifts the onset off the detector's original frame
-        # boundary. No samples are discarded, and the same VAD still runs.
-        audio.writeframesraw(bytes(2 * round(rate * .025)))
         audio.writeframes(np.rint(pcm * (.8 * 32768 / peak)).astype("<i2").tobytes())
     return out.getvalue()
 
@@ -441,16 +438,34 @@ def _video_input(raw: bytes, actions: str | None) -> tuple[bytes, str | None]:
     return _level_video_speech(raw, *clip), "Video player: " + ", ".join(names) + "."
 
 
-def _review_video(raw, text, vocabulary, cancel):
+def _detector_input(leveled, *, slower=False):
+    """Only the speech detector needs the lead-in. Keep both dictation inputs aligned."""
+    from app.stt.french_review import pcm_clip
+    rate, samples = pcm_clip(leveled)
+    if slower:
+        rate = round(rate / 1.2)
+    out = io.BytesIO()
+    with wave.open(out, "wb") as audio:
+        audio.setparams((1, 2, rate, 0, "NONE", ""))
+        audio.writeframes(bytes(2 * round(rate * .025)) + samples)
+    return out.getvalue()
+
+
+def _video_words(vocabulary):
+    if not vocabulary or len(vocabulary) > 419 or not re.fullmatch(r"[a-z]{2,20}(?:,[a-z]{2,20}){0,19}", vocabulary):
+        return set()
+    return set(vocabulary.split(","))
+
+
+def _review_video(raw, text, vocabulary, cancel, *, original=None):
     """Compare uncertain short dictation with unprompted French speech recognition."""
     review = getattr(app.state, "french_dictation_review", None)
     evidence = getattr(text, "evidence", {})
-    if (not review or evidence.get("segments") != 1 or evidence.get("avgLogProbability", 0) > -.55
-            or len(vocabulary) > 419 or not re.fullmatch(r"[a-z]{2,20}(?:,[a-z]{2,20}){0,19}", vocabulary)):
+    guide = _video_words(vocabulary)
+    if not guide or not review or evidence.get("segments") != 1 or evidence.get("avgLogProbability", 0) > -.5:
         return text
 
     words = re.findall(r"\w+", text.casefold())
-    guide = set(vocabulary.split(","))
     if not 2 <= len(words) <= 4 or set(words) <= guide:
         return text
 
@@ -458,22 +473,33 @@ def _review_video(raw, text, vocabulary, cancel):
     clip = pcm_clip(raw)
     if not clip:
         return text
-    # Neither a command grammar nor the guide goes into this recognizer.
-    # Require complete word coverage, including agreement on any player
-    # terms already heard. Never drop extra speech to fit a command.
-    check_cancelled(cancel)
+    # Both passes use open dictation. Never offer command alternatives.
+    # An isolated low-level turn can use agreement at two different gains
+    # instead of relying on the score at a single gain.
+    other = pcm_clip(original) if original is not None and original != raw else None
+    paired = other is not None and other != clip
+    candidate = None
     try:
-        heard = open_words(review.model, review.factory, *clip)
+        for view in ([clip, other] if paired else [clip]):
+            check_cancelled(cancel)
+            heard = open_words(review.model, review.factory, *view)
+            check_cancelled(cancel)
+            if len(heard) != len(words) or not all(row.get("conf", 0) >= (.55 if paired else .9) for row in heard):
+                return text
+            current = [row["word"] for row in heard]
+            if not set(current) <= guide or (candidate is not None and current != candidate):
+                return text
+            candidate = current
     except RecognitionCancelled:
         raise
     except RuntimeError:
         check_cancelled(cancel)
         return text
-    check_cancelled(cancel)
-    if len(heard) != len(words) or not all(row.get("conf", 0) >= .9 for row in heard):
-        return text
-    candidate = [row["word"] for row in heard]
-    if not set(candidate) <= guide or any(a in guide and a != b for a, b in zip(words, candidate)):
+
+    # Never reverse an already recognized player term. Only paired evidence
+    # can resolve disagreement on short function words in the French guide.
+    if any(a in guide and a != b and (not paired or len(a) > 2 or len(b) > 2)
+           for a, b in zip(words, candidate)):
         return text
     value = " ".join(candidate)
     result = type(text)(value)
@@ -492,6 +518,7 @@ def _transcribe_bytes(raw: bytes, filename: str | None, language: str | None, *,
     # Whisper takes a language code. The HTTP response keeps the caller's locale.
     if language and language.strip().lower().replace("_", "-") == "fr-ca":
         language = "fr"
+    original = raw
     options = {"cancel": cancel} if cancel is not None else {}
     if language in {"fr", "en", "fr-en"} and video_actions:
         raw, prompt = _video_input(raw, video_actions)
@@ -503,10 +530,29 @@ def _transcribe_bytes(raw: bytes, filename: str | None, language: str | None, *,
             return stt.transcribe_path(audio, language=language, **options)
 
     start = time.perf_counter()
-    text, ms = decode(raw)
+    leveled = raw is not original
+    text, ms = decode(_detector_input(raw) if leveled else raw)
+    if not text and leveled and language in {"fr", "fr-en"} and _video_words(video_vocabulary):
+        # The isolated turn passed the signal/background checks but may
+        # have fallen below the detector's minimum duration. One slower
+        # view still has to pass speech detection and open transcription.
+        check_cancelled(cancel)
+        try:
+            retry, _ = decode(_detector_input(raw, slower=True))
+        except RecognitionCancelled:
+            raise
+        except RuntimeError:
+            check_cancelled(cancel)
+        else:
+            check_cancelled(cancel)
+            if (getattr(retry, "language", None) == "fr" and retry.evidence.get("segments") == 1
+                    and retry.evidence.get("avgLogProbability", -100) >= -.65
+                    and retry.casefold().strip(" .!?") in _video_words(video_vocabulary)):
+                text = retry
+        ms = (time.perf_counter() - start) * 1000
     if (text and video_vocabulary and "video_prompt" in options
             and language in {"fr", "fr-en"} and getattr(text, "language", None) == "fr"):
-        text = _review_video(raw, text, video_vocabulary, cancel)
+        text = _review_video(raw, text, video_vocabulary, cancel, original=original)
         ms = (time.perf_counter() - start) * 1000
     review = getattr(app.state, "french_dictation_review", None)
     if not review or language != "fr" or not text:
