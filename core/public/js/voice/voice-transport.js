@@ -2,7 +2,7 @@
 (function (root) {
   'use strict';
 
-  function create({ env = root, fetchImpl = (...args) => env.fetch(...args), onUpstream = () => {}, recognitionSource } = {}) {
+  function create({ env = root, fetchImpl = (...args) => env.fetch(...args), onUpstream = () => {}, recognitionSource, videoPlayer } = {}) {
     const post = (url, options) => fetchImpl(url, { method: 'POST', credentials: 'same-origin', ...options });
 
     function upstreamOf(response, channel) {
@@ -18,6 +18,7 @@
       body.append('file', blob, 'speech.wav');
       body.append('language', env.NestorSpeech.transcriptionLanguage(language));
       const headers = source ? { 'X-AgentX-Recognition': source } : {};
+      if (videoPlayer?.()) headers['X-AgentX-Recognition-Context'] = 'video_player';
       const response = await post('/api/voix/transcribe', { body, signal, headers });
       const raw = await response.text();
       if (signal?.aborted) throw signal.reason || new DOMException('Cancelled', 'AbortError');

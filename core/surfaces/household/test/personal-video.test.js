@@ -306,3 +306,18 @@ test('an initial video command cannot send a second clause or a withdrawal to th
   }
   assert.equal(fetch.mock.callCount(), 0);
 });
+
+test('short speech context follows the active player and never opens standby listening', () => {
+  const window = {};
+  require('node:vm').runInNewContext(require('node:fs').readFileSync(require.resolve('../public/youtube-player'), 'utf8'), { window });
+  const player = { kind: 'video', status: 'external', player: 1 };
+  const listen = (row, wakeWord = false, captureFollowup = false) =>
+    window.NestorYoutubePlayer.listening({ context: () => [row] }, { selection: { wakeWord }, captureFollowup });
+  assert.equal(listen(player), true);
+  assert.equal(listen(player, true), false);
+  assert.equal(listen(player, true, true), true);
+  for (const row of [undefined, { ...player, historical: true }, { ...player, partial: true },
+    { ...player, player: 0 }, { ...player, kind: 'page' }, { kind: 'video', titles: ['One'] }]) {
+    assert.equal(listen(row), false);
+  }
+});

@@ -20,7 +20,7 @@ const list = { id: 'b1', kind: 'video', title: '3 vidéos', body: 'les volcans',
 const watch = item => 'https://www.youtube.com/watch?v=' + item.id;
 const direct = { id: 'b1', kind: 'video', title: choices[0].title, body: watch(choices[0]) };
 const personas = generatedPersonas().map(row => snapshot({ ...row, _id: 'fixture', version: 1 }));
-const submissions = [], errors = [];
+const submissions = [], recognitionContexts = [], errors = [];
 const indirect = 'La trame sonore couvre nos voix, pourrais-tu la mettre en sourdine un instant ?';
 let server, browser, heard;
 
@@ -71,7 +71,10 @@ function fixture() {
   app.get('/api/voix/player.js', (_req, res) => res.type('js').send(''));
   app.get('/api/household/avatar/llmx-face.js', (_req, res) => res.type('js').send(
     "customElements.define('llmx-face', class extends HTMLElement {connectedCallback(){this.dispatchEvent(new Event('llmx-face-ready'));}});"));
-  app.post('/api/voix/transcribe', (_req, res) => res.json({ data: { text: heard } }));
+  app.post('/api/voix/transcribe', (req, res) => {
+    recognitionContexts.push(req.get('X-AgentX-Recognition-Context') || null);
+    res.json({ data: { text: heard } });
+  });
   app.use(express.json());
   app.get('/api/voice-personas/catalog', (_req, res) => res.json({ data: { personas, runtime: { defaultBackend: 'agentx' } } }));
   const sessions = '/api/voice-personas/private/sessions';
@@ -206,19 +209,24 @@ async function check(origin, viewport, scene) {
     Element.prototype.requestFullscreen = async () => { throw new DOMException('No user activation', 'NotAllowedError'); };
     document.getElementById('conversationStart').click();
   });
-  const say = async text => {
-    await page.waitForFunction(() => window.say && document.querySelector('#conversationPresence').dataset.state === 'listening');
+  const capture = async (text, expectedContext) => {
+    const start = recognitionContexts.length;
     heard = text;
     await page.evaluate(() => window.say());
+    if (expectedContext !== undefined) assert.deepEqual(recognitionContexts.slice(start), [expectedContext], text);
+  };
+  const say = async (text, expectedContext) => {
+    await page.waitForFunction(() => window.say && document.querySelector('#conversationPresence').dataset.state === 'listening');
+    await capture(text, expectedContext);
   };
   const exit = page.getByRole('button', { name: /quitter le plein écran/i });
-  await say('Nestor, ouvre la deuxième');
+  await say('Nestor, ouvre la deuxième', null);
   await player(choices[1]);
   assert.equal(await exit.isVisible(), false, 'An initial fullscreen request applies only to the first choice');
   await say('Retour à la liste');
   await options.first().waitFor();
   assert.equal(await frame.count(), 0);
-  await say('Nestor, joue la deuxième en plein écran');
+  await say('Nestor, joue la deuxième en plein écran', null);
   await player(choices[1], true);
   const params = new URL(await frame.getAttribute('src')).searchParams;
   assert.equal(params.get('autoplay'), '1');
@@ -242,10 +250,8 @@ async function check(origin, viewport, scene) {
   };
   const control = async (phrase, func, args = [], speak = false) => {
     expectedCommands.push({ func, args });
-    if (speak) {
-      heard = phrase;
-      await page.evaluate(() => window.say());
-    } else await say(phrase);
+    if (speak) await capture(phrase, 'video_player');
+    else await say(phrase);
     const body = embedFrame.locator(`body[data-command-count="${expectedCommands.length}"]`);
     assert.deepEqual(await body.evaluate(() => window.commands), expectedCommands, phrase);
     assert.ok(await exit.isVisible(), phrase + ' should keep the full-window player open');
@@ -263,7 +269,9 @@ async function check(origin, viewport, scene) {
   assert.equal(submissions.length, turns + 1, 'Short controls stay local');
   await control(indirect, 'mute');
   await control('Remets le son', 'unMute');
-  await control('Pause', 'pauseVideo');
+  await startPhrase();
+  expectedCommands.push({ func: 'mute', args: [] }, { func: 'unMute', args: [] });
+  await control('Pause', 'pauseVideo', [], true);
   // A manual player change takes precedence over the last voice setting, even when paused.
   await embedFrame.getByRole('slider', { name: 'Volume' }).fill('100');
   await startPhrase(); // No automatic sound changes while paused.
@@ -285,13 +293,16 @@ async function check(origin, viewport, scene) {
   await control('Baisse le son', 'setVolume', [0]);
   await control('Monte le son', 'setVolume', [10]);
   await control('Recule de 30 secondes', 'seekTo', [22, true]);
-  await control('Continue', 'playVideo');
+  await startPhrase();
+  await control('Continue', 'playVideo', [], true);
   await control('Recule de trente secondes', 'seekTo', [0, true]);
   await say('Quitte le plein écran');
   await exit.waitFor({ state: 'hidden' });
   await player(choices[1], true);
   await say('Retour à la liste');
   await options.first().waitFor();
+  assert.equal(await frame.count(), 0);
+  await say('5', null); // Returning to the picker clears the context, even before choosing again.
   assert.equal(await frame.count(), 0);
   await type('1');
   await player(choices[0]);
@@ -309,6 +320,7 @@ async function check(origin, viewport, scene) {
   assert.deepEqual(submissions.slice(turns + 1), [indirect], 'Only the indirect request used the model path');
   await page.getByRole('button', { name: scene ? 'Close display' : 'Fermer le contenu', exact: true }).click();
   await page.waitForFunction(() => !document.querySelector('[data-kind=video] iframe[src*="youtube-nocookie.com"]'));
+  await say('Dors Nestor', null);
   await context.close();
 }
 

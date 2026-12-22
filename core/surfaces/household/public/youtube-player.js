@@ -281,5 +281,14 @@
       || !Array.isArray(row.titles) || !Number.isInteger(event.number) || event.number < 1 || event.number > row.titles.length) return;
     return board.command('videoChoice', { number: event.number, autoplay: true, fullscreen: event.fullscreen === true });
   }
-  root.NestorYoutubePlayer = Object.freeze({ create, playChoice });
+  // Never send titles, a video ID or custom phrases to the speech service.
+  // A paused player still has an active frame. A picker and history do not.
+  function listening(board, conversation) {
+    if (conversation.selection?.wakeWord && !conversation.captureFollowup) return false;
+    const row = board.context()[0];
+    return row?.kind === 'video' && !row.partial && !row.historical && row.status === 'external'
+      && Number.isSafeInteger(row.player) && row.player > 0;
+  }
+
+  root.NestorYoutubePlayer = Object.freeze({ create, playChoice, listening });
 })(window);
