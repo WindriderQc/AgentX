@@ -104,7 +104,15 @@ def confirmed_triage_failure(output, request_id):
 
 def metrics(job, stdout, request_id):
     receipt = _receipt(stdout)
-    if (not request_id or not isinstance(receipt, dict) or set(receipt) != {"kind", "requestId", "verified"}
-            or receipt["kind"] != job["kind"] or receipt["requestId"] != request_id or receipt["verified"] is not True):
-        raise JobError("INVALID_LOCAL_RECEIPT", "No matching local completion receipt.")
+    invalid = JobError("INVALID_LOCAL_RECEIPT", "No matching local completion receipt.")
+    if (not request_id or not isinstance(receipt, dict) or receipt.get("kind") != job["kind"]
+            or receipt.get("requestId") != request_id or receipt.get("verified") is not True):
+        raise invalid
+    extra = receipt.keys() - {"kind", "requestId", "verified"}
+    if job["kind"] == "local-wrapper" and extra == {"telegramQuarantined"}:
+        count = receipt["telegramQuarantined"]
+        if type(count) is int and 0 <= count <= 1_000_000:
+            return {"verified": True, "telegramQuarantined": count}
+    if extra:
+        raise invalid
     return {"verified": True, **({"noModelCall": True} if job["kind"] == "finance-alert-refresh" else {})}

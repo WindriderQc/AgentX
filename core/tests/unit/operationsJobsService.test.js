@@ -145,6 +145,32 @@ test('weekly maintenance retains its native cadence and projects simulation coun
   expect(entries[0].schedule).toEqual({type: 'cron', cron: '0 4 * * 0', timezone: 'America/Toronto'});
 });
 
+test('only verified scheduled local wrappers project a bounded Telegram quarantine count', () => {
+  const body = snapshot();
+  const job = body.jobs[0];
+  job.kind = 'local-wrapper';
+  const run = {requestId: id, jobId: job.id, trigger: 'scheduled', state: 'completed', exitCode: 0,
+    finishedAt: body.observedAt, metrics: {verified: true, telegramQuarantined: 2, chatId: 123, pendingIds: ['private']}};
+  function project(row, kind = job.kind) {
+    return projectSnapshot({...body, jobs: [{...job, kind, lastRun: row}], history: [row]});
+  }
+  for (const telegramQuarantined of [0, 2, 1_000_000]) {
+    const result = project({...run, metrics: {...run.metrics, telegramQuarantined}});
+    for (const row of [result.jobs[0].lastRun, result.jobs[0].lastScheduledRun, result.history[0]]) {
+      expect(row.metrics).toEqual({verified: true, telegramQuarantined});
+    }
+    expect(JSON.stringify(result)).not.toMatch(/pendingIds|chatId|private/);
+  }
+  for (const extra of [{trigger: 'manual'}, {state: 'failed'}, {jobId: 'other'}, {exitCode: 1}, {finishedAt: null}]) {
+    expect(JSON.stringify(project({...run, ...extra}))).not.toContain('telegramQuarantined');
+  }
+  const invalid = [true, -1, 0.5, 1_000_001, '1', null].map(telegramQuarantined => ({telegramQuarantined}));
+  for (const metrics of [{verified: false}, {verified: 1}, {manualPreview: true}, ...invalid]) {
+    expect(JSON.stringify(project({...run, metrics: {...run.metrics, ...metrics}}))).not.toContain('telegramQuarantined');
+  }
+  expect(JSON.stringify(project(run, 'gmail-triage'))).not.toContain('telegramQuarantined');
+});
+
 test('an installed local window reaches the calendar without dispatching external declarations', async () => {
   const body = snapshot();
   const external = {hostLabel: 'Workstation', nativeId: 'check.timer', cadence: 'daily'};

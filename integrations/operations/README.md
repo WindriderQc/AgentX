@@ -25,6 +25,66 @@ It installs no jobs until an operator configures its native runtime.
 | `session_archive.py` | `--host-label`, one `--source label=path` per directory or file, `--destination-host`, existing `--destination-root`, private `--state-dir`; optional `--dry-run` | Append-only push of local Claude Code / Codex session transcripts from the host that holds them (`collect` starts it from the archive host); verifies each file by SHA-256 on arrival, replaces a session that only grew, keeps any other replaced version, never deletes, never reads credential files |
 | `archive_mirror.py` | Required `--source-host`, `--source-root`, private `--destination`; optional `--latest-zfs-snapshot`, `--remote-receipt` | Append-only pull of a private archive directory (for example the Secretary evidence archive); copies new and changed files, verifies each by SHA-256, keeps replaced versions, never deletes |
 
+## Telegram message quarantine
+
+The alert relay can hold a single uncertain message while continuing its
+batch. This option needs Linux, local storage, and `/usr/bin/flock`.
+Install `telegram-quarantine.js` beside every copy of
+`alert-telegram-relay.js`, including copies imported by Council or report
+helpers. The option applies only to alert and resolution messages.
+
+Use one private file for each relay destination. Add an absolute
+`quarantineFile` path to the relay config so direct invocations see the
+same holds. The service can supply `AGENTX_ALERT_TELEGRAM_QUARANTINE_FILE`.
+If both are present, they must match. Add `--require-quarantine` to the
+service command to refuse a missing setting. Without either setting or
+flag, the original delivery policy remains in effect.
+
+Initialize once with the sender idle. For a new installation with no
+outstanding ambiguity, omit the last two arguments. For an existing
+uncertain delivery, use its **full Core alert ID** from the private log.
+Do not substitute a worker request, queue request, or Telegram message ID.
+
+```sh
+node integrations/operations/telegram-quarantine.js init "$QUARANTINE_FILE" --hold-alert "$ALERT_ID"
+```
+
+The parent directory must already exist, belong to the relay user and be
+writable only by that user. Initialization creates a private file and
+refuses to replace it. Never bootstrap over a lost file. Restore it with
+the matching delivery state and reconcile the gap first. A preview reads
+the ledger without creating a lock or writing it.
+
+The sender locks before reading Core. Before each Telegram attempt it
+durably reserves the alert ID and message kind. A crash leaves `pending`.
+A missing, inconsistent or malformed acknowledgement leaves `unconfirmed`.
+A matching chat, configured topic and positive message ID establish
+`acknowledged`. This entry remains until the relay saves local state and,
+for an alert, Core acknowledges the delivery update. A failure in these
+writes still fails the job. A matching explicit Telegram 4xx rejection
+remains a failed delivery. Held messages receive no invented Core status.
+
+Holds have no expiry and are filtered before the batch limit. A queue
+outcome or manual hold covers the alert ID. For recurring alerts, only
+a higher Core `notificationCount` establishes a new notification. A
+resolution has a separate identity and requires a confirmed original send.
+The guarded one-minute sender budgets 50 seconds, reserving two 15-second
+requests before starting another delivery. Unattempted work remains
+eligible under the normal age and quiet-hours policy.
+
+The JSON summary includes the total `quarantined` count. An invocation
+with only durably contained uncertainties and otherwise successful work
+exits zero. This verifies processing, not receipt of every message.
+[Operations](../../docs/OPERATIONS_JOBS.md#installed-local-schedules)
+can show this count. Only the private ledger contains per-message evidence.
+Keep the sender idle during operator review, retain a private copy, and
+compare the matching Core notification, local state and destination.
+Leave inconclusive entries intact. After a decision, reconcile confirmed
+delivery before removing its hold. Release for another attempt only with
+proof of non-delivery and authorization. Preserve all other entries and
+replace the file atomically with owner-only permissions. Never replay a
+fenced worker request to inspect a hold.
+
 ## Core read failures in alert and Council jobs
 
 Install `core-read-refusal.js` beside both Telegram relays and the alert
@@ -36,7 +96,8 @@ falls back to that list.
 The relays return exit 2 if the initial Core list read
 fails, including a later page before delivery. The sweep can return 2 for
 a failed Core read until it attempts its first write. A lost response to a
-write or an error after a send remains exit 1. The sweep also returns 1
+Core write remains exit 1. The optional per-message quarantine above
+handles missing Telegram replies separately. The sweep also returns 1
 for remaining drift after recording its report, since it has already
 written a receipt.
 
@@ -354,8 +415,8 @@ to exactly its `accountId`, `chatId` and optional `topicId`. The worker
 checks the recipient before generation and each send. The standalone shared
 drive Janitor is always silent and omits both delivery settings.
 
-Install `host_jobs` with its siblings `alert-telegram-relay.js` and
-`core-read-refusal.js`.
+Install `host_jobs` with its siblings `alert-telegram-relay.js`,
+`telegram-quarantine.js` and `core-read-refusal.js`.
 The deterministic producers still live under the historical
 `productRoot/integrations/openclaw/jobs` path. Include the reports,
 Janitor and subscriptions scripts, including `subscription-audit.js`.

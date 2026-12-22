@@ -29,7 +29,7 @@ function revision(value) {
   if (!Number.isSafeInteger(value) || value < 1) throw new OperationsError('INVALID_REVISION', 'Refresh the current configuration.', 400);
   return value;
 }
-function projectRun(row) {
+function projectRun(row, job) {
   if (!row || !REQUEST_ID.test(row.requestId || '') || !JOB_ID.test(row.jobId || '')) return null;
   const metrics = {};
   for (const key of METRICS) if (typeof row.metrics?.[key] === 'boolean' || (Number.isFinite(row.metrics?.[key]) && row.metrics[key] >= 0)) metrics[key] = row.metrics[key];
@@ -38,6 +38,12 @@ function projectRun(row) {
   }
   const startedAt = date(row.startedAt);
   const finishedAt = date(row.finishedAt);
+  const quarantined = row.metrics?.telegramQuarantined;
+  if (job?.kind === 'local-wrapper' && row.jobId === job.id && row.trigger === 'scheduled'
+      && row.state === 'completed' && row.exitCode === 0 && finishedAt && metrics.verified === true && !metrics.manualPreview
+      && Number.isInteger(quarantined) && quarantined >= 0 && quarantined <= 1_000_000) {
+    metrics.telegramQuarantined = quarantined;
+  }
   return { requestId: row.requestId, jobId: row.jobId, state: RUN_STATES.has(row.state) ? row.state : 'unknown',
     trigger: row.trigger === 'scheduled' ? 'scheduled' : 'manual', createdAt: date(row.createdAt), startedAt, finishedAt,
     dueAt: date(row.dueAt), nextAttemptAt: date(row.nextAttemptAt), sourceAt: date(row.sourceAt),
@@ -61,8 +67,8 @@ function projectJob(row) {
     window.activeHours = hours;
     window.minuteOffset = new Date(anchor).getUTCMinutes() % cadence.minutes;
   }
-  const lastRun = projectRun(row.lastRun);
-  const scheduled = lastRun?.trigger === 'scheduled' ? lastRun : projectRun(row.lastScheduledRun);
+  const lastRun = projectRun(row.lastRun, row);
+  const scheduled = lastRun?.trigger === 'scheduled' ? lastRun : projectRun(row.lastScheduledRun, row);
   const report = row.kind === 'scheduled-report';
   const lastScheduledRun = scheduled?.jobId === row.id && scheduled.trigger === 'scheduled'
     && !scheduled.metrics.manualPreview ? scheduled : null;
@@ -83,6 +89,9 @@ function projectSnapshot(body) {
     throw new OperationsError('INVALID_NATIVE_SNAPSHOT', 'The supervisor response is incomplete.');
   }
   const inventory = body.inventory || {};
+  const jobs = body.jobs.map(projectJob);
+  const jobsById = new Map(jobs.map(job => [job.id, job]));
+  const history = (body.history || []).slice(0, 100).map(run => projectRun(run, jobsById.get(run?.jobId))).filter(Boolean);
   const rows = Array.isArray(inventory.rows) ? inventory.rows.slice(0, 2000).map(row => ({
     name: text(row.name, 240), folder: text(row.folder, 240), enabled: row.enabled === true, state: text(row.state, 30),
     lastResult: Number.isInteger(row.lastResult) ? row.lastResult : null, lastRunAt: text(row.lastRunAt, 60), nextRunAt: text(row.nextRunAt, 60),
@@ -93,7 +102,7 @@ function projectSnapshot(body) {
   return { contract: body.contract, available: true, revision: revision(body.revision), observedAt: date(body.observedAt),
     patchHosts: projectPatchHosts(body.patchHosts),
     supervisor: { label: text(body.supervisor?.label, 100), lastTickAt: date(body.supervisor?.lastTickAt), pollSeconds: Number(body.supervisor?.pollSeconds) || 60 },
-    jobs: body.jobs.map(projectJob), history: (body.history || []).slice(0, 100).map(projectRun).filter(Boolean), historyTotal: Number(body.historyTotal) || 0,
+    jobs, history, historyTotal: Number(body.historyTotal) || 0,
     inventory: { observedAt: date(inventory.observedAt), lastAttemptAt: date(inventory.lastAttemptAt), unavailable: (inventory.unavailable || []).map(value => text(value, 100)), rows },
     declarations: Array.isArray(body.declarations) ? body.declarations.slice(0, 100).map(row => ({
       hostLabel: text(row?.hostLabel, 100), nativeId: text(row?.nativeId, 180), cadence: text(row?.cadence, 120)

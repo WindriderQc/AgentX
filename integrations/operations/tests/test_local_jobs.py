@@ -167,6 +167,32 @@ class LocalJobTests(unittest.TestCase):
             self.supervisor.tick()
             self.assertFalse(self.calls.exists())
 
+    def test_local_wrapper_reports_only_the_quarantine_count(self):
+        self.install("local-wrapper", 'print(json.dumps(dict(kind="local-wrapper", requestId=request, '
+                                      'verified=True, telegramQuarantined=3)))')
+        result = self.due()
+        self.assertEqual(result["state"], "completed")
+        self.assertEqual(result["metrics"], {"verified": True, "telegramQuarantined": 3})
+        self.assertEqual(self.supervisor.status()["history"][0]["metrics"], result["metrics"])
+        self.assertNotIn("private", json.dumps(self.supervisor.status()))
+
+    def test_quarantine_count_is_bounded_and_requires_a_strict_wrapper_receipt(self):
+        request = identity()
+        job = {"kind": "local-wrapper"}
+        valid = {**job, "requestId": request, "verified": True, "telegramQuarantined": 0}
+        for count in (0, 1_000_000):
+            raw = json.dumps({**valid, "telegramQuarantined": count})
+            self.assertEqual(handlers.metrics(job, None, raw, request), {"verified": True, "telegramQuarantined": count})
+        for extra in [{"telegramQuarantined": value} for value in (True, False, -1, 1_000_001, 1.0, "1", None, [])] + [
+                {"requestId": identity()}, {"verified": 1}, {"verified": False}, {"chatId": 42}, {"kind": "other"}]:
+            with self.subTest(extra=extra), self.assertRaises(JobError):
+                handlers.metrics(job, None, json.dumps({**valid, **extra}), request)
+        with self.assertRaises(JobError):
+            handlers.metrics(job, None, json.dumps(valid)[:-1] + ', "telegramQuarantined": 2}', request)
+        for kind in ("gmail-triage", "memory-review-synthesis", "finance-alert-refresh"):
+            with self.subTest(kind=kind), self.assertRaises(JobError):
+                handlers.metrics({"kind": kind}, None, json.dumps({**valid, "kind": kind}), request)
+
     def test_refuses_same_id_with_another_kind_or_a_paused_dispatch(self):
         self.install()
         self.supervisor.launcher = lambda _record: None

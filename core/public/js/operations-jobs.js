@@ -63,6 +63,11 @@
     return run?.jobId === job.id && run.trigger === 'scheduled' && run.state === 'completed'
       && run.metrics?.verified === true && !run.metrics.manualPreview && run.exitCode === 0 && !!run.finishedAt;
   }
+  function quarantineText(job, run) {
+    const n = run?.metrics?.telegramQuarantined;
+    if (job?.kind !== 'local-wrapper' || !scheduledReceipt(job, run) || !Number.isInteger(n) || n <= 0 || n > 1_000_000) return '';
+    return `${count(n)} message${n === 1 ? '' : 's'} Telegram en quarantaine`;
+  }
   function resultText(run, job) {
     if (!run) return 'La première exécution reste à valider.';
     if (run.state === 'missed') return 'Le superviseur signale un passage manqué.';
@@ -242,9 +247,11 @@
       const report = job.kind === 'scheduled-report';
       const run = report ? job.lastScheduledRun : job.lastNativeRun;
       const warning = reportWarning(job);
+      const quarantine = quarantineText(job, run);
       return `<article class="oj-job${stale ? ' oj-job-stale' : ''}" data-job-id="${esc(job.id)}" style="--job-color:${colors[job.kind] || '#83b3ff'}">
         <div class="oj-job-top"><div class="oj-job-identity"><div class="oj-job-icon"><i class="fas ${icons[job.kind] || 'fa-gears'}" aria-hidden="true"></i></div><div><h3>${esc(job.name)}</h3><span class="oj-kind">AgentX · ${esc(report ? 'Rapport Telegram' : categories[job.kind] || 'Traitement')}</span></div></div>${badge(!job.enabled && !activeStates.has(job.state) ? 'paused' : displayState(job))}</div>
         ${report && job.deliveryMuted ? badge('Telegram en sourdine') : ''}
+        ${quarantine ? `<span class="oj-badge oj-badge-warning">${esc(quarantine)}</span>` : ''}
         <p class="oj-job-description">${esc(job.description)}</p>
         <div class="oj-route"><span class="oj-route-node"><i class="fas fa-server" aria-hidden="true"></i>${esc(job.supervisorLabel)}</span><i class="fas fa-arrow-right oj-route-arrow" aria-label="déclenche sur"></i><span class="oj-route-node"><i class="fas fa-desktop" aria-hidden="true"></i>${esc(job.hostLabel)}</span></div>
         ${window.AutomationsHub.details(job, dependency(job), job.gateType ? `Vérification · ${cadence(job).toLocaleLowerCase()}` : job.schedule.timezone)}
@@ -271,7 +278,7 @@
     $('operationsHistory').innerHTML = history.length ? history.map(run => {
       const job = jobsById[run.jobId];
       const status = scheduledOnly.has(job?.kind) && run.state === 'completed' && !scheduledReceipt(job, run) ? 'attention' : run.state;
-      return `<tr><td><span class="oj-table-name">${esc(job?.name || run.jobId)}</span></td><td>${badge(status)}</td><td>${run.trigger === 'scheduled' ? 'Automatique' : 'Manuel'}</td><td>${esc(when(run.startedAt || run.createdAt, true))}</td><td>${esc(duration(run.durationMs))}</td><td>${esc(resultText(run, job))}</td></tr>`;
+      return `<tr><td><span class="oj-table-name">${esc(job?.name || run.jobId)}</span></td><td>${badge(status)}</td><td>${run.trigger === 'scheduled' ? 'Automatique' : 'Manuel'}</td><td>${esc(when(run.startedAt || run.createdAt, true))}</td><td>${esc(duration(run.durationMs))}</td><td>${esc(quarantineText(job, run) || resultText(run, job))}</td></tr>`;
     }).join('') : '<tr><td colspan="6" class="oj-table-empty">Aucune exécution reçue dans cette vue.</td></tr>';
     $('historyPageLabel').textContent = snapshot.historyTotal ? `${count(state.historyOffset + 1)}–${count(Math.min(state.historyOffset + 50, snapshot.historyTotal))} sur ${count(snapshot.historyTotal)}` : 'Aucune exécution';
     $('historyPrevious').disabled = state.historyOffset === 0 || !state.connected;
