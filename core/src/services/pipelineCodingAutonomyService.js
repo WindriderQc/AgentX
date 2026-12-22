@@ -175,7 +175,7 @@ function projection(task) {
       pendingInferenceCount: run.recovery?.state === 'confirmed' ? 0 : (pendingInferences || []).length,
       historicalPendingInferenceCount: (pendingInferences || []).length,
       unresolvedCallIds: run.recovery?.state === 'confirmed' ? [] : [...(pendingInferences || [])] })),
-    observations: state.observations.slice(-8),
+    observations: state.observations.slice(-8), codexReviews: state.codexReviews || [],
     nextAction: state.state === 'ready_for_review' ? 'Human review; merge, installation and product acceptance remain separate'
       : state.reason || (state.state === 'waiting_ci' ? 'Observe the exact published commit without calling a model' : state.state) };
 }
@@ -232,6 +232,14 @@ async function block(task, reason, guard = {}) {
   // An unconfirmed worker/model stays held in the active slot for reconciliation.
   if (state.runs.at(-1)?.finishedAt) await clearActive(state.runs.at(-1).requestId);
   return saved;
+}
+async function recordCodexReview(id, input) {
+  const task = await readTask(id);
+  const next = await require('./pipelineCodingCodexReview').verify(task, input, { control, campaign, settings, UUID });
+  if (!next) return projection(task);
+  const guard = { updatedAt: task.updatedAt, status: 'review', assignee: task.assignee ?? null,
+    automationLease: null, codingCapacity: null, 'codingAutonomy.pr.head': task.codingAutonomy.pr.head };
+  return projection(await save(task, next, {}, undefined, guard));
 }
 async function recordReview(id, input) {
   let task = await readTask(id);
@@ -297,6 +305,10 @@ async function select(config) {
     if (task.codingAutonomy.state === 'correction') {
       if (task.codingAutonomy.runs.length > policy.totalLimits(task.codingAutonomy).maxResumes) { await block(task, 'resume_limit'); continue; }
       if (!['review', 'blocked'].includes(task.status) || task.automationLease || task.codingCapacity) continue;
+      if (task.codingAutonomy.correction?.kind === 'codex_review') {
+        // Keep a reviewed PR in review if its campaign expired between ticks.
+        try { await campaign(task); } catch { continue; }
+      }
       const state = { ...task.codingAutonomy, spent: ciSpent(task.codingAutonomy), state: 'queued' };
       const exhausted = policy.exhausted({ ...task, codingAutonomy: state });
       if (exhausted) { await block(task, `cumulative_${exhausted}`); continue; }
@@ -314,6 +326,10 @@ async function select(config) {
     try { executor = typeof control.select === 'function' ? await control.select({ profile: 'autonomous',
       ...(previousExecutorId && { executorId: previousExecutorId }) }) : null; }
     catch { continue; }
+    if (task.codingAutonomy.correction?.kind === 'codex_review'
+      && (executor?.harness !== 'hermes' || executor.id !== previousExecutorId)) {
+      await block(task, 'codex_review_executor_changed'); continue;
+    }
     const requestId = randomUUID();
     const active = { pipelineId: task.pipelineId, requestId, selectedAt: new Date().toISOString(),
       ...(executor && { executorId: executor.id, harness: executor.harness }) };
@@ -545,7 +561,7 @@ async function tick() {
   } finally { ticking = false; }
 }
 module.exports = { configureControl, readExecutorRegistry, settings, configure, authorize, status, projection, workerManifest,
-  stop, recordReview, recover, continueRecovered, tick, campaign, save, readTask, assessReadiness, UUID,
+  stop, recordReview, recordCodexReview, recover, continueRecovered, tick, campaign, save, readTask, assessReadiness, UUID,
   submitCodeStepPlan: codeDagCoordinator.submitPlan,
   storeCodeStepArtifact: codeDagCoordinator.storeArtifact,
   downloadCodeStepArtifact: codeDagCoordinator.downloadArtifact,

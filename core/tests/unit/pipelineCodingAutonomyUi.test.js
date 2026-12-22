@@ -318,3 +318,17 @@ test('an API-created recovery key survives a lost fence acknowledgement in the o
   await form.events.submit({ preventDefault() {} }); await flush();
   expect(JSON.parse(calls.find(call => call.options.method === 'POST').options.body).key).toBe('custom-api-recovery');
 });
+
+test('Codex recommendations are bound to their own commit and never show finding text', async () => {
+  const current = state('ready_for_review');
+  current.tasks[0].codexReviews = [
+    { verdict: 'request_changes', findingCount: 2, head: 'b'.repeat(40), text: 'private evidence' },
+    { verdict: 'approve', findingCount: 0, head: 'a'.repeat(40) }
+  ];
+  const { nodes } = setup(current);
+  await flush();
+  const text = descendants(nodes.codingAutonomyTasks).map(n => n.textContent).join('\n');
+  expect(text).toContain('Codex requested changes (2) · bbbbbbbbbbbb · earlier commit');
+  expect(text).toContain('Codex recommended approval · aaaaaaaaaaaa · published commit');
+  expect(text).not.toContain('private evidence');
+});

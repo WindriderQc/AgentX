@@ -475,6 +475,54 @@ Use the normal reviewed revert on main and native maintenance procedure; never
 clear coordination records as rollback. A restart or revert does not authorize
 resuming an uncertain execution. The manual **Run one task** control remains.
 
+### Independent Codex review during a Hermes campaign
+
+For one explicitly authorized task, an operator can follow the campaign
+through independent Codex review and bounded corrections. Install the
+matching Core, Hermes worker and [review bridge](../integrations/codex/README.md#public-pull-request-review)
+first. Keep the authorized coding campaign open through CI, corrections
+and review. Its coding source must contain the task ID. Allow enough
+native attempts, resumes and cumulative budget at the initial authorization.
+The review driver cannot extend any limit or start a coding campaign.
+
+From the operator host with access to the review bridge, run:
+
+```sh
+python3 -B integrations/codex/pipeline_review.py \
+  --core "$CORE" --queue "$QUEUE_WRAPPER" --socket "$REVIEW_SOCKET" \
+  --task "$TASK_ID" --campaign "$CODING_QUEUE_ID" --actor "$ACTOR" \
+  --session "$SESSION_ID" --state "$PRIVATE_JOURNAL" \
+  --host "$REVIEW_HOST" --minutes 10 --timeout 60
+```
+
+Use an absolute private directory outside Git. Repeat `--host` for every
+review endpoint. Select review resources independently of the coding
+reservation. Minutes estimate each review. Timeout limits the operator's
+observation period. Neither option extends the original campaign window.
+The driver polls the named task, submits a separate diagnostic per green
+published commit through the queue CLI and asks the bridge to start the
+admitted review. It checks the final native turn and Core release, finishes
+that review dispatch and sends the exact operator receipt to
+`POST /api/pipeline/coding-autonomy/tasks/:id/codex-review`.
+
+Core verifies the receipt bytes against the completed queue record, links
+the task, PR, commit and original campaign, then observes GitHub again.
+The receipt is an operator attestation. Only `request_changes` with one to
+five findings naming authorized files can queue a correction. Hermes
+receives the findings as untrusted data. The same executor performs the
+correction locally, runs independent tests and can only advance the
+reviewed branch on the existing PR. After CI the driver requests a fresh
+review. Pipeline shows each recommendation alongside its commit.
+`approve` returns 0 and `needs_human` returns 2. Both leave human review,
+merge and deployment to their existing owners.
+
+On exit 3, inspect the private journal, queue status and task history.
+Continue with exactly the same arguments and directory. An existing start
+intent is only polled, even after a lost acknowledgement. An unconfirmed
+turn, changed head, unavailable budget or invalid verdict requires
+reconciliation. Never substitute another request or a hand-edited receipt.
+Finish the original coding campaign separately after proving native release.
+
 ## Controlled qualification
 
 Use a distinct synthetic task and new fixture files on its own branch. The
