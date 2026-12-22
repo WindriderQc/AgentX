@@ -196,8 +196,8 @@ def video_upload(adapter, monkeypatch, request):
 def video_reviews(monkeypatch):
     calls = []
 
-    def review(raw, text, vocabulary, cancel):
-        calls.append((raw, str(text), vocabulary, cancel))
+    def review(raw, text, vocabulary, cancel, *, original=None):
+        calls.append((raw, str(text), vocabulary, cancel, original))
         return text
 
     monkeypatch.setattr(service, "_review_video", review, raising=False)
@@ -210,7 +210,7 @@ def test_video_vocabulary_reaches_review_once_for_short_french_speech(video_uplo
     body, _ = video_upload(clip, language, vocabulary=VIDEO_VOCABULARY)
     assert body["detectedLanguage"] == "fr"
     assert body["text"] == "Ne mets pas la vidéo en pause."
-    (raw, text, vocabulary, cancel), = video_reviews
+    (raw, text, vocabulary, cancel, _), = video_reviews
     assert (raw, text, vocabulary) == (clip, body["text"], VIDEO_VOCABULARY)
     assert cancel is not None
 
@@ -397,3 +397,73 @@ def test_video_review_preserves_dictation_on_disagreement(monkeypatch, original,
     monkeypatch.setattr(french_review, "open_words", listen)
     text = _transcript(original, "fr", {"segments": 1, "avgLogProbability": score})
     assert service._review_video(wav(.8), text, vocabulary, None) is text
+
+
+@pytest.fixture
+def quiet_video_clip():
+    rate = 16000
+    tone = np.sin(2 * np.pi * 250 * np.arange(int(rate * .4)) / rate)
+    samples = np.pad(np.rint(tone * 3000).astype("<i2"), rate // 5)
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as clip:
+        clip.setparams((1, 2, rate, 0, "NONE", ""))
+        clip.writeframes(samples.tobytes())
+    return buffer.getvalue()
+
+
+def test_video_review_receives_the_unmodified_upload_alongside_the_decoder_clip(
+        monkeypatch, quiet_video_clip, video_reviews):
+    from app.stt import whisper
+
+    decoded = []
+
+    def decode(audio, **_options):
+        decoded.append(audio.read())
+        return whisper._transcript("Note le son.", "fr"), 1
+
+    monkeypatch.setattr(whisper, "transcribe_path", decode)
+    service._transcribe_bytes(quiet_video_clip, "mic.wav", "fr", video_actions=VIDEO_ACTIONS,
+                              video_vocabulary=VIDEO_VOCABULARY)
+    (leveled, _, vocabulary, _, original), = video_reviews
+    assert original == quiet_video_clip and vocabulary == VIDEO_VOCABULARY
+    assert leveled != original and len(leveled) == len(original)
+    assert decoded == [service._detector_input(leveled)]
+
+
+@pytest.mark.parametrize("primary,original_words,leveled_score,original_score,accept", [
+    ("Note le son.", "monte le son", .60, .60, True),
+    ("Note de son.", "monte le son", .60, .65, True),
+    ("Note le son.", "baisse le son", .70, .70, False),
+    ("Note le son.", "monte le son", .49, .85, False),
+    ("Note le son.", "monte le son", .85, .49, False),
+    ("Baisse le sang.", "monte le son", .70, .70, False),
+], ids=["agreement", "short-function-word", "disagreement", "weak-leveled", "weak-original", "direction"])
+def test_video_review_compares_free_dictation_on_both_recordings(
+        monkeypatch, quiet_video_clip, primary, original_words, leveled_score, original_score, accept):
+    from app.stt import french_review
+    from app.stt.whisper import _transcript
+
+    review = types.SimpleNamespace(model=object(), factory=object())
+    monkeypatch.setattr(service.app.state, "french_dictation_review", review, raising=False)
+    leveled, _ = service._video_input(quiet_video_clip, VIDEO_ACTIONS)
+    source = french_review.pcm_clip(quiet_video_clip)
+    adjusted = french_review.pcm_clip(leveled)
+    assert len(source[1]) == len(adjusted[1]) and adjusted[1] != source[1]
+    calls = []
+
+    def listen(model, factory, rate, samples):
+        assert model is review.model and factory is review.factory
+        clip = (rate, samples)
+        assert clip in (source, adjusted)
+        calls.append(clip)
+        words, score = (original_words, original_score) if clip == source else ("monte le son", leveled_score)
+        return [{"word": word, "conf": score if i == 1 else .95} for i, word in enumerate(words.split())]
+
+    monkeypatch.setattr(french_review, "open_words", listen)
+    text = _transcript(primary, "fr", {"segments": 1, "avgLogProbability": -.85})
+    result = service._review_video(leveled, text, VIDEO_VOCABULARY + ",de", None, original=quiet_video_clip)
+    if accept:
+        assert result == "monte le son" and result.evidence["videoAcousticReview"]
+        assert len(calls) == 2 and set(calls) == {source, adjusted}
+    else:
+        assert result is text
