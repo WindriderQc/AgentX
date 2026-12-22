@@ -110,7 +110,8 @@ class CoverageTest(unittest.TestCase):
     def test_compound_runner_executables_and_build_targets_keep_outcomes(self):
         for name in ('Run vendor/bin/paratest', 'Run make kselftest', 'Run ./bin/projecttests',
                      'Run make -C linux kselftest', 'Run make -j4 kselftest', 'Run npx testcafe chrome e2e/',
-                     'Run php vendor/bin/paratest', 'Run sudo make kselftest', 'Run npx testem ci', 'Run testr run'):
+                     'Run php vendor/bin/paratest', 'Run sudo make kselftest', 'Run npx testem ci', 'Run testr run',
+                     'Run paratest --processes=4', 'Run paratest'):
             for label in (name, name.removeprefix('Run ')):
                 with self.subTest(label=label):
                     coverage = self.coverage_for((label, 'failure'), (label, 'skipped'))
@@ -118,7 +119,8 @@ class CoverageTest(unittest.TestCase):
 
     def test_setup_clauses_and_pipelines_can_also_execute_verification(self):
         for label in ('Install dependencies and run pytest', 'Install dependencies and test',
-                      'Install dependencies then pytest', 'Run cat packages.txt | xargs go test',
+                      'Install dependencies then pytest', 'Install dependencies, run pytest',
+                      'Install dependencies + run tests', 'Run cat packages.txt | xargs go test',
                       'Run cd app && paratest --processes=4', 'Run cd app; paratest'):
             with self.subTest(label=label):
                 coverage = self.coverage_for((label, 'failure'), (label, 'skipped'))
@@ -131,6 +133,8 @@ class CoverageTest(unittest.TestCase):
     def test_installing_a_runner_is_not_running_it(self):
         coverage = self.coverage_for(('Run npm install supertest', 'success'), ('Run npm ci', 'success'),
                                      ('Run npm --prefix core install supertest', 'success'),
+                                     ('Run cargo install cargo-nextest --locked', 'success'),
+                                     ('Run go install gotest.tools/gotestsum@latest', 'success'),
                                      ('Run pip install pytest', 'success'), ('Run npm test', 'skipped'))
         self.assertEqual(coverage, '0 verification steps succeeded; 1 skipped/out of scope; 0 pending/failed')
         coverage = self.coverage_for(('Run npm install supertest && npm test', 'failure'))
@@ -140,6 +144,7 @@ class CoverageTest(unittest.TestCase):
         coverage = self.coverage_for(('Run ./bin/projecttests', 'skipped'),
                                      ('Upload reports/projecttests.xml', 'success'),
                                      ('Upload reports/test-results.xml', 'success'),
+                                     ('Upload logs and test-results.xml', 'success'),
                                      ('Run cp reports/project_tests.xml out/', 'success'),
                                      ('Run sudo cp reports/round_trip.xml out/', 'success'),
                                      ('Run /usr/bin/cp reports/round_trip.xml out/', 'success'),

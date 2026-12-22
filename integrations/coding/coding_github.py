@@ -113,12 +113,17 @@ IDENTIFIER_BREAK = re.compile(r'(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])')
 FILE_OPERATION = re.compile(
     r'^(?:upload|download|publish|archive|collect|copy|cp|mv|install|cache|cat|chmod|rm|mkdir|echo)(?:\s|$)', re.I)
 PACKAGE_SETUP = re.compile(
-    r'^(?:npm|pnpm|yarn|pip\d*|apt(?:-get)?|brew|uv pip|python[\d.]* -m pip)'
+    r'^(?:npm|pnpm|yarn|cargo|go|gem|composer|pip\d*|apt(?:-get)?|brew|uv pip|python[\d.]* -m pip)'
     r'(?:\s+-\S+(?:\s+[^-\s]\S*)?)*\s+(?:install|i|add|ci|uninstall|remove|update)(?:\s|$)', re.I)
 COMMAND_LABEL = re.compile(
-    r'^(?:\S*[/\\]|(?:sudo|env|php|python[\d.]*|make|gmake|ninja|cargo|gradlew?|npm|npx|pnpm|yarn)\s)', re.I)
+    r'^(?:\S*[/\\]|[a-z]+tests?\d*(?:\s|$)|'
+    r'(?:sudo|env|php|python[\d.]*|make|gmake|ninja|cargo|gradlew?|npm|npx|pnpm|yarn)\s)', re.I)
+# Split prose only before a verification clause. Keep artifact names such
+# as "logs and test-results.xml" attached to the original file operation.
 CLAUSE_BREAK = re.compile(
-    r'[;&|\n]+|\s+(?:and(?:\s+then)?|then)\s+(?!test\s+(?:reports?|results?|logs?)\b)', re.I)
+    r'[;&|\n]+|(?:\s+(?:and(?:\s+then)?|then)|[,+])\s+'
+    r'(?=(?:run|execute|tests?|pytest|unittest|smoke|verify)(?:\s|$))'
+    r'(?!tests?\s+(?:reports?|results?|logs?)\b)', re.I)
 
 
 def operation_label(part):
