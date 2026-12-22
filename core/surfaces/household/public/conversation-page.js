@@ -563,7 +563,8 @@ window.mountConversation = async function ({ app, api, esc, space = 'personal', 
   const voiceNotice = text => { ladderNotice = text || ''; renderVoiceNotice(); };
   const noteUpstream = (state, channel) => { voixUpstream = NestorVoixUpstream.observe(voixUpstream, state, channel); renderVoiceNotice(); };
   void api('/api/voix/upstream').then(noteUpstream, () => {});
-  const transport = AgentXVoiceTransport.create({ onUpstream: noteUpstream, recognitionSource: family ? 'family-final' : 'personal-final' });
+  const transport = AgentXVoiceTransport.create({ onUpstream: noteUpstream, recognitionSource: family ? 'family-final' : 'personal-final',
+    videoPlayer: () => !family && window.NestorYoutubePlayer?.listening(board, conversation) });
   const voiceLadder = AgentXSpeechLadder.createSpeechLadder({
     maintenance: family && runtime?.maintenanceSpeech,
     request: transport.requestSpeech, deviceVoice: () => Boolean(window.speechSynthesis),

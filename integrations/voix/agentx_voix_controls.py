@@ -49,7 +49,8 @@ async def _transcriptions_with_controls(request: Request, admission):
     async with cancellation(request) as cancel:
         command, transcription, elapsed_ms = await recognize(
             asyncio.get_running_loop(), lambda: control.classify(raw),
-            lambda: _transcribe_bytes(raw, filename, language, cancel=cancel),
+            lambda: _transcribe_bytes(raw, filename, language, cancel=cancel,
+                                      video_actions=request.headers.get("X-AgentX-Video-Actions")),
             cancel=cancel, admission=admission, queue_timeout=settings.whisper_queue_timeout_seconds)
     if command:
         # This structured control cannot become a user request or a spoken

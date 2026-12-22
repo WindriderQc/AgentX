@@ -30,13 +30,13 @@ class FakeRecognizer:
         return json.dumps({"text": self.heard, "result": [{"word": self.heard, "conf": 1.0}]})
 
 
-def wav(seconds=0.1, rate=16000):
+def wav(seconds=0.1, rate=16000, *, channels=1, width=2):
     buffer = io.BytesIO()
     with wave.open(buffer, "wb") as audio:
-        audio.setnchannels(1)
-        audio.setsampwidth(2)
+        audio.setnchannels(channels)
+        audio.setsampwidth(width)
         audio.setframerate(rate)
-        audio.writeframes(b"\0\0" * int(rate * seconds))
+        audio.writeframes(bytes(channels * width * int(rate * seconds)))
     return buffer.getvalue()
 
 
@@ -113,13 +113,84 @@ def test_short_upload_language_reaches_decoder_and_selects_prompt(adapter, monke
     assert body["recognition"]["languageSource"] == ("requested" if decoder_language else "detected")
 
 
+VIDEO_ACTIONS = "pause,resume,mute,unmute,seek,volumeUp,volumeDown"
+VIDEO_PROMPT = "Video player: pause, resume, mute, unmute, seek, volume up, volume down."
+
+
+@pytest.fixture(params=["/v1/audio/transcriptions", "/v1/audio/transcriptions/controls"], ids=["ordinary", "controls"])
+def video_upload(adapter, monkeypatch, request):
+    from app.stt import whisper
+
+    adapter.control.model.heard = "[unk]"
+    client = TestClient(adapter.app)
+
+    def upload(payload, language="fr", actions=VIDEO_ACTIONS, *, speech=True):
+        calls = []
+
+        def decode(audio, **options):
+            assert audio.read() == payload
+            calls.append(options)
+            info = types.SimpleNamespace(language=options["language"] or "es",
+                                         all_language_probs=[("es", .8), ("fr", .15), ("en", .05)],
+                                         duration_after_vad=.5 if speech else 0)
+
+            def words():
+                assert speech and info.language in {"fr", "en"}
+                yield types.SimpleNamespace(start=0, end=.5, text="Ne mets pas la vidéo en pause.")
+            return words(), info
+
+        monkeypatch.setattr(whisper, "_get_model", lambda *_args: types.SimpleNamespace(transcribe=decode))
+        headers = {} if actions is None else {"X-AgentX-Video-Actions": actions}
+        response = client.post(request.param, files={"file": ("mic.wav", payload, "audio/wav")},
+                               data={"language": language}, headers=headers)
+        assert response.status_code == 200
+        return response.json(), calls
+    return upload
+
+
+@pytest.mark.parametrize("requested,decoders", [
+    ("fr", ["fr"]), ("en", ["en"]), ("fr-en", [None, "fr"]),
+])
+def test_short_video_context_guides_decoding_without_interpreting_the_request(video_upload, requested, decoders):
+    body, calls = video_upload(wav(2.4, 48000), requested)
+    assert body["text"] == "Ne mets pas la vidéo en pause." and "control" not in body
+    assert [call["language"] for call in calls] == decoders
+    for call in calls:
+        assert call["initial_prompt"] == VIDEO_PROMPT
+        assert call["hotwords"] is None
+        assert call["without_timestamps"] is True and call["temperature"] == 0.0
+        assert call["vad_filter"] is True
+        assert call["vad_parameters"]["threshold"] == service.settings.whisper_vad_threshold
+
+
+@pytest.mark.parametrize("actions,clip", [
+    (None, wav()), ("pause, resume", wav()), ("pause2", wav()), ("pause,,resume", wav()),
+    (VIDEO_ACTIONS, wav(2.41)), (VIDEO_ACTIONS, b"not a PCM upload"),
+    (VIDEO_ACTIONS, wav(channels=2)), (VIDEO_ACTIONS, wav(width=1)),
+], ids=["absent", "space", "digit", "empty-action", "long", "non-wav", "stereo", "8-bit"])
+def test_video_context_excludes_invalid_headers_and_unsupported_uploads(video_upload, actions, clip):
+    _, calls = video_upload(clip, actions=actions)
+    call, = calls
+    assert call["initial_prompt"] == service.settings.whisper_initial_prompt
+    assert call["hotwords"] == service.settings.whisper_hotwords
+    assert not call.get("without_timestamps")
+
+
+def test_video_context_cannot_turn_silence_into_an_action_or_a_language_retry(video_upload):
+    body, calls = video_upload(wav(.9), "fr-en", speech=False)
+    assert len(calls) == 1 and calls[0]["vad_filter"] is True
+    assert body["text"] == "" and "control" not in body
+    assert body["recognition"]["segments"] == 0
+
+
 def test_standalone_stop_still_works_when_general_gpu_recognition_is_unavailable(adapter, monkeypatch):
     def unavailable(*_args, **_kwargs):
         raise service.RecognitionUnavailable("private decoder detail")
     monkeypatch.setattr(adapter, "_transcribe_bytes", unavailable)
     client = TestClient(adapter.app)
     upload = {"file": ("mic.wav", wav(), "audio/wav")}
-    stopped = client.post("/v1/audio/transcriptions/controls", files=upload)
+    stopped = client.post("/v1/audio/transcriptions/controls", files=upload,
+                          headers={"X-AgentX-Video-Actions": VIDEO_ACTIONS}, data={"language": "fr"})
     assert stopped.status_code == 200 and stopped.json()["control"] == "stop"
     adapter.control.model.heard = "stop [unk]"
     request = client.post("/v1/audio/transcriptions/controls", files=upload)

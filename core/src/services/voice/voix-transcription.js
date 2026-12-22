@@ -23,11 +23,18 @@ function registerTranscriptionProxy(router, { express, normalizeMultipart, upstr
     try {
       const contentType = req.get('content-type') || 'application/octet-stream';
       const body = normalizeMultipart(req.body, contentType);
+      const headers = { 'Content-Type': contentType };
+      // The only context a browser can select is a capability. Derive the
+      // vocabulary from the tool, never forward client-supplied prompt text.
+      if (!req.familyDevice && req.get('X-AgentX-Recognition-Context') === 'video_player'
+          && ['personal-preview', 'personal-final'].includes(req.get('X-AgentX-Recognition'))) {
+        headers['X-AgentX-Video-Actions'] = require('../presentationControl').playerActions.join(',');
+      }
       const endpoint = process.env.VOIX_SPOKEN_CONTROLS_ENABLED === 'true'
         ? '/v1/audio/transcriptions/controls' : '/v1/audio/transcriptions';
       // Transcription is stateless: the backup may answer while the primary is down.
       const { response, upstream: used } = await upstream.send(endpoint, (url, limitMs = Infinity) => fetchWithTimeout(url, {
-        method: 'POST', signal: abort.signal, headers: { 'Content-Type': contentType }, body
+        method: 'POST', signal: abort.signal, headers, body
       }, Math.min(timeoutMs(), limitMs)), { method: 'POST', canRetry: () => !abort.signal.aborted });
       const buffer = Buffer.from(await response.arrayBuffer());
       if (abort.signal.aborted) return;

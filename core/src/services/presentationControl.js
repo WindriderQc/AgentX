@@ -6,7 +6,8 @@ const { randomUUID } = require('node:crypto');
 // hidden content and opening external links require direct browser intent.
 const screen = ['expand', 'shrink', 'close', 'previous', 'next', 'first', 'last',
   'textBigger', 'textSmaller', 'scrollDown', 'scrollUp'];
-const playback = ['pause', 'resume', 'mute', 'unmute', 'volumeUp', 'volumeDown', 'seek', 'videoList'];
+const playerActions = Object.freeze(['pause', 'resume', 'mute', 'unmute', 'seek', 'volumeUp', 'volumeDown']);
+const playback = [...playerActions, 'videoList'];
 const all = [...screen, ...playback];
 const contract = 'agentx.presentation-control/v1';
 const name = 'control_presentation';
@@ -64,4 +65,4 @@ function take(ticket, start) {
   return record && record.at >= start && Date.now() - record.at < lifetime ? record.action : null;
 }
 
-module.exports = { name, contract, definition, target, prepare, issue, take };
+module.exports = { name, contract, playerActions, definition, target, prepare, issue, take };

@@ -67,3 +67,41 @@ test('a preview tag reaches Core once, stays out of the decoder and cannot preve
   assert.deepEqual(uploads, ['family-standby-preview', 'family-final']);
   assert.equal(decodes, 2);
 });
+
+test('only personal player uploads receive the current tool vocabulary, never arbitrary hints', async () => {
+  let handle;
+  const forwarded = [];
+  registerTranscriptionProxy({ post: (_path, _raw, handler) => { handle = handler; } }, {
+    express: { raw: () => {} }, normalizeMultipart: body => body, timeoutMs: () => 5000,
+    upstream: { send: async (_path, send) => ({ upstream: 'primary', response: await send('local') }) },
+    fetchWithTimeout: async (_url, options) => {
+      const headers = new Headers(options.headers);
+      assert.equal(headers.has('X-AgentX-Recognition-Context'), false);
+      forwarded.push(headers.get('X-AgentX-Video-Actions'));
+      return Response.json({ text: 'ok' });
+    },
+    fail: (_res, _code, message) => assert.fail(message)
+  });
+  let enabled = true, familyDevice;
+  const transport = Transport.create({
+    recognitionSource: 'personal-final', videoPlayer: () => enabled,
+    env: { FormData, NestorSpeech: require('../../../public/js/voice/speech-language') },
+    fetchImpl: async (_url, options) => {
+      const headers = new Headers(options.headers);
+      headers.set('X-AgentX-Video-Actions', 'untrusted');
+      return handle({ get: key => headers.get(key), familyDevice, body: Buffer.from('test') },
+        { status() { return this; }, set() { return this; }, send: bytes => new Response(bytes) });
+    }
+  });
+  const upload = source => transport.transcribe(new Blob(['test']), 'fr', undefined, source);
+  await upload();
+  await upload('personal-preview');
+  await upload('family-preview');
+  familyDevice = {};
+  await upload();
+  familyDevice = null;
+  enabled = false;
+  await upload();
+  const actions = require('../../../src/services/presentationControl').playerActions.join(',');
+  assert.deepEqual(forwarded, [actions, actions, null, null, null]);
+});
