@@ -27,7 +27,7 @@ from app.audio_upload import audio_form
 from app.config import TTS_PROVIDERS, settings
 from app.runtime import RuntimeConfig, static_settings
 from app.stt.whisper import RecognitionUnavailable
-from app.stt.requests import RecognitionBusy, RecognitionCancelled, cancellation
+from app.stt.requests import RecognitionBusy, RecognitionCancelled, cancellation, check_cancelled
 from app.stt.admission import recognition_lane
 from app.tts import preferences as speech_preferences
 from app.tts import provider as tts
@@ -223,7 +223,8 @@ async def _transcriptions(request: Request, admission) -> Response:
     async with cancellation(request) as cancel:
         text, ms = await recognition_lane.run(partial(
             _transcribe_bytes, raw, filename, selected_language, cancel=cancel,
-            video_actions=request.headers.get("X-AgentX-Video-Actions")),
+            video_actions=request.headers.get("X-AgentX-Video-Actions"),
+            video_vocabulary=request.headers.get("X-AgentX-Video-Vocabulary")),
             cancel=cancel, admission=admission, queue_timeout=settings.whisper_queue_timeout_seconds)
     # Operational timing has no transcript, filename or audio content.
     _LOG.info("Audio upload transcribed: recognition_id=%s bytes=%d stt_ms=%d", cancel.request_id, len(raw), round(ms))
@@ -420,6 +421,9 @@ def _level_video_speech(raw: bytes, rate: int, samples: bytes) -> bytes:
     out = io.BytesIO()
     with wave.open(out, "wb") as audio:
         audio.setparams((1, 2, rate, 0, "NONE", ""))
+        # A short lead-in shifts the onset off the detector's original frame
+        # boundary. No samples are discarded, and the same VAD still runs.
+        audio.writeframesraw(bytes(2 * round(rate * .025)))
         audio.writeframes(np.rint(pcm * (.8 * 32768 / peak)).astype("<i2").tobytes())
     return out.getvalue()
 
@@ -437,8 +441,51 @@ def _video_input(raw: bytes, actions: str | None) -> tuple[bytes, str | None]:
     return _level_video_speech(raw, *clip), "Video player: " + ", ".join(names) + "."
 
 
+def _review_video(raw, text, vocabulary, cancel):
+    """Compare uncertain short dictation with unprompted French speech recognition."""
+    review = getattr(app.state, "french_dictation_review", None)
+    evidence = getattr(text, "evidence", {})
+    if (not review or evidence.get("segments") != 1 or evidence.get("avgLogProbability", 0) > -.55
+            or len(vocabulary) > 419 or not re.fullmatch(r"[a-z]{2,20}(?:,[a-z]{2,20}){0,19}", vocabulary)):
+        return text
+
+    words = re.findall(r"\w+", text.casefold())
+    guide = set(vocabulary.split(","))
+    if not 2 <= len(words) <= 4 or set(words) <= guide:
+        return text
+
+    from app.stt.french_review import open_words, pcm_clip
+    clip = pcm_clip(raw)
+    if not clip:
+        return text
+    # Neither a command grammar nor the guide goes into this recognizer.
+    # Require complete word coverage, including agreement on any player
+    # terms already heard. Never drop extra speech to fit a command.
+    check_cancelled(cancel)
+    try:
+        heard = open_words(review.model, review.factory, *clip)
+    except RecognitionCancelled:
+        raise
+    except RuntimeError:
+        check_cancelled(cancel)
+        return text
+    check_cancelled(cancel)
+    if len(heard) != len(words) or not all(row.get("conf", 0) >= .9 for row in heard):
+        return text
+    candidate = [row["word"] for row in heard]
+    if not set(candidate) <= guide or any(a in guide and a != b for a, b in zip(words, candidate)):
+        return text
+    value = " ".join(candidate)
+    result = type(text)(value)
+    result.__dict__.update(vars(text))
+    result.evidence = dict(evidence, normalizationChanged=True, videoAcousticReview=True)
+    if len(getattr(text, "segments", [])) == 1:
+        result.segments = [{**text.segments[0], "text": value}]
+    return result
+
+
 def _transcribe_bytes(raw: bytes, filename: str | None, language: str | None, *, cancel=None,
-                      video_actions: str | None = None) -> tuple[str, float]:
+                      video_actions: str | None = None, video_vocabulary: str | None = None) -> tuple[str, float]:
     """Decode and transcribe an upload in memory; it never reaches the disk."""
     from app.stt import whisper as stt
 
@@ -457,6 +504,10 @@ def _transcribe_bytes(raw: bytes, filename: str | None, language: str | None, *,
 
     start = time.perf_counter()
     text, ms = decode(raw)
+    if (text and video_vocabulary and "video_prompt" in options
+            and language in {"fr", "fr-en"} and getattr(text, "language", None) == "fr"):
+        text = _review_video(raw, text, video_vocabulary, cancel)
+        ms = (time.perf_counter() - start) * 1000
     review = getattr(app.state, "french_dictation_review", None)
     if not review or language != "fr" or not text:
         return text, ms

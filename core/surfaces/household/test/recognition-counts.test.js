@@ -77,7 +77,7 @@ test('only personal player uploads receive the current tool vocabulary, never ar
     fetchWithTimeout: async (_url, options) => {
       const headers = new Headers(options.headers);
       assert.equal(headers.has('X-AgentX-Recognition-Context'), false);
-      forwarded.push(headers.get('X-AgentX-Video-Actions'));
+      forwarded.push([headers.get('X-AgentX-Video-Actions'), headers.get('X-AgentX-Video-Vocabulary')]);
       return Response.json({ text: 'ok' });
     },
     fail: (_res, _code, message) => assert.fail(message)
@@ -89,6 +89,7 @@ test('only personal player uploads receive the current tool vocabulary, never ar
     fetchImpl: async (_url, options) => {
       const headers = new Headers(options.headers);
       headers.set('X-AgentX-Video-Actions', 'untrusted');
+      headers.set('X-AgentX-Video-Vocabulary', 'untrusted');
       return handle({ get: key => headers.get(key), familyDevice, body: Buffer.from('test') },
         { status() { return this; }, set() { return this; }, send: bytes => new Response(bytes) });
     }
@@ -103,5 +104,6 @@ test('only personal player uploads receive the current tool vocabulary, never ar
   enabled = false;
   await upload();
   const actions = require('../../../src/services/presentationControl').playerActions.join(',');
-  assert.deepEqual(forwarded, [actions, actions, null, null, null]);
+  const vocabulary = 'pause,continue,monte,le,son,baisse,coupe,remets,recule,de,secondes,avance';
+  assert.deepEqual(forwarded, [[actions, vocabulary], [actions, vocabulary], [null, null], [null, null], [null, null]]);
 });
