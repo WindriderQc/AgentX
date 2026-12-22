@@ -6,6 +6,7 @@ import sys
 import types
 import wave
 
+import numpy as np
 import pytest
 
 pytest.importorskip("fastapi")
@@ -115,6 +116,44 @@ def test_short_upload_language_reaches_decoder_and_selects_prompt(adapter, monke
 
 VIDEO_ACTIONS = "pause,resume,mute,unmute,seek,volumeUp,volumeDown"
 VIDEO_PROMPT = "Video player: pause, resume, mute, unmute, seek, volume up, volume down."
+
+
+@pytest.mark.parametrize("peak,seconds,padding,actions,expected", [
+    (.09, .4, .2, VIDEO_ACTIONS, .8),
+    (.001, .4, .2, VIDEO_ACTIONS, None),
+    (.09, .8, 0, VIDEO_ACTIONS, None),
+    (.94, .4, .2, VIDEO_ACTIONS, None),
+    (.09, .4, .2, None, None),
+    (.09, 2.1, .2, VIDEO_ACTIONS, None),
+], ids=["quiet-phrase", "low-noise", "steady-hum", "loud", "ordinary-dictation", "long"])
+def test_level_at_decoder_for_video_upload(monkeypatch, peak, seconds, padding, actions, expected):
+    from app.stt import whisper
+
+    rate = 48000
+    tone = np.sin(2 * np.pi * 250 * np.arange(int(rate * seconds)) / rate)
+    samples = np.pad(np.rint(tone * peak * 32767).astype("<i2"), int(rate * padding))
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as clip:
+        clip.setparams((1, 2, rate, 0, "NONE", ""))
+        clip.writeframes(samples.tobytes())
+
+    received = []
+
+    def decode(audio, **_options):
+        with wave.open(audio, "rb") as clip:
+            assert (clip.getnchannels(), clip.getsampwidth(), clip.getframerate()) == (1, 2, rate)
+            assert clip.getnframes() == len(samples)
+            received.append(np.frombuffer(clip.readframes(clip.getnframes()), dtype="<i2"))
+        return "", 1.0
+
+    monkeypatch.setattr(whisper, "transcribe_path", decode)
+    service._transcribe_bytes(buffer.getvalue(), "mic.wav", "fr", video_actions=actions)
+    actual, = received
+    if expected is None:
+        np.testing.assert_array_equal(actual, samples)
+    else:
+        # A single gain preserves the original waveform and its quiet margins.
+        np.testing.assert_allclose(actual / 32768, samples / np.max(np.abs(samples)) * expected, atol=2 / 32768)
 
 
 @pytest.fixture(params=["/v1/audio/transcriptions", "/v1/audio/transcriptions/controls"], ids=["ordinary", "controls"])
