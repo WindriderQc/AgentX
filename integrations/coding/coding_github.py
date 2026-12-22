@@ -104,8 +104,28 @@ def diagnostics(request, origin, check, token):
 
 
 VERIFICATION_STEP = re.compile(
-    r'\b(?:tests?|unittests?|pytest|vitest|ctest|doctests?|gtest|minitest|smoke(?:tests?)?'
+    r'\b(?:tests?|testing|testsuite|testng|unittests?\d*|pytest\d*|vitest|ctest|nextest|vstest'
+    r'|doctests?|gtest|googletest|minitest|nosetests?|xctest|smoke(?:tests?)?'
     r'|Compose renders|Scripts parse|round trip)\b', re.I)
+
+
+def verification_steps(steps):
+    # GitHub reports hook names alongside ordinary labels. A standalone
+    # "Post deployment smoke tests" need not be a generated cleanup step.
+    names = [str(step.get('name', '')).strip() for step in steps]
+    labels = {name.casefold() for name in names}
+    for step, name in zip(steps, names):
+        hook = re.match(r'(?:pre|post)\s+(.+)', name, re.I | re.S)
+        if hook:
+            action = hook.group(1).casefold()
+            if action in labels or re.match(r'(?:run|setup|set up)\s+|\S+/\S+@', action):
+                continue
+        # Split script and build task identifiers, including run_tests.sh
+        # and testDebugUnitTest, without matching ordinary words like latest.
+        label = name.replace('_', ' ')
+        words = re.sub(r'(?<=[a-z0-9])(?=[A-Z])', ' ', label)
+        if VERIFICATION_STEP.search(label) or VERIFICATION_STEP.search(words):
+            yield step
 
 
 def check_coverage(request, origin, check, token):
@@ -114,14 +134,7 @@ def check_coverage(request, origin, check, token):
         return 'execution coverage unverified'
     try:
         result = request(f'{origin}/actions/jobs/{job.group(1)}', token=token)
-        steps = []
-        for step in result.get('steps', []):
-            name = str(step.get('name', '')).lstrip()
-            if re.match(r'(?:pre|post)\s+', name, re.I):
-                continue
-            # Treat underscores as separators in script names such as run_tests.sh.
-            if VERIFICATION_STEP.search(name.replace('_', ' ')):
-                steps.append(step)
+        steps = list(verification_steps(result.get('steps', [])))
         if not steps:
             return 'no verification steps reported'
         performed = sum(step.get('conclusion') == 'success' for step in steps)

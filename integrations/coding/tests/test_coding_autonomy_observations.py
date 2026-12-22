@@ -74,56 +74,47 @@ class CoverageTest(unittest.TestCase):
                     {'details_url': 'https://github.com/synthetic/project/actions/runs/1/job/2'}, 'synthetic')
         self.assertEqual(coverage, '0 verification steps succeeded; 1 skipped/out of scope; 0 pending/failed')
 
-    def test_substring_matches_in_ordinary_words_are_not_verification_steps(self):
-        call = Mock(return_value={'steps': [{'name': 'Install latest dependencies', 'conclusion': 'success'},
-                                          {'name': 'Set up contest environment', 'conclusion': 'success'},
-                                          {'name': 'Run pytest', 'conclusion': 'success'}]})
-        coverage = github.check_coverage(call, 'https://api.github.com/repos/synthetic/project',
+    def coverage_for(self, *outcomes):
+        steps = [{'name': name, 'conclusion': result} for name, result in outcomes]
+        return github.check_coverage(Mock(return_value={'steps': steps}), 'https://api.github.com/repos/synthetic/project',
                     {'details_url': 'https://github.com/synthetic/project/actions/runs/1/job/2'}, 'synthetic')
+
+    def test_substring_matches_in_ordinary_words_are_not_verification_steps(self):
+        coverage = self.coverage_for(('Install latest dependencies', 'success'),
+                                     ('Set up contest environment', 'success'), ('Run pytest', 'success'))
         self.assertEqual(coverage, '1 verification steps succeeded; 0 skipped/out of scope; 0 pending/failed')
 
     def test_hooks_and_setup_do_not_turn_skipped_verification_into_success(self):
-        call = Mock(return_value={'steps': [
-            {'name': 'Install latest dependencies', 'conclusion': 'success'},
-            {'name': 'Run pytest', 'conclusion': 'skipped'},
-            {'name': 'Post Run pytest', 'conclusion': 'success'},
-        ]})
-        coverage = github.check_coverage(call, 'https://api.github.com/repos/synthetic/project',
-                    {'details_url': 'https://github.com/synthetic/project/actions/runs/1/job/2'}, 'synthetic')
+        coverage = self.coverage_for(('Install latest dependencies', 'success'),
+                                     ('Run pytest', 'skipped'), ('Post Run pytest', 'success'))
         self.assertEqual(coverage, '0 verification steps succeeded; 1 skipped/out of scope; 0 pending/failed')
 
     def test_runners_and_underscore_separated_test_scripts_count(self):
         for name in ('Run Vitest', 'Run CTest', 'Run ./scripts/run_tests.sh', 'Run test_suite'):
             with self.subTest(name=name):
-                call = Mock(return_value={'steps': [
-                    {'name': 'Install latest dependencies', 'conclusion': 'success'},
-                    {'name': 'Run contest_setup', 'conclusion': 'success'},
-                    {'name': name, 'conclusion': 'success'},
-                    {'name': name, 'conclusion': 'skipped'},
-                ]})
-                coverage = github.check_coverage(call, 'https://api.github.com/repos/synthetic/project',
-                            {'details_url': 'https://github.com/synthetic/project/actions/runs/1/job/2'}, 'synthetic')
+                coverage = self.coverage_for(('Run contest_setup', 'success'), (name, 'success'), (name, 'skipped'))
                 self.assertEqual(coverage, '1 verification steps succeeded; 1 skipped/out of scope; 0 pending/failed')
 
+    def test_compound_runner_and_build_task_names_preserve_failures_and_skips(self):
+        coverage = self.coverage_for(('Run cargo nextest run', 'failure'), ('Run ./gradlew testDebugUnitTest', 'skipped'))
+        self.assertEqual(coverage, '0 verification steps succeeded; 1 skipped/out of scope; 1 pending/failed')
+
+    def test_standalone_pre_and_post_checks_are_not_action_hooks(self):
+        coverage = self.coverage_for(
+            ('Pre release tests', 'skipped'), ('  PRE Custom smoke', 'success'), ('Custom smoke', 'success'),
+            ('Post custom smoke', 'success'), ('Post deployment smoke tests', 'failure'))
+        self.assertEqual(coverage, '1 verification steps succeeded; 1 skipped/out of scope; 1 pending/failed')
+
     def test_verification_labels_retain_their_outcomes(self):
-        call = Mock(return_value={'steps': [
-            {'name': 'Run unit tests', 'conclusion': 'success'},
-            {'name': 'python -m unittest', 'conclusion': 'skipped'},
-            {'name': 'Run smoke', 'conclusion': 'failure'},
-            {'name': 'Compose renders', 'conclusion': 'success'},
-            {'name': 'Scripts parse', 'conclusion': 'success'},
-            {'name': 'Round trip', 'conclusion': None},
-        ]})
-        coverage = github.check_coverage(call, 'https://api.github.com/repos/synthetic/project',
-                    {'details_url': 'https://github.com/synthetic/project/actions/runs/1/job/2'}, 'synthetic')
+        coverage = self.coverage_for(
+            ('Run unit tests', 'success'), ('python -m unittest', 'skipped'), ('Run smoke', 'failure'),
+            ('Compose renders', 'success'), ('Scripts parse', 'success'), ('Round trip', None))
         self.assertEqual(coverage, '3 verification steps succeeded; 1 skipped/out of scope; 2 pending/failed')
 
     def test_job_with_only_setup_and_cleanup_has_no_verification_steps(self):
-        call = Mock(return_value={'steps': [{'name': 'Set up job', 'conclusion': 'success'},
-                                          {'name': '  pRe Run smoke', 'conclusion': 'success'},
-                                          {'name': 'POST Run tests', 'conclusion': 'success'}]})
-        coverage = github.check_coverage(call, 'https://api.github.com/repos/synthetic/project',
-                    {'details_url': 'https://github.com/synthetic/project/actions/runs/1/job/2'}, 'synthetic')
+        coverage = self.coverage_for(
+            ('Set up job', 'success'), ('  pRe Run smoke', 'success'), ('POST Run tests', 'success'),
+            ('Post actions/test@v1', 'success'), ('Post checkout', 'success'))
         self.assertEqual(coverage, 'no verification steps reported')
 
     def test_failure_annotation_is_bounded_data_and_credentials_are_redacted(self):
