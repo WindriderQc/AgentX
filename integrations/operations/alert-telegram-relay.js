@@ -21,6 +21,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { withQuarantine, writePrivateJson } = require('./telegram-quarantine');
 const { readBeforeEffects, failureExitCode } = require('./core-read-refusal');
 
 const DEFAULT_CONFIG = process.env.AGENTX_ALERT_TELEGRAM_CONFIG
@@ -31,6 +32,7 @@ const DEFAULT_CORE_URL = 'http://127.0.0.1:3180';
 const RESOLUTION_WATCH_MS = 7 * 24 * 60 * 60 * 1000;
 const TELEGRAM_API = 'https://api.telegram.org';
 const MAX_TEXT = 3500;
+const HTTP_TIMEOUT_MS = 15000;
 const SEVERITY_LABELS = Object.freeze({
   critical: '🔴 CRITIQUE',
   error: '🟠 ERREUR',
@@ -44,6 +46,7 @@ function parseArgs(argv) {
     const arg = argv[i];
     if (arg === '--config') options.config = path.resolve(argv[++i]);
     else if (arg === '--core-url') options.coreUrl = argv[++i];
+    else if (arg === '--require-quarantine') options.requireQuarantine = true;
     else if (arg === '--send') options.send = true;
     else if (arg === '--json') options.json = true;
     else if (arg === '--create-topic') options.createTopic = argv[++i];
@@ -61,6 +64,7 @@ function usage() {
     '  --config PATH         Relay config JSON (default ~/.config/agentx/alert-telegram.json).',
     '  --core-url URL        Core base URL (default from config, then http://127.0.0.1:3180).',
     '  --send                Deliver to Telegram and record delivery in Core. Without it: preview only.',
+    '  --require-quarantine  Require AGENTX_ALERT_TELEGRAM_QUARANTINE_FILE before sending.',
     '  --max N               Maximum alerts relayed per run (default from config, then 5).',
     '  --create-topic NAME   Create a forum topic in the configured chat and print its id.',
     '  --json                Print the run summary as JSON.',
@@ -75,7 +79,12 @@ function validateConfig(config) {
   if (config.tokenPointer != null && !String(config.tokenPointer).startsWith('/')) {
     throw new Error('tokenPointer must be a JSON pointer such as /openclaw/channels/telegram/botToken');
   }
+  if (config.quarantineFile !== undefined
+      && (typeof config.quarantineFile !== 'string' || !path.isAbsolute(config.quarantineFile))) {
+    throw new Error('quarantineFile must be an absolute path');
+  }
   return {
+    quarantineFile: config.quarantineFile,
     chatId: String(config.chatId),
     topicId: config.topicId == null ? null : String(config.topicId),
     tokenFile: config.tokenFile,
@@ -127,20 +136,22 @@ function inQuietHours(now, quiet) {
   return start <= end ? minutes >= start && minutes < end : minutes >= start || minutes < end;
 }
 
-function readState(file) {
+function readState(file, strict) {
   try {
     const state = JSON.parse(fs.readFileSync(file, 'utf8'));
-    return state && typeof state.relayed === 'object' ? state : { relayed: {} };
-  } catch {
+    if (!state?.relayed || typeof state.relayed !== 'object' || Array.isArray(state.relayed)) {
+      throw new Error('Invalid relay state');
+    }
+    return state;
+  } catch (error) {
+    if (strict && error.code !== 'ENOENT') throw new Error('Cannot read Telegram delivery state');
     return { relayed: {} };
   }
 }
 
 function writeState(file, state) {
   fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
-  const tmp = `${file}.tmp`;
-  fs.writeFileSync(tmp, JSON.stringify(state, null, 2), { mode: 0o600 });
-  fs.renameSync(tmp, file);
+  writePrivateJson(file, state);
 }
 
 function readConfig(file) {
@@ -168,8 +179,16 @@ function redact(text, token) {
   return token ? value.split(token).join('<token>') : value;
 }
 
+function notificationNumber(alert) {
+  // Queue outcomes are one-off. Changing incidental metadata is never
+  // permission to retry an uncertain queue message.
+  if (alert.ruleId === 'heavy_work_queue') return undefined;
+  return Number.isSafeInteger(alert.notificationCount) && alert.notificationCount >= 0
+    ? alert.notificationCount : undefined;
+}
+
 /** Active alerts that ask for Telegram and have not been delivered there yet. */
-function selectDue(alerts, { now = Date.now(), maxAgeHours = 24, maxPerRun = 5, quietHours = null } = {}) {
+function selectDue(alerts, { now = Date.now(), maxAgeHours = 24, maxPerRun = 5, quietHours = null, quarantine = null } = {}) {
   const cutoff = now - maxAgeHours * 60 * 60 * 1000;
   const quiet = inQuietHours(now, quietHours);
   return (alerts || [])
@@ -177,6 +196,7 @@ function selectDue(alerts, { now = Date.now(), maxAgeHours = 24, maxPerRun = 5, 
     .filter((alert) => alert && alert.status === 'active')
     .filter((alert) => Array.isArray(alert.channels) && alert.channels.includes('telegram'))
     .filter((alert) => alert.delivery?.telegram?.sent !== true)
+    .filter((alert) => !quarantine?.held('alert', String(alert._id), notificationNumber(alert)))
     .filter((alert) => {
       const at = Date.parse(alert.lastNotifiedAt || alert.lastOccurrence || alert.createdAt || '');
       return Number.isFinite(at) && at >= cutoff;
@@ -233,12 +253,13 @@ async function requestJson(fetchImpl, method, url, body) {
     method,
     headers: body ? { 'Content-Type': 'application/json' } : undefined,
     body: body ? JSON.stringify(body) : undefined,
-    signal: AbortSignal.timeout(15000),
+    signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
   });
   const payload = await response.json().catch(() => null);
   if (!response.ok) {
     const error = new Error(`${method} ${url} returned HTTP ${response.status}`);
     error.payload = payload;
+    error.httpStatus = response.status;
     throw error;
   }
   return payload;
@@ -252,7 +273,7 @@ async function telegramCall(fetchImpl, token, method, params) {
     const description = err.payload?.description ? `: ${err.payload.description}` : '';
     const failure = new Error(redact(`Telegram ${method} failed${description || ` (${err.message})`}`, token));
     if (err.payload?.ok === false && Number.isInteger(err.payload.error_code)
-        && err.payload.error_code >= 400 && err.payload.error_code < 500) failure.telegramRejected = true;
+        && err.payload.error_code === err.httpStatus && err.httpStatus >= 400 && err.httpStatus < 500) failure.telegramRejected = true;
     throw failure;
   }
   if (!payload || payload.ok !== true) {
@@ -261,9 +282,10 @@ async function telegramCall(fetchImpl, token, method, params) {
   return payload.result;
 }
 
-async function listActiveAlerts(fetchImpl, coreUrl) {
+async function listActiveAlerts(fetchImpl, coreUrl, remaining) {
   const rows = new Map();
   for (let skip = 0; skip < 10000; skip += 100) {
+    if (remaining() < HTTP_TIMEOUT_MS) throw new Error('Relay read budget exhausted');
     const payload = await requestJson(fetchImpl, 'GET', `${coreUrl}/api/alerts?status=active&limit=100${skip ? `&skip=${skip}` : ''}`);
     const alerts = payload?.data?.alerts;
     if (!Array.isArray(alerts)) throw new Error('Core alert list is missing data.alerts');
@@ -274,7 +296,7 @@ async function listActiveAlerts(fetchImpl, coreUrl) {
 }
 
 async function recordDelivery(fetchImpl, coreUrl, alertId, outcome) {
-  await requestJson(fetchImpl, 'POST', `${coreUrl}/api/alerts/${encodeURIComponent(alertId)}/delivery-status`, {
+  return requestJson(fetchImpl, 'POST', `${coreUrl}/api/alerts/${encodeURIComponent(alertId)}/delivery-status`, {
     channel: 'telegram',
     status: outcome.sent ? 'sent' : 'failed',
     error: outcome.sent ? undefined : String(outcome.error || 'telegram delivery failed').slice(0, 300),
@@ -296,14 +318,37 @@ async function run(options, deps = {}) {
     return { mode: 'create-topic', topicId: topic.message_thread_id, name: topic.name };
   }
 
+  const file = process.env.AGENTX_ALERT_TELEGRAM_QUARANTINE_FILE ?? config.quarantineFile;
+  if (config.quarantineFile !== undefined && config.quarantineFile !== file) {
+    throw new Error('Conflicting Telegram quarantine paths');
+  }
+  const deliver = (quarantine) => relay(options, deps, { fetchImpl, config, coreUrl, maxPerRun, token, quarantine });
+  if (file === undefined && !options.requireQuarantine) return deliver(null);
+  if (!file || [config.stateFile, config.tokenFile, options.config].some(other =>
+    other && path.resolve(file) === path.resolve(other))) {
+    throw new Error('Configure a dedicated Telegram quarantine file');
+  }
+  return withQuarantine(file, options.send, deliver);
+}
+
+async function relay(options, deps, { fetchImpl, config, coreUrl, maxPerRun, token, quarantine }) {
   const now = deps.now ? deps.now() : Date.now();
   const loadState = deps.readState || readState;
   const saveState = deps.writeState || writeState;
-  const state = loadState(config.stateFile);
+  const state = loadState(config.stateFile, Boolean(quarantine));
   let stateChanged = false;
   const quiet = inQuietHours(now, config.quietHours);
-  const alerts = await readBeforeEffects(() => listActiveAlerts(fetchImpl, coreUrl));
-  const due = selectDue(alerts, { now, maxAgeHours: config.maxAgeHours, maxPerRun, quietHours: config.quietHours });
+  // Bound cumulative timeouts on the one-minute schedule. Leave time for
+  // both sendMessage and its receipt before claiming another message.
+  const clock = deps.monotonic || (() => performance.now());
+  const deadline = quarantine && options.send ? clock() + 50000 : Infinity;
+  const remaining = () => deadline - clock();
+  const alerts = await readBeforeEffects(async () => {
+    const rows = await listActiveAlerts(fetchImpl, coreUrl, remaining);
+    if (remaining() < 2 * HTTP_TIMEOUT_MS) throw new Error('Insufficient time for a Telegram delivery');
+    return rows;
+  });
+  const due = selectDue(alerts, { now, maxAgeHours: config.maxAgeHours, maxPerRun, quietHours: config.quietHours, quarantine });
   const summary = {
     mode: options.send ? 'send' : 'preview',
     quiet,
@@ -315,38 +360,63 @@ async function run(options, deps = {}) {
     items: [],
   };
 
-  const post = async (text) => {
+  // Only the Telegram exchange can produce an uncertain message. Failure
+  // to persist evidence or record an acknowledged send still fences the job.
+  async function send(kind, id, notificationCount, text, onConfirmed) {
     const params = { chat_id: config.chatId, text, disable_web_page_preview: true };
     if (config.topicId) params.message_thread_id = Number(config.topicId);
-    await telegramCall(fetchImpl, token, 'sendMessage', params);
-  };
+    const intent = quarantine?.reserve(kind, id, notificationCount);
+    let ack;
+    try {
+      ack = await telegramCall(fetchImpl, token, 'sendMessage', params);
+      if (intent && (!Number.isSafeInteger(ack?.message_id) || ack.message_id <= 0
+          || String(ack.chat?.id) !== String(config.chatId)
+          || (config.topicId && ack.message_thread_id !== params.message_thread_id))) {
+        throw new Error('Invalid Telegram acknowledgement');
+      }
+    } catch (err) {
+      if (intent && !err.telegramRejected) {
+        intent.unconfirmed();
+        summary.items.push({ id, kind, quarantined: true });
+        return null;
+      }
+      intent?.complete();
+      summary.failed += 1;
+      return { sent: false, error: redact(err.message, token) };
+    }
+    intent?.acknowledged(ack.message_id);
+    await onConfirmed();
+    intent?.complete();
+    return { sent: true };
+  }
 
   for (const alert of due) {
+    if (remaining() < 2 * HTTP_TIMEOUT_MS) {
+      summary.budgetExhausted = true;
+      break;
+    }
+    const id = String(alert._id);
     const text = formatMessage(alert, { alertsUrl: config.alertsUrl });
     if (!options.send) {
-      summary.items.push({ id: String(alert._id), ruleId: alert.ruleId, preview: text });
+      summary.items.push({ id, ruleId: alert.ruleId, preview: text });
       continue;
     }
-    let outcome;
-    try {
-      // Queue outcomes have stable IDs and no reminders. Preserve a confirmed
-      // send before recording Core delivery, so a failed receipt write cannot
-      // cause another Telegram message on the next timer tick.
-      const sentBefore = alert.ruleId === 'heavy_work_queue' && state.relayed[String(alert._id)];
-      if (!sentBefore) {
-        await post(text);
-        state.relayed[String(alert._id)] = { ruleId: alert.ruleId, sentAt: new Date(now).toISOString() };
-        saveState(config.stateFile, state);
-        summary.sent += 1;
-      }
-      outcome = { sent: true };
-      stateChanged = true;
-    } catch (err) {
-      outcome = { sent: false, error: redact(err.message, token) };
-      summary.failed += 1;
-    }
-    await recordDelivery(fetchImpl, coreUrl, alert._id, outcome);
-    summary.items.push({ id: String(alert._id), ruleId: alert.ruleId, sent: outcome.sent, error: outcome.error || null });
+    // Repair an overwritten Core receipt without sending a confirmed
+    // notification twice. A later reminder has a higher notificationCount.
+    const notificationCount = quarantine ? notificationNumber(alert) : undefined;
+    const previous = state.relayed[id];
+    const sentBefore = previous && (alert.ruleId === 'heavy_work_queue'
+      || (notificationCount != null && previous.notificationCount === notificationCount));
+    const outcome = sentBefore ? { sent: true } : await send('alert', id, notificationCount, text, async () => {
+      state.relayed[id] = { ruleId: alert.ruleId, notificationCount, sentAt: new Date(now).toISOString() };
+      saveState(config.stateFile, state);
+      summary.sent += 1;
+      const receipt = await recordDelivery(fetchImpl, coreUrl, id, { sent: true });
+      if (quarantine && receipt?.status !== 'success') throw new Error('Missing Core delivery acknowledgement');
+    });
+    if (!outcome) continue;
+    if (sentBefore || !outcome.sent) await recordDelivery(fetchImpl, coreUrl, id, outcome);
+    summary.items.push({ id, ruleId: alert.ruleId, sent: outcome.sent, error: outcome.error || null });
   }
 
   // Resolution notices for alerts this relay posted. Held during quiet hours.
@@ -354,13 +424,18 @@ async function run(options, deps = {}) {
   let notices = 0;
   const justSent = new Set(due.map((alert) => String(alert._id)));
   for (const [id, tracked] of Object.entries(state.relayed)) {
-    if (justSent.has(id)) continue;
+    if (justSent.has(id) || quarantine?.held('resolution', id, tracked.notificationCount)
+        || quarantine?.held('alert', id, tracked.notificationCount)) continue;
     if (now - Date.parse(tracked.sentAt) > RESOLUTION_WATCH_MS) {
       delete state.relayed[id];
       stateChanged = true;
       continue;
     }
     if (quiet || notices >= budget) continue;
+    if (summary.budgetExhausted || remaining() < 2 * HTTP_TIMEOUT_MS) {
+      summary.budgetExhausted = true;
+      break;
+    }
     let alert;
     try {
       alert = (await requestJson(fetchImpl, 'GET', `${coreUrl}/api/alerts/${encodeURIComponent(id)}`))?.data?.alert;
@@ -387,18 +462,19 @@ async function run(options, deps = {}) {
       summary.items.push({ id, ruleId: alert.ruleId, preview: text });
       continue;
     }
-    try {
-      await post(text);
+    const outcome = await send('resolution', id, tracked.notificationCount, text, () => {
       summary.resolved += 1;
       delete state.relayed[id];
-      stateChanged = true;
-    } catch (err) {
-      summary.failed += 1;
-      summary.items.push({ id, ruleId: alert.ruleId, sent: false, error: redact(err.message, token) });
-    }
+      saveState(config.stateFile, state);
+    });
+    if (outcome && !outcome.sent) summary.items.push({ id, ruleId: alert.ruleId, ...outcome });
   }
 
   if (options.send && stateChanged) saveState(config.stateFile, state);
+  if (quarantine) {
+    summary.quarantined = quarantine.size;
+    if (options.send && summary.failed === 0) quarantine.finish();
+  }
   return summary;
 }
 
@@ -415,7 +491,13 @@ async function main() {
     console.log(`Created forum topic "${summary.name}" with id ${summary.topicId}`);
   } else {
     console.log(`Alert Telegram relay (${summary.mode}): ${summary.active} active, ${summary.due} due, ${summary.sent} sent, ${summary.resolved} resolved, ${summary.failed} failed${summary.quiet ? ' (quiet hours)' : ''}`);
+    if (summary.budgetExhausted) console.warn('Time budget exhausted. Unattempted messages remain eligible.');
+    if (summary.quarantined) console.warn(`Telegram messages held for review: ${summary.quarantined}`);
     for (const item of summary.items) {
+      if (item.quarantined) {
+        console.warn(`QUARANTINED ${item.kind} ${item.id}`);
+        continue;
+      }
       if (item.preview) console.log(`--- ${item.ruleId} ${item.id}\n${item.preview}`);
       else if (!item.sent) console.log(`FAILED ${item.ruleId} ${item.id}: ${item.error}`);
     }
