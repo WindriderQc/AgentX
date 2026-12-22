@@ -351,6 +351,8 @@ calls, including the three reference checks.
    address for all services on a machine. Other compatible pairs alternate.
    Save `data.plan` privately before any submission. It binds both assignments,
    settings, devices, reference set, scorer, runtime contracts and pins.
+   This includes the thread and draft settings of every pin, including a
+   neighboring resident. A draft count of zero explicitly disables drafting.
    Its fingerprint detects accidental changes. It grants no authority.
 
 3. POST that exact plan to `/api/benchmark/judge/calibration-series/next`.
@@ -381,6 +383,20 @@ calls, including the three reference checks.
    `review` requires operator inspection. Never move a started series to a
    different host. Read the final qualification by series ID. Replay and
    blind-control eligibility remain independent checks.
+
+If a window expires before dispatch, inspect the original request in Core.
+An expired reservation or a terminal job without a matching series step
+returns `review` while visible in the queue. An archived key still belongs
+to its original job. Preserve the original IDs and use the native operator
+to cancel a missed, unstarted window. After confirming authorization for
+a new window, send the saved plan to `/next` with a top-level
+`expiredQueueIds` array alongside `manifest` and `planFingerprint`.
+Keep the same IDs on later calls, up to eight IDs per plan. Benchmark
+rereads Core by ID, including archives. Only a matching
+`window_expired_before_start` cancellation without dispatch or operation
+evidence yields a distinct stable request key for the same slice. This
+neither changes the series nor consumes a scoring attempt. The operator
+must still submit the new window and obtain admission.
 
 ### Temporary CPU judge for stored answers
 

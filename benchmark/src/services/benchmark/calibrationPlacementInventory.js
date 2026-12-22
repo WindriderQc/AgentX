@@ -4,6 +4,7 @@ const { canonicalSha256Digest, DEFAULT_RUNTIME_ARTIFACT_FRESHNESS_MS, exactModel
     require('../../../../shared/artifactIdentity');
 const { fingerprint } = require('../../../../shared/workerContract');
 const { normalizeModelTag } = require('../../../../shared/modelNames');
+const { validDraftNumPredict } = require('../../../../shared/ollamaDraftOptions');
 const { isOllamaPermanentExpiry } = require('../../../../shared/ollamaResidency');
 const { hostUrlKey } = require('../../../../shared/ollamaHostConfig');
 const { protectedBenchmarkHosts } = require('../../../../shared/benchmarkProtectedHosts');
@@ -116,6 +117,16 @@ function preference(lane, statuses) {
     }) ? pref : null;
 }
 
+// Core resolves positive thread counts to whole threads. An explicit zero
+// for drafting disables it, whereas an absent option keeps the model default.
+function pinRunnerSettings(pin) {
+    const numThread = Math.round(Number(pin.numThread));
+    return {
+        ...(Number.isFinite(numThread) && numThread > 0 && { numThread }),
+        ...(validDraftNumPredict(pin.draftNumPredict) && { draftNumPredict: pin.draftNumPredict })
+    };
+}
+
 // All residents have to match their permanent pins. A co-resident with an
 // automatic context (e.g. an embedding model) keeps its observed context.
 function pinnedSnapshot(pref, residents, pin) {
@@ -127,7 +138,8 @@ function pinnedSnapshot(pref, residents, pin) {
     if (matches.length !== 1 || !fullyResident || pin.keepAlive !== -1 || pin.autoRestore !== true
         || !isOllamaPermanentExpiry(row.expires_at) || row.context_length !== live.contextLength
         || (row.model && !exactModelNamesMatch(row.model, pin.model))) throw failure('CALIBRATION_PLACEMENT_PIN', 409);
-    return { model: pin.model, digest: canonicalSha256Digest(row.digest), contextSize: row.context_length };
+    return { model: pin.model, digest: canonicalSha256Digest(row.digest), contextSize: row.context_length,
+        ...pinRunnerSettings(pin) };
 }
 
 function judgeSlot(pref, residents, model, digest, contextSize) {
@@ -150,7 +162,8 @@ function judgeSlot(pref, residents, model, digest, contextSize) {
         return snapshot;
     }
     const primary = permanentPin([pref], pref.hostUrl, model);
-    return verifyResidentSlot(primary, residents, model, contextSize, expected).pin;
+    const slot = verifyResidentSlot(primary, residents, model, contextSize, expected);
+    return { ...slot.pin, ...pinRunnerSettings(primary) };
 }
 
 // Also used immediately before starting a planned slice. Do not mistake its own

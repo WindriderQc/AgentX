@@ -76,12 +76,34 @@ function makeJudge(manifest, i) {
             resourceFingerprint: fingerprint(assignments[i].resourceIds) } };
 }
 
-function nextIntent(manifest, lane, offset, attempt = 0) {
+// Only an operator-supplied Core cancellation can reopen a missed start.
+// Keep these IDs with the saved plan, including after Core archives the job.
+async function expiredWindows(ids) {
+    requirePlan(Array.isArray(ids) && ids.length <= 8 && new Set(ids).size === ids.length
+        && ids.every(id => typeof id === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id)));
+    const jobs = await Promise.all(ids.map(id => getHeavyWork(id)));
+    requirePlan(jobs.every((j, i) => j?.id === ids[i] && j.state === 'cancelled'
+        && j.cancellationReason?.code === 'window_expired_before_start'
+        && Date.parse(j.cancellationReason.at) <= Date.parse(j.finishedAt) && Date.parse(j.finishedAt) <= Date.now()
+        && !j.dispatchId && !j.dispatchedAt && !j.operation && !j.releaseReceipt
+        && j.kind === 'diagnostic' && j.executor?.mode === 'operator'),
+        'CALIBRATION_WINDOW_UNCONFIRMED', 409);
+    return jobs;
+}
+
+function nextIntent(manifest, lane, offset, attempt, expired) {
     const { input, total } = manifest;
     const judge = makeJudge(manifest, lane);
     const body = { judge, offset, seriesId: seriesKey(input.campaignId, lane),
         requestId: requestKey(input.campaignId, lane, offset, attempt),
         count: offset && !attempt ? Math.min(2, total - offset) : 1 };
+    for (let n = 0; n < expired.length; n++) {
+        const job = expired.find(j => j.key === body.requestId);
+        if (!job) break;
+        requirePlan(isDeepStrictEqual(job.hosts, [judge.host]) && job.title?.startsWith('Calibration ' + intentHash(body)),
+            'CALIBRATION_PLAN_MISMATCH', 409);
+        body.requestId = body.requestId.slice(0, -32) + fingerprint([body.requestId, job.id]).slice(0, 32);
+    }
     return { body, queue: { key: body.requestId, hosts: [judge.host], kind: 'diagnostic',
         estimatedMinutes: input.estimatedMinutes, title: 'Calibration ' + intentHash(body) } };
 }
@@ -150,7 +172,7 @@ async function releasedAt(doc, step) {
     return Date.parse(job.finishedAt) || null;
 }
 
-async function progress(manifest, lane, doc, jobs) {
+async function progress(manifest, lane, doc, jobs, expired) {
     const seriesId = seriesKey(manifest.input.campaignId, lane);
     const offset = doc?.offset ?? 0;
     const state = { seriesId, offset, state: 'eligible', attempt: 0 };
@@ -168,7 +190,7 @@ async function progress(manifest, lane, doc, jobs) {
             return { ...state, state: 'observe', nativeState: doc.state, requestId: step?.requestId };
         }
         const priorAttempts = doc.steps.filter(s => s.offset === step.offset).length - 1;
-        const prior = nextIntent(manifest, lane, step.offset, priorAttempts).body;
+        const prior = nextIntent(manifest, lane, step.offset, priorAttempts, expired).body;
         requirePlan(step.intentHash === intentHash(prior) && step.requestId === prior.requestId
             && step.count === prior.count, 'CALIBRATION_PLAN_MISMATCH', 409);
         const when = await releasedAt(doc, step);
@@ -181,19 +203,26 @@ async function progress(manifest, lane, doc, jobs) {
             state.attempt = priorAttempts + 1;
         }
     }
-    const requestId = requestKey(manifest.input.campaignId, lane, offset, state.attempt);
+    const { requestId } = nextIntent(manifest, lane, offset, state.attempt, expired).body;
     const queued = jobs.find(j => j.key === requestId);
-    if (queued) return { ...state, state: 'observe', requestId, queueRequestId: queued.id };
+    if (queued) {
+        const review = ['cancelled', 'completed', 'failed'].includes(queued.state)
+            || queued.presentation?.nextAction?.code === 'review_window';
+        return { ...state, state: review ? 'review' : 'observe', requestId, queueRequestId: queued.id,
+            queueState: queued.state };
+    }
     return state;
 }
 
-async function nextSlices(plan) {
+async function nextSlices(request) {
+    const { expiredQueueIds = [], ...plan } = request || {};
     validateManifest(plan);
+    const expired = await expiredWindows(expiredQueueIds);
     const { manifest } = plan;
     const { input, assignments } = manifest;
     const { hosts, jobs, observedAt } = await placementInventory(input.judges, [...new Set(assignments.map(a => a.hostId))]);
     const docs = await documents(input);
-    const lanes = await Promise.all(docs.map((doc, i) => progress(manifest, i, doc, jobs)));
+    const lanes = await Promise.all(docs.map((doc, i) => progress(manifest, i, doc, jobs, expired)));
     const parallel = independent(...assignments);
     const mode = parallel ? 'parallel' : 'alternating';
     const now = Date.now();
@@ -212,7 +241,7 @@ async function nextSlices(plan) {
             continue;
         }
         lane.state = blocked(host, jobs, input.estimatedMinutes, now) || 'proposed';
-        if (lane.state === 'proposed') intents.push(nextIntent(manifest, i, lane.offset, lane.attempt));
+        if (lane.state === 'proposed') intents.push(nextIntent(manifest, i, lane.offset, lane.attempt, expired));
     }
     return { observedAt, mode, lanes, intents, authorization: 'planning_only' };
 }

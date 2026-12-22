@@ -163,6 +163,61 @@ test('rejects changed placement data and never suggests replacement after a lost
     await http(app).post(root + '/next').send(selection).expect(400);
 });
 
+function missedWindow(intent) {
+    const job = { ...intent.queue, id: queueRequestId, state: 'cancelled', finishedAt: iso(-1),
+        executor: { mode: 'operator' }, cancellationReason: { code: 'window_expired_before_start', at: iso(-10) } };
+    jobs.push(job);
+    receipts.set(job.id, job);
+    return job;
+}
+
+test('reviews a missed window and uses its archived, unstarted cancellation for one stable replan', async () => {
+    hosts.pop();
+    const selection = await plan();
+    const [first] = (await nextSlices(selection)).intents;
+    const job = missedWindow(first);
+    expect(await nextSlices(selection)).toMatchObject({ lanes: [
+        { state: 'review', queueState: 'cancelled', queueRequestId }, { state: 'wait_turn' }
+    ], intents: [] });
+    jobs.length = 0;
+    job.archived = true;
+    const saved = { ...selection, expiredQueueIds: [job.id] };
+    const { body: { data } } = await http(app).post(root + '/next').send(saved).expect(200);
+    expect(data).toEqual(await nextSlices(saved));
+    const [renewed] = data.intents;
+    expect(renewed.queue.key).not.toBe(first.queue.key);
+    expect(renewed.body).toEqual({ ...first.body, requestId: renewed.queue.key });
+    expect(renewed.queue.title).toBe('Calibration ' + intentHash(renewed.body));
+    jobs.push({ ...renewed.queue, id: 'live-job', state: 'dispatching' });
+    expect((await nextSlices(saved)).intents).toHaveLength(0);
+    jobs.length = 0;
+    complete(renewed, saved.manifest);
+    expect((await nextSlices(saved)).intents[0].body.judge.model).toBe('judge:b');
+    await expect(nextSlices(selection)).rejects.toMatchObject({ code: 'CALIBRATION_PLAN_MISMATCH' });
+});
+
+test.each([{ state: 'reserved' }, { state: 'uncertain' }, { dispatchId }, { dispatchedAt: iso(-40) },
+    { operation: {} }, { releaseReceipt: {} }, { cancellationReason: undefined }, { finishedAt: iso(-11) },
+    { title: 'different' }, { hosts: [] }, { executor: { mode: 'benchmark' } }])(
+    'blocks a window change without verified non-dispatch %j', async changes => {
+        const selection = await plan();
+        const job = missedWindow((await nextSlices(selection)).intents[0]);
+        Object.assign(job, changes);
+        await http(app).post(root + '/next').send({ ...selection, expiredQueueIds: [job.id] }).expect(409);
+    });
+
+test('a window that still needs Core operator action does not stall the independent machine', async () => {
+    const selection = await plan();
+    const [first, other] = (await nextSlices(selection)).intents;
+    jobs.push({ ...first.queue, id: queueRequestId, state: 'requested',
+        presentation: { nextAction: { code: 'review_window' } } });
+    expect(await nextSlices(selection)).toMatchObject({
+        lanes: [{ state: 'review', queueState: 'requested' }, { state: 'proposed' }], intents: [other]
+    });
+    await http(app).post(root + '/next').send({ ...selection, expiredQueueIds: ['invalid'] }).expect(400);
+    expect(getHeavyWork).not.toHaveBeenCalled();
+});
+
 test('calls out missing artifacts, uncertain jobs and reservations without probing other machines', async () => {
     hosts[1].targets[0] = { reason: 'model_missing' };
     jobs.push({ state: 'uncertain', hosts: [hosts[0].host] });

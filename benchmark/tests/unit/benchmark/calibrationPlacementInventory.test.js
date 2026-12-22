@@ -254,7 +254,7 @@ test('a GPU cannot supply an empty temporary slot next to a different pin', asyn
     await expect(currentPin()).rejects.toMatchObject({ statusCode: 409 });
 });
 
-test('an exact pinned GPU judge keeps its companion model untouched in either resident order', async () => {
+function configureGpuPair() {
     configured[0].residency = pref.live.gpuHealth.residency = 'gpu';
     queue.placementResources[host] = ['device'];
     pref.pinnedModels[0].contextSize = 0;
@@ -263,6 +263,10 @@ test('an exact pinned GPU judge keeps its companion model untouched in either re
     Object.assign(residents[0], { size: 50, size_vram: 50 });
     residents.push({ name: model, context_length: settings.num_ctx, digest, size: 100, size_vram: 100,
         expires_at: residents[0].expires_at });
+}
+
+test('an exact pinned GPU judge keeps its companion model untouched in either resident order', async () => {
+    configureGpuPair();
     const pin = await currentPin();
     expect(pin.sibling).toMatchObject({ contextSize: 4096, configuredContext: 0 });
     expect(await check()).toHaveProperty('pin', pin);
@@ -283,3 +287,28 @@ test('native pin recheck refuses topology drift and newly protected aliases', as
     process.env.AGENTX_BENCHMARK_PROTECTED_HOSTS = other;
     await expect(currentPin()).rejects.toMatchObject({ statusCode: 409 });
 });
+
+test.each(['temporary CPU slot', 'pinned GPU judge', 'GPU companion'])(
+    'binds thread and draft settings in the placement proof for the %s', async role => {
+        if (role !== 'temporary CPU slot') configureGpuPair();
+        const entry = pref.pinnedModels[role === 'pinned GPU judge' ? 1 : 0];
+        const observed = pin => role === 'GPU companion' ? pin.sibling : pin;
+        const initial = (await check()).pin;
+        expect(observed(initial)).not.toHaveProperty('draftNumPredict');
+        expect(observed(initial)).not.toHaveProperty('numThread');
+        entry.draftNumPredict = 0;
+        const disabled = await currentPin();
+        expect(observed(disabled).draftNumPredict).toBe(0);
+        expect(fingerprint(disabled)).not.toBe(fingerprint(initial));
+        expect((await check()).pin).toEqual(disabled);
+        entry.draftNumPredict = 4;
+        const drafting = await currentPin();
+        expect(fingerprint(drafting)).not.toBe(fingerprint(disabled));
+        entry.numThread = 6;
+        const threaded = (await check()).pin;
+        expect(observed(threaded)).toMatchObject({ draftNumPredict: 4, numThread: 6 });
+        expect(fingerprint(threaded)).not.toBe(fingerprint(drafting));
+        expect(await currentPin()).toEqual(threaded);
+        entry.numThread = 8;
+        expect(fingerprint(await currentPin())).not.toBe(fingerprint(threaded));
+    });
