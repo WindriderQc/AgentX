@@ -75,7 +75,16 @@ the absolute path `executable` owned by the worker user or root, executable
 and not writable by group or others. The supervisor passes no arguments.
 On success print only the JSON object
 `{"kind":"local-wrapper","requestId":"<AGENTX_OPERATION_REQUEST_ID>","verified":true}`
-and exit zero. Exit 2 means a confirmed refusal before effects. A confirmed
+and exit zero. An alert wrapper may add one optional top-level integer
+`telegramQuarantined` from 0 to 1,000,000, measured from the
+[private relay ledger](../integrations/operations/README.md#telegram-message-quarantine)
+after verifying its fresh systemd invocation ID. Update the worker before
+the wrapper. Older workers reject extra fields. Only the count reaches
+Operations. The card and history show a warning for a positive count on a
+verified completed scheduled run. Completion confirms the relay pass and
+may include held messages.
+
+Exit 2 means a confirmed refusal before effects. A confirmed
 deferral after release may return exit 3 with exactly
 `{"kind":"local-wrapper","requestId":"<AGENTX_OPERATION_REQUEST_ID>","state":"deferred"}`.
 It records a failed occurrence with `LOCAL_DEFERRED` and allows the next slot.
