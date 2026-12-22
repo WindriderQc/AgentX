@@ -111,19 +111,19 @@ VERIFICATION_STEP = re.compile(
     r'|doctests?|gtest|googletest|minitest|nosetests?|xctest)\b', re.I)
 IDENTIFIER_BREAK = re.compile(r'(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])')
 FILE_OPERATION = re.compile(
-    r'^(?:upload|download|publish|archive|collect|copy|cp|mv|install|cache|cat|chmod|rm|mkdir|echo)(?:\s|$)', re.I)
+    r'^(?:upload|download|publish|archive|collect|copy|cp|mv|install|cache|cat|chmod|rm|mkdir|echo|tar|zip|unzip|gzip|rsync)(?:\s|$)', re.I)
 PACKAGE_SETUP = re.compile(
     r'^(?:npm|pnpm|yarn|cargo|go|gem|composer|pip\d*|apt(?:-get)?|brew|uv pip|python[\d.]* -m pip)'
     r'(?:\s+-\S+(?:\s+[^-\s]\S*)?)*\s+(?:install|i|add|ci|uninstall|remove|update)(?:\s|$)', re.I)
 COMMAND_LABEL = re.compile(
     r'^(?:\S*[/\\]|[a-z]+tests?\d*(?:\s|$)|'
     r'(?:sudo|env|php|python[\d.]*|make|gmake|ninja|cargo|gradlew?|npm|npx|pnpm|yarn)\s)', re.I)
-# Split prose only before a verification clause. Keep artifact names such
-# as "logs and test-results.xml" attached to the original file operation.
+# Keep references to reports attached to the file operation. A second
+# clause may invoke any supported runner, including through an interpreter.
 CLAUSE_BREAK = re.compile(
     r'[;&|\n]+|(?:\s+(?:and(?:\s+then)?|then)|[,+])\s+'
-    r'(?=(?:run|execute|tests?|pytest|unittest|smoke|verify|npm|pnpm|yarn|npx|go|cargo|make|python[\d.]*)(?:\s|$))'
-    r'(?!tests?\s+(?:reports?|results?|logs?)\b)', re.I)
+    r'(?!tests?[-_.\s]+(?:reports?|results?|logs?)\b)', re.I)
+REPORT_PATH = re.compile(r'(?<!\S)\S+\.(?:xml|json|html|log|trx|csv|zip|tgz)(?=\s|$)', re.I)
 RESULT_ACTION = re.compile(
     r'^[\w.-]+/[\w./-]*(?:publish|upload|download|report|cache)[\w./-]*@\S+$', re.I)
 
@@ -144,8 +144,11 @@ def operation_label(part):
 
 
 def is_verification(name):
-    # Treat a mixed setup and verification label as one step. This is a
-    # label heuristic, never a shell parser or an instruction to execute.
+    """Estimate verification from a job label, counting a mixed step once.
+
+    The API does not say which commands actually ran. Custom names can be
+    ambiguous, so this summary must never change the underlying check verdict.
+    """
     command = False
     for clause in CLAUSE_BREAK.split(name):
         part = clause.strip()
@@ -158,10 +161,10 @@ def is_verification(name):
             continue
         # "Cache invalidation tests" names a suite. "Cache pytest dependencies"
         # describes setup, even though it includes the name of a test runner.
-        suite = not command and re.search(r'\s+tests?$', part, re.I)
+        suite = re.search(r'\s+tests?$', part, re.I) and not re.search(r'\bfor\s+tests?$', part, re.I)
         if FILE_OPERATION.match(operation) and not suite:
             continue
-        label = re.sub(r'[_0-9]+', ' ', part)
+        label = re.sub(r'[_0-9]+', ' ', REPORT_PATH.sub(' ', part))
         words = IDENTIFIER_BREAK.sub(' ', label)
         if VERIFICATION_STEP.search(label) or VERIFICATION_STEP.search(words):
             return True

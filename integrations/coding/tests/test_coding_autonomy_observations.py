@@ -122,7 +122,8 @@ class CoverageTest(unittest.TestCase):
                       'Install dependencies then pytest', 'Install dependencies, run pytest',
                       'Install dependencies + run tests', 'Install dependencies then npm test',
                       'Install packages and go test', 'Install dependencies then python -m unittest',
-                      'Execute paratest --processes=4', 'Run cat packages.txt | xargs go test',
+                      'Execute paratest --processes=4', 'Install dependencies then ctest --output-on-failure',
+                      'Install packages then vitest', 'Run cat packages.txt | xargs go test',
                       'Run cd app && paratest --processes=4', 'Run cd app; paratest'):
             with self.subTest(label=label):
                 coverage = self.coverage_for((label, 'failure'), (label, 'skipped'))
@@ -149,10 +150,18 @@ class CoverageTest(unittest.TestCase):
                                      ('Upload logs and test-results.xml', 'success'),
                                      ('Run cp reports/project_tests.xml out/', 'success'),
                                      ('Run sudo cp reports/round_trip.xml out/', 'success'),
+                                     ('Run tar -czf results.tgz reports/round_trip.xml', 'success'),
                                      ('Run /usr/bin/cp reports/round_trip.xml out/', 'success'),
                                      ('Run sudo -u runner /bin/cp reports/round_trip.xml out/', 'success'),
                                      ('Run cp reports/projecttests.xml out/', 'success'))
         self.assertEqual(coverage, '0 verification steps succeeded; 1 skipped/out of scope; 0 pending/failed')
+
+    def test_descriptive_suite_and_preparation_labels_preserve_their_meaning(self):
+        for prefix in ('', 'Run '):
+            with self.subTest(prefix=prefix):
+                coverage = self.coverage_for((prefix + 'Install dependencies for tests', 'success'),
+                                             (prefix + 'Cache invalidation tests', 'failure'))
+                self.assertEqual(coverage, '0 verification steps succeeded; 0 skipped/out of scope; 1 pending/failed')
 
     def test_cache_suite_is_distinct_from_cache_and_publish_actions(self):
         coverage = self.coverage_for(
