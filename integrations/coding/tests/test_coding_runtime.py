@@ -129,7 +129,7 @@ class RuntimeIdentityTest(unittest.TestCase):
         open_count = [0]
         monotonic_calls = [0]
         base_time = time.monotonic()
-        
+
         def controlled_monotonic():
             monotonic_calls[0] += 1
             # First call (entry check) returns base_time - 1 (before deadline),
@@ -137,19 +137,19 @@ class RuntimeIdentityTest(unittest.TestCase):
             if monotonic_calls[0] == 1:
                 return base_time - 1
             return base_time
-        
+
         deadline = base_time
-        
+
         real_open = Path.open
         def tracked_open(path, *args, **kwargs):
             open_count[0] += 1
             return real_open(path, *args, **kwargs)
-        
+
         with mock.patch.object(runtime.time, "monotonic", side_effect=controlled_monotonic):
             with mock.patch.object(Path, "open", tracked_open):
                 with self.assertRaises(runtime.RuntimeDeadlineExceeded):
                     runtime.file_hash(empty, deadline=deadline)
-        
+
         self.assertEqual(open_count[0], 1, "file should be opened before the return-check raises")
 
     def test_deadline_expires_inside_bundle_file(self):
