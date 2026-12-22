@@ -74,6 +74,7 @@
     root.addEventListener('persona-presence', presence);
     frame.addEventListener('load', listen);
     return {
+      paused: () => ready && state === 2,
       control(action, seconds) {
         if (!ready || !frame.contentWindow) return false;
         if (action === 'pause' || action === 'resume') {
@@ -266,6 +267,7 @@
     exit.addEventListener('click', shrink);
     load.addEventListener('click', () => mount());
     player._video = { enlarge, shrink, expanded, stop, generation: () => frame ? generation : null, picking: () => Boolean(list && !frame),
+      paused: () => remote?.paused() === true,
       control: (action, seconds) => remote?.control(action, seconds) ?? null,
       ...(list && { choose, showList, count: choices.length }) };
     player._dispose = stop;

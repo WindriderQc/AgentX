@@ -120,3 +120,20 @@ test('the model retains navigation when a safety flag excludes other actions', a
   const other = await probe('Ouvre la porte du garage');
   assert.ok(!other.offered.includes('family_kitchen_timer'));
 });
+
+test('a paused player informs the model without selecting an action or changing its grants', async () => {
+  const paused = { ...player, paused: true };
+  const cue = /la vidéo sélectionnée est en pause/;
+  const baseline = await probe('Une question', player);
+  for (const [i, text] of ['Continuez.', 'On peut repartir de là ?', 'Non, laisse ça comme ça.'].entries()) {
+    const { h, offered, events } = await probe(text, paused, i === 1 ? 'text' : 'voice');
+    assert.match(h.sent[0].request, cue);
+    assert.deepEqual(offered, baseline.offered);
+    assert.ok(!events.some(e => e.type === 'presentation-control'));
+  }
+  for (const row of [player, { ...player, paused: 'true' }, { ...list, paused: true },
+    { ...paused, partial: true }, { ...paused, historical: true }, { ...paused, player: 0 }]) {
+    const { h } = await probe('Continuez.', row);
+    assert.doesNotMatch(h.sent[0].request, cue);
+  }
+});

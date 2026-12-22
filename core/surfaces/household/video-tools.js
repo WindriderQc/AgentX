@@ -37,6 +37,10 @@ function bind({ ownerScreen, entry, body, env, language, backend, session, block
       miss && 'La recherche vidéo littérale n’a rien donné. Si la dictée suggère une correction phonétique claire, appelle youtube_search une seule fois avec le sujet corrigé. Sinon, demande de préciser le nom. Ne répète pas la recherche initiale.',
       !miss && search && body?.channel === 'voice' && 'Pour une recherche vidéo, conserve le sujet complet. Si une erreur de dictée rend le sujet incohérent, demande de préciser le nom avant de lancer la recherche. Une graphie phonétique claire suffit.',
       card?.player && 'Le lecteur vidéo est ouvert. Une demande brève de pause, de reprise, de son ou de déplacement concerne ce lecteur. Appelle control_presentation avant de répondre. Pour reprendre la lecture, utilise resume. Pour augmenter ou diminuer le son, même si la dictée est phonétique, utilise volumeUp ou volumeDown. Réserve unmute au rétablissement du son coupé.',
+      // A local pause need not appear in the conversation history. Only
+      // the validated live player can provide this per-turn observation.
+      card?.player && body.screen[0].paused === true
+        && 'Le navigateur signale que la vidéo sélectionnée est en pause. Si la personne demande de poursuivre sans préciser un autre sujet, appelle control_presentation avec action resume pour cette vidéo. Une réponse verbale seule ne relance pas le lecteur.',
       'Lis toute la demande avant de choisir un outil. La fin peut annuler le début même sans ponctuation. Si la personne renonce, réponds sans aucun appel, même pour une recherche.'
     ].filter(Boolean).join(' '),
     instructions: (search ? 'Use youtube_search for a request to find or watch videos. Ask the user to choose from the results. ' : '')
