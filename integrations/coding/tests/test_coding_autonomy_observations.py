@@ -150,6 +150,7 @@ class CoverageTest(unittest.TestCase):
                                      ('Upload logs and test-results.xml', 'success'),
                                      ('Run cp reports/project_tests.xml out/', 'success'),
                                      ('Run sudo cp reports/round_trip.xml out/', 'success'),
+                                     ('Run sudo -u runner /bin/cp -R tests/ out/', 'success'),
                                      ('Run tar -czf results.tgz reports/round_trip.xml', 'success'),
                                      ('Run /usr/bin/cp reports/round_trip.xml out/', 'success'),
                                      ('Run sudo -u runner /bin/cp reports/round_trip.xml out/', 'success'),
@@ -162,6 +163,17 @@ class CoverageTest(unittest.TestCase):
                 coverage = self.coverage_for((prefix + 'Install dependencies for tests', 'success'),
                                              (prefix + 'Cache invalidation tests', 'failure'))
                 self.assertEqual(coverage, '0 verification steps succeeded; 0 skipped/out of scope; 1 pending/failed')
+
+    def test_file_commands_and_artifact_generation_do_not_count_as_suites(self):
+        coverage = self.coverage_for(('Run mkdir -p tests', 'success'),
+                                     ('Run python scripts/generate_attestations.py', 'success'),
+                                     ('Cache invalidation tests (Linux)', 'failure'), ('Run pytest', 'skipped'))
+        self.assertEqual(coverage, '0 verification steps succeeded; 1 skipped/out of scope; 1 pending/failed')
+
+    def test_test_collection_path_is_not_a_report(self):
+        name = 'Run newman run tests/api.postman_collection.json'
+        coverage = self.coverage_for((name, 'failure'), (name, 'skipped'))
+        self.assertEqual(coverage, '0 verification steps succeeded; 1 skipped/out of scope; 1 pending/failed')
 
     def test_cache_suite_is_distinct_from_cache_and_publish_actions(self):
         coverage = self.coverage_for(

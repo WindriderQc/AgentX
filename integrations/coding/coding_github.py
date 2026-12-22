@@ -123,7 +123,6 @@ COMMAND_LABEL = re.compile(
 CLAUSE_BREAK = re.compile(
     r'[;&|\n]+|(?:\s+(?:and(?:\s+then)?|then)|[,+])\s+'
     r'(?!tests?[-_.\s]+(?:reports?|results?|logs?)\b)', re.I)
-REPORT_PATH = re.compile(r'(?<!\S)\S+\.(?:xml|json|html|log|trx|csv|zip|tgz)(?=\s|$)', re.I)
 RESULT_ACTION = re.compile(
     r'^[\w.-]+/[\w./-]*(?:publish|upload|download|report|cache)[\w./-]*@\S+$', re.I)
 
@@ -159,12 +158,14 @@ def is_verification(name):
         operation = operation_label(part)
         if RESULT_ACTION.fullmatch(part) or PACKAGE_SETUP.match(operation):
             continue
-        # "Cache invalidation tests" names a suite. "Cache pytest dependencies"
-        # describes setup, even though it includes the name of a test runner.
-        suite = re.search(r'\s+tests?$', part, re.I) and not re.search(r'\bfor\s+tests?$', part, re.I)
-        if FILE_OPERATION.match(operation) and not suite:
+        # A suite description may start with "Cache". A file command such
+        # as "mkdir -p tests" never becomes a suite based on its destination.
+        cache_suite = re.fullmatch(r'cache\s+.+\s+tests?(?:\s*[\[(].+[\])])?', part, re.I)
+        if FILE_OPERATION.match(operation) and not cache_suite:
             continue
-        label = re.sub(r'[_0-9]+', ' ', REPORT_PATH.sub(' ', part))
+        # Filter reports by operation. A JSON or XML path may be the only
+        # evidence of a test collection passed to a runner.
+        label = re.sub(r'[_0-9]+', ' ', part)
         words = IDENTIFIER_BREAK.sub(' ', label)
         if VERIFICATION_STEP.search(label) or VERIFICATION_STEP.search(words):
             return True
@@ -172,7 +173,7 @@ def is_verification(name):
         # Check identifier components here too, e.g. fetchLatestRelease.
         if command:
             for word in re.findall(r'[a-z]+', words.casefold()):
-                if 'test' in word and not re.fullmatch(r'(?:latest|contest|attest|detest|protest)s?', word):
+                if word.endswith(('test', 'tests')) and not re.fullmatch(r'(?:latest|contest|attest|detest|protest)s?', word):
                     return True
     return False
 
