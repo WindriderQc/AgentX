@@ -70,6 +70,15 @@ describe('Roundtable v2 API', () => {
     expect(locked.status).toBe(503);
   });
 
+  test('the mirror reads a bounded list without reconciliation', async () => {
+    const docs = [{ _id: 'rt-1' }];
+    roundtableService.listRoundtables.mockResolvedValueOnce({ docs, total: 1 });
+    const response = await request(app).get('/api/roundtable/mirror/recent?limit=50').expect(200);
+    expect(response.body.data).toEqual(docs);
+    expect(roundtableService.listRoundtables).toHaveBeenCalledWith({ limit: 10, readOnly: true });
+    expect(roundtableService.getRoundtable).not.toHaveBeenCalled();
+  });
+
   test('passes runtime and governance configuration to the service', async () => {
     process.env.ROUNDTABLE_CHAIR_TOKEN = 'chair-secret';
     roundtableService.startRoundtable.mockResolvedValue({
