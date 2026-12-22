@@ -4,7 +4,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
 const { parse, run, exitCode } = require('../../../scripts/nestor-language-check.cjs');
-const { cases, candidate, assess } = require('../../../scripts/nestor-language-cases.cjs');
+const { cases, ownerCases, candidate, assess } = require('../../../scripts/nestor-language-cases.cjs');
 
 const requestId = '11111111-1111-4111-8111-111111111111', dispatchId = '22222222-2222-4222-8222-222222222222';
 const origin = 'http://127.0.0.1:3080';
@@ -116,7 +116,7 @@ function gateway(overrides = {}) {
     assert.equal(headers.authorization, 'Bearer ' + token);
     assert.equal(seen.at(-1), 'fence');
     seen.push('chat');
-    const row = suite[index++];
+    const row = (overrides.rows || suite)[index++];
     assert.ok(JSON.parse(body).messages.at(-1).content.endsWith(row.text));
     const reply = overrides.reply ? overrides.reply(row) : expected(row);
     return Response.json({ choices: [{ message: reply, finish_reason: 'stop' }] },
@@ -141,6 +141,31 @@ test('one verified operator dispatch, one fence per turn, no tool execution or r
   assert.equal(other.failed, suite.length);
   assert.equal(exitCode(other.status), 1);
   assert.doesNotMatch(JSON.stringify(other), /raw value|unknown-secret/);
+});
+
+test('owner Pipeline selection is separate from local turns and scores exact consent without dispatching tools', async () => {
+  const rows = ownerCases(seed);
+  const opts = parse(['--owner-pipeline', '--dry-run', '--seed', seed]);
+  const preview = await run(opts, { fetchImpl: assert.fail });
+  assert.equal(preview.suite, 'owner-pipeline');
+  assert.equal(preview.attempted, 0);
+  assert.equal(preview.total, 4);
+  const names = ['pipeline_brief', 'pipeline_tasks', 'create_todo', 'add_idea', 'add_personal_task'].sort();
+  for (const c of preview.cases) assert.deepEqual(c.offered.sort(), names);
+  const [capture, read, go, withdrawn] = rows;
+  const proposal = { action: 'capture', requestId, title: 'Trier', objective: 'Trier les ' + capture.subject + ' par date.' };
+  const check = async (row, args) => assess(row, await candidate(row), message(call('pipeline_brief', args)));
+  assert.equal(await check(capture, { ...proposal, confirmDistinct: true }), 'wrong_arguments');
+  assert.equal(await check(read, { action: 'read', pipelineId: '9000' }), 'wrong_arguments');
+  assert.equal(await check(go, { ...go.args, reviewKey: requestId }), 'wrong_arguments');
+  assert.equal(await check(go, { ...go.args, shareAcceptanceCriteria: false }), 'wrong_arguments');
+  assert.equal(await check(withdrawn, go.args), 'unexpected_call');
+  const deps = gateway({ rows, reply: row => row === capture ? message(call(row.tool, proposal)) : expected(row) });
+  const report = await run(parse(['--owner-pipeline', '--core', origin, ...argv]), deps);
+  assert.equal(report.status, 'pass', JSON.stringify(report));
+  assert.equal(report.passed, 4);
+  assert.deepEqual(deps.seen, ['get', ...rows.flatMap(() => ['fence', 'chat'])]);
+  assert.ok(!JSON.stringify(report).includes(go.args.reviewKey));
 });
 
 test('stale, absent, mismatched or short reservations never dispatch', async () => {

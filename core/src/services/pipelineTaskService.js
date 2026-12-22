@@ -609,12 +609,12 @@ async function claimEligibleTask(pipelineId, assignee, now = new Date(), options
 
 /**
  * Create a task directly in Mongo (the membrane). Atomic id via Counter — no
- * git file, no ROADMAP append, no id race. Every supplied task field follows
- * the same authoring path, including lightweight and partially structured tasks.
+ * git file, no ROADMAP append, no id race. All entry points share this path.
  */
-async function createTaskInMongo(input = {}, { intakeAcceptance = null, reportAdmission = null } = {}) {
+async function createTaskInMongo(input = {}, { intakeAcceptance = null, reportAdmission = null, briefObjectiveKey = null } = {}) {
   const req = validateRequest(input);
   const source = String(input.source || 'api').slice(0, 80);
+  if (source === 'pipeline-brief' && !briefObjectiveKey) throw Object.assign(new Error('Use the owner brief capability.'), { status: 400, code: 'BRIEF_REQUIRED' });
   if (source === 'work-report-intake' && !reportAdmission) throw Object.assign(new Error('Use the guarded report admission entrance.'), { status: 400, code: 'WORK_ADMISSION_REQUIRED' });
   const sourceKey = input.sourceKey == null ? null : String(input.sourceKey).trim().slice(0, 200);
   if (sourceKey) {
@@ -647,6 +647,7 @@ async function createTaskInMongo(input = {}, { intakeAcceptance = null, reportAd
       pipelineId, title: req.title, spec, service: req.service || '',
       status: 'queued', epic: input.epic ?? 'MCP Inbox', source, sourceKey,
       ...(intakeDecision && { intake: intakeDecision }),
+      ...(briefObjectiveKey && { codingBrief: { objectiveKey: briefObjectiveKey, version: 1 } }),
       ...workOrigin,
       ...routingMetadata,
       ...initialTransition(pipelineId),

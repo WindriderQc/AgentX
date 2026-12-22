@@ -4,27 +4,28 @@
 // Run this fixed suite once per admitted operator dispatch. The external
 // operator owns the durable launch fence, native release and terminal receipt.
 const { parseArgs } = require('node:util');
-const { cases, candidate, assess } = require('./nestor-language-cases.cjs');
+const { cases, ownerCases, candidate, assess } = require('./nestor-language-cases.cjs');
 
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const contract = 'agentx.nestor-language-check/v1';
-const usage = 'node core/scripts/nestor-language-check.cjs [--seed <label>] (--dry-run | --core <origin> --request-id <uuid> --dispatch-id <uuid>)';
+const usage = 'node core/scripts/nestor-language-check.cjs [--seed <label>] [--owner-pipeline] (--dry-run | --core <origin> --request-id <uuid> --dispatch-id <uuid>)';
 const invalid = code => { throw Object.assign(new Error(code), { checkCode: code }); };
 
 function parse(argv) {
   const { values } = parseArgs({ args: argv, options: {
-    'dry-run': { type: 'boolean' }, seed: { type: 'string' }, core: { type: 'string' },
+    'dry-run': { type: 'boolean' }, 'owner-pipeline': { type: 'boolean' }, seed: { type: 'string' }, core: { type: 'string' },
     'request-id': { type: 'string' }, 'dispatch-id': { type: 'string' }
   } });
   const seed = values.seed ?? new Date().toISOString().slice(0, 10);
   if (!/^[a-zA-Z0-9._-]{1,64}$/.test(seed)) invalid('INVALID_SEED');
-  if (values['dry-run']) return { dryRun: true, seed };
+  const ownerPipeline = values['owner-pipeline'] === true;
+  if (values['dry-run']) return { dryRun: true, seed, ownerPipeline };
   const requestId = values['request-id'], dispatchId = values['dispatch-id'];
   if (!uuid.test(requestId) || !uuid.test(dispatchId)) invalid('MISSING_DISPATCH');
   const url = new URL(values.core);
   const loopback = url.protocol === 'http:' && ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname);
   if (url.protocol !== 'https:' && !loopback || url.username || url.password || url.search || url.hash || url.pathname !== '/') invalid('INVALID_ORIGIN');
-  return { core: url.origin, requestId, dispatchId, seed };
+  return { core: url.origin, requestId, dispatchId, seed, ownerPipeline };
 }
 
 function result(row, payload, message, elapsedMs) {
@@ -34,11 +35,11 @@ function result(row, payload, message, elapsedMs) {
   return { id: row.id, expected: row.tool, actual, offered, elapsedMs, verdict: assess(row, payload, message) };
 }
 
-async function run({ core, requestId, dispatchId, seed, dryRun }, {
+async function run({ core, requestId, dispatchId, seed, dryRun, ownerPipeline }, {
   token = process.env.AGENTX_LLM_API_KEY, fetchImpl = fetch, signal = new AbortController().signal
 } = {}) {
-  const rows = cases(seed);
-  const report = { contract, status: 'incomplete', seed, requestId, dispatchId, total: rows.length,
+  const rows = ownerPipeline ? ownerCases(seed) : cases(seed);
+  const report = { contract, status: 'incomplete', ...(ownerPipeline && { suite: 'owner-pipeline' }), seed, requestId, dispatchId, total: rows.length,
     attempted: 0, completed: 0, passed: 0, failed: 0, unresolved: false, cases: [] };
   if (dryRun) {
     for (const row of rows) {

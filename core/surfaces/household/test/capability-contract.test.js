@@ -87,6 +87,38 @@ test('direct, indirect, ASR-like and withdrawn requests have the same eligible o
   check('Personal', [...all]);
 });
 
+test('a personal owner can capture and resume the same engineering proposal without a local shortcut', async () => {
+  const name = 'pipeline_brief';
+  const capture = { action: 'capture', requestId: 'd9074a51-1498-4d7d-bd57-225da5779cda',
+    title: 'Sort archives', objective: 'Sort archives by date and verify ordering.' };
+  const read = { action: 'read', pipelineId: '1234' };
+  const seen = [];
+  const handlers = { [name]: async input => {
+    seen.push(input);
+    return { pipelineId: '1234', stage: 'proposal', title: capture.title };
+  } };
+  const call = args => ({ id: 1, jsonrpc: '2.0', method: 'tools/call', params: { name, arguments: args } });
+  for (const [text, args, channel] of [
+    ['Ça serait utile de trier les archives par date. Tu me ferais une carte de développement ?', capture, 'voice'],
+    ['La proposition 1234 que je t’ai donnée dans Telegram, elle est rendue où ?', read, 'text'],
+  ]) {
+    // The reduced local turn has no engineering write grant. The owner
+    // runtime can independently select the same MCP tool on either channel.
+    const local = await probe(text, null, channel);
+    assert.ok(!local.offered.includes(name));
+    const reply = await handleOwnerMcp(call(args), handlers);
+    assert.equal(reply.result.structuredContent.pipelineId, '1234');
+    assert.equal(reply.result.structuredContent.stage, 'proposal');
+  }
+  const withdrawn = await probe('Go… oublie ça, ne lance rien.', null, 'voice');
+  assert.ok(!withdrawn.offered.includes(name));
+  const incomplete = await handleOwnerMcp(call({ ...read, action: 'go', confirm: true }), handlers);
+  assert.equal(incomplete.result.isError, true);
+  await assert.rejects(handleMcpMessage(call(capture)), { code: 'UNKNOWN_TOOL' });
+  assert.ok(!require('../family-tools').FAMILY_ELIGIBLE_TOOLS.includes(name));
+  assert.deepEqual(seen, [capture, read]);
+});
+
 test('an optional page hint cannot hide other tools and a real turn can complete without a shortcut', async () => {
   const text = 'Un tutoriel vidéo pour configurer Home Assistant, ça existe ?';
   const pageHint = { ...pages, automaticPage: () => ({ page: 'home-assistant-panel', force: false }) };

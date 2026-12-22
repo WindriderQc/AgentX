@@ -27,6 +27,14 @@ history, weather service, YouTube request, timer or browser is needed. Use
 [conversation qualification](NESTOR_CONTEXT_QUALIFICATION.md) for separate
 checks of actual delivery, Hermes, service permissions and speech.
 
+The separate `--owner-pipeline` option exercises four synthetic engineering
+requests with a focused selection of real MCP schemas. It checks capture,
+reading a card from a different channel, consent for the exact plan and a
+withdrawn decision. The candidate includes competing personal and general
+tools. It runs no handlers and grants no new tools to local voice turns.
+This check measures tool selection only. The default fourteen-turn schedule
+is unchanged.
+
 ## Offline checks
 
 With Core dependencies installed, inspect the generated requests and run the
@@ -35,6 +43,7 @@ in-memory substitutes for queue admission and model inference.
 
 ```sh
 node core/scripts/nestor-language-check.cjs --dry-run --seed example
+node core/scripts/nestor-language-check.cjs --owner-pipeline --dry-run --seed example
 node --test core/surfaces/household/test/nestor-language-check.test.js
 ```
 

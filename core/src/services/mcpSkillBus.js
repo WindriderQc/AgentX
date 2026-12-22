@@ -89,7 +89,7 @@ const TOOLS = [
   {
     name: 'create_todo',
     title: 'Create TODO',
-    description: 'Record an engineering proposal in the Core pipeline for explicit triage. Supply a title or objective; add details as needed. Creation does not accept a commitment, dispatch work or authorize execution. Use personal/family capabilities for their own tasks. Read the canonical intake decision and next action before preparing work.',
+    description: 'Record an engineering proposal in the Core pipeline for explicit triage. For owner coding work use pipeline_brief when available. Supply a title or objective; add details as needed. Creation does not accept a commitment, dispatch work or authorize execution. Use personal/family capabilities for their own tasks. Read the canonical intake decision and next action before preparing work.',
     inputSchema: { ...objectSchema({
       title: { type: 'string', maxLength: 120 },
       objective: { type: 'string', minLength: 1, maxLength: 3000 },

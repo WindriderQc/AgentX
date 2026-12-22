@@ -55,7 +55,7 @@ const SECRETARY_TOOLS = Object.freeze([
   Object.freeze({
     name: 'add_idea',
     title: 'Keep An Idea',
-    description: 'Keep one raw idea for Dad to sort later in the idea inbox. Real-life errand with an action → add_personal_task; specified platform or code work → create_todo; anything else, or any doubt → add_idea. Keep the person’s own words as text. One message may hold several ideas: call once per idea. Nothing is queued or executed until Dad reviews it.',
+    description: 'Keep one raw idea for Dad to sort later in the idea inbox. Real-life errand with an action → add_personal_task; specified platform or code work → pipeline_brief when available, otherwise create_todo; anything else, or any doubt → add_idea. Keep the person’s own words as text. One message may hold several ideas: call once per idea. Nothing is queued or executed until Dad reviews it.',
     inputSchema: objectSchema({
       text: { type: 'string', minLength: 1, maxLength: 2000, description: 'The idea in the person’s own words.' },
       tags: { type: 'array', items: { type: 'string', minLength: 1, maxLength: 40 }, maxItems: 5, description: 'Optional areas, e.g. maison, voyage, agentx.' }
