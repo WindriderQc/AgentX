@@ -525,10 +525,12 @@ def _transcribe_bytes(raw: bytes, filename: str | None, language: str | None, *,
         raw, prompt = _video_input(raw, video_actions)
         if prompt:
             # English action identifiers can prime an English answer even
-            # with French selected. Preserve the order of Core's validated
-            # guide words. This is context for open dictation, not a grammar.
+            # with French selected. Guide order can prime the *next* word
+            # in an example or an adjacent command. Present unique terms
+            # independently of example order, with short function words last.
             if language == "fr" and guide:
-                prompt = "Lecteur vidéo. " + video_vocabulary.replace(",", ", ").capitalize() + "."
+                terms = sorted(guide, key=lambda word: (-len(word), word))
+                prompt = "Lecteur vidéo. " + ", ".join(terms).capitalize() + "."
             options["video_prompt"] = prompt
 
     def decode(payload):

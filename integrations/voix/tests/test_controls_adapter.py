@@ -470,8 +470,9 @@ def test_video_review_compares_free_dictation_on_both_recordings(
 
 
 @pytest.mark.parametrize("language,vocabulary,expected", [
-    ("fr", VIDEO_VOCABULARY, "Lecteur vidéo. Pause, continue, monte, le, son, baisse."),
-    ("fr-CA", "nouveau,terme,alpha", "Lecteur vidéo. Nouveau, terme, alpha."),
+    ("fr", VIDEO_VOCABULARY, "Lecteur vidéo. Continue, baisse, monte, pause, son, le."),
+    ("fr", "baisse,le,son,pause,monte,le,son,continue", "Lecteur vidéo. Continue, baisse, monte, pause, son, le."),
+    ("fr-CA", "nouveau,terme,alpha", "Lecteur vidéo. Nouveau, alpha, terme."),
     ("fr", "pause, arbitrary message", VIDEO_PROMPT),
     ("fr", "mot," * 20 + "mot", VIDEO_PROMPT),
     ("en", VIDEO_VOCABULARY, VIDEO_PROMPT),
