@@ -27,6 +27,33 @@ saving = load('coding_report_save')
 events = saving.native
 
 
+class TerminalProjection(unittest.TestCase):
+    def project(self, code, output, error=None):
+        return history.hermes.tool_state('terminal', json.dumps(
+            {'exit_code': code, 'output': output, 'error': error}))
+
+    def test_reports_the_actual_exit_code_when_both_fields_are_blank(self):
+        for code, output, error in [(7, '', None), (3, ' \n', '  '), (-9, '', '')]:
+            with self.subTest(code=code):
+                self.assertEqual(self.project(code, output, error), {
+                    'status': 'error', 'error': f'Command exited with code {code}',
+                    'metadata': {'exit': code}})
+
+    def test_preserves_existing_diagnostics(self):
+        for output, error, expected in [('  ', 'failure', 'failure'),
+                                        ('', '  error detail\n', '  error detail\n'),
+                                        (' log\n', 'other', ' log\n')]:
+            with self.subTest(output=output):
+                self.assertEqual(self.project(1, output, error)['error'], expected)
+
+    def test_does_not_invent_a_failure_or_an_exit_code(self):
+        for code in [0, None, True, '7']:
+            with self.subTest(code=code):
+                meta = {'exit': 0} if type(code) is int else {}
+                self.assertEqual(self.project(code, ''), {
+                    'status': 'completed', 'metadata': meta, 'output': ''})
+
+
 class HermesSessions(unittest.TestCase):
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
