@@ -25,6 +25,25 @@ It installs no jobs until an operator configures its native runtime.
 | `session_archive.py` | `--host-label`, one `--source label=path` per directory or file, `--destination-host`, existing `--destination-root`, private `--state-dir`; optional `--dry-run` | Append-only push of local Claude Code / Codex session transcripts from the host that holds them (`collect` starts it from the archive host); verifies each file by SHA-256 on arrival, replaces a session that only grew, keeps any other replaced version, never deletes, never reads credential files |
 | `archive_mirror.py` | Required `--source-host`, `--source-root`, private `--destination`; optional `--latest-zfs-snapshot`, `--remote-receipt` | Append-only pull of a private archive directory (for example the Secretary evidence archive); copies new and changed files, verifies each by SHA-256, keeps replaced versions, never deletes |
 
+## Core read failures in alert and Council jobs
+
+Install `core-read-refusal.js` beside both Telegram relays and the alert
+governance sweep. Update Core before the Council relay. It reads the ten
+latest sessions via `GET /api/roundtable/mirror/recent`. This read skips
+the stale-session writes performed by the ordinary list. The relay never
+falls back to that list.
+
+The relays return exit 2 if the initial Core list read
+fails, including a later page before delivery. The sweep can return 2 for
+a failed Core read until it attempts its first write. A lost response to a
+write or an error after a send remains exit 1. The sweep also returns 1
+for remaining drift after recording its report, since it has already
+written a receipt.
+
+A [local wrapper](../../docs/OPERATIONS_JOBS.md#installed-local-schedules)
+must verify the exit of this invocation before forwarding a refusal.
+A service manager's own failure status cannot establish the child exit code.
+
 ## Reconciling a stopped Secretary triage pass
 
 The local Gmail triage worker accepts a confirmed failure only after the
@@ -335,7 +354,8 @@ to exactly its `accountId`, `chatId` and optional `topicId`. The worker
 checks the recipient before generation and each send. The standalone shared
 drive Janitor is always silent and omits both delivery settings.
 
-Install `host_jobs` and its sibling `alert-telegram-relay.js` together.
+Install `host_jobs` with its siblings `alert-telegram-relay.js` and
+`core-read-refusal.js`.
 The deterministic producers still live under the historical
 `productRoot/integrations/openclaw/jobs` path. Include the reports,
 Janitor and subscriptions scripts, including `subscription-audit.js`.

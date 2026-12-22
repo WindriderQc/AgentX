@@ -21,6 +21,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { readBeforeEffects, failureExitCode } = require('./core-read-refusal');
 
 const DEFAULT_CONFIG = process.env.AGENTX_ALERT_TELEGRAM_CONFIG
   || path.join(os.homedir(), '.config', 'agentx', 'alert-telegram.json');
@@ -301,7 +302,7 @@ async function run(options, deps = {}) {
   const state = loadState(config.stateFile);
   let stateChanged = false;
   const quiet = inQuietHours(now, config.quietHours);
-  const alerts = await listActiveAlerts(fetchImpl, coreUrl);
+  const alerts = await readBeforeEffects(() => listActiveAlerts(fetchImpl, coreUrl));
   const due = selectDue(alerts, { now, maxAgeHours: config.maxAgeHours, maxPerRun, quietHours: config.quietHours });
   const summary = {
     mode: options.send ? 'send' : 'preview',
@@ -425,7 +426,7 @@ async function main() {
 if (require.main === module) {
   main().then((code) => { process.exitCode = code; }).catch((err) => {
     console.error(`Alert Telegram relay failed: ${err.message}`);
-    process.exitCode = 1;
+    process.exitCode = failureExitCode(err);
   });
 }
 

@@ -3,6 +3,7 @@
  *
  * POST   /                      — start a new discussion
  * GET    /                      — list past discussions (paginated)
+ * GET    /mirror/recent        — read the latest ten discussions without closing stale sessions
  * GET    /defaults              — default panel + synthesizer config
  * GET    /active                — current running/pending roundtable (if any)
  * GET    /:id                   — full document
@@ -118,6 +119,18 @@ router.get('/', async (req, res) => {
   } catch (err) {
     logger.error('GET /api/roundtable failed', { error: err.message });
     res.status(500).json({ status: 'error', message: err.message });
+  }
+});
+
+// The mirror can report a refusal on a lost GET only if the read never writes.
+// Use two path segments so older servers cannot interpret this as a session ID.
+router.get('/mirror/recent', async (_req, res) => {
+  try {
+    const { docs } = await roundtableService.listRoundtables({ limit: 10, readOnly: true });
+    res.json({ status: 'ok', data: docs });
+  } catch (err) {
+    logger.error('GET /api/roundtable/mirror/recent failed', { error: err.message });
+    res.status(500).json({ status: 'error', message: 'Council sessions unavailable' });
   }
 });
 

@@ -381,8 +381,8 @@ async function getRoundtable(id) {
   return Roundtable.findById(id);
 }
 
-async function listRoundtables({ limit = 20, skip = 0 } = {}) {
-  await reconcileStaleRoundtables().catch(() => {});
+async function listRoundtables({ limit = 20, skip = 0, readOnly = false } = {}) {
+  if (!readOnly) await reconcileStaleRoundtables().catch(() => {});
   const [docs, total] = await Promise.all([
     Roundtable.find({}).sort({ createdAt: -1 }).skip(skip).limit(limit),
     Roundtable.countDocuments({})

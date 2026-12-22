@@ -4,6 +4,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { readBeforeEffects, failureExitCode } = require('./core-read-refusal');
 const { spawnSync } = require('child_process');
 
 const DEFAULT_CONFIG = process.env.AGENTX_ALERT_RULES || path.join(os.homedir(), '.config', 'agentx', 'alert-rules.json');
@@ -164,8 +165,16 @@ function diffRules(desiredRules, liveRules) {
   return { missing, changed, unexpected };
 }
 
-// Operator credential for the Core boundary.
-//
+// One sequence per sweep. Even a rejected POST/PUT may have reached Core.
+function sweepRequests() {
+  let writeAttempted = false;
+  return (method, url, body) => {
+    if (method !== 'GET') writeAttempted = true;
+    if (writeAttempted) return requestJson(method, url, body);
+    return readBeforeEffects(() => requestJson(method, url, body));
+  };
+}
+
 function requestJson(method, url, body) {
   const headers = { accept: 'application/json' };
   if (body !== undefined) headers['content-type'] = 'application/json';
@@ -185,24 +194,24 @@ function requestJson(method, url, body) {
   });
 }
 
-async function getLiveRules(coreUrl) {
-  const payload = await requestJson('GET', `${coreUrl.replace(/\/+$/, '')}/api/alerts/rules`);
+async function getLiveRules(coreUrl, request) {
+  const payload = await request('GET', `${coreUrl.replace(/\/+$/, '')}/api/alerts/rules`);
   const rules = payload?.data?.rules;
   if (!Array.isArray(rules)) throw new Error('Core alert-rules response is missing data.rules');
   return rules;
 }
 
-async function applyRuleDelta(coreUrl, delta) {
+async function applyRuleDelta(coreUrl, delta, request) {
   const base = `${coreUrl.replace(/\/+$/, '')}/api/alerts/rules`;
   const applied = [];
   for (const entry of delta.missing) {
-    await requestJson('POST', base, entry.desired);
+    await request('POST', base, entry.desired);
     applied.push({ action: 'created', ruleId: entry.ruleId });
   }
   for (const entry of delta.changed) {
     const update = { ...entry.desired };
     delete update.ruleId;
-    await requestJson('PUT', `${base}/${encodeURIComponent(entry.ruleId)}`, update);
+    await request('PUT', `${base}/${encodeURIComponent(entry.ruleId)}`, update);
     applied.push({ action: 'updated', ruleId: entry.ruleId, fields: entry.fields });
   }
   return applied;
@@ -320,13 +329,13 @@ function summarizeActivity(cluster, activity, routerPayload) {
   };
 }
 
-async function reportInferenceActivity(config, options, query = queryActivity) {
+async function reportInferenceActivity(config, options, query = queryActivity, request = requestJson) {
   const coreUrl = options.coreUrl.replace(/\/+$/, '');
-  const statusPayload = await requestJson('GET', `${coreUrl}/api/nerve-center/ecosystem`);
+  const statusPayload = await request('GET', `${coreUrl}/api/nerve-center/ecosystem`);
   const cluster = statusPayload?.data?.cluster;
   if (!Array.isArray(cluster) || !cluster.length) throw new Error('Ecosystem response is missing configured hosts');
   let routerPayload;
-  try { routerPayload = await requestJson('GET', `${coreUrl}/api/router/config`); } catch {
+  try { routerPayload = await request('GET', `${coreUrl}/api/router/config`); } catch {
     // Unknown assignment remains explicit; activity is still observed independently.
   }
   const activity = query(config.detectors.inferenceActivity, options);
@@ -395,12 +404,12 @@ function assessMemoryReviewEvidence(detector, insights) {
   };
 }
 
-async function evaluateMemoryReviewEvidence(config, options) {
+async function evaluateMemoryReviewEvidence(config, options, request) {
   const detector = config.detectors?.memoryReviewQuiet;
   if (!detector?.enabled) return { enabled: false, decision: 'disabled', triggered: false };
   const coreUrl = options.coreUrl.replace(/\/+$/, '');
   const windowRuns = Number(detector.windowRuns);
-  const payload = await requestJson(
+  const payload = await request(
     'GET',
     `${coreUrl}/api/memory-review/insights?limit=${encodeURIComponent(windowRuns)}`,
   );
@@ -429,7 +438,7 @@ async function evaluateMemoryReviewEvidence(config, options) {
       },
     },
   };
-  const intake = await requestJson('POST', `${coreUrl}/api/alerts/evaluate`, event);
+  const intake = await request('POST', `${coreUrl}/api/alerts/evaluate`, event);
   return { ...result, intake: intake?.data || intake };
 }
 
@@ -437,7 +446,7 @@ function driftCount(delta) {
   return delta.missing.length + delta.changed.length + delta.unexpected.length;
 }
 
-async function emitDrift(coreUrl, delta, applied) {
+async function emitDrift(coreUrl, delta, applied, request) {
   const value = driftCount(delta);
   if (value === 0) return null;
   const event = {
@@ -456,7 +465,7 @@ async function emitDrift(coreUrl, delta, applied) {
       },
     },
   };
-  const payload = await requestJson('POST', `${coreUrl.replace(/\/+$/, '')}/api/alerts/evaluate`, event);
+  const payload = await request('POST', `${coreUrl.replace(/\/+$/, '')}/api/alerts/evaluate`, event);
   return payload?.data || payload;
 }
 
@@ -478,20 +487,21 @@ async function main(argv = process.argv.slice(2)) {
   }
   const startedAt = new Date();
   const config = readConfig(options.config);
-  const beforeRules = await getLiveRules(options.coreUrl);
+  const request = sweepRequests();
+  const beforeRules = await getLiveRules(options.coreUrl, request);
   const before = diffRules(config.managedRules, beforeRules);
-  const applied = options.apply ? await applyRuleDelta(options.coreUrl, before) : [];
-  const afterRules = options.apply ? await getLiveRules(options.coreUrl) : beforeRules;
+  const applied = options.apply ? await applyRuleDelta(options.coreUrl, before, request) : [];
+  const afterRules = options.apply ? await getLiveRules(options.coreUrl, request) : beforeRules;
   const after = diffRules(config.managedRules, afterRules);
   if (options.apply && (after.missing.length || after.changed.length)) {
     throw new Error(`rule reconciliation did not converge: ${JSON.stringify(after)}`);
   }
   const driftAlert = options.emitDriftAlert && options.apply
-    ? await emitDrift(options.coreUrl, before, applied)
+    ? await emitDrift(options.coreUrl, before, applied, request)
     : null;
-  const inferenceActivity = options.reportInferenceActivity ? await reportInferenceActivity(config, options) : null;
+  const inferenceActivity = options.reportInferenceActivity ? await reportInferenceActivity(config, options, queryActivity, request) : null;
   const memoryReview = options.evaluateMemoryReview
-    ? await evaluateMemoryReviewEvidence(config, options)
+    ? await evaluateMemoryReviewEvidence(config, options, request)
     : null;
   const receipt = {
     schemaVersion: 1,
@@ -517,13 +527,14 @@ async function main(argv = process.argv.slice(2)) {
     if (inferenceActivity) process.stdout.write(`Recorded inference activity: ${inferenceActivity.totals.calls} calls across ${inferenceActivity.hosts.length} configured hosts; ${inferenceActivity.totals.benchmark} benchmark, ${inferenceActivity.totals.embedding} embedding, ${inferenceActivity.totals.other} other\n`);
     process.stdout.write(`Receipt: ${receiptPath}\n`);
   }
-  return driftCount(after) > 0 ? 2 : 0;
+  // A completed report has already written its receipt. Reserve 2 for refusals.
+  return driftCount(after) > 0 ? 1 : 0;
 }
 
 if (require.main === module) {
   main().then((code) => { process.exitCode = code; }).catch((error) => {
     process.stderr.write(`Alert governance sweep failed: ${error.stack || error.message}\n`);
-    process.exitCode = 1;
+    process.exitCode = failureExitCode(error);
   });
 }
 

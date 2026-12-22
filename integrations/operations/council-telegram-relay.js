@@ -19,6 +19,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { readBeforeEffects, failureExitCode } = require('./core-read-refusal');
 const { readToken, redact, telegramCall } = require('./alert-telegram-relay');
 
 const DEFAULT_CONFIG = process.env.AGENTX_COUNCIL_TELEGRAM_CONFIG
@@ -121,9 +122,14 @@ async function run(options, deps = {}) {
     const topic = await telegramCall(fetchImpl, token, 'createForumTopic', { chat_id: config.chatId, name: options.createTopic });
     return { mode: 'create-topic', name: options.createTopic, topicId: topic.message_thread_id };
   }
-  const response = await fetchImpl(`${config.coreUrl}/api/roundtable?limit=10`, { signal: AbortSignal.timeout(15000) });
-  if (!response.ok) throw new Error(`Core roundtable list returned HTTP ${response.status}`);
-  const sessions = ((await response.json())?.data || []).filter((session) =>
+  const tables = await readBeforeEffects(async () => {
+    const response = await fetchImpl(`${config.coreUrl}/api/roundtable/mirror/recent`, { signal: AbortSignal.timeout(15000) });
+    if (!response.ok) throw new Error(`Core roundtable list returned HTTP ${response.status}`);
+    const sessions = (await response.json())?.data;
+    if (!Array.isArray(sessions)) throw new Error('Core roundtable list is missing data');
+    return sessions;
+  });
+  const sessions = tables.filter((session) =>
     now() - Date.parse(session.createdAt) <= config.lookbackHours * 3600000 && (config.all || seatsAgents(session))).reverse();
   const state = deps.state || readState(config.stateFile);
   state.sessions ||= {};
@@ -171,7 +177,7 @@ async function main() {
 if (require.main === module) {
   main().then((code) => { process.exitCode = code; }).catch((error) => {
     console.error(`Council Telegram mirror failed: ${error.message}`);
-    process.exitCode = 1;
+    process.exitCode = failureExitCode(error);
   });
 }
 
