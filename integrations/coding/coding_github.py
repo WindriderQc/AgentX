@@ -111,26 +111,43 @@ VERIFICATION_STEP = re.compile(
     r'|doctests?|gtest|googletest|minitest|nosetests?|xctest)\b', re.I)
 IDENTIFIER_BREAK = re.compile(r'(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])')
 FILE_OPERATION = re.compile(
-    r'^(?:upload|download|publish|archive|collect|copy|cp|mv|install|cache|restore|cat|chmod|rm|mkdir|echo)(?:\s|$)', re.I)
+    r'^(?:upload|download|publish|archive|collect|copy|cp|mv|install|cache|cat|chmod|rm|mkdir|echo)(?:\s|$)', re.I)
 PACKAGE_SETUP = re.compile(
-    r'^(?:sudo\s+)?(?:\S*/)?(?:npm|pnpm|yarn|pip\d*|apt(?:-get)?|brew|uv pip|python[\d.]* -m pip)'
+    r'^(?:npm|pnpm|yarn|pip\d*|apt(?:-get)?|brew|uv pip|python[\d.]* -m pip)'
     r'(?:\s+-\S+(?:\s+[^-\s]\S*)?)*\s+(?:install|i|add|ci|uninstall|remove|update)(?:\s|$)', re.I)
-
-
 COMMAND_LABEL = re.compile(
     r'^(?:\S*[/\\]|(?:sudo|env|php|python[\d.]*|make|gmake|ninja|cargo|gradlew?|npm|npx|pnpm|yarn)\s)', re.I)
-CLAUSE_BREAK = re.compile(r'[;&|\n]+|\b(?:and(?:\s+then)?|then)\s+(?=run\b)', re.I)
+CLAUSE_BREAK = re.compile(
+    r'[;&|\n]+|\s+(?:and(?:\s+then)?|then)\s+(?!test\s+(?:reports?|results?|logs?)\b)', re.I)
+
+
+def operation_label(part):
+    # Recognize file operations even behind a wrapper or absolute path.
+    fields = iter(part.split())
+    for field in fields:
+        program = re.split(r'[/\\]', field.strip('"\''))[-1].casefold()
+        if program in ('sudo', 'env', 'command', 'exec', 'time') or re.match(r'\w+=', field):
+            continue
+        if field.startswith('-'):
+            if field in ('-u', '-g', '--user', '--group'):
+                next(fields, None)
+            continue
+        return ' '.join([program, *fields])
+    return ''
 
 
 def is_verification(name):
     # Treat a mixed setup and verification label as one step. This is a
     # label heuristic, never a shell parser or an instruction to execute.
+    command = False
     for clause in CLAUSE_BREAK.split(name):
         part = clause.strip()
         run = re.match(r'run\s+', part, re.I)
         if run:
             part = part[run.end():]
-        if FILE_OPERATION.match(part) or PACKAGE_SETUP.match(part):
+        command = command or bool(run or COMMAND_LABEL.match(part))
+        operation = operation_label(part)
+        if FILE_OPERATION.match(operation) or PACKAGE_SETUP.match(operation):
             continue
         label = re.sub(r'[_0-9]+', ' ', part)
         words = IDENTIFIER_BREAK.sub(' ', label)
@@ -138,7 +155,7 @@ def is_verification(name):
             return True
         # Project-specific commands can contain compound runner names.
         # Check identifier components here too, e.g. fetchLatestRelease.
-        if run or COMMAND_LABEL.match(part):
+        if command:
             for word in re.findall(r'[a-z]+', words.casefold()):
                 if 'test' in word and not re.fullmatch(r'(?:latest|contest|attest|detest|protest)s?', word):
                     return True

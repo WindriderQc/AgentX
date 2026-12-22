@@ -117,7 +117,9 @@ class CoverageTest(unittest.TestCase):
                     self.assertEqual(coverage, '0 verification steps succeeded; 1 skipped/out of scope; 1 pending/failed')
 
     def test_setup_clauses_and_pipelines_can_also_execute_verification(self):
-        for label in ('Install dependencies and run pytest', 'Run cat packages.txt | xargs go test'):
+        for label in ('Install dependencies and run pytest', 'Install dependencies and test',
+                      'Install dependencies then pytest', 'Run cat packages.txt | xargs go test',
+                      'Run cd app && paratest --processes=4', 'Run cd app; paratest'):
             with self.subTest(label=label):
                 coverage = self.coverage_for((label, 'failure'), (label, 'skipped'))
                 self.assertEqual(coverage, '0 verification steps succeeded; 1 skipped/out of scope; 1 pending/failed')
@@ -139,6 +141,9 @@ class CoverageTest(unittest.TestCase):
                                      ('Upload reports/projecttests.xml', 'success'),
                                      ('Upload reports/test-results.xml', 'success'),
                                      ('Run cp reports/project_tests.xml out/', 'success'),
+                                     ('Run sudo cp reports/round_trip.xml out/', 'success'),
+                                     ('Run /usr/bin/cp reports/round_trip.xml out/', 'success'),
+                                     ('Run sudo -u runner /bin/cp reports/round_trip.xml out/', 'success'),
                                      ('Run cp reports/projecttests.xml out/', 'success'))
         self.assertEqual(coverage, '0 verification steps succeeded; 1 skipped/out of scope; 0 pending/failed')
 
@@ -169,7 +174,7 @@ class CoverageTest(unittest.TestCase):
     def test_verification_labels_retain_their_outcomes(self):
         coverage = self.coverage_for(
             ('Run unit tests', 'success'), ('python -m unittest', 'skipped'), ('Run smoke', 'failure'),
-            ('Compose renders', 'success'), ('Scripts parse', 'success'), ('Round trip', None))
+            ('Compose renders', 'success'), ('Scripts parse', 'success'), ('Native backup and restore round trip', None))
         self.assertEqual(coverage, '3 verification steps succeeded; 1 skipped/out of scope; 2 pending/failed')
 
     def test_job_with_only_setup_and_cleanup_has_no_verification_steps(self):
