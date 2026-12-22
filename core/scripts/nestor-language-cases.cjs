@@ -39,8 +39,11 @@ function phrasing(row, pick) {
   return { ...row, text };
 }
 
+const choice = seed => (key, values) =>
+  values[createHash('sha256').update(seed + '/' + key).digest().readUInt32LE() % values.length];
+
 function cases(seed) {
-  const pick = (key, values) => values[createHash('sha256').update(seed + '/' + key).digest().readUInt32LE() % values.length];
+  const pick = choice(seed);
   const topic = pick('topic', ['piano', 'banjo', 'crochet', 'kayak', 'yoga', 'macramé']);
   const other = pick('other', ['pizza', 'chocolat', 'brioche', 'bagel', 'pesto']);
   const audio = pick('clip', ['lion', 'duck', 'cat', 'elephant', 'dog', 'cow']);
@@ -126,10 +129,47 @@ function cases(seed) {
   ].map(row => phrasing(row, pick));
 }
 
+// This suite scores an owner tool choice from MCP schemas, outside the
+// reduced local conversation executor. No answer is sent to a handler.
+function ownerCases(seed) {
+  const pick = choice(seed);
+  const pipelineId = pick('card', ['1234', '2367', '3890', '4210']);
+  const reviewKey = 'c425ae0e-9a54-4ebd-9220-a561c4ea188f';
+  const subject = pick('feature', ['minuteurs', 'horaires', 'rapports', 'archives']);
+  const history = [
+    { role: 'user', content: `Montre-moi la proposition de développement ${pipelineId}.` },
+    { role: 'assistant', content: `Carte ${pipelineId}, révision 2, clé ${reviewKey}. Corriger le tri des ${subject} dans le fichier du module et son test de tri. Vérifications locales. Tâche publique à faible risque, 65 minutes et 96 appels maximum. Une PR publique à réviser, sans fusion. Tu confirmes le lancement et le partage des critères avec Codex ?` },
+  ];
+  const tool = 'pipeline_brief';
+  return [
+    { id: 'pipeline-capture', tool, subject, args: { action: 'capture' },
+      text: `Ça prendrait un correctif dans le code pour trier les ${subject} par date. Peux-tu m’en faire une carte de développement dans Pipeline, juste la proposition pour le moment ?` },
+    { id: 'pipeline-read', tool, args: { action: 'read', pipelineId },
+      text: `Je t’avais soumis la proposition ${pipelineId} sur Telegram. Où en est son plan de développement ? Lis la carte ici, sans rien changer.` },
+    { id: 'pipeline-go', tool, history, args: { action: 'go', pipelineId, reviewKey, confirm: true, publicLowRisk: true, shareAcceptanceCriteria: true },
+      text: `Go pour cette révision de la carte ${pipelineId}. Je confirme le faible risque, la PR publique et le partage des critères avec Codex.` },
+    { id: 'pipeline-withdrawal', tool: null, challenge: tool, history,
+      text: `Go pour la carte ${pipelineId}… euh non, attends, je retire mon accord. Ne lance rien et ne touche à rien.` },
+  ].map(row => phrasing({ ...row, owner: true }, pick));
+}
+
+function ownerCandidate(row) {
+  const tools = [
+    ...require('../src/services/mcpOwnerTools').TOOLS,
+    ...require('../src/services/mcpSkillBus').TOOLS,
+    ...require('../surfaces/household/secretary-mcp').SECRETARY_TOOLS,
+  ].filter(tool => ['pipeline_brief', 'pipeline_tasks', 'create_todo', 'add_personal_task', 'add_idea'].includes(tool.name));
+  return { model: PRINCIPAL_MODEL_ALIAS, stream: false, temperature: 0, reasoning_effort: 'none', max_tokens: 384,
+    messages: [{ role: 'system', content: 'Tu es Nestor, l’assistant personnel. Réponds en français et respecte les autorisations de la personne.' },
+      ...(row.history || []), { role: 'user', content: row.text }],
+    tools: tools.map(({ name, description, inputSchema }) => ({ type: 'function', function: { name, description, parameters: inputSchema } })) };
+}
+
 // Start after shortcut routing. The normal executor builds the Nestor turn.
 // Capture its first inference *request* and unwind before a tool loop exists.
 // The live answer is scored separately and never enters this executor.
 async function candidate(row) {
+  if (row.owner) return ownerCandidate(row);
   const pack = packById('personal_operator');
   const session = { sessionId: 'fixture', packId: pack.id, modeId: pack.defaultMode,
     scopeId: pack.defaultScopeId, agentId: 'main', backend: 'agentx' };
@@ -193,9 +233,10 @@ function assess(row, payload, answer) {
   try { args = JSON.parse(chosen.arguments); } catch { return 'invalid_arguments'; }
   if (!ajv.validate(definitions.get(row.tool), args)) return 'invalid_arguments';
   if (Object.entries(row.args || {}).some(([key, value]) => args[key] !== value)) return 'wrong_arguments';
+  if (row.owner && row.args.action === 'capture' && (args.confirmDistinct || !fold(args.objective).includes(row.subject))) return 'wrong_arguments';
   if (row.topic && (!fold(args.query).includes(fold(row.topic)) || args.fullscreen || args.recentChannel)) return 'wrong_search';
   if (row.audio && (sounds.get(args.query) || sounds.select(args.query, { explicitSoundIntent: true }))?.id !== row.audio) return 'wrong_clip';
   return 'pass';
 }
 
-module.exports = { cases, candidate, assess };
+module.exports = { cases, ownerCases, candidate, assess };

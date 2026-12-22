@@ -56,6 +56,16 @@
       "secret": false,
       "description": "Comma-separated exact HTTP(S) browser origins served by the private gateway, in addition to public URL origins. No paths, credentials or wildcards; cross-site writes remain refused. Unset: no additional origins."
     },
+    "AGENTX_BUILD_REVISION": {
+      "services": [
+        "core"
+      ],
+      "forwarded": false,
+      "default": null,
+      "category": "other",
+      "secret": false,
+      "description": "Git revision served by Core. Pipeline path searches report this value alongside the indexed paths. Unset: the revision is omitted or null."
+    },
     "AGENTX_CLASSIFIER_RESPECT_PRIMARY_PIN": {
       "services": [
         "core"

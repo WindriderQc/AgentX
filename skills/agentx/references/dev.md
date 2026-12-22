@@ -247,6 +247,26 @@ are in `docs/OPERATOR_UI.md`, `docs/CODING_TEAM_ARCHITECTURE.md`,
   `expectedHash`; restart if the dossier changed. Summaries alone cannot show
   what was delivered. Registered deliverables: `pipeline_artifacts`; an empty
   registry does not erase feedback, linked PRs or deployment references.
+- **Owner conversation:** use the owner tool `pipeline_brief` when available.
+  Use `capture` with one UUID, a title and an objective. Check possible
+  duplicates with the owner before declaring distinct work. Use `list` and
+  `read` by card number to resume from any personal channel. Use `paths`
+  with a technical keyword in `query` to find installed source/test names.
+  Consult LeadX by default with `consult` and poll the saved request via
+  `poll`. Include verified paths in the brief. Offer CloudX for a difficult
+  public plan (`cloud_plan`) or an independent opinion on a displayed
+  revision (`cloud_review` with its `reviewKey`). Confirm exactly what may
+  leave the instance before supplying public text and `cloudConsent: true`.
+  No implicit cloud escalation. Collaborators never approve the work.
+  Check the plan, then use `propose` with its structured fields and the
+  current `expectedRevision`. Present the card, revision, public scope,
+  checks, budget, publication and criteria sharing choice. After an explicit
+  owner Go for exactly that proposal, use `go` with `pipelineId`, its original
+  `reviewKey`, `confirm: true`, `publicLowRisk: true` and the reviewed boolean
+  `shareAcceptanceCriteria`. Use `notifyTelegram: true` only for an explicitly
+  requested private result notification. Never infer consent from task text.
+  When the revision is unclear, present it again. Use `cancel` before binding
+  and native stop controls afterwards. Verify the final PR head, CI and review.
 - **File:** `create_todo`, or `POST /api/pipeline/tasks` with a brief
   (`{ title, spec, service }` or Core's structured fields; see coding-work).
   Filing never executes or approves anything.

@@ -475,7 +475,43 @@ Use the normal reviewed revert on main and native maintenance procedure; never
 clear coordination records as rollback. A restart or revert does not authorize
 resuming an uncertain execution. The manual **Run one task** control remains.
 
-### Independent Codex review during a Hermes campaign
+### A reviewed campaign from either personal channel
+
+The owner-only `pipeline_brief` [workflow](../skills/agentx/references/dev.md#pipeline-tasks)
+shares a Core card and review key across personal clients. A conversation
+can capture any development request. The automatic path covers only public
+low-risk changes fitting an installed verification profile with regression
+targets. `paths` searches a names-only index built from the product source.
+Confirm scope on the actual base revision. A missing path, unsupported
+profile or incomplete plan requires clarification or manual review.
+
+The installed LeadX consultation is the default. A cloud plan or an advisory
+review requires explicit selection of the public excerpt and, for a review,
+the exact plan. The native cloud gate still applies. The language model
+never grants its own tools, capacity, approval or budget.
+
+An explicit owner decision binds a specific revision to its reviewed limits.
+The operator can start in the next two hours. It requests 65 minutes, with
+two ordinary retries and two protected review corrections in the original
+envelope. Human review, merging and deployment remain separate. Core records
+the result as one owner alert. Telegram delivery requires an additional opt-in
+on that decision and a configured private destination.
+
+Install the [operator](../integrations/codex/pipeline_operator.py) on the host
+that already owns the heavy-work wrapper and review bridge. Schedule it
+periodically, with the same private state directory, coding hosts, review
+hosts and executor. Invoke `python3 -B integrations/codex/pipeline_operator.py
+--help` for its arguments. It processes at most one campaign per invocation,
+uses a nonblocking lock and reconciles its saved dispatch on restart.
+Use separate `--coding-host` and `--host` arguments for coding and reviews.
+For opt-in private notices, `--owner-env` names a protected Telegram profile
+file with a bot token and exactly one identical positive allowed chat and
+user ID. Absence of a verified destination suppresses sending. Never turn an
+uncertain delivery into a second send. Preserve the journal on rollback.
+Stopping the timer pauses discovery. Reconcile active work through the
+original operator before withdrawing any service.
+
+## Independent Codex review during a Hermes campaign
 
 For one explicitly authorized task, an operator can follow the campaign
 through independent Codex review and bounded corrections. Install the

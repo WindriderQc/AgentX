@@ -19,6 +19,7 @@ function personalMemoryTool(familyRead) {
 }
 const { describeRoutes } = require('./agentConsultationRoutes');
 const TOOLS = [
+  require('./pipelineBriefTool'),
   ...require('./youtubeTools').definitions,
   require('./presentationControl').definition(),
   tool('model_status', 'Read the current model configured for the personal Nestor Hermes profile. Ask this tool when the speaker wants to know which model powers that assistant. Resolves local aliases from Core. It cannot identify the provider that served a past turn or a different assistant.', {}),
@@ -126,6 +127,7 @@ function homeAssistant({ action, device, room, command, brightness }) {
   throw bad('Choose list, a read of one device or room, or one command for one device.');
 }
 const HANDLERS = {
+  pipeline_brief: input => require('./pipelineBrief').operate(input),
   ...require('./youtubeTools').handlers,
   control_presentation: require('./presentationControl').issue,
   model_status: () => require('./conversations/hermesModelStatus').ownerModelStatus(),

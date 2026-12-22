@@ -10,6 +10,11 @@ function route(handler) {
       error.statusCode ? error.message : 'Coding autonomy is unavailable; reconcile the original request', error.code || 'CODING_AUTONOMY_UNAVAILABLE'); }
   };
 }
+const operator = require('../src/services/pipelineBriefOperator');
+const operatorPath = '/coding-autonomy/briefs/operator';
+router.get(operatorPath, route(() => operator.discover()));
+router.post(operatorPath + '/:id/authorize', route(req => operator.authorize(req.params.id, req.body || {})));
+router.post(operatorPath + '/:id/finish', route(req => operator.finish(req.params.id, req.body || {})));
 router.get('/coding-autonomy', route(() => service.status()));
 router.post('/coding-autonomy/config', route(req => service.configure(req.body || {})));
 router.post('/coding-autonomy/tasks/:id/authorization', route(req => service.authorize(req.params.id, req.body || {})));

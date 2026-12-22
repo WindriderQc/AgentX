@@ -61,22 +61,27 @@ async function configure(input) {
   if (!saved) throw policy.fail('The autonomy switch changed');
   return { ...saved, previousEnabled: current.enabled };
 }
-async function authorize(id, input) {
+function reviewedIntent(input, bounded) {
+  const { normalizePipelineAutomationIntent } = require('../../../shared/pipelineAutomationContract');
+  return normalizePipelineAutomationIntent({ schema: 'agentx.pipeline-automation/v1', mode: 'review_only',
+    policyRef: 'agentx.coding-autonomy/v1', dataClassification: 'public', operations: ['create', 'update', 'delete'],
+    scope: input.scope, sourceFiles: input.scope, lockKeys: input.scope.map(p => `file:${p}`),
+    executionProfile: 'coding-sandbox/v1', verificationProfile: input.verificationProfile,
+    budgets: { maxDurationMs: bounded.workSeconds * 1000, maxAttempts: bounded.maxResumes + 1 + (bounded.reviewResumes || 0), maxCostNanodollars: 0 },
+    humanGates: ['review', 'merge', 'deploy', 'protected_change'] });
+}
+async function authorize(id, input, bind) {
   const task = await readTask(id);
+  // The operator checks the exact plan on the same snapshot used by save's CAS.
+  const binding = bind ? bind(task) : {};
   if (input.confirm !== true || typeof input.authorized !== 'boolean') throw policy.fail('Explicit task authorization required', 'CODING_AUTONOMY_INVALID', 400);
-  const extra = {};
+  const extra = binding.extra || {};
   if (input.authorized && !task.automation && input.scope) {
     if (task.service !== 'agentx-coding' || !require('../helpers/workerTaskScope').contains(task)
       || task.assignee || task.automationAttemptCount || input.lowRisk !== true)
       throw policy.fail('Review the exact scope of an unowned low-risk engineering task');
     const bounded = policy.limits(input.limits);
-    const { normalizePipelineAutomationIntent } = require('../../../shared/pipelineAutomationContract');
-    task.automation = normalizePipelineAutomationIntent({ schema: 'agentx.pipeline-automation/v1', mode: 'review_only',
-      policyRef: 'agentx.coding-autonomy/v1', dataClassification: 'public', operations: ['create', 'update', 'delete'],
-      scope: input.scope, sourceFiles: input.scope, lockKeys: input.scope.map(p => `file:${p}`),
-      executionProfile: 'coding-sandbox/v1', verificationProfile: input.verificationProfile,
-      budgets: { maxDurationMs: bounded.workSeconds * 1000, maxAttempts: bounded.maxResumes + 1 + (bounded.reviewResumes || 0), maxCostNanodollars: 0 },
-      humanGates: ['review', 'merge', 'deploy', 'protected_change'] });
+    task.automation = reviewedIntent(input, bounded);
     task.risk = 'low';
     Object.assign(extra, { automation: task.automation, risk: task.risk });
   }
@@ -126,7 +131,7 @@ async function authorize(id, input) {
   if (preferredExecutorId) state.preferredExecutorId = preferredExecutorId;
   // Removing authorization fences future resumes. An active worker is separately stopped.
   return projection(await save(task, state, extra, undefined,
-    input.authorized ? require('./taskIntakePolicy').guard({ updatedAt: task.updatedAt }, task) : { updatedAt: task.updatedAt }));
+    input.authorized ? require('./taskIntakePolicy').guard({ updatedAt: task.updatedAt, ...binding.guard }, task) : { updatedAt: task.updatedAt }));
 }
 function failedCIWatch(state) {
   return state.authorized && state.correction?.kind === 'failure'
@@ -576,7 +581,7 @@ async function tick() {
     if (config.enabled && !config.active) await select(config);
   } finally { ticking = false; }
 }
-module.exports = { configureControl, readExecutorRegistry, settings, configure, authorize, status, projection, workerManifest,
+module.exports = { reviewedIntent, configureControl, readExecutorRegistry, settings, configure, authorize, status, projection, workerManifest,
   stop, recordReview, recordCodexReview, codexCriteria, recover, continueRecovered, tick, campaign, save, readTask, assessReadiness, UUID,
   submitCodeStepPlan: codeDagCoordinator.submitPlan,
   storeCodeStepArtifact: codeDagCoordinator.storeArtifact,

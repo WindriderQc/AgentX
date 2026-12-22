@@ -24,7 +24,7 @@ only its own grants, even when the native profile has more tools.
 | General | Household lists, ideas and review proposals | shopping_list add_idea get_plant draft_plant_card propose_family_chore propose_world_change world_proposal_status |
 | Owner | Personal browser, single active turn and selected content | youtube_search youtube_play control_presentation |
 | Owner | Current model, runtime observations, routing and planning | model_status task_route judge_calibration work_queue |
-| Owner | Personal tasks, work and native delegation | personal_task_dossier pipeline_executors pipeline_tasks pipeline_feedback pipeline_artifacts work_authority work_relationships consult_team |
+| Owner | Personal tasks, work and native delegation | personal_task_dossier pipeline_brief pipeline_executors pipeline_tasks pipeline_feedback pipeline_artifacts work_authority work_relationships consult_team |
 | Owner | Private sources, personal history and suggestions | source_catalogue source_read team_brief personal_memory mail_journal mail_recall life_history context_suggestions |
 | Owner | Explicit sharing, files, external research, device reads and authorized changes | screen_capture collaboration_context find_files janitor_report_view web_search home_assistant home_assistant_plug |
 | Personal | Local turn, union across installed, eligible contexts | family_open_view family_kitchen_timer get_sound source_read youtube_search youtube_play control_presentation |
@@ -33,6 +33,27 @@ only its own grants, even when the native profile has more tools.
 | Guardian | Restricted read catalogue. Web search additionally requires the Family grant | iss_passes weather math |
 | Shortcut | Personal recognizers and hints disabled together in contract tests | automaticPage deviceHint video picture kidsTasks navigation page timer sound pipeline model |
 | Screen | Model controls for visible content, plus two deliberate gesture boundaries | expand shrink close previous next first last textBigger textSmaller scrollDown scrollUp show openTab |
+
+## Owner engineering requests
+
+On personal channels with the owner grant, `pipeline_brief` captures a
+development request and returns its Pipeline card or a possible duplicate.
+List or read the card from either channel to continue with the same plan.
+Use the same request UUID after a lost capture. Personal errands stay with
+`add_personal_task`, ideas with `add_idea`. The general `create_todo` tool
+records a proposal for separate triage.
+
+The default planner is local. The owner can explicitly choose a cloud plan
+or a second opinion on the current plan and approve the exact public content
+to share. Both go through the installed consultation and budget checks.
+Show the card, revision, scope, tests, execution limits, public draft PR and
+the choice to share criteria with Codex before asking for a decision. A
+separate explicit Go refers to the displayed plan and its current review key.
+If the plan changes, show it again. A campaign still needs Core admission.
+Merge and deployment remain human decisions.
+
+There is no local shortcut for capture, planning or approval. The owner tool
+is absent from the reduced local voice offer, Family and the general bus.
 
 ## What can bypass a model turn
 
