@@ -467,3 +467,38 @@ def test_video_review_compares_free_dictation_on_both_recordings(
         assert len(calls) == 2 and set(calls) == {source, adjusted}
     else:
         assert result is text
+
+
+@pytest.mark.parametrize("language,vocabulary,expected", [
+    ("fr", VIDEO_VOCABULARY, "Lecteur vidéo. Pause, continue, monte, le, son, baisse."),
+    ("fr-CA", "nouveau,terme,alpha", "Lecteur vidéo. Nouveau, terme, alpha."),
+    ("fr", "pause, arbitrary message", VIDEO_PROMPT),
+    ("fr", "mot," * 20 + "mot", VIDEO_PROMPT),
+    ("en", VIDEO_VOCABULARY, VIDEO_PROMPT),
+    ("fr-en", VIDEO_VOCABULARY, VIDEO_PROMPT),
+])
+def test_video_context_follows_the_selected_language_and_validated_guide(video_upload, language, vocabulary, expected):
+    body, calls = video_upload(wav(.8), language, vocabulary=vocabulary)
+    assert body["text"] == "Ne mets pas la vidéo en pause." and "control" not in body
+    for call in calls:
+        assert call["initial_prompt"] == expected
+        assert call["hotwords"] is None and call["vad_filter"] is True
+
+
+def test_guide_alone_cannot_activate_video_recognition(video_upload):
+    body, calls = video_upload(wav(.8), actions=None, vocabulary=VIDEO_VOCABULARY)
+    assert body["text"] == "Ne mets pas la vidéo en pause."
+    assert calls[0]["initial_prompt"] == service.settings.whisper_initial_prompt
+
+
+@pytest.mark.parametrize("primary", ["Pas de son.", "Moins de son.", "Range le pain."])
+def test_video_guide_never_overrides_confident_dictation(monkeypatch, quiet_video_clip, primary):
+    from app.stt import french_review
+    from app.stt.whisper import _transcript
+
+    review = types.SimpleNamespace(model=object(), factory=object())
+    monkeypatch.setattr(service.app.state, "french_dictation_review", review, raising=False)
+    leveled, _ = service._video_input(quiet_video_clip, VIDEO_ACTIONS)
+    monkeypatch.setattr(french_review, "open_words", lambda *_: pytest.fail("unexpected second pass"))
+    text = _transcript(primary, "fr", {"segments": 1, "avgLogProbability": -.29})
+    assert service._review_video(leveled, text, VIDEO_VOCABULARY + ",de", None, original=quiet_video_clip) is text
