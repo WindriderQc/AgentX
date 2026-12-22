@@ -118,15 +118,39 @@ class RuntimeIdentityTest(unittest.TestCase):
     def test_expired_deadline_inside_file_hash_raises_without_sleep(self):
         deadline = time.monotonic() - 1
         with mock.patch.object(runtime.time, "monotonic", return_value=deadline):
-            with self.assertRaises(runtime.RuntimeDeadlineExceeded):
-                runtime.file_hash(self.deep, deadline=deadline)
+            with mock.patch.object(Path, "open") as open_mock:
+                with self.assertRaises(runtime.RuntimeDeadlineExceeded):
+                    runtime.file_hash(self.deep, deadline=deadline)
+            open_mock.assert_not_called()
 
-    def test_empty_file_with_expired_deadline_raises(self):
+    def test_empty_file_with_expired_deadline_raises_after_open(self):
         empty = self.npm / "empty.js"
         empty.write_bytes(b"")
-        deadline = time.monotonic() - 1
-        with self.assertRaises(runtime.RuntimeDeadlineExceeded):
-            runtime.file_hash(empty, deadline=deadline)
+        open_count = [0]
+        monotonic_calls = [0]
+        base_time = time.monotonic()
+        
+        def controlled_monotonic():
+            monotonic_calls[0] += 1
+            # First call (entry check) returns base_time - 1 (before deadline),
+            # subsequent calls return base_time (at deadline, which triggers >=)
+            if monotonic_calls[0] == 1:
+                return base_time - 1
+            return base_time
+        
+        deadline = base_time
+        
+        real_open = Path.open
+        def tracked_open(path, *args, **kwargs):
+            open_count[0] += 1
+            return real_open(path, *args, **kwargs)
+        
+        with mock.patch.object(runtime.time, "monotonic", side_effect=controlled_monotonic):
+            with mock.patch.object(Path, "open", tracked_open):
+                with self.assertRaises(runtime.RuntimeDeadlineExceeded):
+                    runtime.file_hash(empty, deadline=deadline)
+        
+        self.assertEqual(open_count[0], 1, "file should be opened before the return-check raises")
 
     def test_deadline_expires_inside_bundle_file(self):
         isolated_root = Path(tempfile.mkdtemp())
