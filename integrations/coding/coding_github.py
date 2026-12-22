@@ -109,23 +109,30 @@ VERIFICATION_STEP = re.compile(
     r'unittest|pytest|smoke|Compose renders|Scripts parse|round trip'
     r'|\b(?:tests?|testing|testsuite|testng|runtests?|gotestsum|vitest|ctest|nextest|vstest'
     r'|doctests?|gtest|googletest|minitest|nosetests?|xctest)\b', re.I)
-IDENTIFIER_BREAK = re.compile(r'(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])')
+IDENTIFIER_BREAK = re.compile(r'(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])')
 
 
 def verification_steps(steps):
-    # GitHub reports hook names alongside ordinary labels. A standalone
-    # "Post deployment smoke tests" need not be a generated cleanup step.
+    # A pre-hook precedes its action and a post-hook follows it. Standalone
+    # checks like "Post deployment smoke tests" are also valid job steps.
     names = [str(step.get('name', '')).strip() for step in steps]
-    labels = {name.casefold() for name in names}
-    for step, name in zip(steps, names):
-        hook = re.match(r'(?:pre|post)\s+(.+)', name, re.I | re.S)
+    first, last = {}, {}
+    for index, name in enumerate(names):
+        first.setdefault(name.casefold(), index)
+        last[name.casefold()] = index
+    for index, (step, name) in enumerate(zip(steps, names)):
+        hook = re.match(r'(pre|post)\s+(.+)', name.casefold(), re.S)
         if hook:
-            action = hook.group(1).casefold()
-            if action in labels or re.match(r'run\s+|\S+/\S+@', action):
+            phase, action = hook.groups()
+            if action in first:
+                if phase == 'pre' and index < last[action] or phase == 'post' and index > first[action]:
+                    continue
+            elif re.match(r'run\s+|[\w.-]+/[\w./-]+@\S+', action):
+                # A partial job can contain only the generated Run or action hook.
                 continue
         # Split script and build task identifiers, including run_tests.sh
         # and testDebugUnitTest, without matching ordinary words like latest.
-        label = name.replace('_', ' ')
+        label = re.sub(r'[_0-9]+', ' ', name)  # Script separators and runner versions.
         words = IDENTIFIER_BREAK.sub(' ', label)
         if VERIFICATION_STEP.search(label) or VERIFICATION_STEP.search(words):
             yield step

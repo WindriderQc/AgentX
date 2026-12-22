@@ -100,10 +100,18 @@ class CoverageTest(unittest.TestCase):
         self.assertEqual(coverage, '0 verification steps succeeded; 1 skipped/out of scope; 1 pending/failed')
 
     def test_runner_scripts_and_acronym_suites_are_separate_words(self):
-        for name in ('Run python runtests.py', 'Run gotestsum ./...', 'Run APITests', 'Run UITests'):
+        for name in ('Run python runtests.py', 'Run gotestsum ./...', 'Run APITests', 'Run UITests',
+                     'Run ctest3 --output-on-failure', 'Run nosetests3', 'Run CTest12.exe'):
             with self.subTest(name=name):
                 coverage = self.coverage_for((name, 'failure'), (name, 'skipped'))
                 self.assertEqual(coverage, '0 verification steps succeeded; 1 skipped/out of scope; 1 pending/failed')
+
+    def test_reversed_hook_labels_do_not_hide_standalone_verifications(self):
+        label = ('Release tests', 'success')
+        for pair in ((label, ('Pre release tests', 'failure')), (('Post release tests', 'failure'), label)):
+            with self.subTest(pair=pair):
+                self.assertEqual(self.coverage_for(*pair),
+                                 '1 verification steps succeeded; 0 skipped/out of scope; 1 pending/failed')
 
     def test_post_setup_needs_a_matching_action_to_count_as_cleanup(self):
         post = ('Post setup smoke tests', 'failure')
