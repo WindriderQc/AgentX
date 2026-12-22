@@ -129,18 +129,32 @@ class RuntimeIdentityTest(unittest.TestCase):
             runtime.file_hash(empty, deadline=deadline)
 
     def test_deadline_expires_inside_bundle_file(self):
-        target = self.npm / "node_modules/fixture/expire.js"
-        target.write_bytes(b"payload")
+        isolated_root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, isolated_root)
+        isolated_npm = isolated_root / "npm"
+        isolated_npm.mkdir()
+        isolated_file = isolated_npm / "expire.js"
+        isolated_file.write_bytes(b"payload")
         deadline = time.monotonic() + 10
         real_monotonic = runtime.time.monotonic
-        calls = 0
+        expired = False
         def controlled_monotonic():
-            nonlocal calls
-            calls += 1
-            return deadline if calls >= 3 else real_monotonic()
-        with mock.patch.object(runtime.time, "monotonic", side_effect=controlled_monotonic):
+            nonlocal expired
+            if expired:
+                return deadline
+            return real_monotonic()
+        real_open = Path.open
+        def tracked_open(path, *args, **kwargs):
+            nonlocal expired
+            stream = real_open(path, *args, **kwargs)
+            if Path(path) == isolated_file:
+                expired = True
+            return stream
+        with mock.patch.object(runtime.time, "monotonic", side_effect=controlled_monotonic), \
+                mock.patch.object(Path, "open", tracked_open):
             with self.assertRaises(runtime.RuntimeDeadlineExceeded):
-                runtime.bundle_hash(self.npm, self.root, deadline=deadline)
+                runtime.bundle_hash(isolated_npm, isolated_root, deadline=deadline)
+        self.assertTrue(expired, "test must confirm the isolated file was actually read")
 
 
 if __name__ == "__main__":
