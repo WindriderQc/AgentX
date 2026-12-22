@@ -116,6 +116,7 @@ def test_short_upload_language_reaches_decoder_and_selects_prompt(adapter, monke
 
 VIDEO_ACTIONS = "pause,resume,mute,unmute,seek,volumeUp,volumeDown"
 VIDEO_PROMPT = "Video player: pause, resume, mute, unmute, seek, volume up, volume down."
+VIDEO_VOCABULARY = "pause,continue,monte,le,son,baisse"
 
 
 @pytest.mark.parametrize("peak,seconds,padding,actions,expected", [
@@ -142,7 +143,7 @@ def test_level_at_decoder_for_video_upload(monkeypatch, peak, seconds, padding, 
     def decode(audio, **_options):
         with wave.open(audio, "rb") as clip:
             assert (clip.getnchannels(), clip.getsampwidth(), clip.getframerate()) == (1, 2, rate)
-            assert clip.getnframes() == len(samples)
+            assert clip.getnframes() == len(samples) + (round(.025 * rate) if expected else 0)
             received.append(np.frombuffer(clip.readframes(clip.getnframes()), dtype="<i2"))
         return "", 1.0
 
@@ -152,7 +153,9 @@ def test_level_at_decoder_for_video_upload(monkeypatch, peak, seconds, padding, 
     if expected is None:
         np.testing.assert_array_equal(actual, samples)
     else:
-        # A single gain preserves the original waveform and its quiet margins.
+        # Preserve every input sample after the silent lead-in.
+        assert not actual[:round(.025 * rate)].any()
+        actual = actual[round(.025 * rate):]
         np.testing.assert_allclose(actual / 32768, samples / np.max(np.abs(samples)) * expected, atol=2 / 32768)
 
 
@@ -163,13 +166,13 @@ def video_upload(adapter, monkeypatch, request):
     adapter.control.model.heard = "[unk]"
     client = TestClient(adapter.app)
 
-    def upload(payload, language="fr", actions=VIDEO_ACTIONS, *, speech=True):
+    def upload(payload, language="fr", actions=VIDEO_ACTIONS, *, speech=True, vocabulary=None, detected="es"):
         calls = []
 
         def decode(audio, **options):
             assert audio.read() == payload
             calls.append(options)
-            info = types.SimpleNamespace(language=options["language"] or "es",
+            info = types.SimpleNamespace(language=options["language"] or detected,
                                          all_language_probs=[("es", .8), ("fr", .15), ("en", .05)],
                                          duration_after_vad=.5 if speech else 0)
 
@@ -180,11 +183,56 @@ def video_upload(adapter, monkeypatch, request):
 
         monkeypatch.setattr(whisper, "_get_model", lambda *_args: types.SimpleNamespace(transcribe=decode))
         headers = {} if actions is None else {"X-AgentX-Video-Actions": actions}
+        if vocabulary is not None:
+            headers["X-AgentX-Video-Vocabulary"] = vocabulary
         response = client.post(request.param, files={"file": ("mic.wav", payload, "audio/wav")},
                                data={"language": language}, headers=headers)
         assert response.status_code == 200
         return response.json(), calls
     return upload
+
+
+@pytest.fixture
+def video_reviews(monkeypatch):
+    calls = []
+
+    def review(raw, text, vocabulary, cancel):
+        calls.append((raw, str(text), vocabulary, cancel))
+        return text
+
+    monkeypatch.setattr(service, "_review_video", review, raising=False)
+    return calls
+
+
+@pytest.mark.parametrize("language", ["fr", "fr-en"])
+def test_video_vocabulary_reaches_review_once_for_short_french_speech(video_upload, video_reviews, language):
+    clip = wav(.8)
+    body, _ = video_upload(clip, language, vocabulary=VIDEO_VOCABULARY)
+    assert body["detectedLanguage"] == "fr"
+    assert body["text"] == "Ne mets pas la vidéo en pause."
+    (raw, text, vocabulary, cancel), = video_reviews
+    assert (raw, text, vocabulary) == (clip, body["text"], VIDEO_VOCABULARY)
+    assert cancel is not None
+
+
+@pytest.mark.parametrize("seconds,options", [
+    (.8, {"actions": None}), (2.5, {}), (.8, {"language": "en"}),
+    (.8, {"language": "fr-en", "detected": "en"}), (.8, {"speech": False}),
+    (.8, {"vocabulary": None}), (.8, {"vocabulary": ""}),
+], ids=["no-actions", "long", "english", "detected-english", "silence", "absent", "empty"])
+def test_video_review_excludes_ineligible_turns(video_upload, video_reviews, seconds, options):
+    video_upload(wav(seconds), **{"vocabulary": VIDEO_VOCABULARY, **options})
+    assert video_reviews == []
+
+
+def test_standalone_stop_skips_video_review(adapter, video_reviews, monkeypatch):
+    monkeypatch.setattr(adapter, "_transcribe_bytes", lambda *_a, **_kw: pytest.fail("Stop reached dictation"))
+    response = TestClient(adapter.app).post(
+        "/v1/audio/transcriptions/controls", files={"file": ("mic.wav", wav(.8))}, data={"language": "fr"},
+        headers={"X-AgentX-Video-Actions": VIDEO_ACTIONS, "X-AgentX-Video-Vocabulary": VIDEO_VOCABULARY},
+    )
+    assert response.status_code == 200 and response.json()["control"] == "stop"
+    assert video_reviews == []
 
 
 @pytest.mark.parametrize("requested,decoders", [
@@ -295,3 +343,57 @@ def test_controls_name_the_recognizer_that_ran_instead_of_the_requested_model(ad
     assert body["model"] == actual and body["effectiveModel"] == actual
     assert body["requestedModel"] == "requested-model-not-loaded"
     assert decoded == ([] if heard == "stop" else [True])
+
+
+def test_video_review_uses_only_independent_open_dictation(monkeypatch):
+    from app.stt import french_review
+    from app.stt.whisper import _transcript
+
+    review = types.SimpleNamespace(model=object(), factory=object())
+    monkeypatch.setattr(service.app.state, "french_dictation_review", review, raising=False)
+    clip = wav(.8)
+    calls = []
+
+    def listen(model, factory, rate, samples):
+        # No list of choices, prompt or grammar is sent to the second engine.
+        calls.append((model, factory))
+        return [{"word": word, "conf": .96} for word in "monte le son".split()]
+
+    monkeypatch.setattr(french_review, "open_words", listen)
+    text = _transcript("Note le son.", "fr", {"segments": 1, "avgLogProbability": -.75})
+    text.segments = [{"text": str(text), "start": .1, "end": .7}]
+    result = service._review_video(clip, text, VIDEO_VOCABULARY, None)
+    assert result == "monte le son" and result.language == "fr"
+    assert result.segments == [{"text": str(result), "start": .1, "end": .7}]
+    assert result.evidence["videoAcousticReview"] and result.evidence["normalizationChanged"]
+    assert text.segments[0]["text"] == "Note le son."
+    assert calls == [(review.model, review.factory)]
+
+
+@pytest.mark.parametrize("original,score,words,confidence,vocabulary", [
+    ("Baisse le son.", -.85, "monte le son", 1, VIDEO_VOCABULARY),
+    ("Baisse le sang.", -.85, "monte le son", 1, VIDEO_VOCABULARY),
+    ("Ne monte pas le son.", -.85, "monte le son", 1, VIDEO_VOCABULARY),
+    ("Note le son.", -.85, "monte le son", .89, VIDEO_VOCABULARY),
+    ("Note le son.", -.85, "monte autre chose", 1, VIDEO_VOCABULARY),
+    ("Note le son.", -.85, "monte le son", 1, "monte le son"),
+    ("Note le son.", -.85, "monte le son", 1, "pause,continue"),
+    ("Note le son.", -.25, "monte le son", 1, VIDEO_VOCABULARY),
+    ("Merci.", -.9, "pause", 1, VIDEO_VOCABULARY),
+    ("Note le son.", -.85, None, 1, VIDEO_VOCABULARY),
+])
+def test_video_review_preserves_dictation_on_disagreement(monkeypatch, original, score, words, confidence, vocabulary):
+    from app.stt import french_review
+    from app.stt.whisper import _transcript
+
+    review = types.SimpleNamespace(model=object(), factory=object())
+    monkeypatch.setattr(service.app.state, "french_dictation_review", review, raising=False)
+
+    def listen(*_args):
+        if words is None:
+            raise RuntimeError("optional recognizer unavailable")
+        return [{"word": word, "conf": confidence} for word in words.split()]
+
+    monkeypatch.setattr(french_review, "open_words", listen)
+    text = _transcript(original, "fr", {"segments": 1, "avgLogProbability": score})
+    assert service._review_video(wav(.8), text, vocabulary, None) is text

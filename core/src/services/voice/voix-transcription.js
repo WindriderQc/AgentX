@@ -1,5 +1,13 @@
 'use strict';
 
+// Only the shipped French examples supply recognition hints. Keep guide order
+// and leave out numerical arguments, labels and user-defined shortcuts.
+const playerExamples = require('../../../public/js/voice/video-player-examples').fr;
+const playerWords = playerExamples.flatMap(([, examples]) => examples)
+  .join(' ').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
+  .split(/\s+/).filter(word => /^[a-z]{2,20}$/.test(word));
+const playerVocabulary = [...new Set(playerWords)].slice(0, 20).join(',');
+
 // `interceptTranscript(req, result)` may replace a recognized transcript before
 // it reaches the page (Household's owner unlock); null keeps the answer as is.
 async function interceptedAnswer(interceptTranscript, req, response, buffer) {
@@ -24,11 +32,12 @@ function registerTranscriptionProxy(router, { express, normalizeMultipart, upstr
       const contentType = req.get('content-type') || 'application/octet-stream';
       const body = normalizeMultipart(req.body, contentType);
       const headers = { 'Content-Type': contentType };
-      // The only context a browser can select is a capability. Derive the
-      // vocabulary from the tool, never forward client-supplied prompt text.
+      // The browser selects only a capability. Core supplies the tool actions
+      // and guide vocabulary, never client-provided text.
       if (!req.familyDevice && req.get('X-AgentX-Recognition-Context') === 'video_player'
           && ['personal-preview', 'personal-final'].includes(req.get('X-AgentX-Recognition'))) {
         headers['X-AgentX-Video-Actions'] = require('../presentationControl').playerActions.join(',');
+        headers['X-AgentX-Video-Vocabulary'] = playerVocabulary;
       }
       const endpoint = process.env.VOIX_SPOKEN_CONTROLS_ENABLED === 'true'
         ? '/v1/audio/transcriptions/controls' : '/v1/audio/transcriptions';
