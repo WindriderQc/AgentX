@@ -109,6 +109,39 @@ class RuntimeIdentityTest(unittest.TestCase):
             runtime.identity(self.root, self.node, self.probe, deadline=time.monotonic() - 1)
         self.probe.assert_not_called()
 
+    def test_nested_file_hashing_receives_caller_deadline(self):
+        deadline = time.monotonic() + 1000
+        with mock.patch.object(runtime, "file_hash", wraps=runtime.file_hash) as hash_mock:
+            runtime.bundle_hash(self.npm, self.root, deadline=deadline)
+        hash_mock.assert_any_call(self.deep, deadline=deadline)
+
+    def test_expired_deadline_inside_file_hash_raises_without_sleep(self):
+        deadline = time.monotonic() - 1
+        with mock.patch.object(runtime.time, "monotonic", return_value=deadline):
+            with self.assertRaises(runtime.RuntimeDeadlineExceeded):
+                runtime.file_hash(self.deep, deadline=deadline)
+
+    def test_empty_file_with_expired_deadline_raises(self):
+        empty = self.npm / "empty.js"
+        empty.write_bytes(b"")
+        deadline = time.monotonic() - 1
+        with self.assertRaises(runtime.RuntimeDeadlineExceeded):
+            runtime.file_hash(empty, deadline=deadline)
+
+    def test_deadline_expires_inside_bundle_file(self):
+        target = self.npm / "node_modules/fixture/expire.js"
+        target.write_bytes(b"payload")
+        deadline = time.monotonic() + 10
+        real_monotonic = runtime.time.monotonic
+        calls = 0
+        def controlled_monotonic():
+            nonlocal calls
+            calls += 1
+            return deadline if calls >= 3 else real_monotonic()
+        with mock.patch.object(runtime.time, "monotonic", side_effect=controlled_monotonic):
+            with self.assertRaises(runtime.RuntimeDeadlineExceeded):
+                runtime.bundle_hash(self.npm, self.root, deadline=deadline)
+
 
 if __name__ == "__main__":
     unittest.main()
