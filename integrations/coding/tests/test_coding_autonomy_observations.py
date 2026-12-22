@@ -74,6 +74,21 @@ class CoverageTest(unittest.TestCase):
                     {'details_url': 'https://github.com/synthetic/project/actions/runs/1/job/2'}, 'synthetic')
         self.assertEqual(coverage, '0 verification steps succeeded; 1 skipped/out of scope; 0 pending/failed')
 
+    def test_substring_matches_in_ordinary_words_are_not_verification_steps(self):
+        call = Mock(return_value={'steps': [{'name': 'Install latest dependencies', 'conclusion': 'success'},
+                                          {'name': 'Set up contest environment', 'conclusion': 'success'},
+                                          {'name': 'Run pytest', 'conclusion': 'success'}]})
+        coverage = github.check_coverage(call, 'https://api.github.com/repos/synthetic/project',
+                    {'details_url': 'https://github.com/synthetic/project/actions/runs/1/job/2'}, 'synthetic')
+        self.assertEqual(coverage, '1 verification steps succeeded; 0 skipped/out of scope; 0 pending/failed')
+
+    def test_job_with_only_setup_and_cleanup_has_no_verification_steps(self):
+        call = Mock(return_value={'steps': [{'name': 'Set up job', 'conclusion': 'success'},
+                                          {'name': 'Post checkout', 'conclusion': 'success'}]})
+        coverage = github.check_coverage(call, 'https://api.github.com/repos/synthetic/project',
+                    {'details_url': 'https://github.com/synthetic/project/actions/runs/1/job/2'}, 'synthetic')
+        self.assertEqual(coverage, 'no verification steps reported')
+
     def test_failure_annotation_is_bounded_data_and_credentials_are_redacted(self):
         call = Mock(return_value=[{'path': 'source.py', 'start_line': 12, 'message': 'AssertionError: expected 2; token=private-fixture'}])
         detail = github.diagnostics(call, 'https://api.github.com/repos/synthetic/project',

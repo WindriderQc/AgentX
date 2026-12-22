@@ -109,7 +109,8 @@ def check_coverage(request, origin, check, token):
         return 'execution coverage unverified'
     try:
         result = request(f'{origin}/actions/jobs/{job.group(1)}', token=token)
-        steps = [step for step in result.get('steps', []) if re.search(r'test|unittest|pytest|smoke|Compose renders|Scripts parse|round trip', str(step.get('name', '')), re.I)]
+        steps = [step for step in result.get('steps', [])
+                 if re.search(r'\btests?\b|unittest|pytest|smoke|Compose renders|Scripts parse|round trip', str(step.get('name', '')), re.I)]
         if not steps:
             return 'no verification steps reported'
         performed = sum(step.get('conclusion') == 'success' for step in steps)
