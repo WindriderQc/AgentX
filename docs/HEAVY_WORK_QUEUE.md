@@ -229,11 +229,48 @@ related work is dispatching, running or uncertain. An estimated end does not
 promise a reservable slot before that work records its native release. Once
 released, the original waiting request can be placed with its current revision.
 
-Placement groups endpoints on a machine and checks physical resource aliases
-for `at`, `asap` and `tonight`. A topology window may contain its authorized
-requests. Adjacent slots can meet at their boundary. A concurrent change to
+Placement checks physical resource aliases and normally groups endpoints
+on a machine for `at`, `asap` and `tonight`. A topology window may contain its
+authorized requests. Adjacent slots can meet at their boundary. A concurrent change to
 the same request requires a fresh read and a new decision. Automatic
 placement can recompute a free slot if another request moved.
+
+### Sharing a machine
+
+Core rechecks eligibility and capacity at preview, reservation and dispatch.
+Existing whole-machine placements retain their promise. Shared endpoints,
+shared physical device IDs, uncertain work and topology windows stay fenced.
+An estimated end cannot clear an active request. A refused start leaves the
+original reservation and request identity intact. The caller can retry within
+the window after checking the current revision. Normal executor admission,
+host protections, restoration and terminal receipts still apply.
+
+- Two single-endpoint native compute requests (Profiler, Benchmark, image or
+  embedding reindex) may share a machine on separately mapped physical
+  devices. Data must identify a unique fresh collector with recent system
+  measurements (at most 90 seconds), CPU usage and one-minute load below
+  60% of capacity, and at least 16 GiB available memory. Unmapped ports
+  alone cannot establish independent devices.
+- An instance may declare one pair of local diagnostic operators in
+  `/instance/config/heavy-work-sharing.json` on the machine hosting Core.
+  Version 1 contains `primary`, `secondary` and `limits`. Each operator has a
+  distinct `host`, `sourceRef`, `issueUrl`, `keyPrefix`, `suffix` (`uuid`
+  or `hex32`), `receiptRoot`, `receiptPrefix`, `receiptName` and `maxMinutes`.
+  The primary requires a `taskId`. The receipt directory name concatenates
+  the receipt prefix and the exact request key suffix. Only use this for
+  reviewed operators on that Linux host. A secondary may request at most
+  30 minutes. Primary work has precedence even if the secondary booked first.
+  The secondary also checks local available memory (`minAvailableMiB`),
+  one-minute load (`maxLoad1`) and Linux PSI `some` percentages over both
+  10 and 60 seconds (`maxCpuPressure`, `maxMemoryPressure`, `maxIoPressure`).
+  Missing measurements prevent shared starts. These checks govern admission,
+  without preempting running work or guaranteeing future load.
+- Core records the sharing scope on eligible reservations. A changed local
+  policy cannot widen a prior placement. The configured pair also undergoes
+  the check for direct reservations, including those following a preview.
+  Unrelated direct device reservations keep their original conflict checks.
+
+### Profiler planning
 
 The Profiler uses `shared/heavyWorkPlacement.js` and Core's aliases to plan
 lane campaigns. Read `GET /benchmark/api/profiler/evidence/lanes/campaign/plan`
