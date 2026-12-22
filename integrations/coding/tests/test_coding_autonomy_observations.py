@@ -99,6 +99,19 @@ class CoverageTest(unittest.TestCase):
         coverage = self.coverage_for(('Run cargo nextest run', 'failure'), ('Run ./gradlew testDebugUnitTest', 'skipped'))
         self.assertEqual(coverage, '0 verification steps succeeded; 1 skipped/out of scope; 1 pending/failed')
 
+    def test_runner_scripts_and_acronym_suites_are_separate_words(self):
+        for name in ('Run python runtests.py', 'Run gotestsum ./...', 'Run APITests', 'Run UITests'):
+            with self.subTest(name=name):
+                coverage = self.coverage_for((name, 'failure'), (name, 'skipped'))
+                self.assertEqual(coverage, '0 verification steps succeeded; 1 skipped/out of scope; 1 pending/failed')
+
+    def test_post_setup_needs_a_matching_action_to_count_as_cleanup(self):
+        post = ('Post setup smoke tests', 'failure')
+        self.assertEqual(self.coverage_for(post),
+                         '0 verification steps succeeded; 0 skipped/out of scope; 1 pending/failed')
+        self.assertEqual(self.coverage_for(('Setup smoke tests', 'skipped'), post),
+                         '0 verification steps succeeded; 1 skipped/out of scope; 0 pending/failed')
+
     def test_standalone_pre_and_post_checks_are_not_action_hooks(self):
         coverage = self.coverage_for(
             ('Pre release tests', 'skipped'), ('  PRE Custom smoke', 'success'), ('Custom smoke', 'success'),

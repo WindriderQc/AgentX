@@ -103,10 +103,13 @@ def diagnostics(request, origin, check, token):
     return [entry for entry in entries if entry][:12]
 
 
+# Preserve the specific probes. For the generic "test" marker require a
+# token, an identifier component or a known runner, never an arbitrary suffix.
 VERIFICATION_STEP = re.compile(
-    r'\b(?:tests?|testing|testsuite|testng|unittests?\d*|pytest\d*|vitest|ctest|nextest|vstest'
-    r'|doctests?|gtest|googletest|minitest|nosetests?|xctest|smoke(?:tests?)?'
-    r'|Compose renders|Scripts parse|round trip)\b', re.I)
+    r'unittest|pytest|smoke|Compose renders|Scripts parse|round trip'
+    r'|\b(?:tests?|testing|testsuite|testng|runtests?|gotestsum|vitest|ctest|nextest|vstest'
+    r'|doctests?|gtest|googletest|minitest|nosetests?|xctest)\b', re.I)
+IDENTIFIER_BREAK = re.compile(r'(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])')
 
 
 def verification_steps(steps):
@@ -118,12 +121,12 @@ def verification_steps(steps):
         hook = re.match(r'(?:pre|post)\s+(.+)', name, re.I | re.S)
         if hook:
             action = hook.group(1).casefold()
-            if action in labels or re.match(r'(?:run|setup|set up)\s+|\S+/\S+@', action):
+            if action in labels or re.match(r'run\s+|\S+/\S+@', action):
                 continue
         # Split script and build task identifiers, including run_tests.sh
         # and testDebugUnitTest, without matching ordinary words like latest.
         label = name.replace('_', ' ')
-        words = re.sub(r'(?<=[a-z0-9])(?=[A-Z])', ' ', label)
+        words = IDENTIFIER_BREAK.sub(' ', label)
         if VERIFICATION_STEP.search(label) or VERIFICATION_STEP.search(words):
             yield step
 
