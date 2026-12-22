@@ -137,3 +137,25 @@ test('a paused player informs the model without selecting an action or changing 
     assert.doesNotMatch(h.sent[0].request, cue);
   }
 });
+
+test('discovery guidance follows the available search tool, independently of wording', async () => {
+  const cue = /appelle youtube_search une seule fois avant de répondre/;
+  for (const [text, channel] of [
+    ['Je regarderais bien un tutoriel vidéo sur le tissage.', 'text'],
+    ['Ça se trouve en vidéo, le tissage ?', 'voice'],
+    ['Explique-moi juste le tissage, sans vidéo.', 'text']
+  ]) {
+    const { h, offered, events } = await probe(text, null, channel);
+    assert.ok(offered.includes('youtube_search'));
+    assert.match(h.sent[0].request, cue);
+    assert.equal(events.some(e => e.type === 'show'), false);
+  }
+  for (const selected of [list, player]) {
+    const { h, offered } = await probe('Et la suite ?', selected);
+    assert.ok(offered.includes('youtube_search'));
+    assert.doesNotMatch(h.sent[0].request, cue);
+  }
+  const unavailable = await probe('Un tutoriel vidéo ?', null, 'text', { conversationEnv: {} });
+  assert.ok(!unavailable.offered.includes('youtube_search'));
+  assert.doesNotMatch(unavailable.h.sent[0].request, cue);
+});

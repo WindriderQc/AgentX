@@ -35,6 +35,8 @@ function bind({ ownerScreen, entry, body, env, language, backend, session, block
     // the bound tools and never interpolate untrusted titles or wording.
     turnDirective: [
       miss && 'La recherche vidéo littérale n’a rien donné. Si la dictée suggère une correction phonétique claire, appelle youtube_search une seule fois avec le sujet corrigé. Sinon, demande de préciser le nom. Ne répète pas la recherche initiale.',
+      !miss && search && !active && !card?.player
+        && 'Si la personne souhaite voir ou trouver une vidéo sur un sujet clair, même indirectement, appelle youtube_search une seule fois avant de répondre et laisse-la choisir. Une simple demande d’explication, une citation ou une question sur tes capacités ne demande pas de recherche.',
       !miss && search && body?.channel === 'voice' && 'Pour une recherche vidéo, conserve le sujet complet. Si une erreur de dictée rend le sujet incohérent, demande de préciser le nom avant de lancer la recherche. Une graphie phonétique claire suffit.',
       card?.player && 'Le lecteur vidéo est ouvert. Une demande brève de pause, de reprise, de son ou de déplacement concerne ce lecteur. Appelle control_presentation avant de répondre. Pour reprendre la lecture, utilise resume. Pour augmenter ou diminuer le son, même si la dictée est phonétique, utilise volumeUp ou volumeDown. Réserve unmute au rétablissement du son coupé.',
       // A local pause need not appear in the conversation history. Only
