@@ -16,8 +16,9 @@ fs.accessSync(path.join(dist, 'station.html'));
 
 const textures = [
   ...['day.jpg', 'night.jpg', 'mask.jpg'].map(name => '/assets/sbqc/orbital/earth-' + name),
-  '/assets/station/earth-clouds-4k.jpg', '/assets/archives/milky-way/moon.jpg', '/assets/sbqc/orbital/iss.png'
+  '/assets/station/earth-clouds-4k.jpg', '/assets/station/moon-4k.jpg', '/assets/sbqc/orbital/iss.png'
 ];
+const moonFallback = '/assets/archives/milky-way/moon.jpg';
 const cloudFallback = '/assets/sbqc/orbital/earth-clouds.png';
 const profiles = [
   'profilesList.json', 'generic-hand/left.glb', 'generic-hand/right.glb',
@@ -123,11 +124,11 @@ async function checkStation(page, origin, { generatedAt, endpoints }) {
   await page.waitForFunction(() => document.querySelector('#station-readout')?.textContent.includes('Fixture'));
   assert.match(await page.locator('#station-readout').textContent(), /Nuages .*UTC/);
 
-  // A healthy sky never requests the fallback. XR devices fetch profiles on connection.
+  // Fetch the fallback textures explicitly. XR devices fetch profiles on connection.
   await page.evaluate(async paths => Promise.all(paths.map(async url => {
     const result = await fetch(url);
     if (!result.ok || !(await result.arrayBuffer()).byteLength) throw new Error('Missing station asset ' + url);
-  })), [cloudFallback, ...profiles]);
+  })), [cloudFallback, moonFallback, ...profiles]);
   assert.deepEqual(await page.evaluate(() => window.xrRequests), []);
   await page.getByRole('button', { name: 'Entrer dans la station' }).click();
   assert.deepEqual(await page.evaluate(() => window.xrRequests), [{ mode: 'immersive-vr', activated: true }]);
@@ -135,7 +136,7 @@ async function checkStation(page, origin, { generatedAt, endpoints }) {
   const scripts = [...loaded].filter(file => file.endsWith('.js'));
   assert.ok(scripts.length > 0);
   assert.deepEqual(errors, []);
-  console.log(JSON.stringify({ ok: true, sameOrigin: true, cspViolations: 0, scripts: scripts.length, textures: textures.length + 1,
+  console.log(JSON.stringify({ ok: true, sameOrigin: true, cspViolations: 0, scripts: scripts.length, textures: textures.length + 2,
     apiReads: endpoints.length, xrAssets: profiles.length, xrRequest: 'immersive-vr (simulated)', physicalHeadset: false }));
 }
 
