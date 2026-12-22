@@ -298,6 +298,50 @@ describe('inferenceContractService', () => {
     });
   });
 
+  describe('exact tool evidence lookup', () => {
+    const hostUrl = HOSTS[0].url;
+    const hostProfile = { hostId: 'host-a', hostUrl };
+    const model = 'owner/model:8b';
+    const digest = 'sha256:current';
+    const load = (getInferenceEvidence, liveDigest = digest) => resolveCapabilities(model, hostUrl, {
+      configuredHosts: HOSTS,
+      includeArtifactIdentity: true,
+      benchmarkClient: { getInferenceEvidence },
+      resolveArtifactDigest: async () => liveDigest,
+      registryEntry: { modelName: model, installations: [{ hostUrl, digest }] }
+    });
+
+    it.each(['compact', 'legacy'])('uses only tool evidence from the second %s response', async format => {
+      const toolQualification = { state: 'stale', reasons: ['evidence_expired'] };
+      const getInferenceEvidence = jest.fn()
+        .mockResolvedValueOnce({ hostProfile, modelProfile: { name: model } })
+        .mockResolvedValueOnce(format === 'compact' ? { toolQualification }
+          : { hostProfile: null, modelProfile: null, toolQualification });
+      const result = await load(getInferenceEvidence);
+      expect(getInferenceEvidence).toHaveBeenCalledTimes(2);
+      expect(getInferenceEvidence).toHaveBeenNthCalledWith(1, model, hostUrl);
+      expect(getInferenceEvidence).toHaveBeenNthCalledWith(2, model, hostUrl, expect.objectContaining({
+        hostId: hostProfile.hostId, hostUrl, digest, identityQualified: true,
+        runtimeFingerprint: buildRuntimeFingerprint(hostProfile, hostUrl)
+      }), { toolOnly: true });
+      expect(result.artifact).toMatchObject({ matchedProfile: model, hostId: hostProfile.hostId });
+      expect(result.tools).toMatchObject({ state: 'stale', qualified: false, reasons: ['evidence_expired'] });
+    });
+
+    it('skips qualification on digest drift and leaves failed lookups unknown', async () => {
+      const getInferenceEvidence = jest.fn()
+        .mockResolvedValueOnce({ hostProfile })
+        .mockResolvedValueOnce({ hostProfile })
+        .mockRejectedValueOnce(new Error('unavailable'));
+      const drift = await load(getInferenceEvidence, 'sha256:other');
+      expect(getInferenceEvidence).toHaveBeenCalledTimes(1);
+      expect(drift.tools).toMatchObject({ qualified: false, reasons: ['artifact_identity_unqualified'] });
+      const failed = await load(getInferenceEvidence);
+      expect(getInferenceEvidence).toHaveBeenCalledTimes(3);
+      expect(failed.tools).toMatchObject({ state: 'unknown', qualified: false, reasons: ['evidence_missing'] });
+    });
+  });
+
   it('maps only exact fresh supported or unsupported tool evidence and keeps drift unknown', () => {
     const artifact = {
       model: 'owner/model:8b',
