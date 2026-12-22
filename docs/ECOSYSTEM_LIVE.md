@@ -77,7 +77,7 @@ Each satellite has these fields.
 | `id`, `name` | Owner-qualified job identity and display label. External declarations use opaque references. Unsafe labels fall back to the identity. |
 | `scope`, `hostId` | A declared scope takes precedence. A unique supervisor host label in the ecosystem composition selects a host, VM or edge orbit. Without a declared scope or mapped host, placement defaults to `fleet`. Host IDs omit `eco-node:` and are null for fleet or unmapped jobs. |
 | `cadenceSeconds`, `nextRunAt` | Nominal interval and next dated occurrence from the scheduler. Unknown values are null. Weekday schedules use their usual one-day gap. |
-| `observed`, `lastRunAt`, `lastResult` | A dated execution yields its start and `success`, `failure` or `unknown`. A reported `missed` occurrence has no execution. An attempt, preview, simulation or unconfirmed dispatch stays unobserved. A dedicated scheduled receipt takes precedence over a manual run. |
+| `observed`, `lastRunAt`, `lastResult` | A dated execution yields its start and `success`, `failure` or `unknown`. A reported `missed` occurrence has no execution. A supervisor run held with an uncertain outcome is `fenced`, also without an execution, so it never reads like a job never observed. An attempt, preview, simulation or unconfirmed dispatch stays unobserved. A dedicated scheduled receipt takes precedence over a manual run. |
 
 The cache lasts at most five seconds and preserves the original dates.
 The view expires after 30 seconds or when a contributing observation reaches

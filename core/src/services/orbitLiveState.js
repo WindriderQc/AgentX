@@ -38,7 +38,7 @@ function satellite(job, id, at, generated) {
     hostId: scope === 'host' && typeof job.hostId === 'string' && HOST.test(job.hostId) ? job.hostId : null,
     cadenceSeconds: Number.isSafeInteger(job.cadenceSeconds) && job.cadenceSeconds > 0 ? job.cadenceSeconds : null,
     observed, lastRunAt: observed ? iso(start) : null,
-    lastResult: observed ? result : at !== null && result === 'missed' ? 'missed' : 'unknown',
+    lastResult: observed ? result : at !== null && ['missed', 'fenced'].includes(result) ? result : 'unknown',
     nextRunAt: at !== null && next !== null && next >= generated ? iso(next) : null
   };
 }

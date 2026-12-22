@@ -90,7 +90,7 @@ test('scope metadata matches exact declarations and never supplies an obsolete c
 test('only confirmed native starts count, with a scheduled receipt preferred to a manual preview', async () => {
   const cases = [
     { lastRun: null }, { observed: false }, { lastScheduledRun: null },
-    ...['unknown', 'waiting-host', 'running', 'cancelled', 'accepted', 'skipped'].map(state => ({ lastRun: { ...run, state } })),
+    ...['waiting-host', 'running', 'cancelled', 'accepted', 'skipped'].map(state => ({ lastRun: { ...run, state } })),
     ...[null, iso(1), '2030-02-30T00:00:00Z', '2030-05-01T10:00:00'].map(startedAt => ({ lastRun: { ...run, startedAt } })),
     { lastRun: { ...run, jobId: 'other' } }, { lastRun: { ...run, finishedAt: iso(-7200000) } },
     { lastRun: { ...run, metrics: { simulationOnly: true } } }, { lastRun: { ...run, metrics: { manualPreview: true } } }
@@ -99,6 +99,9 @@ test('only confirmed native starts count, with a scheduled receipt preferred to 
     const service = fixture({ operations: { peek: () => ({ ...native, jobs: [{ ...job, ...patch }] }) } });
     expect((await service.readOnly()).jobs[0]).toMatchObject({ observed: false, lastRun: { startedAt: null, result: 'unknown' } });
   }
+  // An uncertain outcome confirms no start either, but it is fenced, not never observed.
+  const fenced = fixture({ operations: { peek: () => ({ ...native, jobs: [{ ...job, lastRun: { ...run, state: 'unknown' } }] }) } });
+  expect((await fenced.readOnly()).jobs[0]).toMatchObject({ observed: false, lastRun: { startedAt: null, result: 'fenced' } });
   const preview = { ...run, metrics: { manualPreview: true } };
   const jobs = [
     { ...job, hostId: 'eco-node:test-node', lastRun: preview, lastScheduledRun: { ...run, state: 'failed' }, schedule: { type: 'weekly' } },

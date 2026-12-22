@@ -100,6 +100,24 @@ test('a reported missed occurrence survives the Operations bridge without invent
   ]);
 });
 
+test('a fenced run with an uncertain outcome stays distinct from a job never observed', async () => {
+  const native = projectSnapshot({
+    contract: 'agentx.operations/v1', revision: 1, observedAt: iso(), jobs: [
+      { id: 'relay', enabled: true, kind: 'local-wrapper', lastRun: {
+        jobId: 'relay', requestId: '12345678-1234-4234-8234-123456789013', trigger: 'scheduled', state: 'unknown',
+        code: 'NATIVE_OUTCOME_UNKNOWN', exitCode: 1, startedAt: iso(-3600000), finishedAt: iso(-3599000)
+      } },
+      { id: 'quiet', enabled: true, kind: 'local-wrapper' }
+    ]
+  });
+  const service = createAutomationsService({ env: {}, now: () => time, operations: { peek: () => native }, readBackup: () => null });
+  const response = await app(service.readOnly).get(route).expect(200);
+  expect(response.body.data.satellites).toMatchObject([
+    { id: 'operations:relay', observed: false, lastRunAt: null, lastResult: 'fenced' },
+    { id: 'operations:quiet', observed: false, lastRunAt: null, lastResult: 'unknown' }
+  ]);
+});
+
 test('unobserved, missed and malformed observations cannot light satellites or revive archived runtimes', () => {
   const jobs = [
     { ...job, owner: 'openclaw', id: 'openclaw:old' },

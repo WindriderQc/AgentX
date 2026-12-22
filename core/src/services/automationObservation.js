@@ -42,6 +42,9 @@ function execution(job, observedAt) {
     || (run.jobId && run.jobId !== job.id && run.jobId !== job.nativeId)) return unknown;
   const state = run.state ?? run.result;
   if (state === 'missed') return { ...unknown, lastResult: 'missed' };
+  // An uncertain outcome stays fenced until an operator reconciles it. It
+  // confirms no start, but it must not read like a job never observed.
+  if (state === 'unknown' && job.owner === 'operations') return { ...unknown, lastResult: 'fenced' };
   const start = instant(run.startedAt ?? run.at);
   const finish = instant(run.finishedAt);
   if (start === null || start > observedAt
