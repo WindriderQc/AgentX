@@ -457,6 +457,31 @@ def _video_words(vocabulary):
     return set(vocabulary.split(","))
 
 
+def _video_guide_echo(text, vocabulary, raw):
+    """A single short burst can make the decoder recite two adjacent guide terms."""
+    evidence = getattr(text, "evidence", {})
+    if (getattr(text, "language", None) != "fr" or evidence.get("segments") != 1
+            or evidence.get("avgLogProbability", 0) > -.5):
+        return None
+    pair = re.fullmatch(r"([a-z]+), +([a-z]+)", text.casefold().strip(" .!?"))
+    if not pair or f",{pair[1]},{pair[2]}," not in f",{vocabulary},":
+        return None
+
+    # Leave a real sequence of instructions intact. Examine the signal
+    # span rather than upload length, which includes the end-of-turn wait.
+    from app.stt.french_review import pcm_clip
+    rate, samples = pcm_clip(raw)
+    width = rate // 100
+    pcm = np.frombuffer(samples, dtype="<i2").astype(np.float32)
+    frames = pcm[:len(pcm) // width * width].reshape(-1, width)
+    levels = np.std(frames, axis=1)
+    active = np.flatnonzero(levels > levels.max() * .1)
+    # In 10 ms frames require 100–450 ms of speech with no extended gap.
+    if len(active) >= 10 and active[-1] - active[0] < 45 and np.diff(active).max() <= 8:
+        return pair[1]
+    return None
+
+
 def _review_video(raw, text, vocabulary, cancel, *, original=None):
     """Compare uncertain short dictation with unprompted French speech recognition."""
     review = getattr(app.state, "french_dictation_review", None)
@@ -531,20 +556,29 @@ def _transcribe_bytes(raw: bytes, filename: str | None, language: str | None, *,
                 prompt = "Lecteur vidéo. " + video_vocabulary.replace(",", ", ").capitalize() + "."
             options["video_prompt"] = prompt
 
-    def decode(payload):
+    def decode(payload, **overrides):
         with io.BytesIO(payload) as audio:
-            return stt.transcribe_path(audio, language=language, **options)
+            return stt.transcribe_path(audio, language=language, **{**options, **overrides})
 
     start = time.perf_counter()
     leveled = raw is not original
-    text, ms = decode(_detector_input(raw) if leveled else raw)
-    if not text and leveled and language in {"fr", "fr-en"} and guide:
-        # The isolated turn passed the signal/background checks but may
-        # have fallen below the detector's minimum duration. One slower
-        # view still has to pass speech detection and open transcription.
+    payload = _detector_input(raw) if leveled else raw
+    text, ms = decode(payload)
+    echo = None
+    if text and leveled and language == "fr" and guide:
+        echo = _video_guide_echo(text, video_vocabulary, raw)
+    if echo or (not text and leveled and language in {"fr", "fr-en"} and guide):
+        # For an echo, vary only the order of the context terms and require
+        # the first word alone. For missed speech, keep the context and
+        # slow the signal. Both retries still use open dictation and VAD.
         check_cancelled(cancel)
         try:
-            retry, _ = decode(_detector_input(raw, slower=True))
+            if echo:
+                terms = sorted(guide, key=lambda word: (-len(word), word))
+                alternate = "Lecteur vidéo. " + ", ".join(terms).capitalize() + "."
+                retry, _ = decode(payload, video_prompt=alternate)
+            else:
+                retry, _ = decode(_detector_input(raw, slower=True))
         except RecognitionCancelled:
             raise
         except RuntimeError:
@@ -552,8 +586,8 @@ def _transcribe_bytes(raw: bytes, filename: str | None, language: str | None, *,
         else:
             check_cancelled(cancel)
             if (getattr(retry, "language", None) == "fr" and retry.evidence.get("segments") == 1
-                    and retry.evidence.get("avgLogProbability", -100) >= -.65
-                    and retry.casefold().strip(" .!?") in guide):
+                    and retry.evidence.get("avgLogProbability", -100) >= (-.45 if echo else -.65)
+                    and retry.casefold().strip(" .!?") in ({echo} if echo else guide)):
                 text = retry
         ms = (time.perf_counter() - start) * 1000
     if (text and guide and "video_prompt" in options
