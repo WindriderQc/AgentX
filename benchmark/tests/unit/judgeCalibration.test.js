@@ -96,6 +96,34 @@ describe('accuracy calibration summary', () => {
         scoring_method: 'decomposed', ...extra
     });
 
+    test.each([[1.4, []], [1.5, []], [1.6, ['mae']]])(
+        'uses the sum of 43 errors when the first error is %s and all displayed averages are 1.50', (first, failed) => {
+            const rows = Array.from({ length: 43 }, (_, i) => {
+                const gold = i % 2 ? 5 : 0;
+                return row(String(i), 'good', gold, gold + (i ? 1.5 : first));
+            });
+            const summary = summarizeAccuracyCalibration(rows, rows.length);
+            expect(summary.mae).toBe(1.5);
+            expect(summary.qualification_counts.absolute_error_tenths).toBe(630 + first * 10);
+            expect(qualificationFailures(summary)).toEqual(failed);
+        });
+
+    test('584.5 of 688 ordered pairs display as 85 percent but miss the threshold', () => {
+        const lower = [...Array(25).fill(3.9), 4, ...Array(17).fill(4.1)];
+        const higher = [...Array(13).fill(5), 4, 3.8, 3.8];
+        const rows = [...lower, ...higher].map((score, i) => row(String(i), 'good', i < lower.length ? 4 : 5, score));
+        const summary = summarizeAccuracyCalibration(rows, rows.length);
+        expect(summary.ordering).toMatchObject({ ordered: 584, tied: 1, comparable_pairs: 688, accuracy_ties_half: 85 });
+        expect(qualificationFailures(summary)).toEqual(['ordering']);
+    });
+
+    test('accepts exactly 85 percent and counts ties as half a pair', () => {
+        const rows = [row('a', 'good', 4, 4), ...[...Array(8).fill(5), 4, 3].map((x, i) => row(String(i), 'good', 5, x))];
+        const summary = summarizeAccuracyCalibration(rows, rows.length);
+        expect(summary.ordering.accuracy_ties_half).toBe(85);
+        expect(qualificationFailures(summary)).toEqual([]);
+    });
+
     test('keeps the statistics the route used to compute inline', () => {
         const rows = [
             row('a', 'clearly_wrong', 1, 3.7),

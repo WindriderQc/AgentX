@@ -280,6 +280,19 @@ describe('judge validation per prompt category (#397)', () => {
         return { ...buildAccuracyCalibrationReport({ host: JUDGE.host, model: JUDGE.model, summary: summary(overrides), results, calibrationSet: set }), judge_config: judgeConfig() };
     };
 
+    test.each([false, true])('category MAE preserves the original decision precision (counts present %s)', async exact => {
+        const items = Array.from({ length: 21 }, (_, i) => ({
+            id: 'case-' + i, category: 'math', gold_score: 5, judge_score: i ? 6.5 : 6.6,
+            abs_diff: i ? 1.5 : 1.6, scoring_method: 'decomposed'
+        }));
+        items.push({ id: 'other', category: 'creative', gold_score: 9, judge_score: 9, abs_diff: 0, scoring_method: 'decomposed' });
+        const record = calibration({ total: 22, scored: 22, mae: 1.44, ordering: { accuracy_ties_half: 100 } });
+        if (exact) record.qualification_counts = { absolute_error_tenths: 316, comparable_pairs: 21, ordered_half_pairs: 42 };
+        await recordAccuracyCalibration({ ...record, results: items });
+        const { math } = await assessJudgeCategories(JUDGE, ['math']);
+        expect(math).toMatchObject({ cases: 21, mae: 1.5, status: exact ? 'failed' : 'validated' });
+    });
+
     test('a qualified judge is validated where its calibration cases agree, and named where they do not', async () => {
         await recordAccuracyCalibration(calibration());
         const categories = await assessJudgeCategories(JUDGE, ['math', 'creative', 'reasoning', 'translation']);
