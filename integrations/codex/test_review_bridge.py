@@ -72,6 +72,8 @@ class TestReviewBridge(unittest.TestCase):
         self.assertEqual(params["thread/start"]["config"]["mcp_servers"], {"owner": {"enabled": False}})
         self.assertFalse(params["thread/start"]["config"]["skills"]["config"][0]["enabled"])
         self.assertEqual(params["turn/start"]["disabledPluginIds"], ["gmail"])
+        self.assertNotIn("outputSchema", params["turn/start"])
+        self.assertNotIn("request_changes", params["turn/start"]["input"][0]["text"])
         self.assertIn("public fixture", params["turn/start"]["input"][0]["text"])
         self.native.turns[0].update(status="completed", items=[{"type": "agentMessage", "text": "public review"}])
         self.native.turns.append({"id": "later-turn", "status": "completed", "items": [
@@ -81,6 +83,60 @@ class TestReviewBridge(unittest.TestCase):
         self.assertEqual(self.bridge.run("start", REQUEST), status)
         self.assertEqual([method for method, _ in self.native.calls].count("thread/start"), 1)
         self.assertEqual([method for method, _ in self.native.calls].count("turn/start"), 1)
+
+    def set_format(self, value):
+        ref = json.loads(self.job["source"]["ref"])
+        self.job["source"]["ref"] = json.dumps({**ref, "format": value})
+
+    def test_pipeline_schema_and_original_review_text(self):
+        self.set_format("pipeline-v1")
+        self.bridge.run("start", REQUEST)
+        params = dict(self.native.calls)["turn/start"]
+        schema = params["outputSchema"]
+        fields = schema["properties"]
+        self.assertFalse(schema["additionalProperties"])
+        self.assertEqual(set(schema["required"]), {"verdict", "findings"})
+        self.assertEqual(set(fields), set(schema["required"]))
+        self.assertEqual(fields["verdict"]["enum"], ["approve", "request_changes", "needs_human"])
+        self.assertEqual(fields["findings"]["type"], "array")
+        finding = fields["findings"]["items"]
+        self.assertFalse(finding["additionalProperties"])
+        self.assertEqual(set(finding["required"]), {"path", "line", "comment"})
+        self.assertEqual(finding["properties"], {
+            "path": {"type": "string"}, "line": {"type": "integer"}, "comment": {"type": "string"}})
+        prompt = params["input"][0]["text"]
+        for fragment in ("meaningful regression tests", "1 to 5", "500 characters", "empty findings array"):
+            self.assertIn(fragment, prompt)
+        review = json.dumps({"verdict": "request_changes", "findings": [
+            {"path": "tests/projection.py", "line": 10, "comment": "Assert the fallback message."}]})
+        self.native.turns[0].update(status="completed", items=[
+            {"type": "agentMessage", "phase": "commentary", "text": "Checking"},
+            {"type": "agentMessage", "text": review}])
+        self.assertEqual(self.bridge.run("status", REQUEST)["review"], review)
+        self.assertEqual(self.bridge.run("start", REQUEST)["review"], review)
+        self.assertEqual([method for method, _ in self.native.calls].count("turn/start"), 1)
+
+    def test_pipeline_does_not_return_a_truncated_verdict_after_lost_ack(self):
+        self.set_format("pipeline-v1")
+        self.native.lose_turn_ack = True
+        with self.assertRaises(TimeoutError):
+            self.bridge.run("start", REQUEST)
+        turn = self.native.turns[0]
+        turn["status"] = "completed"
+        prefix = json.dumps({"verdict": "approve", "findings": []})
+        turn["items"].append({"type": "agentMessage", "text": prefix.ljust(18_000) + "trailing prose"})
+        receipt = self.bridge.run("status", REQUEST)
+        self.assertEqual(receipt["turnId"], "original-turn")
+        self.assertEqual(receipt["state"], "completed")
+        self.assertNotIn("review", receipt)
+
+    def test_invalid_format_is_refused_before_fetching_diff_or_starting_chat(self):
+        for value in (None, False, "pipeline-v2", {"instructions": "custom"}):
+            with self.subTest(value=value), self.assertRaises(Unavailable):
+                self.set_format(value)
+                self.bridge.run("start", REQUEST)
+        self.diff.assert_not_called()
+        self.assertEqual(self.native.calls, [])
 
     def test_closed_admission_or_wrong_profile_never_starts_a_model(self):
         self.queue.return_value = {"admitted": False}

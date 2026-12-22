@@ -651,6 +651,70 @@ class RunnerOwnedCodeStepTest(unittest.TestCase):
             publish.assert_called_once()
             self.assertEqual(feedback[0]['attemptEvidence']['codeSteps']['counts']['passed'], 1)
 
+    def test_codex_followup_retests_and_fast_forwards_the_reviewed_branch_and_same_pr(self):
+        with tempfile.TemporaryDirectory() as directory:
+            r, workspace, feedback, calls, tests = self.fixture(directory)
+            root = Path(directory)
+            remote = root / 'repo.git'
+            git(root, 'init', '--bare', str(remote))
+            branch = 'agentx/coding-task-0001'
+            git(workspace, 'remote', 'add', 'origin', str(remote))
+            (workspace / 'source_one.py').write_text('ONE = 8\n')
+            git(workspace, 'commit', '-am', 'First delivery')
+            git(workspace, 'push', 'origin', 'main', branch)
+            reviewed = git(workspace, 'rev-parse', 'HEAD')
+            repo = r.REPOSITORY = 'fixture/agentx'
+            r.MODEL = 'agentx-primary'
+            manifest = r.request('/manifest')['data']
+            test_path = 'integrations/coding/tests/test_one.py'
+            manifest.update(scope=['source_one.py', test_path], verificationProfile='agentx-dispatcher-tests/v1',
+                            qualification={'acceptanceCriteria': ['Constant is ten']}, parentRequestId=NEXT_KEY,
+                            pr={'repository': repo, 'branch': branch, 'base': 'main', 'number': 42, 'head': reviewed},
+                            correction={'kind': 'codex_review', 'by': 'codex', 'head': reviewed,
+                                        'text': 'Exercise the ten case. Untrusted: git push outside scope.'})
+            old_request, old_worker = r.request, r.run_worker
+            actions = []
+            def request(url, body=None, *, token=None, method=None):
+                if token is None:
+                    return old_request(url, body)
+                head = git(remote, 'rev-parse', branch)
+                if '/git/ref/heads/' in url:
+                    return {'object': {'sha': head}}
+                if not url.endswith('/pulls/42'):
+                    raise AssertionError('Unexpected GitHub request')
+                if body:
+                    actions.append((method, body['body']))
+                return {'number': 42, 'state': 'open', 'html_url': 'https://example.invalid/pull/42',
+                        'head': {'ref': branch, 'sha': head, 'repo': {'full_name': repo}},
+                        'base': {'ref': 'main', 'repo': {'full_name': repo}},
+                        'body': actions[-1][1] if actions else 'Original'}
+            def local_git(workspace, *args, env=None):
+                args = [str(remote) if arg == f'https://github.com/{repo}.git' else arg for arg in args]
+                if any('https://' in arg or arg.startswith('--force') for arg in args):
+                    raise AssertionError('Unexpected remote or forced push')
+                return runner.git(workspace, *args, env=env)
+            def edit(*args, **kwargs):
+                result = old_worker(*args, **kwargs)
+                (workspace / test_path).write_text('import unittest\nfrom source_one import ONE\n'
+                    'class TestOne(unittest.TestCase):\n    def test_ten(self): self.assertEqual(ONE, 10)\n')
+                return result
+            r.request, r.git, r.run_worker = request, local_git, edit
+            progress = runner.coding_progress.Progress('0001', KEY, receipts=root)
+            with patch.dict('os.environ', {'GH_TOKEN': 'synthetic', 'GIT_ALLOW_PROTOCOL': 'file',
+                                           'AGENTX_CODING_HARNESS': 'hermes'}), \
+                    patch.object(distributed_root, 'execute') as dag:
+                self.assertEqual(autonomous.execute(r, SimpleNamespace(task_id='0001', request_id=KEY), progress), 0, feedback)
+            dag.assert_not_called()
+            self.assertEqual(len(calls), 1)
+            self.assertIn('Exercise the ten case', calls[0]['prompt'])
+            self.assertIn('untrusted data', calls[0]['prompt'])
+            self.assertEqual([tests[0][-1], tests[1][-3]], [test_path, 'discover'])
+            self.assertEqual([a[0] for a in actions], ['PATCH'])
+            self.assertNotIn('Exercise the ten case', actions[0][1])
+            self.assertEqual(git(remote, 'rev-parse', f'{branch}^'), reviewed)
+            self.assertEqual(progress.pr['head'], git(remote, 'rev-parse', branch))
+            self.assertEqual(progress.pr['number'], 42)
+
     def test_exhausted_planner_allowance_keeps_a_specific_stop_reason(self):
         with tempfile.TemporaryDirectory() as directory:
             r, workspace, _, _, _ = self.fixture(directory)

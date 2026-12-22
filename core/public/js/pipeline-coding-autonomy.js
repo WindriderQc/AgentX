@@ -183,6 +183,12 @@
         const delivery = task.delivery;
         const link = element('a', `PR #${task.pr.number}${delivery?.merged ? ' · merged' : delivery?.state === 'closed' ? ' · closed' : ''} · ${task.pr.head.slice(0, 12)}`);
         link.href = task.pr.url; link.rel = 'noopener'; article.append(link);
+        for (const review of task.codexReviews || []) {
+          const verdict = review.verdict === 'request_changes' ? `requested changes (${review.findingCount})`
+            : review.verdict === 'approve' ? 'recommended approval' : 'requested human review';
+          const current = review.head === task.pr.head && (!delivery || delivery.head === review.head);
+          article.append(element('p', `Codex ${verdict} · ${review.head.slice(0, 12)} · ${current ? 'published commit' : 'earlier commit'}`));
+        }
         const last = delivery || task.observations.at(-1);
         article.append(element('p', `PR published. CI ${last ? last.checks.map(c => `${c.name}: ${c.state} (${c.coverage || "execution coverage unverified"})`).join(' · ') : 'not yet observed'}. Installation and product acceptance have no receipt from this loop.`));
         if (delivery) article.append(element('p', `Observed ${delivery.observedAt} · CI ${delivery.ci}${delivery.headMatches ? ' on the published commit' : ` on a different remote commit ${delivery.head.slice(0, 12)}; original worker head retained`}. Human acceptance remains a separate decision.`));

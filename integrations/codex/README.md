@@ -102,6 +102,15 @@ before creating the tool. Its two operations take the same Core request UUID.
 
 Run the socket tool test with `node --test integrations/openclaw/codex-review/review-tool.test.js`.
 
+### Pipeline review format
+
+The opt-in [Pipeline operator driver](../../docs/CODING_AUTONOMY.md#independent-codex-review-during-a-hermes-campaign)
+includes `format: "pipeline-v1"` and the coding chat ID in the diagnostic
+manifest. The bridge requests a JSON verdict through the native turn output
+schema. It returns the original JSON text as `review`. Core checks the
+finished operator receipt and validates findings before any correction.
+Omitting the format retains ordinary free-text reviews.
+
 ### MCP stdio for a dedicated Hermes profile
 
 [review_mcp.py](review_mcp.py) exposes the same `codex_review` operations
