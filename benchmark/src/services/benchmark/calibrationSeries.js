@@ -1,6 +1,7 @@
 'use strict';
 
 const { Types } = require('mongoose');
+const { canonicalSha256Digest } = require('../../../../shared/artifactIdentity');
 const { fingerprint } = require('../../../../shared/workerContract');
 const { isDeepStrictEqual } = require('node:util');
 const { UNKNOWN, workload, closedDispatch, lateRelease, discardedAttempt } = require('./calibrationSettlement');
@@ -191,8 +192,21 @@ async function execute(request, doc, cases, resumed) {
         check(contractFingerprint && contractFingerprint === contractOf(config)
             && (!previousContract || previousContract === contractFingerprint)
             && Object.entries(judge).every(([key, value]) => config[key] === value), 'CALIBRATION_CONTRACT_CHANGED');
+        // A placement preview makes no claim. Recheck it inside the native
+        // admission, including on the first slice before a series has results.
+        const proof = doc.judge.placement;
+        let pinnedJudge = false;
+        if (proof) {
+            check(proof.contractFingerprint === contractFingerprint
+                && proof.referenceFingerprint === currentReferenceFingerprint(), 'CALIBRATION_PLACEMENT_CHANGED');
+            const { checkPlacementPin } = require('./calibrationPlacementInventory');
+            const pin = await checkPlacementPin(judge.host, judge.model,
+                frozen.execution_contract.artifact.digest, judge.num_ctx, proof.resourceFingerprint);
+            check(fingerprint(pin) === proof.pinFingerprint, 'CALIBRATION_PLACEMENT_CHANGED');
+            pinnedJudge = pin && pin.digest === canonicalSha256Digest(frozen.execution_contract.artifact.digest);
+        }
         lifecycle.assertActive();
-        if (resumed) await warmResumedJudge(frozen, lifecycle);
+        if (resumed && !pinnedJudge) await warmResumedJudge(frozen, lifecycle);
         started = true;
         const score = () => scoreCalibrationCases(cases, { ...frozen, cancelSignal: lifecycle.signal });
         const scored = await (scorerVersion === CANDIDATE_SCORER_VERSION ? withCandidateRubric(score) : score());

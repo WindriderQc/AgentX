@@ -20,13 +20,22 @@ function exact(value, keys) {
 
 // Keep the selector in the queued intent and the immutable series input.
 // The execution contract describes the model, not the scoring protocol.
+const proofKeys = ['contractFingerprint', 'referenceFingerprint', 'pinFingerprint', 'resourceFingerprint', 'scorerVersion'];
+
 function seriesScorerVersion(judge) {
+    if (judge && Object.hasOwn(judge, 'placement')) {
+        const { placement, ...settings } = judge;
+        const version = seriesScorerVersion(settings);
+        return version && exact(placement, proofKeys) && placement.scorerVersion === version
+            && proofKeys.slice(0, -1).every(key => typeof placement[key] === 'string'
+                && /^[a-f0-9]{64}$/.test(placement[key])) ? version : null;
+    }
     if (exact(judge, judgeKeys)) return SCORER_VERSION;
     if (exact(judge, candidateKeys) && judge.scorerVersion === CANDIDATE_SCORER_VERSION) return CANDIDATE_SCORER_VERSION;
     return null;
 }
 
-function executionJudge({ scorerVersion, ...settings }) {
+function executionJudge({ scorerVersion, placement, ...settings }) {
     return settings;
 }
 
@@ -69,6 +78,8 @@ async function verifyDispatch(body) {
         && job.kind === 'diagnostic' && job.executor?.mode === 'operator'
         && ['running', 'dispatching'].includes(job.state)
         && Array.isArray(job.hosts) && job.hosts.length === 1 && job.hosts[0] === body.judge.host
+        && (!body.judge.placement || (Array.isArray(job.resourceIds)
+            && fingerprint(job.resourceIds) === body.judge.placement.resourceFingerprint))
         && Date.parse(job.notBefore) <= now && Date.parse(job.startBefore) > now
         && Date.parse(job.reservation?.start) <= now && Date.parse(job.reservation?.end) > now
         && typeof job.title === 'string' && job.title.startsWith('Calibration ' + intentHash(body))) return;
@@ -76,4 +87,4 @@ async function verifyDispatch(body) {
     throw Object.assign(new Error(code), { code, statusCode: 409 });
 }
 
-module.exports = { validateRequest, verifyDispatch, intentHash, seriesPattern, seriesScorerVersion, executionJudge };
+module.exports = { validJudge, validateRequest, verifyDispatch, intentHash, seriesPattern, seriesScorerVersion, executionJudge };

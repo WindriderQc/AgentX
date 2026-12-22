@@ -75,6 +75,10 @@ function checkResident(row, model, contextSize) {
 async function readResidency(host, model, contextSize, judgeDigest) {
     const configured = permanentPin(await getDedicationStatuses(), host, model);
     const { models } = await listRunning(host);
+    return verifyResidentSlot(configured, models, model, contextSize, judgeDigest);
+}
+
+function verifyResidentSlot(configured, models, model, contextSize, judgeDigest) {
     if (!Array.isArray(models) || ![1, 2].includes(models.length)) throw conflict('RESIDENCY');
     const primary = models.find(row => exactModelNamesMatch(row?.name || row?.model, configured.model));
     const digest = checkResident(primary, configured.model, configured.contextSize);
@@ -116,4 +120,4 @@ async function replayJudgeProfile(seriesId) {
     }
 }
 
-module.exports = { replayJudgeProfile };
+module.exports = { replayJudgeProfile, permanentPin, verifyResidentSlot };

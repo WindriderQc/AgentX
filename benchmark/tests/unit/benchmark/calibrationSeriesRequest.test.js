@@ -128,3 +128,20 @@ describe('Core dispatch', () => {
         await expect(verifyDispatch(request)).rejects.toMatchObject({ statusCode: 409 });
     });
 });
+
+test('a planned slice binds the physical resources in the dispatched queue receipt', async () => {
+    const { fingerprint } = require('../../../../shared/workerContract');
+    const proof = { pinFingerprint: 'c'.repeat(64), contractFingerprint: 'd'.repeat(64),
+        referenceFingerprint: 'e'.repeat(64), resourceFingerprint: fingerprint(['gpu']), scorerVersion: SCORER_VERSION };
+    const body = { ...request, judge: { ...judge, placement: proof } };
+    const now = Date.now();
+    const start = new Date(now - 1000).toISOString();
+    const end = new Date(now + 60000).toISOString();
+    const job = { id: body.queueRequestId, dispatchId: body.dispatchId, key: body.requestId,
+        title: 'Calibration ' + intentHash(body), state: 'dispatching', kind: 'diagnostic', executor: { mode: 'operator' },
+        hosts: [judge.host], notBefore: start, startBefore: end, reservation: { start, end } };
+    getHeavyWork.mockResolvedValue({ ...job, resourceIds: ['other-gpu'] });
+    await expect(verifyDispatch(body)).rejects.toMatchObject({ code: 'CALIBRATION_DISPATCH_MISMATCH' });
+    getHeavyWork.mockResolvedValue({ ...job, resourceIds: ['gpu'] });
+    await expect(verifyDispatch(body)).resolves.toBeUndefined();
+});
