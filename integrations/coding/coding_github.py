@@ -122,8 +122,10 @@ COMMAND_LABEL = re.compile(
 # as "logs and test-results.xml" attached to the original file operation.
 CLAUSE_BREAK = re.compile(
     r'[;&|\n]+|(?:\s+(?:and(?:\s+then)?|then)|[,+])\s+'
-    r'(?=(?:run|execute|tests?|pytest|unittest|smoke|verify)(?:\s|$))'
+    r'(?=(?:run|execute|tests?|pytest|unittest|smoke|verify|npm|pnpm|yarn|npx|go|cargo|make|python[\d.]*)(?:\s|$))'
     r'(?!tests?\s+(?:reports?|results?|logs?)\b)', re.I)
+RESULT_ACTION = re.compile(
+    r'^[\w.-]+/[\w./-]*(?:publish|upload|download|report|cache)[\w./-]*@\S+$', re.I)
 
 
 def operation_label(part):
@@ -147,12 +149,17 @@ def is_verification(name):
     command = False
     for clause in CLAUSE_BREAK.split(name):
         part = clause.strip()
-        run = re.match(r'run\s+', part, re.I)
+        run = re.match(r'(?:run|execute)\s+', part, re.I)
         if run:
             part = part[run.end():]
         command = command or bool(run or COMMAND_LABEL.match(part))
         operation = operation_label(part)
-        if FILE_OPERATION.match(operation) or PACKAGE_SETUP.match(operation):
+        if RESULT_ACTION.fullmatch(part) or PACKAGE_SETUP.match(operation):
+            continue
+        # "Cache invalidation tests" names a suite. "Cache pytest dependencies"
+        # describes setup, even though it includes the name of a test runner.
+        suite = not command and re.search(r'\s+tests?$', part, re.I)
+        if FILE_OPERATION.match(operation) and not suite:
             continue
         label = re.sub(r'[_0-9]+', ' ', part)
         words = IDENTIFIER_BREAK.sub(' ', label)

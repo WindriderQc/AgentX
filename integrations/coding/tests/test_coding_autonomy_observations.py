@@ -120,7 +120,9 @@ class CoverageTest(unittest.TestCase):
     def test_setup_clauses_and_pipelines_can_also_execute_verification(self):
         for label in ('Install dependencies and run pytest', 'Install dependencies and test',
                       'Install dependencies then pytest', 'Install dependencies, run pytest',
-                      'Install dependencies + run tests', 'Run cat packages.txt | xargs go test',
+                      'Install dependencies + run tests', 'Install dependencies then npm test',
+                      'Install packages and go test', 'Install dependencies then python -m unittest',
+                      'Execute paratest --processes=4', 'Run cat packages.txt | xargs go test',
                       'Run cd app && paratest --processes=4', 'Run cd app; paratest'):
             with self.subTest(label=label):
                 coverage = self.coverage_for((label, 'failure'), (label, 'skipped'))
@@ -151,6 +153,13 @@ class CoverageTest(unittest.TestCase):
                                      ('Run sudo -u runner /bin/cp reports/round_trip.xml out/', 'success'),
                                      ('Run cp reports/projecttests.xml out/', 'success'))
         self.assertEqual(coverage, '0 verification steps succeeded; 1 skipped/out of scope; 0 pending/failed')
+
+    def test_cache_suite_is_distinct_from_cache_and_publish_actions(self):
+        coverage = self.coverage_for(
+            ('Cache invalidation tests', 'failure'), ('Cache pytest dependencies', 'success'),
+            ('Run actions/cache@v4', 'success'), ('Run EnricoMi/publish-unit-test-result-action@v2', 'success'),
+            ('Run pytest', 'skipped'))
+        self.assertEqual(coverage, '0 verification steps succeeded; 1 skipped/out of scope; 1 pending/failed')
 
     def test_action_reference_followed_by_a_check_is_not_an_orphan_hook(self):
         coverage = self.coverage_for(('Post actions/test@v1', 'success'), ('Post org/api@v2 smoke tests', 'failure'))
