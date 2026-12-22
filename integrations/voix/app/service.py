@@ -12,6 +12,7 @@ import io
 import logging
 import re
 import time
+import wave
 from contextlib import asynccontextmanager
 from functools import partial
 from pathlib import Path
@@ -401,17 +402,39 @@ def _audio_response(samples: np.ndarray, sample_rate: int, response_format: str 
     return Response(content=buffer.getvalue(), media_type=media_type)
 
 
-def _video_prompt(raw: bytes, actions: str | None) -> str | None:
+def _level_video_speech(raw: bytes, rate: int, samples: bytes) -> bytes:
+    """Lift a quiet, isolated utterance without cutting its consonants or bypassing VAD."""
+    pcm = np.frombuffer(samples, dtype="<i2").astype(np.float32) / 32768
+    peak = np.max(np.abs(pcm))
+    if not .05 <= peak < .4:
+        return raw
+    # Require at least 100 ms of signal above a distinctly quieter background.
+    width = rate // 100
+    frames = pcm[:len(pcm) // width * width].reshape(-1, width)
+    if len(frames) < 12:
+        return raw
+    level = np.std(frames, axis=1)
+    if np.count_nonzero(level >= max(.01, np.percentile(level, 10) * 5)) < 10:
+        return raw
+
+    out = io.BytesIO()
+    with wave.open(out, "wb") as audio:
+        audio.setparams((1, 2, rate, 0, "NONE", ""))
+        audio.writeframes(np.rint(pcm * (.8 * 32768 / peak)).astype("<i2").tobytes())
+    return out.getvalue()
+
+
+def _video_input(raw: bytes, actions: str | None) -> tuple[bytes, str | None]:
     """Only a brief mono PCM turn gets Core's playback capability names."""
     if not actions or len(actions) > 160 or not re.fullmatch(r"[a-z][a-zA-Z]{0,23}(?:,[a-z][a-zA-Z]{0,23}){0,11}", actions):
-        return None
+        return raw, None
     from app.stt.french_review import pcm_clip
 
     clip = pcm_clip(raw)
     if clip is None or len(clip[1]) > 2.4 * clip[0] * 2:
-        return None
+        return raw, None
     names = [re.sub(r"([A-Z])", r" \1", name).lower() for name in actions.split(",")]
-    return "Video player: " + ", ".join(names) + "."
+    return _level_video_speech(raw, *clip), "Video player: " + ", ".join(names) + "."
 
 
 def _transcribe_bytes(raw: bytes, filename: str | None, language: str | None, *, cancel=None,
@@ -423,8 +446,10 @@ def _transcribe_bytes(raw: bytes, filename: str | None, language: str | None, *,
     if language and language.strip().lower().replace("_", "-") == "fr-ca":
         language = "fr"
     options = {"cancel": cancel} if cancel is not None else {}
-    if language in {"fr", "en", "fr-en"} and (prompt := _video_prompt(raw, video_actions)):
-        options["video_prompt"] = prompt
+    if language in {"fr", "en", "fr-en"} and video_actions:
+        raw, prompt = _video_input(raw, video_actions)
+        if prompt:
+            options["video_prompt"] = prompt
 
     def decode(payload):
         with io.BytesIO(payload) as audio:
