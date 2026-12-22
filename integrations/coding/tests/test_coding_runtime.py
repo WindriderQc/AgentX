@@ -109,6 +109,77 @@ class RuntimeIdentityTest(unittest.TestCase):
             runtime.identity(self.root, self.node, self.probe, deadline=time.monotonic() - 1)
         self.probe.assert_not_called()
 
+    def test_nested_file_hashing_receives_caller_deadline(self):
+        deadline = time.monotonic() + 1000
+        with mock.patch.object(runtime, "file_hash", wraps=runtime.file_hash) as hash_mock:
+            runtime.bundle_hash(self.npm, self.root, deadline=deadline)
+        hash_mock.assert_any_call(self.deep, deadline=deadline)
+
+    def test_expired_deadline_inside_file_hash_raises_without_sleep(self):
+        deadline = time.monotonic() - 1
+        with mock.patch.object(runtime.time, "monotonic", return_value=deadline):
+            with mock.patch.object(Path, "open") as open_mock:
+                with self.assertRaises(runtime.RuntimeDeadlineExceeded):
+                    runtime.file_hash(self.deep, deadline=deadline)
+            open_mock.assert_not_called()
+
+    def test_empty_file_with_expired_deadline_raises_after_open(self):
+        empty = self.npm / "empty.js"
+        empty.write_bytes(b"")
+        open_count = [0]
+        monotonic_calls = [0]
+        base_time = time.monotonic()
+        
+        def controlled_monotonic():
+            monotonic_calls[0] += 1
+            # First call (entry check) returns base_time - 1 (before deadline),
+            # subsequent calls return base_time (at deadline, which triggers >=)
+            if monotonic_calls[0] == 1:
+                return base_time - 1
+            return base_time
+        
+        deadline = base_time
+        
+        real_open = Path.open
+        def tracked_open(path, *args, **kwargs):
+            open_count[0] += 1
+            return real_open(path, *args, **kwargs)
+        
+        with mock.patch.object(runtime.time, "monotonic", side_effect=controlled_monotonic):
+            with mock.patch.object(Path, "open", tracked_open):
+                with self.assertRaises(runtime.RuntimeDeadlineExceeded):
+                    runtime.file_hash(empty, deadline=deadline)
+        
+        self.assertEqual(open_count[0], 1, "file should be opened before the return-check raises")
+
+    def test_deadline_expires_inside_bundle_file(self):
+        isolated_root = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, isolated_root)
+        isolated_npm = isolated_root / "npm"
+        isolated_npm.mkdir()
+        isolated_file = isolated_npm / "expire.js"
+        isolated_file.write_bytes(b"payload")
+        deadline = time.monotonic() + 10
+        real_monotonic = runtime.time.monotonic
+        expired = False
+        def controlled_monotonic():
+            nonlocal expired
+            if expired:
+                return deadline
+            return real_monotonic()
+        real_open = Path.open
+        def tracked_open(path, *args, **kwargs):
+            nonlocal expired
+            stream = real_open(path, *args, **kwargs)
+            if Path(path) == isolated_file:
+                expired = True
+            return stream
+        with mock.patch.object(runtime.time, "monotonic", side_effect=controlled_monotonic), \
+                mock.patch.object(Path, "open", tracked_open):
+            with self.assertRaises(runtime.RuntimeDeadlineExceeded):
+                runtime.bundle_hash(isolated_npm, isolated_root, deadline=deadline)
+        self.assertTrue(expired, "test must confirm the isolated file was actually read")
+
 
 if __name__ == "__main__":
     unittest.main()
