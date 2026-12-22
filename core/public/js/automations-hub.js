@@ -7,7 +7,7 @@
   const seconds = new Intl.NumberFormat('fr-CA');
   const when = value => value && Number.isFinite(Date.parse(value)) ? date.format(new Date(value)) : 'Non communiqué';
   const time = value => value && Number.isFinite(Date.parse(value)) ? `<time datetime="${esc(value)}">${esc(when(value))}</time>` : 'Non communiqué';
-  const results = {success: 'Succès', failure: 'Échec', missed: 'Passage manqué', unknown: 'Résultat inconnu'};
+  const results = {success: 'Succès', failure: 'Échec', missed: 'Passage manqué', fenced: 'Bloqué, à réconcilier', unknown: 'Résultat inconnu'};
   const kinds = {declaration: ['fa-server', 'Horaire externe'], backup: ['fa-box-archive', 'Sauvegarde'], archive: ['fa-clock-rotate-left', 'Archive']};
   const states = {completed: ['good', 'Réussie'], failed: ['error', 'En erreur'], running: ['live', 'En cours'], unknown: ['warning', 'À vérifier'], attention: ['error', 'À surveiller'], paused: ['neutral', 'En pause'], archived: ['neutral', 'Archivée'], never: ['neutral', 'À valider'], declared: ['neutral', 'Déclarée']};
   let connected = false;
