@@ -81,7 +81,8 @@ class CoverageTest(unittest.TestCase):
 
     def test_substring_matches_in_ordinary_words_are_not_verification_steps(self):
         coverage = self.coverage_for(('Install latest dependencies', 'success'),
-                                     ('Set up contest environment', 'success'), ('Run pytest', 'success'))
+                                     ('Set up contest environment', 'success'), ('Run ./bin/latest', 'success'),
+                                     ('Run make contest', 'success'), ('Run pytest', 'success'))
         self.assertEqual(coverage, '1 verification steps succeeded; 0 skipped/out of scope; 0 pending/failed')
 
     def test_hooks_and_setup_do_not_turn_skipped_verification_into_success(self):
@@ -105,6 +106,16 @@ class CoverageTest(unittest.TestCase):
             with self.subTest(name=name):
                 coverage = self.coverage_for((name, 'failure'), (name, 'skipped'))
                 self.assertEqual(coverage, '0 verification steps succeeded; 1 skipped/out of scope; 1 pending/failed')
+
+    def test_compound_runner_executables_and_build_targets_keep_outcomes(self):
+        for name in ('Run vendor/bin/paratest', 'Run make kselftest', 'Run ./bin/projecttests'):
+            with self.subTest(name=name):
+                coverage = self.coverage_for((name, 'failure'), (name, 'skipped'))
+                self.assertEqual(coverage, '0 verification steps succeeded; 1 skipped/out of scope; 1 pending/failed')
+
+    def test_action_reference_followed_by_a_check_is_not_an_orphan_hook(self):
+        coverage = self.coverage_for(('Post actions/test@v1', 'success'), ('Post org/api@v2 smoke tests', 'failure'))
+        self.assertEqual(coverage, '0 verification steps succeeded; 0 skipped/out of scope; 1 pending/failed')
 
     def test_reversed_hook_labels_do_not_hide_standalone_verifications(self):
         label = ('Release tests', 'success')

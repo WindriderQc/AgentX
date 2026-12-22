@@ -109,6 +109,11 @@ VERIFICATION_STEP = re.compile(
     r'unittest|pytest|smoke|Compose renders|Scripts parse|round trip'
     r'|\b(?:tests?|testing|testsuite|testng|runtests?|gotestsum|vitest|ctest|nextest|vstest'
     r'|doctests?|gtest|googletest|minitest|nosetests?|xctest)\b', re.I)
+# Executable names and build targets can include a project prefix. Keep
+# that convention local to commands instead of applying it to prose.
+TEST_COMMAND = re.compile(
+    r'(?:^run\s+|[/\\]|\b(?:make|ninja|cargo|gradlew?)\s+)'
+    r'(?!(?:latest|contest|attest|detest|protest)s?\b)[a-z]+tests?\d*(?=$|[.\s])', re.I)
 IDENTIFIER_BREAK = re.compile(r'(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])')
 
 
@@ -127,14 +132,14 @@ def verification_steps(steps):
             if action in first:
                 if phase == 'pre' and index < last[action] or phase == 'post' and index > first[action]:
                     continue
-            elif re.match(r'run\s+|[\w.-]+/[\w./-]+@\S+', action):
+            elif re.match(r'run\s+', action) or re.fullmatch(r'[\w.-]+/[\w./-]+@\S+', action):
                 # A partial job can contain only the generated Run or action hook.
                 continue
         # Split script and build task identifiers, including run_tests.sh
         # and testDebugUnitTest, without matching ordinary words like latest.
         label = re.sub(r'[_0-9]+', ' ', name)  # Script separators and runner versions.
         words = IDENTIFIER_BREAK.sub(' ', label)
-        if VERIFICATION_STEP.search(label) or VERIFICATION_STEP.search(words):
+        if VERIFICATION_STEP.search(label) or VERIFICATION_STEP.search(words) or TEST_COMMAND.search(name):
             yield step
 
 
