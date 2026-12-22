@@ -520,9 +520,15 @@ def _transcribe_bytes(raw: bytes, filename: str | None, language: str | None, *,
         language = "fr"
     original = raw
     options = {"cancel": cancel} if cancel is not None else {}
+    guide = _video_words(video_vocabulary)
     if language in {"fr", "en", "fr-en"} and video_actions:
         raw, prompt = _video_input(raw, video_actions)
         if prompt:
+            # English action identifiers can prime an English answer even
+            # with French selected. Preserve the order of Core's validated
+            # guide words. This is context for open dictation, not a grammar.
+            if language == "fr" and guide:
+                prompt = "Lecteur vidéo. " + video_vocabulary.replace(",", ", ").capitalize() + "."
             options["video_prompt"] = prompt
 
     def decode(payload):
@@ -532,7 +538,7 @@ def _transcribe_bytes(raw: bytes, filename: str | None, language: str | None, *,
     start = time.perf_counter()
     leveled = raw is not original
     text, ms = decode(_detector_input(raw) if leveled else raw)
-    if not text and leveled and language in {"fr", "fr-en"} and _video_words(video_vocabulary):
+    if not text and leveled and language in {"fr", "fr-en"} and guide:
         # The isolated turn passed the signal/background checks but may
         # have fallen below the detector's minimum duration. One slower
         # view still has to pass speech detection and open transcription.
@@ -547,10 +553,10 @@ def _transcribe_bytes(raw: bytes, filename: str | None, language: str | None, *,
             check_cancelled(cancel)
             if (getattr(retry, "language", None) == "fr" and retry.evidence.get("segments") == 1
                     and retry.evidence.get("avgLogProbability", -100) >= -.65
-                    and retry.casefold().strip(" .!?") in _video_words(video_vocabulary)):
+                    and retry.casefold().strip(" .!?") in guide):
                 text = retry
         ms = (time.perf_counter() - start) * 1000
-    if (text and video_vocabulary and "video_prompt" in options
+    if (text and guide and "video_prompt" in options
             and language in {"fr", "fr-en"} and getattr(text, "language", None) == "fr"):
         text = _review_video(raw, text, video_vocabulary, cancel, original=original)
         ms = (time.perf_counter() - start) * 1000
