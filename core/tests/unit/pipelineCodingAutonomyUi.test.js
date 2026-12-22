@@ -332,3 +332,21 @@ test('Codex recommendations are bound to their own commit and never show finding
   expect(text).toContain('Codex recommended approval · aaaaaaaaaaaa · published commit');
   expect(text).not.toContain('private evidence');
 });
+
+test('opt-in public criteria and the separate Codex reserve are visible on authorization', async () => {
+  const snapshot = state('ready_for_review');
+  Object.assign(snapshot.tasks[0], { nativeAttemptCount: 3, nativeAttemptLimit: 5, codexCriteriaSha256: 'a'.repeat(64),
+    reviewBudget: { reserved: 2, remaining: 2, regularRemaining: 0 } });
+  const { nodes, calls } = setup(snapshot); await flush();
+  const text = descendants(nodes.codingAutonomyTasks).map(n => n.textContent).join('\n');
+  expect(text).toContain('Ordinary retries left: 0 · Reserved for Codex: 2/2');
+  expect(text).toContain('Acceptance criteria and scope approved');
+  const form = nodes.codingAutonomyAuthorize;
+  nodes.codingAutonomyConfirm.checked = true;
+  form.values = authorizationValues({ pipelineId: '0001', queueRequestId: KEY, scope: 'source.py',
+    verificationProfile: 'agentx-dispatcher-tests/v1', reviewResumes: '2', shareAcceptanceCriteria: 'on' });
+  form.events.submit({ target: form, preventDefault() {} }); await flush();
+  const body = JSON.parse(calls.find(call => call.options.method === 'POST').options.body);
+  expect(body.shareAcceptanceCriteria).toBe(true);
+  expect(body.limits).toMatchObject({ maxResumes: 2, reviewResumes: 2 });
+});

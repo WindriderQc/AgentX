@@ -485,6 +485,27 @@ and review. Its coding source must contain the task ID. Allow enough
 native attempts, resumes and cumulative budget at the initial authorization.
 The review driver cannot extend any limit or start a coding campaign.
 
+At authorization, `limits.maxResumes` permits zero to two ordinary retries.
+`limits.reviewResumes` adds zero to two attempts reserved for verified
+Codex change requests. For example, setting both limits to two permits five
+attempts including the initial draft. The pre-existing native ceiling must
+cover this total. The authorization form defaults to no extra attempts.
+A verified change request consumes a reserved attempt on durable selection
+and can use an ordinary retry once the reserve is empty. Local test failures,
+CI repairs and operator comments cannot spend the reserve. The card shows
+both remaining counts in `reviewBudget`. Each attempt draws on the same
+cumulative time and model credits.
+
+For a public engineering task, check the acceptance criteria for suitability
+before selecting **Share the acceptance criteria and file scope** or setting
+`shareAcceptanceCriteria: true`. This separately authorizes the exact reviewed
+criteria and file paths for the independent review. Leave it off for a
+diff-only review. A continuation retains the same shared criteria. The review
+driver sends their digest with the PR head and campaign. The bridge retrieves
+the approved fields from Core under the current review dispatch. The original
+task description, discussion and budget stay out of the Codex prompt.
+Both review modes leave publication, approval and merge under separate controls.
+
 From the operator host with access to the review bridge, run:
 
 ```sh
@@ -517,7 +538,9 @@ review. Pipeline shows each recommendation alongside its commit.
 merge and deployment to their existing owners.
 
 On exit 3, inspect the private journal, queue status and task history.
-Continue with exactly the same arguments and directory. An existing start
+A confirmed reservation conflict makes the driver wait on the original
+request within its timeout. For other interruptions continue with exactly
+the same arguments and directory. An existing start
 intent is only polled, even after a lost acknowledgement. An unconfirmed
 turn, changed head, unavailable budget or invalid verdict requires
 reconciliation. Never substitute another request or a hand-edited receipt.

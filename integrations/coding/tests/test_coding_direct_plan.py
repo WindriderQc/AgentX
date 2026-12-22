@@ -44,7 +44,16 @@ class BoundedPairTest(unittest.TestCase):
         files = json.loads(text[text.index('[{'):])
         self.assertEqual(files, [{'path': self.source, 'content': 'VALUE = "quoted"\n'},
                                  {'path': self.test, 'content': 'VALUE = 1\n'}])
-        self.assertIn('FIRST call read once', text)
+
+    def test_pair_guidance_uses_the_offered_read_and_edit_schemas(self):
+        text = direct.source_context(self.root, self.manifest['scope'])
+        guidance = text.split('[{', 1)[0]
+        self.assertIn('tool schemas', guidance)
+        self.assertIn('read each file once', guidance)
+        self.assertIn('/workspace/', guidance)
+        self.assertIn('one file per call', guidance)
+        self.assertNotIn('file_path', guidance)
+        self.assertNotIn('apply_patch', guidance)
 
     def test_context_refuses_links_binary_missing_and_excessive_files(self):
         path = self.root / self.source

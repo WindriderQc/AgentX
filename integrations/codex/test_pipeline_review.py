@@ -4,8 +4,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
-from pipeline_review import AUTONOMY, Driver, Stop
+from pipeline_review import AUTONOMY, Driver, Refresh, Stop
 
 CAMPAIGN = "3172c94e-ce31-40b6-ba70-cb15ab7849a5"
 ONE, TWO = "a" * 40, "b" * 40
@@ -96,6 +97,49 @@ class DriverTests(unittest.TestCase):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.driver = Fixture(tmp.name)
+
+    def test_reservation_conflict_waits_only_for_the_same_job(self):
+        d = self.driver
+        d.args.queue, d.args.core = "operator", "http://localhost"
+        original = d.queue
+        with patch("subprocess.run", return_value=SimpleNamespace(
+                returncode=1, stdout=json.dumps({"ok": False, "code": "HEAVY_QUEUE_CONFLICT"}))):
+            d.queue = lambda op, *args: Driver.queue(d, op, *args) if op == "reserve" else original(op, *args)
+            with self.assertRaises(Refresh):
+                d.step()
+            self.assertEqual(d.starts, [])
+            job, = d.jobs.values()
+            self.assertEqual(job["state"], "requested")
+            with self.assertRaises(Stop):
+                Driver.queue(d, "begin-operator")
+        d.queue = original
+        d.step()
+        self.assertEqual(d.starts, [job["id"]])
+        self.assertEqual(len(d.jobs), 1)
+
+    def test_digest_only_manifest_and_terminal_evidence(self):
+        d = self.driver
+        digest = "e" * 64
+        d.task_data.update(codexCriteriaSha256=digest, readiness={"definition": {"acceptanceCriteria": ["private"]}})
+        d.step()
+        job, = d.jobs.values()
+        manifest = json.loads(job["source"]["ref"])
+        self.assertEqual((manifest["campaign"], manifest["criteriaSha256"]), (CAMPAIGN, digest))
+        self.assertNotIn("private", job["source"]["ref"])
+        self.assertLessEqual(len(job["source"]["ref"]), 500)
+        base = d.exchange
+        d.exchange = lambda job, op: dict(base(job, op), criteriaSha256=digest)
+        d.step()
+        self.assertEqual(d.reviews[0]["evidence"]["criteriaSha256"], digest)
+
+    def test_missing_confirmation_releases_but_does_not_forward_a_result(self):
+        d = self.driver
+        d.task_data["codexCriteriaSha256"] = "e"*64
+        d.step()
+        with self.assertRaisesRegex(Stop, "attest"):
+            d.step()
+        self.assertEqual(next(iter(d.jobs.values()))["state"], "completed")
+        self.assertEqual(d.reviews, [])
 
     def test_two_reviews_same_pr_after_lost_start_and_lost_core_ack(self):
         d = self.driver

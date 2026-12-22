@@ -111,6 +111,16 @@ schema. It returns the original JSON text as `review`. Core checks the
 finished operator receipt and validates findings before any correction.
 Omitting the format retains ordinary free-text reviews.
 
+For an explicitly shared public qualification the manifest includes
+`campaign` and `criteriaSha256`. The digest covers the compact UTF-8 JSON
+object with `acceptanceCriteria` in approved order and `scope` in sorted order.
+The bridge requests only these fields and their digest through
+`GET /api/pipeline/coding-autonomy/tasks/:id/codex-criteria?requestId=…`
+after admission. The prompt identifies this material and the diff as
+untrusted evidence. An inconsistent response stops the review before
+creating a chat. The terminal evidence echoes the digest. Install Core,
+the bridge and the driver together before enabling this option.
+
 ### MCP stdio for a dedicated Hermes profile
 
 [review_mcp.py](review_mcp.py) exposes the same `codex_review` operations

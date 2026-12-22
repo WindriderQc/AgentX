@@ -812,9 +812,9 @@ test('campaign retains a timely dispatch after its start deadline, while enforci
   await expect(service.campaign(value)).rejects.toMatchObject({ code: 'CODING_AUTONOMY_QUEUE_WAIT' });
 });
 
-test('one local-test correction retains both attempts and remaining budgets without a third dispatch', async () => {
+test.each([0, 1])('one local-test correction cannot take a reserved attempt (%i reserved)', async reviewResumes => {
   await task();
-  await authorize('0001', { maxResumes: 1, workSeconds: 100, testSeconds: 50, modelSeconds: 60, modelCalls: 6 });
+  await authorize('0001', { maxResumes: 1, reviewResumes, workSeconds: 100, testSeconds: 50, modelSeconds: 60, modelCalls: 6 });
   await enable();
   async function failFocused(active) {
     const claimed = await claimEligibleTask(active.pipelineId, 'coding-team', new Date(),
@@ -849,6 +849,7 @@ test('one local-test correction retains both attempts and remaining budgets with
   await service.tick();
   const final = await Task.findOne({ pipelineId: '0001' }).lean();
   expect(final.codingAutonomy.runs).toHaveLength(2);
+  expect(policy.reviewBudget(final)).toEqual({ reserved: reviewResumes, remaining: reviewResumes, regularRemaining: 0 });
   expect(final.codingAutonomy.spent).toMatchObject({ workSeconds: 20, testSeconds: 6, modelSeconds: 8, modelCalls: 2 });
   expect(final.codingAutonomy.reason).toBe('resume_limit');
   expect(await selected()).toBeNull();
@@ -859,25 +860,28 @@ describe('Codex review of a published Hermes task', () => {
   const api = express().use(express.json()).use('/api/pipeline', require('../../routes/pipeline-coding-autonomy'));
   const post = body => request(api).post('/api/pipeline/coding-autonomy/tasks/0001/codex-review').send(body);
   const finding = { path: 'integrations/coding/source.py', line: 12, comment: 'Handle empty input.' };
-  const published = async () => {
+  const published = async (sharing = false, limits) => {
     const campaign = await queue.get(QUEUE);
     campaign.id = QUEUE; campaign.source.taskId = '0001';
     control.select = jest.fn(async () => ({ id: 'local', harness: 'hermes' }));
-    await task(); await authorize(); await enable();
+    await task();
+    await authorize('0001', limits, {}, { shareAcceptanceCriteria: sharing });
+    await enable();
     const first = await launch(); await complete(first);
     observations.set(first.requestId, { ...PR, state: 'open', merged: false, mergeable: 'clean',
       checks: policy.CHECKS.map(name => ({ name, head: HEAD, state: 'success' })) });
     await service.tick();
     return { first, campaign, observation: observations.get(first.requestId) };
   };
-  function submit(campaign, decision = { verdict: 'request_changes', findings: [finding] }) {
+  function submit(campaign, decision = { verdict: 'request_changes', findings: [finding] }, digest, head = HEAD) {
     const requestId = require('node:crypto').randomUUID();
     const dispatchId = require('node:crypto').randomUUID();
     const actor = 'test', receiptRef = 'private-reference';
     const manifest = { schema: 'agentx.codex-review/v1', format: 'pipeline-v1', repository: PR.repository,
-      head: HEAD, pullRequest: PR.number, chat: 'operator-session' };
-    const evidence = { requestId, threadId: 'thread', turnId: 'turn', state: 'completed',
-      head: HEAD, pullRequest: PR.number, review: JSON.stringify(decision) };
+      head, pullRequest: PR.number, chat: 'operator-session',
+      ...(digest && { campaign: QUEUE, criteriaSha256: digest }) };
+    const evidence = { requestId, threadId: 'thread', turnId: head === HEAD ? 'turn' : head, state: 'completed',
+      head, pullRequest: PR.number, review: JSON.stringify(decision), ...(digest && { criteriaSha256: digest }) };
     const receipt = JSON.stringify({ contract: 'agentx.operator-heavy-work/v1', queueRequestId: requestId,
       dispatchId, actor, receiptRef, runtimeReleased: true, state: 'completed', evidence }) + '\n';
     const receiptSha256 = require('node:crypto').createHash('sha256').update(receipt).digest('hex');
@@ -888,6 +892,144 @@ describe('Codex review of a published Hermes task', () => {
     queue.get.mockImplementation(async id => id === requestId ? job : campaign);
     return { body: { confirm: true, requestId, receipt }, job };
   }
+
+  test('a new authorization adds the reserve to the native ceiling, leaving ordinary limits intact', async () => {
+    await task('0001', { automation: undefined });
+    const data = await authorize('0001', { maxResumes: 2, reviewResumes: 2 }, {}, {
+      scope: [finding.path], verificationProfile: 'agentx-dispatcher-tests/v1', lowRisk: true });
+    expect(data).toMatchObject({ nativeAttemptLimit: 5, limits: { maxResumes: 2, reviewResumes: 2 },
+      totalLimits: { maxResumes: 4 }, remaining: { maxResumes: 4 },
+      reviewBudget: { reserved: 2, remaining: 2, regularRemaining: 2 } });
+    await expect(claimEligibleTask('0001', 'coding-team', new Date(), { automated: true }))
+      .rejects.toMatchObject({ code: 'CODING_DISPATCH_REQUIRED' });
+    await enable(); const active = await launch();
+    await expect(claimEligibleTask('0001', 'coding-team', new Date(), { automated: true, dispatchRequestId: QUEUE }))
+      .rejects.toMatchObject({ code: 'CODING_DISPATCH_REQUIRED' });
+    queue.get.mockResolvedValueOnce({ state: 'completed' });
+    await expect(claimEligibleTask('0001', 'coding-team', new Date(), { automated: true, dispatchRequestId: active.requestId }))
+      .rejects.toMatchObject({ code: 'CODING_AUTONOMY_QUEUE_WAIT' });
+    expect((await service.status()).tasks[0].nativeAttemptCount).toBe(0);
+  });
+
+  test('the reserve requires explicit native room and bounded integers', async () => {
+    await task();
+    for (const reviewResumes of [-1, 3, 1.5, null, '1', true])
+      await expect(authorize('0001', { reviewResumes })).rejects.toMatchObject({ code: 'CODING_AUTONOMY_INVALID' });
+    await expect(authorize('0001', { maxResumes: 2, reviewResumes: 1 })).rejects.toThrow('native attempt limit');
+    expect((await service.status()).tasks).toEqual([]);
+  });
+
+  test('failed checks cannot use the reserve; a successful rerun still allows review', async () => {
+    const first = await pausedFailedCI({ maxResumes: 0, reviewResumes: 1 });
+    await enable(); await service.tick();
+    expect((await service.status()).tasks[0]).toMatchObject({ state: 'blocked', reason: 'resume_limit',
+      reviewBudget: { reserved: 1, remaining: 1, regularRemaining: 0 } });
+    observations.set(first.requestId, { ...PR, state: 'open', merged: false, mergeable: 'clean',
+      checks: policy.CHECKS.map(name => ({ name, head: HEAD, state: 'success' })) });
+    await observeNow();
+    expect((await service.status()).tasks[0].state).toBe('ready_for_review');
+    expect(control.launch).toHaveBeenCalledTimes(1);
+  });
+
+  test('two distinct accepted verdicts alone spend two reserved attempts after ordinary exhaustion', async () => {
+    const { campaign } = await published(true, { maxResumes: 0, reviewResumes: 2 });
+    let parent = HEAD;
+    const sha = (await service.status()).tasks[0].codexCriteriaSha256;
+    for (const [index, head] of ['b'.repeat(40), 'c'.repeat(40)].entries()) {
+      await expect(service.recordReview('0001', { confirm: true, head: parent, text: 'Human change' }))
+        .rejects.toThrow('reserved');
+      const { body } = submit(campaign, undefined, sha, parent);
+      await post(body).expect(200);
+      await post(body).expect(200);
+      expect((await service.status()).tasks[0].reviewBudget.remaining).toBe(2 - index);
+      await service.tick();
+      const child = await selected();
+      const state = (await service.status()).tasks[0];
+      expect(state.runs.at(-1)).toMatchObject({ requestId: child.requestId, reservedReviewRequestId: body.requestId,
+        parentRequestId: state.runs.at(-2).requestId, executorId: 'local', harness: 'hermes' });
+      expect(state.reviewBudget).toEqual({ reserved: 2, remaining: 1 - index, regularRemaining: 0 });
+      await post(body).expect(200);
+      await service.tick();
+      observations.set(child.requestId, { ...PR, head, state: 'open', merged: false, mergeable: 'clean',
+        checks: policy.CHECKS.map(name => ({ name, head, state: 'success' })) });
+      await complete(child, head);
+      parent = head;
+    }
+    await post(submit(campaign, undefined, sha, parent).body).expect(409);
+    expect((await service.status()).tasks[0]).toMatchObject({ state: 'ready_for_review', nativeAttemptCount: 3,
+      remaining: { maxResumes: 0 }, reviewBudget: { remaining: 0, regularRemaining: 0 } });
+    expect(control.launch).toHaveBeenCalledTimes(3);
+  });
+
+  test('review corrections use the reserve first, leaving ordinary CI retries available', async () => {
+    const { campaign } = await published(false, { maxResumes: 1, reviewResumes: 1 });
+    await post(submit(campaign).body).expect(200);
+    const next = await launch();
+    const head = 'b'.repeat(40);
+    observations.set(next.requestId, { ...PR, head, state: 'open', merged: false, mergeable: 'clean',
+      checks: policy.CHECKS.map(name => ({ name, head, state: 'failure' })) });
+    await complete(next, head);
+    const state = (await service.status()).tasks[0];
+    expect(state.runs).toHaveLength(3);
+    expect(state.runs.at(-1).reservedReviewRequestId).toBeUndefined();
+    expect(state.reviewBudget).toEqual({ reserved: 1, remaining: 0, regularRemaining: 0 });
+    expect((await service.workerManifest('0001', state.runs.at(-1).requestId)).correction.kind).toBe('failure');
+  });
+
+  test.each(['owner', 'verdict', 'ordinary'])('rechecks %s while queued without spending a reserve', async mode => {
+    const { campaign } = await published(false, { maxResumes: 0, reviewResumes: 1 });
+    await post(submit(campaign).body).expect(200);
+    control.select.mockRejectedValueOnce(new Error('Temporarily busy'));
+    await service.tick();
+    expect((await service.status()).tasks[0].state).toBe('queued');
+    if (mode === 'owner') control.select.mockResolvedValueOnce({ id: 'other', harness: 'hermes' });
+    if (mode === 'verdict') await Task.updateOne({ pipelineId: '0001' }, { $set: { 'codingAutonomy.codexReviews': [] } });
+    if (mode === 'ordinary') await Task.updateOne({ pipelineId: '0001' }, { $set: { 'codingAutonomy.correction.kind': 'conflict' } });
+    await service.tick();
+    expect((await service.status()).tasks[0]).toMatchObject({ state: 'blocked', reviewBudget: { remaining: 1 } });
+    expect(await selected()).toBeNull();
+    expect(control.launch).toHaveBeenCalledTimes(1);
+  });
+
+  const readCriteria = id => request(api).get('/api/pipeline/coding-autonomy/tasks/0001/codex-criteria').query({ requestId: id });
+  test('only a live linked review gets the exact approved public criteria and file scope', async () => {
+    const { campaign } = await published(true);
+    const expected = { acceptanceCriteria: ['The fixture behavior passes independent checks.'], scope: [finding.path] };
+    const digest = policy.digest(expected);
+    expect((await service.status()).tasks[0].codexCriteriaSha256).toBe(digest);
+    const { job, body } = submit(campaign, undefined, digest);
+    await readCriteria(job.id).expect(409);
+    job.state = 'dispatching';
+    expect((await readCriteria(job.id).expect(200)).body.data).toEqual({ ...expected, sha256: digest });
+    job.source.taskId = '0002';
+    await readCriteria(job.id).expect(409);
+    job.source.taskId = '0001';
+    job.state = 'completed';
+    expect((await post(body).expect(200)).body.data.codexReviews[0].criteriaSha256).toBe(digest);
+  });
+  test('an ordinary publication does not share its acceptance criteria', async () => {
+    const { campaign } = await published();
+    const { job } = submit(campaign);
+    job.state = 'dispatching';
+    await readCriteria(job.id).expect(409);
+  });
+  test.each(['legacy', 'manifest', 'campaign', 'receipt', 'qualification'])('rejects %s when review criteria differ', async kind => {
+    const { campaign } = await published(true);
+    const sha = (await service.status()).tasks[0].codexCriteriaSha256;
+    const { job, body } = submit(campaign, undefined, kind === 'legacy' ? null : sha);
+    const manifest = JSON.parse(job.source.ref);
+    if (kind === 'manifest') manifest.criteriaSha256 = 'a'.repeat(64);
+    if (kind === 'campaign') manifest.campaign = job.id;
+    job.source.ref = JSON.stringify(manifest);
+    if (kind === 'receipt') {
+      body.receipt = body.receipt.replace(sha, 'a'.repeat(64));
+      job.releaseReceipt.receiptSha256 = require('node:crypto').createHash('sha256').update(body.receipt).digest('hex');
+    }
+    if (kind === 'qualification') await Task.updateOne({ pipelineId: '0001' },
+      { $set: { 'codingAutonomy.qualification.definition.acceptanceCriteria': ['Different criteria'] } });
+    await post(body).expect(409);
+    expect((await service.status()).tasks[0].codexReviews).toEqual([]);
+  });
 
   test('one exact receipt queues one linked correction and the revised head needs an independent verdict', async () => {
     const { first, campaign } = await published();
