@@ -941,7 +941,8 @@ describe('a Benchmark workload on a shared or reserved pinned host (#901)', () =
     expect(JSON.parse(capture.opts.body).options).toMatchObject({ num_ctx: 196608 });
   });
 
-  test.each(['benchmark-judge', 'benchmark-decomposed-judge'])(
+  test.each(['benchmark-judge', 'benchmark-decomposed-judge',
+    'benchmark-ref-keypoint', 'benchmark-ref-contradictions', 'benchmark-ref-overall'])(
     'a reserved %s keeps the exact pinned runner without changing its scoring controls', async callerDetail => {
       const capture = {};
       mockOllamaOk(capture);

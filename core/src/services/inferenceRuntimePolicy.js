@@ -71,7 +71,7 @@ async function prepareInferenceRuntime(request, policy, overrides = {}) {
         if (options.draft_num_predict == null) Object.assign(options, draftPredictOptions(pin));
       }
     }
-  } else if (claimedDirect && ['benchmark-judge', 'benchmark-decomposed-judge'].includes(request.callerDetail)
+  } else if (claimedDirect && JUDGE_CALLERS.has(request.callerDetail)
     && Number.isSafeInteger(options.num_ctx) && options.num_ctx > 0) {
     // Standalone judging reserves the host. Falling back to the runner's
     // draft default can reload an otherwise identical pin and evict a peer.
