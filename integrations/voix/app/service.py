@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
+import re
 import time
 from contextlib import asynccontextmanager
 from functools import partial
@@ -220,7 +221,8 @@ async def _transcriptions(request: Request, admission) -> Response:
     selected_language = language or "auto"
     async with cancellation(request) as cancel:
         text, ms = await recognition_lane.run(partial(
-            _transcribe_bytes, raw, filename, selected_language, cancel=cancel),
+            _transcribe_bytes, raw, filename, selected_language, cancel=cancel,
+            video_actions=request.headers.get("X-AgentX-Video-Actions")),
             cancel=cancel, admission=admission, queue_timeout=settings.whisper_queue_timeout_seconds)
     # Operational timing has no transcript, filename or audio content.
     _LOG.info("Audio upload transcribed: recognition_id=%s bytes=%d stt_ms=%d", cancel.request_id, len(raw), round(ms))
@@ -399,16 +401,34 @@ def _audio_response(samples: np.ndarray, sample_rate: int, response_format: str 
     return Response(content=buffer.getvalue(), media_type=media_type)
 
 
-def _transcribe_bytes(raw: bytes, filename: str | None, language: str | None, *, cancel=None) -> tuple[str, float]:
+def _video_prompt(raw: bytes, actions: str | None) -> str | None:
+    """Only a brief mono PCM turn gets Core's playback capability names."""
+    if not actions or len(actions) > 160 or not re.fullmatch(r"[a-z][a-zA-Z]{0,23}(?:,[a-z][a-zA-Z]{0,23}){0,11}", actions):
+        return None
+    from app.stt.french_review import pcm_clip
+
+    clip = pcm_clip(raw)
+    if clip is None or len(clip[1]) > 2.4 * clip[0] * 2:
+        return None
+    names = [re.sub(r"([A-Z])", r" \1", name).lower() for name in actions.split(",")]
+    return "Video player: " + ", ".join(names) + "."
+
+
+def _transcribe_bytes(raw: bytes, filename: str | None, language: str | None, *, cancel=None,
+                      video_actions: str | None = None) -> tuple[str, float]:
     """Decode and transcribe an upload in memory; it never reaches the disk."""
     from app.stt import whisper as stt
 
     # Whisper takes a language code. The HTTP response keeps the caller's locale.
     if language and language.strip().lower().replace("_", "-") == "fr-ca":
         language = "fr"
+    options = {"cancel": cancel} if cancel is not None else {}
+    if language in {"fr", "en", "fr-en"} and (prompt := _video_prompt(raw, video_actions)):
+        options["video_prompt"] = prompt
+
     def decode(payload):
         with io.BytesIO(payload) as audio:
-            return stt.transcribe_path(audio, language=language, **({"cancel": cancel} if cancel is not None else {}))
+            return stt.transcribe_path(audio, language=language, **options)
 
     start = time.perf_counter()
     text, ms = decode(raw)

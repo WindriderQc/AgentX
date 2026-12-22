@@ -199,7 +199,7 @@ def _transcript(text: str, language: str | None, evidence=None) -> Transcript:
     return value
 
 
-def _run(model, audio: np.ndarray | str | BinaryIO, language: str, *, vad_filter: bool = False, cancel=None) -> Transcript:
+def _run(model, audio: np.ndarray | str | BinaryIO, language: str, *, vad_filter: bool = False, cancel=None, video_prompt=None) -> Transcript:
     global _last_run_at
     check_cancelled(cancel)
     requested_language, constrained = language, False
@@ -215,6 +215,10 @@ def _run(model, audio: np.ndarray | str | BinaryIO, language: str, *, vad_filter
         initial_prompt=(settings.whisper_initial_prompt if language == "fr" else settings.whisper_hotwords) or None,
         condition_on_previous_text=False,
     )
+    # Give short turns a domain prior, not a closed grammar. The normal
+    # speech detector and language selection still own whether and what to decode.
+    if video_prompt:
+        options.update(initial_prompt=video_prompt, hotwords=None, without_timestamps=True, temperature=0.0)
     if settings.whisper_single_pass:
         # On a small standby, skip repeated temperature retries on uncertain audio.
         options.update(temperature=0.0, no_repeat_ngram_size=5)
@@ -241,7 +245,7 @@ def _run(model, audio: np.ndarray | str | BinaryIO, language: str, *, vad_filter
             raise RuntimeError("French/English speech detection is unavailable.")
         selected = max(candidates, key=lambda item: item[1])[0]
         constrained = True
-        options.update(language=selected, initial_prompt=(
+        options.update(language=selected, initial_prompt=video_prompt or (
             settings.whisper_initial_prompt if selected == "fr" else settings.whisper_hotwords
         ) or None)
         if initial_position is not None:
@@ -265,7 +269,7 @@ def _run(model, audio: np.ndarray | str | BinaryIO, language: str, *, vad_filter
     return result
 
 
-def _transcribe_locked(audio, language: str, *, vad_filter: bool = False, cpu_fallback: bool = True, cancel=None):
+def _transcribe_locked(audio, language: str, *, vad_filter: bool = False, cpu_fallback: bool = True, cancel=None, video_prompt=None):
     global _retrying
     device, compute = _next_backend()
     _require_backend(device)
@@ -274,7 +278,7 @@ def _transcribe_locked(audio, language: str, *, vad_filter: bool = False, cpu_fa
         _retrying = _prefer_cpu and device != "cpu"
     try:
         try:
-            text = _run(_get_model(device, compute), audio, language, vad_filter=vad_filter, cancel=cancel)
+            text = _run(_get_model(device, compute), audio, language, vad_filter=vad_filter, cancel=cancel, video_prompt=video_prompt)
         except Exception as exc:
             if device == "cpu" or not _is_cuda_runtime_error(exc):
                 raise
@@ -285,7 +289,7 @@ def _transcribe_locked(audio, language: str, *, vad_filter: bool = False, cpu_fa
                 raise
             if initial_position is not None:
                 audio.seek(initial_position)
-            text = _run(_get_model("cpu", "int8"), audio, language, vad_filter=vad_filter, cancel=cancel)
+            text = _run(_get_model("cpu", "int8"), audio, language, vad_filter=vad_filter, cancel=cancel, video_prompt=video_prompt)
             text.evidence.update(device="cpu", computeType="int8")
             return text
         text.evidence.update(device=device, computeType=compute)
@@ -336,7 +340,7 @@ def warm(*, max_age_s: float = 20.0) -> float | None:
         _inference_lock.release()
 
 
-def transcribe_path(path: str | Path | BinaryIO, *, language: str | None = None, cancel=None) -> tuple[str, float]:
+def transcribe_path(path: str | Path | BinaryIO, *, language: str | None = None, cancel=None, video_prompt=None) -> tuple[str, float]:
     """Transcribe a path or seekable memory stream (decoded through PyAV).
     Uploaded audio has not passed any speech detection. Use faster-whisper's
     bundled VAD so silence/noise returns empty text instead of invented
@@ -346,6 +350,6 @@ def transcribe_path(path: str | Path | BinaryIO, *, language: str | None = None,
     audio = path if hasattr(path, "read") else str(path)
     with inference_slot(_inference_lock, cancel, settings.whisper_queue_timeout_seconds) as queue_ms:
         decode_started = time.perf_counter()
-        text = _transcribe_locked(audio, language or settings.voix_language, vad_filter=True, cancel=cancel)
+        text = _transcribe_locked(audio, language or settings.voix_language, vad_filter=True, cancel=cancel, video_prompt=video_prompt)
         text.evidence.update(queueMs=round(queue_ms), decodeMs=round((time.perf_counter() - decode_started) * 1000))
     return text, (time.perf_counter() - started) * 1000.0
