@@ -101,17 +101,24 @@ class CoverageTest(unittest.TestCase):
         self.assertEqual(coverage, '0 verification steps succeeded; 1 skipped/out of scope; 1 pending/failed')
 
     def test_runner_scripts_and_acronym_suites_are_separate_words(self):
-        for name in ('Run python runtests.py', 'Run gotestsum ./...', 'Run APITests', 'Run UITests',
+        for name in ('Run python runtests.py', 'Run gotestsum ./...', 'APITests', 'UITests',
                      'Run ctest3 --output-on-failure', 'Run nosetests3', 'Run CTest12.exe'):
             with self.subTest(name=name):
                 coverage = self.coverage_for((name, 'failure'), (name, 'skipped'))
                 self.assertEqual(coverage, '0 verification steps succeeded; 1 skipped/out of scope; 1 pending/failed')
 
     def test_compound_runner_executables_and_build_targets_keep_outcomes(self):
-        for name in ('Run vendor/bin/paratest', 'Run make kselftest', 'Run ./bin/projecttests'):
+        for name in ('Run vendor/bin/paratest', 'Run make kselftest', 'Run ./bin/projecttests',
+                     'Run make -C linux kselftest', 'Run make -j4 kselftest', 'Run npx testcafe chrome e2e/'):
             with self.subTest(name=name):
                 coverage = self.coverage_for((name, 'failure'), (name, 'skipped'))
                 self.assertEqual(coverage, '0 verification steps succeeded; 1 skipped/out of scope; 1 pending/failed')
+
+    def test_uploaded_results_do_not_hide_skipped_command(self):
+        coverage = self.coverage_for(('Run ./bin/projecttests', 'skipped'),
+                                     ('Upload reports/projecttests.xml', 'success'),
+                                     ('Run cp reports/projecttests.xml out/', 'success'))
+        self.assertEqual(coverage, '0 verification steps succeeded; 1 skipped/out of scope; 0 pending/failed')
 
     def test_action_reference_followed_by_a_check_is_not_an_orphan_hook(self):
         coverage = self.coverage_for(('Post actions/test@v1', 'success'), ('Post org/api@v2 smoke tests', 'failure'))

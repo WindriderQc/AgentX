@@ -107,14 +107,31 @@ def diagnostics(request, origin, check, token):
 # token, an identifier component or a known runner, never an arbitrary suffix.
 VERIFICATION_STEP = re.compile(
     r'unittest|pytest|smoke|Compose renders|Scripts parse|round trip'
-    r'|\b(?:tests?|testing|testsuite|testng|runtests?|gotestsum|vitest|ctest|nextest|vstest'
+    r'|\b(?:tests?|testing|testsuite|testng|testcafe|runtests?|gotestsum|vitest|ctest|nextest|vstest'
     r'|doctests?|gtest|googletest|minitest|nosetests?|xctest)\b', re.I)
-# Executable names and build targets can include a project prefix. Keep
-# that convention local to commands instead of applying it to prose.
-TEST_COMMAND = re.compile(
-    r'(?:^run\s+|[/\\]|\b(?:make|ninja|cargo|gradlew?)\s+)'
-    r'(?!(?:latest|contest|attest|detest|protest)s?\b)[a-z]+tests?\d*(?=$|[.\s])', re.I)
 IDENTIFIER_BREAK = re.compile(r'(?<=[a-z])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])')
+
+
+def is_test_command(name):
+    # A project-specific executable or target can include a prefix. A path
+    # elsewhere in the label can just be an uploaded report. Never execute it.
+    fields = name.casefold().split()
+    explicit = fields[:1] == ['run']
+    if explicit:
+        fields = fields[1:]
+    if not fields:
+        return False
+    program = re.split(r'[/\\]', fields[0].strip('"\''))[-1]
+    candidates = [program] if explicit or '/' in fields[0] or '\\' in fields[0] else []
+    if program in ('make', 'gmake', 'ninja', 'cargo', 'gradle', 'gradlew', 'npm', 'npx', 'pnpm', 'yarn'):
+        args = iter(fields[1:])
+        for arg in args:
+            if arg in ('-c', '--directory', '-f', '--file', '--prefix'):
+                next(args, None)
+            elif not arg.startswith('-'):
+                candidates.append(arg)
+    return any(re.fullmatch(r'(?!(?:latest|contest|attest|detest|protest)s?\b)[a-z]+tests?\d*(?:\.(?:sh|py|js|exe|bat|cmd|ps1))?',
+                            token.strip('"\'')) for token in candidates)
 
 
 def verification_steps(steps):
@@ -130,7 +147,7 @@ def verification_steps(steps):
         if hook:
             phase, action = hook.groups()
             if action in first:
-                if phase == 'pre' and index < last[action] or phase == 'post' and index > first[action]:
+                if (phase == 'pre' and index < last[action]) or (phase == 'post' and index > first[action]):
                     continue
             elif re.match(r'run\s+', action) or re.fullmatch(r'[\w.-]+/[\w./-]+@\S+', action):
                 # A partial job can contain only the generated Run or action hook.
@@ -139,7 +156,7 @@ def verification_steps(steps):
         # and testDebugUnitTest, without matching ordinary words like latest.
         label = re.sub(r'[_0-9]+', ' ', name)  # Script separators and runner versions.
         words = IDENTIFIER_BREAK.sub(' ', label)
-        if VERIFICATION_STEP.search(label) or VERIFICATION_STEP.search(words) or TEST_COMMAND.search(name):
+        if VERIFICATION_STEP.search(label) or VERIFICATION_STEP.search(words) or is_test_command(name):
             yield step
 
 
