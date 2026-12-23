@@ -324,6 +324,20 @@ new calls. The final report counts retained and new calls once, excluding
 discarded work. If status lists a successor, reconcile that ID first. A
 second stop continues from that successor. Nothing resumes automatically.
 
+If a resume itself failed, keep the original `--resume-from` ID. After the
+native owner has reconciled the failure, an operator may add
+`--recover-attempt <failed-resume-id>` on a new approved dispatch. This
+retains verified whole trials from that attempt without opening a second
+branch from the original checkpoint. The failed journal must carry the
+restored host and workload receipts plus the matching Core runtime release
+and terminal queue attestation. `--status` shows `recoverable` when these
+proofs are present. A running, uncertain or unreconciled attempt cannot
+contribute trials.
+
+A missing artifact digest allows one fresh metadata read before dispatch.
+A changed digest or a second unavailable lookup stops the run. The CLI
+never retries generation on a lost response.
+
 ## Read-only API
 
 Through the gateway, use `/benchmark/api/benchmark/collaboration`. Inside

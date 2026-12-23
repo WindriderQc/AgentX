@@ -11,6 +11,7 @@ const usage = `Compare one solver, independent attempts, Council and a shared no
   --stop                     Owner only. Request a stop after the current inference.
   --status                   Read release and checkpoint progress without inference.
   --resume-from ID           Live only. Use a NEW approved ID and the original plan.
+  --recover-attempt ID       Retain complete trials from a proven failed resume of that ID.
   --suite math|repo          Fixed integer problems or isolated repository repairs.
   --tasks id,id              Subset from the plan, in the supplied order.
   --seats 2..4               Members per team (default 2).
@@ -23,7 +24,8 @@ Use the heavy-work queue first. Keep the same ID after a lost reply.`;
 
 function parse(argv) {
   const flags = ['plan', 'dry-run', 'live', 'stop', 'status', 'help'];
-  const fields = ['suite', 'tasks', 'seats', 'tokens', 'seed', 'repeats', 'request-id', 'core', 'host', 'model', 'resume-from'];
+  const fields = ['suite', 'tasks', 'seats', 'tokens', 'seed', 'repeats', 'request-id', 'core', 'host', 'model',
+    'resume-from', 'recover-attempt'];
   const { values, tokens } = parseArgs({ args: argv, strict: true, tokens: true,
     options: Object.fromEntries([...flags, ...fields].map(key => [key, { type: flags.includes(key) ? 'boolean' : 'string' }])) });
   if (values.help) return { mode: 'help' };
@@ -39,6 +41,10 @@ function parse(argv) {
   if (values['resume-from'] !== undefined) {
     if (!values.live || !values['resume-from']) throw new Error('--resume-from requires --live and a stopped ID');
     input.resumeFrom = values['resume-from'];
+  }
+  if (values['recover-attempt'] !== undefined) {
+    if (!input.resumeFrom || !values['recover-attempt']) throw new Error('--recover-attempt requires --resume-from');
+    input.recoverAttempt = values['recover-attempt'];
   }
   for (const key of ['seats', 'tokens', 'seed', 'repeats']) {
     if (values[key] !== undefined) input[key] = Number(values[key]);

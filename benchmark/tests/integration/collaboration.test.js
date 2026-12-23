@@ -404,6 +404,64 @@ test('two separately named resumes cannot both acquire the same checkpoint', asy
   expect(deps.generate).toHaveBeenCalledTimes(12);
 });
 
+test('recover an attested failed resume under its original fence and retain only fully matched trials', async () => {
+  const initial = { ...input, repeats: 3 };
+  await stopDuringCall(13, null, initial);
+  const second = { ...resumed, repeats: 3 };
+  await stopDuringCall(15, null, second);
+  const third = { ...second, requestId: 'trial-0003', recoverAttempt: second.requestId };
+  const deps = withReleases();
+  const id = second.requestId;
+  const update = fields => Run.updateOne({ _id: id }, { $set: fields, $unset: { stopRequestedAt: 1 } });
+  const receiptSha256 = 'c'.repeat(64);
+  const dispatchId = 'dispatch';
+  const op = { state: 'failed', receiptSha256, dispatchId, queueRequestId: id, finishedAt: '2026-01-01T12:04:00Z',
+    runtime: { authority: 'core.runtime-coordination', contract: 'agentx.operator-release/v1', dispatchId,
+      queueRequestId: id, observedAt: '2026-01-01T12:03:00Z', runtimeReleased: true },
+    terminal: { state: 'failed', receiptSha256, operationId: dispatchId, authority: 'operator-attestation',
+      confirmation: 'EXECUTOR_TERMINATED_AND_RUNTIME_RELEASED' } };
+  await update({ status: 'reconcile', 'release.operator': op,
+    'release.claim.releaseReceipt.releasedAt': '2026-01-01T12:01:00Z',
+    'release.claim.releaseReceipt.contract': 'agentx.benchmark-claim-release/v1',
+    'release.workload.kind': 'benchmark', 'release.workload.principal': 'benchmark-service',
+    'release.workload.hosts': [input.host], 'release.workload.releasedAt': '2026-01-01T12:02:00Z',
+    'release.workload.recoveryReceipt': { contract: 'agentx.workload-recovery/v1' } });
+  await expect(runCampaign(third, deps)).rejects.toThrow(/verified failed/);
+  for (const change of [{ runtime: undefined }, { receiptSha256: 'a'.repeat(64) },
+    { dispatchId: 'different' }, { finishedAt: '2026-01-01T12:00:00Z' }]) {
+    await update({ status: 'failed', 'release.operator': { ...op, ...change } });
+    await expect(runCampaign(third, deps)).rejects.toThrow(/verified failed/);
+  }
+  await update({ 'release.operator': op });
+  expect(deps.generate).not.toHaveBeenCalled();
+  expect(deps.admission.beginManagedWorkload).not.toHaveBeenCalled();
+  expect((await status(id)).recoverable).toMatchObject({ keptTrials: 2, carriedCalls: 24, remainingCalls: 12 });
+  expect((await runCampaign(third, deps)).report.execution.calls).toBe(36);
+  expect(deps.generate).toHaveBeenCalledTimes(12);
+  expect((await status(third.requestId)).recoverAttempt).toBe(id);
+  expect((await runCampaign(third, deps)).replayed).toBe(true);
+  await expect(runCampaign({ ...third, recoverAttempt: undefined }, deps)).rejects.toThrow(/different plan/);
+  await expect(runCampaign({ ...second, requestId: 'trial-0004' }, deps)).rejects.toThrow(/successor/);
+  expect(deps.admission.beginManagedWorkload).toHaveBeenCalledTimes(1);
+});
+
+test.each(['missing', 'changed', 'transient'])('verify a %s model digest before dispatch', async kind => {
+  const deps = withReleases();
+  delete deps.checkDigest;
+  deps.lookupDigest = jest.fn(async () => kind === 'missing' ? null : 'digest')
+    .mockResolvedValueOnce(kind === 'changed' ? 'foreign' : null);
+  if (kind === 'transient') {
+    expect((await runCampaign(input, deps)).status).toBe('completed');
+    expect(deps.generate).toHaveBeenCalledTimes(12);
+    expect(deps.lookupDigest).toHaveBeenCalledTimes(13);
+  } else {
+    await expect(runCampaign(input, deps)).rejects.toThrow(/artifact/);
+    expect(deps.generate).not.toHaveBeenCalled();
+    expect(deps.lookupDigest).toHaveBeenCalledTimes(kind === 'missing' ? 2 : 1);
+  }
+  expect(deps.lookupDigest.mock.calls.every(([, , options]) => options.refresh)).toBe(true);
+});
+
 test.each(['lost', 'wrong-model', 'release'])('stop does not override uncertain proof (%s)', async fault => {
   let deps;
   await expect(stopDuringCall(1, async context => {

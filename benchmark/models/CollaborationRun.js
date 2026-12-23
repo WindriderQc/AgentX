@@ -16,6 +16,7 @@ const schema = new mongoose.Schema({
   controlVersion: Number,
   stopRequestedAt: Date,
   resumeFrom: String,
+  recoverAttempt: String,
   carriedCalls: Number,
   plan: { type: Mixed, required: true },
   contract: Mixed,

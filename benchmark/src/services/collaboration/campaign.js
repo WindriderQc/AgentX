@@ -47,7 +47,15 @@ async function freezeCalls(plan, { host, model }, session, deps, journal) {
     const send = buildAdmittedCallModel({ host, session, timeoutMs: MODEL_TIMEOUT_MS,
       modelConfigs: new Map([[model, config]]), generateImpl: deps.generate,
       assertArtifact: name => (deps.checkDigest || snapshots.assertFrozenArtifactDigest)(campaign, name, host, {
-        getModelDigest: (origin, tag) => getModelDigest(origin, tag, { refresh: true, signal: session.signal })
+        getModelDigest: async (origin, tag) => {
+          const fresh = () => (deps.lookupDigest || getModelDigest)(origin, tag, { refresh: true, signal: session.signal });
+          const digest = await fresh();
+          if (digest) return digest;
+          // Only repeat the read-only metadata lookup. A mismatched digest
+          // still fails immediately and no inference is ever retried.
+          await session.assertActive();
+          return fresh();
+        }
       }) });
     calls.set(cap, async ({ messages, seed }, pendingCall, pendingArm) => {
       const reply = await send({ model, messages, seed,
@@ -71,11 +79,17 @@ async function freezeCalls(plan, { host, model }, session, deps, journal) {
 // final receipt. Routes only read these records and never call this function.
 async function runCampaign(input, deps = {}) {
   const { plan, tasks } = prepareEvaluation(input);
-  const { model, requestId, resumeFrom } = input;
+  const { model, requestId, resumeFrom, recoverAttempt } = input;
   checkId(requestId);
   if (resumeFrom !== undefined) {
     checkId(resumeFrom);
     if (resumeFrom === requestId) throw new Error('Resume needs a new approved queue request ID');
+  }
+  if (recoverAttempt !== undefined) {
+    checkId(recoverAttempt);
+    if (!resumeFrom || [requestId, resumeFrom].includes(recoverAttempt)) {
+      throw new Error('Recovery needs a distinct failed attempt and original checkpoint');
+    }
   }
   if (typeof model !== 'string' || !model.trim() || model.length > 200 || /\s/.test(model)) {
     throw new Error('A single candidate from the approved Benchmark plan is required');
@@ -83,7 +97,7 @@ async function runCampaign(input, deps = {}) {
   const core = targetOrigin(input.core);
   const host = targetOrigin(input.host);
   const claimId = 'collaboration-' + requestId;
-  const request = { plan, model, host, core, resumeFrom };
+  const request = { plan, model, host, core, resumeFrom, recoverAttempt };
   const requestFingerprint = requestHash(request);
   const runs = deps.runs || Run;
   function replay(existing) {
@@ -114,7 +128,7 @@ async function runCampaign(input, deps = {}) {
   // A competing insert loses the unique _id race before obtaining any claim.
   try {
     await runs.create({ _id: requestId, model, host, plan, requestFingerprint, status: 'preparing',
-      controlVersion: 1, ...(prior && { resumeFrom, carriedCalls, rows: prior.rows, contract: prior.contract }) });
+      controlVersion: 1, ...(prior && { resumeFrom, recoverAttempt, carriedCalls, rows: prior.rows, contract: prior.contract }) });
   } catch (error) {
     if (error.code !== 11000) throw error;
     const winner = await runs.findById(requestId).lean();
