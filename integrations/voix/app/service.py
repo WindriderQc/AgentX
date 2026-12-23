@@ -482,6 +482,36 @@ def _video_guide_echo(text, vocabulary, raw):
     return None
 
 
+def _batch_video_words(recordings, words, guide, evidence, cancel):
+    from difflib import SequenceMatcher
+    from app.stt.whisper import review_video
+
+    started = time.perf_counter()
+    try:
+        alternatives = review_video(recordings, cancel)
+    finally:
+        evidence["videoReviewMs"] = round((time.perf_counter() - started) * 1000)
+    check_cancelled(cancel)
+    if len(alternatives) != len(recordings):
+        return None
+    readings = [re.findall(r"\w+", phrase.casefold()) for phrase in alternatives]
+    candidate = readings[0]
+    if len(candidate) != len(words) or not set(candidate) <= guide or candidate != readings[-1]:
+        return None
+    # Unlike the independent CPU recognizer, these views share the primary
+    # model. Require matching context and only repair a single non-guide word.
+    changed = [(a, b) for a, b in zip(words, candidate) if a != b]
+    if len(changed) != 1:
+        return None
+    source, replacement = changed[0]
+    if source in guide or min(len(source), len(replacement)) < 4:
+        return None
+    # Acoustic agreement alone must not replace a completely different word.
+    if SequenceMatcher(None, source, replacement).ratio() < .65:
+        return None
+    return candidate
+
+
 def _review_video(raw, text, vocabulary, cancel, *, original=None):
     """Compare uncertain short dictation with unprompted French speech recognition."""
     review = getattr(app.state, "french_dictation_review", None)
@@ -505,16 +535,23 @@ def _review_video(raw, text, vocabulary, cancel, *, original=None):
     paired = other is not None and other != clip
     candidate = None
     try:
-        for view in ([clip, other] if paired else [clip]):
-            check_cancelled(cancel)
-            heard = open_words(review.model, review.factory, *view)
-            check_cancelled(cancel)
-            if len(heard) != len(words) or not all(row.get("conf", 0) >= (.55 if paired else .9) for row in heard):
+        if evidence.get("device") == "cuda":
+            # A busy or inconclusive batch must not start a second CPU review.
+            recordings = (raw, original) if paired else (raw,)
+            candidate = _batch_video_words(recordings, words, guide, evidence, cancel)
+            if not candidate:
                 return text
-            current = [row["word"] for row in heard]
-            if not set(current) <= guide or (candidate is not None and current != candidate):
-                return text
-            candidate = current
+        else:
+            for view in ([clip, other] if paired else [clip]):
+                check_cancelled(cancel)
+                heard = open_words(review.model, review.factory, *view)
+                check_cancelled(cancel)
+                if len(heard) != len(words) or not all(row.get("conf", 0) >= (.55 if paired else .9) for row in heard):
+                    return text
+                current = [row["word"] for row in heard]
+                if not set(current) <= guide or (candidate is not None and current != candidate):
+                    return text
+                candidate = current
     except RecognitionCancelled:
         raise
     except RuntimeError:
